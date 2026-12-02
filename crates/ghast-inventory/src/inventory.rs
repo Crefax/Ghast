@@ -833,6 +833,15 @@ impl Inventory {
         self.hotbar_writes[9]
     }
 
+    /// Whether the player slots or the selected hotbar slot may have changed since the last
+    /// call (and since the inventory was made); clears the flag. Conservative: any write sets
+    /// it, changed or not. For a caller that keeps something derived from the hands (or any
+    /// player slot) and re-reads only when this is `true`; there must be one such caller.
+    #[inline]
+    pub fn take_player_touched(&mut self) -> bool {
+        self.m.player.take_touched()
+    }
+
     /// The stack in the selected hotbar slot.
     #[must_use]
     pub fn held(&self) -> Option<&Stack> {
@@ -2594,6 +2603,7 @@ impl Inventory {
     pub fn select(&mut self, slot: u8) {
         if slot < 9 {
             self.m.selected = slot;
+            self.m.player.touch();
         }
     }
 
@@ -2603,6 +2613,7 @@ impl Inventory {
     pub fn on_held_slot(&mut self, slot: i8) {
         if (0..9).contains(&slot) {
             self.m.selected = slot as u8;
+            self.m.player.touch();
         }
     }
 

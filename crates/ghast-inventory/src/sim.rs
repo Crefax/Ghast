@@ -22,12 +22,78 @@ pub(crate) struct Unpredictable;
 
 pub(crate) type R<T> = Result<T, Unpredictable>;
 
+/// The `PlayerInventory` slots with a flag that every mutable access sets
+/// ([`Inventory::take_player_touched`](crate::Inventory::take_player_touched)): a write that
+/// does not go through `DerefMut` does not compile, so no write site can forget it. A clone
+/// is touched: restoring a snapshot (a reverted click prediction) may change the contents.
+#[derive(Debug)]
+pub(crate) struct PlayerSlots {
+    slots: [Option<Stack>; 41],
+    touched: bool,
+}
+
+impl Default for PlayerSlots {
+    /// Empty slots, touched (a fresh inventory has not been read).
+    fn default() -> PlayerSlots {
+        PlayerSlots {
+            slots: std::array::from_fn(|_| None),
+            touched: true,
+        }
+    }
+}
+
+impl PlayerSlots {
+    /// Marks the slots as changed without writing one (the selected hotbar slot moved).
+    #[inline]
+    pub fn touch(&mut self) {
+        self.touched = true;
+    }
+
+    /// Whether a mutable access happened since the last call; clears the flag.
+    #[inline]
+    pub fn take_touched(&mut self) -> bool {
+        std::mem::replace(&mut self.touched, false)
+    }
+}
+
+impl Clone for PlayerSlots {
+    fn clone(&self) -> PlayerSlots {
+        PlayerSlots {
+            slots: self.slots.clone(),
+            touched: true,
+        }
+    }
+}
+
+impl PartialEq for PlayerSlots {
+    /// The slots (the flag is not part of the contents).
+    fn eq(&self, other: &PlayerSlots) -> bool {
+        self.slots == other.slots
+    }
+}
+
+impl std::ops::Deref for PlayerSlots {
+    type Target = [Option<Stack>; 41];
+    #[inline]
+    fn deref(&self) -> &[Option<Stack>; 41] {
+        &self.slots
+    }
+}
+
+impl std::ops::DerefMut for PlayerSlots {
+    #[inline]
+    fn deref_mut(&mut self) -> &mut [Option<Stack>; 41] {
+        self.touched = true;
+        &mut self.slots
+    }
+}
+
 /// Everything a click can change.
 #[derive(Debug, Clone)]
 pub(crate) struct Model {
     /// `PlayerInventory` by vanilla index: 0..9 hotbar, 9..36 main, 36..40 armor (feet, legs,
     /// chest, head), 40 offhand (1.12 / 1.16.5).
-    pub player: [Option<Stack>; 41],
+    pub player: PlayerSlots,
     /// Window 0's 2×2 crafting grid.
     pub craft: [Option<Stack>; 4],
     /// Window 0's crafting result.
@@ -100,7 +166,7 @@ pub(crate) struct CraftMemo {
 impl Default for Model {
     fn default() -> Model {
         Model {
-            player: std::array::from_fn(|_| None),
+            player: PlayerSlots::default(),
             craft: Default::default(),
             craft_result: None,
             craft_result_known: true,

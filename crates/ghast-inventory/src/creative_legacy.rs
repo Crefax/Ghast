@@ -644,6 +644,8 @@ impl Inventory {
 
     fn pick_1_8(&mut self, item: i32, data: i16, has_data: bool) {
         let creative = self.m.creative;
+        // the selected slot may move below (while `p` borrows the slots)
+        self.m.player.touch();
         let p = &self.m.player;
         let with = |id: i32, d: Option<i16>| {
             (0..36).find(|&i| {
@@ -696,6 +698,7 @@ impl Inventory {
         let i = (0..36).find(|&i| self.m.player[i].as_ref().is_some_and(same));
         if let Some(i) = i.filter(|&i| i < 9) {
             self.m.selected = i as u8;
+            self.m.player.touch();
             return Ok(());
         }
         if !self.m.creative {
@@ -719,6 +722,7 @@ impl Inventory {
             })
             .unwrap_or(start);
         self.m.selected = best as u8;
+        self.m.player.touch();
         match i {
             None => {
                 if self.m.player[best].is_some()
