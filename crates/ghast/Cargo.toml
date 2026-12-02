@@ -127,5 +127,9 @@ required-features = ["ext", "pathfinder"]
 name = "ride"
 required-features = ["ext"]
 
+[[example]]
+name = "hud"
+required-features = ["ext"]
+
 [package.metadata.docs.rs]
 all-features = true
