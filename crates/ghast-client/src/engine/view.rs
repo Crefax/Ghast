@@ -2,6 +2,115 @@
 
 use super::*;
 
+/// The getters [`TickContext`] and [`TickView`] share word for word, docs included: each name
+/// expands to that method (both types hold `core: &Core` and `world`, a [`WorldView`]).
+macro_rules! shared_getters {
+    ($($name:ident),+ $(,)?) => {
+        $(shared_getters!(@ $name);)+
+    };
+    (@ piston_uncertain) => {
+        /// Moving pistons ran into a case the physics model does not cover in the last tick (its
+        /// packets and its movement step): 1.8 moving stairs, slabs, fences, walls, panes,
+        /// trapdoors or iron bars next to the player (their moving box comes from bounds the model
+        /// does not track); 1.8 a moving head's push whose outcome depends on the head plate a
+        /// crosshair ray may have left on ticks the engine did not trace it (it traces the ray while
+        /// blocks move or piston heads are within reach); 1.8 moving heads, slabs, stairs, fences,
+        /// panes and trapdoors whose box comes from shared bounds another entity's client-side move
+        /// or ray may have changed (items, orbs, projectiles, falling blocks, TNT, boats the player
+        /// has boarded: without entity tracking, or with a tracker started after the join, the
+        /// engine cannot rule them out, so it always assumes one); 1.8
+        /// a push that meets a boat, a minecart,
+        /// TNT, an end crystal, a fireball, a falling block, a rider or a ridden entity (with entity
+        /// tracking the engine moves its copies of players, mobs and armor stands, which the
+        /// crosshair then picks where vanilla draws them); 1.12.2 a piston touching an entity that
+        /// rides or carries another or one of those solid objects; 1.16.5 one touching the boat the
+        /// player just left; 1.16.5 a client shape update of a kind the model does not cover
+        /// (redstone wire, vines, fire, bamboo, bells, note blocks, tripwire, kelp and nether vine
+        /// stems, bubble columns next to a piston's writes); 26.1 / 26.2 a client shape update of a
+        /// kind the model does not cover (doors, beds, chests, redstone wire, vines, fire, note
+        /// blocks, ... next to a piston's writes), a piston next to a rider or a ridden entity or
+        /// the boat the player left, moving blocks while the player rides. The
+        /// simulation goes on with the model's result, so the pose may differ from vanilla's until
+        /// the server corrects it. `false` while nothing moves. Not flagged: on 1.8 the player's own
+        /// collision with a moving head whose box comes from a head plate a ray left on a tick the
+        /// engine did not trace.
+        #[must_use]
+        pub fn piston_uncertain(&self) -> bool {
+            self.world.piston_uncertain()
+        }
+    };
+    (@ entity_id) => {
+        /// Our entity id.
+        #[must_use]
+        pub fn entity_id(&self) -> i32 {
+            self.core.entity_id
+        }
+    };
+    (@ health) => {
+        /// Health, food, saturation and absorption.
+        #[must_use]
+        pub fn health(&self) -> Health {
+            self.core.health
+        }
+    };
+    (@ effects) => {
+        /// Our active status effects (from `entity_effect` / `remove_entity_effect`, without
+        /// entity tracking), with their durations and the tick each arrived; a new player entity
+        /// (join, respawn) has none. [`crate::common::ActiveEffect::remaining`] counts down like
+        /// the vanilla client. Changes: [`TickEvents::effects`].
+        #[must_use]
+        pub fn effects(&self) -> &[crate::common::ActiveEffect] {
+            &self.core.active_effects
+        }
+    };
+    (@ spawn_position) => {
+        /// The world's spawn point from the server's last `spawn_position` (`None` before one).
+        #[must_use]
+        pub fn spawn_position(&self) -> Option<&crate::common::SpawnPoint> {
+            self.core.spawn_point.as_ref()
+        }
+    };
+    (@ teams) => {
+        /// The scoreboard teams (only with [`Interests::TEAMS`]; `None` without it).
+        #[must_use]
+        pub fn teams(&self) -> Option<&crate::teams::Teams> {
+            self.core.teams.as_deref()
+        }
+    };
+    (@ hud) => {
+        /// What the HUD shows now: boss bars, title, subtitle, action bar, the tab list's header
+        /// and footer (only with [`Interests::HUD`]; `None` without it). See [`crate::hud`].
+        #[must_use]
+        pub fn hud(&self) -> Option<&crate::hud::Hud> {
+            self.core.hud.as_deref()
+        }
+    };
+    (@ last_hurt_tick) => {
+        /// The tick (as [`TickContext::tick`]) in which the behaviour first saw our last hurt
+        /// ([`TickEvents::hurt`]); `None` before one and for a new player entity.
+        #[must_use]
+        pub fn last_hurt_tick(&self) -> Option<u64> {
+            self.core.last_hurt
+        }
+    };
+    (@ world_time) => {
+        /// The world's time: game time and the dimension's time of day (`update_time`, counted on
+        /// between the server's updates); `None` before the first update.
+        #[must_use]
+        pub fn world_time(&self) -> Option<crate::common::WorldTime> {
+            self.core.clocks.world_time(self.core.day_clock)
+        }
+    };
+    (@ game_mode) => {
+        /// Game mode.
+        #[must_use]
+        pub fn game_mode(&self) -> GameMode {
+            self.core.game_mode
+        }
+    };
+}
+pub(super) use shared_getters;
+
 /// A read-only view after the movement step ([`Behavior::after_tick`]).
 pub struct TickView<'a> {
     pub(super) core: &'a Core,
@@ -55,35 +164,7 @@ impl TickView<'_> {
         self.world.collisions().1
     }
 
-    /// Moving pistons ran into a case the physics model does not cover in the last tick (its
-    /// packets and its movement step): 1.8 moving stairs, slabs, fences, walls, panes,
-    /// trapdoors or iron bars next to the player (their moving box comes from bounds the model
-    /// does not track); 1.8 a moving head's push whose outcome depends on the head plate a
-    /// crosshair ray may have left on ticks the engine did not trace it (it traces the ray while
-    /// blocks move or piston heads are within reach); 1.8 moving heads, slabs, stairs, fences,
-    /// panes and trapdoors whose box comes from shared bounds another entity's client-side move
-    /// or ray may have changed (items, orbs, projectiles, falling blocks, TNT, boats the player
-    /// has boarded: without entity tracking, or with a tracker started after the join, the
-    /// engine cannot rule them out, so it always assumes one); 1.8
-    /// a push that meets a boat, a minecart,
-    /// TNT, an end crystal, a fireball, a falling block, a rider or a ridden entity (with entity
-    /// tracking the engine moves its copies of players, mobs and armor stands, which the
-    /// crosshair then picks where vanilla draws them); 1.12.2 a piston touching an entity that
-    /// rides or carries another or one of those solid objects; 1.16.5 one touching the boat the
-    /// player just left; 1.16.5 a client shape update of a kind the model does not cover
-    /// (redstone wire, vines, fire, bamboo, bells, note blocks, tripwire, kelp and nether vine
-    /// stems, bubble columns next to a piston's writes); 26.1 / 26.2 a client shape update of a
-    /// kind the model does not cover (doors, beds, chests, redstone wire, vines, fire, note
-    /// blocks, ... next to a piston's writes), a piston next to a rider or a ridden entity or
-    /// the boat the player left, moving blocks while the player rides. The
-    /// simulation goes on with the model's result, so the pose may differ from vanilla's until
-    /// the server corrects it. `false` while nothing moves. Not flagged: on 1.8 the player's own
-    /// collision with a moving head whose box comes from a head plate a ray left on a tick the
-    /// engine did not trace.
-    #[must_use]
-    pub fn piston_uncertain(&self) -> bool {
-        self.world.piston_uncertain()
-    }
+    shared_getters!(piston_uncertain);
 
     /// The world.
     #[must_use]
@@ -109,65 +190,17 @@ impl TickView<'_> {
         &self.core.current
     }
 
-    /// Our entity id.
-    #[must_use]
-    pub fn entity_id(&self) -> i32 {
-        self.core.entity_id
-    }
-
-    /// Health, food, saturation and absorption.
-    #[must_use]
-    pub fn health(&self) -> Health {
-        self.core.health
-    }
-
-    /// Our active status effects (from `entity_effect` / `remove_entity_effect`, without
-    /// entity tracking), with their durations and the tick each arrived; a new player entity
-    /// (join, respawn) has none. [`crate::common::ActiveEffect::remaining`] counts down like
-    /// the vanilla client. Changes: [`TickEvents::effects`].
-    #[must_use]
-    pub fn effects(&self) -> &[crate::common::ActiveEffect] {
-        &self.core.active_effects
-    }
-
-    /// The world's spawn point from the server's last `spawn_position` (`None` before one).
-    #[must_use]
-    pub fn spawn_position(&self) -> Option<&crate::common::SpawnPoint> {
-        self.core.spawn_point.as_ref()
-    }
-
-    /// The scoreboard teams (only with [`Interests::TEAMS`]; `None` without it).
-    #[must_use]
-    pub fn teams(&self) -> Option<&crate::teams::Teams> {
-        self.core.teams.as_deref()
-    }
-
-    /// What the HUD shows now: boss bars, title, subtitle, action bar, the tab list's header
-    /// and footer (only with [`Interests::HUD`]; `None` without it). See [`crate::hud`].
-    #[must_use]
-    pub fn hud(&self) -> Option<&crate::hud::Hud> {
-        self.core.hud.as_deref()
-    }
-
-    /// The tick (as [`TickContext::tick`]) in which the behaviour first saw our last hurt
-    /// ([`TickEvents::hurt`]); `None` before one and for a new player entity.
-    #[must_use]
-    pub fn last_hurt_tick(&self) -> Option<u64> {
-        self.core.last_hurt
-    }
-
-    /// The world's time: game time and the dimension's time of day (`update_time`, counted on
-    /// between the server's updates); `None` before the first update.
-    #[must_use]
-    pub fn world_time(&self) -> Option<crate::common::WorldTime> {
-        self.core.clocks.world_time(self.core.day_clock)
-    }
-
-    /// Game mode.
-    #[must_use]
-    pub fn game_mode(&self) -> GameMode {
-        self.core.game_mode
-    }
+    shared_getters!(
+        entity_id,
+        health,
+        effects,
+        spawn_position,
+        teams,
+        hud,
+        last_hurt_tick,
+        world_time,
+        game_mode
+    );
 
     /// The selected hotbar slot.
     #[must_use]
