@@ -46,6 +46,8 @@ codegen and gives the same results:
 ```sh
 cargo test --profile replay -p ghast-physics --features oracle-cache --test fuzz_cache -- --nocapture
 GHAST_FUZZ=$PWD/oracle/cache/1.8.9/fuzz cargo test --profile replay -p ghast-physics --features oracle-cache --test fuzz_cache
+# at most 2 files at once (default: one worker per available core)
+GHAST_FUZZ_THREADS=2 cargo test --profile replay -p ghast-physics --features oracle-cache --test fuzz_cache
 cargo test --profile replay -p ghast-client --lib -- --ignored riptide_cache_1_16_5
 ```
 

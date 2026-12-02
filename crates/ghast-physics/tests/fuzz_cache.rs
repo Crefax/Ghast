@@ -1,6 +1,7 @@
 //! Large-fuzz replay: every `*.jsonl.gz` in `oracle/cache/1.8.9/fuzz/`, `oracle/cache/1.8.9/fuzz-edges/`, `oracle/cache/1.8.9/fuzz-void/`, `oracle/cache/1.8.9/fuzz-boats/`, `oracle/cache/1.8.9/fuzz-minecarts/`, `oracle/cache/1.8.9/fuzz-mounts/`, `oracle/cache/1.8.9/fuzz-mount-boards/`, `oracle/cache/1.8.9/fuzz-pistons/`,
 //! `oracle/cache/1.16.5/fuzz{,-edges,-extras,-entities,-nether,-riptide,-elytra,-boats,-boat-seats,-minecarts,-mounts,-mount-boards,-pistons}/`, `oracle/cache/1.12.2/fuzz{,-edges,-extras,-entities,-elytra,-boats,-boat-seats,-minecarts,-pistons}/`, the 26.1, 26.2 and 26.3 directories (or the file / directory in `GHAST_FUZZ`) produced by
-//! `oracle/run.sh fuzz`, compared bit for bit. The version is taken from the path.
+//! `oracle/run.sh fuzz`, compared bit for bit. The version is taken from the path. The files
+//! run on at most `GHAST_FUZZ_THREADS` worker threads (default: the available parallelism).
 //!
 //! Not here: the 1.12.2 living-mount cache (`oracle/cache/1.12.2/fuzz-mounts/`) has its own
 //! replay, `mounts_cache_1_12_2` in `tests/mounts_1_12_2.rs`; `GHAST_FUZZ` pointed at it panics
@@ -223,6 +224,52 @@ fn replay_any(path: &std::path::Path) -> Summary {
     panic!("{name}: its version feature is off")
 }
 
+/// Worker threads for the replay: `GHAST_FUZZ_THREADS` (at least 1), by default the available
+/// parallelism, never more than there are files.
+fn worker_count(files: usize) -> usize {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    let wanted = match std::env::var("GHAST_FUZZ_THREADS") {
+        Ok(s) => s
+            .trim()
+            .parse::<usize>()
+            .unwrap_or_else(|_| panic!("GHAST_FUZZ_THREADS={s:?} is not a number"))
+            .max(1),
+        Err(_) => cores,
+    };
+    wanted.min(files).max(1)
+}
+
+/// Replays every file on a bounded pool of workers that take the next file from a shared index
+/// (each file is still streamed case by case); the results come back in the files' order.
+fn replay_all(files: &[PathBuf]) -> Vec<(PathBuf, Summary)> {
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    let next = AtomicUsize::new(0);
+    let workers = worker_count(files.len());
+    let mut done: Vec<(usize, Summary)> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..workers)
+            .map(|_| {
+                s.spawn(|| {
+                    let mut out = Vec::new();
+                    loop {
+                        let i = next.fetch_add(1, Ordering::Relaxed);
+                        let Some(f) = files.get(i) else { break };
+                        out.push((i, replay_any(f)));
+                    }
+                    out
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .flat_map(|h| h.join().unwrap())
+            .collect()
+    });
+    done.sort_by_key(|(i, _)| *i);
+    done.into_iter()
+        .map(|(i, s)| (files[i].clone(), s))
+        .collect()
+}
+
 #[test]
 fn oracle_fuzz_cache() {
     let files = inputs();
@@ -230,13 +277,7 @@ fn oracle_fuzz_cache() {
         !files.is_empty(),
         "no fuzz files; run oracle/run.sh fuzz first"
     );
-    let results: Vec<(PathBuf, Summary)> = std::thread::scope(|s| {
-        let handles: Vec<_> = files
-            .iter()
-            .map(|f| s.spawn(move || (f.clone(), replay_any(f))))
-            .collect();
-        handles.into_iter().map(|h| h.join().unwrap()).collect()
-    });
+    let results = replay_all(&files);
     let (mut cases, mut ticks, mut failed) = (0, 0, 0);
     let mut by_field: BTreeMap<String, usize> = BTreeMap::new();
     for (path, s) in &results {
