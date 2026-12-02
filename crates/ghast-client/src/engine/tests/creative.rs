@@ -304,6 +304,6 @@ fn creative_screen_swings_and_pick_on_1_16_5() {
     );
 }
 
-/// The legacy right clicks on blocks through the engine (`engine_tests_place_legacy.rs`).
-#[path = "engine_tests_place_legacy.rs"]
+/// The legacy right clicks on blocks through the engine (`place_legacy.rs`).
+#[path = "place_legacy.rs"]
 mod place_legacy;

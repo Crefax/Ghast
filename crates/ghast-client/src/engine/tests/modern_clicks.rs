@@ -5,7 +5,7 @@
 //! click on the entity. Every packet of the click the engine sends, encoded by the version's
 //! wire layer, must equal the real client's (names and bytes), and both hands must hold what
 //! the real client's hands hold after it. Mounted once per modern version with that version's
-//! modules as `super::*` (as `engine_modern_tests.rs`).
+//! modules as `super::*` (as `modern.rs`).
 
 #![allow(clippy::too_many_lines)]
 

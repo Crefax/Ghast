@@ -1,5 +1,5 @@
 //! The engine replays of the 26.3 oracle goldens (`tests/golden/26.3/`): the shared replays
-//! (`engine_modern_tests.rs`) with the 26.3 modules.
+//! (`modern.rs`) with the 26.3 modules.
 
 pub(super) use super::tests::*;
 pub(super) use super::*;
@@ -24,15 +24,15 @@ pub(super) fn enchantments_patch(body: &[u8]) -> ghast_protocol::types::slot::v7
 }
 
 #[allow(clippy::duplicate_mod)]
-#[path = "engine_modern_tests.rs"]
+#[path = "modern.rs"]
 mod replays;
 
 #[allow(clippy::duplicate_mod)]
-#[path = "engine_modern_tests_dig.rs"]
+#[path = "modern_dig.rs"]
 mod held_dig;
 
 #[allow(clippy::duplicate_mod)]
-#[path = "engine_modern_tests_clicks.rs"]
+#[path = "modern_clicks.rs"]
 mod entity_clicks;
 
 /// The idle slime and bed drops of the 26.3 lab (6 – 30 blocks, the bounce tail to its end,

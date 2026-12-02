@@ -583,7 +583,7 @@ mod v1_12 {
                 ticks.push(t);
             }
             let setup = &sc["setup"];
-            // Cases with other entities: `engine_tests_1_12.rs` (with entity tracking).
+            // Cases with other entities: `v1_12.rs` (with entity tracking).
             if setup
                 .get("entities")
                 .is_some_and(|e| !e.as_array().unwrap().is_empty())
@@ -958,7 +958,7 @@ mod v1_16 {
                 ticks.push(t);
             }
             let setup = &sc["setup"];
-            // Cases with other entities: `engine_tests_1_16_5.rs` (with entity tracking).
+            // Cases with other entities: `v1_16_5.rs` (with entity tracking).
             if setup["ext"]["entities"]
                 .as_array()
                 .is_some_and(|e| !e.is_empty())

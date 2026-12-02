@@ -1,5 +1,5 @@
 //! The engine replays of the 26.1 oracle goldens (`tests/golden/26.1/`): the shared replays
-//! (`engine_modern_tests.rs`) with the 26.1 modules.
+//! (`modern.rs`) with the 26.1 modules.
 
 pub(super) use super::tests::*;
 pub(super) use super::*;
@@ -26,13 +26,13 @@ pub(super) fn enchantments_patch(body: &[u8]) -> ghast_protocol::types::slot::v7
 }
 
 #[allow(clippy::duplicate_mod)]
-#[path = "engine_modern_tests.rs"]
+#[path = "modern.rs"]
 mod replays;
 
 #[allow(clippy::duplicate_mod)]
-#[path = "engine_modern_tests_dig.rs"]
+#[path = "modern_dig.rs"]
 mod held_dig;
 
 #[allow(clippy::duplicate_mod)]
-#[path = "engine_modern_tests_clicks.rs"]
+#[path = "modern_clicks.rs"]
 mod entity_clicks;

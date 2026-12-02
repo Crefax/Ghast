@@ -74,6 +74,7 @@ mod engine;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
+#[path = "engine/tests/bench.rs"]
 mod engine_bench;
 mod error;
 pub mod hands;

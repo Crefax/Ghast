@@ -1,6 +1,6 @@
 //! The engine replays of a modern version's oracle goldens (`tests/golden/<version>/`): joins,
 //! teleports, elytra, riptide, entities, the border, the nether, boats, minecarts, item use and the
-//! entity pick, through the whole engine. Mounted once per modern version by `engine.rs` with
+//! entity pick, through the whole engine. Mounted once per modern version by `v26_*.rs` with
 //! that version's modules (`proto`, `inv`, `data`, `golden`), `ModernSim`, `Marker`, `Wire`,
 //! `GAME`, `INVENTORY` and `GOLDEN` as `super::*`.
 

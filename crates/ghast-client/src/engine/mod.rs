@@ -165,7 +165,6 @@ impl<B: Behavior + ?Sized> Behavior for Box<B> {
     }
 }
 
-#[path = "engine_creative.rs"]
 mod creative;
 
 /// Why [`TickContext::click`] (or opening / closing a window) sent nothing.
@@ -4802,7 +4801,7 @@ macro_rules! modern_entity_type {
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_26_1.rs"]
+#[path = "tests/v26_1.rs"]
 mod tests_26_1;
 
 #[cfg(all(
@@ -4813,7 +4812,7 @@ mod tests_26_1;
     feature = "v26_1",
     feature = "v26_2"
 ))]
-#[path = "engine_tests_26_2.rs"]
+#[path = "tests/v26_2.rs"]
 mod tests_26_2;
 
 /// The 26.3 engine replays (`engine_tests_26_3.rs`).
@@ -4825,7 +4824,7 @@ mod tests_26_2;
     feature = "v26_1",
     feature = "v26_3"
 ))]
-#[path = "engine_tests_26_3.rs"]
+#[path = "tests/v26_3.rs"]
 mod tests_26_3;
 
 /// Resource packs and the drop / swap actions on 1.8 – 1.16 (`engine_tests_actions.rs`).
@@ -4836,7 +4835,7 @@ mod tests_26_3;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_actions.rs"]
+#[path = "tests/actions.rs"]
 mod tests_actions;
 
 /// Attacks' effect on the player, our flags byte, released keys (`engine_tests_combat.rs`).
@@ -4848,7 +4847,7 @@ mod tests_actions;
     feature = "v26_1",
     feature = "v26_2"
 ))]
-#[path = "engine_tests_combat.rs"]
+#[path = "tests/combat.rs"]
 mod tests_combat;
 
 /// The client view of other entities: drawn-box picks, entity events, clocks
@@ -4861,7 +4860,7 @@ mod tests_combat;
     feature = "v26_1",
     feature = "v26_2"
 ))]
-#[path = "engine_tests_entities.rs"]
+#[path = "tests/entities.rs"]
 mod tests_entities;
 
 /// The HUD and tab completion on every version (`engine_tests_hud.rs`).
@@ -4873,7 +4872,7 @@ mod tests_entities;
     feature = "v26_1",
     feature = "v26_2"
 ))]
-#[path = "engine_tests_hud.rs"]
+#[path = "tests/hud.rs"]
 mod tests_hud;
 
 /// The player's own effects, absorption, spawn point, hurts and death (`engine_tests_self.rs`).
@@ -4885,7 +4884,7 @@ mod tests_hud;
     feature = "v26_1",
     feature = "v26_2"
 ))]
-#[path = "engine_tests_self.rs"]
+#[path = "tests/self.rs"]
 mod tests_self;
 
 /// Armor equips, item use events, click checks, resync signal, press preview
@@ -4898,7 +4897,7 @@ mod tests_self;
     feature = "v26_1",
     feature = "v26_2"
 ))]
-#[path = "engine_tests_hands.rs"]
+#[path = "tests/hands.rs"]
 mod tests_hands;
 
 /// The legacy attack and item-use goldens through the engine (`engine_tests_combat_legacy.rs`).
@@ -4909,32 +4908,32 @@ mod tests_hands;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_combat_legacy.rs"]
+#[path = "tests/combat_legacy.rs"]
 mod tests_combat_legacy;
 
 /// The legacy creative mode actions through the engine (`engine_tests_creative.rs`).
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
-#[path = "engine_tests_creative.rs"]
+#[path = "tests/creative.rs"]
 mod tests_creative;
 
 /// The 1.8.9 piston goldens through the engine (`engine_tests_pistons_1_8.rs`).
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
-#[path = "engine_tests_pistons_1_8.rs"]
+#[path = "tests/pistons_1_8.rs"]
 mod tests_pistons_1_8;
 
 /// Mount screen rules read off the tracked entity (`engine_tests_mounts.rs`).
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
-#[path = "engine_tests_mounts.rs"]
+#[path = "tests/mounts.rs"]
 mod tests_mounts;
 
 /// The world's time on the legacy versions (`engine_tests_time.rs`).
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
-#[path = "engine_tests_time.rs"]
+#[path = "tests/time.rs"]
 mod tests_time;
 
 /// The legacy special menus through the open-window path (`engine_tests_menus.rs`).
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
-#[path = "engine_tests_menus.rs"]
+#[path = "tests/menus.rs"]
 mod tests_menus;
 
 /// `Client::record` on every version (`engine_tests_record.rs`).
@@ -4945,7 +4944,7 @@ mod tests_menus;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_record.rs"]
+#[path = "tests/record.rs"]
 mod tests_record;
 
 /// The engine replay of the 1.12.2 entity goldens (`engine_tests_1_12.rs`).
@@ -4956,7 +4955,7 @@ mod tests_record;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_1_12.rs"]
+#[path = "tests/v1_12.rs"]
 mod tests_1_12;
 
 /// The engine replay of the 1.12.2 living mount goldens (`engine_tests_mounts_1_12.rs`).
@@ -4967,7 +4966,7 @@ mod tests_1_12;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_mounts_1_12.rs"]
+#[path = "tests/mounts_1_12.rs"]
 mod tests_mounts_1_12;
 
 /// The engine replay of the 1.8.9 boat goldens (`engine_tests_1_8.rs`).
@@ -4978,7 +4977,7 @@ mod tests_mounts_1_12;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_1_8.rs"]
+#[path = "tests/v1_8.rs"]
 mod tests_1_8;
 
 /// The engine replay of the 1.8.9 living mount goldens (`engine_tests_mounts_1_8.rs`).
@@ -4989,7 +4988,7 @@ mod tests_1_8;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_mounts_1_8.rs"]
+#[path = "tests/mounts_1_8.rs"]
 mod tests_mounts_1_8;
 
 /// The engine replay of the 1.16.5 entity goldens (`engine_tests_1_16_5.rs`).
@@ -5000,7 +4999,7 @@ mod tests_mounts_1_8;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_1_16_5.rs"]
+#[path = "tests/v1_16_5.rs"]
 mod tests_1_16_5;
 
 /// Block predictions and the server's answers (26.x acks, 1.16.5 dig answers).
@@ -5011,7 +5010,7 @@ mod tests_1_16_5;
     feature = "v1_16_5",
     feature = "v26_1"
 ))]
-#[path = "engine_tests_predict.rs"]
+#[path = "tests/predict.rs"]
 mod tests_predict;
 
 #[cfg(all(

@@ -5,7 +5,7 @@
 //! packets. Here the server packets take the client's route (sim, inventory, engine), the keys are
 //! the behaviour's, and every packet the engine sends in a tick, encoded by the version's wire
 //! layer, must equal the real client's (name order and body bytes). Mounted once per modern
-//! version with that version's modules as `super::*` (as `engine_modern_tests.rs`).
+//! version with that version's modules as `super::*` (as `modern.rs`).
 
 #![allow(clippy::too_many_lines)]
 

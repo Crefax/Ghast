@@ -1614,7 +1614,7 @@ mod placement_rollback {
 
 /// A right click whose ray starts inside the clicked block's outline (the eyes inside a block)
 /// writes `insideBlock` (vanilla `BlockHitResult.isInsideBlock`), on 26.x as on 1.16.5 (whose
-/// place oracle covers it, `engine_tests_place_legacy.rs`).
+/// place oracle covers it, `place_legacy.rs`).
 #[test]
 fn place_from_inside_a_block_writes_inside_block() {
     use ghast_protocol::frame::{FrameDecoder, FrameEncoder};
