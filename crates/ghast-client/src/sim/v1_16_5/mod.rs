@@ -10,7 +10,7 @@ mod blocks;
 mod elytra;
 mod entities;
 mod hooks;
-mod pistons;
+mod piston;
 mod records;
 mod vehicles;
 
