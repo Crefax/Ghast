@@ -182,13 +182,35 @@ impl TickContext<'_> {
         if self.core.dead || self.target_entity().is_none_or(|e| e.id != entity) {
             return false;
         }
+        let modern = self.core.opts.caps.combat_1_9;
+        self.with_hands(None, DigFactors::default(), |hands, io| {
+            if !modern {
+                io.out.push(Outbound::Swing);
+            }
+            hands.attack(entity, io);
+        });
+        if modern {
+            let c = &mut *self.core;
+            c.out.push(attack_swing(c.opts.caps));
+        }
+        true
+    }
+
+    /// Runs `run` on the hands with the I/O of a behaviour's world action ([`Self::attack`],
+    /// [`Self::dig`], [`Self::place`]): the block lookup, the version's right-click rules and
+    /// the player's state, without a crosshair, an entity or the off hand.
+    fn with_hands<R>(
+        &mut self,
+        held_stack: Option<ghast_inventory::Stack>,
+        factors: DigFactors,
+        run: impl FnOnce(&mut Hands, &mut HandsIo<'_>) -> R,
+    ) -> R {
         let world = self.world;
         let blocks = |x: i32, y: i32, z: i32| world.block_query(x, y, z);
         let blocked = |p: ghast_protocol::BlockPos, f: crate::common::Face, id: u16| {
             world.place_suppressed(p, f, id)
         };
         let c = &mut *self.core;
-        let modern = c.opts.caps.combat_1_9;
         let mut placed = false;
         // right clicks on blocks: the version's oracle-proven rules (`Sim::place_rules`)
         let rules = ClickRules {
@@ -206,13 +228,13 @@ impl TickContext<'_> {
             blocks: &blocks,
             target: None,
             held: self.held,
-            held_stack: None,
+            held_stack,
             inv_version: c.inv.version(),
             food: use_food_level(c),
             off_held: None,
             off_stack: None,
             entity: None,
-            factors: DigFactors::default(),
+            factors,
             sneaking: c.pose.sneaking,
             out: &mut c.out,
             broken: &mut c.broken_now,
@@ -224,14 +246,7 @@ impl TickContext<'_> {
             place_blocked: &blocked,
             rules: &rules,
         };
-        if !modern {
-            io.out.push(Outbound::Swing);
-        }
-        c.hands.attack(entity, &mut io);
-        if modern {
-            c.out.push(attack_swing(c.opts.caps));
-        }
-        true
+        run(&mut c.hands, &mut io)
     }
 
     /// 1.16 attack strength 0 … 1 for an attack speed (4.0 for an empty hand, swords 1.6,
@@ -406,54 +421,19 @@ impl TickContext<'_> {
         {
             return false;
         }
-        let world = self.world;
-        let blocks = |x: i32, y: i32, z: i32| world.block_query(x, y, z);
-        let blocked = |p: ghast_protocol::BlockPos, f: crate::common::Face, id: u16| {
-            world.place_suppressed(p, f, id)
+        let c = &*self.core;
+        let held_stack = c.inv.held().cloned();
+        let factors = DigFactors {
+            on_ground: c.pose.on_ground,
+            in_water: false,
+            aqua_affinity: c.aqua_affinity,
+            haste: c.effects.get(&3).map_or(0, |a| (*a as u8).wrapping_add(1)),
+            fatigue: c.effects.get(&4).map_or(0, |a| (*a as u8).wrapping_add(1)),
         };
+        self.with_hands(held_stack, factors, |hands, io| {
+            hands.click_block(pos, face, io);
+        });
         let c = &mut *self.core;
-        let mut placed = false;
-        // right clicks on blocks: the version's oracle-proven rules (`Sim::place_rules`)
-        let rules = ClickRules {
-            sim: world,
-            inv: &c.inv,
-            sneaking: c.pose.sneaking,
-            game_mode: c.game_mode,
-            yaw: c.pose.yaw,
-            pitch: c.pose.pitch,
-            eyes: Vec3::new(0.0, 0.0, 0.0),
-            food: use_food_level(c),
-            creative: c.abilities.creative_mode(),
-        };
-        let mut io = HandsIo {
-            blocks: &blocks,
-            target: None,
-            held: self.held,
-            held_stack: c.inv.held().cloned(),
-            inv_version: c.inv.version(),
-            food: use_food_level(c),
-            off_held: None,
-            off_stack: None,
-            entity: None,
-            factors: DigFactors {
-                on_ground: c.pose.on_ground,
-                in_water: false,
-                aqua_affinity: c.aqua_affinity,
-                haste: c.effects.get(&3).map_or(0, |a| (*a as u8).wrapping_add(1)),
-                fatigue: c.effects.get(&4).map_or(0, |a| (*a as u8).wrapping_add(1)),
-            },
-            sneaking: c.pose.sneaking,
-            out: &mut c.out,
-            broken: &mut c.broken_now,
-            placed: &mut placed,
-            spectator: c.game_mode == GameMode::Spectator,
-            caps: c.opts.caps,
-            creative: c.game_mode == GameMode::Creative,
-            creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
-            place_blocked: &blocked,
-            rules: &rules,
-        };
-        c.hands.click_block(pos, face, &mut io);
         c.out.push(attack_swing(c.opts.caps));
         true
     }
@@ -482,50 +462,12 @@ impl TickContext<'_> {
         let Some(b) = world.block_query(support.x, support.y, support.z) else {
             return false;
         };
-        let blocks = |x: i32, y: i32, z: i32| world.block_query(x, y, z);
-        let blocked = |p: ghast_protocol::BlockPos, f: crate::common::Face, id: u16| {
-            world.place_suppressed(p, f, id)
-        };
+        let first = self.core.out.len();
+        let held_stack = self.core.inv.held().cloned();
+        self.with_hands(held_stack, DigFactors::default(), |hands, io| {
+            hands.right_click_block(BlockHit { hit, ..t }, &b, io);
+        });
         let c = &mut *self.core;
-        let mut placed = false;
-        let first = c.out.len();
-        // right clicks on blocks: the version's oracle-proven rules (`Sim::place_rules`)
-        let rules = ClickRules {
-            sim: world,
-            inv: &c.inv,
-            sneaking: c.pose.sneaking,
-            game_mode: c.game_mode,
-            yaw: c.pose.yaw,
-            pitch: c.pose.pitch,
-            eyes: Vec3::new(0.0, 0.0, 0.0),
-            food: use_food_level(c),
-            creative: c.abilities.creative_mode(),
-        };
-        let mut io = HandsIo {
-            blocks: &blocks,
-            target: None,
-            held: self.held,
-            held_stack: c.inv.held().cloned(),
-            inv_version: c.inv.version(),
-            food: use_food_level(c),
-            off_held: None,
-            off_stack: None,
-            entity: None,
-            factors: DigFactors::default(),
-            sneaking: c.pose.sneaking,
-            out: &mut c.out,
-            broken: &mut c.broken_now,
-            placed: &mut placed,
-            spectator: c.game_mode == GameMode::Spectator,
-            caps: c.opts.caps,
-            creative: c.game_mode == GameMode::Creative,
-            creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
-            place_blocked: &blocked,
-            rules: &rules,
-        };
-        c.hands
-            .right_click_block(BlockHit { hit, ..t }, &b, &mut io);
-        let _ = placed;
         if c.out.len() == first {
             // 1.8.9 / 1.12.2: the vanilla client would write no block packet (the block item
             // cannot go there): nothing is sent.
