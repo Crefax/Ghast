@@ -229,8 +229,8 @@ once; its sitting box, the seat that follows the sitting animation. `mounts_stee
 hand + 2 fuzz cases, 1,423 ticks) and `mounts_camel.jsonl.gz` (10 hand + 4 fuzz cases, 1,381
 ticks), with `mounts-steer-fuzz` / `mounts-camel-fuzz` seed 2 in `fuzz-mounts-steer/` and
 `fuzz-mounts-camel/` (200,000 ticks each) on each of 26.1, 26.2 and 26.3, 0 diffs. Not modelled
-there: baby pigs, striders and camels, a second camel passenger (the bot as the camel's back
-seat), an uncontrolled strider's walk animation from the server's moves (its seat bob).
+there: baby pigs, striders and camels (a second camel passenger, the bot as the camel's back
+seat, is covered by the passenger seats below), an uncontrolled strider's walk animation from the server's moves (its seat bob).
 
 The happy ghast (`HappyGhast`; `mount_fly.rs`): steered by its first passenger while it wears a
 harness (any item in its body slot) and the server does not keep it still (`STAYS_STILL`,
@@ -266,10 +266,14 @@ boarding (it does not tick while nobody steers). `mounts_seat.jsonl.gz` (6 hand 
 cases), `mounts_board.jsonl.gz` (8 cases) and `mounts-seat-fuzz` seed 2 (200,000 ticks) on
 each of 26.1, 26.2 and 26.3, 0 diffs.
 
-Not modelled: llamas and ravagers (not steered by players), baby mounts and a mount's `scale`
-attribute, the boarding turn to the horse's head rotation, the motion an unridden mount had at
-the boarding (it starts at rest, or with a teleport's motion while the player rode it behind
-someone). A mount the player steers while an interpolation runs (boarded or taken over while the
+A mount the client watched before the boarding starts from its client copy's state
+(`Mount::set_watched_state`, `Boat::set_watched_state`: its own motion, the server's last motion
+or teleport delta slowed on the ticks without an interpolation and cut under 0.003, pushed by
+the player, and the last position packet's ground flag; `mounts_wander.jsonl.gz`, through the
+engine). The player keeps its rotation at the boarding: the horse's turn of its rider runs on
+the server only (`mounts_board_yaw.jsonl.gz`). Not modelled: llamas and ravagers (not steered
+by players), baby mounts and a mount's `scale` attribute, an unridden strider in lava and fluid
+currents on an unridden mount (for the watched state). A mount the player steers while an interpolation runs (boarded or taken over while the
 server moved it, a teleport-entity of it) follows the tracker's step before the rider's travel
 (`follow_tracker` with `was`, the tracker kept on the client's moves) and sends the target in
 `vehicle_move` (`Mount::set_interpolation_target`): proven through the engine only
@@ -705,15 +709,20 @@ vanilla's hash order), depth strider, spectators, entity pushes and collisions (
 1.12.2, 1.16.5, 26.x), minecarts (26.x), gliding (elytra) and rockets (1.12.2, 1.16.5, 26.x),
 two boat passengers and boats the player does not control (1.12.2, 1.16.5: `Boat::set_seat`,
 `tests/golden/<v>/boats_seat.jsonl.gz`), dismount placements (1.8.9, 1.12.2, 1.16.5:
-`dismounts.jsonl.gz`).
+`dismounts.jsonl.gz`), living mounts on every version (sections above), boarding from the
+state of the client's copy of a watched mount (every version), other moving entities' own
+physics on 26.x (`modern::{projectile, drop, launch}`: projectiles, item entities, experience
+orbs, primed TNT, falling blocks; `tests/golden/<v>/projectiles.jsonl.gz`,
+`projectile_launch.jsonl.gz`).
 
 - 1.8.9: no client-side entity pushes (the 1.8 client leaves them to the server) and boats /
   minecarts are not solid for the player's move.
 - Riding a vehicle other than a boat, a minecart or a living mount (1.12.2, 1.16.5), or other
   than a boat, a minecart, a horse kind or a pig (1.8.9); bubble columns under a 1.16.5 boat;
   other entities near a 1.8.9 boat.
-- Sleeping (the pose exists, its movement is not simulated), portals / nausea, living mounts
-  (except the 1.8.9 horse kinds and pig and the 1.12.2 and 1.16.5 mounts).
+- Sleeping (the pose exists, its movement is not simulated), portals / nausea.
+- Other entities' own physics on 1.8.9 – 1.16.5 (projectiles, item entities and the rest; 26.x
+  has them), and which entity a projectile hits (the server's decision).
 - Server-side corrections are the client's job (teleports), not this crate's.
 - (Covered since 0.4.6.) Below y = −64 the client player keeps ticking on every version (vanilla hurts a living entity
   there instead of removing it, and the client player refuses the damage). 1.8.9 and 1.12.2

@@ -165,8 +165,10 @@ interactions and wind charges (`bounding_box()` is `None`), phantom size, puffer
 display interpolation durations. Equipment items carry id and count only (no components);
 item entity stacks keep their components (`v26_1::item_stack`).
 
-Not tracked yet (1.8 – 1.16): `update_attributes`, `entity_status` state (only an event), and the 1.16
-`entity_sound_effect` / `camera`.
+Not tracked yet by this crate (1.8 – 1.16): `update_attributes` (`ghast-client` reads the
+player's own attributes from it on every version, and on 1.12 / 1.16 a ridable mount's speed and
+jump strength), `entity_status` state (only an event), and the 1.16 `entity_sound_effect` /
+`camera`.
 
 **Found in passing:** minecraft-data (and so the generated `ghast_protocol::v1_8` `spawn_entity`)
 reads the object velocity when `objectData != 0`, while vanilla reads it only when `> 0`. This

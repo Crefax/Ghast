@@ -622,7 +622,9 @@ impl Mount {
     }
 
     /// The server's `set_passengers` put the player on this mount (`startRiding`): the standing
-    /// pose. (Vanilla also turns the player to the horse's previous head rotation; not modelled.)
+    /// pose. The player's rotation is kept: the horse's turn of its rider (`doPlayerRide`) runs on
+    /// the server only, and the client turns to the vehicle's yaw only for a boat
+    /// (`mounts_board_yaw.jsonl.gz`, replayed through the engine).
     pub fn board(&self, p: &mut PlayerState) {
         if p.pose != Pose::Standing {
             p.pose = Pose::Standing;
