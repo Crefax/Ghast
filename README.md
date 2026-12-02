@@ -85,8 +85,9 @@ let end = client.run(&mut Afk).await?;
 
 Other examples in `crates/ghast/examples/`: `chat`, `dig_place`, `use_item`, `attack`,
 `inventory_probe`, `movement_course`, `soak`, `goto` (`--features ext,pathfinder`: walks
-planned paths with the async helpers) and `ride` (`--features ext`: boards a mount, rides a
-course with a jump or a dash, gets off).
+planned paths with the async helpers), `ride` (`--features ext`: boards a mount, rides a
+course with a jump or a dash, gets off) and `hud` (`--features ext`: a tab completion, then
+every boss bar, title and action bar change).
 
 ## Running many bots
 
@@ -183,6 +184,7 @@ their own protocol number (the "1.12.2" and "1.16.5" columns below apply to them
 | bot screen in the browser, recordings and replays (`ghast-viewer`) | yes | not yet | not yet | live view (1.8.9 assets, look-alikes for newer blocks); recordings untested |
 | riding helpers (`ghast-ext`: `mount`, `dismount`, `ride_jump` / `dash`, `boost`; `lab/mounts.sh`) | horse, pig, boat lab-tested: 0 setbacks; one Grim Simulation flag (0.0046) after each dismount that puts the player above the ground (open) | horse, pig, boat lab-tested, 0 flags | horse, pig, strider, boat lab-tested, 0 flags | horse, pig, camel, happy ghast, nautilus, boat lab-tested, 0 flags; strider: Grim Simulation flags stepping from lava onto land and after the dismount (open) |
 | movement recording / trace replay (`Client::record`) | yes | yes | yes | yes |
+| HUD (`Interests::HUD`: boss bars, titles with the vanilla countdown, action bar, tab list header / footer) and tab completion | lab-tested (titles, tab completion; 1.8 has no boss bars and no action bar command) | lab-tested (titles, action bar, tab completion) | lab-tested (boss bars, titles, action bar, tab completion) | lab-tested on 26.3 (boss bars, titles, action bar, tab completion) |
 
 Planned: more versions from 1.8 up, family by family, each verified the same way. Not
 planned for now: a game client with its own window (`ghast-viewer` only draws the bot's view

@@ -6,6 +6,28 @@ Versioning: until 1.0, a **patch** release (0.y.Z) adds features and fixes witho
 public API; a **minor** release (0.Y.0) may break it and says how to migrate. 1.0 comes only when
 the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are met.
 
+## Unreleased
+
+### Added
+
+- The HUD on every version (`Interests::HUD`, off by default; `ghast_client::hud`):
+  `TickContext::hud` / `TickView::hud` (`Hud`: boss bars, title and subtitle with the vanilla
+  countdown and fade times, the action bar, the tab list's header and footer) and
+  `TickEvents::hud` (`HudEvent`, including the countdowns running out). Each version's client
+  rules are kept (subtitle before title, times for the next title, the 1.8 – 1.16.5 `clear`
+  and 1.8 / 1.12 `reset` quirks, empty headers, the 1.12 / 1.16.5 boss bar fog flag, the 26.x
+  reset at a reconfiguration). Boss bars are 1.9+ (`Capabilities::boss_bars`). Without the
+  interest the packets are dropped undecoded.
+- Tab completion on every version: `TickContext::tab_complete` / `tab_complete_with`
+  (`Outbound::TabComplete`, vanilla transaction ids on 1.13+) and the answers in
+  `TickEvents::tab_completions` (`TabCompletion`: request number, replaced range, matches
+  with 1.13+ tooltips; `Inbound::TabComplete`). New `Inbound` variants `BossBar`, `Title`,
+  `ActionBar`, `TabList`, `TabComplete`.
+- `ghast-ext`: `Bot::tab_complete(text).await`, `Bot::hud`, `Event::Hud`,
+  `Event::TabComplete`.
+- `hud` example (`--features ext`) and `lab/hud.sh` (26.3, 1.16.5, 1.12.2, 1.8.9 PASS, 0 Grim
+  flags).
+
 ## 0.5.2 — 2026-12-02
 
 ### Added
