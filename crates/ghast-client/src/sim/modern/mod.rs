@@ -12,6 +12,7 @@ use ghast_protocol::{BlockPos, RawPacket};
 
 use crate::common::{Abilities, AttributeUpdate, Controls, Outbound, Pose, Teleport, Vec3};
 use crate::hands::{BlockQuery, HeldItem};
+use crate::sim::shared::aabb;
 use crate::sim::*;
 
 // The topic files below are children of this module, so they are mounted once per modern
@@ -442,10 +443,6 @@ fn entity_box(e: &ghast_entity::Entity) -> Option<([f64; 3], [f64; 6])> {
         let (x, y, z) = (x.floor() + 0.5, (y + 0.5).floor(), z.floor() + 0.5);
         ([x, y, z], [x - 0.5, y, z - 0.5, x + 0.5, y + 1.0, z + 0.5])
     })
-}
-
-fn aabb(b: [f64; 6]) -> ghast_physics::math::Aabb {
-    ghast_physics::math::Aabb::new(b[0], b[1], b[2], b[3], b[4], b[5])
 }
 
 /// The entity packets the modern movement reads without entity tracking: the player's own

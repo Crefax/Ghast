@@ -3,24 +3,8 @@
 use super::*;
 
 /// 1.12.2 clientbound packets a recording reads ([`Sim12::record_vehicle_packet`]).
-pub(super) const RECORDED_VEHICLE_PACKETS_12: [i32; 13] = {
-    use ghast_protocol::v1_12_2::play::clientbound::id;
-    [
-        id::SPAWN_ENTITY_LIVING,
-        id::ENTITY_METADATA,
-        id::ENTITY_UPDATE_ATTRIBUTES,
-        id::ENTITY_VELOCITY,
-        id::REL_ENTITY_MOVE,
-        id::ENTITY_MOVE_LOOK,
-        id::ENTITY_LOOK,
-        id::ENTITY_TELEPORT,
-        id::ENTITY_HEAD_ROTATION,
-        id::ENTITY_EQUIPMENT,
-        id::ENTITY_DESTROY,
-        id::SET_PASSENGERS,
-        id::VEHICLE_MOVE,
-    ]
-};
+pub(super) const RECORDED_VEHICLE_PACKETS_12: [i32; 13] =
+    recorded_vehicle_packets!(ghast_protocol::v1_12_2);
 
 impl Sim12 {
     /// Recording: a clientbound packet of a living mount whose spawn the recording has (its

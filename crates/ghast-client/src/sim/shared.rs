@@ -105,3 +105,33 @@ macro_rules! sync_pose_fn {
         }
     };
 }
+
+/// The clientbound packets a ride recording reads (`record_vehicle_packet`), by the ids of the
+/// protocol module `$proto` (1.12.2 and 1.16.5 name them alike).
+#[cfg(any(feature = "v1_12_2", feature = "v1_16_5"))]
+macro_rules! recorded_vehicle_packets {
+    ($($proto:ident)::+) => {{
+        use $($proto)::+::play::clientbound::id;
+        [
+            id::SPAWN_ENTITY_LIVING,
+            id::ENTITY_METADATA,
+            id::ENTITY_UPDATE_ATTRIBUTES,
+            id::ENTITY_VELOCITY,
+            id::REL_ENTITY_MOVE,
+            id::ENTITY_MOVE_LOOK,
+            id::ENTITY_LOOK,
+            id::ENTITY_TELEPORT,
+            id::ENTITY_HEAD_ROTATION,
+            id::ENTITY_EQUIPMENT,
+            id::ENTITY_DESTROY,
+            id::SET_PASSENGERS,
+            id::VEHICLE_MOVE,
+        ]
+    }};
+}
+
+/// A `[min x, min y, min z, max x, max y, max z]` box as the physics' box.
+#[cfg(any(feature = "v1_16_5", ghast_modern))]
+pub(super) fn aabb(b: [f64; 6]) -> ghast_physics::math::Aabb {
+    ghast_physics::math::Aabb::new(b[0], b[1], b[2], b[3], b[4], b[5])
+}

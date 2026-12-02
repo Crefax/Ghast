@@ -5,6 +5,7 @@ use ghast_protocol::{BlockPos, RawPacket};
 use super::*;
 use crate::common::{Abilities, Controls, Outbound, Pose, Teleport, Vec3};
 use crate::hands::{BlockQuery, HeldItem};
+use crate::sim::shared::aabb;
 
 mod blocks;
 mod elytra;
@@ -681,10 +682,6 @@ fn entity_bits(e: &ghast_entity::Entity) -> u8 {
         }
         _ => 0,
     }
-}
-
-fn aabb(b: [f64; 6]) -> ghast_physics::math::Aabb {
-    ghast_physics::math::Aabb::new(b[0], b[1], b[2], b[3], b[4], b[5])
 }
 
 /// `true` when box `b` comes within `m` of the player's box on every axis.
