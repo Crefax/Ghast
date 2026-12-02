@@ -4,7 +4,7 @@ use bytes::Bytes;
 use ghast_protocol::nbt::RawNbt;
 use ghast_protocol::{DecodeError, Reader};
 
-use crate::entity::{Effect, Item};
+use crate::entity::{Effect, Entity, Item, MetaValue};
 use crate::store::{Entities, Event, PlayerInfo};
 
 pub(crate) type R<T> = Result<T, DecodeError>;
@@ -41,6 +41,37 @@ pub(crate) fn modern_item(s: ghast_protocol::types::slot::modern::Slot) -> Optio
 /// A string copied out of the packet.
 pub(crate) fn own_str(r: &mut Reader<'_>) -> R<Box<str>> {
     Ok(Box::from(&*r.read_string()?))
+}
+
+/// Three big-endian `i16` velocity components (1/8000 block per tick).
+#[inline]
+pub(crate) fn vel3(r: &mut Reader<'_>) -> R<[i16; 3]> {
+    Ok([r.read_i16()?, r.read_i16()?, r.read_i16()?])
+}
+
+/// A block position as `[x, y, z]`.
+pub(crate) fn block_pos(p: ghast_protocol::BlockPos) -> [i32; 3] {
+    [p.x, p.y, p.z]
+}
+
+/// Spawns that carry metadata (1.8 – 1.12 mobs and players): the metadata is kept with
+/// [`Config::metadata`](crate::store::Config::metadata), read by the version's `read`.
+pub(crate) fn spawn_with_metadata(
+    s: &mut Entities,
+    r: &mut Reader<'_>,
+    mut e: Entity,
+    read: impl FnOnce(&mut Reader<'_>, &mut Vec<(u8, MetaValue)>) -> R<()>,
+) -> R<bool> {
+    if s.config.metadata {
+        let mut scratch = std::mem::take(&mut s.scratch);
+        scratch.clear();
+        let res = read(r, &mut scratch);
+        e.meta.set_from(&mut scratch, |_| true);
+        s.scratch = scratch;
+        res?;
+    }
+    s.spawn(e);
+    Ok(true)
 }
 
 /// `player_info` (same layout in 1.8 and 1.16.5). Profile properties (skins) are skipped

@@ -33,7 +33,7 @@ use crate::Applied;
 use crate::common::{
     IdMask, R, angle, for_each_varint, legacy_item, own_nbt, own_str, player_info,
 };
-use crate::common::{remove_effect, set_effect};
+use crate::common::{block_pos, remove_effect, set_effect, spawn_with_metadata, vel3};
 use crate::entity::{Effect, Entity, EntityType, Era, Item, MetaValue};
 use crate::store::{Config, Entities, Event};
 
@@ -311,7 +311,7 @@ impl Tracker {
                 e.yaw = angle(r.read_i8()?);
                 e.pitch = angle(r.read_i8()?);
                 e.head_yaw = e.yaw;
-                spawn_metadata(s, r, e)?
+                spawn_with_metadata(s, r, e, read_metadata)?
             }
             id::SPAWN_ENTITY => spawn_object(s, r)?,
             id::SPAWN_ENTITY_LIVING => spawn_mob(s, r)?,
@@ -535,11 +535,6 @@ fn set_pos(e: &mut Entity, p: [f64; 3]) {
     e.traced = p.map(encode);
 }
 
-#[inline]
-fn vel3(r: &mut Reader<'_>) -> R<[i16; 3]> {
-    Ok([r.read_i16()?, r.read_i16()?, r.read_i16()?])
-}
-
 /// `true` when the bot steers the entity (`canPassengerSteer`: the bot is the first passenger of
 /// a boat, a steered horse, or a pig while it holds a carrot on a stick).
 fn controlled(s: &Entities, e: &Entity, carrot: bool) -> bool {
@@ -707,21 +702,7 @@ fn spawn_mob(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     e.head_yaw = angle(head);
     // Mob spawn divides in float: (double)((float) v / 8000.0F).
     e.velocity = v.map(|c| f64::from(f32::from(c) / 8000.0));
-    spawn_metadata(s, r, e)
-}
-
-/// Spawns that carry metadata (mobs, players): kept with [`Config::metadata`].
-fn spawn_metadata(s: &mut Entities, r: &mut Reader<'_>, mut e: Entity) -> R<bool> {
-    if s.config.metadata {
-        let mut scratch = std::mem::take(&mut s.scratch);
-        scratch.clear();
-        let res = read_metadata(r, &mut scratch);
-        e.meta.set_from(&mut scratch, |_| true);
-        s.scratch = scratch;
-        res?;
-    }
-    s.spawn(e);
-    Ok(true)
+    spawn_with_metadata(s, r, e, read_metadata)
 }
 
 /// 1.9 – 1.12 metadata: index byte (`0xFF` ends), VarInt serializer id, value.
@@ -740,9 +721,9 @@ fn read_metadata(r: &mut Reader<'_>, out: &mut Vec<(u8, MetaValue)>) -> R<()> {
             5 => MetaValue::Item(legacy_item(Slot::decode(r)?)),
             6 => MetaValue::Bool(r.read_bool()?),
             7 => MetaValue::Rotation([r.read_f32()?, r.read_f32()?, r.read_f32()?]),
-            8 => MetaValue::BlockPos(pos(BlockPos::read(r, PositionLayout::Xyz)?)),
+            8 => MetaValue::BlockPos(block_pos(BlockPos::read(r, PositionLayout::Xyz)?)),
             9 => MetaValue::OptBlockPos(if r.read_bool()? {
-                Some(pos(BlockPos::read(r, PositionLayout::Xyz)?))
+                Some(block_pos(BlockPos::read(r, PositionLayout::Xyz)?))
             } else {
                 None
             }),
@@ -760,10 +741,6 @@ fn read_metadata(r: &mut Reader<'_>, out: &mut Vec<(u8, MetaValue)>) -> R<()> {
         };
         out.push((index, v));
     }
-}
-
-fn pos(p: BlockPos) -> [i32; 3] {
-    [p.x, p.y, p.z]
 }
 
 /// The vanilla 1.12.2 size entry for an entity (`None` for paintings and hanging objects).

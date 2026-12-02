@@ -20,7 +20,8 @@ use ghast_protocol::{BlockPos, Decode, DecodeError, RawPacket, Reader};
 
 use crate::Applied;
 use crate::common::{
-    IdMask, R, angle, for_each_varint, legacy_item, own_str, player_info, remove_effect, set_effect,
+    IdMask, R, angle, for_each_varint, legacy_item, own_str, player_info, remove_effect,
+    set_effect, spawn_with_metadata, vel3,
 };
 use crate::entity::{EQUIPMENT_SLOTS, Effect, Entity, EntityType, Item, MetaValue};
 use crate::store::{Config, Entities, Event};
@@ -445,11 +446,6 @@ fn set_fixed(e: &mut Entity, p: [i32; 3]) {
     e.pos = p.map(|c| f64::from(c) / 32.0);
 }
 
-#[inline]
-fn vel3(r: &mut Reader<'_>) -> R<[i16; 3]> {
-    Ok([r.read_i16()?, r.read_i16()?, r.read_i16()?])
-}
-
 /// `entity`, `rel_entity_move`, `entity_look`, `entity_move_look` (vanilla
 /// `onEntityUpdate`: the bare `entity` packet also sets `on_ground = false`).
 #[inline]
@@ -530,7 +526,7 @@ fn spawn_player(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
         });
         e.equipment = Some(eq);
     }
-    spawn_metadata(s, r, e)
+    spawn_with_metadata(s, r, e, read_metadata)
 }
 
 fn spawn_object(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
@@ -589,20 +585,7 @@ fn spawn_mob(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     e.head_yaw = angle(head);
     // Mob spawn divides in float: (double)((float) v / 8000.0F).
     e.velocity = v.map(|c| f64::from(f32::from(c) / 8000.0));
-    spawn_metadata(s, r, e)
-}
-
-fn spawn_metadata(s: &mut Entities, r: &mut Reader<'_>, mut e: Entity) -> R<bool> {
-    if s.config.metadata {
-        let mut scratch = std::mem::take(&mut s.scratch);
-        scratch.clear();
-        let res = read_metadata(r, &mut scratch);
-        e.meta.set_from(&mut scratch, |_| true);
-        s.scratch = scratch;
-        res?;
-    }
-    s.spawn(e);
-    Ok(true)
+    spawn_with_metadata(s, r, e, read_metadata)
 }
 
 /// 1.8 metadata: `type << 5 | index` header bytes, `0x7F` terminator.

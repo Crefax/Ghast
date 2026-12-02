@@ -25,7 +25,7 @@ pub use crate::client16::ClientLerp;
 use crate::common::{
     IdMask, R, angle, for_each_varint, modern_item, own_nbt, own_str, player_info,
 };
-use crate::common::{remove_effect, set_effect};
+use crate::common::{block_pos, remove_effect, set_effect, vel3};
 use crate::entity::{Effect, Entity, EntityType, Item, MetaValue};
 use crate::store::{Config, Entities, Event};
 
@@ -835,11 +835,6 @@ fn axis(x: f64, d: i16) -> f64 {
     }
 }
 
-#[inline]
-fn vel3(r: &mut Reader<'_>) -> R<[i16; 3]> {
-    Ok([r.read_i16()?, r.read_i16()?, r.read_i16()?])
-}
-
 /// `true` when the bot steers `vehicle` as its first passenger (`isLogicalSideForUpdatingMovement`):
 /// a boat, a horse-family mount other than a llama, a pig or strider while the bot holds its
 /// stick (`steering`, see [`Tracker::set_steering_items`]).
@@ -1006,9 +1001,9 @@ fn read_metadata(r: &mut Reader<'_>, out: &mut Vec<(u8, MetaValue)>) -> R<()> {
             6 => MetaValue::Item(modern_item(Slot::decode(r)?)),
             7 => MetaValue::Bool(r.read_bool()?),
             8 => MetaValue::Rotation([r.read_f32()?, r.read_f32()?, r.read_f32()?]),
-            9 => MetaValue::BlockPos(pos(BlockPos::read(r, PositionLayout::Xzy)?)),
+            9 => MetaValue::BlockPos(block_pos(BlockPos::read(r, PositionLayout::Xzy)?)),
             10 => MetaValue::OptBlockPos(if r.read_bool()? {
-                Some(pos(BlockPos::read(r, PositionLayout::Xzy)?))
+                Some(block_pos(BlockPos::read(r, PositionLayout::Xzy)?))
             } else {
                 None
             }),
@@ -1030,10 +1025,6 @@ fn read_metadata(r: &mut Reader<'_>, out: &mut Vec<(u8, MetaValue)>) -> R<()> {
         };
         out.push((index, v));
     }
-}
-
-fn pos(p: BlockPos) -> [i32; 3] {
-    [p.x, p.y, p.z]
 }
 
 #[inline]
