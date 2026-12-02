@@ -67,7 +67,7 @@ pub mod v1_16_5;
 #[cfg(feature = "v1_8")]
 pub mod v1_8;
 
-/// The modern tracker source (`src/v26_1.rs`) compiled for protocol 775: `data` and `proto`
+/// The modern tracker source (`src/v26_1/`) compiled for protocol 775: `data` and `proto`
 /// name that protocol's `ghast-data` and `ghast-protocol` modules.
 #[cfg(feature = "v26_1")]
 #[path = "."]
@@ -91,7 +91,7 @@ mod modern_775 {
         ItemStack::read(r)
     }
 
-    #[path = "v26_1.rs"]
+    #[path = "v26_1/mod.rs"]
     pub mod tracker;
 }
 #[cfg(feature = "v26_1")]
@@ -123,7 +123,7 @@ mod modern_776 {
     }
 
     #[allow(clippy::duplicate_mod)]
-    #[path = "v26_1.rs"]
+    #[path = "v26_1/mod.rs"]
     pub mod tracker;
 }
 #[cfg(feature = "v26_2")]
@@ -159,7 +159,7 @@ mod modern_777 {
     }
 
     #[allow(clippy::duplicate_mod)]
-    #[path = "v26_1.rs"]
+    #[path = "v26_1/mod.rs"]
     pub mod tracker;
 }
 #[cfg(feature = "v26_3")]
