@@ -26,13 +26,13 @@ v26_2 = ["ghast-data/v26_2", "ghast-physics/v26_2", "ghast-client?/v26_2"]
 v26_3 = ["ghast-data/v26_3", "ghast-physics/v26_3", "ghast-client?/v26_3"]
 
 [dependencies]
-ghast-data = { path = "../ghast-data", version = "0.5.1", default-features = false }
-ghast-physics = { path = "../ghast-physics", version = "0.5.1", default-features = false }
-ghast-client = { path = "../ghast-client", version = "0.5.1", optional = true, default-features = false }
+ghast-data = { path = "../ghast-data", version = "0.5.2", default-features = false }
+ghast-physics = { path = "../ghast-physics", version = "0.5.2", default-features = false }
+ghast-client = { path = "../ghast-client", version = "0.5.2", optional = true, default-features = false }
 log = { workspace = true, optional = true }
 
 [dev-dependencies]
-ghast-client = { path = "../ghast-client", version = "0.5.1" }
+ghast-client = { path = "../ghast-client", version = "0.5.2" }
 proptest = { workspace = true }
 criterion = { workspace = true }
 
