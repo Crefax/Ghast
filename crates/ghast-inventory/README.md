@@ -292,7 +292,7 @@ kept: the methods are aliases of the `_modern` ones, the `v26_1` functions fix t
 4. A new component name fails the build: append it to `src/generated/component_kinds.rs` and
    give it a hash schema in `src/item26_hash.rs` (read its codecs in the version's client).
 5. One `Mv` variant and one arm per accessor in `src/tables.rs`, a `modern_packets!` line in
-   `src/packets.rs`, the `Version` row, the feature, the `window_items` arm in `inventory.rs`
+   `src/packets.rs`, the `Version` row, the feature, the `window_items` arm in `src/inventory/inbound.rs`
    and a mount of `tests/common/modern_clicks.rs` (plus the hashed-stack test) for its goldens.
 
 ## 26.1
@@ -313,7 +313,7 @@ kept: the methods are aliases of the `_modern` ones, the `v26_1` functions fix t
   (`set_registries_26_1`). A component ghast cannot hash (an unsent registry, an inline holder
   other than a sound event, a block predicate with an `nbt` test) gets a hash the server
   corrects.
-- Prediction: vanilla 26.1's own click handling (`src/sim26.rs`: `AbstractContainerMenu.doClick`
+- Prediction: vanilla 26.1's own click handling (`src/sim26/`: `AbstractContainerMenu.doClick`
   with every click mode, each menu's slot rules and quick move, the client-side result updates)
   for window 0, all 25 menus a server opens with `open_screen` and the mount screens of
   `horse_screen_open` (`on_mount_screen_26_1`). The results the client computes itself are
