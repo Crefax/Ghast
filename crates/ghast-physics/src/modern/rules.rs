@@ -220,13 +220,13 @@ pub trait Rules: 'static {
 
     /// 26.2's `Entity.getAirDrag()`: item entities, primed TNT and falling blocks scale their
     /// motion by the float `0.98F` (before: the double `0.98`). Read by
-    /// [`drop`](super::drop) only.
+    /// [`drop`](mod@super::drop) only.
     const FLOAT_AIR_DRAG: bool = false;
 
     /// 26.3's `MoveSimulationType.SERVER_AND_CLIENT` of projectiles, item entities, experience
     /// orbs, primed TNT and falling blocks: a client also runs their collision response (before:
     /// only the side that is authoritative, the server). Read by [`projectile`](super::projectile)
-    /// and [`drop`](super::drop) only.
+    /// and [`drop`](mod@super::drop) only.
     const SIMULATED_ON_CLIENT: bool = false;
 
     /// 26.3's fishing bobber has a default gravity, the float `0.03F`, which it sinks by out of

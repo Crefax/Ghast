@@ -100,7 +100,7 @@ impl LegacyRandom {
 
 /// The two 257-entry tables of `Mth.atan2` (the same values since 1.8).
 #[path = "../v1_8/atan_table.rs"]
-#[allow(dead_code)]
+#[allow(dead_code, clippy::duplicate_mod)]
 mod atan_table;
 
 /// `Mth.atan2` (table-driven, not `Math.atan2`).

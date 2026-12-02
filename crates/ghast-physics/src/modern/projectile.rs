@@ -503,6 +503,12 @@ fn thrown<R: Rules, W: BlockView<State = R::State>>(
     side: Side,
     w: &body::Env<'_, R, W>,
 ) -> Option<ProjectileHit> {
+    // An ender pearl answers bubble columns as any entity does (clamped), the other kinds with
+    // the projectile's unclamped pushes.
+    let ir = InsideRules {
+        projectile_bubbles: p.kind != ProjectileKind::EnderPearl,
+        no_bubbles: false,
+    };
     let b = &mut p.b;
     b.start_tick();
     if b.first_tick {
@@ -531,7 +537,7 @@ fn thrown<R: Rules, W: BlockView<State = R::State>>(
                                 && above.kind()
                                     == super::rules::shared::BlockKind::PowderSnow as u8)
                             && kind(above.fluid()) == 0;
-                        body::bubble_column(b, ph.aux() & 1 != 0, nothing_above, PROJECTILE_INSIDE);
+                        body::bubble_column(b, ph.aux() & 1 != 0, nothing_above, ir);
                     }
                 }
             }
@@ -549,7 +555,7 @@ fn thrown<R: Rules, W: BlockView<State = R::State>>(
     };
     b.set_pos(next);
     update_rotation(b);
-    body::apply_effects_from_blocks::<R, W>(b, w, PROJECTILE_INSIDE);
+    body::apply_effects_from_blocks::<R, W>(b, w, ir);
     body::base_tick::<R, W>(b, w, true, true);
     let hit = to_hit(hit, border);
     if hit.is_some() && side == Side::Server {

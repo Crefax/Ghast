@@ -19,7 +19,7 @@
 //! is enforced there, one layer up.
 //!
 //! Other moving entities: [`projectile`] (thrown items, arrows, fireballs, wind charges, the
-//! fishing bobber), [`drop`] (item entities, experience orbs, primed TNT, falling blocks) and
+//! fishing bobber), [`drop`](mod@drop) (item entities, experience orbs, primed TNT, falling blocks) and
 //! [`launch`] (the launch velocities of thrown and shot projectiles and dropped items), each on
 //! the server's and a client's side.
 //!

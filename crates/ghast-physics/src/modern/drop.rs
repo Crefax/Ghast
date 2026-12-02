@@ -338,7 +338,8 @@ fn item<R: Rules, W: BlockView<State = R::State>>(
         b.no_physics = false;
     }
     let resting = b.on_ground
-        && !(b.vel.horizontal_sqr() > f64::from(1.0e-5f32))
+        // `!(h > 1e-5F)`: a NaN speed counts as resting, as in vanilla.
+        && (b.vel.horizontal_sqr() <= f64::from(1.0e-5f32) || b.vel.horizontal_sqr().is_nan())
         && (b.tick_count.wrapping_add(d.id)) % 4 != 0;
     if resting {
         body::apply_effects_last::<R, W>(b, w, ENTITY_INSIDE);
