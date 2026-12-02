@@ -197,6 +197,12 @@ impl Shared {
                 raw: *raw,
             });
         }
+        for h in ev.hud() {
+            out.push(Event::Hud(h.clone()));
+        }
+        for t in ev.tab_completions() {
+            out.push(Event::TabComplete(t.clone()));
+        }
         if let Some(es) = ctx.entities() {
             let me = es.self_id();
             let now: HashSet<i32> = es

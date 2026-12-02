@@ -537,3 +537,40 @@ async fn mount_refuses_far_and_unrideable_entities() {
     ok(&ext);
     assert!(log.rides.is_empty());
 }
+
+/// `tab_complete` waits for the server's answer to its own request; a title shows with the
+/// HUD interest, counts down and arrives as events.
+#[tokio::test]
+async fn tab_complete_and_title() {
+    let mut ext = Ext::new(|bot| async move {
+        let c = bot.tab_complete("/ti").await?;
+        let m: Vec<_> = c.matches.iter().map(|m| m.text.as_str()).collect();
+        assert_eq!(m, ["/time", "/title"]);
+        // the legacy chat screen replaces the last word: here the whole line
+        assert_eq!((c.start, c.length, c.transaction_id), (0, 3, None));
+        let mut ev = bot.events();
+        bot.chat("/title");
+        let first = bot
+            .wait_for(|e| matches!(e, Event::Hud(ghast_client::hud::HudEvent::Title(_))))
+            .await?;
+        assert!(matches!(first, Event::Hud(_)));
+        let hud = bot.hud().await?.expect("HUD interest");
+        assert_eq!(hud.title().map(|t| t.plain()), Some("Hello".to_owned()));
+        assert_eq!(hud.subtitle().map(|t| t.plain()), Some("sub".to_owned()));
+        assert!(hud.title_ticks() <= 30 && hud.title_ticks() > 20);
+        let mut seen = Vec::new();
+        while let Some(e) = ev.try_next() {
+            seen.push(e);
+        }
+        assert!(seen.iter().any(|e| matches!(e, Event::Hud(_))), "{seen:?}");
+        bot.wait_for(|e| matches!(e, Event::Hud(ghast_client::hud::HudEvent::TitleEnded)))
+            .await?;
+        assert!(bot.hud().await?.unwrap().title().is_none());
+        Ok(())
+    })
+    .interests(Interests::CHAT | Interests::HUD);
+    let (end, log) = support::run(Setup::flat(), &mut ext, 20).await;
+    ok(&ext);
+    assert!(matches!(end, SessionEnd::Quit(_)), "{end:?}");
+    assert!(log.chats.contains(&"tab /ti".to_owned()), "{:?}", log.chats);
+}

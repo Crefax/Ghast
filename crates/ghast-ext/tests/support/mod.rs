@@ -324,6 +324,22 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
                         flags: 0,
                     }))
                     .await;
+                } else if text == "/title" {
+                    // the vanilla order of `/title @s times`, `subtitle`, `title`
+                    for (action, t, times) in [
+                        (2, None, Some((5, 20, 5))),
+                        (1, Some("sub"), None),
+                        (0, Some("Hello"), None),
+                    ] {
+                        c.send(&raw(&cb::Title {
+                            action,
+                            text: t.map(|t| ByteString::from(format!("{{\"text\":\"{t}\"}}"))),
+                            fade_in: times.map(|t: (i32, i32, i32)| t.0),
+                            stay: times.map(|t| t.1),
+                            fade_out: times.map(|t| t.2),
+                        }))
+                        .await;
+                    }
                 } else if let Some(cmd) = text.strip_prefix('/') {
                     c.send(&chat(&format!("pong {cmd}"))).await;
                 } else {
@@ -454,6 +470,18 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
                 log.look = (m.yaw, m.pitch);
             }
             Sb::Look(m) => log.look = (m.yaw, m.pitch),
+            Sb::TabComplete(t) => {
+                log.chats.push(format!("tab {}", t.text));
+                let matches = if &*t.text == "/ti" {
+                    vec!["/time", "/title"]
+                } else {
+                    Vec::new()
+                };
+                c.send(&raw(&cb::TabComplete {
+                    matches: matches.into_iter().map(ByteString::from).collect(),
+                }))
+                .await;
+            }
             _ => {}
         }
     }

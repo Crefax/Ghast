@@ -6,6 +6,7 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex};
 use std::task::{Context, Poll, Waker};
 
+use ghast_client::hud::{Hud, HudEvent, TabCompletion};
 use ghast_client::inventory::ClickResult;
 use ghast_client::{BlockPos, ChatMessage, GameMode, Health, TeleportEvent};
 
@@ -52,6 +53,11 @@ pub enum Event {
     EntitySpawned(EntityInfo),
     /// An entity is gone (despawned, out of range, killed).
     EntityGone(i32),
+    /// The HUD changed ([`ghast_client::Interests::HUD`]): boss bars, titles, the action bar,
+    /// the tab list's header and footer.
+    Hud(HudEvent),
+    /// The server answered a tab-completion request ([`Bot::tab_complete`]).
+    TabComplete(TabCompletion),
 }
 
 pub(crate) struct SubState {
@@ -252,6 +258,51 @@ impl Bot {
             Err(Error::Disconnected)
         };
         self.timeout(ticks, wait).await?
+    }
+
+    /// Asks the server to complete `text` and waits up to 100 ticks (5 s) for its answer
+    /// ([`Error::Timeout`] after that). The request is raw (see
+    /// [`ghast_client::TickContext::tab_complete`]): commands with their leading `/`.
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// let c = bot.tab_complete("/ti").await?;
+    /// for m in &c.matches {
+    ///     println!("{}", m.text);
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn tab_complete(&self, text: impl Into<String>) -> Result<TabCompletion, Error> {
+        let text = text.into();
+        // subscribed before the request: the answer comes on a later tick
+        let mut ev = self.events();
+        let request = self.with(move |ctx| ctx.tab_complete(text)).await?;
+        let wait = async {
+            while let Some(e) = ev.recv().await {
+                if let Event::TabComplete(c) = e
+                    && c.request == Some(request)
+                {
+                    return Ok(c);
+                }
+            }
+            Err(Error::Disconnected)
+        };
+        self.timeout(100, wait).await?
+    }
+
+    /// What the HUD shows now (`None` without [`ghast_client::Interests::HUD`]).
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// if let Some(hud) = bot.hud().await? {
+    ///     for bar in hud.boss_bars() {
+    ///         println!("{} {:.0}%", bar.title.plain(), bar.progress * 100.0);
+    ///     }
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn hud(&self) -> Result<Option<Hud>, Error> {
+        self.with(|ctx| ctx.hud().cloned()).await
     }
 
     /// Asks the server to respawn (only sent while dead).
