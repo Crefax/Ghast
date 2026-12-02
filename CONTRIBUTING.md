@@ -72,7 +72,7 @@ the 26.1 core needs, in `ghast-client`:
   `ghast_inventory` module), `world`, `GAME`, `INVENTORY`, `INVENTORY_PACKET_IDS`, `Sim`,
   `GOLDEN_DIR` (tests), the inventory entry points (`inv_*`) and the true protocol deltas as
   functions (e.g. `login_online_mode`). It re-exports `imp::Wire` as `Wire26_x`.
-- `src/sim/v26_x.rs` — mounts `sim/modern.rs` and supplies `data`, `entity`, `inv`, `pick`,
+- `src/sim/v26_x.rs` — mounts `sim/modern/mod.rs` (with its topic files) and supplies `data`, `entity`, `inv`, `pick`,
   `proto`, `world`, the physics `Rules`, `collides` / `push_kind`, `GAME`, `TEAM_LAYOUT`, the
   entity data indices (`meta`) and effect ids (`effects`) read from that version's classes, and
   `exact_dig` / `inv_trident_strength`.

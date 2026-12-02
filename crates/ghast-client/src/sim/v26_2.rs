@@ -1,4 +1,4 @@
-//! 26.2 (protocol 776): the row of the modern world and movement (`modern.rs`, mounted below as
+//! 26.2 (protocol 776): the row of the modern world and movement (`modern/`, mounted below as
 //! `imp`) — the version's crates, physics rules and tables. Everything else is shared with the
 //! other modern versions.
 
@@ -88,7 +88,7 @@ pub(crate) mod inv {
 
 // One body, mounted once per modern version (see CONTRIBUTING.md).
 #[allow(clippy::duplicate_mod)]
-#[path = "modern.rs"]
+#[path = "modern/mod.rs"]
 mod imp;
 
 pub(crate) use imp::{ModernSim as Sim262, dig_progress, held_item_facts};
