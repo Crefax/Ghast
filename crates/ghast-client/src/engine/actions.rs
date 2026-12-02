@@ -1,0 +1,597 @@
+//! [`TickContext`]'s actions in the world: the mouse buttons, the crosshair as the server
+//! judges it and the press preview, attacks, digs and places, item facts and dig speeds,
+//! riding and gliding, flight, the planned look and the status line.
+
+use super::*;
+
+impl TickContext<'_> {
+    /// Mouse buttons from now on (kept until changed; released by a join, a respawn or an
+    /// open window). Left held mines what the crosshair is on, right held uses / places
+    /// (vanilla's key processing, after the behaviour and before the movement packet).
+    /// A left press on air (or on nothing in reach) starts vanilla's 10-tick miss delay
+    /// outside creative: no attack or dig until it ran out, and releasing the button ends it.
+    /// A new right press needs a released tick before it; held, right re-uses every 4 ticks.
+    /// On 1.8 / 1.12 a use the held button restarts in the tick of a finish is ended by the
+    /// server's stack update a tick later, as in the real client, while the server keeps
+    /// using ([`crate::common::UseEvent::Interrupted`]): release the button for one tick on
+    /// [`crate::common::UseEvent::Finished`] when that matters.
+    ///
+    /// A right click on a mob follows the mob's state only with the entity data tracked
+    /// ([`TickContext::mob_state_known`]); otherwise it is judged as on a fresh mob.
+    ///
+    /// **Entities are invisible without entity tracking** ([`Interests::ENTITIES`] or
+    /// [`Interests::ENTITY_TRACKING`]): the crosshair then sees blocks only (a player or mob in
+    /// front of the block does not stop the dig and cannot be attacked) and nothing pushes the
+    /// bot. Ask for one of the interests when other entities matter.
+    pub fn set_buttons(&mut self, buttons: Buttons) {
+        self.core.buttons = buttons;
+    }
+
+    /// **Not vanilla when off**: whether other entities push the player from now on (default
+    /// on, see [`crate::Client::entity_push`]). Takes effect on this tick's entity ticks; a
+    /// no-op without entity tracking ([`Interests::ENTITIES`] or
+    /// [`Interests::ENTITY_TRACKING`]: no entities are known, so nothing pushes) and on 1.8.9,
+    /// whose client never pushes the player.
+    pub fn set_entity_push(&mut self, on: bool) {
+        self.core.entity_push = on;
+    }
+
+    /// Whether other entities push the player ([`TickContext::set_entity_push`]).
+    #[must_use]
+    pub fn entity_push(&self) -> bool {
+        self.core.entity_push
+    }
+
+    /// The buttons held.
+    #[must_use]
+    pub fn buttons(&self) -> Buttons {
+        self.core.buttons
+    }
+
+    /// The crosshair as the server judges it: vanilla's pick (block at the game mode's reach,
+    /// then the entity ray) along the **sent** look from the sent eyes.
+    fn sent_crosshair(&self) -> (Option<BlockHit>, Option<hands::EntityHit>) {
+        *self.crosshair.get_or_init(|| self.pick_sent())
+    }
+
+    fn pick_sent(&self) -> (Option<BlockHit>, Option<hands::EntityHit>) {
+        let s = &self.core.sent;
+        let v = self.core.opts.caps;
+        let eye = pick_eye_height(self.world, v, s.sneaking);
+        let eyes = Vec3::new(s.pos.x, s.pos.y + eye, s.pos.z);
+        let mut list = PickList::default();
+        list.fill(self.world, v, eyes);
+        let t = self.world.crosshair_target(&PickQuery {
+            eyes,
+            rotation: (s.yaw, s.pitch),
+            look: hands::look_vector(s.yaw, s.pitch),
+            held: None,
+            now: false,
+            creative: self.core.game_mode == GameMode::Creative,
+            player_bb: pick_box(s.pos),
+            entities: &list.entities,
+        });
+        list.split(t, eyes)
+    }
+
+    /// The block the crosshair is on as the server judges it (from the sent pose): `None` when
+    /// nothing is in reach or an entity is in front of it.
+    ///
+    /// **Entities count only with [`Interests::ENTITIES`]:** without entity tracking this is a
+    /// block pick that looks through players and mobs (and nothing pushes the bot).
+    #[must_use]
+    pub fn target(&self) -> Option<BlockHit> {
+        self.sent_crosshair().0
+    }
+
+    /// The tracked entities (behaviours that ask for [`Interests::ENTITIES`]).
+    #[must_use]
+    pub fn entities(&self) -> Option<&ghast_entity::Entities> {
+        self.world.entities()
+    }
+
+    /// The entity the crosshair is on as the server judges it (from the sent pose; vanilla's
+    /// pick: within 3 blocks outside creative, nearer than the block hit, boxes grown by the
+    /// type's targeting margin, each entity's box at its drawn position,
+    /// [`ghast_entity::Entity::drawn_bounding_box`], as the vanilla client interpolates it).
+    /// [`TickContext::attack`] checks this pick; a tick with an attack or interact keeps its
+    /// look (the movement packet after it carries the pick's look). The buttons pick from the
+    /// client's current position with this tick's look (after this tick's turn):
+    /// [`TickContext::press_preview`] gives their exact result.
+    #[must_use]
+    pub fn target_entity(&self) -> Option<hands::EntityHit> {
+        self.sent_crosshair().1
+    }
+
+    /// What a press of `button` would act on in this tick's key handling, computed exactly
+    /// as that key handling will (it runs after the behaviour's tick and the turn, before the
+    /// movement step): vanilla's crosshair pick from the client's current position — the
+    /// position of the last movement step, not [`TickContext::sent`] — with this tick's look
+    /// ([`TickContext::planned_look`]: call [`TickContext::set_aim`] first; on 1.8 with the
+    /// yaw before the turn, the head yaw vanilla's pick reads), the held item
+    /// and each entity at its drawn position, then the button's rules (an entity wins over a
+    /// block; a block hit on a block broken earlier in this tick or on air counts as none).
+    /// It says what a press acts on, not whether the key handling presses at all this tick
+    /// (the miss delay, a block being broken, a use in progress, a 4-tick right-click delay,
+    /// an open screen or death hold it back). Actions later in this tick that change the
+    /// world, the held slot or the entities can change the result.
+    ///
+    /// [`TickContext::target_entity`] is the server's view of the same pick (from the sent
+    /// pose, without the held item): it equals this pick when the last movement packet
+    /// carried the current position and look and nothing moved since. Use this one to decide
+    /// on a right press that must not interact with an entity.
+    #[must_use]
+    pub fn press_preview(&self, button: hands::Button) -> hands::PressOutcome {
+        use hands::PressOutcome;
+        let c = &*self.core;
+        let caps = c.opts.caps;
+        let eye = pick_eye_height(self.world, caps, c.pose.sneaking);
+        let eyes = Vec3::new(c.pose.pos.x, c.pose.pos.y + eye, c.pose.pos.z);
+        let mut list = PickList::default();
+        list.fill(self.world, caps, eyes);
+        let (mut yaw, pitch) = self.planned_look();
+        if c.opts.caps.pick_head_yaw
+            && let Some(y) = c.head_yaw
+        {
+            yaw = y;
+        }
+        let t = self.world.crosshair_target(&PickQuery {
+            eyes,
+            rotation: (yaw, pitch),
+            look: hands::look_vector(yaw, pitch),
+            held: c.inv.held().and_then(|s| u16::try_from(s.id()).ok()),
+            now: true,
+            creative: c.game_mode == GameMode::Creative,
+            player_bb: pick_box(c.pose.pos),
+            entities: &list.entities,
+        });
+        match list.split(t, eyes) {
+            (_, Some(e)) => return PressOutcome::Entity(e),
+            (Some(hit), None)
+                if !c.broken_now.contains(&hit.pos)
+                    && self
+                        .world
+                        .block_query(hit.pos.x, hit.pos.y, hit.pos.z)
+                        .is_some_and(|b| !b.air) =>
+            {
+                return PressOutcome::Block(hit);
+            }
+            _ => {}
+        }
+        let has_item = c.inv.held().is_some() || (caps.combat_1_9 && c.inv.offhand().is_some());
+        match button {
+            hands::Button::Right if has_item && c.game_mode != GameMode::Spectator => {
+                PressOutcome::Item
+            }
+            _ => PressOutcome::Nothing,
+        }
+    }
+
+    /// Attacks `entity` (`use_entity` attack and the arm swing in the version's order; 1.16
+    /// resets the attack cooldown). Refused (`false`, nothing sent) while dead and unless the
+    /// sent crosshair is on that entity.
+    ///
+    /// Like vanilla's `PlayerEntity.attack` (the left button's attacks too), a hit the client
+    /// counts as landed — another player, a boat, a minecart, an end crystal (never a mob) —
+    /// with knockback slows the bot before this tick's movement: velocity x / z × 0.6 and the
+    /// sprint ends (it starts again in the same step while the sprint key is held, without a
+    /// packet). Knockback is the held item's Knockback level (1.8 – 1.16.5; the 26.x client
+    /// has none) plus one for a sprint attack, which 1.9+ grants only at an attack strength
+    /// above 0.9. Grim predicts the same slow-down.
+    pub fn attack(&mut self, entity: i32) -> bool {
+        if self.core.dead || self.target_entity().is_none_or(|e| e.id != entity) {
+            return false;
+        }
+        let world = self.world;
+        let blocks = |x: i32, y: i32, z: i32| world.block_query(x, y, z);
+        let blocked = |p: ghast_protocol::BlockPos, f: crate::common::Face, id: u16| {
+            world.place_suppressed(p, f, id)
+        };
+        let c = &mut *self.core;
+        let modern = c.opts.caps.combat_1_9;
+        let mut placed = false;
+        // right clicks on blocks: the version's oracle-proven rules (`Sim::place_rules`)
+        let rules = ClickRules {
+            sim: world,
+            inv: &c.inv,
+            sneaking: c.pose.sneaking,
+            game_mode: c.game_mode,
+            yaw: c.pose.yaw,
+            pitch: c.pose.pitch,
+            eyes: Vec3::new(0.0, 0.0, 0.0),
+            food: use_food_level(c),
+            creative: c.abilities.creative_mode(),
+        };
+        let mut io = HandsIo {
+            blocks: &blocks,
+            target: None,
+            held: self.held,
+            held_stack: None,
+            inv_version: c.inv.version(),
+            food: use_food_level(c),
+            off_held: None,
+            off_stack: None,
+            entity: None,
+            factors: DigFactors::default(),
+            sneaking: c.pose.sneaking,
+            out: &mut c.out,
+            broken: &mut c.broken_now,
+            placed: &mut placed,
+            spectator: c.game_mode == GameMode::Spectator,
+            caps: c.opts.caps,
+            creative: c.game_mode == GameMode::Creative,
+            creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
+            place_blocked: &blocked,
+            rules: &rules,
+        };
+        if !modern {
+            io.out.push(Outbound::Swing);
+        }
+        c.hands.attack(entity, &mut io);
+        if modern {
+            c.out.push(attack_swing(c.opts.caps));
+        }
+        true
+    }
+
+    /// 1.16 attack strength 0 … 1 for an attack speed (4.0 for an empty hand, swords 1.6,
+    /// axes 0.8–1.0); 1.0 on 1.8 (no cooldown).
+    #[must_use]
+    pub fn attack_strength(&self, attack_speed: f64) -> f32 {
+        if self.core.opts.caps.combat_1_9 {
+            self.core.hands.attack_strength(attack_speed)
+        } else {
+            1.0
+        }
+    }
+
+    /// The block being broken with the left button and its progress 0 … 1.
+    #[must_use]
+    pub fn mining(&self) -> Option<(ghast_protocol::BlockPos, f32)> {
+        self.core.hands.mining()
+    }
+
+    /// Blocks broken so far (finish sent).
+    #[must_use]
+    pub fn broken(&self) -> u64 {
+        self.core.hands.broken
+    }
+
+    /// Using the held item (eating, blocking, drawing a bow): movement input is slowed.
+    #[must_use]
+    pub fn using_item(&self) -> bool {
+        self.core.hands.using_item()
+    }
+
+    /// 1.19+ (26.1 – 26.3): the block-prediction sequence number of the last predicting packet
+    /// written so far (`block_dig` start / finish, `block_place`, `use_item` each take the
+    /// next one; it restarts at 0 in a new level), the number the server's
+    /// `block_changed_ack` answers with (the client then restores the blocks it broke in those
+    /// predictions to the server's state). `None` on 1.8.9 – 1.16.5. The packets this tick
+    /// writes are not counted yet ([`TickView::outbound`] lists them).
+    #[must_use]
+    pub fn prediction_sequence(&self) -> Option<i32> {
+        self.core.sequence
+    }
+
+    /// The vehicle the player rides (26.1 boats and rafts; 1.16.5, 1.12.2 and 1.8.9 boats with
+    /// entity tracking: boarded when the server's `set_passengers` (1.8.9: `attach_entity`)
+    /// names the player, e.g. after a right click on the boat with the crosshair on it; the
+    /// client then moves the boat with the movement keys). Leave it with the sneak key (on
+    /// 1.12.2 and 1.8.9 the server takes the player off). `None` when not riding.
+    ///
+    /// Living mounts (horse family, pig, strider, camel, happy ghast, nautilus, llama) and
+    /// minecarts are reported the same way, with [`crate::common::Vehicle::controlled`] telling
+    /// whether the client moves it from the keys. Everything riding needs is the normal
+    /// controls: board with a right click on the entity ([`TickContext::set_buttons`] with the
+    /// crosshair on it, [`TickContext::target_entity`]); steer with the movement keys and the
+    /// look; sprint with the sprint key (a camel); the jump key held and released charges and
+    /// releases the jump bar (horse family jump, camel / nautilus dash: one tenth per held
+    /// tick after the press, full after 10; the client sends the riding jump on the release);
+    /// the right button with a carrot / warped fungus on a stick is the boost (an item use);
+    /// sneak gets off (1.8.9, 1.12.2, 26.x: the sneak reaches the server in the steer / input
+    /// packet and the server takes the player off; 1.16.5: the client also gets off by itself
+    /// a tick later). The vehicle's type and the player's seat are in the tracker
+    /// ([`TickContext::entities`]: the entity's type, its `passengers()` list, index 0
+    /// steers). ghast-ext wraps these as `Bot::mount`, `Bot::dismount`, `Bot::ride_jump` and
+    /// `Bot::boost`.
+    #[must_use]
+    pub fn vehicle(&self) -> Option<crate::common::Vehicle> {
+        self.world.vehicle()
+    }
+
+    /// Riding a vehicle ([`TickContext::vehicle`]).
+    #[must_use]
+    pub fn is_riding(&self) -> bool {
+        self.world.vehicle().is_some()
+    }
+
+    /// Gliding with an elytra (1.12.2, 1.16.5, 26.x; shared flag 7: set by the client when a
+    /// glide starts (on 1.12.2 by the server, after the client asked), cleared by the server on
+    /// landing, in water or when the elytra breaks).
+    #[must_use]
+    pub fn is_gliding(&self) -> bool {
+        self.world.gliding()
+    }
+
+    /// Starts gliding the way a player does (1.12.2, 1.16.5, 26.x): presses jump for this tick
+    /// (the controls' `jump`, as [`TickContext::set_controls`] would; release it on the next
+    /// tick). The client starts a glide on a fresh jump press in the air with an elytra
+    /// equipped (not on the ground, not flying, not in water, not on a climbable): jump must
+    /// have been released on the tick before (a held key is not a press). Nothing happens when
+    /// those conditions do not hold. 1.12.2 only asks (`start_fall_flying`, while falling); the
+    /// server starts the glide. On 1.12.2 / 1.16.5 the server's glide flag and the rockets it
+    /// attaches are read from the first such press with an elytra on.
+    pub fn start_gliding(&mut self) {
+        self.core.controls.jump = true;
+    }
+
+    /// The version facts of an item stack (tool speeds, block item, food, usable), as the
+    /// hands use them for the held stack. `None` for ids outside the item id range.
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &ghast_client::TickContext<'_>) {
+    /// if let Some(s) = ctx.inventory().hotbar(0) {
+    ///     let food = ctx.item_facts(s).is_some_and(|f| f.food);
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn item_facts(&self, stack: &ghast_inventory::Stack) -> Option<hands::HeldItem> {
+        let id = u16::try_from(stack.id()).ok()?;
+        let count = u8::try_from(stack.count().clamp(0, 255)).unwrap_or(0);
+        Some(crate::sim::held_item_facts(
+            self.core.opts.caps.data,
+            id,
+            count,
+            efficiency(stack),
+        ))
+    }
+
+    /// Break progress per tick (vanilla `calcBlockBreakingData`) of the block at `pos` dug
+    /// with `stack` (`None` = empty hand), with the factors the left button uses now: on
+    /// ground, eyes in water, aqua affinity, haste / mining fatigue. The block breaks once the
+    /// progress sums to 1, so it takes about `ceil(1 / speed)` ticks; 0 = unbreakable.
+    /// Creative mode breaks every block at once and is not reflected here. `None` when the
+    /// column is not loaded.
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &ghast_client::TickContext<'_>, pos: ghast_client::BlockPos) {
+    /// // The hotbar slot that digs `pos` fastest.
+    /// let best = (0..9u8).max_by(|a, b| {
+    ///     let s = |k: u8| ctx.dig_speed(pos, ctx.inventory().hotbar(k.into())).unwrap_or(0.0);
+    ///     s(*a).total_cmp(&s(*b))
+    /// });
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn dig_speed(
+        &self,
+        pos: ghast_protocol::BlockPos,
+        stack: Option<&ghast_inventory::Stack>,
+    ) -> Option<f32> {
+        let b = self.world.block_query(pos.x, pos.y, pos.z)?;
+        if b.air {
+            return Some(0.0);
+        }
+        let c = &*self.core;
+        let eyes = self.eyes(&c.pose);
+        let in_water = self
+            .world
+            .block_query(
+                eyes.x.floor() as i32,
+                eyes.y.floor() as i32,
+                eyes.z.floor() as i32,
+            )
+            .is_some_and(|b| b.water);
+        let held = stack.and_then(|s| self.item_facts(s));
+        let factors = DigFactors {
+            on_ground: c.pose.on_ground,
+            in_water,
+            aqua_affinity: c.aqua_affinity,
+            haste: c.effects.get(&3).map_or(0, |a| (*a as u8).wrapping_add(1)),
+            fatigue: c.effects.get(&4).map_or(0, |a| (*a as u8).wrapping_add(1)),
+        };
+        Some(hands::relative_hardness(&b, held.as_ref(), factors))
+    }
+
+    /// Starts digging `pos` on `face` (`block_dig` start, then an arm swing), breaking it at
+    /// once when it is instant for the held item. Refused (nothing sent, `false`) unless the
+    /// crosshair from the sent pose is on exactly that block face, and while the player is dead.
+    pub fn dig(&mut self, pos: ghast_protocol::BlockPos, face: crate::common::Face) -> bool {
+        if self.core.dead
+            || !self
+                .target()
+                .is_some_and(|t| t.pos == pos && t.face == face)
+        {
+            return false;
+        }
+        let world = self.world;
+        let blocks = |x: i32, y: i32, z: i32| world.block_query(x, y, z);
+        let blocked = |p: ghast_protocol::BlockPos, f: crate::common::Face, id: u16| {
+            world.place_suppressed(p, f, id)
+        };
+        let c = &mut *self.core;
+        let mut placed = false;
+        // right clicks on blocks: the version's oracle-proven rules (`Sim::place_rules`)
+        let rules = ClickRules {
+            sim: world,
+            inv: &c.inv,
+            sneaking: c.pose.sneaking,
+            game_mode: c.game_mode,
+            yaw: c.pose.yaw,
+            pitch: c.pose.pitch,
+            eyes: Vec3::new(0.0, 0.0, 0.0),
+            food: use_food_level(c),
+            creative: c.abilities.creative_mode(),
+        };
+        let mut io = HandsIo {
+            blocks: &blocks,
+            target: None,
+            held: self.held,
+            held_stack: c.inv.held().cloned(),
+            inv_version: c.inv.version(),
+            food: use_food_level(c),
+            off_held: None,
+            off_stack: None,
+            entity: None,
+            factors: DigFactors {
+                on_ground: c.pose.on_ground,
+                in_water: false,
+                aqua_affinity: c.aqua_affinity,
+                haste: c.effects.get(&3).map_or(0, |a| (*a as u8).wrapping_add(1)),
+                fatigue: c.effects.get(&4).map_or(0, |a| (*a as u8).wrapping_add(1)),
+            },
+            sneaking: c.pose.sneaking,
+            out: &mut c.out,
+            broken: &mut c.broken_now,
+            placed: &mut placed,
+            spectator: c.game_mode == GameMode::Spectator,
+            caps: c.opts.caps,
+            creative: c.game_mode == GameMode::Creative,
+            creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
+            place_blocked: &blocked,
+            rules: &rules,
+        };
+        c.hands.click_block(pos, face, &mut io);
+        c.out.push(attack_swing(c.opts.caps));
+        true
+    }
+
+    /// Right-clicks `support`'s `face` at the absolute point `hit` (`block_place`, then an arm
+    /// swing): places the held block or activates the block. Refused (nothing sent, `false`)
+    /// while the player is dead (until the respawn the server would drop it without an answer,
+    /// and vanilla's death screen takes the input), unless the crosshair from the sent pose is
+    /// on exactly that block face, and on 1.8.9 /
+    /// 1.12.2 when the vanilla client would write no packet because the held block cannot go
+    /// there (the spot next to the face is not replaceable, or the block would overlap the
+    /// player).
+    pub fn place(
+        &mut self,
+        support: ghast_protocol::BlockPos,
+        face: crate::common::Face,
+        hit: Vec3,
+    ) -> bool {
+        if self.core.dead {
+            return false;
+        }
+        let Some(t) = self.target().filter(|t| t.pos == support && t.face == face) else {
+            return false;
+        };
+        let world = self.world;
+        let Some(b) = world.block_query(support.x, support.y, support.z) else {
+            return false;
+        };
+        let blocks = |x: i32, y: i32, z: i32| world.block_query(x, y, z);
+        let blocked = |p: ghast_protocol::BlockPos, f: crate::common::Face, id: u16| {
+            world.place_suppressed(p, f, id)
+        };
+        let c = &mut *self.core;
+        let mut placed = false;
+        let first = c.out.len();
+        // right clicks on blocks: the version's oracle-proven rules (`Sim::place_rules`)
+        let rules = ClickRules {
+            sim: world,
+            inv: &c.inv,
+            sneaking: c.pose.sneaking,
+            game_mode: c.game_mode,
+            yaw: c.pose.yaw,
+            pitch: c.pose.pitch,
+            eyes: Vec3::new(0.0, 0.0, 0.0),
+            food: use_food_level(c),
+            creative: c.abilities.creative_mode(),
+        };
+        let mut io = HandsIo {
+            blocks: &blocks,
+            target: None,
+            held: self.held,
+            held_stack: c.inv.held().cloned(),
+            inv_version: c.inv.version(),
+            food: use_food_level(c),
+            off_held: None,
+            off_stack: None,
+            entity: None,
+            factors: DigFactors::default(),
+            sneaking: c.pose.sneaking,
+            out: &mut c.out,
+            broken: &mut c.broken_now,
+            placed: &mut placed,
+            spectator: c.game_mode == GameMode::Spectator,
+            caps: c.opts.caps,
+            creative: c.game_mode == GameMode::Creative,
+            creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
+            place_blocked: &blocked,
+            rules: &rules,
+        };
+        c.hands
+            .right_click_block(BlockHit { hit, ..t }, &b, &mut io);
+        let _ = placed;
+        if c.out.len() == first {
+            // 1.8.9 / 1.12.2: the vanilla client would write no block packet (the block item
+            // cannot go there): nothing is sent.
+            return false;
+        }
+        predict_planting(c, world, first);
+        if c.opts.caps.sends_swing {
+            c.out.push(Outbound::Swing);
+        }
+        true
+    }
+
+    /// When the last inbound bytes arrived (a gap before a setback means lag).
+    #[must_use]
+    pub fn last_inbound(&self) -> Option<Instant> {
+        self.core.last_inbound
+    }
+
+    /// The yaw / pitch this tick's movement step will use, from this tick's
+    /// [`TickContext::set_aim`] and the digs / places written so far (incl. the turn held by
+    /// [`crate::Client::hold_turn_on_action`]). Computed on a copy: the rotation's carried
+    /// budget does not change. Clicks of held buttons, which run after the behaviour, are not
+    /// seen. Without an aim this tick: the current look.
+    #[must_use]
+    pub fn planned_look(&self) -> (f32, f32) {
+        let c = &*self.core;
+        let now = (c.pose.yaw, c.pose.pitch);
+        #[cfg(test)]
+        if let Some(l) = c.forced_look {
+            return l;
+        }
+        if !c.aimed {
+            return now;
+        }
+        let mut r = c.rotation;
+        let (yaw, pitch) = r.step(c.pose.yaw, c.pose.pitch);
+        if c.opts.hold_turn_on_action && !post_look_ok(c, self.world, yaw, pitch) {
+            now
+        } else {
+            (yaw, pitch)
+        }
+    }
+
+    /// Starts or stops creative-style flight: the `abilities` packet goes out before this
+    /// tick's movement step, like a double-tapped jump (but without the jump). Starting needs
+    /// the server's "may fly" ability; asking for the current state sends nothing.
+    pub fn set_flying(&mut self, flying: bool) {
+        self.core.want_flying = Some(flying);
+    }
+
+    /// Turns held back so far because they would have taken the crosshair off a block dug or
+    /// placed on the same tick (see [`crate::Client::hold_turn_on_action`]).
+    #[must_use]
+    pub fn held_turns(&self) -> u64 {
+        self.core.held_turns
+    }
+
+    /// Behaviour status line (logged when it changes).
+    pub fn status(&mut self, text: &str) {
+        if self.core.status != text {
+            text.clone_into(&mut self.core.status);
+            log::info!(
+                "[{}] t{} status: {text}",
+                self.core.opts.name,
+                self.core.tick
+            );
+        }
+    }
+}

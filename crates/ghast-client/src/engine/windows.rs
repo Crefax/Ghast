@@ -1,0 +1,250 @@
+//! [`TickContext`]'s screens: the inventory and window clicks, the special menus (anvil, loom,
+//! mount, buttons, trades), opening and closing the inventory, and the server's dialogs.
+
+use super::*;
+
+impl TickContext<'_> {
+    /// The inventory: player slots, cursor, the open window, the pending click.
+    #[must_use]
+    pub fn inventory(&self) -> &ghast_inventory::Inventory {
+        &self.core.inv
+    }
+
+    /// Clicks in the open screen (`window_click`, written now). Refused (nothing sent) while
+    /// the player is dead ([`ClickRefused::Dead`]), while the player is turning (the look changed in the last movement step or an aim is set for
+    /// this tick: clicks only while still) or when the inventory refuses it (one click in
+    /// flight, same-tick packet order, unpredictable result, …). The result arrives in
+    /// [`TickEvents::inventory`] on a later tick.
+    pub fn click(&mut self, click: ghast_inventory::Click) -> Result<ClickTicket, ClickRefused> {
+        self.still()?;
+        let o = self
+            .core
+            .inv
+            .click(click)
+            .map_err(ClickRefused::Inventory)?;
+        // the screen's own packets of this click (1.16.5 anvil rename_item) go first
+        for s in self.core.inv.take_screen_packets() {
+            self.core.out.push(Outbound::Inventory(s));
+        }
+        let ticket = match &o {
+            ghast_inventory::Outgoing::Click(p) => ClickTicket {
+                window_id: i32::from(p.window_id),
+                action: p.action,
+            },
+            // 26.x: no confirm exists; the inventory reports the click under ghast's own
+            // action number once it settled (or the server corrected it).
+            ghast_inventory::Outgoing::ContainerClick(p) => ClickTicket {
+                window_id: p.window_id,
+                action: p.action,
+            },
+            // the 26.x creative screen's packets: applied at once, no result will follow
+            _ => ClickTicket {
+                window_id: -1,
+                action: -1,
+            },
+        };
+        self.core.out.push(Outbound::Inventory(o));
+        Ok(ticket)
+    }
+
+    /// Whether [`TickContext::click`] would refuse right now for a reason other than the click
+    /// itself, without sending or changing anything: [`ClickRefused::Dead`],
+    /// [`ClickRefused::Turning`] (the look changed in the last movement step, or an aim is set
+    /// for this tick — check after this tick's `set_aim`), or the inventory's own reason
+    /// ([`ghast_inventory::Inventory::can_click`]: a click in flight, a resync, a click or open
+    /// earlier in this tick, no screen open).
+    pub fn can_click(&self) -> Result<(), ClickRefused> {
+        self.still()?;
+        self.core.inv.can_click().map_err(ClickRefused::Inventory)
+    }
+
+    /// Clicks and opening the inventory need a living player that is not turning.
+    pub(super) fn still(&self) -> Result<(), ClickRefused> {
+        if self.core.dead {
+            return Err(ClickRefused::Dead);
+        }
+        if self.core.turned || self.core.aimed {
+            return Err(ClickRefused::Turning);
+        }
+        Ok(())
+    }
+
+    /// Renames the item in the open anvil (26.1 `rename_item`, written now; nothing is sent
+    /// when the name did not change or the input slot is empty). An empty name removes a
+    /// custom name.
+    pub fn anvil_rename(&mut self, name: &str) -> Result<(), ClickRefused> {
+        if let Some(o) = self
+            .core
+            .inv
+            .anvil_rename(name)
+            .map_err(ClickRefused::Inventory)?
+        {
+            self.core.out.push(Outbound::Inventory(o));
+        }
+        Ok(())
+    }
+
+    /// Selects a banner pattern in the open loom (26.1 `container_button_click`, written now;
+    /// nothing is sent for a pattern the loom does not offer).
+    pub fn select_loom_pattern(&mut self, index: i32) -> Result<(), ClickRefused> {
+        #[cfg(ghast_modern)]
+        if let Some(o) = self
+            .core
+            .inv
+            .select_loom_pattern_modern(index)
+            .map_err(ClickRefused::Inventory)?
+        {
+            self.core.out.push(Outbound::Inventory(o));
+        }
+        #[cfg(not(ghast_modern))]
+        let _ = index;
+        Ok(())
+    }
+
+    /// 1.8 – 1.16.5: what the open mount screen's saddle and armor slots take, read off the
+    /// mount entity (see [`ghast_inventory::Inventory::set_mount_rules`]); until then clicks that
+    /// need them (a saddle, horse armor or carpet into those slots) are refused. Nothing is sent.
+    pub fn set_mount_rules(&mut self, rules: Option<ghast_inventory::MountRules>) {
+        self.core.inv.set_mount_rules(rules);
+    }
+
+    /// 1.16.5: presses a menu button the way its screen does (stonecutter recipe, loom pattern,
+    /// lectern page / take book; `enchant_item` written now when the menu takes it). The
+    /// stonecutter and the loom update their result like the client.
+    pub fn click_button(&mut self, index: i32) -> Result<(), ClickRefused> {
+        if let Some(o) = self
+            .core
+            .inv
+            .click_button(index)
+            .map_err(ClickRefused::Inventory)?
+        {
+            self.core.out.push(Outbound::Inventory(o));
+        }
+        Ok(())
+    }
+
+    /// Selects a trade in the open villager screen (1.8 / 1.12 `MC|TrSel`, 1.16.5 / 26.1
+    /// `select_trade`, written now; the output is looked up again for that offer and, from
+    /// 1.16.5 on, the payment slots are refilled like the real screen).
+    pub fn select_trade(&mut self, index: i32) -> Result<(), ClickRefused> {
+        let o = self
+            .core
+            .inv
+            .select_trade(index)
+            .map_err(ClickRefused::Inventory)?;
+        self.core.out.push(Outbound::Inventory(o));
+        Ok(())
+    }
+
+    /// Opens the player inventory GUI (1.8: the "open inventory" client command; 1.16: nothing
+    /// is sent). Window 0 clicks need it open. Refused like [`TickContext::click`] while the
+    /// player is dead or turning (a screen opened mid-turn would refuse every click until the
+    /// player is still anyway).
+    pub fn open_inventory(&mut self) -> Result<(), ClickRefused> {
+        self.still()?;
+        // The keys held from now are released by the new screen (1.16.5 passes later presses).
+        self.core.screen_keys = None;
+        if let Some(o) = self
+            .core
+            .inv
+            .open_inventory()
+            .map_err(ClickRefused::Inventory)?
+        {
+            self.core.out.push(Outbound::Inventory(o));
+        }
+        // 1.8 – 1.16.5 creative mode: the creative screen's listener broadcasts right after
+        let echo = self.core.inv.take_creative_echo_legacy();
+        if !echo.is_empty() {
+            self.core
+                .out
+                .push(Outbound::Inventory(ghast_inventory::Outgoing::Creative(
+                    echo,
+                )));
+        }
+        Ok(())
+    }
+
+    /// Closes the open GUI (`close_window` with its id; 0 for the player inventory).
+    pub fn close_window(&mut self) -> Result<(), ClickRefused> {
+        let o = self.core.inv.close().map_err(ClickRefused::Inventory)?;
+        self.core.out.push(Outbound::Inventory(o));
+        // Vanilla closeHandledScreen: the container ends on the client too.
+        self.core.open_window = 0;
+        Ok(())
+    }
+
+    /// The dialog the server has open now (26.1+, only with [`Interests::DIALOGS`]; see
+    /// [`crate::dialog`]).
+    #[must_use]
+    pub fn dialog(&self) -> Option<&crate::dialog::Dialog> {
+        self.core.dialog.as_deref()
+    }
+
+    /// Dialogs the server showed and closed since the behaviour's previous tick, in arrival
+    /// order (26.1+, only with [`Interests::DIALOGS`]; [`TickContext::dialog`] is the one open
+    /// now). Like [`TickContext::events`], kept while the behaviour is on hold.
+    #[must_use]
+    pub fn dialog_events(&self) -> &[crate::dialog::DialogEvent] {
+        &self.core.dialogs
+    }
+
+    /// Answers the open dialog the way vanilla does for that button (or Escape): the packets
+    /// vanilla sends are written now, in call order with the other actions (`chat_command`
+    /// for a command that needs no confirmation, `custom_click_action` for a custom action;
+    /// client-only actions send nothing), and the dialog closes, stays or is replaced as its
+    /// `after_action` and the action say.
+    pub fn answer_dialog(
+        &mut self,
+        answer: &crate::dialog::DialogAnswer,
+    ) -> Result<crate::dialog::DialogOutcome, crate::dialog::DialogRefused> {
+        use crate::dialog::{CommandCheck, DialogOutcome, DialogRefused, DialogSent, Effect, Next};
+        let d = self.core.dialog.clone().ok_or(DialogRefused::NoDialog)?;
+        let (effect, mut next) = crate::dialog::resolve(&d, answer)?;
+        let sent = match effect {
+            Effect::Nothing => DialogSent::Nothing,
+            Effect::Custom { id, payload } => {
+                self.core.out.push(Outbound::CustomClickAction {
+                    id: id.clone(),
+                    payload: crate::dialog::payload_nbt(payload.as_ref()),
+                });
+                DialogSent::Custom(id)
+            }
+            Effect::Command(command) => match ((self.commands)(&command), answer.confirms()) {
+                (CommandCheck::NoIssues, _)
+                | (CommandCheck::ParseErrors | CommandCheck::PermissionsRequired, true) => {
+                    self.core.out.push(Outbound::DialogCommand(command.clone()));
+                    DialogSent::Command(command)
+                }
+                (CommandCheck::SignatureRequired, true) => {
+                    // "Suggest command": the player sends it from the chat line.
+                    self.core.out.push(Outbound::Chat(format!("/{command}")));
+                    DialogSent::Command(command)
+                }
+                (check, _) => {
+                    // The confirmation screen returns to the dialog when cancelled.
+                    next = Next::Stay;
+                    DialogSent::CommandHeld { command, check }
+                }
+            },
+        };
+        let (open, waiting) = match next {
+            Next::Stay => (Some(d.clone()), false),
+            Next::Closed => (None, false),
+            Next::Waiting => (None, true),
+            Next::Open(n) => (Some(n), false),
+        };
+        if let Some(n) = &open
+            && !Arc::ptr_eq(n, &d)
+        {
+            self.core
+                .dialogs_pending
+                .push(crate::dialog::DialogEvent::Shown(n.clone()));
+        }
+        self.core.dialog = open.clone();
+        Ok(DialogOutcome {
+            sent,
+            open,
+            waiting,
+        })
+    }
+}

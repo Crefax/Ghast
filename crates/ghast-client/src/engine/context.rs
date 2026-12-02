@@ -1,0 +1,543 @@
+//! [`TickContext`], the behaviour's view of one tick: its state readers (pose, world, events,
+//! health, effects, HUD, time, abilities, slots) and the simple actions and intents (chat, tab
+//! completion, respawn, slot selection, swing, drop and swap keys, raw packets, disconnect,
+//! aim, controls). Windows, dialogs and the world actions are in `windows.rs` and
+//! `actions.rs`.
+
+use super::*;
+
+/// The behaviour's view of the client during one tick.
+///
+/// Reading is free; actions are written to the server in call order before this tick's
+/// movement packet.
+pub struct TickContext<'a> {
+    pub(super) core: &'a mut Core,
+    pub(super) world: &'a dyn Sim,
+    pub(super) held: Option<hands::HeldItem>,
+    /// The sent-pose crosshair, picked on the first ask: nothing a behaviour does during its
+    /// tick changes the sent pose, the game mode or the world.
+    pub(super) crosshair: std::cell::OnceCell<(Option<BlockHit>, Option<hands::EntityHit>)>,
+    /// Vanilla's check of a dialog command (`verifyCommand`).
+    pub(super) commands: &'a dyn Fn(&str) -> crate::dialog::CommandCheck,
+}
+
+impl std::fmt::Debug for TickContext<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("TickContext")
+            .field("tick", &self.core.tick)
+            .field("pose", &self.core.pose)
+            .finish_non_exhaustive()
+    }
+}
+
+#[cfg(all(test, feature = "v1_8"))]
+impl TickContext<'_> {
+    /// Test hook: this tick's look without a rotation step.
+    pub(crate) fn test_force_look(&mut self, yaw: f32, pitch: f32) {
+        self.core.forced_look = Some((yaw, pitch));
+    }
+
+    /// Test hook: the rotation controller (to predict a step).
+    pub(crate) fn test_rotation(&self) -> Rotation {
+        self.core.rotation
+    }
+}
+
+impl TickContext<'_> {
+    /// Ticks since the connection entered the play state.
+    #[must_use]
+    pub fn tick(&self) -> u64 {
+        self.core.tick
+    }
+
+    /// The protocol version of this connection.
+    #[must_use]
+    pub fn version(&self) -> GameVersion {
+        self.core.opts.caps.version
+    }
+
+    /// The client pose now (start of the tick, before this tick's rotation and movement).
+    #[must_use]
+    pub fn pose(&self) -> &Pose {
+        &self.core.pose
+    }
+
+    /// The last pose written to the server: what it judges this tick's actions against.
+    #[must_use]
+    pub fn sent(&self) -> &Pose {
+        &self.core.sent
+    }
+
+    /// The player's velocity now (blocks per tick): [`Pose::motion`] after the last movement
+    /// step plus what arrived since — the server's velocity for our entity (knockback, a
+    /// setback's velocity) and explosion pushes. This tick's movement step starts from it,
+    /// after the slow-down of this tick's attacks (applied once the behaviour and the buttons
+    /// are done, see [`TickContext::attack`]).
+    #[must_use]
+    pub fn velocity(&self) -> Vec3 {
+        self.world.velocity_now()
+    }
+
+    /// The last movement step hit a wall (`horizontalCollision`: the move was cut on x or z).
+    /// Vanilla stops a sprint on it (1.8 – 1.16.5; 26.x only on a head-on hit, the minor
+    /// collisions keep it).
+    #[must_use]
+    pub fn horizontal_collision(&self) -> bool {
+        self.world.collisions().0
+    }
+
+    /// The last movement step was cut vertically (`verticalCollision`: floor or ceiling).
+    #[must_use]
+    pub fn vertical_collision(&self) -> bool {
+        self.world.collisions().1
+    }
+
+    /// Moving pistons ran into a case the physics model does not cover in the last tick (its
+    /// packets and its movement step): 1.8 moving stairs, slabs, fences, walls, panes,
+    /// trapdoors or iron bars next to the player (their moving box comes from bounds the model
+    /// does not track); 1.8 a moving head's push whose outcome depends on the head plate a
+    /// crosshair ray may have left on ticks the engine did not trace it (it traces the ray while
+    /// blocks move or piston heads are within reach); 1.8 moving heads, slabs, stairs, fences,
+    /// panes and trapdoors whose box comes from shared bounds another entity's client-side move
+    /// or ray may have changed (items, orbs, projectiles, falling blocks, TNT, boats the player
+    /// has boarded: without entity tracking, or with a tracker started after the join, the
+    /// engine cannot rule them out, so it always assumes one); 1.8
+    /// a push that meets a boat, a minecart,
+    /// TNT, an end crystal, a fireball, a falling block, a rider or a ridden entity (with entity
+    /// tracking the engine moves its copies of players, mobs and armor stands, which the
+    /// crosshair then picks where vanilla draws them); 1.12.2 a piston touching an entity that
+    /// rides or carries another or one of those solid objects; 1.16.5 one touching the boat the
+    /// player just left; 1.16.5 a client shape update of a kind the model does not cover
+    /// (redstone wire, vines, fire, bamboo, bells, note blocks, tripwire, kelp and nether vine
+    /// stems, bubble columns next to a piston's writes); 26.1 / 26.2 a client shape update of a
+    /// kind the model does not cover (doors, beds, chests, redstone wire, vines, fire, note
+    /// blocks, ... next to a piston's writes), a piston next to a rider or a ridden entity or
+    /// the boat the player left, moving blocks while the player rides. The
+    /// simulation goes on with the model's result, so the pose may differ from vanilla's until
+    /// the server corrects it. `false` while nothing moves. Not flagged: on 1.8 the player's own
+    /// collision with a moving head whose box comes from a head plate a ray left on a tick the
+    /// engine did not trace.
+    #[must_use]
+    pub fn piston_uncertain(&self) -> bool {
+        self.world.piston_uncertain()
+    }
+
+    /// The flags byte (entity data index 0) the server last sent for our entity: 0x01 on
+    /// fire, 0x02 sneaking, 0x08 sprinting, 0x10 using an item on 1.8 / swimming on 1.13+,
+    /// 0x20 invisible, 0x80 gliding (1.9+). `None` before the server sent one (after a respawn
+    /// too, unless the 26.x respawn keeps the entity data). Read without entity tracking.
+    ///
+    /// The client applies its sprint bit (and 1.9+ gliding, 1.13+ swimming) like vanilla's
+    /// entity data: it sets the flag `isSprinting()` reads, not the sprint speed. Sneaking stays
+    /// the input's.
+    #[must_use]
+    pub fn server_flags(&self) -> Option<u8> {
+        self.world.server_flags()
+    }
+
+    /// The server's last flags byte for us has the sprint bit ([`TickContext::server_flags`];
+    /// `false` before any).
+    #[must_use]
+    pub fn server_sprinting(&self) -> bool {
+        self.server_flags().is_some_and(|f| f & 0x08 != 0)
+    }
+
+    /// Eye position of `pose` (standing or sneaking eye height of this version).
+    #[must_use]
+    pub fn eyes(&self, pose: &Pose) -> Vec3 {
+        let v = self.core.opts.caps;
+        pose.eyes(if pose.sneaking {
+            v.sneak_eye_height
+        } else {
+            v.eye_height
+        })
+    }
+
+    /// The world (loaded chunk columns and their blocks).
+    #[must_use]
+    pub fn world(&self) -> &dyn WorldView {
+        self.world
+    }
+
+    /// 26.1: the client player's complete movement state as the physics holds it now (start of
+    /// the tick): the attributes the server sent (movement speed, step height, jump strength,
+    /// scale, ...), effects, abilities and the level's build height. Clone it to simulate
+    /// ahead with `ghast_physics::modern::tick`. `None` on the other versions.
+    #[cfg(ghast_modern)]
+    #[must_use]
+    pub fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
+        self.world.modern_player()
+    }
+
+    /// What happened since the previous tick.
+    #[must_use]
+    pub fn events(&self) -> &TickEvents {
+        &self.core.current
+    }
+
+    /// Our entity id.
+    #[must_use]
+    pub fn entity_id(&self) -> i32 {
+        self.core.entity_id
+    }
+
+    /// Arm swings (main and off hand) written so far in the session: every `arm_animation`,
+    /// whether from [`TickContext::swing`], an action (place, dig, attack) or the held buttons
+    /// (digging swings every tick). Includes this tick's written so far.
+    #[must_use]
+    pub fn swings(&self) -> u64 {
+        self.core.swings + count_swings(&self.core.out)
+    }
+
+    /// Health, food, saturation and absorption.
+    #[must_use]
+    pub fn health(&self) -> Health {
+        self.core.health
+    }
+
+    /// Our active status effects (from `entity_effect` / `remove_entity_effect`, without
+    /// entity tracking), with their durations and the tick each arrived; a new player entity
+    /// (join, respawn) has none. [`crate::common::ActiveEffect::remaining`] counts down like
+    /// the vanilla client. Changes: [`TickEvents::effects`].
+    #[must_use]
+    pub fn effects(&self) -> &[crate::common::ActiveEffect] {
+        &self.core.active_effects
+    }
+
+    /// The world's spawn point from the server's last `spawn_position` (`None` before one).
+    #[must_use]
+    pub fn spawn_position(&self) -> Option<&crate::common::SpawnPoint> {
+        self.core.spawn_point.as_ref()
+    }
+
+    /// The scoreboard teams (only with [`Interests::TEAMS`]; `None` without it).
+    #[must_use]
+    pub fn teams(&self) -> Option<&crate::teams::Teams> {
+        self.core.teams.as_deref()
+    }
+
+    /// What the HUD shows now: boss bars, title, subtitle, action bar, the tab list's header
+    /// and footer (only with [`Interests::HUD`]; `None` without it). See [`crate::hud`].
+    #[must_use]
+    pub fn hud(&self) -> Option<&crate::hud::Hud> {
+        self.core.hud.as_deref()
+    }
+
+    /// The tick (as [`TickContext::tick`]) in which the behaviour first saw our last hurt
+    /// ([`TickEvents::hurt`]); `None` before one and for a new player entity.
+    #[must_use]
+    pub fn last_hurt_tick(&self) -> Option<u64> {
+        self.core.last_hurt
+    }
+
+    /// The world's time: game time and the dimension's time of day (`update_time`, counted on
+    /// between the server's updates); `None` before the first update.
+    #[must_use]
+    pub fn world_time(&self) -> Option<crate::common::WorldTime> {
+        self.core.clocks.world_time(self.core.day_clock)
+    }
+
+    /// The player is dead (waiting for [`TickContext::respawn`]).
+    #[must_use]
+    pub fn is_dead(&self) -> bool {
+        self.core.dead
+    }
+
+    /// Game mode.
+    #[must_use]
+    pub fn game_mode(&self) -> GameMode {
+        self.core.game_mode
+    }
+
+    /// Abilities as the server sent them.
+    #[must_use]
+    pub fn abilities(&self) -> Abilities {
+        self.core.abilities
+    }
+
+    /// The server allows flight.
+    #[must_use]
+    pub fn can_fly(&self) -> bool {
+        self.core.abilities.may_fly()
+    }
+
+    /// The selected hotbar slot (0 … 8).
+    #[must_use]
+    pub fn held_slot(&self) -> u8 {
+        self.core.held_slot
+    }
+
+    /// Id of the open container window, if the server opened one.
+    #[must_use]
+    pub fn open_window(&self) -> Option<i32> {
+        (self.core.open_window != 0).then_some(self.core.open_window)
+    }
+
+    /// The current dimension (`"0"` / `"-1"` / `"1"` on 1.8, the world name on 1.16).
+    #[must_use]
+    pub fn dimension(&self) -> &str {
+        &self.core.dimension
+    }
+
+    /// The movement controls recorded for this tick.
+    #[must_use]
+    pub fn controls(&self) -> Controls {
+        self.core.controls
+    }
+
+    /// The rotation target.
+    #[must_use]
+    pub fn aim(&self) -> (f32, f32) {
+        self.core.rotation.target()
+    }
+
+    // ---- actions: written now, before this tick's movement packet ----
+
+    /// Sends a chat line or command (truncated to the version's limit, 100 / 256 UTF-16
+    /// units, like vanilla).
+    pub fn chat(&mut self, text: impl Into<String>) {
+        self.core.out.push(Outbound::Chat(text.into()));
+    }
+
+    /// Asks the server to complete `text` (`tab_complete` / `command_suggestion`, written now)
+    /// and returns the request's number; the answer arrives as a
+    /// [`crate::hud::TabCompletion`] with that number in [`TickEvents::tab_completions`] on a
+    /// later tick.
+    ///
+    /// The request is raw: what vanilla would ask for is the caller's business. A 1.13+
+    /// client completes most of a command itself from the server's command tree and asks the
+    /// server only at argument nodes whose suggestion type is `minecraft:ask_server` in the
+    /// server's `declare_commands` tree (the client's command tree, kept for chat signing,
+    /// does not model suggestions), sending the whole line with its leading `/`; the
+    /// 1.8 – 1.12.2 chat screen sends the line as typed and completes its last word. The
+    /// transaction id is the one vanilla would use (`pendingSuggestionsId`: 0 again once the
+    /// pending request was answered). Servers refuse texts over 32500 characters (26.x) and
+    /// may rate-limit requests.
+    pub fn tab_complete(&mut self, text: impl Into<String>) -> u32 {
+        self.tab_complete_with(text, false, None)
+    }
+
+    /// [`TickContext::tab_complete`] with the 1.8 – 1.12.2 extras: `assume_command` (1.12.2,
+    /// completion as a command without the leading `/`, as command blocks ask) and the block
+    /// the crosshair is on (the legacy chat screen sends it; servers complete coordinates
+    /// with it). Newer versions do not send them.
+    pub fn tab_complete_with(
+        &mut self,
+        text: impl Into<String>,
+        assume_command: bool,
+        block: Option<ghast_protocol::BlockPos>,
+    ) -> u32 {
+        let text = text.into();
+        let (request, id) = self.core.tabs.request(&text);
+        self.core.out.push(Outbound::TabComplete {
+            id,
+            text,
+            assume_command,
+            block,
+        });
+        request
+    }
+
+    /// Asks the server to respawn the player. Only sent while dead; returns whether it was.
+    pub fn respawn(&mut self) -> bool {
+        if self.core.dead {
+            self.core.out.push(Outbound::Respawn);
+            true
+        } else {
+            false
+        }
+    }
+
+    /// Selects a hotbar slot (0 … 8); sends `held_item_slot` when it changes. Out-of-range
+    /// slots are ignored. After the server set the held slot (not echoed yet), another slot
+    /// sends the echo first and then the new slot, as a hotbar key after vanilla's slot sync
+    /// followed by a click does (oracle `slot_server_then_key`).
+    pub fn select_slot(&mut self, slot: u8) {
+        if slot < 9 {
+            // The server changed the slot since the last sync: its echo goes first, as the
+            // tick's `syncSelectedSlot` sends it before a hotbar key changes the slot again
+            // (without it the server would keep its slot while ours is the old one).
+            if self.core.held_slot != slot {
+                self.echo_server_slot();
+            }
+            if self.core.held_slot != slot {
+                // 1.8 – 1.16.5: the use ends in the player tick after the key handling
+                // (`use_mark`).
+                if self.core.opts.caps.use_stop == crate::version::UseStop::AtSelect {
+                    self.core.hands.stop_using();
+                }
+                // 1.12: the cooldown resets in that player tick too (`cooldown_held`).
+                if self.core.opts.caps.cooldown_reset == crate::version::CooldownReset::AtSelect {
+                    self.core.hands.ticks_since_swing = 0;
+                }
+            }
+            self.core.held_slot = slot;
+            self.core.inv.select(slot);
+            if self.core.sent_slot != slot {
+                self.core.sent_slot = slot;
+                self.core.out.push(Outbound::HeldSlot(i16::from(slot)));
+            }
+        }
+    }
+
+    /// Whether the right button's outcome on a mob follows the mob's real state: `true` when
+    /// the tracker keeps the entity data ([`Interests::ENTITIES`]). Without it a click on a
+    /// mob is judged as on a fresh one (adult, untamed, unsheared, white, unsaddled): a
+    /// sheared sheep, a baby, a saddled pig or a tamed wolf can then get packets or a stack
+    /// change the real client would not make. Paintings, vehicles, armor stands and other
+    /// objects do not depend on it.
+    #[must_use]
+    pub fn mob_state_known(&self) -> bool {
+        self.world.entities().is_some_and(|e| e.config().metadata)
+    }
+
+    /// Swings the arm (`arm_animation`; 26.3, which has no serverbound swing: `punch`, the
+    /// packet its attack and dig clicks send) and nothing else. Vanilla's left click on air also
+    /// starts the 10-tick miss delay outside creative (no click until it ran out or the button
+    /// is released; 1.9+ resets the attack cooldown too): the left button of
+    /// [`TickContext::set_buttons`] models that, this swing does not.
+    pub fn swing(&mut self) {
+        let caps = self.core.opts.caps;
+        self.core.out.push(attack_swing(caps));
+    }
+
+    /// The drop key outside a screen (`MinecraftClient.handleInputEvents`): a `player_action`
+    /// that drops one item of the held stack, or the whole stack with `whole_stack` (the key
+    /// with control held), written now. It goes out with an empty hand too, like vanilla.
+    /// 1.16.5 and 26.x predict it as vanilla does (`ClientPlayerEntity.dropSelectedItem`,
+    /// `LocalPlayer.drop`): the item leaves the held slot at once (the server's `set_slot`
+    /// then confirms or corrects it) and, when one did, the main arm swings (`arm_animation`
+    /// after the drop); a use of the held item ends with its stack. 1.8.9 and 1.12.2 send the
+    /// drop alone and wait for the server's slot update. A held slot the server set since the
+    /// last sync is echoed first (vanilla syncs the slot before its key handling; 26.3's
+    /// `dropItem` syncs it again). Refused (nothing sent, `false`) while a screen is open (a
+    /// window, the player inventory, a dialog: vanilla's keys then go to the screen), while
+    /// dead, or in spectator mode.
+    pub fn drop_held(&mut self, whole_stack: bool) -> bool {
+        if !self.keys_reach_player() {
+            return false;
+        }
+        self.echo_server_slot();
+        let c = &mut *self.core;
+        c.out.push(Outbound::Dig {
+            status: if whole_stack {
+                crate::common::DigStatus::DropStack
+            } else {
+                crate::common::DigStatus::DropItem
+            },
+            pos: ghast_protocol::BlockPos::new(0, 0, 0),
+            face: crate::common::Face::Down,
+        });
+        let before = c.hands.dig_follows_held().then(|| c.inv.held().cloned());
+        if c.opts.caps.drop_prediction && c.inv.drop_held(whole_stack) {
+            if let Some(before) = before {
+                c.hands.held_changed_in_place(before.as_ref(), c.inv.held());
+            }
+            if c.inv.held().is_none() && c.hands.use_item().is_some_and(|(off, _)| !off) {
+                // tickActiveItemStack / updatingUsingItem: the used stack is gone.
+                c.hands.stop_using();
+            }
+            if c.opts.caps.sends_swing {
+                c.out.push(Outbound::Swing);
+            }
+            // A dig or place later in this tick sees the new hand, as in vanilla's key order.
+            self.held = held_item(&self.core.inv, self.world);
+        }
+        true
+    }
+
+    /// The swap-hands key outside a screen (1.9+): a `player_action` that swaps the main- and
+    /// off-hand stacks, written now. Like vanilla the client predicts nothing: both stacks
+    /// come back in the server's slot updates (1.16.5: a use of the main or off hand then ends
+    /// unless that hand still holds the used item). Sent while an item is in use too, as
+    /// vanilla does. Refused (nothing sent, `false`) on 1.8.9 (no off hand), while a screen is
+    /// open, while dead, or in spectator mode.
+    pub fn swap_hands(&mut self) -> bool {
+        if !self.core.opts.caps.combat_1_9 || !self.keys_reach_player() {
+            return false;
+        }
+        self.echo_server_slot();
+        self.core.out.push(Outbound::Dig {
+            status: crate::common::DigStatus::SwapHands,
+            pos: ghast_protocol::BlockPos::new(0, 0, 0),
+            face: crate::common::Face::Down,
+        });
+        true
+    }
+
+    /// A held slot the server set since the last sync goes back first: vanilla's tick syncs
+    /// the slot (`ensureHasSentCarriedItem` / `syncSelectedSlot`) before its key handling, so a
+    /// key action of the same tick follows the echo.
+    pub(super) fn echo_server_slot(&mut self) {
+        let c = &mut *self.core;
+        if c.slot_from_server {
+            c.slot_from_server = false;
+            if c.sent_slot != c.held_slot {
+                c.sent_slot = c.held_slot;
+                c.out.push(Outbound::HeldSlot(i16::from(c.held_slot)));
+            }
+        }
+    }
+
+    /// Vanilla handles the drop and swap keys only without a screen and for a living,
+    /// non-spectator player.
+    pub(super) fn keys_reach_player(&self) -> bool {
+        let c = &*self.core;
+        !c.inv.gui_open() && c.dialog.is_none() && !c.dead && c.game_mode != GameMode::Spectator
+    }
+
+    /// Escape hatch: queues a serverbound play packet the behaviour encoded itself (`id` and
+    /// `body` of this session's protocol version, see [`TickContext::version`]), written as
+    /// given in call order with the other actions, before this tick's movement packet.
+    /// **You are responsible for protocol correctness**: the client does not look at it, so a
+    /// packet that changes state it models (movement, held slot, windows, digging) makes the
+    /// client and the server disagree.
+    pub fn send_raw(&mut self, id: i32, body: impl Into<bytes::Bytes>) {
+        self.core
+            .out
+            .push(Outbound::Raw(ghast_protocol::RawPacket::new(
+                id,
+                body.into(),
+            )));
+    }
+
+    /// [`TickContext::send_raw`] with a generated packet type (e.g. from
+    /// `ghast::protocol::v26_2::play::serverbound`); it must belong to this session's version.
+    /// Refused (nothing queued) unless it is a serverbound play packet.
+    pub fn send_packet<P: ghast_protocol::Packet>(
+        &mut self,
+        packet: &P,
+    ) -> Result<(), ghast_protocol::EncodeError> {
+        if P::STATE != ghast_protocol::State::Play
+            || P::DIRECTION != ghast_protocol::Direction::Serverbound
+        {
+            return Err(ghast_protocol::EncodeError::Invalid(
+                "not a serverbound play packet",
+            ));
+        }
+        let mut body = bytes::BytesMut::new();
+        packet.encode(&mut body)?;
+        self.send_raw(P::ID, body.freeze());
+        Ok(())
+    }
+
+    /// Ends the session after this tick's packets are written.
+    pub fn disconnect(&mut self, reason: impl Into<String>) {
+        self.core.quit = Some(reason.into());
+    }
+
+    // ---- intent for this tick's movement step ----
+
+    /// Rotation target for this tick: the client turns toward it in whole mouse counts
+    /// (at most 14° yaw / 10.5° pitch per tick). Call it every tick you want to turn.
+    pub fn set_aim(&mut self, yaw: f32, pitch: f32) {
+        self.core.rotation.set_target(yaw, pitch);
+        self.core.aimed = true;
+    }
+
+    /// Movement keys from now on (kept until changed); the physics turns them into movement
+    /// like vanilla's `Input` (sneaking scales walking by 0.3).
+    pub fn set_controls(&mut self, controls: Controls) {
+        self.core.controls = controls;
+    }
+}

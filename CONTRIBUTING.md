@@ -76,7 +76,7 @@ the 26.1 core needs, in `ghast-client`:
   `proto`, `world`, the physics `Rules`, `collides` / `push_kind`, `GAME`, `TEAM_LAYOUT`, the
   entity data indices (`meta`) and effect ids (`effects`) read from that version's classes, and
   `exact_dig` / `inv_trident_strength`.
-- `src/engine_tests_26_x.rs` — mounts `engine_modern_tests.rs` (the engine replays of the
+- `src/engine/tests/v26_x.rs` — mounts `engine/tests/modern.rs` (the engine replays of the
   oracle goldens) with the version's modules and `tests/golden/<version>/`.
 - A capability row in `src/version/caps.rs`, the `GameVersion` variant (name, `FromStr`
   spellings, `ALL`, `caps`, `enabled`), the arms in `client.rs`, `hands.rs` (`ExactDig`) and

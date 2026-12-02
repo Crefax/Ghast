@@ -110,7 +110,7 @@ inventory and physics modules and its few true facts (entity data indices, effec
 packet layout, the play login's online-mode flag). Each version gets its own monomorphised copy:
 no run-time version branches. Ids that versions renumber (entity types, attributes, items,
 command parsers) are resolved by name. The engine replays of the oracle goldens
-(`src/engine_modern_tests.rs`) run for every modern version. Adding a version: see
+(`src/engine/tests/modern.rs`) run for every modern version. Adding a version: see
 CONTRIBUTING.md ("Adding a modern version").
 
 ## 26.3 (protocol 777)
@@ -710,7 +710,7 @@ matches (1.13+ with tooltips). What to ask is the caller's business (vanilla 1.1
 `minecraft:ask_server` argument nodes). `ghast-ext` wraps it as `bot.tab_complete(text).await`.
 
 Proof: engine tests feed every version's packets, encoded with the generated codecs, through
-the wire layer and the engine (`engine_tests_hud.rs`: countdown, clear / reset per version,
+the wire layer and the engine (`engine/tests/hud.rs`: countdown, clear / reset per version,
 action bar paths, header rules, boss bar operations and flags, the interest gate, request
 bytes and answer matching); the rules themselves are read from each version's client jar (no
 oracle golden). Live: `lab/hud.sh` on 26.3, 1.16.5, 1.12.2 and 1.8.9 (2026-12-02): completion of
@@ -892,7 +892,7 @@ the player's after the entity tick that follows its step (the pushes of the enti
 it), as vanilla's. 1.12.2 starts at the first tick
 the player really ticks (its column has arrived). Checked 2026-11-16: a 40-tick session with an
 effect, a teleport, a velocity and a speed attribute replays in vanilla with identical state on
-every row (`engine_tests_record.rs`; `GHAST_KEEP_RECORDINGS=<dir>` keeps the files).
+every row (`engine/tests/record.rs`; `GHAST_KEEP_RECORDINGS=<dir>` keeps the files).
 
 ## API stability (0.4)
 
@@ -933,13 +933,13 @@ runner).
 cargo test -p ghast-client
 ```
 
-- `src/engine.rs`: tick order (actions before the single movement packet, one per tick),
+- `src/engine/tests/general.rs`: tick order (actions before the single movement packet, one per tick),
   join/teleport replies per version, standing packets (C06, then C03 with a C04 every 21st
   tick), silent guard, transactions, panicking behaviour, immediate respawn.
-- `src/engine.rs` (parity): block-change events per version (1.16 section y sign), `set_flying`
+- `src/engine/tests/general.rs` (parity): block-change events per version (1.16 section y sign), `set_flying`
   (needs "may fly", abilities before the move), `running() == false` stops the ticks, turn
   held on a place tick, click tickets.
-- `src/engine.rs`: 1.8 planting uses the seed at once (not on stone, not for a block item).
+- `src/engine/tests/general.rs`: 1.8 planting uses the seed at once (not on stone, not for a block item).
 - `src/trace_replay.rs`: trace replay of the lab fixtures in `tests/fixtures/traces/`
   (every tick identical), see `PARITY.md`.
 - `src/movement.rs`, `src/rotation.rs`: packet choice, GCD steps, Java float maths.
