@@ -287,6 +287,9 @@ pub fn packet_json(p: &Packet) -> Value {
         Packet::StopSprinting => action(4, "stop_sprinting"),
         // 1.9+ (1.12.2 numbering).
         Packet::StartFallFlying => action(8, "start_fall_flying"),
+        Packet::StartRidingJump { strength } => {
+            json!({"name": "entity_action", "action": 5, "action_name": "riding_jump", "jump_boost": strength})
+        }
         Packet::Abilities(a) => json!({
             "name": "abilities", "invulnerable": a.invulnerable, "flying": a.flying,
             "allow_flying": a.allow_flying, "creative": a.creative,
@@ -505,6 +508,23 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
     if cart.is_some() {
         boat = None;
     }
+    // Living mount cases (`setup.ext.mount`): the mob the server spawned at setup.
+    let mut mount = case.header["setup"]
+        .get("ext")
+        .and_then(|x| x.get("mount"))
+        .map(|m| {
+            let kind = if m["kind"] == "pig" {
+                v1_8::MountKind::Pig
+            } else {
+                v1_8::MountKind::Horse
+            };
+            let fixed = f3(&m["pos"]).map(|v| (v * 32.0).floor() as i32);
+            let byte = |k: &str| (f32_of(&m[k]) * 256.0 / 360.0).floor() as i32 as i8;
+            let mut mt = v1_8::Mount::spawned(kind, fixed, byte("yaw"), 0, byte("head_yaw"));
+            mt.set_flags(i(&m["flags"]));
+            mt
+        });
+    let mut bar = v1_8::JumpBar::default();
     let t0 = &case.ticks[0];
     assert_eq!(t0["t"], 0);
     let mut p = player_of(&case.header, t0);
@@ -554,7 +574,35 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                         fly_speed: f32_of(&e["fly_speed"]),
                         walk_speed: f32_of(&e["walk_speed"]),
                     }),
-                    "ride" => riding = b(&e["on"]) && (boat.is_some() || cart.is_some()),
+                    "ride" => {
+                        riding =
+                            b(&e["on"]) && (boat.is_some() || cart.is_some() || mount.is_some());
+                    }
+                    "mount_teleport" => mount.as_mut().expect("mount").server_teleport(
+                        [i(&e["x"]), i(&e["y"]), i(&e["z"])],
+                        i(&e["yaw"]) as i8,
+                        i(&e["pitch"]) as i8,
+                        b(&e["on_ground"]),
+                    ),
+                    "mount_move" | "mount_move_look" | "mount_look" | "mount_idle" => {
+                        let ty = e["type"].as_str().unwrap();
+                        let d = if matches!(ty, "mount_move" | "mount_move_look") {
+                            [i(&e["dx"]) as i8, i(&e["dy"]) as i8, i(&e["dz"]) as i8]
+                        } else {
+                            [0; 3]
+                        };
+                        let rot = matches!(ty, "mount_move_look" | "mount_look")
+                            .then(|| (i(&e["yaw"]) as i8, i(&e["pitch"]) as i8));
+                        let ground = ty != "mount_idle" && b(&e["on_ground"]);
+                        mount.as_mut().expect("mount").server_update(d, rot, ground);
+                    }
+                    "mount_head_yaw" => mount
+                        .as_mut()
+                        .expect("mount")
+                        .server_head_yaw(i(&e["yaw"]) as i8),
+                    // A living mob's client motion does not move it.
+                    "mount_velocity" => {}
+                    "mount_flags" => mount.as_mut().expect("mount").set_flags(i(&e["flags"])),
                     "boat_teleport" if cart.is_some() => {
                         cart.as_mut().unwrap().server_teleport(
                             [i(&e["x"]), i(&e["y"]), i(&e["z"])],
@@ -629,7 +677,16 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
         let options = v1_8::Options {
             history_shapes: v1_8::HistoryShapes::Constructor,
         };
-        if let (Some(c), true) = (cart.as_mut(), riding) {
+        if let Some(m) = mount.as_mut() {
+            if riding {
+                v1_8::tick_mount(&mut p, m, &mut bar, &ti, &world, &options, &mut out);
+            } else {
+                // The mob ticks in the world without its rider; the player walks.
+                m.tick(None);
+                bar.idle();
+                v1_8::tick_with(&mut p, &ti, &world, &options, &mut out);
+            }
+        } else if let (Some(c), true) = (cart.as_mut(), riding) {
             v1_8::tick_minecart(&mut p, c, &ti, &world, &options, &mut out);
         } else {
             match boat.as_mut() {
@@ -727,6 +784,51 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                 "head_bounds": hb.map(jf64),
             });
             if let Some(d) = diff("pistons", want, &got) {
+                return Err(mm(t, d));
+            }
+        }
+        if let (Some(want), Some(m)) = (rec.get("vehicle"), &mount) {
+            let got = json!({
+                "pos": [jf64(m.pos[0]), jf64(m.pos[1]), jf64(m.pos[2])],
+                "yaw": jf32(m.yaw),
+                "pitch": jf32(m.pitch),
+                "head_yaw": jf32(m.head_yaw),
+                "body_yaw": jf32(m.body_yaw),
+                "on_ground": m.on_ground,
+                "lerp_steps": m.interpolation_steps(),
+                "saddled": m.saddled,
+                "riding": riding,
+            });
+            let want = json!({
+                "pos": want["pos"], "yaw": want["yaw"], "pitch": want["pitch"],
+                "head_yaw": want["head_yaw"], "body_yaw": want["body_yaw"],
+                "on_ground": want["on_ground"], "lerp_steps": want["lerp_steps"],
+                "saddled": want["saddled"], "riding": want["riding"],
+            });
+            if let Some(d) = diff("vehicle", &want, &got) {
+                return Err(mm(t, d));
+            }
+            if let Some(r) = rec["vehicle"].get("rearing")
+                && let Some(d) = diff("vehicle.rearing", r, &jf32(m.rearing_progress()))
+            {
+                return Err(mm(t, d));
+            }
+            let got_bb = m.bounding_box();
+            let bb = json!([
+                jf64(got_bb.min_x),
+                jf64(got_bb.min_y),
+                jf64(got_bb.min_z),
+                jf64(got_bb.max_x),
+                jf64(got_bb.max_y),
+                jf64(got_bb.max_z)
+            ]);
+            if let Some(d) = diff("vehicle.bb", &rec["vehicle"]["bb"], &bb) {
+                return Err(mm(t, d));
+            }
+        }
+        if let (Some(want), true) = (rec.get("jump_bar"), mount.is_some()) {
+            let got = json!({"counter": bar.counter, "strength": jf32(bar.strength)});
+            if let Some(d) = diff("jump_bar", want, &got) {
                 return Err(mm(t, d));
             }
         }

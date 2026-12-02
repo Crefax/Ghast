@@ -11,21 +11,26 @@ mod entity;
 mod ext;
 mod fluid;
 mod minecart;
+mod mount;
 mod piston;
 mod piston_shapes;
 mod piston_updates;
 mod player;
 
 pub use blocks::{CollisionContext, state_collides};
-pub use boat::{BOAT_HEIGHT, BOAT_WIDTH, Boat, BoatLocation, boat_item_fits, tick_boat};
+pub use boat::{
+    BOAT_HEIGHT, BOAT_WIDTH, Boat, BoatLocation, BoatSeat, boat_item_fits, boat_push_from_player,
+    tick_boat,
+};
 pub use entity::{
     OtherEntity, PushKind, Pusher, Surroundings, climbing_at, collides, hits_pushable, push_by,
-    push_kind, pushable, query_reaches, step_height,
+    push_by_with, push_kind, pushable, query_reaches, step_height,
 };
 pub use ext::PlayerExt;
 /// The 1.16.5 block state the world view returns (re-exported from `ghast-data`).
 pub use ghast_data::v1_16_5::BlockState;
 pub use minecart::{MINECART_HEIGHT, MINECART_WIDTH, Minecart, tick_minecart};
+pub use mount::{HorseView, Mount, MountKind, tick_mount, tick_watched};
 pub use piston::{
     Edits, Facing, MovingBlock, PistonCarry, PistonEntity, Pistons, PlayerPlace, search_finds,
     tick_player_among_pistons, tick_with_pistons,

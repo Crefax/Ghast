@@ -64,6 +64,21 @@ fn boats_1_12_2() {
     check("boats.jsonl.gz");
 }
 
+/// Boat seats: a second passenger in front of or behind the player, a boat the player does not
+/// control (the server's moves interpolated over 10 steps, frozen while the player drives),
+/// hand-overs of the front seat (hand cases + golden fuzz).
+#[test]
+fn boats_seat_1_12_2() {
+    check("boats_seat.jsonl.gz");
+}
+
+/// The server's placement after taking the player off a minecart on a rail or a boat, in either
+/// order with set-passengers, then the free ticks.
+#[test]
+fn dismounts_1_12_2() {
+    check("dismounts.jsonl.gz");
+}
+
 /// Sitting in a minecart the server moves: its interpolation, the passenger's own tick, the
 /// seat, the server's dismount (hand cases + the golden minecart fuzz).
 #[test]

@@ -12,6 +12,7 @@ mod blocks;
 mod boat;
 mod fluid;
 mod minecart;
+mod mount;
 mod piston;
 mod player;
 mod ray;
@@ -21,6 +22,10 @@ pub use boat::{
     BOAT_HEIGHT, BOAT_WIDTH, Boat, JavaTrig, StdTrig, boat_item_fits, tick_boat, tick_boat_with,
 };
 pub use minecart::{MINECART_HEIGHT, MINECART_WIDTH, Minecart, tick_minecart};
+pub use mount::{
+    HORSE_HEIGHT, HORSE_REARING, HORSE_SADDLED, HORSE_WIDTH, JumpBar, Mount, MountKind, PIG_HEIGHT,
+    PIG_WIDTH, tick_mount,
+};
 pub use piston::{
     Edits, Facing, MOVING_PISTON, MovingBlock, PistonEntity, Pistons, box_is_tracked, search_finds,
     tick_player_among_pistons, tick_with_pistons,

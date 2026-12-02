@@ -70,6 +70,14 @@ pub struct PlayerExt {
     /// The movement attributes added in 26.2 (`friction_modifier`, `air_drag_modifier`,
     /// `bounciness`); read only by rule sets that have them ([`Rules::RESTITUTION`](super::Rules::RESTITUTION)).
     pub attributes: MovementAttributes,
+    /// `LocalPlayer.jumpRidingTicks`: ticks the jump key charged a mount's jump bar (negative: the
+    /// 10-tick cooldown after a release). Kept across vehicles, as vanilla keeps it.
+    pub(super) jump_riding_ticks: i32,
+    /// `LocalPlayer.jumpRidingScale`: the jump bar (0 when the player rides nothing jumpable).
+    pub(super) jump_riding_scale: f32,
+    /// The player's tick count after its last tick on a jumpable mount: any other tick in between
+    /// (on foot, in a boat) zeroed the bar in vanilla.
+    pub(super) jump_bar_age: i32,
 }
 
 /// The movement attributes 26.2 added to every living entity. The server sends them like the
@@ -134,6 +142,13 @@ impl PlayerExt {
         (u8::from(p.sprinting) << 3)
             | (u8::from(p.swimming) << 4)
             | (u8::from(self.fall_flying) << 7)
+    }
+
+    /// `LocalPlayer.jumpRidingTicks` and `jumpRidingScale`: the jump bar of a mount (see
+    /// [`tick_mount`](super::tick_mount)).
+    #[must_use]
+    pub fn jump_riding(&self) -> (i32, f32) {
+        (self.jump_riding_ticks, self.jump_riding_scale)
     }
 
     /// `isVisuallyCrawling()`: the swimming pose out of water, or the gliding pose kept after

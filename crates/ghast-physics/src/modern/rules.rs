@@ -185,6 +185,21 @@ pub trait Rules: 'static {
     /// 26.3's `Entity.collide`: the entity colliders are queried in the box expanded towards
     /// the movement and then upward by `maxUpStep` (26.2: towards the movement only).
     const ENTITY_QUERY_UP_STEP: bool = false;
+
+    /// 26.3's `LivingEntity.floatInLiquidWhileRidden`: a ridden mount that floats checks its
+    /// water height after a lava step too (26.2: `floatInWaterWhileRidden`, after a water step
+    /// only).
+    const RIDDEN_FLOAT_AFTER_LAVA: bool = false;
+
+    /// 26.3's `AbstractBoat.tick`: a boat someone else steers stops its turn (`deltaRotation =
+    /// 0`); before, it kept the turn speed it had and went on turning its passengers. Also 26.3:
+    /// only a player in front steers a boat (`getControllingPassenger`).
+    const UNSTEERED_BOAT_STOPS_TURNING: bool = false;
+
+    /// 26.3's `Entity.commonTick`: the client's interpolation step of an entity runs before its
+    /// tick (26.2: in `LivingEntity.aiStep` / `AbstractBoat.tick`, after the base tick), and a
+    /// living entity's x 0.98 slowdown then asks whether it still interpolates after the step.
+    const INTERPOLATE_IN_COMMON_TICK: bool = false;
 }
 
 /// Minecraft 26.1 (protocol 775).
@@ -376,6 +391,9 @@ impl Rules for V26_3 {
     const SEND_AFTER_ENTITIES: bool = true;
     const GLIDE_START_NOT_IN_LAVA: bool = true;
     const ENTITY_QUERY_UP_STEP: bool = true;
+    const RIDDEN_FLOAT_AFTER_LAVA: bool = true;
+    const UNSTEERED_BOAT_STOPS_TURNING: bool = true;
+    const INTERPOLATE_IN_COMMON_TICK: bool = true;
 
     /// 26.3: the shelf mushroom bounces like a bed (0.75); the straw bed is no `BedBlock` and
     /// does not bounce.

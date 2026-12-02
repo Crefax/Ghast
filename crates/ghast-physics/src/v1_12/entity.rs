@@ -194,6 +194,17 @@ pub fn push_by<W: BlockView<State = BlockState>>(
     world: &W,
     other: &Pusher,
 ) -> bool {
+    push_by_with(p, world, other).is_some()
+}
+
+/// [`push_by`], returning the velocity the player took (`None`: no push). A living pusher takes
+/// the opposite itself (`Entity.pushAwayFrom` adds to both; see
+/// [`Mount::pushed_player`](super::Mount::pushed_player)).
+pub fn push_by_with<W: BlockView<State = BlockState>>(
+    p: &mut PlayerState,
+    world: &W,
+    other: &Pusher,
+) -> Option<[f64; 2]> {
     let area = match other.kind {
         PushKind::Living => other.bb,
         PushKind::Boat => other
@@ -201,10 +212,10 @@ pub fn push_by<W: BlockView<State = BlockState>>(
             .grow(f64::from(0.2f32), f64::from(-0.01f32), f64::from(0.2f32)),
     };
     if !p.bb.intersects(&area) {
-        return false;
+        return None;
     }
     if p.spectator || p.no_clip || is_climbing(p, world) {
-        return false;
+        return None;
     }
     // Entity.pushAwayFrom: the living pusher pushes the player away from itself
     // (`player.pushAwayFrom(mob)`), the boat pushes the player (`boat.pushAwayFrom(player)`)
@@ -213,31 +224,25 @@ pub fn push_by<W: BlockView<State = BlockState>>(
         PushKind::Living => (other.pos[0] - p.pos[0], other.pos[2] - p.pos[2]),
         PushKind::Boat => {
             if !(p.bb.min_y <= other.bb.min_y) {
-                return false;
+                return None;
             }
             (p.pos[0] - other.pos[0], p.pos[2] - other.pos[2])
         }
     };
-    let Some((x, z)) = push_away(dx, dz) else {
-        return false;
+    let (x, z) = push_away(dx, dz)?;
+    let took = match other.kind {
+        PushKind::Living => [-x, -z],
+        PushKind::Boat => [x, z],
     };
-    match other.kind {
-        PushKind::Living => {
-            p.vel[0] += -x;
-            p.vel[2] += -z;
-        }
-        PushKind::Boat => {
-            p.vel[0] += x;
-            p.vel[2] += z;
-        }
-    }
+    p.vel[0] += took[0];
+    p.vel[2] += took[1];
     // Entity.addVelocity: `motionY += 0.0` turns a -0.0 into 0.0; it marks the velocity as
     // changed. The x / z signs of a zero offset follow vanilla's two call forms above.
     // Oracle-checked with axis-aligned pushes (`push_aligned_*`, `boat_push_aligned*` in
     // entities.jsonl.gz): the velocity after the player's travel is never -0.0 there.
     p.vel[1] += 0.0;
     p.velocity_dirty = true;
-    true
+    Some(took)
 }
 
 /// The shared arithmetic of `Entity.pushAwayFrom`: the offset `(dx, dz)` from the entity that

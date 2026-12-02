@@ -487,6 +487,13 @@ trait Extra {
     const RIDE: bool = false;
     /// The vehicle is a boat: its passenger touches no water.
     const RIDE_BOAT: bool = false;
+    /// The moving entity can climb ladders and vines (`isClimbing`; the horse family never does).
+    const CLIMB: bool = true;
+    /// The rider's jump bar of a saddled horse (`ClientPlayerEntity.tickMovement`, between the
+    /// flight impulses and the living movement): `prev` / `now` are the jump key before and after
+    /// this tick's input read.
+    #[inline(always)]
+    fn ride_jump(&mut self, _prev: bool, _now: bool, _out: &mut Packets) {}
     /// The extension state (only called when [`Extra::ON`]).
     fn ext(&mut self) -> &mut PlayerExt;
     /// Moving-piston blocks collide with their block entity's boxes ([`PistonCtx`]).
@@ -717,6 +724,155 @@ pub(super) fn tick_cart_passenger<W: BlockView<State = BlockState>>(
         RideCtx::<false>(x),
         out,
     );
+}
+
+/// The rider's jump bar ([`super::mount::RiderJump`]) of the passenger tick on a living mount;
+/// `release` receives the jump power the bar sets on the mount when the key is let go.
+struct MountRideCtx<'a> {
+    x: &'a mut PlayerExt,
+    bar: &'a mut super::mount::RiderJump,
+    horse: bool,
+    release: &'a mut Option<i32>,
+}
+
+impl Extra for MountRideCtx<'_> {
+    const ON: bool = true;
+    const RIDE: bool = true;
+
+    #[inline(always)]
+    fn ext(&mut self) -> &mut PlayerExt {
+        self.x
+    }
+
+    #[inline]
+    fn ride_jump(&mut self, prev: bool, now: bool, out: &mut Packets) {
+        if let Some(strength) = self.bar.tick(self.horse, prev, now) {
+            *self.release = Some(strength);
+            out.push(Packet::StartRidingJump { strength });
+        }
+    }
+}
+
+/// The player's tick as the passenger of a living mount: as [`tick_cart_passenger`], plus the
+/// jump bar of a saddled horse (`horse`). Returns the jump power value the released bar sets on
+/// the mount (`setJumpPower`), if any.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn tick_mount_passenger<W: BlockView<State = BlockState>>(
+    p: &mut PlayerState,
+    x: &mut PlayerExt,
+    bar: &mut super::mount::RiderJump,
+    horse: bool,
+    entities: &[Aabb],
+    input: &TickInput,
+    world: &W,
+    out: &mut Packets,
+) -> Option<i32> {
+    p.vel = [0.0; 3];
+    let mut release = None;
+    tick_solid(
+        p,
+        input,
+        &Apart(world),
+        &Options::default(),
+        entities,
+        MountRideCtx {
+            x,
+            bar,
+            horse,
+            release: &mut release,
+        },
+        out,
+    );
+    release
+}
+
+/// The travel rules of a living mount's own move ([`mount_travel`]): no extension state, the
+/// mount's step height, ladders only for mounts that climb.
+struct MountCtx<const CLIMB: bool> {
+    step: f32,
+}
+
+impl<const CLIMB: bool> Extra for MountCtx<CLIMB> {
+    const ON: bool = false;
+    const CLIMB: bool = CLIMB;
+
+    #[inline(always)]
+    fn ext(&mut self) -> &mut PlayerExt {
+        unreachable!("a mount's travel has no extension state")
+    }
+
+    #[inline(always)]
+    fn step_height(&self) -> f32 {
+        self.step
+    }
+}
+
+/// `Entity.baseTick` of a living mount (its box in `body`): water contact with the flow push,
+/// lava halving the fall distance.
+pub(super) fn mount_base_tick<W: BlockView<State = BlockState>>(body: &mut PlayerState, world: &W) {
+    // Its own world type, so the plain tick's block helpers keep their inlining.
+    let world = &Apart(world);
+    let cache = TickCache::new(
+        world,
+        floor(body.pos[0]),
+        floor(body.pos[1]),
+        floor(body.pos[2]),
+    );
+    let mut cx = Ctx {
+        p: body,
+        w: &cache,
+        border: world.world_border(),
+        boxes: BoxList::new(),
+        solids: NoSolids,
+        x: MountCtx::<true> { step: 0.0 },
+    };
+    cx.base_tick();
+}
+
+/// `LivingEntity.travel` of a living mount whose movement body is `body` (box, velocity, ground
+/// and collision flags, fall distance, cobweb and water contact; the ground speed is
+/// `body.movement_speed_base`, the air acceleration `body.flying_speed`): water, lava or air
+/// travel with the move of `step` step height against the blocks and `entities`.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn mount_travel<W: BlockView<State = BlockState>>(
+    body: &mut PlayerState,
+    strafe: f32,
+    up: f32,
+    forward: f32,
+    step: f32,
+    climb: bool,
+    entities: &[Aabb],
+    world: &W,
+) {
+    // Its own world type, so the plain tick's block helpers keep their inlining.
+    let world = &Apart(world);
+    let cache = TickCache::new(
+        world,
+        floor(body.pos[0]),
+        floor(body.pos[1]),
+        floor(body.pos[2]),
+    );
+    if climb {
+        let mut cx = Ctx {
+            p: body,
+            w: &cache,
+            border: world.world_border(),
+            boxes: BoxList::new(),
+            solids: entities,
+            x: MountCtx::<true> { step },
+        };
+        cx.travel(strafe, up, forward);
+    } else {
+        let mut cx = Ctx {
+            p: body,
+            w: &cache,
+            border: world.world_border(),
+            boxes: BoxList::new(),
+            solids: entities,
+            x: MountCtx::<false> { step },
+        };
+        cx.travel(strafe, up, forward);
+    }
 }
 
 /// The world of the tick next to entities: its own type, so that tick is compiled apart from
@@ -969,6 +1125,10 @@ impl<W: BlockView<State = BlockState>, E: Solids, X: Extra> Ctx<'_, W, E, X> {
                 p.vel[1] += impulse;
             }
         }
+        if X::RIDE {
+            self.x.ride_jump(prev.jump, p.input.jump, out);
+        }
+        let p = &mut *self.p;
         if p.fly_toggle_timer > 0 {
             p.fly_toggle_timer -= 1;
         }
@@ -1170,7 +1330,7 @@ impl<W: BlockView<State = BlockState>, E: Solids, X: Extra> Ctx<'_, W, E, X> {
         self.accelerate(strafe, up, forward, accel);
         let k = self.friction();
 
-        if is_climbing(self.p, self.w) {
+        if X::CLIMB && is_climbing(self.p, self.w) {
             let p = &mut *self.p;
             let lim = f64::from(0.15f32);
             p.vel[0] = p.vel[0].clamp(-lim, lim);
@@ -1186,7 +1346,7 @@ impl<W: BlockView<State = BlockState>, E: Solids, X: Extra> Ctx<'_, W, E, X> {
 
         let [vx, vy, vz] = self.p.vel;
         self.move_by(vx, vy, vz);
-        if self.p.horizontal_collision && is_climbing(self.p, self.w) {
+        if X::CLIMB && self.p.horizontal_collision && is_climbing(self.p, self.w) {
             self.p.vel[1] = 0.2;
         }
 

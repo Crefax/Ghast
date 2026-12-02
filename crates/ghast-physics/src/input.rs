@@ -93,6 +93,14 @@ pub enum Packet {
     StopSprinting,
     /// Abilities update (sent when the client toggles flight).
     Abilities(Abilities),
+    /// Entity action "start riding jump": the rider let go of the jump key with a mount's jump
+    /// bar charged; `strength` is the bar ×100 as the action's jump-boost value.
+    StartRidingJump {
+        /// Jump strength ×100.
+        strength: i32,
+    },
+    /// Entity action "stop riding jump" (1.9+).
+    StopRidingJump,
     /// Ground flag only.
     Flying {
         /// On ground.

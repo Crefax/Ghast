@@ -66,7 +66,23 @@ pub enum BoatLocation {
     InAir,
 }
 
-/// A boat the player rides and controls. Create it from the spawn packet ([`Boat::new`]).
+/// Where the player sits in a boat (`BoatEntity.updatePassengerPosition`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum BoatSeat {
+    /// The only passenger: on the boat's position.
+    Alone,
+    /// The first of two passengers: 0.2 forward along the boat's yaw.
+    Front,
+    /// The second of two passengers: 0.6 back.
+    Back,
+}
+
+/// A boat the player rides. Create it from the spawn packet ([`Boat::new`]); it starts as a
+/// boat the player rides alone and controls. [`Boat::set_seat`] says where the player sits:
+/// only a boat whose first passenger is the player is moved by the client (`method_13003`);
+/// behind another player or a mob the boat interpolates the server's packets
+/// ([`Boat::server_teleport`], [`Boat::server_update`]).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Boat {
     /// Position.
@@ -103,6 +119,26 @@ pub struct Boat {
     paddle: [bool; 2],
     /// Lily pads broken in the last tick (the caller sets them to air in its world).
     broken: Vec<[i32; 3]>,
+    seat: BoatSeat,
+    /// The player is the first passenger (the client moves the boat).
+    driver: bool,
+    /// The server's position in 1/4096 blocks (`tracedX` ...: what relative moves add to).
+    tracked: [i64; 3],
+    /// Interpolation target (`boatX` ... `boatPitch`) and steps left (`field_12223`).
+    target: [f64; 3],
+    target_yaw: f64,
+    target_pitch: f64,
+    steps: i32,
+}
+
+/// 1/4096 fixed point (`EntityTracker.method_12764`: `lfloor(v * 4096)`).
+fn fixed(v: f64) -> i64 {
+    (v * 4096.0).floor() as i64
+}
+
+/// An angle byte as `float` degrees (`byte * 360 / 256.0F`).
+fn angle(b: i8) -> f32 {
+    f32::from(b) * 360.0 / 256.0
 }
 
 fn boat_box(x: f64, y: f64, z: f64) -> Aabb {
@@ -137,7 +173,158 @@ impl Boat {
             input: [false; 4],
             paddle: [false; 2],
             broken: Vec::new(),
+            seat: BoatSeat::Alone,
+            driver: true,
+            tracked: pos.map(fixed),
+            target: pos,
+            target_yaw: 0.0,
+            target_pitch: 0.0,
+            steps: 0,
         }
+    }
+
+    /// The passenger list changed (`set_passengers`): the player is passenger `index` (0 is the
+    /// primary passenger) of `count` (1 or 2). The client moves the boat while `index` is 0.
+    pub fn set_seat(&mut self, index: usize, count: usize) {
+        self.driver = index == 0;
+        self.seat = match (count > 1, index) {
+            (false, _) => BoatSeat::Alone,
+            (true, 0) => BoatSeat::Front,
+            (true, _) => BoatSeat::Back,
+        };
+    }
+
+    /// The player left the boat (a set-passengers packet without it): the client no longer
+    /// moves it.
+    pub fn leave(&mut self) {
+        self.driver = false;
+    }
+
+    /// Where the player sits.
+    #[must_use]
+    pub fn seat(&self) -> BoatSeat {
+        self.seat
+    }
+
+    /// The client moves this boat (the player is its first passenger).
+    #[must_use]
+    pub fn controlled(&self) -> bool {
+        self.driver
+    }
+
+    /// Steps of interpolation left (`field_12223`; frozen while the client moves the boat).
+    #[must_use]
+    pub fn interpolation_steps(&self) -> i32 {
+        self.steps
+    }
+
+    /// The server's position in 1/4096 blocks.
+    #[must_use]
+    pub fn tracked(&self) -> [i64; 3] {
+        self.tracked
+    }
+
+    /// The interpolation target (`boatX`, `boatY`, `boatZ`).
+    #[must_use]
+    pub fn interpolation_target(&self) -> [f64; 3] {
+        self.target
+    }
+
+    /// What the client holds of a boat when the player boards it: the interpolation target and
+    /// rotation, the steps left and the server's position (1/4096 blocks).
+    pub fn set_interpolation(
+        &mut self,
+        target: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        steps: i32,
+        tracked: [i64; 3],
+    ) {
+        self.target = target;
+        self.target_yaw = f64::from(yaw);
+        self.target_pitch = f64::from(pitch);
+        self.steps = steps;
+        self.tracked = tracked;
+    }
+
+    /// What a boat the player drove before keeps on the client: its turn (`yawVelocity`, never
+    /// decayed while the client does not move it) and its paddle flags (entity data).
+    pub fn set_turn(&mut self, yaw_velocity: f32, paddle: [bool; 2]) {
+        self.yaw_velocity = yaw_velocity;
+        self.paddle = paddle;
+    }
+
+    /// The server's entity teleport (`onEntityPosition`): position, angle bytes, on ground. The
+    /// 1/4096 server position always; a boat the client does not move then interpolates there
+    /// (or, within 1/32 and 1/64 vertically, to where it is) over 10 steps.
+    pub fn server_teleport(&mut self, pos: [f64; 3], yaw: i8, pitch: i8, on_ground: bool) {
+        self.tracked = pos.map(fixed);
+        if self.driver {
+            return;
+        }
+        #[allow(clippy::neg_cmp_op_on_partial_ord)]
+        let near = !((self.pos[0] - pos[0]).abs() >= 0.03125)
+            && !((self.pos[1] - pos[1]).abs() >= 0.015625)
+            && !((self.pos[2] - pos[2]).abs() >= 0.03125);
+        let target = if near { self.pos } else { pos };
+        self.retarget(target, angle(yaw), angle(pitch));
+        self.on_ground = on_ground;
+    }
+
+    /// The server's relative move, look, move-look (`onEntityUpdate`): `delta` in 1/4096 blocks
+    /// (zero for a look), `rotation` the angle bytes when the packet has them. The server
+    /// position always moves; a boat the client does not move interpolates there.
+    pub fn server_update(&mut self, delta: [i16; 3], rotation: Option<(i8, i8)>, on_ground: bool) {
+        for (t, d) in self.tracked.iter_mut().zip(delta) {
+            *t += i64::from(d);
+        }
+        if self.driver {
+            return;
+        }
+        let target = self.tracked.map(|v| v as f64 / 4096.0);
+        let (yaw, pitch) = rotation.map_or((self.yaw, self.pitch), |(y, p)| (angle(y), angle(p)));
+        self.retarget(target, yaw, pitch);
+        self.on_ground = on_ground;
+    }
+
+    /// `BoatEntity.updateTrackedPositionAndAngles`: always 10 steps.
+    fn retarget(&mut self, target: [f64; 3], yaw: f32, pitch: f32) {
+        self.target = target;
+        self.target_yaw = f64::from(yaw);
+        self.target_pitch = f64::from(pitch);
+        self.steps = 10;
+    }
+
+    /// `method_11335`: a step towards the server's position, only while the client does not
+    /// move the boat (a pending interpolation waits meanwhile).
+    fn interpolate(&mut self) {
+        if self.steps > 0 && !self.driver {
+            let n = f64::from(self.steps);
+            let x = self.pos[0] + (self.target[0] - self.pos[0]) / n;
+            let y = self.pos[1] + (self.target[1] - self.pos[1]) / n;
+            let z = self.pos[2] + (self.target[2] - self.pos[2]) / n;
+            let mut g = (self.target_yaw - f64::from(self.yaw)) % 360.0;
+            if g >= 180.0 {
+                g -= 360.0;
+            }
+            if g < -180.0 {
+                g += 360.0;
+            }
+            let yaw = (f64::from(self.yaw) + g / n) as f32;
+            let pitch =
+                (f64::from(self.pitch) + (self.target_pitch - f64::from(self.pitch)) / n) as f32;
+            self.steps -= 1;
+            self.set_position(x, y, z);
+            self.yaw = yaw % 360.0;
+            self.pitch = pitch % 360.0;
+        }
+    }
+
+    /// A client tick of the boat while the player is not in it ([`Boat::leave`]): it
+    /// interpolates the server's moves like any boat the client does not move.
+    pub fn tick_unridden<W: BlockView<State = BlockState>>(&mut self, world: &W) {
+        self.driver = false;
+        passive_tick(self, world);
     }
 
     /// The location of the last tick (`None` before the first one).
@@ -214,12 +401,29 @@ impl Boat {
         yaw + (g - f)
     }
 
-    /// The passenger's position after the boat moved (`updatePassengerPosition` of a single
-    /// player passenger: `getMountedHeightOffset() + getHeightOffset()` as a float).
+    /// The passenger's position after the boat moved (`updatePassengerPosition` of the player:
+    /// `getMountedHeightOffset() + getHeightOffset()` as a float, and with two passengers the
+    /// seat's offset along the boat's yaw).
     #[must_use]
     pub fn passenger_pos(&self) -> [f64; 3] {
         let g = (-0.1f64 + -0.35f64) as f32;
-        [self.pos[0], self.pos[1] + f64::from(g), self.pos[2]]
+        let f: f32 = match self.seat {
+            BoatSeat::Alone => return [self.pos[0], self.pos[1] + f64::from(g), self.pos[2]],
+            BoatSeat::Front => 0.2,
+            BoatSeat::Back => -0.6,
+        };
+        // Vec3d(f, 0, 0).rotateY(-yaw * (PI / 180) - PI / 2), in floats.
+        let a =
+            -self.yaw * (std::f64::consts::PI / 180.0) as f32 - std::f64::consts::FRAC_PI_2 as f32;
+        let (c, s) = (math::cos(a), math::sin(a));
+        let f = f64::from(f);
+        let dx = f * f64::from(c) + 0.0 * f64::from(s);
+        let dz = 0.0 * f64::from(c) - f * f64::from(s);
+        [
+            self.pos[0] + dx,
+            self.pos[1] + f64::from(g),
+            self.pos[2] + dz,
+        ]
     }
 }
 
@@ -276,7 +480,11 @@ pub fn tick_boat<W: BlockView<State = BlockState>>(
     // The mouse turned the passenger: the boat clamps it (copyEntityData).
     let mut ti = *input;
     ti.yaw = boat.clamp_passenger_yaw(input.yaw);
-    boat_tick(boat, world, boat_entities, out);
+    if boat.driver {
+        boat_tick(boat, world, boat_entities, out);
+    } else {
+        passive_tick(boat, world);
+    }
     if boat.removed {
         // Entity.tickRiding: the vehicle is gone, the player gets off without ticking.
         p.ticks_alive += 1;
@@ -295,7 +503,9 @@ pub fn tick_boat<W: BlockView<State = BlockState>>(
         super::player::tick_passenger(p, x, entities, &ti, &w, out);
     }
     boat.broken = gone;
-    out.push(boat.vehicle_move());
+    if boat.driver {
+        out.push(boat.vehicle_move());
+    }
     // updatePassengerPosition, then LivingEntity.tickRiding resets the fall distance.
     let [sx, sy, sz] = boat.passenger_pos();
     p.set_position(sx, sy, sz);
@@ -335,6 +545,30 @@ fn boat_tick<W: BlockView<State = BlockState>>(
     let [vx, vy, vz] = b.vel;
     boat_move(b, w, entities, vx, vy, vz);
     // After the move: the block contacts once more (BoatEntity.tick -> checkBlockCollision).
+    block_contacts(b, w);
+}
+
+/// `BoatEntity.tick` of a boat the client does not move (another player or a mob is its first
+/// passenger, or none): location, base tick, a step of interpolation, zero velocity, block
+/// contacts.
+#[cold]
+#[inline(never)]
+fn passive_tick<W: BlockView<State = BlockState>>(b: &mut Boat, w: &W) {
+    b.broken.clear();
+    b.last_location = b.location;
+    b.location = Some(check_location(b, w));
+    if matches!(
+        b.location,
+        Some(BoatLocation::UnderWater | BoatLocation::UnderFlowingWater)
+    ) {
+        b.ticks_underwater += 1.0;
+    } else {
+        b.ticks_underwater = 0.0;
+    }
+    base_tick(b, w);
+    b.interpolate();
+    b.vel = [0.0; 3];
+    // The paddle flags are entity data: they keep what the client last set.
     block_contacts(b, w);
 }
 

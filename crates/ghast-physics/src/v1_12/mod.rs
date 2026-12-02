@@ -13,17 +13,22 @@ pub mod entity;
 mod ext;
 mod fluid;
 mod minecart;
+mod mount;
 mod piston;
 mod player;
 mod ray;
 
-pub use boat::{BOAT_HEIGHT, BOAT_WIDTH, Boat, BoatLocation, boat_item_fits, tick_boat};
+pub use boat::{BOAT_HEIGHT, BOAT_WIDTH, Boat, BoatLocation, BoatSeat, boat_item_fits, tick_boat};
 pub use entity::{
     PushKind, Pusher, blocks_boat, collides, entity_climbing, hits_pushable,
-    lily_pads_broken_by_boat, push_by, push_kind, step_height,
+    lily_pads_broken_by_boat, push_by, push_by_with, push_kind, step_height,
 };
 pub use ext::PlayerExt;
 pub use minecart::{MINECART_HEIGHT, MINECART_WIDTH, Minecart, tick_minecart};
+pub use mount::{
+    HORSE_EATING, HORSE_REARING, HORSE_SADDLED, HORSE_TAME, Mount, MountKind, RiderJump,
+    tick_mount, tick_watched,
+};
 pub use player::{
     Effects, GLIDE_HEIGHT, HEIGHT, MovementInput, Options, PlayerState, SNEAK_HEIGHT, STEP_HEIGHT,
     SentState, WIDTH, box_at, is_climbing, is_touching_lava, rocket_boost, tick, tick_ext, tick_in,

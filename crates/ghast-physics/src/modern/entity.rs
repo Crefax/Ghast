@@ -123,6 +123,18 @@ pub fn push_by<R: Rules, W: BlockView<State = R::State>>(
     world: &W,
     other: &Pusher,
 ) -> bool {
+    push_by_pair::<R, W>(p, x, world, other).is_some()
+}
+
+/// [`push_by`], also returning the other entity's half of the push (x, z), which vanilla adds
+/// to its motion in the same `Entity.push` when it is pushable and carries no passenger (a mob:
+/// `mob - player`; a boat: `boat - player`). `None`: nobody was pushed.
+pub fn push_by_pair<R: Rules, W: BlockView<State = R::State>>(
+    p: &mut PlayerState,
+    x: &PlayerExt,
+    world: &W,
+    other: &Pusher,
+) -> Option<[f64; 2]> {
     let area = match other.kind {
         PushKind::Living => other.bb,
         PushKind::Boat => super::math::inflate(
@@ -136,22 +148,22 @@ pub fn push_by<R: Rules, W: BlockView<State = R::State>>(
     if !intersects(
         &b, area.min_x, area.min_y, area.min_z, area.max_x, area.max_y, area.max_z,
     ) {
-        return false;
+        return None;
     }
     // A boat finds what it pushes with `Level.getEntities`, which visits only the entity sections
     // around the queried box: the player is found only when the section of its position is among
     // them, however far its box reaches (a scaled-up player). Mobs ask
     // `ClientLevel.getPushableEntities`, which tests the local player's box directly.
     if other.kind == PushKind::Boat && !section_query_reaches(&area, p.pos) {
-        return false;
+        return None;
     }
     // EntitySelector.pushableBy: no spectators, isPushable (alive, not a spectator, not on a
     // climbable).
     if p.spectator || on_climbable_ext::<R, W>(p, x, world) {
-        return false;
+        return None;
     }
     if other.kind == PushKind::Boat && !(b.min_y <= other.bb.min_y) {
-        return false;
+        return None;
     }
     // Entity.push(entity): the player moves away from the other entity. A mob pushes through
     // `player.push(mob)` (the player gets `-(mob - player)`), a boat through `boat.push(player)`
@@ -162,7 +174,7 @@ pub fn push_by<R: Rules, W: BlockView<State = R::State>>(
     };
     let mut dd = xa.abs().max(za.abs());
     if !(dd >= f64::from(0.01f32)) {
-        return false;
+        return None;
     }
     dd = dd.sqrt();
     xa /= dd;
@@ -173,8 +185,13 @@ pub fn push_by<R: Rules, W: BlockView<State = R::State>>(
     xa *= f64::from(0.05f32);
     za *= f64::from(0.05f32);
     if !(xa.is_finite() && za.is_finite()) {
-        return false;
+        return None;
     }
+    // The other entity's half: a mob gets `+(mob - player)`, a boat `-(player - boat)`.
+    let other_half = match other.kind {
+        PushKind::Living => [xa, za],
+        PushKind::Boat => [-xa, -za],
+    };
     if other.kind == PushKind::Living {
         (xa, za) = (-xa, -za);
     }
@@ -182,7 +199,7 @@ pub fn push_by<R: Rules, W: BlockView<State = R::State>>(
     if v.is_finite() {
         p.vel = v.arr();
     }
-    true
+    Some(other_half)
 }
 
 /// `true` when an entity query over `area` (`Level.getEntities` through

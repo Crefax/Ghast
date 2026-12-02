@@ -107,6 +107,41 @@ fn minecarts_26_1() {
     check("minecarts.jsonl.gz");
 }
 
+/// Riding living mounts (horses, donkeys, mules, skeleton and zombie horses): the rider's input,
+/// the jump bar, rearing, fluids, steps, server corrections, dismounts.
+#[test]
+fn mounts_26_1() {
+    check("mounts.jsonl.gz");
+}
+
+/// Riding a happy ghast: harness, flying input (pitch, jump), turning, fluids, walls, the
+/// `STAYS_STILL` flag, seats, server corrections, dismounts.
+#[test]
+fn mounts_ghast_26_1() {
+    check("mounts_ghast.jsonl.gz");
+}
+
+/// Riding a nautilus or zombie nautilus: tame and saddle, swimming by pitch, the dash bar and its
+/// cooldown, the server's dash flag, land, lava, bubble columns, corrections, dismounts.
+#[test]
+fn mounts_nautilus_26_1() {
+    check("mounts_nautilus.jsonl.gz");
+}
+
+/// Riding pigs and striders: the stick in either hand, boosts, lava walking and floating, the
+/// strider's cold speed and walk-animation seat, fluids, steps, server corrections, dismounts.
+#[test]
+fn mounts_steer_26_1() {
+    check("mounts_steer.jsonl.gz");
+}
+
+/// Riding camels and camel husks: dashes and their cooldown, sprinting, sitting and standing up
+/// against the game time, the seat's height, fluids, steps, server corrections, dismounts.
+#[test]
+fn mounts_camel_26_1() {
+    check("mounts_camel.jsonl.gz");
+}
+
 /// The player's pose dimensions (`Avatar.POSES`) against the oracle's entity size dump.
 #[test]
 fn player_pose_dimensions_26_1() {
@@ -160,4 +195,30 @@ fn pistons_26_1() {
         s.failures.len(),
         s.cases
     );
+}
+
+/// Two passengers on a camel (the player behind or in front of an armor stand), the server moving
+/// the camel the player does not steer, hand-overs both ways.
+#[test]
+fn mounts_seat_26_1() {
+    check("mounts_seat.jsonl.gz");
+}
+
+/// Two passengers in a boat or raft: the player behind (the server moves it) or in front.
+#[test]
+fn boats_seat_26_1() {
+    check("boats_seat.jsonl.gz");
+}
+
+/// A mount's state at the boarding: dash cooldowns, boosts, server moves before.
+#[test]
+fn mounts_board_26_1() {
+    check("mounts_board.jsonl.gz");
+}
+
+/// Lab findings: the server's dismount teleport above the ground next to the mount (its push),
+/// the strider's lava-to-grass square, boarding with the rider's yaw over 180 degrees away.
+#[test]
+fn mounts_lab_26_1() {
+    check("mounts_lab.jsonl.gz");
 }

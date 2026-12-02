@@ -217,6 +217,18 @@ pub fn push_by<W: BlockView<State = BlockState>>(
     world: &W,
     other: &Pusher,
 ) -> bool {
+    push_by_with(p, filed, world, other).is_some()
+}
+
+/// [`push_by`], returning the velocity the player took (`None`: no push). A living pusher takes
+/// the opposite itself (`Entity.pushAwayFrom` adds to both; see
+/// [`Mount::pushed_player`](super::Mount::pushed_player)).
+pub fn push_by_with<W: BlockView<State = BlockState>>(
+    p: &mut PlayerState,
+    filed: [f64; 3],
+    world: &W,
+    other: &Pusher,
+) -> Option<[f64; 2]> {
     let area = match other.kind {
         PushKind::Living => other.bb,
         PushKind::Boat => {
@@ -233,15 +245,15 @@ pub fn push_by<W: BlockView<State = BlockState>>(
         }
     };
     if !overlaps(&p.bb, &area) || !query_reaches(&area, filed) {
-        return false;
+        return None;
     }
     // canBePushedBy: no spectators; isPushable: alive, not a spectator, not climbing.
     if p.spectator || is_climbing(p, world) {
-        return false;
+        return None;
     }
     // BoatEntity.pushAwayFrom: only what does not stand above the boat's bottom.
     if other.kind == PushKind::Boat && !(p.bb.min_y <= other.bb.min_y) {
-        return false;
+        return None;
     }
     // Entity.pushAwayFrom: the player moves away from the other entity (the push speed
     // reduction is 0 for every 1.16.5 entity, a factor of exactly 1). A mob pushes through
@@ -256,7 +268,7 @@ pub fn push_by<W: BlockView<State = BlockState>>(
     };
     let mut f = d.abs().max(e.abs());
     if !(f >= f64::from(0.01f32)) {
-        return false;
+        return None;
     }
     // MathHelper.sqrt(double) rounds to float.
     f = f64::from(f.sqrt() as f32);
@@ -277,7 +289,7 @@ pub fn push_by<W: BlockView<State = BlockState>>(
     p.vel[0] += d;
     p.vel[1] += 0.0;
     p.vel[2] += e;
-    true
+    Some([d, e])
 }
 
 /// `true` when `World.getOtherEntities` over `area` visits the chunk entity section that holds

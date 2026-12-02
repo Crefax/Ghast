@@ -351,6 +351,33 @@ impl PlayerState {
         self.bb = box_at(self.pose, x, y, z);
     }
 
+    /// `Entity.startRiding`'s `setPose(STANDING)`: nothing when the player already stands, else
+    /// `calculateDimensions` (a narrower pose rebuilds the box around the position, the others
+    /// from the box's minimum corner).
+    pub fn start_riding(&mut self) {
+        if self.pose == Pose::Standing {
+            return;
+        }
+        let (old_w, _) = self.pose.dimensions();
+        let (w, h) = Pose::Standing.dimensions();
+        self.pose = Pose::Standing;
+        let b = self.bb;
+        self.bb = if w < old_w {
+            let d = f64::from(w) / 2.0;
+            let [x, y, z] = self.pos;
+            bx(x - d, y, z - d, x + d, y + f64::from(h), z + d)
+        } else {
+            bx(
+                b.min_x,
+                b.min_y,
+                b.min_z,
+                b.min_x + f64::from(w),
+                b.min_y + f64::from(h),
+                b.min_z + f64::from(w),
+            )
+        };
+    }
+
     /// Entity velocity packet (raw 1/8000 units).
     pub fn apply_velocity_packet(&mut self, x: i32, y: i32, z: i32) {
         self.vel = [
@@ -472,6 +499,9 @@ pub(super) struct RideCtx {
     pub submerged: bool,
     /// The vehicle is a boat (its passenger touches no water; a dry boat shields the eyes).
     pub boat: bool,
+    /// The vehicle is a saddled horse-family mount (`hasJumpingMount`): the jump key charges
+    /// the jump bar.
+    pub jumping_mount: bool,
 }
 
 /// The player's tick as the passenger of a boat (`tickRiding`): motion zeroed first, the player
@@ -1241,6 +1271,17 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
         }
         if p.fly_toggle_timer > 0 {
             p.fly_toggle_timer -= 1;
+        }
+        if X::ON {
+            let jumping_mount = self.x.ride().is_some_and(|r| r.jumping_mount);
+            let now = self.p.input.jumping;
+            if let Some(s) = self
+                .x
+                .ext()
+                .mount_jump_bar_tick(jumping_mount, prev_jump, now)
+            {
+                out.push(Packet::StartRidingJump { strength: s });
+            }
         }
         self.living_movement();
         let p = &mut *self.p;

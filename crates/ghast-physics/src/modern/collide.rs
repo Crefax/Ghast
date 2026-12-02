@@ -664,6 +664,15 @@ pub(crate) trait Extra: Copy {
     const VEHICLE: bool = false;
     /// The moving piston blocks' shapes collide (moving-piston blocks read [`Extra::moving`]).
     const MOVING: bool = false;
+    /// The tick of a living mount the player controls (a horse), not of the player: the mount's
+    /// step height, no edge back-off, no auto-jump, no minor collisions, the mount's flying speed,
+    /// water slowdown and climbing ([`Extra::mount`]), the non-player fluid current.
+    const MOUNT: bool = false;
+    /// The facts of the mount ([`Extra::MOUNT`] only).
+    #[inline(always)]
+    fn mount(&self) -> MountFacts {
+        MountFacts::NONE
+    }
     /// The moving shapes' collider type ([`NoMoving`]: none).
     type M<'q>: GridRef
     where
@@ -712,6 +721,57 @@ impl Extra for Ents<'_> {
     #[inline(always)]
     fn entities(&self) -> &[Aabb] {
         self.0
+    }
+}
+
+/// What a living mount's tick reads of its type (`AbstractHorse` and friends).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct MountFacts {
+    /// `getWaterSlowDown()`.
+    pub water_slow_down: f32,
+    /// `onClimbable()` can be true (false for every horse).
+    pub climbs: bool,
+    /// `canStandOnFluid(lava)` (a strider): lava sources collide as their bottom half.
+    pub lava_walker: bool,
+    /// `checkFallDamage` does nothing (the happy ghast): a move neither updates the fluids nor
+    /// the fall distance.
+    pub no_fall_check: bool,
+    /// `isPushedByFluid()` is false (the nautilus): no fluid current.
+    pub not_pushed_by_fluid: bool,
+}
+
+impl MountFacts {
+    /// No mount.
+    pub(crate) const NONE: MountFacts = MountFacts {
+        water_slow_down: 0.8,
+        climbs: true,
+        lava_walker: false,
+        no_fall_check: false,
+        not_pushed_by_fluid: false,
+    };
+}
+
+/// A living mount's tick with the entity boxes it collides with.
+#[derive(Clone, Copy)]
+pub(crate) struct MountExt<'a> {
+    pub colliders: &'a [Aabb],
+    pub facts: MountFacts,
+}
+
+impl Extra for MountExt<'_> {
+    type M<'q>
+        = NoMoving
+    where
+        Self: 'q;
+    const ON: bool = true;
+    const MOUNT: bool = true;
+    #[inline(always)]
+    fn entities(&self) -> &[Aabb] {
+        self.colliders
+    }
+    #[inline(always)]
+    fn mount(&self) -> MountFacts {
+        self.facts
     }
 }
 
@@ -871,6 +931,20 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> World<'_, R, W, E> {
                     // Empty context-free shapes never collide (context / offset shapes are
                     // resolved below).
                     if fl & (sf::EMPTY | sf::CONTEXT) == sf::EMPTY {
+                        if E::MOUNT
+                            && self.ext.mount().lava_walker
+                            && let Some(c) = ctx
+                            && super::mount::stands_on_lava(self, p.fluid(), x, y, z, c.feet_y)
+                        {
+                            let shape = Placed::Shape(
+                                &super::mount::LIQUID_STABLE,
+                                None,
+                                [f64::from(x), f64::from(y), f64::from(z)],
+                            );
+                            if placed_intersects(&shape, query) && !f(x, y, z, shape.widen()) {
+                                return;
+                            }
+                        }
                         continue;
                     }
                     let Some(shape) = self.shape_of_state(s, x, y, z, ctx) else {

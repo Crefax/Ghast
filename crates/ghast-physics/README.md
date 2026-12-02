@@ -172,7 +172,18 @@ feeds and sends: `set_passengers` -> `Boat::board`, `move_vehicle` -> `Boat::ser
 entity colliders). Bubble columns: a boat in a column is pushed client-side (modelled); on top of
 one the server drives it (26.1 / 26.2: it moves the boat; 26.3: entity events 71 / 72 ->
 `Boat::bubble_column_event`). Both are covered only by the cached `boats-bubble` oracle fuzz (no
-golden file). Not modelled there: boats the player does not control, two passengers.
+golden file). Two passengers (`Boat::set_passengers`): the first steers and sits 0.2 forward,
+the other 0.6 back; a boat the player rides behind someone else follows the entity tracker's
+interpolation (`Boat::follow_tracker`, `server_teleport`, `server_on_ground`, `server_snap`),
+does not move by itself, keeps its turn speed until 26.3 (26.3 stops it, and steers only for a
+player in front: `set_front_not_player`), and the passenger's yaw stays clamped to 105 degrees
+of it (`boats_seat.jsonl.gz`, 6 hand + 4 fuzz cases, and `boats-seat-fuzz` seed 2, 200,000
+ticks, on each of 26.1, 26.2 and 26.3, 0 diffs). A boat the player steers while
+an interpolation runs (boarded while the server moved it, taken over from the back seat, a
+teleport-entity) takes the tracker's step before paddling and sends the interpolation's target in
+`vehicle_move` (`Boat::set_interpolation_target`; proven through the engine,
+`mounts_board_moving.jsonl.gz`). Not modelled: the paddle entity data of a boat another player
+paddles (the paddles' animation and sounds only).
 
 Minecarts (vehicles the server moves): `Seat` + `tick_passenger` (the vehicle's position after its
 own client tick comes from the entity tracker).
@@ -193,7 +204,79 @@ mushroom blocks; other classes that change state on the client are reported by
 `Pistons::take_unmodelled`. Oracle: `pistons.jsonl.gz` (206 cases, 9,118 ticks) and 10,000 cached
 cases / 1,000,000 ticks per version at 0 diffs, the other entities' boxes compared every tick.
 
-Not modelled: living mounts, block entities other than moving pistons. The nether's `fast_lava`
+Riding a living mount (`modern::{Mount, MountKind, tick_mount}`; module docs of `modern::Mount`):
+horse, donkey, mule, skeleton and zombie horse. Saddled (a donkey's or mule's saddle counts only
+when it is tame) the rider controls it and the client moves it: the rider's input of its previous
+tick, the jump bar and `start_riding_jump`, rearing and its seat offset, a step height of at least
+one block, floating while ridden (not the skeleton horse), the mount's own water slowdown, the
+non-player fluid current; unsaddled the server moves it. A mount the player left keeps slowing down
+and is pushed off the player (`Mount::tick_alone`). `mounts.jsonl.gz` (14 hand cases + 60 fuzz
+cases, 5,883 ticks) and `mounts-fuzz` seed 2 in `fuzz-mounts/` (200,000 ticks) on each of 26.1,
+26.2 and 26.3, 0 diffs.
+
+Pigs and striders (`MountKind::Pig`, `Strider`; `mount_steer.rs`): saddled, and steered while the
+rider holds a carrot / warped fungus on a stick in either hand (`Mount::set_rider_sticks`), they
+always walk forward, turned to the rider, at the movement speed × 0.225 (pig) or × 0.55 (strider,
+× 0.35 while cold) times the boost factor of the server's boost time (`Mount::set_boost_time`). A
+strider stands on lava sources (their collision is the bottom half), travels as on land in lava,
+floats up, takes no fall distance in lava, is cold out of lava (the client's own −34 % speed
+modifier) and bobs its rider with its walk animation. Camels and camel husks (`Camel`,
+`CamelHusk`; `mount_camel.rs`): the horse path with the camel's rules — the jump bar is a dash
+along the look with a 55-tick cooldown, the rider can sprint it (+0.1), it sits and stands up
+against the level's game time (`Mount::set_game_time`, the pose and `LAST_POSE_CHANGE_TICK` from
+entity data): no move while sitting or changing pose, the forward key stands it up, water at
+once; its sitting box, the seat that follows the sitting animation. `mounts_steer.jsonl.gz` (18
+hand + 2 fuzz cases, 1,423 ticks) and `mounts_camel.jsonl.gz` (10 hand + 4 fuzz cases, 1,381
+ticks), with `mounts-steer-fuzz` / `mounts-camel-fuzz` seed 2 in `fuzz-mounts-steer/` and
+`fuzz-mounts-camel/` (200,000 ticks each) on each of 26.1, 26.2 and 26.3, 0 diffs. Not modelled
+there: baby pigs, striders and camels, a second camel passenger (the bot as the camel's back
+seat), an uncontrolled strider's walk animation from the server's moves (its seat bob).
+
+The happy ghast (`HappyGhast`; `mount_fly.rs`): steered by its first passenger while it wears a
+harness (any item in its body slot) and the server does not keep it still (`STAYS_STILL`,
+`Mount::set_stays_still`). It flies: the rider's sideways key, forward / back along the rider's
+pitch, the jump key up, scaled by 3.9 × `flying_speed`; it turns 8 % of the way to the rider per
+tick; no gravity, 0.91 (air) / 0.8 (water) / 0.5 (lava) of the motion kept, no fall distance. Four
+seats (`Mount::set_seat`: the player's passenger index; only the first one steers). An unridden
+adult ghast is solid for a player whose feet are at or above its top, or while it is kept still
+(`happy_ghast_collides`, for the caller's entity boxes). The nautilus and zombie nautilus
+(`Nautilus`, `ZombieNautilus`; `mount_swim.rs`): steered when tame and saddled; the rider's pitch
+steers it up and down; in water it travels at the movement speed × 0.0325 keeping 0.9 of its
+motion (no gravity), on land and in lava like a living entity at × 0.02; water does not push it;
+the jump bar is a dash along the rider's look (× 1.2 in water, × 0.5 out of it) with a 40-tick
+cooldown (the server's `DASH` flag too, `Mount::set_dash`). `mounts_ghast.jsonl.gz` (14 hand + 5
+fuzz cases, 1,353 ticks) and `mounts_nautilus.jsonl.gz` (11 hand + 5 fuzz cases, 1,248 ticks),
+with `mounts-ghast-fuzz` / `mounts-nautilus-fuzz` seed 2 in `fuzz-mounts-ghast/` and
+`fuzz-mounts-nautilus/` (200,000 ticks each) on each of 26.1, 26.2 and 26.3, 0 diffs. Not
+modelled there: baby ghasts and nautili, a happy ghast's collision with another ghast or with a
+player that crosses its top within one tick, the rider's breathing effect (server-side).
+
+Passenger seats and boarding (`mount_seat.rs`): only the first passenger steers
+(`Mount::set_seat`, `set_passenger_count`); a camel seats a second passenger 0.7 back at the
+back's anchor height. A mount the player rides but does not steer follows the entity tracker's
+interpolation (`Mount::follow_tracker`: 26.1 / 26.2 in `aiStep` after the base tick, 26.3 in
+`commonTick` before the tick; no slowdown while it interpolates), takes a teleport's motion
+and ground flag (`server_teleport`, the supporting block found at once) and snaps past 64
+blocks (`server_snap`, `position_passenger`); a mount with passengers is not pushed off the
+player. Hand-overs both ways (the player becomes the first passenger, someone is put in front
+of it). At the boarding: a camel's or nautilus' dash cooldown run on from the server's `DASH`
+(`Mount::dash_synced`, `dash_clock`, `set_dash_state`; none before the entity's first tick),
+an entity the client has ticked (`mark_ticked`), a pig or strider boost started before the
+boarding (it does not tick while nobody steers). `mounts_seat.jsonl.gz` (6 hand + 4 fuzz
+cases), `mounts_board.jsonl.gz` (8 cases) and `mounts-seat-fuzz` seed 2 (200,000 ticks) on
+each of 26.1, 26.2 and 26.3, 0 diffs.
+
+Not modelled: llamas and ravagers (not steered by players), baby mounts and a mount's `scale`
+attribute, the boarding turn to the horse's head rotation, the motion an unridden mount had at
+the boarding (it starts at rest, or with a teleport's motion while the player rode it behind
+someone). A mount the player steers while an interpolation runs (boarded or taken over while the
+server moved it, a teleport-entity of it) follows the tracker's step before the rider's travel
+(`follow_tracker` with `was`, the tracker kept on the client's moves) and sends the target in
+`vehicle_move` (`Mount::set_interpolation_target`): proven through the engine only
+(`mounts_board_moving.jsonl.gz`, 9 cases on each 26.x version, the interpolation being the
+tracker's; the physics replay has no tracker and does not replay that file).
+
+Not modelled: block entities other than moving pistons. The nether's `fast_lava`
 (`LevelInfo`) and build height are oracle-proven (`nether.jsonl.gz`).
 **Known gap, shulker boxes:** an opening shulker box collides past its cube (the lid follows the
 block entity); the tables hold the closed box. The client push-out probe also relies on every
@@ -459,7 +542,20 @@ tick_minecart}`): the server moves it; the client interpolates its teleports (wi
 position is kept) and relative moves on its 1/32 server position (3 + 2 steps), the rider's own
 tick (a minecart has no box for its rider, unlike a 1.8 boat), `look` + `steer_vehicle`, the seat
 0.35 below; no dismount by the client: `minecarts.jsonl.gz` (7 hand cases + 100 fuzz cases) and
-`fuzz --minecarts true` seeds 91-95 in `fuzz-minecarts/` (1,000,000 ticks), 0 diffs.
+`fuzz --minecarts true` seeds 91-95 in `fuzz-minecarts/` (1,000,000 ticks), 0 diffs. Riding a
+living mount (`v1_8::{Mount, JumpBar, tick_mount}`: horse, donkey, mule, zombie and skeleton horse,
+pig): the 1.8 client never moves a living mob, it interpolates the server's positions (3 steps; a
+teleport within 1/32 keeps the position); a saddled horse turns with its rider (yaw, half the
+pitch), the body follows (`BodyControl`), rearing (horse flag 64) lifts the seat and moves it along
+the body yaw; the rider's own tick (no box for its rider), `look` + `steer_vehicle`, and on a
+saddled horse the jump bar (`JumpBar`, kept by the caller across rides) with its riding-jump
+action when the jump key is let go; the seat `height × 0.75 - 0.35` above. A rider never takes
+the flying travel (`PlayerEntity.travel`). `mounts.jsonl.gz` (19 hand cases + 60 fuzz cases) and
+`fuzz --mounts true` seeds 71-75 in `fuzz-mounts/` (1,000,000 ticks), 0 diffs. A mob the client
+only watches is the same `Mount` ticked without a rider (`Mount::tick(None)`): boarding a mob the
+server walked for 1 – 40 ticks, `mounts_board.jsonl.gz` (24 fuzz cases) and `fuzz --mount-boards
+true` seed 91 in `fuzz-mount-boards/` (300,000 ticks), 0 diffs. Not modelled: baby
+mounts, other mobs as mounts (spiders, chickens and the rest need their own seat offsets).
 
 Last run (2026-11-03): 24,000 cases, **2,160,000 ticks, 0 diffs** (oracle fuzz 1,000,000 ticks,
 oracle fuzz with `--use-item true` 200,000 ticks (seed 21), extra fuzz 960,000 ticks; per 160k extra ticks about 14k in water with flow, 4.5k in lava, 7k in
@@ -499,6 +595,26 @@ packet's 3 steps + 2, its own 1/4096 tracked position for relative moves), the p
 touches water, unlike a boat's), `look` + `steer_vehicle`, the seat 0.35 below the cart and the
 client's own dismount on sneak: `minecarts.jsonl.gz` (8 hand cases + 100 fuzz cases) and
 `fuzz --minecarts true` seeds 91-95 in `fuzz-minecarts/` (1,000,000 ticks), 0 diffs.
+Riding a living mount (`Mount`, `MountKind`, `tick_mount`; module docs of `v1_16_5::Mount`): the
+client moves the horse family (not llamas), a pig while the rider holds a carrot on a stick and a
+strider while it holds a warped fungus on a stick: the mount's travel with the rider's input of
+the previous tick (horse: sideways ×0.5, backwards ×0.25, speed attribute, jump strength ×
+bar × block factor, rearing; pig / strider: the rider's look, saddled speed, boosts; strider: lava
+walking, floating, cold), step height 1, the walk animation, `vehicle_move` and the answer to the
+server's; any other mount is interpolated (3 steps). The rider's jump bar sends `entity_action`
+start riding jump. `mounts.jsonl.gz` (24 hand cases + 100 fuzz cases) and `fuzz --mounts true`
+seeds 81-85 in `fuzz-mounts/` (500,000 ticks), 0 diffs. A mount the client only watches
+(`Mount::watched`, `tick_watched`, `board` / `leave`): the mob's client tick without a rider
+(interpolation step or ×0.98 decay, the 0.003 cut-off, head-yaw interpolation
+`server_head_yaw`, fluid pushes, walk animation, body turn, rearing from the server's horse flags
+`server_horse_flags`), the spawn packet's float velocity (`spawn_velocity`) and the mob's own push
+when it touches the player (`push_by_with`, `Mount::pushed_player`, halved with a strider's
+floating): `mounts_board.jsonl.gz` (16 fuzz cases: watched 1 – 40 ticks, then ridden; stick
+changes mid-ride) and `fuzz --mount-boards true` seed 91 in `fuzz-mount-boards/` (300,000
+ticks), 0 diffs; the server's dismount of a horse or pig with a placement above the ground,
+`mounts_dismounts.jsonl.gz` (28 cases), 0 diffs. Not modelled: baby mounts, the mount's status
+effects, other entities colliding with it, a horse rearing at random (its ambient sound, the
+client's unseeded random).
 
 1.12.2: `tests/golden_1_12_2.rs` replays the committed `tests/golden/1.12.2/` scenarios (122 cases),
 `fuzz_seed1`, `fuzz_edges_seed1` and `entities` (23 hand cases + 60 fuzz cases with other entities,
@@ -523,6 +639,25 @@ tick touches water (only a boat's passenger does not), `look` + `steer_vehicle`,
 below; no dismount by the client: `minecarts.jsonl.gz` (7 hand cases + 100 fuzz cases) and
 `fuzz --minecarts true` seeds 91-95 in `fuzz-minecarts/` (1,000,000 ticks), 0 diffs. `boats.jsonl.gz` (22 hand cases + 100
 fuzz cases) and `fuzz --boats true` seeds 81-85 in `fuzz-boats/` (1,000,000 ticks), 0 diffs.
+Riding a living mount (`v1_12::{Mount, MountKind, RiderJump, tick_mount}`; module docs of
+`v1_12::Mount`): the client moves the horse family but the llama, and a pig while a hand holds a
+carrot on a stick (`MobEntity.method_13003`). Such a mount skips the server's interpolation, decays
+its velocity ×0.98, travels with the rider's input of the last tick (horses: sideways ×0.5,
+backwards ×0.25, only with the saddle bit; a steered pig always forward at speed × 0.225 plus its
+boost), step height 1.0 (an unsteered pig 0.5), turns its body (`BodyControl`) and rears; the
+rider's tick charges a saddled horse's jump bar (`start_riding_jump` with bar × 100 on release, the
+horse then rears and jumps with jump strength × power) and sends `look` + `steer_vehicle` +
+`vehicle_move`. A llama or an unsteered pig follows the server's moves (3-step interpolation on
+its 1/4096 server position). Seats per kind (horse family height × 0.75, chested horses − 0.25,
+skeleton horse − 0.1875, a rearing horse forward and up; llama height × 0.67 and 0.3 forward along
+its body yaw; pig height × 0.75). `mounts.jsonl.gz` (25 hand cases + 80 fuzz cases, 8,630 ticks)
+and `fuzz --mounts true` seed 7 in `fuzz-mounts/` (1,500,000 ticks), 0 diffs. A mount the client
+only watches (`Mount::watched`, `tick_watched`, `board` / `leave`, `server_velocity`,
+`pushed_player` with `push_by_with`): `mounts_board.jsonl.gz` (16 fuzz cases) and `fuzz
+--mount-boards true` seed 91 in `fuzz-mount-boards/` (300,000 ticks), the server's dismount with a
+placement above the ground `mounts_dismounts.jsonl.gz` (28 cases), 0 diffs. Not modelled: baby
+mounts, a mount's own random rearing (its ambient sound draws from the client's unseeded entity
+random), dying mounts (health 0), other mobs as mounts.
 
 **Total randomized oracle fuzz: 9,320,000 ticks, 0 diffs** — 1.8.9 4,160,000 (the 2,160,000 above,
 1,000,000 extras, 1,000,000 edges), 1.12.2 4,160,000 and 1.16.5 1,000,000.
@@ -567,13 +702,18 @@ Even the 1.16.5 busy case at ~5 µs per tick is 0.01 % of a core per bot at 20 t
 Done since earlier versions of this list: speed modifiers of every operation (`attribute::Modifiers`,
 vanilla's hash order), depth strider, spectators, entity pushes and collisions (1.12.2, 1.16.5,
 26.x), riptide (1.16.5, 26.x), the moving world border (26.x `BorderState`), boats (1.8.9,
-1.12.2, 1.16.5, 26.x), minecarts (26.x), gliding (elytra) and rockets (1.12.2, 1.16.5, 26.x).
+1.12.2, 1.16.5, 26.x), minecarts (26.x), gliding (elytra) and rockets (1.12.2, 1.16.5, 26.x),
+two boat passengers and boats the player does not control (1.12.2, 1.16.5: `Boat::set_seat`,
+`tests/golden/<v>/boats_seat.jsonl.gz`), dismount placements (1.8.9, 1.12.2, 1.16.5:
+`dismounts.jsonl.gz`).
 
 - 1.8.9: no client-side entity pushes (the 1.8 client leaves them to the server) and boats /
   minecarts are not solid for the player's move.
-- Riding a vehicle other than a boat or a minecart (1.8.9, 1.12.2, 1.16.5); bubble
-  columns under a 1.16.5 boat; other entities near a 1.8.9 boat.
-- Sleeping (the pose exists, its movement is not simulated), portals / nausea, living mounts.
+- Riding a vehicle other than a boat, a minecart or a living mount (1.12.2, 1.16.5), or other
+  than a boat, a minecart, a horse kind or a pig (1.8.9); bubble columns under a 1.16.5 boat;
+  other entities near a 1.8.9 boat.
+- Sleeping (the pose exists, its movement is not simulated), portals / nausea, living mounts
+  (except the 1.8.9 horse kinds and pig and the 1.12.2 and 1.16.5 mounts).
 - Server-side corrections are the client's job (teleports), not this crate's.
 - (Covered since 0.4.6.) Below y = −64 the client player keeps ticking on every version (vanilla hurts a living entity
   there instead of removing it, and the client player refuses the damage). 1.8.9 and 1.12.2

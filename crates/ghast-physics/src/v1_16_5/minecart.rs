@@ -199,6 +199,7 @@ pub fn tick_minecart<W: BlockView<State = BlockState>>(
         bb: cart.bb,
         submerged: false,
         boat: false,
+        jumping_mount: false,
     };
     super::player::tick_passenger(p, x, around, ride, input, world, out);
     let [sx, sy, sz] = cart.passenger_pos();

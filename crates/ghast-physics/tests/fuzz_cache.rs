@@ -1,6 +1,10 @@
-//! Large-fuzz replay: every `*.jsonl.gz` in `oracle/cache/1.8.9/fuzz/`, `oracle/cache/1.8.9/fuzz-edges/`, `oracle/cache/1.8.9/fuzz-void/`, `oracle/cache/1.8.9/fuzz-boats/`, `oracle/cache/1.8.9/fuzz-minecarts/`, `oracle/cache/1.8.9/fuzz-pistons/`,
-//! `oracle/cache/1.16.5/fuzz{,-edges,-extras,-entities,-nether,-riptide,-elytra,-boats,-minecarts,-pistons}/`, `oracle/cache/1.12.2/fuzz{,-edges,-extras,-entities,-elytra,-boats,-minecarts,-pistons}/`, the 26.1, 26.2 and 26.3 directories (or the file / directory in `GHAST_FUZZ`) produced by
+//! Large-fuzz replay: every `*.jsonl.gz` in `oracle/cache/1.8.9/fuzz/`, `oracle/cache/1.8.9/fuzz-edges/`, `oracle/cache/1.8.9/fuzz-void/`, `oracle/cache/1.8.9/fuzz-boats/`, `oracle/cache/1.8.9/fuzz-minecarts/`, `oracle/cache/1.8.9/fuzz-mounts/`, `oracle/cache/1.8.9/fuzz-mount-boards/`, `oracle/cache/1.8.9/fuzz-pistons/`,
+//! `oracle/cache/1.16.5/fuzz{,-edges,-extras,-entities,-nether,-riptide,-elytra,-boats,-boat-seats,-minecarts,-mounts,-mount-boards,-pistons}/`, `oracle/cache/1.12.2/fuzz{,-edges,-extras,-entities,-elytra,-boats,-boat-seats,-minecarts,-pistons}/`, the 26.1, 26.2 and 26.3 directories (or the file / directory in `GHAST_FUZZ`) produced by
 //! `oracle/run.sh fuzz`, compared bit for bit. The version is taken from the path.
+//!
+//! Not here: the 1.12.2 living-mount cache (`oracle/cache/1.12.2/fuzz-mounts/`) has its own
+//! replay, `mounts_cache_1_12_2` in `tests/mounts_1_12_2.rs`; `GHAST_FUZZ` pointed at it panics
+//! on its `vehicle spawn` events.
 //!
 //! Needs the git-ignored oracle cache, so it is behind the `oracle-cache` feature:
 //!
@@ -30,6 +34,8 @@ fn inputs() -> Vec<PathBuf> {
             repo_root().join("oracle/cache/1.8.9/fuzz-void"),
             repo_root().join("oracle/cache/1.8.9/fuzz-boats"),
             repo_root().join("oracle/cache/1.8.9/fuzz-minecarts"),
+            repo_root().join("oracle/cache/1.8.9/fuzz-mounts"),
+            repo_root().join("oracle/cache/1.8.9/fuzz-mount-boards"),
             repo_root().join("oracle/cache/1.8.9/fuzz-pistons"),
             repo_root().join("oracle/cache/1.16.5/fuzz"),
             repo_root().join("oracle/cache/1.16.5/fuzz-edges"),
@@ -39,7 +45,10 @@ fn inputs() -> Vec<PathBuf> {
             repo_root().join("oracle/cache/1.16.5/fuzz-riptide"),
             repo_root().join("oracle/cache/1.16.5/fuzz-elytra"),
             repo_root().join("oracle/cache/1.16.5/fuzz-boats"),
+            repo_root().join("oracle/cache/1.16.5/fuzz-boat-seats"),
             repo_root().join("oracle/cache/1.16.5/fuzz-minecarts"),
+            repo_root().join("oracle/cache/1.16.5/fuzz-mounts"),
+            repo_root().join("oracle/cache/1.16.5/fuzz-mount-boards"),
             repo_root().join("oracle/cache/1.16.5/fuzz-pistons"),
             repo_root().join("oracle/cache/1.12.2/fuzz"),
             repo_root().join("oracle/cache/1.12.2/fuzz-edges"),
@@ -47,6 +56,7 @@ fn inputs() -> Vec<PathBuf> {
             repo_root().join("oracle/cache/1.12.2/fuzz-entities"),
             repo_root().join("oracle/cache/1.12.2/fuzz-elytra"),
             repo_root().join("oracle/cache/1.12.2/fuzz-boats"),
+            repo_root().join("oracle/cache/1.12.2/fuzz-boat-seats"),
             repo_root().join("oracle/cache/1.12.2/fuzz-minecarts"),
             repo_root().join("oracle/cache/1.12.2/fuzz-pistons"),
             repo_root().join("oracle/cache/26.1/fuzz"),
@@ -60,6 +70,13 @@ fn inputs() -> Vec<PathBuf> {
             repo_root().join("oracle/cache/26.1/fuzz-border"),
             repo_root().join("oracle/cache/26.1/fuzz-boats"),
             repo_root().join("oracle/cache/26.1/fuzz-minecarts"),
+            repo_root().join("oracle/cache/26.1/fuzz-mounts"),
+            repo_root().join("oracle/cache/26.1/fuzz-mounts-ghast"),
+            repo_root().join("oracle/cache/26.1/fuzz-mounts-nautilus"),
+            repo_root().join("oracle/cache/26.1/fuzz-mounts-steer"),
+            repo_root().join("oracle/cache/26.1/fuzz-mounts-camel"),
+            repo_root().join("oracle/cache/26.1/fuzz-mounts-seat"),
+            repo_root().join("oracle/cache/26.1/fuzz-boats-seat"),
             repo_root().join("oracle/cache/26.1/fuzz-pistons"),
             repo_root().join("oracle/cache/26.2/fuzz"),
             repo_root().join("oracle/cache/26.2/fuzz-edges"),
@@ -73,6 +90,13 @@ fn inputs() -> Vec<PathBuf> {
             repo_root().join("oracle/cache/26.2/fuzz-border"),
             repo_root().join("oracle/cache/26.2/fuzz-boats"),
             repo_root().join("oracle/cache/26.2/fuzz-minecarts"),
+            repo_root().join("oracle/cache/26.2/fuzz-mounts"),
+            repo_root().join("oracle/cache/26.2/fuzz-mounts-ghast"),
+            repo_root().join("oracle/cache/26.2/fuzz-mounts-nautilus"),
+            repo_root().join("oracle/cache/26.2/fuzz-mounts-steer"),
+            repo_root().join("oracle/cache/26.2/fuzz-mounts-camel"),
+            repo_root().join("oracle/cache/26.2/fuzz-mounts-seat"),
+            repo_root().join("oracle/cache/26.2/fuzz-boats-seat"),
             repo_root().join("oracle/cache/26.2/fuzz-pistons"),
             repo_root().join("oracle/cache/26.3/fuzz"),
             repo_root().join("oracle/cache/26.3/fuzz-edges"),
@@ -86,6 +110,13 @@ fn inputs() -> Vec<PathBuf> {
             repo_root().join("oracle/cache/26.3/fuzz-border"),
             repo_root().join("oracle/cache/26.3/fuzz-boats"),
             repo_root().join("oracle/cache/26.3/fuzz-minecarts"),
+            repo_root().join("oracle/cache/26.3/fuzz-mounts"),
+            repo_root().join("oracle/cache/26.3/fuzz-mounts-ghast"),
+            repo_root().join("oracle/cache/26.3/fuzz-mounts-nautilus"),
+            repo_root().join("oracle/cache/26.3/fuzz-mounts-steer"),
+            repo_root().join("oracle/cache/26.3/fuzz-mounts-camel"),
+            repo_root().join("oracle/cache/26.3/fuzz-mounts-seat"),
+            repo_root().join("oracle/cache/26.3/fuzz-boats-seat"),
             repo_root().join("oracle/cache/26.3/fuzz-pistons"),
         ],
     };

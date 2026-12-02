@@ -12,6 +12,7 @@ use super::blocks::{
     is_tall_support, is_valid_pos, slipperiness, state_at,
 };
 use super::fluid::{contains_lava, contains_liquid, water_contact};
+use super::mount::JumpBar;
 use super::piston::{MOVING_PISTON, Pistons};
 
 /// Block id of the piston head.
@@ -480,6 +481,19 @@ pub(super) fn tick_rider<W: BlockView<State = BlockState>>(
     entities: &[Aabb],
     out: &mut Packets,
 ) {
+    tick_rider_with_bar(p, input, world, options, entities, None, out);
+}
+
+/// [`tick_rider`] on a saddled horse: the tick also charges and fires the jump `bar`.
+pub(super) fn tick_rider_with_bar<W: BlockView<State = BlockState>>(
+    p: &mut PlayerState,
+    input: &TickInput,
+    world: &W,
+    options: &Options,
+    entities: &[Aabb],
+    bar: Option<&mut JumpBar>,
+    out: &mut Packets,
+) {
     p.vel = [0.0; 3];
     p.yaw = input.yaw;
     p.pitch = input.pitch;
@@ -497,7 +511,7 @@ pub(super) fn tick_rider<W: BlockView<State = BlockState>>(
         border: world.world_border(),
         boxes: BoxList::new(),
         history: options.history_shapes,
-        riding: Riding(entities),
+        riding: Riding { entities, bar },
     };
     cx.base_tick();
     cx.movement(&input.keys, input.using_item, out);
@@ -547,6 +561,10 @@ trait Mode {
     /// A collision query met a piston head.
     #[inline(always)]
     fn head_queried(&self) {}
+    /// The rider's horse jump bar after the flight keys (`was` / `now`: the jump key of the
+    /// previous and this tick's input).
+    #[inline(always)]
+    fn jump_bar(&mut self, _was: bool, _now: bool, _out: &mut Packets) {}
     /// A collision query met block `s` at `(x, y, z)` (the shared bounds it leaves).
     #[inline(always)]
     fn block_queried<W: BlockView<State = BlockState>>(
@@ -657,14 +675,23 @@ impl Mode for Walking {
     }
 }
 
-/// The rider's tick with the boxes it collides with.
-struct Riding<'a>(&'a [Aabb]);
+/// The rider's tick with the boxes it collides with and, on a saddled horse, its jump bar.
+struct Riding<'a> {
+    entities: &'a [Aabb],
+    bar: Option<&'a mut JumpBar>,
+}
 
 impl Mode for Riding<'_> {
     const RIDE: bool = true;
     #[inline(always)]
     fn entities(&self) -> &[Aabb] {
-        self.0
+        self.entities
+    }
+    #[inline]
+    fn jump_bar(&mut self, was: bool, now: bool, out: &mut Packets) {
+        if let Some(bar) = self.bar.as_deref_mut() {
+            bar.tick(was, now, out);
+        }
     }
 }
 
@@ -797,6 +824,8 @@ impl<W: BlockView<State = BlockState>, M: Mode> Ctx<'_, W, M> {
         if p.fly_toggle_timer > 0 {
             p.fly_toggle_timer -= 1;
         }
+        let jumps = (prev.jump, p.input.jump);
+        self.riding.jump_bar(jumps.0, jumps.1, out);
 
         self.living_movement();
 
@@ -871,7 +900,8 @@ impl<W: BlockView<State = BlockState>, M: Mode> Ctx<'_, W, M> {
         p.forward_speed *= 0.98;
         let (strafe, forward) = (p.sideways_speed, p.forward_speed);
 
-        if p.abilities.flying {
+        // `PlayerEntity.travel`: a rider never flies (its flag stays on).
+        if p.abilities.flying && !M::RIDE {
             let vy = p.vel[1];
             let air = p.flying_speed;
             p.flying_speed = p.abilities.fly_speed * if p.sprinting { 2.0 } else { 1.0 };

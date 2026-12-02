@@ -95,6 +95,31 @@ fn minecarts_1_8_9() {
     check("minecarts.jsonl.gz");
 }
 
+/// Riding a horse (every kind) or a pig the server moves: the living interpolation, a saddled
+/// horse turning with its rider, body yaw, rearing and the seat it moves, the jump bar and its
+/// riding-jump action, the server's moves, looks, head yaw, entity data and dismounts (hand
+/// cases + the golden mount fuzz).
+#[test]
+fn mounts_1_8_9() {
+    check("mounts.jsonl.gz");
+}
+
+/// Boarding a horse or pig the server walked while the client watched it: the interpolation the
+/// client has pending, the body clock and head turn, the rearing animation, then the ride
+/// (golden board fuzz).
+#[test]
+fn mounts_board_1_8_9() {
+    check("mounts_board.jsonl.gz");
+}
+
+/// The server's placement after taking the player off a horse or pig (on its back, beside it,
+/// higher), in either order with the attach packet, then the free ticks falling through or next
+/// to the mount.
+#[test]
+fn dismounts_1_8_9() {
+    check("dismounts.jsonl.gz");
+}
+
 /// Pistons moving blocks and the player: extend / retract in all six directions, the player on
 /// top, in front, beside and squeezed against a wall, walking / jumping / sneaking, slime
 /// launches, sticky pulls, fast retracts, the server's block updates over moving blocks, push

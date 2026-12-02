@@ -365,6 +365,8 @@ fn entity_inputs(
     rules: &EntityRules,
     riding: bool,
     world: &v1_12::MemoryWorld,
+    mates: &[i64],
+    prev: &Value,
 ) -> EntityInputs {
     let mut out = EntityInputs::default();
     let Some(list) = rec.get("entities").and_then(Value::as_array) else {
@@ -372,6 +374,16 @@ fn entity_inputs(
     };
     let mut before_player = true;
     for e in list {
+        let id = e["id"].as_i64();
+        // The boat's other passengers: not pushing a player in the same boat
+        // (isConnectedThroughVehicle); else they push right after the boat's tick
+        // (`updatePassenger`), from where they sat before their tick.
+        if e.get("player").is_none() && id.is_some_and(|id| mates.contains(&id)) {
+            continue;
+        }
+        if !riding && id == Some(BOAT) && !mates.is_empty() {
+            mate_pushers(list, prev, mates, before_player, rules, &mut out);
+        }
         if e.get("player").is_some() {
             if !riding {
                 before_player = false;
@@ -467,6 +479,66 @@ fn entity_inputs(
     out
 }
 
+/// The pushes of the boat's other passengers on a player not in it, in seat order (see
+/// [`entity_inputs`]); their collision boxes as for any entity.
+fn mate_pushers(
+    list: &[Value],
+    prev: &Value,
+    mates: &[i64],
+    before_player: bool,
+    rules: &EntityRules,
+    out: &mut EntityInputs,
+) {
+    for &id in mates {
+        let Some(e) = list.iter().find(|e| e["id"].as_i64() == Some(id)) else {
+            continue;
+        };
+        let name = e["type"].as_str().unwrap();
+        let at_tick = if before_player {
+            e.get("post")
+        } else {
+            e.get("pre")
+        };
+        if v1_12::collides(name)
+            && let Some(bb) = at_tick
+        {
+            out.solid.push(aabb_of(bb));
+        }
+        let living = !matches!(name, "boat" | "item" | "minecart");
+        let Some(kind) = v1_12::push_kind(name, living) else {
+            continue;
+        };
+        if name == "player" && rules.game_mode.get(&id) == Some(&3) {
+            continue;
+        }
+        if !rules.may_push(&scoreboard_name(e)) {
+            continue;
+        }
+        let Some(pre) = e.get("pre") else { continue };
+        let bb = aabb_of(pre);
+        let pos = prev
+            .get("entities")
+            .and_then(Value::as_array)
+            .and_then(|l| l.iter().find(|q| q["id"].as_i64() == Some(id)))
+            .and_then(|q| q.get("pos"))
+            .map_or(
+                [
+                    (bb.min_x + bb.max_x) / 2.0,
+                    bb.min_y,
+                    (bb.min_z + bb.max_z) / 2.0,
+                ],
+                f3,
+            );
+        let p = v1_12::Pusher::new(pos, bb, kind);
+        if before_player {
+            out.before.push(p);
+        } else {
+            out.after_order.push(Some(out.after.len()));
+            out.after.push(p);
+        }
+    }
+}
+
 /// Replays one case. Returns the number of ticks compared or the first mismatch.
 pub fn replay(case: &Case) -> Result<usize, Mismatch> {
     let name = case.header["name"].as_str().unwrap_or("?").to_string();
@@ -510,6 +582,10 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
     });
     // Riding cases (`setup.ext.ride`): the boat the player boards.
     let mut boat: Option<v1_12::Boat> = None;
+    // The boat while the player is not in it (it ticks on in the world).
+    let mut parked: Option<v1_12::Boat> = None;
+    // The boat's passengers by the last set-passengers packet.
+    let mut boat_list: Vec<i64> = Vec::new();
     // Or the minecart (entity 100) the player sits in.
     let mut cart: Option<v1_12::Minecart> = None;
     let spawn_of = |id: i64| {
@@ -534,7 +610,8 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
         std::collections::HashMap::new();
     // A rocket in the hand: `FireworkItem.use` never starts an item use.
     let rocket_hand = x.and_then(|x| x.get("hand")).and_then(Value::as_str) == Some("fireworks");
-    for rec in &case.ticks[1..] {
+    for (k, rec) in case.ticks[1..].iter().enumerate() {
+        let prev_rec = &case.ticks[k];
         let t = rec["t"].as_i64().unwrap();
         let input = &rec["input"];
         out.clear();
@@ -593,6 +670,24 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                             None,
                         );
                     }
+                    // The server's moves of the boat (interpolated unless the player drives it).
+                    "entity_move" | "entity_rel_move"
+                        if e["id"].as_i64() == Some(BOAT)
+                            && (boat.is_some() || parked.is_some()) =>
+                    {
+                        let bt = boat.as_mut().or(parked.as_mut()).unwrap();
+                        let on_ground = e.get("on_ground").is_some_and(b);
+                        if e["type"] == "entity_move" {
+                            let yaw = (f32_of(&e["yaw"]) * 256.0 / 360.0).floor() as i32 as i8;
+                            bt.server_teleport(f3(&e["pos"]), yaw, 0, on_ground);
+                        } else {
+                            bt.server_update(
+                                [i(&e["dx"]) as i16, i(&e["dy"]) as i16, i(&e["dz"]) as i16],
+                                None,
+                                on_ground,
+                            );
+                        }
+                    }
                     // `onGround` of the moved entity's client copy.
                     "entity_move" | "entity_rel_move" => {
                         let c = piston_carry.entry(e["id"].as_i64().unwrap()).or_insert((
@@ -634,18 +729,30 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                             } else if !on {
                                 cart = None;
                             }
-                        } else if on && boat.is_none() {
-                            // The spawn packet's position; the angle byte's yaw.
-                            let sp = spawn_of(BOAT).expect("boat spawn");
-                            let yaw = (f32_of(&sp["yaw"]) * 256.0 / 360.0).floor() as i32 as i8;
-                            let yaw = (i32::from(yaw) * 360) as f32 / 256.0;
-                            boat = Some(v1_12::Boat::new(f3(&sp["pos"]), yaw, 0.0));
-                        } else if !on {
-                            boat = None;
+                        } else {
+                            let list = e["passengers"].as_array().unwrap();
+                            boat_list = list.iter().filter_map(Value::as_i64).collect();
+                            if on && boat.is_none() {
+                                boat = Some(parked.take().unwrap_or_else(|| {
+                                    // The spawn packet's position; the angle byte's yaw.
+                                    let sp = spawn_of(BOAT).expect("boat spawn");
+                                    let yaw =
+                                        (f32_of(&sp["yaw"]) * 256.0 / 360.0).floor() as i32 as i8;
+                                    let yaw = (i32::from(yaw) * 360) as f32 / 256.0;
+                                    v1_12::Boat::new(f3(&sp["pos"]), yaw, 0.0)
+                                }));
+                            } else if !on && let Some(mut bt) = boat.take() {
+                                bt.leave();
+                                parked = Some(bt);
+                            }
+                            if let Some(bt) = boat.as_mut() {
+                                let me = list.iter().position(|v| v.as_i64() == Some(1)).unwrap();
+                                bt.set_seat(me, list.len());
+                            }
                         }
                     }
                     "vehicle_move" => {
-                        if let Some(bt) = &mut boat {
+                        if let Some(bt) = boat.as_mut().filter(|b| b.controlled()) {
                             let reply = bt.server_move(
                                 f3(&e["pos"]),
                                 f32_of(&e["yaw"]),
@@ -711,7 +818,15 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
             }
             None => rec,
         };
-        let ent = entity_inputs(rec_ent, &rules, boat.is_some() || cart.is_some(), &world);
+        let mates: Vec<i64> = boat_list.iter().copied().filter(|&v| v != 1).collect();
+        let ent = entity_inputs(
+            rec_ent,
+            &rules,
+            boat.is_some() || cart.is_some(),
+            &world,
+            &mates,
+            prev_rec,
+        );
         // What the piston moves collide with: the solid entities after their ticks.
         let be_solid: Vec<ghast_physics::math::Aabb> = rec_ent["entities"]
             .as_array()
@@ -764,6 +879,24 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                 if !still {
                     boat = None;
                 }
+            }
+            Some(x) if parked.is_some() => {
+                // The boat without the player ticks in the world too (it does not touch the
+                // player's state here).
+                let bt = parked.as_mut().unwrap();
+                bt.tick_unridden(&world);
+                for &[x, y, z] in bt.broken_lily_pads() {
+                    world.set_raw(x, y, z, 0);
+                }
+                v1_12::tick_ext(
+                    &mut p,
+                    x,
+                    &ti,
+                    &world,
+                    &v1_12::Options::default(),
+                    &ent.solid,
+                    &mut out,
+                );
             }
             Some(x) if watch.is_some() => {
                 v1_12::tick_player_among_pistons(

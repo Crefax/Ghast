@@ -276,6 +276,10 @@ pub fn packet_json(p: &Packet) -> Value {
         Packet::StopSprinting => action(4, "stop_sprinting"),
         Packet::Abilities(a) => json!({"name": "abilities", "flying": a.flying}),
         Packet::StartFallFlying => action(8, "start_fall_flying"),
+        Packet::StartRidingJump { strength } => json!({
+            "name": "entity_action", "action": 5, "action_name": "start_riding_jump",
+            "jump_boost": strength,
+        }),
         Packet::SteerVehicle {
             sideways,
             forward,
@@ -544,7 +548,14 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
     let mut boat: Option<v1_16_5::Boat> = None;
     // Or the minecart (entity 100) the player sits in.
     let mut cart: Option<v1_16_5::Minecart> = None;
+    // Or the living mount (entity 100, `setup.ext.mount`).
+    let mut mount: Option<v1_16_5::Mount> = None;
+    // Boarding cases (`setup.ext.mount.watch`): the mount is watched (ticked without a rider)
+    // until the server seats the player, and again after it got off.
+    let mut watching = false;
     let mut riding = false;
+    // The passengers of the boat (entity 100) by the last set-passengers packet.
+    let mut boat_list: Vec<i64> = Vec::new();
     if let Some(x) = case.header["setup"].get("ext")
         && x.get("ride").and_then(Value::as_bool) == Some(true)
     {
@@ -556,7 +567,37 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
             .expect("the boat");
         // The spawn packet's angle byte.
         let byte = (f32_of(&sp["yaw"]) * 256.0 / 360.0).floor() as i32 as i8;
-        if sp["entity"] == "minecart" {
+        if let Some(kind) = v1_16_5::MountKind::from_name(sp["entity"].as_str().unwrap()) {
+            // The mob spawn packet's angle bytes: `(byte) (yaw * 256 / 360)` (truncated).
+            let byte = (f32_of(&sp["yaw"]) * 256.0 / 360.0) as i32 as i8;
+            let yaw = f32::from(byte) * 360.0 / 256.0;
+            let ms = &x["mount"];
+            watching = ms.get("watch").and_then(Value::as_bool) == Some(true);
+            let mut m = if watching {
+                v1_16_5::Mount::watched(kind, f3(&sp["pos"]), yaw, 0.0, yaw)
+            } else {
+                v1_16_5::Mount::new(kind, f3(&sp["pos"]), yaw, 0.0, yaw)
+            };
+            m.saddled = b(&ms["saddled"]);
+            if let Some(s) = ms.get("speed") {
+                m.speed_attribute = f64_of(s);
+            }
+            if let Some(j) = ms.get("jump") {
+                m.jump_attribute = f64_of(j);
+            }
+            let stick = match kind {
+                v1_16_5::MountKind::Pig => "carrot_on_a_stick",
+                v1_16_5::MountKind::Strider => "warped_fungus_on_a_stick",
+                _ => "-",
+            };
+            m.rider_holds_stick = ms.get("hand").and_then(Value::as_str) == Some(stick);
+            if let Some(v) = ms.get("spawn_velocity") {
+                // MobSpawnS2CPacket: `(int) (clamp(v, -3.9, 3.9) * 8000)` of the server's velocity.
+                let q = |k: usize| ((i(&v[k]) as f64 / 8000.0).clamp(-3.9, 3.9) * 8000.0) as i16;
+                m.spawn_velocity(q(0), q(1), q(2));
+            }
+            mount = Some(m);
+        } else if sp["entity"] == "minecart" {
             cart = Some(v1_16_5::Minecart::new(
                 f3(&sp["pos"]),
                 f32::from(byte) * 360.0 / 256.0,
@@ -576,7 +617,9 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
     let mut use_key = UseKey::default();
     // Where the client world files the player (its position after its last tick).
     let mut filed = p.pos;
-    for rec in &case.ticks[1..] {
+    for (k, rec) in case.ticks[1..].iter().enumerate() {
+        // The record before this tick (where the other entities were when it began).
+        let prev_rec = &case.ticks[k];
         let t = rec["t"].as_i64().unwrap();
         // Piston cases record the other entities as they were when their own ticks ended
         // (before the moving blocks pushed them): what their pushes on the player used. The
@@ -608,6 +651,15 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                 match e["type"].as_str().unwrap() {
                     "velocity" => p.apply_velocity_packet(i(&e["x"]), i(&e["y"]), i(&e["z"])),
                     "teleport" => {
+                        // onPlayerPositionLook: a riding player (age above 0) leaves its vehicle
+                        // first (`method_29239`).
+                        if riding && p.age > 0 {
+                            riding = false;
+                            if let Some(bt) = boat.as_mut() {
+                                bt.leave();
+                            }
+                            boat_list.retain(|&v| v != 1);
+                        }
                         let flags = e.get("flags").and_then(Value::as_u64).unwrap_or(0);
                         let rel = [0, 1, 2, 3, 4].map(|bit| flags & (1 << bit) != 0);
                         let reply = p.apply_teleport(
@@ -645,6 +697,61 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                     // Other entities: their boxes come with the tick record.
                     "spawn" => spawned(e, &mut kinds),
                     "team" => teams.apply(e),
+                    // The server's moves of the living mount.
+                    "entity_move" | "entity_rel" | "entity_look"
+                        if e["id"] == 100 && mount.is_some() =>
+                    {
+                        let m = mount.as_mut().unwrap();
+                        let byte = |v: &Value| (f32_of(v) * 256.0 / 360.0) as i32 as i8;
+                        let on_ground = e.get("on_ground").is_none_or(b);
+                        match e["type"].as_str().unwrap() {
+                            "entity_move" => {
+                                m.server_teleport(f3(&e["pos"]), byte(&e["yaw"]), 0, on_ground);
+                            }
+                            "entity_rel" => {
+                                let d = &e["delta"];
+                                m.server_update(
+                                    Some([i(&d[0]) as i16, i(&d[1]) as i16, i(&d[2]) as i16]),
+                                    None,
+                                    on_ground,
+                                );
+                            }
+                            _ => m.server_update(None, Some((byte(&e["yaw"]), 0)), on_ground),
+                        }
+                    }
+                    "mount_velocity" => mount.as_mut().unwrap().server_velocity(
+                        i(&e["x"]) as i16,
+                        i(&e["y"]) as i16,
+                        i(&e["z"]) as i16,
+                    ),
+                    "mount_boost" => mount.as_mut().unwrap().boost(i(&e["time"])),
+                    // The server's slot update of the selected hotbar slot: the stick in hand.
+                    "mount_hand" => {
+                        let m = mount.as_mut().unwrap();
+                        let stick = match m.kind {
+                            v1_16_5::MountKind::Pig => "carrot_on_a_stick",
+                            v1_16_5::MountKind::Strider => "warped_fungus_on_a_stick",
+                            _ => "-",
+                        };
+                        m.rider_holds_stick = e.get("item").and_then(Value::as_str) == Some(stick);
+                    }
+                    "mount_head" => {
+                        let byte = (f32_of(&e["yaw"]) * 256.0 / 360.0) as i32 as i8;
+                        mount.as_mut().unwrap().server_head_yaw(byte);
+                    }
+                    "mount_flags" => mount
+                        .as_mut()
+                        .unwrap()
+                        .server_horse_flags(i(&e["flags"]) as u8),
+                    "mount_move_look" => {
+                        let byte = (f32_of(&e["yaw"]) * 256.0 / 360.0) as i32 as i8;
+                        let d = &e["delta"];
+                        mount.as_mut().unwrap().server_update(
+                            Some([i(&d[0]) as i16, i(&d[1]) as i16, i(&d[2]) as i16]),
+                            Some((byte, 0)),
+                            b(&e["on_ground"]),
+                        );
+                    }
                     // The server's moves of the minecart the player sits in.
                     "entity_move" | "entity_rel" | "entity_look"
                         if e["id"] == 100 && cart.is_some() =>
@@ -662,6 +769,28 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                                 );
                             }
                             _ => c.server_update(None, Some((byte(&e["yaw"]), 0))),
+                        }
+                    }
+                    // The server's moves of the boat (interpolated unless the player drives it).
+                    "entity_move" | "entity_rel" | "entity_look"
+                        if e["id"] == 100 && boat.is_some() =>
+                    {
+                        let bt = boat.as_mut().unwrap();
+                        let byte = |v: &Value| (f32_of(v) * 256.0 / 360.0) as i32 as i8;
+                        let on_ground = e.get("on_ground").is_none_or(b);
+                        match e["type"].as_str().unwrap() {
+                            "entity_move" => {
+                                bt.server_teleport(f3(&e["pos"]), byte(&e["yaw"]), 0, on_ground);
+                            }
+                            "entity_rel" => {
+                                let d = &e["delta"];
+                                bt.server_update(
+                                    Some([i(&d[0]) as i16, i(&d[1]) as i16, i(&d[2]) as i16]),
+                                    None,
+                                    on_ground,
+                                );
+                            }
+                            _ => bt.server_update(None, Some((byte(&e["yaw"]), 0)), on_ground),
                         }
                     }
                     // `setOnGround` of the moved entity (its client copy).
@@ -694,16 +823,43 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                             .unwrap()
                             .iter()
                             .any(|v| v.as_i64() == Some(1));
-                        if on && !riding {
-                            // Entity.startRiding: the standing pose.
-                            p.pose = Pose::Standing;
-                            let [px, py, pz] = p.pos;
-                            p.set_position(px, py, pz);
+                        if on {
+                            // Entity.startRiding (every listing starts the ride again): the
+                            // standing pose.
+                            p.start_riding();
                         }
-                        riding = on && (boat.is_some() || cart.is_some());
+                        riding = on && (boat.is_some() || cart.is_some() || mount.is_some());
+                        if let (Some(m), true) = (mount.as_mut(), e["vehicle"] == 100) {
+                            if on {
+                                m.board();
+                            } else {
+                                m.leave();
+                            }
+                        }
+                        if e["vehicle"] == 100 {
+                            let list = e["passengers"].as_array().unwrap();
+                            boat_list = list.iter().filter_map(Value::as_i64).collect();
+                            if let Some(bt) = boat.as_mut() {
+                                match list.iter().position(|v| v.as_i64() == Some(1)) {
+                                    Some(me) => bt.set_seat(me, list.len()),
+                                    None => bt.leave(),
+                                }
+                            }
+                        }
+                    }
+                    "vehicle_move" if mount.is_some() => {
+                        if riding
+                            && let Some(reply) = mount.as_mut().unwrap().server_move(
+                                f3(&e["pos"]),
+                                f32_of(&e["yaw"]),
+                                f32_of(&e["pitch"]),
+                            )
+                        {
+                            sent.push(packet_json(&reply));
+                        }
                     }
                     "vehicle_move" => {
-                        if riding {
+                        if riding && boat.as_ref().unwrap().controlled() {
                             let b = boat.as_mut().unwrap();
                             let reply = b.server_move(
                                 f3(&e["pos"]),
@@ -749,6 +905,13 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                     other => panic!("unknown event {other}"),
                 }
             }
+        }
+        // A watched mount ticks in its place in the client world's order; nothing it does reads
+        // the player but its push (below), so it ticks here.
+        let watched_now = watching && !riding && mount.is_some();
+        if watched_now {
+            let ultrawarm = ext.as_ref().is_some_and(|x| x.ultrawarm);
+            v1_16_5::tick_watched(mount.as_mut().unwrap(), &world, ultrawarm);
         }
         let (keys, use_down) = keys_of(input["keys"].as_str().unwrap());
         // The harness's use key clicks the entity under the crosshair first; one that handles
@@ -807,10 +970,20 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
         // when it ticks; those after it push it after its tick.
         let mut colliders: Vec<(i64, ghast_physics::math::Aabb)> = Vec::new();
         let mut after: Vec<v1_16_5::Pusher> = Vec::new();
+        // The id of each pusher in `after`.
+        let mut after_ids: Vec<i64> = Vec::new();
         // The ones after the player in tick order: a pusher (index into `after`) or a rocket.
         let mut after_order: Vec<Option<usize>> = Vec::new();
         if let Some(ents) = rec.get("entities").and_then(Value::as_array) {
             let mut before_player = true;
+            // Passengers of the boat tick right after it (`tickPassenger`): they push the player
+            // (when it is not in the same boat) at the boat's place in the order, from the seat
+            // they had before their tick.
+            let mates: Vec<v1_16_5::Pusher> = if riding {
+                Vec::new()
+            } else {
+                mate_pushers(ents, prev_rec, &boat_list)
+            };
             for e in ents {
                 if e.get("player").is_some() {
                     before_player = false;
@@ -872,10 +1045,28 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                         _ => v1_16_5::Pusher::new(f3(&e["pos"]), aabb_of(&e["post"]), kind),
                     };
                     if before_player {
-                        v1_16_5::push_by(&mut p, filed, &world, &pusher);
+                        let push = v1_16_5::push_by_with(&mut p, filed, &world, &pusher);
+                        if let (Some(v), true, Some(m)) =
+                            (push, id == 100 && watched_now, mount.as_mut())
+                        {
+                            m.pushed_player(v);
+                        }
                     } else {
                         after_order.push(Some(after.len()));
                         after.push(pusher);
+                        after_ids.push(id);
+                    }
+                }
+                // The boat's passengers tick right after it (`tickPassenger`).
+                if id == 100 && b(&e["ticks"]) {
+                    for pusher in &mates {
+                        if before_player {
+                            v1_16_5::push_by(&mut p, filed, &world, pusher);
+                        } else {
+                            after_order.push(Some(after.len()));
+                            after.push(*pusher);
+                            after_ids.push(-1);
+                        }
                     }
                 }
             }
@@ -911,6 +1102,29 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
             .with_entities(&colliders)
             .with_others(&others);
         match &mut ext {
+            Some(x) if riding && mount.is_some() => {
+                let m = mount.as_mut().unwrap();
+                if !v1_16_5::tick_mount(&mut p, x, m, &around, &ti, &world, &mut out) {
+                    riding = false;
+                    m.leave();
+                    let ids: Vec<i64> = rec["entities"]
+                        .as_array()
+                        .unwrap()
+                        .iter()
+                        .map(|e| {
+                            if e.get("player").is_some() {
+                                1
+                            } else {
+                                e["id"].as_i64().unwrap()
+                            }
+                        })
+                        .collect();
+                    let at = |id: i64| ids.iter().position(|&v| v == id);
+                    if at(1) > at(100) {
+                        v1_16_5::tick_ext(&mut p, x, &around, &ti, &world, &mut out);
+                    }
+                }
+            }
             Some(x) if riding && cart.is_some() => {
                 let c = cart.as_mut().unwrap();
                 if !v1_16_5::tick_minecart(&mut p, x, c, &around, &ti, &world, &mut out) {
@@ -931,6 +1145,35 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                     let at = |id: i64| ids.iter().position(|&v| v == id);
                     if at(1) > at(100) {
                         v1_16_5::tick_ext(&mut p, x, &around, &ti, &world, &mut out);
+                    }
+                }
+            }
+            Some(x) if !riding && boat.is_some() && boat_ticks_now(rec) => {
+                // The boat without the player ticks in the world too, in its place in the order;
+                // an empty boat takes the push of the player it touches.
+                let ents = rec["entities"].as_array().unwrap();
+                let at = |id: i64| {
+                    ents.iter().position(|e| {
+                        if id == 1 {
+                            e.get("player").is_some()
+                        } else {
+                            e["id"] == id
+                        }
+                    })
+                };
+                let bt = boat.as_mut().unwrap();
+                let first = at(100) < at(1);
+                if first {
+                    bt.tick_unridden(&world, x.ultrawarm);
+                    if boat_list.is_empty() {
+                        bt.pushed_by_player(&p, filed, &world);
+                    }
+                }
+                v1_16_5::tick_ext(&mut p, x, &around, &ti, &world, &mut out);
+                if !first {
+                    bt.tick_unridden(&world, x.ultrawarm);
+                    if boat_list.is_empty() {
+                        bt.pushed_by_player(&p, p.pos, &world);
                     }
                 }
             }
@@ -960,6 +1203,14 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                 let bt = boat.as_mut().unwrap();
                 if !v1_16_5::tick_boat(&mut p, x, bt, &around, &boat_boxes, &ti, &world, &mut out) {
                     riding = false;
+                    // The passengers behind the player tick after it got off: they push it.
+                    if let Some(me) = boat_list.iter().position(|&v| v == 1) {
+                        let ents = rec["entities"].as_array().unwrap();
+                        for pusher in mate_pushers(ents, prev_rec, &boat_list[me + 1..]) {
+                            v1_16_5::push_by(&mut p, filed, &world, &pusher);
+                        }
+                    }
+                    boat_list.retain(|&v| v != 1);
                     // Got off: the player ticks in this tick when it comes after the boat.
                     let ids: Vec<i64> = rec["entities"]
                         .as_array()
@@ -1010,7 +1261,12 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
         for k in &after_order {
             match k {
                 Some(k) => {
-                    v1_16_5::push_by(&mut p, filed, &world, &after[*k]);
+                    let push = v1_16_5::push_by_with(&mut p, filed, &world, &after[*k]);
+                    if let (Some(v), true, Some(m)) =
+                        (push, after_ids[*k] == 100 && watched_now, mount.as_mut())
+                    {
+                        m.pushed_player(v);
+                    }
                 }
                 None => {
                     let x = ext.as_ref().expect("rockets need the extended tick");
@@ -1235,6 +1491,60 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                 return Err(mm(t, d));
             }
         }
+        let mount_rec = if riding {
+            rec.get("vehicle").map(|w| ("vehicle", w))
+        } else if watching {
+            rec.get("watched").map(|w| ("watched", w))
+        } else {
+            None
+        };
+        if let (Some((key, want)), Some(m)) = (mount_rec, &mount) {
+            let x = ext.as_ref().unwrap();
+            let mut got = json!({
+                "id": 100, "type": want["type"],
+                "pos": [jf64(m.pos[0]), jf64(m.pos[1]), jf64(m.pos[2])],
+                "vel": [jf64(m.vel[0]), jf64(m.vel[1]), jf64(m.vel[2])],
+                "yaw": jf32(m.yaw), "pitch": jf32(m.pitch),
+                "body_yaw": jf32(m.body_yaw), "head_yaw": jf32(m.head_yaw),
+                "bb": [jf64(m.bb.min_x), jf64(m.bb.min_y), jf64(m.bb.min_z),
+                       jf64(m.bb.max_x), jf64(m.bb.max_y), jf64(m.bb.max_z)],
+                "on_ground": m.on_ground,
+                "horizontal_collision": m.horizontal_collision,
+                "vertical_collision": m.vertical_collision,
+                "fall_distance": jf32(m.fall_distance),
+                "touching_water": m.touching_water,
+                "step_height": jf32(m.step_height),
+                "flying_speed": jf32(m.flying_speed),
+                "movement_speed": jf32(m.movement_speed),
+                "limb_distance": jf32(m.limb_distance),
+                "limb_angle": jf32(m.limb_angle),
+                "controlled": m.controlled(),
+                "lerp_steps": m.interpolation_steps(),
+                "rider_jump": [x.mount_jump_ticks, jf32(x.mount_jump_bar())],
+            });
+            if want.get("horse").is_some() {
+                let h = m.horse();
+                got["horse"] = json!({
+                    "jump_strength": jf32(h.jump_strength), "in_air": h.in_air,
+                    "jumping": h.jumping, "angry": h.angry, "angry_ticks": h.angry_ticks,
+                    "angry_progress": jf32(h.angry_progress),
+                    "last_angry_progress": jf32(h.last_angry_progress),
+                });
+            }
+            if want.get("boost").is_some() {
+                let (boosted, ticks, time) = m.boost_state();
+                got["boost"] = json!({"boosted": boosted, "ticks": ticks, "time": time});
+            }
+            if want.get("cold").is_some() {
+                got["cold"] = json!(m.cold());
+            }
+            if want.get("head_steps").is_some() {
+                got["head_steps"] = json!(m.head_steps());
+            }
+            if let Some(d) = diff(key, want, &got) {
+                return Err(mm(t, d));
+            }
+        }
         if let (true, Some(want), Some(c)) = (riding, rec.get("vehicle"), &cart) {
             let got = json!({
                 "pos": [jf64(c.pos[0]), jf64(c.pos[1]), jf64(c.pos[2])],
@@ -1301,6 +1611,43 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
         }
     }
     Ok(case.ticks.len() - 1)
+}
+
+/// The pushes of the boat's other passengers on a player that is not in it, in their seat
+/// order: each from where it was before its tick (`tickRiding` moves it to its seat after).
+fn mate_pushers(ents: &[Value], prev: &Value, boat_list: &[i64]) -> Vec<v1_16_5::Pusher> {
+    let mut v = Vec::new();
+    for &id in boat_list.iter().filter(|&&id| id != 1) {
+        let Some(e) = ents.iter().find(|e| e["id"] == id) else {
+            continue;
+        };
+        let name = e["type"].as_str().unwrap();
+        if let (Some(kind), Some(pre)) = (v1_16_5::push_kind(name, living(name)), e.get("pre")) {
+            let bb = aabb_of(pre);
+            let at = prev
+                .get("entities")
+                .and_then(Value::as_array)
+                .and_then(|l| l.iter().find(|e| e["id"] == id))
+                .and_then(|e| e.get("pos"))
+                .map_or(
+                    [
+                        (bb.min_x + bb.max_x) / 2.0,
+                        bb.min_y,
+                        (bb.min_z + bb.max_z) / 2.0,
+                    ],
+                    f3,
+                );
+            v.push(v1_16_5::Pusher::new(at, bb, kind));
+        }
+    }
+    v
+}
+
+/// The boat (entity 100) ticks in the client world this tick.
+fn boat_ticks_now(rec: &Value) -> bool {
+    rec.get("entities")
+        .and_then(Value::as_array)
+        .is_some_and(|l| l.iter().any(|e| e["id"] == 100 && b(&e["ticks"])))
 }
 
 /// Raw states of the watched region in the oracle's order (x, then y, then z).

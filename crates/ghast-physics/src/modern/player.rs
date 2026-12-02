@@ -999,6 +999,37 @@ pub(super) struct Ride {
     pub(super) yaw: f32,
     pub(super) pitch: f32,
     pub(super) on_ground: bool,
+    /// The vehicle is `LocalPlayer.jumpableVehicle()` (a saddled horse) with no jump cooldown:
+    /// the jump key charges its jump bar.
+    pub(super) jumpable: bool,
+    /// `vehicleCanSprint`: the vehicle can sprint (a camel) and the client moves it.
+    pub(super) can_sprint: bool,
+    /// The player's `jumpRidingTicks` and `jumpRidingScale` (in and out).
+    pub(super) jump_ticks: i32,
+    pub(super) jump_scale: f32,
+    /// The jump key was let go with the bar at this strength (`onPlayerJump` of the vehicle).
+    pub(super) jump_out: Option<i32>,
+}
+
+impl Ride {
+    /// A vehicle that is no living mount (a boat, a minecart).
+    pub(super) fn vehicle(boat: bool, controlled: bool, pos: [f64; 3]) -> Ride {
+        Ride {
+            top: 0.0,
+            under_water: false,
+            boat,
+            controlled,
+            pos,
+            yaw: 0.0,
+            pitch: 0.0,
+            on_ground: false,
+            jumpable: false,
+            can_sprint: false,
+            jump_ticks: 0,
+            jump_scale: 0.0,
+            jump_out: None,
+        }
+    }
 }
 
 #[inline(always)]
@@ -1152,7 +1183,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         E::ON && self.x.riding.is_some()
     }
 
-    fn ctx(&self) -> ShapeCtx {
+    pub(super) fn ctx(&self) -> ShapeCtx {
         ShapeCtx {
             feet_y: self.p.pos[1],
             descending: self.p.shift(),
@@ -1249,7 +1280,8 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     /// `Entity.updateFluidInteraction`.
     pub(super) fn update_fluid_interaction(&mut self) {
         let p = &*self.p;
-        let pushed = !p.abilities.flying;
+        // isPushedByFluid (a nautilus is not).
+        let pushed = !p.abilities.flying && !(E::MOUNT && self.w.ext.mount().not_pushed_by_fluid);
         let block_xz = [floor(p.pos[0]), floor(p.pos[2])];
         let fi = if let Some(r) = self.x.riding.filter(|_| E::ON) {
             self.passenger_fluids(r, block_xz, !pushed)
@@ -1268,7 +1300,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         }
         p.touching_water = in_water;
         if pushed {
-            let water = if E::VEHICLE {
+            let water = if E::VEHICLE || E::MOUNT {
                 fi.water.current_impulse_entity(V3::of(p.vel), 0.014)
             } else {
                 fi.water.current_impulse(V3::of(p.vel), 0.014)
@@ -1285,7 +1317,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
                 } else {
                     0.002_333_333_333_333_333_5
                 };
-                let lava = if E::VEHICLE {
+                let lava = if E::VEHICLE || E::MOUNT {
                     fi.lava.current_impulse_entity(V3::of(p.vel), scale)
                 } else {
                     fi.lava.current_impulse(V3::of(p.vel), scale)
@@ -1419,7 +1451,8 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             } else if !was_jumping && p.input.keys.jump && !was_auto_jump {
                 if p.jump_trigger_time == 0 {
                     p.jump_trigger_time = 7;
-                } else if !p.is_swimming() && !riding {
+                } else if !p.is_swimming() && (!riding || self.x.riding.is_some_and(|r| r.jumpable))
+                {
                     p.abilities.flying = !p.abilities.flying;
                     if p.abilities.flying && p.on_ground {
                         self.jump_from_ground();
@@ -1451,6 +1484,10 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
                 p.vel[1] += f64::from(ya as f32 * p.abilities.fly_speed * 3.0);
             }
         }
+        if riding {
+            self.riding_jump(was_jumping, out);
+        }
+        let p = &mut *self.p;
         // Player.aiStep
         if p.jump_trigger_time > 0 {
             p.jump_trigger_time -= 1;
@@ -1463,6 +1500,43 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         if p.on_ground && p.abilities.flying && !p.spectator {
             p.abilities.flying = false;
             out.push(Packet::Abilities(p.abilities));
+        }
+    }
+
+    /// `LocalPlayer.aiStep`'s jump bar of a jumpable vehicle: charged while the jump key is held,
+    /// released into `onPlayerJump` and the `start_riding_jump` action; 10 ticks of cooldown after.
+    #[cold]
+    #[inline(never)]
+    fn riding_jump(&mut self, was_jumping: bool, out: &mut Packets) {
+        let jump = self.p.input.keys.jump;
+        let Some(r) = self.x.riding.as_mut() else {
+            return;
+        };
+        if !r.jumpable {
+            r.jump_scale = 0.0;
+            return;
+        }
+        if r.jump_ticks < 0 {
+            r.jump_ticks += 1;
+            if r.jump_ticks == 0 {
+                r.jump_scale = 0.0;
+            }
+        }
+        if was_jumping && !jump {
+            r.jump_ticks = -10;
+            let amount = (r.jump_scale * 100.0).floor() as i32;
+            r.jump_out = Some(amount);
+            out.push(Packet::StartRidingJump { strength: amount });
+        } else if !was_jumping && jump {
+            r.jump_ticks = 0;
+            r.jump_scale = 0.0;
+        } else if was_jumping {
+            r.jump_ticks += 1;
+            r.jump_scale = if r.jump_ticks < 10 {
+                r.jump_ticks as f32 * 0.1
+            } else {
+                0.8 + 2.0 / (r.jump_ticks - 9) as f32 * 0.1
+            };
         }
     }
 
@@ -1491,8 +1565,12 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
 
     fn sprinting_possible(&self, allow_shallow: bool) -> bool {
         let p = &self.p;
-        // A passenger: vehicleCanSprint (no boat can sprint).
-        let food = (p.food_level as f32 > 6.0 || p.abilities.allow_flying) && !self.riding();
+        // A passenger: vehicleCanSprint (a camel the client moves; no boat can sprint).
+        let food = if self.riding() {
+            self.x.riding.is_some_and(|r| r.can_sprint)
+        } else {
+            p.food_level as f32 > 6.0 || p.abilities.allow_flying
+        };
         !p.effects.blindness && food && (allow_shallow || !(p.touching_water && !p.is_underwater()))
     }
 
@@ -1698,7 +1776,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     }
 
     /// `getBlockJumpFactor`.
-    fn block_jump_factor(&self) -> f32 {
+    pub(super) fn block_jump_factor(&self) -> f32 {
         let p = &self.p;
         let here = R::jump_factor(
             self.w
@@ -1710,7 +1788,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     }
 
     /// `getBlockSpeedFactor` (Player, LivingEntity, Entity).
-    fn block_speed_factor(&self) -> f32 {
+    pub(super) fn block_speed_factor(&self) -> f32 {
         let p = &self.p;
         if p.abilities.flying || (E::ON && self.x.fall_flying) {
             return 1.0;
@@ -1733,7 +1811,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     }
 
     /// `getOnPos(offset)`.
-    fn on_pos(&self, offset: f32) -> [i32; 3] {
+    pub(super) fn on_pos(&self, offset: f32) -> [i32; 3] {
         let p = &self.p;
         if let Some(s) = p.supporting_block {
             if !(offset > 1.0e-5) {
@@ -1785,10 +1863,12 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         }
     }
 
-    /// `getFlyingSpeed` (Player).
+    /// `getFlyingSpeed` (Player; a mount the player controls: a tenth of its speed).
     fn flying_speed(&self) -> f32 {
         let p = &self.p;
-        if p.abilities.flying {
+        if E::MOUNT {
+            p.speed() * 0.1
+        } else if p.abilities.flying {
             if p.sprinting {
                 p.abilities.fly_speed * 2.0
             } else {
@@ -1811,9 +1891,9 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     }
 
     /// `LivingEntity.travel`.
-    fn travel(&mut self, input: V3) {
+    pub(super) fn travel(&mut self, input: V3) {
         let p = &self.p;
-        if (p.touching_water || p.in_lava()) && !p.abilities.flying {
+        if (p.touching_water || p.in_lava()) && !p.abilities.flying && !self.stands_in_lava() {
             let falling = p.vel[1] <= 0.0;
             let old_y = p.pos[1];
             let g = self.gravity();
@@ -1826,6 +1906,19 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             self.travel_fall_flying(input);
         } else {
             self.travel_in_air(input);
+        }
+    }
+
+    /// A strider in a block with lava (`canStandOnFluid` of `shouldTravelInFluid`): it travels as
+    /// on land.
+    #[inline(always)]
+    fn stands_in_lava(&self) -> bool {
+        E::MOUNT && self.w.ext.mount().lava_walker && {
+            let p = &self.p;
+            super::fluid::kind(
+                self.w
+                    .fluid(floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2])),
+            ) == 2
         }
     }
 
@@ -1846,7 +1939,12 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
 
     fn travel_in_water(&mut self, input: V3, g: f64, falling: bool, old_y: f64) {
         let p = &self.p;
-        let mut slow: f32 = if p.sprinting { 0.9 } else { 0.8 };
+        let water_slow_down = if E::MOUNT {
+            self.w.ext.mount().water_slow_down
+        } else {
+            0.8
+        };
+        let mut slow: f32 = if p.sprinting { 0.9 } else { water_slow_down };
         let mut speed: f32 = 0.02;
         let mut ww = p.attributes.water_movement_efficiency.value() as f32;
         if !p.on_ground {
@@ -1977,6 +2075,9 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     }
 
     fn on_climbable(&self) -> bool {
+        if E::MOUNT && !self.w.ext.mount().climbs {
+            return false;
+        }
         climbable::<R, W, E>(self.w, self.p, E::ON && self.x.fall_flying)
     }
 
@@ -2022,8 +2123,12 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         self.set_vel(nv);
     }
 
-    /// `LocalPlayer.move`: the entity move, then auto-jump.
+    /// `LocalPlayer.move`: the entity move, then auto-jump (a mount: the entity move only).
     fn move_self(&mut self, delta: V3) {
+        if E::MOUNT {
+            self.entity_move(delta);
+            return;
+        }
         let (x, z) = (self.p.pos[0], self.p.pos[2]);
         self.entity_move(delta);
         let dx = (self.p.pos[0] - x) as f32;
@@ -2031,7 +2136,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         self.update_auto_jump(dx, dz);
     }
 
-    fn set_on_ground(&mut self, on_ground: bool, movement: Option<V3>) {
+    pub(super) fn set_on_ground(&mut self, on_ground: bool, movement: Option<V3>) {
         self.p.on_ground = on_ground;
         self.check_supporting_block(on_ground, movement);
     }
@@ -2117,13 +2222,16 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             self.set_vel(V3::ZERO);
         }
         // Player.maybeBackOffFromEdge: SELF and PLAYER moves only.
-        if !E::VEHICLE && !PISTON {
+        if !E::VEHICLE && !E::MOUNT && !PISTON {
             delta = self.back_off_from_edge(delta);
         }
         let ctx = self.ctx();
         // A boat has no step height (Entity.maxUpStep).
         let step = if E::VEHICLE {
             0.0
+        } else if E::MOUNT {
+            // LivingEntity.maxUpStep with a player in control: at least one block.
+            f32::max(self.p.step_height(), 1.0)
         } else {
             self.p.step_height()
         };
@@ -2158,12 +2266,16 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         self.p.vertical_collision_below = self.p.vertical_collision && delta.y < 0.0;
         let below = self.p.vertical_collision_below;
         self.set_on_ground(below, Some(movement));
-        self.p.minor_horizontal_collision =
-            !E::VEHICLE && self.p.horizontal_collision && self.minor_collision(movement);
+        self.p.minor_horizontal_collision = !E::VEHICLE
+            && !E::MOUNT
+            && self.p.horizontal_collision
+            && self.minor_collision(movement);
         let effect_pos = self.on_pos(0.2);
         let effect = self.w.state(effect_pos[0], effect_pos[1], effect_pos[2]);
         if E::VEHICLE {
             self.boat_fall(movement.y);
+        } else if E::MOUNT && self.w.ext.mount().no_fall_check {
+            // HappyGhast.checkFallDamage: nothing.
         } else {
             self.check_fall_damage(movement.y);
         }
@@ -2294,6 +2406,11 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
 
     /// `LivingEntity.checkFallDamage` + `Entity.checkFallDamage` (client: no damage).
     fn check_fall_damage(&mut self, ya: f64) {
+        if E::MOUNT && self.w.ext.mount().lava_walker && self.p.in_lava() {
+            // Strider.checkFallDamage: no fall distance in lava.
+            self.p.fall_distance = 0.0;
+            return;
+        }
         if !self.p.touching_water {
             self.update_fluid_interaction();
         }

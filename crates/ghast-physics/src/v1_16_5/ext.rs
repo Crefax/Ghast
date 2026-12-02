@@ -51,6 +51,13 @@ pub struct PlayerExt {
     /// (vanilla `FALL_FLYING`), not the riptide spin's (`SPIN_ATTACK`, the same box). Kept by the
     /// tick.
     pub glide_pose: bool,
+    /// The rider's jump bar counter (`ClientPlayerEntity.field_3938`): ticks the jump key has been
+    /// held on a jumping mount, or −10 after a release counting back to 0.
+    pub mount_jump_ticks: i32,
+    /// The jump bar (`field_3922`) as float bits (kept as bits so the state stays `Eq`).
+    mount_jump_bar: u32,
+    /// A release of this tick not yet handed to the mount (its strength ×100).
+    mount_jump: Option<i32>,
 }
 
 impl PlayerExt {
@@ -84,6 +91,58 @@ impl PlayerExt {
         (u8::from(p.sprinting) << 3)
             | (u8::from(p.swimming) << 4)
             | (u8::from(self.fall_flying) << 7)
+    }
+
+    /// The rider's jump bar (`getMountJumpStrength`, 0..1).
+    #[must_use]
+    pub fn mount_jump_bar(&self) -> f32 {
+        f32::from_bits(self.mount_jump_bar)
+    }
+
+    /// The jump-bar part of `ClientPlayerEntity.tickMovement` (`prev`: the jump key of the previous
+    /// tick, `now`: of this tick). Returns the strength ×100 of a release (the `entity_action`
+    /// start riding jump; the mount gets it through [`PlayerExt::take_mount_jump`]).
+    pub(super) fn mount_jump_bar_tick(
+        &mut self,
+        jumping_mount: bool,
+        prev: bool,
+        now: bool,
+    ) -> Option<i32> {
+        if !jumping_mount {
+            self.mount_jump_bar = 0;
+            return None;
+        }
+        let mut bar = f32::from_bits(self.mount_jump_bar);
+        let mut released = None;
+        if self.mount_jump_ticks < 0 {
+            self.mount_jump_ticks += 1;
+            if self.mount_jump_ticks == 0 {
+                bar = 0.0;
+            }
+        }
+        if prev && !now {
+            self.mount_jump_ticks = -10;
+            let s = (bar * 100.0).floor() as i32;
+            self.mount_jump = Some(s);
+            released = Some(s);
+        } else if !prev && now {
+            self.mount_jump_ticks = 0;
+            bar = 0.0;
+        } else if prev {
+            self.mount_jump_ticks += 1;
+            bar = if self.mount_jump_ticks < 10 {
+                self.mount_jump_ticks as f32 * 0.1
+            } else {
+                0.8 + 2.0 / (self.mount_jump_ticks - 9) as f32 * 0.1
+            };
+        }
+        self.mount_jump_bar = bar.to_bits();
+        released
+    }
+
+    /// The jump bar release of the last tick, once (`setJumpStrength` of the mount).
+    pub fn take_mount_jump(&mut self) -> Option<i32> {
+        self.mount_jump.take()
     }
 
     /// `true` when the state changes nothing: [`tick_ext`](super::tick_ext) is then the same

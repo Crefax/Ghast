@@ -35,6 +35,7 @@ mod inside;
 mod jdk_math;
 mod load;
 pub(crate) mod math;
+mod mount;
 mod moving;
 pub mod piston;
 mod piston_facts;
@@ -51,10 +52,12 @@ pub use attr::{
 pub use boat::{Boat, BoatKind, BoatStatus, Seat, tick_boat, tick_passenger};
 pub use border::BorderState;
 pub use entity::{
-    PushKind, Pusher, Surroundings, collides_26_1, push_by, push_kind_26_1, section_query_reaches,
+    PushKind, Pusher, Surroundings, collides_26_1, push_by, push_by_pair, push_kind_26_1,
+    section_query_reaches,
 };
 pub use ext::{MAX_ROCKETS, MovementAttributes, PlayerExt};
 pub use load::LoadGate;
+pub use mount::{Mount, MountKind, happy_ghast_collides, tick_mount};
 pub use player::{
     AttributeKind, Attributes, ClientInput, ClientOptions, CollisionContext, Dimensions, Effects,
     LevelInfo, PlayerState, Pose, SentState, UseEffects, in_water_or_rain, no_block_collision,

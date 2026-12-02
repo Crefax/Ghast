@@ -129,6 +129,19 @@ struct BoatState {
     /// `paddlePositions` (the paddle sound check re-reads the status, which resets the water level
     /// and the land friction).
     paddle_pos: [f32; 2],
+    /// The player's index among the passengers and their number (`set_passengers`).
+    seat: u8,
+    passengers: u8,
+    /// The first passenger is not a player (26.3: then nobody steers the boat; the paddles show
+    /// as still, `getPaddleState`).
+    front_not_player: bool,
+    /// Nobody steers the boat (`getControllingPassenger() == null`).
+    no_controller: bool,
+    /// The entity tracker's interpolated position and rotation of a boat the player does not
+    /// steer (applied after the base tick, where `AbstractBoat.tick` interpolates).
+    follow: Option<([f64; 3], f32, f32)>,
+    /// The interpolation target while a steered boat still interpolates (the `vehicle_move`).
+    send_target: Option<([f64; 3], f32, f32)>,
 }
 
 impl Boat {
@@ -277,7 +290,11 @@ impl Boat {
     /// The paddle states of the last tick (left, right).
     #[must_use]
     pub fn paddles(&self) -> [bool; 2] {
-        self.s.paddle
+        if self.s.no_controller {
+            [false; 2]
+        } else {
+            self.s.paddle
+        }
     }
 
     /// `isUnderWater()` (the status).
@@ -299,6 +316,102 @@ impl Boat {
             p.set_pos(x, y, z);
         }
         p.yaw = self.e.yaw;
+    }
+
+    /// The player's index among the boat's passengers and their number (`set_passengers`
+    /// order). The first passenger steers the boat (`getControllingPassenger`: the first living
+    /// one); with two the front one sits 0.2 forward and the one behind 0.6 back.
+    pub fn set_passengers(&mut self, index: usize, count: usize) {
+        self.s.seat = index.min(usize::from(u8::MAX)) as u8;
+        self.s.passengers = count.min(usize::from(u8::MAX)) as u8;
+    }
+
+    /// The player's index among the passengers.
+    #[must_use]
+    pub fn seat(&self) -> usize {
+        usize::from(self.s.seat)
+    }
+
+    /// The number of passengers (0 before any `set_passengers`).
+    #[must_use]
+    pub fn passenger_count(&self) -> usize {
+        usize::from(self.s.passengers)
+    }
+
+    /// The first passenger, when it is not the player, is no player either (a mob, an armor
+    /// stand): since 26.3 only a player steers a boat (`getControllingPassenger`), so nobody does
+    /// then; before, any living passenger in front did (on its own client). Only the paddle
+    /// state differs here (the boat is moved by the server either way).
+    pub fn set_front_not_player(&mut self, not_player: bool) {
+        self.s.front_not_player = not_player;
+    }
+
+    /// The player steers the boat (it is the first passenger): the client moves it.
+    #[must_use]
+    pub fn controlled(&self) -> bool {
+        self.s.seat == 0
+    }
+
+    /// Where the entity tracker has the boat after this tick's interpolation step (the boat's
+    /// `InterpolationHandler`); call it before [`tick_boat`]: every tick for a boat someone else
+    /// steers, and for one the player steers while an interpolation runs (the step comes before
+    /// the paddling; keep the tracker on the client's own moves).
+    pub fn follow_tracker(&mut self, pos: [f64; 3], yaw: f32, pitch: f32) {
+        self.s.follow = Some((pos, yaw, pitch));
+    }
+
+    /// The interpolation target of a boat the player steers while it still interpolates after
+    /// this tick's step: this tick's `vehicle_move` carries it (`fromEntity`).
+    pub fn set_interpolation_target(&mut self, target: ([f64; 3], f32, f32)) {
+        self.s.send_target = Some(target);
+    }
+
+    /// A teleport-entity packet for the boat (`setValuesFromPositionPacket`): its motion becomes
+    /// the packet's (absolute) delta and its ground flag the packet's (the position goes through
+    /// the tracker's interpolation, [`Boat::follow_tracker`]).
+    pub fn server_teleport(&mut self, delta: [f64; 3], on_ground: bool) {
+        self.e.vel = delta;
+        self.e.on_ground = on_ground;
+    }
+
+    /// The state of the client copy of a boat the client watched before the player boarded it:
+    /// its motion (a `set_entity_motion` or teleport delta since its last tick: an unridden boat's
+    /// client tick zeroes it; ghast-entity's `Entities::client_motion`) and the last position
+    /// packet's ground flag.
+    pub fn set_watched_state(&mut self, vel: [f64; 3], on_ground: bool) {
+        self.e.vel = vel;
+        self.e.on_ground = on_ground;
+    }
+
+    /// A `set_entity_motion` packet for the boat the player rides (`lerpMotion`: its motion,
+    /// also while the player paddles it; an unsteered boat's tick zeroes it).
+    pub fn server_motion(&mut self, vel: [f64; 3]) {
+        self.e.vel = vel;
+    }
+
+    /// A relative move or position sync packet for a boat the player does not steer: its ground
+    /// flag.
+    pub fn server_on_ground(&mut self, on_ground: bool) {
+        self.e.on_ground = on_ground;
+    }
+
+    /// A teleport-entity packet too far to interpolate (more than 64 blocks from where the boat
+    /// is): the boat is put there at once, before its next tick.
+    pub fn server_snap(&mut self, pos: [f64; 3], yaw: f32, pitch: f32) {
+        self.e.set_pos(pos[0], pos[1], pos[2]);
+        if yaw.is_finite() {
+            self.e.yaw = yaw;
+        }
+        if pitch.is_finite() {
+            self.e.pitch = pitch.clamp(-90.0, 90.0);
+        }
+        self.s.follow = None;
+    }
+
+    /// `positionRider` of the player outside the tick (after [`Boat::server_snap`], the
+    /// teleport handler places the passenger at once): on its seat, turned and clamped.
+    pub fn position_passenger(&self, p: &mut PlayerState) {
+        position_rider(self, p);
     }
 
     /// A `move_vehicle` packet from the server (`handleMoveVehicle`): the boat snaps to it unless
@@ -351,7 +464,12 @@ pub fn tick_boat<R: Rules, W: BlockView<State = R::State>>(
     if turned {
         clamp_rotation(p, boat.e.yaw);
     }
-    boat_tick::<R, W>(boat, boat_colliders, world, out);
+    let controlled = boat.controlled();
+    if controlled {
+        boat_tick::<R, W>(boat, boat_colliders, world, out);
+    } else {
+        boat_tick_moved::<R, W>(boat, boat_colliders, world);
+    }
     // tickPassenger -> rideTick: motion zeroed, the player's tick, positionRider.
     p.vel = [0.0; 3];
     let mut g = Glide {
@@ -361,17 +479,26 @@ pub fn tick_boat<R: Rules, W: BlockView<State = R::State>>(
         auto_spin_ticks: x.auto_spin_ticks,
         riding: Some(Ride {
             boat: true,
-            controlled: true,
+            controlled,
             top: boat.e.bb.max_y,
             under_water: boat.is_under_water(),
             pos: boat.e.pos,
             yaw: boat.e.yaw,
             pitch: boat.e.pitch,
             on_ground: boat.e.on_ground,
+            ..Ride::vehicle(true, controlled, boat.e.pos)
         }),
         last_yd: 0.0,
         ..Glide::with_attributes(x)
     };
+    if let Some((pos, yaw, pitch)) = boat.s.send_target.take()
+        && let Some(r) = g.riding.as_mut()
+    {
+        // Still interpolating: the packet carries the interpolation's target.
+        r.pos = pos;
+        r.yaw = yaw;
+        r.pitch = pitch;
+    }
     let pending = x.pending_move.take();
     let keep = TickInput {
         yaw: f32::NAN,
@@ -389,9 +516,11 @@ pub fn tick_boat<R: Rules, W: BlockView<State = R::State>>(
     }
     // LivingEntity.rideTick
     p.fall_distance = 0.0;
-    // LocalPlayer.rideTick: the boat paddles with these keys in its next tick.
-    let k = p.input.keys;
-    boat.s.input = [k.left, k.right, k.forward, k.back];
+    // LocalPlayer.rideTick: the boat the player steers paddles with these keys in its next tick.
+    if controlled {
+        let k = p.input.keys;
+        boat.s.input = [k.left, k.right, k.forward, k.back];
+    }
 }
 
 /// A vehicle the player rides but the server moves (a minecart): where it is after its own client
@@ -454,16 +583,7 @@ pub fn tick_passenger<R: Rules, W: BlockView<State = R::State>>(
         glider: x.glider,
         spin_attack: x.spin_attack,
         auto_spin_ticks: x.auto_spin_ticks,
-        riding: Some(Ride {
-            boat: false,
-            controlled: false,
-            top: 0.0,
-            under_water: false,
-            pos: seat.pos,
-            yaw: 0.0,
-            pitch: 0.0,
-            on_ground: false,
-        }),
+        riding: Some(Ride::vehicle(false, false, seat.pos)),
         last_yd: 0.0,
         ..Glide::with_attributes(x)
     };
@@ -529,7 +649,13 @@ fn clamp_rotation(p: &mut PlayerState, boat_yaw: f32) {
 /// `positionRider`: the passenger on the boat's attachment point (minus its own vehicle
 /// attachment, 0.6 blocks scaled), turned with the boat, rotation clamped.
 fn position_rider(boat: &Boat, p: &mut PlayerState) {
-    let off = f64::from(boat.kind.seat_offset());
+    // AbstractBoat.getPassengerAttachmentPoint: with two passengers 0.2 forward for the first,
+    // 0.6 back for the other (a player is not an `Animal`: no extra 0.2).
+    let off = f64::from(if boat.s.passengers > 1 {
+        if boat.s.seat == 0 { 0.2f32 } else { -0.6 }
+    } else {
+        boat.kind.seat_offset()
+    });
     let a = -boat.e.yaw * DEG_TO_RAD;
     let (c, s) = (
         f64::from(m::cos(f64::from(a))),
@@ -563,6 +689,12 @@ fn boat_tick<R: Rules, W: BlockView<State = R::State>>(
         ext: Vehicle(colliders),
         _r: core::marker::PhantomData,
     };
+    if R::INTERPOLATE_IN_COMMON_TICK
+        && let Some((pos, yaw, pitch)) = b.follow.take()
+    {
+        // 26.3 commonTick: the interpolation step before the boat's tick.
+        follow(e, pos, yaw, pitch);
+    }
     // ClientLevel.tickNonPassenger: old position, tick count.
     let old_pos = V3::of(e.pos);
     e.age += 1;
@@ -596,6 +728,11 @@ fn boat_tick<R: Rules, W: BlockView<State = R::State>>(
     if t.p.in_lava() {
         t.p.fall_distance *= 0.5;
     }
+    if let Some((pos, yaw, pitch)) = b.follow.take() {
+        // The interpolation step of a steered boat (after the base tick until 26.2).
+        follow(t.p, pos, yaw, pitch);
+    }
+    b.no_controller = false;
     // floatBoat, controlBoat, the paddle packet, the move.
     float_boat(b, &mut t, status);
     control_boat(b, &mut t);
@@ -622,6 +759,108 @@ fn boat_tick<R: Rules, W: BlockView<State = R::State>>(
         } else {
             b.paddle_pos[i] = 0.0;
         }
+    }
+}
+
+/// `AbstractBoat.tick` of a boat someone else steers (not `isLocalInstanceAuthoritative`): its
+/// status, the base tick, the interpolation step (the tracker's position, [`Boat::follow_tracker`]),
+/// no motion, its block effects and the paddles (the paddle entity data as it is, someone
+/// steers); no packet.
+#[cold]
+#[inline(never)]
+fn boat_tick_moved<R: Rules, W: BlockView<State = R::State>>(
+    b: &mut Boat,
+    colliders: &[Aabb],
+    world: &W,
+) {
+    let (e, b) = (&mut b.e, &mut b.s);
+    let cache = TickCache::new(world, floor(e.pos[0]), floor(e.pos[1]), floor(e.pos[2]));
+    let border = Border::new(&world.world_border());
+    let w = World::<R, TickCache<'_, W>, Vehicle<'_>> {
+        w: &cache,
+        border: &border,
+        min_y: e.level.min_y,
+        max_y: e.level.min_y + e.level.height - 1,
+        ext: Vehicle(colliders),
+        _r: core::marker::PhantomData,
+    };
+    if R::INTERPOLATE_IN_COMMON_TICK
+        && let Some((pos, yaw, pitch)) = b.follow.take()
+    {
+        // 26.3 commonTick: the interpolation step before the boat's tick.
+        follow(e, pos, yaw, pitch);
+    }
+    let old_pos = V3::of(e.pos);
+    e.age += 1;
+    b.old_status = b.status;
+    let status = get_status::<R, _>(&w, e, &mut b.water_level, &mut b.land_friction, b.last_yd);
+    b.status = Some(status);
+    if matches!(
+        status,
+        BoatStatus::UnderWater | BoatStatus::UnderFlowingWater
+    ) {
+        b.out_of_control += 1.0;
+    } else {
+        b.out_of_control = 0.0;
+    }
+    let mut t = Ctx {
+        p: e,
+        x: Glide {
+            last_yd: b.last_yd,
+            ..Glide::default()
+        },
+        w: &w,
+        old_pos,
+        moves: [None; 4],
+        using_item: false,
+    };
+    t.p.was_in_powder_snow = t.p.in_powder_snow;
+    t.p.in_powder_snow = false;
+    t.update_fluid_interaction();
+    if t.p.in_lava() {
+        t.p.fall_distance *= 0.5;
+    }
+    if let Some((pos, yaw, pitch)) = b.follow.take() {
+        follow(t.p, pos, yaw, pitch);
+    }
+    t.p.vel = [0.0; 3];
+    if R::UNSTEERED_BOAT_STOPS_TURNING {
+        b.delta_rotation = 0.0;
+    }
+    // getPaddleState: the paddle entity data, while someone steers.
+    b.no_controller = R::UNSTEERED_BOAT_STOPS_TURNING && b.front_not_player;
+    let paddle = if b.no_controller {
+        [false; 2]
+    } else {
+        b.paddle
+    };
+    t.apply_effects_from_blocks();
+    t.apply_effects_from_blocks();
+    b.last_yd = t.x.last_yd;
+    let tau = (core::f64::consts::PI * 2.0) as f32;
+    let quarter = (core::f64::consts::PI / 4.0) as f32;
+    let eighth = (core::f64::consts::PI / 8.0) as f32;
+    for i in 0..2 {
+        if paddle[i] {
+            let pp = b.paddle_pos[i];
+            if pp % tau <= quarter && (pp + eighth) % tau >= quarter {
+                let _ = get_status::<R, _>(&w, t.p, &mut b.water_level, &mut b.land_friction, 0.0);
+            }
+            b.paddle_pos[i] = pp + eighth;
+        } else {
+            b.paddle_pos[i] = 0.0;
+        }
+    }
+}
+
+/// The interpolation step's `setPos` / `setRot` with the tracker's values.
+fn follow(e: &mut PlayerState, pos: [f64; 3], yaw: f32, pitch: f32) {
+    e.set_pos(pos[0], pos[1], pos[2]);
+    if yaw.is_finite() {
+        e.yaw = yaw;
+    }
+    if pitch.is_finite() {
+        e.pitch = pitch.clamp(-90.0, 90.0);
     }
 }
 

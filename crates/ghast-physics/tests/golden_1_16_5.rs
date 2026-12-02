@@ -80,12 +80,51 @@ fn boats_1_16_5() {
     check("boats.jsonl.gz");
 }
 
+/// Boat seats: a second passenger in front of or behind the player, a boat the player does not
+/// control (the server's moves interpolated over 10 steps), hand-overs of the front seat, the
+/// client's own dismount from the back seat (hand cases + golden fuzz).
+#[test]
+fn boats_seat_1_16_5() {
+    check("boats_seat.jsonl.gz");
+}
+
+/// The server's placement after getting off a boat (own sneak or set-passengers, either order
+/// with the teleport), then free ticks on and around the boat.
+#[test]
+fn dismounts_1_16_5() {
+    check("dismounts.jsonl.gz");
+}
+
 /// Sitting in a minecart the server moves: its interpolation, the passenger's own tick, the
 /// seat, the client's own dismount on sneak, the server's dismount (hand cases + the golden
 /// minecart fuzz).
 #[test]
 fn minecarts_1_16_5() {
     check("minecarts.jsonl.gz");
+}
+
+/// Riding living mounts: horses (jump bar, rearing, steps, water), the rest of the horse family,
+/// llamas the server moves, pigs and striders steered with their sticks (boosts, lava walking),
+/// server corrections and dismounts (hand cases + golden mount fuzz).
+#[test]
+fn mounts_1_16_5() {
+    check("mounts.jsonl.gz");
+}
+
+/// Boarding a mount the server moved while the client watched it: the mob's client tick without
+/// a rider (interpolation, velocity packets and their decay, head yaw, its pushes on the player,
+/// rearing) up to the set-passengers packet, then the ride (golden board fuzz).
+#[test]
+fn mounts_board_1_16_5() {
+    check("mounts_board.jsonl.gz");
+}
+
+/// The server takes the player off a horse (the client moves it) or a pig (the server moves it)
+/// and places it above the ground on, beside or off the mount, the teleport before or after the
+/// set-passengers packet; then the free ticks.
+#[test]
+fn mounts_dismounts_1_16_5() {
+    check("mounts_dismounts.jsonl.gz");
 }
 
 /// Pistons moving blocks and the player on 1.16.5 (the 1.16 block entity: overlap pushes with
