@@ -13,6 +13,9 @@ use crate::common::{
 use crate::hands::{BlockQuery, HeldItem};
 use crate::version::DataSet;
 
+#[macro_use]
+mod shared;
+
 #[cfg(test)]
 mod boxed;
 mod items;

@@ -321,31 +321,8 @@ impl ModernSim {
         sync_pose_26(pose, &self.player);
     }
 
-    /// Writes the pistons' world changes into the chunk store.
-    fn apply_piston_edits(&mut self) {
-        for &([x, y, z], s) in &self.piston_edits {
-            if self.world.set_block_state(x, y, z, s) {
-                self.updates.push(BlockPos::new(x, y, z), u32::from(s.id()));
-            }
-        }
-    }
-
-    /// After a packet changed blocks: a moving block whose block is no longer a moving-piston
-    /// block has lost its block entity.
-    #[inline]
-    pub(super) fn prune_pistons(&mut self) {
-        if !self.pistons.is_empty() {
-            self.prune_pistons_slow();
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn prune_pistons_slow(&mut self) {
-        let w = &self.world;
-        self.pistons.retain(|m| {
-            w.block_state(m.pos[0], m.pos[1], m.pos[2])
-                .is_some_and(|s| s.block() == super::data::Block::MOVING_PISTON)
-        });
-    }
+    piston_bookkeeping!(
+        moving: |s| s.block() == super::data::Block::MOVING_PISTON,
+        wire_id: id
+    );
 }

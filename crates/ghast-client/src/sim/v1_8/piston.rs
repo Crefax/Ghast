@@ -409,24 +409,7 @@ impl Sim18 {
         }
     }
 
-    /// After a packet changed blocks: a moving block whose block is no longer a moving-piston
-    /// block is gone (the client drops the block entity of a replaced block).
-    #[inline]
-    pub(super) fn prune_pistons(&mut self) {
-        if !self.pistons.is_empty() {
-            self.prune_pistons_slow();
-        }
-    }
-
-    #[cold]
-    #[inline(never)]
-    fn prune_pistons_slow(&mut self) {
-        let w = &self.world;
-        self.pistons.retain(|m| {
-            w.block_state(m.pos[0], m.pos[1], m.pos[2])
-                .is_some_and(|s| s.block().id() == ghast_physics::v1_8::MOVING_PISTON)
-        });
-    }
+    piston_bookkeeping!(moving: |s| s.block().id() == ghast_physics::v1_8::MOVING_PISTON);
 }
 
 /// Lists the piston heads within `r` blocks (a cube) of `at`.
