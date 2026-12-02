@@ -47,7 +47,10 @@ use uuid::Uuid;
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct Text {
     json: ByteString,
-    rendered: Option<String>,
+    /// A boxed `str` (not a `String`): two texts in [`crate::common::Inbound::TabList`] then
+    /// keep `Inbound` at its old size with a plain tag byte (a larger variant moved the tag
+    /// into a niche, which every packet match paid for).
+    rendered: Option<Box<str>>,
 }
 
 impl Text {
@@ -65,7 +68,7 @@ impl Text {
     pub fn from_text(text: impl Into<String>) -> Self {
         Text {
             json: ByteString::from_static(""),
-            rendered: Some(text.into()),
+            rendered: Some(text.into().into_boxed_str()),
         }
     }
 
@@ -84,7 +87,7 @@ impl Text {
     #[must_use]
     pub fn text(&self) -> String {
         match &self.rendered {
-            Some(t) => t.clone(),
+            Some(t) => t.to_string(),
             None => ghast_protocol::chat::to_plain_text(&self.json),
         }
     }

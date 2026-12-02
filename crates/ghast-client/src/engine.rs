@@ -429,6 +429,84 @@ fn push_hud(ev: &mut TickEvents, e: crate::hud::HudEvent) {
     }
 }
 
+// The HUD's paths are out of line and cold, so the packet handler and the tick stay as small
+// (and as inlinable) as without the HUD when it is off and no tab completion is pending.
+
+/// A chat message with the HUD on: an action bar message (1.8 – 1.16.5 chat position 2, 26.x
+/// overlay system messages: `setOverlayMessage`) goes to the HUD; returns the message when the
+/// behaviour wants chat too.
+#[cold]
+#[inline(never)]
+fn hud_chat(c: &mut Core, m: ChatMessage) -> Option<ChatMessage> {
+    if let Some(h) = &mut c.hud {
+        if m.position == crate::common::ChatPosition::ActionBar {
+            let t = match &m.rendered {
+                Some(r) => crate::hud::Text::from_text(r.clone()),
+                None => crate::hud::Text::from_json(m.json.clone()),
+            };
+            let ev = &mut c.pending;
+            h.action_bar_op(t, |e| push_hud(ev, e));
+        }
+        if !c.chat_events {
+            return None;
+        }
+    }
+    Some(m)
+}
+
+/// The HUD packets (boss bars, titles, action bar, tab list) and tab-completion answers.
+#[cold]
+#[inline(never)]
+fn hud_packet(c: &mut Core, p: Inbound) {
+    match p {
+        Inbound::BossBar(op) => {
+            if let Some(h) = &mut c.hud {
+                let ev = &mut c.pending;
+                if !h.boss_bar_op(op, |e| push_hud(ev, e)) {
+                    log::debug!(
+                        "[{}] t{} update of an unknown boss bar",
+                        c.opts.name,
+                        c.tick
+                    );
+                }
+            }
+        }
+        Inbound::Title(op) => {
+            if let Some(h) = &mut c.hud {
+                let ev = &mut c.pending;
+                h.title_op(op, |e| push_hud(ev, e));
+            }
+        }
+        Inbound::ActionBar(t) => {
+            if let Some(h) = &mut c.hud {
+                let ev = &mut c.pending;
+                h.action_bar_op(t, |e| push_hud(ev, e));
+            }
+        }
+        Inbound::TabList { header, footer } => {
+            if let Some(h) = &mut c.hud {
+                let ev = &mut c.pending;
+                h.tab_list(header, footer, |e| push_hud(ev, e));
+            }
+        }
+        Inbound::TabComplete(r) => {
+            let t = c.tabs.answer(r);
+            let m = c.pending.more();
+            if m.tabs.len() < MAX_PENDING_TABS {
+                m.tabs.push(t);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// `Gui.tick` while a title or the action bar counts down.
+#[cold]
+#[inline(never)]
+fn hud_countdown(h: &mut crate::hud::Hud, ev: &mut TickEvents) {
+    h.tick(|e| push_hud(ev, e));
+}
+
 /// Tunables of the core.
 #[derive(Debug, Clone)]
 pub(crate) struct CoreOptions {
@@ -1909,65 +1987,27 @@ impl<S: Sim> Engine<S> {
                 c.pending.teleported = true;
             }
             Inbound::Chat(m) => {
-                if let Some(h) = &mut c.hud {
-                    // 1.8 – 1.16.5 chat position 2, 26.x overlay system messages:
-                    // `setOverlayMessage`.
-                    if m.position == crate::common::ChatPosition::ActionBar {
-                        let t = match &m.rendered {
-                            Some(r) => crate::hud::Text::from_text(r.clone()),
-                            None => crate::hud::Text::from_json(m.json.clone()),
-                        };
-                        let ev = &mut c.pending;
-                        h.action_bar_op(t, |e| push_hud(ev, e));
+                // the HUD's share is out of line (rare: only with `Interests::HUD`)
+                let m = if c.hud.is_some() {
+                    match hud_chat(c, m) {
+                        Some(m) => m,
+                        // decoded for the HUD only
+                        None => return,
                     }
-                    // decoded for the HUD only
-                    if !c.chat_events {
-                        return;
-                    }
-                }
+                } else {
+                    m
+                };
                 if c.pending.chat.len() < MAX_PENDING_CHAT {
                     c.pending.chat.push(m);
                 } else {
                     c.pending.chat_dropped += 1;
                 }
             }
-            Inbound::BossBar(op) => {
-                if let Some(h) = &mut c.hud {
-                    let ev = &mut c.pending;
-                    if !h.boss_bar_op(op, |e| push_hud(ev, e)) {
-                        log::debug!(
-                            "[{}] t{} update of an unknown boss bar",
-                            c.opts.name,
-                            c.tick
-                        );
-                    }
-                }
-            }
-            Inbound::Title(op) => {
-                if let Some(h) = &mut c.hud {
-                    let ev = &mut c.pending;
-                    h.title_op(op, |e| push_hud(ev, e));
-                }
-            }
-            Inbound::ActionBar(t) => {
-                if let Some(h) = &mut c.hud {
-                    let ev = &mut c.pending;
-                    h.action_bar_op(t, |e| push_hud(ev, e));
-                }
-            }
-            Inbound::TabList { header, footer } => {
-                if let Some(h) = &mut c.hud {
-                    let ev = &mut c.pending;
-                    h.tab_list(header, footer, |e| push_hud(ev, e));
-                }
-            }
-            Inbound::TabComplete(r) => {
-                let t = c.tabs.answer(r);
-                let m = c.pending.more();
-                if m.tabs.len() < MAX_PENDING_TABS {
-                    m.tabs.push(t);
-                }
-            }
+            p @ (Inbound::BossBar(_)
+            | Inbound::Title(_)
+            | Inbound::ActionBar(_)
+            | Inbound::TabList { .. }
+            | Inbound::TabComplete(_)) => hud_packet(c, p),
             Inbound::Time(t) => {
                 c.clocks.apply(&t);
                 // the dimension's day clock (26.x: by its world clock registry id)
@@ -2291,8 +2331,7 @@ impl<S: Sim> Engine<S> {
         if let Some(h) = &mut c.hud
             && h.counting()
         {
-            let ev = &mut c.pending;
-            h.tick(|e| push_hud(ev, e));
+            hud_countdown(h, &mut c.pending);
         }
         // Per-tick packet-order guard and click timeout of the inventory.
         c.inv.tick();
