@@ -21,6 +21,7 @@ use ghast_protocol::v1_16_5::types::Particle;
 use ghast_protocol::{BlockPos, Decode, DecodeError, RawPacket, Reader};
 
 use crate::Applied;
+pub use crate::client16::ClientLerp;
 use crate::common::{
     IdMask, R, angle, for_each_varint, modern_item, own_nbt, own_str, player_info,
 };
@@ -101,6 +102,9 @@ pub struct Tracker {
     wanted: IdMask,
     /// The client's own entity state ([`Tracker::track_client_motion`]).
     client: Option<Box<crate::client16::Client16>>,
+    /// The bot holds the stick that steers a pig (bit 1: carrot on a stick) or a strider (bit 2:
+    /// warped fungus on a stick) ([`Tracker::set_steering_items`]).
+    steering: u8,
 }
 
 impl Deref for Tracker {
@@ -133,11 +137,20 @@ impl Tracker {
             world_name: String::new(),
             wanted,
             client: None,
+            steering: 0,
         };
         if config.client_motion {
             t.track_client_motion(true);
         }
         t
+    }
+
+    /// What the bot holds in either hand, as far as it steers a mount: a carrot on a stick
+    /// (pigs) and a warped fungus on a stick (striders). A pig or strider the bot rides as its
+    /// first passenger ignores position packets while it holds the stick (the client moves it);
+    /// horses, donkeys, mules, skeleton and zombie horses always do, llamas never.
+    pub fn set_steering_items(&mut self, carrot_on_a_stick: bool, warped_fungus_on_a_stick: bool) {
+        self.steering = u8::from(carrot_on_a_stick) | u8::from(warped_fungus_on_a_stick) << 1;
     }
 
     /// Keeps the vanilla client's own view of the entities from now on (off by default): the
@@ -183,6 +196,17 @@ impl Tracker {
         self.client.as_ref()?.motion.get(&id).map(|m| m.pos)
     }
 
+    /// The interpolation the vanilla client holds for entity `id`: its rotation, the target
+    /// position and rotation and the steps left (see [`Tracker::client_position`]).
+    #[must_use]
+    pub fn client_interpolation(&self, id: i32) -> Option<ClientLerp> {
+        self.client
+            .as_ref()?
+            .motion
+            .get(&id)
+            .map(|m| m.lerp_state())
+    }
+
     /// `isOnGround` of the vanilla client's copy of entity `id` (the last move packet's flag, or
     /// where a move the client made itself left it; see [`Tracker::client_position`]).
     #[must_use]
@@ -203,6 +227,55 @@ impl Tracker {
         }
         mirror(&mut self.store, c, id);
         true
+    }
+
+    /// The bot moved the vehicle it drives (entity `id`, the client moves it): its new position,
+    /// box `[min_x, min_y, min_z, max_x, max_y, max_z]` and yaw. The vehicle's other passengers
+    /// are seated from there (a boat's seats) and `tracked` (the boat's position when its tick
+    /// began) becomes its packet position ([`Entity::position`]). Call it after the bot's tick; `false` when the client view does
+    /// not keep the entity.
+    pub fn client_vehicle_moved(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        bb: [f64; 6],
+        yaw: f32,
+        tracked: [f64; 3],
+    ) -> bool {
+        let Some(c) = &mut self.client else {
+            return false;
+        };
+        if !c.vehicle_moved(&mut self.store, id, pos, bb, yaw) {
+            return false;
+        }
+        mirror(&mut self.store, c, id);
+        // BoatEntity.method_7555: a boat the client moves is its own tracked position (where
+        // it was when its tick began; what the server's relative moves add to once another
+        // passenger drives it).
+        if let Some(e) = self.store.map.get_mut(&id) {
+            e.pos = tracked;
+        }
+        true
+    }
+
+    /// The bot got off vehicle `id` by itself (the 1.16.5 client's own dismount on sneak,
+    /// `stopRiding`): the client's passenger list of the vehicle no longer has it, so the other
+    /// passengers' seats change at once (the server's set-passengers packet comes later).
+    pub fn self_dismounted(&mut self, id: i32) {
+        let Some(me) = self.store.self_id else { return };
+        let Some(v) = self.store.map.get(&id) else {
+            return;
+        };
+        if !v.passengers().contains(&me) {
+            return;
+        }
+        let rest: Vec<i32> = v
+            .passengers()
+            .iter()
+            .copied()
+            .filter(|&p| p != me)
+            .collect();
+        self.store.set_passengers(id, rest.into_iter());
     }
 
     /// Where the client world files the bot's own player: `pos` is its position after its last
@@ -338,12 +411,13 @@ impl Tracker {
         let r = &mut Reader::new(body);
         let s = &mut self.store;
         let mut client = self.client.as_deref_mut();
+        let st = self.steering;
         let changed = match packet_id {
-            id::REL_ENTITY_MOVE => relative(s, client, r, true, false)?,
-            id::ENTITY_MOVE_LOOK => relative(s, client, r, true, true)?,
-            id::ENTITY_LOOK => relative(s, client, r, false, true)?,
-            id::ENTITY => relative(s, client, r, false, false)?,
-            id::ENTITY_TELEPORT => teleport(s, client, r)?,
+            id::REL_ENTITY_MOVE => relative(s, client, r, true, false, st)?,
+            id::ENTITY_MOVE_LOOK => relative(s, client, r, true, true, st)?,
+            id::ENTITY_LOOK => relative(s, client, r, false, true, st)?,
+            id::ENTITY => relative(s, client, r, false, false, st)?,
+            id::ENTITY_TELEPORT => teleport(s, client, r, st)?,
             id::ENTITY_VELOCITY => {
                 let eid = r.read_varint()?;
                 let v = vel3(r)?;
@@ -766,11 +840,22 @@ fn vel3(r: &mut Reader<'_>) -> R<[i16; 3]> {
     Ok([r.read_i16()?, r.read_i16()?, r.read_i16()?])
 }
 
-/// `true` when the bot steers `vehicle` (boats only, see the module docs).
-fn controlled(s: &Entities, e: &Entity) -> bool {
-    e.ty == EntityType::Registry(ty::BOAT)
-        && s.self_id.is_some()
-        && e.passengers().first().copied() == s.self_id
+/// `true` when the bot steers `vehicle` as its first passenger (`isLogicalSideForUpdatingMovement`):
+/// a boat, a horse-family mount other than a llama, a pig or strider while the bot holds its
+/// stick (`steering`, see [`Tracker::set_steering_items`]).
+fn controlled(s: &Entities, e: &Entity, steering: u8) -> bool {
+    if s.self_id.is_none() || e.passengers().first().copied() != s.self_id {
+        return false;
+    }
+    if e.ty == EntityType::Registry(ty::BOAT) {
+        return true;
+    }
+    match info(e.ty).map(|i| i.name) {
+        Some("horse" | "donkey" | "mule" | "skeleton_horse" | "zombie_horse") => true,
+        Some("pig") => steering & 1 != 0,
+        Some("strider") => steering & 2 != 0,
+        _ => false,
+    }
 }
 
 /// The client view's side of a spawn: `addEntityPrivate` and the spawn position.
@@ -809,6 +894,7 @@ fn relative(
     r: &mut Reader<'_>,
     pos: bool,
     look: bool,
+    steering: u8,
 ) -> R<bool> {
     let eid = r.read_varint()?;
     let d = if pos {
@@ -828,7 +914,7 @@ fn relative(
     let Some(e) = s.map.get(&eid) else {
         return Ok(false);
     };
-    if controlled(s, e) {
+    if controlled(s, e, steering) {
         return Ok(false);
     }
     let now = s.now;
@@ -866,6 +952,7 @@ fn teleport(
     s: &mut Entities,
     client: Option<&mut crate::client16::Client16>,
     r: &mut Reader<'_>,
+    steering: u8,
 ) -> R<bool> {
     let eid = r.read_varint()?;
     let p = [r.read_f64()?, r.read_f64()?, r.read_f64()?];
@@ -877,7 +964,7 @@ fn teleport(
     let Some(e) = s.map.get(&eid) else {
         return Ok(false);
     };
-    let ctl = controlled(s, e);
+    let ctl = controlled(s, e, steering);
     let now = s.now;
     let Some(e) = s.map.get_mut(&eid) else {
         return Ok(false);

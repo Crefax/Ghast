@@ -327,8 +327,9 @@ const XP_ORB_1_16: u16 = 24;
 const PAINTING_1_16: u16 = 55;
 
 /// Number of equipment slots kept (1.16: main hand, off hand, feet, legs, chest, head;
-/// 1.8: held, boots, leggings, chestplate, helmet in slots 0..=4).
-pub const EQUIPMENT_SLOTS: usize = 6;
+/// 26.x: also body (6) and saddle (7); 1.8: held, boots, leggings, chestplate, helmet in slots
+/// 0..=4).
+pub const EQUIPMENT_SLOTS: usize = 8;
 
 /// A tracked entity, as the vanilla client knows it from the server's packets.
 #[derive(Clone, Debug)]
@@ -872,6 +873,14 @@ impl Entity {
     #[must_use]
     pub fn last_hurt_tick(&self) -> Option<u64> {
         self.client.as_ref()?.hurt
+    }
+
+    /// The tracked server position in packet units (`tracedX` ...): 1.8 1/32 blocks, 1.12 1/4096
+    /// blocks (relative moves add to it even while the bot steers the entity). Not kept in 1.16
+    /// and later.
+    #[must_use]
+    pub fn traced(&self) -> [i64; 3] {
+        self.traced
     }
 
     /// 1.8 only: the raw server position in 1/32 blocks (`[0; 3]` in 1.12 and 1.16).

@@ -89,9 +89,11 @@ lightning is a weather effect, not tracked by id. 1.12 fishing bobbers spawn onl
 owner (object data) is a known player, and effects are kept for living entities only.
 
 The 1.12 / 1.16 rule "a vehicle the local player controls ignores position packets"
-(`canPassengerSteer` / `isControlledByLocalInstance`) is modelled only for boats (the bot is the
+(`canPassengerSteer` / `isControlledByLocalInstance`) is modelled for boats (the bot is the
 first passenger); in 1.12 the tracked 1/4096 value keeps following the packets meanwhile.
-Horses, pigs and striders are not modelled.
+On 1.16 it also holds for the horse family (not llamas) and for a pig / strider while the bot
+holds its stick (`Tracker::set_steering_items`). On 1.12 it holds for the horse family (not
+llamas) and for a pig while the bot holds a carrot on a stick (`v1_12::Tracker::set_steer_carrot`).
 
 The rendered (interpolated) position is not computed: vanilla moves towards the server position
 over 3 ticks, and the 1.8 teleport keeps the rendered position when it is within 1/32. A bot

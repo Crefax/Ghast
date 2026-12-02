@@ -527,9 +527,14 @@ fn stepped_tick(
     e.m.set_flag(st::HAS_PREV, true);
 }
 
-/// `true` when the bot (`me`) steers `e` (a boat whose first passenger is the bot).
+/// `true` when the bot (`me`) steers `e` (a boat whose first passenger is the bot, or the mount
+/// the client said it steers, `steered`).
 #[inline]
-fn controlled(me: Option<i32>, e: &Entity) -> bool {
+fn controlled(me: Option<i32>, steered: Option<i32>, e: &Entity) -> bool {
+    // The mount the client says it steers (it may not know the passengers yet).
+    if steered == Some(e.id) {
+        return true;
+    }
     // Entities without links (nearly all) leave at the first test.
     let Some(l) = &e.links else {
         return false;
@@ -541,16 +546,26 @@ fn controlled(me: Option<i32>, e: &Entity) -> bool {
             .is_some_and(|t| t.name.ends_with("_boat") || t.name.ends_with("_raft"))
 }
 
+/// `eid` is tracked and of a [`Config::kept_types`] type (its equipment and effects are kept
+/// with those groups off).
+fn kept(s: &Entities, eid: i32) -> bool {
+    !s.config.kept_types.is_empty()
+        && s.map.get(&eid).is_some_and(
+            |e| matches!(e.ty, EntityType::Registry(t) if s.config.kept_types.contains(&t)),
+        )
+}
+
 impl Tracker {
     /// An empty tracker.
     #[must_use]
     pub fn new(config: Config) -> Self {
         let mut wanted = IdMask::default();
         wanted.add(CORE_IDS);
-        if config.equipment {
+        // Kept types: their packets come, the others' stop after the entity id.
+        if config.equipment || !config.kept_types.is_empty() {
             wanted.add(EQUIPMENT_IDS);
         }
-        if config.effects {
+        if config.effects || !config.kept_types.is_empty() {
             wanted.add(EFFECT_IDS);
         }
         if config.reads_tab_list() {
@@ -958,7 +973,11 @@ impl Tracker {
             }
             let c = !carrying.is_empty() && carrying.contains(&e.id);
             let before = chunk_of(e.pos);
-            let side = (&mut self.store.stepped, &mut self.store.sleeping);
+            let side = (
+                &mut self.store.stepped,
+                &mut self.store.sleeping,
+                &mut self.store.motions,
+            );
             tick_entity(e, side, &mut sleep_height, c, &mut no_collision);
             if chunk_of(e.pos) != before {
                 moved.push(e.id);
@@ -989,13 +1008,54 @@ impl Tracker {
             && !e.m.flag(st::SETTLED)
             && (e.is_player() || self.chunks.contains_key(&chunk_of(e.pos)))
         {
-            let side = (&mut self.store.stepped, &mut self.store.sleeping);
+            let side = (
+                &mut self.store.stepped,
+                &mut self.store.sleeping,
+                &mut self.store.motions,
+            );
             tick_entity(e, side, &mut |_| None, false, &mut no_collision);
         }
         if !self.early.contains(&id) {
             self.early.push(id);
         }
         Some(e.pos)
+    }
+
+    /// The local player pushed entity `id` (`Entity.push(Entity)` of the player's box against
+    /// the entity's, from the entity's tick): `delta` (x, z) is added to its client motion
+    /// ([`Entities::client_motion`]) when its type is one of [`Config::motion_types`] (others:
+    /// nothing). The caller decides whether the entity is pushable (no passengers, alive, not on
+    /// a climbable).
+    pub fn push_motion(&mut self, id: i32, delta: [f64; 2]) {
+        self.store.push_motion(id, delta);
+    }
+
+    /// The living mount the bot steers (`None`: none): vanilla moves it on the client and only
+    /// keeps the server's relative moves and position syncs of it as the packet base (as for a
+    /// boat the bot steers, which the tracker knows from the passengers).
+    pub fn set_steered(&mut self, id: Option<i32>) {
+        self.store.steered = id;
+    }
+
+    /// The client moved its copy of vehicle `id` itself (a vehicle the bot steers): position,
+    /// rotation and ground flag become the client's, so an interpolation after the bot stops
+    /// steering starts from there, as in vanilla. `false`: not tracked.
+    pub fn client_moved(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        on_ground: bool,
+    ) -> bool {
+        if !self.client_pushed(id, pos, on_ground) {
+            return false;
+        }
+        if let Some(e) = self.store.map.get_mut(&id) {
+            e.yaw = yaw;
+            e.pitch = pitch;
+        }
+        true
     }
 
     /// A moving piston moved the client copy of entity `id` (`PistonMovingBlockEntity` moves the
@@ -1121,6 +1181,12 @@ impl Tracker {
                 match s.map.get_mut(&eid) {
                     Some(e) => {
                         e.velocity = v;
+                        let ty = e.ty;
+                        if !s.config.motion_types.is_empty() {
+                            // lerpMotion -> setDeltaMovement.
+                            e.m.set_flag(st::SETTLED, false);
+                            s.set_motion(eid, ty, v);
+                        }
                         s.event(Event::Velocity(eid));
                         true
                     }
@@ -1261,6 +1327,9 @@ impl Tracker {
             id::ENTITY_UPDATE_ATTRIBUTES => attributes(s, r)?,
             id::ENTITY_EQUIPMENT => {
                 let eid = r.read_varint()?;
+                if !s.config.equipment && !kept(s, eid) {
+                    return Ok(Applied::Ignored);
+                }
                 let mut list: [Option<(usize, Option<Item>)>; 8] = Default::default();
                 let mut n = 0;
                 loop {
@@ -1295,6 +1364,9 @@ impl Tracker {
             }
             id::ENTITY_EFFECT => {
                 let eid = r.read_varint()?;
+                if !s.config.effects && !kept(s, eid) {
+                    return Ok(Applied::Ignored);
+                }
                 let effect = Effect {
                     id: r.read_varint()? as u8,
                     amplifier: r.read_varint()?.clamp(-128, 127) as i8,
@@ -1305,6 +1377,9 @@ impl Tracker {
             }
             id::REMOVE_ENTITY_EFFECT => {
                 let eid = r.read_varint()?;
+                if !s.config.effects && !kept(s, eid) {
+                    return Ok(Applied::Ignored);
+                }
                 let eff = r.read_varint()? as u8;
                 remove_effect(s, eid, eff)
             }
@@ -1448,14 +1523,22 @@ fn rotate_if_necessary(base: f32, target: f32, max: f32) -> f32 {
 /// One `ClientLevel.tickNonPassenger` of a 26.1 entity, as far as it changes tracked state:
 /// dirty attributes (`baseTick`), the interpolation and head-rotation steps (`aiStep`), the mob
 /// body / head turn (`tickHeadTurn`: `BodyRotationControl.clientTick`).
+/// The store's side tables a tick reads: stepped paths, sleeping positions, client motions.
+type TickSide<'a> = (
+    &'a mut SteppedTable,
+    &'a mut Fast<i32, [i32; 3]>,
+    &'a mut Fast<i32, [f64; 3]>,
+);
+
 fn tick_entity(
     e: &mut Entity,
-    (table, sleeping): (&mut SteppedTable, &mut Fast<i32, [i32; 3]>),
+    (table, sleeping, motions): TickSide<'_>,
     sleep_height: &mut dyn FnMut([i32; 3]) -> Option<f64>,
     carrying_mob: bool,
     no_collision: &mut impl FnMut(&Entity, [f64; 6]) -> bool,
 ) {
     let old = e.pos;
+    let was_interpolating = e.m.steps > 0;
     // 26.3 living entities: an entry outlives its queue by one tick (vanilla's `cancel`).
     let queued = super::PATHS && !table.is_empty() && table.contains_key(&e.id);
     if queued {
@@ -1473,6 +1556,27 @@ fn tick_entity(
             wake_up(e);
         }
     }
+    // LivingEntity.aiStep: the client copy's own motion slows down on a tick without an
+    // interpolation (26.1 / 26.2: one active before the step; 26.3 steps it in commonTick and
+    // asks after) and is cut under 0.003 per axis.
+    // An unridden boat's client tick (AbstractBoat.tick, not authoritative): no motion left.
+    if !motions.is_empty()
+        && e.m
+            .td
+            .is_some_and(|t| t.name.ends_with("_boat") || t.name.ends_with("_raft"))
+    {
+        motions.remove(&e.id);
+    }
+    let moving = !motions.is_empty()
+        && motion_step(
+            e.id,
+            motions,
+            if super::PATHS {
+                e.m.steps > 0
+            } else {
+                was_interpolating
+            },
+        );
     if e.m.head_steps > 0 {
         let a = 1.0 / f64::from(e.m.head_steps);
         let from = f64::from(e.head_yaw);
@@ -1484,6 +1588,7 @@ fn tick_entity(
         return;
     };
     let mut settled = e.m.steps == 0
+        && !moving
         && e.m.head_steps == 0
         && !(t.id == data::ITEM && e.m.item_count <= 0)
         && !(queued && table.contains_key(&e.id));
@@ -1540,6 +1645,29 @@ fn tick_entity(
         }
     }
     e.m.set_flag(st::SETTLED, settled);
+}
+
+/// One tick of a motion-type entity's client motion (`LivingEntity.aiStep` of a copy the
+/// client does not simulate): x 0.98 unless `interpolating`, then each axis under 0.003 becomes
+/// 0. Returns `true` while some motion is left (the entry goes when it is all zero).
+#[inline(never)]
+fn motion_step(id: i32, motions: &mut Fast<i32, [f64; 3]>, interpolating: bool) -> bool {
+    let Some(v) = motions.get_mut(&id) else {
+        return false;
+    };
+    if !interpolating {
+        *v = [v[0] * 0.98, v[1] * 0.98, v[2] * 0.98];
+    }
+    for c in v.iter_mut() {
+        if c.abs() < 0.003 {
+            *c = 0.0;
+        }
+    }
+    if v.iter().all(|c| c.to_bits() == 0) {
+        motions.remove(&id);
+        return false;
+    }
+    true
 }
 
 /// 26.3 `LivingEntity.stopSleeping` without a bed (the first tick of an entity whose sleeping
@@ -1715,7 +1843,12 @@ fn spawn(s: &mut Entities, r: &mut Reader<'_>, chunks: &Fast<u64, ()>) -> R<(App
         ));
     }
     let ticks = e.is_player() || chunks.contains_key(&chunk_of(e.pos));
+    let ty = e.ty;
     s.spawn(e);
+    // recreateFromPacket: the packet's motion (lerpMotion), kept for the motion types.
+    if !s.config.motion_types.is_empty() {
+        s.set_motion(eid, ty, v);
+    }
     Ok((
         Applied::Changed,
         if ticks {
@@ -1784,7 +1917,10 @@ fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bool) -> R<bo
         Some(n) => {
             let target = s.map.get(&eid).filter(|_| Some(eid) != me);
             let (b, keep) = target.map_or(([0.0; 3], false), |e| {
-                (base(e), stepped_type(e.m.td) && !controlled(me, e))
+                (
+                    base(e),
+                    stepped_type(e.m.td) && !controlled(me, s.steered, e),
+                )
             });
             Some(read_vec_delta(r, n, b, keep, &mut path)?)
         }
@@ -1807,7 +1943,7 @@ fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bool) -> R<bo
     let Some(e) = s.map.get_mut(&eid) else {
         return Ok(false);
     };
-    let ctl = controlled(me, e);
+    let ctl = controlled(me, s.steered, e);
     let p = if pos {
         end.unwrap_or_else(|| decode_delta(base(e), d))
     } else {
@@ -1891,7 +2027,7 @@ fn sync(
     let Some(e) = s.map.get_mut(&eid) else {
         return Ok(false);
     };
-    let ctl = controlled(me, e);
+    let ctl = controlled(me, s.steered, e);
     set_base(e, p);
     e.m.set_flag(st::SETTLED, false);
     if !ctl {
@@ -1943,6 +2079,22 @@ fn teleport(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
         if has(6) { e.velocity[1] + cd[1] } else { cd[1] },
         if has(7) { e.velocity[2] + cd[2] } else { cd[2] },
     ];
+    // The motion types: relative to the client copy's own motion (`getDeltaMovement`).
+    let motion = (!s.config.motion_types.is_empty())
+        .then(|| {
+            let EntityType::Registry(t) = e.ty else {
+                return None;
+            };
+            s.config.motion_types.contains(&t).then(|| {
+                let m = s.motions.get(&eid).copied().unwrap_or([0.0; 3]);
+                [
+                    if has(5) { m[0] + cd[0] } else { cd[0] },
+                    if has(6) { m[1] + cd[1] } else { cd[1] },
+                    if has(7) { m[2] + cd[2] } else { cd[2] },
+                ]
+            })
+        })
+        .flatten();
     // Interpolated unless a non-ticking vehicle the bot controls gets an absolute teleport;
     // that case (and a jump over 64 blocks) sets the values directly.
     let far = dist_sqr(sp, p) > 4096.0;
@@ -1956,6 +2108,14 @@ fn teleport(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     e.velocity = v;
     e.on_ground = on_ground;
     stamp_move(e, now);
+    if let Some(m) = motion {
+        // setValuesFromPositionPacket: setDeltaMovement(delta).
+        if m.iter().all(|c| c.to_bits() == 0) {
+            s.motions.remove(&eid);
+        } else {
+            s.motions.insert(eid, m);
+        }
+    }
     s.event(Event::Moved(eid));
     Ok(true)
 }
@@ -2644,6 +2804,71 @@ fn compute_dims(e: &Entity) -> Option<ghast_data::EntityDimensions> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The client motion of the motion types stays bounded: entries go when the entity is
+    /// removed, respawned under its id or has run out, however many come and go.
+    #[test]
+    fn client_motions_stay_bounded() {
+        use bytes::BufMut;
+        use ghast_protocol::codec::McWrite as _;
+        let pig = data::entity_by_name("pig").unwrap().id;
+        static TYPES: std::sync::OnceLock<[u16; 1]> = std::sync::OnceLock::new();
+        let types = TYPES.get_or_init(|| [pig]);
+        let mut t = Tracker::new(Config::default().with_motion_types(types));
+        for x in -2..=2 {
+            for z in -2..=2 {
+                let mut b = bytes::BytesMut::new();
+                b.put_i32(x);
+                b.put_i32(z);
+                t.apply_body(id::MAP_CHUNK, &b.freeze()).unwrap();
+            }
+        }
+        let spawn = |t: &mut Tracker, eid: i32| {
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(eid);
+            b.put_u128(0x7000 + eid as u128);
+            b.put_varint(i32::from(pig));
+            for v in [f64::from(eid % 20), 64.0, 0.5] {
+                b.put_f64(v);
+            }
+            LpVec3::from_vec3([0.2, -0.0784, 0.1]).write(&mut b);
+            b.put_slice(&[0, 0, 0]);
+            b.put_varint(0);
+            t.apply_body(id::SPAWN_ENTITY, &b.freeze()).unwrap();
+        };
+        let remove = |t: &mut Tracker, ids: &[i32]| {
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(ids.len() as i32);
+            for &i in ids {
+                b.put_varint(i);
+            }
+            t.apply_body(id::ENTITY_DESTROY, &b.freeze()).unwrap();
+        };
+        for round in 0..50 {
+            let ids: Vec<i32> = (0..100).map(|k| 10 + round * 100 + k).collect();
+            for &i in &ids {
+                spawn(&mut t, i);
+            }
+            // Some respawn under the same id, some are pushed.
+            for &i in ids.iter().step_by(7) {
+                spawn(&mut t, i);
+                t.push_motion(i, [0.05, 0.05]);
+            }
+            assert!(t.store.motions.len() <= 100, "{}", t.store.motions.len());
+            t.tick();
+            remove(&mut t, &ids[..50]);
+            assert!(t.store.motions.len() <= 50);
+            remove(&mut t, &ids[50..]);
+            assert!(t.store.motions.is_empty());
+        }
+        // Left alone, a motion runs out and its entry goes.
+        spawn(&mut t, 1);
+        for _ in 0..400 {
+            t.tick();
+        }
+        assert!(t.store.motions.is_empty());
+        assert_eq!(t.client_motion(1), Some([0.0; 3]));
+    }
 
     #[test]
     fn java_round_and_delta_codec() {

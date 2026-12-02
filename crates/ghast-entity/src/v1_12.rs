@@ -12,8 +12,10 @@
 //!
 //! As in 1.8, mobs and objects are separate id spaces: mobs are [`EntityType::LegacyMob`] with
 //! the 1.12 entity registry id, objects [`EntityType::LegacyObject`] with the spawn-object type.
-//! A boat the bot steers (the bot is its first passenger) ignores relative moves and teleports
-//! for its position and rotation (vanilla `canPassengerSteer`; only the tracked value moves).
+//! A vehicle the bot steers (the bot is its first passenger of a boat, a horse, donkey, mule,
+//! skeleton or zombie horse, or of a pig while the bot holds a carrot on a stick,
+//! [`Tracker::set_steer_carrot`]) ignores relative moves and teleports for its position and
+//! rotation (vanilla `canPassengerSteer`; only the tracked value moves). A llama never steers.
 //! A pickup (`collect`) always removes the collected entity.
 //!
 //! Every packet is parsed by hand from the body; movement packets touch no allocator.
@@ -32,7 +34,7 @@ use crate::common::{
     IdMask, R, angle, for_each_varint, legacy_item, own_nbt, own_str, player_info,
 };
 use crate::common::{remove_effect, set_effect};
-use crate::entity::{EQUIPMENT_SLOTS, Effect, Entity, EntityType, Era, Item, MetaValue};
+use crate::entity::{Effect, Entity, EntityType, Era, Item, MetaValue};
 use crate::store::{Config, Entities, Event};
 
 /// Spawn, movement, destroy, riding, pickup, status packets, plus `login` / `respawn`.
@@ -75,6 +77,11 @@ mod ty {
     pub const FISHING_BOBBER_OBJECT: u8 = 90;
     /// Spawn-object type of a llama spit (its constructor takes the velocity).
     pub const LLAMA_SPIT_OBJECT: u8 = 68;
+    /// Mob ids of the horse family a rider steers: horse, skeleton horse, zombie horse, donkey,
+    /// mule (not the llama, 103).
+    pub const STEERED_HORSES: [u8; 5] = [100, 28, 29, 31, 32];
+    /// Mob id of a pig (steered while the rider holds a carrot on a stick).
+    pub const PIG: u8 = 90;
 }
 
 /// 1.12.2 metadata indices (vanilla data tracker registration order).
@@ -114,6 +121,8 @@ pub struct Tracker {
     store: Entities,
     dimension: i32,
     wanted: IdMask,
+    /// The bot holds a carrot on a stick in either hand: a pig it rides steers.
+    steer_carrot: bool,
 }
 
 impl Deref for Tracker {
@@ -148,7 +157,15 @@ impl Tracker {
             },
             dimension: 0,
             wanted,
+            steer_carrot: false,
         }
+    }
+
+    /// The bot holds a carrot on a stick in its main or off hand (kept by the caller): a pig
+    /// whose first passenger is the bot is then steered by it (its position and rotation packets
+    /// only move the tracked value). Off by default.
+    pub fn set_steer_carrot(&mut self, on: bool) {
+        self.steer_carrot = on;
     }
 
     /// Keeps what the vanilla client draws of the other entities from now on (off by default):
@@ -225,13 +242,14 @@ impl Tracker {
             return Ok(Applied::NotEntityPacket);
         }
         let r = &mut Reader::new(body);
+        let carrot = self.steer_carrot;
         let s = &mut self.store;
         let changed = match packet_id {
-            id::REL_ENTITY_MOVE => relative(s, r, true, false)?,
-            id::ENTITY_MOVE_LOOK => relative(s, r, true, true)?,
-            id::ENTITY_LOOK => relative(s, r, false, true)?,
-            id::ENTITY => relative(s, r, false, false)?,
-            id::ENTITY_TELEPORT => teleport(s, r)?,
+            id::REL_ENTITY_MOVE => relative(s, r, true, false, carrot)?,
+            id::ENTITY_MOVE_LOOK => relative(s, r, true, true, carrot)?,
+            id::ENTITY_LOOK => relative(s, r, false, true, carrot)?,
+            id::ENTITY => relative(s, r, false, false, carrot)?,
+            id::ENTITY_TELEPORT => teleport(s, r, carrot)?,
             id::ENTITY_VELOCITY => {
                 let eid = r.read_varint()?;
                 let v = vel3(r)?;
@@ -391,8 +409,9 @@ impl Tracker {
                 let slot = r.read_varint()?;
                 let item = legacy_item(Slot::decode(r)?);
                 match s.map.get_mut(&eid) {
-                    // 0 main hand, 1 off hand, 2 feet, 3 legs, 4 chest, 5 head.
-                    Some(e) if (0..EQUIPMENT_SLOTS as i32).contains(&slot) => {
+                    // 0 main hand, 1 off hand, 2 feet, 3 legs, 4 chest, 5 head (the 26.x
+                    // body and saddle slots do not exist here).
+                    Some(e) if (0..6).contains(&slot) => {
                         e.equipment.get_or_insert_with(Default::default)[slot as usize] = item;
                         s.event(Event::Equipment(eid));
                         true
@@ -521,18 +540,22 @@ fn vel3(r: &mut Reader<'_>) -> R<[i16; 3]> {
     Ok([r.read_i16()?, r.read_i16()?, r.read_i16()?])
 }
 
-/// `true` when the bot steers the entity (a boat whose first passenger is the bot).
-fn controlled(s: &Entities, e: &Entity) -> bool {
-    e.ty == EntityType::LegacyObject(ty::BOAT_OBJECT)
-        && s.self_id.is_some()
-        && e.passengers().first().copied() == s.self_id
+/// `true` when the bot steers the entity (`canPassengerSteer`: the bot is the first passenger of
+/// a boat, a steered horse, or a pig while it holds a carrot on a stick).
+fn controlled(s: &Entities, e: &Entity, carrot: bool) -> bool {
+    let steerable = match e.ty {
+        EntityType::LegacyObject(t) => t == ty::BOAT_OBJECT,
+        EntityType::LegacyMob(m) => ty::STEERED_HORSES.contains(&m) || (carrot && m == ty::PIG),
+        _ => false,
+    };
+    steerable && s.self_id.is_some() && e.passengers().first().copied() == s.self_id
 }
 
 /// `entity`, `rel_entity_move`, `entity_look`, `entity_move_look` (vanilla `onEntityUpdate`:
 /// the tracked position moves by the deltas and the position becomes `tracked / 4096.0` on all
 /// three axes; the bare `entity` packet also sets `on_ground = false`).
 #[inline]
-fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bool) -> R<bool> {
+fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bool, carrot: bool) -> R<bool> {
     let eid = r.read_varint()?;
     let d = if pos {
         [r.read_i16()?, r.read_i16()?, r.read_i16()?]
@@ -551,7 +574,7 @@ fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bool) -> R<bo
     let Some(e) = s.map.get(&eid) else {
         return Ok(false);
     };
-    let ctl = controlled(s, e);
+    let ctl = controlled(s, e, carrot);
     let now = s.now;
     let Some(e) = s.map.get_mut(&eid) else {
         return Ok(false);
@@ -574,7 +597,7 @@ fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bool) -> R<bo
     Ok(true)
 }
 
-fn teleport(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
+fn teleport(s: &mut Entities, r: &mut Reader<'_>, carrot: bool) -> R<bool> {
     let eid = r.read_varint()?;
     let p = [r.read_f64()?, r.read_f64()?, r.read_f64()?];
     let (y, pi) = (r.read_i8()?, r.read_i8()?);
@@ -585,7 +608,7 @@ fn teleport(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     let Some(e) = s.map.get(&eid) else {
         return Ok(false);
     };
-    let ctl = controlled(s, e);
+    let ctl = controlled(s, e, carrot);
     let now = s.now;
     let Some(e) = s.map.get_mut(&eid) else {
         return Ok(false);
@@ -789,6 +812,16 @@ pub(crate) fn dimensions(
         // Ageable mobs and zombies: baby boolean at 12.
         EntityType::LegacyMob(_) if matches!(m.get(meta::BABY), Some(MetaValue::Bool(true))) => {
             Some(vs.baby().unwrap_or(base))
+        }
+        // A llama: its constructor sizes it twice (the horse's 1.3964844 x 1.6, then 0.9 x 1.87);
+        // the box keeps the first until the baby flag arrives (`PassiveEntity.setScale` from the
+        // last size), which every spawn carries.
+        EntityType::LegacyMob(103) if matches!(m.get(meta::BABY), Some(MetaValue::Bool(false))) => {
+            Some(ghast_data::EntityDimensions {
+                width: 0.9,
+                height: 1.87,
+                eye_height: 1.87,
+            })
         }
         // Armor stand flags byte at 11: 0x01 small, 0x10 marker.
         EntityType::LegacyObject(78) => {

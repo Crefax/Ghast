@@ -46,6 +46,18 @@ pub struct Config {
     /// [`Entity::estimated_velocity`]); the same switch as each tracker's
     /// `track_client_motion`. One small heap block per living entity. Default `false`.
     pub client_motion: bool,
+    /// Entity types (`minecraft:entity_type` registry ids of the tracker's version) whose
+    /// equipment and status effects are kept even with [`Config::equipment`] /
+    /// [`Config::effects`] off: the packets of other types are dropped after their entity id
+    /// (one map lookup). Modern (26.x) trackers only; the older ones ignore it. Default empty.
+    pub kept_types: &'static [u16],
+    /// Entity types (`minecraft:entity_type` registry ids of the tracker's version) whose client
+    /// copy keeps its own motion between the server's packets ([`Entities::client_motion`]):
+    /// set by the spawn, `set_entity_motion` and teleport packets, slowed by 0.98 on each tick
+    /// without a running interpolation and cut under 0.003 per axis (`LivingEntity.aiStep`),
+    /// pushed by the local player (`Tracker::push_motion` of the modern trackers). What a mount carries into the
+    /// first tick the bot rides it. Modern (26.x) trackers only. Default empty.
+    pub motion_types: &'static [u16],
 }
 
 impl Config {
@@ -98,6 +110,20 @@ impl Config {
         self
     }
 
+    /// Sets [`Config::kept_types`].
+    #[must_use]
+    pub const fn with_kept_types(mut self, types: &'static [u16]) -> Self {
+        self.kept_types = types;
+        self
+    }
+
+    /// Sets [`Config::motion_types`].
+    #[must_use]
+    pub const fn with_motion_types(mut self, types: &'static [u16]) -> Self {
+        self.motion_types = types;
+        self
+    }
+
     /// Sets [`Config::player_names`].
     #[must_use]
     pub const fn with_player_names(mut self, on: bool) -> Self {
@@ -124,6 +150,8 @@ impl Default for Config {
             skins: false,
             player_names: false,
             client_motion: false,
+            kept_types: &[],
+            motion_types: &[],
         }
     }
 }
@@ -358,6 +386,9 @@ pub struct Entities {
     pub(crate) any_leash: bool,
     /// The tracker's protocol family (selects the vanilla size table).
     pub(crate) era: crate::entity::Era,
+    /// Modern trackers: a living mount the bot steers (the client set it; vanilla moves it
+    /// itself and ignores the server's relative moves of it).
+    pub(crate) steered: Option<i32>,
     /// Last tab list object generation handed out.
     pub(crate) generations: u32,
     /// The client's tick clock ([`Entities::set_tick`]).
@@ -379,6 +410,10 @@ pub struct Entities {
     /// first tick checks its bed; empty for other versions).
     #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
     pub(crate) sleeping: Fast<i32, [i32; 3]>,
+    /// The client copies' own motion of the [`Config::motion_types`] entities, by id (only
+    /// non-zero ones are kept).
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    pub(crate) motions: Fast<i32, [f64; 3]>,
 }
 
 impl Entities {
@@ -469,6 +504,70 @@ impl Entities {
     #[must_use]
     pub fn tab_name(&self, uuid: &Uuid) -> Option<&str> {
         self.tab(uuid).map(|t| t.name)
+    }
+
+    /// The motion (`getDeltaMovement`) of the client copy of entity `id` when its type is one of
+    /// [`Config::motion_types`]: zero once it has run out (or was never set), `None` for other
+    /// types and unknown ids. Modern (26.x) trackers only.
+    #[must_use]
+    pub fn client_motion(&self, id: i32) -> Option<[f64; 3]> {
+        let e = self.map.get(&id)?;
+        let EntityType::Registry(t) = e.ty else {
+            return None;
+        };
+        if !self.config.motion_types.contains(&t) {
+            return None;
+        }
+        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        if let Some(v) = self.motions.get(&id) {
+            return Some(*v);
+        }
+        Some([0.0; 3])
+    }
+
+    /// The local player pushed entity `id`: `delta` (x, z) is added to its client motion, for
+    /// a [`Config::motion_types`] entity (others: nothing).
+    pub(crate) fn push_motion(&mut self, id: i32, delta: [f64; 2]) {
+        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        if self.client_motion(id).is_some() {
+            let v = self.motions.entry(id).or_insert([0.0; 3]);
+            let n = [v[0] + delta[0], v[1], v[2] + delta[1]];
+            if n.iter().all(|c| c.is_finite()) {
+                *v = n;
+            }
+            if let Some(e) = self.map.get_mut(&id) {
+                e.m.set_flag(crate::modern_state::st::SETTLED, false);
+            }
+        }
+        #[cfg(not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+        let _ = (id, delta);
+    }
+
+    /// Sets the client motion of a [`Config::motion_types`] entity (`setDeltaMovement`).
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    pub(crate) fn set_motion(&mut self, id: i32, ty: EntityType, v: [f64; 3]) {
+        let EntityType::Registry(t) = ty else {
+            return;
+        };
+        if !self.config.motion_types.contains(&t) {
+            return;
+        }
+        if v.iter().all(|c| c.to_bits() == 0) {
+            self.motions.remove(&id);
+        } else {
+            self.motions.insert(id, v);
+        }
+    }
+
+    /// The uuid of the tab-list entry (full list or names only) with profile name `name`.
+    #[must_use]
+    pub fn tab_uuid(&self, name: &str) -> Option<Uuid> {
+        let tabs = self.tabs();
+        self.players
+            .keys()
+            .chain(self.lite.keys())
+            .find(|u| tabs.get(u).is_some_and(|t| t.name == name))
+            .copied()
     }
 
     /// Game mode of a tab-list entry (full list or names only).
@@ -597,6 +696,8 @@ impl Entities {
             shrink_map(&mut self.stepped);
             self.sleeping.clear();
             shrink_map(&mut self.sleeping);
+            self.motions.clear();
+            shrink_map(&mut self.motions);
         }
         self.lerping = 0;
         shrink_map(&mut self.map);
@@ -893,6 +994,10 @@ impl Entities {
         if !self.sleeping.is_empty() {
             self.sleeping.remove(&id);
         }
+        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        if !self.motions.is_empty() {
+            self.motions.remove(&id);
+        }
         let cap = self.map.capacity();
         if let Some(old) = self.map.insert(id, e) {
             self.forget_lerp(&old);
@@ -913,6 +1018,10 @@ impl Entities {
         #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
         if !self.sleeping.is_empty() {
             self.sleeping.remove(&id);
+        }
+        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        if !self.motions.is_empty() {
+            self.motions.remove(&id);
         }
         if let Some(e) = self.map.remove(&id) {
             self.forget_lerp(&e);

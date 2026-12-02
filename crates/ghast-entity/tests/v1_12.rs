@@ -511,6 +511,71 @@ fn sizes_and_variants() {
     assert_eq!(t.me().unwrap().size(), Some((0.6, 1.8)));
 }
 
+/// Every 1.12.2 mob type of the oracle's entity-size dump (`tests/golden/1.12.2/entity_sizes.jsonl.gz`,
+/// the real client spawn path) against the tracker: without entity data the constructor's size
+/// (`default`), with the baby flag set its `baby` variant, and with it cleared (every real spawn
+/// carries the flag: `PassiveEntity.setScale(1.0)` from the last `setSize` of the constructor)
+/// twice the baby size. Only the llama's constructor sizes it twice to different sizes.
+#[test]
+fn sizes_match_the_oracle_dump() {
+    use std::io::BufRead;
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/1.12.2/entity_sizes.jsonl.gz"
+    );
+    let Ok(f) = std::fs::File::open(path) else {
+        eprintln!("skipped: {path} not found");
+        return;
+    };
+    let mut rows: std::collections::BTreeMap<(i64, String), (f32, f32)> = Default::default();
+    let f32v = |v: &serde_json::Value| v[0].as_f64().unwrap() as f32;
+    for l in std::io::BufReader::new(flate2::read::GzDecoder::new(f)).lines() {
+        let e: serde_json::Value = serde_json::from_str(&l.unwrap()).unwrap();
+        if e["spawn"] != "mob" || e.get("width").is_none() {
+            continue;
+        }
+        rows.insert(
+            (
+                e["id"].as_i64().unwrap(),
+                e["variant"].as_str().unwrap().to_owned(),
+            ),
+            (f32v(&e["width"]), f32v(&e["height"])),
+        );
+    }
+    let mut t = tracker(Config::default());
+    let (mut checked, mut eid) = (0, 1000);
+    let baby = |t: &mut Tracker, eid: i32, on: bool| {
+        let w = W::new()
+            .varint(eid)
+            .u8(meta::BABY)
+            .varint(6)
+            .bool(on)
+            .u8(0xFF);
+        t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+    };
+    for ((ty, variant), size) in &rows {
+        if variant != "default" {
+            continue;
+        }
+        let ty = *ty as i32;
+        eid += 1;
+        spawn_mob(&mut t, eid, ty, [0.5, 64.0, 0.5], [0; 3]);
+        assert_eq!(t.get(eid).unwrap().size(), Some(*size), "mob {ty} default");
+        checked += 1;
+        if let Some(&(bw, bh)) = rows.get(&(i64::from(ty), "baby".to_owned())) {
+            baby(&mut t, eid, true);
+            assert_eq!(t.get(eid).unwrap().size(), Some((bw, bh)), "mob {ty} baby");
+            eid += 1;
+            spawn_mob(&mut t, eid, ty, [0.5, 64.0, 0.5], [0; 3]);
+            baby(&mut t, eid, false);
+            let adult = ((bw / 0.5), (bh / 0.5));
+            assert_eq!(t.get(eid).unwrap().size(), Some(adult), "mob {ty} adult");
+            checked += 2;
+        }
+    }
+    assert!(checked > 80, "{checked} sizes checked");
+}
+
 #[test]
 fn filters_and_destroy() {
     let t = Tracker::new(Config::default().with_metadata(false).with_equipment(false));

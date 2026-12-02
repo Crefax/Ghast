@@ -279,7 +279,31 @@ fn box_at(dims: (f32, f32), p: [f64; 3]) -> [f64; 6] {
     [p[0] - f, p[1], p[2] - f, p[0] + f, p[1] + g, p[2] + f]
 }
 
+/// The interpolation the 1.16.5 client holds for an entity
+/// ([`crate::v1_16_5::Tracker::client_interpolation`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ClientLerp {
+    /// Its rotation `(yaw, pitch)`.
+    pub rot: [f32; 2],
+    /// The position it interpolates to.
+    pub target: [f64; 3],
+    /// The rotation it interpolates to.
+    pub target_rot: [f32; 2],
+    /// Steps left.
+    pub steps: u8,
+}
+
 impl Motion {
+    pub(crate) fn lerp_state(&self) -> ClientLerp {
+        ClientLerp {
+            rot: self.rot,
+            target: self.target,
+            target_rot: self.target_rot,
+            steps: self.steps,
+        }
+    }
+
     fn set_position(&mut self, p: [f64; 3]) {
         self.pos = p;
         self.bb = box_at(self.dims, p);
@@ -637,6 +661,64 @@ impl Client16 {
                 carriers.push(pid);
             }
         }
+    }
+
+    /// The client moved vehicle `v` itself (the bot drives it): its new position, box and yaw,
+    /// and the other passengers seated from there (`updatePassengerPosition` runs after the
+    /// vehicle's own move; [`Client16::tick`] seated them from where the view had it), each
+    /// filed in the section of its seat.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn vehicle_moved(
+        &mut self,
+        store: &mut Entities,
+        v: i32,
+        pos: [f64; 3],
+        bb: [f64; 6],
+        yaw: f32,
+    ) -> bool {
+        let Some(vm) = self.motion.get_mut(&v) else {
+            return false;
+        };
+        vm.pos = pos;
+        vm.bb = bb;
+        vm.rot[0] = yaw;
+        // A boat the client moves drops its interpolation every tick (`method_7555`).
+        vm.steps = 0;
+        let Some(ve) = store.map.get(&v) else {
+            return true;
+        };
+        let vehicle = (ve.ty, ve.sizer.map(|s| s.name), pos, yaw);
+        let n = ve.passengers().len();
+        for i in 0..n {
+            let Some(&pid) = store.map.get(&v).and_then(|e| e.passengers().get(i)) else {
+                break;
+            };
+            if Some(pid) == store.self_id {
+                continue;
+            }
+            let Some(e) = store.map.get_mut(&pid) else {
+                continue;
+            };
+            let Some(m) = self.motion.get_mut(&pid) else {
+                continue;
+            };
+            if let Some((p, _)) = seat(vehicle, i, n, e, m) {
+                m.set_position(p);
+            }
+            if let Some(c) = e.client.as_deref_mut() {
+                c.pos = m.pos;
+                c.bb = Some(m.bb);
+            }
+            let sec = crate::drawn::section_of(m.pos);
+            if let Some(o) = self.order.get_mut(&pid)
+                && o.0 != sec
+            {
+                self.order_seq = self.order_seq.wrapping_add(1);
+                *o = (sec, self.order_seq);
+            }
+        }
+        true
     }
 
     /// `checkEntityChunkPos` after each moved entity's tick, in the client world's tick order:

@@ -500,3 +500,101 @@ fn client_view_clocks_and_damage_event() {
         }]
     );
 }
+
+/// `Config::kept_types`: with equipment and effects off, the kept types' equipment and effects
+/// are still tracked; the packets of other types are dropped after the entity id.
+#[test]
+fn kept_types_keep_equipment_and_effects() {
+    static KEPT: &[u16] = &[PIG as u16];
+    let mut t = tracker(
+        Config::default()
+            .with_equipment(false)
+            .with_effects(false)
+            .with_kept_types(KEPT),
+    );
+    assert_eq!(
+        spawn(&mut t, 10, PIG, [0.5, 64.0, 0.5], [0, 0, 0]),
+        Applied::Changed
+    );
+    assert_eq!(
+        spawn(&mut t, 11, ZOMBIE, [2.5, 64.0, 0.5], [0, 0, 0]),
+        Applied::Changed
+    );
+    // Saddle slot 7: one item 1 with no components.
+    let equip = |eid| W::new().varint(eid).u8(7).varint(1).varint(1).u8(0).u8(0);
+    assert_eq!(
+        t.apply(&equip(10).raw(id::ENTITY_EQUIPMENT)),
+        Ok(Applied::Changed)
+    );
+    assert_eq!(
+        t.apply(&equip(11).raw(id::ENTITY_EQUIPMENT)),
+        Ok(Applied::Ignored)
+    );
+    assert!(t.get(10).unwrap().equipment(7).is_some());
+    assert!(t.get(11).unwrap().equipment(7).is_none());
+    let effect = |eid| W::new().varint(eid).varint(17).varint(0).varint(100).u8(0);
+    assert_eq!(
+        t.apply(&effect(10).raw(id::ENTITY_EFFECT)),
+        Ok(Applied::Changed)
+    );
+    assert_eq!(
+        t.apply(&effect(11).raw(id::ENTITY_EFFECT)),
+        Ok(Applied::Ignored)
+    );
+    assert!(t.get(10).unwrap().effect(17).is_some());
+    assert!(t.get(11).unwrap().effect(17).is_none());
+    let remove = W::new().varint(10).varint(17);
+    t.apply(&remove.raw(id::REMOVE_ENTITY_EFFECT)).unwrap();
+    assert!(t.get(10).unwrap().effect(17).is_none());
+    // Without kept types the packets do not reach the tracker at all.
+    let plain = Tracker::new(Config::default().with_equipment(false).with_effects(false));
+    assert!(!plain.wants(id::ENTITY_EQUIPMENT));
+}
+
+/// `Config::motion_types`: the client copy's own motion (`LivingEntity.aiStep` of a copy the
+/// client does not simulate): set by `set_entity_motion` and teleports, x 0.98 on a tick without
+/// an interpolation, cut under 0.003 per axis, pushed by the player; other types keep none.
+#[test]
+fn motion_types_keep_a_decaying_motion() {
+    use ghast_protocol::types::LpVec3;
+    static MOVING: &[u16] = &[PIG as u16];
+    let mut t = tracker(Config::default().with_motion_types(MOVING));
+    spawn(&mut t, 10, PIG, [0.5, 64.0, 0.5], [0, 0, 0]);
+    spawn(&mut t, 11, ZOMBIE, [4.5, 64.0, 0.5], [0, 0, 0]);
+    assert_eq!(t.client_motion(10), Some([0.0; 3]));
+    assert_eq!(t.client_motion(11), None);
+    let v = LpVec3::from_vec3([0.1, -0.0784, 0.0]).to_vec3();
+    let motion = |eid: i32| {
+        let mut b = bytes::BytesMut::new();
+        LpVec3::from_vec3([0.1, -0.0784, 0.0]).write(&mut b);
+        W::new().varint(eid).bytes(&b)
+    };
+    t.apply(&motion(10).raw(id::ENTITY_VELOCITY)).unwrap();
+    t.apply(&motion(11).raw(id::ENTITY_VELOCITY)).unwrap();
+    assert_eq!(t.client_motion(10), Some(v));
+    t.tick();
+    let one = [v[0] * 0.98, v[1] * 0.98, 0.0];
+    assert_eq!(t.client_motion(10), Some(one));
+    // A relative move starts an interpolation: no slowdown while it runs (26.1, 26.2).
+    t.apply(
+        &W::new()
+            .varint(10)
+            .i16(40)
+            .i16(0)
+            .i16(0)
+            .bool(true)
+            .raw(id::REL_ENTITY_MOVE),
+    )
+    .unwrap();
+    t.tick();
+    assert_eq!(t.client_motion(10), Some(one));
+    t.push_motion(10, [0.05, -0.01]);
+    t.push_motion(11, [0.05, -0.01]);
+    assert_eq!(t.client_motion(10), Some([one[0] + 0.05, one[1], -0.01]));
+    assert_eq!(t.client_motion(11), None);
+    // Runs out: every axis under 0.003 is cut.
+    for _ in 0..400 {
+        t.tick();
+    }
+    assert_eq!(t.client_motion(10), Some([0.0; 3]));
+}
