@@ -260,6 +260,10 @@ const MAX_PENDING_RAW: usize = 4096;
 const MAX_PENDING_ENTITY_EVENTS: usize = 4096;
 /// Most dialog events kept between two behaviour ticks (the open dialog is always current).
 const MAX_PENDING_DIALOGS: usize = 64;
+/// Most HUD events kept between two behaviour ticks.
+const MAX_PENDING_HUD: usize = 256;
+/// Most tab-completion answers kept between two behaviour ticks.
+const MAX_PENDING_TABS: usize = 64;
 
 /// What happened since the behaviour's previous tick.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -376,6 +380,27 @@ impl TickEvents {
     pub fn item_use(&self) -> &[crate::common::UseEvent] {
         &self.more.item_use
     }
+
+    /// HUD changes in arrival order (only with [`Interests::HUD`]): boss bars, titles, the
+    /// action bar, the tab list's header and footer, and the countdowns running out (see
+    /// [`crate::hud`]). Kept while the behaviour is on hold, at most 256.
+    #[must_use]
+    pub fn hud(&self) -> &[crate::hud::HudEvent] {
+        &self.more.hud
+    }
+
+    /// HUD events dropped because more than 256 piled up between two behaviour ticks.
+    #[must_use]
+    pub fn hud_dropped(&self) -> usize {
+        self.more.hud_dropped
+    }
+
+    /// The server's answers to tab-completion requests ([`TickContext::tab_complete`]), in
+    /// arrival order (at most 64 between two behaviour ticks).
+    #[must_use]
+    pub fn tab_completions(&self) -> &[crate::hud::TabCompletion] {
+        &self.more.tabs
+    }
 }
 
 /// The rarely filled event lists of [`TickEvents`].
@@ -389,6 +414,19 @@ struct MoreEvents {
     entities: Vec<ghast_entity::Event>,
     entities_dropped: usize,
     item_use: Vec<crate::common::UseEvent>,
+    hud: Vec<crate::hud::HudEvent>,
+    hud_dropped: usize,
+    tabs: Vec<crate::hud::TabCompletion>,
+}
+
+/// Queues a HUD event for the behaviour's next tick.
+fn push_hud(ev: &mut TickEvents, e: crate::hud::HudEvent) {
+    let m = ev.more();
+    if m.hud.len() < MAX_PENDING_HUD {
+        m.hud.push(e);
+    } else {
+        m.hud_dropped += 1;
+    }
 }
 
 /// Tunables of the core.
@@ -467,6 +505,13 @@ pub(crate) struct Core {
     last_hurt: Option<u64>,
     /// The scoreboard teams (with [`Interests::TEAMS`]).
     teams: Option<Box<crate::teams::Teams>>,
+    /// The HUD (with [`Interests::HUD`]).
+    hud: Option<Box<crate::hud::Hud>>,
+    /// Chat messages are reported ([`Interests::CHAT`]; read only while the HUD is on, which
+    /// decodes action bar chat for itself).
+    chat_events: bool,
+    /// Tab-completion requests and their answers.
+    tabs: crate::hud::TabCompleter,
     /// Aqua affinity on the helmet (dig speed under water).
     aqua_affinity: bool,
     /// Blocks broken on the client this tick (predicted air until the server answers).
@@ -603,6 +648,9 @@ impl Core {
             spawn_point: None,
             last_hurt: None,
             teams: None,
+            hud: None,
+            chat_events: true,
+            tabs: crate::hud::TabCompleter::default(),
             cooldown_held: (-1, 0),
             use_mark: None,
             head_yaw: None,
@@ -1630,6 +1678,15 @@ impl<S: Sim> Engine<S> {
         }
     }
 
+    /// Keeps the HUD from now on ([`Interests::HUD`]; off frees it); `chat`: the behaviour
+    /// wants chat messages ([`Interests::CHAT`]).
+    pub(crate) fn track_hud(&mut self, on: bool, chat: bool) {
+        if on != self.core.hud.is_some() {
+            self.core.hud = on.then(Box::default);
+        }
+        self.core.chat_events = chat;
+    }
+
     /// The wire layer's prediction sequence after writing packets.
     pub(crate) fn note_sequence(&mut self, sequence: Option<i32>) {
         self.core.sequence = sequence;
@@ -1852,10 +1909,63 @@ impl<S: Sim> Engine<S> {
                 c.pending.teleported = true;
             }
             Inbound::Chat(m) => {
+                if let Some(h) = &mut c.hud {
+                    // 1.8 – 1.16.5 chat position 2, 26.x overlay system messages:
+                    // `setOverlayMessage`.
+                    if m.position == crate::common::ChatPosition::ActionBar {
+                        let t = match &m.rendered {
+                            Some(r) => crate::hud::Text::from_text(r.clone()),
+                            None => crate::hud::Text::from_json(m.json.clone()),
+                        };
+                        let ev = &mut c.pending;
+                        h.action_bar_op(t, |e| push_hud(ev, e));
+                    }
+                    // decoded for the HUD only
+                    if !c.chat_events {
+                        return;
+                    }
+                }
                 if c.pending.chat.len() < MAX_PENDING_CHAT {
                     c.pending.chat.push(m);
                 } else {
                     c.pending.chat_dropped += 1;
+                }
+            }
+            Inbound::BossBar(op) => {
+                if let Some(h) = &mut c.hud {
+                    let ev = &mut c.pending;
+                    if !h.boss_bar_op(op, |e| push_hud(ev, e)) {
+                        log::debug!(
+                            "[{}] t{} update of an unknown boss bar",
+                            c.opts.name,
+                            c.tick
+                        );
+                    }
+                }
+            }
+            Inbound::Title(op) => {
+                if let Some(h) = &mut c.hud {
+                    let ev = &mut c.pending;
+                    h.title_op(op, |e| push_hud(ev, e));
+                }
+            }
+            Inbound::ActionBar(t) => {
+                if let Some(h) = &mut c.hud {
+                    let ev = &mut c.pending;
+                    h.action_bar_op(t, |e| push_hud(ev, e));
+                }
+            }
+            Inbound::TabList { header, footer } => {
+                if let Some(h) = &mut c.hud {
+                    let ev = &mut c.pending;
+                    h.tab_list(header, footer, |e| push_hud(ev, e));
+                }
+            }
+            Inbound::TabComplete(r) => {
+                let t = c.tabs.answer(r);
+                let m = c.pending.more();
+                if m.tabs.len() < MAX_PENDING_TABS {
+                    m.tabs.push(t);
                 }
             }
             Inbound::Time(t) => {
@@ -2070,6 +2180,11 @@ impl<S: Sim> Engine<S> {
             Inbound::StartConfiguration => {
                 // Vanilla drops the level and the player until the next join.
                 c.joined = false;
+                // clearClientLevel → Hud.onDisconnected.
+                if let Some(h) = &mut c.hud {
+                    let ev = &mut c.pending;
+                    h.reset(|e| push_hud(ev, e));
+                }
                 c.dialog = None;
                 c.reset_player("reconfiguration");
                 sim.drop_level();
@@ -2171,6 +2286,14 @@ impl<S: Sim> Engine<S> {
         c.tick += 1;
         // `ClientLevel.tickTime`: the game time and the clocks move on between updates.
         c.clocks.tick();
+        // `Gui.tick` (every client tick, after the packets): the title and action bar count
+        // down.
+        if let Some(h) = &mut c.hud
+            && h.counting()
+        {
+            let ev = &mut c.pending;
+            h.tick(|e| push_hud(ev, e));
+        }
         // Per-tick packet-order guard and click timeout of the inventory.
         c.inv.tick();
         let was_ready = c.ready;
@@ -2809,6 +2932,13 @@ impl TickView<'_> {
         self.core.teams.as_deref()
     }
 
+    /// What the HUD shows now: boss bars, title, subtitle, action bar, the tab list's header
+    /// and footer (only with [`Interests::HUD`]; `None` without it). See [`crate::hud`].
+    #[must_use]
+    pub fn hud(&self) -> Option<&crate::hud::Hud> {
+        self.core.hud.as_deref()
+    }
+
     /// The tick (as [`TickContext::tick`]) in which the behaviour first saw our last hurt
     /// ([`TickEvents::hurt`]); `None` before one and for a new player entity.
     #[must_use]
@@ -3427,6 +3557,13 @@ impl TickContext<'_> {
         self.core.teams.as_deref()
     }
 
+    /// What the HUD shows now: boss bars, title, subtitle, action bar, the tab list's header
+    /// and footer (only with [`Interests::HUD`]; `None` without it). See [`crate::hud`].
+    #[must_use]
+    pub fn hud(&self) -> Option<&crate::hud::Hud> {
+        self.core.hud.as_deref()
+    }
+
     /// The tick (as [`TickContext::tick`]) in which the behaviour first saw our last hurt
     /// ([`TickEvents::hurt`]); `None` before one and for a new player entity.
     #[must_use]
@@ -3501,6 +3638,45 @@ impl TickContext<'_> {
     /// units, like vanilla).
     pub fn chat(&mut self, text: impl Into<String>) {
         self.core.out.push(Outbound::Chat(text.into()));
+    }
+
+    /// Asks the server to complete `text` (`tab_complete` / `command_suggestion`, written now)
+    /// and returns the request's number; the answer arrives as a
+    /// [`crate::hud::TabCompletion`] with that number in [`TickEvents::tab_completions`] on a
+    /// later tick.
+    ///
+    /// The request is raw: what vanilla would ask for is the caller's business. A 1.13+
+    /// client completes most of a command itself from the server's command tree and asks the
+    /// server only at argument nodes whose suggestion type is `minecraft:ask_server` in the
+    /// server's `declare_commands` tree (the client's command tree, kept for chat signing,
+    /// does not model suggestions), sending the whole line with its leading `/`; the
+    /// 1.8 – 1.12.2 chat screen sends the line as typed and completes its last word. The
+    /// transaction id is the one vanilla would use (`pendingSuggestionsId`: 0 again once the
+    /// pending request was answered). Servers refuse texts over 32500 characters (26.x) and
+    /// may rate-limit requests.
+    pub fn tab_complete(&mut self, text: impl Into<String>) -> u32 {
+        self.tab_complete_with(text, false, None)
+    }
+
+    /// [`TickContext::tab_complete`] with the 1.8 – 1.12.2 extras: `assume_command` (1.12.2,
+    /// completion as a command without the leading `/`, as command blocks ask) and the block
+    /// the crosshair is on (the legacy chat screen sends it; servers complete coordinates
+    /// with it). Newer versions do not send them.
+    pub fn tab_complete_with(
+        &mut self,
+        text: impl Into<String>,
+        assume_command: bool,
+        block: Option<ghast_protocol::BlockPos>,
+    ) -> u32 {
+        let text = text.into();
+        let (request, id) = self.core.tabs.request(&text);
+        self.core.out.push(Outbound::TabComplete {
+            id,
+            text,
+            assume_command,
+            block,
+        });
+        request
     }
 
     /// Asks the server to respawn the player. Only sent while dead; returns whether it was.
@@ -4649,6 +4825,18 @@ mod tests_combat;
 #[path = "engine_tests_entities.rs"]
 mod tests_entities;
 
+/// The HUD and tab completion on every version (`engine_tests_hud.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2"
+))]
+#[path = "engine_tests_hud.rs"]
+mod tests_hud;
+
 /// The player's own effects, absorption, spawn point, hurts and death (`engine_tests_self.rs`).
 #[cfg(all(
     test,
@@ -4935,6 +5123,7 @@ mod tests {
                 Outbound::SteerVehicle { .. } => "steer_vehicle",
                 Outbound::CustomClickAction { .. } => "custom_click_action",
                 Outbound::DialogCommand(_) => "chat_command",
+                Outbound::TabComplete { .. } => "tab_complete",
                 Outbound::Raw(_) => "raw",
             })
             .collect();

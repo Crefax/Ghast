@@ -48,6 +48,7 @@ Examples (facade crate): `cargo run -p ghast --release --example afk -- --host �
 | `movement` | vanilla movement-packet choice (`MovementSender`) and a stand-still mover (no longer used by the client; kept for tools) |
 | `hands` | dig / place / use / attack state machine for every version (1.8 and 1.9+ rules), crosshair input |
 | `dialog` | server dialogs (26.1+): decoded model, answers as the vanilla client sends them |
+| `hud` | the HUD (`Interests::HUD`): boss bars, title / subtitle / action bar with the vanilla countdown, tab list header and footer; tab-completion answers |
 | `record` | movement recorder in the oracle's replay format (`Client::record`) |
 | `rotation` | whole-mouse-count rotation (sensitivity GCD, Java float maths) |
 | `interest` | `Interests`: optional packet groups a behaviour opts into |
@@ -312,7 +313,9 @@ game_state_change, open/close window, transaction, abilities, kick_disconnect, t
 (`ghast_world::v1_*::PACKET_IDS`: chunks, block changes, explosion, world border; 1.8
 map_chunk_bulk; 1.16 unload_chunk, update_view_position / distance), entity_velocity (1.8 knockback),
 set_compression (1.8 play), combat_event (1.16 immediate respawn), experience (the anvil's
-level check). `Interests::CHAT` adds chat. Villager offers (1.8 / 1.12 `custom_payload`, of
+level check), the tab-completion answer (it only follows a request). `Interests::CHAT` adds chat;
+`Interests::HUD` adds the boss bar, title (26.x: the title, subtitle, times, clear and action
+bar packets), tab list header / footer and the chat that carries action bar messages. Villager offers (1.8 / 1.12 `custom_payload`, of
 which only `MC|TrList` is decoded — the channel name is checked first; 1.16.5 `trade_list`) pass
 only while a merchant window is open: the filter is rebuilt right after the `open_window`, so
 the offers behind it in the same read are seen. `Interests::RECIPES` (1.16.5) adds
@@ -680,6 +683,40 @@ there, as in vanilla). Without the interest, a configuration dialog is logged as
 Checked byte for byte against answers written by the vanilla client classes
 (`tests/golden/26.2/dialog_answers.txt`, `oracle/dialogs/`) and through the whole client
 against replayed vanilla 26.1.2 / 26.2 server sessions (`tests/dialogs.rs`).
+
+## HUD and tab completion (opt-in `Interests::HUD`)
+
+`ctx.hud()` (`ghast_client::hud::Hud`) is what a player would see now: the boss bars (1.9+;
+`Capabilities::boss_bars`) in display order with title, progress, colour, division and flags;
+the title and subtitle while the title's countdown runs (`title_ticks`, `title_times`,
+`title_phase`); the action bar for its 60 ticks; the tab list's header and footer. Changes
+arrive as `ctx.events().hud()` (`HudEvent`), including the countdowns running out. The state
+follows each version's client handlers and `InGameHud.tick` / `Gui.tick` (one countdown step
+per client tick, after the packets): the subtitle waits for a title, times apply to the next
+title or restart the one showing, 1.8 – 1.16.5 `clear` zeroes the times (a later title does
+not show until new times arrive), 1.8 / 1.12 `reset` shows an empty title for the old times,
+1.8 / 1.12 never drop an empty header, the 1.12 / 1.16.5 boss bar fog flag quirks, the 26.x
+HUD reset at a reconfiguration (the module docs list them). The action bar is fed by the title
+packet's action, 26.x `set_action_bar_text`, and chat at the action bar position (decoded for
+the HUD even without `Interests::CHAT`, and then not reported as chat). Without the interest
+the HUD packets are dropped undecoded and nothing is kept. Not modelled: client-made overlay
+messages (mounting, jukebox) and the bars' 100 ms progress easing.
+
+`ctx.tab_complete(text)` writes a completion request now (1.8 / 1.12 `tab_complete` with the
+optional looked-at block and the 1.12 assume-command flag via `tab_complete_with`, 1.13+
+`command_suggestion` with vanilla's transaction ids) and returns a request number; the answer
+arrives as `ctx.events().tab_completions()` with that number, the replaced range and the
+matches (1.13+ with tooltips). What to ask is the caller's business (vanilla 1.13+ asks only at
+`minecraft:ask_server` argument nodes). `ghast-ext` wraps it as `bot.tab_complete(text).await`.
+
+Proof: engine tests feed every version's packets, encoded with the generated codecs, through
+the wire layer and the engine (`engine_tests_hud.rs`: countdown, clear / reset per version,
+action bar paths, header rules, boss bar operations and flags, the interest gate, request
+bytes and answer matching); the rules themselves are read from each version's client jar (no
+oracle golden). Live: `lab/hud.sh` on 26.3, 1.16.5, 1.12.2 and 1.8.9 (2026-12-02): completion of
+`/ti`, the bar's add / value / colour / style / rename / remove (1.16.5, 26.3), title with
+subtitle, the action bar (1.12.2+), and a 5 + 20 + 5 title ending 29 ticks after the tick it arrived;
+all PASS, 0 Grim flags. The header and footer have no vanilla command (engine tests only).
 
 Also for behaviours: `ctx.send_raw(id, body)` / `ctx.send_packet(&p)` (a serverbound play packet
 of the session's version, in call order with the other actions; protocol correctness is the

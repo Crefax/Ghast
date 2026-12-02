@@ -61,6 +61,11 @@ impl Interests {
     /// The scoreboard teams ([`crate::TickContext::teams`]: members, prefix / suffix, colour,
     /// friendly fire) on every version. Off by default: busy servers send many team packets.
     pub const TEAMS: Interests = Interests(1 << 9);
+    /// The HUD ([`crate::TickContext::hud`], [`crate::TickEvents::hud`]): boss bars (1.9+),
+    /// the title, subtitle and action bar with the vanilla countdown, the tab list's header and
+    /// footer. Action bar messages that arrive as chat are decoded for it too (without
+    /// [`Interests::CHAT`] they are not reported as chat). Off by default.
+    pub const HUD: Interests = Interests(1 << 10);
 
     /// Whether every group in `other` is in `self`.
     #[must_use]

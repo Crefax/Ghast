@@ -866,6 +866,19 @@ impl ClientVersion for Marker {
             f.insert(cb::id::SHOW_DIALOG);
             f.insert(cb::id::CLEAR_DIALOG);
         }
+        // Tab-completion answers only follow our own requests.
+        f.insert(cb::id::TAB_COMPLETE);
+        if interests.contains(Interests::HUD) {
+            f.insert(cb::id::BOSS_BAR);
+            f.insert(cb::id::SET_TITLE_TEXT);
+            f.insert(cb::id::SET_TITLE_SUBTITLE);
+            f.insert(cb::id::SET_TITLE_TIME);
+            f.insert(cb::id::CLEAR_TITLES);
+            f.insert(cb::id::ACTION_BAR);
+            f.insert(cb::id::PLAYERLIST_HEADER);
+            // overlay system messages show on the action bar
+            f.insert(cb::id::SYSTEM_CHAT);
+        }
         f
     }
 
@@ -1185,6 +1198,97 @@ impl ClientVersion for Marker {
                 wire.commands = None;
                 return Ok(None);
             }
+            cb::id::BOSS_BAR => {
+                use crate::hud::{BossBar, BossBarColor, BossBarOp, BossBarStyle, Text};
+                let p: cb::BossBar = raw.decode_as()?;
+                let id = p.entity_uuid;
+                let style = || {
+                    Some((
+                        BossBarColor::from_wire(p.color?)?,
+                        BossBarStyle::from_wire(p.dividers?)?,
+                    ))
+                };
+                let text = || Text::from_text(p.title.as_ref().map(plain).unwrap_or_default());
+                let f = p.flags.unwrap_or(0);
+                Inbound::BossBar(match p.action {
+                    0 => {
+                        let Some((color, style)) = style() else {
+                            return Ok(None);
+                        };
+                        let mut bar =
+                            BossBar::new(id, text(), p.health.unwrap_or(0.0), color, style);
+                        bar.darken_screen = f & 1 != 0;
+                        bar.play_music = f & 2 != 0;
+                        bar.create_fog = f & 4 != 0;
+                        BossBarOp::Add(bar)
+                    }
+                    1 => BossBarOp::Remove(id),
+                    2 => BossBarOp::Progress(id, p.health.unwrap_or(0.0)),
+                    3 => BossBarOp::Title(id, text()),
+                    4 => {
+                        let Some((color, style)) = style() else {
+                            return Ok(None);
+                        };
+                        BossBarOp::Style { id, color, style }
+                    }
+                    5 => BossBarOp::Flags {
+                        id,
+                        darken_screen: f & 1 != 0,
+                        play_music: f & 2 != 0,
+                        create_fog: Some(f & 4 != 0),
+                    },
+                    _ => return Ok(None),
+                })
+            }
+            cb::id::SET_TITLE_TEXT => Inbound::Title(crate::hud::TitleOp::Title(
+                crate::hud::Text::from_text(plain(&raw.decode_as::<cb::SetTitleText>()?.text)),
+            )),
+            cb::id::SET_TITLE_SUBTITLE => Inbound::Title(crate::hud::TitleOp::Subtitle(
+                crate::hud::Text::from_text(plain(&raw.decode_as::<cb::SetTitleSubtitle>()?.text)),
+            )),
+            cb::id::SET_TITLE_TIME => {
+                let p: cb::SetTitleTime = raw.decode_as()?;
+                Inbound::Title(crate::hud::TitleOp::Times(crate::hud::TitleTimes::new(
+                    p.fade_in, p.stay, p.fade_out,
+                )))
+            }
+            cb::id::CLEAR_TITLES => Inbound::Title(if raw.decode_as::<cb::ClearTitles>()?.reset {
+                crate::hud::TitleOp::Reset
+            } else {
+                crate::hud::TitleOp::Clear
+            }),
+            cb::id::ACTION_BAR => Inbound::ActionBar(crate::hud::Text::from_text(plain(
+                &raw.decode_as::<cb::ActionBar>()?.text,
+            ))),
+            // handleTabListCustomisation: an empty text (`getString`) is no header.
+            cb::id::PLAYERLIST_HEADER => {
+                let p: cb::PlayerlistHeader = raw.decode_as()?;
+                let part = |n: &AnonNbt| {
+                    Some(crate::hud::Text::from_text(plain(n))).filter(|t| !t.is_empty())
+                };
+                Inbound::TabList {
+                    header: part(&p.header),
+                    footer: part(&p.footer),
+                }
+            }
+            cb::id::TAB_COMPLETE => {
+                let p: cb::TabComplete = raw.decode_as()?;
+                Inbound::TabComplete(crate::hud::TabCompleteResponse::new(
+                    Some(p.transaction_id),
+                    Some((p.start, p.length)),
+                    p.matches
+                        .iter()
+                        .map(|m| {
+                            crate::hud::Suggestion::new(
+                                m.r#match.to_string(),
+                                m.tooltip
+                                    .as_ref()
+                                    .map(|t| crate::hud::Text::from_text(plain(t))),
+                            )
+                        })
+                        .collect(),
+                ))
+            }
             cb::id::TEAMS => Inbound::Teams(crate::teams::TeamsPacket::new(
                 raw.body.clone(),
                 super::TEAMS_LAYOUT,
@@ -1417,6 +1521,10 @@ impl ClientVersion for Marker {
                 }),
                 None => Ok(()),
             },
+            Outbound::TabComplete { id, text, .. } => enc.write_packet(&sb::TabComplete {
+                transaction_id: *id,
+                text: ByteString::from(text.as_str()),
+            }),
             Outbound::Respawn => enc.write_packet(&sb::ClientCommand {
                 action_id: sb::ClientCommandActionId::PERFORM_RESPAWN,
             }),

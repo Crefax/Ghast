@@ -153,6 +153,15 @@ impl ClientVersion for V1_16_5 {
         if interests.contains(Interests::CHAT) {
             f.insert(cb::id::CHAT);
         }
+        // Tab-completion answers only follow our own requests.
+        f.insert(cb::id::TAB_COMPLETE);
+        if interests.contains(Interests::HUD) {
+            f.insert(cb::id::BOSS_BAR);
+            f.insert(cb::id::TITLE);
+            f.insert(cb::id::PLAYERLIST_HEADER);
+            // the action bar also arrives as chat (position 2)
+            f.insert(cb::id::CHAT);
+        }
         // the inventory's recipes (crafting remainders, furnace, smithing, stonecutter) and
         // item tags (beacon payments, fuels, llama carpets follow the server's)
         if interests.contains(Interests::RECIPES) {
@@ -348,6 +357,60 @@ impl ClientVersion for V1_16_5 {
                     _ => return Ok(None),
                 }
             }
+            cb::id::TITLE => {
+                let p: cb::Title = raw.decode_as()?;
+                match super::legacy_title(
+                    p.action,
+                    p.text,
+                    (p.fade_in, p.stay, p.fade_out),
+                    true,
+                    false,
+                ) {
+                    Some(i) => i,
+                    None => return Ok(None),
+                }
+            }
+            cb::id::BOSS_BAR => {
+                let p: cb::BossBar = raw.decode_as()?;
+                match super::legacy_boss_bar(
+                    p.entity_uuid,
+                    p.action,
+                    p.title,
+                    p.health,
+                    p.color,
+                    p.dividers,
+                    p.flags,
+                    4,
+                ) {
+                    Some(i) => i,
+                    None => return Ok(None),
+                }
+            }
+            // onPlayerListHeader: an empty text (`getString`) is no header.
+            cb::id::PLAYERLIST_HEADER => {
+                let p: cb::PlayerlistHeader = raw.decode_as()?;
+                let part = |j| Some(crate::hud::Text::from_json(j)).filter(|t| !t.is_empty());
+                Inbound::TabList {
+                    header: part(p.header),
+                    footer: part(p.footer),
+                }
+            }
+            cb::id::TAB_COMPLETE => {
+                let p: cb::TabComplete = raw.decode_as()?;
+                Inbound::TabComplete(crate::hud::TabCompleteResponse::new(
+                    Some(p.transaction_id),
+                    Some((p.start, p.length)),
+                    p.matches
+                        .into_iter()
+                        .map(|m| {
+                            crate::hud::Suggestion::new(
+                                m.r#match.to_string(),
+                                m.tooltip.map(crate::hud::Text::from_json),
+                            )
+                        })
+                        .collect(),
+                ))
+            }
             cb::id::TEAMS => Inbound::Teams(crate::teams::TeamsPacket::new(
                 raw.body.clone(),
                 crate::teams::Layout::V1_16,
@@ -488,6 +551,10 @@ impl ClientVersion for V1_16_5 {
             }),
             Outbound::Chat(text) => enc.write_packet(&sb::Chat {
                 message: ByteString::from(truncate_utf16(text, Self::CHAT_LIMIT)),
+            }),
+            Outbound::TabComplete { id, text, .. } => enc.write_packet(&sb::TabComplete {
+                transaction_id: *id,
+                text: ByteString::from(text.as_str()),
             }),
             Outbound::Respawn => enc.write_packet(&sb::ClientCommand {
                 action_id: sb::ClientCommandActionId::PERFORM_RESPAWN,

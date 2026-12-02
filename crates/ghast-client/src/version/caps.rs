@@ -235,6 +235,8 @@ pub struct Capabilities {
     /// The serverbound swing-free `punch` packet goes out where 1.9+ sends the swing after an
     /// attack or a missed click (26.3 `Minecraft.startAttack` / `LocalPlayer.swing` path).
     pub sends_punch: bool,
+    /// The server can show boss bars (1.9+ `boss_bar`; [`crate::hud::Hud::boss_bars`]).
+    pub boss_bars: bool,
 }
 
 const fn f(v: f32) -> f64 {
@@ -308,6 +310,7 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     dig_change_direction: false,
     creative_attack_dig_delay: false,
     sends_punch: false,
+    boss_bars: false,
 };
 
 /// 1.12.2 (protocol 340).
@@ -325,6 +328,7 @@ pub(crate) const V1_12_2: Capabilities = Capabilities {
     living_flags_drive_use: true,
     cooldown_reset: CooldownReset::ItemAndDamage,
     pick_head_yaw: false,
+    boss_bars: true,
     ..V1_8_9
 };
 

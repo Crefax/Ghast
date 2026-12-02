@@ -77,6 +77,7 @@ mod engine;
 mod engine_bench;
 mod error;
 pub mod hands;
+pub mod hud;
 mod interact;
 mod interest;
 pub mod movement;

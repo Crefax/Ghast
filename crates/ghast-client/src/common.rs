@@ -853,6 +853,25 @@ pub enum Inbound {
     ShowDialog(std::sync::Arc<crate::dialog::Dialog>),
     /// The server closes the open dialog (`clear_dialog`).
     ClearDialog,
+    /// A boss bar operation (1.9+ `boss_bar`, only with [`crate::Interests::HUD`]).
+    BossBar(crate::hud::BossBarOp),
+    /// A title operation (`title`, 26.x `set_title_text` / `set_subtitle_text` /
+    /// `set_titles_animation` / `clear_titles`; only with [`crate::Interests::HUD`]).
+    Title(crate::hud::TitleOp),
+    /// An action bar message (1.12 / 1.16.5 `title` action, 26.x `set_action_bar_text`; only
+    /// with [`crate::Interests::HUD`]). Chat messages at [`ChatPosition::ActionBar`] show there
+    /// too.
+    ActionBar(crate::hud::Text),
+    /// The tab list's header and footer (`playerlist_header`, only with
+    /// [`crate::Interests::HUD`]); `None` where the version's client drops an empty one.
+    TabList {
+        /// Header.
+        header: Option<crate::hud::Text>,
+        /// Footer.
+        footer: Option<crate::hud::Text>,
+    },
+    /// The answer to a tab-completion request (`tab_complete` / `command_suggestions`).
+    TabComplete(crate::hud::TabCompleteResponse),
 }
 
 /// One attribute of a 1.9 – 1.16 entity properties packet: base and modifiers
@@ -1378,6 +1397,18 @@ pub enum Outbound {
     /// A dialog's command as vanilla sends it (`sendUnattendedCommand` after its checks): an
     /// unsigned `chat_command` (without the `/`).
     DialogCommand(String),
+    /// A tab-completion request (`tab_complete` / `command_suggestion`,
+    /// [`crate::TickContext::tab_complete`]).
+    TabComplete {
+        /// 1.13+ transaction id (not sent on 1.8 – 1.12.2).
+        id: i32,
+        /// The text to complete (commands with their leading `/`).
+        text: String,
+        /// 1.12.2: complete as a command without the leading `/` (command blocks).
+        assume_command: bool,
+        /// 1.8 – 1.12.2: the block the crosshair is on (the vanilla chat screen sends it).
+        block: Option<ghast_protocol::BlockPos>,
+    },
     /// A packet the behaviour built itself ([`crate::TickContext::send_raw`]), written as given.
     Raw(ghast_protocol::RawPacket),
 }

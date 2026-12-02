@@ -632,6 +632,98 @@ pub(crate) fn payload_channel_is(body: &[u8], channel: &[u8]) -> bool {
     false
 }
 
+/// A 1.8 – 1.16.5 `title` packet as the version's client applies it (`onTitle` →
+/// `InGameHud.setTitles`): `action_bar` — the 1.9+ action list with the action bar at 2;
+/// `legacy_reset` — 1.8 / 1.12 `reset` (an empty title with the old times) instead of the
+/// 1.16.5 clear. A packet read without its time fields carries 0 for them, so `clear` sets the
+/// times to 0 (`setTitles(null, null, 0, 0, 0)`).
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+pub(crate) fn legacy_title(
+    action: i32,
+    text: Option<ghast_protocol::types::ByteString>,
+    times: (Option<i32>, Option<i32>, Option<i32>),
+    action_bar: bool,
+    legacy_reset: bool,
+) -> Option<crate::common::Inbound> {
+    use crate::common::Inbound;
+    use crate::hud::{Text, TitleOp, TitleTimes};
+    // 1.9+: TITLE, SUBTITLE, ACTIONBAR, TIMES, CLEAR, RESET; 1.8 has no ACTIONBAR.
+    let a = if action_bar || action < 2 {
+        action
+    } else {
+        action + 1
+    };
+    let text = || Text::from_json(text.clone().unwrap_or_default());
+    let (i, s, o) = (
+        times.0.unwrap_or(0),
+        times.1.unwrap_or(0),
+        times.2.unwrap_or(0),
+    );
+    Some(match a {
+        0 => Inbound::Title(TitleOp::Title(text())),
+        1 => Inbound::Title(TitleOp::Subtitle(text())),
+        2 => Inbound::ActionBar(text()),
+        // setTitles(null, null, i, s, o): all negative clears, otherwise the times.
+        3 if i < 0 && s < 0 && o < 0 => Inbound::Title(TitleOp::Clear),
+        3 => Inbound::Title(TitleOp::Times(TitleTimes::new(i, s, o))),
+        4 => Inbound::Title(TitleOp::Times(TitleTimes::new(0, 0, 0))),
+        5 if legacy_reset => Inbound::Title(TitleOp::LegacyReset),
+        5 => Inbound::Title(TitleOp::Reset),
+        _ => return None,
+    })
+}
+
+/// A 1.9 – 1.16.5 `boss_bar` packet as the version's client reads it (`BossBarS2CPacket.read`
+/// then `ClientBossBar`): `fog_bit` is the flag bit the client reads "thicken fog" from (1.12
+/// reads the music bit, 2; 1.16.5 bit 4). Property updates keep the fog flag on both. Unknown
+/// colours, divisions and actions fail the read in vanilla; the packet is dropped here.
+#[cfg(any(feature = "v1_12_2", feature = "v1_16_5"))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn legacy_boss_bar(
+    id: uuid::Uuid,
+    action: i32,
+    title: Option<ghast_protocol::types::ByteString>,
+    health: Option<f32>,
+    color: Option<i32>,
+    division: Option<i32>,
+    flags: Option<u8>,
+    fog_bit: u8,
+) -> Option<crate::common::Inbound> {
+    use crate::hud::{BossBar, BossBarColor, BossBarOp, BossBarStyle, Text};
+    let text = || Text::from_json(title.clone().unwrap_or_default());
+    let style = || {
+        Some((
+            BossBarColor::from_wire(color?)?,
+            BossBarStyle::from_wire(division?)?,
+        ))
+    };
+    let f = flags.unwrap_or(0);
+    Some(crate::common::Inbound::BossBar(match action {
+        0 => {
+            let (color, style) = style()?;
+            let mut bar = BossBar::new(id, text(), health.unwrap_or(0.0), color, style);
+            bar.darken_screen = f & 1 != 0;
+            bar.play_music = f & 2 != 0;
+            bar.create_fog = f & fog_bit != 0;
+            BossBarOp::Add(bar)
+        }
+        1 => BossBarOp::Remove(id),
+        2 => BossBarOp::Progress(id, health.unwrap_or(0.0)),
+        3 => BossBarOp::Title(id, text()),
+        4 => {
+            let (color, style) = style()?;
+            BossBarOp::Style { id, color, style }
+        }
+        5 => BossBarOp::Flags {
+            id,
+            darken_screen: f & 1 != 0,
+            play_music: f & 2 != 0,
+            create_fog: None,
+        },
+        _ => return None,
+    }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
