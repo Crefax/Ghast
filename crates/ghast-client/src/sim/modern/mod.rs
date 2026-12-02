@@ -958,16 +958,7 @@ fn force_modern_position(
     p.sent.position_reminder = 0;
 }
 
-fn sync_pose_26(pose: &mut Pose, p: &modern::PlayerState) {
-    pose.pos = Vec3::new(p.pos[0], p.pos[1], p.pos[2]);
-    pose.motion = Vec3::new(p.vel[0], p.vel[1], p.vel[2]);
-    pose.yaw = p.yaw;
-    pose.pitch = p.pitch;
-    pose.on_ground = p.on_ground;
-    pose.flying = p.abilities.flying;
-    pose.sneaking = p.shift();
-    pose.sprinting = p.sprinting;
-}
+sync_pose_fn!(sync_pose_26(p: modern::PlayerState), y: p.pos[1], sneaking: shift);
 
 /// [`held_item_facts`] of this version's data set.
 pub(crate) fn held_item_facts(id: u16, count: u8, efficiency: u8) -> HeldItem {

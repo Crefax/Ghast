@@ -298,13 +298,4 @@ impl Sim18 {
     }
 }
 
-fn sync_pose(pose: &mut Pose, p: &ghast_physics::v1_8::PlayerState) {
-    pose.pos = Vec3::new(p.pos[0], p.bb.min_y, p.pos[2]);
-    pose.motion = Vec3::new(p.vel[0], p.vel[1], p.vel[2]);
-    pose.yaw = p.yaw;
-    pose.pitch = p.pitch;
-    pose.on_ground = p.on_ground;
-    pose.flying = p.abilities.flying;
-    pose.sneaking = p.sneaking();
-    pose.sprinting = p.sprinting;
-}
+sync_pose_fn!(sync_pose(p: ghast_physics::v1_8::PlayerState), y: p.bb.min_y, sneaking: sneaking);

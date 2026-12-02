@@ -82,3 +82,26 @@ macro_rules! piston_bookkeeping {
         }
     };
 }
+
+/// `fn $name(pose, $p: &$state)`: the player's state into the engine's `Pose`. `$y` is the
+/// position's y (1.8 and 1.12 read the box's bottom), `$sneak` the state's sneaking method.
+#[cfg(any(
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    ghast_modern
+))]
+macro_rules! sync_pose_fn {
+    ($name:ident($p:ident: $state:ty), y: $y:expr, sneaking: $sneak:ident) => {
+        fn $name(pose: &mut Pose, $p: &$state) {
+            pose.pos = Vec3::new($p.pos[0], $y, $p.pos[2]);
+            pose.motion = Vec3::new($p.vel[0], $p.vel[1], $p.vel[2]);
+            pose.yaw = $p.yaw;
+            pose.pitch = $p.pitch;
+            pose.on_ground = $p.on_ground;
+            pose.flying = $p.abilities.flying;
+            pose.sneaking = $p.$sneak();
+            pose.sprinting = $p.sprinting;
+        }
+    };
+}
