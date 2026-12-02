@@ -19,13 +19,12 @@ use ghast_protocol::v1_8::play::clientbound::{
 
 use crate::border::{Border, LerpMath, border_packet};
 use crate::column::{Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, SectionLight};
+use crate::helpers::{LIGHT_BYTES, changed, nibbles, same_block_id as same_block};
 use crate::section::{SECTION_VOLUME, SectionBuilder};
 use crate::{Applied, ChunkPos, WorldConfig, WorldError};
 
 /// Bytes of block states per section.
 const BLOCK_BYTES: usize = 4096 * 2;
-/// Bytes of one light array per section.
-const LIGHT_BYTES: usize = 2048;
 /// Biome bytes of a ground-up chunk.
 const BIOME_BYTES: usize = 256;
 
@@ -47,12 +46,6 @@ pub const PACKET_IDS: &[i32] = &[
 
 /// Extra packet ids with [`WorldConfig::block_entities`].
 pub const BLOCK_ENTITY_IDS: &[i32] = &[cb::id::UPDATE_SIGN, cb::id::TILE_ENTITY_DATA];
-
-/// Same block type (1.8: same block id, any meta), the condition under which vanilla keeps a
-/// block entity across a block change.
-fn same_block(a: u16, b: u16) -> bool {
-    a >> 4 == b >> 4
-}
 
 /// Vanilla's `World.isValidPos` horizontal limit.
 const MAX_XZ: i32 = 30_000_000;
@@ -533,15 +526,6 @@ fn state(raw: u16) -> BlockState {
     BlockState::from_raw(raw).unwrap_or(BlockState::AIR)
 }
 
-#[inline]
-fn changed(b: bool) -> Applied {
-    if b {
-        Applied::Changed
-    } else {
-        Applied::Ignored
-    }
-}
-
 /// Vanilla's `Block.BLOCK_STATES.fromId` with null as air.
 #[inline]
 fn raw_from_wire(v: i32) -> u16 {
@@ -644,12 +628,6 @@ fn decode(
     Ok(out)
 }
 
-fn nibbles(s: &[u8]) -> Box<[u8; LIGHT_BYTES]> {
-    let mut b = Box::new([0u8; LIGHT_BYTES]);
-    b.copy_from_slice(s);
-    b
-}
-
 #[cfg(feature = "physics")]
 impl ghast_physics::BlockView for World {
     type State = BlockState;
@@ -666,11 +644,6 @@ impl ghast_physics::BlockView for World {
     }
 
     fn world_border(&self) -> ghast_physics::WorldBorder {
-        let (center_x, center_z) = self.border.center();
-        ghast_physics::WorldBorder {
-            center_x,
-            center_z,
-            size: self.border.size(),
-        }
+        crate::helpers::physics_border(&self.border)
     }
 }

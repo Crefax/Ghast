@@ -38,6 +38,7 @@ mod border;
 pub mod climate;
 mod column;
 mod error;
+mod helpers;
 pub mod packed;
 #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
 pub mod paletted;

@@ -66,6 +66,7 @@ use ghast_protocol::nbt::{AnonNbt, Tag};
 
 use crate::border::{Border, BorderPacket, LerpMath};
 use crate::column::{BlockEntity, ColumnMap};
+use crate::helpers::{changed, raw_state_or_air};
 use std::sync::Arc;
 
 use crate::paletted::{Builder, Ident, Section, WireBlocks, block_index};
@@ -542,23 +543,11 @@ fn state(raw: u16) -> BlockState {
     BlockState::from_id(raw).unwrap_or(BlockState::AIR)
 }
 
-#[inline]
-fn changed(b: bool) -> Applied {
-    if b {
-        Applied::Changed
-    } else {
-        Applied::Ignored
-    }
-}
-
 /// `Block.BLOCK_STATE_REGISTRY.byId` with unknown ids as air (block updates; vanilla reads
 /// `byIdOrThrow` there too, but a bad block update must not unload anything).
 #[inline]
 fn raw_from_wire(v: i64) -> u16 {
-    u16::try_from(v)
-        .ok()
-        .filter(|&r| usize::from(r) < STATE_COUNT)
-        .unwrap_or(0)
+    raw_state_or_air::<STATE_COUNT>(v)
 }
 
 /// Same block type (the condition under which vanilla keeps a block entity).

@@ -26,6 +26,7 @@ use ghast_protocol::v1_16_5::play::clientbound::{
 
 use crate::border::{Border, LerpMath, border_packet};
 use crate::column::{Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS};
+use crate::helpers::{changed, raw_state_or_air};
 use crate::packed::{unpack_be, words_needed};
 use crate::section::{SECTION_VOLUME, SectionBuilder};
 use crate::{Applied, ChunkPos, WorldConfig, WorldError};
@@ -500,22 +501,10 @@ fn state(raw: u16) -> BlockState {
     BlockState::from_id(raw).unwrap_or(BlockState::AIR)
 }
 
-#[inline]
-fn changed(b: bool) -> Applied {
-    if b {
-        Applied::Changed
-    } else {
-        Applied::Ignored
-    }
-}
-
 /// `Block.STATE_IDS.get` with null as air.
 #[inline]
 fn raw_from_wire(v: i64) -> u16 {
-    u16::try_from(v)
-        .ok()
-        .filter(|&r| usize::from(r) < STATE_COUNT)
-        .unwrap_or(0)
+    raw_state_or_air::<STATE_COUNT>(v)
 }
 
 fn set_block(columns: &mut ColumnMap, x: i32, y: i32, z: i32, raw: u16) -> bool {
@@ -655,11 +644,6 @@ impl ghast_physics::BlockView for World {
     }
 
     fn world_border(&self) -> ghast_physics::WorldBorder {
-        let (center_x, center_z) = self.border.center();
-        ghast_physics::WorldBorder {
-            center_x,
-            center_z,
-            size: self.border.size(),
-        }
+        crate::helpers::physics_border(&self.border)
     }
 }
