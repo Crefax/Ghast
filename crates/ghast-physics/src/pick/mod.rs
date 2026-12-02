@@ -290,11 +290,55 @@ fn sign(v: f64) -> i32 {
     }
 }
 
+/// The cell grid of a shape as the clip reads it: a selection shape ([`SelectionShape`]) or a
+/// collision table entry (the projectile clip of the modern core), which share one layout.
+#[derive(Clone, Copy)]
+pub(crate) struct Cells<'a> {
+    /// `CubeVoxelShape` (cells found by `floor(c * n)`, clamped) rather than an array shape.
+    pub cube: bool,
+    pub sizes: [u8; 3],
+    pub xs: &'a [f64],
+    pub ys: &'a [f64],
+    pub zs: &'a [f64],
+    /// Filled-cell bitset, bit index `(x * ny + y) * nz + z`.
+    pub cells: &'a [u64],
+    pub empty: bool,
+    /// The shape's boxes in vanilla's order.
+    pub boxes: &'a [Aabb],
+}
+
+impl Cells<'_> {
+    #[inline]
+    fn filled(&self, x: i32, y: i32, z: i32) -> bool {
+        let [nx, ny, nz] = self.sizes.map(i32::from);
+        if x < 0 || y < 0 || z < 0 || x >= nx || y >= ny || z >= nz {
+            return false;
+        }
+        let i = ((x * ny + y) * nz + z) as usize;
+        self.cells[i / 64] & (1 << (i % 64)) != 0
+    }
+}
+
+impl<'a> From<&'a SelectionShape> for Cells<'a> {
+    #[inline]
+    fn from(s: &'a SelectionShape) -> Cells<'a> {
+        Cells {
+            cube: s.cube,
+            sizes: s.sizes,
+            xs: s.xs,
+            ys: s.ys,
+            zs: s.zs,
+            cells: s.cells,
+            empty: s.empty,
+            boxes: s.boxes,
+        }
+    }
+}
+
 /// The cell of `coord` along `axis` (vanilla `VoxelShape.findIndex`; `-1..=n`).
-fn find_index(p: &PlacedShape, axis: usize, coord: f64) -> i32 {
-    let s = p.shape;
+fn find_index(s: &Cells<'_>, shift: Option<[f64; 3]>, axis: usize, coord: f64) -> i32 {
     let n = i32::from(s.sizes[axis]);
-    match p.shift {
+    match shift {
         None if s.cube => {
             // floor(clamp(coord * n, -1, n)) in 26.1, clamp(floor(coord * n), -1, n) in 1.16.5:
             // the same integer for every input.
@@ -612,7 +656,17 @@ pub fn clip_shape(
     to: [f64; 3],
     pos: [i32; 3],
 ) -> Option<BlockHit> {
-    let s = p.shape;
+    clip_cells(&Cells::from(p.shape), p.shift, from, to, pos)
+}
+
+/// [`clip_shape`] over a raw cell grid moved by `shift` (a model offset) to block `pos`.
+pub(crate) fn clip_cells(
+    s: &Cells<'_>,
+    shift: Option<[f64; 3]>,
+    from: [f64; 3],
+    to: [f64; 3],
+    pos: [i32; 3],
+) -> Option<BlockHit> {
     if s.empty {
         return None;
     }
@@ -626,9 +680,9 @@ pub fn clip_shape(
         from[2] + d[2] * 0.001,
     ];
     let pf = pos.map(f64::from);
-    let ix = find_index(p, 0, test[0] - pf[0]);
-    let iy = find_index(p, 1, test[1] - pf[1]);
-    let iz = find_index(p, 2, test[2] - pf[2]);
+    let ix = find_index(s, shift, 0, test[0] - pf[0]);
+    let iy = find_index(s, shift, 1, test[1] - pf[1]);
+    let iz = find_index(s, shift, 2, test[2] - pf[2]);
     if s.filled(ix, iy, iz) {
         return Some(BlockHit {
             kind: HitKind::Block,
@@ -641,8 +695,8 @@ pub fn clip_shape(
     // AABB.clip(toAabbs(), from, to, pos)
     let mut scale = 1.0;
     let mut dir = None;
-    let k = p.shift.unwrap_or([0.0; 3]);
-    let shifted = p.shift.is_some();
+    let k = shift.unwrap_or([0.0; 3]);
+    let shifted = shift.is_some();
     for b in s.boxes {
         let mut c = [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z];
         if shifted {

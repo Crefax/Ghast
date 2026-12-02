@@ -200,7 +200,52 @@ pub trait Rules: 'static {
     /// tick (26.2: in `LivingEntity.aiStep` / `AbstractBoat.tick`, after the base tick), and a
     /// living entity's x 0.98 slowdown then asks whether it still interpolates after the step.
     const INTERPOLATE_IN_COMMON_TICK: bool = false;
+
+    /// `BlockState.getInteractionShape` (the projectile clip re-faces a collision hit by it, as
+    /// `BlockGetter.clipWithInteractionOverride` does). The default is the empty shape (no
+    /// re-facing); every built-in row answers its version's table.
+    #[inline]
+    fn interaction_shape(s: Self::State) -> &'static ghast_data::SelectionShape {
+        let _ = s;
+        &EMPTY_SELECTION
+    }
+
+    /// The state's global palette id, to tell two states apart (an arrow compares the state it
+    /// hit with the one it is in). `None` (the default) never equals anything.
+    #[inline]
+    fn state_id(s: Self::State) -> Option<u32> {
+        let _ = s;
+        None
+    }
+
+    /// 26.2's `Entity.getAirDrag()`: item entities, primed TNT and falling blocks scale their
+    /// motion by the float `0.98F` (before: the double `0.98`). Read by
+    /// [`drop`](super::drop) only.
+    const FLOAT_AIR_DRAG: bool = false;
+
+    /// 26.3's `MoveSimulationType.SERVER_AND_CLIENT` of projectiles, item entities, experience
+    /// orbs, primed TNT and falling blocks: a client also runs their collision response (before:
+    /// only the side that is authoritative, the server). Read by [`projectile`](super::projectile)
+    /// and [`drop`](super::drop) only.
+    const SIMULATED_ON_CLIENT: bool = false;
+
+    /// 26.3's fishing bobber has a default gravity, the float `0.03F`, which it sinks by out of
+    /// water and which its restitution reads (before: it added the double `0.03` and had no
+    /// gravity of its own). Read by [`projectile`](super::projectile) only.
+    const BOBBER_DEFAULT_GRAVITY: bool = false;
 }
+
+/// `Shapes.empty()` as a selection shape (the default [`Rules::interaction_shape`]).
+static EMPTY_SELECTION: ghast_data::SelectionShape = ghast_data::SelectionShape {
+    cube: true,
+    sizes: [0, 0, 0],
+    xs: &[0.0],
+    ys: &[0.0],
+    zs: &[0.0],
+    cells: &[],
+    empty: true,
+    boxes: &[],
+};
 
 /// Minecraft 26.1 (protocol 775).
 #[cfg(feature = "v26_1")]
@@ -236,6 +281,16 @@ impl Rules for V26_1 {
     const POSITION_THRESHOLD_SQ: f64 = 2.0e-4 * 2.0e-4;
     const POSITION_REMINDER: i32 = 20;
     const HORIZONTAL_CUTOFF_SQ: f64 = 9.0e-6;
+
+    #[inline]
+    fn interaction_shape(s: Self::State) -> &'static ghast_data::SelectionShape {
+        s.interaction_shape()
+    }
+
+    #[inline]
+    fn state_id(s: Self::State) -> Option<u32> {
+        Some(u32::from(s.id()))
+    }
 }
 
 /// Minecraft 26.2 (protocol 776): the 26.1 rules with 26.2's collision restitution
@@ -310,6 +365,17 @@ impl Rules for V26_2 {
     const POSITION_REMINDER: i32 = 20;
     const HORIZONTAL_CUTOFF_SQ: f64 = 9.0e-6;
     const RESTITUTION: bool = true;
+    const FLOAT_AIR_DRAG: bool = true;
+
+    #[inline]
+    fn interaction_shape(s: Self::State) -> &'static ghast_data::SelectionShape {
+        s.interaction_shape()
+    }
+
+    #[inline]
+    fn state_id(s: Self::State) -> Option<u32> {
+        Some(u32::from(s.id()))
+    }
 }
 
 /// Minecraft 26.3 (protocol 777): the 26.2 rules over the 26.3 tables.
@@ -394,6 +460,19 @@ impl Rules for V26_3 {
     const RIDDEN_FLOAT_AFTER_LAVA: bool = true;
     const UNSTEERED_BOAT_STOPS_TURNING: bool = true;
     const INTERPOLATE_IN_COMMON_TICK: bool = true;
+    const FLOAT_AIR_DRAG: bool = true;
+    const SIMULATED_ON_CLIENT: bool = true;
+    const BOBBER_DEFAULT_GRAVITY: bool = true;
+
+    #[inline]
+    fn interaction_shape(s: Self::State) -> &'static ghast_data::SelectionShape {
+        s.interaction_shape()
+    }
+
+    #[inline]
+    fn state_id(s: Self::State) -> Option<u32> {
+        Some(u32::from(s.id()))
+    }
 
     /// 26.3: the shelf mushroom bounces like a bed (0.75); the straw bed is no `BedBlock` and
     /// does not bounce.

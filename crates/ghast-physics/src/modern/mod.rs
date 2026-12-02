@@ -18,6 +18,11 @@
 //! until the chunks around it have arrived); the project rule "never treat unloaded chunks as air"
 //! is enforced there, one layer up.
 //!
+//! Other moving entities: [`projectile`] (thrown items, arrows, fireballs, wind charges, the
+//! fishing bobber), [`drop`] (item entities, experience orbs, primed TNT, falling blocks) and
+//! [`launch`] (the launch velocities of thrown and shot projectiles and dropped items), each on
+//! the server's and a client's side.
+//!
 //! Pistons: [`piston`] (moving blocks, their shapes and pushes). Not modelled (see the crate
 //! README): other block entities. Known gap: an opening shulker box's collision reaches past its cube (its lid moves
 //! with the block entity); the tables have the closed box, and the client push-out probe relies on
@@ -26,13 +31,16 @@
 
 mod attr;
 mod boat;
+mod body;
 mod border;
 pub(crate) mod collide;
+pub mod drop;
 mod entity;
 mod ext;
 mod fluid;
 mod inside;
 mod jdk_math;
+pub mod launch;
 mod load;
 pub(crate) mod math;
 mod mount;
@@ -41,6 +49,7 @@ pub mod piston;
 mod piston_facts;
 mod piston_shapes;
 mod player;
+pub mod projectile;
 mod rules;
 #[cfg(feature = "v26_3")]
 mod sturdy_facts;
@@ -50,6 +59,7 @@ pub use attr::{
     java_string_hash, sprinting_id,
 };
 pub use boat::{Boat, BoatKind, BoatStatus, Seat, tick_boat, tick_passenger};
+pub use body::Side;
 pub use border::BorderState;
 pub use entity::{
     PushKind, Pusher, Surroundings, collides_26_1, push_by, push_by_pair, push_kind_26_1,
