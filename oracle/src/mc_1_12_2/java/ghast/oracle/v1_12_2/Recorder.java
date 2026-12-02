@@ -81,6 +81,9 @@ final class Recorder {
             j.field("depth_strider", sc.depthStrider);
         }
         j.field("food_level", sc.foodLevel);
+        if (sc.playerEntityId != null) {
+            j.field("entity_id", sc.playerEntityId);
+        }
         j.key("effects").beginArray();
         sc.effects.forEach((id, amp) -> j.beginArray().value(id).value(amp).endArray());
         j.endArray();
@@ -123,6 +126,7 @@ final class Recorder {
         Ent.tickRecord(j, run);
         Elytra.tickRecord(j, run);
         Boats.tickRecord(j, run);
+        Mounts.tickRecord(j, run);
         Pistons.tickRecord(j, run);
         return j.endObject().toString();
     }
@@ -265,6 +269,9 @@ final class Recorder {
             j.field("name", "entity_action");
             j.field("action", c.getMode().ordinal());
             j.field("action_name", c.getMode().name().toLowerCase());
+            if (c.getMode() == ClientCommandC2SPacket.Mode.START_RIDING_JUMP) {
+                j.field("jump_boost", Reflect.getInt(ClientCommandC2SPacket.class, c, "mountJumpHeight"));
+            }
         } else if (pk instanceof UpdatePlayerAbilitiesC2SPacket a) {
             j.field("name", "abilities");
             j.field("invulnerable", a.isInvulnerable()).field("flying", a.isFlying())

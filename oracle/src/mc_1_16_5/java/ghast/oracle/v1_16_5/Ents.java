@@ -246,10 +246,12 @@ final class Ents {
                             net.minecraft.entity.mob.ShulkerEntity.class, null, "ATTACHED_BLOCK");
             server.getDataTracker().set(attached, java.util.Optional.of(server.getBlockPos()));
         }
+        Mounts.prepare(run, server, s);
         Packet<ClientPlayPacketListener> spawn = (Packet<ClientPlayPacketListener>) (server instanceof OtherClientPlayerEntity p
                 ? new PlayerSpawnS2CPacket(p) : server.createSpawnPacket());
         roundTrip(spawn).apply(net);
         roundTrip(new EntityTrackerUpdateS2CPacket(s.id(), server.getDataTracker(), true)).apply(net);
+        Mounts.afterSpawn(run, server, s);
         // EntityTrackerEntry.sendPackets: types that always update their velocity get it right
         // after the spawn (not with a mob spawn packet, which carries it). Without it the client's
         // item entity keeps the random velocity of its constructor (unseeded entity random).

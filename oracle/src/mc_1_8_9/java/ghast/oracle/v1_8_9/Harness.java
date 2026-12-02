@@ -221,6 +221,7 @@ final class Harness {
             // done, without ticking, so tick 1 of the scenario is a normal tick.
             world.checkChunk(player, false);
             Boats.setup(this);
+            Mounts.setup(this);
             Pistons.setup(this);
             Combat.setup(this);
             net.sent.clear();
@@ -410,7 +411,7 @@ final class Harness {
                 player.abilities.allowFlying = a.allowFlying();
                 player.abilities.setFlySpeed(a.flySpeed());
                 player.abilities.setWalkSpeed(a.walkSpeed());
-            } else if (!Boats.apply(this, e) && !Pistons.apply(this, e)) {
+            } else if (!Boats.apply(this, e) && !Mounts.apply(this, e) && !Pistons.apply(this, e)) {
                 Combat.apply(this, e);
             }
         }

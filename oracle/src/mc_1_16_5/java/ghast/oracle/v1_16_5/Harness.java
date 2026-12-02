@@ -92,7 +92,8 @@ import java.util.UUID;
 final class Harness {
     static final String PLAYER_NAME = "oracle";
     static final UUID PLAYER_UUID = new UUID(0x6768617374L, 0x6f7261636c65L);
-    static final int PLAYER_ENTITY_ID = 1;
+    /** The player's entity id: 1, or a recording's own ({@link Scenario#playerEntityId}). */
+    static int PLAYER_ENTITY_ID = 1;
     /** View distance of the join packet: the client chunk map then holds (2 * (12 + 3) + 1)^2 columns. */
     static final int LOAD_DISTANCE = 12;
 
@@ -212,6 +213,8 @@ final class Harness {
         private boolean useHeld;
         /** This tick's use key ended at an entity that handled the click (no item use). */
         boolean useEntity;
+        /** A recording's entity packets were applied ({@link Mounts.EntityPacket}). */
+        boolean entityPackets;
         /** {@code MinecraftClient.itemUseCooldown}. */
         private int itemUseCooldown;
 
@@ -239,6 +242,7 @@ final class Harness {
             client.player = player;
             player.yaw = -180.0F;
             player.afterSpawn();
+            PLAYER_ENTITY_ID = sc.playerEntityId != null ? sc.playerEntityId : 1;
             world.addPlayer(PLAYER_ENTITY_ID, player);
             player.input = new KeyboardInput(options);
             client.interactionManager.copyAbilities(player);

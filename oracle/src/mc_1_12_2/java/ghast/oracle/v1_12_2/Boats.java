@@ -139,7 +139,7 @@ final class Boats {
             }
             return true;
         }
-        return false;
+        return Mounts.apply(run, e);
     }
 
     /** Mouse turning of a passenger ({@code Entity.increaseTransforms}): the vehicle then clamps it. */
@@ -206,7 +206,7 @@ final class Boats {
             j.fieldF32("yaw", m.yaw()).fieldF32("pitch", m.pitch());
             return true;
         }
-        return false;
+        return Mounts.event(j, e);
     }
 
     static Scenario.Event read(com.google.gson.JsonObject ev) {
@@ -224,7 +224,7 @@ final class Boats {
                 yield new VehicleMove(ScenarioReader.f64(p.get(0)), ScenarioReader.f64(p.get(1)), ScenarioReader.f64(p.get(2)),
                         ScenarioReader.f32(ev.get("yaw")), ScenarioReader.f32(ev.get("pitch")));
             }
-            default -> null;
+            default -> Mounts.read(ev);
         };
     }
 
@@ -232,6 +232,8 @@ final class Boats {
     static void header(Json j, Scenario sc) {
         if (of(sc) != null) {
             j.key("ext").beginObject().field("ride", true).endObject();
+        } else {
+            Mounts.header(j, sc);
         }
     }
 
@@ -440,6 +442,165 @@ final class Boats {
         return sc;
     }
 
+    // ---- boat seats: two passengers, boats the player does not control ----------------------------
+    //
+    // BoatEntity.updatePassengerPosition puts the first of two passengers 0.2 forward and the second
+    // 0.6 back along the boat's yaw. Only a boat whose first passenger is the main player is moved by
+    // the client (Entity.method_13003); otherwise it interpolates the server's packets over 10 steps
+    // (BoatEntity.updateTrackedPositionAndAngles), its velocity is zeroed every tick and the client
+    // sends neither steer_boat nor vehicle_move. A pending interpolation is frozen (not dropped) while
+    // the client moves the boat. Its yawVelocity is never decayed while another passenger is in front:
+    // a value left from the player's own paddling keeps turning the passenger every tick.
+
+    private static final int SEAT_OTHER = 120;
+    private static final int SEAT_PIG = 121;
+    private static final int P = Ent.PLAYER_ENTITY_ID;
+
+    /** A two-seat case: the boat, another player and a pig waiting out of the way; {@code first} rides at tick 0. */
+    private static Scenario seats(Scenario sc, double x, double y, double z, float yaw, int[] first) {
+        Setup st = setup(sc);
+        st.events.add(new Ent.Spawn(BOAT, "boat", x, y, z, yaw));
+        st.events.add(new Ent.Tab(SEAT_OTHER, true, 0));
+        st.events.add(new Ent.Spawn(SEAT_OTHER, "player", x + 6.5, 66.0, z + 6.5, 0.0F));
+        st.events.add(new Ent.Spawn(SEAT_PIG, "pig", x - 6.5, 66.0, z - 6.5, 0.0F));
+        addEvent(sc, 0, new Ride(BOAT, first));
+        return sc;
+    }
+
+    /** The passengers change; an entity that left is teleported out of the way in the same tick (as the server does). */
+    private static void reseat(Scenario sc, int t, int[] now, int left) {
+        addEvent(sc, t, new Ride(BOAT, now));
+        if (left != 0) {
+            addEvent(sc, t, new Ent.Move(left, left == SEAT_PIG ? -8.5 : 8.5, 66.0, left == SEAT_PIG ? -8.5 : 8.5, 0.0F, false));
+        }
+    }
+
+    static List<Scenario> seatsGolden() {
+        List<Scenario> l = new ArrayList<>(seatCases());
+        for (int i = 0; i < 6; i++) {
+            l.add(seatsFuzz(1, i, 60));
+        }
+        return l;
+    }
+
+    static List<Scenario> seatCases() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        Scenario a = seats(pond("seat_front_second_joins").desc("the player paddles; another player boards behind (seat 0.2 forward), then leaves")
+                .spawn(0.5, 63, 0.5, 0, 0).run(20, FORWARD).run(20, FORWARD | LEFT).run(20, RIGHT).run(20, FORWARD), 0.5, 62.6, 0.5, 0.0F,
+                new int[] {P});
+        reseat(a, 15, new int[] {P, SEAT_OTHER}, 0);
+        reseat(a, 60, new int[] {P}, SEAT_OTHER);
+        l.add(a);
+        Scenario b = seats(pond("seat_back_other_player").desc("behind another player: the server moves the boat (10-step interpolation); then the front seat leaves and the player paddles")
+                .spawn(0.5, 63, 0.5, 0, 0).run(10, FORWARD | LEFT, 0, 0).run(15, 0, 130, 20).run(15, RIGHT, -60, -10).run(30, FORWARD), 0.5, 62.6, 0.5, 30.0F,
+                new int[] {SEAT_OTHER, P});
+        for (int t = 2; t < 38; t++) {
+            addEvent(b, t, new Ent.Rel(BOAT, t < 20 ? 300 : -120, 0, 410, false));
+        }
+        addEvent(b, 12, new Ent.Move(BOAT, 1.5, 62.6, 2.0, 60.0F, false));
+        reseat(b, 40, new int[] {P}, SEAT_OTHER);
+        l.add(b);
+        Scenario c = seats(pond("seat_back_pig").desc("behind a pig: teleports of the boat, keys and looks; the pig leaves and the player takes over")
+                .spawn(0.5, 63, 0.5, 0, 0).run(30, FORWARD | RIGHT, 200, 0).run(30, FORWARD | LEFT), 0.5, 62.6, 0.5, 0.0F,
+                new int[] {SEAT_PIG, P});
+        addEvent(c, 5, new Ent.Move(BOAT, 2.5, 62.6, 3.0, 90.0F, false));
+        addEvent(c, 18, new Ent.Move(BOAT, 3.5, 62.6, 1.0, 170.0F, false));
+        reseat(c, 30, new int[] {P}, SEAT_PIG);
+        l.add(c);
+        Scenario d = seats(pond("seat_drive_then_back").desc("paddle with turns, then another player is put in front: the left-over turn keeps turning the passenger; back in front later")
+                .spawn(0.5, 63, 0.5, 0, 0).run(20, FORWARD | LEFT).run(25, 0).run(25, FORWARD | RIGHT), 0.5, 62.6, 0.5, 0.0F,
+                new int[] {P});
+        reseat(d, 20, new int[] {SEAT_OTHER, P}, 0);
+        for (int t = 22; t < 40; t += 3) {
+            addEvent(d, t, new Ent.Rel(BOAT, 200, 0, -150, false));
+        }
+        addEvent(d, 43, new Ent.Move(BOAT, -1.0, 62.6, -2.0, 45.0F, false));
+        reseat(d, 45, new int[] {P}, SEAT_OTHER);
+        l.add(d);
+        Scenario e = seats(pond("seat_back_sneak").desc("behind another player, sneak (sent in steer_vehicle only); the server takes the player off")
+                .spawn(0.5, 63, 0.5, 0, 0).run(12, FORWARD).run(3, SNEAK).run(25, 0), 0.5, 62.6, 0.5, 0.0F, new int[] {SEAT_OTHER, P});
+        addEvent(e, 6, new Ent.Rel(BOAT, 0, 0, 800, false));
+        addEvent(e, 16, new Ride(BOAT, new int[] {SEAT_OTHER}));
+        l.add(e);
+        Scenario f = seats(pond("seat_lerp_handover").desc("the server teleports the boat; the front seat leaves mid-interpolation (frozen while the player drives); later another player boards in front again")
+                .spawn(0.5, 63, 0.5, 0, 0).run(20, FORWARD).run(20, 0).run(20, LEFT), 0.5, 62.6, 0.5, 0.0F, new int[] {SEAT_OTHER, P});
+        addEvent(f, 8, new Ent.Move(BOAT, 4.5, 62.6, 4.5, 20.0F, false));
+        reseat(f, 12, new int[] {P}, SEAT_OTHER);
+        addEvent(f, 30, new Ent.Move(SEAT_OTHER, 2.5, 66.0, 2.5, 0.0F, false));
+        reseat(f, 33, new int[] {SEAT_OTHER, P}, 0);
+        addEvent(f, 40, new Ent.Move(BOAT, -2.5, 62.6, 1.5, -30.0F, false));
+        l.add(f);
+        Scenario g = seats(flat("seat_back_on_land").desc("behind a pig on land: the boat is not moved by the client (no land friction, no fall)")
+                .spawn(0.5, 64, 0.5, 0, 0).run(15, FORWARD).run(15, JUMP | SPRINT), 0.5, 66.0, 0.5, 0.0F, new int[] {SEAT_PIG, P});
+        addEvent(g, 10, new Ent.Rel(BOAT, 0, -4096, 0, true));
+        l.add(g);
+        return l;
+    }
+
+    /**
+     * Randomized seat cases ({@code _bs}): the player alone, in front of or behind another player or a
+     * pig, with random changes of the passengers, server moves of the boat (relative moves, teleports,
+     * move-vehicle corrections), paddling keys, looks and sneaking.
+     */
+    static Scenario seatsFuzz(long seed, int index, int ticks) {
+        Harness.init();
+        Rng x = new Rng(seed * 0x9E3779B97F4A7C15L + index ^ 0x7365617473L);
+        Scenario sc = new Scenario("fuzz_s" + seed + "_" + index + "_bs");
+        sc.fill(-32, 58, -32, 32, 58, 32, Blocks.STONE, 0).fill(-32, 59, -32, 32, 62, 32, Blocks.WATER, 0);
+        int patches = x.range(0, 6);
+        int[] lands = {Blocks.STONE, Blocks.ICE, Blocks.SAND, Blocks.GRASS};
+        for (int i = 0; i < patches; i++) {
+            int cx = x.range(-12, 12), cz = x.range(-12, 12), r = x.range(1, 5);
+            sc.fill(cx - r, 59, cz - r, cx + r, 62 + x.range(0, 1), cz + r, lands[x.nextInt(lands.length)], 0);
+        }
+        double bx = x.range(-3, 3) + 0.5, bz = x.range(-3, 3) + 0.5;
+        float yaw = (float) (x.nextDouble() * 360 - 180);
+        sc.spawn(bx, 63.5, bz, yaw, 0);
+        float look = yaw, pitch = 0;
+        int[] keySets = {0, FORWARD, FORWARD, FORWARD | LEFT, FORWARD | RIGHT, LEFT, RIGHT, BACK, LEFT | RIGHT, FORWARD | JUMP, SNEAK};
+        int keys = 0;
+        for (int t = 0; t < ticks; t++) {
+            if (x.chance(0.12)) {
+                keys = keySets[x.nextInt(keySets.length)];
+            }
+            if (x.chance(0.2)) {
+                look += (float) ((x.nextDouble() - 0.5) * 120);
+                pitch = (float) Math.max(-90, Math.min(90, pitch + (x.nextDouble() - 0.5) * 40));
+            }
+            sc.run(1, keys, look, pitch);
+        }
+        int[][] layouts = {{P}, {P, SEAT_OTHER}, {SEAT_OTHER, P}, {SEAT_PIG, P}, {P, SEAT_PIG}};
+        int[] now = layouts[x.nextInt(layouts.length)];
+        seats(sc, bx, 62.6, bz, yaw, now);
+        for (int t = 1; t < ticks; t++) {
+            if (x.chance(0.05)) {
+                int[] next = layouts[x.nextInt(layouts.length)];
+                int left = 0;
+                for (int id : now) {
+                    if (id != P && java.util.Arrays.stream(next).noneMatch(n -> n == id)) {
+                        left = id;
+                    }
+                }
+                reseat(sc, t, next, left);
+                now = next;
+            }
+            if (x.chance(0.35)) {
+                addEvent(sc, t, new Ent.Rel(BOAT, x.range(-600, 600), x.chance(0.1) ? x.range(-500, 500) : 0, x.range(-600, 600), x.chance(0.3)));
+            }
+            if (x.chance(0.04)) {
+                addEvent(sc, t, new Ent.Move(BOAT, bx + (x.nextDouble() - 0.5) * 8, 62.6 + (x.chance(0.2) ? x.nextDouble() : 0), bz + (x.nextDouble() - 0.5) * 8,
+                        (float) (x.nextDouble() * 360 - 180), false));
+            }
+            if (x.chance(0.02)) {
+                addEvent(sc, t, new VehicleMove(bx + (x.nextDouble() - 0.5) * 6, 62.6, bz + (x.nextDouble() - 0.5) * 6,
+                        (float) (x.nextDouble() * 360 - 180), 0.0F));
+            }
+        }
+        sc.description = "randomized boat seat case: two passengers, hand-overs, server moves of a boat the client does not control";
+        return sc;
+    }
+
     // ---- minecarts: the local player sits in a minecart the server moves --------------------------
 
     /** A case with a minecart at a position; the player boards it in the first tick (set-passengers). */
@@ -448,6 +609,50 @@ final class Boats {
         st.events.add(new Ent.Spawn(BOAT, "minecart", x, y, z, yaw));
         addEvent(sc, 0, new Ride(BOAT, new int[] {Ent.PLAYER_ENTITY_ID}));
         return sc;
+    }
+
+    /**
+     * Dismount placements (golden {@code dismounts.jsonl.gz}): the server takes the player off a minecart on
+     * a rail or a boat (by set-passengers) and teleports it above the vehicle or beside it, in either order
+     * with the set-passengers packet (the lab: a cart at y 64.0625 on a rail, the player placed at 64.7125
+     * one block east); then free ticks.
+     */
+    static List<Scenario> dismounts() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        double[][] spots = {{1.0, 0.65, 0.0}, {0.0, 0.65, 0.0}, {0.0, 1.2, 0.5}, {0.6, 0.3, 0.0}};
+        for (int k = 0; k < spots.length; k++) {
+            for (int order = 0; order < 2; order++) {
+                double[] sp = spots[k];
+                Scenario.Teleport tp = new Scenario.Teleport(0.5 + sp[0], 64.0625 + sp[1], 0.5 + sp[2], 0.0F, 0.0F);
+                Scenario c = cart(flat("dismount_cart_" + k + (order == 0 ? "" : "_teleport_first")).fill(-3, 64, 0, 3, 64, 0, 66, 1)
+                        .desc("off a minecart on a rail by the server, placed " + sp[1] + " above it").spawn(0.5, 64.0625, 0.5, 0, 0)
+                        .run(8, 0).run(1, SNEAK).run(30, 0), 0.5, 64.0625, 0.5, 90.0F);
+                if (order == 0) {
+                    addEvent(c, 10, new Ride(BOAT, new int[0]));
+                    addEvent(c, 10, tp);
+                } else {
+                    addEvent(c, 10, tp);
+                    addEvent(c, 10, new Ride(BOAT, new int[0]));
+                }
+                l.add(c);
+            }
+            double[] sp = spots[k];
+            // The lab's run: the rider turned while it sat (look packets only), then the placement.
+            Scenario look = cart(flat("dismount_cart_" + k + "_turned").fill(-3, 64, 0, 3, 64, 0, 66, 1)
+                    .desc("turn in a minecart on a rail, then off by the server, placed " + sp[1] + " above it").spawn(0.5, 64.0625, 0.5, 0, 0)
+                    .run(4, 0, -180, 30).run(4, 0, -159.45007F, 25.34999F).run(1, SNEAK, -159.45007F, 25.34999F).run(30, 0, -159.45007F, 25.34999F),
+                    0.5, 64.0625, 0.5, 90.0F);
+            addEvent(look, 10, new Scenario.Teleport(0.5 + sp[0], 64.0625 + sp[1], 0.5 + sp[2], -159.45007F, 25.34999F));
+            addEvent(look, 10, new Ride(BOAT, new int[0]));
+            l.add(look);
+            Scenario b = boat(pond("dismount_boat_" + k).desc("off a boat by the server, placed " + sp[1] + " above the water's seat")
+                    .spawn(0.5, 63, 0.5, 0, 0).run(10, 0).run(30, 0), 0.5, 62.6, 0.5, 0.0F);
+            addEvent(b, 10, new Scenario.Teleport(sp[0], 1.0 + sp[1], sp[2], 0.0F, 0.0F, 31));
+            addEvent(b, 10, new Ride(BOAT, new int[0]));
+            l.add(b);
+        }
+        return l;
     }
 
     /** The server rolling the cart: a relative move of (dx, dy, dz) blocks every tick in [from, to). */

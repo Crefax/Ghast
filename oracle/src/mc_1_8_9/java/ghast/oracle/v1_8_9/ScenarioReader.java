@@ -129,6 +129,7 @@ final class ScenarioReader {
         }
         if (s.has("ext")) {
             Boats.readHeader(sc, s.getAsJsonObject("ext"));
+            Mounts.readHeader(sc, s.getAsJsonObject("ext"));
             Pistons.readHeader(sc, s.getAsJsonObject("ext"));
         }
         return sc;
@@ -179,6 +180,9 @@ final class ScenarioReader {
                     }
                     default -> {
                         Scenario.Event v = Boats.read(ev);
+                        if (v == null) {
+                            v = Mounts.read(ev);
+                        }
                         if (v == null) {
                             v = Pistons.read(ev);
                         }

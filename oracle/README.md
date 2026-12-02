@@ -79,6 +79,7 @@ tests/golden/1.8.9/
   entity_sizes.jsonl.gz      entity widths / heights / eye heights / boxes per spawn path + metadata variants
   boats.jsonl.gz             riding a boat the client simulates (hand cases + 100 fuzz cases)
   minecarts.jsonl.gz         sitting in a minecart the server moves (hand cases + 100 fuzz cases)
+  mounts.jsonl.gz            riding a horse (any kind) or a pig the server moves (hand cases + 60 fuzz cases)
   entity_tracking.jsonl.gz   (26.1) random entity packets through the real client, entity state per tick
   joins.jsonl.gz             (26.1) joins through the level-load gate (delayed load)
   net_crypto.jsonl.gz        (26.1) login encryption: session hash, hello / key packets, AES/CFB8
@@ -207,6 +208,39 @@ What is faked: nothing beyond the boat cases'. Cached run (`oracle/cache/1.8.9/f
 
 ```sh
 for s in 91 92 93 94 95; do oracle/run.sh fuzz --minecarts true --seed $s --count 2000 --ticks 100 --out "$PWD/oracle/cache/1.8.9/fuzz-minecarts/minecarts_s$s.jsonl.gz"; done
+```
+
+### Living mounts (`mounts.jsonl.gz`, 1.8.9)
+
+`oracle/run.sh mounts` (19 hand cases + 60 fuzz cases × 60 ticks of seed 1) and `fuzz --mounts
+true` (`Mounts.fuzz`, cases `…_mt`): the mob is spawned at setup by the real spawn-mob handler from
+wire bytes with its entity data (`setup.ext.mount`: `kind` horse / pig, `horse_type` 0-4 = horse,
+donkey, mule, zombie, skeleton horse, `flags` = entity data 16: horse flags 2 tame, 4 saddled, 64
+rearing, or the pig's saddle byte; `carrot`: the player holds a carrot on a stick). The player
+boards it by the attach-entity packet (`ride`, as the boat cases). Events, all real packets for
+the mob: `mount_teleport`, `mount_move` (relative move), `mount_move_look`, `mount_look`,
+`mount_idle` (the bare entity packet), `mount_head_yaw`, `mount_velocity`, `mount_flags` (entity
+data 16). The 1.8 client does not move a living mob (`LivingEntity.travel` runs on the server
+only): it interpolates the server's positions (3 steps); a saddled horse takes the rider's yaw
+and half its pitch in its own `travel`; `BodyControl` turns the body; the rearing animation
+lifts and shifts the seat (`HorseBaseEntity.updatePassengerPosition`). The rider's tick is the
+boat rider's (`look` + `steer_vehicle`); on a saddled horse it charges the jump bar and sends
+`entity_action` `riding_jump` with its `jump_boost` (bar × 100) when the jump key is let go.
+Tick records add `vehicle` (the mob: position, rotation, head and body yaw, box, height, ground
+flag, interpolation steps and target, the body clock, entity data, the rearing animation) and
+`jump_bar` (the player's counter and strength). Cases: walking and turning, jump bar holds of
+1-40 ticks and a re-press inside the cooldown, rearing saddled and untamed, each horse kind, the
+saddle removed mid-charge, pigs with and without a carrot on a stick, a low ceiling, water,
+slabs and drops, every server packet, dismounts (also with the bar charged and a re-board
+inside the cooldown), a creative rider's double-tap jump, sprint and sneak keys. The fuzz adds
+random terrain (slabs, water, lava, soul sand, cobwebs, ladders, fences, ceilings), horse kinds
+and data, pigs, creative riders, jump holds, server moves every 1-4 ticks, teleports, looks,
+head yaw, velocity, entity data changes, dismounts and re-boards. What is faked: nothing
+beyond the boat cases' (the attach handler's HUD text). Cached run (`oracle/cache/1.8.9/fuzz-mounts/`,
+1,000,000 ticks, 0 diffs):
+
+```sh
+for s in 71 72 73 74 75; do oracle/run.sh fuzz --mounts true --seed $s --count 2000 --ticks 100 --out "$PWD/oracle/cache/1.8.9/fuzz-mounts/mounts_s$s.jsonl.gz"; done
 ```
 
 ## History-dependent shapes (anvil, chest, trapped chest)
@@ -788,7 +822,8 @@ much of the movement code unnamed: `travel` is `LivingEntity.method_2657`, the i
 same file names as 1.8.9 (`scenarios` 112 cases, `fuzz_seed1` and `fuzz_edges_seed1` 100 x 60,
 `collision_boxes`, `collision_boxes_far`, `selection_boxes`, `raytrace`, `entity_sizes`, `recipes`,
 `clicks_seed1`, `clicks_craft_seed1` 3000 cases each) plus the 1.12-only `face_shapes`,
-`entities` (see "1.12.2 entities"), `elytra`, `boats` and `minecarts` (see "1.12.2 elytra", "1.12.2 boats", "1.12.2 minecarts").
+`entities` (see "1.12.2 entities"), `elytra`, `boats`, `minecarts` and `mounts` (see "1.12.2 elytra", "1.12.2 boats",
+"1.12.2 minecarts", "1.12.2 living mounts").
 
 Setup: the remapped jar needs `remap.stripParameterAnnotations` (javac rejects some inner-class
 constructor annotation tables), `remap.fixPackageAccess` and `remap.publicProtected` (protected members
@@ -817,7 +852,8 @@ The harness is the 1.8.9 one (same structure, same scenario model) with these di
   `interactItem` (`method_12234`, sends `use_item` with the hand); falling edge → `stopUsingItem`
   (`block_dig` status 5). While the hand is active the input is ×0.2.
 - Effects are sent by id like 1.8.9; 25 = levitation (in the fuzz and the `levitation*` scenarios).
-- Not covered: vehicles other than boats (riding), frost walker, auto-jump on. Elytra: "1.12.2
+- Not covered: vehicles other than boats, minecarts and living mounts (riding), frost walker,
+  auto-jump on. Elytra: "1.12.2
   elytra"; boats: "1.12.2 boats" below. Other entities around the player (pushes, boat and shulker collisions): see
   "1.12.2 entities" below.
 
@@ -1017,6 +1053,49 @@ run (`oracle/cache/1.12.2/fuzz-minecarts/`, 1,000,000 ticks, 0 diffs):
 
 ```sh
 for s in 91 92 93 94 95; do MC=1.12.2 oracle/run.sh fuzz --minecarts true --seed $s --count 2000 --ticks 100 --out "$PWD/oracle/cache/1.12.2/fuzz-minecarts/minecarts_s$s.jsonl.gz"; done
+```
+
+### 1.12.2 living mounts (`mounts.jsonl.gz`)
+
+`MC=1.12.2 oracle/run.sh mounts` (25 hand cases + 80 fuzz cases × 80 ticks of seed 1) and
+`fuzz --mounts true` (`Mounts.fuzz`, cases `…_mo`). The player rides a living mount (entity 100):
+`{"type":"mount","id","entity","pos","yaw","flags","saddle","speed","jump"}` in `setup.entities` is
+the spawn-mob packet with the mount's entity data (built from a template entity of that type, so
+it carries what a server entity in that state sends: the horse status byte `flags`, the pig's
+`saddle`) followed by the entity-properties packet (movement speed base, the horse family's
+`horse.jumpStrength`); it boards in the first tick by the boat cases' `ride` event.
+`{"type":"horse_flags","id","flags"}` and `{"type":"pig_boost","id","time"}` are entity-data
+packets of the status byte and of the pig's boost time; `equip` (the elytra cases' event, slots
+`mainhand` / `offhand`) gives the player its carrot on a stick; `vehicle_move`, `entity_move` and
+`entity_rel_move` are the server's correction and moves of the mount. `setup.ext.mount` marks the
+kind; tick records add `vehicle` (the mount after the tick: position, motion, rotation, body and
+head yaw, box, flags, fall distance, water and cobweb contact, step height, speed field, air
+acceleration, jump cool-down, its own input, the speed attribute, `steers` = `method_13003`,
+`controlled` = `canBeControlledByRider`, the body-rotation state; the horse family's status byte,
+jump strength, jump power, jumping, stand-sliding, rearing counter and amounts; the pig's saddle
+and boost) and `rider` (the player's jump bar `field_6450` and its counter `field_6449`); a
+`start_riding_jump` `entity_action` carries `jump_boost`. Packets while riding a mount the client
+moves: `start_riding_jump` (on a release), `look`, `steer_vehicle`, `vehicle_move`; for a llama or
+an unsteered pig no `vehicle_move`. Cases: walking, strafing, backing, turning on a saddled horse;
+the jump bar held 1-40 ticks standing and running, re-taps in the cool-down, a strength 2.0 /
+speed 0.3375 horse; one-block steps, slab on block, stairs, a fence; water, ice, soul sand, slime,
+cobwebs, packed ice; a cliff, a low ceiling; donkey, mule, skeleton and zombie horse; no saddle,
+the saddle removed and given back, the server's rearing bit, corrections, a dismount; a llama
+moved by the server; a pig with a carrot on a stick (steps, walls), boosts, without the carrot
+(moved by the server), the carrot arriving / moving to the off hand / leaving, a ladder, water.
+Fuzz: patches of stone, slabs, stairs, water, ice, packed ice, soul sand, slime, cobwebs, fences,
+holes, ladders, lava, snow, ceilings; a random mount kind, saddle, speed and jump strength (or a pig
+with or without the carrot); random keys with held and tapped jumps, looks, corrections, status
+and boost changes, hand changes, the server's moves of the mount (followed or ignored), boats,
+zombies and items near it, server dismounts. What is faked beyond the boat cases': the mount's
+ambient sound timer is held back for the case (the client plays a mob's ambient sound when its
+unseeded entity random says so, and a horse's ambient sound makes it rear one time in ten, which
+no replay can predict); the server's own entity-data echoes (the rearing bit after a riding jump)
+are not sent. Cached run (`oracle/cache/1.12.2/fuzz-mounts/`, 1,500,000 ticks, 0 diffs, also
+through the engine):
+
+```sh
+MC=1.12.2 oracle/run.sh fuzz --mounts true --seed 7 --count 15000 --ticks 100 --out "$PWD/oracle/cache/1.12.2/fuzz-mounts/fuzz-mounts-seed7-n15000.jsonl.gz"
 ```
 
 ### 1.12.2 quirks (observed in the vectors)
@@ -1574,6 +1653,45 @@ through their stream codecs and the real `ClientPacketListener`; the client runs
   `moving_shapes`: the same for every distinct movable multi-box shape (extending or retracting).
   26.2 dumps the same shapes as 26.1.
 
+### 26.x pigs, striders and camels (`mounts_steer.jsonl.gz`, `mounts_camel.jsonl.gz`)
+
+`MountsSteer` (pig, strider) and `MountsCamel` (camel, camel husk) build on `Mounts` (the mount
+from a real add-entity packet, its saddle from the equipment packet, its attributes, boarding by
+`set_passengers`). New events: `boost` (the boost-time entity data `DATA_BOOST_TIME`, what the
+server sends after the rider used the stick), `game_time` (the set-time packet: its game time goes
+to `ClientLevel.setTimeFromServer` — the telemetry and world clock parts of `handleSetTime` are not
+set up headless — and from then on the level runs its own `tickTime` after the entities, as
+`ClientLevel.tick` does), `camel_pose` (`DATA_POSE` and `LAST_POSE_CHANGE_TICK` in one entity-data
+packet), `camel_dash` (`DASH`); the off hand item comes from the real equipment packet. The
+`vehicle` record adds `boosting`, `boost_time`, `movement_speed` (pig, strider), `suffocating`,
+`walk_speed`, `walk_pos` (strider) and `camel_dash_cooldown`, `camel_dashing`, `sitting_pose`,
+`last_pose_tick`, `game_time`, `refuse_to_move`, `eye_height` (camel). Commands:
+`MC=26.x oracle/run.sh mounts-steer` / `mounts-camel` (golden files) and `mounts-steer-fuzz` /
+`mounts-camel-fuzz --seed N --count N --ticks N` (into `cache/<mc>/fuzz-mounts-steer/`,
+`fuzz-mounts-camel/`; fuzz cases are suffixed `_st` / `_ca`).
+
+### 26.x happy ghast and nautili (`mounts_ghast.jsonl.gz`, `mounts_nautilus.jsonl.gz`)
+
+`MountsFly` builds on `Mounts` (the mount from a real add-entity packet, its harness or saddle from
+the equipment packet, its attributes, boarding by `set_passengers`; armor stands spawned by the
+real add-entity handler as other passengers). New events, each from a real entity-data packet and
+recorded with the accessor's index in the version (`index`): `stays_still` (`HappyGhast.STAYS_STILL`,
+what the server sets while a player stands on top or after a rider got off), `tame_flags`
+(`TamableAnimal.DATA_FLAGS_ID`), `dash` (`AbstractNautilus.DASH`, the server's echo of a dash). The
+`vehicle` record has the generic living-mount fields of `Mounts` plus `harnessed`, `stays_still`,
+`seat` (happy ghast) and `saddled`, `tame`, `dash`, `dash_cooldown`, `jump_pending` (nautilus).
+Hand cases: flying by pitch and jump, walls and ceilings, water and lava, soul sand / honey /
+slime / cobwebs / powder snow, flying speed and step height changes, no harness, the still flag,
+harness off and on, a second seat behind an armor stand, server corrections, dismounts, a player
+standing on an unridden ghast; swimming by pitch, dashes of several charges and during the
+cooldown, the server's dash echo, land and the shore, the zombie nautilus, lava, bubble columns and
+kelp, untamed and unsaddled, speed and saddle changes, corrections and dismounts. What is faked:
+nothing beyond `Mounts`. Commands: `MC=26.x oracle/run.sh mounts-ghast` / `mounts-nautilus`
+(golden files: 14 + 5 fuzz cases, 11 + 5 fuzz cases × 60 ticks of seed 1) and
+`mounts-ghast-fuzz` / `mounts-nautilus-fuzz --seed N --count N --ticks N` (into
+`cache/<mc>/fuzz-mounts-ghast/`, `fuzz-mounts-nautilus/`; fuzz cases are suffixed `_hg` / `_na`).
+Cached runs: seed 2, 1,000 cases × 200 ticks each on 26.1, 26.2 and 26.3, 0 diffs.
+
 ## 26.2 (fifth version, protocol 776)
 
 Run with `MC=26.2` (`versions/26.2.properties`: the unobfuscated 26.2 client jar, Java 25). Output:
@@ -1807,6 +1925,62 @@ packets' own stream codecs). Faked: crack particles of the held dig (dropped; 26
 stand-in model manager and block colours for their constructor) and the first-person item renderer
 (26.1 / 26.2 `itemUsed`). Replayed through the engine by
 `crates/ghast-client/src/engine_modern_tests_dig.rs` (`held_dig_matches_the_oracle`, per version).
+
+## `entity_click_table.jsonl.gz` / `entity_clicks.jsonl.gz` (26.x): right clicks on entities
+
+`EntityClicks` (`entity-clicks [--per-type N] [--table FILE] [--out FILE]`, part of `golden`;
+`entity-clicks-probe` checks the dim list). What the real client answers to a right click on an
+entity — `MultiPlayerGameMode.interact` (the interact packet, then `PASS` for a spectator, else
+`Player.interactOn`: the entity's `interact`, then the stack's `interactLivingEntity`) — and the
+packets `Minecraft.startUseItem` sends for it.
+
+**The table.** For every registered entity type whose fresh client copy (`EntityType.create`, a
+`RemotePlayer` for players) is pickable — skipped types are listed in the header with the reason —
+the answer for every item (registry order without air, default components, count 1), a name tag
+with a custom name and the empty hand, in every combination of the type's relevant *dims*. A dim is
+a piece of state the answer may read, set on the copy before the click: the hand (main / off), the
+sneak key (`Input.shift`), a golden dandelion in the other hand, entity data entries through their
+accessors (baby, age locked, tame and owner — the player, another uuid —, horse tame flag, chest,
+sheep sheared / wool colour against the held dye, collar colour against the held dye, health full /
+half / 0, sleeping, item frame item, armor stand marker, interaction response, allay dancing /
+duplication, ocelot trusting, bogged / snow golem shearable, piglin dancing / charging, panda on
+its back / sitting, mooshroom variant, armadillo state, sulfur cube fuse), equipment (saddle, body,
+main hand, off hand: an item the slot takes), riders (0 – 2 markers), the leash holder (none, the
+player, a knot, another player) and weakness on a zombie villager. A dim is relevant when changing
+it alone changes an answer: first from random states, then (closure) from every combination of the
+dims found, with every item whose answers differ in the table as a probe; then random states and
+items are checked against the table (3000 per type) and a failing state joins the samples and the
+table is built again. An answer is `<result>|<stack>`: `pass`, `fail`, `consume` (a success without
+a client swing) or `swing` (`SwingSource` `CLIENT` on 26.1 / 26.2, `PREDICTED` on 26.3); `none`,
+`take` (one item less), `into:<item>` (the stack became that item). Lines: a header (`outcomes`,
+`item_ids`, `item_names`, `dyes`: items with a `dye` component and its colour, `name_tag`,
+`skipped`), then per type `name`, `id`, `max_health`, `dims` (kind, entity data index, mask,
+the fresh copy's value), `states` (state → row, mixed radix, the first dim fastest) and `rows`
+(`default` outcome, `empty`: the empty hand's, `except`: `[item index, outcome]`). Rendered into
+`crates/ghast-client/src/interact/modern/v26_*.rs` (`GHAST_BLESS=1 cargo test -p ghast-client
+--lib interact::modern`; the test fails while they differ).
+
+**The cases.** Per table type 16 cases (8 for types that never consume a click), seed fixed: a
+fresh `Harness.Run` on a stone floor (game mode survival 84 %, creative, adventure, spectator), the
+player at (0.5, 64, 0.5); the entity spawned 1.6 blocks or more ahead with real packets
+(`player_info_update` of the player itself and of a clicked or leash-holding player,
+`add_entity`, `set_entity_data` / `set_equipment` with the state of random dims set on a template
+copy, riders' `add_entity` + `set_passengers`, `set_entity_link`, `update_mob_effect`) and the hands
+as `container_set_slot` (items from the type's interesting ones, random ones and none; random counts
+and damage). One tick with the sneak key as drawn, the look at a random point in the box, then the
+real `pick(1.0F)` and `startUseItem` (cases whose pick misses the entity, and items whose use opens a
+screen the harness lacks, are dropped). Record: `k`, `entity`, `mode`, `sneak`, `look`, `dims`,
+`held` / `after` (`[item, count, damage, named]` per hand), `packets` (clientbound, in order) and
+`sent` (the click's serverbound packets, `[official name, body hex]`). Replayed through the engine by
+`crates/ghast-client/src/engine_modern_tests_clicks.rs` (`entity_clicks_match_the_oracle`, per
+version), which tells differences of the entity's answer (must be none) from differences of the
+crosshair pick and of the item's own use in the air that follows a click the entity passed.
+
+Faked or fixed: the level (stone), the server (nothing answers), the renderers. Client state no
+packet carries keeps its fresh value: a boat's time out of control (0), a furnace minecart's fuel
+(0), brain memories (a piglin admires nothing yet), the player's permission level (0: no command
+block minecart screen), a mooshroom's stew effects, the weather (a panda is never scared),
+`ageLockParticleTimer`, the ocelot's distance (under 3 blocks), a wolf's body armor damage (none).
 
 ## `place.jsonl.gz` (26.1, 26.2): right clicks on blocks and the server's answer
 

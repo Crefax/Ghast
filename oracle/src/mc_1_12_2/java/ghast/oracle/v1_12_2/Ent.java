@@ -49,7 +49,8 @@ final class Ent {
     private Ent() {}
 
     /** The local player's entity id in cases with entities (the join packet's id). */
-    static final int PLAYER_ENTITY_ID = 1;
+    /** The player's entity id: 1, or a recording's own ({@link Scenario#playerEntityId}). */
+    static int PLAYER_ENTITY_ID = 1;
 
     /** Setup of a case with entities: events applied after the join, in order (spawns, tab entries, teams). */
     static class Setup {
@@ -245,6 +246,10 @@ final class Ent {
     /** End of the case setup: the player gets the join id, then the setup packets arrive. */
     static void setupAfterJoin(Harness.Run run) {
         PRE.clear();
+        PLAYER_ENTITY_ID = run.sc.playerEntityId != null ? run.sc.playerEntityId : 1;
+        if (run.sc.playerEntityId != null) {
+            run.player.setEntityId(PLAYER_ENTITY_ID);
+        }
         Setup s = of(run.sc);
         if (s == null) {
             return;

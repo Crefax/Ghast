@@ -43,7 +43,10 @@ public final class Main {
                 boolean riptide = Boolean.parseBoolean(a.str("--riptide", "false"));
                 boolean elytra = Boolean.parseBoolean(a.str("--elytra", "false"));
                 boolean boats = Boolean.parseBoolean(a.str("--boats", "false"));
+                boolean boatSeats = Boolean.parseBoolean(a.str("--boat-seats", "false"));
                 boolean minecarts = Boolean.parseBoolean(a.str("--minecarts", "false"));
+                boolean mounts = Boolean.parseBoolean(a.str("--mounts", "false"));
+                boolean mountBoards = Boolean.parseBoolean(a.str("--mount-boards", "false"));
                 boolean pistons = Boolean.parseBoolean(a.str("--pistons", "false"));
                 boolean attacks = Boolean.parseBoolean(a.str("--attacks", "false"));
                 boolean uses = Boolean.parseBoolean(a.str("--uses", "false"));
@@ -51,7 +54,7 @@ public final class Main {
                 Io.write(out, sink -> {
                     for (int i = 0; i < count; i++) {
                         run(attacks ? Combat.attackFuzz(seed, i, ticks) : uses ? Combat.useFuzz(seed, i, ticks)
-                                : pistons ? Pistons.fuzz(seed, i, ticks) : minecarts ? Ext.minecartsFuzz(seed, i, ticks) : boats ? Ext.boatsFuzz(seed, i, ticks) : elytra ? Ext.elytraFuzz(seed, i, ticks) : riptide ? Ext.riptideFuzz(seed, i, ticks) : nether ? Ext.netherFuzz(seed, i, ticks) : entities ? EntCases.fuzz(seed, i, ticks) : edges ? Fuzz.edge(seed, i, ticks)
+                                : pistons ? Pistons.fuzz(seed, i, ticks) : mountBoards ? Mounts.boardFuzz(seed, i, ticks) : mounts ? Mounts.fuzz(seed, i, ticks) : minecarts ? Ext.minecartsFuzz(seed, i, ticks) : boats ? Ext.boatsFuzz(seed, i, ticks) : boatSeats ? Ext.boatSeatsFuzz(seed, i, ticks) : elytra ? Ext.elytraFuzz(seed, i, ticks) : riptide ? Ext.riptideFuzz(seed, i, ticks) : nether ? Ext.netherFuzz(seed, i, ticks) : entities ? EntCases.fuzz(seed, i, ticks) : edges ? Fuzz.edge(seed, i, ticks)
                                 : extras ? Fuzz.withExtras(seed, i, ticks, useItem) : Fuzz.one(seed, i, ticks, useItem), sink);
                     }
                 });
@@ -68,7 +71,12 @@ public final class Main {
             case "item-use" -> Io.write(a.path("--out", golden.resolve("item_use.jsonl.gz")), sink -> runAll(Combat.useGolden(), sink));
             case "elytra" -> Io.write(a.path("--out", golden.resolve("elytra.jsonl.gz")), sink -> runAll(Ext.elytraGolden(), sink));
             case "boats" -> Io.write(a.path("--out", golden.resolve("boats.jsonl.gz")), sink -> runAll(Ext.boatsGolden(), sink));
+            case "boat-seats" -> Io.write(a.path("--out", golden.resolve("boats_seat.jsonl.gz")), sink -> runAll(Ext.boatSeatsGolden(), sink));
+            case "dismounts" -> Io.write(a.path("--out", golden.resolve("dismounts.jsonl.gz")), sink -> runAll(Ext.dismounts(), sink));
             case "minecarts" -> Io.write(a.path("--out", golden.resolve("minecarts.jsonl.gz")), sink -> runAll(Ext.minecartsGolden(), sink));
+            case "mounts" -> Io.write(a.path("--out", golden.resolve("mounts.jsonl.gz")), sink -> runAll(Mounts.golden(), sink));
+            case "mount-boards" -> Io.write(a.path("--out", golden.resolve("mounts_board.jsonl.gz")), sink -> runAll(Mounts.boardGolden(), sink));
+            case "mount-dismounts" -> Io.write(a.path("--out", golden.resolve("mounts_dismounts.jsonl.gz")), sink -> runAll(Mounts.dismounts(), sink));
             case "pistons" -> Io.write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
             case "piston-facts" -> Io.write(a.path("--out", golden.resolve("piston_facts.jsonl.gz")), Pistons::facts);
             case "piston-shapes" -> Io.write(a.path("--out", golden.resolve("piston_shapes.jsonl.gz")), Pistons::shapes);
@@ -145,13 +153,17 @@ public final class Main {
                 ghast oracle (Minecraft %s)
                   golden   [--out DIR]                 write the committed golden set
                   scenarios [--out FILE] [--only NAME] run the hand-written scenarios
-                  fuzz [--seed N] [--count N] [--ticks N] [--use-item true] [--palette edges] [--extras true] [--entities true] [--nether true] [--riptide true] [--elytra true] [--boats true] [--minecarts true] [--out FILE(.gz)]
+                  fuzz [--seed N] [--count N] [--ticks N] [--use-item true] [--palette edges] [--extras true] [--entities true] [--nether true] [--riptide true] [--elytra true] [--boats true] [--boat-seats true] [--minecarts true] [--mounts true] [--mount-boards true] [--out FILE(.gz)]
                   entities [--out FILE]                other entities: pushes, entity collisions (cases + golden fuzz)
                   nether [--out FILE]                  the nether dimension type: lava flow push (cases + golden fuzz)
                   riptide [--out FILE]                 riptide tridents in water and rain, the spin (cases + golden fuzz)
                   elytra [--out FILE]                  elytra gliding, firework rockets, the server's flag 7 (cases + golden fuzz)
                   boats [--out FILE]                   riding a boat the client moves (cases + golden fuzz)
+                  boat-seats [--out FILE]              two passengers, boats the client does not move (cases + golden fuzz)
+                  dismounts [--out FILE]               the server's placement after getting off a vehicle, then free ticks
                   minecarts [--out FILE]               sitting in a minecart the server moves (cases + golden fuzz)
+                  mounts [--out FILE]                  riding living mounts: horses, llamas, pigs, striders (cases + golden fuzz)
+                  mount-boards [--out FILE]            boarding a mount the server moved while the client watched it
                   replay --in FILE [--out FILE]        rerun scenarios read from golden-format JSON lines
                   boxes [--out FILE]                   collision shapes of every block state
                   boxes-far [--out FILE]               the same at far positions, absolute
@@ -194,7 +206,12 @@ public final class Main {
         Io.write(dir.resolve("riptide.jsonl.gz"), sink -> runAll(Ext.riptideGolden(), sink));
         Io.write(dir.resolve("elytra.jsonl.gz"), sink -> runAll(Ext.elytraGolden(), sink));
         Io.write(dir.resolve("boats.jsonl.gz"), sink -> runAll(Ext.boatsGolden(), sink));
+        Io.write(dir.resolve("boats_seat.jsonl.gz"), sink -> runAll(Ext.boatSeatsGolden(), sink));
+        Io.write(dir.resolve("dismounts.jsonl.gz"), sink -> runAll(Ext.dismounts(), sink));
         Io.write(dir.resolve("minecarts.jsonl.gz"), sink -> runAll(Ext.minecartsGolden(), sink));
+        Io.write(dir.resolve("mounts.jsonl.gz"), sink -> runAll(Mounts.golden(), sink));
+        Io.write(dir.resolve("mounts_board.jsonl.gz"), sink -> runAll(Mounts.boardGolden(), sink));
+        Io.write(dir.resolve("mounts_dismounts.jsonl.gz"), sink -> runAll(Mounts.dismounts(), sink));
         Io.write(dir.resolve("pistons.jsonl.gz"), sink -> runAll(Pistons.golden(), sink));
         Io.write(dir.resolve("piston_facts.jsonl.gz"), Pistons::facts);
         Io.write(dir.resolve("piston_shapes.jsonl.gz"), Pistons::shapes);
@@ -284,7 +301,12 @@ public final class Main {
         all.addAll(Ext.riptideGolden());
         all.addAll(Ext.elytraGolden());
         all.addAll(Ext.boatsGolden());
+        all.addAll(Ext.boatSeatsGolden());
+        all.addAll(Ext.dismounts());
         all.addAll(Ext.minecartsGolden());
+        all.addAll(Mounts.golden());
+        all.addAll(Mounts.boardGolden());
+        all.addAll(Mounts.dismounts());
         all.addAll(Pistons.golden());
         all.addAll(Combat.attackGolden());
         all.addAll(Combat.useGolden());
@@ -305,7 +327,7 @@ public final class Main {
         System.out.println((clickMismatches == 0 ? "same " : "DIFF ") + "reverse-order rerun of 500 click cases");
         ok &= clickMismatches == 0;
         for (String f : new String[] {"scenarios.jsonl.gz", "fuzz_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz",
-                "fuzz_edges_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz", "entities.jsonl.gz", "nether.jsonl.gz", "riptide.jsonl.gz", "elytra.jsonl.gz", "boats.jsonl.gz", "minecarts.jsonl.gz"}) {
+                "fuzz_edges_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz", "entities.jsonl.gz", "nether.jsonl.gz", "riptide.jsonl.gz", "elytra.jsonl.gz", "boats.jsonl.gz", "boats_seat.jsonl.gz", "dismounts.jsonl.gz", "minecarts.jsonl.gz", "mounts.jsonl.gz", "mounts_board.jsonl.gz", "mounts_dismounts.jsonl.gz"}) {
             Path replayed = base.resolve("replayed-" + f);
             Io.write(replayed, sink -> ScenarioReader.read(a.resolve(f), sc -> run(sc, sink)));
             boolean same = Io.sha256(replayed).equals(Io.sha256(a.resolve(f)));

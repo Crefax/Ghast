@@ -54,7 +54,10 @@ public final class Main {
                 boolean entities = Boolean.parseBoolean(a.str("--entities", "false"));
                 boolean elytra = Boolean.parseBoolean(a.str("--elytra", "false"));
                 boolean boats = Boolean.parseBoolean(a.str("--boats", "false"));
+                boolean boatSeats = Boolean.parseBoolean(a.str("--boat-seats", "false"));
                 boolean minecarts = Boolean.parseBoolean(a.str("--minecarts", "false"));
+                boolean mounts = Boolean.parseBoolean(a.str("--mounts", "false"));
+                boolean mountBoards = Boolean.parseBoolean(a.str("--mount-boards", "false"));
                 boolean pistons = Boolean.parseBoolean(a.str("--pistons", "false"));
                 boolean pistonEntities = Boolean.parseBoolean(a.str("--piston-entities", "false"));
                 boolean attacks = Boolean.parseBoolean(a.str("--attacks", "false"));
@@ -64,14 +67,19 @@ public final class Main {
                 write(out, sink -> {
                     for (int i = 0; i < count; i++) {
                         run(attacks ? Combat.attackFuzz(seed, i, ticks) : uses ? Combat.useFuzz(seed, i, ticks)
-                                : pistonEntities ? PistonEntities.fuzz(seed, i, ticks) : pistons ? Pistons.fuzz(seed, i, ticks) : minecarts ? Boats.cartFuzz(seed, i, ticks) : boats ? Boats.fuzz(seed, i, ticks) : elytra ? Elytra.fuzz(seed, i, ticks) : entities ? EntityCases.fuzz(seed, i, ticks) : edges ? Fuzz.edge(seed, i, ticks)
+                                : pistonEntities ? PistonEntities.fuzz(seed, i, ticks) : pistons ? Pistons.fuzz(seed, i, ticks) : minecarts ? Boats.cartFuzz(seed, i, ticks) : mountBoards ? Mounts.boardFuzz(seed, i, ticks) : mounts ? Mounts.fuzz(seed, i, ticks) : boats ? Boats.fuzz(seed, i, ticks) : boatSeats ? Boats.seatsFuzz(seed, i, ticks) : elytra ? Elytra.fuzz(seed, i, ticks) : entities ? EntityCases.fuzz(seed, i, ticks) : edges ? Fuzz.edge(seed, i, ticks)
                                 : extras ? Fuzz.withExtras(seed, i, ticks, useItem) : Fuzz.one(seed, i, ticks, useItem), sink);
                     }
                 });
             }
             case "elytra" -> write(a.path("--out", golden.resolve("elytra.jsonl.gz")), sink -> runAll(Elytra.golden(), sink));
             case "boats" -> write(a.path("--out", golden.resolve("boats.jsonl.gz")), sink -> runAll(Boats.golden(), sink));
+            case "boat-seats" -> write(a.path("--out", golden.resolve("boats_seat.jsonl.gz")), sink -> runAll(Boats.seatsGolden(), sink));
+            case "dismounts" -> write(a.path("--out", golden.resolve("dismounts.jsonl.gz")), sink -> runAll(Boats.dismounts(), sink));
             case "minecarts" -> write(a.path("--out", golden.resolve("minecarts.jsonl.gz")), sink -> runAll(Boats.cartsGolden(), sink));
+            case "mounts" -> write(a.path("--out", golden.resolve("mounts.jsonl.gz")), sink -> runAll(Mounts.golden(), sink));
+            case "mount-boards" -> write(a.path("--out", golden.resolve("mounts_board.jsonl.gz")), sink -> runAll(Mounts.boardGolden(), sink));
+            case "mount-dismounts" -> write(a.path("--out", golden.resolve("mounts_dismounts.jsonl.gz")), sink -> runAll(Mounts.dismounts(), sink));
             case "attacks" -> write(a.path("--out", golden.resolve("attacks.jsonl.gz")), sink -> runAll(Combat.attackGolden(), sink));
             case "item-use" -> write(a.path("--out", golden.resolve("item_use.jsonl.gz")), sink -> runAll(Combat.useGolden(), sink));
             case "pistons" -> write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
@@ -188,9 +196,15 @@ public final class Main {
                                                        randomized cases (default into cache/%s/fuzz/); --entities: the
                                                        extras case with other entities (EntityCases.fuzz); --elytra: with
                                                        an elytra, flag 7 and rockets (Elytra.fuzz); --boats:
-                                                       riding a boat (Boats.fuzz)
+                                                       riding a boat (Boats.fuzz); --boat-seats: two passengers
+                                                       (Boats.seatsFuzz); --mounts: riding a living
+                                                       mount (Mounts.fuzz); --mount-boards: boarding a
+                                                       mount the server moved (Mounts.boardFuzz)
                   elytra [--out FILE]                  elytra cases: glide requests, flag 7, rockets (cases + golden fuzz)
                   boats [--out FILE]                   riding a boat the client controls (cases + golden fuzz)
+                  boat-seats [--out FILE]              two passengers, boats the client does not move (cases + golden fuzz)
+                  dismounts [--out FILE]               the server's placement after a dismount, then free ticks
+                  mounts [--out FILE]                  riding a horse, llama or pig (cases + golden fuzz)
                   entities [--out FILE] [--only NAME]  the hand-written entity cases (pushes, entity collisions)
                   boxes [--out FILE]                   collision box dump for every block id/meta
                   boxes-far [--out FILE]               the same (alone/settled) at far positions, absolute
@@ -273,7 +287,12 @@ public final class Main {
         write(dir.resolve("entities.jsonl.gz"), Main::entities);
         write(dir.resolve("elytra.jsonl.gz"), sink -> runAll(Elytra.golden(), sink));
         write(dir.resolve("boats.jsonl.gz"), sink -> runAll(Boats.golden(), sink));
+        write(dir.resolve("boats_seat.jsonl.gz"), sink -> runAll(Boats.seatsGolden(), sink));
+        write(dir.resolve("dismounts.jsonl.gz"), sink -> runAll(Boats.dismounts(), sink));
         write(dir.resolve("minecarts.jsonl.gz"), sink -> runAll(Boats.cartsGolden(), sink));
+        write(dir.resolve("mounts.jsonl.gz"), sink -> runAll(Mounts.golden(), sink));
+        write(dir.resolve("mounts_board.jsonl.gz"), sink -> runAll(Mounts.boardGolden(), sink));
+        write(dir.resolve("mounts_dismounts.jsonl.gz"), sink -> runAll(Mounts.dismounts(), sink));
         write(dir.resolve("pistons.jsonl.gz"), sink -> runAll(Pistons.golden(), sink));
         write(dir.resolve("piston_entities.jsonl.gz"), sink -> runAll(PistonEntities.golden(), sink));
         write(dir.resolve("attacks.jsonl.gz"), sink -> runAll(Combat.attackGolden(), sink));
@@ -394,7 +413,12 @@ public final class Main {
         }
         all.addAll(Elytra.golden());
         all.addAll(Boats.golden());
+        all.addAll(Boats.seatsGolden());
+        all.addAll(Boats.dismounts());
         all.addAll(Boats.cartsGolden());
+        all.addAll(Mounts.golden());
+        all.addAll(Mounts.boardGolden());
+        all.addAll(Mounts.dismounts());
         all.addAll(Pistons.golden());
         all.addAll(PistonEntities.golden());
         all.addAll(Combat.attackGolden());
@@ -419,7 +443,7 @@ public final class Main {
 
         // Round trip: the written files, read back as inputs and replayed, reproduce themselves.
         for (String f : new String[] {"scenarios.jsonl.gz", "fuzz_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz",
-                "fuzz_edges_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz", "entities.jsonl.gz", "elytra.jsonl.gz", "boats.jsonl.gz", "minecarts.jsonl.gz"}) {
+                "fuzz_edges_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz", "entities.jsonl.gz", "elytra.jsonl.gz", "boats.jsonl.gz", "boats_seat.jsonl.gz", "dismounts.jsonl.gz", "minecarts.jsonl.gz", "mounts.jsonl.gz", "mounts_board.jsonl.gz", "mounts_dismounts.jsonl.gz"}) {
             Path replayed = base.resolve("replayed-" + f);
             write(replayed, sink -> ScenarioReader.read(a.resolve(f), sc -> run(sc, sink)));
             boolean same = sha256(replayed).equals(sha256(a.resolve(f)));

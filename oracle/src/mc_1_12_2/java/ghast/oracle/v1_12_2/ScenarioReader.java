@@ -106,6 +106,9 @@ final class ScenarioReader {
         sc.walkSpeed = f32(s.get("walk_speed"));
         sc.movementSpeedBase = f64(s.get("movement_speed_base"));
         sc.foodLevel = s.get("food_level").getAsInt();
+        if (s.has("entity_id")) {
+            sc.playerEntityId = s.get("entity_id").getAsInt();
+        }
         if (s.has("speed_modifiers")) {
             for (JsonElement e : s.getAsJsonArray("speed_modifiers")) {
                 sc.speedModifiers.add(new double[] {f64(e.getAsJsonArray().get(0)), e.getAsJsonArray().get(1).getAsInt()});

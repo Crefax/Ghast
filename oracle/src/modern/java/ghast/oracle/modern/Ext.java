@@ -264,6 +264,7 @@ final class Ext {
                 run.level.getWorldBorder().tick();
             }
         });
+        MountsCamel.afterEntities(run);
     }
 
     /** The {@code entities} of a tick record: every other ticking entity in tick order (cases with entities). */
@@ -275,6 +276,10 @@ final class Ext {
         }
         if (run.player.getVehicle() instanceof net.minecraft.world.entity.vehicle.boat.AbstractBoat boat) {
             boat(j.key("vehicle"), boat);
+        } else if (MountsFly.record(j, run)) {
+            // a flying or swimming mount (MountsFly)
+        } else if (Mounts.record(j, run)) {
+            // a living mount (Mounts)
         } else if (run.player.getVehicle() != null) {
             // A vehicle the client does not move (a minecart): where it is after its tick.
             Entity v = run.player.getVehicle();
@@ -333,6 +338,9 @@ final class Ext {
                 .value((Boolean) Reflect.get(c, b, "inputUp")).value((Boolean) Reflect.get(c, b, "inputDown")).endArray();
         j.key("paddle").beginArray().value(b.getPaddleState(0)).value(b.getPaddleState(1)).endArray();
         j.field("interpolating", b.isInterpolating());
+        // The player's seat among the passengers (MountsSeat).
+        Entity me = net.minecraft.client.Minecraft.getInstance().player;
+        j.field("seat", b.getPassengers().indexOf(me)).field("passengers", b.getPassengers().size());
         j.endObject();
     }
 
@@ -349,7 +357,8 @@ final class Ext {
     }
 
     static void apply(Harness.Run run, Scenario.VersionEvent e) {
-        if (HeldDig.apply(run, e) || Pistons.apply(run, e)) {
+        if (HeldDig.apply(run, e) || Pistons.apply(run, e) || Mounts.apply(run, e) || MountsFly.apply(run, e)
+                || MountsWander.apply(run, e)) {
             return;
         }
         if (e instanceof SharedFlags f) {
@@ -519,7 +528,8 @@ final class Ext {
     }
 
     static void event(Json j, Scenario.VersionEvent e) {
-        if (HeldDig.event(j, e) || Pistons.event(j, e)) {
+        if (HeldDig.event(j, e) || Pistons.event(j, e) || Mounts.event(j, e) || MountsFly.event(j, e)
+                || MountsWander.event(j, e)) {
             return;
         }
         if (e instanceof SharedFlags f) {
@@ -612,6 +622,17 @@ final class Ext {
         Scenario.VersionEvent piston = Pistons.read(ev);
         if (piston != null) {
             return piston;
+        }
+        Scenario.VersionEvent mount = Mounts.read(ev);
+        if (mount != null) {
+            return mount;
+        }
+        Scenario.VersionEvent fly = MountsFly.read(ev);
+        if (fly != null) {
+            return fly;
+        }
+        if ("entity_packet".equals(ev.get("type").getAsString())) {
+            return MountsWander.read(ev);
         }
         return switch (ev.get("type").getAsString()) {
             case "shared_flags" -> new SharedFlags(ev.get("set").getAsInt(), ev.get("clear").getAsInt());

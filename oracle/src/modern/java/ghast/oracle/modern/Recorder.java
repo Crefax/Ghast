@@ -381,6 +381,9 @@ final class Recorder {
             j.field("name", "entity_action");
             j.field("action", c.getAction().ordinal());
             j.field("action_name", c.getAction().name().toLowerCase());
+            if (c.getAction() == ServerboundPlayerCommandPacket.Action.START_RIDING_JUMP) {
+                j.field("data", c.getData());
+            }
         } else if (pk instanceof ServerboundPlayerInputPacket in) {
             j.field("name", "player_input");
             input(j, "input", in.input());

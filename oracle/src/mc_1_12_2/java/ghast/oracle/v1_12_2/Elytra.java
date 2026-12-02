@@ -129,7 +129,8 @@ final class Elytra {
     }
 
     static Item item(String name) {
-        Item i = Item.REGISTRY.get(new Identifier(name));
+        // A ghast-client recording names items by their numeric id.
+        Item i = name.chars().allMatch(Character::isDigit) ? Item.byRawId(Integer.parseInt(name)) : Item.REGISTRY.get(new Identifier(name));
         if (i == null) {
             throw new IllegalArgumentException("item " + name);
         }
@@ -285,6 +286,10 @@ final class Elytra {
         com.google.gson.JsonObject x = setup.getAsJsonObject("ext");
         if (x.has("ride")) {
             Boats.readHeader(sc);
+            return;
+        }
+        if (x.has("mount")) {
+            Mounts.readHeader(x, sc);
             return;
         }
         // Keep the setup events Ent read already.

@@ -133,7 +133,10 @@ public final class Main {
             case "selftest" -> selftest();
             case "compare" -> System.exit(Io.compare(Path.of(args[1]), Path.of(args[2])) ? 0 : 1);
             default -> {
-                if (!ExtCases.command(args[0], a, golden)) {
+                if (!ExtCases.command(args[0], a, golden) && !Mounts.command(args[0], a, golden)
+                        && !MountsSteer.command(args[0], a, golden) && !MountsCamel.command(args[0], a, golden) && !MountsFly.command(args[0], a, golden)
+                        && !MountsSeat.command(args[0], a, golden) && !EntityClicks.command(args[0], a, golden)
+                        && !MountsWander.command(args[0], a, golden)) {
                     usage();
                 }
             }
@@ -167,8 +170,12 @@ public final class Main {
                   elytra [--out FILE]                  movement mechanics beyond the plain player (cases + golden fuzz)
                   ext-fuzz --mechanic M [--seed N] [--count N] [--ticks N] [--out FILE]  randomized cases of one mechanic
                   pistons [--out FILE]                 pistons around the player (hand cases + golden fuzz)
+                  mounts [--out FILE]                  living mounts the player rides (hand cases + golden fuzz)
+                  mounts-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized horse cases
                   pistons-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized driven piston cases
                   piston-facts | piston-entities | piston-shapes | moving-shapes [--out FILE]  what the client's pistons read of blocks / entities; moving shapes
+                  entity-clicks [--per-type N] [--table FILE] [--out FILE]  right clicks on entities: the client's answer table + packet cases
+                  entity-clicks-probe                  synched data outside the click table's dims that changes an answer
                   list | selftest | compare DIR_A DIR_B
                 """.formatted(VERSION));
     }
@@ -209,6 +216,12 @@ public final class Main {
         Io.write(dir.resolve("joins.jsonl.gz"), sink -> runAll(Scenarios26.joins(), sink));
         ExtCases.writeGolden(dir);
         Io.write(dir.resolve("pistons.jsonl.gz"), sink -> runAll(Pistons.golden(), sink));
+        Mounts.writeGolden(dir);
+        MountsSteer.writeGolden(dir);
+        MountsCamel.writeGolden(dir);
+        MountsFly.writeGolden(dir);
+        MountsSeat.writeGolden(dir);
+        MountsWander.writeGolden(dir);
         Io.write(dir.resolve("piston_facts.jsonl.gz"), Pistons::facts);
         Io.write(dir.resolve("piston_entities.jsonl.gz"), Pistons::entityFacts);
         Io.write(dir.resolve("piston_shapes.jsonl.gz"), Pistons::shapes);
@@ -234,6 +247,11 @@ public final class Main {
         Io.write(dir.resolve("dig.jsonl.gz"), sink -> dig(1, DigDump.CASES, sink));
         Io.write(dir.resolve("place.jsonl.gz"), sink -> place(1, PlaceDump.CASES, sink));
         Io.write(dir.resolve("raytrace.jsonl.gz"), sink -> SelectionDump.rays(1, SelectionDump.RAY_WORLDS, SelectionDump.RAY_RAYS, sink));
+        try {
+            EntityClicks.writeGolden(dir, new Io.Args(new String[0]));
+        } catch (Exception e) {
+            throw new IOException(e);
+        }
         // Last: it leaves the client's attack state and renderer stubs as its cases set them.
         Io.write(dir.resolve("held_dig.jsonl.gz"), HeldDig::lines);
         Io.bestCompression = false;
@@ -314,6 +332,13 @@ public final class Main {
             all.addAll(ExtCases.golden(m));
         }
         all.addAll(Pistons.golden());
+        all.addAll(Mounts.golden());
+        all.addAll(MountsSteer.golden());
+        all.addAll(MountsCamel.golden());
+        all.addAll(MountsFly.golden());
+        all.addAll(MountsSeat.golden());
+        all.addAll(MountsWander.cases());
+        all.addAll(MountsWander.yawCases());
         List<List<String>> forward = new ArrayList<>();
         for (Scenario sc : all) {
             forward.add(run(sc));
@@ -344,6 +369,7 @@ public final class Main {
             replayFiles.add(m + ".jsonl.gz");
         }
         replayFiles.add("pistons.jsonl.gz");
+        replayFiles.add("mounts.jsonl.gz");
         for (String f : replayFiles) {
             Path replayed = base.resolve("replayed-" + f);
             Io.write(replayed, sink -> ScenarioReader.read(a.resolve(f), sc -> run(sc, sink)));

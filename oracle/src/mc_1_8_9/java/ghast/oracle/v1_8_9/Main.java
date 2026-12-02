@@ -53,6 +53,8 @@ public final class Main {
                 boolean extras = Boolean.parseBoolean(a.str("--extras", "false"));
                 boolean boats = Boolean.parseBoolean(a.str("--boats", "false"));
                 boolean minecarts = Boolean.parseBoolean(a.str("--minecarts", "false"));
+                boolean mounts = Boolean.parseBoolean(a.str("--mounts", "false"));
+                boolean mountBoards = Boolean.parseBoolean(a.str("--mount-boards", "false"));
                 boolean pistons = Boolean.parseBoolean(a.str("--pistons", "false"));
                 boolean attacks = Boolean.parseBoolean(a.str("--attacks", "false"));
                 boolean uses = Boolean.parseBoolean(a.str("--uses", "false"));
@@ -62,13 +64,16 @@ public final class Main {
                 write(out, sink -> {
                     for (int i = 0; i < count; i++) {
                         run(pistonEntities ? PistonEntities.fuzz(seed, i, ticks) : attacks ? Combat.attackFuzz(seed, i, ticks) : uses ? Combat.useFuzz(seed, i, ticks)
-                                : pistons ? Pistons.fuzz(seed, i, ticks) : minecarts ? Boats.cartFuzz(seed, i, ticks) : boats ? Boats.fuzz(seed, i, ticks) : edges ? Fuzz.edge(seed, i, ticks)
+                                : pistons ? Pistons.fuzz(seed, i, ticks) : mountBoards ? Mounts.boardFuzz(seed, i, ticks) : mounts ? Mounts.fuzz(seed, i, ticks) : minecarts ? Boats.cartFuzz(seed, i, ticks) : boats ? Boats.fuzz(seed, i, ticks) : edges ? Fuzz.edge(seed, i, ticks)
                                 : extras ? Fuzz.withExtras(seed, i, ticks, useItem) : Fuzz.one(seed, i, ticks, useItem), sink);
                     }
                 });
             }
             case "boats" -> write(a.path("--out", golden.resolve("boats.jsonl.gz")), sink -> runAll(Boats.golden(), sink));
             case "minecarts" -> write(a.path("--out", golden.resolve("minecarts.jsonl.gz")), sink -> runAll(Boats.cartsGolden(), sink));
+            case "mounts" -> write(a.path("--out", golden.resolve("mounts.jsonl.gz")), sink -> runAll(Mounts.golden(), sink));
+            case "mount-boards" -> write(a.path("--out", golden.resolve("mounts_board.jsonl.gz")), sink -> runAll(Mounts.boardGolden(), sink));
+            case "dismounts" -> write(a.path("--out", golden.resolve("dismounts.jsonl.gz")), sink -> runAll(Mounts.dismounts(), sink));
             case "attacks" -> write(a.path("--out", golden.resolve("attacks.jsonl.gz")), sink -> runAll(Combat.attackGolden(), sink));
             case "item-use" -> write(a.path("--out", golden.resolve("item_use.jsonl.gz")), sink -> runAll(Combat.useGolden(), sink));
             case "pistons" -> write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
@@ -176,6 +181,10 @@ public final class Main {
                                                        randomized cases (default into cache/%s/fuzz/)
                                                        --boats true: riding a boat (Boats.fuzz)
                   boats [--out FILE]                   riding a boat (cases + golden fuzz)
+                  dismounts [--out FILE]               the server's placement after a dismount, then free ticks
+                  mounts [--out FILE]                  riding a horse or a pig the server moves (cases + golden fuzz);
+                                                       fuzz --mounts true: Mounts.fuzz; --mount-boards true:
+                                                       Mounts.boardFuzz (boarding a mount the server moved)
                   attacks [--out FILE]                 attack key, crosshair and the hit's slow-down (cases + golden fuzz);
                                                        fuzz --attacks true: Combat.attackFuzz
                   item-use [--out FILE]                use key: start, slow-down, finish, release, stops (cases + golden fuzz);
@@ -255,6 +264,9 @@ public final class Main {
         write(dir.resolve("air_use.jsonl.gz"), sink -> AirUseDump.cases(1, AirUseDump.CASES, sink));
         write(dir.resolve("boats.jsonl.gz"), sink -> runAll(Boats.golden(), sink));
         write(dir.resolve("minecarts.jsonl.gz"), sink -> runAll(Boats.cartsGolden(), sink));
+        write(dir.resolve("mounts.jsonl.gz"), sink -> runAll(Mounts.golden(), sink));
+        write(dir.resolve("mounts_board.jsonl.gz"), sink -> runAll(Mounts.boardGolden(), sink));
+        write(dir.resolve("dismounts.jsonl.gz"), sink -> runAll(Mounts.dismounts(), sink));
         write(dir.resolve("pistons.jsonl.gz"), sink -> runAll(Pistons.golden(), sink));
         write(dir.resolve("piston_entities.jsonl.gz"), sink -> runAll(PistonEntities.golden(), sink));
         write(dir.resolve("attacks.jsonl.gz"), sink -> runAll(Combat.attackGolden(), sink));
@@ -370,6 +382,9 @@ public final class Main {
         }
         all.addAll(Boats.golden());
         all.addAll(Boats.cartsGolden());
+        all.addAll(Mounts.golden());
+        all.addAll(Mounts.boardGolden());
+        all.addAll(Mounts.dismounts());
         all.addAll(Pistons.golden());
         all.addAll(PistonEntities.golden());
         all.addAll(Combat.attackGolden());
@@ -394,7 +409,7 @@ public final class Main {
 
         // Round trip: the written files, read back as inputs and replayed, reproduce themselves.
         for (String f : new String[] {"scenarios.jsonl.gz", "fuzz_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz",
-                "fuzz_edges_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz", "boats.jsonl.gz", "minecarts.jsonl.gz"}) {
+                "fuzz_edges_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz", "boats.jsonl.gz", "minecarts.jsonl.gz", "mounts.jsonl.gz", "mounts_board.jsonl.gz", "dismounts.jsonl.gz"}) {
             Path replayed = base.resolve("replayed-" + f);
             write(replayed, sink -> ScenarioReader.read(a.resolve(f), sc -> run(sc, sink)));
             boolean same = sha256(replayed).equals(sha256(a.resolve(f)));

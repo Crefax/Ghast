@@ -83,6 +83,9 @@ final class Recorder {
             j.field("pose", sc.pose);
         }
         j.field("food_level", sc.foodLevel);
+        if (sc.playerEntityId != null) {
+            j.field("entity_id", sc.playerEntityId);
+        }
         j.key("effects").beginArray();
         sc.effects.forEach((id, amp) -> j.beginArray().value(id).value(amp).endArray());
         j.endArray();
@@ -281,6 +284,9 @@ final class Recorder {
             j.field("name", "entity_action");
             j.field("action", c.getMode().ordinal());
             j.field("action_name", c.getMode().name().toLowerCase());
+            if (c.getMode() == ClientCommandC2SPacket.Mode.START_RIDING_JUMP) {
+                j.field("jump_boost", c.getMountJumpHeight());
+            }
         } else if (pk instanceof UpdatePlayerAbilitiesC2SPacket a) {
             j.field("name", "abilities").field("flying", a.isFlying());
         } else if (pk instanceof TeleportConfirmC2SPacket t) {
