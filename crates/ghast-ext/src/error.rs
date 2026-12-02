@@ -90,4 +90,18 @@ pub enum Error {
     /// The walker made no progress.
     #[error("stuck")]
     Stuck,
+    /// The entity's type carries no player ([`crate::Bot::mount`]).
+    #[error("entity {0} cannot be ridden")]
+    NotRideable(i32),
+    /// The entity is farther than the interaction reach (3 blocks from the eyes to its box),
+    /// or the crosshair could not be put on it.
+    #[error("entity {0} is out of reach")]
+    EntityOutOfReach(i32),
+    /// The server did not seat the player on the entity after the right clicks (no saddle
+    /// or harness, not tamed, the seats taken, a protected region).
+    #[error("the server did not seat the player on entity {0}")]
+    NotSeated(i32),
+    /// The helper needs the player to ride something.
+    #[error("not riding")]
+    NotRiding,
 }

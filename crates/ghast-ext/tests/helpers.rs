@@ -9,7 +9,7 @@ use std::sync::{Arc, Mutex};
 use ghast_client::inventory::WindowKind;
 use ghast_client::{BlockPos, Face, Interests, SessionEnd, Vec3};
 use ghast_ext::{Error, Event, Ext, WhenDone};
-use support::{BREAD, CHEST, COBBLESTONE, DIAMOND_PICKAXE, DIRT, STONE, Setup};
+use support::{BREAD, CARROT_ON_A_STICK, CHEST, COBBLESTONE, DIAMOND_PICKAXE, DIRT, STONE, Setup};
 
 /// The main task finished without an error.
 fn ok(ext: &Ext) {
@@ -471,4 +471,69 @@ async fn no_attack_on_a_dying_mob() {
         "{:?}",
         log.attacks
     );
+}
+
+/// Riding: `mount` right-clicks the pig until the server seats the player, `vehicle` names
+/// it, `boost` uses the carrot on a stick (an item use: block_place with direction -1, only
+/// with the crosshair off the pig), `dismount` sneaks until the server takes the player off.
+#[tokio::test]
+async fn mount_boost_and_dismount_a_pig() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        assert_eq!(bot.vehicle().await?, None);
+        let r = bot.mount(77).await?;
+        assert_eq!((r.entity_id, r.name, r.controlled), (77, "Pig", false));
+        let again = bot.vehicle().await?.expect("riding");
+        assert_eq!(again.entity_id, 77);
+        assert_eq!(again.seat, Some(0));
+        // A second mount of the same entity returns at once.
+        assert_eq!(bot.mount(77).await?.entity_id, 77);
+        // Looking at the pig a right click would act on it, not use the stick.
+        bot.look(0.0, 89.0).await?;
+        assert_eq!(bot.boost().await, Err(Error::CannotUse));
+        bot.look(0.0, -30.0).await?;
+        bot.boost().await?;
+        // No jump bar on a pig: the keys go up and down, nothing else is sent.
+        assert_eq!(bot.ride_jump(0.5).await?, 0.5);
+        bot.dismount().await?;
+        assert_eq!(bot.vehicle().await?, None);
+        assert_eq!(bot.dismount().await, Ok(()));
+        assert_eq!(bot.boost().await, Err(Error::NotRiding));
+        assert_eq!(bot.ride_jump(1.0).await, Err(Error::NotRiding));
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let mut setup = Setup::flat().item(36, CARROT_ON_A_STICK, 1);
+    setup.pig = Some((77, [8.5, 64.0, 10.0]));
+    let (_, log) = support::run(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.rides, vec![77, -1]);
+    // Two item uses: the boost, and the mount click's own (the fake pig sends no saddle
+    // metadata, so the client's interact does not handle the click and the item use
+    // follows it, as vanilla's does).
+    assert_eq!(
+        log.places.iter().filter(|(_, d)| *d == -1).count(),
+        2,
+        "{:?}",
+        log.places
+    );
+}
+
+/// `mount` refuses entities out of reach and types that carry no player.
+#[tokio::test]
+async fn mount_refuses_far_and_unrideable_entities() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        assert_eq!(bot.mount(77).await, Err(Error::EntityOutOfReach(77)));
+        assert_eq!(bot.mount(78).await, Err(Error::NotRideable(78)));
+        assert_eq!(bot.mount(79).await, Err(Error::NoSuchEntity(79)));
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let mut setup = Setup::flat();
+    setup.pig = Some((77, [8.5, 64.0, 16.5]));
+    setup.zombie = Some((78, [8.5, 64.0, 10.5], 2));
+    let (_, log) = support::run(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert!(log.rides.is_empty());
 }

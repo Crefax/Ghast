@@ -79,6 +79,7 @@ mod goto;
 mod items;
 mod look;
 mod nav;
+mod ride;
 
 pub use actions::DigOptions;
 pub use error::Error;
@@ -90,3 +91,4 @@ pub use find::{Block, BlockMatch, EntityInfo};
 pub use ghast_pathfinder as pathfinder;
 pub use items::{Container, ItemMatch, item_id, item_name};
 pub use look::yaw_pitch;
+pub use ride::Ride;

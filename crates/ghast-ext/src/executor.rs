@@ -688,6 +688,19 @@ impl Bot {
         }
         Ok(())
     }
+
+    /// Like [`Bot::check`] without the teleport check (a helper whose own action makes the
+    /// server teleport the player, e.g. getting off a vehicle).
+    pub(crate) fn check_alive(&self, m: Mark) -> Result<(), Error> {
+        let s = self.lock();
+        if s.closed.is_some() {
+            return Err(Error::Disconnected);
+        }
+        if s.deaths != m.deaths {
+            return Err(Error::Died);
+        }
+        Ok(())
+    }
 }
 
 /// Teleport / death counters at a helper's start.

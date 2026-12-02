@@ -25,6 +25,7 @@ pub const CHEST: u16 = 54 << 4 | 2;
 pub const COBBLESTONE: i16 = 4;
 pub const DIAMOND_PICKAXE: i16 = 278;
 pub const BREAD: i16 = 297;
+pub const CARROT_ON_A_STICK: i16 = 398;
 
 /// A chest's position and its items (slot, id, count).
 pub type Chest = ([i32; 3], Vec<(i16, i16, i8)>);
@@ -44,6 +45,9 @@ pub struct Setup {
     /// A zombie (entity id, position, hits that kill it) spawned after the join: the killing
     /// hit sends its death event, and the body goes one second later (the death animation).
     pub zombie: Option<(i32, [f64; 3], u32)>,
+    /// A pig (entity id, position) spawned after the join: an interact seats the player
+    /// (`attach_entity`), a sneaking `steer_vehicle` takes them off again.
+    pub pig: Option<(i32, [f64; 3])>,
 }
 
 impl Setup {
@@ -62,6 +66,7 @@ impl Setup {
             spawn: [8.5, 64.0, 8.5],
             orbs: Vec::new(),
             zombie: None,
+            pig: None,
         }
     }
 
@@ -98,6 +103,8 @@ pub struct Log {
     pub blocks: HashMap<[i32; 3], u16>,
     /// use_entity attacks: (target, whether the target was already dead).
     pub attacks: Vec<(i32, bool)>,
+    /// Every attach_entity the server sent for the player (vehicle id, -1 = off).
+    pub rides: Vec<i32>,
 }
 
 fn raw<P: ghast_protocol::Packet>(p: &P) -> RawPacket {
@@ -262,6 +269,22 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
         }))
         .await;
     }
+    if let Some((id, [x, y, z])) = setup.pig {
+        c.send(&raw(&cb::SpawnEntityLiving {
+            entity_id: id,
+            r#type: 90,
+            x: (x * 32.0) as i32,
+            y: (y * 32.0) as i32,
+            z: (z * 32.0) as i32,
+            yaw: 0,
+            pitch: 0,
+            head_pitch: 0,
+            velocity: ghast_protocol::v1_8::types::Vec3i16 { x: 0, y: 0, z: 0 },
+            metadata: Vec::new(),
+        }))
+        .await;
+    }
+    let mut riding = false;
     let mut zombie_hits = 0u32;
     let mut zombie_died: Option<std::time::Instant> = None;
     let mut held = 0i16;
@@ -385,6 +408,31 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
                         zombie_died = Some(std::time::Instant::now());
                     }
                 }
+            }
+            Sb::UseEntity(u) if u.mouse == 0 => {
+                if let Some((id, _)) = setup.pig
+                    && id == u.target
+                    && !riding
+                {
+                    riding = true;
+                    log.rides.push(id);
+                    c.send(&raw(&cb::AttachEntity {
+                        entity_id: 42,
+                        vehicle_id: id,
+                        leash: false,
+                    }))
+                    .await;
+                }
+            }
+            Sb::SteerVehicle(v) if riding && v.jump & 2 != 0 => {
+                riding = false;
+                log.rides.push(-1);
+                c.send(&raw(&cb::AttachEntity {
+                    entity_id: 42,
+                    vehicle_id: -1,
+                    leash: false,
+                }))
+                .await;
             }
             Sb::HeldItemSlot(h) => {
                 held = h.slot_id;

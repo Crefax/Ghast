@@ -65,6 +65,10 @@ look and the movement keys at a time.
   `Block` names raw states), `find_entities`, `nearest_entity`, `entity`, `player`.
 - Chat and events: `chat`, `command`, `wait_for_chat`, `wait_for`, `events` (`Event`
   stream), `respawn`, `disconnect`.
+- Riding: `vehicle` (`Ride`: type name, seat, whether the client moves it), `mount` (right
+  click until the server seats the player), `dismount` (sneak until off), `ride_jump` /
+  `dash` (the jump bar: horse family jump, camel and nautilus dash), `boost` (carrot / warped
+  fungus on a stick). Every version; lab-checked under Grim with `lab/mounts.sh`.
 - Moving: `walk_straight_to`, `follow` (straight line), `set_controls`; `goto` / `goto_with`,
   `follow_path` / `follow_path_with` (feature
   `pathfinder`, on by default: ghast-pathfinder's planner and follower, re-exported as
