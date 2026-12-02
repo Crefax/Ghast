@@ -31,6 +31,10 @@ mod replays;
 #[path = "engine_modern_tests_dig.rs"]
 mod held_dig;
 
+#[allow(clippy::duplicate_mod)]
+#[path = "engine_modern_tests_clicks.rs"]
+mod entity_clicks;
+
 /// The idle slime and bed drops of the 26.2 lab (6 – 30 blocks, the bounce tail to its end,
 /// incl. the 20-block drop's sub-threshold landing that sends only `flying(on_ground)`) through
 /// the whole engine: every packet equals the real 26.2 client's.

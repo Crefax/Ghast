@@ -715,6 +715,13 @@ pub(crate) enum InteractEffect {
     Damage,
     /// The last item becomes a milk bucket (a bucket on a cow); a stack of more loses one.
     IntoMilk,
+    /// 26.x: the last item becomes this item (raw id: a filled bucket, a stew); a stack of more
+    /// loses one.
+    #[cfg_attr(
+        not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")),
+        allow(dead_code)
+    )]
+    Into(u16),
 }
 
 /// The client-side result of a right click on an entity (1.8 `doUse`): which interact

@@ -15,6 +15,14 @@
 //!   our entity velocity, abilities) and ghast's own `state` after the step plus
 //!   `ghast_packets`, so a replay diff shows the first tick where vanilla and ghast disagree.
 //!
+//! 26.x riding: the packets of the mounts and boats whose spawn the session saw (`entity_packet`
+//! events with the wire bytes, our entity id swapped with the oracle's), the hands and the game
+//! time; packets from before the first movement step are applied in its tick (noted).
+//! 1.16.5 / 1.12.2 riding: the same for living mounts (horse family, llamas, pigs, striders),
+//! with the hands as `mount_hand` / off-hand `equip` events and our real entity id in the
+//! setup (`entity_id`: where the player ticks among the entities, which orders the pushes);
+//! boats and minecarts are noted.
+//!
 //! Limits: block changes after a column was first seen and explosion pushes are not
 //! representable (`ghast_note` lines). Teleports are written with the
 //! raw values and their `flags` byte (the oracle applies them like the client handler).
@@ -101,6 +109,19 @@ pub(crate) struct Recorder {
     attributes: BTreeMap<&'static str, AttributeEntry>,
     /// Notes already written once.
     noted: Vec<&'static str>,
+    /// 26.x: the vehicles (mounts, boats) whose spawn was recorded: their entity packets are
+    /// recorded as `entity_packet` events.
+    pub(crate) vehicles: Vec<i32>,
+    /// 26.x: the vehicles' events before the setup (applied in the first tick).
+    pre: Vec<String>,
+    /// 1.16.5 / 1.12.2: our entity id, written into the setup (`entity_id`).
+    pub(crate) entity_id: Option<i32>,
+    /// 1.12.2: the item ids in the hands last recorded.
+    pub(crate) hands: Option<[Option<i32>; 2]>,
+    /// The last tick line, held back until the next one (or the end) so the entity tick
+    /// after the step can amend its state ([`Recorder::amend_state`]): `(before, after)` the
+    /// state object.
+    last: Option<(String, String)>,
 }
 
 impl std::fmt::Debug for Recorder {
@@ -134,6 +155,11 @@ impl Recorder {
             state_name: None,
             attributes: BTreeMap::new(),
             noted: Vec::new(),
+            vehicles: Vec::new(),
+            pre: Vec::new(),
+            entity_id: None,
+            hands: None,
+            last: None,
         })
     }
 
@@ -191,6 +217,8 @@ impl Recorder {
         );
         self.ver = Some(Ver::Legacy("1.12.2"));
         self.events.clear();
+        self.legacy_entity_id();
+        self.take_pre();
     }
 
     /// Takes the 26.x setup at the first movement step. `version` is the row's name (`26.1`,
@@ -249,6 +277,25 @@ impl Recorder {
         self.state_name = Some(state_name);
         self.ver = Some(Ver::Modern(version));
         self.events.clear();
+        self.take_pre();
+    }
+
+    /// Our entity id into the setup (`entity_id`), when known.
+    fn legacy_entity_id(&mut self) {
+        if let Some(id) = self.entity_id
+            && self.setup.ends_with('}')
+        {
+            let at = self.setup.len() - 1;
+            self.setup.insert_str(at, &format!(r#","entity_id":{id}"#));
+        }
+    }
+
+    /// The vehicles' packets before the start: applied in the first tick (noted).
+    fn take_pre(&mut self) {
+        if !self.pre.is_empty() {
+            self.events.append(&mut self.pre);
+            self.note("entity packets of vehicles from before the first movement step: applied in its tick");
+        }
     }
 
     /// A 26.x attribute packet entry: kept for the setup before it, an `attribute` event after.
@@ -329,6 +376,8 @@ impl Recorder {
         );
         self.ver = Some(Ver::V1_16);
         self.events.clear();
+        self.legacy_entity_id();
+        self.take_pre();
     }
 
     /// Snapshots the loaded columns within 3 chunks of `pos` not seen before. `block`
@@ -456,9 +505,85 @@ impl Recorder {
         }
     }
 
+    /// A clientbound entity packet of a vehicle as its name and wire body (the harness's
+    /// `entity_packet` event: the oracle decodes and handles the same bytes; 26.x: the vanilla
+    /// packet name, 1.16.5 / 1.12.2: minecraft-data's). The body's entity ids are the oracle's
+    /// (ours is 1).
+    pub(crate) fn entity_packet(&mut self, name: &str, body: &[u8]) {
+        use std::fmt::Write as _;
+        let mut hex = String::with_capacity(body.len() * 2);
+        for b in body {
+            let _ = write!(hex, "{b:02x}");
+        }
+        self.vehicle_event(format!(
+            r#"{{"type":"entity_packet","packet":"{name}","hex":"{hex}"}}"#
+        ));
+    }
+
+    /// 26.x: the items in the main hand and the off hand (`hand` and off-hand `equipment`
+    /// events; registry names without the namespace, `None`: empty).
+    pub(crate) fn hands(&mut self, main: Option<&str>, off: Option<&str>) {
+        let item = |i: Option<&str>| i.map_or_else(|| "null".to_owned(), |n| format!("\"{n}\""));
+        self.vehicle_event(format!(r#"{{"type":"hand","item":{}}}"#, item(main)));
+        self.vehicle_event(format!(
+            r#"{{"type":"equipment","slot":"offhand","item":{}}}"#,
+            item(off)
+        ));
+    }
+
+    /// 1.16.5 / 1.12.2: the items in the main hand and the off hand (`equip` events of our
+    /// entity: the client puts the main hand into the selected hotbar slot); 1.16.5: registry
+    /// names without the namespace, 1.12.2: numeric item ids; `None`: empty.
+    pub(crate) fn hands_legacy(&mut self, main: Option<&str>, off: Option<&str>) {
+        for (slot, i) in [("mainhand", main), ("offhand", off)] {
+            let item = i.map_or_else(String::new, |n| format!(r#","item":"{n}""#));
+            self.vehicle_event(format!(
+                r#"{{"type":"equip","slot":"{slot}"{item},"damage":0}}"#
+            ));
+        }
+    }
+
+    /// 1.16.5 / 1.12.2: the client's answer to the server's `vehicle_move` just recorded (sent at
+    /// once, with the teleport replies: `ghast_reply` of that event).
+    pub(crate) fn vehicle_reply(&mut self, pos: [f64; 3], yaw: f32, pitch: f32, on_ground: bool) {
+        let list = if self.started() {
+            &mut self.events
+        } else {
+            &mut self.pre
+        };
+        if let Some(e) = list.last_mut()
+            && e.contains(r#""packet":"vehicle_move""#)
+            && e.ends_with('}')
+        {
+            let at = e.len() - 1;
+            e.insert_str(
+                at,
+                &format!(
+                    r#","ghast_reply":["MoveVehicle {{ pos: [{:?}, {:?}, {:?}], yaw: {yaw:?}, pitch: {pitch:?}, on_ground: {on_ground} }}"]"#,
+                    pos[0], pos[1], pos[2]
+                ),
+            );
+        }
+    }
+
+    /// 26.x: the server's game time (`set_time`; a camel's pose changes are timed by it).
+    pub(crate) fn game_time(&mut self, time: i64) {
+        self.vehicle_event(format!(r#"{{"type":"game_time","time":{time}}}"#));
+    }
+
+    /// A vehicle event: into this tick's events, or kept for the first tick before the setup.
+    fn vehicle_event(&mut self, e: String) {
+        if self.started() {
+            self.events.push(e);
+        } else if self.pre.len() < 4096 {
+            self.pre.push(e);
+        }
+    }
+
     /// Something the format cannot express.
     pub(crate) fn note(&mut self, what: &str) {
         if self.started() {
+            self.flush_last();
             let _ = writeln!(
                 self.lines,
                 r#"{{"type":"ghast_note","before_t":{},"note":"{what}"}}"#,
@@ -504,15 +629,34 @@ impl Recorder {
             .iter()
             .map(|p| format!("\"{p:?}\""))
             .collect();
-        let _ = writeln!(
-            self.lines,
-            r#"{{"type":"tick","t":{},"input":{{"keys":"{}","yaw":{},"pitch":{}{events}}},"state":{state},"ghast_packets":[{}]}}"#,
-            self.t,
-            keys.join(","),
-            f32p(input.yaw),
-            f32p(input.pitch),
-            pk.join(","),
-        );
+        self.flush_last();
+        self.last = Some((
+            format!(
+                r#"{{"type":"tick","t":{},"input":{{"keys":"{}","yaw":{},"pitch":{}{events}}},"state":{state}"#,
+                self.t,
+                keys.join(","),
+                f32p(input.yaw),
+                f32p(input.pitch),
+            ),
+            format!(r#","ghast_packets":[{}]}}"#, pk.join(",")),
+        ));
+    }
+
+    /// The player's state of the last tick line after the entity tick that followed its step
+    /// (the pushes of the entities that tick after the player: vanilla's tick record is the
+    /// state after the whole world tick).
+    pub(crate) fn amend_state(&mut self, state: &str) {
+        if let Some((head, tail)) = self.last.take()
+            && let Some(at) = head.rfind(r#","state":"#)
+        {
+            self.last = Some((format!(r#"{},"state":{state}"#, &head[..at]), tail));
+        }
+    }
+
+    fn flush_last(&mut self) {
+        if let Some((head, tail)) = self.last.take() {
+            let _ = writeln!(self.lines, "{head}{tail}");
+        }
     }
 
     /// Writes the file (header + tick lines). Called when the session ends.
@@ -581,6 +725,7 @@ impl Recorder {
                 self.setup,
                 self.t
             )?;
+            self.flush_last();
             self.lines.flush()?;
             std::io::copy(&mut std::fs::File::open(&self.part)?, &mut out)?;
             out.flush()
@@ -708,4 +853,46 @@ pub(crate) fn state_modern(p: &ghast_physics::modern::PlayerState) -> String {
         p.swimming,
         p.touching_water,
     )
+}
+
+/// 1.16.5 / 1.12.2 recordings: the body of an entity packet of a recorded vehicle, or `None`
+/// when it concerns none (the ids stay ours: the setup carries our entity id). Every packet
+/// starts with the entity id except `set_passengers` (the vehicle, then a list) and `destroy`
+/// (a list); a spawn for which `spawns_vehicle` holds records that entity from now on, a destroy
+/// forgets it.
+pub(crate) fn vehicle_packet_body(
+    raw: &ghast_protocol::RawPacket,
+    set_passengers: i32,
+    destroy: i32,
+    vehicles: &mut Vec<i32>,
+    spawns_vehicle: impl FnOnce(i32) -> bool,
+) -> Option<Vec<u8>> {
+    let mut rd = ghast_protocol::Reader::new(&raw.body);
+    if raw.id == set_passengers || raw.id == destroy {
+        let head = if raw.id == set_passengers {
+            Some(rd.read_varint().ok()?)
+        } else {
+            None
+        };
+        let n = rd.read_varint().ok()?;
+        let mut ids = Vec::new();
+        for _ in 0..n.clamp(0, 1024) {
+            ids.push(rd.read_varint().ok()?);
+        }
+        match head {
+            Some(v) if !vehicles.contains(&v) => return None,
+            Some(_) => {}
+            None if !ids.iter().any(|i| vehicles.contains(i)) => return None,
+            None => vehicles.retain(|v| !ids.contains(v)),
+        }
+    } else {
+        let id = rd.read_varint().ok()?;
+        if !vehicles.contains(&id) {
+            if !spawns_vehicle(id) {
+                return None;
+            }
+            vehicles.push(id);
+        }
+    }
+    Some(raw.body.to_vec())
 }

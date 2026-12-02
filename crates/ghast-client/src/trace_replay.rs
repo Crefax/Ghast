@@ -465,9 +465,11 @@ fn engine_text(o: &Outbound) -> Option<String> {
                 A::StartSprinting => "START_SPRINTING",
                 A::StopSprinting => "STOP_SPRINTING",
                 A::StartFallFlying => "START_FALL_FLYING",
+                A::StopRidingJump => "STOP_RIDING_JUMP",
             };
             format!("C0B {a}")
         }
+        Outbound::RidingJump { .. } => "C0B RIDING_JUMP".to_owned(),
         Outbound::Abilities { flags, .. } => format!("C13 flying={}", flags & 2 != 0),
         Outbound::HeldSlot(s) => format!("C09 {s}"),
         Outbound::Swing => "C0A".to_owned(),

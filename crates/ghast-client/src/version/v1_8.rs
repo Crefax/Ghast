@@ -431,8 +431,8 @@ impl ClientVersion for V1_8 {
                     EntityAction::StopSneaking => sb::EntityActionActionId::STOP_SNEAKING,
                     EntityAction::StartSprinting => sb::EntityActionActionId::START_SPRINTING,
                     EntityAction::StopSprinting => sb::EntityActionActionId::STOP_SPRINTING,
-                    // Only the 26.1 elytra start sends it.
-                    EntityAction::StartFallFlying => return Ok(()),
+                    // Only the 26.1 elytra start sends it; 1.8 has no stop of a riding jump.
+                    EntityAction::StartFallFlying | EntityAction::StopRidingJump => return Ok(()),
                 };
                 enc.write_packet(&sb::EntityAction {
                     entity_id: *entity_id,
@@ -440,6 +440,14 @@ impl ClientVersion for V1_8 {
                     jump_boost: 0,
                 })
             }
+            Outbound::RidingJump {
+                entity_id,
+                strength,
+            } => enc.write_packet(&sb::EntityAction {
+                entity_id: *entity_id,
+                action_id: sb::EntityActionActionId::START_RIDING_JUMP,
+                jump_boost: *strength,
+            }),
             Outbound::Chat(text) => enc.write_packet(&sb::Chat {
                 message: ByteString::from(truncate_utf16(text, Self::CHAT_LIMIT)),
             }),

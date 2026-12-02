@@ -1255,6 +1255,35 @@ fn predict_use_effects(c: &mut Core, first: usize) {
     }
 }
 
+/// The client-side answer per hand to a right click on the entity `id`
+/// ([`crate::interact::outcome`]). Out of line: it runs only on a tick that clicks an entity,
+/// and inlined it makes the plain tick slower.
+#[cold]
+#[inline(never)]
+fn entity_click(
+    c: &Core,
+    ents: &ghast_entity::Entities,
+    id: i32,
+) -> [(hands::Interact, hands::InteractEffect); 2] {
+    let item = |s: Option<&ghast_inventory::Stack>| {
+        s.and_then(|s| Some((u16::try_from(s.id()).ok()?, s.damage())))
+    };
+    let inv_v = c.opts.inventory;
+    let named =
+        |s: Option<&ghast_inventory::Stack>| s.is_some_and(|s| s.custom_name(inv_v).is_some());
+    crate::interact::outcome(
+        ents,
+        c.opts.caps.protocol,
+        id,
+        &c.opts.name,
+        c.game_mode == GameMode::Spectator,
+        c.pose.sneaking,
+        c.game_mode == GameMode::Creative,
+        [item(c.inv.held()), item(c.inv.offhand())],
+        [named(c.inv.held()), named(c.inv.offhand())],
+    )
+}
+
 /// An entity click's change of the clicking hand's stack (no packet).
 #[cold]
 #[inline(never)]
@@ -1276,6 +1305,9 @@ fn interact_effect(c: &mut Core, off_hand: bool, fx: hands::InteractEffect) {
             if let Some(milk) = milk_bucket(c.opts.caps.data) {
                 c.inv.finish_into(off_hand, milk);
             }
+        }
+        Fx::Into(item) => {
+            c.inv.finish_into(off_hand, i32::from(item));
         }
     }
 }
@@ -1649,6 +1681,12 @@ impl<S: Sim> Engine<S> {
         &mut self.core.inv
     }
 
+    /// An inventory packet was applied: the sim takes the hands now when it reads them at
+    /// packet time (`Sim::hands_at_packet`).
+    pub(crate) fn hands_changed(&mut self) {
+        self.sim.hands_at_packet(&self.core.inv);
+    }
+
     /// 1.8 – 1.16.5: the inventory has just opened the mount screen of entity `entity_id`; its
     /// slot rules are read off the tracked entity when the sim can (a behaviour's
     /// `TickContext::set_mount_rules` later still wins).
@@ -2019,6 +2057,8 @@ impl<S: Sim> Engine<S> {
                         c.attack_speed = modern_attribute_value(a);
                     }
                     sim.attributes(&attributes);
+                } else {
+                    sim.entity_attributes(entity_id, &attributes);
                 }
             }
             Inbound::Ping(id) => c.out.push(Outbound::Pong(id)),
@@ -2381,18 +2421,7 @@ impl<S: Sim> Engine<S> {
                     && let Some(h) = &mut e
                     && let Some(ents) = sim.entities()
                 {
-                    let id = |s: Option<&ghast_inventory::Stack>| {
-                        s.and_then(|s| Some((u16::try_from(s.id()).ok()?, s.damage())))
-                    };
-                    h.interact = crate::interact::outcome(
-                        ents,
-                        c.opts.caps.protocol,
-                        h.id,
-                        c.game_mode == GameMode::Spectator,
-                        c.pose.sneaking,
-                        c.game_mode == GameMode::Creative,
-                        [id(c.inv.held()), id(c.inv.offhand())],
-                    );
+                    h.interact = entity_click(c, ents, h.id);
                 }
                 (b, e)
             } else {
@@ -2558,6 +2587,7 @@ impl<S: Sim> Engine<S> {
             }
         }
         let using = c.hands.using_item();
+        self.sim.hand_items(&mut c.inv);
         self.sim
             .step(&mut c.pose, controls, using, c.entity_id, &mut c.out);
         if c.opts.caps.pick_head_yaw {
@@ -4194,6 +4224,22 @@ impl TickContext<'_> {
     /// names the player, e.g. after a right click on the boat with the crosshair on it; the
     /// client then moves the boat with the movement keys). Leave it with the sneak key (on
     /// 1.12.2 and 1.8.9 the server takes the player off). `None` when not riding.
+    ///
+    /// Living mounts (horse family, pig, strider, camel, happy ghast, nautilus, llama) and
+    /// minecarts are reported the same way, with [`crate::common::Vehicle::controlled`] telling
+    /// whether the client moves it from the keys. Everything riding needs is the normal
+    /// controls: board with a right click on the entity ([`TickContext::set_buttons`] with the
+    /// crosshair on it, [`TickContext::target_entity`]); steer with the movement keys and the
+    /// look; sprint with the sprint key (a camel); the jump key held and released charges and
+    /// releases the jump bar (horse family jump, camel / nautilus dash: one tenth per held
+    /// tick after the press, full after 10; the client sends the riding jump on the release);
+    /// the right button with a carrot / warped fungus on a stick is the boost (an item use);
+    /// sneak gets off (1.8.9, 1.12.2, 26.x: the sneak reaches the server in the steer / input
+    /// packet and the server takes the player off; 1.16.5: the client also gets off by itself
+    /// a tick later). The vehicle's type and the player's seat are in the tracker
+    /// ([`TickContext::entities`]: the entity's type, its `passengers()` list, index 0
+    /// steers). ghast-ext wraps these as `Bot::mount`, `Bot::dismount`, `Bot::ride_jump` and
+    /// `Bot::boost`.
     #[must_use]
     pub fn vehicle(&self) -> Option<crate::common::Vehicle> {
         self.world.vehicle()
@@ -4686,6 +4732,17 @@ mod tests_record;
 #[path = "engine_tests_1_12.rs"]
 mod tests_1_12;
 
+/// The engine replay of the 1.12.2 living mount goldens (`engine_tests_mounts_1_12.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "engine_tests_mounts_1_12.rs"]
+mod tests_mounts_1_12;
+
 /// The engine replay of the 1.8.9 boat goldens (`engine_tests_1_8.rs`).
 #[cfg(all(
     test,
@@ -4696,6 +4753,17 @@ mod tests_1_12;
 ))]
 #[path = "engine_tests_1_8.rs"]
 mod tests_1_8;
+
+/// The engine replay of the 1.8.9 living mount goldens (`engine_tests_mounts_1_8.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "engine_tests_mounts_1_8.rs"]
+mod tests_mounts_1_8;
 
 /// The engine replay of the 1.16.5 entity goldens (`engine_tests_1_16_5.rs`).
 #[cfg(all(
@@ -4835,7 +4903,7 @@ mod tests {
                 Outbound::Chat(_) => "chat",
                 Outbound::HeldSlot(_) => "held_slot",
                 Outbound::Swing => "swing",
-                Outbound::EntityAction { .. } => "entity_action",
+                Outbound::EntityAction { .. } | Outbound::RidingJump { .. } => "entity_action",
                 Outbound::KeepAlive(_) => "keep_alive",
                 Outbound::Transaction { .. } => "transaction",
                 Outbound::TeleportConfirm(_) | Outbound::TeleportConfirmPose { .. } => {

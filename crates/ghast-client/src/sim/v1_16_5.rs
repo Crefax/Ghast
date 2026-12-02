@@ -54,6 +54,11 @@ pub(crate) struct Sim16 {
     reply: Option<Outbound>,
     /// The boat the player left (see [`Parked16`]).
     parked: Option<Parked16>,
+    /// The boat the player left last (see [`LeftBoat16`]).
+    left_boat: Option<Box<LeftBoat16>>,
+    /// Living mounts: the item ids in our hands and the attributes the server sent for the
+    /// mount types around (see [`Mounts16`]).
+    mounts: Box<Mounts16>,
     /// The flags byte (entity data index 0) the server last sent for our entity.
     server_flags: Option<u8>,
     /// The absorption the server last sent for our entity (player entity data; 0 before any).
@@ -90,15 +95,33 @@ struct Parked16 {
     tracked: Option<[f64; 3]>,
 }
 
+/// `park` from inside a tick (the tick count advances at its end) or between ticks.
+const PARK_IN_TICK: i64 = 1;
+const PARK_BETWEEN_TICKS: i64 = 0;
+
+/// The boat the player last left, as it was then: a boat the client does not move keeps its
+/// turn (`yawVelocity`, never decayed) and paddle flags; boarded again before it ticked, it is
+/// exactly this.
+#[derive(Debug)]
+struct LeftBoat16 {
+    id: i32,
+    /// The client tick count (the sim's `piston_time`) of the next tick after it left.
+    tick: i64,
+    boat: ghast_physics::v1_16_5::Boat,
+}
+
 /// The client position and box of entity `id`: the tracker's, or where a parked boat is.
 fn view(
     t: &ghast_entity::v1_16_5::Tracker,
     parked: Option<Parked16>,
     id: i32,
 ) -> (Option<[f64; 3]>, Option<[f64; 6]>) {
+    // The client view holds where we left it (see `Tracker::client_vehicle_moved`) until an
+    // interpolation step re-centres its box.
     if let Some(k) = parked
         && k.id == id
         && t.client_position(id) == k.tracked
+        && (k.tracked.is_none() || t.client_box(id) == Some(k.bb))
     {
         return (Some(k.pos), Some(k.bb));
     }
@@ -110,6 +133,144 @@ fn view(
 struct Cart16 {
     id: i32,
     cart: ghast_physics::v1_16_5::Minecart,
+}
+
+/// What riding a living mount reads beyond the tracker: the item ids in our hands (a pig or
+/// strider follows a rider holding its stick) and, per entity of a mount type, the movement
+/// speed and horse jump strength attributes of its last attributes packet.
+#[derive(Debug, Default)]
+struct Mounts16 {
+    hands: [Option<i32>; 2],
+    seen: Vec<MountSeen16>,
+    /// The mount we got off by sneaking (it still lists us until the server says otherwise).
+    left: Option<i32>,
+}
+
+/// What the server sent for an entity of a mount type: its movement speed and horse jump
+/// strength attributes, its saddle and its boost time (entity data); and, from its spawn packet
+/// on, the mob as the client watches it (`shadow`, see [`ghast_physics::v1_16_5::Mount::watched`]):
+/// what the player boards.
+#[derive(Debug, Clone, Copy)]
+struct MountSeen16 {
+    id: i32,
+    speed: f64,
+    jump: f64,
+    saddled: bool,
+    boost: Option<i32>,
+    /// `None`: its spawn was not seen, or another entity rides it (not modelled).
+    shadow: Option<ghast_physics::v1_16_5::Mount>,
+}
+
+impl Mounts16 {
+    /// A hand holds the stick that steers `kind`.
+    fn holds_stick(&self, kind: ghast_physics::v1_16_5::MountKind) -> bool {
+        use ghast_physics::v1_16_5::MountKind;
+        let stick = match kind {
+            MountKind::Pig => "carrot_on_a_stick",
+            MountKind::Strider => "warped_fungus_on_a_stick",
+            _ => return false,
+        };
+        self.hands.iter().flatten().any(|&id| {
+            u16::try_from(id)
+                .ok()
+                .and_then(ghast_data::v1_16_5::Item::from_id)
+                .is_some_and(|i| i.info().name == stick)
+        })
+    }
+}
+
+/// One client tick of every mount the client watches (`tick_watched`), where the client world
+/// ticks it (a loaded column); one another entity rides is no longer modelled.
+#[cold]
+#[inline(never)]
+fn tick_watched_mounts(
+    mounts: &mut Mounts16,
+    t: &ghast_entity::v1_16_5::Tracker,
+    w: &ghast_world::v1_16_5::World,
+    ultrawarm: bool,
+    vehicle: Option<i32>,
+) {
+    let me = t.self_id();
+    for s in &mut mounts.seen {
+        if s.shadow.is_none() || vehicle == Some(s.id) {
+            continue;
+        }
+        let Some(e) = t.get(s.id) else {
+            continue;
+        };
+        if e.vehicle().is_some() || e.passengers().iter().any(|&p| Some(p) != me) {
+            s.shadow = None;
+            continue;
+        }
+        if !t.client_ticks(e, |x, z| w.is_column_loaded(x, z)) {
+            continue;
+        }
+        if let Some(m) = s.shadow.as_mut() {
+            ghast_physics::v1_16_5::tick_watched(m, w, ultrawarm);
+        }
+    }
+}
+
+/// A watched mount that pushed the player (`rank`: its tick-order key in the push lists) takes
+/// the opposite push itself.
+#[cold]
+#[inline(never)]
+fn watched_mount_pushed(
+    mounts: &mut Mounts16,
+    t: &ghast_entity::v1_16_5::Tracker,
+    rank: u32,
+    player: [f64; 2],
+) {
+    for s in &mut mounts.seen {
+        if t.client_tick_rank(s.id).map(|r| r.saturating_mul(4)) == Some(rank)
+            && let Some(m) = s.shadow.as_mut()
+        {
+            m.pushed_player(player);
+            return;
+        }
+    }
+}
+
+/// The tracker's client view of the mount we ride is ours: its position, box and ground flag; a
+/// mount the client moves also drops its interpolation and is its own tracked position every
+/// tick (`LivingEntity.tickMovement`), what the server's moves start from once it no longer is.
+#[cold]
+#[inline(never)]
+fn mount_view(t: &mut ghast_entity::v1_16_5::Tracker, id: i32, m: &ghast_physics::v1_16_5::Mount) {
+    let b = m.bb;
+    let bb = [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z];
+    if m.controlled() {
+        t.client_vehicle_moved(id, m.pos, bb, m.yaw, m.tracked);
+    }
+    t.client_pushed(id, m.pos, bb, m.on_ground);
+}
+
+/// We left the living mount we rode (`ride` is then empty): the client watches it again from
+/// where it is.
+fn unmount(ride: &mut Option<Box<Ride16>>, mounts: &mut Mounts16) {
+    if let Some(r) = ride.take() {
+        match *r {
+            Ride16::Mount(Mount16 { id, mut mount }) => {
+                mount.leave();
+                if let Some(s) = mounts.seen.iter_mut().find(|a| a.id == id) {
+                    s.shadow = Some(mount);
+                }
+            }
+            other => *ride = Some(Box::new(other)),
+        }
+    }
+}
+
+/// The living mount the player rides: its entity id and its client-side state.
+#[derive(Debug)]
+struct Mount16 {
+    id: i32,
+    mount: ghast_physics::v1_16_5::Mount,
+}
+
+/// The mount type of a tracked entity.
+fn mount_kind(e: &ghast_entity::Entity) -> Option<ghast_physics::v1_16_5::MountKind> {
+    ghast_physics::v1_16_5::MountKind::from_name(ghast_entity::v1_16_5::info(e.entity_type())?.name)
 }
 
 /// The boat the player rides: its entity id and its client-side state.
@@ -125,6 +286,7 @@ struct BoatRide16 {
 enum Ride16 {
     Boat(BoatRide16),
     Cart(Cart16),
+    Mount(Mount16),
 }
 
 impl Ride16 {
@@ -132,6 +294,7 @@ impl Ride16 {
         match self {
             Ride16::Boat(r) => r.id,
             Ride16::Cart(c) => c.id,
+            Ride16::Mount(m) => m.id,
         }
     }
 }
@@ -139,6 +302,13 @@ impl Ride16 {
 fn boat_mut(r: &mut Option<Box<Ride16>>) -> Option<&mut BoatRide16> {
     match r.as_deref_mut() {
         Some(Ride16::Boat(b)) => Some(b),
+        _ => None,
+    }
+}
+
+fn mount_mut(r: &mut Option<Box<Ride16>>) -> Option<&mut Mount16> {
+    match r.as_deref_mut() {
+        Some(Ride16::Mount(m)) => Some(m),
         _ => None,
     }
 }
@@ -332,6 +502,14 @@ struct Around16 {
     ticked: bool,
     /// What the riptide spin can touch this tick.
     others: Vec<ghast_physics::v1_16_5::OtherEntity>,
+    /// Pushing entities that ride a vehicle, as the client view held them before this tick
+    /// (id, vehicle, position, box): they push from there when their vehicle ticks.
+    riders: Vec<(i32, i32, [f64; 3], [f64; 6])>,
+    /// Empty boats that tick after the player and may push it: they take the opposite push.
+    empty_boats_after: Vec<ghast_physics::v1_16_5::Pusher>,
+    /// The empty boats whose last tick pushed the player: their position and the velocity
+    /// they took (read when the player boards one before its next tick).
+    boat_pushes: Vec<([f64; 3], [f64; 2])>,
 }
 
 /// Per entity type: the player collides with it.
@@ -340,6 +518,96 @@ const COLLIDES: u8 = 1;
 const PUSH_LIVING: u8 = 2;
 /// Per entity type: its tick pushes the player like a boat.
 const PUSH_BOAT: u8 = 4;
+
+/// An empty boat near the player: when its tick pushes the player it takes the opposite push
+/// (kept in [`Around16::boat_pushes`]). `now`: it ticks before the player, or the player has
+/// ticked already; else it is kept for after the player's tick.
+#[cold]
+#[inline(never)]
+fn empty_boat(
+    a: &mut Around16,
+    pusher: &ghast_physics::v1_16_5::Pusher,
+    now: bool,
+    p: &ghast_physics::v1_16_5::PlayerState,
+    filed: [f64; 3],
+    world: &ghast_world::v1_16_5::World,
+) {
+    if !now {
+        a.empty_boats_after.push(*pusher);
+        return;
+    }
+    if let Some(dv) =
+        ghast_physics::v1_16_5::boat_push_from_player(pusher.pos, &pusher.bb, p, filed, world)
+    {
+        a.boat_pushes.push((pusher.pos, dv));
+    }
+}
+
+/// The pushes of entities that ride a vehicle the bot is not in (`tickPassenger`: right after
+/// their vehicle's tick, in seat order, from where they sat before their tick). `p_bb` / `at` /
+/// `m` as for the other pushers.
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn rider_pushes(
+    t: &ghast_entity::v1_16_5::Tracker,
+    a: &mut Around16,
+    p_bb: &ghast_physics::math::Aabb,
+    at: &ghast_physics::math::Aabb,
+    m: [f64; 3],
+    entity_push: bool,
+    teams: Option<&crate::sim::teams::Teams>,
+    own: &str,
+    loaded: &impl Fn(i32, i32) -> bool,
+) {
+    if !entity_push {
+        return;
+    }
+    let me = t.self_id();
+    for &(id, v, pos, b) in &a.riders {
+        let Some(ve) = t.get(v) else { continue };
+        // Not in the same vehicle (isConnectedThroughVehicle), and the vehicle ticks.
+        if me.is_some_and(|me| ve.passengers().contains(&me)) || !t.client_ticks(ve, loaded) {
+            continue;
+        }
+        let Some(e) = t.get(id) else { continue };
+        if t.is_spectator(e) || !t.client_alive(id) {
+            continue;
+        }
+        let before = t.ticks_before_self(v);
+        let (margin, from) = if before { ([0.25; 3], p_bb) } else { (m, at) };
+        if !near(&b, from, margin) {
+            continue;
+        }
+        if let Some(teams) = teams {
+            let mut buf = [0u8; 36];
+            let name = match t.scoreboard_name(e) {
+                Some(n) => n,
+                None => e.uuid().hyphenated().encode_lower(&mut buf),
+            };
+            if !teams.may_push(name, own) {
+                continue;
+            }
+        }
+        let kind = if entity_bits(e) & PUSH_BOAT != 0 {
+            ghast_physics::v1_16_5::PushKind::Boat
+        } else {
+            ghast_physics::v1_16_5::PushKind::Living
+        };
+        let seat = ve.passengers().iter().position(|&x| x == id).unwrap_or(0);
+        let rank = t
+            .client_tick_rank(v)
+            .unwrap_or(u32::MAX)
+            .saturating_mul(4)
+            .saturating_add(1 + seat.min(2) as u32);
+        let pusher = ghast_physics::v1_16_5::Pusher::new(pos, aabb(b), kind);
+        if before {
+            a.before.push((rank, pusher));
+        } else {
+            a.after.push((rank, pusher));
+        }
+    }
+}
 
 /// [`COLLIDES`] / [`PUSH_LIVING`] / [`PUSH_BOAT`] of a 1.16.5 entity (players push).
 /// The 1.16.5 registry name of an entity's type (players: `"player"`).
@@ -473,6 +741,8 @@ impl Sim16 {
             ride: None,
             reply: None,
             parked: None,
+            left_boat: None,
+            mounts: Box::default(),
             server_flags: None,
             absorption: 0.0,
             living_flags: None,
@@ -565,7 +835,13 @@ impl Sim16 {
             for e in t.iter() {
                 let living = matches!(e.entity_type(), ghast_entity::EntityType::Player)
                     || e.class() == ghast_entity::EntityClass::Mob;
-                if !living || Some(e.id()) == me || t.is_spectator(e) || !t.client_alive(e.id()) {
+                // Not its own passengers (isConnectedThroughVehicle).
+                if !living
+                    || Some(e.id()) == me
+                    || e.vehicle() == Some(r.id)
+                    || t.is_spectator(e)
+                    || !t.client_alive(e.id())
+                {
                     continue;
                 }
                 if let Some(b) = t.client_box(e.id()) {
@@ -576,6 +852,7 @@ impl Sim16 {
         let around = ghast_physics::v1_16_5::Surroundings::new()
             .with_entities(&self.around.boxes)
             .with_others(&self.around.others);
+        let drove = r.boat.controlled();
         let still = ghast_physics::v1_16_5::tick_boat(
             &mut self.player,
             &mut self.ext,
@@ -587,6 +864,55 @@ impl Sim16 {
             &mut self.packets,
         );
         if !still {
+            // Our own dismount: the passengers behind us tick after it and push us; the
+            // client's list of the boat loses us (their seats change at once).
+            let id = r.id;
+            if let Some(t) = self.entities.as_mut() {
+                let behind: Vec<i32> = t.get(id).map_or(Vec::new(), |e| {
+                    let l = e.passengers();
+                    let me = t.self_id();
+                    l.iter()
+                        .position(|&x| Some(x) == me)
+                        .map_or(Vec::new(), |i| l[i + 1..].to_vec())
+                });
+                for pid in behind {
+                    let Some(&(_, _, pos, b)) = self.around.riders.iter().find(|x| x.0 == pid)
+                    else {
+                        continue;
+                    };
+                    let Some(e) = t.get(pid) else { continue };
+                    if !self.entity_push || t.is_spectator(e) || entity_bits(e) & PUSH_LIVING == 0 {
+                        continue;
+                    }
+                    let pusher = ghast_physics::v1_16_5::Pusher::new(
+                        pos,
+                        aabb(b),
+                        ghast_physics::v1_16_5::PushKind::Living,
+                    );
+                    ghast_physics::v1_16_5::push_by(
+                        &mut self.player,
+                        self.filed_pos,
+                        &self.world,
+                        &pusher,
+                    );
+                }
+                t.self_dismounted(id);
+            }
+        }
+        if drove {
+            // The other passengers sit where our move left the boat.
+            let (id, b) = (r.id, r.boat.bb);
+            if let Some(t) = self.entities.as_mut() {
+                t.client_vehicle_moved(
+                    id,
+                    r.boat.pos,
+                    [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z],
+                    r.boat.yaw,
+                    r.boat.tracked(),
+                );
+            }
+        }
+        if !still {
             let id = r.id;
             log::debug!("got off boat {id} (sneak)");
             let after = self
@@ -594,7 +920,7 @@ impl Sim16 {
                 .as_ref()
                 .is_some_and(|t| t.ticks_before_self(id));
             let bb = r.boat.bb;
-            self.park();
+            self.park(PARK_IN_TICK);
             if after {
                 let mut boxes = self.around.boxes.clone();
                 boxes.push(bb);
@@ -705,8 +1031,452 @@ impl Sim16 {
         }
     }
 
+    /// `set_passengers` naming us on a living mount the tracker knows: the mount from its client
+    /// position, rotation, entity data and attributes. `false` for other entities.
+    fn board_mount(&mut self, id: i32) -> bool {
+        let Some(t) = self.entities.as_ref() else {
+            return false;
+        };
+        let Some(e) = t.get(id) else {
+            return false;
+        };
+        let Some(kind) = mount_kind(e) else {
+            return false;
+        };
+        let shadow = self
+            .mounts
+            .seen
+            .iter_mut()
+            .find(|a| a.id == id)
+            .and_then(|a| a.shadow.take())
+            .filter(|m| m.kind == kind);
+        let mut m = match shadow {
+            // What the client held while it watched the mob: its interpolation, velocity, body,
+            // walk animation, rearing.
+            Some(mut m) => {
+                m.board();
+                m
+            }
+            None => {
+                log::debug!("boarding {kind:?} {id} without its watched state (spawn not seen)");
+                let pos = t.client_position(id).unwrap_or(e.position());
+                let mut m =
+                    ghast_physics::v1_16_5::Mount::new(kind, pos, e.yaw(), e.pitch(), e.head_yaw());
+                m.tracked = e.position();
+                if let Some(seen) = self.mounts.seen.iter().find(|a| a.id == id) {
+                    m.speed_attribute = seen.speed;
+                    m.jump_attribute = seen.jump;
+                    m.saddled = seen.saddled;
+                    if let Some(time) = seen.boost {
+                        m.boost(time);
+                    }
+                }
+                m
+            }
+        };
+        m.rider_holds_stick = self.mounts.holds_stick(kind);
+        // Entity.startRiding: the standing pose.
+        let pl = &mut self.player;
+        pl.pose = ghast_physics::v1_16_5::Pose::Standing;
+        let [x, y, z] = pl.pos;
+        pl.set_position(x, y, z);
+        log::debug!(
+            "riding {kind:?} {id} at {:?} (server {:?}, {} interpolation steps left), velocity {:?}, \
+             on ground {}",
+            m.pos,
+            m.tracked,
+            m.interpolation_steps(),
+            m.vel,
+            m.on_ground
+        );
+        self.parked = None;
+        self.ride = Some(Box::new(Ride16::Mount(Mount16 { id, mount: m })));
+        self.update_slow();
+        true
+    }
+
+    /// Attributes, entity data and velocity packets of mount-type entities: what they say is kept
+    /// for a later ride ([`MountSeen16`]); the mount we ride takes it at once.
+    #[cold]
+    #[inline(never)]
+    fn mount_data_packet(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use ghast_physics::v1_16_5::MountKind;
+        use ghast_protocol::defs::p754::types::EntityMetadataValue as V;
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let id = ghast_protocol::Reader::new(&raw.body).read_varint()?;
+        let Some(t) = self.entities.as_ref() else {
+            return Ok(());
+        };
+        let Some(kind) = t.get(id).and_then(mount_kind) else {
+            return Ok(());
+        };
+        let riding = matches!(self.ride.as_deref(), Some(Ride16::Mount(m)) if m.id == id);
+        if raw.id == cb::id::ENTITY_VELOCITY {
+            let p: cb::EntityVelocity = raw.decode_as()?;
+            let (x, y, z) = (p.velocity.x, p.velocity.y, p.velocity.z);
+            if riding {
+                if let Some(m) = mount_mut(&mut self.ride) {
+                    m.mount.server_velocity(x, y, z);
+                }
+            } else if let Some(m) = self
+                .mounts
+                .seen
+                .iter_mut()
+                .find(|a| a.id == id)
+                .and_then(|a| a.shadow.as_mut())
+            {
+                m.server_velocity(x, y, z);
+            }
+            return Ok(());
+        }
+        let i = match self.mounts.seen.iter().position(|a| a.id == id) {
+            Some(i) => i,
+            None => {
+                // Forget the entities the tracker no longer has.
+                self.mounts.seen.retain(|a| t.get(a.id).is_some());
+                self.mounts.seen.push(MountSeen16 {
+                    id,
+                    speed: kind.default_speed(),
+                    jump: kind.default_jump(),
+                    saddled: false,
+                    boost: None,
+                    shadow: None,
+                });
+                self.mounts.seen.len() - 1
+            }
+        };
+        let seen = &mut self.mounts.seen[i];
+        let mut boosted = false;
+        let mut horse_flags = None;
+        if raw.id == cb::id::ENTITY_UPDATE_ATTRIBUTES {
+            let p: cb::EntityUpdateAttributes = raw.decode_as()?;
+            for a in &p.properties {
+                let mut mods = ghast_physics::attribute::Modifiers::default();
+                for m in &a.modifiers {
+                    mods.insert(m.uuid.as_u128(), m.amount, m.operation as u8);
+                }
+                match &*a.key {
+                    "minecraft:generic.movement_speed" => seen.speed = mods.value(a.value),
+                    "minecraft:horse.jump_strength" => seen.jump = mods.value(a.value),
+                    _ => {}
+                }
+            }
+        } else {
+            // Pig: saddle 16, boost time 17; strider: boost time 16, saddle 18; the horse
+            // family: horse flags 16 (bit 4: saddled).
+            let (saddle, boost) = match kind {
+                MountKind::Pig => (16, 17),
+                MountKind::Strider => (18, 16),
+                _ => (16, u8::MAX),
+            };
+            let p: cb::EntityMetadata = raw.decode_as()?;
+            for e in &p.metadata {
+                match (&e.value, kind.is_horse_family()) {
+                    (V::Byte(b), true) if e.key == saddle => {
+                        seen.saddled = b & 4 != 0;
+                        horse_flags = Some(*b as u8);
+                    }
+                    (V::Boolean(b), false) if e.key == saddle => seen.saddled = *b,
+                    // onTrackedDataSet(BOOST_TIME): every entry starts a boost.
+                    (V::VarInt(v), false) if e.key == boost => {
+                        seen.boost = Some(*v);
+                        boosted = true;
+                    }
+                    _ => {}
+                }
+            }
+        }
+        let (speed, jump, saddled, boost) = (seen.speed, seen.jump, seen.saddled, seen.boost);
+        let target = if riding {
+            mount_mut(&mut self.ride).map(|m| &mut m.mount)
+        } else {
+            self.mounts.seen[i].shadow.as_mut()
+        };
+        if let Some(m) = target {
+            m.speed_attribute = speed;
+            m.jump_attribute = jump;
+            m.saddled = saddled;
+            if let Some(f) = horse_flags {
+                // The horse flags: the saddle and the rearing bit (32).
+                m.server_horse_flags(f);
+            }
+            if boosted {
+                m.boost(boost.unwrap_or(0));
+            }
+        }
+        Ok(())
+    }
+
+    /// The server's moves of the living mount we ride (followed only when the server moves it)
+    /// and its removal.
+    #[cold]
+    #[inline(never)]
+    fn mount_packet(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let Some(r) = mount_mut(&mut self.ride) else {
+            return Ok(());
+        };
+        let m = &mut r.mount;
+        match raw.id {
+            cb::id::ENTITY_TELEPORT => {
+                let p: cb::EntityTeleport = raw.decode_as()?;
+                if p.entity_id == r.id {
+                    m.server_teleport([p.x, p.y, p.z], p.yaw, p.pitch, p.on_ground);
+                }
+            }
+            cb::id::REL_ENTITY_MOVE => {
+                let p: cb::RelEntityMove = raw.decode_as()?;
+                if p.entity_id == r.id {
+                    m.server_update(Some([p.d_x, p.d_y, p.d_z]), None, p.on_ground);
+                }
+            }
+            cb::id::ENTITY_MOVE_LOOK => {
+                let p: cb::EntityMoveLook = raw.decode_as()?;
+                if p.entity_id == r.id {
+                    m.server_update(
+                        Some([p.d_x, p.d_y, p.d_z]),
+                        Some((p.yaw, p.pitch)),
+                        p.on_ground,
+                    );
+                }
+            }
+            cb::id::ENTITY_LOOK => {
+                let p: cb::EntityLook = raw.decode_as()?;
+                if p.entity_id == r.id {
+                    m.server_update(None, Some((p.yaw, p.pitch)), p.on_ground);
+                }
+            }
+            cb::id::ENTITY_HEAD_ROTATION => {
+                let p: cb::EntityHeadRotation = raw.decode_as()?;
+                if p.entity_id == r.id {
+                    m.server_head_yaw(p.head_yaw);
+                }
+            }
+            cb::id::ENTITY_DESTROY => {
+                let p: cb::EntityDestroy = raw.decode_as()?;
+                if p.entity_ids.contains(&r.id) {
+                    self.ride = None;
+                    self.update_slow();
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// A mob spawn of a mount type: the mob as the client watches it from now on (its spawn
+    /// position, angle bytes and velocity), replacing what an earlier entity of that id left.
+    #[cold]
+    #[inline(never)]
+    fn mount_spawn(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use ghast_physics::v1_16_5::Mount;
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let p: cb::SpawnEntityLiving = raw.decode_as()?;
+        let Some(t) = self.entities.as_ref() else {
+            return Ok(());
+        };
+        let id = p.entity_id;
+        self.mounts
+            .seen
+            .retain(|a| a.id != id && t.get(a.id).is_some());
+        let Some(kind) = t.get(id).and_then(mount_kind) else {
+            return Ok(());
+        };
+        // onMobSpawn: `byte * 360 / 256.0F`; body and head from the head byte.
+        let deg = |b: i8| f32::from(b) * 360.0 / 256.0;
+        let mut m = Mount::watched(
+            kind,
+            [p.x, p.y, p.z],
+            deg(p.yaw),
+            deg(p.pitch),
+            deg(p.head_pitch),
+        );
+        m.spawn_velocity(p.velocity.x, p.velocity.y, p.velocity.z);
+        self.mounts.seen.push(MountSeen16 {
+            id,
+            speed: kind.default_speed(),
+            jump: kind.default_jump(),
+            saddled: false,
+            boost: None,
+            shadow: Some(m),
+        });
+        Ok(())
+    }
+
+    /// The server's moves, looks and head turns of the mounts the client watches (not the one we
+    /// ride: [`Sim16::mount_packet`]), and their removal.
+    #[cold]
+    #[inline(never)]
+    fn watched_packet(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let ridden = self.ride.as_ref().map(|r| r.id());
+        if raw.id == cb::id::ENTITY_DESTROY {
+            let p: cb::EntityDestroy = raw.decode_as()?;
+            self.mounts.seen.retain(|a| !p.entity_ids.contains(&a.id));
+            return Ok(());
+        }
+        let id = ghast_protocol::Reader::new(&raw.body).read_varint()?;
+        if ridden == Some(id) {
+            return Ok(());
+        }
+        let Some(m) = self
+            .mounts
+            .seen
+            .iter_mut()
+            .find(|a| a.id == id)
+            .and_then(|a| a.shadow.as_mut())
+        else {
+            return Ok(());
+        };
+        match raw.id {
+            cb::id::ENTITY_TELEPORT => {
+                let p: cb::EntityTeleport = raw.decode_as()?;
+                m.server_teleport([p.x, p.y, p.z], p.yaw, p.pitch, p.on_ground);
+            }
+            cb::id::REL_ENTITY_MOVE => {
+                let p: cb::RelEntityMove = raw.decode_as()?;
+                m.server_update(Some([p.d_x, p.d_y, p.d_z]), None, p.on_ground);
+            }
+            cb::id::ENTITY_MOVE_LOOK => {
+                let p: cb::EntityMoveLook = raw.decode_as()?;
+                m.server_update(
+                    Some([p.d_x, p.d_y, p.d_z]),
+                    Some((p.yaw, p.pitch)),
+                    p.on_ground,
+                );
+            }
+            cb::id::ENTITY_LOOK => {
+                let p: cb::EntityLook = raw.decode_as()?;
+                m.server_update(None, Some((p.yaw, p.pitch)), p.on_ground);
+            }
+            cb::id::ENTITY_HEAD_ROTATION => {
+                let p: cb::EntityHeadRotation = raw.decode_as()?;
+                m.server_head_yaw(p.head_yaw);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// `onPlayerPositionLook`: a riding player leaves its vehicle before the teleport
+    /// (`method_29239`; the server's set-passengers comes later).
+    #[cold]
+    #[inline(never)]
+    fn teleport_off(&mut self) {
+        let Some(id) = self.ride.as_ref().map(|r| r.id()) else {
+            return;
+        };
+        log::debug!("teleported off vehicle {id}");
+        if let Some(t) = self.entities.as_mut() {
+            t.self_dismounted(id);
+        }
+        if matches!(self.ride.as_deref(), Some(Ride16::Boat(_))) {
+            self.park(PARK_BETWEEN_TICKS);
+        } else {
+            unmount(&mut self.ride, &mut self.mounts);
+            self.ride = None;
+        }
+        self.update_slow();
+    }
+
+    /// The server's moves of the boat we ride (followed only while another passenger sits in
+    /// front: the client then does not move it).
+    #[cold]
+    #[inline(never)]
+    fn boat_packet(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let Some(r) = boat_mut(&mut self.ride) else {
+            return Ok(());
+        };
+        let b = &mut r.boat;
+        match raw.id {
+            cb::id::ENTITY_TELEPORT => {
+                let p: cb::EntityTeleport = raw.decode_as()?;
+                if p.entity_id == r.id {
+                    b.server_teleport([p.x, p.y, p.z], p.yaw, p.pitch, p.on_ground);
+                }
+            }
+            cb::id::REL_ENTITY_MOVE => {
+                let p: cb::RelEntityMove = raw.decode_as()?;
+                if p.entity_id == r.id {
+                    b.server_update(Some([p.d_x, p.d_y, p.d_z]), None, p.on_ground);
+                }
+            }
+            cb::id::ENTITY_MOVE_LOOK => {
+                let p: cb::EntityMoveLook = raw.decode_as()?;
+                if p.entity_id == r.id {
+                    b.server_update(
+                        Some([p.d_x, p.d_y, p.d_z]),
+                        Some((p.yaw, p.pitch)),
+                        p.on_ground,
+                    );
+                }
+            }
+            cb::id::ENTITY_LOOK => {
+                let p: cb::EntityLook = raw.decode_as()?;
+                if p.entity_id == r.id {
+                    b.server_update(None, Some((p.yaw, p.pitch)), p.on_ground);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// A tick on the living mount we ride (`ghast_physics::v1_16_5::tick_mount`). On the client's
+    /// own dismount (sneak) the player ticks in the same tick when it comes after the mount in
+    /// the client world's order.
+    #[cold]
+    #[inline(never)]
+    fn mount_tick(&mut self, input: &ghast_physics::TickInput) {
+        let Some(r) = mount_mut(&mut self.ride) else {
+            return;
+        };
+        let around = ghast_physics::v1_16_5::Surroundings::new()
+            .with_entities(&self.around.boxes)
+            .with_others(&self.around.others);
+        let still = ghast_physics::v1_16_5::tick_mount(
+            &mut self.player,
+            &mut self.ext,
+            &mut r.mount,
+            &around,
+            input,
+            &self.world,
+            &mut self.packets,
+        );
+        let id = r.id;
+        // The tracker's client view of the mount is ours.
+        if let Some(t) = self.entities.as_mut() {
+            mount_view(t, id, &r.mount);
+        }
+        if !still {
+            log::debug!("got off mount {id} (sneak)");
+            unmount(&mut self.ride, &mut self.mounts);
+            self.mounts.left = Some(id);
+            // stopRiding: the client's copy of the mount no longer lists us (the server's
+            // set-passengers comes later), so it follows the server's moves again.
+            if let Some(t) = self.entities.as_mut() {
+                t.self_dismounted(id);
+            }
+            let after = self
+                .entities
+                .as_ref()
+                .is_some_and(|t| t.ticks_before_self(id));
+            if after {
+                ghast_physics::v1_16_5::tick_ext(
+                    &mut self.player,
+                    &mut self.ext,
+                    &around,
+                    input,
+                    &self.world,
+                    &mut self.packets,
+                );
+            }
+        }
+    }
+
     /// The player left the boat it drove: the boat stays where it is on the client.
-    fn park(&mut self) {
+    fn park(&mut self, in_tick: i64) {
         if let Some(Ride16::Boat(r)) = self.ride.take().map(|b| *b) {
             let b = r.boat.bb;
             self.parked = Some(Parked16 {
@@ -715,6 +1485,13 @@ impl Sim16 {
                 bb: [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z],
                 tracked: self.entities.as_ref().and_then(|t| t.client_position(r.id)),
             });
+            let mut boat = r.boat;
+            boat.leave();
+            self.left_boat = Some(Box::new(LeftBoat16 {
+                id: r.id,
+                tick: self.piston_time.wrapping_add(in_tick),
+                boat,
+            }));
         }
     }
 
@@ -725,7 +1502,40 @@ impl Sim16 {
     fn vehicle_packet(&mut self, raw: &RawPacket) -> Result<(), SimError> {
         use ghast_protocol::v1_16_5::play::clientbound as cb;
         if raw.id == cb::id::VEHICLE_MOVE {
-            if let Some(r) = boat_mut(&mut self.ride) {
+            if let Some(m) = mount_mut(&mut self.ride) {
+                let p: cb::VehicleMove = raw.decode_as()?;
+                if let Some(ghast_physics::Packet::MoveVehicle {
+                    pos,
+                    yaw,
+                    pitch,
+                    on_ground,
+                }) = m.mount.server_move([p.x, p.y, p.z], p.yaw, p.pitch)
+                {
+                    self.reply = Some(Outbound::VehicleMove {
+                        pos: Vec3::new(pos[0], pos[1], pos[2]),
+                        yaw,
+                        pitch,
+                        on_ground,
+                    });
+                    if let Some(r) = &mut self.rec {
+                        r.vehicle_reply(pos, yaw, pitch, on_ground);
+                    }
+                    // The client view's copy of it moved with it.
+                    let (id, b) = (m.id, m.mount.bb);
+                    if let Some(t) = self.entities.as_mut() {
+                        t.client_pushed(
+                            id,
+                            pos,
+                            [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z],
+                            on_ground,
+                        );
+                    }
+                }
+                return Ok(());
+            }
+            if let Some(r) = boat_mut(&mut self.ride)
+                && r.boat.controlled()
+            {
                 let p: cb::VehicleMove = raw.decode_as()?;
                 if let ghast_physics::Packet::MoveVehicle {
                     pos,
@@ -740,6 +1550,16 @@ impl Sim16 {
                         pitch,
                         on_ground,
                     });
+                    // The client view's copy of it moved with it.
+                    let (id, b) = (r.id, r.boat.bb);
+                    if let Some(t) = self.entities.as_mut() {
+                        t.client_pushed(
+                            id,
+                            pos,
+                            [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z],
+                            on_ground,
+                        );
+                    }
                 }
             }
             return Ok(());
@@ -747,9 +1567,28 @@ impl Sim16 {
         let p: cb::SetPassengers = raw.decode_as()?;
         let me = self.rt.own_id;
         let on = p.passengers.contains(&me);
+        let seat = p.passengers.iter().position(|&v| v == me);
+        if on {
+            // Entity.startRiding (every listing starts the ride again): the standing pose.
+            self.player.start_riding();
+        }
         let riding_it =
             matches!(self.ride.as_deref(), Some(Ride16::Boat(r)) if r.id == p.entity_id);
         let in_cart = matches!(self.ride.as_deref(), Some(Ride16::Cart(c)) if c.id == p.entity_id);
+        let on_mount =
+            matches!(self.ride.as_deref(), Some(Ride16::Mount(m)) if m.id == p.entity_id);
+        if self.mounts.left == Some(p.entity_id) {
+            self.mounts.left = None;
+        }
+        if !on && on_mount {
+            log::debug!("left mount {}", p.entity_id);
+            unmount(&mut self.ride, &mut self.mounts);
+            self.update_slow();
+            return Ok(());
+        }
+        if on && !on_mount && !riding_it && !in_cart && self.board_mount(p.entity_id) {
+            return Ok(());
+        }
         if on && !riding_it && !in_cart {
             // A minecart: where the server has it (the client's interpolation of a cart at rest
             // ends there), the rotation it last sent.
@@ -780,24 +1619,66 @@ impl Sim16 {
             self.update_slow();
             return Ok(());
         }
-        if on && !riding_it {
-            // startRiding a boat the client knows (its client position; the rotation the
-            // server last sent). Other vehicles: not simulated (the walking tick goes on).
+        if on && riding_it {
+            // The passengers changed: our seat, and whether we still drive it.
+            if let (Some(r), Some(i)) = (boat_mut(&mut self.ride), seat) {
+                r.boat.set_seat(i, p.passengers.len());
+            }
+        } else if on {
+            // startRiding a boat the client knows: its client position, rotation and
+            // interpolation; a boat we drove before keeps its turn. Other vehicles: not
+            // simulated (the walking tick goes on).
+            let parked = self.parked.filter(|k| k.id == p.entity_id);
+            let left = self.left_boat.take().filter(|l| l.id == p.entity_id);
+            let now = self.piston_time;
+            let pushes = &self.around.boat_pushes;
             let boat = self.entities.as_ref().and_then(|t| {
                 let e = t.get(p.entity_id)?;
                 let is_boat = matches!(e.entity_type(), ghast_entity::EntityType::Registry(6));
-                is_boat.then(|| {
-                    let pos = t.client_position(p.entity_id).unwrap_or(e.position());
-                    ghast_physics::v1_16_5::Boat::new(pos, e.yaw(), 0.0)
-                })
+                if !is_boat {
+                    return None;
+                }
+                let mut b = match left {
+                    // Left and boarded again with no tick between: as it was.
+                    Some(l) if l.tick == now => l.boat,
+                    _ => {
+                        let (pos, bb) = view(t, parked, p.entity_id);
+                        let pos = pos.unwrap_or(e.position());
+                        let lerp = t.client_interpolation(p.entity_id);
+                        let rot = lerp.map_or([e.yaw(), 0.0], |l| l.rot);
+                        let mut b = ghast_physics::v1_16_5::Boat::new(pos, rot[0], rot[1]);
+                        // Its box as the client holds it (moved as a whole by its last move).
+                        if let Some(bb) = bb {
+                            b.bb = aabb(bb);
+                        }
+                        // Its server position (ours while we drove it, see
+                        // `client_vehicle_moved`) and its interpolation.
+                        let tracked = e.position();
+                        match lerp {
+                            Some(l) => b.set_interpolation(
+                                l.target,
+                                l.target_rot[0],
+                                l.target_rot[1],
+                                i32::from(l.steps),
+                                tracked,
+                            ),
+                            None => b.set_interpolation(pos, rot[0], rot[1], 0, tracked),
+                        }
+                        if let Some(l) = left {
+                            b.set_turn(l.boat.yaw_velocity(), l.boat.paddles());
+                        }
+                        // Its last tick pushed us (an empty boat takes the opposite push).
+                        if let Some(&(_, [dx, dz])) = pushes.iter().find(|q| q.0 == pos) {
+                            b.vel = [0.0 + dx, 0.0, 0.0 + dz];
+                        }
+                        b
+                    }
+                };
+                b.set_seat(seat.unwrap_or(0), p.passengers.len());
+                Some(b)
             });
             match boat {
                 Some(boat) => {
-                    // Entity.startRiding: the standing pose.
-                    let pl = &mut self.player;
-                    pl.pose = ghast_physics::v1_16_5::Pose::Standing;
-                    let [x, y, z] = pl.pos;
-                    pl.set_position(x, y, z);
                     log::debug!("riding boat {}", p.entity_id);
                     self.parked = None;
                     self.ride = Some(Box::new(Ride16::Boat(BoatRide16 {
@@ -812,7 +1693,7 @@ impl Sim16 {
             }
         } else if !on && riding_it {
             log::debug!("left boat {}", p.entity_id);
-            self.park();
+            self.park(PARK_BETWEEN_TICKS);
         }
         self.update_slow();
         Ok(())
@@ -1039,6 +1920,19 @@ impl Sim16 {
         self.profile_name = name.into();
     }
 
+    /// Test hook: record the session into `path` (written when the sim is dropped). Gated like
+    /// the engine replay modules that use it.
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
+    pub(crate) fn test_record(&mut self, path: &std::path::Path) {
+        self.rec = Some(crate::record::Recorder::create(path).expect("recording file"));
+    }
+
     /// Test hook: a `login` (own entity id, the overworld) into the entity tracker only.
     #[cfg(all(
         test,
@@ -1069,6 +1963,18 @@ impl Sim16 {
     }
 
     /// Test hook: the client position and box the tracker keeps for entity `id`.
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
+    pub(crate) fn test_tracker_type_name(&self, id: i32) -> Option<&'static str> {
+        let e = self.entities.as_ref()?.get(id)?;
+        Some(ghast_entity::v1_16_5::info(e.entity_type())?.name)
+    }
+
     #[cfg(all(
         test,
         feature = "v1_8",
@@ -1118,6 +2024,10 @@ impl Sim16 {
             let w = &self.world;
             if let Some(t) = &mut self.entities {
                 t.tick_client(|x, z| w.is_column_loaded(x, z));
+                if !self.mounts.seen.is_empty() {
+                    let vehicle = self.ride.as_ref().map(|r| r.id());
+                    tick_watched_mounts(&mut self.mounts, t, w, self.ext.ultrawarm, vehicle);
+                }
             }
             return;
         }
@@ -1125,11 +2035,26 @@ impl Sim16 {
             return;
         }
         let p = &mut self.player;
-        for (_, pusher) in &self.around.after {
-            ghast_physics::v1_16_5::push_by(p, self.filed_pos, &self.world, pusher);
+        for (rank, pusher) in &self.around.after {
+            let push = ghast_physics::v1_16_5::push_by_with(p, self.filed_pos, &self.world, pusher);
+            if let Some(v) = push
+                && !self.mounts.seen.is_empty()
+                && let Some(t) = self.entities.as_ref()
+            {
+                watched_mount_pushed(&mut self.mounts, t, *rank, v);
+            }
         }
         self.around.after.clear();
+        if !self.around.empty_boats_after.is_empty() {
+            let a = &mut self.around;
+            for pusher in std::mem::take(&mut a.empty_boats_after) {
+                empty_boat(a, &pusher, true, p, self.filed_pos, &self.world);
+            }
+        }
         pose.motion = Vec3::new(p.vel[0], p.vel[1], p.vel[2]);
+        if let Some(r) = &mut self.rec {
+            r.amend_state(&crate::record::state_1_16(&self.player));
+        }
     }
 
     /// The entities around the player for this tick, as the 1.16.5 client's entity tick
@@ -1140,11 +2065,17 @@ impl Sim16 {
     /// are kept for [`Sim::tick_entities`].
     fn entities_around(&mut self) {
         let parked = self.parked;
+        let left = self.mounts.left;
         let vehicle = self.ride.as_ref().map(|r| r.id());
         let a = &mut self.around;
         a.boxes.clear();
         a.after.clear();
         a.before.clear();
+        a.riders.clear();
+        if !a.boat_pushes.is_empty() || !a.empty_boats_after.is_empty() {
+            a.boat_pushes.clear();
+            a.empty_boats_after.clear();
+        }
         let Some(t) = self.entities.as_mut() else {
             return;
         };
@@ -1160,6 +2091,7 @@ impl Sim16 {
         let vehicle_box = match self.ride.as_deref() {
             Some(Ride16::Boat(r)) => Some((r.boat.bb, r.boat.vel)),
             Some(Ride16::Cart(c)) => Some((c.cart.bb, [0.0; 3])),
+            Some(Ride16::Mount(m)) => Some((m.mount.bb, m.mount.vel)),
             None => None,
         };
         if let Some((b, v)) = vehicle_box {
@@ -1184,6 +2116,12 @@ impl Sim16 {
                 continue;
             }
             any = true;
+            if bits & (PUSH_LIVING | PUSH_BOAT) != 0
+                && e.vehicle().is_some()
+                && let (Some(q), Some(b)) = view(t, parked, e.id())
+            {
+                a.riders.push((e.id(), e.vehicle().unwrap_or(0), q, b));
+            }
             if bits & COLLIDES == 0 || t.ticks_before_self(e.id()) || vehicle == Some(e.id()) {
                 continue;
             }
@@ -1211,6 +2149,9 @@ impl Sim16 {
         }
         t.tick_client(loaded);
         a.ticked = true;
+        if !self.mounts.seen.is_empty() {
+            tick_watched_mounts(&mut self.mounts, t, w, self.ext.ultrawarm, vehicle);
+        }
         if !any {
             return;
         }
@@ -1219,8 +2160,11 @@ impl Sim16 {
         // (not simulated) neither.
         // (The boat we got off by sneaking still lists us until the server says otherwise.)
         if let Some(me) = t.self_id()
-            && t.iter()
-                .any(|e| e.passengers().contains(&me) && parked.is_none_or(|k| k.id != e.id()))
+            && t.iter().any(|e| {
+                e.passengers().contains(&me)
+                    && parked.is_none_or(|k| k.id != e.id())
+                    && left != Some(e.id())
+            })
         {
             let Some(id) = vehicle else {
                 a.boxes.clear();
@@ -1286,19 +2230,31 @@ impl Sim16 {
             } else {
                 ghast_physics::v1_16_5::PushKind::Living
             };
-            let rank = t.client_tick_rank(id).unwrap_or(u32::MAX);
+            // Room after each rank for its passengers (they tick right after it).
+            let rank = t.client_tick_rank(id).unwrap_or(u32::MAX).saturating_mul(4);
             let pusher = ghast_physics::v1_16_5::Pusher::new(pos, aabb(b), kind);
+            if bits & PUSH_BOAT != 0 && e.passengers().is_empty() {
+                empty_boat(a, &pusher, before, p, self.filed_pos, &self.world);
+            }
             if before {
                 a.before.push((rank, pusher));
             } else {
                 a.after.push((rank, pusher));
             }
         }
+        if !a.riders.is_empty() {
+            rider_pushes(t, a, &p.bb, &at, m, self.entity_push, teams, own, &loaded);
+        }
         a.before.sort_by_key(|x| x.0);
         a.after.sort_by_key(|x| x.0);
         let p = &mut self.player;
-        for (_, pusher) in &a.before {
-            ghast_physics::v1_16_5::push_by(p, self.filed_pos, &self.world, pusher);
+        for (rank, pusher) in &a.before {
+            let push = ghast_physics::v1_16_5::push_by_with(p, self.filed_pos, &self.world, pusher);
+            if let Some(v) = push
+                && !self.mounts.seen.is_empty()
+            {
+                watched_mount_pushed(&mut self.mounts, t, *rank, v);
+            }
         }
     }
 
@@ -1427,10 +2383,10 @@ impl Sim16 {
             self.tick_rockets(true, input.yaw, input.pitch);
         }
         if let Some(r) = self.ride.as_deref() {
-            if matches!(r, Ride16::Boat(_)) {
-                self.ride_tick(input);
-            } else {
-                self.cart_tick(input);
+            match r {
+                Ride16::Boat(_) => self.ride_tick(input),
+                Ride16::Cart(_) => self.cart_tick(input),
+                Ride16::Mount(_) => self.mount_tick(input),
             }
             if !self.pistons.is_empty() {
                 self.tick_piston_blocks();
@@ -1867,6 +2823,9 @@ impl Sim for Sim16 {
         {
             t.apply(raw)?;
         }
+        if self.rec.is_some() {
+            self.record_vehicle_packet(raw);
+        }
         use ghast_protocol::v1_16_5::play::clientbound as cb;
         if raw.id == cb::id::TEAMS {
             if let Some(t) = &mut self.teams
@@ -1876,11 +2835,61 @@ impl Sim for Sim16 {
             }
             return Ok(());
         }
+        if self.entities.is_some()
+            && matches!(
+                raw.id,
+                cb::id::ENTITY_UPDATE_ATTRIBUTES
+                    | cb::id::ENTITY_METADATA
+                    | cb::id::ENTITY_VELOCITY
+            )
+        {
+            self.mount_data_packet(raw)?;
+        }
         if raw.id == cb::id::ENTITY_METADATA {
             return self.own_metadata(raw);
         }
         if matches!(raw.id, cb::id::SET_PASSENGERS | cb::id::VEHICLE_MOVE) {
             return self.vehicle_packet(raw);
+        }
+        if raw.id == cb::id::SPAWN_ENTITY_LIVING && self.entities.is_some() {
+            self.mount_spawn(raw)?;
+        }
+        if !self.mounts.seen.is_empty()
+            && matches!(
+                raw.id,
+                cb::id::ENTITY_TELEPORT
+                    | cb::id::REL_ENTITY_MOVE
+                    | cb::id::ENTITY_MOVE_LOOK
+                    | cb::id::ENTITY_LOOK
+                    | cb::id::ENTITY_HEAD_ROTATION
+                    | cb::id::ENTITY_DESTROY
+            )
+        {
+            self.watched_packet(raw)?;
+        }
+        if matches!(self.ride.as_deref(), Some(Ride16::Mount(_)))
+            && matches!(
+                raw.id,
+                cb::id::ENTITY_TELEPORT
+                    | cb::id::REL_ENTITY_MOVE
+                    | cb::id::ENTITY_MOVE_LOOK
+                    | cb::id::ENTITY_LOOK
+                    | cb::id::ENTITY_HEAD_ROTATION
+                    | cb::id::ENTITY_DESTROY
+            )
+        {
+            self.mount_packet(raw)?;
+        }
+        if matches!(self.ride.as_deref(), Some(Ride16::Boat(_)))
+            && matches!(
+                raw.id,
+                cb::id::ENTITY_TELEPORT
+                    | cb::id::REL_ENTITY_MOVE
+                    | cb::id::ENTITY_MOVE_LOOK
+                    | cb::id::ENTITY_LOOK
+            )
+        {
+            self.boat_packet(raw)?;
         }
         if matches!(self.ride.as_deref(), Some(Ride16::Cart(_)))
             && matches!(
@@ -2016,6 +3025,7 @@ impl Sim for Sim16 {
         self.glide.rockets.clear();
         self.glide.pending.clear();
         self.ride = None;
+        self.mounts.seen.clear();
         self.rt.using = None;
         self.rt.held.hands.set([(0, false, -1); 2]);
         self.server_flags = None;
@@ -2025,6 +3035,9 @@ impl Sim for Sim16 {
     }
 
     fn teleport(&mut self, pose: &mut Pose, t: &Teleport) {
+        if self.ride.is_some() && self.player.age > 0 {
+            self.teleport_off();
+        }
         self.player.yaw = pose.yaw;
         self.player.pitch = pose.pitch;
         let _reply =
@@ -2097,6 +3110,27 @@ impl Sim for Sim16 {
         e.levitation = effects.get(&25).map(|a| i32::from(*a));
         e.slow_falling = effects.contains_key(&28);
         e.dolphins_grace = effects.contains_key(&30);
+    }
+
+    #[inline]
+    fn hands_at_packet(&mut self, inv: &ghast_inventory::Inventory) {
+        // `canBeControlledByRider` (pig: carrot on a stick, strider: warped fungus on a stick)
+        // reads the hands whenever it is asked: by each move packet of the mount too
+        // (`isLogicalSideForUpdatingMovement` in `onEntityUpdate` / `onEntityPosition`).
+        if matches!(self.ride.as_deref(), Some(Ride16::Mount(m)) if !m.mount.kind.is_horse_family())
+        {
+            self.stick_hands(inv);
+        }
+    }
+
+    fn hand_items(&mut self, inv: &mut ghast_inventory::Inventory) {
+        if !inv.take_player_touched() {
+            return;
+        }
+        let hands = [inv.held().map(|s| s.id()), inv.offhand().map(|s| s.id())];
+        if self.mounts.hands != hands {
+            self.hands_changed(hands);
+        }
     }
 
     fn boots(&mut self, depth_strider: u8, soul_speed: u8) {
@@ -2214,6 +3248,10 @@ impl Sim for Sim16 {
         if self.glide.watch {
             ids.extend([cb::id::SPAWN_ENTITY, cb::id::ENTITY_DESTROY]);
         }
+        // A recording: every packet of a living mount ([`Sim16::record_vehicle_packet`]).
+        if self.rec.is_some() {
+            ids.extend(RECORDED_VEHICLE_PACKETS);
+        }
         ids
     }
 
@@ -2293,6 +3331,14 @@ impl Sim for Sim16 {
             });
             t
         });
+        use ghast_physics::v1_16_5::MountKind;
+        let (carrot, fungus) = (
+            self.mounts.holds_stick(MountKind::Pig),
+            self.mounts.holds_stick(MountKind::Strider),
+        );
+        if let Some(t) = self.entities.as_mut() {
+            t.set_steering_items(carrot, fungus);
+        }
         self.update_slow();
     }
 
@@ -2311,6 +3357,12 @@ impl Sim for Sim16 {
             // checkEntityChunkPos right after the player's tick.
             t.self_filed(self.filed_pos);
             self.tick_tracked(pose);
+            // The mount we ride: the client view's copy of it is where our tick left it.
+            if let Some(Ride16::Mount(r)) = self.ride.as_deref()
+                && let Some(t) = self.entities.as_mut()
+            {
+                mount_view(t, r.id, &r.mount);
+            }
         }
         // Attached rockets make the tick slow: the common tick reads one inline flag.
         if self.slow && !self.glide.rockets.is_empty() {
@@ -2353,6 +3405,17 @@ impl Sim for Sim16 {
     }
 
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
+        if let Some(Ride16::Mount(r)) = self.ride.as_deref() {
+            let m = &r.mount;
+            return Some(crate::common::Vehicle {
+                entity_id: r.id,
+                pos: Vec3::new(m.pos[0], m.pos[1], m.pos[2]),
+                yaw: m.yaw,
+                pitch: m.pitch,
+                on_ground: m.on_ground,
+                controlled: m.controlled(),
+            });
+        }
         if let Some(Ride16::Cart(c)) = self.ride.as_deref() {
             let m = &c.cart;
             return Some(crate::common::Vehicle {
@@ -2550,6 +3613,7 @@ impl Sim for Sim16 {
         if let Some(r) = &mut self.rec
             && !r.started()
         {
+            r.entity_id = (self.rt.own_id != i32::MIN).then_some(self.rt.own_id);
             r.start_1_16(&self.player);
         }
         if let Some(r) = &mut self.rec {
@@ -2577,12 +3641,8 @@ impl Sim for Sim16 {
                 self.force_step_position,
             );
         }
-        if let Some(r) = &mut self.rec {
-            r.tick(
-                &input,
-                &crate::record::state_1_16(&self.player),
-                &self.packets,
-            );
+        if self.rec.is_some() {
+            self.record_tick(&input);
         }
         push_packets(&self.packets, entity_id, out);
         sync_pose_16(pose, &self.player);
@@ -2591,6 +3651,153 @@ impl Sim for Sim16 {
 }
 
 impl Sim16 {
+    /// [`Sim::hand_items`] after the item ids in the hands changed (out of the plain tick).
+    #[cold]
+    #[inline(never)]
+    fn hands_changed(&mut self, hands: [Option<i32>; 2]) {
+        self.mounts.hands = hands;
+        if self.rec.is_some() {
+            self.record_hands();
+        }
+        use ghast_physics::v1_16_5::MountKind;
+        let (carrot, fungus) = (
+            self.mounts.holds_stick(MountKind::Pig),
+            self.mounts.holds_stick(MountKind::Strider),
+        );
+        if let Some(t) = self.entities.as_mut() {
+            t.set_steering_items(carrot, fungus);
+        }
+        if let Some(m) = mount_mut(&mut self.ride) {
+            m.mount.rider_holds_stick = self.mounts.holds_stick(m.mount.kind);
+        }
+    }
+}
+
+/// 1.16.5 clientbound packets a recording reads ([`Sim16::record_vehicle_packet`]).
+const RECORDED_VEHICLE_PACKETS: [i32; 13] = {
+    use ghast_protocol::v1_16_5::play::clientbound::id;
+    [
+        id::SPAWN_ENTITY_LIVING,
+        id::ENTITY_METADATA,
+        id::ENTITY_UPDATE_ATTRIBUTES,
+        id::ENTITY_VELOCITY,
+        id::REL_ENTITY_MOVE,
+        id::ENTITY_MOVE_LOOK,
+        id::ENTITY_LOOK,
+        id::ENTITY_TELEPORT,
+        id::ENTITY_HEAD_ROTATION,
+        id::ENTITY_EQUIPMENT,
+        id::ENTITY_DESTROY,
+        id::SET_PASSENGERS,
+        id::VEHICLE_MOVE,
+    ]
+};
+
+impl Sim16 {
+    /// Recording: a clientbound packet of a living mount whose spawn the recording has (its
+    /// minecraft-data name and wire body; the setup has our entity id), and the
+    /// server's `vehicle_move` while we ride; the oracle's `entity_packet` event handles the
+    /// same bytes.
+    #[cold]
+    #[inline(never)]
+    fn record_vehicle_packet(&mut self, raw: &RawPacket) {
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let Some(r) = self.rec.as_mut() else {
+            return;
+        };
+        let name = match raw.id {
+            cb::id::SPAWN_ENTITY_LIVING => "spawn_entity_living",
+            cb::id::ENTITY_METADATA => "entity_metadata",
+            cb::id::ENTITY_UPDATE_ATTRIBUTES => "entity_update_attributes",
+            cb::id::ENTITY_VELOCITY => "entity_velocity",
+            cb::id::REL_ENTITY_MOVE => "rel_entity_move",
+            cb::id::ENTITY_MOVE_LOOK => "entity_move_look",
+            cb::id::ENTITY_LOOK => "entity_look",
+            cb::id::ENTITY_TELEPORT => "entity_teleport",
+            cb::id::ENTITY_HEAD_ROTATION => "entity_head_rotation",
+            cb::id::ENTITY_EQUIPMENT => "entity_equipment",
+            cb::id::ENTITY_DESTROY => "entity_destroy",
+            cb::id::SET_PASSENGERS => "set_passengers",
+            cb::id::VEHICLE_MOVE => "vehicle_move",
+            _ => return,
+        };
+        if raw.id == cb::id::VEHICLE_MOVE {
+            if matches!(self.ride.as_deref(), Some(Ride16::Mount(_))) {
+                r.entity_packet(name, &raw.body);
+            }
+            return;
+        }
+        let Some(body) = crate::record::vehicle_packet_body(
+            raw,
+            cb::id::SET_PASSENGERS,
+            cb::id::ENTITY_DESTROY,
+            &mut r.vehicles,
+            |id| {
+                raw.id == cb::id::SPAWN_ENTITY_LIVING
+                    && self
+                        .entities
+                        .as_ref()
+                        .and_then(|t| t.get(id))
+                        .and_then(mount_kind)
+                        .is_some()
+            },
+        ) else {
+            return;
+        };
+        r.entity_packet(name, &body);
+        if raw.id == cb::id::SPAWN_ENTITY_LIVING {
+            self.record_hands();
+        }
+    }
+
+    /// Recording: the items in the hands (what steers a pig or strider).
+    #[cold]
+    #[inline(never)]
+    fn record_hands(&mut self) {
+        let Some(r) = self.rec.as_mut() else {
+            return;
+        };
+        let name = |id: Option<i32>| {
+            id.and_then(|i| u16::try_from(i).ok())
+                .and_then(ghast_data::v1_16_5::Item::from_id)
+                .map(|i| i.info().name)
+        };
+        r.hands_legacy(name(self.mounts.hands[0]), name(self.mounts.hands[1]));
+    }
+
+    /// Recording: one movement step (a ride the recording cannot replay is noted).
+    #[cold]
+    #[inline(never)]
+    fn record_tick(&mut self, input: &ghast_physics::TickInput) {
+        let Some(r) = self.rec.as_mut() else {
+            return;
+        };
+        match self.ride.as_deref() {
+            Some(Ride16::Boat(_) | Ride16::Cart(_)) => {
+                r.note_once("riding a boat or minecart not representable");
+            }
+            Some(Ride16::Mount(m)) if !r.vehicles.contains(&m.id) => {
+                r.note_once("riding a mount whose spawn was not recorded: not representable");
+            }
+            _ => {}
+        }
+        r.tick(
+            input,
+            &crate::record::state_1_16(&self.player),
+            &self.packets,
+        );
+    }
+
+    /// The hands as they are now, for a pig or strider we ride.
+    #[cold]
+    #[inline(never)]
+    fn stick_hands(&mut self, inv: &ghast_inventory::Inventory) {
+        let hands = [inv.held().map(|s| s.id()), inv.offhand().map(|s| s.id())];
+        if self.mounts.hands != hands {
+            self.hands_changed(hands);
+        }
+    }
+
     /// `acknowledge_player_digging` (`ClientPlayerInteractionManager.processPlayerActionResponse`):
     /// the server's state of the block replaces the client's when they differ, unless the server
     /// approved a start the client recorded; the player returns to where it was when the action

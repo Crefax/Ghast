@@ -1111,6 +1111,349 @@ fn boats_match_the_oracle() {
     assert!(cases >= 11 && fuzz >= 5, "{cases} {fuzz}");
 }
 
+/// Living mounts through the engine (`tests/golden/<version>/mounts.jsonl.gz`): boarding from
+/// `set_passengers`, the saddle from `entity_equipment`, the tame and standing flags from
+/// `set_entity_data`, the attributes from `update_attributes`; the horse's tick with its rider,
+/// the jump bar and `start_riding_jump`, look / `vehicle_move` packets, the server's
+/// `move_vehicle` answered at once; with entity tracking and without.
+#[test]
+fn mounts_match_the_oracle() {
+    let hand = [
+        "horse_walk",
+        "horse_jump_charge",
+        "horse_steps",
+        "horse_water",
+        "skeleton_horse_water",
+        "zombie_horse_lava",
+        "mule_grounds",
+        "horse_low_ceiling",
+        "horse_ledge",
+        "horse_unsaddled",
+        "horse_server_correction",
+        "horse_rearing",
+        "horse_attributes",
+    ];
+    let (cases, fuzz) = ext_replay_with("mounts.jsonl.gz", &hand, true);
+    assert!(fuzz > 0, "{cases} cases, {fuzz} fuzz");
+    let (cases, fuzz) = ext_replay_with("mounts.jsonl.gz", &hand, false);
+    assert!(fuzz > 0, "{cases} cases, {fuzz} fuzz");
+}
+
+/// 26.x pigs and striders through the engine (`tests/golden/<version>/mounts_steer.jsonl.gz`):
+/// the stick in either hand (the engine's inventory), boosts from the boost-time entity data,
+/// saddles, server corrections, dismounts; with and without entity tracking.
+#[test]
+fn mounts_steer_match_the_oracle() {
+    let hand = [
+        "pig_walk",
+        "pig_boost",
+        "pig_offhand",
+        "pig_steps",
+        "pig_water",
+        "pig_grounds",
+        "pig_ledge",
+        "pig_server_correction",
+        "pig_dismount",
+        "pig_fungus",
+        "strider_lava",
+        "strider_flowing_lava",
+        "strider_water",
+        "strider_boost",
+        "strider_uncontrolled",
+        "strider_sinks_in",
+        "strider_correction",
+        "strider_shore",
+    ];
+    let (cases, fuzz) = ext_replay_with("mounts_steer.jsonl.gz", &hand, true);
+    assert!(fuzz > 0, "{cases} cases, {fuzz} fuzz");
+    let (cases, fuzz) = ext_replay_with("mounts_steer.jsonl.gz", &hand, false);
+    assert!(fuzz > 0, "{cases} cases, {fuzz} fuzz");
+}
+
+/// 26.x camels through the engine (`tests/golden/<version>/mounts_camel.jsonl.gz`): the game
+/// time from `set_time`, the server's pose and dash entity data, dashes, sprinting, sitting and
+/// standing up; with and without entity tracking.
+#[test]
+fn mounts_camel_match_the_oracle() {
+    let hand = [
+        "camel_walk",
+        "camel_dash",
+        "camel_sprint",
+        "camel_sit",
+        "camel_sitting_down",
+        "camel_water",
+        "camel_steps",
+        "camel_low_ceiling",
+        "camel_unsaddled",
+        "camel_server",
+    ];
+    let (cases, fuzz) = ext_replay_with("mounts_camel.jsonl.gz", &hand, true);
+    assert!(fuzz > 0, "{cases} cases, {fuzz} fuzz");
+    let (cases, fuzz) = ext_replay_with("mounts_camel.jsonl.gz", &hand, false);
+    assert!(fuzz > 0, "{cases} cases, {fuzz} fuzz");
+}
+
+/// 26.x happy ghasts through the engine (`tests/golden/<version>/mounts_ghast.jsonl.gz`): the
+/// harness from `entity_equipment` (body slot), `STAYS_STILL` from `set_entity_data`, the seat
+/// from `set_passengers` (armor stands as other passengers), flying speeds, corrections,
+/// dismounts, standing on an unridden ghast; with and without entity tracking.
+#[test]
+fn mounts_ghast_match_the_oracle() {
+    let hand = [
+        "ghast_fly",
+        "ghast_ground",
+        "ghast_walls",
+        "ghast_water",
+        "ghast_grounds",
+        "ghast_speed",
+        "ghast_unharnessed",
+        "ghast_stays_still",
+        "ghast_harness_off",
+        "ghast_second_seat",
+        "ghast_first_of_two",
+        "ghast_server_correction",
+        "ghast_stand_on_top",
+        "ghast_dismount",
+    ];
+    let (cases, fuzz) = ext_replay_with("mounts_ghast.jsonl.gz", &hand, true);
+    assert!(
+        cases >= hand.len() && fuzz > 0,
+        "{cases} cases, {fuzz} fuzz"
+    );
+    // Without the tracker: the cases with the ghast as the only entity, and not standing on it
+    // (the body of an unridden ghast is solid only with entity tracking).
+    let alone: Vec<&str> = hand
+        .iter()
+        .copied()
+        .filter(|n| {
+            !matches!(
+                *n,
+                "ghast_second_seat" | "ghast_first_of_two" | "ghast_stand_on_top"
+            )
+        })
+        .collect();
+    let (cases, fuzz) = ext_replay_with("mounts_ghast.jsonl.gz", &alone, false);
+    assert!(fuzz > 0, "{cases} cases, {fuzz} fuzz");
+}
+
+/// 26.x nautili through the engine (`tests/golden/<version>/mounts_nautilus.jsonl.gz`): tame
+/// flags and `DASH` from `set_entity_data`, the saddle, the dash bar and `start_riding_jump`,
+/// swimming, land, lava, corrections, dismounts; with and without entity tracking.
+#[test]
+fn mounts_nautilus_match_the_oracle() {
+    let hand = [
+        "nautilus_swim",
+        "nautilus_dash",
+        "nautilus_dash_echo",
+        "nautilus_shore",
+        "zombie_nautilus_swim",
+        "nautilus_lava",
+        "nautilus_obstacles",
+        "nautilus_untamed",
+        "nautilus_unsaddled",
+        "nautilus_attributes",
+        "nautilus_server_correction",
+    ];
+    let (cases, fuzz) = ext_replay_with("mounts_nautilus.jsonl.gz", &hand, true);
+    assert!(
+        cases >= hand.len() && fuzz > 0,
+        "{cases} cases, {fuzz} fuzz"
+    );
+    let (cases, fuzz) = ext_replay_with("mounts_nautilus.jsonl.gz", &hand, false);
+    assert!(fuzz > 0, "{cases} cases, {fuzz} fuzz");
+}
+
+/// 26.x two-passenger camels through the engine (`tests/golden/<version>/mounts_seat.jsonl.gz`):
+/// the seat and the passenger count from `set_passengers`, the camel the player does not steer
+/// where the tracker's interpolation of the server's teleports has it, hand-overs both ways;
+/// with and without entity tracking (without it the armor stand in front is unknown).
+#[test]
+fn mounts_seat_match_the_oracle() {
+    let hand = [
+        "camel_back_seat",
+        "camel_back_seat_sit",
+        "camel_front_of_two",
+        "camel_hand_over",
+        "camel_back_dismount",
+        "camel_husk_back_unsaddled",
+    ];
+    let (cases, fuzz) = ext_replay_with("mounts_seat.jsonl.gz", &hand, true);
+    assert!(
+        cases >= hand.len() && fuzz > 0,
+        "{cases} cases, {fuzz} fuzz"
+    );
+    let (cases, _) = ext_replay_with("mounts_seat.jsonl.gz", &hand, false);
+    assert!(cases >= hand.len(), "{cases} cases");
+}
+
+/// 26.x two-passenger boats through the engine (`tests/golden/<version>/boats_seat.jsonl.gz`):
+/// the player behind (the boat the tracker interpolates, the passenger's yaw clamp, no
+/// `steer_boat` / `vehicle_move`) or in front (paddling, its seat 0.2 forward), hand-overs.
+#[test]
+fn boats_seat_match_the_oracle() {
+    let hand = [
+        "boat_back_seat",
+        "boat_front_of_two",
+        "boat_hand_over",
+        "raft_back_seat",
+        "boat_back_seat_land",
+        "boat_back_dismount",
+    ];
+    let (cases, fuzz) = ext_replay_with("boats_seat.jsonl.gz", &hand, true);
+    assert!(
+        cases >= hand.len() && fuzz > 0,
+        "{cases} cases, {fuzz} fuzz"
+    );
+    let (cases, _) = ext_replay_with("boats_seat.jsonl.gz", &hand, false);
+    assert!(cases >= hand.len(), "{cases} cases");
+}
+
+/// 26.x mounts boarded after something happened to them (`tests/golden/<version>/
+/// mounts_board.jsonl.gz`): a camel's or nautilus' dash cooldown from the server's `DASH` run on
+/// to the boarding, pig and strider boosts started before, a horse the server moved.
+#[test]
+fn mounts_board_match_the_oracle() {
+    let hand = [
+        "camel_board_after_dash",
+        "camel_board_dash_expired",
+        "camel_board_dash_first_tick",
+        "nautilus_board_after_dash",
+        "nautilus_board_dash_first_tick",
+        "pig_board_boosted",
+        "strider_board_boosted",
+        "horse_board_moved",
+    ];
+    let (cases, _) = ext_replay_with("mounts_board.jsonl.gz", &hand, true);
+    assert!(cases >= hand.len(), "{cases} cases");
+    let (cases, _) = ext_replay_with("mounts_board.jsonl.gz", &hand, false);
+    assert!(cases >= hand.len(), "{cases} cases");
+}
+
+/// The lab findings through the engine (`tests/golden/<version>/mounts_lab.jsonl.gz`): the
+/// server's dismount teleport above the ground next to the mount (which pushes the player, with
+/// entity tracking), the strider's square over a shallow lava pool onto grass with boosts, and
+/// boarding every kind with the rider's yaw more than 180 degrees from the mount's.
+#[test]
+fn mounts_lab_match_the_oracle() {
+    use std::io::BufRead;
+    let path = format!(
+        "{}/../../tests/golden/{GOLDEN}/mounts_lab.jsonl.gz",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let f = std::fs::File::open(path).unwrap();
+    let names: Vec<String> = std::io::BufReader::new(flate2::read::GzDecoder::new(f))
+        .lines()
+        .map(Result::unwrap)
+        .filter(|l| l.contains("\"type\":\"scenario\""))
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(&l).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let hand: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (cases, _) = ext_replay_with("mounts_lab.jsonl.gz", &hand, true);
+    assert_eq!(cases, hand.len());
+    // Without the tracker the mount the player left does not push it: only the cases where the
+    // player lands clear of it.
+    let clear: Vec<&str> = hand
+        .iter()
+        .copied()
+        .filter(|n| !n.contains("_dismount_above_0") && !n.contains("dismount_above_lava"))
+        .collect();
+    let (cases, _) = ext_replay_with("mounts_lab.jsonl.gz", &clear, false);
+    assert_eq!(cases, clear.len());
+}
+
+/// Mounts steered while they still interpolate (`tests/golden/<version>/
+/// mounts_board_moving.jsonl.gz`, engine only: the interpolation is the tracker's): boarding a
+/// nautilus, horse or camel the server is moving, taking a moving camel over from the back seat,
+/// teleport-entity packets of the steered horse; `vehicle_move` carries the interpolation's
+/// target while one runs. With and without entity tracking.
+#[test]
+fn mounts_board_moving_match_the_oracle() {
+    let hand = [
+        "nautilus_board_moving_0",
+        "nautilus_board_moving_1",
+        "horse_board_moving",
+        "camel_board_moving",
+        "camel_hand_over_moving",
+        "horse_teleport_steered",
+        "boat_board_moving",
+        "boat_hand_over_moving",
+        "boat_teleport_steered",
+    ];
+    let (cases, _) = ext_replay_with("mounts_board_moving.jsonl.gz", &hand, true);
+    assert_eq!(cases, hand.len());
+    let (cases, _) = ext_replay_with("mounts_board_moving.jsonl.gz", &hand, false);
+    assert_eq!(cases, hand.len());
+}
+
+/// Mounts the server moved before the boarding (`tests/golden/<version>/mounts_wander.jsonl.gz`,
+/// engine only): spawned standing (the add-entity's motion), walked, pushed by the player,
+/// teleported with a delta, then boarded and ridden: the client's copy of the unridden mount
+/// keeps its motion (decayed on ticks without an interpolation, cut under 0.003, pushed) and the
+/// last position packet's ground flag, which the first ridden tick starts from. With and without
+/// entity tracking (without it the player's push on the mount is missing: only the cases where
+/// they never touch). `GHAST_WANDER=<file>`: a cached fuzz file instead (tracking only).
+#[test]
+fn mounts_wander_match_the_oracle() {
+    wander_replay(
+        &std::env::var("GHAST_WANDER").unwrap_or_else(|_| "mounts_wander.jsonl.gz".into()),
+        std::env::var_os("GHAST_WANDER").is_none(),
+    );
+}
+
+/// Lab finding D (`tests/golden/<version>/mounts_board_yaw.jsonl.gz`): boarding a mount or boat
+/// the server moves in the boarding tick (the first `vehicle_move` carries the interpolation's
+/// target) with the rider's yaw unwrapped past +-180 by whole turns, then steering it on: the
+/// tick the interpolation ends sends the mount's own yaw, as vanilla does. With and without
+/// entity tracking.
+#[test]
+fn mounts_board_yaw_match_the_oracle() {
+    wander_replay("mounts_board_yaw.jsonl.gz", true);
+}
+
+/// Every case of a wander file through the engine with entity tracking, and (`apart`) the ones
+/// without a push without it.
+fn wander_replay(file: &str, apart: bool) {
+    use std::io::BufRead;
+    let file = file.to_owned();
+    let path = if file.starts_with('/') {
+        file.clone()
+    } else {
+        format!(
+            "{}/../../tests/golden/{GOLDEN}/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        )
+    };
+    let f = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let names: Vec<String> = std::io::BufReader::new(flate2::read::GzDecoder::new(f))
+        .lines()
+        .map(Result::unwrap)
+        .filter(|l| l.contains("\"type\":\"scenario\""))
+        .map(|l| {
+            serde_json::from_str::<serde_json::Value>(&l).unwrap()["name"]
+                .as_str()
+                .unwrap()
+                .to_owned()
+        })
+        .collect();
+    let hand: Vec<&str> = names.iter().map(String::as_str).collect();
+    let (cases, _) = ext_replay_with(&file, &hand, true);
+    assert_eq!(cases, hand.len());
+    if apart {
+        let apart: Vec<&str> = hand
+            .iter()
+            .copied()
+            .filter(|n| !n.contains("_pushed_"))
+            .collect();
+        let (cases, _) = ext_replay_with(&file, &apart, false);
+        assert_eq!(cases, apart.len());
+    }
+}
+
 /// 26.1 minecarts through the engine (`tests/golden/<version>/minecarts.jsonl.gz`): seated from
 /// `set_passengers`, the cart's position after its own client tick (interpolating the
 /// server's teleports), the passenger's tick on it; with and without entity tracking.
@@ -1147,15 +1490,22 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
     use proto::play::clientbound as cb;
     use serde_json::Value;
     use std::io::BufRead;
-    let path = format!(
-        "{}/../../tests/golden/{GOLDEN}/{file}",
-        env!("CARGO_MANIFEST_DIR")
-    );
-    let f = std::fs::File::open(path).unwrap();
-    let lines: Vec<Value> = std::io::BufReader::new(flate2::read::GzDecoder::new(f))
+    // An absolute path: a cached oracle file (`oracle/cache/<version>/...`).
+    let path = if file.starts_with('/') {
+        file.to_owned()
+    } else {
+        format!(
+            "{}/../../tests/golden/{GOLDEN}/{file}",
+            env!("CARGO_MANIFEST_DIR")
+        )
+    };
+    let f = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    // Streamed: one case (its scenario line and its ticks) in memory at a time (a cached fuzz
+    // file has 200,000 tick lines; parsed whole it took gigabytes).
+    let mut src = std::io::BufReader::new(flate2::read::GzDecoder::new(f))
         .lines()
-        .map(|l| serde_json::from_str(&l.unwrap()).unwrap())
-        .collect();
+        .map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap())
+        .peekable();
     let f64v = |v: &Value| f64::from_bits(u64::from_str_radix(v[1].as_str().unwrap(), 16).unwrap());
     let f32v = |v: &Value| f32::from_bits(u32::from_str_radix(v[1].as_str().unwrap(), 16).unwrap());
     fn body<P: ghast_protocol::Packet + ghast_protocol::Encode>(p: &P) -> bytes::Bytes {
@@ -1223,6 +1573,9 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
             }) => {
                 serde_json::json!(["flying", on_ground, horizontal_collision])
             }
+            Outbound::RidingJump { strength, .. } => {
+                serde_json::json!(["entity_action", "start_riding_jump", strength])
+            }
             Outbound::EntityAction { action, .. } => serde_json::json!([
                 "entity_action",
                 match action {
@@ -1283,6 +1636,9 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                 og
             ]),
             "steer_boat" => serde_json::json!(["steer_boat", p["left"], p["right"]]),
+            "entity_action" if p["action_name"] == "start_riding_jump" => {
+                serde_json::json!(["entity_action", p["action_name"], p["data"]])
+            }
             "entity_action" => serde_json::json!(["entity_action", p["action_name"]]),
             "player_input" => {
                 let i = &p["input"];
@@ -1337,324 +1693,545 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
     let wanted = hand;
     let (mut cases, mut fuzz_cases, mut ticks_done, mut packets) = (0, 0, 0, 0);
     let mut failed = Vec::new();
-    let mut i = 0;
-    while i < lines.len() {
-        let sc = &lines[i];
-        let name = sc["name"].as_str().unwrap().to_owned();
-        let mut ticks = Vec::new();
-        i += 1;
-        while i < lines.len() && lines[i]["type"] == "tick" {
-            ticks.push(&lines[i]);
+    while let Some(head) = src.next() {
+        let mut lines = vec![head];
+        while src.peek().is_some_and(|l| l["type"] == "tick") {
+            lines.push(src.next().unwrap());
+        }
+        let mut i = 0;
+        while i < lines.len() {
+            let sc = &lines[i];
+            let name = sc["name"].as_str().unwrap().to_owned();
+            let mut ticks = Vec::new();
             i += 1;
-        }
-        // Fuzz cases whose events this replay drives (entities only), plain setup.
-        let plain = ticks.iter().all(|t| {
-            t["input"]["events"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .all(|ev| {
-                    matches!(
-                        ev["type"].as_str(),
-                        Some(
-                            "spawn"
-                                | "entity_move"
-                                | "remove_entity"
-                                | "border_center"
-                                | "border_size"
-                                | "border_lerp"
-                                | "velocity"
-                                | "ride"
-                                | "vehicle_move"
-                        )
-                    )
-                })
-        }) && sc["setup"]["ext"].as_object().is_none_or(|x| {
-            x.keys()
-                .all(|k| matches!(k.as_str(), "entities" | "border" | "dimension"))
-        });
-        // Without the tracker only cases where the ridden boat is the only entity.
-        let alone = tracking
-            || (sc["setup"]["ext"]["entities"]
-                .as_array()
-                .is_some_and(|l| l.len() <= 1)
-                && ticks.iter().all(|t| {
-                    t["input"]["events"]
-                        .as_array()
-                        .into_iter()
-                        .flatten()
-                        .all(|ev| ev["type"] != "spawn")
-                }));
-        let fuzz = name.starts_with("fuzz") && plain && alone;
-        if !wanted.contains(&name.as_str()) && !fuzz {
-            continue;
-        }
-        cases += 1;
-        fuzz_cases += usize::from(fuzz);
-        let setup = &sc["setup"];
-        let mut o = opts(GAME);
-        o.inventory = INVENTORY;
-        let nether = setup["ext"]["dimension"] == "the_nether";
-        let sim = if nether {
-            ModernSim::test_nether()
-        } else {
-            ModernSim::test_overworld()
-        };
-        let mut e: Engine<Box<dyn Sim>> = Engine::new(o, Box::new(sim));
-        e.handle(Inbound::JoinGame(JoinGame {
-            entity_id: 7,
-            game_mode: match setup["game_mode"].as_str().unwrap() {
-                "spectator" => GameMode::Spectator,
-                "creative" => GameMode::Creative,
-                "adventure" => GameMode::Adventure,
-                _ => GameMode::Survival,
-            },
-            dimension: "0".into(),
-            hardcore: false,
-            dimension_nbt: None,
-            respawn_screen: true,
-        }));
-        e.sim.test_set_own_id(7);
-        e.sim.set_entities(tracking.then(|| {
-            ghast_entity::Config::default()
-                .with_metadata(metadata)
-                .with_equipment(false)
-                .with_effects(false)
-                .with_events(false)
-        }));
-        // The chunk window around the spawn (far cases).
-        let (cx, cz) = (
-            (f64v(&setup["pos"][0]).floor() as i32) >> 4,
-            (f64v(&setup["pos"][2]).floor() as i32) >> 4,
-        );
-        e.sim
-            .world_packet(&RawPacket {
-                id: cb::id::UPDATE_VIEW_POSITION,
-                body: body(&cb::UpdateViewPosition {
-                    chunk_x: cx,
-                    chunk_z: cz,
-                }),
-            })
-            .unwrap();
-        for r in sc["loaded_chunks"].as_array().unwrap() {
-            let r: Vec<i32> = (0..4).map(|k| r[k].as_i64().unwrap() as i32).collect();
-            for x in r[0]..=r[2] {
-                for z in r[1]..=r[3] {
-                    let raw = if nether {
-                        chunk_sections(x, z, 16, 3)
-                    } else {
-                        chunk(x, z)
-                    };
-                    e.sim.world_packet(&raw).unwrap();
-                }
+            while i < lines.len() && lines[i]["type"] == "tick" {
+                ticks.push(&lines[i]);
+                i += 1;
             }
-        }
-        // The test chunks have a stone layer at y 63; the oracle world is air outside the
-        // fills, which come in order (a later fill overwrites an earlier one).
-        {
+            // Fuzz cases whose events this replay drives (entities only), plain setup.
+            let plain = ticks.iter().all(|t| {
+                t["input"]["events"]
+                    .as_array()
+                    .into_iter()
+                    .flatten()
+                    .all(|ev| {
+                        matches!(
+                            ev["type"].as_str(),
+                            Some(
+                                "spawn"
+                                    | "entity_move"
+                                    | "remove_entity"
+                                    | "border_center"
+                                    | "border_size"
+                                    | "border_lerp"
+                                    | "velocity"
+                                    | "ride"
+                                    | "vehicle_move"
+                                    | "entity_equipment"
+                                    | "horse_flags"
+                                    | "entity_attribute"
+                                    | "hand"
+                                    | "boost"
+                                    | "stays_still"
+                                    | "tame_flags"
+                                    | "dash"
+                                    | "game_time"
+                                    | "camel_pose"
+                                    | "camel_dash"
+                            )
+                        ) || (ev["type"] == "equipment" && ev["slot"] == "offhand")
+                    })
+            }) && sc["setup"]["ext"].as_object().is_none_or(|x| {
+                x.keys()
+                    .all(|k| matches!(k.as_str(), "entities" | "border" | "dimension"))
+            });
+            // Without the tracker only cases where the ridden boat is the only entity.
+            let alone = tracking
+                || (sc["setup"]["ext"]["entities"]
+                    .as_array()
+                    .is_some_and(|l| l.len() <= 1)
+                    && ticks.iter().all(|t| {
+                        t["input"]["events"]
+                            .as_array()
+                            .into_iter()
+                            .flatten()
+                            .all(|ev| ev["type"] != "spawn")
+                    }));
+            let fuzz = name.starts_with("fuzz") && plain && alone;
+            if !wanted.contains(&name.as_str()) && !fuzz {
+                continue;
+            }
+            cases += 1;
+            fuzz_cases += usize::from(fuzz);
+            let setup = &sc["setup"];
+            let mut o = opts(GAME);
+            o.inventory = INVENTORY;
+            let nether = setup["ext"]["dimension"] == "the_nether";
+            let sim = if nether {
+                ModernSim::test_nether()
+            } else {
+                ModernSim::test_overworld()
+            };
+            let mut e: Engine<Box<dyn Sim>> = Engine::new(o, Box::new(sim));
+            e.handle(Inbound::JoinGame(JoinGame {
+                entity_id: 7,
+                game_mode: match setup["game_mode"].as_str().unwrap() {
+                    "spectator" => GameMode::Spectator,
+                    "creative" => GameMode::Creative,
+                    "adventure" => GameMode::Adventure,
+                    _ => GameMode::Survival,
+                },
+                dimension: "0".into(),
+                hardcore: false,
+                dimension_nbt: None,
+                respawn_screen: true,
+            }));
+            e.sim.test_set_own_id(7);
+            e.sim.set_entities(tracking.then(|| {
+                ghast_entity::Config::default()
+                    .with_metadata(metadata)
+                    .with_equipment(false)
+                    .with_effects(false)
+                    .with_events(false)
+            }));
+            // The chunk window around the spawn (far cases).
+            let (cx, cz) = (
+                (f64v(&setup["pos"][0]).floor() as i32) >> 4,
+                (f64v(&setup["pos"][2]).floor() as i32) >> 4,
+            );
+            e.sim
+                .world_packet(&RawPacket {
+                    id: cb::id::UPDATE_VIEW_POSITION,
+                    body: body(&cb::UpdateViewPosition {
+                        chunk_x: cx,
+                        chunk_z: cz,
+                    }),
+                })
+                .unwrap();
             for r in sc["loaded_chunks"].as_array().unwrap() {
                 let r: Vec<i32> = (0..4).map(|k| r[k].as_i64().unwrap() as i32).collect();
-                for x in r[0] * 16..r[2] * 16 + 16 {
-                    for z in r[1] * 16..r[3] * 16 + 16 {
-                        e.sim.predict_air(x, 63, z);
+                for x in r[0]..=r[2] {
+                    for z in r[1]..=r[3] {
+                        let raw = if nether {
+                            chunk_sections(x, z, 16, 3)
+                        } else {
+                            chunk(x, z)
+                        };
+                        e.sim.world_packet(&raw).unwrap();
                     }
                 }
             }
-        }
-        for fill in sc["fills"].as_array().unwrap() {
-            let v: Vec<i64> = (0..7).map(|k| fill[k].as_i64().unwrap()).collect();
-            // The fill's value is the raw 26.1 state id.
-            let id = v[6] as u16;
-            for x in v[0]..=v[3] {
-                for y in v[1]..=v[4] {
-                    for z in v[2]..=v[5] {
-                        let pos = ((x & 0x3FF_FFFF) << 38) | ((z & 0x3FF_FFFF) << 12) | (y & 0xFFF);
-                        let mut b = pos.to_be_bytes().to_vec();
-                        let mut st = u32::from(id);
-                        loop {
-                            let byte = (st & 0x7f) as u8;
-                            st >>= 7;
-                            if st == 0 {
-                                b.push(byte);
-                                break;
-                            }
-                            b.push(byte | 0x80);
+            // The test chunks have a stone layer at y 63; the oracle world is air outside the
+            // fills, which come in order (a later fill overwrites an earlier one).
+            {
+                for r in sc["loaded_chunks"].as_array().unwrap() {
+                    let r: Vec<i32> = (0..4).map(|k| r[k].as_i64().unwrap() as i32).collect();
+                    for x in r[0] * 16..r[2] * 16 + 16 {
+                        for z in r[1] * 16..r[3] * 16 + 16 {
+                            e.sim.predict_air(x, 63, z);
                         }
-                        e.sim
-                            .world_packet(&RawPacket {
-                                id: cb::id::BLOCK_CHANGE,
-                                body: bytes::Bytes::from(b),
+                    }
+                }
+            }
+            for fill in sc["fills"].as_array().unwrap() {
+                let v: Vec<i64> = (0..7).map(|k| fill[k].as_i64().unwrap()).collect();
+                // The fill's value is the raw 26.1 state id.
+                let id = v[6] as u16;
+                for x in v[0]..=v[3] {
+                    for y in v[1]..=v[4] {
+                        for z in v[2]..=v[5] {
+                            let pos =
+                                ((x & 0x3FF_FFFF) << 38) | ((z & 0x3FF_FFFF) << 12) | (y & 0xFFF);
+                            let mut b = pos.to_be_bytes().to_vec();
+                            let mut st = u32::from(id);
+                            loop {
+                                let byte = (st & 0x7f) as u8;
+                                st >>= 7;
+                                if st == 0 {
+                                    b.push(byte);
+                                    break;
+                                }
+                                b.push(byte | 0x80);
+                            }
+                            e.sim
+                                .world_packet(&RawPacket {
+                                    id: cb::id::BLOCK_CHANGE,
+                                    body: bytes::Bytes::from(b),
+                                })
+                                .unwrap();
+                        }
+                    }
+                }
+            }
+            e.handle(Inbound::Teleport(Teleport {
+                x: f64v(&setup["pos"][0]),
+                y: f64v(&setup["pos"][1]),
+                z: f64v(&setup["pos"][2]),
+                yaw: f32v(&setup["yaw"]),
+                pitch: f32v(&setup["pitch"]),
+                teleport_id: None,
+                ..Default::default()
+            }));
+            let p = player_of(sc, ticks[0]);
+            e.sim.test_set_modern(p, ext_of(sc, ticks[0]));
+            // Spawned after the player: they tick after it.
+            for ev in setup["ext"]["entities"].as_array().into_iter().flatten() {
+                spawn(&mut e, ev);
+            }
+            e.core.pose.pos = Vec3::new(p.pos[0], p.pos[1], p.pos[2]);
+            e.core.pose.yaw = p.yaw;
+            e.core.pose.pitch = p.pitch;
+            e.core.level_load_started = true;
+            e.core.client_loaded = true;
+            e.core.ready = true;
+            e.outbound().clear();
+            let t0 = Instant::now();
+            let mut teleports = 0i32;
+            for (k, rec) in ticks.iter().enumerate().skip(1) {
+                let input = &rec["input"];
+                for ev in input["events"].as_array().into_iter().flatten() {
+                    match ev["type"].as_str().unwrap() {
+                        "spawn" => spawn(&mut e, ev),
+                        "entity_move" => {
+                            let [x, y, z] = v3(&ev["pos"]);
+                            let raw = RawPacket {
+                                id: cb::id::ENTITY_TELEPORT,
+                                body: body(&cb::EntityTeleport {
+                                    entity_id: ev["id"].as_i64().unwrap() as i32,
+                                    x,
+                                    y,
+                                    z,
+                                    dx: 0.0,
+                                    dy: 0.0,
+                                    dz: 0.0,
+                                    yaw: f32v(&ev["yaw"]),
+                                    pitch: 0.0,
+                                    flags: cb::PositionUpdateRelatives(0),
+                                    on_ground: ev["on_ground"].as_bool().unwrap(),
+                                }),
+                            };
+                            e.sim.world_packet(&raw).unwrap();
+                        }
+                        "border_center" => {
+                            let raw = RawPacket {
+                                id: cb::id::WORLD_BORDER_CENTER,
+                                body: body(&cb::WorldBorderCenter {
+                                    x: f64v(&ev["x"]),
+                                    z: f64v(&ev["z"]),
+                                }),
+                            };
+                            e.sim.world_packet(&raw).unwrap();
+                        }
+                        "border_size" => {
+                            let raw = RawPacket {
+                                id: cb::id::WORLD_BORDER_SIZE,
+                                body: body(&cb::WorldBorderSize {
+                                    diameter: f64v(&ev["size"]),
+                                }),
+                            };
+                            e.sim.world_packet(&raw).unwrap();
+                        }
+                        "border_lerp" => {
+                            let raw = RawPacket {
+                                id: cb::id::WORLD_BORDER_LERP_SIZE,
+                                body: body(&cb::WorldBorderLerpSize {
+                                    old_diameter: f64v(&ev["from"]),
+                                    new_diameter: f64v(&ev["to"]),
+                                    speed: ev["ticks"].as_i64().unwrap(),
+                                }),
+                            };
+                            e.sim.world_packet(&raw).unwrap();
+                        }
+                        "velocity" => {
+                            // set_entity_motion: 1/8000 units through the LpVec3 codec.
+                            let c = |k: &str| ev[k].as_f64().unwrap() / 8000.0;
+                            let [x, y, z] = golden::lpvec3([c("x"), c("y"), c("z")]);
+                            e.handle(Inbound::Velocity {
+                                entity_id: 7,
+                                motion: Vec3::new(x, y, z),
+                            });
+                        }
+                        "ride" => {
+                            // The oracle's player is entity 1, ours 7.
+                            let passengers = ev["passengers"]
+                                .as_array()
+                                .unwrap()
+                                .iter()
+                                .map(|v| match v.as_i64().unwrap() as i32 {
+                                    1 => 7,
+                                    x => x,
+                                })
+                                .collect();
+                            let raw = RawPacket {
+                                id: cb::id::SET_PASSENGERS,
+                                body: body(&cb::SetPassengers {
+                                    entity_id: ev["vehicle"].as_i64().unwrap() as i32,
+                                    passengers,
+                                }),
+                            };
+                            e.sim.world_packet(&raw).unwrap();
+                        }
+                        "vehicle_move" => {
+                            let [x, y, z] = v3(&ev["pos"]);
+                            let raw = RawPacket {
+                                id: cb::id::VEHICLE_MOVE,
+                                body: body(&cb::VehicleMove {
+                                    x,
+                                    y,
+                                    z,
+                                    yaw: f32v(&ev["yaw"]),
+                                    pitch: f32v(&ev["pitch"]),
+                                }),
+                            };
+                            e.sim.world_packet(&raw).unwrap();
+                            // The client sends handleMoveVehicle's answer at once.
+                            if let Some(o) = e.sim.take_reply() {
+                                e.outbound().push(o);
+                            }
+                        }
+                        "entity_equipment" => {
+                            // entity id, slot 7 (saddle) or 6 (body: a happy ghast's harness),
+                            // then the stack: count, item, no component changes.
+                            let slot = match ev["slot"].as_str() {
+                                Some("saddle") => 7,
+                                Some("body") => 6,
+                                other => panic!("{name}: equipment slot {other:?}"),
+                            };
+                            let mut b = Vec::new();
+                            let varint = |b: &mut Vec<u8>, mut v: u32| loop {
+                                let byte = (v & 0x7f) as u8;
+                                v >>= 7;
+                                if v == 0 {
+                                    b.push(byte);
+                                    break;
+                                }
+                                b.push(byte | 0x80);
+                            };
+                            varint(&mut b, ev["id"].as_i64().unwrap() as u32);
+                            b.push(slot);
+                            match ev["item"].as_str() {
+                                Some(item) => {
+                                    varint(&mut b, 1);
+                                    varint(&mut b, inv::item_id(item).unwrap() as u32);
+                                    varint(&mut b, 0);
+                                    varint(&mut b, 0);
+                                }
+                                None => varint(&mut b, 0),
+                            }
+                            e.sim
+                                .world_packet(&RawPacket {
+                                    id: cb::id::ENTITY_EQUIPMENT,
+                                    body: bytes::Bytes::from(b),
+                                })
+                                .unwrap();
+                        }
+                        "horse_flags" => {
+                            // set_entity_data: index 18 (AbstractHorse.DATA_ID_FLAGS), a byte (type 0).
+                            let id = ev["id"].as_i64().unwrap() as u8;
+                            assert!(id < 0x80);
+                            let flags = ev["flags"].as_i64().unwrap() as u8;
+                            e.sim
+                                .world_packet(&RawPacket {
+                                    id: cb::id::ENTITY_METADATA,
+                                    body: bytes::Bytes::from(vec![id, 18, 0, flags, 0xff]),
+                                })
+                                .unwrap();
+                        }
+                        "stays_still" | "dash" | "tame_flags" => {
+                            // set_entity_data at the oracle's index of the accessor: a boolean
+                            // (type 8: STAYS_STILL, DASH) or a byte (type 0: the tame flags).
+                            let id = ev["id"].as_i64().unwrap() as u8;
+                            assert!(id < 0x80);
+                            let index = ev["index"].as_i64().unwrap() as u8;
+                            // The sim's `meta` indices (HappyGhast.STAYS_STILL, AbstractNautilus.DASH,
+                            // TamableAnimal.DATA_FLAGS_ID; the same on 26.1 - 26.3).
+                            let want = match ev["type"].as_str().unwrap() {
+                                "stays_still" => 19,
+                                "dash" => 20,
+                                _ => 18,
+                            };
+                            assert_eq!(index, want, "{name}: entity data index of {}", ev["type"]);
+                            let body = match ev["type"].as_str().unwrap() {
+                                "stays_still" => {
+                                    vec![id, index, 8, u8::from(ev["still"] == true), 0xff]
+                                }
+                                "dash" => vec![id, index, 8, u8::from(ev["dash"] == true), 0xff],
+                                _ => vec![id, index, 0, ev["flags"].as_i64().unwrap() as u8, 0xff],
+                            };
+                            e.sim
+                                .world_packet(&RawPacket {
+                                    id: cb::id::ENTITY_METADATA,
+                                    body: bytes::Bytes::from(body),
+                                })
+                                .unwrap();
+                        }
+                        "hand" | "equipment" => {
+                            // The selected hotbar slot (0) or the off hand, as set_slot sets them.
+                            let slot = if ev["type"] == "hand" { 36 } else { 45 };
+                            assert!(ev["type"] == "hand" || ev["slot"] == "offhand");
+                            let stack = ev["item"].as_str().map(|n| {
+                                ghast_inventory::Stack::new(inv::item_id(n).unwrap(), 1, 0)
+                            });
+                            e.core.inv.on_set_slot(0, slot, stack);
+                        }
+                        "game_time" => {
+                            let raw = RawPacket::from_packet(&cb::UpdateTime {
+                                age: ev["time"].as_i64().unwrap(),
+                                clock_updates: vec![],
                             })
                             .unwrap();
-                    }
-                }
-            }
-        }
-        e.handle(Inbound::Teleport(Teleport {
-            x: f64v(&setup["pos"][0]),
-            y: f64v(&setup["pos"][1]),
-            z: f64v(&setup["pos"][2]),
-            yaw: f32v(&setup["yaw"]),
-            pitch: f32v(&setup["pitch"]),
-            teleport_id: None,
-            ..Default::default()
-        }));
-        let p = player_of(sc, ticks[0]);
-        e.sim.test_set_modern(p, ext_of(sc, ticks[0]));
-        // Spawned after the player: they tick after it.
-        for ev in setup["ext"]["entities"].as_array().into_iter().flatten() {
-            spawn(&mut e, ev);
-        }
-        e.core.pose.pos = Vec3::new(p.pos[0], p.pos[1], p.pos[2]);
-        e.core.pose.yaw = p.yaw;
-        e.core.pose.pitch = p.pitch;
-        e.core.level_load_started = true;
-        e.core.client_loaded = true;
-        e.core.ready = true;
-        e.outbound().clear();
-        let t0 = Instant::now();
-        for (k, rec) in ticks.iter().enumerate().skip(1) {
-            let input = &rec["input"];
-            for ev in input["events"].as_array().into_iter().flatten() {
-                match ev["type"].as_str().unwrap() {
-                    "spawn" => spawn(&mut e, ev),
-                    "entity_move" => {
-                        let [x, y, z] = v3(&ev["pos"]);
-                        let raw = RawPacket {
-                            id: cb::id::ENTITY_TELEPORT,
-                            body: body(&cb::EntityTeleport {
-                                entity_id: ev["id"].as_i64().unwrap() as i32,
-                                x,
-                                y,
-                                z,
-                                dx: 0.0,
-                                dy: 0.0,
-                                dz: 0.0,
-                                yaw: f32v(&ev["yaw"]),
-                                pitch: 0.0,
-                                flags: cb::PositionUpdateRelatives(0),
-                                on_ground: ev["on_ground"].as_bool().unwrap(),
-                            }),
-                        };
-                        e.sim.world_packet(&raw).unwrap();
-                    }
-                    "border_center" => {
-                        let raw = RawPacket {
-                            id: cb::id::WORLD_BORDER_CENTER,
-                            body: body(&cb::WorldBorderCenter {
-                                x: f64v(&ev["x"]),
-                                z: f64v(&ev["z"]),
-                            }),
-                        };
-                        e.sim.world_packet(&raw).unwrap();
-                    }
-                    "border_size" => {
-                        let raw = RawPacket {
-                            id: cb::id::WORLD_BORDER_SIZE,
-                            body: body(&cb::WorldBorderSize {
-                                diameter: f64v(&ev["size"]),
-                            }),
-                        };
-                        e.sim.world_packet(&raw).unwrap();
-                    }
-                    "border_lerp" => {
-                        let raw = RawPacket {
-                            id: cb::id::WORLD_BORDER_LERP_SIZE,
-                            body: body(&cb::WorldBorderLerpSize {
-                                old_diameter: f64v(&ev["from"]),
-                                new_diameter: f64v(&ev["to"]),
-                                speed: ev["ticks"].as_i64().unwrap(),
-                            }),
-                        };
-                        e.sim.world_packet(&raw).unwrap();
-                    }
-                    "velocity" => {
-                        // set_entity_motion: 1/8000 units through the LpVec3 codec.
-                        let c = |k: &str| ev[k].as_f64().unwrap() / 8000.0;
-                        let [x, y, z] = golden::lpvec3([c("x"), c("y"), c("z")]);
-                        e.handle(Inbound::Velocity {
-                            entity_id: 7,
-                            motion: Vec3::new(x, y, z),
-                        });
-                    }
-                    "ride" => {
-                        // The oracle's player is entity 1, ours 7.
-                        let passengers = ev["passengers"]
-                            .as_array()
-                            .unwrap()
-                            .iter()
-                            .map(|v| match v.as_i64().unwrap() as i32 {
-                                1 => 7,
-                                x => x,
-                            })
-                            .collect();
-                        let raw = RawPacket {
-                            id: cb::id::SET_PASSENGERS,
-                            body: body(&cb::SetPassengers {
-                                entity_id: ev["vehicle"].as_i64().unwrap() as i32,
-                                passengers,
-                            }),
-                        };
-                        e.sim.world_packet(&raw).unwrap();
-                    }
-                    "vehicle_move" => {
-                        let [x, y, z] = v3(&ev["pos"]);
-                        let raw = RawPacket {
-                            id: cb::id::VEHICLE_MOVE,
-                            body: body(&cb::VehicleMove {
+                            e.sim.world_packet(&raw).unwrap();
+                        }
+                        "camel_pose" | "camel_dash" => {
+                            // set_entity_data: DATA_POSE (6, a pose: 20) and LAST_POSE_CHANGE_TICK
+                            // (20, a varlong: 2), or DASH (19, a boolean: 8).
+                            let id = ev["id"].as_i64().unwrap() as u8;
+                            assert!(id < 0x80);
+                            let varint = |b: &mut Vec<u8>, mut v: u64| loop {
+                                let byte = (v & 0x7f) as u8;
+                                v >>= 7;
+                                if v == 0 {
+                                    b.push(byte);
+                                    break;
+                                }
+                                b.push(byte | 0x80);
+                            };
+                            let mut b = vec![id];
+                            if ev["type"] == "camel_pose" {
+                                b.extend([6, 20]);
+                                varint(&mut b, if ev["sitting"] == true { 10 } else { 0 });
+                                b.extend([20, 2]);
+                                varint(&mut b, ev["tick"].as_i64().unwrap() as u64);
+                            } else {
+                                b.extend([19, 8, u8::from(ev["on"] == true)]);
+                            }
+                            b.push(0xff);
+                            e.sim
+                                .world_packet(&RawPacket {
+                                    id: cb::id::ENTITY_METADATA,
+                                    body: bytes::Bytes::from(b),
+                                })
+                                .unwrap();
+                        }
+                        "boost" => {
+                            // set_entity_data: index 18 (DATA_BOOST_TIME), an int (type 1, varint).
+                            let id = ev["id"].as_i64().unwrap() as u8;
+                            assert!(id < 0x80);
+                            let mut b = vec![id, 18, 1];
+                            let mut v = ev["total"].as_i64().unwrap() as u32;
+                            loop {
+                                let byte = (v & 0x7f) as u8;
+                                v >>= 7;
+                                if v == 0 {
+                                    b.push(byte);
+                                    break;
+                                }
+                                b.push(byte | 0x80);
+                            }
+                            b.push(0xff);
+                            e.sim
+                                .world_packet(&RawPacket {
+                                    id: cb::id::ENTITY_METADATA,
+                                    body: bytes::Bytes::from(b),
+                                })
+                                .unwrap();
+                        }
+                        "teleport" => {
+                            // The server's player position packet (flags as on the wire).
+                            let [x, y, z] = v3(&ev["pos"]);
+                            let flags = ev["flags"].as_i64().unwrap_or(0) as u32;
+                            let d = ev.get("delta").map_or([0.0; 3], v3);
+                            teleports += 1;
+                            e.handle(Inbound::Teleport(Teleport {
                                 x,
                                 y,
                                 z,
                                 yaw: f32v(&ev["yaw"]),
                                 pitch: f32v(&ev["pitch"]),
-                            }),
-                        };
-                        e.sim.world_packet(&raw).unwrap();
-                        // The client sends handleMoveVehicle's answer at once.
-                        if let Some(o) = e.sim.take_reply() {
-                            e.outbound().push(o);
+                                flags: (flags & 0x1f) as i8,
+                                teleport_id: Some(teleports),
+                                relative: flags,
+                                delta: Vec3::new(d[0], d[1], d[2]),
+                            }));
                         }
+                        "entity_packet" => {
+                            // A server entity packet as the oracle's client got it (wire bytes).
+                            let id = match ev["packet"].as_str().unwrap() {
+                                "add_entity" => cb::id::SPAWN_ENTITY,
+                                "set_entity_motion" => cb::id::ENTITY_VELOCITY,
+                                "move_entity_pos" => cb::id::REL_ENTITY_MOVE,
+                                "move_entity_rot" => cb::id::ENTITY_LOOK,
+                                "move_entity_pos_rot" => cb::id::ENTITY_MOVE_LOOK,
+                                "entity_position_sync" => cb::id::SYNC_ENTITY_POSITION,
+                                "teleport_entity" => cb::id::ENTITY_TELEPORT,
+                                "rotate_head" => cb::id::ENTITY_HEAD_ROTATION,
+                                other => panic!("{name}: entity packet {other}"),
+                            };
+                            let hex = ev["hex"].as_str().unwrap();
+                            let b: Vec<u8> = (0..hex.len())
+                                .step_by(2)
+                                .map(|k| u8::from_str_radix(&hex[k..k + 2], 16).unwrap())
+                                .collect();
+                            e.sim
+                                .world_packet(&RawPacket {
+                                    id,
+                                    body: bytes::Bytes::from(b),
+                                })
+                                .unwrap();
+                        }
+                        "entity_attribute" => {
+                            let name = ev["attribute"].as_str().unwrap();
+                            let name: &'static str = Box::leak(name.to_owned().into_boxed_str());
+                            e.handle(Inbound::Attributes {
+                                entity_id: ev["id"].as_i64().unwrap() as i32,
+                                attributes: vec![crate::common::AttributeUpdate {
+                                    name,
+                                    base: f64v(&ev["base"]),
+                                    modifiers: Vec::new(),
+                                }],
+                            });
+                        }
+                        "remove_entity" => {
+                            let raw = RawPacket {
+                                id: cb::id::ENTITY_DESTROY,
+                                body: body(&cb::EntityDestroy {
+                                    entity_ids: vec![ev["id"].as_i64().unwrap() as i32],
+                                }),
+                            };
+                            e.sim.world_packet(&raw).unwrap();
+                        }
+                        other => panic!("{name}: event {other}"),
                     }
-                    "remove_entity" => {
-                        let raw = RawPacket {
-                            id: cb::id::ENTITY_DESTROY,
-                            body: body(&cb::EntityDestroy {
-                                entity_ids: vec![ev["id"].as_i64().unwrap() as i32],
-                            }),
-                        };
-                        e.sim.world_packet(&raw).unwrap();
-                    }
-                    other => panic!("{name}: event {other}"),
                 }
+                let keys = input["keys"].as_str().unwrap();
+                let has = |k: &str| keys.split(',').any(|n| n == k);
+                let mut b = Keys(Controls {
+                    forward: has("forward"),
+                    back: has("back"),
+                    left: has("left"),
+                    right: has("right"),
+                    jump: has("jump"),
+                    sneak: has("sneak"),
+                    sprint: has("sprint"),
+                });
+                e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+                e.note_inbound(t0);
+                e.tick(&mut b, t0);
+                let out = std::mem::take(e.outbound());
+                let got: Vec<Value> = out.iter().filter_map(&key_name).collect();
+                let want: Vec<Value> = rec["packets"]
+                    .as_array()
+                    .unwrap()
+                    .iter()
+                    .filter_map(&golden)
+                    .collect();
+                if got != want {
+                    failed.push(format!("{name} tick {k}: got {got:?} want {want:?}"));
+                    break;
+                }
+                packets += want.len();
+                ticks_done += 1;
             }
-            let keys = input["keys"].as_str().unwrap();
-            let has = |k: &str| keys.split(',').any(|n| n == k);
-            let mut b = Keys(Controls {
-                forward: has("forward"),
-                back: has("back"),
-                left: has("left"),
-                right: has("right"),
-                jump: has("jump"),
-                sneak: has("sneak"),
-                sprint: has("sprint"),
-            });
-            e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
-            e.note_inbound(t0);
-            e.tick(&mut b, t0);
-            let out = std::mem::take(e.outbound());
-            let got: Vec<Value> = out.iter().filter_map(&key_name).collect();
-            let want: Vec<Value> = rec["packets"]
-                .as_array()
-                .unwrap()
-                .iter()
-                .filter_map(&golden)
-                .collect();
-            if got != want {
-                failed.push(format!("{name} tick {k}: got {got:?} want {want:?}"));
-                break;
-            }
-            packets += want.len();
-            ticks_done += 1;
         }
     }
     eprintln!(

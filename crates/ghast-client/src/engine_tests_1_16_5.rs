@@ -112,9 +112,14 @@ fn event_packets(ev: &Value) -> Vec<RawPacket> {
     match ev["type"].as_str().unwrap_or("spawn") {
         "spawn" => {
             let eid = id("id");
-            // A spawn packet built from the server's entity: MathHelper.floor of the angle.
-            let yaw = (f32v(&ev["yaw"]) * 256.0 / 360.0).floor() as i32 as i8;
             let ty = ev["entity"].as_str().unwrap();
+            // A spawn packet built from the server's entity: MathHelper.floor of the angle (a
+            // mob spawn of a mount type: `(byte) (yaw * 256 / 360)`, truncated).
+            let yaw = if ghast_physics::v1_16_5::MountKind::from_name(ty).is_some() {
+                (f32v(&ev["yaw"]) * 256.0 / 360.0) as i32 as i8
+            } else {
+                (f32v(&ev["yaw"]) * 256.0 / 360.0).floor() as i32 as i8
+            };
             let mut out = Vec::new();
             let living;
             if ty == "player" {
@@ -145,6 +150,11 @@ fn event_packets(ev: &Value) -> Vec<RawPacket> {
                     .id;
                 living = !matches!(ty, "boat" | "minecart" | "item");
                 if living {
+                    // A mount's spawn velocity (`setup.ext.mount.spawn_velocity`, see the setup).
+                    let v = |k: usize| {
+                        ev.get("velocity")
+                            .map_or(0, |v| v[k].as_i64().unwrap() as i16)
+                    };
                     out.push(
                         pos(Body::default()
                             .varint(eid)
@@ -153,9 +163,9 @@ fn event_packets(ev: &Value) -> Vec<RawPacket> {
                         .i8(yaw)
                         .i8(0)
                         .i8(yaw)
-                        .i16(0)
-                        .i16(0)
-                        .i16(0)
+                        .i16(v(0))
+                        .i16(v(1))
+                        .i16(v(2))
                         .raw(cb::id::SPAWN_ENTITY_LIVING),
                     );
                 } else {
@@ -234,6 +244,36 @@ fn event_packets(ev: &Value) -> Vec<RawPacket> {
                 .bool(true)
                 .raw(cb::id::ENTITY_LOOK),
         ],
+        // The mount's (entity 100) head yaw, horse flags and move-look (`Mounts.java`).
+        "mount_head" => vec![
+            Body::default()
+                .varint(100)
+                .i8(angle(f32v(&ev["yaw"])))
+                .raw(cb::id::ENTITY_HEAD_ROTATION),
+        ],
+        "mount_flags" => vec![
+            Body::default()
+                .varint(100)
+                .i8(16)
+                .varint(0)
+                .i8(ev["flags"].as_i64().unwrap() as i8)
+                .i8(-1)
+                .raw(cb::id::ENTITY_METADATA),
+        ],
+        "mount_move_look" => {
+            let d = &ev["delta"];
+            vec![
+                Body::default()
+                    .varint(100)
+                    .i16(d[0].as_i64().unwrap() as i16)
+                    .i16(d[1].as_i64().unwrap() as i16)
+                    .i16(d[2].as_i64().unwrap() as i16)
+                    .i8(angle(f32v(&ev["yaw"])))
+                    .i8(0)
+                    .bool(ev["on_ground"].as_bool().unwrap())
+                    .raw(cb::id::ENTITY_MOVE_LOOK),
+            ]
+        }
         "ride" => {
             let ps = ev["passengers"].as_array().unwrap();
             let mut b = Body::default()
@@ -331,6 +371,9 @@ fn ours(o: &Outbound) -> Option<Value> {
         Outbound::Move(MovePacket::Flying { on_ground, .. }) => {
             serde_json::json!(["flying", on_ground])
         }
+        Outbound::RidingJump { strength, .. } => {
+            serde_json::json!(["entity_action", "start_riding_jump", strength])
+        }
         Outbound::EntityAction { action, .. } => serde_json::json!([
             "entity_action",
             match action {
@@ -339,6 +382,7 @@ fn ours(o: &Outbound) -> Option<Value> {
                 EntityAction::StartSneaking => "press_shift_key",
                 EntityAction::StopSneaking => "release_shift_key",
                 EntityAction::StartFallFlying => "start_fall_flying",
+                _ => "other",
             }
         ]),
         Outbound::UseItem { off_hand, .. } => serde_json::json!(["use_item", u8::from(off_hand)]),
@@ -393,6 +437,9 @@ fn theirs(p: &Value) -> Option<Value> {
             og
         ]),
         "flying" => serde_json::json!(["flying", og]),
+        "entity_action" if p.get("jump_boost").is_some() => {
+            serde_json::json!(["entity_action", p["action_name"], p["jump_boost"]])
+        }
         "entity_action" => serde_json::json!(["entity_action", p["action_name"]]),
         "use_item" => serde_json::json!(["use_item", p["hand"]]),
         "vehicle_move" => serde_json::json!([
@@ -430,6 +477,47 @@ impl Behavior for Keys {
             right: self.1,
         });
     }
+}
+
+/// What a server sends for the mount (entity 100) at spawn beyond the spawn packet: its saddle
+/// (horse flags with the tame bit, or a pig's / strider's saddle flag) with its boost time 0,
+/// and its attributes packet (movement speed, horse jump strength).
+fn mount_setup_packets(ty: &str, m: &Value) -> Vec<RawPacket> {
+    let saddled = m["saddled"].as_bool().unwrap();
+    let tame = m["tame"].as_bool().unwrap();
+    let kind = ghast_physics::v1_16_5::MountKind::from_name(ty).unwrap();
+    let mut b = Body::default().varint(100);
+    b = match ty {
+        "pig" => b.i8(16).varint(7).bool(saddled).i8(17).varint(1).varint(0),
+        "strider" => b
+            .i8(16)
+            .varint(1)
+            .varint(0)
+            .i8(17)
+            .varint(7)
+            .bool(false)
+            .i8(18)
+            .varint(7)
+            .bool(saddled),
+        _ => b
+            .i8(16)
+            .varint(0)
+            .i8((i8::from(tame) * 2) | (i8::from(saddled) * 4)),
+    };
+    let meta = b.i8(-1).raw(cb::id::ENTITY_METADATA);
+    let speed = m.get("speed").map_or(kind.default_speed(), f64v);
+    let mut props = vec![("minecraft:generic.movement_speed", speed)];
+    if kind.is_horse_family() {
+        props.push((
+            "minecraft:horse.jump_strength",
+            m.get("jump").map_or(kind.default_jump(), f64v),
+        ));
+    }
+    let mut a = Body::default().varint(100).i32(props.len() as i32);
+    for (k, v) in props {
+        a = a.string(k).f64(v).varint(0);
+    }
+    vec![meta, a.raw(cb::id::ENTITY_UPDATE_ATTRIBUTES)]
 }
 
 /// A 1.16.5 `entity_metadata` for our entity (id 1): the living entity flags byte (index 7).
@@ -535,6 +623,12 @@ fn driven(ev: &Value) -> bool {
                 | "firework"
                 | "ride"
                 | "vehicle_move"
+                | "mount_velocity"
+                | "mount_boost"
+                | "mount_head"
+                | "mount_hand"
+                | "mount_flags"
+                | "mount_move_look"
                 | "block_action"
                 | "block_change"
                 | "world_time"
@@ -700,6 +794,11 @@ pub(super) fn replay_file_with(
         let setup = &sc["setup"];
         let mut sim = Sim16::new();
         sim.test_set_profile_name("oracle");
+        // `GHAST_RECORD_REPLAYS=<dir>`: each case is recorded into `<dir>/<name>.jsonl` (an
+        // oracle replay of the recording checks the recorder).
+        if let Some(dir) = std::env::var_os("GHAST_RECORD_REPLAYS") {
+            sim.test_record(&std::path::Path::new(&dir).join(format!("{name}.jsonl")));
+        }
         let mut e = Engine::new(opts(GameVersion::V1_16_5), sim);
         e.handle(Inbound::JoinGame(JoinGame {
             entity_id: 1,
@@ -792,8 +891,32 @@ pub(super) fn replay_file_with(
                 }
             }
             for ev in x["entities"].as_array().unwrap() {
-                for raw in event_packets(ev) {
+                // MobSpawnS2CPacket: `(int) (clamp(v, -3.9, 3.9) * 8000)` of the server's velocity.
+                let mut ev = ev.clone();
+                if ev["id"] == 100
+                    && let Some(v) = x.get("mount").and_then(|m| m.get("spawn_velocity"))
+                {
+                    let q = |k: usize| {
+                        ((v[k].as_i64().unwrap() as f64 / 8000.0).clamp(-3.9, 3.9) * 8000.0) as i64
+                    };
+                    ev["velocity"] = serde_json::json!([q(0), q(1), q(2)]);
+                }
+                for raw in event_packets(&ev) {
                     e.sim.world_packet(&raw).unwrap();
+                }
+            }
+            if let Some(m) = x.get("mount") {
+                let ty = x["entities"][0]["entity"].as_str().unwrap();
+                for raw in mount_setup_packets(ty, m) {
+                    e.sim.world_packet(&raw).unwrap();
+                }
+                if let Some(h) = m.get("hand").and_then(Value::as_str) {
+                    let id = ghast_data::v1_16_5::Item::from_name(h).unwrap().id();
+                    e.inventory_mut().on_set_slot(
+                        0,
+                        36,
+                        Some(ghast_inventory::Stack::new(i32::from(id), 1, 0)),
+                    );
                 }
             }
         }
@@ -1022,6 +1145,42 @@ pub(super) fn replay_file_with(
                         let damage = ev["damage"].as_i64().unwrap() as i32;
                         e.inventory_mut()
                             .on_set_slot(0, 6, chest_stack(item, damage));
+                    }
+                    "mount_velocity" => {
+                        let c = |k: &str| ev[k].as_i64().unwrap() as i16;
+                        let raw = Body::default()
+                            .varint(100)
+                            .i16(c("x"))
+                            .i16(c("y"))
+                            .i16(c("z"))
+                            .raw(cb::id::ENTITY_VELOCITY);
+                        e.sim.world_packet(&raw).unwrap();
+                    }
+                    "mount_hand" => {
+                        // The server's slot update of the selected hotbar slot (36), then the
+                        // client's hands as the next packets of the batch see them.
+                        let stack = ev.get("item").and_then(Value::as_str).map(|h| {
+                            let id = ghast_data::v1_16_5::Item::from_name(h).unwrap().id();
+                            ghast_inventory::Stack::new(i32::from(id), 1, 0)
+                        });
+                        e.inventory_mut().on_set_slot(0, 36, stack);
+                        e.hands_changed();
+                    }
+                    "mount_boost" => {
+                        // BOOST_TIME: a pig's entry 17, a strider's 16.
+                        let index = if e.sim.test_tracker_type_name(100) == Some("pig") {
+                            17
+                        } else {
+                            16
+                        };
+                        let raw = Body::default()
+                            .varint(100)
+                            .i8(index)
+                            .varint(1)
+                            .varint(ev["time"].as_i64().unwrap() as i32)
+                            .i8(-1)
+                            .raw(cb::id::ENTITY_METADATA);
+                        e.sim.world_packet(&raw).unwrap();
                     }
                     "firework" => {
                         // At our position when the server handles the use (after our last tick).
@@ -1365,6 +1524,97 @@ fn boats_match_the_oracle_1_16_5() {
     );
 }
 
+/// The living mount goldens through the engine (entity tracking, without and with entity data
+/// tracking): boarding by `set_passengers`, the mount the client moves (`look` /
+/// `steer_vehicle` / `vehicle_move`, the jump bar's `entity_action`) or the server moves, the
+/// answer to the server's `vehicle_move`, boosts, getting off by sneaking or by the server.
+#[test]
+fn mounts_match_the_oracle_1_16_5() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/1.16.5/mounts.jsonl.gz");
+    for metadata in [false, true] {
+        let (cases, ticks, skipped) = replay_file_with(&path, metadata, true);
+        assert!(
+            cases >= 124 && ticks > 6000 && skipped == 0,
+            "{cases} cases, {ticks} ticks, {skipped} skipped"
+        );
+    }
+}
+
+/// Boarding a mount the server moved while the client watched it, through the engine (entity
+/// tracking, without and with entity data tracking): the watched mob's state (its spawn velocity,
+/// interpolation, velocity packets, head yaw, pushes, rearing) is what the ride starts from.
+#[test]
+fn mounts_board_match_the_oracle_1_16_5() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/1.16.5/mounts_board.jsonl.gz");
+    for metadata in [false, true] {
+        let (cases, ticks, skipped) = replay_file_with(&path, metadata, true);
+        assert!(
+            cases >= 16 && ticks > 700 && skipped == 0,
+            "{cases} cases, {ticks} ticks, {skipped} skipped"
+        );
+    }
+}
+
+/// The server's dismount of a horse or pig with a placement above the ground, through the engine
+/// (with and without entity data tracking).
+#[test]
+fn mounts_dismounts_match_the_oracle_1_16_5() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/1.16.5/mounts_dismounts.jsonl.gz");
+    for metadata in [false, true] {
+        let (cases, ticks, skipped) = replay_file_with(&path, metadata, true);
+        assert!(
+            cases >= 28 && ticks > 1000 && skipped == 0,
+            "{cases} cases, {ticks} ticks, {skipped} skipped"
+        );
+    }
+}
+
+/// The cached boarding fuzz (`oracle/cache/1.16.5/fuzz-mount-boards/`) through the engine.
+#[test]
+#[ignore = "cache run: cargo test --release -p ghast-client --lib -- --ignored mounts_board_cache_1_16_5"]
+fn mounts_board_cache_1_16_5() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../oracle/cache/1.16.5/fuzz-mount-boards");
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        eprintln!("skipped: {} not found", dir.display());
+        return;
+    };
+    let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    files.sort();
+    let (mut cases, mut ticks) = (0, 0);
+    for f in files {
+        let (c, t, s) = replay_file_with(&f, false, true);
+        assert_eq!(s, 0, "{} skipped", f.display());
+        cases += c;
+        ticks += t;
+    }
+    eprintln!("1.16.5 boarding cache through the engine: {cases} cases, {ticks} ticks");
+}
+
+/// The cached mount fuzz (`oracle/cache/1.16.5/fuzz-mounts/`) through the engine.
+#[test]
+#[ignore = "cache run: cargo test --release -p ghast-client --lib -- --ignored mounts_cache_1_16_5"]
+fn mounts_cache_1_16_5() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../oracle/cache/1.16.5/fuzz-mounts");
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        eprintln!("skipped: {} not found", dir.display());
+        return;
+    };
+    let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    files.sort();
+    let (mut cases, mut ticks) = (0, 0);
+    for f in files {
+        let (c, t, _) = replay_file_with(&f, false, true);
+        cases += c;
+        ticks += t;
+    }
+    eprintln!("1.16.5 mount cache through the engine: {cases} cases, {ticks} ticks");
+}
+
 /// The minecart goldens through the engine (entity tracking): boarding by `set_passengers`, the
 /// cart's interpolation of the server's moves, `look` / `steer_vehicle` every tick, the client's
 /// own dismount on sneak and the server's.
@@ -1398,6 +1648,54 @@ fn minecarts_cache_1_16_5() {
         ticks += t;
     }
     eprintln!("1.16.5 minecart cache through the engine: {cases} cases, {ticks} ticks");
+}
+
+/// The boat seat goldens through the engine: a second passenger in front of or behind us, the
+/// boat the server moves while another passenger sits in front (`look` / `steer_vehicle`
+/// only), hand-overs of the front seat, getting off by sneaking.
+#[test]
+fn boats_seat_match_the_oracle_1_16_5() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/1.16.5/boats_seat.jsonl.gz");
+    let (cases, ticks, skipped) = replay_file_with(&path, false, true);
+    assert!(
+        cases >= 13 && ticks > 700 && skipped == 0,
+        "{cases} cases, {ticks} ticks, {skipped} skipped"
+    );
+}
+
+/// The dismount placement goldens through the engine: off a boat by sneaking or by the server,
+/// the server's teleport onto the boat or above the water, the free ticks after.
+#[test]
+fn dismounts_match_the_oracle_1_16_5() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/1.16.5/dismounts.jsonl.gz");
+    let (cases, ticks, skipped) = replay_file_with(&path, false, true);
+    assert!(
+        cases >= 10 && ticks > 400 && skipped == 0,
+        "{cases} cases, {ticks} ticks, {skipped} skipped"
+    );
+}
+
+/// The cached boat seat fuzz (`oracle/cache/1.16.5/fuzz-boat-seats/`) through the engine.
+#[test]
+#[ignore = "cache run: cargo test --release -p ghast-client --lib -- --ignored boat_seats_cache_1_16_5"]
+fn boat_seats_cache_1_16_5() {
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../oracle/cache/1.16.5/fuzz-boat-seats");
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        eprintln!("skipped: {} not found", dir.display());
+        return;
+    };
+    let mut files: Vec<_> = rd.flatten().map(|e| e.path()).collect();
+    files.sort();
+    let (mut cases, mut ticks) = (0, 0);
+    for f in files {
+        let (c, t, _) = replay_file_with(&f, false, true);
+        cases += c;
+        ticks += t;
+    }
+    eprintln!("1.16.5 boat seat cache through the engine: {cases} cases, {ticks} ticks");
 }
 
 /// The cached boat fuzz (`oracle/cache/1.16.5/fuzz-boats/`) through the engine.

@@ -84,6 +84,10 @@ pub(crate) struct Sim18 {
     /// tick runs `Entity.move` from then on, even after we leave, until another entity boards
     /// them ([`Sim18::bounds_movers`]).
     boarded: Vec<i32>,
+    /// The horses and pigs the client watches (with entity tracking), from their spawn packets
+    /// on: the interpolation, body clock and rearing animation the player boards
+    /// ([`watched_packet`](Sim18::watched_packet)).
+    watched: Vec<(i32, ghast_physics::v1_8::Mount)>,
     /// The entity tracker started (or restarted) after the join: entities spawned before are
     /// not known until the next join or a respawn into another dimension.
     tracker_late: bool,
@@ -91,6 +95,8 @@ pub(crate) struct Sim18 {
     /// cosine), from an oracle record.
     #[cfg(test)]
     trig: Vec<(u64, f64, f64)>,
+    /// The player's horse jump bar (it outlives a ride).
+    jump_bar: ghast_physics::v1_8::JumpBar,
 }
 
 /// Test hook: `Math.sin` / `Math.cos` from a table, the platform's for other arguments.
@@ -120,11 +126,62 @@ struct Ride18 {
     seat: Seat18,
 }
 
-/// The boat the 1.8 client simulates, or the minecart the server moves.
+/// The boat the 1.8 client simulates, or the minecart or living mount the server moves.
 #[derive(Debug)]
 enum Seat18 {
     Boat(ghast_physics::v1_8::Boat),
     Cart(ghast_physics::v1_8::Minecart),
+    Mount(ghast_physics::v1_8::Mount),
+}
+
+/// One client tick of every horse and pig the client watches (`Mount::tick` without a rider);
+/// one another entity rides is no longer modelled.
+#[cold]
+#[inline(never)]
+fn tick_watched_mounts(
+    watched: &mut Vec<(i32, ghast_physics::v1_8::Mount)>,
+    t: &ghast_entity::v1_8::Tracker,
+    ridden: Option<i32>,
+) {
+    let me = t.self_id();
+    watched.retain(|(id, _)| {
+        t.get(*id)
+            .is_some_and(|e| e.vehicle().is_none() && e.passengers().iter().all(|&p| Some(p) == me))
+    });
+    for (id, m) in watched.iter_mut() {
+        if ridden != Some(*id) {
+            m.tick(None);
+        }
+    }
+}
+
+/// A living mount (horse kinds, pig) as the client has it when we board it: the tracker's
+/// drawn position and interpolation, rotation, head yaw, ground flag and entity data index 16
+/// (without entity data a horse counts as saddled). The body clock starts as a fresh spawn's.
+fn mount_of(e: &ghast_entity::Entity, kind: ghast_physics::v1_8::MountKind) -> Seat18 {
+    use ghast_entity::MetaValue;
+    let (yaw, pitch) = e.drawn_rotation();
+    let mut m = ghast_physics::v1_8::Mount::new(kind, e.drawn_position(), yaw, pitch);
+    m.tracked = e.position().map(|v| (v * 32.0).round() as i32);
+    if let Some((target, steps)) = e.interpolation() {
+        m.set_interpolation(target, e.yaw(), e.pitch(), i32::from(steps));
+    }
+    m.head_yaw = e.head_yaw();
+    m.body_yaw = m.head_yaw;
+    m.on_ground = e.drawn_on_ground();
+    match e.metadata().get(16) {
+        Some(MetaValue::Int(f)) => m.set_flags(*f),
+        Some(MetaValue::Byte(b)) => m.set_flags(i32::from(*b)),
+        _ => {
+            log::warn!(
+                "riding {kind:?} {} without its entity data (the metadata store is off): its \
+                 saddle / rearing flags are unknown, taken as saddled and not rearing",
+                e.id()
+            );
+            m.set_flags(ghast_physics::v1_8::HORSE_SADDLED | 1);
+        }
+    }
+    Seat18::Mount(m)
 }
 
 impl std::fmt::Debug for Sim18 {
@@ -206,9 +263,11 @@ impl Sim18 {
             heads: Vec::new(),
             heads_center: None,
             boarded: Vec::new(),
+            watched: Vec::new(),
             tracker_late: false,
             #[cfg(test)]
             trig: Vec::new(),
+            jump_bar: ghast_physics::v1_8::JumpBar::default(),
         }
     }
 
@@ -671,7 +730,23 @@ impl Sim18 {
         let Some(own) = self.own_id else {
             return Ok(());
         };
-        if ghast_protocol::Reader::new(&raw.body).read_varint()? != own {
+        let id = ghast_protocol::Reader::new(&raw.body).read_varint()?;
+        if let Some(r) = self.ride.as_deref_mut()
+            && r.id == id
+            && let Seat18::Mount(m) = &mut r.seat
+        {
+            // The mount's entity data index 16: horse flags (int), pig saddle (byte).
+            let p: cb::EntityMetadata = raw.decode_as()?;
+            for e in &p.metadata {
+                match (e.key, &e.value) {
+                    (16, V::Int(f)) => m.set_flags(*f),
+                    (16, V::Byte(b)) => m.set_flags(i32::from(*b)),
+                    _ => {}
+                }
+            }
+            return Ok(());
+        }
+        if id != own {
             return Ok(());
         }
         let p: cb::EntityMetadata = raw.decode_as()?;
@@ -689,6 +764,84 @@ impl Sim18 {
                     r.note("own entity flags not representable");
                 }
             }
+        }
+        Ok(())
+    }
+
+    /// The server's packets about the horses and pigs the client watches (not the one we ride):
+    /// a mob spawn of a mount type starts watching it (spawn position, angle bytes, entity data
+    /// index 16); moves, looks, head yaw and entity data follow; a removal ends it.
+    #[cold]
+    #[inline(never)]
+    fn watched_packet(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use ghast_protocol::defs::p47::types::EntityMetadataValue as V;
+        use ghast_protocol::v1_8::play::clientbound as cb;
+        let flags =
+            |m: &mut ghast_physics::v1_8::Mount,
+             list: &[ghast_protocol::defs::p47::types::EntityMetadataEntry]| {
+                for e in list {
+                    match (e.key, &e.value) {
+                        (16, V::Int(f)) => m.set_flags(*f),
+                        (16, V::Byte(b)) => m.set_flags(i32::from(*b)),
+                        _ => {}
+                    }
+                }
+            };
+        if raw.id == cb::id::ENTITY_DESTROY {
+            let p: cb::EntityDestroy = raw.decode_as()?;
+            self.watched.retain(|w| !p.entity_ids.contains(&w.0));
+            return Ok(());
+        }
+        if raw.id == cb::id::SPAWN_ENTITY_LIVING {
+            let p: cb::SpawnEntityLiving = raw.decode_as()?;
+            self.watched.retain(|w| w.0 != p.entity_id);
+            if let Some(kind) = ghast_physics::v1_8::MountKind::of_mob_type(p.r#type) {
+                let mut m = ghast_physics::v1_8::Mount::spawned(
+                    kind,
+                    [p.x, p.y, p.z],
+                    p.yaw,
+                    p.pitch,
+                    p.head_pitch,
+                );
+                flags(&mut m, &p.metadata);
+                self.watched.push((p.entity_id, m));
+            }
+            return Ok(());
+        }
+        let id = ghast_protocol::Reader::new(&raw.body).read_varint()?;
+        if self.ride.as_ref().is_some_and(|r| r.id == id) {
+            return Ok(());
+        }
+        let Some((_, m)) = self.watched.iter_mut().find(|w| w.0 == id) else {
+            return Ok(());
+        };
+        match raw.id {
+            cb::id::ENTITY_TELEPORT => {
+                let p: cb::EntityTeleport = raw.decode_as()?;
+                m.server_teleport([p.x, p.y, p.z], p.yaw, p.pitch, p.on_ground);
+            }
+            cb::id::REL_ENTITY_MOVE => {
+                let p: cb::RelEntityMove = raw.decode_as()?;
+                m.server_update([p.d_x, p.d_y, p.d_z], None, p.on_ground);
+            }
+            cb::id::ENTITY_MOVE_LOOK => {
+                let p: cb::EntityMoveLook = raw.decode_as()?;
+                m.server_update([p.d_x, p.d_y, p.d_z], Some((p.yaw, p.pitch)), p.on_ground);
+            }
+            cb::id::ENTITY_LOOK => {
+                let p: cb::EntityLook = raw.decode_as()?;
+                m.server_update([0; 3], Some((p.yaw, p.pitch)), p.on_ground);
+            }
+            cb::id::ENTITY => m.server_update([0; 3], None, false),
+            cb::id::ENTITY_HEAD_ROTATION => {
+                let p: cb::EntityHeadRotation = raw.decode_as()?;
+                m.server_head_yaw(p.head_yaw);
+            }
+            cb::id::ENTITY_METADATA => {
+                let p: cb::EntityMetadata = raw.decode_as()?;
+                flags(m, &p.metadata);
+            }
+            _ => {}
         }
         Ok(())
     }
@@ -717,12 +870,22 @@ impl Sim18 {
             if p.vehicle_id == -1 {
                 if let Some(r) = self.ride.take() {
                     log::debug!("left boat {}", r.id);
+                    // A living mount: the client watches it again from where it is.
+                    if let Seat18::Mount(m) = r.seat {
+                        self.watched.retain(|w| w.0 != r.id);
+                        self.watched.push((r.id, m));
+                    }
                 }
                 return Ok(());
             }
             // onEntityAttach: a boat the client knows starts its physics; a minecart follows
             // the server. The client's interpolation of either at rest ends at the server's
             // last position.
+            let shadow = self
+                .watched
+                .iter()
+                .position(|w| w.0 == p.vehicle_id)
+                .map(|k| self.watched.swap_remove(k).1);
             let seat = t.get(p.vehicle_id).and_then(|e| {
                 let fixed = e.position().map(|v| (v * 32.0).round() as i32);
                 let yaw = (e.yaw() * 256.0 / 360.0).round() as i32 as i8;
@@ -734,6 +897,14 @@ impl Sim18 {
                     ghast_entity::EntityType::LegacyObject(10) => Some(Seat18::Cart(
                         ghast_physics::v1_8::Minecart::spawned(fixed, yaw, pitch),
                     )),
+                    ghast_entity::EntityType::LegacyMob(id) => {
+                        ghast_physics::v1_8::MountKind::of_mob_type(id).map(|k| match shadow {
+                            // What the client held while it watched the mob: its
+                            // interpolation, body clock, rearing animation and entity data.
+                            Some(m) if m.kind == k => Seat18::Mount(m),
+                            _ => mount_of(e, k),
+                        })
+                    }
                     _ => None,
                 }
             });
@@ -751,7 +922,10 @@ impl Sim18 {
                 }
                 None => {
                     self.ride = None;
-                    log::debug!("riding {} (not simulated: not a boat)", p.vehicle_id);
+                    log::debug!(
+                        "riding {} (not simulated: not a boat, minecart, horse or pig)",
+                        p.vehicle_id
+                    );
                 }
             }
             return Ok(());
@@ -759,6 +933,58 @@ impl Sim18 {
         let Some(r) = self.ride.as_deref_mut() else {
             return Ok(());
         };
+        if let Seat18::Mount(m) = &mut r.seat {
+            let id = r.id;
+            match raw.id {
+                cb::id::ENTITY_TELEPORT => {
+                    let p: cb::EntityTeleport = raw.decode_as()?;
+                    if p.entity_id == id {
+                        m.server_teleport([p.x, p.y, p.z], p.yaw, p.pitch, p.on_ground);
+                    }
+                }
+                cb::id::REL_ENTITY_MOVE => {
+                    let p: cb::RelEntityMove = raw.decode_as()?;
+                    if p.entity_id == id {
+                        m.server_update([p.d_x, p.d_y, p.d_z], None, p.on_ground);
+                    }
+                }
+                cb::id::ENTITY_MOVE_LOOK => {
+                    let p: cb::EntityMoveLook = raw.decode_as()?;
+                    if p.entity_id == id {
+                        m.server_update([p.d_x, p.d_y, p.d_z], Some((p.yaw, p.pitch)), p.on_ground);
+                    }
+                }
+                cb::id::ENTITY_LOOK => {
+                    let p: cb::EntityLook = raw.decode_as()?;
+                    if p.entity_id == id {
+                        m.server_update([0; 3], Some((p.yaw, p.pitch)), p.on_ground);
+                    }
+                }
+                cb::id::ENTITY => {
+                    // The bare entity packet: no move, its ground flag is false.
+                    let p: cb::Entity = raw.decode_as()?;
+                    if p.entity_id == id {
+                        m.server_update([0; 3], None, false);
+                    }
+                }
+                cb::id::ENTITY_HEAD_ROTATION => {
+                    let p: cb::EntityHeadRotation = raw.decode_as()?;
+                    if p.entity_id == id {
+                        m.server_head_yaw(p.head_yaw);
+                    }
+                }
+                cb::id::ENTITY_DESTROY => {
+                    let p: cb::EntityDestroy = raw.decode_as()?;
+                    if p.entity_ids.contains(&id) {
+                        log::debug!("mount {id} destroyed");
+                        self.ride = None;
+                    }
+                }
+                // A living mob's client motion does not move it.
+                _ => {}
+            }
+            return Ok(());
+        }
         if let Seat18::Cart(c) = &mut r.seat {
             let id = r.id;
             match raw.id {
@@ -879,7 +1105,21 @@ impl Sim18 {
         let id = r.id;
         let boat = match &mut r.seat {
             Seat18::Boat(b) => b,
+            Seat18::Mount(m) => {
+                // The living mount the server moves (`ghast_physics::v1_8::tick_mount`).
+                ghast_physics::v1_8::tick_mount(
+                    &mut self.player,
+                    m,
+                    &mut self.jump_bar,
+                    input,
+                    &self.world,
+                    &ghast_physics::v1_8::Options::default(),
+                    &mut self.packets,
+                );
+                return;
+            }
             Seat18::Cart(c) => {
+                self.jump_bar.idle();
                 // The minecart the server moves (`ghast_physics::v1_8::tick_minecart`).
                 ghast_physics::v1_8::tick_minecart(
                     &mut self.player,
@@ -892,6 +1132,7 @@ impl Sim18 {
                 return;
             }
         };
+        self.jump_bar.idle();
         #[cfg(test)]
         let still = ghast_physics::v1_8::tick_boat_with(
             &mut self.player,
@@ -1023,6 +1264,23 @@ impl Sim for Sim18 {
         }
         use ghast_protocol::v1_8::play::clientbound as cb;
         if self.entities.is_some()
+            && (raw.id == cb::id::SPAWN_ENTITY_LIVING
+                || (!self.watched.is_empty()
+                    && matches!(
+                        raw.id,
+                        cb::id::ENTITY_TELEPORT
+                            | cb::id::REL_ENTITY_MOVE
+                            | cb::id::ENTITY_MOVE_LOOK
+                            | cb::id::ENTITY_LOOK
+                            | cb::id::ENTITY
+                            | cb::id::ENTITY_HEAD_ROTATION
+                            | cb::id::ENTITY_METADATA
+                            | cb::id::ENTITY_DESTROY
+                    )))
+        {
+            self.watched_packet(raw)?;
+        }
+        if self.entities.is_some()
             && (raw.id == cb::id::ATTACH_ENTITY
                 || (self.ride.is_some()
                     && matches!(
@@ -1033,6 +1291,7 @@ impl Sim for Sim18 {
                             | cb::id::ENTITY_LOOK
                             | cb::id::ENTITY
                             | cb::id::ENTITY_VELOCITY
+                            | cb::id::ENTITY_HEAD_ROTATION
                             | cb::id::ENTITY_DESTROY
                     )))
         {
@@ -1042,6 +1301,7 @@ impl Sim for Sim18 {
         match raw.id {
             cb::id::LOGIN => {
                 self.ride = None;
+                self.watched.clear();
                 self.pistons.clear();
                 let p: cb::Login = raw.decode_as()?;
                 self.own_id = Some(p.entity_id);
@@ -1054,6 +1314,7 @@ impl Sim for Sim18 {
             cb::id::ENTITY_METADATA => return self.own_metadata(raw),
             cb::id::RESPAWN => {
                 self.ride = None;
+                self.watched.clear();
                 self.pistons.clear();
                 if w.apply_respawn(&raw.decode_as()?) == ghast_world::Applied::Changed {
                     // Another dimension: a new client world.
@@ -1171,6 +1432,16 @@ impl Sim for Sim18 {
         let r = self.ride.as_deref()?;
         let b = match &r.seat {
             Seat18::Boat(b) => b,
+            Seat18::Mount(m) => {
+                return Some(crate::common::Vehicle {
+                    entity_id: r.id,
+                    pos: Vec3::new(m.pos[0], m.pos[1], m.pos[2]),
+                    yaw: m.yaw,
+                    pitch: m.pitch,
+                    on_ground: m.on_ground,
+                    controlled: false,
+                });
+            }
             Seat18::Cart(c) => {
                 return Some(crate::common::Vehicle {
                     entity_id: r.id,
@@ -1410,6 +1681,10 @@ impl Sim for Sim18 {
     fn tick_entities(&mut self, pose: &mut Pose) {
         if let Some(t) = &mut self.entities {
             t.tick_client();
+            if !self.watched.is_empty() {
+                let ridden = self.ride.as_ref().map(|r| r.id);
+                tick_watched_mounts(&mut self.watched, t, ridden);
+            }
             if self.piston_phase {
                 self.tick_piston_phase(pose);
             }
@@ -1574,6 +1849,9 @@ impl Sim for Sim18 {
             });
         }
         let riding = self.ride.is_some();
+        if !riding {
+            self.jump_bar.idle();
+        }
         if riding {
             if let Some(r) = &mut self.rec {
                 r.note_once("riding not representable");

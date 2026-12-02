@@ -71,6 +71,9 @@ pub(crate) struct ModernSim {
     /// The boat the player left: it stays where the player drove it (the client moved it; the
     /// server sends no move for it) until the server moves it.
     parked: Option<Parked>,
+    /// The mount the player controlled and left (parked): the client keeps ticking it (it slows
+    /// down and is pushed off the player) and a boarding while it is parked rides it on.
+    left_mount: Option<Box<modern::Mount>>,
     /// The answer to a server packet that goes out at once (`move_vehicle`).
     reply: Option<Outbound>,
     /// Grim compatibility (not vanilla, off by default): send the position on a tick whose
@@ -132,17 +135,25 @@ enum Riding {
     Boat { id: i32, boat: Box<modern::Boat> },
     /// A minecart: the server moves it, the player sits on it (`modern::tick_passenger`).
     Seat { id: i32 },
+    /// A living mount (a horse): client-authoritative while the player controls it, else the
+    /// server moves it (`modern::tick_mount` either way).
+    Mount {
+        id: i32,
+        mount: Box<modern::Mount>,
+        /// The tracker's position of it last tick: a change is a server move.
+        tracked: Option<[f64; 3]>,
+    },
 }
 
 impl Riding {
     fn id(&self) -> i32 {
         match self {
-            Riding::Boat { id, .. } | Riding::Seat { id } => *id,
+            Riding::Boat { id, .. } | Riding::Seat { id } | Riding::Mount { id, .. } => *id,
         }
     }
 }
 
-/// A boat the player drove and left.
+/// A boat or a mount the player drove and left.
 #[derive(Debug, Clone, Copy)]
 struct Parked {
     id: i32,
@@ -150,6 +161,8 @@ struct Parked {
     bb: [f64; 6],
     /// The tracker's position of it when the player left (a different one: the server moved it).
     tracked: Option<[f64; 3]>,
+    /// A living mount (it pushes like a mob and does not collide), not a boat.
+    living: bool,
 }
 
 impl Parked {
@@ -164,6 +177,8 @@ impl Parked {
 fn vehicle_kind(name: &str) -> Option<VehicleKind> {
     if let Some(k) = modern::BoatKind::from_entity_name(name) {
         Some(VehicleKind::Boat(k))
+    } else if let Some(k) = modern::MountKind::from_entity_name(name) {
+        Some(VehicleKind::Mount(k))
     } else if name.ends_with("minecart") {
         Some(VehicleKind::Cart)
     } else {
@@ -174,6 +189,7 @@ fn vehicle_kind(name: &str) -> Option<VehicleKind> {
 #[derive(Debug, Clone, Copy)]
 enum VehicleKind {
     Boat(modern::BoatKind),
+    Mount(modern::MountKind),
     Cart,
 }
 
@@ -183,7 +199,9 @@ struct Around {
     /// Collidable entity boxes (`canBeCollidedWith`), in `getEntities` section order.
     boxes: Vec<ghast_physics::math::Aabb>,
     /// Pushers of this tick: order key, push.
-    pushers: Vec<(i64, modern::Pusher)>,
+    /// Tick order, the pusher, and the id of a mount whose client motion takes the other half
+    /// of the push (`None`: no such entity).
+    pushers: Vec<(i64, modern::Pusher, Option<i32>)>,
     /// The player ticked since the last entity tick (pushes come after its tick).
     player_ticked: bool,
     /// The entities near the player that tick before it in the client's tick list (ticked
@@ -233,6 +251,7 @@ fn entity_bits(e: &ghast_entity::Entity) -> u8 {
 /// (`canVehicleCollide`: those and every living entity, not the player), near enough for any
 /// move of this tick, each in `getEntities` section order. Only with entity tracking.
 #[inline(never)]
+#[allow(clippy::too_many_arguments)]
 fn collect_colliders(
     t: Option<&super::entity::Tracker>,
     parked: Option<&Parked>,
@@ -240,6 +259,7 @@ fn collect_colliders(
     vehicle: Option<i32>,
     boxes: &mut Vec<ghast_physics::math::Aabb>,
     boat_boxes: &mut Vec<ghast_physics::math::Aabb>,
+    mounts: &[Mount],
 ) {
     boxes.clear();
     boat_boxes.clear();
@@ -253,13 +273,25 @@ fn collect_colliders(
     if let Some(k) = parked
         && t.is_none_or(|t| t.get(k.id).is_none())
     {
-        found.push((section_order(k.pos), k.bb, true));
+        found.push((section_order(k.pos), k.bb, !k.living));
     }
+    // Adult happy ghasts collide under conditions (`HappyGhast.canBeCollidedWith`).
+    let ghast_ty = EntityIds::get().happy_ghast;
+    let ghasts = mounts.iter().any(|m| m.ty == ghast_ty);
+    let on_ghast =
+        ghasts && vehicle.is_some_and(|v| mounts.iter().any(|m| m.id == v && m.ty == ghast_ty));
     for e in t.into_iter().flat_map(|t| t.iter()) {
         let bits = entity_bits(e);
         let living =
             vehicle.is_some() && super::entity::entity_type(e).is_some_and(|t| t.is_living());
-        if bits & COLLIDES == 0 && !living {
+        let ghast = if ghasts {
+            mounts
+                .iter()
+                .find(|m| m.id == e.id() && m.ty == ghast_ty && !m.baby)
+        } else {
+            None
+        };
+        if bits & COLLIDES == 0 && !living && ghast.is_none() {
             continue;
         }
         if Some(e.id()) == vehicle {
@@ -281,7 +313,20 @@ fn collect_colliders(
         if !super::entity::alive(e) {
             continue;
         }
-        found.push((section_order(pos), b, bits & COLLIDES != 0));
+        let collides = bits & COLLIDES != 0
+            || ghast.is_some_and(|g| {
+                if vehicle.is_some() {
+                    // The vehicle's move (a mount): kept still, or (for a ridden happy ghast)
+                    // another ghast with passengers. A passenger's own move is not modelled.
+                    g.stays_still || on_ghast && !e.passengers().is_empty()
+                } else {
+                    modern::happy_ghast_collides(g.stays_still, &aabb(b), p.pos[1])
+                }
+            });
+        if !collides && !living {
+            continue;
+        }
+        found.push((section_order(pos), b, collides));
     }
     // getEntities walks sections by x, then z / y.
     found.sort_by_key(|f| f.0);
@@ -398,12 +443,20 @@ struct OwnEntity {
     /// Firework rockets spawned but not (yet) known as attached to us: id, spawn position.
     rockets: Vec<(i32, [f64; 3])>,
     /// Mountable animals with an inventory screen (horses, llamas, nautili …): what their
-    /// screen reads off them (`canUseSlot(SADDLE / BODY)`).
+    /// screen reads off them (`canUseSlot(SADDLE / BODY)`); pigs and striders (their saddle and
+    /// boost).
     mounts: Vec<Mount>,
+    /// The player holds a carrot on a stick / a warped fungus on a stick (either hand), as the
+    /// engine reported before the step ([`Sim::hand_items`]).
+    sticks: (bool, bool),
+    /// The item ids in the main and the off hand the sticks were last read from.
+    hands: [Option<i32>; 2],
+    /// Some mount has a dash clock running (its position packets are looked at).
+    dash_watch: bool,
 }
 
-/// A mount entity's screen facts.
-#[derive(Debug, Clone, Copy)]
+/// A mount entity's screen facts, and what its ride reads off it.
+#[derive(Debug, Clone)]
 struct Mount {
     id: i32,
     /// `minecraft:entity_type` registry id.
@@ -413,6 +466,77 @@ struct Mount {
     /// Index 18: `AbstractHorse.DATA_ID_FLAGS` (tamed = 2) or `TamableAnimal.DATA_FLAGS_ID`
     /// (tame = 4).
     flags: u8,
+    /// Something is in its saddle slot (`entity_equipment` slot 7).
+    saddled: bool,
+    /// Its movement attributes, in packet order (applied when the player boards it).
+    attrs: Vec<AttributeUpdate>,
+    /// A pig's or strider's last boost time (`DATA_BOOST_TIME`; a boost started then).
+    boost: Option<i32>,
+    /// A happy ghast's `STAYS_STILL` (the server keeps it still: nobody steers it).
+    stays_still: bool,
+    /// A camel's pose is `SITTING` (`DATA_POSE`) and its `LAST_POSE_CHANGE_TICK`.
+    camel_pose: (bool, i64),
+    /// The player's age when the spawn packet came (the entity's first client tick comes after).
+    spawned: i32,
+    /// A camel's or nautilus' dash cooldown and `DASH` flag as of the player's age `dash.2`, and
+    /// whether the client has it on the ground then (the last position packet's flag): run on
+    /// lazily ([`modern::Mount::dash_clock`]) to the boarding.
+    dash: (i32, bool, i32),
+    grounded: bool,
+}
+
+impl OwnEntity {
+    /// The server's `DASH` entity data for mount `k` nobody on this client rides: its dash
+    /// state run on to now, then `onSyncedDataUpdated` (no cooldown before the entity's first
+    /// tick).
+    #[cold]
+    fn dash_synced(&mut self, k: usize, dashing: bool, now: i32, grounded: bool) {
+        let m = &mut self.mounts[k];
+        if !(m.dash.0 > 0 || m.dash.1) {
+            // No clock ran: the ground flag only matters from now on.
+            m.grounded = grounded;
+        }
+        let state = m.dash_now(now);
+        let Some(kind) = u16::try_from(m.ty)
+            .ok()
+            .and_then(super::data::entity_type)
+            .and_then(|t| modern::MountKind::from_entity_name(t.name))
+        else {
+            return;
+        };
+        let (cd, on) = modern::Mount::dash_synced(kind, state, dashing, now != m.spawned);
+        m.dash = (cd, on, now);
+        self.dash_watch = true;
+    }
+
+    /// A position packet for mount `id` (its ground flag from the tracker now): a running dash
+    /// clock is brought up to now with the flag it had before.
+    #[cold]
+    fn mount_moved(&mut self, id: i32, on_ground: bool, now: i32) {
+        if let Some(m) = self.mounts.iter_mut().find(|m| m.id == id)
+            && m.grounded != on_ground
+        {
+            let (cd, on) = m.dash_now(now);
+            m.dash = (cd, on, now);
+            m.grounded = on_ground;
+        }
+        self.dash_watch = self.mounts.iter().any(|m| m.dash.0 > 0 || m.dash.1);
+    }
+}
+
+impl Mount {
+    /// The dash state run on to the player's age `now`.
+    fn dash_now(&self, now: i32) -> (i32, bool) {
+        let Some(kind) = u16::try_from(self.ty)
+            .ok()
+            .and_then(super::data::entity_type)
+            .and_then(|t| modern::MountKind::from_entity_name(t.name))
+        else {
+            return (self.dash.0, self.dash.1);
+        };
+        let ticks = u32::try_from(now.wrapping_sub(self.dash.2)).unwrap_or(0);
+        modern::Mount::dash_clock(kind, (self.dash.0, self.dash.1), ticks, self.grounded)
+    }
 }
 
 /// The entity type ids the modern movement reads, resolved by registry name from the version's
@@ -426,6 +550,10 @@ struct EntityIds {
     llamas: [i32; 2],
     /// nautilus, zombie nautilus (`AbstractNautilus`).
     nautili: [i32; 2],
+    /// pig, strider (`ItemSteerable`: no screen; their saddle and boost).
+    steered: [i32; 2],
+    /// `minecraft:happy_ghast` (no screen; its harness and `STAYS_STILL`).
+    happy_ghast: i32,
     /// `minecraft:firework_rocket`.
     firework_rocket: i32,
 }
@@ -449,6 +577,8 @@ impl EntityIds {
                 .map(id),
                 llamas: ["llama", "trader_llama"].map(id),
                 nautili: ["nautilus", "zombie_nautilus"].map(id),
+                steered: ["pig", "strider"].map(id),
+                happy_ghast: id("happy_ghast"),
                 firework_rocket: id("firework_rocket"),
             }
         })
@@ -460,8 +590,74 @@ impl EntityIds {
     }
 
     fn is_mount(&self, ty: i32) -> bool {
-        self.horses.contains(&ty) || self.llamas.contains(&ty) || self.nautili.contains(&ty)
+        self.horses.contains(&ty)
+            || self.llamas.contains(&ty)
+            || self.nautili.contains(&ty)
+            || self.steered.contains(&ty)
+            || ty == self.happy_ghast
     }
+
+    /// The mount and boat types as the entity trackers' motion types (`Config::motion_types`):
+    /// their client copies keep the motion a boarding starts from (a boat's only until its next
+    /// tick).
+    fn motion_types() -> &'static [u16] {
+        static TYPES: std::sync::OnceLock<Box<[u16]>> = std::sync::OnceLock::new();
+        TYPES.get_or_init(|| {
+            let ids = EntityIds::get();
+            let mut v: Vec<u16> = ids
+                .horses
+                .iter()
+                .chain(&ids.llamas)
+                .chain(&ids.nautili)
+                .chain(&ids.steered)
+                .chain(std::iter::once(&ids.happy_ghast))
+                .filter_map(|&t| u16::try_from(t).ok())
+                .collect();
+            v.extend(
+                (0..=u16::MAX)
+                    .map_while(super::data::entity_type)
+                    .filter_map(|t| {
+                        matches!(vehicle_kind(t.name), Some(VehicleKind::Boat(_))).then_some(t.id)
+                    }),
+            );
+            v.sort_unstable();
+            v.into_boxed_slice()
+        })
+    }
+}
+
+/// The level's game time during the entity tick (`ClientLevel.getGameTime`: the server's time,
+/// one more per client tick since), from the clock `(server time, player age then)` and the
+/// player's age before its tick.
+/// A teleport-entity packet's motion and position as absolute values (`calculateAbsolute`:
+/// relative flags add to the current motion / position), from the vehicle's `vel` and `pos`.
+fn teleport_values(
+    t: &super::proto::play::clientbound::EntityTeleport,
+    vel: [f64; 3],
+    pos: [f64; 3],
+) -> ([f64; 3], [f64; 3]) {
+    let has = |bit: u32| t.flags.0 & (1 << bit) != 0;
+    let delta = [
+        if has(5) { vel[0] + t.dx } else { t.dx },
+        if has(6) { vel[1] + t.dy } else { t.dy },
+        if has(7) { vel[2] + t.dz } else { t.dz },
+    ];
+    let to = [
+        if has(0) { pos[0] + t.x } else { t.x },
+        if has(1) { pos[1] + t.y } else { t.y },
+        if has(2) { pos[2] + t.z } else { t.z },
+    ];
+    (delta, to)
+}
+
+/// A teleport too far to interpolate (more than 64 blocks).
+fn far(a: [f64; 3], b: [f64; 3]) -> bool {
+    let d: f64 = (0..3).map(|k| (a[k] - b[k]) * (a[k] - b[k])).sum();
+    d > 4096.0
+}
+
+fn level_time(clock: (i64, i32), age: i32) -> i64 {
+    clock.0.wrapping_add(i64::from(age.wrapping_sub(clock.1)))
 }
 
 /// Mounts remembered at most (nearest first is not known: the oldest are dropped).
@@ -484,9 +680,12 @@ impl Mount {
 // Entity data indices of the version (read from its real classes).
 use super::meta::{
     ATTACHED_TO_TARGET as DATA_ATTACHED_TO_TARGET, BABY as DATA_BABY,
-    LIVING_FLAGS as DATA_LIVING_FLAGS, MOUNT_FLAGS as DATA_MOUNT_FLAGS,
-    PLAYER_MAIN_HAND as DATA_PLAYER_MAIN_HAND, SHARED_FLAGS as DATA_SHARED_FLAGS,
+    BOOST_TIME as DATA_BOOST_TIME, CAMEL_DASH as DATA_CAMEL_DASH,
+    CAMEL_LAST_POSE as DATA_CAMEL_LAST_POSE, LIVING_FLAGS as DATA_LIVING_FLAGS,
+    MOUNT_FLAGS as DATA_MOUNT_FLAGS, PLAYER_MAIN_HAND as DATA_PLAYER_MAIN_HAND, POSE as DATA_POSE,
+    SHARED_FLAGS as DATA_SHARED_FLAGS,
 };
+use super::meta::{NAUTILUS_DASH as DATA_NAUTILUS_DASH, STAYS_STILL as DATA_STAYS_STILL};
 /// Rockets spawned near us that may still get attached (a bound against a flood of rockets).
 const MAX_PENDING_ROCKETS: usize = 32;
 
@@ -598,8 +797,109 @@ impl ModernSim {
                         (V::Boolean(b), DATA_BABY) if mount.is_some() => {
                             self.own.mounts[mount.unwrap_or(0)].baby = *b;
                         }
+                        (V::Int(t), DATA_BOOST_TIME)
+                            if mount.is_some_and(|k| {
+                                EntityIds::get().steered.contains(&self.own.mounts[k].ty)
+                            }) =>
+                        {
+                            // ItemBasedSteering.onSynced: a boost of `t` ticks starts.
+                            self.own.mounts[mount.unwrap_or(0)].boost = Some(*t);
+                            if let Some(Riding::Mount { id: rid, mount, .. }) = &mut self.riding
+                                && *rid == id
+                            {
+                                mount.set_boost_time(*t);
+                            } else if self.parked.is_some_and(|p| p.id == id && p.living)
+                                && let Some(m) = &mut self.left_mount
+                            {
+                                m.set_boost_time(*t);
+                            }
+                        }
+                        (V::Pose(_) | V::Long(_) | V::Boolean(_), _)
+                            if mount.is_some_and(|k| {
+                                EntityIds::get().horses[5..].contains(&self.own.mounts[k].ty)
+                            }) && matches!(
+                                e.key,
+                                DATA_POSE | DATA_CAMEL_LAST_POSE | DATA_CAMEL_DASH
+                            ) =>
+                        {
+                            // A camel's pose, pose change tick and dash flag.
+                            let k = mount.unwrap_or(0);
+                            let target = match &mut self.riding {
+                                Some(Riding::Mount { id: rid, mount, .. }) if *rid == id => {
+                                    Some(&mut **mount)
+                                }
+                                _ if self.parked.is_some_and(|p| p.id == id && p.living) => {
+                                    self.left_mount.as_deref_mut()
+                                }
+                                _ => None,
+                            };
+                            match e.value {
+                                V::Pose(p) => {
+                                    self.own.mounts[k].camel_pose.0 = p == 10;
+                                    if let Some(m) = target {
+                                        m.set_camel_sitting(p == 10);
+                                    }
+                                }
+                                V::Long(t) => {
+                                    self.own.mounts[k].camel_pose.1 = t;
+                                    if let Some(m) = target {
+                                        m.set_last_pose_change_tick(t);
+                                    }
+                                }
+                                V::Boolean(b) => {
+                                    if let Some(m) = target {
+                                        m.set_dashing(b);
+                                    } else {
+                                        let g = self.tracked_on_ground(id);
+                                        self.own.dash_synced(k, b, self.player.age, g);
+                                    }
+                                }
+                                _ => {}
+                            }
+                        }
+                        (V::Boolean(b), DATA_STAYS_STILL)
+                            if mount.is_some_and(|k| {
+                                self.own.mounts[k].ty == EntityIds::get().happy_ghast
+                            }) =>
+                        {
+                            // HappyGhast.STAYS_STILL: kept still, the rider does not steer.
+                            self.own.mounts[mount.unwrap_or(0)].stays_still = *b;
+                            if let Some(Riding::Mount { id: rid, mount, .. }) = &mut self.riding
+                                && *rid == id
+                            {
+                                mount.set_stays_still(*b);
+                            } else if self.parked.is_some_and(|p| p.id == id && p.living)
+                                && let Some(m) = &mut self.left_mount
+                            {
+                                m.set_stays_still(*b);
+                            }
+                        }
+                        (V::Boolean(b), DATA_NAUTILUS_DASH)
+                            if mount.is_some_and(|k| {
+                                EntityIds::get().nautili.contains(&self.own.mounts[k].ty)
+                            }) =>
+                        {
+                            // AbstractNautilus.DASH from the server: its dash cooldown starts.
+                            if let Some(Riding::Mount { id: rid, mount, .. }) = &mut self.riding
+                                && *rid == id
+                            {
+                                mount.set_dash(*b);
+                            } else if self.parked.is_some_and(|p| p.id == id && p.living)
+                                && let Some(m) = &mut self.left_mount
+                            {
+                                m.set_dash(*b);
+                            } else if let Some(k) = mount {
+                                let g = self.tracked_on_ground(id);
+                                self.own.dash_synced(k, *b, self.player.age, g);
+                            }
+                        }
                         (V::Byte(f), DATA_MOUNT_FLAGS) if mount.is_some() => {
                             self.own.mounts[mount.unwrap_or(0)].flags = *f as u8;
+                            if let Some(Riding::Mount { id: rid, mount, .. }) = &mut self.riding
+                                && *rid == id
+                            {
+                                mount.set_horse_flags(*f as u8);
+                            }
                         }
                         (V::OptionalUnsignedInt(v), DATA_ATTACHED_TO_TARGET) => {
                             if let Some(k) = rocket
@@ -620,6 +920,7 @@ impl ModernSim {
                 r.skip(16)?; // uuid
                 let ty = r.read_varint()?;
                 // Vehicles the player may ride (the full tracker knows them when it runs).
+                let ids = EntityIds::get();
                 if self.entities.is_none()
                     && u16::try_from(ty)
                         .ok()
@@ -628,9 +929,10 @@ impl ModernSim {
                         .is_some()
                 {
                     self.vehicle_tracker_mut().apply(raw)?;
-                    return Ok(());
+                    if !ids.is_mount(ty) {
+                        return Ok(());
+                    }
                 }
-                let ids = EntityIds::get();
                 if ids.is_mount(ty) {
                     self.own.mounts.retain(|m| m.id != id);
                     if self.own.mounts.len() >= MAX_MOUNTS {
@@ -641,7 +943,16 @@ impl ModernSim {
                         ty,
                         baby: false,
                         flags: 0,
+                        saddled: false,
+                        attrs: Vec::new(),
+                        boost: None,
+                        stays_still: false,
+                        camel_pose: (false, 0),
+                        spawned: self.player.age,
+                        dash: (0, false, self.player.age),
+                        grounded: false,
                     });
+                    self.filter_dirty |= self.own.mounts.len() == 1;
                     return Ok(());
                 }
                 if ty != ids.firework_rocket {
@@ -688,6 +999,36 @@ impl ModernSim {
         Ok(())
     }
 
+    /// `entity_equipment` of a mount: its saddle slot (slot 7; any item there counts as a saddle,
+    /// the item's `equippable` component is not checked); a happy ghast's harness (its body
+    /// slot 6, the same way).
+    fn mount_equipment(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use super::proto::play::clientbound as cb;
+        let mut r = ghast_protocol::Reader::new(&raw.body);
+        let id = r.read_varint()?;
+        let Some(k) = self.own.mounts.iter().position(|m| m.id == id) else {
+            return Ok(());
+        };
+        let p: cb::EntityEquipment = raw.decode_as()?;
+        let steer_slot = if self.own.mounts[k].ty == EntityIds::get().happy_ghast {
+            6
+        } else {
+            7
+        };
+        for e in &p.equipments {
+            if e.slot == steer_slot {
+                let saddled = e.item.item_count > 0;
+                self.own.mounts[k].saddled = saddled;
+                if let Some(Riding::Mount { id: rid, mount, .. }) = &mut self.riding
+                    && *rid == id
+                {
+                    mount.set_saddled(saddled);
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// The vehicles-only tracker, started on the first vehicle seen without entity tracking
     /// (from the session's join packets and the loaded columns, like a tracker started late).
     fn vehicle_tracker_mut(&mut self) -> &mut super::entity::Tracker {
@@ -697,7 +1038,8 @@ impl ModernSim {
                     .with_metadata(false)
                     .with_equipment(false)
                     .with_effects(false)
-                    .with_events(false),
+                    .with_events(false)
+                    .with_motion_types(EntityIds::motion_types()),
             );
             self.session.replay(|r| {
                 let _ = t.apply(r);
@@ -754,6 +1096,26 @@ impl ModernSim {
         }
     }
 
+    /// `ClientLevel.tickNonPassenger` of the mount the player left (it ticks after the player):
+    /// it slows down and is pushed off the player. Gone with its parking.
+    #[cold]
+    #[inline(never)]
+    fn tick_left_mount(&mut self) {
+        if !self.parked.is_some_and(|p| p.living) {
+            self.left_mount = None;
+            return;
+        }
+        let Some(m) = &mut self.left_mount else {
+            return;
+        };
+        let p = &self.player;
+        let view = self
+            .world
+            .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
+        m.set_game_time(level_time(self.piston_clock, p.age));
+        m.tick_alone::<Rules, _>(&view, p, &self.ext);
+    }
+
     /// The parked boat ends when the server moved it (its tracked position changed) or it is
     /// gone.
     fn check_parked(&mut self) {
@@ -768,6 +1130,81 @@ impl ModernSim {
         }
     }
 
+    /// The ground flag of the last position packet of entity `id` (false when not tracked).
+    fn tracked_on_ground(&self, id: i32) -> bool {
+        self.vehicle_tracker()
+            .and_then(|t| t.get(id))
+            .is_some_and(|e| e.on_ground())
+    }
+
+    /// The first passenger of a passenger list is no player (26.3: then nobody steers a boat).
+    /// Without the tracker the type is unknown: taken as a player.
+    fn front_not_player(&self, passengers: &[i32]) -> bool {
+        let Some(&first) = passengers.first() else {
+            return false;
+        };
+        first != self.own.id
+            && self
+                .vehicle_tracker()
+                .and_then(|t| t.get(first))
+                .is_some_and(|e| !e.is_player())
+    }
+
+    /// A position packet (teleport, relative move, position sync) after the tracker took it:
+    /// a running dash clock of an unridden mount, and the vehicle the player rides (a teleport's
+    /// motion and ground flag, also of a steered mount, a jump too far to interpolate; the ground
+    /// flag of the other packets for one it does not steer).
+    #[cold]
+    #[inline(never)]
+    fn vehicle_moved(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use super::proto::play::clientbound as cb;
+        let id = ghast_protocol::Reader::new(&raw.body).read_varint()?;
+        let on_ground = self.tracked_on_ground(id);
+        if self.own.dash_watch {
+            self.own.mount_moved(id, on_ground, self.player.age);
+        }
+        let teleport = if raw.id == cb::id::ENTITY_TELEPORT {
+            Some(raw.decode_as::<cb::EntityTeleport>()?)
+        } else {
+            None
+        };
+        let p = &mut self.player;
+        match &mut self.riding {
+            Some(Riding::Mount { id: v, mount, .. })
+                if *v == id && (teleport.is_some() || !mount.controlled()) =>
+            {
+                // A teleport sets the motion and ground flag of a steered mount too (its
+                // position is interpolated); relative moves of it are only the packet base.
+                if let Some(t) = &teleport {
+                    let (delta, to) = teleport_values(t, mount.vel(), mount.pos());
+                    mount.server_teleport(delta, t.on_ground);
+                    if far(mount.pos(), to) {
+                        mount.server_snap(to, t.yaw, t.pitch);
+                        mount.position_passenger(p);
+                    }
+                } else {
+                    mount.server_on_ground(on_ground);
+                }
+            }
+            Some(Riding::Boat { id: v, boat })
+                if *v == id && (teleport.is_some() || !boat.controlled()) =>
+            {
+                if let Some(t) = &teleport {
+                    let (delta, to) = teleport_values(t, boat.vel(), boat.pos());
+                    boat.server_teleport(delta, t.on_ground);
+                    if far(boat.pos(), to) {
+                        boat.server_snap(to, t.yaw, t.pitch);
+                        boat.position_passenger(p);
+                    }
+                } else {
+                    boat.server_on_ground(on_ground);
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
     /// The tracker that knows the vehicles: the full one, else the vehicles-only one.
     fn vehicle_tracker(&self) -> Option<&super::entity::Tracker> {
         self.entities.as_ref().or(self.vehicles.as_deref())
@@ -778,14 +1215,24 @@ impl ModernSim {
         use super::proto::play::clientbound as cb;
         if raw.id == cb::id::VEHICLE_MOVE {
             // handleMoveVehicle: only for the vehicle this client controls; answered at once.
-            if let Some(Riding::Boat { boat, .. }) = &mut self.riding {
-                let p: cb::VehicleMove = raw.decode_as()?;
-                if let ghast_physics::Packet::MoveVehicle {
+            let reply = match &mut self.riding {
+                Some(Riding::Boat { boat, .. }) => {
+                    let p: cb::VehicleMove = raw.decode_as()?;
+                    Some(boat.server_move([p.x, p.y, p.z], p.yaw, p.pitch))
+                }
+                Some(Riding::Mount { mount, .. }) => {
+                    let p: cb::VehicleMove = raw.decode_as()?;
+                    mount.server_move([p.x, p.y, p.z], p.yaw, p.pitch)
+                }
+                _ => None,
+            };
+            {
+                if let Some(ghast_physics::Packet::MoveVehicle {
                     pos,
                     yaw,
                     pitch,
                     on_ground,
-                } = boat.server_move([p.x, p.y, p.z], p.yaw, p.pitch)
+                }) = reply
                 {
                     self.reply = Some(Outbound::VehicleMove {
                         pos: Vec3::new(pos[0], pos[1], pos[2]),
@@ -818,28 +1265,163 @@ impl ModernSim {
             let ride = t.get(vehicle).and_then(|e| {
                 let kind = super::entity::entity_type(e).and_then(|t| vehicle_kind(t.name))?;
                 Some(match kind {
-                    VehicleKind::Boat(k) => Riding::Boat {
-                        id: vehicle,
-                        boat: Box::new(modern::Boat::new(k, e.position(), e.yaw(), e.pitch())),
-                    },
+                    VehicleKind::Boat(k) => {
+                        let mut b = modern::Boat::new(k, e.position(), e.yaw(), e.pitch());
+                        // A motion packet since the boat's last tick (an unridden boat's tick
+                        // zeroes it) and the last position packet's ground flag.
+                        b.set_watched_state(
+                            t.client_motion(vehicle).unwrap_or([0.0; 3]),
+                            e.on_ground(),
+                        );
+                        Riding::Boat {
+                            id: vehicle,
+                            boat: Box::new(b),
+                        }
+                    }
+                    VehicleKind::Mount(k) => {
+                        // The mount the player left, still where it was left: ride it on.
+                        let left = self
+                            .left_mount
+                            .as_ref()
+                            .filter(|_| self.parked.is_some_and(|p| p.id == vehicle && p.living))
+                            .map(|m| (**m).clone());
+                        let fresh = left.is_none();
+                        let mut m = left.unwrap_or_else(|| {
+                            let mut m = modern::Mount::new(k, e.position(), e.yaw(), e.pitch());
+                            // The client copy's own motion and the last position packet's
+                            // ground flag: the first ridden tick starts from them.
+                            m.set_watched_state(
+                                t.client_motion(vehicle).unwrap_or([0.0; 3]),
+                                e.on_ground(),
+                            );
+                            m
+                        });
+                        m.set_rider_sticks(self.own.sticks.0, self.own.sticks.1);
+                        if let Some(f) = self.own.mounts.iter().find(|m| m.id == vehicle) {
+                            if fresh {
+                                m.set_camel_sitting(f.camel_pose.0);
+                                m.set_last_pose_change_tick(f.camel_pose.1);
+                            }
+                            if fresh {
+                                // The entity the client has been ticking: its first tick is
+                                // over, a dash cooldown ran on since the server's DASH.
+                                let now = self.player.age;
+                                if now != f.spawned {
+                                    m.mark_ticked();
+                                }
+                                let (cd, on) = f.dash_now(now);
+                                m.set_dash_state(cd, on);
+                            }
+                            if let Some(b) = f.boost.filter(|_| fresh) {
+                                // Boosted before the boarding: the boost has not ticked yet
+                                // (a boost that ticked on a mount forgotten since starts over).
+                                m.set_boost_time(b);
+                            }
+                            m.set_saddled(f.saddled);
+                            m.set_horse_flags(f.flags);
+                            m.set_stays_still(f.stays_still);
+                            for a in &f.attrs {
+                                let mods: Vec<(ModifierId, f64, u8)> = a
+                                    .modifiers
+                                    .iter()
+                                    .map(|(id, amount, op)| {
+                                        (ModifierId::new(id), *amount, *op as u8)
+                                    })
+                                    .collect();
+                                m.apply_attribute(a.name, a.base, &mods);
+                            }
+                        }
+                        // The player's seat among the passengers (only the first one steers).
+                        if let Some(k) = p.passengers.iter().position(|&x| x == self.own.id) {
+                            m.set_seat(k);
+                        }
+                        m.set_passenger_count(p.passengers.len());
+                        Riding::Mount {
+                            id: vehicle,
+                            mount: Box::new(m),
+                            tracked: Some(e.position()),
+                        }
+                    }
                     VehicleKind::Cart => Riding::Seat { id: vehicle },
                 })
             });
+            let front_not_player = self.front_not_player(&p.passengers);
+            let ride = ride.map(|mut r| {
+                if let Riding::Boat { boat, .. } = &mut r
+                    && let Some(k) = p.passengers.iter().position(|&x| x == self.own.id)
+                {
+                    boat.set_passengers(k, p.passengers.len());
+                    boat.set_front_not_player(front_not_player);
+                }
+                r
+            });
             if let Some(ride) = ride {
                 self.parked = None;
+                self.left_mount = None;
                 match &ride {
                     Riding::Boat { boat, .. } => boat.board(&mut self.player),
                     Riding::Seat { .. } => modern::Seat::board(&mut self.player),
+                    Riding::Mount { mount, .. } => mount.board(&mut self.player),
                 }
                 log::debug!("riding {vehicle}");
+                // Steered from now on: the vehicle's packets later in this batch find it
+                // authoritative (relative moves are only the packet base).
+                let steers = match &ride {
+                    Riding::Mount { mount, .. } => mount.controlled(),
+                    Riding::Boat { boat, .. } => boat.controlled(),
+                    Riding::Seat { .. } => false,
+                };
+                if steers {
+                    if let Some(t) = &mut self.entities {
+                        t.set_steered(Some(vehicle));
+                    }
+                    if let Some(v) = &mut self.vehicles {
+                        v.set_steered(Some(vehicle));
+                    }
+                }
                 self.riding = Some(ride);
+            }
+        } else if on {
+            // Still on it: the passenger list changed (the player's seat, who steers).
+            let front_not_player = self.front_not_player(&p.passengers);
+            let k = p.passengers.iter().position(|&x| x == self.own.id);
+            match (&mut self.riding, k) {
+                (Some(Riding::Mount { mount, .. }), Some(k)) => {
+                    mount.set_seat(k);
+                    mount.set_passenger_count(p.passengers.len());
+                }
+                (Some(Riding::Boat { boat, .. }), Some(k)) => {
+                    boat.set_passengers(k, p.passengers.len());
+                    boat.set_front_not_player(front_not_player);
+                }
+                _ => {}
             }
         } else if !on && riding_it {
             // Off the vehicle (the server teleports the player afterwards).
             log::debug!("left vehicle {vehicle}");
-            if let Some(Riding::Boat { id, boat }) = self.riding.take() {
-                let b = boat.bounding_box();
-                let pos = boat.pos();
+            for t in [self.entities.as_mut(), self.vehicles.as_deref_mut()]
+                .into_iter()
+                .flatten()
+            {
+                t.set_steered(None);
+            }
+            // The client moved a boat or a controlled mount: it stays where the player left it
+            // (no server move follows) until the server moves it.
+            let left = match self.riding.take() {
+                Some(Riding::Boat { id, boat }) => {
+                    Some((id, boat.pos(), boat.bounding_box(), false))
+                }
+                Some(Riding::Mount { id, mut mount, .. }) => {
+                    modern::Mount::dismount(&mut self.ext);
+                    // Others still aboard: it is not pushed off the player.
+                    mount.set_passenger_count(p.passengers.len());
+                    let left = Some((id, mount.pos(), mount.bounding_box(), true));
+                    self.left_mount = Some(mount);
+                    left
+                }
+                _ => None,
+            };
+            if let Some((id, pos, b, living)) = left {
                 self.parked = Some(Parked {
                     id,
                     pos,
@@ -848,6 +1430,7 @@ impl ModernSim {
                         .vehicle_tracker()
                         .and_then(|t| t.get(id))
                         .map(|e| e.position()),
+                    living,
                 });
             }
             // The extended tick runs once more (what the ride left in `ext` is read there).
@@ -975,7 +1558,16 @@ impl ModernSim {
         {
             a.pushers.push((
                 i64::from(k.id),
-                modern::Pusher::new(k.pos, aabb(k.bb), modern::PushKind::Boat),
+                modern::Pusher::new(
+                    k.pos,
+                    aabb(k.bb),
+                    if k.living {
+                        modern::PushKind::Living
+                    } else {
+                        modern::PushKind::Boat
+                    },
+                ),
+                None,
             ));
         }
         for e in self.entities.iter().flat_map(|t| t.iter()) {
@@ -1025,8 +1617,12 @@ impl ModernSim {
             };
             // In the client's tick order.
             let seq = t.tick_seq(e.id()).map_or(i64::MAX, |q| q as i64);
+            // A mount or boat the client keeps a motion for, carrying nobody (`!isVehicle`):
+            // the same `Entity.push` pushes it too.
+            let half =
+                (e.passengers().is_empty() && t.client_motion(e.id()).is_some()).then_some(e.id());
             a.pushers
-                .push((seq, modern::Pusher::new(pos, aabb(b), kind)));
+                .push((seq, modern::Pusher::new(pos, aabb(b), kind), half));
         }
         if a.pushers.is_empty() {
             return;
@@ -1036,8 +1632,18 @@ impl ModernSim {
         let view = self
             .world
             .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
-        for (_, pusher) in &a.pushers {
-            modern::push_by::<Rules, _>(p, &self.ext, &view, pusher);
+        let mut halves: Vec<(i32, [f64; 2])> = Vec::new();
+        for (_, pusher, half) in &a.pushers {
+            if let Some(d) = modern::push_by_pair::<Rules, _>(p, &self.ext, &view, pusher)
+                && let Some(id) = half
+            {
+                halves.push((*id, d));
+            }
+        }
+        if let Some(t) = &mut self.entities {
+            for (id, d) in halves {
+                t.push_motion(id, d);
+            }
         }
         pose.motion = Vec3::new(p.vel[0], p.vel[1], p.vel[2]);
     }
@@ -1067,6 +1673,7 @@ impl ModernSim {
             riding: None,
             vehicles: None,
             parked: None,
+            left_mount: None,
             reply: None,
             force_step: ForceStepPosition::Off,
             rec: None,
@@ -1581,6 +2188,9 @@ impl Sim for ModernSim {
             cb::id::UPDATE_TIME => {
                 // ClientLevel.setTimeFromServer: the game time the piston move limit compares.
                 self.piston_clock = (raw.decode_as::<cb::UpdateTime>()?.age, self.player.age);
+                if self.rec.is_some() {
+                    self.record_vehicle_packet(raw);
+                }
                 return Ok(());
             }
             cb::id::UNLOAD_CHUNK | cb::id::MAP_CHUNK if !self.pistons.is_empty() => {
@@ -1600,11 +2210,13 @@ impl Sim for ModernSim {
                 self.own_entity_packet(raw)?;
             }
             cb::id::SET_PASSENGERS | cb::id::VEHICLE_MOVE => self.vehicle_packet(raw)?,
+            cb::id::ENTITY_EQUIPMENT => self.mount_equipment(raw)?,
             cb::id::ENTITY_TELEPORT
             | cb::id::SYNC_ENTITY_POSITION
             | cb::id::REL_ENTITY_MOVE
             | cb::id::ENTITY_MOVE_LOOK
             | cb::id::ENTITY_LOOK
+            | cb::id::ENTITY_VELOCITY
                 if self.vehicles.is_some() =>
             {
                 if let Some(v) = &mut self.vehicles {
@@ -1647,6 +2259,23 @@ impl Sim for ModernSim {
             // 26.3 puts a sleeping entity on a bed only when a bed is there
             let world = &self.world;
             t.apply_body_in(raw.id, &raw.body, &mut |p| sleep_height(world, p))?;
+        }
+        if self.rec.is_some() {
+            self.record_vehicle_packet(raw);
+        }
+        if raw.id == cb::id::ENTITY_VELOCITY && self.riding.is_some() {
+            self.vehicle_motion(raw)?;
+        }
+        if (self.own.dash_watch || self.riding.is_some())
+            && matches!(
+                raw.id,
+                cb::id::ENTITY_TELEPORT
+                    | cb::id::SYNC_ENTITY_POSITION
+                    | cb::id::REL_ENTITY_MOVE
+                    | cb::id::ENTITY_MOVE_LOOK
+            )
+        {
+            self.vehicle_moved(raw)?;
         }
         // The vehicles-only tracker follows the level and its columns (which entities tick).
         if let Some(v) = &mut self.vehicles
@@ -2023,6 +2652,30 @@ impl Sim for ModernSim {
         let _ = (base, modifiers);
     }
 
+    fn entity_attributes(&mut self, entity_id: i32, attributes: &[AttributeUpdate]) {
+        let Some(k) = self.own.mounts.iter().position(|m| m.id == entity_id) else {
+            return;
+        };
+        let m = &mut self.own.mounts[k];
+        for a in attributes {
+            // The latest entry of each attribute replaces the earlier one.
+            m.attrs.retain(|b| b.name != a.name);
+            m.attrs.push(a.clone());
+        }
+        if let Some(Riding::Mount { id, mount, .. }) = &mut self.riding
+            && *id == entity_id
+        {
+            for a in attributes {
+                let mods: Vec<(ModifierId, f64, u8)> = a
+                    .modifiers
+                    .iter()
+                    .map(|(id, amount, op)| (ModifierId::new(id), *amount, *op as u8))
+                    .collect();
+                mount.apply_attribute(a.name, a.base, &mods);
+            }
+        }
+    }
+
     fn attributes(&mut self, attributes: &[AttributeUpdate]) {
         for a in attributes {
             // The engine's (the attack strength), not movement.
@@ -2092,6 +2745,17 @@ impl Sim for ModernSim {
     fn boots(&mut self, depth_strider: u8, soul_speed: u8) {
         // Depth strider and soul speed arrive as attributes.
         let _ = (depth_strider, soul_speed);
+    }
+
+    #[inline]
+    fn hand_items(&mut self, inv: &mut ghast_inventory::Inventory) {
+        if !inv.take_player_touched() {
+            return;
+        }
+        let hands = [inv.held().map(|s| s.id()), inv.offhand().map(|s| s.id())];
+        if self.own.hands != hands {
+            self.hands_changed(hands);
+        }
     }
 
     fn feet_item(&mut self, id: Option<i32>) {
@@ -2206,14 +2870,23 @@ impl Sim for ModernSim {
                 cb::id::REL_ENTITY_MOVE,
                 cb::id::ENTITY_MOVE_LOOK,
                 cb::id::ENTITY_LOOK,
+                // The motion of the mounts (what a boarding starts from).
+                cb::id::ENTITY_VELOCITY,
             ]
         } else {
             &[]
+        };
+        // The saddles of the mounts the player may ride.
+        let saddles: &[i32] = if self.own.mounts.is_empty() {
+            &[]
+        } else {
+            &[cb::id::ENTITY_EQUIPMENT]
         };
         self.world
             .packet_ids()
             .chain(own)
             .chain(boats.iter().copied())
+            .chain(saddles.iter().copied())
             .collect()
     }
 
@@ -2247,7 +2920,19 @@ impl Sim for ModernSim {
                     yaw: boat.yaw(),
                     pitch: boat.pitch(),
                     on_ground: boat.on_ground(),
-                    controlled: true,
+                    // The first passenger steers (behind someone else: the server moves it).
+                    controlled: boat.controlled(),
+                })
+            }
+            Riding::Mount { id, mount, .. } => {
+                let [x, y, z] = mount.pos();
+                Some(crate::common::Vehicle {
+                    entity_id: *id,
+                    pos: Vec3::new(x, y, z),
+                    yaw: mount.yaw(),
+                    pitch: mount.pitch(),
+                    on_ground: mount.on_ground(),
+                    controlled: mount.controlled(),
                 })
             }
         }
@@ -2258,6 +2943,8 @@ impl Sim for ModernSim {
     }
 
     fn set_entities(&mut self, config: Option<ghast_entity::Config>) {
+        // The mounts' client motion (what a boarding starts from).
+        let config = config.map(|c| c.with_motion_types(EntityIds::motion_types()));
         if self.entity_config() == config {
             return;
         }
@@ -2365,6 +3052,9 @@ impl Sim for ModernSim {
             self.track_player_section();
         }
         self.check_parked();
+        if self.left_mount.is_some() {
+            self.tick_left_mount();
+        }
         if std::mem::take(&mut self.around.player_ticked)
             && (self.entities.is_some() || self.parked.is_some())
         {
@@ -2546,6 +3236,7 @@ impl Sim for ModernSim {
                         Some(id),
                         &mut self.around.boxes,
                         &mut Vec::new(),
+                        &self.own.mounts,
                     );
                 } else {
                     self.around.boxes.clear();
@@ -2575,9 +3266,127 @@ impl Sim for ModernSim {
             // The vehicle is not known any more: walk on as before.
             self.riding = None;
         }
+        if let Some(Riding::Mount { id, mount, tracked }) = &mut self.riding {
+            // The mount ticks with its passenger (tickNonPassenger -> tickPassenger).
+            let id = *id;
+            // The client's copy after its tick: the server's moves of it (its interpolation)
+            // move a mount the rider does not control.
+            let (world, level) = (&self.world, &self.player.level);
+            let t = match (&mut self.entities, &mut self.vehicles) {
+                (Some(t), _) => Some(t),
+                (None, Some(v)) => Some(&mut **v),
+                _ => None,
+            };
+            let steers = mount.controlled();
+            let now = t.and_then(|t| {
+                // The tracker treats the mount the player steers as vanilla does (its relative
+                // moves are only the packet base).
+                t.set_steered(steers.then_some(id));
+                let was = t
+                    .get(id)
+                    .is_some_and(|e| super::entity::interpolation_target(e).is_some());
+                let pos = t.tick_early(id, |e, bb| block_free(world, level, e, bb))?;
+                let e = t.get(id)?;
+                let target = super::entity::interpolation_target(e);
+                Some((pos, e.yaw(), e.pitch(), was, target))
+            });
+            if let Some((pos, yaw, pitch, was, target)) = now
+                && (!steers || was)
+            {
+                // Moved by the server, or steered while an interpolation runs (vanilla's step
+                // comes before the rider's travel): where the tracker's interpolation has it.
+                mount.follow_tracker(pos, yaw, pitch, was, target.is_some());
+                if steers && let Some((p, [y, x])) = target {
+                    mount.set_interpolation_target((p, y, x));
+                }
+            }
+            *tracked = now.map(|n| n.0);
+            if self.entities.is_some() {
+                collect_colliders(
+                    self.entities.as_ref(),
+                    None,
+                    &self.player,
+                    Some(id),
+                    &mut self.around.boxes,
+                    &mut Vec::new(),
+                    &self.own.mounts,
+                );
+            } else {
+                self.around.boxes.clear();
+            }
+            let p = &mut self.player;
+            let view = self
+                .world
+                .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
+            let around = modern::Surroundings::new().with_entities(&self.around.boxes);
+            mount.set_game_time(level_time(self.piston_clock, p.age));
+            // A living mount collides with what the player collides with (canBeCollidedWith).
+            modern::tick_mount::<Rules, _>(
+                mount,
+                p,
+                &mut self.ext,
+                &around,
+                &self.around.boxes,
+                &input,
+                &view,
+                &mut self.packets,
+            );
+            if steers {
+                // The client moved it: the tracker's copy follows (a later interpolation starts
+                // from where the client has it).
+                let t = match (&mut self.entities, &mut self.vehicles) {
+                    (Some(t), _) => Some(t),
+                    (None, Some(v)) => Some(&mut **v),
+                    _ => None,
+                };
+                if let Some(t) = t {
+                    t.client_moved(
+                        id,
+                        mount.pos(),
+                        mount.yaw(),
+                        mount.pitch(),
+                        mount.on_ground(),
+                    );
+                }
+            }
+            if self.rec.is_some() {
+                self.record_riding_tick(&input);
+            }
+            push_packets(&self.packets, entity_id, out);
+            sync_pose_26(pose, &self.player);
+            return;
+        }
         if let Some(Riding::Boat { id, boat }) = &mut self.riding {
             // The boat ticks with its passenger (tickNonPassenger -> tickPassenger).
             let id = *id;
+            let steers = boat.controlled();
+            {
+                let (world, level) = (&self.world, &self.player.level);
+                let t = match (&mut self.entities, &mut self.vehicles) {
+                    (Some(t), _) => Some(t),
+                    (None, Some(v)) => Some(&mut **v),
+                    _ => None,
+                };
+                if let Some(t) = t {
+                    // The tracker knows the boat the player paddles from its passengers too.
+                    t.set_steered(steers.then_some(id));
+                    let was = t
+                        .get(id)
+                        .is_some_and(|e| super::entity::interpolation_target(e).is_some());
+                    if (!steers || was)
+                        && let Some(pos) = t.tick_early(id, |e, bb| block_free(world, level, e, bb))
+                        && let Some(e) = t.get(id)
+                    {
+                        // Someone else steers it, or an interpolation runs: where the tracker's
+                        // interpolation has it.
+                        boat.follow_tracker(pos, e.yaw(), e.pitch());
+                        if steers && let Some((p, [y, x])) = super::entity::interpolation_target(e)
+                        {
+                            boat.set_interpolation_target((p, y, x));
+                        }
+                    }
+                }
+            }
             let mut boat_boxes = Vec::new();
             if self.entities.is_some() {
                 collect_colliders(
@@ -2587,6 +3396,7 @@ impl Sim for ModernSim {
                     Some(id),
                     &mut self.around.boxes,
                     &mut boat_boxes,
+                    &self.own.mounts,
                 );
             } else {
                 self.around.boxes.clear();
@@ -2606,8 +3416,19 @@ impl Sim for ModernSim {
                 &view,
                 &mut self.packets,
             );
+            if steers {
+                // The client moved it: the tracker's copy follows.
+                let t = match (&mut self.entities, &mut self.vehicles) {
+                    (Some(t), _) => Some(t),
+                    (None, Some(v)) => Some(&mut **v),
+                    _ => None,
+                };
+                if let Some(t) = t {
+                    t.client_moved(id, boat.pos(), boat.yaw(), boat.pitch(), boat.on_ground());
+                }
+            }
             if self.rec.is_some() {
-                self.record_tick(&input, Some("riding not representable"));
+                self.record_riding_tick(&input);
             }
             push_packets(&self.packets, entity_id, out);
             sync_pose_26(pose, &self.player);
@@ -2625,6 +3446,7 @@ impl Sim for ModernSim {
                 None,
                 &mut self.around.boxes,
                 &mut Vec::new(),
+                &self.own.mounts,
             );
         } else {
             self.around.boxes.clear();
@@ -2668,6 +3490,194 @@ impl Sim for ModernSim {
 }
 
 impl ModernSim {
+    /// [`Sim::hand_items`] after the item ids in the hands changed (out of the plain tick).
+    #[cold]
+    #[inline(never)]
+    fn hands_changed(&mut self, hands: [Option<i32>; 2]) {
+        self.own.hands = hands;
+        if self.rec.is_some() {
+            self.record_hands();
+        }
+        let [main, off] = hands;
+        // Player.isHolding of the sticks a pig / strider follows.
+        static STICKS: std::sync::OnceLock<[Option<i32>; 2]> = std::sync::OnceLock::new();
+        let [carrot, fungus] = *STICKS.get_or_init(|| {
+            ["carrot_on_a_stick", "warped_fungus_on_a_stick"]
+                .map(|n| super::data::Item::from_name(n).map(|i| i32::from(i.id())))
+        });
+        let holds = |s: Option<i32>| s.is_some() && (main == s || off == s);
+        let sticks = (holds(carrot), holds(fungus));
+        if sticks == self.own.sticks {
+            return;
+        }
+        self.own.sticks = sticks;
+        if let Some(Riding::Mount { mount, .. }) = &mut self.riding {
+            mount.set_rider_sticks(sticks.0, sticks.1);
+        }
+    }
+}
+
+impl ModernSim {
+    /// Recording: a clientbound entity packet of a vehicle (a mount or boat whose spawn the
+    /// recording has) as an `entity_packet` event, with our entity id and the oracle's (1)
+    /// swapped; `move_vehicle` while riding.
+    #[cold]
+    #[inline(never)]
+    fn record_vehicle_packet(&mut self, raw: &RawPacket) {
+        use super::proto::play::clientbound as cb;
+        let Some(r) = self.rec.as_deref_mut() else {
+            return;
+        };
+        let name = match raw.id {
+            cb::id::SPAWN_ENTITY => "add_entity",
+            cb::id::ENTITY_VELOCITY => "set_entity_motion",
+            cb::id::REL_ENTITY_MOVE => "move_entity_pos",
+            cb::id::ENTITY_MOVE_LOOK => "move_entity_pos_rot",
+            cb::id::ENTITY_LOOK => "move_entity_rot",
+            cb::id::SYNC_ENTITY_POSITION => "entity_position_sync",
+            cb::id::ENTITY_TELEPORT => "teleport_entity",
+            cb::id::ENTITY_HEAD_ROTATION => "rotate_head",
+            cb::id::ENTITY_METADATA => "set_entity_data",
+            cb::id::ENTITY_EQUIPMENT => "set_equipment",
+            cb::id::ENTITY_UPDATE_ATTRIBUTES => "update_attributes",
+            cb::id::ENTITY_DESTROY => "remove_entities",
+            cb::id::SET_PASSENGERS => "set_passengers",
+            cb::id::VEHICLE_MOVE => "move_vehicle",
+            cb::id::UPDATE_TIME => {
+                if let Ok(p) = raw.decode_as::<cb::UpdateTime>() {
+                    r.game_time(p.age);
+                }
+                return;
+            }
+            _ => return,
+        };
+        let own = self.own.id;
+        let swap = |id: i32| match id {
+            _ if id == own => 1,
+            1 => own,
+            _ => id,
+        };
+        let mut rd = ghast_protocol::Reader::new(&raw.body);
+        let mut out = bytes::BytesMut::new();
+        use ghast_protocol::codec::McWrite as _;
+        match raw.id {
+            cb::id::VEHICLE_MOVE => {
+                if self.riding.is_none() {
+                    return;
+                }
+                r.entity_packet(name, &raw.body);
+                return;
+            }
+            cb::id::ENTITY_DESTROY | cb::id::SET_PASSENGERS => {
+                // A vehicle id first (set_passengers), then a varint list of ids.
+                let mut ids = Vec::new();
+                let head = if raw.id == cb::id::SET_PASSENGERS {
+                    let Ok(v) = rd.read_varint() else { return };
+                    Some(v)
+                } else {
+                    None
+                };
+                let Ok(n) = rd.read_varint() else { return };
+                for _ in 0..n.clamp(0, 1024) {
+                    let Ok(id) = rd.read_varint() else { return };
+                    ids.push(id);
+                }
+                let known = match head {
+                    Some(v) => r.vehicles.contains(&v),
+                    None => ids.iter().any(|i| r.vehicles.contains(i)),
+                };
+                if !known {
+                    return;
+                }
+                if head.is_none() {
+                    r.vehicles.retain(|v| !ids.contains(v));
+                }
+                if let Some(v) = head {
+                    out.put_varint(swap(v));
+                }
+                out.put_varint(n);
+                for id in ids {
+                    out.put_varint(swap(id));
+                }
+            }
+            _ => {
+                let Ok(id) = rd.read_varint() else { return };
+                let rest = &raw.body[raw.body.len() - rd.remaining()..];
+                if raw.id == cb::id::SPAWN_ENTITY {
+                    // A vehicle type (uuid, then the type).
+                    let rest_bytes = raw.body.slice(raw.body.len() - rest.len()..);
+                    let mut t = ghast_protocol::Reader::new(&rest_bytes);
+                    let ty = t.skip(16).ok().and_then(|()| t.read_varint().ok());
+                    let vehicle = ty
+                        .and_then(|t| u16::try_from(t).ok())
+                        .and_then(super::data::entity_type)
+                        .and_then(|t| vehicle_kind(t.name))
+                        .is_some_and(|k| matches!(k, VehicleKind::Boat(_) | VehicleKind::Mount(_)));
+                    if !vehicle {
+                        return;
+                    }
+                    if !r.vehicles.contains(&id) {
+                        r.vehicles.push(id);
+                    }
+                } else if !r.vehicles.contains(&id) {
+                    return;
+                }
+                out.put_varint(swap(id));
+                out.extend_from_slice(rest);
+            }
+        }
+        r.entity_packet(name, &out);
+        if raw.id == cb::id::SPAWN_ENTITY {
+            self.record_hands();
+        }
+    }
+
+    /// `set_entity_motion` of the vehicle the player rides (`lerpMotion` sets the motion of a
+    /// mount or boat the player steers too: there is no authority check).
+    #[cold]
+    #[inline(never)]
+    fn vehicle_motion(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use super::proto::play::clientbound as cb;
+        let p: cb::EntityVelocity = raw.decode_as()?;
+        let v = p.velocity.to_vec3();
+        match &mut self.riding {
+            Some(Riding::Mount { id, mount, .. }) if *id == p.entity_id => mount.server_motion(v),
+            Some(Riding::Boat { id, boat }) if *id == p.entity_id => boat.server_motion(v),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// Recording: a tick riding a mount or boat (representable when the recording has the
+    /// vehicle's spawn and packets).
+    #[cold]
+    #[inline(never)]
+    fn record_riding_tick(&mut self, input: &ghast_physics::TickInput) {
+        let id = self.riding.as_ref().map(Riding::id);
+        let known = self
+            .rec
+            .as_deref()
+            .is_some_and(|r| id.is_some_and(|i| r.vehicles.contains(&i)));
+        let note =
+            (!known).then_some("riding a vehicle spawned before the recording: not representable");
+        self.record_tick(input, note);
+    }
+
+    /// Recording: the items in the hands (what steers a pig or strider).
+    #[cold]
+    #[inline(never)]
+    fn record_hands(&mut self) {
+        let Some(r) = self.rec.as_deref_mut() else {
+            return;
+        };
+        let name = |id: Option<i32>| {
+            id.and_then(|i| u16::try_from(i).ok())
+                .and_then(super::data::Item::from_id)
+                .map(super::data::Item::name)
+        };
+        r.hands(name(self.own.hands[0]), name(self.own.hands[1]));
+    }
+
     /// `block_action`: a piston's block event runs the client's piston (the block at the
     /// position handles it; the client's shape updates of its writes are in the edits).
     #[cold]
@@ -2952,6 +3962,7 @@ impl ModernSim {
                 None,
                 &mut self.around.boxes,
                 &mut Vec::new(),
+                &self.own.mounts,
             );
         } else {
             self.around.boxes.clear();
@@ -3251,6 +4262,7 @@ mod tests {
                 None,
                 &mut boxes,
                 &mut boat,
+                &s.own.mounts,
             );
             assert_eq!(boxes.len(), usize::from(collides), "health {health:?}");
         }

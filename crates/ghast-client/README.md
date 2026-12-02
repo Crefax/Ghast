@@ -212,14 +212,52 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   entity event 9 completes a use (the client never does it itself); clicks that drop a stack
   send their swings first.
 - **Minecarts** (26.1): seated by the server's `set_passengers`; the cart moves as the server
-  says, the player sits on it (`vehicle()` reports it with `controlled: false`). Living mounts
-  (horses, pigs, striders, camels …) are not simulated yet: the client keeps its 0.4.0 walking
-  physics while on one.
+  says, the player sits on it (`vehicle()` reports it with `controlled: false`). Mounts not
+  listed below (llamas, ravagers) are not simulated: the client keeps its walking physics while
+  on one.
 - **Boats** (26.1): boarded when the server's `set_passengers` names the player (right-click a
   boat with the crosshair on it, or `/ride`); `TickContext::vehicle` / `is_riding`. While riding,
   the movement keys paddle (the client moves the boat, as vanilla); sneak to get off. The own
   boat needs no entity tracking; collisions with other boats and mobs need
-  `Interests::ENTITIES`.
+  `Interests::ENTITIES`. Behind another passenger (26.x, the seat from `set_passengers`) the
+  player does not steer: the boat is where the tracker's interpolation of the server's moves has
+  it, the player's look stays clamped to 105 degrees of it, only `player_input` and `look` are
+  sent; when the one in front leaves, the player steers from where the boat is (and back).
+- **Horses** (26.x: horse, donkey, mule, skeleton and zombie horse): boarded by the server's
+  `set_passengers`; saddled (`entity_equipment`; a donkey or mule also tame, entity data) the
+  client moves it with the movement keys, the jump key charges the jump bar
+  (`start_riding_jump` on release), `vehicle_move` every tick, the server's `move_vehicle`
+  answered at once; its `update_attributes` (speed, jump strength, step height, gravity) apply.
+  Unsaddled the server moves it. No entity tracking needed.
+- **Pigs, striders and camels** (26.x): a saddled pig or strider is steered while either hand
+  holds a carrot / warped fungus on a stick (the engine's inventory, each tick); its boost comes
+  from the server's boost-time entity data (send the stick's `use_item` and the server boosts
+  it). A saddled camel or camel husk rides like a horse: the jump bar dashes (55 ticks of
+  cooldown, from the `DASH` entity data too), sprint works on it, and the server's sitting
+  (pose and pose change tick entity data, against the game time from `set_time`) stops it until
+  the forward key stands it up. Oracle-proven through the engine, with and without entity
+  tracking. A camel seats two (26.x): behind someone the player does not steer (the server moves
+  it, the client follows the tracker's interpolation); when the one in front leaves, the player
+  steers it from where it is, and back. A camel's or nautilus' dash cooldown started by the
+  server's `DASH` before the boarding keeps running until then (the client runs it on at the
+  boarding). Not modelled: a boost that ticked on a pig or strider the client has forgotten
+  (re-boarding after its parked copy is gone restarts it), the motion of an unridden mount at the
+  boarding (at rest). Boarding or taking the reins of a mount or boat the server is still moving
+  runs the rest of its interpolation as vanilla does (its `vehicle_move` carries the
+  interpolation's target meanwhile).
+  Without `Interests::ENTITIES` the other passengers are unknown: on 26.3 a boat behind a mob or
+  an armor stand shows its paddles as if a player paddled (animation only).
+- **Happy ghasts and nautili** (26.x): a happy ghast with a harness (`entity_equipment`, body
+  slot) flies with the movement keys along the look, the jump key rises; the server's
+  `STAYS_STILL` entity data (a player on top, a rider just off) hands it to the server. The
+  player's seat follows its index in `set_passengers`: as a second, third or fourth passenger it
+  sits on that seat and does not steer. With `Interests::ENTITIES` an unridden adult happy ghast
+  is solid to stand on (feet at or above its top, or while kept still). A tame (`set_entity_data`)
+  and saddled nautilus or zombie nautilus swims with the movement keys along the look; the jump
+  bar dashes (40 ticks of cooldown, from the server's `DASH` entity data too). Oracle-proven
+  through the engine, with and without entity tracking. Not modelled: the dash cooldown of a
+  nautilus boarded within 40 ticks of a server dash flag, a happy ghast's collision with other
+  ghasts.
 - **Elytra and riptide** (`ghast_physics::modern::PlayerExt`): glide starts on a jump press in the
   air with a glider equipped (`TickContext::start_gliding`, `is_gliding`), the server's own shared
   and living entity flags, firework rockets attached to the player and riptide launches are applied
@@ -246,8 +284,9 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   it); turn the interest on where that can happen. Team collision rules (`never`,
   `pushOtherTeams`, `pushOwnTeam`) are followed; other players' teams need
   `Interests::PLAYER_LIST` (unit- and lab-tested, not oracle-proven). Pushes follow the
-  client's entity tick order. Not modelled: open or scaled shulkers (the closed shell is used),
-  the happy ghast.
+  client's entity tick order. An unridden adult happy ghast collides as the real client decides
+  it (the player's feet at or above its top at the start of its tick, or kept still). Not
+  modelled: open or scaled shulkers (the closed shell is used).
 - **Chat** arrives as NBT components: system chat, player chat (rendered with the vanilla
   pattern of its chat type: `<name> message`, whispers, `/say`, `/me`) and disguised chat.
 - **Proven against the real 26.1 client** (oracle vectors, `cargo test`):
@@ -358,6 +397,14 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
   Sneak gets off (the client dismounts itself); a boat it left stays where it was driven until
   the server moves it. Other vehicles are not simulated (the walking tick goes on). Proven
   through the engine (`boats.jsonl.gz` and the 1 M tick cached boat fuzz, 0 differences).
+  **Two passengers**: the seat follows `set_passengers` (0.2 forward in front, 0.6 back behind,
+  `Boat::set_seat`); only the front passenger drives. Behind another player or a mob the boat
+  interpolates the server's moves over 10 steps, the client sends `look` + `steer_vehicle` only
+  (`controlled: false`) and a turn left from our own paddling keeps turning us (vanilla never
+  decays it there). Hand-overs of the front seat, boarding a moving / interpolating boat (its
+  client box, interpolation and tracked position, the push an empty boat took from us), its
+  other passengers' pushes after we leave are followed. Proven through the engine
+  (`boats_seat.jsonl.gz` and the 300 k tick cached seat fuzz, 0 differences).
   Not modelled: bubble columns under a boat.
 - **Boats on 1.12.2** (`ghast_physics::v1_12::{Boat, tick_boat}`, needs `Interests::ENTITIES`):
   the same boarding and packets (`steer_boat`, `look`, `steer_vehicle`, `vehicle_move` every
@@ -369,9 +416,12 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
   by itself: sneak only goes to the server in `steer_vehicle`, whose `set_passengers` then takes
   the player off; the boat stays where it was driven (the server's moves of it are ignored
   while the client controls it, as vanilla). Proven through the engine (`boats.jsonl.gz`, 22
-  hand cases + 100 fuzz, and the 1 M tick cached boat fuzz, 0 differences). Not modelled:
-  entities that ride something (their seat is not followed) are left out of the boat's
-  collisions.
+  hand cases + 100 fuzz, and the 1 M tick cached boat fuzz, 0 differences). **Two passengers**
+  as on 1.16.5 (a pending interpolation is frozen, not dropped, while we drive); proven through
+  the engine (`boats_seat.jsonl.gz` and the 300 k tick cached seat fuzz, 0 differences).
+  Not modelled: riders other than players in boats (their seat is not followed: left out of
+  collisions and pushes); boarding a boat whose yaw is still interpolating starts from the
+  server's yaw.
 - **Boats on 1.8.9** (`ghast_physics::v1_8::{Boat, tick_boat}`, needs `Interests::ENTITIES`):
   the 1.8 client simulates the boat its player rides. Boarded when `attach_entity` names the
   player and a tracked boat (at the server's last position of it: the client's interpolation of
@@ -392,6 +442,29 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
   off (the client dismounts itself); the cart's removal or the server's `set_passengers` takes
   the player off. `TickContext::vehicle` reports it with `controlled: false`. Proven through
   the engine (`minecarts.jsonl.gz` and the 1 M tick cached minecart fuzz, 0 differences).
+- **Living mounts on 1.16.5** (`ghast_physics::v1_16_5::{Mount, tick_mount}`, needs
+  `Interests::ENTITIES` or `ENTITY_TRACKING`): `set_passengers` naming the player on a tracked
+  horse, donkey, mule, skeleton or zombie horse, llama, trader llama, pig or strider seats it,
+  with the speed / jump strength attributes and the saddle / boost entity data the server sent
+  for that entity. The client moves the horse family (llamas excepted), a pig while a hand
+  holds a carrot on a stick and a strider while one holds a warped fungus on a stick (the
+  tracker then ignores the server's moves of it), sends `look` + `steer_vehicle` +
+  `vehicle_move` and answers the server's `vehicle_move`; the jump key charges a saddled horse's
+  jump bar (`Outbound::RidingJump` on release); other mounts are interpolated from the
+  server's moves. Sneak, the server's `set_passengers` or the mount's removal take the player
+  off. Proven through the engine (`mounts.jsonl.gz` and the 500 k tick cached mount fuzz, 0
+  differences). Boarding takes the mob as the client watched it from its spawn packet on
+  (`v1_16_5::Mount::watched`: the spawn's velocity, the interpolation and the steps left, the
+  velocity packets and their decay, head yaw, the mob's own pushes on the player, the walk
+  animation, the rearing flag, a boost); a mount the player left is watched again
+  (`mounts_board.jsonl.gz`: watched 1 – 40 ticks while the server walks it, then ridden; 300 k
+  cached ticks; 0 differences through the engine, with and without the metadata store). While it
+  rides a pig or strider the client reads the hands again after each inventory packet, so a move
+  of the mount in the same batch as a stick change is judged with the new hands, as vanilla
+  does. The server's dismount with a placement above the ground is vanilla's too
+  (`mounts_dismounts.jsonl.gz`). Not modelled: a mount another entity rides (boarding it later
+  starts from where the tracker draws it, at rest) and what `ghast-physics` leaves out (random
+  rearing, baby mounts).
 - **Minecarts on 1.12.2** (`ghast_physics::v1_12::{Minecart, tick_minecart}`, needs
   `Interests::ENTITIES`): the same as 1.16.5 at the cart's place in the client world's entity
   list (the entities before it step first; the ones after it push the passenger), from the
@@ -399,12 +472,58 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
   server). Proven through the engine (`minecarts.jsonl.gz` and the 1 M tick cached minecart
   fuzz, 0 differences). Not modelled: an interpolation still running when the player boards
   (the cart starts from where the client has it).
+- **Living mounts on 1.12.2** (`ghast_physics::v1_12::{Mount, tick_mount}`, needs
+  `Interests::ENTITIES` or `ENTITY_TRACKING`): `set_passengers` naming the player on a tracked
+  horse, donkey, mule, skeleton or zombie horse, llama or pig seats it, at the mount's place in the
+  client world's entity list, with the movement speed / jump strength attributes and the horse
+  status / pig saddle and boost entity data the server sent for that entity. The sim reads a
+  mount's entity data itself from its spawn on, with or without the metadata store; for a mount
+  whose spawn it did not see and without the metadata store a horse's status flags cannot be
+  known: the sim takes it as tame and saddled (the only horse a rider steers) and logs a warning
+  (the engine test `mounts_without_metadata_take_a_tame_saddled_horse_1_12_2`: every tame saddled
+  horse and every pig case still matches the oracle). The client moves the horse family (llamas excepted) and a
+  pig while a hand holds a carrot on a stick (the tracker then ignores the server's moves of
+  it, `ghast_entity::v1_12::Tracker::set_steer_carrot`), sends `look` + `steer_vehicle` +
+  `vehicle_move` and answers the server's `vehicle_move`; the jump key charges a saddled horse's
+  jump bar (`Outbound::RidingJump` on release); a llama or an unsteered pig is
+  interpolated from the server's moves (no `vehicle_move`). The 1.12 client never gets off by
+  itself: the server's `set_passengers` or the mount's removal take the player off.
+  `TickContext::vehicle` reports the mount (`controlled`: the client moves it). Proven through the
+  engine (`mounts.jsonl.gz` and the whole 1.5 M tick cached mount fuzz, 0 differences; the
+  hands are taken again after each inventory packet, so a pig move in the same batch as a
+  carrot change is judged with the new hands, as vanilla does). Boarding takes the mob as the
+  client watched it from its spawn packet on (`v1_12::Mount::watched`: the spawn's velocity, the
+  interpolation, velocity packets and their decay, head yaw, the mob's pushes on the player, body
+  clock, rearing; velocity packets reach the ridden mount too); a mount the player left is watched
+  again (`mounts_board.jsonl.gz` and 300 k cached ticks, 0 differences through the engine; without
+  the metadata store a llama's pushes differ: the tracker sizes its box by the baby flag). The
+  server's dismount with a placement above the ground is vanilla's too
+  (`mounts_dismounts.jsonl.gz`). Not modelled: a mount another entity rides; what
+  `ghast-physics` leaves out (random rearing, baby mounts).
 - **Minecarts on 1.8.9** (`ghast_physics::v1_8::{Minecart, tick_minecart}`, needs
   `Interests::ENTITIES`): boarded by `attach_entity` naming the player and a tracked minecart
   (at the server's position of it); the server's teleports, relative moves, looks and bare entity
   packets of the cart are interpolated as the 1.8 client does; `look` + `steer_vehicle` every
   tick; vehicle -1 or the cart's removal takes the player off. Proven through the engine
   (`minecarts.jsonl.gz` and the 1 M tick cached minecart fuzz, 0 differences).
+- **Horses and pigs on 1.8.9** (`ghast_physics::v1_8::{Mount, tick_mount}`, needs
+  `Interests::ENTITIES` or `ENTITY_TRACKING`): boarded by `attach_entity` naming the player and a
+  tracked horse (any kind) or pig, from where the client draws it (its interpolation continues);
+  the server's teleports, moves, looks, head yaw and entity data 16 (saddle, rearing) of the mob
+  are applied as the 1.8 client does (it never moves the mob itself); `look` + `steer_vehicle`
+  every tick; on a saddled horse holding jump charges the jump bar and letting go sends
+  `entity_action` riding jump with the bar × 100 (`Outbound::RidingJump`); vehicle -1
+  or the mob's removal takes the player off. `TickContext::vehicle` reports it with
+  `controlled: false`. Proven through the engine (`mounts.jsonl.gz` and the 1 M tick cached
+  mount fuzz, 0 differences). Boarding takes the mob as the client watched it from its spawn
+  packet on (its interpolation, body clock and head turn, rearing animation and entity data 16,
+  read by the sim itself; a mob the player left is watched again): `mounts_board.jsonl.gz` and
+  300 k cached ticks, 0 differences through the engine, the player's position compared every
+  tick. For a mob whose spawn the sim did not see and without the metadata store
+  (`Interests::ENTITIES`) a mount's status flags cannot be known: the sim takes it as saddled and
+  not rearing and logs a warning (`mounts_without_metadata_take_a_saddled_mount_1_8_9`: every
+  case whose mount is saddled and not rearing still matches). Not modelled: a mob another entity
+  rides; baby mounts and other mobs as mounts.
 - **Mount screens on 1.8.9 – 1.16.5** with entity tracking: when a mount's window opens
   (`open_window` `EntityHorse`, 1.16.5 `open_horse_window`), the saddle and armor slot rules
   (`ghast_inventory::MountRules`) are read off the tracked entity like `HorseScreenHandler`
@@ -535,12 +654,17 @@ and dimension (it replays the session's join / respawn packets); switching off d
   within 3 blocks and closer than the block hit. It takes over the buttons: left attacks
   (`use_entity` attack; 1.8 swing first, 1.16 swing after and the attack cooldown resets), right
   interacts (interact-at, then interact, then the held item like vanilla's fall-through for
-  plain entities; 1.16 per hand).
+  plain entities; 1.16 per hand; 26.x: one interact packet per hand, the hand's turn ends when
+  the entity consumes the click).
 - `ctx.target_entity()` (from the sent pose), `ctx.attack(id)` (refused unless the sent
   crosshair is on it), `ctx.attack_strength(attack_speed)` (1.16 cooldown, 1.0 on 1.8).
 - Entity boxes come from ghast-entity (minecraft-data sizes, server positions; vanilla picks
-  the interpolated position). Entity interactions that vanilla handles client-side (villager
-  trading, armor stands) are not predicted.
+  the interpolated position). Which clicks the entity consumes on the client (and whether the hand
+  swings, what happens to the hand's stack) follows vanilla per version: 1.8.9 – 1.16.5 hand
+  tables of the oracle's `interact_*` / `mob_*` cases; 26.x a table dumped from the real client
+  for every pickable entity type and item (`EntityClicks`), read from the tracked entity data,
+  equipment, riders, leash holder and effects (without entity tracking every entity reads as a
+  fresh one). Not predicted: what the server then does (trading screens, boarding).
 
 ## Dialogs (26.1+, opt-in `Interests::DIALOGS`)
 
@@ -618,6 +742,92 @@ self.release_ticks = self.release_ticks.saturating_sub(1);
 ctx.set_buttons(Buttons { right, ..Buttons::default() });
 ```
 
+(5) **26.x, a dismount that places the player above the ground next to the mount.** Grim 2.3.73
+and 2.3.74 flag one Simulation of 0.0046 in the free ticks after the server's dismount teleport
+(lab: the strider, which also pushes the player while their boxes overlap; 1.8 horses show the
+same value). The real 26.x client sends the same packets: oracle scenarios
+`{strider,horse,pig,camel}_dismount_above_{0,1}` and `strider_dismount_above_lava`
+(`tests/golden/26.x/mounts_lab.jsonl.gz`: teleport 0.5 or 1.3 blocks to the side, 0.4 or 1.2
+above the ground, the mount's push included), replayed through the engine packet for packet on
+26.1, 26.2 and 26.3 (`mounts_lab_match_the_oracle`). No client-side change can avoid it while
+staying vanilla.
+
+(6) **26.x, a strider stepping from a one-deep lava pool up 0.5 onto grass.** Grim 2.3.74 flags
+Simulation at the step, one to four flags of 0.0029 – 0.05 each (the same scene on 1.16.5 draws
+none). The real client sends
+the same packets: oracle scenarios `strider_square_shore_{0,1}` (the lab's course: a square over a
+one-deep lava pool on dirt with grass around, a boost per side) and the older `strider_lava` /
+`strider_shore` (`mounts_steer.jsonl.gz`), physics and engine replays 0 differences on every
+26.x version.
+
+(7) **1.16.5, getting off a floating boat onto its top: the server's teleport loop.** A Paper
+server places the dismounted player exactly on the boat's top (lab: y 4.0857 over a boat at
+3.5233). Its next teleport of the boat lifts the client's copy 0.00008 (the server's own float
+position), so the boat's box overlaps the standing player, which then falls through it; the
+server puts it back on top, the boat does not move, and the player falls again (21 teleports
+in the lab, 0 Grim flags). The real client does the same: oracle scenario
+`dismount_boat_rises_under_player` (`tests/golden/1.16.5/dismounts.jsonl.gz`, 13 cases of
+placements after a dismount), physics and engine replays 0 differences
+(`dismounts_match_the_oracle_1_16_5`). The lab also found a real bug, fixed: a 1.16.5
+`player_position` packet takes a riding player off its vehicle at once (`onPlayerPositionLook`
+-> `method_29239`), so the tick after the server's placement no longer sends `steer_boat` without
+a movement packet. Practical advice: step off sideways (walk a tick) instead of standing on the
+boat.
+
+(8) **1.8.9, a dismount that places the player above the ground on or beside the mount.** Grim
+2.3.73 / 2.3.74 flag one Simulation of 0.0046 in the free ticks after the server's dismount
+teleport on every horse / pig scene (the player falls through the mount, which the 1.8 client
+does not collide with). The real 1.8.9 client sends the same packets: oracle scenarios
+`dismount_{horse,pig}_{0..6}[_teleport_first]` (`tests/golden/1.8.9/dismounts.jsonl.gz`: placed
+0.05 to 1.85 above the ground on, beside and off the mount's centre, the teleport before or after
+`attach_entity`), physics and engine replays 0 differences (`dismounts_match_the_oracle_1_8_9`).
+Same case as (5) on 26.x.
+
+(9) **1.12.2, getting off a minecart: the first free tick after the server's placement.** Grim
+2.3.73 flags one Simulation of 0.15 at the tick after a Paper server places the player above
+the cart (lab: y 4.7125 over a cart at 4.0625 on a rail). In that tick the real 1.12 client
+does not move yet and sends `position_look` (`position` when it did not turn while seated: the
+riding `look` packets do not update the client's last sent rotation) at the placement; the
+fall starts a tick later. ghast sends the same: oracle scenarios `dismount_cart_{0..3}[_turned,
+_teleport_first]` (`tests/golden/1.12.2/dismounts.jsonl.gz`, also boats), physics and engine
+replays 0 differences (`dismounts_match_the_oracle_1_12_2`).
+
+(10) **1.8.9 / 1.12.2 / 1.16.5, boarding a mount the server is moving.** In the lab (natural
+wander, or `lab/mounts.sh` `NUDGE`: the console sets the mount's `Motion` back and forth) Grim
+2.3.73 flags one or two Simulation of 0.11 – 0.52 at the first `vehicle_move` after the boarding
+in roughly a third to a half of the 1.12 / 1.16 horse, `step` and pig runs and sets the vehicle
+back, often to a place 1 – 1.5 blocks from the server's last position of the mount (the server
+keeps moving it). The server sends a zero velocity just before `set_passengers`. What the client
+sends is vanilla's: it starts from its own copy of the mob (the interpolated position, the steps
+left, the velocity of the last velocity packets, decayed; packets after the boarding as vanilla
+applies them), oracle-proven by `tests/golden/{1.12.2,1.16.5}/mounts_board.jsonl.gz` and 300 k
+cached ticks per version (watched 1 – 40 ticks while the server walks, pushes and teleports the
+mob, then ridden; physics and engine 0 differences). The real client sends the same packets in
+the lab sessions themselves: 40 recorded 1.16 runs (horse, `step` and pig, natural and `NUDGE`;
+14 of them flagged 0.14 – 0.53) and 15 recorded 1.12 runs (pig, `step` and horse; 5 flagged 0.09
+– 0.36), replayed through the vanilla client (`oracle/run.sh replay --in`) with the mount's
+packets from its spawn on, gave every packet identical bit for bit, the flagged `vehicle_move`
+included (270 – 740 ticks per run, from the join through the ride, the setback or the dismount).
+Grim's simulation of the boarding differs from the vanilla client's, not ghast's. On 1.8.9 the
+client sends only `look` + `steer_vehicle` while riding, whatever the mount does; the occasional
+setback there (to the seat over the server's mount, at boarding) is the server's.
+
+(11) **26.x, boarding a mount the server moves: Simulation and AimModulo360 at the boarding.**
+With `lab/mounts.sh` `NUDGE` (the mount's `Motion` set back and forth while the bot comes) or a
+nautilus that swims about in an open pool, Grim 2.3.74 flags at the first `vehicle_move` after
+`set_passengers`: on 26.1 a nautilus Simulation 0.13 – 0.80 with two setbacks (thrown off) and
+a horse 0.0017 – 0.0049; on 26.2 a pig 0.008 – 0.073 and a nautilus 0.49 with setbacks; on 26.3
+a nautilus 0.005 – 0.007 with AimModulo360; on 26.1 AimModulo360 on a nautilus boarded after
+the bot walked into its open pool, where the first `vehicle_move` carries the interpolation's
+wrapped target yaw and the next the mount's own yaw next to the rider's unwrapped one. The real
+client sends the same packets: each of these runs was recorded (`Client::record`) and replayed
+through the vanilla client (`oracle/run.sh replay --in`), every `vehicle_move` from the boarding
+on identical (positions, rotations and ground flags bit for bit; up to 1011 riding ticks; a
+replay that diverges later does so where the scene's walls were removed, which a recording
+cannot express). The boarding itself is oracle-proven by
+`tests/golden/26.x/mounts_wander.jsonl.gz`, `mounts_board_yaw.jsonl.gz` and 200 k cached fuzz
+ticks per version (0 differences through the engine).
+
 ## Recording (`Client::record(path)`, every version)
 
 Writes the session in the oracle's replay format when it ends: `setup` = the player at the
@@ -631,8 +841,18 @@ the reply the client sent in `ghast_reply` on 1.8 – 1.16 — our velocity (26.
 abilities, effects, the speed attribute / 26.x attributes), plus ghast's own `state` and packets.
 Replay with `MC=<row> oracle/run.sh replay --in <file>` (row: 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3;
 sub-versions use their row) and compare with `oracle/cache/replay_compare.py`. Not representable
-(`ghast_note` once): block changes after a column was first seen, explosion pushes, gliding and
-entity pushes on 1.12.2, entity collisions and riding on 26.x. 1.12.2 starts at the first tick
+(`ghast_note` once): block changes after a column was first seen, explosion pushes, gliding on
+1.12.2, entity collisions on 26.x, and pushes and collisions of entities that are not recorded
+vehicles on 1.12.2. Riding is recorded for the vehicles whose spawn the session saw (26.x: mounts
+and boats; 1.16.5 / 1.12.2: living mounts): their packets from the spawn on as wire bytes
+(`entity_packet` events the oracle decodes and handles with the real classes; packets from
+before the first movement step go into its tick, noted), the hands, the server's `vehicle_move`
+with the client's answer, on 26.x the game time; 1.16.5 / 1.12.2 recordings keep our real
+entity id (`entity_id` in the setup: on 1.16.5 it decides where the player ticks among the
+entities, which orders the pushes; 26.x swaps it with the oracle's). Boats and minecarts on
+1.16.5 / 1.12.2, and other entities around the player, are not recorded. A tick's `state` is
+the player's after the entity tick that follows its step (the pushes of the entities after
+it), as vanilla's. 1.12.2 starts at the first tick
 the player really ticks (its column has arrived). Checked 2026-11-16: a 40-tick session with an
 effect, a teleport, a velocity and a speed attribute replays in vanilla with identical state on
 every row (`engine_tests_record.rs`; `GHAST_KEEP_RECORDINGS=<dir>` keeps the files).

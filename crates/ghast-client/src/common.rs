@@ -885,6 +885,9 @@ pub enum EntityAction {
     StopSprinting,
     /// Start gliding with an elytra (1.9+ `START_FALL_FLYING`; ghast sends it on 26.1).
     StartFallFlying,
+    /// The mount jump ended (`STOP_RIDING_JUMP`, 1.9+; not on the wire on 1.8). Its start
+    /// carries a strength and is [`Outbound::RidingJump`].
+    StopRidingJump,
 }
 
 /// The one movement packet of a tick.
@@ -1198,6 +1201,14 @@ pub enum Outbound {
         entity_id: i32,
         /// The action.
         action: EntityAction,
+    },
+    /// The mount jump bar was released: the `entity_action` packet's `START_RIDING_JUMP` with
+    /// the jump strength ×100 as its jump-boost value.
+    RidingJump {
+        /// Our entity id.
+        entity_id: i32,
+        /// The jump bar ×100.
+        strength: i32,
     },
     /// Chat line or command (already truncated to the version's limit).
     Chat(String),

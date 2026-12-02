@@ -1,29 +1,70 @@
 //! The client-side result of a right click on an entity, per hand (`doUse` / `doItemUse`):
 //! whether `interactAt` or `interact` handle it (the item use does not follow) and whether
-//! the hand swings. Oracle: the legacy `interact_*` Combat cases.
+//! the hand swings. Oracle: the legacy `interact_*` Combat cases; 26.x: the `EntityClicks`
+//! table ([`modern`]).
 
 use crate::hands::{Interact, InteractEffect as Fx};
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+pub(crate) mod modern;
 use ghast_entity::Entities;
 #[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
 use ghast_entity::{Entity, EntityType};
 
+/// The entity types whose equipment or effects the version's click answers read (26.x; the
+/// tracker keeps them even with equipment and effects decoding off). Empty elsewhere.
+pub(crate) fn kept_types(protocol: i32) -> &'static [u16] {
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    return modern::kept_types(protocol);
+    #[cfg(not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+    {
+        let _ = protocol;
+        &[]
+    }
+}
+
 /// The outcome for the main hand and the off hand on the version with protocol `protocol`
-/// (its family: 1.8, 1.12, 1.16), with what the click does to that hand's stack on the
-/// client. `items`: the raw item ids and damage values in the hands. 26.x and unknown
-/// entities: not handled. `creative`: the stack effects are left out (vanilla keeps the
-/// counts in creative mode; not oracle-checked).
+/// (its family: 1.8, 1.12, 1.16, 26.x), with what the click does to that hand's stack on the
+/// client. `items`: the raw item ids and damage values in the hands; `named`: the stacks have
+/// a custom name (26.x name tags); `name`: the player's profile name (26.x: its tab list uuid
+/// is the owner of its tamed animals). Unknown entities: not handled. `creative`: the stack
+/// effects are left out (vanilla keeps the counts in creative mode; oracle-checked on 26.x).
+#[allow(clippy::too_many_arguments)]
+#[cold]
+#[inline(never)]
 pub(crate) fn outcome(
     ents: &Entities,
     protocol: i32,
     id: i32,
+    name: &str,
     spectator: bool,
     sneaking: bool,
     creative: bool,
     items: [Option<(u16, i16)>; 2],
+    named: [bool; 2],
 ) -> [(Interact, Fx); 2] {
     let Some(e) = ents.get(id) else {
         return [(Interact::NotHandled, Fx::None); 2];
     };
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    if let Some(t) = modern::table(protocol) {
+        let held = |k: usize| {
+            items[k].map(|(id, _)| modern::Held {
+                id,
+                named: named[k],
+            })
+        };
+        return modern::outcome(
+            t,
+            ents,
+            e,
+            name,
+            spectator,
+            sneaking,
+            creative,
+            [held(0), held(1)],
+        );
+    }
+    let _ = (name, named);
     let one = |held: Option<(u16, i16)>| {
         let item = held.map(|h| h.0);
         let (kind, fx) = match protocol {

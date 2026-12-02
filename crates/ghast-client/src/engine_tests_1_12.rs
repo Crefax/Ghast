@@ -336,6 +336,7 @@ fn ours(o: &Outbound) -> Option<Value> {
                 EntityAction::StartSneaking => "start_sneaking",
                 EntityAction::StopSneaking => "stop_sneaking",
                 EntityAction::StartFallFlying => "start_fall_flying",
+                _ => "other",
             }
         ]),
         _ => return None,
@@ -635,6 +636,7 @@ fn replay_file(path: &str, metadata: bool) -> (usize, usize) {
                 .iter()
                 .any(|r| r[0] <= cx && cx <= r[2] && r[1] <= cz && cz <= r[3])
         };
+        let mut teleport_id = 0;
         for (k, rec) in ticks.iter().enumerate().skip(1) {
             if !column_loaded(&ticks[k - 1]["state"]) {
                 break;
@@ -663,6 +665,22 @@ fn replay_file(path: &str, metadata: bool) -> (usize, usize) {
                         let damage = ev["damage"].as_i64().unwrap();
                         e.inventory_mut()
                             .on_set_slot(0, 6, chest_1_12(item, damage));
+                    }
+                    "teleport" => {
+                        // The server's position-look packet (1.12: with a teleport id).
+                        let flags = ev.get("flags").and_then(Value::as_i64).unwrap_or(0);
+                        teleport_id += 1;
+                        e.handle(Inbound::Teleport(crate::common::Teleport {
+                            x: f64v(&ev["pos"][0]),
+                            y: f64v(&ev["pos"][1]),
+                            z: f64v(&ev["pos"][2]),
+                            yaw: f32v(&ev["yaw"]),
+                            pitch: f32v(&ev["pitch"]),
+                            flags: flags as i8,
+                            relative: flags as u32,
+                            teleport_id: Some(teleport_id),
+                            ..Default::default()
+                        }));
                     }
                     "firework" => {
                         // At our position when the server handles the use (after our last tick).
@@ -897,6 +915,63 @@ fn boats_match_the_oracle_1_12_2() {
         false,
     );
     assert!(cases >= 122 && ticks > 7000, "{cases} cases, {ticks} ticks");
+}
+
+/// The 1.12.2 boat seat goldens through the engine: a second passenger in front of or behind
+/// us, the boat the server moves while another passenger sits in front (`look` /
+/// `steer_vehicle` only), hand-overs of the front seat.
+#[test]
+fn boats_seat_match_the_oracle_1_12_2() {
+    let (cases, ticks) = replay_file(
+        &format!(
+            "{}/../../tests/golden/1.12.2/boats_seat.jsonl.gz",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+        false,
+    );
+    assert!(cases >= 13 && ticks > 700, "{cases} cases, {ticks} ticks");
+}
+
+/// The 1.12.2 dismount placements through the engine: off a minecart or a boat by the server,
+/// the teleport above or beside it, the free ticks after.
+#[test]
+fn dismounts_match_the_oracle_1_12_2() {
+    let (cases, ticks) = replay_file(
+        &format!(
+            "{}/../../tests/golden/1.12.2/dismounts.jsonl.gz",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+        false,
+    );
+    assert!(cases >= 12 && ticks > 400, "{cases} cases, {ticks} ticks");
+}
+
+/// The cached boat seat fuzz (`oracle/cache/1.12.2/fuzz-boat-seats/`, git-ignored) through the
+/// engine.
+#[test]
+#[ignore = "needs the oracle cache"]
+fn boat_seats_cache_match_the_oracle_1_12_2() {
+    let dir = format!(
+        "{}/../../oracle/cache/1.12.2/fuzz-boat-seats",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let Ok(rd) = std::fs::read_dir(&dir) else {
+        eprintln!("skipped: {dir} not found");
+        return;
+    };
+    let mut files: Vec<_> = rd
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.to_string_lossy().ends_with(".jsonl.gz"))
+        .collect();
+    files.sort();
+    let (mut cases, mut ticks) = (0, 0);
+    for f in &files {
+        let (c, t) = replay_file(&f.to_string_lossy(), false);
+        cases += c;
+        ticks += t;
+    }
+    eprintln!("1.12.2 boat seat cache through the engine: {cases} cases, {ticks} ticks");
+    assert!(cases > 0);
 }
 
 /// The cached boat fuzz (`oracle/cache/1.12.2/fuzz-boats/`, git-ignored) through the engine.

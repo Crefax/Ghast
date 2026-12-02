@@ -32,3 +32,7 @@ mod replays;
 #[allow(clippy::duplicate_mod)]
 #[path = "engine_modern_tests_dig.rs"]
 mod held_dig;
+
+#[allow(clippy::duplicate_mod)]
+#[path = "engine_modern_tests_clicks.rs"]
+mod entity_clicks;

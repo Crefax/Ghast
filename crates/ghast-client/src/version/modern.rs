@@ -1352,6 +1352,7 @@ impl ClientVersion for Marker {
                     EntityAction::StartSprinting => sb::EntityActionActionId::START_SPRINTING,
                     EntityAction::StopSprinting => sb::EntityActionActionId::STOP_SPRINTING,
                     EntityAction::StartFallFlying => sb::EntityActionActionId::START_FALL_FLYING,
+                    EntityAction::StopRidingJump => sb::EntityActionActionId::STOP_RIDING_JUMP,
                     // Sneaking is part of `player_input` since 1.21.2.
                     _ => return Ok(()),
                 };
@@ -1361,6 +1362,14 @@ impl ClientVersion for Marker {
                     jump_boost: 0,
                 })
             }
+            Outbound::RidingJump {
+                entity_id,
+                strength,
+            } => enc.write_packet(&sb::EntityAction {
+                entity_id: *entity_id,
+                action_id: sb::EntityActionActionId::START_RIDING_JUMP,
+                jump_boost: *strength,
+            }),
             Outbound::PlayerInput(c) => {
                 let mut i = sb::PlayerInputInputs(0);
                 for (on, bit) in [

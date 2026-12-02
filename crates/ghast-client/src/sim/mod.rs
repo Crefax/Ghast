@@ -395,6 +395,22 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn feet_item(&mut self, id: Option<i32>) {
         let _ = id;
     }
+    /// The inventory before each movement step, for the item ids in the main and the off hand
+    /// (1.16.5+: a pig or strider follows a rider holding its stick). Read lazily: the versions
+    /// that do not need the hands pay nothing on the plain tick. A version that reads them
+    /// does so only when [`ghast_inventory::Inventory::take_player_touched`] says the slots
+    /// may have changed (it is the flag's one caller).
+    #[inline(always)]
+    fn hand_items(&mut self, inv: &mut ghast_inventory::Inventory) {
+        let _ = inv;
+    }
+    /// An inventory packet just changed what the hands may hold (between ticks): a version
+    /// whose packet handlers read the hands (1.12.2: a pig we ride is steered by the carrot on
+    /// a stick at each move packet) takes them now.
+    #[inline(always)]
+    fn hands_at_packet(&mut self, inv: &ghast_inventory::Inventory) {
+        let _ = inv;
+    }
     /// Spectator game mode (no collision).
     fn spectator(&mut self, on: bool);
     /// 26.1: the client player's movement state (see [`crate::TickContext::modern_player`]).
@@ -612,6 +628,10 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// 1.20.5+ movement attributes of our entity, in packet order.
     fn attributes(&mut self, attributes: &[crate::common::AttributeUpdate]) {
         let _ = attributes;
+    }
+    /// 1.20.5+ movement attributes of another entity (a mount the player may ride).
+    fn entity_attributes(&mut self, entity_id: i32, attributes: &[crate::common::AttributeUpdate]) {
+        let _ = (entity_id, attributes);
     }
     /// `chunk_batch_start` arrived (1.20.2+), at `now_nanos` from any fixed origin.
     fn chunk_batch_start(&mut self, now_nanos: i64) {
@@ -1102,6 +1122,11 @@ pub(super) fn push_packets(
             P::StartSprinting => action(EntityAction::StartSprinting),
             P::StopSprinting => action(EntityAction::StopSprinting),
             P::StartFallFlying => action(EntityAction::StartFallFlying),
+            P::StartRidingJump { strength } => Outbound::RidingJump {
+                entity_id,
+                strength,
+            },
+            P::StopRidingJump => action(EntityAction::StopRidingJump),
             P::Abilities(a) => Outbound::Abilities {
                 flags: abilities_flags(&a),
                 flying_speed: a.fly_speed,
@@ -1390,6 +1415,12 @@ impl Sim for Box<dyn Sim> {
     fn feet_item(&mut self, id: Option<i32>) {
         (**self).feet_item(id);
     }
+    fn hand_items(&mut self, inv: &mut ghast_inventory::Inventory) {
+        (**self).hand_items(inv);
+    }
+    fn hands_at_packet(&mut self, inv: &ghast_inventory::Inventory) {
+        (**self).hands_at_packet(inv);
+    }
     fn spectator(&mut self, on: bool) {
         (**self).spectator(on);
     }
@@ -1507,6 +1538,9 @@ impl Sim for Box<dyn Sim> {
     }
     fn attributes(&mut self, attributes: &[crate::common::AttributeUpdate]) {
         (**self).attributes(attributes);
+    }
+    fn entity_attributes(&mut self, entity_id: i32, attributes: &[crate::common::AttributeUpdate]) {
+        (**self).entity_attributes(entity_id, attributes);
     }
     fn chunk_batch_start(&mut self, now_nanos: i64) {
         (**self).chunk_batch_start(now_nanos);

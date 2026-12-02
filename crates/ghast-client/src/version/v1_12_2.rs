@@ -476,6 +476,7 @@ impl ClientVersion for V1_12_2 {
                     EntityAction::StartSprinting => sb::EntityActionActionId::START_SPRINTING,
                     EntityAction::StopSprinting => sb::EntityActionActionId::STOP_SPRINTING,
                     EntityAction::StartFallFlying => sb::EntityActionActionId::START_FALL_FLYING,
+                    EntityAction::StopRidingJump => sb::EntityActionActionId::STOP_RIDING_JUMP,
                 };
                 enc.write_packet(&sb::EntityAction {
                     entity_id: *entity_id,
@@ -483,6 +484,14 @@ impl ClientVersion for V1_12_2 {
                     jump_boost: 0,
                 })
             }
+            Outbound::RidingJump {
+                entity_id,
+                strength,
+            } => enc.write_packet(&sb::EntityAction {
+                entity_id: *entity_id,
+                action_id: sb::EntityActionActionId::START_RIDING_JUMP,
+                jump_boost: *strength,
+            }),
             Outbound::Chat(text) => enc.write_packet(&sb::Chat {
                 message: ByteString::from(truncate_utf16(text, Self::CHAT_LIMIT)),
             }),

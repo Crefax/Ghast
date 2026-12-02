@@ -193,6 +193,7 @@ fn ours(o: &Outbound) -> Option<Value> {
                 EntityAction::StartSneaking => "start_sneaking",
                 EntityAction::StopSneaking => "stop_sneaking",
                 EntityAction::StartFallFlying => "start_fall_flying",
+                _ => "other",
             }
         ]),
         _ => return None,

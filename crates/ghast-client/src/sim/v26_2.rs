@@ -34,6 +34,18 @@ pub(crate) mod meta {
     pub(crate) const BABY: u8 = 16;
     /// `AbstractHorse.DATA_ID_FLAGS` (tamed = 2) / `TamableAnimal.DATA_FLAGS_ID` (tame = 4).
     pub(crate) const MOUNT_FLAGS: u8 = 18;
+    /// `Pig.DATA_BOOST_TIME` / `Strider.DATA_BOOST_TIME` (after `AgeableMob`'s two).
+    pub(crate) const BOOST_TIME: u8 = 18;
+    /// `Entity.DATA_POSE`.
+    pub(crate) const POSE: u8 = 6;
+    /// `Camel.DASH` (after `AbstractHorse`'s flags).
+    pub(crate) const CAMEL_DASH: u8 = 19;
+    /// `Camel.LAST_POSE_CHANGE_TICK`.
+    pub(crate) const CAMEL_LAST_POSE: u8 = 20;
+    /// `HappyGhast.STAYS_STILL` (after its `IS_LEASH_HOLDER`).
+    pub(crate) const STAYS_STILL: u8 = 19;
+    /// `AbstractNautilus.DASH` (after `TamableAnimal`'s two).
+    pub(crate) const NAUTILUS_DASH: u8 = 20;
 }
 
 /// The effects movement and digging read, as the engine's classic 1-based numbers (26.2

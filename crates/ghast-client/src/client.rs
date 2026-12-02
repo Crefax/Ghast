@@ -1048,7 +1048,8 @@ struct Play<'c, V: ClientVersion + HasSim, R, W> {
 type KeysTask<'c> = Pin<Box<dyn Future<Output = Result<ProfileKeys, String>> + Send + 'c>>;
 
 /// The entity tracking the interests ask for: positions and metadata (item stacks, sneak /
-/// pose flags); equipment and other entities' effects are not decoded (cheaper).
+/// pose flags); equipment and other entities' effects are not decoded (cheaper), except for
+/// the entity types whose click answers read them.
 pub(crate) fn entity_config(
     interests: Interests,
     caps: &crate::version::Capabilities,
@@ -1060,6 +1061,9 @@ pub(crate) fn entity_config(
             .with_metadata(metadata)
             .with_equipment(false)
             .with_effects(false)
+            // Except what a right click on an entity reads (26.x: a saddle, horse armor, an
+            // allay's item, a zombie villager's weakness): those types' equipment and effects.
+            .with_kept_types(crate::interact::kept_types(caps.protocol))
             .with_player_list(list)
             // Without the tab list, still each player's name and game mode where the client
             // pushes the player itself: pushes are judged by the pusher's team under its
@@ -1360,6 +1364,9 @@ where
                 self.engine
                     .outbound()
                     .push(crate::common::Outbound::Inventory(o));
+            }
+            if self.core_filter.contains(raw.id) {
+                self.engine.hands_changed();
             }
             // A merchant window opened or closed: the rest of this read is decoded with its
             // offers passing or dropped again.
