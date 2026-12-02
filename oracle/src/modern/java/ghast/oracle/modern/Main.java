@@ -109,6 +109,7 @@ public final class Main {
                     run(Fuzz.withTeleports(GOLDEN_FUZZ_SEED, i, GOLDEN_FUZZ_TICKS), sink);
                 }
             });
+            case "projectiles", "projectiles-fuzz", "projectile-launch" -> Projectiles.command(args[0], a, golden);
             case "pistons" -> Io.write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
             case "piston-facts" -> Io.write(a.path("--out", golden.resolve("piston_facts.jsonl.gz")), Pistons::facts);
             case "piston-entities" -> Io.write(a.path("--out", golden.resolve("piston_entities.jsonl.gz")), Pistons::entityFacts);
@@ -170,6 +171,9 @@ public final class Main {
                   elytra [--out FILE]                  movement mechanics beyond the plain player (cases + golden fuzz)
                   ext-fuzz --mechanic M [--seed N] [--count N] [--ticks N] [--out FILE]  randomized cases of one mechanic
                   pistons [--out FILE]                 pistons around the player (hand cases + golden fuzz)
+                  projectiles [--only NAME] [--out FILE]  projectiles, items, orbs, TNT, falling blocks (hand cases + golden fuzz)
+                  projectiles-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized projectile / item cases
+                  projectile-launch [--seed N] [--count N] [--out FILE]  shootFromRotation and item drop velocities
                   mounts [--out FILE]                  living mounts the player rides (hand cases + golden fuzz)
                   mounts-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized horse cases
                   pistons-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized driven piston cases
@@ -254,6 +258,8 @@ public final class Main {
         }
         // Last: it leaves the client's attack state and renderer stubs as its cases set them.
         Io.write(dir.resolve("held_dig.jsonl.gz"), HeldDig::lines);
+        // After the last player dump: entities other than the player, each in its own run.
+        Projectiles.writeGolden(dir);
         Io.bestCompression = false;
     }
 

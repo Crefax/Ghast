@@ -112,6 +112,8 @@ final class Harness {
     static Holder<DimensionType> overworld;
     static CapturingConnection connection;
     static ClientPacketListener listener;
+    /** The next run's level reports its {@code clipIncludingBorder} results to {@link Projectiles#clip}. */
+    static boolean recordClips;
 
     private Harness() {}
 
@@ -206,8 +208,11 @@ final class Harness {
             Reflect.set(ClientPacketListener.class, listener, "levelData", levelData);
             Reflect.setInt(ClientPacketListener.class, listener, "serverChunkRadius", LOAD_DISTANCE);
             Reflect.setInt(ClientPacketListener.class, listener, "serverSimulationDistance", SIMULATION_DISTANCE);
-            level = Compat.newLevel(client, listener, levelData, Ext.dimensionKey(sc), Ext.dimensionType(sc), LOAD_DISTANCE,
-                    SIMULATION_DISTANCE, SEA_LEVEL);
+            level = recordClips
+                    ? Compat.newRecordingLevel(client, listener, levelData, Ext.dimensionKey(sc), Ext.dimensionType(sc), LOAD_DISTANCE,
+                            SIMULATION_DISTANCE, SEA_LEVEL)
+                    : Compat.newLevel(client, listener, levelData, Ext.dimensionKey(sc), Ext.dimensionType(sc), LOAD_DISTANCE,
+                            SIMULATION_DISTANCE, SEA_LEVEL);
             Reflect.set(ClientPacketListener.class, listener, "level", level);
             // Fixed seeds instead of time-seeded randoms (only particles and sounds draw from them).
             Reflect.set(Level.class, level, "random", net.minecraft.util.RandomSource.create(0L));

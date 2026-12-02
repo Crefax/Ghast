@@ -68,6 +68,20 @@ final class Compat {
         return new ClientLevel(listener, data, key, type, loadDistance, simulationDistance, client.levelExtractor, false, 0L, seaLevel);
     }
 
+    /**
+     * {@link #newLevel} whose {@code clipIncludingBorder} hands every result to {@link Projectiles#clip} (the
+     * projectile dump reads the block hit an entity's own tick computed).
+     */
+    static ClientLevel newRecordingLevel(Minecraft client, ClientPacketListener listener, ClientLevel.ClientLevelData data,
+            ResourceKey<Level> key, Holder<DimensionType> type, int loadDistance, int simulationDistance, int seaLevel) {
+        return new ClientLevel(listener, data, key, type, loadDistance, simulationDistance, client.levelExtractor, false, 0L, seaLevel) {
+            @Override
+            public net.minecraft.world.phys.BlockHitResult clipIncludingBorder(net.minecraft.world.level.ClipContext c) {
+                return Projectiles.clip(super.clipIncludingBorder(c));
+            }
+        };
+    }
+
     static void startClientLoad(Minecraft client, LevelLoadTracker tracker, LocalPlayer player, ClientLevel level) {
         tracker.startClientLoad(player, level);
     }
