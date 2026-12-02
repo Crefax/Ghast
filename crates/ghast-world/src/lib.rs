@@ -50,7 +50,7 @@ pub mod v1_12;
 pub mod v1_16_5;
 #[cfg(feature = "v1_8")]
 pub mod v1_8;
-/// The modern world source (`src/v26_1.rs`) compiled for one protocol: its `data` and `proto`
+/// The modern world source (`src/v26_1/`) compiled for one protocol: its `data` and `proto`
 /// name that protocol's `ghast-data` and `ghast-protocol` modules.
 #[cfg(feature = "v26_1")]
 #[path = "."]
@@ -59,7 +59,7 @@ mod modern_775 {
     pub(crate) use ghast_protocol::v26_1 as proto;
     /// Protocol number (keeps the sections of different block-id tables apart in a store).
     pub(crate) const PROTOCOL: u16 = 775;
-    #[path = "v26_1.rs"]
+    #[path = "v26_1/mod.rs"]
     pub mod world;
 }
 #[cfg(feature = "v26_1")]
@@ -76,7 +76,7 @@ mod modern_776 {
     /// Protocol number (keeps the sections of different block-id tables apart in a store).
     pub(crate) const PROTOCOL: u16 = 776;
     #[allow(clippy::duplicate_mod)]
-    #[path = "v26_1.rs"]
+    #[path = "v26_1/mod.rs"]
     pub mod world;
 }
 #[cfg(feature = "v26_2")]
@@ -96,7 +96,7 @@ mod modern_777 {
     /// Protocol number (keeps the sections of different block-id tables apart in a store).
     pub(crate) const PROTOCOL: u16 = 777;
     #[allow(clippy::duplicate_mod)]
-    #[path = "v26_1.rs"]
+    #[path = "v26_1/mod.rs"]
     pub mod world;
 }
 #[cfg(feature = "v26_3")]
