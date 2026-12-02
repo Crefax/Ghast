@@ -1692,6 +1692,78 @@ nothing beyond `Mounts`. Commands: `MC=26.x oracle/run.sh mounts-ghast` / `mount
 `cache/<mc>/fuzz-mounts-ghast/`, `fuzz-mounts-nautilus/`; fuzz cases are suffixed `_hg` / `_na`).
 Cached runs: seed 2, 1,000 cases × 200 ticks each on 26.1, 26.2 and 26.3, 0 diffs.
 
+### 26.x projectiles (`projectiles.jsonl.gz`, `projectile_launch.jsonl.gz`)
+
+`Projectiles.java` (shared harness, 26.1 / 26.2 / 26.3). One entity per case: a thrown item
+(`snowball`, `egg`, `ender_pearl`, `experience_bottle`, `splash_potion`, `lingering_potion`), a
+hurting projectile (`wind_charge`, `small_fireball`, `fireball`, `dragon_fireball`,
+`wither_skull`), an arrow (`arrow`, `spectral_arrow`, `trident`), a `fishing_bobber`, an `item`,
+an `experience_orb`, a primed `tnt` or a `falling_block`. The world is built by `Harness.Run`
+(real chunk data, real client level); the REAL entity is created in that level
+(`EntityType.create`, `snapTo`, motion, kind fields, its random replaced by
+`RandomSource.create(random_seed)`) and ticked with the level's own `tickNonPassenger` (26.3:
+`commonTick` + `tick`). No other entity is in reach: the run's player is a spectator at y 300
+(a bobber's owner: creative, flying, holding a fishing rod 20 blocks away), never ticked. The
+run's level is a subclass whose `clipIncludingBorder` reports its result (`Compat.newRecordingLevel`,
+`Harness.recordClips`): the tick's block hit is the one the entity's own code computed.
+
+Sides (header `entity.side`). `client`: the real client tick. `server`: the same level with
+`Level.isClientSide` set to `false`, so every `isClientSide()` branch takes its server path;
+`instanceof ServerLevel` branches (sounds, particles, game events, damage, explosions, loot) are
+not taken. None of those moves the entity, except: (1) a server removes a thrown or hurting
+projectile on its first block hit (some kinds only inside an `instanceof ServerLevel` branch):
+the case ends at the hit with `removed: true`; (2) lava damage does not run, so server cases keep
+orbs and items that are not fire resistant (and arrows) out of lava; (3) a server bobber in
+water starts bite timers that need the server level: its case ends when it starts bobbing.
+Neither side ticks an entity whose chunk is not loaded (the client level reports every chunk as
+present): a case ends when the entity's block position leaves the loaded area. Falling blocks
+are client-only (the server's landing places the block).
+
+Differences between the sides found in the vectors: thrown / hurting projectiles are removed on
+the first block hit by the server, a client's copy keeps ticking from the hit point; only the
+server counts an arrow's despawn timer in the ground and lets it fall when nothing holds it
+(`shouldFall`, three random draws); only the server pushes an item or orb out of a block
+(`moveTowardsClosestSpace`, one random draw) and counts the fall distance (an item falling more
+than 2.5 blocks lands on powder snow on the server, sinks into it on a client); a client updates
+the ground / vertical-collision flags only when the entity moved vertically and (26.1, 26.2)
+does not run the collision response: 26.1 no slime / bed bounce, 26.2 no restitution at all, so
+a client's item keeps its speed into walls and floats differently in water; 26.3 makes
+projectiles, items, orbs, TNT and falling blocks `MoveSimulationType.SERVER_AND_CLIENT`, so both
+sides run it; a client skips an orb's first tick; a server bobber is removed when its owner is
+more than 32 blocks away or holds no rod. Version differences: 26.2 `getAirDrag()` (items, TNT,
+falling blocks drag by the float `0.98F`) and restitution; 26.3 client simulation and the
+bobber's default gravity `0.03F`. Also found: an ender pearl answers bubble columns with the
+clamped `Entity` pushes, other projectiles with unclamped ones; `180.0F / (float)Math.PI` is
+the float constant `57.295776F` in the class files (the decompiler prints the expression).
+
+Header: the player scenario header of `Recorder` (`loaded_chunks`, `fills`, `states`) plus
+`entity`: `kind`, `side`, `desc`, `id`, `random_seed`, `size` (`[width, height]` f32), `pos`,
+`vel`, `yaw`, `pitch`, `on_ground`, `fall_distance`, and per kind `acceleration_power`,
+`dangerous`, `item` / `fire_immune`, `fuse`, `block` (state id), `owner` / `owner_pos`. Tick
+records (tick 0 = the state after setup) hold the hex half only of every float: `pos`, `vel`
+(16 hex digits each), `rot` (yaw, pitch: 8 hex digits), `ground`, `water` (`isInWater`),
+`removed`, `clip` when the tick's clip hit a block (`pos`, `face`, `loc`, `inside`, `border`),
+arrows `in_ground`, `in_ground_time`, `life`; items `age`, `no_physics`; orbs `age`; bobbers
+`state` (0 flying, 2 bobbing), `life`; TNT `fuse`; falling blocks `time`; entities that move by
+`Entity.move` `fall`, `hcol`, `vcol`.
+
+Cases: 64 hand cases (both sides where the server is covered: 125 runs) and 40 seeded random
+cases × 40 ticks of seed 1 (`Projectiles.fuzz`: a random stone floor with patches of ice, slime,
+honey, soul sand, water, lava, powder snow, slabs ..., random obstacles, pools with bubble
+columns, flowing water, walls and ceilings; a random kind, side, start and motion; projectile-
+inert blocks only). The random set never puts powder snow next to burning kinds or falling
+blocks (see the Rust crate docs). `projectile_launch.jsonl.gz`: 200 `launch` lines
+(`shootFromRotation` from the run's player with a random rotation, pitch offset, power,
+uncertainty, known motion and on-ground flag; `vel` with uncertainty 0, `vel_spread` with the
+seeded spread, `rot_yaw` / `rot_pitch`) and 200 `drop` lines (`createItemStackToDrop` with a
+seeded player random, from the hand or random).
+
+Commands: `MC=26.x oracle/run.sh projectiles [--only NAME]`, `projectile-launch`, and
+`projectiles-fuzz --seed N --count N --ticks N` (into `cache/<mc>/fuzz-projectiles/`). Cached
+runs: seeds 2-8, 2,000 cases × 100 ticks each on 26.1, 26.2 and 26.3 (1.10 M entity ticks per
+version), 0 diffs (`cargo test --release -p ghast-physics --features oracle-cache --test
+projectiles_cache`).
+
 ## 26.2 (fifth version, protocol 776)
 
 Run with `MC=26.2` (`versions/26.2.properties`: the unobfuscated 26.2 client jar, Java 25). Output:

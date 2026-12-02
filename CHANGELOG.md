@@ -10,6 +10,21 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Added
 
+- 26.1, 26.2, 26.3: other moving entities' own physics, as the server ticks them and as a
+  client shows them between server updates, oracle-proven bit for bit on both sides
+  (`tests/golden/<v>/projectiles.jsonl.gz`, 165 cases, 6,489 ticks; cached fuzz 0 diffs over 1.10 M entity
+  ticks per version): `ghast_physics::modern::projectile` (`Projectile`, `ProjectileKind`:
+  snowballs, eggs, ender pearls, bottles o' enchanting, splash / lingering potions, wind
+  charges, arrows, spectral arrows, tridents, small / large / dragon fireballs, wither skulls,
+  the fishing bobber; `tick_projectile` with the tick's block hit, `run_projectile` to the
+  first hit), `ghast_physics::modern::drop` (`Drop`, `DropKind`: item entities, experience
+  orbs, primed TNT, falling blocks (client); `tick_drop`, `run_drop`), `modern::Side`, and
+  `ghast_physics::modern::launch` (`shoot` / `LaunchSpec` / `Noise`: the exact launch of
+  thrown, shot and wind-charge projectiles with the server's random spread separated,
+  `bow_power`, `drop_velocity`; `tests/golden/<v>/projectile_launch.jsonl.gz`). New `Rules`
+  items with defaults: `interaction_shape`, `state_id`, `FLOAT_AIR_DRAG`,
+  `SIMULATED_ON_CLIENT`, `BOBBER_DEFAULT_GRAVITY`. Oracle: `projectiles`,
+  `projectiles-fuzz`, `projectile-launch` (`Projectiles.java`).
 - The HUD on every version (`Interests::HUD`, off by default; `ghast_client::hud`):
   `TickContext::hud` / `TickView::hud` (`Hud`: boss bars, title and subtitle with the vanilla
   countdown and fade times, the action bar, the tab list's header and footer) and
