@@ -84,8 +84,9 @@ let end = client.run(&mut Afk).await?;
 ```
 
 Other examples in `crates/ghast/examples/`: `chat`, `dig_place`, `use_item`, `attack`,
-`inventory_probe`, `movement_course`, `soak`, and `goto` (`--features ext,pathfinder`: walks
-planned paths with the async helpers).
+`inventory_probe`, `movement_course`, `soak`, `goto` (`--features ext,pathfinder`: walks
+planned paths with the async helpers) and `ride` (`--features ext`: boards a mount, rides a
+course with a jump or a dash, gets off).
 
 ## Running many bots
 
@@ -172,7 +173,7 @@ their own protocol number (the "1.12.2" and "1.16.5" columns below apply to them
 | server resource pack prompt (answered accepted + loaded or declined; never downloaded) | yes | yes | yes | yes |
 | keep-alive, teleports, respawn, chat, vanilla join packets | yes | yes | yes | yes (signed chat and commands oracle-verified, server transfers lab-tested) |
 | chunks and block changes | yes | yes | yes | yes |
-| player physics (walk, sprint, sneak, jump, fly, water / lava, ladders, cobwebs, soul sand, ice, slime, step-up, effects) | oracle-verified | oracle-verified (+ levitation, bed bounce, sneaking size) | oracle-verified (+ the nether's stronger lava push, riptide) | oracle-verified (+ attributes, powder snow, supporting block, elytra and rockets, riptide, entity pushes, boats, minecarts; living mounts not yet) |
+| player physics (walk, sprint, sneak, jump, fly, water / lava, ladders, cobwebs, soul sand, ice, slime, step-up, effects) | oracle-verified | oracle-verified (+ levitation, bed bounce, sneaking size) | oracle-verified (+ the nether's stronger lava push, riptide, living mounts) | oracle-verified (+ attributes, powder snow, supporting block, elytra and rockets, riptide, entity pushes, boats, minecarts, horses, donkeys, mules, skeleton and zombie horses, pigs, striders, camels and camel husks, happy ghasts, nautili and zombie nautili, two passengers on camels and boats; llamas and ravagers are not steered by players) |
 | crosshair raytrace, dig / place / use items | oracle-verified rays | oracle-verified rays | oracle-verified rays | oracle-verified rays |
 | block breaking time (per tick progress, finish tick) | oracle-verified | oracle-verified | oracle-verified | oracle-verified |
 | inventory and container clicks, crafting results | oracle-verified | oracle-verified (results come from the server, as in vanilla 1.12) | oracle-verified | oracle-verified (every menu, creative screen, anvil / grindstone / loom / trades) |
@@ -180,6 +181,7 @@ their own protocol number (the "1.12.2" and "1.16.5" columns below apply to them
 | mouse rotation in whole mouse counts (sensitivity GCD) | yes | yes | yes | yes |
 | path finding and following (`ghast-pathfinder`) | lab-tested, 0 Grim flags | lab-tested, 0 Grim flags | lab-tested, 0 Grim flags | lab-tested, 0 Grim flags |
 | bot screen in the browser, recordings and replays (`ghast-viewer`) | yes | not yet | not yet | live view (1.8.9 assets, look-alikes for newer blocks); recordings untested |
+| riding helpers (`ghast-ext`: `mount`, `dismount`, `ride_jump` / `dash`, `boost`; `lab/mounts.sh`) | horse, pig, boat lab-tested: 0 setbacks; one Grim Simulation flag (0.0046) after each dismount that puts the player above the ground (open) | horse, pig, boat lab-tested, 0 flags | horse, pig, strider, boat lab-tested, 0 flags | horse, pig, camel, happy ghast, nautilus, boat lab-tested, 0 flags; strider: Grim Simulation flags stepping from lava onto land and after the dismount (open) |
 | movement recording / trace replay (`Client::record`) | yes | yes | yes | yes |
 
 Planned: more versions from 1.8 up, family by family, each verified the same way. Not

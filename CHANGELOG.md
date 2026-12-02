@@ -6,6 +6,191 @@ Versioning: until 1.0, a **patch** release (0.y.Z) adds features and fixes witho
 public API; a **minor** release (0.Y.0) may break it and says how to migrate. 1.0 comes only when
 the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are met.
 
+## Unreleased
+
+### Added
+
+- 1.12.2, 1.16.5: boat seats: a second passenger in front of or behind the player
+  (`Boat::set_seat`, `BoatSeat`), a boat someone else drives (interpolated from the server's
+  moves, `look` + `steer_vehicle` only), hand-overs of the front seat, the left-over turn, the
+  boat the player left; `v1_16_5::PlayerState::start_riding`, `v1_16_5::boat_push_from_player`,
+  `ghast_entity::v1_16_5::Tracker::{client_vehicle_moved, client_interpolation,
+  self_dismounted}`, `ghast_entity::Entity::traced`. Oracle-proven:
+  `tests/golden/{1.12.2,1.16.5}/boats_seat.jsonl.gz` and 300 k cached fuzz ticks each,
+  0 differences, also through the engine.
+
+- 1.8.9: riding horses (every kind) and pigs: `ghast_physics::v1_8::{Mount, JumpBar,
+  tick_mount}` and the 1.8 client wiring (boarding by `attach_entity`, the server's moves,
+  looks, head yaw and entity data of the mob, `look` + `steer_vehicle`, the horse jump bar and
+  its riding-jump action). Oracle-proven: `tests/golden/1.8.9/mounts.jsonl.gz` and 1 M cached
+  fuzz ticks, 0 differences, also through the engine.
+- 1.16.5: riding living mounts: `ghast_physics::v1_16_5::{Mount, MountKind, tick_mount}` (horse,
+  donkey, mule, skeleton and zombie horse, llama, trader llama, pig, strider) and the 1.16.5
+  client wiring (boarding by `set_passengers`, the client-moved mount's `vehicle_move`, the
+  server's corrections, the jump bar, boosts, the server-moved mount's interpolation);
+  `ghast_entity::v1_16_5::Tracker::set_steering_items`. Oracle-proven:
+  `tests/golden/1.16.5/mounts.jsonl.gz` and 500 k cached fuzz ticks, 0 differences, also
+  through the engine.
+- `Packet::StartRidingJump` / `StopRidingJump`, `Outbound::RidingJump { entity_id, strength }`
+  and `EntityAction::StopRidingJump`, written by every wire layer (`EntityAction` stays
+  unit-only).
+- 1.12.2: riding living mounts: `ghast_physics::v1_12::{Mount, MountKind, RiderJump, tick_mount}`
+  (horse, donkey, mule, skeleton and zombie horse, llama, pig) and the 1.12.2 client wiring
+  (boarding by `set_passengers`, the client-moved mount's `vehicle_move`, the server's
+  corrections, the jump bar, pig boosts, the server-moved mount's interpolation);
+  `ghast_entity::v1_12::Tracker::set_steer_carrot`. Oracle-proven:
+  `tests/golden/1.12.2/mounts.jsonl.gz` and 1.5 M cached fuzz ticks, 0 differences, also through
+  the engine. The 1.12.2 tracker sizes a llama by its spawn's baby flag (0.9 × 1.87, it was the
+  horse's box).
+- 26.1, 26.2, 26.3: riding horses, donkeys, mules, skeleton and zombie horses:
+  `ghast_physics::modern::{Mount, MountKind, tick_mount}` (the rider's input, the jump bar and
+  `start_riding_jump`, rearing, floating while ridden, step height, the server's corrections,
+  the mount the player left) and the client wiring (boarding by `set_passengers`, the saddle from
+  `entity_equipment`, tame / standing flags, the mount's attributes, `vehicle_move`).
+  Oracle-proven: `tests/golden/26.x/mounts.jsonl.gz` and 200 k cached fuzz ticks per version,
+  0 differences, also through the engine.
+- 26.1, 26.2, 26.3: riding pigs and striders (`MountKind::Pig`, `Strider`; the stick in either
+  hand, `Mount::set_rider_sticks`, boosts `Mount::set_boost_time`, the strider on lava, cold and
+  bobbing) and camels and camel husks (`MountKind::Camel`, `CamelHusk`; dash and cooldown,
+  sprint, sitting against the game time `Mount::set_game_time`, `set_camel_sitting`,
+  `set_last_pose_change_tick`, `set_dashing`), with the client wiring (saddle and entity data,
+  the hands each tick, the game time). Oracle-proven: `tests/golden/26.x/mounts_steer.jsonl.gz`,
+  `mounts_camel.jsonl.gz` and 200 k cached fuzz ticks each per version, 0 differences, also
+  through the engine.
+- 26.1, 26.2, 26.3: riding the happy ghast (`MountKind::HappyGhast`: the harness, flying along
+  the rider's look and up by the jump key, `flying_speed`, the server's `STAYS_STILL`
+  `Mount::set_stays_still`, four seats `Mount::set_seat`) and the nautilus and zombie nautilus
+  (`MountKind::Nautilus`, `ZombieNautilus`: tame and saddled, swimming along the look, the dash
+  bar with its 40-tick cooldown and the server's `DASH` flag `Mount::set_dash`), with the client
+  wiring (harness and saddle, entity data, the seat from `set_passengers`). An unridden adult
+  happy ghast is solid to stand on (`ghast_physics::modern::happy_ghast_collides`; in the client
+  with entity tracking). Oracle-proven: `tests/golden/26.x/mounts_ghast.jsonl.gz`,
+  `mounts_nautilus.jsonl.gz` and 200 k cached fuzz ticks each per version, 0 differences, also
+  through the engine.
+- 26.1, 26.2, 26.3: two passengers. A camel or camel husk with the player behind someone
+  (`Mount::set_seat`, `set_passenger_count`: the back seat 0.7 back at the back's anchor height)
+  or a boat or raft (`Boat::set_passengers`: 0.2 forward / 0.6 back): only the first passenger
+  steers; a mount or boat the player rides but does not steer follows the entity tracker's
+  interpolation (`follow_tracker`, `server_teleport`, `server_on_ground`, `server_snap`,
+  `position_passenger`), an unsteered boat keeps its turn speed until 26.3 and the passenger's
+  yaw stays clamped; hand-overs both ways. The state at the boarding: a camel's or nautilus'
+  dash cooldown from a `DASH` before it (`Mount::dash_synced`, `dash_clock`, `set_dash_state`),
+  `Mount::mark_ticked`. `ghast_entity::v26_1::Tracker::{set_steered, client_moved}`; the client
+  wiring, and `Vehicle::controlled` is false for a boat the player rides behind someone.
+  Oracle-proven: `tests/golden/26.x/mounts_seat.jsonl.gz`, `boats_seat.jsonl.gz`,
+  `mounts_board.jsonl.gz` and 200 k cached fuzz ticks each (camels, boats) per version,
+  0 differences, also through the engine with and without entity tracking.
+- 26.1, 26.2, 26.3: a mount or boat the player steers while an interpolation runs (boarded or
+  taken over while the server moved it, a teleport-entity of it) takes the tracker's step before
+  its travel and sends the interpolation's target in `vehicle_move`
+  (`Mount::set_interpolation_target`, `Boat::set_interpolation_target`; a teleport's motion and
+  ground flag apply to it too). Before, the client started it where the tracker had it and sent
+  its own pose (in the lab a nautilus boarded while it swam drew Grim AimModulo360). Proven
+  through the engine: `tests/golden/26.x/mounts_board_moving.jsonl.gz`. Oracle lab scenarios
+  `mounts_lab.jsonl.gz` (dismount teleports above the ground with the mount's push, the strider's
+  lava-to-grass square, boarding with a yaw over 180 degrees away): 0 differences; two of them
+  are Grim-vs-vanilla cases (`crates/ghast-client/README.md`, Grim compatibility (5), (6)).
+- `ghast-ext` riding helpers: `Bot::vehicle` (`Ride`: the vehicle's type name, the seat,
+  whether the client moves it), `Bot::mount` (a right click on the entity until the server
+  seats the player), `Bot::dismount` (sneak until off; the server's placement teleport does
+  not interrupt it), `Bot::ride_jump` / `Bot::dash` (the jump bar, by holding the jump key),
+  `Bot::boost` (carrot / warped fungus on a stick); errors `NotRideable`, `EntityOutOfReach`,
+  `NotSeated`, `NotRiding`. The `ride` example (feature `ext`) and `lab/mounts.sh` run them
+  under Grim on every lab version.
+- `ghast_inventory::Inventory::take_player_touched`: whether the player slots or the selected
+  hotbar slot may have changed since the last call (every write sets it, a clone is set). The
+  1.16.5 and 26.x engines read the hands only when it is set, so the plain tick no longer
+  compares the hand items.
+
+### Fixed
+
+- 1.12.2: a pig ride reads the carrot on a stick at each packet (a pig move in the same batch as
+  a hand change used the last tick's hands).
+- 1.8.9, 1.12.2: riding a horse without the metadata store logs that its flags are unknown and
+  taken as saddled (documented and tested).
+
+- 26.x: a nautilus whose server `DASH` came before its first client tick starts its 40-tick
+  cooldown when the flag clears (`onSyncedDataUpdated`), as vanilla.
+- 1.8.9: a rider with flight on no longer takes the flying travel (`PlayerEntity.travel` checks
+  the vehicle): boats, minecarts and mounts with a creative rider.
+- 26.1, 26.2, 26.3: a right click on an entity sends what vanilla sends. Every click counted as
+  not handled by the entity, so the client also sent the off hand's interact and the item uses
+  after a click the entity consumes (boarding a saddled pig with a carrot on a stick boosted it on
+  the server at once). The client's answer per hand now comes from a per-version table the oracle
+  dumped from the real client (`EntityClicks`: every pickable entity type, every item, the entity
+  data, equipment, riders, leash, effects, sneak and hand that change it), with its stack change
+  (an item taken, a bucket filled). Proven end to end by `tests/golden/<26.x>/entity_clicks.jsonl.gz`
+  through the engine, 0 differences. `ghast_entity` keeps the 26.x body and saddle equipment
+  slots (`EQUIPMENT_SLOTS` is 8).
+- 26.1, 26.2, 26.3: the entity-click answers also hold for a default client
+  (`Interests::ENTITIES`, which decodes no equipment or effects): the tracker keeps the
+  equipment and effects of the entity types the click table reads them for (a saddle, body
+  armor, a carpet, a harness, an allay's or piglin's hand, a zombie villager's weakness;
+  `ghast_entity::Config::kept_types`), and the owner of a tamed animal is matched through the
+  names-only tab list too (`ghast_entity::Entities::tab_uuid`). Before, a default client
+  counted a saddled pig as unsaddled and still sent the item use and the off hand's interact.
+  The click goldens replay at 0 differences with a default client's tracker as well.
+- 26.1, 26.2, 26.3: boarding a mount or boat the client has been watching starts from the state
+  vanilla's client copy has: its own motion (the add-entity motion, every `set_entity_motion`
+  and teleport delta, slowed by 0.98 on each tick without a running interpolation and cut under
+  0.003, pushed by the player's box; a boat's only until its next tick) and the last position
+  packet's ground flag. Before, the mount started at rest and in the air: boarding a mount the
+  server had walked drew Grim Simulation 0.04 – 0.49 and setbacks in the lab, and boarding a
+  standing pig sent `on_ground` false in the first `vehicle_move` (Simulation 0.0044 on
+  26.1 / 26.2). `ghast_entity::Config::motion_types`, `Entities::client_motion`,
+  `v26_1::Tracker::push_motion`, `ghast_physics::modern::push_by_pair`,
+  `Mount::set_watched_state`, `Boat::set_watched_state`. Proven through the engine:
+  `tests/golden/26.x/mounts_wander.jsonl.gz` (every mount kind standing, walked, walking,
+  pushed, teleported, then boarded; with and without entity tracking) and 200 k cached fuzz
+  ticks per version, 0 differences. Not modelled: an unridden strider in lava
+  (`Strider.floatStrider` on the client copy) and fluid currents on an unridden mount.
+- 1.8.9, 1.12.2, 1.16.5: boarding a mount the client has been watching starts from the state
+  vanilla's client copy has. With entity tracking every horse-family mob, pig and strider gets a
+  watched state from its spawn packet on, fed the server's moves, looks, head yaw, velocity and
+  entity data and ticked with the client world; boarding takes it, leaving gives it back
+  (1.16.5 / 1.12.2: the spawn velocity, the interpolation and its steps, velocity packets with
+  the ×0.98 decay and the cut-off, the mob's own pushes on the player, body and head yaw, walk
+  animation, rearing, boosts; 1.8.9: the body clock, head turn and rearing animation). Before,
+  the mount started at rest with a fresh body: boarding a horse the server had walked drew Grim
+  Simulation 0.34 – 0.49 and setbacks in 4 of 6 lab runs on 1.16 (1.12 pig 0.04, 1.8 one
+  setback). README case (10) lists what Grim still flags when the server moves the mount at the
+  boarding: the vanilla client sends the same there (recorded lab rides, below).
+  The watched state reads the entity data itself, so the flags are known without the metadata
+  store too. 1.12.2 velocity packets now reach the ridden mount; 1.16.5 head-yaw packets and
+  the server's rearing flag reach it too, and the hands are read again after each inventory
+  packet while riding a pig or strider (as 1.12.2 already did). `v1_16_5::Mount::{watched,
+  board, leave, ridden, head_steps, server_head_yaw, server_horse_flags, spawn_velocity,
+  pushed_player}`, `v1_16_5::{tick_watched, push_by_with}`, `v1_12::Mount::{watched, board,
+  leave, ridden, server_velocity, pushed_player}`, `v1_12::{tick_watched, push_by_with}`.
+  Oracle-proven: `tests/golden/{1.8.9,1.12.2,1.16.5}/mounts_board.jsonl.gz` and 300 k cached
+  fuzz ticks per version (`fuzz --mount-boards true`), physics and engine 0 differences; the
+  server's dismount of a horse or pig with a placement above the ground on 1.12.2 and 1.16.5
+  (`mounts_dismounts.jsonl.gz`, the 1.8.9 dismount cases on those versions), 0 differences.
+  `lab/mounts.sh`: `NUDGE` moves the mount while the bot comes.
+- 26.1, 26.2, 26.3: boarding while the mount or boat still interpolates with the rider's yaw
+  past +-180 (`tests/golden/26.x/mounts_board_yaw.jsonl.gz`, every kind and the boat, unwrapped
+  by -1, 0 and 2 turns): ghast sends what vanilla sends, 0 differences. The first
+  `vehicle_move` carries the interpolation's wrapped target yaw, the next the mount's own yaw
+  next to the rider's unwrapped one, a jump of 300 degrees and more in vanilla too.
+- 26.1, 26.2, 26.3: `set_entity_motion` of the mount or boat the player rides sets its motion
+  (vanilla's `lerpMotion` has no authority check; servers send one right after
+  `set_passengers` and more while the player rides), and the vehicle counts as steered from the
+  boarding packet on, so its later packets in that batch only move the packet base
+  (`Mount::server_motion`, `Boat::server_motion`). Proven through the engine by
+  `mounts_board_yaw.jsonl.gz` (the server's packets after the boarding) and 200 k cached fuzz
+  ticks per version, 0 differences.
+- 26.x recordings (`Client::record`) can hold riding: the packets of the mounts and boats whose
+  spawn the session saw, the hands and the game time, replayed against vanilla by
+  `oracle/run.sh replay --in`. The lab's boarding flags were checked this way (client README,
+  Grim compatibility (11)).
+- 1.16.5 / 1.12.2 recordings can hold riding a living mount: its packets from its spawn on
+  (oracle `entity_packet` event, applied by the real packet handlers), the hands, the server's
+  `vehicle_move` with the client's answer, and our real entity id in the setup (`entity_id`; on
+  1.16.5 it orders the pushes). A tick's recorded state is now the player's after the entity
+  tick that follows the step. 40 recorded 1.16 and 15 recorded 1.12 lab rides (19 with Grim's
+  boarding flag) replay through the vanilla client with every packet identical, the flagged
+  `vehicle_move` included: README case (10) is the vanilla client's behaviour.
+
 ## 0.5.1 — 2026-11-27
 
 Documentation only, no code change.
