@@ -400,13 +400,7 @@ impl TickContext<'_> {
             )
             .is_some_and(|b| b.water);
         let held = stack.and_then(|s| self.item_facts(s));
-        let factors = DigFactors {
-            on_ground: c.pose.on_ground,
-            in_water,
-            aqua_affinity: c.aqua_affinity,
-            haste: c.effects.get(&3).map_or(0, |a| (*a as u8).wrapping_add(1)),
-            fatigue: c.effects.get(&4).map_or(0, |a| (*a as u8).wrapping_add(1)),
-        };
+        let factors = dig_factors(c, in_water);
         Some(hands::relative_hardness(&b, held.as_ref(), factors))
     }
 
@@ -423,13 +417,7 @@ impl TickContext<'_> {
         }
         let c = &*self.core;
         let held_stack = c.inv.held().cloned();
-        let factors = DigFactors {
-            on_ground: c.pose.on_ground,
-            in_water: false,
-            aqua_affinity: c.aqua_affinity,
-            haste: c.effects.get(&3).map_or(0, |a| (*a as u8).wrapping_add(1)),
-            fatigue: c.effects.get(&4).map_or(0, |a| (*a as u8).wrapping_add(1)),
-        };
+        let factors = dig_factors(c, false);
         self.with_hands(held_stack, factors, |hands, io| {
             hands.click_block(pos, face, io);
         });
