@@ -298,22 +298,7 @@ impl Bundle {
 /// Replaces component `ty` in the stack's patch: `Some(value)` sets it, `None` drops the
 /// patch entry (the item default applies again).
 pub(super) fn set_component(mv: Mv, s: &mut Stack, ty: i32, value: Option<&[u8]>) {
-    let ty = mv.wire(ty);
-    let mut added: Vec<(i32, Bytes)> = Vec::new();
-    let mut removed: Vec<i32> = Vec::new();
-    if let Some(p) = s.components() {
-        for (t, b) in p.iter() {
-            if t != ty {
-                added.push((t, b));
-            }
-        }
-        removed.extend(p.removed().filter(|&t| t != ty));
-    }
-    if let Some(v) = value {
-        added.push((ty, Bytes::copy_from_slice(v)));
-    }
-    let parts: Vec<(i32, &[u8])> = added.iter().map(|(t, b)| (*t, b.as_ref())).collect();
-    let p = mv.patch_from_parts(&parts, &removed);
+    let p = patch_with(mv, s, ty, value, false);
     s.data = if p.is_empty() {
         ItemData::None
     } else {
@@ -532,7 +517,21 @@ pub(super) fn transmute(mv: Mv, s: &Stack, item: i32) -> R<Stack> {
     Ok(out)
 }
 
+/// Replaces component `ty` in the stack's patch: `Some(value)` sets it, `None` records it as
+/// removed. The stack always keeps a patch (even an empty one).
 pub(super) fn put_raw(mv: Mv, s: &mut Stack, ty: i32, value: Option<&[u8]>) {
+    s.data = ItemData::Components(Box::new(patch_with(mv, s, ty, value, true)));
+}
+
+/// The stack's patch with every entry for component `ty` (its added value and its removal)
+/// replaced: `Some(value)` adds `value`; `None` adds nothing, or a removal with `mark_removed`.
+fn patch_with(
+    mv: Mv,
+    s: &Stack,
+    ty: i32,
+    value: Option<&[u8]>,
+    mark_removed: bool,
+) -> ghast_protocol::types::slot::v775::ComponentPatch {
     let ty = mv.wire(ty);
     let mut added: Vec<(i32, Bytes)> = Vec::new();
     let mut removed: Vec<i32> = Vec::new();
@@ -542,10 +541,11 @@ pub(super) fn put_raw(mv: Mv, s: &mut Stack, ty: i32, value: Option<&[u8]>) {
     }
     match value {
         Some(v) => added.push((ty, Bytes::copy_from_slice(v))),
-        None => removed.push(ty),
+        None if mark_removed => removed.push(ty),
+        None => {}
     }
     let parts: Vec<(i32, &[u8])> = added.iter().map(|(t, b)| (*t, b.as_ref())).collect();
-    s.data = ItemData::Components(Box::new(mv.patch_from_parts(&parts, &removed)));
+    mv.patch_from_parts(&parts, &removed)
 }
 
 /// The plain text of the `custom_name` (`getHoverName().getString()` when the stack is named).
