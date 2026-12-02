@@ -52,8 +52,10 @@ TP_EVERY=2.3 ./dig-place.sh 26.3   # dig-place with a server teleport onto the b
                              # flight, nautilus swim with a dash, boat), Bot::dismount; `regress` runs
                              # boats.sh + carts.sh (26.x: entities.sh boat cart). PASS = every side reached,
                              # 0 setbacks, 0 Grim flags. Legacy labs start with spawn-animals=true (Spigot
-                             # removes summoned animals otherwise). Open flags: 1.8 one Simulation (0.0046)
-                             # after a dismount above the ground; 26.x strider Simulation from lava onto land
+                             # removes summoned animals otherwise). Known flags, vanilla-identical (the real
+                             # client sends the same packets; Grim-vs-vanilla cases (5), (6), (8) in
+                             # crates/ghast-client/README.md): 1.8 one Simulation (0.0046) after a dismount
+                             # above the ground; 26.x strider Simulation from lava onto land and after the dismount
 ./predict.sh 1.8|1.12|1.16|26.1|26.2|26.3  # block predictions (block_probe example): breaks / placements the server refuses
                              # (spawn-protection=16, a non-op account) and accepts (an op), a broken waterlogged block,
                              # a block a repeating command block puts back every tick, drop / swap hands; prints the bot's

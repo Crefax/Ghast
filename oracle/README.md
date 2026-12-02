@@ -1374,7 +1374,7 @@ v1.5 cipher as `Crypt.encryptUsingKey` but with seeded padding; the dump also ch
 constructor's packet decrypts to the secret and the challenge; the reader decrypts with the private
 key), and `encrypt` / `decrypt`: `[input hex, output hex]` chunks through one `Crypt.getCipher`
 stream per direction (AES/CFB8). Deterministic (seeded `SHA1PRNG`s, `Rng` for the rest).
-Read by `crates/ghast-client/src/version/v26_1_chat_golden.rs`.
+Read by `crates/ghast-client/src/version/modern_chat_golden.rs`.
 
 ### chat_signing.jsonl.gz (26.1)
 
@@ -1396,7 +1396,7 @@ classes, mirroring `ClientPacketListener.setKeyPair` / `sendChat` / `sendCommand
   `signable` (`[name, value]` of `SignableCommand.of(dispatcher.parse(…))`) + `packet`
   (`chat_command` or `chat_command_signed`) + `body` (+ `timestamp_ms`, `salt` when signed).
 
-Deterministic. Read by `crates/ghast-client/src/version/v26_1_chat_golden.rs` (every body
+Deterministic. Read by `crates/ghast-client/src/version/modern_chat_golden.rs` (every body
 byte-identical).
 
 ### 26.1 movement mechanics beyond the plain player (`Ext`, `ExtCases`)
@@ -1996,7 +1996,7 @@ every packet the client sent in that tick as `[official name, body hex]`, in ord
 packets' own stream codecs). Faked: crack particles of the held dig (dropped; 26.1 / 26.2 get a
 stand-in model manager and block colours for their constructor) and the first-person item renderer
 (26.1 / 26.2 `itemUsed`). Replayed through the engine by
-`crates/ghast-client/src/engine_modern_tests_dig.rs` (`held_dig_matches_the_oracle`, per version).
+`crates/ghast-client/src/engine/tests/modern_dig.rs` (`held_dig_matches_the_oracle`, per version).
 
 ## `entity_click_table.jsonl.gz` / `entity_clicks.jsonl.gz` (26.x): right clicks on entities
 
@@ -2044,7 +2044,7 @@ real `pick(1.0F)` and `startUseItem` (cases whose pick misses the entity, and it
 screen the harness lacks, are dropped). Record: `k`, `entity`, `mode`, `sneak`, `look`, `dims`,
 `held` / `after` (`[item, count, damage, named]` per hand), `packets` (clientbound, in order) and
 `sent` (the click's serverbound packets, `[official name, body hex]`). Replayed through the engine by
-`crates/ghast-client/src/engine_modern_tests_clicks.rs` (`entity_clicks_match_the_oracle`, per
+`crates/ghast-client/src/engine/tests/modern_clicks.rs` (`entity_clicks_match_the_oracle`, per
 version), which tells differences of the entity's answer (must be none) from differences of the
 crosshair pick and of the item's own use in the air that follows a click the entity passed.
 
@@ -2072,7 +2072,7 @@ the ack) or `accept` (the client's own state, then the ack), with the player mov
 first; `clicked_after`, `target_after` and `player_after` (`ClientLevel.syncBlockState` may move
 the player back). The oracle level has no block entities (a chunk section write), so blocks whose
 right click reads their block entity answer as if it were missing. Replayed by
-`crates/ghast-client/src/engine_tests_predict.rs` (`place_golden`): every placement the client
+`crates/ghast-client/src/engine/tests/predict.rs` (`place_golden`): every placement the client
 predicts must be vanilla's, and the states and position after the answer must match.
 
 ## `place.jsonl.gz` (1.8.9): right clicks on blocks through the real use key

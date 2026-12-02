@@ -103,7 +103,7 @@ multi-threaded runtime or one bot per process on a `current_thread` runtime (exa
 ## Modern versions: one implementation, one row per version
 
 The modern client (26.1 and later) is written once: `src/version/modern.rs` (the wire layer:
-login, configuration, play packets, chat signing, command trees) and `src/sim/modern.rs` (world,
+login, configuration, play packets, chat signing, command trees) and `src/sim/modern/` (world,
 movement, vehicles, entities, digging) are mounted once per version by a small row module
 (`version/v26_x.rs`, `sim/v26_x.rs`) that names the version's protocol, data, world, entity,
 inventory and physics modules and its few true facts (entity data indices, effect ids, the team
@@ -296,7 +296,7 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   signatures, the bytes) and acknowledgements, byte-identical; `net_crypto.jsonl.gz` — session
   hash, the `hello` packet, the key packet both ways, AES/CFB8 both directions.
 - **Not yet on 26.x**: incoming signed messages are not verified (a message vanilla would
-  reject as invalid still enters the last-seen list), movement recording,
+  reject as invalid still enters the last-seen list),
   `WorldView::column` (the 26.1 column type differs). Not verifiable without a real account:
   the real services' responses (`player/certificates` format and key sizes as documented,
   `join` errors) — the lab uses a local stand-in that follows authlib's parsing.
@@ -398,7 +398,8 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
   living entities as the tracker holds them) and sends `steer_boat`, `look`, `steer_vehicle`
   and `vehicle_move` every tick; the server's `vehicle_move` is applied and answered at once.
   Sneak gets off (the client dismounts itself); a boat it left stays where it was driven until
-  the server moves it. Other vehicles are not simulated (the walking tick goes on). Proven
+  the server moves it. Vehicles other than boats, minecarts and living mounts (below) are not
+  simulated (the walking tick goes on). Proven
   through the engine (`boats.jsonl.gz` and the 1 M tick cached boat fuzz, 0 differences).
   **Two passengers**: the seat follows `set_passengers` (0.2 forward in front, 0.6 back behind,
   `Boat::set_seat`); only the front passenger drives. Behind another player or a mob the boat
@@ -574,8 +575,9 @@ continues the next time the behaviour aims (`ctx.held_turns()` counts them).
   (activation or placing swings) every 4 ticks, else the item use packet; usable items (food,
   potion, milk, bow, sword) set `using_item` until right is released (`block_dig` release),
   the server's entity status 9, a slot change, or the used hand no longer holding that item
-  (1.16.5 `tickActiveItemStack`, 26.1 `updatingUsingItem`; 1.8 / 1.12 also end it on any slot
-  update of that hand, which is not modelled). A broken block is predicted air until the
+  (1.16.5 `tickActiveItemStack`, 26.1 `updatingUsingItem`; 1.8 / 1.12 also end it on any server
+  write of that hand's slot, as their use is tied to the stack object: oracle case
+  `use_apple_held_split_finish`, Grim-vs-vanilla case (4) below). A broken block is predicted air until the
   server answers: 26.x restores the server's state at its `block_changed_ack` (block updates
   for the block wait until then), 1.16.5 applies `acknowledge_player_digging` like vanilla;
   1.8.9 / 1.12.2 wait for the server's block change. A broken waterlogged block (or kelp,
@@ -734,15 +736,17 @@ rules, unpredictable results), `ctx.open_inventory()`, `ctx.close_window()`;
 
 ## Grim compatibility (`Client::force_step_position`, off by default, NOT vanilla)
 
-Grim 2.3.73 sets back two vanilla-exact situations found by the movement course (oracle replays
+Grim 2.3.73 sets back two vanilla-exact situations found first, by the movement course (oracle replays
 of the exact recordings: ghast == vanilla, states and packets): (1) a landing step-up onto a
 1/8-higher block (soul sand → grass) whose move stays under the 0.03-block resend threshold, so
 vanilla sends only `look` / `flying` with on-ground true (both versions); (2) 1.16.5 walking on
 slime (on-ground alternates every tick; GroundSpoof). With `force_step_position(true)` the client
 sends the position on ticks whose feet height changed under the threshold (and updates its
 sent bookkeeping): (1) disappears on both labs (16 min, 0 setbacks); (2) remains. The option
-also works on 26.1 / 26.2 (a status-only movement packet whose feet height changed gets the
-position).
+is implemented on every version (on 1.12.2 and 26.x a status-only movement packet whose feet
+height changed gets the position; unit-tested), but shown to matter in the lab only on 1.8.9 and
+1.16.5: on 26.3 the sub-threshold landing it exists for did not occur in 80 attempts (the code
+is the 26.1 / 26.2 one). Cases (3) – (11) below were found later.
 
 (3) **26.2 (and 26.3), an idle fall onto slime whose landing move is below the position threshold** (in the
 lab: exactly 20 blocks): Grim 2.3.74 and 2.3.75 (alpha e457d55) flag Simulation ≈ 0.0417 at the
@@ -943,7 +947,7 @@ cargo test -p ghast-client
 - `src/trace_replay.rs`: trace replay of the lab fixtures in `tests/fixtures/traces/`
   (every tick identical), see `PARITY.md`.
 - `src/movement.rs`, `src/rotation.rs`: packet choice, GCD steps, Java float maths.
-- `src/sim.rs`: the 1.8 physics' teleport equals the documented 1.8 rules; standing on and
+- `src/sim/tests.rs`: the 1.8 physics' teleport equals the documented 1.8 rules; standing on and
   walking over a chunk decoded by `ghast-world`.
 - `tests/fake_server.rs`: an in-process fake server, every test for both versions: offline
   login with compression (and 1.8's mid-stream play compression), keep-alive, transaction,
