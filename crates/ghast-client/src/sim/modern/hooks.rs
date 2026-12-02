@@ -5,31 +5,10 @@ use super::blocks::{fluid_left_behind, outline_box};
 use super::*;
 
 impl WorldView for ModernSim {
-    fn collisions(&self) -> (bool, bool) {
-        (
-            self.player.horizontal_collision,
-            self.player.vertical_collision,
-        )
-    }
-
-    fn piston_uncertain(&self) -> bool {
-        self.piston_uncertain_at == Some(self.player.age)
-    }
-
-    fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
-        self.world.is_column_loaded(chunk_x, chunk_z)
-    }
+    world_view_forwards!(age: age);
 
     fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
         self.state(x, y, z).map(|s| u32::from(s.id()))
-    }
-
-    fn entities(&self) -> Option<&ghast_entity::Entities> {
-        self.entities.as_deref()
-    }
-
-    fn loaded_columns(&self) -> usize {
-        self.world.columns().len()
     }
 
     fn build_height(&self) -> Option<(i32, i32)> {

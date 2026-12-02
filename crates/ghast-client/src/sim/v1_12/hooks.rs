@@ -5,35 +5,14 @@ use super::records::RECORDED_VEHICLE_PACKETS_12;
 use super::*;
 
 impl WorldView for Sim12 {
-    fn collisions(&self) -> (bool, bool) {
-        (
-            self.player.horizontal_collision,
-            self.player.vertical_collision,
-        )
-    }
-
-    fn piston_uncertain(&self) -> bool {
-        self.piston_uncertain_at == Some(self.player.ticks_alive)
-    }
+    world_view_forwards!(age: ticks_alive);
 
     fn column(&self, chunk_x: i32, chunk_z: i32) -> Option<&ghast_world::Column> {
         self.world.column(chunk_x, chunk_z)
     }
 
-    fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
-        self.world.is_column_loaded(chunk_x, chunk_z)
-    }
-
     fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
         self.world.block_state(x, y, z).map(|s| u32::from(s.raw()))
-    }
-
-    fn entities(&self) -> Option<&ghast_entity::Entities> {
-        self.entities.as_deref()
-    }
-
-    fn loaded_columns(&self) -> usize {
-        self.world.columns().len()
     }
 
     fn block_query(&self, x: i32, y: i32, z: i32) -> Option<BlockQuery> {
