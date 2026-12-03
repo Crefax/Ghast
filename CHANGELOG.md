@@ -10,6 +10,43 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Added
 
+- 26.1, 26.2, 26.3: the client-side physics of tracked projectiles, item entities,
+  experience orbs, primed TNT and falling blocks (`Interests::ENTITY_PHYSICS`, off by default,
+  on top of entity tracking): each runs its own client tick between server updates like
+  vanilla's, so `Entity` position, velocity, rotation and ground flag are the vanilla client's.
+  Oracle-proven: `tests/golden/<v>/nonliving_tracking.jsonl.gz` (oracle `nonliving-tracking`,
+  `NonLivingTrackDump.java`; a cached 300-case run, 88,395 entity states per version, 0 diffs).
+  `ghast_entity` 26.x `Tracker::client_simulated`, `client_predicted_move`,
+  `client_discarded`; `ghast_physics::modern` `Projectile` / `Drop` setters (`set_pos`,
+  `set_vel`, `set_rotation`, `set_on_ground`, `set_in_ground`, `set_acceleration_power`,
+  `set_dangerous`, `set_fuse`), `set_interpolation_start` and `moved_last_tick`.
+- 1.16.5: `Interests::ENTITY_PHYSICS` too: the client copy follows each packet the way
+  `ClientPlayNetworkHandler` hands it on (spawn without the packet's motion, moves to the
+  tracked position, `setVelocityClient`, a bobber ignoring moves, entity data), then runs its
+  own client tick. Oracle-proven: `tests/golden/1.16.5/nonliving_tracking.jsonl.gz`; cached
+  runs of 300 × 48 and 150 × 96 ticks (146,128 entity states), 0 diffs.
+  `ghast_entity::v1_16_5::Tracker::client_simulated`, `client_discarded`;
+  `ghast_physics::v1_16_5` `Projectile::{set_pos, set_vel, set_rotation, set_on_ground,
+  set_velocity_client, skip_tick, set_dangerous, set_tipped, set_no_gravity}`,
+  `Drop::{set_pos, set_vel, set_on_ground, set_fuse, set_no_gravity, set_fire_immune}`.
+- 1.12.2: `Interests::ENTITY_PHYSICS` as well, with 1.12's handlers (spawn motion only for
+  object data above 0, the teleport's 1/32 rule, every held entity ticks). Oracle-proven:
+  `tests/golden/1.12.2/nonliving_tracking.jsonl.gz`; cached runs of 300 × 48 and 150 × 96
+  ticks (141,857 entity states), 0 diffs. `ghast_entity::v1_12::Tracker::client_simulated`,
+  `client_discarded`; `ghast_physics::v1_12` `Projectile::{set_pos, set_vel, set_rotation,
+  set_on_ground, set_velocity_client, skip_tick, set_dangerous, set_tipped, set_no_gravity}`,
+  `Drop::{set_pos, set_vel, set_on_ground, set_fuse, set_no_gravity}`.
+- 1.8.9: `Interests::ENTITY_PHYSICS` as well (now on every version), with 1.8's handlers:
+  `updateTrackedPositionAndAngles` pushes the copy up onto the block boxes it runs into, an
+  arrow moves plainly, a fishing bobber interpolates toward a position packet over 3 ticks.
+  Oracle-proven: `tests/golden/1.8.9/nonliving_tracking.jsonl.gz`; cached runs of 300 × 48
+  and 150 × 96 ticks (145,940 entity states), 0 diffs. `ghast_entity::v1_8::Tracker::
+  client_simulated`, `client_discarded`; `ghast_physics::v1_8` `Projectile::{set_pos,
+  set_vel, set_rotation, set_on_ground, set_tracked_position, set_velocity_client, skip_tick,
+  set_dangerous}`, `Drop::{set_pos, set_tracked_position, set_vel, set_on_ground}`.
+- `TickContext::predict_throw` (`ghast_client::throw`: `Throw`, `ThrowPrediction`, `ThrowHit`)
+  on every version: the expected flight and first block hit of a throw or shot from the sent
+  pose; `ghast-ext`: `Bot::predict_throw`.
 - 26.1, 26.2, 26.3: other moving entities' own physics, as the server ticks them and as a
   client shows them between server updates, oracle-proven bit for bit on both sides
   (`tests/golden/<v>/projectiles.jsonl.gz`, 165 cases, 6,489 ticks; cached fuzz 0 diffs over 1.10 M entity
@@ -25,6 +62,20 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   items with defaults: `interaction_shape`, `state_id`, `FLOAT_AIR_DRAG`,
   `SIMULATED_ON_CLIENT`, `BOBBER_DEFAULT_GRAVITY`. Oracle: `projectiles`,
   `projectiles-fuzz`, `projectile-launch` (`Projectiles.java`).
+- Oracle: the same non-living entity vectors for 1.8.9, 1.12.2 and 1.16.5 (thrown items,
+  arrows, tridents, fireballs, wither skulls, the fishing bobber, items, orbs, primed TNT,
+  falling blocks; client and server sides; `tests/golden/<v>/projectiles.jsonl.gz` and
+  `projectile_launch.jsonl.gz`, legacy `Projectiles.java` per version).
+- 1.8.9, 1.12.2, 1.16.5: the same non-living entity physics in each version module
+  (`v1_8`, `v1_12`, `v1_16_5`: `projectile`, `drop`, `launch`, `Side`), oracle-proven bit for
+  bit on both sides: golden `projectiles.jsonl.gz` (157 / 168 / 188 cases),
+  `projectile_launch.jsonl.gz` (450 / 500 / 500 lines; item drop spreads allow one unit in the
+  last place where the JVM's `Math.sin` / `Math.cos` intrinsic differs) and the cached fuzz
+  (14,000 cases, about 1.15 M entity ticks per version, 0 diffs; one 1.8.9 case listed as a
+  known world change). Covers the thrown items, arrows (tipped and spectral from 1.12.2,
+  tridents on 1.16.5), fireballs and wither skulls, the fishing bobber, item entities,
+  experience orbs, primed TNT and falling blocks of each version, with their launch
+  constructors.
 - The HUD on every version (`Interests::HUD`, off by default; `ghast_client::hud`):
   `TickContext::hud` / `TickView::hud` (`Hud`: boss bars, title and subtitle with the vanilla
   countdown and fade times, the action bar, the tab list's header and footer) and
@@ -42,6 +93,76 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `Event::TabComplete`.
 - `hud` example (`--features ext`) and `lab/hud.sh` (26.3, 1.16.5, 1.12.2, 1.8.9 PASS, 0 Grim
   flags).
+- Sign editing on every version (`ghast_client::sign`): `TickContext::sign_editor`,
+  `write_sign` / `close_sign` (`Outbound::UpdateSign`, written in call order before the
+  movement packet), `TickEvents::signs` (`SignEvent`: opened, closed by the client, ignored),
+  `Inbound::OpenSign`, `Capabilities::sign_editor` (`SignRules`). The vanilla screen's rules:
+  its character filter, 1.8.9 JSON lines, the 26.x side, an editor replacing another, the
+  1.16.5 first-tick check and the 26.x sign / distance checks; the keys are released while
+  it is open. `ghast-ext`: `Bot::sign_editor`, `wait_sign_editor`, `write_sign`,
+  `close_sign`, `Event::Sign`, `Error::Sign`.
+- Book and quill editing on every version (`ghast_client::book`): `TickContext::edit_book`
+  (Done or Sign with a title; `Outbound::EditBook`, `BookEdit`, `BookError`,
+  `Capabilities::book` / `BookRules`): 1.8.9 / 1.12.2 `MC|BEdit` / `MC|BSign` with the stack,
+  1.16.5 and 26.x `edit_book` with the slot; the screens' limits, filter and trailing-page
+  rules, and the held stack's change on the client (1.8.9's signing makes it a written book).
+  `ghast-ext`: `Bot::edit_book`, `Error::Book`.
+- Sleeping on every version: `TickContext::sleeping`, `sleep_ticks`, `leave_bed`
+  (`EntityAction::LeaveBed`), `TickEvents::sleep` (`common::SleepEvent`), `Inbound::UseBed`
+  / `WakeUp` (1.8 / 1.12), `Capabilities::sleep_levels_pitch`. The client puts the player on
+  the bed as each version's client does (1.8 / 1.12 facing offsets in float, 1.16.5, 26.1
+  and 26.2 the centre + 0.6875, 26.3 the bed's sleep height + 0.125), keeps it still and its look level,
+  and counts the sleep timer. `ghast-ext`: `Bot::sleep_in`, `leave_bed`, `sleeping`,
+  `Event::Sleep`, `Error::NotAsleep`.
+- Sleeping is oracle-proven on every version (`tests/golden/<v>/sleep.jsonl.gz`, oracle
+  `sleep`: every facing, walls at head height, keys held, server pushes, the wake-up, the
+  leave-bed packet, a bed broken under the sleeper, the full timer; replayed through the
+  engine with 0 diffs). The sleeping player has vanilla's 0.2 × 0.2 box (it moves, collides
+  and is pushed out of blocks with it) and eye height 0.2; 1.16.5 and 26.x apply the server's
+  sleeping pose at once. Physics: `v1_8::tick_asleep`, `v1_8::sleeping_box_at`,
+  `v1_8::SLEEP_SIZE`, `v1_12::SLEEP_SIZE`, `PlayerExt::sleeping` (`v1_12`, `v1_16_5`,
+  `modern`), `v1_16_5::PlayerState::set_pose`, `modern::PlayerState::set_pose`.
+- `ghast-ext`: `Bot::follow_straight` (the straight-line walker under a name that says so).
+- The HUD is oracle-proven on every version (`tests/golden/<v>/hud.jsonl.gz`, oracle `hud`:
+  the real client's handlers and HUD tick under scripted and seeded random title, subtitle,
+  times, clear / reset, action bar, boss bar and tab list header / footer packets; their bytes
+  replayed through each version's wire layer and the engine with 0 diffs over 1,580 ticks per
+  version).
+
+### Changed
+
+- A plain engine tick costs no more than in 0.5.2 on any version: the sign editor, sleeping
+  and death share one cold flag in the key handling, the movement keys and the pick's eye
+  height; a sleeping tick holds the look through the existing gate-tick branch; 26.x tests
+  the non-living entity physics once per entity tick; the post-look check's action scan is
+  inline again.
+
+### Deprecated
+
+- `ghast-ext`: `Bot::follow` (use `follow_straight`, or `follow_path` for planned paths).
+- `ghast-inventory`: the 0.4.1 `_26_1` method aliases (`Inventory::set_registries_26_1`,
+  `on_open_screen_26_1`, …, `Window::menu_26_1`); use their `_modern` names.
+
+### Fixed
+
+- 1.12.2: an empty tab list header or footer is no header / footer (`Hud::header` /
+  `footer` `None`), as the 1.12.2 client's formatted string skips empty parts; only 1.8.9
+  keeps an empty one. Found by the HUD golden.
+- 1.12.2 entity tracking: a fishing bobber whose owner is our own player is tracked (vanilla's
+  `getEntityById` answers the client player for its id; before, only other players' bobbers
+  were). 1.8.9: a bobber whose owner is not a player the client knows (or ours) is not
+  tracked, as vanilla creates none (before, every bobber was).
+- Oracle: the 1.12.2 projectile vectors record a primed TNT's countdown (`fuseTimer`), not
+  the synced start value; `projectiles.jsonl.gz` regenerated.
+- 26.1, 26.2, 26.3: the generated serverbound `CustomClickAction` packet types (play and
+  configuration; `ghast_protocol::v26_1` / `v26_2` / `v26_3`) now read and write the vanilla
+  layout: the id, then the payload as one unnamed NBT tag (`TAG_End` when `nbt` is `None`)
+  behind its VarInt byte length (at most 65536; a longer payload is an
+  `EncodeError::LengthOverflow`). They used minecraft-data's layout (a presence boolean, then
+  the tag), which no server reads; the 0.4.3 note said fixing it would be breaking, but the
+  type keeps its fields (`id`, `nbt: Option<AnonNbt>`), so only the bytes change. Checked
+  against the vanilla 26.1.2, 26.2 and 26.3 classes (codegen patch). The client now sends the
+  packet through this type; its bytes are unchanged.
 
 ## 0.5.2 — 2026-12-02
 
