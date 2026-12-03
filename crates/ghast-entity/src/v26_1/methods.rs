@@ -524,6 +524,76 @@ impl Tracker {
         true
     }
 
+    /// The client ran entity `id`'s own tick itself (the client-side physics of a projectile,
+    /// item, experience orb, primed TNT or falling block, `ghast_physics::modern`): its
+    /// position, motion ([`Entity::velocity`] is then the client copy's `getDeltaMovement`),
+    /// rotation and ground flag become the client's. Call it after [`Tracker::tick`] (vanilla's
+    /// `commonTick` interpolation step comes before the entity's own tick); an interpolation in
+    /// progress goes on from the new position as after any other move. `false`: not tracked.
+    pub fn client_simulated(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        rot: [f32; 2],
+        on_ground: bool,
+    ) -> bool {
+        if !self.client_pushed(id, pos, on_ground) {
+            return false;
+        }
+        if let Some(e) = self.store.map.get_mut(&id) {
+            e.velocity = vel;
+            e.yaw = rot[0];
+            e.pitch = rot[1];
+        }
+        true
+    }
+
+    /// 26.3 `Entity.recordMovement` of a client-simulated entity (`MoveSimulationType`
+    /// `SERVER_AND_CLIENT`): its own tick moved it by `delta` (one `Entity.move`), and an
+    /// interpolation in progress takes the move over at once
+    /// (`AbstractInterpolationHandler.applyPredictedMovement`): the target moves by `delta` when
+    /// `no_collision(entity, box)` says the entity's box there is free, and the next step does
+    /// not count the move again. Call it after [`Tracker::client_simulated`], once per move.
+    /// `false`: not tracked.
+    pub fn client_predicted_move(
+        &mut self,
+        id: i32,
+        delta: [f64; 3],
+        mut no_collision: impl FnMut(&Entity, [f64; 6]) -> bool,
+    ) -> bool {
+        let Some(e) = self.store.map.get_mut(&id) else {
+            return false;
+        };
+        if e.m.steps == 0 {
+            return true;
+        }
+        let t = e.m.target;
+        let moved = [t[0] + delta[0], t[1] + delta[1], t[2] + delta[2]];
+        let bb = dimensions(e).map(|dm| {
+            let b = dm.bounding_box(moved[0], moved[1], moved[2]);
+            [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z]
+        });
+        if bb.is_none_or(|bb| no_collision(&*e, bb)) {
+            e.m.target = moved;
+        }
+        let p = e.m.prev;
+        e.m.prev = [p[0] + delta[0], p[1] + delta[1], p[2] + delta[2]];
+        true
+    }
+
+    /// The client's own tick discarded entity `id` (a primed TNT whose fuse ran out, a fishing
+    /// bobber without its player owner, a falling block of air): it leaves the client level as
+    /// in vanilla, with a [`Event::Removed`] when events are on. `false`: not tracked (or our own
+    /// entity).
+    pub fn client_discarded(&mut self, id: i32) -> bool {
+        let removed = self.store.remove(id);
+        if removed {
+            self.order_dirty = true;
+        }
+        removed
+    }
+
     /// Applies one clientbound play packet.
     ///
     /// # Errors

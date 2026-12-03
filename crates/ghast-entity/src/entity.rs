@@ -358,7 +358,8 @@ pub struct Entity {
     /// The vehicle's id (valid with `rides`; an `Option<i32>` would take 8 bytes here).
     pub(crate) vehicle_id: i32,
     /// [`Entity::RIDES`] (`vehicle_id` is valid), [`Entity::DEAD`] (a living entity's death
-    /// event: `LivingEntity.handleEntityEvent(3)` sets its health to 0).
+    /// event: `LivingEntity.handleEntityEvent(3)` sets its health to 0), [`Entity::SIMULATED`]
+    /// (1.16: `pos` is the client's own copy, `traced` the tracked position's bits).
     pub(crate) bits: u8,
     /// Passengers, leash and effects (`None` = none of them).
     pub(crate) links: Option<Box<Links>>,
@@ -401,6 +402,10 @@ impl Entity {
 
     pub(crate) const RIDES: u8 = 1;
     pub(crate) const DEAD: u8 = 2;
+    /// The client ran the entity's own tick (1.16 tracker's `client_simulated`): `pos` is the
+    /// client's position, the tracked (packet) position is kept in `traced` as `f64` bits.
+    #[cfg_attr(not(feature = "v1_16_5"), allow(dead_code))]
+    pub(crate) const SIMULATED: u8 = 4;
 
     /// Whether it rides a vehicle.
     #[inline]
@@ -877,7 +882,8 @@ impl Entity {
 
     /// The tracked server position in packet units (`tracedX` ...): 1.8 1/32 blocks, 1.12 1/4096
     /// blocks (relative moves add to it even while the bot steers the entity). Not kept in 1.16
-    /// and later.
+    /// and later (1.16: `[0; 3]`, or the tracked position's `f64` bits for an entity the client
+    /// simulates, `v1_16_5::Tracker::client_simulated`).
     #[must_use]
     pub fn traced(&self) -> [i64; 3] {
         self.traced

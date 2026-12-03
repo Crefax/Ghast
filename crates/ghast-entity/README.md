@@ -127,6 +127,21 @@ sleeping (xRot 0), deferred scale-attribute resizes, players leaving the ground 
 passengers, empty item entities being discarded. Entities in unloaded chunk columns do not tick
 (the tracker reads the chunk coordinates of `map_chunk` / `unload_chunk`); players always do.
 
+The client's own tick of non-living entities (projectiles, items, orbs, TNT, falling blocks)
+is not run here; a caller that runs it (ghast-client with `Interests::ENTITY_PHYSICS`) writes
+each tick's result back with `Tracker::client_simulated` (after `tick()`), hands 26.3's
+`recordMovement` moves to an interpolation in progress with `client_predicted_move`, and
+removes what the client's tick discarded with `client_discarded`.
+
+1.16.5: `v1_16_5::Tracker::client_simulated` writes the client copy (after each tick, and after
+each packet a vanilla handler applies differently from the packet coordinates) and
+`client_discarded` removes what its tick discarded. From the first write on, `Entity::position`
+is the client copy's position and the tracked position (`getTrackedPosition`, which relative
+moves add to) is kept apart (`Entity::traced` holds its `f64` bits); a move or teleport still
+puts the entity at the new tracked position, as `updateTrackedPositionAndAngles` does.
+1.12.2 and 1.8.9: `v1_12::Tracker` / `v1_8::Tracker::client_simulated` / `client_discarded`
+the same way (the tracked position is `Entity::traced` there anyway).
+
 Call order per client tick (vanilla's `Minecraft.tick`): apply the tick's packets, pick with
 `Entity::position()` / `bounding_box()` (+ `v26_1::pick_radius`, `Tracker::pickable`), then
 `tick()`. Packet coordinates (`VecDeltaCodec` base, `Math.round(x * 4096)` + delta) are

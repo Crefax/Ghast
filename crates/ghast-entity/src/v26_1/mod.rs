@@ -29,8 +29,10 @@
 //! [`Entity::position`] / [`Entity::bounding_box`], then call [`Tracker::tick`]. Proven against
 //! the real client by `tests/golden/26.1/entity_tracking.jsonl.gz` (oracle `EntityTrackDump`).
 //!
-//! Not modelled: the client-side physics of non-interpolated entities between packets (items,
-//! projectiles, experience orbs move on their own in vanilla), passenger positions (vanilla places
+//! Not modelled here: the client-side physics of projectiles, items, orbs, TNT and falling
+//! blocks between packets (they move on their own in vanilla; a caller that runs it writes the
+//! result back with [`Tracker::client_simulated`], as ghast-client does with
+//! `Interests::ENTITY_PHYSICS`), passenger positions (vanilla places
 //! riders on their vehicle every tick), vehicles the bot controls other than boats (they ignore
 //! position packets in vanilla), and the client-side decay of velocities: [`Entity::velocity`] is
 //! the last velocity the server sent (a relative teleport adds to it without `ROTATE_DELTA`).

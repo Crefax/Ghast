@@ -160,6 +160,42 @@ impl Tracker {
         self.store.legacy_pushed(id, pos, bb, on_ground, in_web)
     }
 
+    /// The client ran entity `id`'s own tick itself, or a packet handler changed its client copy
+    /// differently from the packet coordinates (the client-side physics of a projectile, item,
+    /// experience orb, primed TNT or falling block, `ghast_physics::v1_8`): its position,
+    /// motion ([`Entity::velocity`] is then the client copy's motion), rotation and ground flag
+    /// become the client's. [`Entity::position`] is then the client's position; the server
+    /// position relative moves add to stays in [`Entity::fixed_position`]. `false`: not tracked
+    /// (or our own entity).
+    pub fn client_simulated(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        rot: [f32; 2],
+        on_ground: bool,
+    ) -> bool {
+        if Some(id) == self.store.self_id {
+            return false;
+        }
+        let Some(e) = self.store.map.get_mut(&id) else {
+            return false;
+        };
+        e.pos = pos;
+        e.velocity = vel;
+        e.yaw = rot[0];
+        e.pitch = rot[1];
+        e.on_ground = on_ground;
+        true
+    }
+
+    /// The client's own tick discarded entity `id` (a primed TNT whose fuse ran out, a falling
+    /// block of air, an entity below y −64): it leaves the client world as in vanilla, with a
+    /// [`Event::Removed`] when events are on. `false`: not tracked (or our own entity).
+    pub fn client_discarded(&mut self, id: i32) -> bool {
+        self.store.remove(id)
+    }
+
     /// The shared store (also reachable through `Deref`), mutable for [`Entities::drain_events`].
     pub fn store_mut(&mut self) -> &mut Entities {
         &mut self.store
@@ -543,6 +579,13 @@ fn spawn_object(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
         1 | 2 | 10 | 50 | 51 | 60..=66 | 70..=73 | 75..=78 | 90
     ) {
         return Ok(false); // vanilla creates no entity for other ids
+    }
+    // A fishing bobber needs its owner: a player the client knows (our own one too).
+    if ty == 90
+        && Some(data) != s.self_id
+        && !s.map.get(&data).is_some_and(|o| o.ty == EntityType::Player)
+    {
+        return Ok(false);
     }
     let mut e = Entity::new(eid, EntityType::LegacyObject(ty));
     set_fixed(&mut e, p);

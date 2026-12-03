@@ -229,6 +229,55 @@ impl Tracker {
         true
     }
 
+    /// The client ran entity `id`'s own tick itself, or a packet handler changed its client copy
+    /// differently from the packet coordinates (the client-side physics of a projectile, item,
+    /// experience orb, primed TNT or falling block, `ghast_physics::v1_16_5`): its position,
+    /// motion ([`Entity::velocity`] is then the client copy's `getVelocity`), rotation and ground
+    /// flag become the client's. From then on [`Entity::position`] is the client's position; the
+    /// tracked position relative moves add to is kept apart (`getTrackedPosition`, see
+    /// [`Entity::traced`]), and a move or teleport packet still puts the entity at the new tracked
+    /// position as vanilla's `updateTrackedPositionAndAngles` does. `false`: not tracked (or our
+    /// own entity).
+    pub fn client_simulated(
+        &mut self,
+        id: i32,
+        pos: [f64; 3],
+        vel: [f64; 3],
+        rot: [f32; 2],
+        on_ground: bool,
+    ) -> bool {
+        if Some(id) == self.store.self_id {
+            return false;
+        }
+        let Some(e) = self.store.map.get_mut(&id) else {
+            return false;
+        };
+        if e.bits & Entity::SIMULATED == 0 {
+            e.traced = e.pos.map(|c| c.to_bits() as i64);
+            e.bits |= Entity::SIMULATED;
+        }
+        e.pos = pos;
+        e.velocity = vel;
+        e.yaw = rot[0];
+        e.pitch = rot[1];
+        e.on_ground = on_ground;
+        true
+    }
+
+    /// The client's own tick discarded entity `id` (a primed TNT whose fuse ran out, a fishing
+    /// bobber without its player owner, a falling block of air): it leaves the client world as in
+    /// vanilla, with a [`Event::Removed`] when events are on. `false`: not tracked (or our own
+    /// entity).
+    pub fn client_discarded(&mut self, id: i32) -> bool {
+        if Some(id) == self.store.self_id {
+            return false;
+        }
+        if let Some(c) = self.client.as_deref_mut() {
+            c.remove(id);
+        }
+        self.store.remove(id)
+    }
+
     /// The bot moved the vehicle it drives (entity `id`, the client moves it): its new position,
     /// box `[min_x, min_y, min_z, max_x, max_y, max_z]` and yaw. The vehicle's other passengers
     /// are seated from there (a boat's seats) and `tracked` (the boat's position when its tick
@@ -917,11 +966,19 @@ fn relative(
         return Ok(false);
     };
     if pos {
-        e.pos = [
-            axis(e.pos[0], d[0]),
-            axis(e.pos[1], d[1]),
-            axis(e.pos[2], d[2]),
-        ];
+        // `calculateDeltaPosition(getTrackedPosition())`; the entity moves to the new tracked
+        // position (a client-simulated one keeps the tracked position apart from its own).
+        if e.bits & Entity::SIMULATED == 0 {
+            e.pos = [
+                axis(e.pos[0], d[0]),
+                axis(e.pos[1], d[1]),
+                axis(e.pos[2], d[2]),
+            ];
+        } else {
+            let t = e.traced.map(|b| f64::from_bits(b as u64));
+            e.pos = [axis(t[0], d[0]), axis(t[1], d[1]), axis(t[2], d[2])];
+            e.traced = e.pos.map(|c| c.to_bits() as i64);
+        }
     }
     if let Some((y, p)) = rot {
         e.yaw = angle(y);
@@ -966,6 +1023,9 @@ fn teleport(
     };
     // Packet coordinates are set even for a vehicle the bot controls.
     e.pos = p;
+    if e.bits & Entity::SIMULATED != 0 {
+        e.traced = p.map(|c| c.to_bits() as i64);
+    }
     if !ctl {
         let _ = crate::drawn::teleport(e, now);
         e.yaw = angle(y);
