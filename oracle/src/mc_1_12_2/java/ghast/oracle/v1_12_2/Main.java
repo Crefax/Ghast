@@ -76,6 +76,11 @@ public final class Main {
             case "boats" -> write(a.path("--out", golden.resolve("boats.jsonl.gz")), sink -> runAll(Boats.golden(), sink));
             case "boat-seats" -> write(a.path("--out", golden.resolve("boats_seat.jsonl.gz")), sink -> runAll(Boats.seatsGolden(), sink));
             case "dismounts" -> write(a.path("--out", golden.resolve("dismounts.jsonl.gz")), sink -> runAll(Boats.dismounts(), sink));
+            case "sleep" -> write(a.path("--out", golden.resolve("sleep.jsonl.gz")), Sleep::golden);
+            case "hud" -> write(a.path("--out", golden.resolve("hud.jsonl.gz")), HudDump::golden);
+            case "nonliving-tracking" -> write(a.path("--out", golden.resolve("nonliving_tracking.jsonl.gz")),
+                    sink -> NonLivingTrackDump.lines(a.lng("--seed", 1), (int) a.lng("--cases", NonLivingTrackDump.CASES),
+                            (int) a.lng("--ticks", NonLivingTrackDump.TICKS), sink));
             case "minecarts" -> write(a.path("--out", golden.resolve("minecarts.jsonl.gz")), sink -> runAll(Boats.cartsGolden(), sink));
             case "mounts" -> write(a.path("--out", golden.resolve("mounts.jsonl.gz")), sink -> runAll(Mounts.golden(), sink));
             case "mount-boards" -> write(a.path("--out", golden.resolve("mounts_board.jsonl.gz")), sink -> runAll(Mounts.boardGolden(), sink));
@@ -183,7 +188,11 @@ public final class Main {
             }
             case "selftest" -> selftest();
             case "compare" -> System.exit(compare(Path.of(args[1]), Path.of(args[2])) ? 0 : 1);
-            default -> usage();
+            default -> {
+                if (!Projectiles.command(args[0], new ghast.oracle.Io.Args(args), golden)) {
+                    usage();
+                }
+            }
         }
     }
 
@@ -204,6 +213,9 @@ public final class Main {
                   boats [--out FILE]                   riding a boat the client controls (cases + golden fuzz)
                   boat-seats [--out FILE]              two passengers, boats the client does not move (cases + golden fuzz)
                   dismounts [--out FILE]               the server's placement after a dismount, then free ticks
+                  sleep [--out FILE]                   asleep in a bed: bed packet, keys held, pushes, wake-up
+                  hud [--out FILE]                     titles, action bar, boss bars, tab list header / footer under server packets
+                  nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out FILE]  non-living entities' client physics under entity packets
                   mounts [--out FILE]                  riding a horse, llama or pig (cases + golden fuzz)
                   entities [--out FILE] [--only NAME]  the hand-written entity cases (pushes, entity collisions)
                   boxes [--out FILE]                   collision box dump for every block id/meta
@@ -222,6 +234,10 @@ public final class Main {
                   place [--seed N] [--count N] [--out FILE]  right clicks on blocks through the real use key
                   air-use [--seed N] [--count N] [--out FILE]  item uses in the air (buckets, boats, bows, food...) through the real use key
                   creative-clicks [--seed N] [--count N] [--out FILE]  creative inventory screen, pick block, saved toolbars, creative window clicks
+                  projectiles [--only NAME] [--out FILE]  non-living entities (thrown, arrows, fireballs, bobber, items,
+                                                       orbs, TNT, falling blocks) on both sides (cases + golden fuzz)
+                  projectiles-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  (cache/<mc>/fuzz-projectiles/)
+                  projectile-launch [--seed N] [--count N] [--out FILE]  shooting code and item drops
                   list                                 list hand-written scenarios
                   selftest                             generate everything twice and compare content
                   compare DIR_A DIR_B                  compare the content of golden files (exit 1 on diff)
@@ -310,6 +326,11 @@ public final class Main {
         write(dir.resolve("clicks_craft_seed" + GOLDEN_CLICK_SEED + ".jsonl.gz"), sink -> ClickDump.cases(GOLDEN_CLICK_SEED, GOLDEN_CLICK_CASES, true, sink));
         write(dir.resolve("clicks_menus_seed" + GOLDEN_CLICK_SEED + ".jsonl.gz"), sink -> MenuClickDump.all(GOLDEN_CLICK_SEED, GOLDEN_MENU_CASES, sink));
         write(dir.resolve("clicks_creative_seed" + GOLDEN_CLICK_SEED + ".jsonl.gz"), sink -> CreativeDump.cases(GOLDEN_CLICK_SEED, CreativeDump.CASES, sink));
+        Projectiles.writeGolden(dir);
+        write(dir.resolve("sleep.jsonl.gz"), Sleep::golden);
+        write(dir.resolve("hud.jsonl.gz"), HudDump::golden);
+        write(dir.resolve("nonliving_tracking.jsonl.gz"),
+                sink -> NonLivingTrackDump.lines(1, NonLivingTrackDump.CASES, NonLivingTrackDump.TICKS, sink));
         bestCompression = false;
     }
 

@@ -81,6 +81,7 @@ tests/golden/1.8.9/
   minecarts.jsonl.gz         sitting in a minecart the server moves (hand cases + 100 fuzz cases)
   mounts.jsonl.gz            riding a horse (any kind) or a pig the server moves (hand cases + 60 fuzz cases)
   entity_tracking.jsonl.gz   (26.1) random entity packets through the real client, entity state per tick
+  nonliving_tracking.jsonl.gz projectiles / items / orbs / TNT / falling blocks under entity packets, client physics per tick
   joins.jsonl.gz             (26.1) joins through the level-load gate (delayed load)
   net_crypto.jsonl.gz        (26.1) login encryption: session hash, hello / key packets, AES/CFB8
   chat_signing.jsonl.gz      (26.1) signed chat: session update, chat / command packets, acks
@@ -1764,6 +1765,179 @@ runs: seeds 2-8, 2,000 cases × 100 ticks each on 26.1, 26.2 and 26.3 (1.10 M en
 version), 0 diffs (`cargo test --release -p ghast-physics --features oracle-cache --test
 projectiles_cache`).
 
+### 26.x non-living entities under server packets (`nonliving_tracking.jsonl.gz`)
+
+`NonLivingTrackDump.java`: the client's own ticks of projectiles, item entities, orbs, primed
+TNT and falling blocks while server packets correct them. Each case loads a square of columns
+(stone floor at y 63, `outside: air`) with water pools, slippery or slow patches and walls
+(stone, glass, planks, fences, slabs, cobwebs) as fills; the player is a spectator at y 300
+(no orb follows it, nothing hits it). Per tick: 0 – 2 random packets (4 on tick 0) built as
+wire bytes, decoded with their own stream codecs and handled by the real
+`ClientPacketListener` — `add_entity` (an item gets its stack, a TNT maybe a fuse, a hurting
+projectile maybe a `projectile_power`; a bobber's owner is the player; a falling block's state
+is sand, gravel or an anvil), `move_entity_*`, `entity_position_sync`, `teleport_entity`
+(absolute; sometimes with motion or relative motion), `set_entity_motion`, `set_entity_data`
+(an arrow's `IN_GROUND`, a TNT fuse, a wither skull's `DANGEROUS`), `projectile_power`,
+`remove_entities` — then the line is written and the client ticks (`Harness.Run.step`: the level's
+`tickEntities`, each entity's `commonTick` and `tick`).
+
+Faked / left out: a case holds either projectiles nothing can hit, or the pickable kinds (TNT,
+falling blocks) without projectiles, or one fireball or wind charge at a time among items and
+orbs, so no projectile hits an entity (entity hits are not modelled). Each spawned entity's
+random is reseeded with `RandomSource.create(id)` (a client entity's random is unseeded; the
+Rust client seeds it with the id). No `NO_GRAVITY` entity data is sent.
+
+Header: the scenario header (`loaded_chunks`, `fills`, `states`) plus `"tracking": {case,
+seed, player_id}`. Tick line: `{type: "tick", tick, packets: [[name, body hex]], entities:
+[{id, type, pos: [x, y, z] (f64 hex), vel: [..] (f64 hex), rot: [yaw, pitch] (f32 hex),
+ground}]}` — every entity after the tick's packets, before its tick, by id.
+
+Command: `MC=26.x oracle/run.sh nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out
+FILE]` (golden: seed 1, 12 cases × 48 ticks). Replayed through the client's sim by
+`engine::tests_26_x::nonliving` (`GHAST_NONLIVING_26_x=FILE` replays a larger run: seed 2,
+300 cases × 60 ticks, 0 diffs on 26.1, 26.2 and 26.3).
+
+### Legacy non-living entities under server packets (`nonliving_tracking.jsonl.gz`)
+
+The same dump per legacy harness (`NonLivingTrackDump.java` in each source set), with the
+version's packets built as wire bytes, read by the packet class and applied by the real
+`ClientPlayNetworkHandler` / `NetHandlerPlayClient`; the client ticks with `Harness.Run.step`.
+Packet names in the tick lines: `spawn_entity` (`spawn_entity_experience_orb` for orbs),
+`entity_velocity`, `rel_entity_move`, `entity_look`, `entity_move_look`, `entity` (the bare
+packet: only the ground flag), `entity_teleport`, `entity_metadata`, `entity_destroy`.
+Differences from 26.x:
+
+- every spawn is followed by the entity data a server sends with it (an item's stack, maybe a
+  TNT fuse or an arrow colour) and by the velocity packet (always for items, orbs and TNT,
+  whose client constructors draw a motion from the unseeded entity random; 70 % for the
+  others): what `EntityTrackerEntry.sendPackets` sends;
+- entity data: `NO_GRAVITY`, a TNT fuse, a wither skull's charged flag, an arrow's colour
+  (tipped: the client's particles draw from the random), an item stack (netherite: fire-proof);
+  no arrow no-clip flag and no hooked bobber;
+- a case with projectiles holds no item entity (a fishing bobber hits items); a bobber's
+  owner is always the player (another owner: vanilla creates no bobber);
+- 1.16.5's potion entity is `potion` (splash or lingering by its stack; same physics);
+- 1.12.2: object spawns carry the data a server sends (an arrow's shooter id + 1 or 0, a
+  thrown item's or an item entity's 0 or 1, a falling block's `id | meta << 12`), so the
+  client's "motion only for data above 0" rule runs both ways; a third of the teleports lands
+  within 1/32 of the client's own position (the client keeps its position); a hurting
+  projectile always has a spawn motion (the 1.12 constructor divides by its length); the
+  player has entity id 1; an entity a destroy packet removed is not listed (it leaves the
+  world's list at the next tick);
+- 1.8.9: the same, with positions in 1/32 blocks (relative moves of ±40/32, teleports near
+  the tracked position or within 1/32 of the client's own), no uuid, the spawn's motion only
+  with object data above 0, an item's stack (entity data 10) after its spawn and a wither
+  skull's dangerous byte (entity data 10) as the only entity data with a physics effect; no
+  spectral arrows, tridents or dragon fireballs exist.
+
+Command: `MC=<v> oracle/run.sh nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out
+FILE]` (golden: seed 1, 12 cases × 48 ticks, at the end of the golden set). Replayed by
+`engine::tests_nonliving_legacy` (`GHAST_NONLIVING_1_16_5=FILE`, `GHAST_NONLIVING_1_12_2=FILE`,
+`GHAST_NONLIVING_1_8_9=FILE` replay a larger run: seed 2, 300 × 48 ticks and seed 3,
+150 × 96 ticks, 0 diffs on all three).
+
+### Legacy projectiles (1.8.9, 1.12.2, 1.16.5: `projectiles.jsonl.gz`, `projectile_launch.jsonl.gz`)
+
+`Projectiles.java` in each legacy source set (same structure, cases and record format as the
+26.x harness above). Kinds: thrown `snowball`, `egg`, `ender_pearl`, `experience_bottle`,
+`splash_potion` (1.12.2+: `lingering_potion`); `arrow` (1.12.2+: `tipped_arrow`, `spectral_arrow`;
+1.16.5: `trident`); hurting `small_fireball`, `fireball`, `wither_skull` (1.12.2+:
+`dragon_fireball`); `fishing_bobber`; `item`; `experience_orb`; primed `tnt`; `falling_block`.
+The world is built by the version's `Harness.Run` (real chunks, real `ClientWorld`; with
+`Harness.recordClips` the world is a `ClientWorld` subclass whose block ray trace —
+`rayTrace(start, end, liquids, ignoreNoBox, returnLast)` on 1.8.9 / 1.12.2, `raycast(context)` on
+1.16.5 — reports its result, so a tick's `clip` is the hit the entity's own code computed). The
+REAL entity is built with the constructor the client's spawn handler uses (position-only thrown /
+arrow constructors, `(world)` for fireballs, the owner constructor for bobbers), its id set, its
+random replaced by `new java.util.Random(random_seed)`, then `refreshPositionAndAngles`, motion,
+on-ground flag, fall distance and kind fields, and it is spawned (`spawnEntity`, 1.16.5
+`addEntity(id, e)`). Each tick is the world's own per-entity tick: `World.checkChunk(e, true)` on
+1.8.9 / 1.12.2, `ClientWorld.tickEntity(e)` on 1.16.5 (previous position and rotation, age
+counter, `tick()`, chunk bookkeeping). The run's player is a spectator at y 300 (a bobber's owner:
+creative, flying, holding a fishing rod, 20 blocks away), never ticked.
+
+Sides (`entity.side`): `client` is the real client; `server` is the same world with the final
+field `World.isClient` set to `false`. Legacy entity code decides almost everything by `isClient`,
+so the server paths run for real: removal of thrown / hurting projectiles on a hit (with the hit's
+side effects: explosions, fire, area clouds), lava, fire and cactus damage, despawn timers, a
+falling block's landing (it places its block, or is removed at once when its block is not at its
+start position), a bobber's owner checks. What cannot run outside a `ServerWorld` ends a server
+case before that tick (the tick is not recorded): the bobber's bite logic in water (all three
+versions) and, on 1.16.5, a bubble column surface's particles. A case also ends when the entity's
+chunk leaves the loaded area (`loaded_chunks`; the client world reports every chunk as present on
+1.8.9 / 1.12.2, a server would stop ticking it), when it comes within 3 blocks of the player, and
+when a bobber hooks an entity. The removal tick of a server `fireball` (large) includes the push
+of its own explosion (vanilla explodes it with no source entity, so it pushes itself): compare only
+`removed` there. The `clip` of a tick is the last block ray trace of that tick; the only kind
+with a second one is server concrete powder falling faster than 1 block per tick (1.12.2, 1.16.5:
+its water check), whose `clip` is that trace.
+
+Header: the version's player scenario header (`loaded_chunks`, `fills` — 1.8.9 / 1.12.2 `[x0, y0,
+z0, x1, y1, z1, id, meta]`, 1.16.5 global state ids) plus `entity`: `kind`, `side`, `desc`, `id`,
+`random_seed`, `size` (`[width, height]` f32), `pos`, `vel`, `yaw`, `pitch`, `on_ground`,
+`fall_distance`, `no_gravity` (1.12.2+), and per kind `power` (hurting projectiles: the
+acceleration vector `powerX/Y/Z`; legacy has no scalar `acceleration_power`), `dangerous`, `item` /
+`fire_immune`, `fuse`, `block` (1.8.9 / 1.12.2 `[id, meta]`, 1.16.5 state id) / `block_at_start`
+(the falling block's own block was placed at its start cell; the fill is in `fills`), `owner` /
+`owner_pos`. Tick records as for 26.x (hex only: `pos`, `vel` 16 digits, `rot` 8 digits, `ground`,
+`water`, `removed`, `clip` with `pos`, `face`, `loc` and on 1.16.5 `inside`; no `border`), arrows
+`in_ground`, `life` (ticks in the ground) and 1.12.2+ `in_ground_time`; items `age`, `no_physics`;
+orbs `age`; bobbers 1.8.9 `in_ground` / `life` (its in-ground removal timer), 1.12.2 `state` /
+`in_ground` / `life`, 1.16.5 `state` / `life`; TNT `fuse` (the countdown, `fuseTimer`; not the
+synced start value); falling blocks `time`; entities that move by `Entity.move` (bobber, item, orb, TNT, falling block) `fall` (f32, 8 hex digits), `hcol`,
+`vcol`.
+
+Cases: per version 59-74 hand cases on both sides (1.8.9: 117 runs, 1.12.2: 128, 1.16.5: 148)
+and 40 seeded random cases × 40 ticks of seed 1 (the 26.x generator with the version's blocks:
+projectile-inert blocks only). `projectile_launch.jsonl.gz`: `launch` lines (1.8.9: the shooting
+constructors `ThrowableEntity(world, shooter)`, `AbstractArrowEntity(world, shooter, power)`,
+`FishingBobberEntity(world, player)` with the spread replaced by none in `vel` and drawn from the
+seeded random in `vel_spread`; 1.12.2: `ThrowableEntity.setProperties` /
+`AbstractArrowEntity.method_13278`; 1.16.5: `ProjectileEntity.setProperties`, both with random
+rotation, pitch offset, power, uncertainty, shooter motion and on-ground flag), 1.12.2 / 1.16.5
+`bobber` lines (the casting constructor), `aimed` lines (the fireball constructors with a shooter
+and a direction) and `drop` lines (`PlayerEntity.dropStack` / `dropItem` with a seeded player
+random).
+
+Commands: `MC=<v> oracle/run.sh projectiles [--only NAME]`, `projectile-launch`,
+`projectiles-fuzz --seed N --count N --ticks N` (into `cache/<mc>/fuzz-projectiles/`). Cached
+runs: seeds 2-8, 2,000 cases × 100 ticks each per version (about 1.1 M entity ticks per version).
+
+### Sleeping (every version: `sleep.jsonl.gz`)
+
+`Sleep.java` in each source set (`mc_1_8_9`, `mc_1_12_2`, `mc_1_16_5`, `modern`). The run is the
+version's `Harness.Run` (real chunks, real client world and player, the real tick); the server's
+packets go through their real read and handler: 1.8.9 / 1.12.2 the bed packet
+(`BedSleepS2CPacket` → `onBedSleep` → `attemptSleep` on the client) and animation 2
+(`awaken(false, false, false)`); 1.16.5 and 26.x our entity data as `LivingEntity.sleep` /
+`startSleeping` and `wakeUp` / `stopSleeping` dirty it, the pose and the sleeping position in one
+packet (1.16.5 indices 6 / 13, 26.x `DATA_POSE` / `SLEEPING_POS_ID`); block updates for a broken
+bed; the player's velocity packet. Every wake-up is followed by the server's position packet in
+the same tick (`ServerPlayerEntity.awaken` / `wakeUp` / `stopSleepInBed` send it), so the
+client's own stand-up position (`BedBlock.findSpawnablePos` / `findWakeUpPosition`) is never
+the result.
+
+What is faked: the sleep screen. `MinecraftClient.tick` opens `SleepingChatScreen` /
+`InBedChatScreen` while the player sleeps (before the world tick) and the open screen takes the
+keyboard and the mouse; the harness releases every key and keeps the look on ticks that start
+asleep, and applies the case's keys and look again once the player is awake (a bot pressing
+them; a real keyboard delivers no new press for a key held through the screen on 1.8 / 1.12). The
+leave-bed button's `STOP_SLEEPING` packet is built and sent the way the screen does it.
+
+Cases (11 per version, 12 on 26.x): asleep in a bed facing each way, with and without stone
+behind the head and beside it at head height (`sleep_<facing>`, `sleep_walled_<facing>`; keys
+forward + left + jump + sneak held and the look turning while asleep, a server push at tick 10,
+woken at tick 24 and walking off), `sleep_leave` (the leave-bed packet, woken two ticks later),
+`sleep_bed_broken` (both halves set to air while asleep: no version's client wakes itself, the
+server wakes it three ticks later), `sleep_long` (the timer stops at 100, then counts on to 110
+after the wake-up), 26.x `sleep_no_bed` (a sleeping position without a bed: the client does not
+move the player, but it sleeps).
+
+Tick records: `input` (`keys`, `yaw`, `pitch`, `events`: `bed` `pos`, `wake`, `leave_bed`,
+`block` `pos` + `id` / `meta` (legacy) or `state`, `velocity`, `teleport`), `state` (the
+version's `Recorder.state`), `sleep` (`sleeping`, `timer`, `eye_height` f32, `width`, `height`,
+1.16.5+ `pose`) and `packets`. Command: `MC=<v> oracle/run.sh sleep [--out FILE]`.
+
 ## 26.2 (fifth version, protocol 776)
 
 Run with `MC=26.2` (`versions/26.2.properties`: the unobfuscated 26.2 client jar, Java 25). Output:
@@ -2256,6 +2430,54 @@ into `ghast-data` (`generated/<v>/attack.rs`, `item_attack`) by `ghast-codegen-d
 checks base + modifier against the recorded values; replayed by
 `crates/ghast-data/tests/oracle_attack.rs`. Not covered: stacks with an `AttributeModifiers`
 tag (they replace the item's modifiers; `Stack::attack` returns `None` for them).
+
+## `hud.jsonl.gz` (every version): titles, action bar, boss bars, tab list header / footer
+
+`HudDump` (`oracle/run.sh hud`, in `golden`; one class per harness, the modern one shared by 26.x).
+Six cases: `hud_titles` (subtitle before a title, title, times while it shows, clear, reset, empty
+and formatted texts, negative times), `hud_bars` (both action bar sources, header / footer, boss
+bars from 1.12.2 on) and four seeded random ones (`hud_random_<i>`, seed 1000 + i, 300 ticks: on
+about one tick in six one to three random HUD packets; boss bar updates and removals only for bars
+the server added, as vanilla throws on an unknown one). Lines: `{"type":"case","name","desc"}`,
+then per tick `{"type":"tick","t","packets":[{"p","hex"}…],"hud":{…}}`. `packets` are this tick's
+packets in order: `p` the packet (1.8.9 – 1.16.5: `title`, `chat` (position 2),
+`playerlist_header`, `boss_bar`; 26.x: `set_title_text`, `set_title_subtitle`, `set_title_time`,
+`clear_titles`, `action_bar`, `system_chat` (overlay), `playerlist_header`, `boss_bar`) and `hex`
+its body as the server writes it (no packet id). `hud` is the state after the tick's packets and
+one HUD tick: `title`, `subtitle` (the texts the HUD keeps, shown or not; plain text: legacy
+formatting codes stripped, components by `getString`; `""` for none), `title_ticks` (the title
+countdown), `times` (fade in, stay, fade out), `bar` / `bar_ticks` (the action bar text and its
+countdown; the client keeps the last text after the countdown), `header` / `footer` (`null` for
+none) and, from 1.12.2 on, `bosses` in their order: `id`, `name`, `progress` (the target value,
+`[f32, hex]`), `color`, `style` (ordinals), `flags` (1 darken sky, 2 boss music, 4 fog).
+
+Real: every packet's read (1.8.9 – 1.16.5: from the bytes the dump wrote; 26.x: the stream codec's
+encode and decode of the packet object), the client packet listener's handler, the HUD's title /
+overlay / tab list / boss bar code and its tick (`InGameHud.tick()`; 26.1 `Gui.tick(false)`, 26.2+
+`Hud.tick(false)`), one tick per client tick after the packets as `MinecraftClient.tick` runs it.
+Faked:
+- the HUD object (`InGameHud`; 26.1 `Gui`, 26.2+ `Hud`) is allocated without its constructor and
+  swapped in for the case with the fields the handlers and the tick reach: the client, the empty
+  texts the constructor sets, a real tab list (`PlayerListHud` / `PlayerTabOverlay`) and boss bar
+  hud (`BossBarHud` / `BossHealthOverlay`), the default title times. No renderer, no chat hud: no
+  chat line other than the action bar is sent. 1.12.2 / 1.16.5: the chat listener map holds only
+  the real game-info listener. 26.x: the chat component is allocated with an empty deletion queue
+  (its tick), the overlay path uses a real `ChatListener` and an allocated narrator (the options'
+  narrator is off). 1.8.9: the client's twitch stream is the no-op `NullTwitchStream` (the HUD tick
+  asks it whether it is live).
+- 1.12.2 boss bars: the client boss bar's constructor and `setHealth` stamp the time with LWJGL's
+  native timer (`MinecraftClient.getTime`, for the drawn bar's 100 ms easing), which a headless
+  oracle cannot load. The dump does `BossBarHud.method_12170`'s steps itself: an add builds the bar
+  as the constructor does without the stamp, a progress update sets the target value; the map, the
+  order and the name / style / flag updates (`class_2840.method_12175`) are the real code.
+- Texts are literal components only: a `translate` key would test the client's language file,
+  which ghast does not carry (it renders the key and its arguments).
+
+Yarn's 1.8.9 and 1.12.2 names of the two title fields are swapped: the field `subtitle` holds the
+big title (`setTitles`' first argument, drawn at scale 4); the record names them by what they show.
+Replayed by `crates/ghast-client/src/engine/tests/hud.rs` (`hud_matches_the_oracle_<v>`): each
+tick's bytes through the version's wire layer and the HUD packet filter, one engine tick, the HUD
+as the behaviour sees it.
 
 ## Crosshair pick (1.8.9, 1.12.2): `picks.jsonl.gz`
 

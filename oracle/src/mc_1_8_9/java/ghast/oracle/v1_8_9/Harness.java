@@ -59,6 +59,8 @@ final class Harness {
 
     private static MinecraftClient client;
     private static GameOptions options;
+    /** The next run's world reports its ray traces ({@link Projectiles.RecordingWorld}). */
+    static boolean recordClips;
 
     private Harness() {}
 
@@ -139,7 +141,7 @@ final class Harness {
             // --- join game (ClientPlayNetworkHandler.onGameJoin + MinecraftClient.connect) ---
             client.interactionManager = new ClientPlayerInteractionManager(client, net);
             LevelInfo info = new LevelInfo(0L, gameMode(sc.gameMode), false, false, LevelGeneratorType.FLAT);
-            world = new ClientWorld(net, info, 0, Difficulty.NORMAL, new Profiler());
+            world = recordClips ? new Projectiles.RecordingWorld(net, info) : new ClientWorld(net, info, 0, Difficulty.NORMAL, new Profiler());
             world.random.setSeed(0L);
             Reflect.set(net.getClass().getSuperclass(), net, "world", world);
             client.world = world;

@@ -73,6 +73,11 @@ public final class Main {
             case "boats" -> Io.write(a.path("--out", golden.resolve("boats.jsonl.gz")), sink -> runAll(Ext.boatsGolden(), sink));
             case "boat-seats" -> Io.write(a.path("--out", golden.resolve("boats_seat.jsonl.gz")), sink -> runAll(Ext.boatSeatsGolden(), sink));
             case "dismounts" -> Io.write(a.path("--out", golden.resolve("dismounts.jsonl.gz")), sink -> runAll(Ext.dismounts(), sink));
+            case "sleep" -> Io.write(a.path("--out", golden.resolve("sleep.jsonl.gz")), Sleep::golden);
+            case "hud" -> Io.write(a.path("--out", golden.resolve("hud.jsonl.gz")), HudDump::golden);
+            case "nonliving-tracking" -> Io.write(a.path("--out", golden.resolve("nonliving_tracking.jsonl.gz")),
+                    sink -> NonLivingTrackDump.lines(a.lng("--seed", 1), (int) a.lng("--cases", NonLivingTrackDump.CASES),
+                            (int) a.lng("--ticks", NonLivingTrackDump.TICKS), sink));
             case "minecarts" -> Io.write(a.path("--out", golden.resolve("minecarts.jsonl.gz")), sink -> runAll(Ext.minecartsGolden(), sink));
             case "mounts" -> Io.write(a.path("--out", golden.resolve("mounts.jsonl.gz")), sink -> runAll(Mounts.golden(), sink));
             case "mount-boards" -> Io.write(a.path("--out", golden.resolve("mounts_board.jsonl.gz")), sink -> runAll(Mounts.boardGolden(), sink));
@@ -144,7 +149,11 @@ public final class Main {
             }
             case "selftest" -> selftest();
             case "compare" -> System.exit(Io.compare(Path.of(args[1]), Path.of(args[2])) ? 0 : 1);
-            default -> usage();
+            default -> {
+                if (!Projectiles.command(args[0], a, golden)) {
+                    usage();
+                }
+            }
         }
     }
 
@@ -155,12 +164,19 @@ public final class Main {
                   scenarios [--out FILE] [--only NAME] run the hand-written scenarios
                   fuzz [--seed N] [--count N] [--ticks N] [--use-item true] [--palette edges] [--extras true] [--entities true] [--nether true] [--riptide true] [--elytra true] [--boats true] [--boat-seats true] [--minecarts true] [--mounts true] [--mount-boards true] [--out FILE(.gz)]
                   entities [--out FILE]                other entities: pushes, entity collisions (cases + golden fuzz)
+                  projectiles [--only NAME] [--out FILE]  non-living entities (thrown, arrows, tridents, fireballs, bobber,
+                                                       items, orbs, TNT, falling blocks) on both sides (cases + golden fuzz)
+                  projectiles-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  (cache/<mc>/fuzz-projectiles/)
+                  projectile-launch [--seed N] [--count N] [--out FILE]  shooting code and item drops
                   nether [--out FILE]                  the nether dimension type: lava flow push (cases + golden fuzz)
                   riptide [--out FILE]                 riptide tridents in water and rain, the spin (cases + golden fuzz)
                   elytra [--out FILE]                  elytra gliding, firework rockets, the server's flag 7 (cases + golden fuzz)
                   boats [--out FILE]                   riding a boat the client moves (cases + golden fuzz)
                   boat-seats [--out FILE]              two passengers, boats the client does not move (cases + golden fuzz)
                   dismounts [--out FILE]               the server's placement after getting off a vehicle, then free ticks
+                  sleep [--out FILE]                   asleep in a bed: entity data, keys held, pushes, wake-up
+                  hud [--out FILE]                     titles, action bar, boss bars, tab list header / footer under server packets
+                  nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out FILE]  non-living entities' client physics under entity packets
                   minecarts [--out FILE]               sitting in a minecart the server moves (cases + golden fuzz)
                   mounts [--out FILE]                  riding living mounts: horses, llamas, pigs, striders (cases + golden fuzz)
                   mount-boards [--out FILE]            boarding a mount the server moved while the client watched it
@@ -234,6 +250,11 @@ public final class Main {
         Io.write(dir.resolve("clicks_craft_seed" + GOLDEN_CLICK_SEED + ".jsonl.gz"), sink -> ClickDump.cases(GOLDEN_CLICK_SEED, GOLDEN_CLICK_CASES, true, sink));
         Io.write(dir.resolve("clicks_menus_seed" + GOLDEN_CLICK_SEED + ".jsonl.gz"), sink -> MenuClickDump.all(GOLDEN_CLICK_SEED, GOLDEN_MENU_CASES, sink));
         Io.write(dir.resolve("clicks_creative_seed1.jsonl.gz"), sink -> CreativeDump.cases(1, CreativeDump.CASES, sink));
+        Projectiles.writeGolden(dir);
+        Io.write(dir.resolve("sleep.jsonl.gz"), Sleep::golden);
+        Io.write(dir.resolve("hud.jsonl.gz"), HudDump::golden);
+        Io.write(dir.resolve("nonliving_tracking.jsonl.gz"),
+                sink -> NonLivingTrackDump.lines(1, NonLivingTrackDump.CASES, NonLivingTrackDump.TICKS, sink));
         Io.bestCompression = false;
     }
 

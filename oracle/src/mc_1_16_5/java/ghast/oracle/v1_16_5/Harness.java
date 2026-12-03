@@ -96,6 +96,8 @@ final class Harness {
     static int PLAYER_ENTITY_ID = 1;
     /** View distance of the join packet: the client chunk map then holds (2 * (12 + 3) + 1)^2 columns. */
     static final int LOAD_DISTANCE = 12;
+    /** The next run's world reports its ray casts ({@link Projectiles.RecordingWorld}). */
+    static boolean recordClips;
 
     static MinecraftClient client;
     static GameOptions options;
@@ -233,8 +235,10 @@ final class Harness {
             ClientWorld.Properties props = new ClientWorld.Properties(Difficulty.NORMAL, false, false);
             Reflect.set(ClientPlayNetworkHandler.class, net, "worldProperties", props);
             // The join packet's dimension (key + type): the overworld, or the case's (Ext).
-            world = new ClientWorld(net, props, Ext.dimensionKey(sc), Ext.dimensionType(sc), LOAD_DISTANCE, () -> DummyProfiler.INSTANCE,
-                    client.worldRenderer, false, 0L);
+            world = recordClips
+                    ? new Projectiles.RecordingWorld(net, props, Ext.dimensionKey(sc), Ext.dimensionType(sc), LOAD_DISTANCE, client.worldRenderer)
+                    : new ClientWorld(net, props, Ext.dimensionKey(sc), Ext.dimensionType(sc), LOAD_DISTANCE, () -> DummyProfiler.INSTANCE,
+                            client.worldRenderer, false, 0L);
             world.random.setSeed(0L);
             Reflect.set(ClientPlayNetworkHandler.class, net, "world", world);
             client.world = world;
