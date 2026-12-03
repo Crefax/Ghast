@@ -45,6 +45,9 @@ TP_EVERY=2.3 ./dig-place.sh 26.3   # dig-place with a server teleport onto the b
 ./entities.sh [crowd|horse|villager|border|teams|boat|cart]  # 26.1 with summoned NoAI mobs (the lab spawns none): crowd + boat with entity tracking on/off, horse inventory, villager trade, shrinking world border, two bots with and without a collisionRule-never team; PASS = screens confirmed, 0 flags
 ./hud.sh 1.8|1.12|1.16|26.1|26.2|26.3   # HUD and tab completion (hud example): completes "/ti", then /bossbar (1.16+), /title
                              # times + subtitle + title, an action bar; PASS = all seen, title countdown 29 ticks, 0 flags
+./sign_book_bed.sh 1.8|1.12|1.16|26.1|26.2|26.3   # sign_book_bed example: places a sign and writes 4 lines, edits
+                             # a book and quill (Done) and signs it, sleeps in a bed at night and leaves it; the
+                             # server's side read back with the bot's op commands; PASS = all confirmed, 0 flags
 ./mounts.sh 1.8|1.12|1.16|26.1|26.2|26.3 [scene ...]  # riding with the ghast-ext helpers (ride example): per
                              # scene a saddled / tamed mount summoned west of the spawn, Bot::mount, a course
                              # (horse square with a jump bar jump, horse over a slab and a block row, pig and
