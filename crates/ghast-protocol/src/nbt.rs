@@ -222,6 +222,41 @@ impl AnonNbt {
         }
     }
 
+    /// Reads an optional unnamed root behind a VarInt byte length of at most
+    /// [`LENGTH_PREFIXED_MAX`](Self::LENGTH_PREFIXED_MAX) (vanilla's
+    /// `optionalTagCodec(..).apply(lengthPrefixed(65536))`, e.g. the 26.x
+    /// `custom_click_action` payload). Like vanilla, bytes after the tag inside the length
+    /// are skipped.
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    pub(crate) fn read_length_prefixed_optional(r: &mut Reader<'_>) -> DecodeResult<Option<Self>> {
+        let len = r.read_len_varint(Self::LENGTH_PREFIXED_MAX)?;
+        let body = r.read_bytes(len)?;
+        Self::read_optional(&mut Reader::new(&body))
+    }
+
+    /// Writes the format of [`read_length_prefixed_optional`](Self::read_length_prefixed_optional).
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    pub(crate) fn write_length_prefixed_optional(
+        v: &Option<Self>,
+        w: &mut BytesMut,
+    ) -> EncodeResult {
+        use crate::codec::McWrite;
+        let bytes: &[u8] = v.as_ref().map_or(&[tag::END], |n| &n.0);
+        if bytes.len() > Self::LENGTH_PREFIXED_MAX {
+            return Err(EncodeError::LengthOverflow {
+                len: bytes.len(),
+                max: Self::LENGTH_PREFIXED_MAX,
+            });
+        }
+        w.put_len_varint(bytes.len())?;
+        w.put_slice(bytes);
+        Ok(())
+    }
+
+    /// Largest byte length of a length-prefixed tag (vanilla `lengthPrefixed(65536)`).
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    pub(crate) const LENGTH_PREFIXED_MAX: usize = 65536;
+
     /// Parses the tree. Returns `None` for TAG_End.
     pub fn parse(&self) -> DecodeResult<Option<Tag>> {
         let mut r = Reader::new(&self.0);

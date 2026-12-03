@@ -468,6 +468,16 @@ pub const PATCHES: &[Patch] = &[
         why: "Path.DebugData.write writes the target collection first, then the open and closed \
           node arrays (26.1 and 26.2; 26.3 moved the targets last, delta 777)",
     },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/packet_common_custom_click_action/1/1/type",
+        expect: r#"["option", "anonymousNbt"]"#,
+        replace: r#""lengthPrefixedAnonOptionalNbt""#,
+        why: "ServerboundCustomClickActionPacket (play and configuration) writes the payload with \
+          ByteBufCodecs.optionalTagCodec(..).apply(ByteBufCodecs.lengthPrefixed(65536)): a VarInt \
+          byte length, then one unnamed tag (TAG_End when absent), no presence bool (26.1.2, \
+          26.2 and 26.3 alike)",
+    },
 ];
 
 /// Applies the [`PATCHES`] of one minecraft-data version.

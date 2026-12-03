@@ -260,6 +260,7 @@ impl<'t> Emitter<'t> {
                 | Prim::OptionalNbt
                 | Prim::AnonNbt
                 | Prim::AnonOptionalNbt
+                | Prim::LengthPrefixedAnonOptionalNbt
                 | Prim::LpVec3
                 | Prim::Slot => 1,
                 Prim::EntityMoveDelta => 7,
@@ -314,7 +315,7 @@ impl<'t> Emitter<'t> {
             Prim::Nbt => "RawNbt",
             Prim::OptionalNbt => "Option<RawNbt>",
             Prim::AnonNbt => "AnonNbt",
-            Prim::AnonOptionalNbt => "Option<AnonNbt>",
+            Prim::AnonOptionalNbt | Prim::LengthPrefixedAnonOptionalNbt => "Option<AnonNbt>",
             Prim::LpVec3 => "LpVec3",
             Prim::EntityMoveDelta => "crate::types::EntityMoveDelta",
             Prim::Position => "BlockPos",
@@ -1070,7 +1071,9 @@ impl<'t> Emitter<'t> {
             Prim::Nbt => "g.nbt()".into(),
             Prim::OptionalNbt => "g.opt_nbt()".into(),
             Prim::AnonNbt => "g.anon_nbt()".into(),
-            Prim::AnonOptionalNbt => "g.anon_opt_nbt()".into(),
+            Prim::AnonOptionalNbt | Prim::LengthPrefixedAnonOptionalNbt => {
+                "g.anon_opt_nbt()".into()
+            }
             Prim::LpVec3 => "<LpVec3 as Generate>::generate(g)".into(),
             Prim::EntityMoveDelta => {
                 "<crate::types::EntityMoveDelta as Generate>::generate(g)".into()
@@ -1502,6 +1505,7 @@ fn dec_prim(p: Prim, layout: &str, slot: Option<&str>) -> String {
         Prim::OptionalNbt => "RawNbt::read_optional(r)?".into(),
         Prim::AnonNbt => "AnonNbt::read(r)?".into(),
         Prim::AnonOptionalNbt => "AnonNbt::read_optional(r)?".into(),
+        Prim::LengthPrefixedAnonOptionalNbt => "AnonNbt::read_length_prefixed_optional(r)?".into(),
         Prim::LpVec3 => "LpVec3::read(r)?".into(),
         Prim::EntityMoveDelta => "crate::types::EntityMoveDelta::read(r)?".into(),
         Prim::Position => format!("BlockPos::read(r, PositionLayout::{layout})?"),
@@ -1532,6 +1536,9 @@ fn enc_prim(p: Prim, v: &str, layout: &str) -> String {
         Prim::OptionalNbt => format!("RawNbt::write_optional(&{v}, w);"),
         Prim::AnonNbt => format!("{v}.write(w);"),
         Prim::AnonOptionalNbt => format!("AnonNbt::write_optional(&{v}, w);"),
+        Prim::LengthPrefixedAnonOptionalNbt => {
+            format!("AnonNbt::write_length_prefixed_optional(&{v}, w)?;")
+        }
         Prim::LpVec3 | Prim::EntityMoveDelta => format!("{v}.write(w);"),
         Prim::Position => format!("{v}.write(w, PositionLayout::{layout})?;"),
         Prim::Slot => format!("{v}.encode(w)?;"),

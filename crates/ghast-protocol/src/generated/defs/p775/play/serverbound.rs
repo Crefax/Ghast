@@ -3359,11 +3359,7 @@ impl<const V: i32> Decode for CustomClickAction<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
             let v1 = r.read_string()?;
-            let v2 = if r.read_bool()? {
-                Some(AnonNbt::read(r)?)
-            } else {
-                None
-            };
+            let v2 = AnonNbt::read_length_prefixed_optional(r)?;
             Self { id: v1, nbt: v2 }
         })
     }
@@ -3372,13 +3368,7 @@ impl<const V: i32> Decode for CustomClickAction<V> {
 impl<const V: i32> Encode for CustomClickAction<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_string(&(*self).id)?;
-        match &(*self).nbt {
-            Some(v1) => {
-                w.put_u8(1);
-                (*v1).write(w);
-            }
-            None => w.put_u8(0),
-        }
+        AnonNbt::write_length_prefixed_optional(&(*self).nbt, w)?;
         Ok(())
     }
 }
@@ -3388,7 +3378,7 @@ impl<const V: i32> Generate for CustomClickAction<V> {
     fn generate(g: &mut Gen) -> Self {
         {
             let v1 = g.string();
-            let v2 = if g.bool() { Some(g.anon_nbt()) } else { None };
+            let v2 = g.anon_opt_nbt();
             Self { id: v1, nbt: v2 }
         }
     }

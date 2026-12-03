@@ -37,6 +37,10 @@ pub enum Prim {
     AnonNbt,
     /// Network NBT without a root name; a `TAG_End` byte is `None`.
     AnonOptionalNbt,
+    /// [`Prim::AnonOptionalNbt`] behind a VarInt byte length of at most 65536 (vanilla
+    /// `ByteBufCodecs.optionalTagCodec(..).apply(lengthPrefixed(65536))`). Not a protodef
+    /// type: only the local patch layer uses it (`lengthPrefixedAnonOptionalNbt`).
+    LengthPrefixedAnonOptionalNbt,
     /// Low-precision velocity vector (1.21.9+ `LpVec3`).
     LpVec3,
     /// Relative entity move of protocol 777+ (`EntityMoveDelta`: properties VarInt with
@@ -602,6 +606,7 @@ impl<'a> Resolver<'a> {
             "optionalNbt" => Some(Prim::OptionalNbt),
             "anonymousNbt" => Some(Prim::AnonNbt),
             "anonOptionalNbt" => Some(Prim::AnonOptionalNbt),
+            "lengthPrefixedAnonOptionalNbt" => Some(Prim::LengthPrefixedAnonOptionalNbt),
             "lpVec3" => Some(Prim::LpVec3),
             "entityMoveDelta" => Some(Prim::EntityMoveDelta),
             "position" => Some(Prim::Position),
