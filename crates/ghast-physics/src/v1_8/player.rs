@@ -28,6 +28,9 @@ pub const WIDTH: f32 = 0.6;
 pub const HEIGHT: f32 = 1.8;
 /// Step-up height (`float`).
 pub const STEP_HEIGHT: f32 = 0.6;
+/// Box width and height of a sleeping player (`PlayerEntity.attemptSleep`: `setBounds(0.2F,
+/// 0.2F)`).
+pub const SLEEP_SIZE: f32 = 0.2;
 /// Forward input needed to sprint (`float`).
 const SPRINT_INPUT: f32 = 0.8;
 /// Sprint speed modifier (multiplies the movement speed attribute; vanilla `0.3F` widened).
@@ -165,6 +168,15 @@ pub struct PlayerState {
 pub fn box_at(x: f64, y: f64, z: f64) -> Aabb {
     let r = f64::from(WIDTH / 2.0);
     sorted_box(x - r, y, z - r, x + r, y + f64::from(HEIGHT), z + r)
+}
+
+/// Bounding box of a sleeping player at `(x, y, z)` (`updatePosition` with the
+/// [`SLEEP_SIZE`] bounds).
+#[inline]
+#[must_use]
+pub fn sleeping_box_at(x: f64, y: f64, z: f64) -> Aabb {
+    let r = f64::from(SLEEP_SIZE / 2.0);
+    sorted_box(x - r, y, z - r, x + r, y + f64::from(SLEEP_SIZE), z + r)
 }
 
 impl PlayerState {
@@ -358,6 +370,43 @@ pub fn tick_with<W: BlockView<State = BlockState>>(
     tick_in_mode(p, input, world, options, Walking, out);
 }
 
+/// [`tick_with`] while the player sleeps in a bed: the box is the sleeping one
+/// ([`sleeping_box_at`], kept in [`PlayerState::bb`] by the caller) and `pushOutOfBlocks`
+/// probes the corners of a [`SLEEP_SIZE`] wide box. The keys of `input` should be released
+/// (`isImmobile`; the sleep screen holds the keyboard).
+pub fn tick_asleep<W: BlockView<State = BlockState>>(
+    p: &mut PlayerState,
+    input: &TickInput,
+    world: &W,
+    options: &Options,
+    out: &mut Packets,
+) {
+    tick_in_mode(p, input, &Apart(world), options, Asleep, out);
+}
+
+/// The world of the sleeping tick: its own type, so that tick is compiled apart from the
+/// plain one (sharing the world's helpers changes how the plain tick is optimised).
+struct Apart<'a, W>(&'a W);
+
+impl<W: BlockView> BlockView for Apart<'_, W> {
+    type State = W::State;
+
+    #[inline(always)]
+    fn block(&self, x: i32, y: i32, z: i32) -> Self::State {
+        self.0.block(x, y, z)
+    }
+
+    #[inline(always)]
+    fn is_chunk_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        self.0.is_chunk_loaded(chunk_x, chunk_z)
+    }
+
+    #[inline(always)]
+    fn world_border(&self) -> WorldBorder {
+        self.0.world_border()
+    }
+}
+
 /// [`tick_with`] while blocks move: moving-piston blocks collide with their current box.
 pub(super) fn tick_with_moving<W: BlockView<State = BlockState>>(
     p: &mut PlayerState,
@@ -545,6 +594,8 @@ trait Mode {
     }
     /// Moving-piston blocks collide with their block entity's box ([`Moving`]).
     const MOVING: bool = false;
+    /// The player sleeps: its width is [`SLEEP_SIZE`] ([`Asleep`]).
+    const ASLEEP: bool = false;
     /// The box the moving block at a moving-piston block position adds to a query with box
     /// `query` in `w`.
     #[inline(always)]
@@ -675,6 +726,18 @@ impl Mode for Walking {
     }
 }
 
+/// The tick of a sleeping player.
+struct Asleep;
+
+impl Mode for Asleep {
+    const RIDE: bool = false;
+    const ASLEEP: bool = true;
+    #[inline(always)]
+    fn entities(&self) -> &[Aabb] {
+        &[]
+    }
+}
+
 /// The rider's tick with the boxes it collides with and, on a saddled horse, its jump bar.
 struct Riding<'a> {
     entities: &'a [Aabb],
@@ -765,7 +828,7 @@ impl<W: BlockView<State = BlockState>, M: Mode> Ctx<'_, W, M> {
         }
 
         let (x, y, z) = (p.pos[0], p.bb.min_y + 0.5, p.pos[2]);
-        let r = f64::from(WIDTH) * 0.35;
+        let r = f64::from(if M::ASLEEP { SLEEP_SIZE } else { WIDTH }) * 0.35;
         if !p.spectator {
             self.push_out_of_blocks(x - r, y, z + r);
             self.push_out_of_blocks(x - r, y, z - r);

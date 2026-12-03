@@ -346,6 +346,61 @@ impl Projectile {
         self.owner = pos;
     }
 
+    /// Sets the position (the box follows), keeping the rest of the state: what a client copy
+    /// does when a server packet moves the entity between its ticks.
+    pub fn set_pos(&mut self, pos: [f64; 3]) {
+        self.b.set_pos(V3::of(pos));
+    }
+
+    /// Sets the motion (`setDeltaMovement`), keeping the rest of the state.
+    pub fn set_vel(&mut self, vel: [f64; 3]) {
+        self.b.vel = V3::of(vel);
+    }
+
+    /// Sets the rotation (`setYRot`, `setXRot`; the previous rotation is taken when the next
+    /// tick starts).
+    pub fn set_rotation(&mut self, yaw: f32, pitch: f32) {
+        self.b.yaw = yaw;
+        self.b.pitch = pitch;
+    }
+
+    /// Sets the on-ground flag.
+    pub fn set_on_ground(&mut self, on_ground: bool) {
+        self.b.on_ground = on_ground;
+    }
+
+    /// The position and rotation before this tick's interpolation step: a client takes the old
+    /// position and rotation (`setOldPosAndRot`) before its `commonTick` interpolation step
+    /// moves an interpolated entity (a fishing bobber), and the tick's rotation lerps from
+    /// there. The next tick starts from these instead of the current ones (once).
+    pub fn set_interpolation_start(&mut self, pos: [f64; 3], yaw: f32, pitch: f32) {
+        self.b.pending_old = Some((V3::of(pos), yaw, pitch));
+    }
+
+    /// The movements `Entity.move` made in the last tick, in order (`recordMovement`: a 26.3
+    /// client moves an interpolated entity's interpolation target along with them; at most four
+    /// are kept).
+    #[must_use]
+    pub fn moved_last_tick(&self) -> &[[f64; 3]] {
+        &self.b.moved[..usize::from(self.b.moved_n)]
+    }
+
+    /// Sets whether an arrow is stuck in a block (26.x: the `IN_GROUND` entity data a server
+    /// sends; a motion packet with a non-zero motion clears it, `AbstractArrow.lerpMotion`).
+    pub fn set_in_ground(&mut self, in_ground: bool) {
+        self.in_ground = in_ground;
+    }
+
+    /// Sets a hurting projectile's acceleration power (the `projectile_power` packet).
+    pub fn set_acceleration_power(&mut self, power: f64) {
+        self.accel = power;
+    }
+
+    /// Sets whether a wither skull is dangerous (its entity data).
+    pub fn set_dangerous(&mut self, dangerous: bool) {
+        self.dangerous = dangerous;
+    }
+
     /// The kind.
     #[must_use]
     pub fn kind(&self) -> ProjectileKind {

@@ -9,14 +9,20 @@
 
 mod blocks;
 mod boat;
+mod body;
+pub mod drop;
 pub mod entity;
 mod ext;
 mod fluid;
+pub mod launch;
 mod minecart;
 mod mount;
 mod piston;
 mod player;
+pub mod projectile;
 mod ray;
+
+pub use crate::nonliving::Side;
 
 pub use boat::{BOAT_HEIGHT, BOAT_WIDTH, Boat, BoatLocation, BoatSeat, boat_item_fits, tick_boat};
 pub use entity::{
@@ -30,9 +36,9 @@ pub use mount::{
     tick_mount, tick_watched,
 };
 pub use player::{
-    Effects, GLIDE_HEIGHT, HEIGHT, MovementInput, Options, PlayerState, SNEAK_HEIGHT, STEP_HEIGHT,
-    SentState, WIDTH, box_at, is_climbing, is_touching_lava, rocket_boost, tick, tick_ext, tick_in,
-    tick_with,
+    Effects, GLIDE_HEIGHT, HEIGHT, MovementInput, Options, PlayerState, SLEEP_SIZE, SNEAK_HEIGHT,
+    STEP_HEIGHT, SentState, WIDTH, box_at, is_climbing, is_touching_lava, rocket_boost, tick,
+    tick_ext, tick_in, tick_with,
 };
 
 /// The 1.12 block state the world view returns (re-exported from `ghast-data`).

@@ -30,6 +30,8 @@ pub const SNEAK_HEIGHT: f32 = 1.65;
 pub const GLIDE_HEIGHT: f32 = 0.6;
 /// Step-up height (`float`).
 pub const STEP_HEIGHT: f32 = 0.6;
+/// Box width and height of a sleeping player (`PlayerEntity.attemptSleep` and `updateSize`).
+pub const SLEEP_SIZE: f32 = 0.2;
 /// Forward input needed to sprint (`float`).
 const SPRINT_INPUT: f32 = 0.8;
 /// Air acceleration (`float`).
@@ -1775,6 +1777,8 @@ impl<W: BlockView<State = BlockState>, E: Solids, X: Extra> Ctx<'_, W, E, X> {
     fn update_size(&mut self) {
         let (w, h) = if X::ON && self.x.ext().fall_flying {
             (WIDTH, GLIDE_HEIGHT)
+        } else if X::ON && self.x.ext().sleeping {
+            (SLEEP_SIZE, SLEEP_SIZE)
         } else if self.p.input.sneak {
             (WIDTH, SNEAK_HEIGHT)
         } else {

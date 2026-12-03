@@ -374,6 +374,66 @@ with entities: 0 diffs in location bits, block, face, inside flag and entity. No
 picks, 26.1 attack-range items (spears), multipart entities, riding (`same_root_vehicle` is
 implemented but has no oracle vector), block-entity outlines (shulker boxes, moving pistons).
 
+## Other moving entities (projectiles, items, orbs, TNT, falling blocks)
+
+Each version module has the same three modules: `projectile` (`Projectile`, `ProjectileKind`,
+`tick_projectile` returning the tick's block hit, `run_projectile`), `drop` (`Drop`, `DropKind`:
+item entities, experience orbs, primed TNT, falling blocks; `tick_drop`, `run_drop`) and
+`launch` (the exact launch of thrown / shot projectiles with the server's random spread
+separated, item drops). Each tick runs as the server (`Side::Server`, what really happens) or as
+a client shows the entity between server updates (`Side::Client`).
+
+| | 1.8.9 (`v1_8`) | 1.12.2 (`v1_12`) | 1.16.5 (`v1_16_5`) | 26.x (`modern`) |
+|---|---|---|---|---|
+| Kinds | snowball, egg, ender pearl, bottle o' enchanting, splash potion, arrow, small / large fireball, wither skull, bobber, item, orb, TNT, falling block | + lingering potion, tipped / spectral arrow, dragon fireball | + trident | + wind charge |
+| Golden cases (both sides) | 157 | 168 | 188 | 165 each |
+| Launch lines | 450 | 500 | 500 | 400 each |
+| Cached fuzz, entity ticks, 0 diffs | 1.16 M | 1.15 M | 1.16 M | 1.10 M each |
+
+Version details the vectors pin down: 1.8.9's thrown items, arrows and the bobber turn with
+`atan2 * 180.0 / π` (two roundings, the later versions multiply by one folded constant), its
+bobber has no flying / bobbing states (it floats by the part of its box in water and sticks in a
+block for one tick only), and brewing stands and end portal frames ray-test their shared block
+bounds (the full cube until a collision scan of the entity sets them to the item-render box);
+1.12.2 records the arrow's hit with a float offset and resets a non-finite position after the
+update (an arrow that hits the point it starts from); 1.16.5 uses voxel-shape rays, applies
+the bubble column, honey and cobweb effects to projectiles, and pushes items twice per tick
+through water. Item drop spreads read the JVM's `Math.cos` / `Math.sin` intrinsics: Rust's
+functions miss them by one unit in the last place for about 0.2 % of the angles (one golden
+drop line each on 1.12.2 and 1.16.5; the test allows that one unit and counts it).
+
+Not covered: entity hits, piercing, merging, pickup, an orb following a player, trident
+loyalty, explosion pushes (the server's large fireball removal tick includes its own
+explosion's push: only `removed` is compared there), the server's bite logic while bobbing,
+where a landing falling block places its block (and block updates it causes: one cached 1.8.9
+case, a falling anvil whose start block's removal drops unsupported trapdoors, is listed as
+known in `tests/projectiles_cache.rs`), unloaded chunks, portals, the world border.
+
+Client copies (26.x): a `Projectile` / `Drop` kept for a tracked entity follows the server's
+packets through setters that keep the rest of the state (`set_pos`, `set_vel`,
+`set_rotation`, `set_on_ground`, an arrow's `set_in_ground`, `set_acceleration_power`,
+`set_dangerous`, `set_fuse`); `set_interpolation_start` gives the next tick the old position
+and rotation a client takes before its `commonTick` interpolation step (orbs, bobbers), and
+`moved_last_tick` lists the tick's `Entity.move` moves (26.3's `recordMovement`). ghast-client
+runs them for every tracked entity with `Interests::ENTITY_PHYSICS`, proven against the real
+client under random entity packets (`tests/golden/<v>/nonliving_tracking.jsonl.gz`).
+
+Client copies (1.16.5): `Projectile::{set_pos, set_vel, set_rotation, set_on_ground,
+set_dangerous, set_tipped, set_no_gravity}`, `set_velocity_client` (a velocity packet:
+`ProjectileEntity.setVelocityClient` turns a fresh projectile to its motion, an arrow's timer
+restarts), `skip_tick` (the world resets the previous position and rotation of an entity in a
+loaded column not yet filed in its chunk, without its tick); `Drop::{set_pos, set_vel,
+set_on_ground, set_fuse, set_no_gravity, set_fire_immune}`. Proven the same way
+(`tests/golden/1.16.5/nonliving_tracking.jsonl.gz`). 1.12.2: the same setters (no
+`set_fire_immune`); its `set_velocity_client` turns only a fresh thrown item or arrow (an
+arrow also rebuilds its box and restarts its timer), hurting projectiles and the bobber take
+the motion only (`tests/golden/1.12.2/nonliving_tracking.jsonl.gz`). 1.8.9:
+`Projectile::{set_pos, set_vel, set_rotation, set_on_ground, set_velocity_client, skip_tick,
+set_dangerous}`, `Drop::{set_pos, set_vel, set_on_ground}`, and `set_tracked_position` on
+both (`updateTrackedPositionAndAngles`: the push-up onto the block boxes the box runs into,
+an arrow's plain move, a fishing bobber's 3-step interpolation, which its tick then runs
+instead of its physics; `tests/golden/1.8.9/nonliving_tracking.jsonl.gz`).
+
 ## Design decisions
 
 - **Version rules are modules, selected at compile time.** `v1_8` has its own `PlayerState`,
@@ -711,18 +771,20 @@ two boat passengers and boats the player does not control (1.12.2, 1.16.5: `Boat
 `tests/golden/<v>/boats_seat.jsonl.gz`), dismount placements (1.8.9, 1.12.2, 1.16.5:
 `dismounts.jsonl.gz`), living mounts on every version (sections above), boarding from the
 state of the client's copy of a watched mount (every version), other moving entities' own
-physics on 26.x (`modern::{projectile, drop, launch}`: projectiles, item entities, experience
-orbs, primed TNT, falling blocks; `tests/golden/<v>/projectiles.jsonl.gz`,
-`projectile_launch.jsonl.gz`).
+physics on every version (`{v1_8, v1_12, v1_16_5, modern}::{projectile, drop, launch}`:
+projectiles, item entities, experience orbs, primed TNT, falling blocks;
+`tests/golden/<v>/projectiles.jsonl.gz`, `projectile_launch.jsonl.gz`).
 
 - 1.8.9: no client-side entity pushes (the 1.8 client leaves them to the server) and boats /
   minecarts are not solid for the player's move.
 - Riding a vehicle other than a boat, a minecart or a living mount (1.12.2, 1.16.5), or other
   than a boat, a minecart, a horse kind or a pig (1.8.9); bubble columns under a 1.16.5 boat;
   other entities near a 1.8.9 boat.
-- Sleeping (the pose exists, its movement is not simulated), portals / nausea.
-- Other entities' own physics on 1.8.9 – 1.16.5 (projectiles, item entities and the rest; 26.x
-  has them), and which entity a projectile hits (the server's decision).
+- Sleeping: ghast-client puts the player on the bed as each client does and keeps it still,
+  but the movement step keeps the standing box (the 0.2 × 0.2 sleeping box is not simulated);
+  portals / nausea.
+- Which entity a projectile hits (the server's decision), and the rest listed under "Other
+  moving entities".
 - Server-side corrections are the client's job (teleports), not this crate's.
 - (Covered since 0.4.6.) Below y = −64 the client player keeps ticking on every version (vanilla hurts a living entity
   there instead of removing it, and the client player refuses the damage). 1.8.9 and 1.12.2

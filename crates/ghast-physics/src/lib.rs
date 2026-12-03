@@ -49,6 +49,8 @@ mod input;
 pub mod math;
 #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
 pub mod modern;
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+mod nonliving;
 pub mod pick;
 pub mod rotation;
 #[cfg(feature = "v1_12")]

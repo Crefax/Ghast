@@ -163,6 +163,41 @@ impl Drop {
         self
     }
 
+    /// Sets the position (the box follows), keeping the rest of the state: what a client copy
+    /// does when a server packet moves the entity between its ticks.
+    pub fn set_pos(&mut self, pos: [f64; 3]) {
+        self.b.set_pos(V3::of(pos));
+    }
+
+    /// Sets the motion (`setDeltaMovement`), keeping the rest of the state.
+    pub fn set_vel(&mut self, vel: [f64; 3]) {
+        self.b.vel = V3::of(vel);
+    }
+
+    /// Sets the on-ground flag.
+    pub fn set_on_ground(&mut self, on_ground: bool) {
+        self.b.on_ground = on_ground;
+    }
+
+    /// The position and rotation before this tick's interpolation step (an experience orb: see
+    /// [`super::projectile::Projectile::set_interpolation_start`]); the next tick starts from
+    /// them (once).
+    pub fn set_interpolation_start(&mut self, pos: [f64; 3], yaw: f32, pitch: f32) {
+        self.b.pending_old = Some((V3::of(pos), yaw, pitch));
+    }
+
+    /// The movements `Entity.move` made in the last tick, in order (see
+    /// [`super::projectile::Projectile::moved_last_tick`]).
+    #[must_use]
+    pub fn moved_last_tick(&self) -> &[[f64; 3]] {
+        &self.b.moved[..usize::from(self.b.moved_n)]
+    }
+
+    /// Sets a primed TNT's fuse (its entity data).
+    pub fn set_fuse(&mut self, fuse: i32) {
+        self.fuse = fuse;
+    }
+
     /// The kind.
     #[must_use]
     pub fn kind(&self) -> DropKind {

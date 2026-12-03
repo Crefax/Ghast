@@ -6,17 +6,22 @@
 
 mod blocks;
 mod boat;
+mod body;
 mod collide;
+pub mod drop;
 mod entity;
 mod ext;
 mod fluid;
+pub mod launch;
 mod minecart;
 mod mount;
 mod piston;
 mod piston_shapes;
 mod piston_updates;
 mod player;
+pub mod projectile;
 
+pub use crate::nonliving::Side;
 pub use blocks::{CollisionContext, state_collides};
 pub use boat::{
     BOAT_HEIGHT, BOAT_WIDTH, Boat, BoatLocation, BoatSeat, boat_item_fits, boat_push_from_player,

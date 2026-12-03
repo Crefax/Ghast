@@ -10,12 +10,18 @@
 mod atan_table;
 mod blocks;
 mod boat;
+mod body;
+pub mod drop;
 mod fluid;
+pub mod launch;
 mod minecart;
 mod mount;
 mod piston;
 mod player;
+pub mod projectile;
 mod ray;
+
+pub use crate::nonliving::Side;
 
 pub use blocks::HistoryShapes;
 pub use boat::{
@@ -31,8 +37,8 @@ pub use piston::{
     tick_player_among_pistons, tick_with_pistons,
 };
 pub use player::{
-    Effects, HEIGHT, MovementInput, Options, PlayerState, STEP_HEIGHT, SentState, WIDTH, box_at,
-    is_climbing, is_touching_lava, tick, tick_with,
+    Effects, HEIGHT, MovementInput, Options, PlayerState, SLEEP_SIZE, STEP_HEIGHT, SentState,
+    WIDTH, box_at, is_climbing, is_touching_lava, sleeping_box_at, tick, tick_asleep, tick_with,
 };
 pub use ray::{RayShape, StairsPasses, no_collision_box, no_collision_box_at, ray_shape};
 

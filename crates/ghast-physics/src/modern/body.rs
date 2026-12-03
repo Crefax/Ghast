@@ -214,7 +214,16 @@ pub(crate) struct Body {
     /// `finalMovementsThisTick` of the last `applyEffectsFromBlocks`.
     pub last_moves: [Option<Movement>; MOVES + 1],
     pub rng: LegacyRandom,
+    /// The old position and rotation the next tick starts from instead of the current ones (a
+    /// client copy whose interpolation step moved it after `setOldPosAndRot`).
+    pub pending_old: Option<(V3, f32, f32)>,
+    /// The movements `Entity.move` made this tick (`recordMovement`; at most [`MOVED`]).
+    pub moved: [[f64; 3]; MOVED],
+    pub moved_n: u8,
 }
+
+/// The most movements of one tick [`Body::moved`] keeps.
+pub(crate) const MOVED: usize = 4;
 
 impl Body {
     pub(crate) fn new(pos: V3, vel: V3, width: f32, height: f32, eye_height: f32) -> Body {
@@ -251,6 +260,9 @@ impl Body {
             moves: [None; MOVES],
             last_moves: [None; MOVES + 1],
             rng: LegacyRandom::new(0),
+            pending_old: None,
+            moved: [[0.0; 3]; MOVED],
+            moved_n: 0,
         };
         b.set_pos(pos);
         b
@@ -283,10 +295,26 @@ impl Body {
     /// `ClientLevel` / `ServerLevel.tickNonPassenger` before the entity's own tick:
     /// `setOldPosAndRot`, `tickCount++`.
     pub(crate) fn start_tick(&mut self) {
-        self.old = self.pos;
-        self.yaw_o = self.yaw;
-        self.pitch_o = self.pitch;
+        if let Some((p, y, x)) = self.pending_old.take() {
+            self.old = p;
+            self.yaw_o = y;
+            self.pitch_o = x;
+        } else {
+            self.old = self.pos;
+            self.yaw_o = self.yaw;
+            self.pitch_o = self.pitch;
+        }
+        self.moved_n = 0;
         self.tick_count += 1;
+    }
+
+    /// `Entity.recordMovement` (what a 26.3 client's interpolation takes over).
+    #[inline]
+    fn note_moved(&mut self, m: V3) {
+        if usize::from(self.moved_n) < MOVED {
+            self.moved[usize::from(self.moved_n)] = m.arr();
+            self.moved_n += 1;
+        }
     }
 
     /// The collision context of the entity (`CollisionContext.of(entity)` of a non-living one).
@@ -443,6 +471,7 @@ pub(crate) fn entity_move<R: Rules, W: BlockView<State = R::State>>(
     if b.no_physics {
         let p = b.pos.add(delta);
         b.set_pos(p);
+        b.note_moved(delta);
         b.hcol = false;
         b.vcol = false;
         b.vcol_below = false;
@@ -469,6 +498,7 @@ pub(crate) fn entity_move<R: Rules, W: BlockView<State = R::State>>(
             axis_dependent: Some(delta),
         });
         b.set_pos(to);
+        b.note_moved(movement);
     }
     let xc = !approx_equal(delta.x, movement.x);
     let zc = !approx_equal(delta.z, movement.z);

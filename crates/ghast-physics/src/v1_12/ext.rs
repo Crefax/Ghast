@@ -35,6 +35,10 @@ pub struct PlayerExt {
     /// A usable elytra is in the chest slot (`Items.ELYTRA` with damage below 431). Kept by the
     /// caller from the player's equipment; read only when a jump press asks to glide.
     pub elytra: bool,
+    /// Asleep in a bed (`isSleeping`): the pose size is [`SLEEP_SIZE`](super::SLEEP_SIZE) ×
+    /// [`SLEEP_SIZE`](super::SLEEP_SIZE). The caller sets it with the sleeping box
+    /// (`PlayerEntity.attemptSleep`) and clears it when the player wakes.
+    pub sleeping: bool,
 }
 
 impl PlayerExt {

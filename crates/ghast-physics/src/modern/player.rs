@@ -38,7 +38,7 @@ pub enum Pose {
     FallFlying,
     /// Riptide spin (0.6 x 0.6; not simulated).
     SpinAttack,
-    /// Sleeping (0.2 x 0.2, not scaled; not simulated).
+    /// Sleeping (0.2 x 0.2, not scaled; [`PlayerExt::sleeping`](super::PlayerExt::sleeping)).
     Sleeping,
     /// Dying (0.2 x 0.2, fixed; not simulated).
     Dying,
@@ -535,6 +535,18 @@ impl PlayerState {
         self.bb = make_box(self.dims.width, self.dims.height, x, y, z);
     }
 
+    /// `Entity.setPose` with its `refreshDimensions` (the box rebuilt around the position): the
+    /// server's pose in our entity data (asleep, awake) takes this path at once.
+    pub fn set_pose(&mut self, pose: Pose) {
+        if pose == self.pose {
+            return;
+        }
+        self.pose = pose;
+        self.dims = pose.scaled(self.scale());
+        let [x, y, z] = self.pos;
+        self.set_pos(x, y, z);
+    }
+
     /// Sets sprinting like vanilla `LivingEntity.setSprinting`: the flag and the client's sprint
     /// speed modifier (removed, then added again when sprinting).
     pub fn set_sprinting(&mut self, on: bool) {
@@ -934,6 +946,8 @@ pub(super) struct Glide {
     pub(super) glider: bool,
     pub(super) spin_attack: bool,
     pub(super) auto_spin_ticks: i32,
+    /// [`PlayerExt::sleeping`].
+    pub(super) sleeping: bool,
     /// The player rides a boat (its tick as a passenger, see `boat.rs`).
     pub(super) riding: Option<Ride>,
     /// A boat's `lastYd` (its fall check), boat ticks only.
@@ -953,6 +967,7 @@ impl Default for Glide {
             glider: false,
             spin_attack: false,
             auto_spin_ticks: 0,
+            sleeping: false,
             riding: None,
             last_yd: 0.0,
             bounciness: 0.0,
@@ -963,10 +978,12 @@ impl Default for Glide {
 }
 
 impl Glide {
-    /// The movement attribute values of the extension state (the rest default).
+    /// The movement attribute values and the sleeping flag of the extension state (the rest
+    /// default).
     pub(super) fn with_attributes(x: &PlayerExt) -> Glide {
         let a = &x.attributes;
         Glide {
+            sleeping: x.sleeping,
             bounciness: a.bounciness.value(),
             air_drag_modifier: a.air_drag_modifier.value() as f32,
             friction_modifier: a.friction_modifier.value() as f32,
@@ -3061,7 +3078,9 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     /// `Player.updatePlayerPose`.
     fn update_pose(&mut self) {
         let p = &self.p;
-        let desired = if p.is_swimming() {
+        let desired = if E::ON && self.x.sleeping {
+            Pose::Sleeping
+        } else if p.is_swimming() {
             Pose::Swimming
         } else if E::ON && self.x.fall_flying {
             Pose::FallFlying

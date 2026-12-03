@@ -63,6 +63,9 @@ pub struct PlayerExt {
     /// The client's riptide spin counter (`autoSpinAttackTicks`): 20 after a launch
     /// ([`riptide`](super::riptide)), counted down each tick, zeroed by a horizontal collision.
     pub auto_spin_ticks: i32,
+    /// Asleep in a bed (`isSleeping`: the server's sleeping position in our entity data): the
+    /// desired pose is `Sleeping` (`Player.getDesiredPose`). Set and cleared by the caller.
+    pub sleeping: bool,
     rocket_count: u8,
     rockets: [Rocket; MAX_ROCKETS],
     /// A movement made before the tick (the riptide lift), swept by the tick's inside-block effects.

@@ -20,6 +20,9 @@ use serde_json::{Value, json};
 pub mod pistons26;
 #[cfg(feature = "v26_1")]
 pub mod projectiles26;
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+#[macro_use]
+pub mod projectiles_legacy;
 #[cfg(any(feature = "v1_12", feature = "v1_12_2"))]
 pub mod v112;
 #[cfg(feature = "v1_16_5")]

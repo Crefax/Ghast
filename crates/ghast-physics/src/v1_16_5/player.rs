@@ -351,6 +351,40 @@ impl PlayerState {
         self.bb = box_at(self.pose, x, y, z);
     }
 
+    /// `Entity.setPose` with its `calculateDimensions`: nothing when the pose stays; a narrower
+    /// pose rebuilds the box around the position, the others from the box's minimum corner
+    /// (the position stays until the next move derives it from the box). The server's pose in
+    /// our entity data (asleep, awake) takes this path at once.
+    pub fn set_pose(&mut self, pose: Pose) {
+        if pose == self.pose {
+            return;
+        }
+        let (old_w, _) = self.pose.dimensions();
+        let (w, h) = pose.dimensions();
+        self.pose = pose;
+        if w < old_w {
+            let d = f64::from(w) / 2.0;
+            self.bb = bx(
+                self.pos[0] - d,
+                self.pos[1],
+                self.pos[2] - d,
+                self.pos[0] + d,
+                self.pos[1] + f64::from(h),
+                self.pos[2] + d,
+            );
+        } else {
+            let b = self.bb;
+            self.bb = bx(
+                b.min_x,
+                b.min_y,
+                b.min_z,
+                b.min_x + f64::from(w),
+                b.min_y + f64::from(h),
+                b.min_z + f64::from(w),
+            );
+        }
+    }
+
     /// `Entity.startRiding`'s `setPose(STANDING)`: nothing when the player already stands, else
     /// `calculateDimensions` (a narrower pose rebuilds the box around the position, the others
     /// from the box's minimum corner).
@@ -1044,6 +1078,8 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
         let glide = X::ON && self.x.ext().fall_flying;
         let wanted = if glide {
             Pose::FallFlying
+        } else if X::ON && self.x.ext().sleeping {
+            Pose::Sleeping
         } else if self.p.is_swimming() {
             Pose::Swimming
         } else if X::ON && self.x.ext().spin_attack {
@@ -1104,35 +1140,9 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
     }
 
     /// Vanilla `calculateDimensions` on a pose change.
+    #[inline]
     fn set_pose(&mut self, pose: Pose) {
-        let p = &mut *self.p;
-        if pose == p.pose {
-            return;
-        }
-        let (old_w, _) = p.pose.dimensions();
-        let (w, h) = pose.dimensions();
-        p.pose = pose;
-        if w < old_w {
-            let d = f64::from(w) / 2.0;
-            p.bb = bx(
-                p.pos[0] - d,
-                p.pos[1],
-                p.pos[2] - d,
-                p.pos[0] + d,
-                p.pos[1] + f64::from(h),
-                p.pos[2] + d,
-            );
-        } else {
-            let b = p.bb;
-            p.bb = bx(
-                b.min_x,
-                b.min_y,
-                b.min_z,
-                b.min_x + f64::from(w),
-                b.min_y + f64::from(h),
-                b.min_z + f64::from(w),
-            );
-        }
+        self.p.set_pose(pose);
     }
 
     fn is_walking(&self) -> bool {
@@ -1184,7 +1194,14 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
             p.input.jumping = true;
         }
 
-        let w = f64::from(WIDTH) * 0.35;
+        // getWidth: the pose's (0.6 except asleep)
+        let width = if X::ON && self.x.ext().sleeping {
+            Pose::Sleeping.dimensions().0
+        } else {
+            WIDTH
+        };
+        let p = &mut *self.p;
+        let w = f64::from(width) * 0.35;
         let (x, z) = (p.pos[0], p.pos[2]);
         if !p.no_clip {
             // The four probes usually test the same few columns, and the box does not move

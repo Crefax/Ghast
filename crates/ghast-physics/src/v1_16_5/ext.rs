@@ -51,6 +51,10 @@ pub struct PlayerExt {
     /// (vanilla `FALL_FLYING`), not the riptide spin's (`SPIN_ATTACK`, the same box). Kept by the
     /// tick.
     pub glide_pose: bool,
+    /// Asleep in a bed (`isSleeping`: the server's sleeping position in our entity data). The
+    /// pose is [`Pose::Sleeping`](super::Pose::Sleeping) (`updatePose`) and `pushOutOfBlocks`
+    /// probes the corners of its 0.2 wide box. Set and cleared by the caller.
+    pub sleeping: bool,
     /// The rider's jump bar counter (`ClientPlayerEntity.field_3938`): ticks the jump key has been
     /// held on a jumping mount, or −10 after a release counting back to 0.
     pub mount_jump_ticks: i32,
