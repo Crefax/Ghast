@@ -140,6 +140,9 @@ impl Sim for Sim16 {
             && t.wants(raw.id)
         {
             t.apply(raw)?;
+            if self.nonliving.is_some() {
+                self.nonliving_packet(raw)?;
+            }
         }
         if self.rec.is_some() {
             self.record_vehicle_packet(raw);
@@ -340,6 +343,7 @@ impl Sim for Sim16 {
         self.ext.riptide_ticks = 0;
         self.ext.fall_flying = false;
         self.ext.glide_pose = false;
+        self.ext.sleeping = false;
         self.glide.rockets.clear();
         self.glide.pending.clear();
         self.ride = None;
@@ -387,6 +391,13 @@ impl Sim for Sim16 {
 
     fn food(&mut self, food: i32) {
         self.player.food_level = food;
+    }
+
+    fn sign_at(&self, pos: ghast_protocol::BlockPos) -> Option<bool> {
+        // `BlockEntityType.SIGN.supports`: the standing and wall signs (`*_sign`)
+        self.world
+            .block_state(pos.x, pos.y, pos.z)
+            .map(|s| s.block().name().ends_with("_sign"))
     }
 
     fn velocity(&mut self, v: Vec3, add: bool) {
@@ -546,6 +557,17 @@ impl Sim for Sim16 {
         std::mem::take(&mut self.absorption_dirty).then_some(self.absorption)
     }
 
+    fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
+        // Tested before taking: no store on the plain tick.
+        self.sleep?;
+        let s = self.sleep.take()?;
+        if s.is_some() {
+            let [x, y, z] = self.player.pos;
+            pose.pos = Vec3::new(x, y, z);
+        }
+        Some(s)
+    }
+
     fn velocity_now(&self) -> Vec3 {
         let v = self.player.vel;
         Vec3::new(v[0], v[1], v[2])
@@ -649,6 +671,10 @@ impl Sim for Sim16 {
             });
             t
         });
+        // A new tracker starts empty: so do the simulated entities.
+        if let Some(n) = &mut self.nonliving {
+            n.clear();
+        }
         use ghast_physics::v1_16_5::MountKind;
         let (carrot, fungus) = (
             self.mounts.holds_stick(MountKind::Pig),
@@ -680,6 +706,10 @@ impl Sim for Sim16 {
                 && let Some(t) = self.entities.as_mut()
             {
                 mount_view(t, r.id, &r.mount);
+            }
+            // Each non-living entity's own client tick.
+            if self.nonliving.is_some() {
+                self.tick_nonliving();
             }
         }
         // Attached rockets make the tick slow: the common tick reads one inline flag.
@@ -792,6 +822,10 @@ impl Sim for Sim16 {
 
     fn set_entity_push(&mut self, on: bool) {
         self.entity_push = on;
+    }
+
+    fn set_entity_physics(&mut self, on: bool) {
+        self.set_nonliving(on);
     }
 
     fn predict_air(&mut self, x: i32, y: i32, z: i32) {

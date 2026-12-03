@@ -157,6 +157,12 @@ impl ClientVersion for V1_12_2 {
         }
         // Tab-completion answers only follow our own requests.
         f.insert(cb::id::TAB_COMPLETE);
+        // The sign editor opens after our own sign placement (rare).
+        f.insert(cb::id::OPEN_SIGN_ENTITY);
+        // Sleeping: the bed packet (rare) and the wake-up animation (arm swings are skipped
+        // after reading the entity id and the animation byte).
+        f.insert(cb::id::BED);
+        f.insert(cb::id::ANIMATION);
         if interests.contains(Interests::HUD) {
             f.insert(cb::id::BOSS_BAR);
             f.insert(cb::id::TITLE);
@@ -383,14 +389,32 @@ impl ClientVersion for V1_12_2 {
                     None => return Ok(None),
                 }
             }
-            // onPlayerListHeader: the formatted string is never empty (a reset code per part).
+            // onPlayerListHeader: an empty formatted string is no header (1.12's
+            // `asFormattedString` writes a part's style and reset code only when its text is not
+            // empty, so it is empty exactly when the text is).
             cb::id::PLAYERLIST_HEADER => {
                 let p: cb::PlayerlistHeader = raw.decode_as()?;
+                let part = |j| Some(crate::hud::Text::from_json(j)).filter(|t| !t.is_empty());
                 Inbound::TabList {
-                    header: Some(crate::hud::Text::from_json(p.header)),
-                    footer: Some(crate::hud::Text::from_json(p.footer)),
+                    header: part(p.header),
+                    footer: part(p.footer),
                 }
             }
+            cb::id::BED => {
+                let p: cb::Bed = raw.decode_as()?;
+                Inbound::UseBed {
+                    entity_id: p.entity_id,
+                    bed: p.location,
+                }
+            }
+            cb::id::ANIMATION => match super::legacy_wake_up(raw)? {
+                Some(id) => Inbound::WakeUp(id),
+                None => return Ok(None),
+            },
+            cb::id::OPEN_SIGN_ENTITY => Inbound::OpenSign(crate::sign::SignEditor::new(
+                raw.decode_as::<cb::OpenSignEntity>()?.location,
+                true,
+            )),
             cb::id::TAB_COMPLETE => {
                 let p: cb::TabComplete = raw.decode_as()?;
                 Inbound::TabComplete(crate::hud::TabCompleteResponse::new(
@@ -531,6 +555,7 @@ impl ClientVersion for V1_12_2 {
                     EntityAction::StopSprinting => sb::EntityActionActionId::STOP_SPRINTING,
                     EntityAction::StartFallFlying => sb::EntityActionActionId::START_FALL_FLYING,
                     EntityAction::StopRidingJump => sb::EntityActionActionId::STOP_RIDING_JUMP,
+                    EntityAction::LeaveBed => sb::EntityActionActionId::STOP_SLEEPING,
                 };
                 enc.write_packet(&sb::EntityAction {
                     entity_id: *entity_id,
@@ -558,6 +583,29 @@ impl ClientVersion for V1_12_2 {
                 text: ByteString::from(text.as_str()),
                 assume_command: *assume_command,
                 looked_at_block: *block,
+            }),
+            Outbound::EditBook(b) => {
+                // BookEditScreen.finalizeBook: the held stack as written by writeItemStack
+                let mut data = BytesMut::new();
+                ghast_protocol::Encode::encode(
+                    &ghast_inventory::to_legacy_slot(b.stack.as_ref()),
+                    &mut data,
+                )?;
+                enc.write_packet(&sb::CustomPayload {
+                    channel: ByteString::from_static(if b.title.is_some() {
+                        "MC|BSign"
+                    } else {
+                        "MC|BEdit"
+                    }),
+                    data: data.freeze(),
+                })
+            }
+            Outbound::UpdateSign { pos, lines, .. } => enc.write_packet(&sb::UpdateSign {
+                location: *pos,
+                text1: ByteString::from(lines[0].as_str()),
+                text2: ByteString::from(lines[1].as_str()),
+                text3: ByteString::from(lines[2].as_str()),
+                text4: ByteString::from(lines[3].as_str()),
             }),
             Outbound::Respawn => enc.write_packet(&sb::ClientCommand {
                 action_id: sb::ClientCommandActionId::PERFORM_RESPAWN,

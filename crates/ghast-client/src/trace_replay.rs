@@ -466,6 +466,7 @@ fn engine_text(o: &Outbound) -> Option<String> {
                 A::StopSprinting => "STOP_SPRINTING",
                 A::StartFallFlying => "START_FALL_FLYING",
                 A::StopRidingJump => "STOP_RIDING_JUMP",
+                A::LeaveBed => "STOP_SLEEPING",
             };
             format!("C0B {a}")
         }

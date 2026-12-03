@@ -155,6 +155,8 @@ impl ClientVersion for V1_16_5 {
         }
         // Tab-completion answers only follow our own requests.
         f.insert(cb::id::TAB_COMPLETE);
+        // The sign editor opens after our own sign placement (rare).
+        f.insert(cb::id::OPEN_SIGN_ENTITY);
         if interests.contains(Interests::HUD) {
             f.insert(cb::id::BOSS_BAR);
             f.insert(cb::id::TITLE);
@@ -395,6 +397,10 @@ impl ClientVersion for V1_16_5 {
                     footer: part(p.footer),
                 }
             }
+            cb::id::OPEN_SIGN_ENTITY => Inbound::OpenSign(crate::sign::SignEditor::new(
+                raw.decode_as::<cb::OpenSignEntity>()?.location,
+                true,
+            )),
             cb::id::TAB_COMPLETE => {
                 let p: cb::TabComplete = raw.decode_as()?;
                 Inbound::TabComplete(crate::hud::TabCompleteResponse::new(
@@ -534,6 +540,7 @@ impl ClientVersion for V1_16_5 {
                     EntityAction::StopSprinting => sb::EntityActionActionId::STOP_SPRINTING,
                     EntityAction::StartFallFlying => sb::EntityActionActionId::START_FALL_FLYING,
                     EntityAction::StopRidingJump => sb::EntityActionActionId::STOP_RIDING_JUMP,
+                    EntityAction::LeaveBed => sb::EntityActionActionId::STOP_SLEEPING,
                 };
                 enc.write_packet(&sb::EntityAction {
                     entity_id: *entity_id,
@@ -555,6 +562,19 @@ impl ClientVersion for V1_16_5 {
             Outbound::TabComplete { id, text, .. } => enc.write_packet(&sb::TabComplete {
                 transaction_id: *id,
                 text: ByteString::from(text.as_str()),
+            }),
+            Outbound::EditBook(b) => enc.write_packet(&sb::EditBook {
+                // BookUpdateC2SPacket(stack, signing, slot)
+                new_book: ghast_inventory::to_modern_slot(b.stack.as_ref()),
+                signing: b.title.is_some(),
+                hand: b.slot,
+            }),
+            Outbound::UpdateSign { pos, lines, .. } => enc.write_packet(&sb::UpdateSign {
+                location: *pos,
+                text1: ByteString::from(lines[0].as_str()),
+                text2: ByteString::from(lines[1].as_str()),
+                text3: ByteString::from(lines[2].as_str()),
+                text4: ByteString::from(lines[3].as_str()),
             }),
             Outbound::Respawn => enc.write_packet(&sb::ClientCommand {
                 action_id: sb::ClientCommandActionId::PERFORM_RESPAWN,

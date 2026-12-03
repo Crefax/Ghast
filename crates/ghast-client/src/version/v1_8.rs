@@ -132,6 +132,12 @@ impl ClientVersion for V1_8 {
         }
         // Tab-completion answers only follow our own requests.
         f.insert(cb::id::TAB_COMPLETE);
+        // The sign editor opens after our own sign placement (rare).
+        f.insert(cb::id::OPEN_SIGN_ENTITY);
+        // Sleeping: the bed packet (rare) and the wake-up animation (arm swings are skipped
+        // after reading the entity id and the animation byte).
+        f.insert(cb::id::BED);
+        f.insert(cb::id::ANIMATION);
         if interests.contains(Interests::HUD) {
             f.insert(cb::id::TITLE);
             f.insert(cb::id::PLAYERLIST_HEADER);
@@ -341,6 +347,21 @@ impl ClientVersion for V1_8 {
                     footer: Some(crate::hud::Text::from_json(p.footer)),
                 }
             }
+            cb::id::BED => {
+                let p: cb::Bed = raw.decode_as()?;
+                Inbound::UseBed {
+                    entity_id: p.entity_id,
+                    bed: p.location,
+                }
+            }
+            cb::id::ANIMATION => match super::legacy_wake_up(raw)? {
+                Some(id) => Inbound::WakeUp(id),
+                None => return Ok(None),
+            },
+            cb::id::OPEN_SIGN_ENTITY => Inbound::OpenSign(crate::sign::SignEditor::new(
+                raw.decode_as::<cb::OpenSignEntity>()?.location,
+                true,
+            )),
             cb::id::TAB_COMPLETE => {
                 let p: cb::TabComplete = raw.decode_as()?;
                 Inbound::TabComplete(crate::hud::TabCompleteResponse::new(
@@ -468,6 +489,7 @@ impl ClientVersion for V1_8 {
                     EntityAction::StopSneaking => sb::EntityActionActionId::STOP_SNEAKING,
                     EntityAction::StartSprinting => sb::EntityActionActionId::START_SPRINTING,
                     EntityAction::StopSprinting => sb::EntityActionActionId::STOP_SPRINTING,
+                    EntityAction::LeaveBed => sb::EntityActionActionId::STOP_SLEEPING,
                     // Only the 26.1 elytra start sends it; 1.8 has no stop of a riding jump.
                     EntityAction::StartFallFlying | EntityAction::StopRidingJump => return Ok(()),
                 };
@@ -492,6 +514,33 @@ impl ClientVersion for V1_8 {
                 text: ByteString::from(text.as_str()),
                 block: *block,
             }),
+            Outbound::EditBook(b) => {
+                // BookEditScreen.finalizeBook: the held stack as written by writeItemStack
+                let mut data = BytesMut::new();
+                ghast_protocol::Encode::encode(
+                    &ghast_inventory::to_legacy_slot(b.stack.as_ref()),
+                    &mut data,
+                )?;
+                enc.write_packet(&sb::CustomPayload {
+                    channel: ByteString::from_static(if b.title.is_some() {
+                        "MC|BSign"
+                    } else {
+                        "MC|BEdit"
+                    }),
+                    data: data.freeze(),
+                })
+            }
+            Outbound::UpdateSign { pos, lines, .. } => {
+                // `UpdateSignC2SPacket.write`: each line as `Text.Serializer.serialize`.
+                let j = |i: usize| ByteString::from(crate::sign::legacy_json_line(&lines[i]));
+                enc.write_packet(&sb::UpdateSign {
+                    location: *pos,
+                    text1: j(0),
+                    text2: j(1),
+                    text3: j(2),
+                    text4: j(3),
+                })
+            }
             Outbound::Respawn => enc.write_packet(&sb::ClientCommand {
                 payload: sb::ClientCommandPayload::PERFORM_RESPAWN,
             }),

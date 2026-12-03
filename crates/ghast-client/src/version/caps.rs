@@ -237,6 +237,12 @@ pub struct Capabilities {
     pub sends_punch: bool,
     /// The server can show boss bars (1.9+ `boss_bar`; [`crate::hud::Hud::boss_bars`]).
     pub boss_bars: bool,
+    /// How the sign editor opens, closes and sends its lines ([`crate::sign`]).
+    pub sign_editor: crate::sign::SignRules,
+    /// What the book screen sends and changes in the held stack ([`crate::book`]).
+    pub book: crate::book::BookRules,
+    /// 1.13+ `LivingEntity.tick`: a sleeping player's pitch is set to 0 every tick.
+    pub sleep_levels_pitch: bool,
 }
 
 const fn f(v: f32) -> f64 {
@@ -311,6 +317,9 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     creative_attack_dig_delay: false,
     sends_punch: false,
     boss_bars: false,
+    sign_editor: crate::sign::SignRules::Legacy { json: true },
+    book: crate::book::BookRules::Legacy18,
+    sleep_levels_pitch: false,
 };
 
 /// 1.12.2 (protocol 340).
@@ -329,6 +338,8 @@ pub(crate) const V1_12_2: Capabilities = Capabilities {
     cooldown_reset: CooldownReset::ItemAndDamage,
     pick_head_yaw: false,
     boss_bars: true,
+    sign_editor: crate::sign::SignRules::Legacy { json: false },
+    book: crate::book::BookRules::Legacy112,
     ..V1_8_9
 };
 
@@ -349,6 +360,9 @@ pub(crate) const V1_16_5: Capabilities = Capabilities {
     use_stop: UseStop::HeldItemChanged,
     cooldown_reset: CooldownReset::Item,
     pick_head_yaw: false,
+    sign_editor: crate::sign::SignRules::FirstTickCheck,
+    book: crate::book::BookRules::Stack116,
+    sleep_levels_pitch: true,
     ..V1_12_2
 };
 
@@ -380,6 +394,8 @@ pub(crate) const V26_1: Capabilities = Capabilities {
     use_stop: UseStop::AtSelect,
     // 26.x picks with `pick_item_from_block` / `_entity` (not modelled)
     legacy_pick_block: false,
+    sign_editor: crate::sign::SignRules::Sided,
+    book: crate::book::BookRules::Pages,
     ..V1_16_5
 };
 

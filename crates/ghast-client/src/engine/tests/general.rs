@@ -145,6 +145,8 @@ pub(super) fn names(out: &mut Vec<Outbound>) -> Vec<&'static str> {
             Outbound::CustomClickAction { .. } => "custom_click_action",
             Outbound::DialogCommand(_) => "chat_command",
             Outbound::TabComplete { .. } => "tab_complete",
+            Outbound::UpdateSign { .. } => "update_sign",
+            Outbound::EditBook(_) => "edit_book",
             Outbound::Raw(_) => "raw",
         })
         .collect();

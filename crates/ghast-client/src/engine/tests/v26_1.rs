@@ -36,3 +36,7 @@ mod held_dig;
 #[allow(clippy::duplicate_mod)]
 #[path = "modern_clicks.rs"]
 mod entity_clicks;
+
+#[allow(clippy::duplicate_mod)]
+#[path = "modern_nonliving.rs"]
+mod nonliving;

@@ -191,6 +191,16 @@ pub(crate) struct Core {
     entity_push_sim: bool,
     /// The dialog open now (26.1+ `show_dialog`).
     dialog: Option<Arc<crate::dialog::Dialog>>,
+    /// The sign editor open now (`open_sign_entity`).
+    sign: Option<crate::sign::OpenSign>,
+    /// The bed the player sleeps in (`PlayerEntity.isSleeping`).
+    sleeping: Option<ghast_protocol::BlockPos>,
+    /// `PlayerEntity.sleepTimer` / `Player.sleepCounter` (0 – 100 while asleep).
+    sleep_ticks: u8,
+    /// A sign editor is open, the player sleeps or is dead (`sign` or `sleeping` is set, or
+    /// `dead`; [`Core::update_rare`]): the one flag the tick tests for all three, so a living
+    /// bot that does none of them pays one branch where it would test each.
+    rare: bool,
     /// The keys held in the first movement step of the own inventory screen opened last
     /// ([`Capabilities::own_inventory_passes_keys`]; still released until let go once).
     screen_keys: Option<Controls>,
@@ -316,6 +326,10 @@ impl Core {
             entity_push,
             entity_push_sim: entity_push,
             dialog: None,
+            sign: None,
+            sleeping: None,
+            sleep_ticks: 0,
+            rare: false,
             screen_keys: None,
             dialogs_pending: Vec::new(),
             dialogs: Vec::new(),
@@ -323,6 +337,12 @@ impl Core {
             #[cfg(test)]
             forced_look: None,
         }
+    }
+
+    /// Recomputes [`Core::rare`] after `sign`, `sleeping` or `dead` changed.
+    #[inline]
+    pub(super) fn update_rare(&mut self) {
+        self.rare = self.sign.is_some() || self.sleeping.is_some() || self.dead;
     }
 
     /// A new client player entity (join, respawn): `lastReported*` zero, nothing held down,
@@ -336,6 +356,7 @@ impl Core {
         self.aimed = false;
         self.open_window = 0;
         self.dead = false;
+        self.update_rare();
         self.hands.reset();
         self.buttons = Buttons::default();
         self.effects.clear();
@@ -658,6 +679,36 @@ mod tests_entities;
 ))]
 #[path = "tests/hud.rs"]
 mod tests_hud;
+
+/// The sign editor (and the other screens of the sign / book / bed wave) on every version
+/// (`tests/screens.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2"
+))]
+#[path = "tests/screens.rs"]
+mod tests_screens;
+/// The sleep goldens through the engine (`tests/sleep.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3"
+))]
+#[path = "tests/sleep.rs"]
+mod tests_sleep;
+
+/// The legacy non-living entity physics goldens through the sim (`tests/nonliving_legacy.rs`).
+#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[path = "tests/nonliving_legacy.rs"]
+mod tests_nonliving_legacy;
 
 /// The player's own effects, absorption, spawn point, hurts and death (`tests/self.rs`).
 #[cfg(all(

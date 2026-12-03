@@ -514,7 +514,8 @@ fn action_bar_on_every_version() {
     }
 }
 
-/// Header and footer: 1.8 / 1.12 keep an empty one, 1.16.5 / 26.x drop it.
+/// Header and footer: 1.8 keeps an empty one, 1.12 / 1.16.5 / 26.x drop it (the oracle's
+/// `hud.jsonl.gz` has the real clients doing so).
 #[test]
 fn tab_list_header_footer() {
     for v in VERSIONS {
@@ -524,8 +525,7 @@ fn tab_list_header_footer() {
         assert_eq!(ev, vec![HudEvent::TabList], "{v:?}");
         let h = h.unwrap();
         assert_eq!(text(h.header()), Some(t("Welcome")), "{v:?}");
-        let legacy = matches!(v, GameVersion::V1_8_9 | GameVersion::V1_12_2);
-        assert_eq!(h.footer().is_some(), legacy, "{v:?}");
+        assert_eq!(h.footer().is_some(), v == GameVersion::V1_8_9, "{v:?}");
     }
 }
 
@@ -744,5 +744,278 @@ fn reconfiguration_resets_the_hud() {
         assert!(h.boss_bars().is_empty() && h.header().is_none() && h.title().is_none());
         assert_eq!(h.title_times(), TitleTimes::DEFAULT);
         assert!(h.action_bar().is_some());
+    }
+}
+
+// ---- the oracle golden (`tests/golden/<version>/hud.jsonl.gz`) ----------------------------------
+
+/// The clientbound packet id of a golden packet kind on `v`.
+fn golden_packet_id(v: GameVersion, kind: &str) -> i32 {
+    macro_rules! legacy {
+        ($m:ident, $boss:expr) => {{
+            use ghast_protocol::$m::play::clientbound::id;
+            match kind {
+                "title" => id::TITLE,
+                "chat" => id::CHAT,
+                "playerlist_header" => id::PLAYERLIST_HEADER,
+                "boss_bar" => $boss,
+                _ => panic!("{v:?}: golden packet {kind}"),
+            }
+        }};
+    }
+    macro_rules! modern {
+        ($m:ident) => {{
+            use ghast_protocol::$m::play::clientbound::id;
+            match kind {
+                "set_title_text" => id::SET_TITLE_TEXT,
+                "set_title_subtitle" => id::SET_TITLE_SUBTITLE,
+                "set_title_time" => id::SET_TITLE_TIME,
+                "clear_titles" => id::CLEAR_TITLES,
+                "action_bar" => id::ACTION_BAR,
+                "system_chat" => id::SYSTEM_CHAT,
+                "playerlist_header" => id::PLAYERLIST_HEADER,
+                "boss_bar" => id::BOSS_BAR,
+                _ => panic!("{v:?}: golden packet {kind}"),
+            }
+        }};
+    }
+    match v {
+        GameVersion::V1_8_9 => legacy!(v1_8, panic!("1.8.9 has no boss bars")),
+        GameVersion::V1_12_2 => {
+            legacy!(
+                v1_12_2,
+                ghast_protocol::v1_12_2::play::clientbound::id::BOSS_BAR
+            )
+        }
+        GameVersion::V1_16_5 => {
+            legacy!(
+                v1_16_5,
+                ghast_protocol::v1_16_5::play::clientbound::id::BOSS_BAR
+            )
+        }
+        GameVersion::V26_1 => modern!(v26_1),
+        #[cfg(feature = "v26_3")]
+        GameVersion::V26_3 => modern!(v26_3),
+        _ => modern!(v26_2),
+    }
+}
+
+fn hex_bytes(s: &str) -> Vec<u8> {
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).unwrap())
+        .collect()
+}
+
+/// The HUD state of a tick as the golden has it (texts plain; the action bar's text only
+/// while it shows, as the client keeps the last one).
+fn golden_state(h: &crate::hud::Hud) -> serde_json::Value {
+    let s = |t: Option<&Text>| t.map(Text::plain).unwrap_or_default();
+    let o = |t: Option<&Text>| t.map(Text::plain);
+    let times = h.title_times();
+    let bars: Vec<serde_json::Value> = h
+        .boss_bars()
+        .iter()
+        .map(|b| {
+            serde_json::json!([
+                b.id.to_string(),
+                b.title.plain(),
+                b.progress.to_bits(),
+                format!("{:?}", b.color),
+                format!("{:?}", b.style),
+                u8::from(b.darken_screen)
+                    | u8::from(b.play_music) << 1
+                    | u8::from(b.create_fog) << 2
+            ])
+        })
+        .collect();
+    serde_json::json!({
+        "title": s(h.title_text()),
+        "subtitle": s(h.subtitle_text()),
+        "title_ticks": h.title_ticks(),
+        "times": [times.fade_in, times.stay, times.fade_out],
+        "bar": s(h.action_bar()),
+        "bar_ticks": h.action_bar_ticks(),
+        "header": o(h.header()),
+        "footer": o(h.footer()),
+        "bosses": bars,
+    })
+}
+
+/// The golden's state in the form of [`golden_state`].
+fn golden_expected(g: &serde_json::Value) -> serde_json::Value {
+    let mut g = g.clone();
+    if g["bar_ticks"].as_i64() == Some(0) {
+        g["bar"] = serde_json::json!("");
+    }
+    let bosses: Vec<serde_json::Value> = g["bosses"]
+        .as_array()
+        .map(|a| {
+            a.iter()
+                .map(|b| {
+                    let color = BossBarColor::from_wire(b["color"].as_i64().unwrap() as i32);
+                    let style = BossBarStyle::from_wire(b["style"].as_i64().unwrap() as i32);
+                    let progress = u32::from_str_radix(b["progress"][1].as_str().unwrap(), 16);
+                    serde_json::json!([
+                        b["id"],
+                        b["name"],
+                        progress.unwrap(),
+                        format!("{:?}", color.unwrap()),
+                        format!("{:?}", style.unwrap()),
+                        b["flags"]
+                    ])
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    g["bosses"] = serde_json::json!(bosses);
+    g
+}
+
+/// Replays `tests/golden/<version>/hud.jsonl.gz` through the engine: each tick's packet bytes
+/// (decoded by the version's wire layer, through the HUD filter), one engine tick, then the HUD
+/// as the behaviour sees it against the real client's. Returns (cases, ticks, diffs).
+fn replay_hud_golden(v: GameVersion) -> (usize, usize, Vec<String>) {
+    use std::io::BufRead;
+    let path = format!(
+        "{}/../../tests/golden/{}/hud.jsonl.gz",
+        env!("CARGO_MANIFEST_DIR"),
+        v.name()
+    );
+    let f = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let (mut cases, mut ticks, mut diffs) = (0, 0, Vec::new());
+    let mut e = None;
+    let mut name = String::new();
+    for l in std::io::BufReader::new(flate2::read::GzDecoder::new(f)).lines() {
+        let g: serde_json::Value = serde_json::from_str(&l.unwrap()).unwrap();
+        if g["type"] == "case" {
+            name = g["name"].as_str().unwrap().to_owned();
+            e = Some(hud_engine(v));
+            cases += 1;
+            continue;
+        }
+        let e = e.as_mut().unwrap();
+        for p in g["packets"].as_array().unwrap() {
+            let raw = RawPacket {
+                id: golden_packet_id(v, p["p"].as_str().unwrap()),
+                body: bytes::Bytes::from(hex_bytes(p["hex"].as_str().unwrap())),
+            };
+            assert!(passes(v, &raw, Interests::HUD), "{v:?}: {p} filtered");
+            feed_raw(e, &raw);
+        }
+        let h = tick(e).3.expect("the HUD is tracked");
+        ticks += 1;
+        let (ours, want) = (golden_state(&h), golden_expected(&g["hud"]));
+        if ours != want && diffs.len() < 20 {
+            diffs.push(format!("{v:?} {name} t{}: ours {ours} want {want}", g["t"]));
+        }
+    }
+    (cases, ticks, diffs)
+}
+
+fn check_hud_golden(v: GameVersion) {
+    let (cases, ticks, diffs) = replay_hud_golden(v);
+    assert!(diffs.is_empty(), "{}", diffs.join("\n"));
+    assert!(
+        cases >= 6 && ticks > 1000,
+        "{v:?}: {cases} cases, {ticks} ticks"
+    );
+    println!("{v:?}: {cases} cases, {ticks} ticks, 0 diffs");
+}
+
+/// The HUD golden of the real 1.8.9 client: 0 diffs.
+#[test]
+fn hud_matches_the_oracle_1_8_9() {
+    check_hud_golden(GameVersion::V1_8_9);
+}
+
+/// The HUD golden of the real 1.12.2 client: 0 diffs.
+#[test]
+fn hud_matches_the_oracle_1_12_2() {
+    check_hud_golden(GameVersion::V1_12_2);
+}
+
+/// The HUD golden of the real 1.16.5 client: 0 diffs.
+#[test]
+fn hud_matches_the_oracle_1_16_5() {
+    check_hud_golden(GameVersion::V1_16_5);
+}
+
+/// The HUD golden of the real 26.1 client: 0 diffs.
+#[test]
+fn hud_matches_the_oracle_26_1() {
+    check_hud_golden(GameVersion::V26_1);
+}
+
+/// The HUD golden of the real 26.2 client: 0 diffs.
+#[test]
+fn hud_matches_the_oracle_26_2() {
+    check_hud_golden(GameVersion::V26_2);
+}
+
+/// The HUD golden of the real 26.3 client: 0 diffs.
+#[cfg(feature = "v26_3")]
+#[test]
+fn hud_matches_the_oracle_26_3() {
+    check_hud_golden(GameVersion::V26_3);
+}
+
+/// 1.8: command feedback as a 1.8 server sends it (`CommandHandler` failure: a red
+/// `ChatComponentTranslation` with its arguments, serialised by Gson with its HTML escapes; a
+/// success; a plain system line; player chat; the action bar) reaches the behaviour as chat,
+/// with `Interests::CHAT` alone and with the HUD too (the action bar then only as HUD).
+#[test]
+fn legacy_command_feedback_reaches_chat() {
+    // `blockdata 2 4 0 {}` on an unchanged sign: commands.blockdata.failed with the NBT
+    let nbt = r#"{x:2,Text4:\"{\\\"extra\\\":[\\\"line \\u003c4\\u003e\\\"],\\\"text\\\":\\\"\\\"}\",y:4,Text3:\"\\\"\\\"\",z:0,id:\"Sign\"}"#;
+    let failed =
+        format!(r#"{{"translate":"commands.blockdata.failed","with":["{nbt}"],"color":"red"}}"#);
+    let lines: [(String, i8); 5] = [
+        (failed, 1),
+        (
+            r#"{"translate":"commands.testfor.success","with":["GhastBot9"]}"#.to_owned(),
+            1,
+        ),
+        (r#"{"text":"Hello","color":"red"}"#.to_owned(), 1),
+        (
+            r#"{"translate":"chat.type.text","with":[{"text":"Bob"},"hi <3"]}"#.to_owned(),
+            0,
+        ),
+        (r#"{"text":"over the hotbar"}"#.to_owned(), 2),
+    ];
+    for hud in [false, true] {
+        let mut e = engine(GameVersion::V1_8_9);
+        join(&mut e);
+        e.note_inbound(Instant::now());
+        let interests = if hud {
+            e.track_hud(true, true);
+            Interests::CHAT | Interests::HUD
+        } else {
+            Interests::CHAT
+        };
+        for (json, position) in &lines {
+            let raw = RawPacket::from_packet(&ghast_protocol::v1_8::play::clientbound::Chat {
+                message: ByteString::from(json.clone()),
+                position: *position,
+            })
+            .unwrap();
+            assert!(passes(GameVersion::V1_8_9, &raw, interests));
+            feed_raw(&mut e, &raw);
+        }
+        let (_, _, chat, h) = tick(&mut e);
+        assert_eq!(chat.len(), 5, "hud {hud}: {chat:?}");
+        // the argument as the server's console prints it (the sign's stored JSON keeps its own
+        // `<` escapes)
+        let want = r#"commands.blockdata.failed {x:2,Text4:"{\"extra\":[\"line LT4GT\"],\"text\":\"\"}",y:4,Text3:"\"\"",z:0,id:"Sign"}"#
+            .replace("LT", &format!("\\u{:04x}", 0x3c))
+            .replace("GT", &format!("\\u{:04x}", 0x3e));
+        assert_eq!(chat[0], want);
+        assert_eq!(chat[3], "chat.type.text Bob hi <3");
+        assert_eq!(chat[1], "commands.testfor.success GhastBot9");
+        assert_eq!(chat[2], "Hello");
+        assert_eq!(chat[4], "over the hotbar");
+        if hud {
+            assert_eq!(text(h.unwrap().action_bar()), Some(t("over the hotbar")));
+        }
     }
 }

@@ -1218,6 +1218,9 @@ where
         self.engine
             .sim
             .set_entities(entity_config(interests, V::GAME.caps()));
+        self.engine
+            .sim
+            .set_entity_physics(interests.contains(Interests::ENTITY_PHYSICS));
         let mut filter: PacketFilter = V::play_filter(interests);
         for id in self.engine.sim.entity_packet_ids() {
             filter.insert(id);

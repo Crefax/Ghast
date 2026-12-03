@@ -45,6 +45,9 @@ pub(super) const MAX_PENDING_DIALOGS: usize = 64;
 pub(super) const MAX_PENDING_HUD: usize = 256;
 /// Most tab-completion answers kept between two behaviour ticks.
 pub(super) const MAX_PENDING_TABS: usize = 64;
+/// Most sign editor events kept between two behaviour ticks (the open editor is always
+/// current).
+pub(super) const MAX_PENDING_SIGNS: usize = 16;
 
 /// What happened since the behaviour's previous tick.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -182,6 +185,20 @@ impl TickEvents {
     pub fn tab_completions(&self) -> &[crate::hud::TabCompletion] {
         &self.more.tabs
     }
+
+    /// The sign editor's events, in order ([`crate::sign`]; the open editor is
+    /// [`crate::TickContext::sign_editor`]).
+    #[must_use]
+    pub fn signs(&self) -> &[crate::sign::SignEvent] {
+        &self.more.signs
+    }
+
+    /// The player fell asleep or woke up, in order ([`crate::TickContext::sleeping`] is the
+    /// state now).
+    #[must_use]
+    pub fn sleep(&self) -> &[crate::common::SleepEvent] {
+        &self.more.sleep
+    }
 }
 
 /// The rarely filled event lists of [`TickEvents`].
@@ -198,4 +215,6 @@ pub(super) struct MoreEvents {
     pub(super) hud: Vec<crate::hud::HudEvent>,
     pub(super) hud_dropped: usize,
     pub(super) tabs: Vec<crate::hud::TabCompletion>,
+    pub(super) signs: Vec<crate::sign::SignEvent>,
+    pub(super) sleep: Vec<crate::common::SleepEvent>,
 }

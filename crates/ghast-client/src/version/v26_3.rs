@@ -136,6 +136,41 @@ pub(crate) fn write_punch(
     enc.write_packet(&proto::play::serverbound::Punch {})
 }
 
+/// `ClientboundOpenSignEditorPacket(pos, SignTextSlot)`: the side as a var-int id (0 back,
+/// 1 front; an unknown id reads as back, `ByIdMap.OutOfBoundsStrategy.ZERO`).
+pub(crate) fn decode_open_sign(
+    raw: &RawPacket,
+) -> Result<crate::sign::SignEditor, ghast_protocol::DecodeError> {
+    use proto::play::clientbound as cb;
+    let p: cb::OpenSignEntity = raw.decode_as()?;
+    Ok(crate::sign::SignEditor::new(
+        p.location,
+        p.side == cb::OpenSignEntitySide::FRONT,
+    ))
+}
+
+/// `ServerboundSignUpdatePacket(pos, lines, SignTextSlot)`: the side after the lines.
+pub(crate) fn write_update_sign(
+    enc: &mut ghast_protocol::FrameEncoder,
+    pos: ghast_protocol::BlockPos,
+    front: bool,
+    lines: &[String; 4],
+) -> Result<(), ghast_protocol::EncodeError> {
+    use proto::play::serverbound as sb;
+    enc.write_packet(&sb::UpdateSign {
+        location: pos,
+        text1: ghast_protocol::types::ByteString::from(lines[0].as_str()),
+        text2: ghast_protocol::types::ByteString::from(lines[1].as_str()),
+        text3: ghast_protocol::types::ByteString::from(lines[2].as_str()),
+        text4: ghast_protocol::types::ByteString::from(lines[3].as_str()),
+        side: if front {
+            sb::UpdateSignSide::FRONT
+        } else {
+            sb::UpdateSignSide::BACK
+        },
+    })
+}
+
 /// The player-action status number (`CHANGE_DESTROY_DIRECTION` at 1, the rest shifted).
 #[inline(always)]
 pub(crate) const fn dig_status_id(s: crate::common::DigStatus) -> i32 {

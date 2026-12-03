@@ -872,6 +872,18 @@ pub enum Inbound {
     },
     /// The answer to a tab-completion request (`tab_complete` / `command_suggestions`).
     TabComplete(crate::hud::TabCompleteResponse),
+    /// The server opens the sign editor (`open_sign_entity`; see [`crate::sign`]).
+    OpenSign(crate::sign::SignEditor),
+    /// 1.8 / 1.12: an entity went to sleep in the bed at `bed` (`bed` packet; 1.13+ use the
+    /// entity data instead).
+    UseBed {
+        /// The sleeping entity.
+        entity_id: i32,
+        /// The bed (its head block).
+        bed: ghast_protocol::BlockPos,
+    },
+    /// 1.8 / 1.12: an entity woke up (`animation` 2; other animations are not decoded).
+    WakeUp(i32),
 }
 
 /// One attribute of a 1.9 – 1.16 entity properties packet: base and modifiers
@@ -888,6 +900,19 @@ pub struct AttributeUpdate {
     pub base: f64,
     /// Modifiers `(id, amount, operation)` in packet order.
     pub modifiers: Vec<(ByteString, f64, i8)>,
+}
+
+/// The player went to sleep or woke up ([`crate::TickEvents::sleep`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum SleepEvent {
+    /// The server put the player in the bed at this position (its head block): 1.8 / 1.12
+    /// `bed` packet, 1.16.5+ our sleeping position in the entity data. The client put the
+    /// player on the bed (see [`crate::TickContext::sleeping`]).
+    FellAsleep(ghast_protocol::BlockPos),
+    /// The player woke up (1.8 / 1.12 `animation` 2, 1.16.5+ the sleeping position cleared;
+    /// the server's teleport to the stand-up position follows).
+    WokeUp,
 }
 
 /// Sneak / sprint `entity_action` values.
@@ -907,6 +932,9 @@ pub enum EntityAction {
     /// The mount jump ended (`STOP_RIDING_JUMP`, 1.9+; not on the wire on 1.8). Its start
     /// carries a strength and is [`Outbound::RidingJump`].
     StopRidingJump,
+    /// Leave the bed (`STOP_SLEEPING`: the sleep screen's "Leave Bed" button,
+    /// [`crate::TickContext::leave_bed`]).
+    LeaveBed,
 }
 
 /// The one movement packet of a tick.
@@ -1409,6 +1437,19 @@ pub enum Outbound {
         /// 1.8 – 1.12.2: the block the crosshair is on (the vanilla chat screen sends it).
         block: Option<ghast_protocol::BlockPos>,
     },
+    /// The sign editor's lines (`update_sign`, [`crate::TickContext::write_sign`]): already
+    /// filtered like the vanilla screen ([`crate::sign::vanilla_line`]).
+    UpdateSign {
+        /// The sign.
+        pos: ghast_protocol::BlockPos,
+        /// 1.20+: the front side (not sent before 1.20).
+        front: bool,
+        /// The four lines.
+        lines: Box<[String; 4]>,
+    },
+    /// The book screen's Done or Sign (1.8 / 1.12 `MC|BEdit` / `MC|BSign`, 1.13+ `edit_book`;
+    /// [`crate::TickContext::edit_book`]).
+    EditBook(Box<crate::book::BookEdit>),
     /// A packet the behaviour built itself ([`crate::TickContext::send_raw`]), written as given.
     Raw(ghast_protocol::RawPacket),
 }

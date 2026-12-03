@@ -1,5 +1,6 @@
 //! [`TickContext`]'s screens: the inventory and window clicks, the special menus (anvil, loom,
-//! mount, buttons, trades), opening and closing the inventory, and the server's dialogs.
+//! mount, buttons, trades), opening and closing the inventory, the server's dialogs and the
+//! sign editor.
 
 use super::*;
 
@@ -170,6 +171,173 @@ impl TickContext<'_> {
         self.core.out.push(Outbound::Inventory(o));
         // Vanilla closeHandledScreen: the container ends on the client too.
         self.core.open_window = 0;
+        Ok(())
+    }
+
+    /// The sign editor the server has open now (`open_sign_entity`; see [`crate::sign`]).
+    /// While it is open the movement keys are released and the mouse buttons are up.
+    #[must_use]
+    pub fn sign_editor(&self) -> Option<crate::sign::SignEditor> {
+        self.core.sign.map(|s| s.editor)
+    }
+
+    /// Types up to four lines into the open sign editor and presses Done: the lines go
+    /// through the vanilla screen's character filter ([`crate::sign::vanilla_line`]; missing
+    /// lines are empty) and `update_sign` is written now, in call order with the other
+    /// actions, before this tick's movement packet. The editor closes.
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &mut ghast_client::TickContext<'_>) {
+    /// if ctx.sign_editor().is_some() {
+    ///     let _ = ctx.write_sign(&["Hello", "from", "ghast"]);
+    /// }
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    /// [`crate::sign::SignError::NotOpen`] without an open editor,
+    /// [`crate::sign::SignError::TooManyLines`] for more than four lines (nothing is sent).
+    pub fn write_sign(&mut self, lines: &[&str]) -> Result<(), crate::sign::SignError> {
+        let l = crate::sign::lines(lines)?;
+        let s = self
+            .core
+            .sign
+            .take()
+            .ok_or(crate::sign::SignError::NotOpen)?;
+        self.core.rare = self.core.sleeping.is_some();
+        self.core.out.push(Outbound::UpdateSign {
+            pos: s.editor.pos,
+            front: s.editor.front,
+            lines: l,
+        });
+        Ok(())
+    }
+
+    /// Closes the open sign editor without typing (Done or Escape): vanilla sends the text the
+    /// screen started with; ghast sends four empty lines (see [`crate::sign`]: it does not
+    /// keep sign text), written now.
+    ///
+    /// # Errors
+    /// [`crate::sign::SignError::NotOpen`] without an open editor.
+    pub fn close_sign(&mut self) -> Result<(), crate::sign::SignError> {
+        self.write_sign(&[])
+    }
+
+    /// The bed the player sleeps in (its head block), `None` when awake. While asleep the
+    /// sleep screen is open: the movement keys and mouse buttons do nothing, the look does not
+    /// turn (1.16.5+ also levels the pitch to 0), and the player lies on the bed
+    /// (`TickEvents::sleep` reports falling asleep and waking up).
+    #[must_use]
+    pub fn sleeping(&self) -> Option<ghast_protocol::BlockPos> {
+        self.core.sleeping
+    }
+
+    /// The sleep timer (`sleepTimer` / `sleepCounter`): ticks asleep, at most 100 (the server
+    /// skips the night once every player has slept 100 ticks).
+    #[must_use]
+    pub fn sleep_ticks(&self) -> u8 {
+        if self.core.sleeping.is_some() {
+            self.core.sleep_ticks
+        } else {
+            0
+        }
+    }
+
+    /// Presses the sleep screen's "Leave Bed" button: `entity_action` `STOP_SLEEPING`, written
+    /// now (the server wakes the player up and moves it next to the bed; the client stays
+    /// asleep until then). `false` (nothing sent) when not asleep.
+    pub fn leave_bed(&mut self) -> bool {
+        let c = &mut *self.core;
+        if c.sleeping.is_none() {
+            return false;
+        }
+        c.out.push(Outbound::EntityAction {
+            entity_id: c.entity_id,
+            action: crate::common::EntityAction::LeaveBed,
+        });
+        true
+    }
+
+    /// Edits the book and quill in the main hand (or the off hand) as the vanilla book screen
+    /// does when the pages are typed and Done is pressed (`title: None`), or Sign, the title
+    /// and Finalize (`title: Some`): the pages and title go through the screen's filter and
+    /// limits, the version's packet is written now (in call order, before this tick's
+    /// movement packet) and the held stack changes as vanilla's does. See [`crate::book`].
+    /// Vanilla opens the screen with a right click (the item use goes out first): anticheats
+    /// such as Grim flag an edit without that use, and Paper kicks edits less than 20 ticks
+    /// apart (`ghast_ext::Bot::edit_book` does the right click).
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &mut ghast_client::TickContext<'_>) {
+    /// let _ = ctx.edit_book(false, &["Page one", "Page two"], Some("My book"));
+    /// # }
+    /// ```
+    ///
+    /// # Errors
+    /// [`crate::book::BookError`]: no book and quill in that hand, too many pages, a blank
+    /// title, the off hand on 1.8.9. Nothing is sent then.
+    pub fn edit_book(
+        &mut self,
+        off_hand: bool,
+        pages: &[&str],
+        title: Option<&str>,
+    ) -> Result<(), crate::book::BookError> {
+        use crate::book::{BookEdit, BookError, BookRules};
+        let c = &mut *self.core;
+        let rules = c.opts.caps.book;
+        if off_hand && rules == BookRules::Legacy18 {
+            return Err(BookError::OffHand);
+        }
+        let (writable, written) =
+            crate::book::book_items(c.opts.caps.data).ok_or(BookError::NoBook)?;
+        let held = if off_hand {
+            c.inv.offhand()
+        } else {
+            c.inv.held()
+        }
+        .filter(|s| s.id() == writable)
+        .ok_or(BookError::NoBook)?
+        .clone();
+        let (pages, title) = crate::book::prepare(rules, pages, title)?;
+        let slot = if off_hand {
+            40
+        } else {
+            i32::from(c.inv.selected())
+        };
+        let (stack, after) = match rules {
+            BookRules::Pages => {
+                // Done updates the held book's content; Sign leaves it to the server
+                #[cfg(ghast_modern)]
+                let after = if title.is_none() {
+                    crate::book::modern_stack(&held, &pages, c.opts.caps.protocol)
+                } else {
+                    None
+                };
+                #[cfg(not(ghast_modern))]
+                let after = None;
+                (None, after)
+            }
+            _ => {
+                let s = crate::book::nbt_stack(
+                    rules,
+                    &held,
+                    &pages,
+                    title.as_deref(),
+                    &c.opts.name,
+                    written,
+                );
+                (Some(s.clone()), Some(s))
+            }
+        };
+        if let Some(s) = after {
+            c.inv.set_hand(off_hand, Some(s));
+        }
+        c.out.push(Outbound::EditBook(Box::new(BookEdit {
+            slot,
+            pages,
+            title,
+            stack,
+        })));
         Ok(())
     }
 

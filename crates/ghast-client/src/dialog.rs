@@ -61,7 +61,7 @@
 //! - **`custom_click_action`** (serverbound, both states): the id as a string, then the payload as
 //!   one network NBT tag (`TAG_End` for none) prefixed by its byte length as a VarInt (at most
 //!   65536 bytes). (minecraft-data's 3.119.0 layout, a boolean plus NBT, is not what vanilla
-//!   writes; the client writes the vanilla layout itself.)
+//!   writes; codegen patches it, so the generated packet type writes the vanilla layout.)
 //! - **Escape** works only when `can_close_with_escape` is true. It runs the dialog's cancel
 //!   action (notice: its button's action; confirmation: the `no` action; the button lists: the
 //!   `exit_action`'s action) and closes the dialog whatever `after_action` says.
@@ -945,21 +945,6 @@ fn java_order(t: Tag) -> Tag {
     }
 }
 
-/// The `custom_click_action` body: the id, then the payload tag length-prefixed.
-#[cfg_attr(not(ghast_modern), allow(dead_code))]
-pub(crate) fn custom_click_body(
-    id: &str,
-    payload: Option<&AnonNbt>,
-) -> Result<bytes::Bytes, ghast_protocol::EncodeError> {
-    use ghast_protocol::McWrite;
-    let mut b = bytes::BytesMut::new();
-    b.put_string(id)?;
-    let nbt = payload.map_or(&[0u8][..], |p| &p.as_bytes()[..]);
-    b.put_len_varint(nbt.len())?;
-    b.extend_from_slice(nbt);
-    Ok(b.freeze())
-}
-
 /// An effect's payload as wire NBT.
 pub(crate) fn payload_nbt(payload: Option<&Tag>) -> Option<AnonNbt> {
     payload.and_then(|t| AnonNbt::from_tag(t).ok())
@@ -1367,10 +1352,68 @@ mod tests {
         AnonNbt::from_bytes(bytes::Bytes::from(hex(s))).unwrap()
     }
 
+    /// The `custom_click_action` body as the client sends it: the generated packet type of the
+    /// play or the configuration state (the 26.1, 26.2 and 26.3 modules share it).
+    #[cfg(ghast_modern)]
+    fn generated_body(id: &str, payload: Option<AnonNbt>, config: bool) -> bytes::Bytes {
+        use ghast_protocol::defs::p775::{configuration, play};
+        use ghast_protocol::types::ByteString;
+        let id = ByteString::from(id);
+        if config {
+            let p = configuration::serverbound::CustomClickAction::<775> { id, nbt: payload };
+            ghast_protocol::codec::encode_to_bytes(&p).unwrap().freeze()
+        } else {
+            let p = play::serverbound::CustomClickAction::<775> { id, nbt: payload };
+            ghast_protocol::codec::encode_to_bytes(&p).unwrap().freeze()
+        }
+    }
+
+    /// The generated packet type writes exactly what the client's hand-written encoder of
+    /// 0.5.x wrote (kept here as the reference), in both states, with and without a payload,
+    /// and decodes it back.
+    #[cfg(ghast_modern)]
+    #[test]
+    fn generated_custom_click_matches_the_old_hand_written_bytes() {
+        use ghast_protocol::McWrite;
+        fn hand_written(id: &str, payload: Option<&AnonNbt>) -> Vec<u8> {
+            let mut b = bytes::BytesMut::new();
+            b.put_string(id).unwrap();
+            let nbt = payload.map_or(&[0u8][..], |p| &p.as_bytes()[..]);
+            b.put_len_varint(nbt.len()).unwrap();
+            b.extend_from_slice(nbt);
+            b.to_vec()
+        }
+        let mut big = Compound::default();
+        big.0.push(("text".into(), Tag::String("x".repeat(300))));
+        let payloads = [
+            None,
+            Some(AnonNbt::from_tag(&Tag::Compound(Compound::default())).unwrap()),
+            Some(AnonNbt::from_tag(&Tag::String("hi".into())).unwrap()),
+            // Over 127 bytes: a two-byte VarInt length.
+            Some(AnonNbt::from_tag(&Tag::Compound(big)).unwrap()),
+        ];
+        for payload in payloads {
+            let want = hand_written("ns:act", payload.as_ref());
+            for config in [false, true] {
+                let got = generated_body("ns:act", payload.clone(), config);
+                assert_eq!(want, got.to_vec(), "{payload:?} config={config}");
+                let back: ghast_protocol::defs::p775::play::serverbound::CustomClickAction<775> =
+                    ghast_protocol::codec::decode_exact(&got).unwrap();
+                assert_eq!((&*back.id, back.nbt), ("ns:act", payload.clone()));
+            }
+        }
+        // No payload: id, length 1, TAG_End.
+        assert_eq!(
+            &generated_body("a:b", None, true)[..],
+            &[3, b'a', b':', b'b', 1, 0]
+        );
+    }
+
     /// The vanilla client's answers (`tests/golden/26.2/dialog_answers.txt`, written by the
     /// vanilla 26.2 classes): decode the dialog the server sent, answer it with the same inputs,
     /// and the packet body must be byte-identical (payload compounds in Java's `HashMap` order,
     /// SNBT escaping, the slider's snapping and number text, the length-prefixed tag).
+    #[cfg(ghast_modern)]
     #[test]
     fn answers_match_the_vanilla_client() {
         let path = concat!(
@@ -1410,7 +1453,7 @@ mod tests {
                 Effect::Nothing => None,
                 Effect::Custom { id, payload } => Some((
                     "custom_click_action",
-                    custom_click_body(&id, payload_nbt(payload.as_ref()).as_ref()).unwrap(),
+                    generated_body(&id, payload_nbt(payload.as_ref()), false),
                 )),
                 Effect::Command(c) => {
                     use ghast_protocol::McWrite;

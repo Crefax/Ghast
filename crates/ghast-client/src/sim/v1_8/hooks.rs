@@ -81,6 +81,10 @@ impl Sim for Sim18 {
         {
             t.apply(raw)?;
         }
+        // After the tracker (entity data too, which a tracker without metadata skips).
+        if self.nonliving.is_some() {
+            self.nonliving_packet(raw)?;
+        }
         use ghast_protocol::v1_8::play::clientbound as cb;
         if self.entities.is_some()
             && (raw.id == cb::id::SPAWN_ENTITY_LIVING
@@ -226,6 +230,7 @@ impl Sim for Sim18 {
         self.server_flags = None;
         self.absorption_dirty |= self.absorption != 0.0;
         self.absorption = 0.0;
+        self.asleep = false;
     }
 
     fn mount_rules(&self, entity_id: i32) -> Option<ghast_inventory::MountRules> {
@@ -297,6 +302,11 @@ impl Sim for Sim18 {
         let _reply = self
             .player
             .apply_teleport([t.x, t.y, t.z], t.yaw, t.pitch, rel);
+        if self.asleep {
+            // updatePositionAndAngles with the sleeping bounds
+            let [x, y, z] = self.player.pos;
+            self.player.bb = ghast_physics::v1_8::sleeping_box_at(x, y, z);
+        }
         if let Some(r) = &mut self.rec {
             let p = &self.player;
             r.teleport(
@@ -326,6 +336,35 @@ impl Sim for Sim18 {
             r.abilities(&a);
         }
         self.player.apply_abilities(a);
+    }
+
+    fn sleep_at(&mut self, pose: &mut Pose, bed: ghast_protocol::BlockPos) {
+        // trySleep: setBounds(0.2, 0.2), the facing's offsets, updatePosition (the sleeping
+        // box), velocity zeroed
+        let meta = self
+            .world
+            .block_state(bed.x, bed.y, bed.z)
+            .filter(|s| s.block().id() == 26)
+            .map(|s| s.meta());
+        let [x, y, z] = super::legacy_bed_position(bed, meta, false);
+        self.player.pos = [x, y, z];
+        self.player.bb = ghast_physics::v1_8::sleeping_box_at(x, y, z);
+        self.player.vel = [0.0; 3];
+        self.asleep = true;
+        pose.pos = Vec3::new(x, y, z);
+    }
+
+    fn wake_up(&mut self) {
+        self.wake_up_legacy();
+    }
+
+    fn eye_height(&self) -> Option<f64> {
+        // getEyeHeight: 0.2 asleep (the sleep screen holds the sneak key: never sneaking)
+        self.asleep.then_some(f64::from(0.2f32))
+    }
+
+    fn awake_eye_height(&self) -> Option<f64> {
+        None
     }
 
     fn food(&mut self, food: i32) {
@@ -493,6 +532,14 @@ impl Sim for Sim18 {
             });
             t
         });
+        // A new tracker starts empty: so do the simulated entities.
+        if let Some(n) = &mut self.nonliving {
+            n.clear();
+        }
+    }
+
+    fn set_entity_physics(&mut self, on: bool) {
+        self.set_nonliving(on);
     }
 
     /// `World.tickEntities`: the other entities' interpolation steps (what the next tick's
@@ -503,6 +550,10 @@ impl Sim for Sim18 {
             if !self.watched.is_empty() {
                 let ridden = self.ride.as_ref().map(|r| r.id);
                 tick_watched_mounts(&mut self.watched, t, ridden);
+            }
+            // Each non-living entity's own client tick (before the block entities).
+            if self.nonliving.is_some() {
+                self.tick_nonliving();
             }
             if self.piston_phase {
                 self.tick_piston_phase(pose);
@@ -679,7 +730,11 @@ impl Sim for Sim18 {
         } else if self.pistons.is_empty()
             && (!self.pistons.head_bounds_set() || self.heads_out_of_reach())
         {
-            ghast_physics::v1_8::tick(&mut self.player, &input, &self.world, &mut self.packets);
+            if self.asleep {
+                self.step_asleep(&input);
+            } else {
+                ghast_physics::v1_8::tick(&mut self.player, &input, &self.world, &mut self.packets);
+            }
         } else {
             self.step_pistons(&input);
         }

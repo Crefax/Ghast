@@ -35,6 +35,10 @@ mod held_dig;
 #[path = "modern_clicks.rs"]
 mod entity_clicks;
 
+#[allow(clippy::duplicate_mod)]
+#[path = "modern_nonliving.rs"]
+mod nonliving;
+
 /// The idle slime and bed drops of the 26.3 lab (6 – 30 blocks, the bounce tail to its end,
 /// incl. the 20-block drop's sub-threshold landing that sends only `flying(on_ground)`) through
 /// the whole engine: every packet equals the real 26.3 client's.

@@ -26,8 +26,9 @@
 //!   `clear_titles` with `reset` clear everything and restore the defaults.
 //! - 1.8 – 1.16.5 `times` with all three negative clears the titles; 26.x ignores each
 //!   negative time but still restarts a title that is showing.
-//! - 1.8 / 1.12: a header or footer is never "empty" (the client's formatted string always
-//!   holds a reset code), 1.16.5 / 26.x drop one whose text is empty.
+//! - 1.8: a header or footer is never "empty" (the client's formatted string always holds a
+//!   reset code); 1.12 (whose formatted string skips empty parts), 1.16.5 and 26.x drop one
+//!   whose text is empty.
 //! - Boss bar flags: 1.12 reads "create fog" from the music bit, and 1.12 / 1.16.5 property
 //!   updates keep the fog flag; 26.x updates all three.
 //! - 26.x: the start of a reconfiguration resets the HUD (`Hud.onDisconnected`: boss bars,

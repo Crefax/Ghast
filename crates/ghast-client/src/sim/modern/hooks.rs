@@ -169,6 +169,9 @@ impl Sim for ModernSim {
             let world = &self.world;
             t.apply_body_in(raw.id, &raw.body, &mut |p| sleep_height(world, p))?;
         }
+        if self.nonliving.is_some() {
+            self.nonliving_packet(raw)?;
+        }
         if self.rec.is_some() {
             self.record_vehicle_packet(raw);
         }
@@ -749,6 +752,28 @@ impl Sim for ModernSim {
         std::mem::take(&mut self.absorption_dirty).then_some(self.absorption)
     }
 
+    fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
+        // Tested before taking: no store on the plain tick.
+        self.sleep?;
+        let s = self.sleep.take()?;
+        if s.is_some() {
+            let [x, y, z] = self.player.pos;
+            pose.pos = Vec3::new(x, y, z);
+        }
+        Some(s)
+    }
+
+    fn eye_height(&self) -> Option<f64> {
+        // asleep: the sleeping pose's 0.2 (the other poses: the engine's standing / crouching)
+        self.ext
+            .sleeping
+            .then(|| f64::from(self.player.dims.eye_height))
+    }
+
+    fn awake_eye_height(&self) -> Option<f64> {
+        None
+    }
+
     fn velocity_now(&self) -> Vec3 {
         let v = self.player.vel;
         Vec3::new(v[0], v[1], v[2])
@@ -872,6 +897,10 @@ impl Sim for ModernSim {
         });
         // Teams sent before tracking started are not known (all pushes then allowed).
         self.teams = self.entities.is_some().then(Box::default);
+        // A new tracker starts empty: so do the simulated entities.
+        if let Some(n) = &mut self.nonliving {
+            n.clear();
+        }
         // The tracker knows the boats from now on (it starts empty: boats spawned before are
         // known again once the server resends them).
         if self.entities.is_some() && self.vehicles.take().is_some() {
@@ -885,6 +914,7 @@ impl Sim for ModernSim {
             .map(|t| {
                 t.packet_ids()
                     .chain([super::proto::play::clientbound::id::TEAMS])
+                    .chain(self.nonliving_packet_ids().iter().copied())
                     .collect()
             })
             .unwrap_or_default()
@@ -893,6 +923,16 @@ impl Sim for ModernSim {
     fn pick_margin(&self, e: &ghast_entity::Entity) -> Option<f32> {
         let t = self.entities.as_ref()?;
         t.pickable(e).then(|| super::entity::pick_radius(e))
+    }
+
+    fn sign_at(&self, pos: ghast_protocol::BlockPos) -> Option<bool> {
+        // `SignBlockEntity` (standing, wall, hanging and wall hanging signs: `*_sign`)
+        self.state(pos.x, pos.y, pos.z)
+            .map(|s| s.block().name().ends_with("_sign"))
+    }
+
+    fn block_interaction_range(&self) -> f64 {
+        self.ranges[0].value()
     }
 
     fn level_load_start(&mut self) {
@@ -923,6 +963,10 @@ impl Sim for ModernSim {
         self.entity_push = on;
     }
 
+    fn set_entity_physics(&mut self, on: bool) {
+        self.set_nonliving(on);
+    }
+
     fn entity_event(&mut self, entity_id: i32, status: i8) {
         // 26.3 AbstractBoat.handleEntityEvent: BOAT_SINK (71) / BOAT_LAUNCH (72) move the boat
         // the client simulates (no earlier server sends these numbers).
@@ -944,19 +988,12 @@ impl Sim for ModernSim {
     fn tick_entities(&mut self, pose: &mut Pose) {
         // ClientLevel.tickEntities; a moved interpolation target must be free of blocks and
         // the border (Level.noCollision without the entity part).
-        let (world, level) = (&self.world, &self.player.level);
-        let tracking = if let Some(t) = &mut self.entities {
-            t.tick_in(
-                |e, bb| block_free(world, level, e, bb),
-                |p| sleep_height(world, p),
-            );
-            true
+        // (one test for the non-living entities' physics: their ticks wrap the trackers')
+        let tracking = if self.nonliving.is_some() {
+            self.tick_trackers_nonliving()
         } else {
-            false
+            self.tick_trackers()
         };
-        if let Some(v) = &mut self.vehicles {
-            v.tick_with(|e, bb| block_free(world, level, e, bb));
-        }
         if tracking {
             self.track_player_section();
         }
@@ -1395,5 +1432,39 @@ impl Sim for ModernSim {
         }
         push_packets(&self.packets, entity_id, out);
         sync_pose_26(pose, &self.player);
+    }
+}
+
+impl ModernSim {
+    /// `ClientLevel.tickEntities` of the trackers: the entities' interpolation step and the
+    /// vehicles; whether entities are tracked. A moved interpolation target must be free of
+    /// blocks and the border (`Level.noCollision` without the entity part).
+    #[inline(always)]
+    fn tick_trackers(&mut self) -> bool {
+        let (world, level) = (&self.world, &self.player.level);
+        let tracking = if let Some(t) = &mut self.entities {
+            t.tick_in(
+                |e, bb| block_free(world, level, e, bb),
+                |p| sleep_height(world, p),
+            );
+            true
+        } else {
+            false
+        };
+        if let Some(v) = &mut self.vehicles {
+            v.tick_with(|e, bb| block_free(world, level, e, bb));
+        }
+        tracking
+    }
+
+    /// [`ModernSim::tick_trackers`] with the non-living entities' physics
+    /// ([`crate::Interests::ENTITY_PHYSICS`]): each such entity's own tick runs after its
+    /// `commonTick` step in the trackers.
+    #[inline(never)]
+    fn tick_trackers_nonliving(&mut self) -> bool {
+        self.nonliving_before_tick();
+        let tracking = self.tick_trackers();
+        self.tick_nonliving();
+        tracking
     }
 }

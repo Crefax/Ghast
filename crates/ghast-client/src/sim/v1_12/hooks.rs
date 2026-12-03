@@ -97,6 +97,10 @@ impl Sim for Sim12 {
                 n.packet(t, raw);
             }
         }
+        // After the tracker (entity data too, which a tracker without metadata skips).
+        if self.nonliving.is_some() {
+            self.nonliving_packet(raw)?;
+        }
         if self.rec.is_some() {
             self.record_vehicle_packet(raw);
         }
@@ -284,6 +288,7 @@ impl Sim for Sim12 {
         self.leave_boat();
         self.rider_jump = ghast_physics::v1_12::RiderJump::default();
         self.ext.fall_flying = false;
+        self.ext.sleeping = false;
         self.glide.rockets.clear();
         self.glide.pending.clear();
         self.update_glide();
@@ -321,6 +326,29 @@ impl Sim for Sim12 {
             r.abilities(&a);
         }
         self.player.apply_abilities(a);
+    }
+
+    fn sleep_at(&mut self, pose: &mut Pose, bed: ghast_protocol::BlockPos) {
+        // trySleep: setBounds(0.2, 0.2) (shrinking: centred), 0.5 + facing * 0.4,
+        // updatePosition, velocity zeroed; updateSize keeps the size while asleep (the tick
+        // with the extension state)
+        let meta = self
+            .world
+            .block_state(bed.x, bed.y, bed.z)
+            .filter(|s| s.block().id() == 26)
+            .map(|s| s.meta());
+        let [x, y, z] = super::legacy_bed_position(bed, meta, true);
+        self.player.width = ghast_physics::v1_12::SLEEP_SIZE;
+        self.player.height = ghast_physics::v1_12::SLEEP_SIZE;
+        self.player.set_position(x, y, z);
+        self.player.vel = [0.0; 3];
+        self.ext.sleeping = true;
+        self.update_glide();
+        pose.pos = Vec3::new(x, y, z);
+    }
+
+    fn wake_up(&mut self) {
+        self.wake_up_legacy();
     }
 
     fn food(&mut self, food: i32) {
@@ -439,7 +467,9 @@ impl Sim for Sim12 {
         // PlayerEntity.getEyeHeight: sneaking (or 1.65 high) 1.62 - 0.08, gliding (or 0.6
         // high) 0.4.
         let p = &self.player;
-        let f: f32 = if p.sneaking() || p.height == 1.65 {
+        let f: f32 = if self.ext.sleeping {
+            0.2
+        } else if p.sneaking() || p.height == 1.65 {
             1.62 - 0.08
         } else if self.ext.fall_flying || p.height == 0.6 {
             0.4
@@ -624,13 +654,28 @@ impl Sim for Sim12 {
         // The tracker starts empty (entities spawned before are known once the server resends
         // them), and teams sent before are not known (all pushes allowed).
         self.near = self.entities.is_some().then(Box::default);
+        // A new tracker starts empty: so do the simulated entities.
+        if let Some(n) = &mut self.nonliving {
+            n.clear();
+        }
     }
 
     fn entity_packet_ids(&self) -> Vec<i32> {
         use ghast_protocol::v1_12_2::play::clientbound as cb;
+        // The simulated entities read entity data even when the tracker does not.
+        let data: &[i32] = if self.nonliving.is_some() {
+            &[cb::id::ENTITY_METADATA]
+        } else {
+            &[]
+        };
         self.entities
             .as_ref()
-            .map(|t| t.packet_ids().chain([cb::id::TEAMS]).collect())
+            .map(|t| {
+                t.packet_ids()
+                    .chain([cb::id::TEAMS])
+                    .chain(data.iter().copied())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -645,6 +690,10 @@ impl Sim for Sim12 {
         if let Some(t) = &mut self.entities {
             t.tick_client();
         }
+        // Each non-living entity's own client tick.
+        if self.nonliving.is_some() {
+            self.tick_nonliving();
+        }
         // The block entities tick last; then ClientWorld.tick advances the world time.
         if !self.pistons.is_empty() {
             self.tick_piston_phase(pose);
@@ -658,6 +707,10 @@ impl Sim for Sim12 {
 
     fn set_entity_push(&mut self, on: bool) {
         self.entity_push = on;
+    }
+
+    fn set_entity_physics(&mut self, on: bool) {
+        self.set_nonliving(on);
     }
 
     fn predict_air(&mut self, x: i32, y: i32, z: i32) {

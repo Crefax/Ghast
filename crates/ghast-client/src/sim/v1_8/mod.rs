@@ -8,6 +8,7 @@ use crate::hands::{BlockQuery, HeldItem};
 
 mod entities;
 mod hooks;
+mod nonliving;
 mod piston;
 mod vehicles;
 
@@ -61,6 +62,8 @@ pub(crate) struct Sim18 {
     absorption: f32,
     /// `absorption` changed since the engine last took it.
     absorption_dirty: bool,
+    /// Asleep in a bed: the box is the sleeping one (`PlayerEntity.inBed`).
+    asleep: bool,
     /// Blocks pistons move (the client runs the piston itself on a block-action packet).
     pistons: ghast_physics::v1_8::Pistons,
     /// World changes of the pistons, applied right away (kept to reuse the allocation).
@@ -102,6 +105,9 @@ pub(crate) struct Sim18 {
     trig: Vec<(u64, f64, f64)>,
     /// The player's horse jump bar (it outlives a ride).
     jump_bar: ghast_physics::v1_8::JumpBar,
+    /// With entity tracking and [`crate::Interests::ENTITY_PHYSICS`]: the client-side physics
+    /// of the tracked non-living entities (`None`: off, nothing runs for them).
+    nonliving: Option<Box<nonliving::NonLiving18>>,
 }
 
 /// Test hook: `Math.sin` / `Math.cos` from a table, the platform's for other arguments.
@@ -273,6 +279,42 @@ impl Sim18 {
             #[cfg(test)]
             trig: Vec::new(),
             jump_bar: ghast_physics::v1_8::JumpBar::default(),
+            asleep: false,
+            nonliving: None,
+        }
+    }
+
+    /// The tick asleep: out of line, so the plain tick stays as it was.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn step_asleep(&mut self, input: &ghast_physics::TickInput) {
+        ghast_physics::v1_8::tick_asleep(
+            &mut self.player,
+            input,
+            &self.world,
+            &ghast_physics::v1_8::Options::default(),
+            &mut self.packets,
+        );
+    }
+
+    /// Animation 2 for our entity (`PlayerEntity.awaken(false, false, false)` on the client):
+    /// `setBounds(0.6F, 1.8F)` grows the box from the sleeping box's minimum corner (the
+    /// position stays until the next move derives it from the box). The stand-up position
+    /// the client then computes next to a bed (`BedBlock.findSpawnablePos`) is not modelled:
+    /// the server's position packet that follows the wake-up replaces it.
+    pub(super) fn wake_up_legacy(&mut self) {
+        if std::mem::take(&mut self.asleep) {
+            let b = self.player.bb;
+            let (w, h) = (
+                f64::from(ghast_physics::v1_8::WIDTH),
+                f64::from(ghast_physics::v1_8::HEIGHT),
+            );
+            self.player.bb = ghast_physics::math::Aabb {
+                max_x: b.min_x + w,
+                max_y: b.min_y + h,
+                max_z: b.min_z + w,
+                ..b
+            };
         }
     }
 

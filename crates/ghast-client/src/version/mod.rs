@@ -503,6 +503,16 @@ mod sealed {
     impl Sealed for super::V26_3 {}
 }
 
+/// 1.8 / 1.12 `animation`: the entity id when the animation is the wake-up (2; the client's
+/// `onEntityAnimation` → `awaken`), `None` for the rest (arm swings, hurts, crits) without
+/// reading further.
+#[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
+pub(crate) fn legacy_wake_up(raw: &RawPacket) -> Result<Option<i32>, DecodeError> {
+    let mut r = ghast_protocol::Reader::new(&raw.body);
+    let id = r.read_varint()?;
+    Ok((r.read_u8()? == 2).then_some(id))
+}
+
 /// Truncates `s` to at most `max` UTF-16 units (Java's `String.length()`), at a character
 /// boundary.
 pub(crate) fn truncate_utf16(s: &str, max: usize) -> &str {

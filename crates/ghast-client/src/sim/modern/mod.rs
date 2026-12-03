@@ -18,14 +18,15 @@ use crate::sim::*;
 // The topic files below are children of this module, so they are mounted once per modern
 // version with it; their `super::<row item>` paths reach the row through these imports.
 use super::{
-    GAME, TEAM_LAYOUT, data, effects, entity, exact_dig, inv, inv_trident_strength, pick, pistons,
-    proto,
+    GAME, SLEEP_ON_BED_ONLY, TEAM_LAYOUT, data, effects, entity, exact_dig, inv,
+    inv_trident_strength, pick, pistons, proto,
 };
 
 mod blocks;
 mod elytra;
 mod entities;
 mod hooks;
+mod nonliving;
 mod piston;
 mod records;
 #[cfg(test)]
@@ -117,6 +118,8 @@ pub(crate) struct ModernSim {
     absorption: f32,
     /// `absorption` changed since the engine last took it.
     absorption_dirty: bool,
+    /// Our sleeping position changed in the entity data (`take_sleep`).
+    sleep: Option<Option<ghast_protocol::BlockPos>>,
     /// Blocks pistons move (the client runs the piston itself on a block-event packet).
     pistons: super::pistons::Pistons,
     /// World changes of the pistons, applied right away (kept to reuse the allocation).
@@ -140,6 +143,9 @@ pub(crate) struct ModernSim {
     section_moves: Vec<SectionMove>,
     /// The counter of [`ModernSim::section_moves`] entries.
     section_moves_n: u64,
+    /// With entity tracking and [`crate::Interests::ENTITY_PHYSICS`]: the client-side physics
+    /// of the tracked non-living entities (`None`: off, nothing runs for them).
+    nonliving: Option<Box<nonliving::NonLiving>>,
 }
 
 /// An entity a piston moved into another entity section: its id, the section
@@ -697,7 +703,7 @@ use super::meta::{
     BOOST_TIME as DATA_BOOST_TIME, CAMEL_DASH as DATA_CAMEL_DASH,
     CAMEL_LAST_POSE as DATA_CAMEL_LAST_POSE, LIVING_FLAGS as DATA_LIVING_FLAGS,
     MOUNT_FLAGS as DATA_MOUNT_FLAGS, PLAYER_MAIN_HAND as DATA_PLAYER_MAIN_HAND, POSE as DATA_POSE,
-    SHARED_FLAGS as DATA_SHARED_FLAGS,
+    SHARED_FLAGS as DATA_SHARED_FLAGS, SLEEPING_POS as DATA_SLEEPING_POS,
 };
 use super::meta::{NAUTILUS_DASH as DATA_NAUTILUS_DASH, STAYS_STILL as DATA_STAYS_STILL};
 /// Rockets spawned near us that may still get attached (a bound against a flood of rockets).
@@ -770,6 +776,7 @@ impl ModernSim {
             || x.rocket_count() > 0
             || x.spin_attack
             || x.auto_spin_ticks > 0
+            || x.sleeping
             || self.movement_attributes
     }
 
@@ -812,6 +819,7 @@ impl ModernSim {
             server_flags: None,
             absorption: 0.0,
             absorption_dirty: false,
+            sleep: None,
             pistons: super::pistons::Pistons::new(),
             piston_edits: super::pistons::Edits::new(),
             piston_uncertain_at: None,
@@ -820,6 +828,7 @@ impl ModernSim {
             player_section: None,
             section_moves: Vec::new(),
             section_moves_n: 0,
+            nonliving: None,
         }
     }
 

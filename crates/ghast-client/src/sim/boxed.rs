@@ -254,6 +254,24 @@ impl Sim for Box<dyn Sim> {
     fn set_entity_push(&mut self, on: bool) {
         (**self).set_entity_push(on);
     }
+    fn set_entity_physics(&mut self, on: bool) {
+        (**self).set_entity_physics(on);
+    }
+    fn sign_at(&self, pos: ghast_protocol::BlockPos) -> Option<bool> {
+        (**self).sign_at(pos)
+    }
+    fn sleep_at(&mut self, pose: &mut Pose, bed: ghast_protocol::BlockPos) {
+        (**self).sleep_at(pose, bed);
+    }
+    fn wake_up(&mut self) {
+        (**self).wake_up();
+    }
+    fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
+        (**self).take_sleep(pose)
+    }
+    fn block_interaction_range(&self) -> f64 {
+        (**self).block_interaction_range()
+    }
     fn level_load_start(&mut self) {
         (**self).level_load_start();
     }
@@ -289,6 +307,9 @@ impl Sim for Box<dyn Sim> {
     }
     fn eye_height(&self) -> Option<f64> {
         (**self).eye_height()
+    }
+    fn awake_eye_height(&self) -> Option<f64> {
+        (**self).awake_eye_height()
     }
     fn attack_slow(&mut self, target: i32, yaw: f32, knockback: i32, sprint_bonus: bool) {
         (**self).attack_slow(target, yaw, knockback, sprint_bonus);

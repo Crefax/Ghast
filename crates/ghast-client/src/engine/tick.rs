@@ -148,6 +148,14 @@ impl<S: Sim> Engine<S> {
             }
         }
 
+        // `Screen.tick` (after the packets, before the key handling): the sign screen may close
+        // by itself.
+        // Sleeping: the sim's news (1.16.5+ entity data) and `sleepTimer`.
+        let slept = self.sim.take_sleep(&mut c.pose);
+        debug_assert_eq!(c.rare, c.sign.is_some() || c.sleeping.is_some() || c.dead);
+        if c.rare || slept.is_some() {
+            rare_screens_tick(c, &self.sim, slept);
+        }
         if silent {
             // Freeze: release the keys, keep only the vanilla movement packet.
             c.controls = Controls::default();
@@ -262,12 +270,23 @@ impl<S: Sim> Engine<S> {
         {
             // The screen as the inventory models it (vanilla: a window the client has no
             // screen for opens none; a window the client closed is gone at once).
-            let gui = c.inv.gui_open();
+            // `taken`: the screen or the death screen takes the buttons. A sign editor, sleep
+            // or death ([`Core::rare`]) takes one cold branch; otherwise only a window counts and
+            // the eyes are the awake ones.
+            let (gui, taken, eye) = if c.rare {
+                rare_keys(c, &self.sim)
+            } else {
+                let gui = c.inv.gui_open();
+                (
+                    gui,
+                    gui,
+                    awake_eye_height(&self.sim, c.opts.caps, c.pose.sneaking),
+                )
+            };
             // 26.1: the riptide strength of the held tridents, while it can matter.
             if self.sim.modern_inputs() && ((c.buttons.right && !gui) || c.hands.using_item()) {
                 self.sim.held_use_inputs(&mut c.inv);
             }
-            let eye = pick_eye_height(&self.sim, c.opts.caps, c.pose.sneaking);
             let eyes = Vec3::new(c.pose.pos.x, c.pose.pos.y + eye, c.pose.pos.z);
             let sim = &self.sim;
             let blocks = |x: i32, y: i32, z: i32| sim.block_query(x, y, z);
@@ -278,10 +297,7 @@ impl<S: Sim> Engine<S> {
             let look = hands::look_vector(pick_rot.0, pick_rot.1);
             let held_id = c.inv.held().and_then(|s| u16::try_from(s.id()).ok());
             // The death screen takes the input too, until the respawn.
-            let (left, right) = (
-                c.buttons.left && !gui && !c.dead,
-                c.buttons.right && !gui && !c.dead,
-            );
+            let (left, right) = (c.buttons.left && !taken, c.buttons.right && !taken);
             // GameRenderer.updateTargetedEntity before the key handling: one oracle-proven
             // pick for the block and the entity. With both buttons up the hands never read it
             // (no click, and the dig is reset whatever the target), so it is only computed
@@ -429,9 +445,11 @@ impl<S: Sim> Engine<S> {
             }
         }
         // The gate tick keeps the look (the loading screen held the mouse); an aim set on it
-        // turns from the next tick.
-        let gate_tick = std::mem::take(&mut c.gate_tick);
-        if c.aimed && !gate_tick {
+        // turns from the next tick. A sleeping tick is a held-look tick too (set by the sleep
+        // timer, `held_look`).
+        if std::mem::take(&mut c.gate_tick) {
+            held_look(c);
+        } else if c.aimed {
             let (yaw, pitch) = c.rotation.step(c.pose.yaw, c.pose.pitch);
             if c.opts.hold_turn_on_action && !post_look_ok(c, &self.sim, yaw, pitch) {
                 // Grim RotationPlace re-checks a dig / place with the look of the movement
@@ -558,12 +576,58 @@ pub(super) fn count_swings(out: &[Outbound]) -> u64 {
 /// 1.16.5's own inventory passes the keys pressed while it is open, [`screen_controls`]).
 #[inline]
 pub(super) fn movement_controls(c: &mut Core) -> Controls {
-    if c.dead {
-        Controls::NONE
+    if c.rare {
+        rare_controls(c)
     } else if c.opts.gui_releases_keys && (c.inv.gui_open() || c.dialog.is_some()) {
         screen_controls(c)
     } else {
         c.controls
+    }
+}
+
+/// [`movement_controls`] with a sign editor open, asleep or dead ([`Core::rare`]).
+#[cold]
+#[inline(never)]
+fn rare_controls(c: &mut Core) -> Controls {
+    // asleep: `isImmobile` (and the sleep screen holds the keys)
+    if c.dead || c.sleeping.is_some() {
+        Controls::NONE
+    } else if c.opts.gui_releases_keys
+        && (c.inv.gui_open() || c.dialog.is_some() || c.sign.is_some())
+    {
+        screen_controls(c)
+    } else {
+        c.controls
+    }
+}
+
+/// The key handling's screen state with a sign editor open, asleep or dead ([`Core::rare`]):
+/// whether a screen is open (the sign editor and the sleep screen count), whether the buttons
+/// are taken (a screen or the death screen) and the eye height of the pick.
+#[cold]
+#[inline(never)]
+fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64) {
+    let gui = c.inv.gui_open() || c.sign.is_some() || c.sleeping.is_some();
+    (
+        gui,
+        gui || c.dead,
+        pick_eye_height(sim, c.opts.caps, c.pose.sneaking),
+    )
+}
+
+/// A tick that holds the look: the level-load gate tick (an aim set on it turns from the next
+/// tick) or a sleeping one (the sleep screen `SleepingChatScreen` / `InBedChatScreen` holds
+/// the mouse, so no turn and the aim is dropped; 1.16.5+ `LivingEntity.tick` levels the pitch
+/// every tick, the movement packet carries 0).
+#[cold]
+#[inline(never)]
+fn held_look(c: &mut Core) {
+    if c.sleeping.is_none() {
+        return;
+    }
+    c.aimed = false;
+    if c.opts.caps.sleep_levels_pitch {
+        c.pose.pitch = 0.0;
     }
 }
 
@@ -576,7 +640,11 @@ pub(super) fn movement_controls(c: &mut Core) -> Controls {
 #[cold]
 #[inline(never)]
 fn screen_controls(c: &mut Core) -> Controls {
-    if !c.opts.caps.own_inventory_passes_keys || !c.inv.inventory_open() || c.dialog.is_some() {
+    if !c.opts.caps.own_inventory_passes_keys
+        || !c.inv.inventory_open()
+        || c.dialog.is_some()
+        || c.sign.is_some()
+    {
         return Controls::NONE;
     }
     let keys = c.controls;

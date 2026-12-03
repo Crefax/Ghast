@@ -11,6 +11,7 @@ mod blocks;
 mod elytra;
 mod entities;
 mod hooks;
+mod nonliving;
 mod piston;
 mod records;
 mod vehicles;
@@ -76,6 +77,8 @@ pub(crate) struct Sim16 {
     /// Our living flags (entity data index 7) when a packet set them (taken per tick).
     living_flags: Option<u8>,
     absorption_dirty: bool,
+    /// Our sleeping position changed in the entity data (`take_sleep`).
+    sleep: Option<Option<ghast_protocol::BlockPos>>,
     /// Blocks pistons move (the client runs the piston itself on a block-event packet).
     pistons: ghast_physics::v1_16_5::Pistons,
     /// World changes of the pistons, applied right away (kept to reuse the allocation).
@@ -91,6 +94,9 @@ pub(crate) struct Sim16 {
     /// A piston moved a shulker off its block in the last tick (it pushes from there at its
     /// next tick before it sits back).
     piston_moved_shulker: bool,
+    /// With entity tracking and [`crate::Interests::ENTITY_PHYSICS`]: the client-side physics
+    /// of the tracked non-living entities (`None`: off, nothing runs for them).
+    nonliving: Option<Box<nonliving::NonLiving16>>,
 }
 
 /// A boat the player drove and left: the client moved it, the server sends no move for it, so
@@ -752,12 +758,14 @@ impl Sim16 {
             absorption: 0.0,
             living_flags: None,
             absorption_dirty: false,
+            sleep: None,
             pistons: ghast_physics::v1_16_5::Pistons::new(),
             piston_edits: ghast_physics::v1_16_5::Edits::new(),
             piston_uncertain_at: None,
             piston_time: 0,
             piston_carry: Vec::new(),
             piston_moved_shulker: false,
+            nonliving: None,
         }
     }
 

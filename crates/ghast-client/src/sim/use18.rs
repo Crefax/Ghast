@@ -10,7 +10,7 @@
 //! Not modelled (answered [`AirAnswer::Unknown`]): a boat with other entities near the player
 //! (their boxes stop the boat's ray and its room), a carrot on a stick while riding, an
 //! adventure-mode stack with NBT (`CanPlaceOn`). The writable book opens the book screen, which
-//! ghast does not model (its packets and stacks are known).
+//! ghast does not model as a screen; its edit is [`crate::TickContext::edit_book`].
 
 use ghast_data::v1_8::item_use::{ARROW, UseClass, is_splash, use_class};
 use ghast_data::v1_8::{BlockState, MaterialKind};

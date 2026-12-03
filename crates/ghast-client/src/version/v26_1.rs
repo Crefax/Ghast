@@ -49,11 +49,11 @@ pub(crate) fn login_online_mode(p: &proto::play::clientbound::Login) -> Option<b
 // The inventory's entry points of this version (the shared body calls these).
 
 pub(crate) fn inv_on_update_tags(inv: &mut ghast_inventory::Inventory, body: bytes::Bytes) {
-    inv.on_update_tags_26_1(body);
+    inv.on_update_tags_modern(body);
 }
 
 pub(crate) fn inv_on_registry_data(inv: &mut ghast_inventory::Inventory, body: bytes::Bytes) {
-    inv.on_registry_data_26_1(body);
+    inv.on_registry_data_modern(body);
 }
 
 pub(crate) fn inv_on_mount_screen(
@@ -64,7 +64,7 @@ pub(crate) fn inv_on_mount_screen(
     can_saddle: bool,
     can_body: bool,
 ) {
-    inv.on_mount_screen_26_1(window_id, columns, entity_type, can_saddle, can_body);
+    inv.on_mount_screen_modern(window_id, columns, entity_type, can_saddle, can_body);
 }
 
 pub(crate) fn inv_apply_raw(
@@ -77,11 +77,11 @@ pub(crate) fn inv_apply_raw(
 pub(crate) fn inv_take_creative_echo(
     inv: &mut ghast_inventory::Inventory,
 ) -> Vec<ghast_inventory::CreativePacket> {
-    inv.take_creative_echo_26_1()
+    inv.take_creative_echo_modern()
 }
 
 pub(crate) fn inv_set_registries(inv: &mut ghast_inventory::Inventory, reg: inv::HashRegistries) {
-    inv.set_registries_26_1(reg);
+    inv.set_registries_modern(reg);
 }
 
 pub(crate) fn inv_packet(
@@ -128,6 +128,31 @@ pub(crate) fn write_punch(
     Ok(())
 }
 
+/// `ClientboundOpenSignEditorPacket(pos, isFrontText)`.
+pub(crate) fn decode_open_sign(
+    raw: &RawPacket,
+) -> Result<crate::sign::SignEditor, ghast_protocol::DecodeError> {
+    let p: proto::play::clientbound::OpenSignEntity = raw.decode_as()?;
+    Ok(crate::sign::SignEditor::new(p.location, p.is_front_text))
+}
+
+/// `ServerboundSignUpdatePacket(pos, isFrontText, lines)`.
+pub(crate) fn write_update_sign(
+    enc: &mut ghast_protocol::FrameEncoder,
+    pos: ghast_protocol::BlockPos,
+    front: bool,
+    lines: &[String; 4],
+) -> Result<(), ghast_protocol::EncodeError> {
+    enc.write_packet(&proto::play::serverbound::UpdateSign {
+        location: pos,
+        is_front_text: front,
+        text1: ghast_protocol::types::ByteString::from(lines[0].as_str()),
+        text2: ghast_protocol::types::ByteString::from(lines[1].as_str()),
+        text3: ghast_protocol::types::ByteString::from(lines[2].as_str()),
+        text4: ghast_protocol::types::ByteString::from(lines[3].as_str()),
+    })
+}
+
 /// The player-action (`block_dig`) status number.
 #[inline(always)]
 pub(crate) const fn dig_status_id(s: crate::common::DigStatus) -> i32 {
@@ -148,7 +173,7 @@ pub(crate) fn write_teleport_confirm(
 
 #[cfg(test)]
 pub(crate) fn inv_set_creative(inv: &mut ghast_inventory::Inventory, on: bool) {
-    inv.set_creative_26_1(on);
+    inv.set_creative_modern(on);
 }
 
 #[cfg(test)]
@@ -159,7 +184,7 @@ pub(crate) fn inv_on_window_items(
     items: Vec<Option<ghast_inventory::Stack>>,
     carried: Option<ghast_inventory::Stack>,
 ) {
-    inv.on_window_items_26_1(window_id, state_id, items, carried);
+    inv.on_window_items_modern(window_id, state_id, items, carried);
 }
 
 #[cfg(test)]
@@ -169,7 +194,7 @@ pub(crate) fn inv_on_open_screen(
     menu: i32,
     title: ByteString,
 ) {
-    inv.on_open_screen_26_1(id, menu, title);
+    inv.on_open_screen_modern(id, menu, title);
 }
 
 #[cfg(test)]
@@ -177,7 +202,7 @@ pub(crate) fn inv_anvil_rename(
     inv: &mut ghast_inventory::Inventory,
     name: &str,
 ) -> Result<Option<ghast_inventory::Outgoing>, ghast_inventory::ClickError> {
-    inv.anvil_rename_26_1(name)
+    inv.anvil_rename_modern(name)
 }
 
 #[cfg(test)]
@@ -185,7 +210,7 @@ pub(crate) fn inv_select_trade(
     inv: &mut ghast_inventory::Inventory,
     index: i32,
 ) -> Result<ghast_inventory::Outgoing, ghast_inventory::ClickError> {
-    inv.select_trade_26_1(index)
+    inv.select_trade_modern(index)
 }
 
 #[cfg(test)]

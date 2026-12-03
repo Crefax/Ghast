@@ -132,6 +132,48 @@ impl TickContext<'_> {
         self.world
     }
 
+    /// The expected flight of `throw` if the player threw or shot it now: launched from the
+    /// last sent pose (where the server has the player, see [`TickContext::sent`]) with the
+    /// player's motion ([`TickContext::velocity`]; 1.8 adds none) and no random spread, then
+    /// ticked as the server ticks it until its first block hit or `max_ticks` ticks — the
+    /// version's oracle-proven launch and projectile physics
+    /// (`ghast_physics::<version>::{launch, projectile}`). `None` when the version has no such
+    /// item (a trident before 1.13, a wind charge or crossbow arrow before 26.x) or a bow was
+    /// not drawn long enough. Entities in the way are not seen. See [`crate::throw`].
+    ///
+    /// ```no_run
+    /// use ghast_client::throw::Throw;
+    /// # fn f(ctx: &ghast_client::TickContext<'_>) {
+    /// if let Some(p) = ctx.predict_throw(Throw::EnderPearl, 200)
+    ///     && let Some(hit) = p.hit
+    /// {
+    ///     println!("lands on {:?} after {} ticks", hit.block, hit.tick);
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn predict_throw(
+        &self,
+        throw: crate::throw::Throw,
+        max_ticks: u32,
+    ) -> Option<crate::throw::ThrowPrediction> {
+        let p = &self.core.sent;
+        let caps = self.core.opts.caps;
+        let shooter = crate::throw::Shooter {
+            pos: p.pos,
+            eye_height: if p.sneaking {
+                caps.sneak_eye_height
+            } else {
+                caps.eye_height
+            },
+            yaw: p.yaw,
+            pitch: p.pitch,
+            motion: self.velocity(),
+            on_ground: p.on_ground,
+        };
+        crate::throw::predict(self.world, caps.version, throw, &shooter, max_ticks)
+    }
+
     /// 26.1: the client player's complete movement state as the physics holds it now (start of
     /// the tick): the attributes the server sent (movement speed, step height, jump strength,
     /// scale, ...), effects, abilities and the level's build height. Clone it to simulate
@@ -410,7 +452,11 @@ impl TickContext<'_> {
     /// non-spectator player.
     pub(super) fn keys_reach_player(&self) -> bool {
         let c = &*self.core;
-        !c.inv.gui_open() && c.dialog.is_none() && !c.dead && c.game_mode != GameMode::Spectator
+        !c.inv.gui_open()
+            && c.dialog.is_none()
+            && c.sign.is_none()
+            && !c.dead
+            && c.game_mode != GameMode::Spectator
     }
 
     /// Escape hatch: queues a serverbound play packet the behaviour encoded itself (`id` and

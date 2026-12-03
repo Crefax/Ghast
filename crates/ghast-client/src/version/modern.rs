@@ -699,10 +699,12 @@ impl ClientVersion for Marker {
                 enable_server_listing: true,
                 particle_status: cs::SettingsParticleStatus::ALL,
             }),
-            ConfigOutbound::CustomClickAction { id, payload } => enc.write_raw(&RawPacket {
-                id: cs::id::CUSTOM_CLICK_ACTION,
-                body: crate::dialog::custom_click_body(id, payload.as_ref())?,
-            }),
+            ConfigOutbound::CustomClickAction { id, payload } => {
+                enc.write_packet(&cs::CustomClickAction {
+                    id: ByteString::from(id.as_str()),
+                    nbt: payload.clone(),
+                })
+            }
         }
     }
 
@@ -868,6 +870,8 @@ impl ClientVersion for Marker {
         }
         // Tab-completion answers only follow our own requests.
         f.insert(cb::id::TAB_COMPLETE);
+        // The sign editor opens after our own sign placement or click (rare).
+        f.insert(cb::id::OPEN_SIGN_ENTITY);
         if interests.contains(Interests::HUD) {
             f.insert(cb::id::BOSS_BAR);
             f.insert(cb::id::SET_TITLE_TEXT);
@@ -1271,6 +1275,7 @@ impl ClientVersion for Marker {
                     footer: part(&p.footer),
                 }
             }
+            cb::id::OPEN_SIGN_ENTITY => Inbound::OpenSign(super::decode_open_sign(raw)?),
             cb::id::TAB_COMPLETE => {
                 let p: cb::TabComplete = raw.decode_as()?;
                 Inbound::TabComplete(crate::hud::TabCompleteResponse::new(
@@ -1457,6 +1462,7 @@ impl ClientVersion for Marker {
                     EntityAction::StopSprinting => sb::EntityActionActionId::STOP_SPRINTING,
                     EntityAction::StartFallFlying => sb::EntityActionActionId::START_FALL_FLYING,
                     EntityAction::StopRidingJump => sb::EntityActionActionId::STOP_RIDING_JUMP,
+                    EntityAction::LeaveBed => sb::EntityActionActionId::STOP_SLEEPING,
                     // Sneaking is part of `player_input` since 1.21.2.
                     _ => return Ok(()),
                 };
@@ -1500,10 +1506,12 @@ impl ClientVersion for Marker {
             }
             Outbound::Pong(id) => enc.write_packet(&sb::Pong { id: *id }),
             Outbound::Raw(p) => enc.write_raw(p),
-            Outbound::CustomClickAction { id, payload } => enc.write_raw(&RawPacket {
-                id: sb::id::CUSTOM_CLICK_ACTION,
-                body: crate::dialog::custom_click_body(id, payload.as_ref())?,
-            }),
+            Outbound::CustomClickAction { id, payload } => {
+                enc.write_packet(&sb::CustomClickAction {
+                    id: ByteString::from(id.as_str()),
+                    nbt: payload.clone(),
+                })
+            }
             // sendUnattendedCommand: always the unsigned packet.
             Outbound::DialogCommand(command) => enc.write_packet(&sb::ChatCommand {
                 command: ByteString::from(command.as_str()),
@@ -1525,6 +1533,19 @@ impl ClientVersion for Marker {
                 transaction_id: *id,
                 text: ByteString::from(text.as_str()),
             }),
+            Outbound::EditBook(b) => enc.write_packet(&sb::EditBook {
+                // ServerboundEditBookPacket(slot, pages, title)
+                hand: b.slot,
+                pages: b
+                    .pages
+                    .iter()
+                    .map(|p| ByteString::from(p.as_str()))
+                    .collect(),
+                title: b.title.as_deref().map(ByteString::from),
+            }),
+            Outbound::UpdateSign { pos, front, lines } => {
+                super::write_update_sign(enc, *pos, *front, lines)
+            }
             Outbound::Respawn => enc.write_packet(&sb::ClientCommand {
                 action_id: sb::ClientCommandActionId::PERFORM_RESPAWN,
             }),

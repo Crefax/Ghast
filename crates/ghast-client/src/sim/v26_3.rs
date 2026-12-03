@@ -19,6 +19,9 @@ use crate::version::GameVersion;
 pub(crate) const GAME: GameVersion = GameVersion::V26_3;
 /// The order of the team parameters in `set_player_team`.
 pub(crate) const TEAM_LAYOUT: super::teams::TeamLayout = super::teams::TeamLayout::AffixesFirst;
+/// `LivingEntity.setPosToBed`: only on a bed, at its sleep height + 0.125 (oracle
+/// `sleep_no_bed`: without a bed the player is not moved).
+pub(crate) const SLEEP_ON_BED_ONLY: bool = true;
 
 /// Entity data indices (`SynchedEntityData` ids, read from the 26.3 classes, unchanged from 26.1).
 pub(crate) mod meta {
@@ -26,6 +29,8 @@ pub(crate) mod meta {
     pub(crate) const SHARED_FLAGS: u8 = 0;
     /// `LivingEntity.DATA_LIVING_ENTITY_FLAGS` (bit value 4: the riptide spin).
     pub(crate) const LIVING_FLAGS: u8 = 8;
+    /// `LivingEntity.SLEEPING_POS_ID` (an optional block position).
+    pub(crate) const SLEEPING_POS: u8 = 14;
     /// `FireworkRocketEntity.DATA_ATTACHED_TO_TARGET`.
     pub(crate) const ATTACHED_TO_TARGET: u8 = 9;
     /// `Avatar.DATA_PLAYER_MAIN_HAND`.

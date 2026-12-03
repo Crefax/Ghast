@@ -63,6 +63,7 @@
     allow(dead_code, unused_variables, unused_imports)
 )]
 
+pub mod book;
 mod client;
 pub mod common;
 pub mod dialog;
@@ -105,9 +106,22 @@ mod phys_golden;
 ))]
 mod record;
 pub mod rotation;
+pub mod sign;
 mod sim;
 pub mod swarm;
 pub mod teams;
+#[cfg_attr(
+    not(any(
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3"
+    )),
+    allow(dead_code)
+)]
+pub mod throw;
 #[cfg(all(test, feature = "v1_8"))]
 mod trace_replay;
 pub mod version;

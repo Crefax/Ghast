@@ -425,6 +425,35 @@ impl Sim16 {
                     self.ext.apply_living_flags(*b as u8);
                     self.living_flags = Some(*b as u8);
                 }
+                // Entity.POSE as the server sends it with a sleep or wake-up: setPose's
+                // calculateDimensions at once (the 0.2 × 0.2 box, or the standing box grown
+                // from its minimum corner). Other poses: the client's own updatePose decides.
+                (6, V::Pose(pose))
+                    if *pose == 2 || self.player.pose == ghast_physics::v1_16_5::Pose::Sleeping =>
+                {
+                    use ghast_physics::v1_16_5::Pose;
+                    self.player.set_pose(match pose {
+                        1 | 4 => Pose::FallFlying,
+                        2 => Pose::Sleeping,
+                        3 => Pose::Swimming,
+                        5 => Pose::Crouching,
+                        _ => Pose::Standing,
+                    });
+                }
+                // LivingEntity.SLEEPING_POSITION: onTrackedDataSet → setPositionInBed
+                (13, V::OptPosition(p)) => {
+                    if let Some(b) = p {
+                        self.player.set_position(
+                            f64::from(b.x) + 0.5,
+                            f64::from(b.y) + 0.6875,
+                            f64::from(b.z) + 0.5,
+                        );
+                    }
+                    // isSleeping: the pose follows in the tick (updatePose)
+                    self.ext.sleeping = p.is_some();
+                    self.update_slow();
+                    self.sleep = Some(*p);
+                }
                 // PlayerEntity.ABSORPTION_AMOUNT (its first entry: 14).
                 (14, V::Float(a)) => {
                     self.absorption = *a;

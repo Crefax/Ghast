@@ -614,6 +614,38 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn set_entity_push(&mut self, on: bool) {
         let _ = on;
     }
+    /// Whether the tracked non-living entities (projectiles, items, orbs, TNT, falling blocks)
+    /// run their client-side physics ([`crate::Interests::ENTITY_PHYSICS`]); versions without
+    /// it ignore it.
+    fn set_entity_physics(&mut self, on: bool) {
+        let _ = on;
+    }
+    /// Whether the block at `pos` is a sign (any standing, wall or hanging sign); `None` when
+    /// its column is not loaded or the version does not need it (only 1.16.5 and 26.x ask:
+    /// [`crate::sign::SignRules`]).
+    fn sign_at(&self, pos: ghast_protocol::BlockPos) -> Option<bool> {
+        let _ = pos;
+        None
+    }
+    /// 1.8 / 1.12: the `bed` packet for our entity (`PlayerEntity.trySleep` on the client): the
+    /// player is put on the bed (`pose` follows) and its velocity zeroed.
+    fn sleep_at(&mut self, pose: &mut Pose, bed: ghast_protocol::BlockPos) {
+        let _ = (pose, bed);
+    }
+    /// 1.8 / 1.12: animation 2 for our entity (`PlayerEntity.awaken` on the client): the box
+    /// grows back to the standing size.
+    fn wake_up(&mut self) {}
+    /// 1.16.5+: our sleeping position changed in the entity data since the last call
+    /// (`Some(Some(bed))`: asleep, the sim already put the player on the bed and `pose`
+    /// follows; `Some(None)`: awake).
+    fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
+        let _ = pose;
+        None
+    }
+    /// 26.x: the player's `block_interaction_range` attribute (4.5 by default).
+    fn block_interaction_range(&self) -> f64 {
+        4.5
+    }
     /// 1.21.4+ level-load gate: the server's `game_event` 13 (`LEVEL_CHUNKS_LOAD_START`).
     fn level_load_start(&mut self) {}
     /// 1.21.4+ level-load gate: the player is alive (`set_health` above 0).
@@ -679,6 +711,12 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// riptide). `None`: the standing / sneaking height.
     fn eye_height(&self) -> Option<f64> {
         None
+    }
+    /// [`Sim::eye_height`] when the engine knows the player is awake (not asleep: the sleeping
+    /// 0.2 cannot apply), so a version whose only other height is the default answers `None`
+    /// without reading its sleep state.
+    fn awake_eye_height(&self) -> Option<f64> {
+        self.eye_height()
     }
     /// `PlayerEntity.attack` after a hit that [`Sim::attack_hurts`]: with knockback
     /// (`knockback` enchantment level, 26.x: the attribute part, plus 1 for a sprint attack;
@@ -882,6 +920,42 @@ pub(super) fn activates_1_16(name: &str) -> bool {
 }
 
 /// A legacy (1.8.9 / 1.12.2) crosshair target as the engine takes it.
+/// 1.8 / 1.12 `PlayerEntity.trySleep` on the client: where it puts the player on the bed at
+/// `bed`. `meta`: the bed block's metadata when the block there is a bed (its facing is
+/// `meta & 3`: 0 south, 1 west, 2 north, 3 east); otherwise the block's centre. 1.8 picks the
+/// x / z offsets from literals (0.9F / 0.1F), 1.12 computes `0.5F + offset * 0.4F`; both add
+/// in float, like the Java code.
+#[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
+pub(super) fn legacy_bed_position(
+    bed: ghast_protocol::BlockPos,
+    meta: Option<u8>,
+    computed: bool,
+) -> [f64; 3] {
+    let (dx, dz) = match meta.map(|m| m & 3) {
+        Some(0) => (0, 1),
+        Some(1) => (-1, 0),
+        Some(2) => (0, -1),
+        Some(3) => (1, 0),
+        _ => (0, 0),
+    };
+    let off = |d: i32| -> f32 {
+        if computed {
+            0.5f32 + d as f32 * 0.4f32
+        } else {
+            match d {
+                1 => 0.9f32,
+                -1 => 0.1f32,
+                _ => 0.5f32,
+            }
+        }
+    };
+    [
+        f64::from(bed.x as f32 + off(dx)),
+        f64::from(bed.y as f32 + 0.6875f32),
+        f64::from(bed.z as f32 + off(dz)),
+    ]
+}
+
 #[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
 pub(super) fn legacy_crosshair(t: ghast_physics::pick::legacy::Target, eye: [f64; 3]) -> Crosshair {
     use ghast_physics::pick::legacy::Target;

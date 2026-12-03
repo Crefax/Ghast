@@ -49,6 +49,8 @@ Examples (facade crate): `cargo run -p ghast --release --example afk -- --host �
 | `hands` | dig / place / use / attack state machine for every version (1.8 and 1.9+ rules), crosshair input |
 | `dialog` | server dialogs (26.1+): decoded model, answers as the vanilla client sends them |
 | `hud` | the HUD (`Interests::HUD`): boss bars, title / subtitle / action bar with the vanilla countdown, tab list header and footer; tab-completion answers |
+| `sign` | the sign editor: open / close events, the lines as the vanilla screen filters and sends them |
+| `book` | book and quill edits (Done / Sign) as the vanilla book screen sends them, with its stack prediction |
 | `record` | movement recorder in the oracle's replay format (`Client::record`) |
 | `rotation` | whole-mouse-count rotation (sensitivity GCD, Java float maths) |
 | `interest` | `Interests`: optional packet groups a behaviour opts into |
@@ -671,6 +673,89 @@ and dimension (it replays the session's join / respawn packets); switching off d
   equipment, riders, leash holder and effects (without entity tracking every entity reads as a
   fresh one). Not predicted: what the server then does (trading screens, boarding).
 
+### Client-side physics of projectiles, items, orbs, TNT, falling blocks (opt-in `Interests::ENTITY_PHYSICS`, every version)
+
+A vanilla client ticks every tracked projectile, item entity, experience orb, primed TNT and
+falling block itself between two server updates (`ClientLevel.tickNonPassenger`: the
+`commonTick` interpolation step of orbs and bobbers, then the entity's own `tick` with the
+client's side of the rules). With `Interests::ENTITY_PHYSICS` on top of `ENTITIES` or
+`ENTITY_TRACKING`, a 26.1 / 26.2 / 26.3 bot does the same with the oracle-proven
+`ghast_physics::modern::{projectile, drop}` (client side): `Entity::position`, `velocity`
+(then the client copy's motion, not the last one the server sent), `yaw` / `pitch` and
+`on_ground` are what the vanilla client holds. Packets correct it as in vanilla (spawn,
+moves, syncs, teleports, motion; an arrow's `IN_GROUND`, a TNT fuse, a dangerous skull, a
+hurting projectile's `projectile_power`; a non-zero motion frees a stuck arrow); 26.3's
+`recordMovement` hands each move to an interpolation in progress. The client removes a TNT
+whose fuse ran out, a bobber without its player owner and a falling block of air.
+
+Proof: `tests/golden/<v>/nonliving_tracking.jsonl.gz` (oracle `NonLivingTrackDump`: random
+spawn / move / sync / teleport / motion / entity data / power packets through the real
+client's packet listener over a floor with walls, water and slippery patches, the client
+level ticking them): every entity's position, motion, rotation and ground flag after each
+tick's packets, bit for bit, 12 cases / 576 ticks / 2,982 entity states per version, and a
+cached run of 300 cases / 18,000 ticks / 88,395 entity states per version with 0 diffs.
+
+Not simulated: entity hits (a projectile hitting a pickable entity: TNT, falling blocks,
+fireballs, wind charges, mobs), pickup, merging, an orb following a player within 8 blocks
+(`followNearbyPlayer`, which a client runs too), a hooked or biting bobber, entities with
+`NO_GRAVITY` (they stay where their packets put them), passengers, explosions. A client
+entity's random is unseeded in vanilla (a bobber's bobbing differs between two vanilla
+clients); here it is seeded with the entity id.
+
+1.16.5 (`ghast_physics::v1_16_5::{projectile, drop}`, client side, each entity ticked as
+`ClientWorld.tickEntity` does: in a loaded column, filed in its chunk): every packet the
+tracker applies is handed to the client copy the way `ClientPlayNetworkHandler` does it.
+A spawn builds what the client constructs (the spawn packet's motion is not applied; a
+fireball, dragon fireball or wither skull turns it into its acceleration); moves, looks and
+teleports put the copy at the new tracked position (`updateTrackedPositionAndAngles`;
+relative moves add to the tracked position, kept apart from the copy's own, see
+`v1_16_5::Tracker::client_simulated`), except a fishing bobber, which ignores them; a
+velocity packet turns a fresh projectile to its motion (`setVelocityClient`); entity data
+sets no gravity, a TNT fuse, a dangerous wither skull, a tipped arrow's colour, a fire-proof
+item. An item's, orb's and TNT's constructor motion is drawn from the client's unseeded
+random: here it is the spawn packet's motion until the server's velocity packet (which a
+server sends right after every spawn). An arrow with the no-clip flag and a bobber hooked
+to an entity are not simulated. Proof: `tests/golden/1.16.5/nonliving_tracking.jsonl.gz`
+(12 cases / 576 ticks / 2,715 entity states) and cached runs of 300 cases × 48 ticks
+(67,141 entity states) and 150 cases × 96 ticks (78,987 entity states), 0 diffs.
+
+1.12.2 (`ghast_physics::v1_12`, client side): the same, with 1.12's handlers. A spawn builds
+the client's constructor (a falling block 0.01 above the packet's position) and applies the
+packet's motion through `setVelocityClient` only when the object data is above 0 after the
+client's resets (fireballs, potions, falling blocks, bobbers reset it); relative moves and the
+bare `entity` packet move the copy to the tracked position (`tracedX / 4096`); a teleport
+within 1/32 (1/64 vertically) of the copy keeps the copy's position; a velocity packet turns
+only a fresh thrown item or arrow; a 1.12 client ticks every entity it holds, loaded column or
+not. Proof: `tests/golden/1.12.2/nonliving_tracking.jsonl.gz` (12 cases / 576 ticks / 2,408
+entity states) and cached runs of 300 × 48 (65,618 entity states) and 150 × 96 ticks (76,239
+entity states), 0 diffs. A hurting projectile spawned without motion (NaN acceleration in
+vanilla) is not modelled.
+
+1.8.9 (`ghast_physics::v1_8`, client side): positions in 1/32 blocks; the spawn as on 1.12.2
+(no falling-block offset); every position packet (relative moves, the bare `entity`
+packet, teleports with the 1/32 rule) goes through `updateTrackedPositionAndAngles`, which
+on 1.8 pushes thrown items, hurting projectiles, items, orbs, TNT and falling blocks up onto
+the highest block box their box (less 1/32 on each side) runs into, moves an arrow plainly,
+and starts a 3-step interpolation of a fishing bobber (which also takes the last velocity
+packet's motion again); entity data: a dangerous wither skull. An entity spawned in an
+unloaded column ticks once a packet moves it into a loaded one; after that it ticks
+wherever it goes. Proof: `tests/golden/1.8.9/nonliving_tracking.jsonl.gz` (12 cases / 576
+ticks / 2,596 entity states) and cached runs of 300 × 48 (66,983 entity states) and
+150 × 96 ticks (78,957 entity states), 0 diffs (the push-up and the bobber's interpolation
+each fail the cached run when switched off). Not modelled: other entities' boxes (boats,
+minecarts) in the push-up.
+
+Cost: off by default; without the interest the session runs nothing for these entities (no
+per-tick work beyond one `None` check, no extra state). With it, a side table of the
+simulated entities (cold, boxed) and one physics tick per entity in a loaded column per
+client tick.
+
+`TickContext::predict_throw(Throw, max_ticks)` (`ghast_client::throw`, every version): the
+expected flight of a snowball, egg, ender pearl, potion, bottle o' enchanting, wind charge,
+trident or arrow (bow / crossbow) thrown now from the sent pose, without the random spread
+(`ThrowPrediction::max_spread` bounds it): the path and the first block hit, from the version's
+oracle-proven launch and server-side projectile tick. Entities in the way are not seen.
+
 ## Dialogs (26.1+, opt-in `Interests::DIALOGS`)
 
 `show_dialog` / `clear_dialog` in the configuration and the play state (`ghast_client::dialog`;
@@ -719,6 +804,80 @@ oracle golden). Live: `lab/hud.sh` on 26.3, 1.16.5, 1.12.2 and 1.8.9 (2026-12-02
 `/ti`, the bar's add / value / colour / style / rename / remove (1.16.5, 26.3), title with
 subtitle, the action bar (1.12.2+), and a 5 + 20 + 5 title ending 29 ticks after the tick it arrived;
 all PASS, 0 Grim flags. The header and footer have no vanilla command (engine tests only).
+
+## Sign editing (every version)
+
+The server opens the sign editor after the player placed a sign (and on 1.20+ after a right
+click on a sign the player may edit, front or back side); `ctx.sign_editor()`
+(`ghast_client::sign::SignEditor`: position, side) is the open editor and
+`ctx.events().signs()` reports it opening (`SignEvent::Opened`), closing by itself
+(`Closed`, with the reason) or being ignored (`Ignored`, 26.x). The behaviour answers with
+`ctx.write_sign(&["line 1", "line 2"])` (typed, then Done) or `ctx.close_sign()` (Done / Escape
+without typing): one `update_sign` goes out in call order with the tick's other actions, before
+the movement packet, as the vanilla screen's `removed()` sends it. While the editor is open the
+screen has the keyboard and the mouse (movement keys released, buttons up). Rules read from
+each client jar: the screen's character filter (`§`, control characters and DEL dropped;
+`sign::vanilla_line`), 1.8.9's JSON lines (`Text.Serializer`, Gson's HTML-safe escaping) vs plain
+strings from 1.12.2, the 26.x side flag (26.3: a var-int `SignTextSlot`), the server's 384
+character read limit, an editor replacing another (the old one sends first), 1.16.5 closing an
+editor opened where it has no sign on the screen's first tick, 26.x ignoring an editor for a
+position without a sign and closing it when the sign is gone or the eyes are more than the block
+interaction range + 4 from it. Not modelled: the 90-pixel line width (it needs the font; keep
+lines short), and the text a sign already shows (vanilla sends it back unchanged when closed
+without typing; ghast sends empty lines, so pass the old lines to keep them). `ghast-ext`:
+`bot.wait_sign_editor(ticks)`, `bot.write_sign(&[..])`, `bot.close_sign()`, `Event::Sign`.
+Proof: `engine/tests/screens.rs` (every version's packets through the wire layer and the
+engine, the written bytes read back with the generated codecs).
+
+## Book and quill (every version)
+
+`ctx.edit_book(off_hand, &pages, title)` does what the vanilla book screen sends when the
+pages are typed and Done is pressed (`title: None`) or the book is signed (`Some(title)`), in
+call order before the movement packet (`ghast_client::book`): 1.8.9 / 1.12.2
+`custom_payload` `MC|BEdit` / `MC|BSign` with the held stack, 1.16.5 `edit_book` (stack,
+signing flag, hotbar slot or 40), 26.x `edit_book` (slot, pages, optional title). The screen's
+limits and filter (pages 50 / 50 / 100 / 100, page length 255 / 255 / 1023 / 1024, title 16 /
+16 / 15 / 15, line breaks kept, the title trimmed and not blank), the trailing empty pages it
+drops (1.8 / 1.12 keep one, 26.x's Sign keeps them all), and the held stack it changes at once
+(1.8 – 1.16.5 NBT `pages` / `author` / `title`, 1.8.9's signing makes it a written book with
+JSON pages, 26.x's Done sets `writable_book_content`) are read from each client jar. The book
+screen itself is not modelled (it is client-only); its font-based page height is not checked.
+Servers check more than vanilla: Grim (`ExploitB`) wants the book's use packet before each
+edit ("not editing book"; one edit per use) and flags an empty last page among several
+(vanilla 26.x's Sign can send one), Paper kicks a player whose book edits are less than 20
+ticks apart ("Book edited too quickly!"). `ghast-ext`: `bot.edit_book(off_hand, &pages,
+title)` right-clicks with the book first (look away from usable blocks) and waits 5 ticks.
+Proof: `engine/tests/screens.rs` (the packets read back with the generated codecs, the held
+stack after each edit).
+
+## Sleeping (every version)
+
+Right-clicking a bed is an ordinary block use; the server answers by putting the player in
+it. `ctx.sleeping()` is the bed (its head block) and `ctx.events().sleep()` reports
+`SleepEvent::FellAsleep(bed)` / `WokeUp`: 1.8 / 1.12 from the `bed` packet and the wake-up
+`animation` (2; other animations are skipped after their first two fields), 1.16.5+ from our
+sleeping position in the entity data. What the vanilla client does then is kept: it puts the
+player on the bed (1.8 `trySleep` with the facing's 0.9F / 0.1F offsets, 1.12 `0.5F + facing *
+0.4F`, both in float, + 0.6875; 1.16.5, 26.1 and 26.2 the block centre + 0.6875, bed or not;
+26.3 the centre + the bed's sleep height + 0.125, and only when a bed is there), zeroes the velocity (1.8 / 1.12), ignores
+the movement keys and buttons (`isImmobile`, the sleep screen), does not turn (1.16.5+ levels
+the pitch to 0 every tick), counts `sleep_ticks()` up to 100, and still runs the movement step
+(the player drops onto the bed's top like any entity). `ctx.leave_bed()` is the sleep screen's
+"Leave Bed" (`entity_action` `STOP_SLEEPING`); the player stays asleep until the server wakes
+it and teleports it next to the bed. The sleeping player has vanilla's 0.2 × 0.2 box and eye
+height 0.2 (it moves, collides and is pushed out of blocks with that box); waking grows the
+standing box back (1.8 / 1.12 from the small box's corner, 1.16.5+ with the server's
+standing pose). No version's client wakes itself when its bed is broken: the server does.
+Not modelled: the stand-up position the client computes when woken (the server's position
+packet in the same tick replaces it), and the timer counting on to 110 after a wake-up.
+`ghast-ext`: `bot.sleep_in(bed)` (right click, wait for the server), `bot.leave_bed()`,
+`bot.sleeping()`, `Event::Sleep`. Proof: the oracle's `sleep.jsonl.gz` on every version
+replayed through the engine (`engine/tests/sleep.rs`), and `engine/tests/screens.rs`.
+
+Live (signs, books, sleeping): `lab/sign_book_bed.sh` on 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and
+26.3 (2026-12-03): the sign's four lines (with an escaped `<` on 1.8.9), the signed book's
+title, author and pages, and the sleeping player read back on the server; all PASS, 0 Grim
+flags.
 
 Also for behaviours: `ctx.send_raw(id, body)` / `ctx.send_packet(&p)` (a serverbound play packet
 of the session's version, in call order with the other actions; protocol correctness is the

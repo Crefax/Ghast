@@ -66,6 +66,16 @@ impl Interests {
     /// footer. Action bar messages that arrive as chat are decoded for it too (without
     /// [`Interests::CHAT`] they are not reported as chat). Off by default.
     pub const HUD: Interests = Interests(1 << 10);
+    /// The client-side physics of the tracked projectiles, item entities, experience orbs,
+    /// primed TNT and falling blocks, on top of [`Interests::ENTITIES`] or
+    /// [`Interests::ENTITY_TRACKING`]: each one in a loaded column runs its own tick every client
+    /// tick with the vanilla client's rules (`ghast_physics::<version>::{projectile, drop}`,
+    /// oracle-proven), and the server's packets correct it, so [`ghast_entity::Entity`]'s
+    /// position, velocity, rotation and ground flag are what a vanilla client holds between
+    /// two server updates. Without it these entities stay where the last packet put them.
+    /// Off by default; a bot without it pays nothing for it. Every version (1.8.9, 1.12.2,
+    /// 1.16.5, 26.x). See the crate README for what is not simulated.
+    pub const ENTITY_PHYSICS: Interests = Interests(1 << 11);
 
     /// Whether every group in `other` is in `self`.
     #[must_use]

@@ -486,9 +486,11 @@ fn keys_are_refused_in_screens_dead_and_spectating() {
         });
         // Dead (the death screen).
         e.core.dead = true;
+        e.core.update_rare();
         let n = tick_with(&mut e, t, |ctx| assert!(!ctx.drop_held(false)));
         assert!(!n.contains(&"block_dig"), "{v:?} {n:?}");
         e.core.dead = false;
+        e.core.update_rare();
         let n = tick_with(&mut e, t, |ctx| assert!(ctx.drop_held(false)));
         assert!(n.contains(&"block_dig"), "{v:?} {n:?}");
     }

@@ -192,6 +192,9 @@ pub(super) fn pick_box(pos: Vec3) -> ghast_physics::math::Aabb {
 /// full cube, from the sent and the current feet, standing or sneaking eyes, with the old or the
 /// new yaw) — the post-look check that keeps Grim's RotationPlace check satisfied — and is the
 /// current look when the behaviour attacked or interacted with an entity this tick.
+/// The scan for this tick's actions is inline (most ticks have none), the check itself out of
+/// line ([`held_look_ok`]).
+#[inline]
 pub(super) fn post_look_ok(c: &Core, world: &(impl Sim + ?Sized), yaw: f32, pitch: f32) -> bool {
     // Most ticks have no action: nothing to hold for.
     let (mut action, mut use_item) = (false, false);
@@ -212,6 +215,18 @@ pub(super) fn post_look_ok(c: &Core, world: &(impl Sim + ?Sized), yaw: f32, pitc
     if !action && !use_item {
         return true;
     }
+    held_look_ok(c, world, yaw, pitch, use_item)
+}
+
+/// [`post_look_ok`] on a tick with a dig, a place or an item use.
+#[inline(never)]
+fn held_look_ok(
+    c: &Core,
+    world: &(impl Sim + ?Sized),
+    yaw: f32,
+    pitch: f32,
+    use_item: bool,
+) -> bool {
     let looks = [
         hands::look_vector(c.pose.yaw, pitch),
         hands::look_vector(yaw, pitch),
@@ -287,6 +302,21 @@ pub(super) fn pick_eye_height(
     sneaking: bool,
 ) -> f64 {
     sim.eye_height().unwrap_or(if sneaking {
+        caps.sneak_eye_height
+    } else {
+        caps.eye_height
+    })
+}
+
+/// [`pick_eye_height`] of a player known to be awake ([`Sim::awake_eye_height`]): the tick's
+/// key handling outside [`super::Core::rare`].
+#[inline]
+pub(super) fn awake_eye_height(
+    sim: &(impl Sim + ?Sized),
+    caps: &Capabilities,
+    sneaking: bool,
+) -> f64 {
+    sim.awake_eye_height().unwrap_or(if sneaking {
         caps.sneak_eye_height
     } else {
         caps.eye_height

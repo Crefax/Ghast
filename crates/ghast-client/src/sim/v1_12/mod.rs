@@ -9,6 +9,7 @@ use crate::hands::{BlockQuery, HeldItem};
 mod elytra;
 mod entities;
 mod hooks;
+mod nonliving;
 mod piston;
 mod records;
 mod vehicles;
@@ -125,6 +126,9 @@ pub(crate) struct Sim12 {
     /// The per-world-tick piston budget of the entities a piston moved that the near-entity
     /// model does not hold (armor stands, bats).
     piston_carry: Vec<(i32, ghast_physics::v1_12::PistonCarry)>,
+    /// With entity tracking and [`crate::Interests::ENTITY_PHYSICS`]: the client-side physics
+    /// of the tracked non-living entities (`None`: off, nothing runs for them).
+    nonliving: Option<Box<nonliving::NonLiving12>>,
 }
 
 /// The boat the player last left, as it was then: a boat the client does not move keeps its
@@ -240,6 +244,27 @@ fn dimension_of(raw: Option<&RawPacket>, login_id: i32) -> Option<i32> {
 }
 
 impl Sim12 {
+    /// Animation 2 for our entity (`PlayerEntity.awaken(false, false, false)` on the client):
+    /// `setBounds(0.6F, 1.8F)` grows the box from the sleeping box's minimum corner (the
+    /// position stays until the next move derives it from the box). The stand-up position
+    /// the client then computes next to a bed (`BedBlock.findSpawnablePos`) is not modelled:
+    /// the server's position packet that follows the wake-up replaces it.
+    pub(super) fn wake_up_legacy(&mut self) {
+        if std::mem::take(&mut self.ext.sleeping) {
+            self.update_glide();
+            let p = &mut self.player;
+            let b = p.bb;
+            p.width = ghast_physics::v1_12::WIDTH;
+            p.height = ghast_physics::v1_12::HEIGHT;
+            p.bb = ghast_physics::math::Aabb {
+                max_x: b.min_x + f64::from(p.width),
+                max_y: b.min_y + f64::from(p.height),
+                max_z: b.min_z + f64::from(p.width),
+                ..b
+            };
+        }
+    }
+
     /// The dimension of the session's last join or respawn (`None`: none seen).
     fn dimension(&self) -> Option<i32> {
         dimension_of(
@@ -284,6 +309,7 @@ impl Sim12 {
             piston_uncertain_at: None,
             piston_time: 0,
             piston_carry: Vec::new(),
+            nonliving: None,
         }
     }
 
