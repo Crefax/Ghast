@@ -203,6 +203,12 @@ impl Shared {
         for t in ev.tab_completions() {
             out.push(Event::TabComplete(t.clone()));
         }
+        for s in ev.signs() {
+            out.push(Event::Sign(*s));
+        }
+        for s in ev.sleep() {
+            out.push(Event::Sleep(*s));
+        }
         if let Some(es) = ctx.entities() {
             let me = es.self_id();
             let now: HashSet<i32> = es

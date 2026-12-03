@@ -106,11 +106,11 @@ impl Bot {
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
     /// if let Some(p) = bot.player("Steve").await? {
-    ///     let _ = bot.timeout(20 * 60, bot.follow(p.id, 2.0)).await; // one minute
+    ///     let _ = bot.timeout(20 * 60, bot.follow_straight(p.id, 2.0)).await; // one minute
     /// }
     /// # Ok(()) }
     /// ```
-    pub async fn follow(&self, id: i32, range: f64) -> Result<(), Error> {
+    pub async fn follow_straight(&self, id: i32, range: f64) -> Result<(), Error> {
         let mark = self.mark();
         let _keys = ReleaseKeys(Some(self.clone()));
         let mut w = Walk::default();
@@ -138,6 +138,16 @@ impl Bot {
             self.next_tick().await;
             self.check(mark)?;
         }
+    }
+
+    /// Follows entity `id` in a straight line: the same as [`Bot::follow_straight`].
+    #[deprecated(
+        since = "0.5.3",
+        note = "the name hides that it walks a straight line: use `follow_straight`, or \
+                `follow_path` (feature `pathfinder`) to follow along planned paths"
+    )]
+    pub async fn follow(&self, id: i32, range: f64) -> Result<(), Error> {
+        self.follow_straight(id, range).await
     }
 
     /// Sets the movement keys (kept until changed) in this tick.

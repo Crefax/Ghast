@@ -54,7 +54,8 @@ look and the movement keys at a time.
   `sleep`, `timeout`, `wait_until`, `spawn` (`JoinHandle`: await, `abort`, `is_finished`),
   `require`; snapshot reads `tick`, `version`, `pose`, `sent`, `eyes`, `health`, `is_dead`,
   `game_mode`, `held_slot`, `open_window`, `entity_id`, `dimension`.
-- Looking: `look`, `look_at`, `look_at_block`, `yaw_pitch`.
+- Looking: `look`, `look_at`, `look_at_block`, `yaw_pitch`; `predict_throw` (where a throw or
+  bow shot from the current pose would fly and land, every version).
 - Hands: `dig`, `dig_with(DigOptions)`, `place`, `activate_block`, `consume`,
   `activate_item`, `deactivate_item`, `swing`, `attack`.
 - Items: `count`, `find_item`, `held_item`, `select_slot`, `equip`, `equip_for_block`,
@@ -67,11 +68,16 @@ look and the movement keys at a time.
   stream, with `Event::Hud` and `Event::TabComplete`), `respawn`, `disconnect`;
   `tab_complete` (sends a completion request and waits for its answer), `hud` (what the HUD
   shows, with `Interests::HUD`).
+- Screens: `sign_editor`, `wait_sign_editor` (after placing a sign), `write_sign` /
+  `close_sign` (the vanilla sign screen's filter and packet; `Event::Sign`), `edit_book`
+  (book and quill: Done or Sign with a title), `sleep_in` (right-click a bed and wait for the
+  server), `leave_bed`, `sleeping` (`Event::Sleep`).
 - Riding: `vehicle` (`Ride`: type name, seat, whether the client moves it), `mount` (right
   click until the server seats the player), `dismount` (sneak until off), `ride_jump` /
   `dash` (the jump bar: horse family jump, camel and nautilus dash), `boost` (carrot / warped
   fungus on a stick). Every version; lab-checked under Grim with `lab/mounts.sh`.
-- Moving: `walk_straight_to`, `follow` (straight line), `set_controls`; `goto` / `goto_with`,
+- Moving: `walk_straight_to`, `follow_straight` (straight line; the old name `follow` is
+  deprecated), `set_controls`; `goto` / `goto_with`,
   `follow_path` / `follow_path_with` (feature
   `pathfinder`, on by default: ghast-pathfinder's planner and follower, re-exported as
   `ghast_ext::pathfinder`).

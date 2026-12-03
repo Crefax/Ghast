@@ -104,4 +104,14 @@ pub enum Error {
     /// The helper needs the player to ride something.
     #[error("not riding")]
     NotRiding,
+    /// The sign editor refused the lines (none open, more than four lines).
+    #[error("sign: {0}")]
+    Sign(ghast_client::sign::SignError),
+    /// The book edit was refused (no book and quill in the hand, too many pages, a blank
+    /// title).
+    #[error("book: {0}")]
+    Book(ghast_client::book::BookError),
+    /// The player is not asleep (the server did not put it in the bed, or it is awake).
+    #[error("not asleep")]
+    NotAsleep,
 }

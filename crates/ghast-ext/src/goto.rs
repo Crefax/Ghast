@@ -117,7 +117,7 @@ impl Bot {
 
     /// Follows entity `id` along planned paths (the planner and follower of [`Bot::goto`]),
     /// staying within `range` blocks of it: through mazes, over gaps, around walls (unlike
-    /// [`Bot::follow`], which walks in a straight line). The bot plans again when the entity
+    /// [`Bot::follow_straight`], which walks in a straight line). The bot plans again when the entity
     /// has moved more than `range` (at least 2) blocks from where the current path goes, at
     /// most one plan at a time; within range it stands and looks at the entity. When the
     /// entity is out of reach (flying, across a gap too wide), the bot walks to the reachable

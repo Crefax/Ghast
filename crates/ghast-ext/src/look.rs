@@ -265,4 +265,30 @@ impl Bot {
         }
         Err(Error::OutOfReach(pos))
     }
+
+    /// Where a throw or a bow shot from the current pose would fly: the expected path (no random
+    /// spread) and its first block hit within `max_ticks` ticks, from the version's
+    /// oracle-proven launch and projectile physics (all six versions; see
+    /// [`ghast_client::TickContext::predict_throw`]). `None` when the version has no such item
+    /// or the bow was not drawn long enough. Entities in the way are not seen.
+    ///
+    /// ```no_run
+    /// use ghast_client::throw::Throw;
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// bot.look(30.0, -20.0).await?;
+    /// if let Some(p) = bot.predict_throw(Throw::Bow { ticks_held: 20 }, 100).await?
+    ///     && let Some(hit) = p.hit
+    /// {
+    ///     println!("the arrow sticks in {:?} after {} ticks", hit.block, hit.tick);
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn predict_throw(
+        &self,
+        throw: ghast_client::throw::Throw,
+        max_ticks: u32,
+    ) -> Result<Option<ghast_client::throw::ThrowPrediction>, Error> {
+        self.with(move |ctx| ctx.predict_throw(throw, max_ticks))
+            .await
+    }
 }

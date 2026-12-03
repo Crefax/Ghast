@@ -58,6 +58,10 @@ pub enum Event {
     Hud(HudEvent),
     /// The server answered a tab-completion request ([`Bot::tab_complete`]).
     TabComplete(TabCompletion),
+    /// The sign editor opened, closed by itself or was ignored ([`ghast_client::sign`]).
+    Sign(ghast_client::sign::SignEvent),
+    /// The player fell asleep or woke up ([`Bot::sleep_in`], [`Bot::leave_bed`]).
+    Sleep(ghast_client::common::SleepEvent),
 }
 
 pub(crate) struct SubState {

@@ -80,6 +80,7 @@ mod items;
 mod look;
 mod nav;
 mod ride;
+mod screens;
 
 pub use actions::DigOptions;
 pub use error::Error;
