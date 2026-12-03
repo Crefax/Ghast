@@ -9,10 +9,10 @@ use bytes::BytesMut;
 use ghast_inventory::modern::{self, HashRegistries};
 use ghast_inventory::{Click, DragKind, DragStage, Inventory, OUTSIDE, Outgoing, Stack};
 use ghast_protocol::types::Uuid;
+use ghast_protocol::{BlockPos, FrameDecoder, FrameEncoder, Packet, PacketSet, RawPacket, chat};
 use proto::play::clientbound::{self as cb, ClientboundPlayPacket as P};
 use proto::play::serverbound as sb;
 use proto::{configuration, handshaking, login};
-use ghast_protocol::{BlockPos, FrameDecoder, FrameEncoder, Packet, PacketSet, RawPacket, chat};
 
 struct Conn {
     tcp: TcpStream,
@@ -94,7 +94,6 @@ impl Conn {
         }
     }
 }
-
 
 struct Lab {
     c: Conn,
@@ -278,7 +277,7 @@ fn dump(inv: &Inventory) {
                 s.max_damage(v).unwrap_or(0),
                 ench.iter()
                     .map(|e| (
-                        e.id.name(inv.registries_26_1().enchantments())
+                        e.id.name(inv.registries_modern().enchantments())
                             .unwrap_or("?")
                             .to_string(),
                         e.level
@@ -328,12 +327,10 @@ fn hash_batches(lab: &mut Lab, batches: usize) {
                         let n = modern::component_name(V, t).unwrap_or("?");
                         format!("{n}{}", if hash_covers(t) { "" } else { "(uncovered)" })
                     })
-                    .chain(p.removed().map(|t| {
-                        format!(
-                            "!{}",
-                            modern::component_name(V, t).unwrap_or("?")
-                        )
-                    }))
+                    .chain(
+                        p.removed()
+                            .map(|t| format!("!{}", modern::component_name(V, t).unwrap_or("?"))),
+                    )
                     .collect(),
                 _ => Vec::new(),
             };
@@ -625,7 +622,7 @@ fn menus(lab: &mut Lab) {
                     "opened window {} {:?} menu {:?}",
                     w.id(),
                     w.kind(),
-                    w.menu_26_1()
+                    w.menu_modern()
                 );
                 true
             }
@@ -660,7 +657,7 @@ fn menus(lab: &mut Lab) {
                     "opened window {} {:?} menu {:?}",
                     w.id(),
                     w.kind(),
-                    w.menu_26_1()
+                    w.menu_modern()
                 );
                 true
             }
@@ -904,7 +901,7 @@ fn menus(lab: &mut Lab) {
         let after = snapshot(&lab.inv);
         // compared as the server compares stacks (component order aside)
         let same = |a: &Option<Stack>, b: &Option<Stack>, lab: &Lab| {
-            let reg = lab.inv.registries_26_1();
+            let reg = lab.inv.registries_modern();
             hashed(a.as_ref(), reg) == hashed(b.as_ref(), reg)
         };
         let diff: Vec<usize> = (0..before.0.len())
@@ -942,7 +939,7 @@ fn menus(lab: &mut Lab) {
             book.map(|slot| Click::QuickMove { slot, right: false }),
             &[],
         );
-        let o = lab.inv.anvil_rename_26_1("Bob").expect("rename");
+        let o = lab.inv.anvil_rename_modern("Bob").expect("rename");
         act(lab, "anvil: rename to Bob", o);
         step(
             lab,
@@ -1009,7 +1006,7 @@ fn menus(lab: &mut Lab) {
     }
     // villager: a trade picked (payment moved), taken by quick move (repeats), a second trade
     if open_villager(lab) {
-        let o = lab.inv.select_trade_26_1(0).expect("select trade");
+        let o = lab.inv.select_trade_modern(0).expect("select trade");
         act(lab, "trade: select 0 (stone -> emerald)", Some(o));
         step(
             lab,
@@ -1020,7 +1017,7 @@ fn menus(lab: &mut Lab) {
             }),
             &[],
         );
-        let o = lab.inv.select_trade_26_1(1).expect("select trade");
+        let o = lab.inv.select_trade_modern(1).expect("select trade");
         act(lab, "trade: select 1 (emerald+planks)", Some(o));
         step(
             lab,
@@ -1284,7 +1281,7 @@ fn main() {
         reg.enchantments().len()
     );
     let mut inv = Inventory::new(V).unwrap();
-    inv.set_registries_26_1(reg.clone());
+    inv.set_registries_modern(reg.clone());
     // each step waits 700 ms for corrections: one quiet tick settles a click
     inv.set_click_settle_ticks(1);
     let mut lab = Lab {
@@ -1298,12 +1295,12 @@ fn main() {
     };
     // The inventory reset on login drops the registries: set them again after login.
     lab.pump(2000);
-    lab.inv.set_registries_26_1(reg);
+    lab.inv.set_registries_modern(reg);
     for (registry, body) in config {
         if registry {
-            lab.inv.on_registry_data_26_1(body);
+            lab.inv.on_registry_data_modern(body);
         } else {
-            lab.inv.on_update_tags_26_1(body);
+            lab.inv.on_update_tags_modern(body);
         }
     }
     if std::env::var("MENUS").is_ok() {
@@ -1628,7 +1625,10 @@ fn main() {
 /// The hashed stack as the server compares it: item, count, (type, hash) sorted with the last
 /// value of a type winning, removed types sorted.
 #[allow(clippy::type_complexity)]
-fn hashed(s: Option<&Stack>, reg: &HashRegistries) -> Option<(i32, i32, Vec<(i32, Option<i32>)>, Vec<i32>)> {
+fn hashed(
+    s: Option<&Stack>,
+    reg: &HashRegistries,
+) -> Option<(i32, i32, Vec<(i32, Option<i32>)>, Vec<i32>)> {
     let s = s.filter(|s| s.count() > 0 && s.id() != 0)?;
     let mut c: Vec<(i32, Option<i32>)> = Vec::new();
     let mut rm: Vec<i32> = Vec::new();

@@ -279,7 +279,8 @@ The version-neutral API dispatches on the inventory's version: `Inventory::apply
 `encode_modern` / `encode_creative_modern` (raw id + body), `on_open_screen_modern`,
 `on_registry_data_modern`, … and the free functions of `ghast_inventory::modern`, which take a
 `Version`. The 0.4.1 names (`apply_raw_v26_1`, `on_open_screen_26_1`, `v26_1::item_name`, …) are
-kept: the methods are aliases of the `_modern` ones, the `v26_1` functions fix the version to 26.1.
+kept: the methods are aliases of the `_modern` ones (deprecated since 0.5.3), the `v26_1`
+functions fix the version to 26.1.
 
 **Adding a modern version** (e.g. 26.3) is a table row, plus whatever the game changed:
 1. `src/generated/items_<v>.rs`: `cargo run -p ghast-inventory --example gen_items_26_1 --
@@ -310,13 +311,13 @@ kept: the methods are aliases of the `_modern` ones, the `v26_1` functions fix t
   client's hashes of 4000 stacks (`tests/golden/26.1/hashed_stacks.jsonl.gz`, all
   byte-identical) and live: 129 stacks, one kind each, drew no correction on a vanilla 26.1.2
   server. Data-driven registry names come from the configuration phase
-  (`set_registries_26_1`). A component ghast cannot hash (an unsent registry, an inline holder
+  (`set_registries_modern`). A component ghast cannot hash (an unsent registry, an inline holder
   other than a sound event, a block predicate with an `nbt` test) gets a hash the server
   corrects.
 - Prediction: vanilla 26.1's own click handling (`src/sim26/`: `AbstractContainerMenu.doClick`
   with every click mode, each menu's slot rules and quick move, the client-side result updates)
   for window 0, all 25 menus a server opens with `open_screen` and the mount screens of
-  `horse_screen_open` (`on_mount_screen_26_1`). The results the client computes itself are
+  `horse_screen_open` (`on_mount_screen_modern`). The results the client computes itself are
   computed too: the anvil (`createResult`: repair, combining, enchantment compatibility, cost,
   renaming), the grindstone (merging, removing all but curses), the loom (selectable patterns,
   the result of the selected one) and villager trades (the selected or first matching offer,
@@ -329,15 +330,15 @@ kept: the methods are aliases of the `_modern` ones, the `v26_1` functions fix t
   the experience level from `experience` (the anvil), container data (anvil cost, crafter
   locks, loom selection), the offers of `merchant_offers`, the tags of `update_tags`, all read by
   `apply_raw_v26_1`; the configuration state's `update_tags` and `registry_data` go to
-  `on_update_tags_26_1` / `on_registry_data_26_1` (the enchantment registry; a server that sends
+  `on_update_tags_modern` / `on_registry_data_modern` (the enchantment registry; a server that sends
   it without data uses vanilla's definitions, `src/generated/enchantments_26_1.rs`). Recipes,
   tags and enchantments are kept as raw bytes and parsed on the first click that needs them. Fuels, brewing ingredients and fuel, beacon payments,
   loom dyes and patterns, crafting remainders and "fits inside a bundle / shulker box" are
   item facts of the real client after configuration (`src/generated/menus_26_1.rs`, from the
   click vectors).
-- Screen actions that are not clicks: `anvil_rename_26_1(name)` (`rename_item`, the result
-  recomputed), `select_loom_pattern_26_1(index)` (`container_button_click`),
-  `select_trade_26_1(index)` (`select_trade`, payment moved into the slots like the screen).
+- Screen actions that are not clicks: `anvil_rename_modern(name)` (`rename_item`, the result
+  recomputed), `select_loom_pattern_modern(index)` (`container_button_click`),
+  `select_trade_modern(index)` (`select_trade`, payment moved into the slots like the screen).
 - Item use facts for the client engine: `v26_1::item_use(&stack)` (animation, duration,
   `use_effects` speed multiplier and sprinting, consumable, food).
 
@@ -357,13 +358,13 @@ kept: the methods are aliases of the `_modern` ones, the `v26_1` functions fix t
 | bundles | insert into / take out of a bundle (carried or in the slot), nested bundles, weights | a bundle whose contents do not read |
 | creative mode | clone, clone drags, armor with the binding curse comes off, overflow vanishes; window 0 is the creative inventory screen (below) | — |
 
-**Creative inventory screen** (window 0 opened in creative mode, `creative_screen_26_1()`): the
+**Creative inventory screen** (window 0 opened in creative mode, `creative_screen_modern()`): the
 real client sends no `container_click` there but `set_creative_mode_slot` for every window 0
 slot that differs from the menu's last broadcast (`Outgoing::Creative(Vec<CreativePacket>)`,
 encode each with `CreativePacket::to_v26_1`): opening the screen, every click (Q and drops are
 the screen's own: `swing`, the dropped stack as slot -1, the slot), and every server
 `container_set_slot` while it is open, which the client echoes back
-(`take_creative_echo_26_1`). Drops are throttled like `LocalPlayer.dropSpamThrottler`. Only
+(`take_creative_echo_modern`). Drops are throttled like `LocalPlayer.dropSpamThrottler`. Only
 the inventory tab is modelled (the item tabs are a GUI for picking items; a bot sets a slot
 directly).
 

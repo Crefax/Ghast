@@ -117,11 +117,11 @@ fn replay(fixture: &[u8]) -> (usize, usize, Vec<ghast_inventory::ClickOutcome>) 
             (3, 0) => match ClientboundConfigurationPacket::decode_raw(&raw).unwrap() {
                 ClientboundConfigurationPacket::RegistryData(r) => {
                     reg.add(&r.id, r.entries.iter().map(|e| &*e.key));
-                    inv.set_registries_26_1(reg.clone());
-                    inv.on_registry_data_26_1(raw.body.clone());
+                    inv.set_registries_modern(reg.clone());
+                    inv.on_registry_data_modern(raw.body.clone());
                 }
                 ClientboundConfigurationPacket::Tags(_) => {
-                    inv.on_update_tags_26_1(raw.body.clone())
+                    inv.on_update_tags_modern(raw.body.clone())
                 }
                 other => panic!("{other:?}"),
             },
@@ -148,11 +148,13 @@ fn replay(fixture: &[u8]) -> (usize, usize, Vec<ghast_inventory::ClickOutcome>) 
                     ServerboundPlayPacket::CloseWindow(_) => inv.close().unwrap(),
                     // screen actions: the same calls the live tool made
                     ServerboundPlayPacket::NameItem(n) => {
-                        inv.anvil_rename_26_1(&n.name).unwrap().expect("a rename")
+                        inv.anvil_rename_modern(&n.name).unwrap().expect("a rename")
                     }
-                    ServerboundPlayPacket::SelectTrade(t) => inv.select_trade_26_1(t.slot).unwrap(),
+                    ServerboundPlayPacket::SelectTrade(t) => {
+                        inv.select_trade_modern(t.slot).unwrap()
+                    }
                     ServerboundPlayPacket::EnchantItem(e) => inv
-                        .select_loom_pattern_26_1(e.enchantment)
+                        .select_loom_pattern_modern(e.enchantment)
                         .unwrap()
                         .expect("a pattern"),
                     other => panic!("{other:?}"),
@@ -710,13 +712,13 @@ fn item_use_reads_the_real_components() {
 #[test]
 fn creative_drops_are_throttled() {
     let mut inv = Inventory::new(Version::V26_1).unwrap();
-    inv.set_creative_26_1(true);
+    inv.set_creative_modern(true);
     let stone = item_id("stone").unwrap();
     let mut w0 = vec![None; 46];
     for s in &mut w0[36..39] {
         *s = Some(ghast_inventory::Stack::new(stone, 64, 0));
     }
-    inv.on_window_items_26_1(0, 1, w0, None);
+    inv.on_window_items_modern(0, 1, w0, None);
     inv.tick();
     assert!(matches!(
         inv.open_inventory(),
@@ -749,19 +751,19 @@ fn creative_drops_are_throttled() {
 #[test]
 fn enchantment_names_from_the_registries() {
     let mut inv = Inventory::new(Version::V26_1).unwrap();
-    assert_eq!(inv.enchantment_name_26_1(0), None);
+    assert_eq!(inv.enchantment_name_modern(0), None);
     let mut reg = HashRegistries::default();
     reg.add(
         "minecraft:enchantment",
         ["minecraft:aqua_affinity", "minecraft:bane_of_arthropods"],
     );
-    inv.set_registries_26_1(reg);
+    inv.set_registries_modern(reg);
     assert_eq!(
-        inv.enchantment_name_26_1(1),
+        inv.enchantment_name_modern(1),
         Some("minecraft:bane_of_arthropods")
     );
-    assert_eq!(inv.enchantment_name_26_1(2), None);
-    assert_eq!(inv.enchantment_name_26_1(-1), None);
+    assert_eq!(inv.enchantment_name_modern(2), None);
+    assert_eq!(inv.enchantment_name_modern(-1), None);
 }
 
 /// A trident with `enchantments` = `(id, level)` pairs (`ItemEnchantments.STREAM_CODEC`:
@@ -784,7 +786,7 @@ fn ench_ids(inv: &Inventory, names: &[&str]) -> Vec<i32> {
     names
         .iter()
         .map(|n| {
-            inv.registries_26_1()
+            inv.registries_modern()
                 .enchantments()
                 .iter()
                 .position(|x| x == n)
@@ -832,8 +834,8 @@ fn trident_spin_attack_strength() {
     }
     let mut reg = HashRegistries::default();
     reg.add("minecraft:enchantment", keys.iter().map(String::as_str));
-    with_data.set_registries_26_1(reg);
-    with_data.on_registry_data_26_1(golden.clone());
+    with_data.set_registries_modern(reg);
+    with_data.on_registry_data_modern(golden.clone());
     setups.push(with_data);
     {
         let live = &mut setups[0];
@@ -845,15 +847,15 @@ fn trident_spin_attack_strength() {
             match ClientboundConfigurationPacket::decode_raw(&raw).unwrap() {
                 ClientboundConfigurationPacket::RegistryData(d) => {
                     reg.add(&d.id, d.entries.iter().map(|e| &*e.key));
-                    live.on_registry_data_26_1(raw.body.clone());
+                    live.on_registry_data_modern(raw.body.clone());
                 }
                 ClientboundConfigurationPacket::Tags(_) => {
-                    live.on_update_tags_26_1(raw.body.clone())
+                    live.on_update_tags_modern(raw.body.clone())
                 }
                 _ => {}
             }
         }
-        live.set_registries_26_1(reg);
+        live.set_registries_modern(reg);
     }
     for inv in &mut setups {
         let ids = ench_ids(
@@ -866,7 +868,7 @@ fn trident_spin_attack_strength() {
         );
         let (riptide, unbreaking, impaling) = (ids[0], ids[1], ids[2]);
         let s = |inv: &mut Inventory, list: &[(i32, i32)]| {
-            inv.trident_spin_attack_strength_26_1(&enchanted_trident(list))
+            inv.trident_spin_attack_strength_modern(&enchanted_trident(list))
         };
         assert_eq!(s(inv, &[]), Some(0.0));
         assert_eq!(s(inv, &[(riptide, 1)]), Some(1.5));
@@ -894,7 +896,7 @@ fn enchantment_level_by_name() {
             "minecraft:riptide",
         ],
     );
-    inv.set_registries_26_1(reg);
+    inv.set_registries_modern(reg);
     let t = enchanted_trident(&[(1, 3), (2, 1)]);
     assert_eq!(inv.enchantment_level(&t, "loyalty"), 3);
     assert_eq!(inv.enchantment_level(&t, "minecraft:riptide"), 1);
