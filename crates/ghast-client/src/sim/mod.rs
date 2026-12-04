@@ -740,6 +740,11 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn attack_slow(&mut self, target: i32, yaw: f32, knockback: i32, sprint_bonus: bool) {
         let _ = (target, yaw, knockback, sprint_bonus);
     }
+    /// The player's sprint flag now (`isSprinting`, what [`Sim::attack_slow`] reads): the last
+    /// movement step's, or what the server's entity data (the flags byte) set since.
+    fn sprinting(&self) -> bool {
+        false
+    }
     /// The flags byte (entity data index 0) the server last sent for our entity (`None`
     /// before any).
     fn server_flags(&self) -> Option<u8> {

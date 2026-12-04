@@ -136,6 +136,9 @@ pub(crate) struct Core {
     status: String,
     hands: Hands,
     buttons: Buttons,
+    /// Left presses the behaviour queued for this tick's key handling
+    /// ([`TickContext::press`]); consumed (or dropped) there.
+    clicks: u8,
     /// Inventory and windows (ghast-inventory).
     inv: ghast_inventory::Inventory,
     /// The look changed in the last movement step (window clicks need a still player).
@@ -298,6 +301,7 @@ impl Core {
             status: String::new(),
             hands: Hands::default(),
             buttons: Buttons::default(),
+            clicks: 0,
             inv,
             turned: false,
             effects: std::collections::BTreeMap::new(),

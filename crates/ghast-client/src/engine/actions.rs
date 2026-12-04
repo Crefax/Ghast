@@ -27,6 +27,38 @@ impl TickContext<'_> {
         self.core.buttons = buttons;
     }
 
+    /// Queues one press of `button` for this tick's key handling, as a mouse click between
+    /// two ticks queues one in vanilla (1.8 – 1.16.5 `while (attackKey.wasPressed())`, 26.x
+    /// `consumeClick`): N calls are N clicks in this tick. Returns whether the press was
+    /// queued: only [`hands::Button::Left`] is (the right button's repeated presses in one
+    /// tick are not modelled; a right press is a [`TickContext::set_buttons`] edge).
+    ///
+    /// Each click is the left button's own click, vanilla-exact: on a tick with queued clicks
+    /// the turn toward [`TickContext::set_aim`] comes first, then the whole key handling
+    /// picks once (from the client's current position with this tick's look, on 1.8 with the
+    /// head yaw; entities at their drawn position: [`TickContext::press_preview`] gives the
+    /// result) and every click of the tick acts on that pick in order: an entity is attacked
+    /// with the arm swing in the version's order (1.8: swing first; 1.9+: after) and its
+    /// attack slow-down, 1.9+ resets the attack cooldown on every click; a block starts its
+    /// dig; a miss (air, nothing in reach) swings and starts the 10-tick miss delay outside
+    /// creative, which holds back the rest of this tick's clicks and ends when the button is
+    /// up at the end of the key handling ([`Buttons`] left released). The movement packet that
+    /// follows carries the look of the pick, so no turn is held. A held left button's press
+    /// edge is one more click; a use in progress, an open screen or death drops the presses.
+    ///
+    /// Several clicks in a tick land on one entity (the pick's), so they never attack two
+    /// entities in one tick; [`TickContext::attack`] calls on different entities in one tick
+    /// do (an anticheat may flag that).
+    pub fn press(&mut self, button: hands::Button) -> bool {
+        match button {
+            hands::Button::Left => {
+                self.core.clicks = self.core.clicks.saturating_add(1);
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// **Not vanilla when off**: whether other entities push the player from now on (default
     /// on, see [`crate::Client::entity_push`]). Takes effect on this tick's entity ticks; a
     /// no-op without entity tracking ([`Interests::ENTITIES`] or
@@ -176,9 +208,15 @@ impl TickContext<'_> {
         }
     }
 
-    /// Attacks `entity` (`use_entity` attack and the arm swing in the version's order; 1.16
-    /// resets the attack cooldown). Refused (`false`, nothing sent) while dead and unless the
-    /// sent crosshair is on that entity.
+    /// Attacks `entity` now (`use_entity` attack and the arm swing in the version's order,
+    /// written before this tick's key handling; 1.9+ resets the attack cooldown). Refused
+    /// (`false`, nothing sent) while dead and unless [`TickContext::target_entity`] is that
+    /// entity: the pick from the **sent** position with the **sent** look (the last movement
+    /// packet's), not this tick's turn. A tick with an attack holds the turn by default
+    /// ([`crate::Client::hold_turn_on_action`]), so the movement packet after it carries the
+    /// look it was checked with. It checks no miss delay, attack cooldown or click rate and
+    /// may run several times per tick. For vanilla's clicks (the pick with this tick's look,
+    /// the miss delay, more than one click per tick) use [`TickContext::press`].
     ///
     /// Like vanilla's `PlayerEntity.attack` (the left button's attacks too), a hit the client
     /// counts as landed — another player, a boat, a minecart, an end crystal (never a mob) —

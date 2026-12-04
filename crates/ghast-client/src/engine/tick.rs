@@ -286,6 +286,15 @@ impl<S: Sim> Engine<S> {
                     awake_eye_height(&self.sim, c.opts.caps, c.pose.sneaking),
                 )
             };
+            // Queued presses (`TickContext::press`): vanilla handles them in this key handling
+            // with the look the frames turned to before the tick, so on a tick with queued
+            // clicks the turn comes first and the whole key handling picks with the look the
+            // movement packet then carries. A screen or death drops them.
+            let clicks = std::mem::take(&mut c.clicks);
+            let clicks = if taken { 0 } else { clicks };
+            if clicks != 0 && c.aimed && !c.gate_tick {
+                turn(c, &self.sim);
+            }
             // 26.1: the riptide strength of the held tridents, while it can matter.
             if self.sim.modern_inputs() && ((c.buttons.right && !gui) || c.hands.using_item()) {
                 self.sim.held_use_inputs(&mut c.inv);
@@ -305,7 +314,7 @@ impl<S: Sim> Engine<S> {
             // pick for the block and the entity. With both buttons up the hands never read it
             // (no click, and the dig is reset whatever the target), so it is only computed
             // when a button is down — here, at the vanilla pick point, from this state.
-            let (target, entity) = if left || right {
+            let (target, entity) = if left || right || clicks != 0 {
                 c.pick.fill(sim, c.opts.caps, eyes);
                 let crosshair = sim.crosshair_target(&PickQuery {
                     eyes,
@@ -396,7 +405,7 @@ impl<S: Sim> Engine<S> {
                 rules,
                 cooling,
             };
-            c.hands.tick(left, right, &mut io);
+            c.hands.tick(left, right, clicks, &mut io);
             // the cooldowns this tick's item uses start (from the stacks before the uses)
             if c.hands.used_ok != 0 {
                 let used = std::mem::take(&mut c.hands.used_ok);
@@ -468,17 +477,7 @@ impl<S: Sim> Engine<S> {
         if std::mem::take(&mut c.gate_tick) {
             held_look(c);
         } else if c.aimed {
-            let (yaw, pitch) = c.rotation.step(c.pose.yaw, c.pose.pitch);
-            if c.opts.hold_turn_on_action && !post_look_ok(c, &self.sim, yaw, pitch) {
-                // Grim RotationPlace re-checks a dig / place with the look of the movement
-                // packet that follows it: keep the mouse still on the clicked block this tick.
-                c.held_turns += 1;
-            } else {
-                c.turned = yaw != c.pose.yaw || pitch != c.pose.pitch;
-                c.pose.yaw = yaw;
-                c.pose.pitch = pitch;
-            }
-            c.aimed = false;
+            turn(c, &self.sim);
         }
         let first = c.out.len();
         // 26.1 per-tick inputs: updatingUsingItem, the glider (the other versions' sims do
@@ -635,6 +634,22 @@ fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64) {
         gui || c.dead,
         pick_eye_height(sim, c.opts.caps, c.pose.sneaking),
     )
+}
+
+/// The turn toward the aim (whole mouse counts), unless an action written so far needs the
+/// old look ([`CoreOptions::hold_turn_on_action`]).
+fn turn(c: &mut Core, sim: &(impl Sim + ?Sized)) {
+    let (yaw, pitch) = c.rotation.step(c.pose.yaw, c.pose.pitch);
+    if c.opts.hold_turn_on_action && !post_look_ok(c, sim, yaw, pitch) {
+        // Grim RotationPlace re-checks a dig / place with the look of the movement
+        // packet that follows it: keep the mouse still on the clicked block this tick.
+        c.held_turns += 1;
+    } else {
+        c.turned = yaw != c.pose.yaw || pitch != c.pose.pitch;
+        c.pose.yaw = yaw;
+        c.pose.pitch = pitch;
+    }
+    c.aimed = false;
 }
 
 /// A tick that holds the look: the level-load gate tick (an aim set on it turns from the next

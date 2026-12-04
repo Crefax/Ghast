@@ -113,6 +113,19 @@ impl Rotation {
         self
     }
 
+    /// Changes the cap to at most `yaw` / `pitch` degrees per tick from the next step on,
+    /// keeping the carried budgets (a budget above the new cap is clipped by the next step).
+    /// A value that is not finite and positive keeps that axis's current cap.
+    pub fn set_turn_rate(&mut self, yaw: f64, pitch: f64) {
+        let ok = |v: f64| v.is_finite() && v > 0.0;
+        if ok(yaw) {
+            self.max_yaw = yaw;
+        }
+        if ok(pitch) {
+            self.max_pitch = pitch;
+        }
+    }
+
     /// The turn rate cap per tick: (yaw, pitch) degrees.
     #[must_use]
     pub fn turn_rate(&self) -> (f64, f64) {
@@ -233,6 +246,52 @@ mod tests {
             d.turn_rate(),
             (Rotation::MAX_YAW_PER_TICK, Rotation::MAX_PITCH_PER_TICK)
         );
+    }
+
+    /// A mid-session change: the new cap applies from the next step, the budget carried from
+    /// the steps before is kept (the same turn as a controller that had the new cap and the
+    /// same history), bad values keep the axis's cap.
+    #[test]
+    fn set_turn_rate_keeps_the_budget() {
+        let sens = 0.338_028_2_f32;
+        let gcd = f64::from(mouse_gcd(sens));
+        let mut r = Rotation::new(sens);
+        r.set_target(100.0, 60.0);
+        // A step that leaves a fractional budget behind (14 / gcd is not whole).
+        let (y1, p1) = r.step(0.0, 0.0);
+        assert!((14.0 / gcd).fract() > 0.0);
+        let mut slow = r;
+        slow.set_turn_rate(3.0, 2.0);
+        assert_eq!(slow.turn_rate(), (3.0, 2.0));
+        let (y2, p2) = slow.step(y1, p1);
+        let (dy, dp) = (f64::from(y2 - y1), f64::from(p2 - p1));
+        assert!(dy > 0.0 && dy <= 3.0 + gcd + 1e-3, "{dy}");
+        assert!(dp > 0.0 && dp <= 2.0 + gcd + 1e-3, "{dp}");
+        assert!(((dy / gcd) - (dy / gcd).round()).abs() < 1e-2);
+        // The carried budget counts: the same as a controller with the same state.
+        let mut twin = r;
+        twin.max_yaw = 3.0;
+        twin.max_pitch = 2.0;
+        assert_eq!(twin.step(y1, p1), (y2, p2));
+        // Raised: the next step turns farther than the default cap.
+        let mut fast = r;
+        fast.set_turn_rate(40.0, 30.0);
+        let (y3, p3) = fast.step(y1, p1);
+        assert!(
+            f64::from(y3 - y1) > Rotation::MAX_YAW_PER_TICK + gcd,
+            "{y3}"
+        );
+        assert!(
+            f64::from(p3 - p1) > Rotation::MAX_PITCH_PER_TICK + gcd,
+            "{p3}"
+        );
+        // Bad values keep each axis's cap.
+        fast.set_turn_rate(f64::NAN, 0.0);
+        assert_eq!(fast.turn_rate(), (40.0, 30.0));
+        fast.set_turn_rate(f64::INFINITY, 5.0);
+        assert_eq!(fast.turn_rate(), (40.0, 5.0));
+        fast.set_turn_rate(-1.0, 5.0);
+        assert_eq!(fast.turn_rate(), (40.0, 5.0));
     }
 
     #[test]

@@ -34,6 +34,8 @@ pub struct TeleportEvent {
 
 /// Most teleports kept between two behaviour ticks.
 pub(super) const MAX_PENDING_TELEPORTS: usize = 64;
+/// Most knockback events kept between two behaviour ticks.
+pub(super) const MAX_PENDING_KNOCKBACK: usize = 64;
 
 /// Most raw packets kept between two behaviour ticks.
 pub(super) const MAX_PENDING_RAW: usize = 4096;
@@ -132,6 +134,14 @@ impl TickEvents {
         &self.more.hurt
     }
 
+    /// The server's pushes on us, in arrival order: our own entity's velocity packets (an
+    /// attack's knockback among them) and explosion pushes (at most 64 between two behaviour
+    /// ticks). The movement already uses them ([`TickContext::velocity`]).
+    #[must_use]
+    pub fn knockback(&self) -> &[crate::common::Knockback] {
+        &self.more.knockback
+    }
+
     /// Player deaths the server announced (ours: it sends them only to the dead player), with
     /// the killer where the version sends one.
     #[must_use]
@@ -224,6 +234,7 @@ pub(super) struct MoreEvents {
     pub(super) any: bool,
     pub(super) effects: Vec<crate::common::EffectEvent>,
     pub(super) hurt: Vec<crate::common::Hurt>,
+    pub(super) knockback: Vec<crate::common::Knockback>,
     pub(super) deaths: Vec<crate::common::Death>,
     pub(super) entities: Vec<ghast_entity::Event>,
     pub(super) entities_dropped: usize,

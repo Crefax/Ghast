@@ -115,6 +115,46 @@ impl TickContext<'_> {
         self.server_flags().is_some_and(|f| f & 0x08 != 0)
     }
 
+    /// The client's sprint flag now (vanilla's `isSprinting`): after this tick's server packets
+    /// (the flags byte of our entity data sets it, [`TickContext::server_flags`]), before this
+    /// tick's attacks and movement step. [`TickContext::pose`]'s `sprinting` is the flag after
+    /// the last movement step; this one is what an attack issued now reads.
+    #[must_use]
+    pub fn sprinting(&self) -> bool {
+        self.world.sprinting()
+    }
+
+    /// Whether an attack on `entity` issued now with [`TickContext::attack`] would slow the bot
+    /// (a press's attack runs in the key handling, where 1.9+ has counted one more tick of
+    /// attack strength): a hit the client counts as landed (another
+    /// player, a boat, a minecart, an end crystal; never a mob, nor an entity it does not
+    /// track) with knockback (the held item's Knockback level on 1.8 – 1.16.5, plus one for a
+    /// sprint attack, which 1.9+ grants only above 0.9 attack strength). Such a hit multiplies
+    /// the velocity x / z by 0.6 and ends the sprint before this tick's movement. This tick's
+    /// earlier attacks count: one that already ended the sprint leaves no sprint bonus.
+    #[must_use]
+    pub fn attack_slows(&self, entity: i32) -> bool {
+        use super::items::{attack_hurts, attack_knockback, sprint_bonus};
+        use crate::sim::attack_knockback_applies as applies;
+        let c = &*self.core;
+        if c.game_mode == GameMode::Spectator || !attack_hurts(self.world, entity) {
+            return false;
+        }
+        let knockback = attack_knockback(c);
+        let mut sprinting = self.world.sprinting();
+        for &(id, ticks) in &c.hands.attacks {
+            if attack_hurts(self.world, id) && applies(knockback, sprinting, sprint_bonus(c, ticks))
+            {
+                sprinting = false;
+            }
+        }
+        applies(
+            knockback,
+            sprinting,
+            sprint_bonus(c, c.hands.ticks_since_swing),
+        )
+    }
+
     /// Eye position of `pose` (standing or sneaking eye height of this version).
     #[must_use]
     pub fn eyes(&self, pose: &Pose) -> Vec3 {
@@ -501,11 +541,28 @@ impl TickContext<'_> {
 
     // ---- intent for this tick's movement step ----
 
-    /// Rotation target for this tick: the client turns toward it in whole mouse counts
-    /// (at most 14° yaw / 10.5° pitch per tick). Call it every tick you want to turn.
+    /// Rotation target for this tick: the client turns toward it in whole mouse counts, at
+    /// most [`TickContext::turn_rate`] degrees per tick (yaw, pitch; set at connect with
+    /// [`crate::Client::turn_rate`], default 14° / 10.5°, changed with
+    /// [`TickContext::set_turn_rate`]). Call it every tick you want to turn.
     pub fn set_aim(&mut self, yaw: f32, pitch: f32) {
         self.core.rotation.set_target(yaw, pitch);
         self.core.aimed = true;
+    }
+
+    /// Changes the aim's cap to at most `yaw` / `pitch` degrees per tick from this tick's turn
+    /// on (kept until changed; a new session starts from [`crate::Client::turn_rate`]). Turns
+    /// stay whole mouse counts and the mouse budget carried between ticks is kept. A value that
+    /// is not finite and positive keeps that axis's cap. Call it before
+    /// [`TickContext::planned_look`] or [`TickContext::press_preview`] for them to see it.
+    pub fn set_turn_rate(&mut self, yaw: f64, pitch: f64) {
+        self.core.rotation.set_turn_rate(yaw, pitch);
+    }
+
+    /// The aim's cap per tick: (yaw, pitch) degrees ([`TickContext::set_turn_rate`]).
+    #[must_use]
+    pub fn turn_rate(&self) -> (f64, f64) {
+        self.core.rotation.turn_rate()
     }
 
     /// Movement keys from now on (kept until changed); the physics turns them into movement

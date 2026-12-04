@@ -1557,6 +1557,19 @@ pub struct Death {
     pub message: ChatMessage,
 }
 
+/// A push of the server on the player ([`crate::TickEvents::knockback`]): our own entity's
+/// velocity packet (an attack's knockback, a launch, any velocity the server sets) or an
+/// explosion's push.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct Knockback {
+    /// The motion per tick: the velocity the client takes over (a velocity packet) or the one
+    /// it adds to its own (an explosion).
+    pub motion: Vec3,
+    /// An explosion's push (added), not a velocity packet (set).
+    pub explosion: bool,
+}
+
 /// A hurt of the player ([`crate::TickEvents::hurt`]): 1.8 – 1.16.5 a hurt entity status, 26.x
 /// a `damage_event` with its source.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

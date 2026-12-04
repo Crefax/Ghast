@@ -512,6 +512,10 @@ impl Sim for Sim12 {
         }
     }
 
+    fn sprinting(&self) -> bool {
+        self.player.sprinting
+    }
+
     fn server_flags(&self) -> Option<u8> {
         self.server_flags
     }

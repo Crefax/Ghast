@@ -44,6 +44,8 @@ fn pid(v: GameVersion, name: &str) -> i32 {
                 "status" => id::ENTITY_STATUS,
                 "metadata" => id::ENTITY_METADATA,
                 "spawn" => id::SPAWN_POSITION,
+                "velocity" => id::ENTITY_VELOCITY,
+                "explosion" => id::EXPLOSION,
                 _ => unreachable!("{name}"),
             }
         }};
@@ -354,6 +356,87 @@ fn spawn_point_hurt_and_death() {
 }
 
 /// A team with Alice on it in the version's team packet layout (red, no friendly fire).
+/// The version's velocity packet for `id` (legacy: i16 / 8000; 26.x: the packed vector) and the
+/// motion the client reads from it.
+fn velocity(v: GameVersion, id: i32, m: [f64; 3]) -> (RawPacket, Vec3) {
+    let mut b = bytes::BytesMut::new();
+    b.put_varint(id);
+    let read = if modern(v) {
+        let p = ghast_protocol::types::LpVec3::from_vec3(m);
+        p.write(&mut b);
+        p.to_vec3()
+    } else {
+        for c in m {
+            b.put_i16((c * 8000.0) as i16);
+        }
+        m
+    };
+    (
+        RawPacket::new(pid(v, "velocity"), b.freeze()),
+        Vec3::new(read[0], read[1], read[2]),
+    )
+}
+
+/// An explosion at (0, 64, 0) pushing the player by `m` (26.x: no blocks, a plain particle, a
+/// registry sound).
+fn explosion(v: GameVersion, m: [f32; 3]) -> RawPacket {
+    let mut b = bytes::BytesMut::new();
+    if modern(v) {
+        for c in [0.0, 64.0, 0.0] {
+            b.put_f64(c);
+        }
+        b.put_f32(3.0);
+        b.put_i32(0);
+        b.put_u8(1);
+        for c in m {
+            b.put_f64(f64::from(c));
+        }
+        b.put_varint(0); // particle type 0 (no data)
+        b.put_varint(1); // sound: registry id 0
+        b.put_varint(0); // no block particles
+        #[cfg(feature = "v26_3")]
+        if v == GameVersion::V26_3 {
+            b.put_u8(1); // 26.3: play the sound
+        }
+    } else {
+        for c in [0.0, 64.0, 0.0, 3.0] {
+            b.put_f32(c);
+        }
+        b.put_i32(0);
+        for c in m {
+            b.put_f32(c);
+        }
+    }
+    RawPacket::new(pid(v, "explosion"), b.freeze())
+}
+
+/// Our velocity packets and explosion pushes reach the behaviour as knockback events in arrival
+/// order (another entity's velocity does not), once.
+#[test]
+fn knockback_events() {
+    for v in VERSIONS {
+        let mut e = engine(v);
+        join(&mut e);
+        e.note_inbound(Instant::now());
+        tick_with(&mut e, |_| {});
+        let (own, motion) = velocity(v, ME, [0.25, 0.375, -0.125]);
+        let (other, _) = velocity(v, ME + 1, [0.5, 0.5, 0.5]);
+        feed(&mut e, &own);
+        feed(&mut e, &other);
+        feed(&mut e, &explosion(v, [0.5, 0.25, -1.0]));
+        let mut seen = Vec::new();
+        tick_with(&mut e, |ctx| seen = ctx.events().knockback().to_vec());
+        let kinds: Vec<(Vec3, bool)> = seen.iter().map(|k| (k.motion, k.explosion)).collect();
+        assert_eq!(
+            kinds,
+            [(motion, false), (Vec3::new(0.5, 0.25, -1.0), true)],
+            "{v:?}"
+        );
+        tick_with(&mut e, |ctx| seen = ctx.events().knockback().to_vec());
+        assert!(seen.is_empty(), "{v:?}");
+    }
+}
+
 fn team_packet(v: GameVersion) -> RawPacket {
     let mut b = bytes::BytesMut::new();
     b.put_string("red").unwrap();

@@ -323,6 +323,9 @@ impl Sim for Box<dyn Sim> {
     fn attack_slow(&mut self, target: i32, yaw: f32, knockback: i32, sprint_bonus: bool) {
         (**self).attack_slow(target, yaw, knockback, sprint_bonus);
     }
+    fn sprinting(&self) -> bool {
+        (**self).sprinting()
+    }
     fn server_flags(&self) -> Option<u8> {
         (**self).server_flags()
     }

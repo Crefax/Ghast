@@ -139,6 +139,17 @@ pub(super) fn close_sign_screen(c: &mut Core, reason: Option<crate::sign::SignCl
     }
 }
 
+/// A server push on us for [`TickEvents::knockback`] (at most [`MAX_PENDING_KNOCKBACK`]).
+#[cold]
+#[inline(never)]
+fn knockback(c: &mut Core, motion: Vec3, explosion: bool) {
+    let m = c.pending.more();
+    if m.knockback.len() < MAX_PENDING_KNOCKBACK {
+        m.knockback
+            .push(crate::common::Knockback { motion, explosion });
+    }
+}
+
 fn push_sign(c: &mut Core, e: crate::sign::SignEvent) {
     let m = c.pending.more();
     if m.signs.len() < MAX_PENDING_SIGNS {
@@ -546,9 +557,13 @@ impl<S: Sim> Engine<S> {
             Inbound::Velocity { entity_id, motion } => {
                 if entity_id == c.entity_id {
                     sim.velocity(motion, false);
+                    knockback(c, motion, false);
                 }
             }
-            Inbound::ExplosionPush(motion) => sim.velocity(motion, true),
+            Inbound::ExplosionPush(motion) => {
+                sim.velocity(motion, true);
+                knockback(c, motion, true);
+            }
             Inbound::MovementSpeed {
                 entity_id,
                 base,

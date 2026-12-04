@@ -752,3 +752,299 @@ fn an_attack_tick_holds_the_turn() {
         );
     }
 }
+
+/// `sprinting()` is the sim's flag after this tick's packets: a sprint-off flags byte clears it
+/// at once (while the pose still shows the last step's sprint), `attack_slows` then says no and
+/// the attack indeed changes nothing. Without the packet both say yes, and after a first hit in
+/// the tick `attack_slows` says no. Every version.
+#[test]
+fn sprint_queries_follow_the_server_flags() {
+    let t0 = Instant::now();
+    for v in VERSIONS {
+        // Sprinting, no packet: a sprint hit slows; the second one in the tick does not.
+        let mut e = sprinting_at(v, Kind::Player, t0);
+        let mut seen = Vec::new();
+        tick(&mut e, t0, |ctx| {
+            ctx.set_controls(WALK);
+            seen.push((ctx.sprinting(), ctx.attack_slows(50)));
+            assert!(ctx.attack(50));
+            seen.push((ctx.sprinting(), ctx.attack_slows(50)));
+            // A mob or an unknown entity never slows.
+            seen.push((ctx.pose().sprinting, ctx.attack_slows(999)));
+        });
+        assert_eq!(seen, [(true, true), (true, false), (true, false)], "{v}");
+        assert!(!e.core.pose.sprinting, "{v}: the hit ended the sprint");
+
+        // The server's sprint-off flags byte before the attack tick.
+        let run = |attack: bool| {
+            let mut e = sprinting_at(v, Kind::Player, t0);
+            e.sim.world_packet(&own_flags(v, 0x08)).unwrap();
+            tick(&mut e, t0, |ctx| ctx.set_controls(WALK));
+            e.sim.world_packet(&own_flags(v, 0)).unwrap();
+            let mut seen = None;
+            tick(&mut e, t0, |ctx| {
+                ctx.set_controls(WALK);
+                seen = Some((ctx.pose().sprinting, ctx.sprinting(), ctx.attack_slows(50)));
+                if attack {
+                    assert!(ctx.attack(50));
+                }
+            });
+            (seen, e.core.pose.motion)
+        };
+        let (plain_seen, plain) = run(false);
+        let (seen, hit) = run(true);
+        assert_eq!(seen, Some((true, false, false)), "{v}");
+        assert_eq!(plain_seen, seen, "{v}");
+        assert_eq!(hit, plain, "{v}: no slow-down");
+    }
+}
+
+/// `set_turn_rate` changes the aim's cap from this tick's turn on and stays; `turn_rate` reads
+/// it; a bad value keeps the axis's cap.
+#[test]
+fn turn_rate_changes_mid_session() {
+    let t0 = Instant::now();
+    let v = VERSIONS[0];
+    let mut e = setup(v);
+    tick(&mut e, t0, |_| {});
+    let y0 = e.core.pose.yaw;
+    let mut rate = (0.0, 0.0);
+    tick(&mut e, t0, |ctx| {
+        rate = ctx.turn_rate();
+        ctx.set_aim(y0 + 90.0, 0.0);
+    });
+    assert_eq!(rate, (14.0, 10.5));
+    let d1 = e.core.pose.yaw - y0;
+    assert!(d1 > 13.0 && d1 < 14.5, "{d1}");
+    tick(&mut e, t0, |ctx| {
+        ctx.set_turn_rate(40.0, f64::NAN);
+        rate = ctx.turn_rate();
+        ctx.set_aim(y0 + 90.0, 0.0);
+    });
+    assert_eq!(rate, (40.0, 10.5));
+    let d2 = e.core.pose.yaw - y0 - d1;
+    assert!(d2 > 39.0 && d2 < 41.0, "{d2}");
+    // Kept on the next ticks.
+    tick(&mut e, t0, |ctx| {
+        rate = ctx.turn_rate();
+        ctx.set_aim(y0 + 90.0, 0.0);
+    });
+    assert_eq!(rate, (40.0, 10.5));
+    assert!((e.core.pose.yaw - y0 - 90.0).abs() < 0.2);
+}
+
+// ---- queued presses (`TickContext::press`) ----
+
+/// A player 2.5 blocks west of the bot (eye level), the bot looking at `look`, the entity's
+/// drawn position settled.
+fn facing(v: GameVersion, look: (f32, f32), t0: Instant) -> Engine<Box<dyn Sim>> {
+    let mut e = setup(v);
+    tick(&mut e, t0, |_| {});
+    let s = e.core.pose.pos;
+    put(&mut e, 50, Kind::Player, Vec3::new(s.x - 2.5, s.y, s.z));
+    e.core.forced_look = Some(look);
+    for _ in 0..4 {
+        tick(&mut e, t0, |_| {});
+    }
+    assert_eq!((e.core.pose.yaw, e.core.pose.pitch), look, "{v}");
+    e
+}
+
+/// The tick's hand packets in order: `swing` (a swing or a 26.3 punch), `attack`, others left
+/// out. Asserts that they all come before the tick's movement packets.
+fn hand_order(out: &[Outbound]) -> Vec<&'static str> {
+    let last_hand = out.iter().rposition(|o| {
+        matches!(
+            o,
+            Outbound::Swing | Outbound::Punch | Outbound::UseEntity { .. }
+        )
+    });
+    let first_move = out.iter().position(|o| matches!(o, Outbound::Move(_)));
+    if let (Some(h), Some(m)) = (last_hand, first_move) {
+        assert!(h < m, "hand packets after the movement: {out:?}");
+    }
+    out.iter()
+        .filter_map(|o| match o {
+            Outbound::Swing | Outbound::Punch => Some("swing"),
+            Outbound::UseEntity {
+                target: 50,
+                action: crate::common::EntityUse::Attack,
+                ..
+            } => Some("attack"),
+            Outbound::UseEntity { .. } => Some("other use_entity"),
+            _ => None,
+        })
+        .collect()
+}
+
+/// One tick: `presses` queued left presses after `f`; returns the tick's packets.
+fn press_tick(
+    e: &mut Engine<Box<dyn Sim>>,
+    t0: Instant,
+    presses: usize,
+    mut f: impl FnMut(&mut TickContext<'_>),
+) -> Vec<Outbound> {
+    e.note_inbound(t0);
+    let mut b = Script(|ctx: &mut TickContext<'_>| {
+        f(ctx);
+        for _ in 0..presses {
+            assert!(ctx.press(hands::Button::Left));
+        }
+    });
+    e.tick(&mut b, t0);
+    std::mem::take(e.outbound())
+}
+
+/// N presses in one tick are N attacks on the crosshair's entity in the key handling, each with
+/// its swing in the version's order (1.8: swing first; 1.9+: after the attack), all before the
+/// movement packet; 1.9+ resets the cooldown on each. A right press is not queued.
+#[test]
+fn queued_presses_attack_in_the_version_order() {
+    let t0 = Instant::now();
+    for v in VERSIONS {
+        let mut e = facing(v, (90.0, 0.0), t0);
+        let mut right = true;
+        let out = press_tick(&mut e, t0, 2, |ctx| {
+            right = ctx.press(hands::Button::Right);
+        });
+        assert!(!right, "{v}: the right button is not queued");
+        let want: &[&str] = if v.caps().combat_1_9 {
+            &["attack", "swing", "attack", "swing"]
+        } else {
+            &["swing", "attack", "swing", "attack"]
+        };
+        assert_eq!(hand_order(&out), want, "{v}");
+        if v.caps().combat_1_9 {
+            assert_eq!(e.core.hands.ticks_since_swing, 0, "{v}: cooldown reset");
+        }
+        // The presses were this tick's only: the next tick clicks nothing.
+        let out = press_tick(&mut e, t0, 0, |_| {});
+        assert_eq!(hand_order(&out), [] as [&str; 0], "{v}");
+    }
+}
+
+/// Two sprint hits in one tick: the first unsprints and slows, the second (no sprint, no
+/// knockback item) does not slow again; one stop goes out.
+#[test]
+fn queued_sprint_hits_slow_once() {
+    let t0 = Instant::now();
+    for v in VERSIONS {
+        let mut e = sprinting_at(v, Kind::Player, t0);
+        let out = press_tick(&mut e, t0, 2, |ctx| ctx.set_controls(WALK));
+        assert_eq!(
+            hand_order(&out).iter().filter(|&&n| n == "attack").count(),
+            2,
+            "{v}: {out:?}"
+        );
+        assert_eq!(sprint_actions(&out), [EntityAction::StopSprinting], "{v}");
+        assert!(!e.core.pose.sprinting, "{v}");
+    }
+}
+
+/// On a tick with queued presses the turn comes first: the pitch turns onto the target (the old
+/// look passes above its head) and the presses attack it, the movement packet carrying the
+/// pick's look. The held button's press edge without queued presses keeps picking with the
+/// look before the turn (unchanged).
+#[test]
+fn queued_presses_pick_after_the_turn() {
+    let t0 = Instant::now();
+    for v in VERSIONS {
+        let mut e = facing(v, (90.0, -10.0), t0);
+        let out = press_tick(&mut e, t0, 1, |ctx| ctx.set_aim(90.0, 0.0));
+        let want: &[&str] = if v.caps().combat_1_9 {
+            &["attack", "swing"]
+        } else {
+            &["swing", "attack"]
+        };
+        assert_eq!(hand_order(&out), want, "{v}");
+        let now = (e.core.pose.yaw, e.core.pose.pitch);
+        assert!(now.0 == 90.0 && now.1.abs() < 0.2, "{v}: turned {now:?}");
+        let looks: Vec<(f32, f32)> = out
+            .iter()
+            .filter_map(|o| match o {
+                Outbound::Move(
+                    MovePacket::Look { yaw, pitch, .. }
+                    | MovePacket::PositionLook { yaw, pitch, .. },
+                ) => Some((*yaw, *pitch)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(looks, [now], "{v}: the pick's look goes out");
+
+        // The button edge alone: picked before the turn, a miss.
+        let mut e = facing(v, (90.0, -10.0), t0);
+        let out = press_tick(&mut e, t0, 0, |ctx| {
+            ctx.set_aim(90.0, 0.0);
+            ctx.set_buttons(Buttons {
+                left: true,
+                right: false,
+            });
+        });
+        assert_eq!(hand_order(&out), ["swing"], "{v}");
+    }
+}
+
+/// 1.8 picks with the head yaw (the yaw before this tick's turn) and every press of the tick
+/// acts on that one pick: a yaw turn away from the target still attacks three times. 1.9+ pick
+/// with the new yaw: the first press misses, and its miss delay holds back the other two (one
+/// swing); with the button up the delay ends with the tick, so the next tick's press swings
+/// again. In creative a miss has no delay: three swings.
+#[test]
+fn queued_presses_share_one_pick_and_the_miss_delay() {
+    let t0 = Instant::now();
+    for v in VERSIONS {
+        let mut e = facing(v, (90.0, 0.0), t0);
+        let out = press_tick(&mut e, t0, 3, |ctx| ctx.set_aim(102.0, 0.0));
+        assert!((e.core.pose.yaw - 102.0).abs() < 0.2, "{v}: turned");
+        let order = hand_order(&out);
+        if v.caps().combat_1_9 {
+            assert_eq!(order, ["swing"], "{v}: one miss");
+            assert_eq!(e.core.hands.ticks_since_swing, 0, "{v}: a miss resets");
+        } else {
+            assert_eq!(
+                order,
+                ["swing", "attack", "swing", "attack", "swing", "attack"],
+                "{v}: one pick (head yaw)"
+            );
+        }
+        // Looking at the sky: one swing per tick however many presses, the delay ends with
+        // the tick (the button is up).
+        e.core.forced_look = Some((90.0, -60.0));
+        tick(&mut e, t0, |_| {});
+        for _ in 0..2 {
+            let out = press_tick(&mut e, t0, 3, |_| {});
+            assert_eq!(hand_order(&out), ["swing"], "{v}");
+        }
+        // Held: the delay stays, the presses of the next ticks do nothing.
+        let held = Buttons {
+            left: true,
+            right: false,
+        };
+        let out = press_tick(&mut e, t0, 2, |ctx| ctx.set_buttons(held));
+        assert_eq!(hand_order(&out), ["swing"], "{v}");
+        let out = press_tick(&mut e, t0, 2, |ctx| ctx.set_buttons(held));
+        assert_eq!(hand_order(&out), [] as [&str; 0], "{v}");
+        tick(&mut e, t0, |ctx| ctx.set_buttons(Buttons::default()));
+        // Creative: no miss delay.
+        e.core.game_mode = GameMode::Creative;
+        let out = press_tick(&mut e, t0, 3, |_| {});
+        assert_eq!(hand_order(&out), ["swing", "swing", "swing"], "{v}");
+    }
+}
+
+/// An open screen or death drops the presses (and they do not wait for the next tick).
+#[test]
+fn queued_presses_dropped_behind_a_screen() {
+    let t0 = Instant::now();
+    for v in VERSIONS {
+        let mut e = facing(v, (90.0, 0.0), t0);
+        let out = press_tick(&mut e, t0, 2, |ctx| {
+            ctx.open_inventory().unwrap();
+        });
+        assert_eq!(hand_order(&out), [] as [&str; 0], "{v}");
+        let out = press_tick(&mut e, t0, 0, |ctx| {
+            ctx.close_window().unwrap();
+        });
+        assert_eq!(hand_order(&out), [] as [&str; 0], "{v}");
+    }
+}

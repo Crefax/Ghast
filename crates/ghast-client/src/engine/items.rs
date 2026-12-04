@@ -155,23 +155,13 @@ fn air_used_one(
 #[cold]
 #[inline(never)]
 pub(super) fn attack_effects(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
-    let caps = c.opts.caps;
-    let knockback = if caps.attack_knockback_enchantment {
-        c.inv.held().map_or(0, |s| i32::from(knockback(s)))
-    } else {
-        0
-    };
+    let knockback = attack_knockback(c);
     let attacks = std::mem::take(&mut c.hands.attacks);
     for &(id, ticks) in &attacks {
-        let hurts = sim
-            .entities()
-            .and_then(|t| t.get(id))
-            .is_some_and(|e| sim.attack_hurts(e));
-        if !hurts {
+        if !attack_hurts(sim, id) {
             continue;
         }
-        let sprint_bonus =
-            !caps.combat_1_9 || hands::attack_strength_at(ticks, c.attack_speed) > 0.9;
+        let sprint_bonus = sprint_bonus(c, ticks);
         sim.attack_slow(id, c.pose.yaw, knockback, sprint_bonus);
         // ItemStack.onEntityHit on a living target (another player on the client).
         let living = sim
@@ -185,6 +175,30 @@ pub(super) fn attack_effects(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
     // The list keeps its capacity for the next attacks.
     c.hands.attacks = attacks;
     c.hands.attacks.clear();
+}
+
+/// The knockback level the client's `PlayerEntity.attack` reads from the held stack (its
+/// Knockback enchantment up to 1.16.5; 0 on 26.x).
+pub(super) fn attack_knockback(c: &Core) -> i32 {
+    if c.opts.caps.attack_knockback_enchantment {
+        c.inv.held().map_or(0, |s| i32::from(knockback(s)))
+    } else {
+        0
+    }
+}
+
+/// Whether the client counts an attack on `id` as landed ([`Sim::attack_hurts`]; an unknown
+/// entity does not).
+pub(super) fn attack_hurts(sim: &(impl Sim + ?Sized), id: i32) -> bool {
+    sim.entities()
+        .and_then(|t| t.get(id))
+        .is_some_and(|e| sim.attack_hurts(e))
+}
+
+/// Whether a sprint attack made `ticks` ticks after the last swing gets its sprint knockback:
+/// always on 1.8, at an attack strength above 0.9 on 1.9+.
+pub(super) fn sprint_bonus(c: &Core, ticks: u32) -> bool {
+    !c.opts.caps.combat_1_9 || hands::attack_strength_at(ticks, c.attack_speed) > 0.9
 }
 
 /// 1.8 / 1.12 `Item.postHit` of the held stack after a hit on a living entity: a sword loses 1,

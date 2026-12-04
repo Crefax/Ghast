@@ -1203,7 +1203,11 @@ impl Hands {
         });
     }
 
-    pub(crate) fn tick(&mut self, left: bool, right: bool, io: &mut HandsIo<'_>) {
+    /// `clicks`: the left presses queued for this tick besides the button's own press edge
+    /// (vanilla's `while (attackKey.wasPressed()) doAttack()`, 26.x `consumeClick`): each one
+    /// is a whole click with the same crosshair, so a miss's delay holds back the ones after
+    /// it. A use in progress drops them.
+    pub(crate) fn tick(&mut self, left: bool, right: bool, clicks: u8, io: &mut HandsIo<'_>) {
         self.cooled = 0;
         if self.cooldown_reset_pending {
             self.cooldown_reset_pending = false;
@@ -1237,6 +1241,9 @@ impl Hands {
             }
         } else {
             if left && !self.left_was {
+                self.click_mouse(t, io);
+            }
+            for _ in 0..clicks {
                 self.click_mouse(t, io);
             }
             if right && !self.right_was {
@@ -2042,7 +2049,7 @@ mod tests {
                         rules: &NoRightRules,
                         cooling: [false; 2],
                     };
-                    h.tick(true, false, &mut io);
+                    h.tick(true, false, 0, &mut io);
                     if t == 0 {
                         assert_eq!(kinds(&out), ["swing"], "{modern} {creative}");
                     }
@@ -2092,7 +2099,7 @@ mod tests {
                 rules: &NoRightRules,
                 cooling: [false; 2],
             };
-            h.tick(false, true, &mut io);
+            h.tick(false, true, 0, &mut io);
             kinds(&out)
         };
         assert_eq!(run(None), ["place_main", "place_off"]);
@@ -2156,7 +2163,7 @@ mod tests {
                 rules: &NoRightRules,
                 cooling: [false; 2],
             };
-            h.tick(false, true, &mut io);
+            h.tick(false, true, 0, &mut io);
             assert_eq!(placed, !blocked);
             assert_eq!(h.placing.is_empty(), blocked);
             kinds(&out)
@@ -2210,7 +2217,7 @@ mod tests {
                 rules: &NoRightRules,
                 cooling: [false; 2],
             };
-            h.tick(false, true, &mut io);
+            h.tick(false, true, 0, &mut io);
             assert!(!placed);
             assert!(h.placing.is_empty());
             kinds(&out)
@@ -2282,7 +2289,7 @@ mod tests {
                     rules: &NoRightRules,
                     cooling: [false; 2],
                 };
-                h.tick(true, false, &mut io);
+                h.tick(true, false, 0, &mut io);
                 let starts = out
                     .iter()
                     .filter(|o| {
@@ -2399,7 +2406,7 @@ mod tests {
                 rules: &NoRightRules,
                 cooling: [false; 2],
             };
-            h.tick(true, false, &mut io);
+            h.tick(true, false, 0, &mut io);
             ticks += 1;
         }
         // 0.6 hardness, not harvestable by hand: 1/0.6/100 per tick; the f32 sum reaches 1 on
