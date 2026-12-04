@@ -188,6 +188,34 @@ pub enum BobberState {
     Flying,
     /// Floating in water.
     Bobbing,
+    /// Hooked to an entity ([`Projectile::set_hooked`]): it follows the entity.
+    Hooked,
+}
+
+pub use crate::nonliving::HookedEntity;
+
+/// A bobber's bite and hooked entity: `velocityRandom` (seeded from the UUID's least
+/// significant bits and the world time at the start of each tick), `caughtFish` and
+/// `hookedEntity`.
+#[derive(Clone, Debug)]
+struct Fish {
+    uuid_lsb: i64,
+    game_time: i64,
+    sync: LegacyRandom,
+    biting: bool,
+    hooked: Option<HookedEntity>,
+}
+
+impl Default for Fish {
+    fn default() -> Fish {
+        Fish {
+            uuid_lsb: 0,
+            game_time: 0,
+            sync: LegacyRandom::new(0),
+            biting: false,
+            hooked: None,
+        }
+    }
 }
 
 /// A projectile's state. Create it with [`Projectile::new`] from the spawn packet's position and
@@ -207,6 +235,8 @@ pub struct Projectile {
     bobber: BobberState,
     owner: Option<[f64; 3]>,
     owner_holds_rod: bool,
+    /// A bobber's fishing extras (boxed: the other kinds pay one pointer).
+    fish: Option<Box<Fish>>,
 }
 
 /// One tick's block hit (vanilla `BlockHitResult` of the projectile's ray).
@@ -266,7 +296,63 @@ impl Projectile {
             bobber: BobberState::Flying,
             owner: None,
             owner_holds_rod: true,
+            fish: None,
         }
+    }
+
+    fn fish(&mut self) -> &mut Fish {
+        self.fish.get_or_insert_with(Box::default)
+    }
+
+    /// A bobber's UUID (its least significant bits, from the spawn packet): with the world time
+    /// it seeds the random of the bite's jerk ([`Projectile::set_biting`]).
+    #[must_use]
+    pub fn with_uuid_lsb(mut self, lsb: i64) -> Projectile {
+        self.fish().uuid_lsb = lsb;
+        self
+    }
+
+    /// The world's time this tick (`world.getTime()` when the bobber ticks; call before each
+    /// tick of a bobber: it seeds the bite's random at the start of the tick).
+    pub fn set_game_time(&mut self, time: i64) {
+        self.fish().game_time = time;
+    }
+
+    /// The tracked `CAUGHT_FISH` changed (`onTrackedDataSet`, between ticks): a bite jerks the
+    /// bobber down (`-0.4 * nextFloat(0.6, 1.0)` from `velocityRandom` as the last tick left it:
+    /// exact once the bobber ticked; before its first tick vanilla's draw is unseeded), and while
+    /// it bites, each tick in water pulls it down a little more.
+    pub fn set_biting(&mut self, biting: bool) {
+        let f = self.fish();
+        f.biting = biting;
+        if biting {
+            let r = f.sync.next_float();
+            let y = -0.4f32 * (r * (1.0f32 - 0.6f32) + 0.6f32);
+            self.b.vel = V3::new(self.b.vel.x, f64::from(y), self.b.vel.z);
+        }
+    }
+
+    /// The bobber's hooked entity this tick (`hookedEntity`: `None` when the tracked id is 0 or
+    /// names no entity the client has). A flying bobber that gets one stops and follows it (at
+    /// its feet plus 0.8 of its height, `getBodyY(0.8)`); when it is removed the bobber flies
+    /// again and forgets it. Call before each tick with the entity's current position.
+    pub fn set_hooked(&mut self, hooked: Option<HookedEntity>) {
+        if hooked.is_none() && self.fish.is_none() {
+            return;
+        }
+        self.fish().hooked = hooked;
+    }
+
+    /// A bobber's hooked entity as the last tick left it (`None` after it let go).
+    #[must_use]
+    pub fn hooked(&self) -> Option<HookedEntity> {
+        self.fish.as_ref().and_then(|f| f.hooked)
+    }
+
+    /// The bobber's tracked bite flag.
+    #[must_use]
+    pub fn biting(&self) -> bool {
+        self.fish.as_ref().is_some_and(|f| f.biting)
     }
 
     /// The rotation (yaw, pitch in degrees).
@@ -524,6 +610,21 @@ impl Projectile {
     }
 }
 
+/// The water height a fishing bobber at `pos` reads (`FishingBobberEntity.tick`: the water
+/// fluid's height in the block at the position, 0 without water); above 0 a flying bobber
+/// starts bobbing.
+#[must_use]
+pub fn bobber_liquid_height<W: BlockView<State = BlockState>>(w: &W, pos: [f64; 3]) -> f32 {
+    let bp = [
+        crate::math::floor(pos[0]),
+        crate::math::floor(pos[1]),
+        crate::math::floor(pos[2]),
+    ];
+    fluid(state_at(w, bp[0], bp[1], bp[2]))
+        .filter(|f| f.kind == FluidKind::Water)
+        .map_or(0.0, |f| height(w, bp[0], bp[1], bp[2], f))
+}
+
 /// One tick of a projectile (the world's entity tick, then the kind's `tick`). Returns this
 /// tick's block hit, if any. A removed projectile does not tick.
 pub fn tick_projectile<W: BlockView<State = BlockState>>(
@@ -774,12 +875,18 @@ fn arrow<W: BlockView<State = BlockState>>(
     result
 }
 
-/// `FishingBobberEntity.tick` (no hooked entity, no bite).
+/// `FishingBobberEntity.tick`: the hooked entity and the bite with the client's inputs
+/// ([`Projectile::set_hooked`], [`Projectile::set_biting`]); the server's bite timers are not
+/// modelled.
 fn bobber<W: BlockView<State = BlockState>>(
     p: &mut Projectile,
     side: Side,
     w: &W,
 ) -> Option<ProjectileHit> {
+    if let Some(f) = p.fish.as_deref_mut() {
+        // velocityRandom.setSeed(uuid.lsb ^ world.getTime()), before everything else
+        f.sync = LegacyRandom::new(f.uuid_lsb ^ f.game_time);
+    }
     let b = &mut p.b;
     b.start_tick();
     body::base_tick(b, w, side);
@@ -807,9 +914,15 @@ fn bobber<W: BlockView<State = BlockState>>(
     let water = fluid(state_at(w, bp[0], bp[1], bp[2])).filter(|f| f.kind == FluidKind::Water);
     let f = water.map_or(0.0, |f| height(w, bp[0], bp[1], bp[2], f));
     let in_water = f > 0.0;
+    let hooked = p.fish.as_ref().and_then(|f| f.hooked);
     let mut result = None;
     match p.bobber {
         BobberState::Flying => {
+            if hooked.is_some() {
+                b.vel = V3::ZERO;
+                p.bobber = BobberState::Hooked;
+                return None;
+            }
             if in_water {
                 b.vel = mul(b.vel, 0.3, 0.2, 0.3);
                 p.bobber = BobberState::Bobbing;
@@ -833,6 +946,28 @@ fn bobber<W: BlockView<State = BlockState>>(
             }
             let r = f64::from(b.rng.next_float());
             b.vel = V3::new(v.x * 0.9, v.y - d * r * 0.2, v.z * 0.9);
+            if in_water
+                && let Some(f) = p.fish.as_deref_mut()
+                && f.biting
+            {
+                let r1 = f64::from(f.sync.next_float());
+                let r2 = f64::from(f.sync.next_float());
+                b.vel = b.vel.add(V3::new(0.0, -0.1 * r1 * r2, 0.0));
+            }
+        }
+        BobberState::Hooked => {
+            if let Some(h) = hooked {
+                if h.removed {
+                    if let Some(f) = p.fish.as_deref_mut() {
+                        f.hooked = None;
+                    }
+                    p.bobber = BobberState::Flying;
+                } else {
+                    let y = h.pos[1] + f64::from(h.height) * 0.8;
+                    b.set_position(V3::new(h.pos[0], y, h.pos[2]));
+                }
+            }
+            return None;
         }
     }
     if water.is_none() {

@@ -168,7 +168,11 @@ pub enum BobberState {
     Flying,
     /// Floating in water.
     Bobbing,
+    /// Hooked to an entity ([`Projectile::set_hooked`]): it follows the entity.
+    Hooked,
 }
+
+pub use crate::nonliving::HookedEntity;
 
 /// A projectile's state. Create it with [`Projectile::new`] from the spawn packet's position and
 /// motion (or a launch, [`super::launch`]); tick it with [`tick_projectile`].
@@ -188,6 +192,8 @@ pub struct Projectile {
     bobber: BobberState,
     owner: Option<[f64; 3]>,
     owner_holds_rod: bool,
+    /// A bobber's hooked entity (`caughtEntity`).
+    hooked: Option<HookedEntity>,
 }
 
 /// One tick's block hit (vanilla `BlockHitResult` of the projectile's ray).
@@ -249,7 +255,23 @@ impl Projectile {
             bobber: BobberState::Flying,
             owner: None,
             owner_holds_rod: true,
+            hooked: None,
         }
+    }
+
+    /// The bobber's hooked entity this tick (`caughtEntity`: `None` when the tracked
+    /// `HOOK_ENTITY_ID` is 0 or names no entity the client has; `pos[1]` is the bottom of its
+    /// box). A flying bobber that gets one stops and follows it (at `minY` plus 0.8 of its
+    /// height); when it is removed the bobber flies again and forgets it. Call before each tick
+    /// with the entity's current position.
+    pub fn set_hooked(&mut self, hooked: Option<HookedEntity>) {
+        self.hooked = hooked;
+    }
+
+    /// A bobber's hooked entity as the last tick left it (`None` after it let go).
+    #[must_use]
+    pub fn hooked(&self) -> Option<HookedEntity> {
+        self.hooked
     }
 
     /// The rotation (yaw, pitch in degrees).
@@ -504,6 +526,24 @@ impl Projectile {
     #[must_use]
     pub fn age(&self) -> i32 {
         self.b.age
+    }
+}
+
+/// The water height a fishing bobber at `pos` reads (`FishingBobberEntity.tick`: the water
+/// surface in the block at the position, 0 without water); above 0 a flying bobber starts
+/// bobbing.
+#[must_use]
+pub fn bobber_liquid_height<W: BlockView<State = BlockState>>(w: &W, pos: [f64; 3]) -> f32 {
+    let bp = [
+        crate::math::floor(pos[0]),
+        crate::math::floor(pos[1]),
+        crate::math::floor(pos[2]),
+    ];
+    let s = state_at(w, bp[0], bp[1], bp[2]);
+    if is_water(s) {
+        water_surface(w, bp, s)
+    } else {
+        0.0
     }
 }
 
@@ -770,7 +810,9 @@ fn water_surface<W: BlockView<State = BlockState>>(w: &W, p: [i32; 3], s: BlockS
     1.0 - (f32::from(l) + 1.0) / 9.0
 }
 
-/// `FishingBobberEntity.tick` (no hooked entity, no bite).
+/// `FishingBobberEntity.tick`: the hooked entity with the client's input
+/// ([`Projectile::set_hooked`]); the server's bite timers are not modelled (a 1.12 client has no
+/// bite flag: the server moves the bobber).
 fn bobber<W: BlockView<State = BlockState>>(
     p: &mut Projectile,
     side: Side,
@@ -808,6 +850,11 @@ fn bobber<W: BlockView<State = BlockState>>(
     let mut result = None;
     match p.bobber {
         BobberState::Flying => {
+            if p.hooked.is_some() {
+                b.vel = [0.0; 3];
+                p.bobber = BobberState::Hooked;
+                return None;
+            }
             if f > 0.0 {
                 b.vel[0] *= 0.3;
                 b.vel[1] *= 0.2;
@@ -834,6 +881,18 @@ fn bobber<W: BlockView<State = BlockState>>(
             }
             let r = f64::from(b.rng.next_float());
             b.vel[1] -= d * r * 0.2;
+        }
+        BobberState::Hooked => {
+            if let Some(h) = p.hooked {
+                if h.removed {
+                    p.hooked = None;
+                    p.bobber = BobberState::Flying;
+                } else {
+                    let y = h.pos[1] + f64::from(h.height) * 0.8;
+                    b.set_position([h.pos[0], y, h.pos[2]]);
+                }
+            }
+            return None;
         }
     }
     if !water {

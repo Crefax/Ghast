@@ -13,6 +13,43 @@ pub enum Side {
     Client,
 }
 
+/// The entity a fishing bobber is hooked to, as the bobber's tick reads it (1.12.2 `caughtEntity`,
+/// 1.16.5 `hookedEntity`; set from the synced hooked-entity id).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+#[cfg_attr(not(any(feature = "v1_12", feature = "v1_16_5")), allow(dead_code))]
+pub struct HookedEntity {
+    /// The entity's position (feet; 1.12.2: give the bottom of its box, `minY`, as y).
+    pub pos: [f64; 3],
+    /// Its height: the bobber sits at 0.8 of it.
+    pub height: f32,
+    /// It was removed: the bobber lets go and flies again.
+    pub removed: bool,
+}
+
+#[cfg_attr(not(any(feature = "v1_12", feature = "v1_16_5")), allow(dead_code))]
+impl HookedEntity {
+    /// An entity at `pos` with height `height`, present.
+    #[must_use]
+    pub const fn new(pos: [f64; 3], height: f32) -> HookedEntity {
+        HookedEntity {
+            pos,
+            height,
+            removed: false,
+        }
+    }
+
+    /// The entity is gone.
+    #[must_use]
+    pub const fn removed() -> HookedEntity {
+        HookedEntity {
+            pos: [0.0; 3],
+            height: 0.0,
+            removed: true,
+        }
+    }
+}
+
 // ---------------------------------------------------------------------------------------------
 // The entity random
 

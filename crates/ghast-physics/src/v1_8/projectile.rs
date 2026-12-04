@@ -515,6 +515,18 @@ impl Projectile {
     }
 }
 
+/// The block at `pos` is water (still or flowing). The 1.8.9 bobber has no flying / bobbing
+/// state (it measures the water in its box every tick); ghast's fishing state uses this.
+#[must_use]
+pub fn water_at<W: BlockView<State = BlockState>>(w: &W, pos: [f64; 3]) -> bool {
+    is_water(state_at(
+        w,
+        crate::math::floor(pos[0]),
+        crate::math::floor(pos[1]),
+        crate::math::floor(pos[2]),
+    ))
+}
+
 /// One tick of a projectile (the world's entity update, then the kind's `tick`). Returns this
 /// tick's block hit, if any. A removed projectile does not tick.
 pub fn tick_projectile<W: BlockView<State = BlockState>>(
