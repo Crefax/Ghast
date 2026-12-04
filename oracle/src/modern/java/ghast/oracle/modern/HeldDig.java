@@ -77,7 +77,14 @@ final class HeldDig {
     /** A press of the drop ("drop") or swap-hands ("swap") key. */
     record Press(String key) implements Scenario.VersionEvent {}
 
+    /**
+     * {@code n} clicks of the attack button this tick on top of its held state (the clicks between two
+     * ticks: each one {@code KeyMapping.click}, which {@code consumeClick} hands out).
+     */
+    record Clicks(int n) implements Scenario.VersionEvent {}
+
     private static int pendingHotbar = -1;
+    private static int pendingClicks;
     private static boolean pendingDrop, pendingSwap;
 
     static boolean apply(Harness.Run run, Scenario.VersionEvent e) {
@@ -91,6 +98,10 @@ final class HeldDig {
         }
         if (e instanceof Hotbar h) {
             pendingHotbar = h.slot();
+            return true;
+        }
+        if (e instanceof Clicks k) {
+            pendingClicks = k.n();
             return true;
         }
         if (e instanceof Press p) {
@@ -109,6 +120,8 @@ final class HeldDig {
             j.field("type", "wire").field("name", w.name()).field("hex", w.hex());
         } else if (e instanceof Hotbar h) {
             j.field("type", "hotbar").field("slot", h.slot());
+        } else if (e instanceof Clicks k) {
+            j.field("type", "clicks").field("n", k.n());
         } else if (e instanceof Press p) {
             j.field("type", p.key());
         } else {
@@ -159,6 +172,10 @@ final class HeldDig {
             Reflect.setInt(KeyMapping.class, atk, "clickCount", Reflect.getInt(KeyMapping.class, atk, "clickCount") + 1);
         }
         atk.setDown(down);
+        if (pendingClicks > 0) {
+            Reflect.setInt(KeyMapping.class, atk, "clickCount", Reflect.getInt(KeyMapping.class, atk, "clickCount") + pendingClicks);
+            pendingClicks = 0;
+        }
         if (pendingHotbar >= 0) {
             // A hotbar key, then the slot sync a client mod does when it selects a slot (ghast's
             // select_slot sends the slot at once; vanilla alone would send it at the next sync).
@@ -251,8 +268,8 @@ final class HeldDig {
         return new float[] {yaw, pitch};
     }
 
-    /** A case under construction. */
-    private static final class Case {
+    /** A case under construction (also the item cooldown cases', {@link Cooldowns}). */
+    static final class Case {
         final Scenario sc;
         final List<Scenario.Event> next = new ArrayList<>();
         int teleportId = 100;
@@ -291,6 +308,11 @@ final class HeldDig {
                 st.setDamageValue(damage);
             }
             return wire(new ClientboundContainerSetSlotPacket(0, stateId++, 36 + hotbar, st));
+        }
+
+        /** A stack in an inventory menu slot (36 + n: hotbar n, 45: the off hand). */
+        Case menuSlot(int slot, ItemStack st) {
+            return wire(new ClientboundContainerSetSlotPacket(0, stateId++, slot, st));
         }
 
         Case setBlock(int[] p, String name) {
@@ -411,6 +433,18 @@ final class HeldDig {
                 .hold(8, A_N).idle(1, MOB).hold(1, MOB).idle(1, A_N).hold(8, B_N).sc);
         out.add(new Case("attack_mob_then_dig", "dirt", "stone", null).zombie().slot(0, "wooden_shovel", 0).idle(1, MOB).hold(1, MOB)
                 .idle(1, A_N).hold(6, A_N).hold(2, MOB).hold(6, A_N).sc);
+        // Queued clicks: several attacks in one tick (each resets the cooldown), with the held
+        // button's press, misses at the sky whose delay holds back the rest of the tick (held: the
+        // next ticks too), clicks on a block (a dig start, then the miss of a broken block).
+        for (GameType gm : new GameType[] {GameType.SURVIVAL, GameType.CREATIVE}) {
+            Case k = new Case(gm == GameType.SURVIVAL ? "attack_mob_clicks" : "attack_mob_clicks_creative", "dirt", "stone", null);
+            if (gm == GameType.CREATIVE) {
+                k.mode(gm);
+            }
+            out.add(k.zombie().idle(1, MOB).ev(new Clicks(3)).idle(1, MOB).ev(new Clicks(2)).hold(1, MOB).ev(new Clicks(3)).idle(1, SKY)
+                    .ev(new Clicks(2)).hold(1, SKY).ev(new Clicks(1)).hold(1, SKY).ev(new Clicks(2)).idle(1, MOB).ev(new Clicks(2))
+                    .idle(1, MOB).ev(new Clicks(2)).idle(1, A_N).idle(2, A_N).ev(new Clicks(4)).idle(1, MOB).idle(2, MOB).sc);
+        }
         return out;
     }
 
@@ -469,7 +503,11 @@ final class HeldDig {
 
     // --- output ---
 
-    static void lines(Consumer<String> sink) {
+    /** More tick record fields ({@code "name":value} pairs without braces) after {@code wire}, or none. */
+    static java.util.function.Function<Harness.Run, String> extraRecord;
+
+    /** The harness and the {@code Minecraft} methods the key handling calls. */
+    static void prepare() {
         Harness.init();
         try {
             pick = method("pick", float.class);
@@ -479,6 +517,10 @@ final class HeldDig {
         } catch (NoSuchMethodException ex) {
             throw new IllegalStateException(ex);
         }
+    }
+
+    static void lines(Consumer<String> sink) {
+        prepare();
         List<Scenario> all = new ArrayList<>(cases());
         for (int k = 0; k < FUZZ_CASES; k++) {
             all.add(fuzz(1, k, FUZZ_TICKS));
@@ -488,9 +530,10 @@ final class HeldDig {
         }
     }
 
-    private static void run(Scenario sc, Consumer<String> sink) {
+    static void run(Scenario sc, Consumer<String> sink) {
         active = true;
         pendingHotbar = -1;
+        pendingClicks = 0;
         pendingDrop = false;
         pendingSwap = false;
         try {
@@ -509,7 +552,8 @@ final class HeldDig {
                 run.step(t);
                 String wire = wire(Harness.connection.sent);
                 String rec = Recorder.tick(run, t);
-                sink.accept(rec.substring(0, rec.length() - 1) + ",\"wire\":" + wire + "}");
+                String more = extraRecord == null ? "" : "," + extraRecord.apply(run);
+                sink.accept(rec.substring(0, rec.length() - 1) + ",\"wire\":" + wire + more + "}");
             }
             // The dig state does not outlive the case (a fresh game mode per run anyway).
             Harness.options.keyAttack.setDown(false);

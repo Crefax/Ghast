@@ -102,6 +102,7 @@ public final class Main {
                 Io.write(a.path("--out", golden.resolve("raytrace.jsonl.gz")), sink -> SelectionDump.rays(seed, worlds, rays, sink));
             }
             case "held-dig" -> Io.write(a.path("--out", golden.resolve("held_dig.jsonl.gz")), HeldDig::lines);
+            case "cooldowns" -> Io.write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), Cooldowns::lines);
             case "sleep" -> Io.write(a.path("--out", golden.resolve("sleep.jsonl.gz")), Sleep::golden);
             case "hud" -> Io.write(a.path("--out", golden.resolve("hud.jsonl.gz")), HudDump::golden);
             case "joins" -> Io.write(a.path("--out", golden.resolve("joins.jsonl.gz")), sink -> runAll(Scenarios26.joins(), sink));
@@ -111,7 +112,7 @@ public final class Main {
                     run(Fuzz.withTeleports(GOLDEN_FUZZ_SEED, i, GOLDEN_FUZZ_TICKS), sink);
                 }
             });
-            case "projectiles", "projectiles-fuzz", "projectile-launch" -> Projectiles.command(args[0], a, golden);
+            case "projectiles", "projectiles-fuzz", "projectile-launch", "fishing", "fishing-fuzz" -> Projectiles.command(args[0], a, golden);
             case "nonliving-tracking" -> Io.write(a.path("--out", golden.resolve("nonliving_tracking.jsonl.gz")),
                     sink -> NonLivingTrackDump.lines(a.lng("--seed", 1), (int) a.lng("--cases", NonLivingTrackDump.CASES),
                             (int) a.lng("--ticks", NonLivingTrackDump.TICKS), sink));
@@ -180,6 +181,8 @@ public final class Main {
                   projectiles-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized projectile / item cases
                   nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out FILE]  non-living entities' client physics under entity packets
                   projectile-launch [--seed N] [--count N] [--out FILE]  shootFromRotation and item drop velocities
+                  fishing [--out FILE]                 client bobbers: the bite's jerk, the hooked entity (hand cases + golden fuzz)
+                  fishing-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized client bobber cases
                   mounts [--out FILE]                  living mounts the player rides (hand cases + golden fuzz)
                   mounts-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized horse cases
                   pistons-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized driven piston cases
@@ -264,6 +267,7 @@ public final class Main {
         }
         // Last: it leaves the client's attack state and renderer stubs as its cases set them.
         Io.write(dir.resolve("held_dig.jsonl.gz"), HeldDig::lines);
+        Io.write(dir.resolve("cooldowns.jsonl.gz"), Cooldowns::lines);
         // After the last player dump: entities other than the player, each in its own run.
         Projectiles.writeGolden(dir);
         Io.write(dir.resolve("nonliving_tracking.jsonl.gz"),

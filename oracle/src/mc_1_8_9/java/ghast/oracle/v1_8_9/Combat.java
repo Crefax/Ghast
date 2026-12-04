@@ -55,7 +55,8 @@ import static ghast.oracle.Scenario.USE;
  * start, where a client mod's tick handler and ghast's behaviour make it), the interaction manager sends a
  * changed hotbar slot ({@code syncSelectedSlot}, the part of its {@code tick} before the network), the
  * mouse buttons change state ({@code KeyBinding.setKeyPressed} / {@code onKeyPressed}, what the mouse
- * event loop calls), {@code attackCooldown} counts down, and the
+ * event loop calls; a {@code clicks} event adds that many {@code onKeyPressed} of the attack button, the
+ * clicks between two ticks), {@code attackCooldown} counts down, and the
  * button dispatch of {@code MinecraftClient.tick} runs with the real {@code doAttack}, {@code doUse},
  * {@code stopUsingItem} and {@code handleBlockBreaking}. Then the movement keys and
  * {@code World.tickEntities}.
@@ -108,6 +109,13 @@ final class Combat {
         }
     }
 
+    /**
+     * {@code n} clicks of the attack button this tick on top of its held state: the mouse event loop's
+     * press and release of each ({@code onKeyPressed} queues one {@code wasPressed}), before the button
+     * dispatch.
+     */
+    record Clicks(int n) implements Scenario.VersionEvent {}
+
     static Setup of(Scenario sc) {
         return sc.versionSetup instanceof Setup s ? s : null;
     }
@@ -127,6 +135,7 @@ final class Combat {
         attackWas = false;
         pendingSlot = -1;
         keySlot = -1;
+        pendingClicks = 0;
         if (s == null) {
             return;
         }
@@ -184,6 +193,10 @@ final class Combat {
             }
             return true;
         }
+        if (e instanceof Clicks k) {
+            pendingClicks = k.n();
+            return true;
+        }
         if (e instanceof Live.Pending p) {
             p.resolve(run);
             handle(run, p.wire);
@@ -239,6 +252,7 @@ final class Combat {
     }
 
     private static boolean useWas, attackWas;
+    private static int pendingClicks;
     private static int pendingSlot = -1;
     private static int keySlot = -1;
 
@@ -299,7 +313,10 @@ final class Combat {
             button(c.options.useKey, use, useWas);
             attackWas = attack;
             useWas = use;
-            int cd = Reflect.getInt(MinecraftClient.class, c, "attackCooldown");
+            for (; pendingClicks > 0; pendingClicks--) {
+                KeyBinding.onKeyPressed(c.options.attackKey.getCode());
+            }
+            int cd =Reflect.getInt(MinecraftClient.class, c, "attackCooldown");
             if (cd > 0) {
                 Reflect.setInt(MinecraftClient.class, c, "attackCooldown", cd - 1);
             }
@@ -379,6 +396,8 @@ final class Combat {
             j.field("type", "wire").field("id", p.wire.id()).field("hex", hex(p.wire.body()));
         } else if (e instanceof HealthEcho h) {
             j.field("type", "wire").field("id", h.wire.id()).field("hex", hex(h.wire.body()));
+        } else if (e instanceof Clicks k) {
+            j.field("type", "clicks").field("n", k.n());
         } else if (e instanceof Hotbar h) {
             j.field("type", "hotbar").field("slot", h.slot());
             if (h.key()) {
@@ -1132,7 +1151,49 @@ final class Combat {
         // A spectator always flies (the server's abilities).
         spec.flying(true);
         out.add(spec);
+        out.add(clicksCase("attack_player_clicks", Scenario.GameMode.SURVIVAL,
+                "queued clicks: several attacks in one tick on one pick, the miss delay inside a tick"));
+        out.add(clicksCase("attack_player_clicks_creative", Scenario.GameMode.CREATIVE,
+                "queued clicks in creative: a miss has no delay"));
         return out;
+    }
+
+    /**
+     * Queued clicks ({@link Clicks}) at a player 3.3 blocks ahead: a sprint hit of three clicks, two
+     * more with the button held, misses at the sky (one swing, the delay holding back the rest; held,
+     * it lasts into the next ticks; released, it ends with the tick), a yaw turn away (the pick reads
+     * the head yaw of the tick before).
+     */
+    private static Scenario clicksCase(String name, Scenario.GameMode mode, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        sc.mode(mode);
+        Setup s = setupOf(sc, "attack");
+        s.setup.add(spawn("player", 100, 0.5, 64, 3.3, 180.0F));
+        // tick -> {clicks, attack held, yaw, pitch}
+        int[][] plan = {
+            {3, 3, 0, 0, 25}, {4, 2, 1, 0, 25}, {6, 3, 0, 0, -60}, {7, 2, 1, 0, -60}, {8, 1, 1, 0, -60},
+            {9, 2, 0, 0, 25}, {10, 2, 0, 0, 25}, {12, 2, 0, 30, 25}, {13, 1, 0, 30, 25}, {14, 0, 0, 0, 25},
+            {15, 4, 0, 0, 25},
+        };
+        for (int i = 0; i < 20; i++) {
+            int keys = i < 6 ? FORWARD | SPRINT : 0;
+            float yaw = 0.0F, pitch = 25.0F;
+            List<Scenario.Event> events = List.of();
+            for (int[] p : plan) {
+                if (p[0] == i) {
+                    if (p[1] > 0) {
+                        events = List.of(new Clicks(p[1]));
+                    }
+                    if (p[2] != 0) {
+                        keys |= ATTACK;
+                    }
+                    yaw = p[3];
+                    pitch = p[4];
+                }
+            }
+            sc.ticks.add(new Scenario.Tick(keys, yaw, pitch, events));
+        }
+        return sc;
     }
 
     /**

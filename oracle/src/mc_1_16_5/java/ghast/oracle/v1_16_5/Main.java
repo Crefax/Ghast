@@ -69,6 +69,7 @@ public final class Main {
             case "riptide" -> Io.write(a.path("--out", golden.resolve("riptide.jsonl.gz")), sink -> runAll(Ext.riptideGolden(), sink));
             case "attacks" -> Io.write(a.path("--out", golden.resolve("attacks.jsonl.gz")), sink -> runAll(Combat.attackGolden(), sink));
             case "item-use" -> Io.write(a.path("--out", golden.resolve("item_use.jsonl.gz")), sink -> runAll(Combat.useGolden(), sink));
+            case "cooldowns" -> Io.write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), sink -> runAll(Combat.cooldownGolden(), sink));
             case "elytra" -> Io.write(a.path("--out", golden.resolve("elytra.jsonl.gz")), sink -> runAll(Ext.elytraGolden(), sink));
             case "boats" -> Io.write(a.path("--out", golden.resolve("boats.jsonl.gz")), sink -> runAll(Ext.boatsGolden(), sink));
             case "boat-seats" -> Io.write(a.path("--out", golden.resolve("boats_seat.jsonl.gz")), sink -> runAll(Ext.boatSeatsGolden(), sink));
@@ -168,6 +169,8 @@ public final class Main {
                                                        items, orbs, TNT, falling blocks) on both sides (cases + golden fuzz)
                   projectiles-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  (cache/<mc>/fuzz-projectiles/)
                   projectile-launch [--seed N] [--count N] [--out FILE]  shooting code and item drops
+                  fishing [--out FILE]                 client bobbers: the bite's jerk, the hooked entity (cases + golden fuzz)
+                  fishing-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  (cache/<mc>/fuzz-fishing/)
                   nether [--out FILE]                  the nether dimension type: lava flow push (cases + golden fuzz)
                   riptide [--out FILE]                 riptide tridents in water and rain, the spin (cases + golden fuzz)
                   elytra [--out FILE]                  elytra gliding, firework rockets, the server's flag 7 (cases + golden fuzz)
@@ -234,6 +237,7 @@ public final class Main {
         Io.write(dir.resolve("moving_shapes.jsonl.gz"), Pistons::movingShapes);
         Io.write(dir.resolve("attacks.jsonl.gz"), sink -> runAll(Combat.attackGolden(), sink));
         Io.write(dir.resolve("item_use.jsonl.gz"), sink -> runAll(Combat.useGolden(), sink));
+        Io.write(dir.resolve("cooldowns.jsonl.gz"), sink -> runAll(Combat.cooldownGolden(), sink));
         Io.write(dir.resolve("interp.jsonl.gz"), sink -> InterpDump.lines(1, sink));
         Io.write(dir.resolve("collision_shapes.jsonl.gz"), CollisionDump::lines);
         Io.write(dir.resolve("collision_shapes_far.jsonl.gz"), CollisionDump::farLines);
@@ -331,6 +335,7 @@ public final class Main {
         all.addAll(Pistons.golden());
         all.addAll(Combat.attackGolden());
         all.addAll(Combat.useGolden());
+        all.addAll(Combat.cooldownGolden());
         List<List<String>> forward = new ArrayList<>();
         for (Scenario sc : all) {
             forward.add(run(sc));

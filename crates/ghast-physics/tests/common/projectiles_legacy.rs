@@ -32,6 +32,19 @@ pub fn hex3(v: [f64; 3]) -> Value {
     json!([hex(v[0]), hex(v[1]), hex(v[2])])
 }
 
+/// A `[hex, hex, hex]` double triple (the tick records' encoding).
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+pub fn unhex3(v: &Value) -> [f64; 3] {
+    let h = |k: usize| f64::from_bits(u64::from_str_radix(v[k].as_str().unwrap(), 16).unwrap());
+    [h(0), h(1), h(2)]
+}
+
+/// A hex float.
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+pub fn unhex32(v: &Value) -> f32 {
+    f32::from_bits(u32::from_str_radix(v.as_str().unwrap(), 16).unwrap())
+}
+
 pub fn hex32(x: f32) -> Value {
     json!(format!("{:08x}", x.to_bits()))
 }
@@ -56,7 +69,8 @@ pub fn compare(
         actual,
     };
     for (key, ev) in exp.as_object().unwrap() {
-        if key == "tick" || key == "rot" && drop || only_removed && key != "removed" {
+        if key == "tick" || key == "pre" || key == "rot" && drop || only_removed && key != "removed"
+        {
             continue;
         }
         let av = actual.get(key).cloned().unwrap_or(Value::Null);
@@ -74,6 +88,18 @@ pub fn compare(
 /// `v1_16_5`), its world builder and its falling-block state decoder.
 macro_rules! legacy_replay {
     ($v:ident, $world:path, $block:expr, $inside:expr, $extra:expr) => {
+        legacy_replay!(
+            $v,
+            $world,
+            $block,
+            $inside,
+            $extra,
+            |_: &mut Projectile, _: &Value, _: Option<&Value>| {}
+        );
+    };
+    // `$fish`: the fishing extras (`fishing.jsonl.gz`): called with the header's entity before
+    // the first tick (pre `None`) and with each tick's `pre` object before that tick.
+    ($v:ident, $world:path, $block:expr, $inside:expr, $extra:expr, $fish:expr) => {
         use std::path::Path;
 
         use ghast_physics::$v::Side;
@@ -142,6 +168,7 @@ macro_rules! legacy_replay {
                 if e.get("owner").is_some_and(|o| o.as_bool() == Some(true)) {
                     p = p.with_owner(Some(f3(&e["owner_pos"])), true);
                 }
+                ($fish)(&mut p, e, None);
                 Ent::P(p)
             } else {
                 let k = DropKind::from_entity_name(kind).unwrap_or_else(|| panic!("kind {kind}"));
@@ -180,6 +207,9 @@ macro_rules! legacy_replay {
             let mut n = 0;
             for (k, rec) in case.ticks.iter().enumerate() {
                 let tick = rec["tick"].as_i64().unwrap();
+                if let (Some(pre), Ent::P(p)) = (rec.get("pre"), &mut ent) {
+                    ($fish)(p, e, Some(pre));
+                }
                 let hit = if k == 0 {
                     None
                 } else {
@@ -435,17 +465,18 @@ pub mod v1_8 {
     }
 }
 
-/// 1.12.2 and 1.16.5: the bobber's state (0 flying, 2 bobbing) and an arrow's in-ground time.
+/// 1.12.2 and 1.16.5: the bobber's state (`State` ordinals: 0 flying, 1 hooked, 2 bobbing) and an
+/// arrow's in-ground time.
 #[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
 macro_rules! state_and_ground_time {
     ($v:ident) => {
         |p: &Projectile, m: &mut Map<String, Value>| {
             use ghast_physics::$v::projectile::BobberState;
             if p.kind() == ProjectileKind::FishingBobber {
-                let st = if p.bobbing() == BobberState::Flying {
-                    0
-                } else {
-                    2
+                let st = match p.bobbing() {
+                    BobberState::Flying => 0,
+                    BobberState::Hooked => 1,
+                    _ => 2,
                 };
                 m.insert("state".into(), json!(st));
             } else {
@@ -466,7 +497,17 @@ pub mod v1_12 {
             ((v[0].as_u64().unwrap() as u16) << 4) | (v[1].as_u64().unwrap() as u16 & 15)
         ),
         false,
-        state_and_ground_time!(v1_12)
+        state_and_ground_time!(v1_12),
+        |p: &mut Projectile, _: &Value, pre: Option<&Value>| {
+            use ghast_physics::v1_12::projectile::HookedEntity;
+            if let Some(h) = pre.and_then(|pre| pre.get("hook")) {
+                p.set_hooked(Some(if b(&h["removed"]) {
+                    HookedEntity::removed()
+                } else {
+                    HookedEntity::new(super::unhex3(&h["pos"]), super::unhex32(&h["height"]))
+                }));
+            }
+        }
     );
 
     /// The lines of `projectile_launch.jsonl.gz`: `Ok((lines compared, drop lines one unit off))`.
@@ -578,7 +619,33 @@ pub mod v1_16_5 {
         |v: &Value| ghast_physics::v1_16_5::BlockState::from_id(v.as_u64().unwrap() as u16)
             .unwrap(),
         true,
-        state_and_ground_time!(v1_16_5)
+        state_and_ground_time!(v1_16_5),
+        |p: &mut Projectile, e: &Value, pre: Option<&Value>| {
+            use ghast_physics::v1_16_5::projectile::HookedEntity;
+            match pre {
+                None => {
+                    if let Some(u) = e.get("uuid_lsb") {
+                        *p = p.clone().with_uuid_lsb(u.as_i64().unwrap());
+                    }
+                }
+                Some(pre) => {
+                    p.set_game_time(pre["game_time"].as_i64().unwrap());
+                    if let Some(bite) = pre.get("biting") {
+                        p.set_biting(b(bite));
+                    }
+                    if let Some(h) = pre.get("hook") {
+                        p.set_hooked(Some(if b(&h["removed"]) {
+                            HookedEntity::removed()
+                        } else {
+                            HookedEntity::new(
+                                super::unhex3(&h["pos"]),
+                                super::unhex32(&h["height"]),
+                            )
+                        }));
+                    }
+                }
+            }
+        }
     );
 
     /// The lines of `projectile_launch.jsonl.gz`: `Ok((lines compared, drop lines one unit off))`.

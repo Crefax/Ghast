@@ -87,6 +87,7 @@ public final class Main {
             case "mount-dismounts" -> write(a.path("--out", golden.resolve("mounts_dismounts.jsonl.gz")), sink -> runAll(Mounts.dismounts(), sink));
             case "attacks" -> write(a.path("--out", golden.resolve("attacks.jsonl.gz")), sink -> runAll(Combat.attackGolden(), sink));
             case "item-use" -> write(a.path("--out", golden.resolve("item_use.jsonl.gz")), sink -> runAll(Combat.useGolden(), sink));
+            case "cooldowns" -> write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), sink -> runAll(Combat.cooldownGolden(), sink));
             case "pistons" -> write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
             case "piston-entities" -> write(a.path("--out", golden.resolve("piston_entities.jsonl.gz")),
                     sink -> runAll(PistonEntities.golden(), sink));
@@ -238,6 +239,8 @@ public final class Main {
                                                        orbs, TNT, falling blocks) on both sides (cases + golden fuzz)
                   projectiles-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  (cache/<mc>/fuzz-projectiles/)
                   projectile-launch [--seed N] [--count N] [--out FILE]  shooting code and item drops
+                  fishing [--out FILE]                 client bobbers hooked to an entity (cases + golden fuzz)
+                  fishing-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  (cache/<mc>/fuzz-fishing/)
                   list                                 list hand-written scenarios
                   selftest                             generate everything twice and compare content
                   compare DIR_A DIR_B                  compare the content of golden files (exit 1 on diff)
@@ -313,6 +316,7 @@ public final class Main {
         write(dir.resolve("piston_entities.jsonl.gz"), sink -> runAll(PistonEntities.golden(), sink));
         write(dir.resolve("attacks.jsonl.gz"), sink -> runAll(Combat.attackGolden(), sink));
         write(dir.resolve("item_use.jsonl.gz"), sink -> runAll(Combat.useGolden(), sink));
+        write(dir.resolve("cooldowns.jsonl.gz"), sink -> runAll(Combat.cooldownGolden(), sink));
         write(dir.resolve("piston_facts.jsonl.gz"), Pistons::facts);
         write(dir.resolve("face_shapes.jsonl.gz"), sink -> FaceDump.lines().forEach(sink));
         write(dir.resolve("selection_boxes.jsonl.gz"), sink -> SelectionDump.lines().forEach(sink));
@@ -444,6 +448,7 @@ public final class Main {
         all.addAll(PistonEntities.golden());
         all.addAll(Combat.attackGolden());
         all.addAll(Combat.useGolden());
+        all.addAll(Combat.cooldownGolden());
         List<List<String>> forward = new ArrayList<>();
         for (Scenario sc : all) {
             forward.add(run(sc));

@@ -10,7 +10,7 @@ use std::path::Path;
 use ghast_physics::modern::Side;
 use ghast_physics::modern::drop::{Drop, DropKind, tick_drop};
 use ghast_physics::modern::projectile::{
-    Projectile, ProjectileHit, ProjectileKind, tick_projectile,
+    BobberState, HookedEntity, Projectile, ProjectileHit, ProjectileKind, tick_projectile,
 };
 use serde_json::{Map, Value, json};
 
@@ -34,6 +34,17 @@ fn hex(x: f64) -> Value {
 
 fn hex3(v: [f64; 3]) -> Value {
     json!([hex(v[0]), hex(v[1]), hex(v[2])])
+}
+
+/// A `[hex, hex, hex]` double triple (the tick records' encoding).
+pub(crate) fn unhex3(v: &Value) -> [f64; 3] {
+    let h = |k: usize| f64::from_bits(u64::from_str_radix(v[k].as_str().unwrap(), 16).unwrap());
+    [h(0), h(1), h(2)]
+}
+
+/// A hex float.
+pub(crate) fn unhex32(v: &Value) -> f32 {
+    f32::from_bits(u32::from_str_radix(v.as_str().unwrap(), 16).unwrap())
 }
 
 fn hex32(x: f32) -> Value {
@@ -91,6 +102,9 @@ pub fn replay_case<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         if e.get("owner").is_some_and(|o| o.as_bool() == Some(true)) {
             p = p.with_owner(Some(f3(&e["owner_pos"])), true);
         }
+        if let Some(u) = e.get("uuid_lsb") {
+            p = p.with_uuid_lsb(u.as_i64().unwrap());
+        }
         Ent::P(p)
     } else {
         let k = DropKind::from_entity_name(kind).unwrap_or_else(|| panic!("kind {kind}"));
@@ -121,6 +135,20 @@ pub fn replay_case<R: Row>(case: &Case) -> Result<usize, Mismatch> {
     let mut n = 0;
     for (k, rec) in case.ticks.iter().enumerate() {
         let tick = rec["tick"].as_i64().unwrap();
+        // Fishing cases: what the client's packet handlers did before the tick.
+        if let (Some(pre), Ent::P(p)) = (rec.get("pre"), &mut ent) {
+            p.set_game_time(pre["game_time"].as_i64().unwrap());
+            if let Some(bite) = pre.get("biting") {
+                p.set_biting(b(bite));
+            }
+            if let Some(h) = pre.get("hook") {
+                p.set_hooked(Some(if b(&h["removed"]) {
+                    HookedEntity::removed()
+                } else {
+                    HookedEntity::new(unhex3(&h["pos"]), unhex32(&h["height"]))
+                }));
+            }
+        }
         let hit = if k == 0 {
             None
         } else {
@@ -136,7 +164,7 @@ pub fn replay_case<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         let exp = rec.as_object().unwrap();
         for (key, ev) in exp {
             // Drops keep the rotation they were spawned with (not modelled).
-            if key == "tick" || key == "rot" && matches!(ent, Ent::D(_)) {
+            if key == "tick" || key == "pre" || key == "rot" && matches!(ent, Ent::D(_)) {
                 continue;
             }
             let av = actual.get(key).cloned().unwrap_or(Value::Null);
@@ -177,8 +205,10 @@ fn record(ent: &Ent, hit: Option<&ProjectileHit>) -> Map<String, Value> {
                     m.insert("life".into(), json!(p.life()));
                 }
                 ProjectileKind::FishingBobber => {
+                    // FishHookState ordinals
                     let st = match p.bobbing() {
-                        ghast_physics::modern::projectile::BobberState::Flying => 0,
+                        BobberState::Flying => 0,
+                        BobberState::Hooked => 1,
                         _ => 2,
                     };
                     m.insert("state".into(), json!(st));

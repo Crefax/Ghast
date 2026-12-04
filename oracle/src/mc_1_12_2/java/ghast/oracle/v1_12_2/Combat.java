@@ -532,6 +532,22 @@ final class Combat {
         return wire(new net.minecraft.network.packet.s2c.play.EntityTrackerUpdateS2CPacket(), b);
     }
 
+    /**
+     * The server's item cooldown (Yarn's misnamed {@code ChunkLoadDistanceS2CPacket}, the
+     * cooldown packet: raw item id, ticks; 0 removes it).
+     */
+    static Wire cooldown(Item item, int ticks) {
+        PacketByteBuf b = buf();
+        b.writeVarInt(Item.getRawId(item));
+        b.writeVarInt(ticks);
+        return wire(new net.minecraft.network.packet.s2c.play.ChunkLoadDistanceS2CPacket(), b);
+    }
+
+    static Wire cooldown(int item, int ticks) {
+        Harness.init();
+        return cooldown(Item.byRawId(item), ticks);
+    }
+
     static Wire velocity(int x, int y, int z) {
         PacketByteBuf b = buf();
         b.writeVarInt(ME);
@@ -646,6 +662,14 @@ final class Combat {
          * restarted meanwhile (the held button), not a flags-0 packet.
          */
         boolean splitFinish;
+        /** The server's cooldown of the finished item after its finish (chorus fruit: 20), 0: none. */
+        int finishCooldown;
+        /**
+         * The server's own cooldown of a thrown ender pearl, the tick after the client started one
+         * (the server's pearl use sets it again when the use packet arrives).
+         */
+        boolean echoPearlCooldown;
+        private boolean pearlCooling;
         private int finishAt = -1, healthAt = -1, slotAt = -1;
         private ItemStack slotAfter;
         private int slotIndex;
@@ -680,6 +704,7 @@ final class Combat {
             lastSlot = run.player.inventory.selectedSlot;
             finishAt = -1;
             healthAt = -1;
+            pearlCooling = false;
             serverFlags = 0;
             flagChanges.clear();
             serverPos.clear();
@@ -796,6 +821,9 @@ final class Combat {
                     events.add(selfByte(6, 0));
                     events.add(slot(usedSlot, after));
                 }
+                if (finishCooldown > 0) {
+                    events.add(cooldown(used.getItem(), finishCooldown));
+                }
                 if (used.getItem() instanceof net.minecraft.item.FoodItem) {
                     if (healthDelay == 0) {
                         events.add(healthEcho());
@@ -822,6 +850,11 @@ final class Combat {
                 healthAt = -1;
                 events.add(healthEcho());
             }
+            boolean pearl = p.getItemCooldownManager().method_11382(net.minecraft.item.Items.ENDER_PEARL);
+            if (echoPearlCooldown && pearl && !pearlCooling) {
+                events.add(cooldown(net.minecraft.item.Items.ENDER_PEARL, 20));
+            }
+            pearlCooling = pearl;
             float yaw = t.yaw(), pitch = t.pitch();
             Entity target = aimAt < 0 ? null : run.world.getEntityById(aimAt);
             if (target != null) {
@@ -1303,6 +1336,91 @@ final class Combat {
         start.ticks.set(6, new Scenario.Tick(start.ticks.get(6).keys(), 0.0F, 10.0F, List.of(selfByte(6, 1))));
         start.ticks.set(20, new Scenario.Tick(start.ticks.get(20).keys(), 0.0F, 10.0F, List.of(selfByte(6, 0))));
         out.add(start);
+        return out;
+    }
+
+    /**
+     * An item cooldown case ({@code cooldowns.jsonl.gz}): {@code held} in hotbar slot 0 (and
+     * {@code off} in the off hand), standing still at {@code pitch} (10: the air ahead; 70: the
+     * floor within reach), the use key held over the given tick ranges for {@code ticks} ticks;
+     * {@code events} are server packets at a tick ({@code [tick, Wire...]}).
+     */
+    private static Scenario cooldownCase(String name, ItemStack held, ItemStack off, int food, int ticks, float pitch, String desc,
+            int[] useTicks, Object[]... events) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        sc.pitch = pitch;
+        Setup s = setupOf(sc, "use");
+        hold(s, held, null);
+        if (off != null) {
+            s.setup.add(slot(45, off));
+        }
+        s.setup.add(health(20.0F, food, 0.0F));
+        Live live = new Live(name.hashCode());
+        s.live = live;
+        for (int i = 0; i < ticks; i++) {
+            int keys = 0;
+            for (int k = 0; k + 1 < useTicks.length; k += 2) {
+                if (i >= useTicks[k] && i < useTicks[k + 1]) {
+                    keys |= USE;
+                }
+            }
+            List<Scenario.Event> ev = new ArrayList<>();
+            for (Object[] e : events) {
+                if ((Integer) e[0] == i) {
+                    for (int k = 1; k < e.length; k++) {
+                        ev.add((Scenario.Event) e[k]);
+                    }
+                }
+            }
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, pitch, ev));
+        }
+        return sc;
+    }
+
+    /** The item cooldown cases (the 1.16.5 set): golden {@code cooldowns.jsonl.gz}. */
+    static List<Scenario> cooldownGolden() {
+        final int pearl = 368, snowball = 332, chorus = 432, shield = 442, stone = 1;
+        List<Scenario> out = new ArrayList<>();
+        out.add(cooldownCase("cd_pearls_held", stack(pearl, 16, 0), null, 20, 72, 10.0F,
+                "ender pearls with the use key held for 68 ticks: one throw per 20 ticks, the use packet every 4",
+                new int[] {2, 70}));
+        Scenario echo = cooldownCase("cd_pearls_server_echo", stack(pearl, 16, 0), null, 20, 80, 10.0F,
+                "held pearls; the server's own 20-tick cooldown arrives the tick after each throw (restarts it)",
+                new int[] {2, 78});
+        ((Setup) echo.versionSetup).live.echoPearlCooldown = true;
+        out.add(echo);
+        out.add(cooldownCase("cd_pearls_snowball_offhand", stack(pearl, 16, 0), stack(snowball, 16, 0), 20, 50, 10.0F,
+                "pearls in the main hand, snowballs in the off hand: while the pearl cools down the off hand throws",
+                new int[] {2, 48}));
+        Scenario creative = cooldownCase("cd_pearls_creative", stack(pearl, 16, 0), null, 20, 50, 10.0F,
+                "creative: the pearl's cooldown without using one up", new int[] {2, 48});
+        creative.mode(Scenario.GameMode.CREATIVE);
+        out.add(creative);
+        out.add(cooldownCase("cd_pearls_on_block", stack(pearl, 16, 0), null, 20, 50, 70.0F,
+                "held pearls on the floor: the block packet, then (cooling) no use on the block, then the use packet",
+                new int[] {2, 48}));
+        out.add(cooldownCase("cd_server_snowball_mid_hold", stack(snowball, 16, 0), null, 20, 80, 10.0F,
+                "snowballs held; the server sets a snowball cooldown mid-hold, sets another, then removes it",
+                new int[] {2, 78}, new Object[] {20, cooldown(snowball, 25)}, new Object[] {50, cooldown(snowball, 30)},
+                new Object[] {58, cooldown(snowball, 0)}));
+        out.add(cooldownCase("cd_server_other_item", stack(snowball, 16, 0), null, 20, 40, 10.0F,
+                "a cooldown on another item (an ender pearl) changes nothing for snowballs",
+                new int[] {2, 38}, new Object[] {5, cooldown(pearl, 30)}));
+        Scenario fruit = cooldownCase("cd_chorus_fruit", stack(chorus, 8, 0), null, 10, 100, 10.0F,
+                "chorus fruit eaten with the key held; the server finishes it and sends its 20-tick cooldown",
+                new int[] {2, 98});
+        ((Setup) fruit.versionSetup).live.finishMin = 32;
+        ((Setup) fruit.versionSetup).live.finishMax = 32;
+        ((Setup) fruit.versionSetup).live.finishCooldown = 20;
+        out.add(fruit);
+        out.add(cooldownCase("cd_shield_disabled", stack(shield, 1, 0), null, 20, 130, 10.0F,
+                "a raised shield disabled by the server (an axe hit): its 100-tick cooldown, the use ended; the key"
+                        + " held on: refused until the cooldown ends",
+                new int[] {2, 128},
+                new Object[] {12, cooldown(shield, 100), selfByte(6, 0), status(ME, 30)}));
+        out.add(cooldownCase("cd_block_item_cooldown", stack(stone, 32, 0), null, 20, 60, 70.0F,
+                "stone on a server cooldown clicked on the floor: no placement until it ends (then one)",
+                new int[] {4, 36}, new Object[] {2, cooldown(stone, 30)}));
         return out;
     }
 

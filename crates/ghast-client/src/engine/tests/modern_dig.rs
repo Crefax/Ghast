@@ -44,6 +44,9 @@ fn cb_id(name: &str) -> i32 {
         "game_event" => id::GAME_STATE_CHANGE,
         "player_abilities" => id::ABILITIES,
         "add_entity" => id::SPAWN_ENTITY,
+        "cooldown" => id::SET_COOLDOWN,
+        "set_health" => id::UPDATE_HEALTH,
+        "entity_event" => id::ENTITY_STATUS,
         other => panic!("clientbound {other}"),
     }
 }
@@ -100,6 +103,8 @@ struct Keys {
     hotbar: Option<u8>,
     swap: bool,
     drop: bool,
+    /// Queued left presses (`clicks` events: [`TickContext::press`]).
+    presses: u8,
 }
 
 impl Behavior for Keys {
@@ -117,6 +122,9 @@ impl Behavior for Keys {
             ctx.drop_held(false);
         }
         ctx.set_buttons(self.buttons);
+        for _ in 0..std::mem::take(&mut self.presses) {
+            assert!(ctx.press(crate::hands::Button::Left));
+        }
     }
 }
 
@@ -162,10 +170,41 @@ pub(super) struct DigSummary {
 
 /// Replays `held_dig.jsonl.gz` (`GHAST_DIG_CASE=<name>`: that case alone, every tick printed).
 pub(super) fn held_dig_replay() -> DigSummary {
+    replay("held_dig.jsonl.gz", 7)
+}
+
+/// The item cooldowns after a tick as the oracle records them (`cooldowns.jsonl.gz`): group,
+/// ticks left, duration, sorted by group.
+fn cooldowns_of(e: &Engine<Box<dyn Sim>>) -> Vec<(String, i64, i64)> {
+    let mut v: Vec<(String, i64, i64)> = e
+        .core
+        .cooldowns
+        .iter()
+        .map(|c| match c.key {
+            crate::cooldown::CooldownKey::Group(g) => {
+                (g, i64::from(c.ticks_left), i64::from(c.duration))
+            }
+            k => panic!("modern cooldown under {k:?}"),
+        })
+        .collect();
+    v.sort();
+    v
+}
+
+/// The hands' stacks as the oracle records them: `[item id, count]` or none.
+fn hands_of(e: &Engine<Box<dyn Sim>>) -> [Option<(i64, i64)>; 2] {
+    let of =
+        |s: Option<&ghast_inventory::Stack>| s.map(|s| (i64::from(s.id()), i64::from(s.count())));
+    [of(e.core.inv.held()), of(e.core.inv.offhand())]
+}
+
+/// Replays a held-dig format golden (`file` under the version's golden directory; our entity
+/// id `own_id`). Records with `cooldowns` / `hands` (`cooldowns.jsonl.gz`) are compared too.
+fn replay(file: &str, own_id: i32) -> DigSummary {
     use golden::{ext_of, player_of};
     use proto::play::clientbound as cb;
     let path = format!(
-        "{}/../../tests/golden/{GOLDEN}/held_dig.jsonl.gz",
+        "{}/../../tests/golden/{GOLDEN}/{file}",
         env!("CARGO_MANIFEST_DIR")
     );
     let f = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -190,27 +229,20 @@ pub(super) fn held_dig_replay() -> DigSummary {
         if only.as_ref().is_some_and(|o| *o != name) {
             continue;
         }
-        // Known gap, 26.1 / 26.2: a thrown item's use in the air swings the arm there
-        // (`InteractionResult.SUCCESS`, a client swing); the modern held-item facts have no
-        // per-item use result yet (26.3 sends no use swing, so the case runs there).
-        if only.is_none() && GAME.caps().sends_swing && name == "swings_use_air" {
-            sum.skipped.push(name);
-            continue;
-        }
         sum.cases += 1;
         let setup = &sc["setup"];
         let mut o = opts(GAME);
         o.inventory = INVENTORY;
         let mut e: Engine<Box<dyn Sim>> = Engine::new(o, Box::new(ModernSim::test_overworld()));
         e.handle(Inbound::JoinGame(JoinGame {
-            entity_id: 7,
+            entity_id: own_id,
             game_mode: GameMode::Survival,
             dimension: "0".into(),
             hardcore: false,
             dimension_nbt: None,
             respawn_screen: true,
         }));
-        e.sim.test_set_own_id(7);
+        e.sim.test_set_own_id(own_id);
         // Entity tracking: the attack cases' zombie is picked.
         e.sim.set_entities(Some(
             ghast_entity::Config::default()
@@ -287,6 +319,7 @@ pub(super) fn held_dig_replay() -> DigSummary {
                 hotbar: None,
                 swap: false,
                 drop: false,
+                presses: 0,
             };
             for ev in input["events"].as_array().into_iter().flatten() {
                 match ev["type"].as_str().unwrap() {
@@ -300,6 +333,7 @@ pub(super) fn held_dig_replay() -> DigSummary {
                     "hotbar" => b.hotbar = Some(ev["slot"].as_u64().unwrap() as u8),
                     "drop" => b.drop = true,
                     "swap" => b.swap = true,
+                    "clicks" => b.presses = ev["n"].as_u64().unwrap() as u8,
                     other => panic!("{name}: event {other}"),
                 }
             }
@@ -348,11 +382,60 @@ pub(super) fn held_dig_replay() -> DigSummary {
                 ));
                 break;
             }
+            if let Some(cds) = rec["cooldowns"].as_array() {
+                let want: Vec<(String, i64, i64)> = cds
+                    .iter()
+                    .map(|c| {
+                        (
+                            c[0].as_str().unwrap().to_owned(),
+                            c[1].as_i64().unwrap(),
+                            c[2].as_i64().unwrap(),
+                        )
+                    })
+                    .collect();
+                let got = cooldowns_of(&e);
+                if only.is_some() {
+                    eprintln!("    cooldowns {got:?} want {want:?}");
+                }
+                if got != want {
+                    sum.failed
+                        .push(format!("{name} tick {k}: cooldowns {got:?} want {want:?}"));
+                    break;
+                }
+                let of = |v: &Value| {
+                    v.as_array()
+                        .map(|a| (a[0].as_i64().unwrap(), a[1].as_i64().unwrap()))
+                };
+                let want = [of(&rec["hands"][0]), of(&rec["hands"][1])];
+                let got = hands_of(&e);
+                if got != want {
+                    sum.failed
+                        .push(format!("{name} tick {k}: hands {got:?} want {want:?}"));
+                    break;
+                }
+            }
             sum.packets += want.len();
             sum.ticks += 1;
         }
     }
     sum
+}
+
+/// The item cooldown cases (`cooldowns.jsonl.gz`, oracle `Cooldowns`): every tick's packets,
+/// cooldowns and hands as the real client's.
+#[test]
+fn cooldowns_match_the_oracle() {
+    let s = replay("cooldowns.jsonl.gz", 1);
+    let first: Vec<&String> = s.failed.iter().take(8).collect();
+    eprintln!(
+        "cooldowns {GOLDEN}: {} cases, {} ticks, {} packets, {} failed",
+        s.cases,
+        s.ticks,
+        s.packets,
+        s.failed.len()
+    );
+    assert!(s.failed.is_empty(), "{} failed: {first:#?}", s.failed.len());
+    assert!(s.cases >= 12, "{} cases", s.cases);
 }
 
 /// Every held-dig case of the version through the engine: 0 diffs.

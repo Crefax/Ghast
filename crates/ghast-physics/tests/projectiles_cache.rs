@@ -1,7 +1,8 @@
 //! Large replay of the projectile oracles: every `*.jsonl.gz` in
 //! `oracle/cache/<v>/fuzz-projectiles/` for 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3 (made by
-//! `MC=<v> oracle/run.sh projectiles-fuzz`), compared bit for bit, one case in memory at a time.
-//! Skips a version whose directory is absent.
+//! `MC=<v> oracle/run.sh projectiles-fuzz`), and in `oracle/cache/<v>/fuzz-fishing/` for
+//! 1.12.2, 1.16.5 and 26.x (`fishing-fuzz`: client bobbers hooked and biting), compared bit for
+//! bit, one case in memory at a time. Skips a version whose directory is absent.
 //!
 //! Needs the git-ignored oracle cache, so it is behind the `oracle-cache` feature:
 //!
@@ -21,11 +22,8 @@ use std::path::{Path, PathBuf};
 
 use common::{Mismatch, repo_root};
 
-fn files(version: &str) -> Vec<PathBuf> {
-    let dir = repo_root()
-        .join("oracle/cache")
-        .join(version)
-        .join("fuzz-projectiles");
+fn files(version: &str, sub: &str) -> Vec<PathBuf> {
+    let dir = repo_root().join("oracle/cache").join(version).join(sub);
     let Ok(rd) = std::fs::read_dir(&dir) else {
         return Vec::new();
     };
@@ -49,11 +47,18 @@ type FileSummary = (
     Vec<Mismatch>,
 );
 
-/// Replays every file of a version with `replay` and asserts no case differs.
+/// Replays every file of a version's `fuzz-projectiles` with `replay` and asserts no case
+/// differs.
 fn check(version: &str, replay: impl Fn(&Path) -> FileSummary) {
-    let files = files(version);
+    check_dir(version, "fuzz-projectiles", replay);
+}
+
+/// Replays every file of `oracle/cache/<version>/<sub>` with `replay` and asserts no case
+/// differs.
+fn check_dir(version: &str, sub: &str, replay: impl Fn(&Path) -> FileSummary) {
+    let files = files(version, sub);
     if files.is_empty() {
-        eprintln!("skipped: no oracle/cache/{version}/fuzz-projectiles");
+        eprintln!("skipped: no oracle/cache/{version}/{sub}");
         return;
     }
     let (mut cases, mut ticks) = (0, 0);
@@ -146,6 +151,57 @@ fn projectiles_cache_1_12_2() {
 #[test]
 fn projectiles_cache_1_16_5() {
     check("1.16.5", |p| {
+        let s = common::projectiles_legacy::v1_16_5::replay_file(p);
+        (s.cases, s.ticks, s.by_kind, s.failures)
+    });
+}
+
+// Client bobbers with a hooked entity and the bite (`oracle/cache/<v>/fuzz-fishing/`, made by
+// `MC=<v> oracle/run.sh fishing-fuzz`).
+
+#[cfg(feature = "v26_1")]
+#[test]
+fn fishing_cache_26_1() {
+    check_dir(
+        "26.1",
+        "fuzz-fishing",
+        modern::<ghast_physics::modern::V26_1>,
+    );
+}
+
+#[cfg(all(feature = "v26_1", feature = "v26_2"))]
+#[test]
+fn fishing_cache_26_2() {
+    check_dir(
+        "26.2",
+        "fuzz-fishing",
+        modern::<ghast_physics::modern::V26_2>,
+    );
+}
+
+#[cfg(all(feature = "v26_1", feature = "v26_3"))]
+#[test]
+fn fishing_cache_26_3() {
+    check_dir(
+        "26.3",
+        "fuzz-fishing",
+        modern::<ghast_physics::modern::V26_3>,
+    );
+}
+
+#[cfg(feature = "v1_12")]
+#[test]
+fn fishing_cache_1_12_2() {
+    check_dir("1.12.2", "fuzz-fishing", |p| {
+        let s = common::projectiles_legacy::v1_12::replay_file(p);
+        (s.cases, s.ticks, s.by_kind, s.failures)
+    });
+}
+
+#[cfg(feature = "v1_16_5")]
+#[test]
+fn fishing_cache_1_16_5() {
+    check_dir("1.16.5", "fuzz-fishing", |p| {
         let s = common::projectiles_legacy::v1_16_5::replay_file(p);
         (s.cases, s.ticks, s.by_kind, s.failures)
     });

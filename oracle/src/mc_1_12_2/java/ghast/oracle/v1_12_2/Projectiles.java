@@ -112,6 +112,12 @@ final class Projectiles {
         boolean onGround;
         float fallDistance;
         boolean noGravity;
+        /** Fishing cases ({@code fishing.jsonl.gz}, added for ghast 0.5.4; 1.12.2 has no bite flag): the
+         *  tick before which the bobber is hooked to an armor stand (-1: not a fishing case), the tick
+         *  before which the stand is removed (-1: never), the stand's random walk. */
+        int hookAt = -1;
+        int unhookAt = -1;
+        long hookSeed;
 
         Case(String name, String kind) {
             this.name = name;
@@ -251,12 +257,14 @@ final class Projectiles {
             Reflect.set(World.class, world, "isClient", false);
         }
         try {
+            Fishing f = c.hookAt >= 0 ? new Fishing(c, run.world, e) : null;
             sink.accept(header(c, run, e));
             sink.accept(record(0, e, null));
             for (int t = 1; t <= c.ticks; t++) {
                 if (!loaded(run, e) || nearPlayer(run, e)) {
                     break;
                 }
+                String pre = f != null ? f.before(t) : null;
                 lastClip = null;
                 try {
                     world.checkChunk(e, true);
@@ -267,11 +275,16 @@ final class Projectiles {
                     }
                     throw ex;
                 }
-                if (e instanceof FishingBobberEntity b && b.caughtEntity != null) {
+                if (f == null && e instanceof FishingBobberEntity b && b.caughtEntity != null) {
                     break;
                 }
                 BlockHitResult hit = lastClip != null && lastClip.type == BlockHitResult.Type.BLOCK ? lastClip : null;
-                sink.accept(record(t, e, hit));
+                String rec = record(t, e, hit);
+                if (pre != null) {
+                    // Splice: {...tick record...} + "pre": {...what happened before the tick...}
+                    rec = rec.substring(0, rec.length() - 1) + ",\"pre\":" + pre + "}";
+                }
+                sink.accept(rec);
                 if (e.removed) {
                     break;
                 }
@@ -1069,9 +1082,117 @@ final class Projectiles {
         }
     }
 
+    // ------------------------------------------------------------------------------------------
+    // Fishing (added for ghast 0.5.4): the hooked entity on the client
+
+    /**
+     * The hooked entity of a fishing case, applied before each tick the way the client's packet
+     * handlers apply it: the tracked {@code HOOK_ENTITY_ID} through {@code DataTracker.set} (so
+     * {@code onTrackedDataSet} runs: {@code caughtEntity}), and an armor stand the bobber is hooked to,
+     * moved by a random walk each tick and removed from the world at {@code unhookAt}. The tick record
+     * gets a {@code "pre"} object with {@code hook} (the stand's position with the bottom of its box as
+     * y, and its height, or {@code removed}) while hooked.
+     */
+    private static final class Fishing {
+        static final int STAND_ID = 200;
+        final Case c;
+        final net.minecraft.client.world.ClientWorld world;
+        final Entity bobber;
+        final Rng walk;
+        Entity stand;
+
+        Fishing(Case c, net.minecraft.client.world.ClientWorld world, Entity bobber) {
+            this.c = c;
+            this.world = world;
+            this.bobber = bobber;
+            this.walk = new Rng(c.hookSeed);
+        }
+
+        @SuppressWarnings("unchecked")
+        String before(int t) {
+            Json j = new Json().beginObject();
+            if (t == c.hookAt) {
+                stand = new net.minecraft.entity.decoration.ArmorStandEntity(world, bobber.x + 0.3, bobber.y - 0.5, bobber.z + 0.2);
+                stand.setEntityId(STAND_ID);
+                world.addEntity(STAND_ID, stand);
+                net.minecraft.entity.data.TrackedData<Integer> d =
+                        (net.minecraft.entity.data.TrackedData<Integer>) Reflect.get(FishingBobberEntity.class, null, "HOOK_ENTITY_ID");
+                bobber.getDataTracker().set(d, STAND_ID + 1);
+            }
+            if (stand != null) {
+                if (t == c.unhookAt) {
+                    world.removeEntity(STAND_ID);
+                    stand = null;
+                    j.key("hook").beginObject().field("removed", true).endObject();
+                } else {
+                    if (t > c.hookAt) {
+                        stand.updatePosition(stand.x + walk.nextDouble() * 0.6 - 0.3, stand.y + walk.nextDouble() * 0.2 - 0.1,
+                                stand.z + walk.nextDouble() * 0.6 - 0.3);
+                    }
+                    j.key("hook").beginObject();
+                    hex3(j, "pos", stand.x, stand.getBoundingBox().minY, stand.z);
+                    j.key("height").value(hexF(stand.height));
+                    j.field("removed", false);
+                    j.endObject();
+                }
+            }
+            return j.endObject().toString();
+        }
+    }
+
+    static List<Case> fishingHand() {
+        Harness.init();
+        List<Case> l = new ArrayList<>();
+        Case hook = flat("fish_hooked", "fishing_bobber").at(0.5, 66, 0.5).vel(0.3, 0.2, 0.1).ticks(45)
+                .desc("hooked to an armor stand while flying; the stand walks, then is removed");
+        hook.seed = 3;
+        hook.hookAt = 4;
+        hook.unhookAt = 25;
+        hook.hookSeed = 5;
+        l.add(hook);
+        Case hookBob = pool("fish_hooked_bobbing", "fishing_bobber", WATER).at(0.5, 64.6, 0.5).vel(0.0, -0.05, 0.0).ticks(50)
+                .desc("hooked while bobbing (the state stays BOBBING), the stand is removed");
+        hookBob.seed = 9;
+        hookBob.hookAt = 15;
+        hookBob.unhookAt = 35;
+        hookBob.hookSeed = 6;
+        l.add(hookBob);
+        return l;
+    }
+
+    /** Seeded random fishing cases: a pool or open ground, a random hook schedule. */
+    static Case fishingFuzz(long seed, int index, int ticks) {
+        Harness.init();
+        Rng r = new Rng(seed * 0x9E3779B97F4A7C15L + index + 77);
+        r.nextLong();
+        boolean water = r.chance(0.7);
+        String name = "fish_s" + seed + "_" + index;
+        Case c = water ? pool(name, "fishing_bobber", WATER) : flat(name, "fishing_bobber");
+        c.at(r.nextDouble() * 4 - 2, FLOOR_Y + 0.6 + r.nextDouble() * 3, r.nextDouble() * 4 - 2)
+                .vel(r.nextDouble() * 0.6 - 0.3, r.nextDouble() * 0.5 - 0.2, r.nextDouble() * 0.6 - 0.3).ticks(ticks);
+        c.seed = r.nextLong();
+        c.hookAt = 1 + r.nextInt(ticks);
+        c.unhookAt = r.chance(0.6) ? c.hookAt + 1 + r.nextInt(ticks) : -1;
+        c.hookSeed = r.nextLong();
+        return c;
+    }
+
+    static final int FISHING_COUNT = 40;
+    static final int FISHING_TICKS = 60;
+
+    static void fishingGolden(Consumer<String> sink) {
+        for (Case c : fishingHand()) {
+            run(c, sink);
+        }
+        for (int i = 0; i < FISHING_COUNT; i++) {
+            run(fishingFuzz(1, i, FISHING_TICKS), sink);
+        }
+    }
+
     static void writeGolden(Path dir) throws IOException {
         Main.write(dir.resolve("projectiles.jsonl.gz"), Projectiles::golden);
         Main.write(dir.resolve("projectile_launch.jsonl.gz"), sink -> launches(1, 200, sink));
+        Main.write(dir.resolve("fishing.jsonl.gz"), Projectiles::fishingGolden);
     }
 
     /** {@code projectiles}, {@code projectiles-fuzz}, {@code projectile-launch}; false for other commands. */
@@ -1107,6 +1228,22 @@ final class Projectiles {
             case "projectile-launch" -> {
                 Main.write(a.path("--out", golden.resolve("projectile_launch.jsonl.gz")),
                         sink -> launches(a.lng("--seed", 1), (int) a.lng("--count", 200), sink));
+                return true;
+            }
+            case "fishing" -> {
+                Main.write(a.path("--out", golden.resolve("fishing.jsonl.gz")), Projectiles::fishingGolden);
+                return true;
+            }
+            case "fishing-fuzz" -> {
+                long seed = a.lng("--seed", 2);
+                int count = (int) a.lng("--count", 1000);
+                int ticks = (int) a.lng("--ticks", 100);
+                Path out = a.path("--out", Path.of("cache", Main.VERSION, "fuzz-fishing", "fishing_s" + seed + ".jsonl.gz"));
+                Main.write(out, sink -> {
+                    for (int i = 0; i < count; i++) {
+                        run(fishingFuzz(seed, i, ticks), sink);
+                    }
+                });
                 return true;
             }
             default -> {

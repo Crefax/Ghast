@@ -68,11 +68,13 @@ fn wire_want(rec: &Value) -> Vec<(i64, String)> {
         .collect()
 }
 
-/// The behaviour of a replay tick: the movement keys, the mouse buttons, a hotbar key.
+/// The behaviour of a replay tick: the movement keys, the mouse buttons, a hotbar key, the
+/// queued left presses (`clicks` events: [`TickContext::press`]).
 struct Hands {
     controls: Controls,
     buttons: Buttons,
     hotbar: Option<u8>,
+    presses: u8,
 }
 
 impl Behavior for Hands {
@@ -85,6 +87,9 @@ impl Behavior for Hands {
         }
         ctx.set_controls(self.controls);
         ctx.set_buttons(self.buttons);
+        for _ in 0..self.presses {
+            assert!(ctx.press(crate::hands::Button::Left));
+        }
     }
 }
 
@@ -282,7 +287,7 @@ where
         let t0 = Instant::now();
         for (k, rec) in ticks.iter().enumerate().skip(1) {
             let input = &rec["input"];
-            let mut hotbar = None;
+            let (mut hotbar, mut presses) = (None, 0);
             for ev in input["events"].as_array().into_iter().flatten() {
                 match ev["type"].as_str().unwrap() {
                     "wire" => {
@@ -293,6 +298,7 @@ where
                         feed::<V, S>(&mut e, &filter, &mut wire, &raw);
                     }
                     "hotbar" => hotbar = Some(ev["slot"].as_u64().unwrap() as u8),
+                    "clicks" => presses = ev["n"].as_u64().unwrap() as u8,
                     "block_action" | "block_change" if pistons.is_some() => {
                         let raw = piston_packet(ev, pistons.unwrap());
                         feed::<V, S>(&mut e, &filter, &mut wire, &raw);
@@ -324,6 +330,7 @@ where
                     right: has("use"),
                 },
                 hotbar,
+                presses,
             };
             e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
             e.note_inbound(t0);
@@ -914,6 +921,12 @@ mod v1_12 {
     fn item_use_matches_the_oracle_1_12_2() {
         check("1.12.2 item use", &run("item_use.jsonl.gz"), 80);
     }
+
+    /// Item cooldowns on 1.12.2 (`cooldowns.jsonl.gz`, the 1.16.5 cases).
+    #[test]
+    fn cooldowns_match_the_oracle_1_12_2() {
+        check("1.12.2 cooldowns", &run("cooldowns.jsonl.gz"), 10);
+    }
 }
 
 mod v1_16_5 {
@@ -1027,5 +1040,14 @@ mod v1_16_5 {
     #[test]
     fn item_use_matches_the_oracle_1_16_5() {
         check("1.16.5 item use", &run("item_use.jsonl.gz"), 80);
+    }
+
+    /// Item cooldowns on 1.16.5 (`cooldowns.jsonl.gz`): held right clicks with ender pearls
+    /// (the client's own cooldown, the server's echo, the off hand's turn, creative, on a
+    /// block), the server's cooldowns mid-hold (set, replaced, removed, another item), chorus
+    /// fruit, a disabled shield, a block item that cannot be placed while it cools down.
+    #[test]
+    fn cooldowns_match_the_oracle_1_16_5() {
+        check("1.16.5 cooldowns", &run("cooldowns.jsonl.gz"), 10);
     }
 }

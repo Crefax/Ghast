@@ -11,10 +11,11 @@ use common::repo_root;
 use common::v261::Row;
 
 fn check<R: Row>(version: &str) {
-    let path = repo_root()
-        .join("tests/golden")
-        .join(version)
-        .join("projectiles.jsonl.gz");
+    check_file::<R>(version, "projectiles.jsonl.gz");
+}
+
+fn check_file<R: Row>(version: &str, file: &str) {
+    let path = repo_root().join("tests/golden").join(version).join(file);
     if !path.exists() {
         eprintln!("skipped: {} not found", path.display());
         return;
@@ -27,7 +28,7 @@ fn check<R: Row>(version: &str) {
         eprintln!("  {k}: {c} cases, {t} ticks");
     }
     eprintln!(
-        "{version} projectiles: {} cases, {} ticks matched, {} cases differ",
+        "{version} {file}: {} cases, {} ticks matched, {} cases differ",
         s.cases,
         s.ticks,
         s.failures.len()
@@ -63,6 +64,24 @@ fn projectiles_26_1() {
 #[test]
 fn launches_26_1() {
     launches("26.1");
+}
+
+/// Client bobbers with the bite's jerk and a hooked entity (`fishing.jsonl.gz`).
+#[test]
+fn fishing_26_1() {
+    check_file::<ghast_physics::modern::V26_1>("26.1", "fishing.jsonl.gz");
+}
+
+#[cfg(feature = "v26_2")]
+#[test]
+fn fishing_26_2() {
+    check_file::<ghast_physics::modern::V26_2>("26.2", "fishing.jsonl.gz");
+}
+
+#[cfg(feature = "v26_3")]
+#[test]
+fn fishing_26_3() {
+    check_file::<ghast_physics::modern::V26_3>("26.3", "fishing.jsonl.gz");
 }
 
 #[cfg(feature = "v26_2")]

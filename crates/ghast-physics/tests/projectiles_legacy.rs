@@ -119,3 +119,41 @@ fn projectiles_1_16_5() {
         );
     }
 }
+
+/// `fishing.jsonl.gz` of a version: client bobbers with a hooked entity (and on 1.16.5 the
+/// bite's jerk).
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+fn fishing_golden(version: &str) -> Option<std::path::PathBuf> {
+    let path = repo_root()
+        .join("tests/golden")
+        .join(version)
+        .join("fishing.jsonl.gz");
+    if path.exists() {
+        Some(path)
+    } else {
+        eprintln!("skipped: {} not found", path.display());
+        None
+    }
+}
+
+#[cfg(feature = "v1_12")]
+#[test]
+fn fishing_1_12_2() {
+    if let Some(p) = fishing_golden("1.12.2") {
+        report(
+            "1.12.2 fishing",
+            &common::projectiles_legacy::v1_12::replay_file(&p),
+        );
+    }
+}
+
+#[cfg(feature = "v1_16_5")]
+#[test]
+fn fishing_1_16_5() {
+    if let Some(p) = fishing_golden("1.16.5") {
+        report(
+            "1.16.5 fishing",
+            &common::projectiles_legacy::v1_16_5::replay_file(&p),
+        );
+    }
+}
