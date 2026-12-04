@@ -6,6 +6,81 @@ Versioning: until 1.0, a **patch** release (0.y.Z) adds features and fixes witho
 public API; a **minor** release (0.Y.0) may break it and says how to migrate. 1.0 comes only when
 the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are met.
 
+## Unreleased
+
+### Added
+
+- Item cooldowns on 1.12.2, 1.16.5, 26.1, 26.2 and 26.3 (`ghast_client::cooldown`): the
+  server's `set_cooldown` (an item on 1.12.2 / 1.16.5, a cooldown group on 26.x; 0 removes it)
+  and the client's own cooldowns (1.12.2 / 1.16.5 an ender pearl's 20 ticks; 26.x the
+  `use_cooldown` component after an instant use, a use on a block or a finished use: ender
+  pearls, wind charges, chorus fruit, custom groups shared by several items), counted in the
+  player tick, gone with a new player entity. A right click with a cooling stack now sends its
+  packets and nothing else, like vanilla: holding the use key with ender pearls throws one every
+  20 ticks (the "pearls held down" gap of 0.4.7). Oracle-proven:
+  `tests/golden/<v>/cooldowns.jsonl.gz` (oracle `cooldowns`; 1.12.2 / 1.16.5 10 cases, 712
+  ticks; 26.x 13 cases, 829 ticks with the client's cooldowns and hands each tick; 0 diffs).
+  API: `TickContext` / `TickView` `item_cooldowns`, `item_cooldown`, `held_cooldown`;
+  `TickEvents::cooldowns`; `Inbound::ItemCooldown`; `Capabilities::item_cooldowns`
+  (`ItemCooldownRules`); `ghast_inventory::modern::use_cooldown` (`UseCooldown`);
+  `ghast_ext::Bot::held_cooldown`, `wait_cooldown`. 1.8.9 has no item cooldowns.
+- 26.x: thrown items (snowballs, eggs, ender pearls, bottles o' enchanting, splash / lingering
+  potions, wind charges) answer their use with the client swing (26.1 / 26.2 send it) and end
+  the click there, and take one item from the hand on the client.
+- Fishing on every version (`ghast_client::fishing`): with entity tracking the client knows the
+  bot's own bobber (the spawn whose object data is our entity id): `TickContext::fishing`
+  (`Bobber`: id, position, `BobberState` flying / bobbing / hooked, hooked entity, `biting`,
+  age) and `TickEvents::fishing` (`FishingEvent::Cast`, `Bite`, `BiteEnded`, `Hooked`,
+  `Unhooked`, `Gone`); `bite_signal` (`BiteSignal`). The bite is exact on 1.16.5 / 26.x (the
+  synced biting flag) and a documented heuristic on 1.8.9 / 1.12.2 (the bobber splash sound
+  within 2 blocks of our bobber; the sound packets are read only while a bobber is out).
+  Nothing runs per tick without a bobber. `ghast_ext::Bot::{cast, wait_for_bite, reel_in,
+  fish, bobber}`, `Event::Fishing`, `Error::{NoBobber, AlreadyCast}`; example `fishing`;
+  `lab/fishing.sh` (3 of 3 catches on all six versions, 0 Grim flags).
+- The bobber's client physics, oracle-proven (`tests/golden/<v>/fishing.jsonl.gz`, oracle
+  `fishing` / `fishing-fuzz`; 1.16.5 and 26.x 44 cases / 2,669 ticks, 1.12.2 42 cases / 2,537
+  ticks, 0 diffs): a bobber hooked to an entity follows it and lets go when it is removed
+  (1.12.2, 1.16.5, 26.x: `BobberState::Hooked`, `HookedEntity`, `Projectile::set_hooked`), and
+  on 1.16.5 / 26.x the bite jerks it down and pulls while it bites, from the bobber's random
+  that vanilla seeds with its UUID and the game time (`Projectile::with_uuid_lsb`,
+  `set_game_time`, `set_biting`, `biting`, `hooked`). With `Interests::ENTITY_PHYSICS` a hooked
+  bobber is simulated now (it was frozen) and a biting one takes the jerk.
+  `ghast_physics::{v1_12, v1_16_5, modern}::projectile::bobber_liquid_height` and
+  `v1_8::projectile::water_at`.
+- Lab: `LAB_PORT` runs a lab script on another port (with `LAB_PROPS="server-port=N"`).
+- Queued clicks on every version: `TickContext::press(Button::Left)` queues one press for this
+  tick's key handling, as a click between two ticks does in vanilla (`while
+  (attackKey.wasPressed())`, 26.x `consumeClick`); N calls are N clicks. On a tick with queued
+  presses the turn comes before the key handling, which picks once (1.8 with the head yaw) and
+  runs every click on that pick: the attack with its swing in the version's order and its
+  slow-down, the 1.9+ cooldown reset per click, a miss's 10-tick delay that holds back the rest
+  of the tick. More than 10 clicks per second, the turn not held. Oracle-proven: 1.8.9
+  `attacks.jsonl.gz` (new cases `attack_player_clicks`, `attack_player_clicks_creative`) and
+  26.1 / 26.2 / 26.3 `held_dig.jsonl.gz` (`attack_mob_clicks`, `attack_mob_clicks_creative`),
+  0 diffs. The right button is not queued (`press` returns `false`).
+  `ghast_ext::Bot::left_click`. Lab: `lab/combat.sh <v> clicks<N>` / `clicks<N>-mob`
+  (`combat_probe` `PROBE=clicks`, strafing and turning): 1.8.9 at 12 and 20 clicks per second,
+  60 s each on a walking player and on a mob, 0 Grim flags, 0 setbacks.
+- `TickContext::sprinting` (the client's sprint flag after this tick's entity data, which
+  `pose().sprinting` shows only after the step) and `TickContext::attack_slows(entity)`
+  (whether an attack issued now slows the bot).
+- `TickContext::set_turn_rate` / `turn_rate` and `Rotation::set_turn_rate`: the aim's cap per
+  tick changed mid-session, the carried mouse budget kept.
+- `ghast_entity::Event::Swing { id, off_hand }`: arm swings of tracked entities, with
+  `Interests::ENTITY_EVENTS` (the trackers' new `EVENT_IDS`; 1.16.5 / 26.x read the packet only
+  then). `TickEvents::knockback` (`common::Knockback { motion, explosion }`): our own velocity
+  packets and explosion pushes in arrival order.
+
+### Changed
+
+- `TickContext::attack` and `set_aim` rustdoc: what `attack` checks (the sent pick only; no miss
+  delay, cooldown or click rate) and the configurable turn rate.
+
+### Fixed
+
+- 1.12.2 / 1.16.5: a thrown item the server put on a cooldown is no longer taken from the hand
+  on the client when its use is refused.
+
 ## 0.5.3 — 2026-12-04
 
 ### Added

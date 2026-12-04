@@ -647,6 +647,23 @@ hand.
 The 1.16 crosshair also picks entities (see Entities below), the attack cooldown is kept
 (`Hands::attack_strength`), and the ray boxes are the oracle-verified outline shapes.
 
+Item cooldowns (1.12.2, 1.16.5, 26.x; module `cooldown`): the client's cooldown manager. The
+server's `set_cooldown` (an item on 1.12.2 / 1.16.5, a cooldown group on 26.x; 0 removes it)
+and the client's own starts (1.12.2 / 1.16.5: an ender pearl's 20 ticks; 26.x: the
+`use_cooldown` component after an instant use, a use on a block or a finished use, so ender
+pearls, wind charges, chorus fruit and any item a server gives the component, groups shared
+between items included) count down in the player tick and end with a new player entity. While
+a stack cools down a right click with it sends its packets and does nothing else (no throw, no
+placement, no use started; the off hand gets its turn), so the held button throws a pearl every
+20 ticks and sends `use_item` every 4, like vanilla. Read them with `ctx.item_cooldowns()`,
+`ctx.item_cooldown(stack)`, `ctx.held_cooldown()` (ticks left and vanilla's
+`getCooldownPercent`) and `ctx.events().cooldowns()` (started, removed, ended). Oracle-proven:
+`tests/golden/<v>/cooldowns.jsonl.gz` on 1.12.2, 1.16.5 (`Combat.cooldownGolden`) and 26.1 –
+26.3 (`Cooldowns`, which also records the client's cooldowns and hands each tick). 1.8.9 has no
+item cooldowns. Not modelled: a goat horn's own cooldown before the server's packet (its length
+comes from the instrument registry), a 26.x `use_cooldown` on an item whose release
+(`releaseUsing`: bows, crossbows, tridents) starts it.
+
 ## Entities (ghast-entity, opt-in)
 
 With `Interests::ENTITIES` (and `PLAYER_LIST` for the tab list) the session creates the
@@ -664,7 +681,24 @@ and dimension (it replays the session's join / respawn packets); switching off d
   plain entities; 1.16 per hand; 26.x: one interact packet per hand, the hand's turn ends when
   the entity consumes the click).
 - `ctx.target_entity()` (from the sent pose), `ctx.attack(id)` (refused unless the sent
-  crosshair is on it), `ctx.attack_strength(attack_speed)` (1.16 cooldown, 1.0 on 1.8).
+  crosshair is on it; no miss delay or cooldown check, the attack tick holds the turn),
+  `ctx.attack_strength(attack_speed)` (1.16 cooldown, 1.0 on 1.8).
+- `ctx.press(Button::Left)` queues one vanilla click for this tick's key handling (N calls, N
+  clicks): on a tick with queued presses the turn comes first, the key handling picks once
+  (1.8 with the head yaw) and every click acts on that pick — attack with the swing in the
+  version's order and its slow-down, 1.9+ cooldown reset per click, a miss's 10-tick delay that
+  holds back the rest of the tick (released, it ends with the tick). The movement packet then
+  carries the pick's look. Oracle-proven on 1.8.9 (`attacks.jsonl.gz`, cases
+  `attack_player_clicks*`) and 26.x (`held_dig.jsonl.gz`, `attack_mob_clicks*`). The right
+  button is not queued.
+- `ctx.sprinting()` is the client's sprint flag now (after this tick's entity data, before the
+  attacks); `ctx.attack_slows(id)` says whether an attack issued now slows the bot (a landed hit
+  with knockback: x / z × 0.6, the sprint ends). `ctx.set_turn_rate(yaw, pitch)` /
+  `ctx.turn_rate()` change and read the aim's cap per tick mid-session.
+- With `Interests::ENTITY_EVENTS`: `ghast_entity::Event::Swing { id, off_hand }` for the arm
+  swings of tracked entities (1.16.5 / 26.x read the packet only then). Always:
+  `events().knockback()` lists our own velocity packets and explosion pushes of the tick
+  (`common::Knockback { motion, explosion }`).
 - Entity boxes come from ghast-entity (minecraft-data sizes, server positions; vanilla picks
   the interpolated position). Which clicks the entity consumes on the client (and whether the hand
   swings, what happens to the hand's stack) follows vanilla per version: 1.8.9 – 1.16.5 hand
@@ -697,10 +731,11 @@ cached run of 300 cases / 18,000 ticks / 88,395 entity states per version with 0
 
 Not simulated: entity hits (a projectile hitting a pickable entity: TNT, falling blocks,
 fireballs, wind charges, mobs), pickup, merging, an orb following a player within 8 blocks
-(`followNearbyPlayer`, which a client runs too), a hooked or biting bobber, entities with
-`NO_GRAVITY` (they stay where their packets put them), passengers, explosions. A client
-entity's random is unseeded in vanilla (a bobber's bobbing differs between two vanilla
-clients); here it is seeded with the entity id.
+(`followNearbyPlayer`, which a client runs too), entities with `NO_GRAVITY` (they stay where
+their packets put them), passengers, explosions. A client entity's random is unseeded in
+vanilla (a bobber's bobbing differs between two vanilla clients); here it is seeded with the
+entity id. A bobber hooked to an entity follows it and a biting bobber takes the bite's jerk
+(see [Fishing](#fishing-every-version)).
 
 1.16.5 (`ghast_physics::v1_16_5::{projectile, drop}`, client side, each entity ticked as
 `ClientWorld.tickEntity` does: in a loaded column, filed in its chunk): every packet the
@@ -714,8 +749,7 @@ velocity packet turns a fresh projectile to its motion (`setVelocityClient`); en
 sets no gravity, a TNT fuse, a dangerous wither skull, a tipped arrow's colour, a fire-proof
 item. An item's, orb's and TNT's constructor motion is drawn from the client's unseeded
 random: here it is the spawn packet's motion until the server's velocity packet (which a
-server sends right after every spawn). An arrow with the no-clip flag and a bobber hooked
-to an entity are not simulated. Proof: `tests/golden/1.16.5/nonliving_tracking.jsonl.gz`
+server sends right after every spawn). An arrow with the no-clip flag is not simulated. Proof: `tests/golden/1.16.5/nonliving_tracking.jsonl.gz`
 (12 cases / 576 ticks / 2,715 entity states) and cached runs of 300 cases × 48 ticks
 (67,141 entity states) and 150 cases × 96 ticks (78,987 entity states), 0 diffs.
 
@@ -877,6 +911,59 @@ replayed through the engine (`engine/tests/sleep.rs`), and `engine/tests/screens
 Live (signs, books, sleeping): `lab/sign_book_bed.sh` on 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and
 26.3 (2026-12-03): the sign's four lines (with an escaped `<` on 1.8.9), the signed book's
 title, author and pages, and the sleeping player read back on the server; all PASS, 0 Grim
+flags.
+
+## Fishing (every version)
+
+Casting and reeling in are plain right clicks with a fishing rod (`set_buttons`: one tick
+down; a held button repeats the use every four ticks). With entity tracking (`ENTITIES` or the
+lean `ENTITY_TRACKING`) the client knows the bot's own bobber: `ctx.fishing()` (`Bobber`: id,
+position, `BobberState` flying / bobbing / hooked, hooked entity, `biting`, age) and
+`ctx.events().fishing()` (`FishingEvent::Cast`, `Bite`, `BiteEnded`, `Hooked`, `Unhooked`,
+`Gone`). See `ghast_client::fishing` for the details per version.
+
+- Ours: the bobber spawn whose object data is our entity id (vanilla's spawn handler makes it
+  the owner's `fishing` / `fishHook`); the newest replaces an older one. It is gone when the
+  server removes the entity (reel-in, rod no longer held, more than 32 blocks away: all the
+  server's decisions), when the tracker forgets it (respawn, dimension change, configuration),
+  or when the client's own tick removes it (1200 ticks on the ground, with `ENTITY_PHYSICS`).
+- The bite, 1.16.5 and 26.x: exact, the bobber's synced `biting` flag (`CAUGHT_FISH`,
+  `DATA_BITING`); `BiteEnded` when the server clears it (the fish got away).
+- The bite, 1.8.9 and 1.12.2: a heuristic, as these servers send no flag. The server plays the
+  bobber splash sound at the bobber when a fish bites (1.8.9 `named_sound_effect`
+  `random.splash`, which no other vanilla 1.8.9 code plays; 1.12.2 `sound_effect` 153
+  `entity.bobber.splash`, played only by the bite): a splash within 2 blocks of our bobber's
+  tracked position with no other tracked bobber nearer is our bite. `biting` stays set for the
+  shortest hook time after the splash (10 ticks on 1.8.9, 20 on 1.12.2); no `BiteEnded`. The
+  sound packets are read only while a bobber of ours is out. A plugin that silences or moves
+  the sound hides the bite.
+- State: hooked while the server's synced hooked-entity id is set (1.12.2+; a 1.8.9 server
+  does not send it), bobbing from the first tick its position holds water, flying before.
+- Cost: nothing per tick without a bobber of ours (a spawn of another type is dismissed by
+  its type); with one, a tracker lookup and a block read per tick.
+
+With `ENTITY_PHYSICS` the simulated bobber (see above) also follows a hooked entity (1.12.2,
+1.16.5, 26.x: at 0.8 of its height, `HookedEntity`; a removed entity lets it fly again) and on
+1.16.5 / 26.x takes the bite's jerk when the flag arrives and the pull while it bites. Both draw
+from the bobber's "synchronized" random, which vanilla seeds from the bobber's UUID and the
+world's game time at the start of each of its ticks, so a client draws them exactly (the
+bobbing itself still uses the unseeded entity random). Proof:
+`tests/golden/<v>/fishing.jsonl.gz` (oracle `fishing`: the real client bobber with the entity
+data applied through the client's own path before each tick and an armor stand it is hooked
+to, walked and removed; 1.16.5 and 26.x 44 cases / 2,669 ticks, 1.12.2 42 cases / 2,537 ticks
+(hook only), 0 diffs).
+
+Not modelled: a bite flag that arrives before the bobber's first tick (vanilla draws that jerk
+from an unseeded random), the order of the hooked entity's own tick against the bobber's (the
+bobber reads the entity's position as the tracker has it), and the pull of an entity status
+31 (a bobber reeled in while hooked to our player pulls our player on 1.12.2+; the server
+pulls other entities).
+
+`ghast-ext`: `bot.cast()`, `bot.wait_for_bite(ticks)`, `bot.reel_in()`, `bot.fish(ticks)` (equip
+a rod, cast, wait, reel in; recast when the bobber is lost without a bite), `bot.bobber()`,
+`Event::Fishing`. Example `fishing`. Live: `lab/fishing.sh` on 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2
+and 26.3 (2026-12-04): three casts each with a Lure V rod, every bite seen and reeled in, a
+catch in the inventory each time (cod, salmon, pufferfish, lily pad, raw fish), all PASS, 0 Grim
 flags.
 
 Also for behaviours: `ctx.send_raw(id, body)` / `ctx.send_packet(&p)` (a serverbound play packet

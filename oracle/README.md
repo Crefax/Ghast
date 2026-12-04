@@ -1903,6 +1903,29 @@ Commands: `MC=<v> oracle/run.sh projectiles [--only NAME]`, `projectile-launch`,
 `projectiles-fuzz --seed N --count N --ticks N` (into `cache/<mc>/fuzz-projectiles/`). Cached
 runs: seeds 2-8, 2,000 cases × 100 ticks each per version (about 1.1 M entity ticks per version).
 
+### Fishing bobbers on the client (`fishing.jsonl.gz`: 1.12.2, 1.16.5, 26.x)
+
+The projectile cases' format (`Projectiles.java` of each source set), client side only, for a
+fishing bobber with its owner near: what the client's packet handlers do to the bobber between
+ticks. Before each tick the harness sets the world's game time (`method_29089` on 1.16.5,
+`setTimeFromServer` on 26.x: the bobber seeds its "synchronized" random from the UUID's least
+significant bits and the game time at the start of its tick), applies entity data the client's
+way (`writeUpdatedEntries` on 1.16.5, `assignValues` on 26.x, `DataTracker.set` on 1.12.2, so
+`onTrackedDataSet` / `onSyncedDataUpdated` run: the bite's jerk, the hooked entity), and moves
+an armor stand (id 200) the bobber is hooked to by a random walk, or removes it from the world.
+The header's `entity` adds `uuid_lsb` and `game_time` (1.16.5, 26.x). A tick record adds `pre`:
+`game_time` (1.16.5, 26.x), `biting` when the flag changed before the tick (1.16.5 `CAUGHT_FISH`,
+26.x `DATA_BITING`), `hook` while hooked: `pos` (hex doubles; 1.12.2 the bottom of the stand's
+box as y), `height` (hex float), `removed`. `state` is the `State` / `FishHookState` ordinal
+(0 flying, 1 hooked, 2 bobbing).
+
+Cases: hand-written bites while bobbing and while still flying, a hook while flying (the stand
+walks, then is removed: the bobber flies again), a hook while bobbing (the state stays
+bobbing), then 40 seeded random cases (a pool or open ground, up to three bite toggles, a random
+hook and removal tick; 1.12.2: hooks only, it has no bite flag). Commands: `MC=<v>
+oracle/run.sh fishing`, `fishing-fuzz --seed N --count N --ticks N` (into
+`cache/<mc>/fuzz-fishing/`).
+
 ### Sleeping (every version: `sleep.jsonl.gz`)
 
 `Sleep.java` in each source set (`mc_1_8_9`, `mc_1_12_2`, `mc_1_16_5`, `modern`). The run is the
@@ -2165,7 +2188,10 @@ Header and tick records are the scenario format (`scenarios.jsonl.gz`), with two
 (`input.events`): `{"type":"wire","name":<official packet name>,"hex":<body>}` — a server packet
 (`block_update`, `container_set_slot`, `set_held_slot`, `player_position`, `game_event`,
 `player_abilities`, `add_entity`) that the real `ClientPacketListener` handles before the tick; `{"type":"hotbar",
-"slot":n}`; `{"type":"drop"}`, `{"type":"swap"}` (key presses). Each tick record carries `wire`:
+"slot":n}`; `{"type":"drop"}`, `{"type":"swap"}` (key presses); `{"type":"clicks","n":n}` — n clicks
+of the attack button between the ticks besides its held state (`KeyMapping.clickCount`, which
+`consumeClick` hands out; cases `attack_mob_clicks`, `attack_mob_clicks_creative`: several attacks
+in one tick, misses whose delay holds back the rest). Each tick record carries `wire`:
 every packet the client sent in that tick as `[official name, body hex]`, in order (bodies from the
 packets' own stream codecs). Faked: crack particles of the held dig (dropped; 26.1 / 26.2 get a
 stand-in model manager and block colours for their constructor) and the first-person item renderer

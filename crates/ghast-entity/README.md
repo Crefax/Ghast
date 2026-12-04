@@ -52,9 +52,10 @@ for e in entities.within([0.5, 64.0, 0.5], 6.0) {
   `scoreboard_name` / `game_mode` / `is_spectator`; the tab-list packets (`PLAYER_LIST_IDS`)
   must reach the tracker whenever `Config::reads_tab_list()`. `PlayerInfo` is `#[non_exhaustive]` too (read-only). With `skins`, `PlayerInfo::textures` keeps the base64
   `"textures"` profile property (skin / cape URLs) of tab-list entries. `Event` covers spawned / removed / moved / velocity / status / metadata /
-  equipment / effects / mounted / collected / player list.
+  equipment / effects / mounted / collected / player list / hurt / arm swing (`Event::Swing { id,
+  off_hand }`: the `animation` / `animate` packet, read only with `events` on).
 - Packet id lists per version: `CORE_IDS`, `METADATA_IDS`, `EQUIPMENT_IDS`, `EFFECT_IDS`,
-  `PLAYER_LIST_IDS`.
+  `PLAYER_LIST_IDS`, `EVENT_IDS` (wanted only with `Config::events`).
 
 The bot's own entity (id from `login`) has an entry with metadata, effects, equipment and riding
 state, but **no position**: the client owns the bot's position, and movement packets for its id

@@ -57,7 +57,8 @@ look and the movement keys at a time.
 - Looking: `look`, `look_at`, `look_at_block`, `yaw_pitch`; `predict_throw` (where a throw or
   bow shot from the current pose would fly and land, every version).
 - Hands: `dig`, `dig_with(DigOptions)`, `place`, `activate_block`, `consume`,
-  `activate_item`, `deactivate_item`, `swing`, `attack`.
+  `activate_item`, `deactivate_item`, `swing`, `attack`, `left_click` (a vanilla click in the
+  key handling, several per tick).
 - Items: `count`, `find_item`, `held_item`, `select_slot`, `equip`, `equip_for_block`,
   `swap_to_hotbar`, `drop_slot`, `toss`, `click`, `close_window`, `open_container`,
   `container_items`, `deposit`, `withdraw`; `ItemMatch` (name, id or predicate), `item_id`,
@@ -72,6 +73,12 @@ look and the movement keys at a time.
   `close_sign` (the vanilla sign screen's filter and packet; `Event::Sign`), `edit_book`
   (book and quill: Done or Sign with a title), `sleep_in` (right-click a bed and wait for the
   server), `leave_bed`, `sleeping` (`Event::Sleep`).
+- Fishing: `cast` (one right click with the rod, waits for the bobber), `wait_for_bite`,
+  `reel_in`, `fish` (equip a rod, cast, wait for the bite, reel in; recast a bobber lost
+  without a bite), `bobber` (`Event::Fishing`; entity tracking, which `cast` turns on when
+  none is). The bite is exact on 1.16.5 / 26.x and the splash-sound heuristic on 1.8.9 /
+  1.12.2 (`ghast_client::fishing`). Every version; lab-checked under Grim with
+  `lab/fishing.sh`.
 - Riding: `vehicle` (`Ride`: type name, seat, whether the client moves it), `mount` (right
   click until the server seats the player), `dismount` (sneak until off), `ride_jump` /
   `dash` (the jump bar: horse family jump, camel and nautilus dash), `boost` (carrot / warped
