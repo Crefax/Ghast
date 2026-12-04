@@ -56,6 +56,13 @@ wiremock = "0.6.5"
 # ghast-client
 log = "0.4.29"
 
+# Debug builds are lightly optimised: the test suites simulate many game ticks and run about ten
+# times faster at opt-level 1, while an incremental rebuild takes the same few seconds. Overflow
+# checks and debug assertions stay on; backtraces keep their line numbers.
+[profile.dev]
+opt-level = 1
+debug = "line-tables-only"
+
 [profile.release]
 opt-level = 3
 lto = "fat"
