@@ -680,6 +680,58 @@ pub(crate) fn item_use(mv: Mv, s: &Stack) -> Option<ItemUse> {
     })
 }
 
+/// The `use_cooldown` component of a 26.x stack: after a use the item (its whole cooldown group)
+/// cannot be used again for a while (`UseCooldown`, applied by `ItemStack.use` /
+/// `useOn` / `finishUsingItem` on the client and the server).
+#[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
+pub struct UseCooldown {
+    /// `seconds`.
+    pub seconds: f32,
+    /// `cooldown_group` (`"namespace:path"` as sent); `None`: the item's own registry name.
+    pub group: Option<String>,
+}
+
+impl UseCooldown {
+    /// `UseCooldown.ticks`: `(int) (seconds * 20.0F)`.
+    #[must_use]
+    pub fn ticks(&self) -> i32 {
+        (self.seconds * 20.0) as i32
+    }
+}
+
+/// The items with a default `use_cooldown` and its seconds (Mojang's reports; the same set in
+/// 26.1, 26.2 and 26.3: `Item.Properties.useCooldown`), none with a group of its own.
+fn default_use_cooldown(name: &str) -> Option<f32> {
+    match name {
+        "ender_pearl" | "chorus_fruit" => Some(1.0),
+        "wind_charge" => Some(0.5),
+        _ => None,
+    }
+}
+
+/// [`UseCooldown`] of a 26.x stack: the patch's component, else the item's default.
+pub(crate) fn use_cooldown(mv: Mv, s: &Stack) -> Option<UseCooldown> {
+    match patched(mv, s, component::USE_COOLDOWN) {
+        Some(Some(b)) => {
+            // FLOAT seconds, then an optional identifier (a presence byte first)
+            let mut r = Reader::new(&b);
+            let seconds = r.read_f32().ok()?;
+            let group = if r.read_bool().ok()? {
+                Some(r.read_string().ok()?.to_string())
+            } else {
+                None
+            };
+            Some(UseCooldown { seconds, group })
+        }
+        Some(None) => None,
+        None => default_use_cooldown(row(mv, s.id)?.name(mv)).map(|seconds| UseCooldown {
+            seconds,
+            group: None,
+        }),
+    }
+}
+
 // ---------------------------------------------------------------------- hashed stacks
 
 /// Hash put into a click for a component ghast cannot hash: certainly not the real one, so the
@@ -1170,5 +1222,32 @@ mod tests {
                 .hash,
             ops::int(37) as i32
         );
+    }
+
+    #[test]
+    fn use_cooldowns() {
+        let cd = |name: &str| use_cooldown(M, &Stack::new(item_id(name).unwrap(), 1, 0));
+        assert_eq!(cd("ender_pearl").unwrap().ticks(), 20);
+        assert_eq!(cd("chorus_fruit").unwrap().ticks(), 20);
+        assert_eq!(cd("wind_charge").unwrap().ticks(), 10);
+        assert_eq!(cd("snowball"), None);
+        // a snowball with 0.75 s in the group "test:throw"; a pearl with its cooldown removed
+        let mut body = 0.75f32.to_be_bytes().to_vec();
+        body.push(1);
+        body.push(10);
+        body.extend_from_slice(b"test:throw");
+        let mut st = Stack::new(item_id("snowball").unwrap(), 1, 0);
+        st.data = ItemData::Components(Box::new(ComponentPatch::from_parts(
+            &[(component::USE_COOLDOWN, &body)],
+            &[],
+        )));
+        let c = use_cooldown(M, &st).unwrap();
+        assert_eq!((c.ticks(), c.group.as_deref()), (15, Some("test:throw")));
+        let mut pearl = Stack::new(item_id("ender_pearl").unwrap(), 1, 0);
+        pearl.data = ItemData::Components(Box::new(ComponentPatch::from_parts(
+            &[],
+            &[component::USE_COOLDOWN],
+        )));
+        assert_eq!(use_cooldown(M, &pearl), None);
     }
 }

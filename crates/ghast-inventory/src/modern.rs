@@ -15,7 +15,7 @@ use crate::tables::{Mv, Names};
 use crate::window::WindowKind;
 
 pub use crate::item26::{
-    Equip, Food, HashRegistries, ItemDefaults, ItemUse, UNKNOWN_HASH, UseAnimation,
+    Equip, Food, HashRegistries, ItemDefaults, ItemUse, UNKNOWN_HASH, UseAnimation, UseCooldown,
     enchantment_specs,
 };
 
@@ -95,6 +95,13 @@ pub fn can_glide_using(v: Version, s: &Stack, slot: Equip) -> bool {
 #[must_use]
 pub fn item_use(v: Version, s: &Stack) -> Option<ItemUse> {
     crate::item26::item_use(Mv::of(v)?, s)
+}
+
+/// The stack's [`UseCooldown`] (its `use_cooldown` component, else the item's default: ender
+/// pearls and chorus fruit 1 s, wind charges 0.5 s); `None` without one.
+#[must_use]
+pub fn use_cooldown(v: Version, s: &Stack) -> Option<UseCooldown> {
+    crate::item26::use_cooldown(Mv::of(v)?, s)
 }
 
 /// The `HashOps` hash of one component value as it appears on the wire (`ty` is this
