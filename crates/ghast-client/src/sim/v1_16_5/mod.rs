@@ -10,6 +10,7 @@ use crate::sim::shared::aabb;
 mod blocks;
 mod elytra;
 mod entities;
+mod fishing;
 mod hooks;
 mod nonliving;
 mod piston;
@@ -97,6 +98,8 @@ pub(crate) struct Sim16 {
     /// With entity tracking and [`crate::Interests::ENTITY_PHYSICS`]: the client-side physics
     /// of the tracked non-living entities (`None`: off, nothing runs for them).
     nonliving: Option<Box<nonliving::NonLiving16>>,
+    /// The bot's own fishing bobber ([`crate::fishing`]).
+    fishing: crate::fishing::Fishing,
 }
 
 /// A boat the player drove and left: the client moved it, the server sends no move for it, so
@@ -766,6 +769,7 @@ impl Sim16 {
             piston_carry: Vec::new(),
             piston_moved_shulker: false,
             nonliving: None,
+            fishing: crate::fishing::Fishing::default(),
         }
     }
 

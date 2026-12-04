@@ -57,6 +57,20 @@ pub enum CooldownReset {
     Item,
 }
 
+/// Item cooldowns of a version (`ItemCooldownManager`, 1.9+; see [`crate::cooldown`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum ItemCooldownRules {
+    /// None (1.8).
+    None,
+    /// Per item (1.9 – 1.21.1): the server's `set_cooldown` names an item; the client starts
+    /// the ender pearl's own 20 ticks.
+    PerItem,
+    /// Per cooldown group (1.21.2+): the server's `set_cooldown` names a group; the client
+    /// starts the `use_cooldown` component's cooldown after a use.
+    Groups,
+}
+
 /// What an invulnerable player (creative, spectator) may eat: `PlayerEntity.canConsume`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -204,6 +218,8 @@ pub struct Capabilities {
     pub living_flags_drive_use: bool,
     /// When a held item change resets the 1.9+ attack cooldown.
     pub cooldown_reset: CooldownReset,
+    /// Item cooldowns: none, per item or per cooldown group.
+    pub item_cooldowns: ItemCooldownRules,
     /// The key handling's crosshair pick turns with the player's head yaw (1.8
     /// `LivingEntity.getRotationVector(1.0F)`: the head yaw the last tick's `tickNewAi` set, so
     /// the yaw before this tick's turn) and this tick's pitch; the movement packet carries the
@@ -309,6 +325,7 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     invulnerable_eating: InvulnerableEating::Never,
     living_flags_drive_use: false,
     cooldown_reset: CooldownReset::AtSelect,
+    item_cooldowns: ItemCooldownRules::None,
     pick_head_yaw: true,
     legacy_pick_block: true,
     sends_swing: true,
@@ -336,6 +353,7 @@ pub(crate) const V1_12_2: Capabilities = Capabilities {
     client_entity_push: true,
     living_flags_drive_use: true,
     cooldown_reset: CooldownReset::ItemAndDamage,
+    item_cooldowns: ItemCooldownRules::PerItem,
     pick_head_yaw: false,
     boss_bars: true,
     sign_editor: crate::sign::SignRules::Legacy { json: false },
@@ -390,6 +408,7 @@ pub(crate) const V26_1: Capabilities = Capabilities {
     invulnerable_eating: InvulnerableEating::Hunger,
     living_flags_drive_use: false,
     cooldown_reset: CooldownReset::AtSelect,
+    item_cooldowns: ItemCooldownRules::Groups,
     pick_head_yaw: false,
     use_stop: UseStop::AtSelect,
     // 26.x picks with `pick_item_from_block` / `_entity` (not modelled)

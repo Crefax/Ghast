@@ -47,6 +47,7 @@ use crate::version::{Capabilities, GameVersion};
 mod actions;
 mod behavior;
 mod context;
+mod cooldowns;
 mod creative;
 mod events;
 mod inbound;
@@ -62,6 +63,7 @@ pub use self::events::{RawInbound, TeleportEvent, TickEvents};
 pub(crate) use self::pick::legacy_pick_margin;
 pub use self::view::TickView;
 // The topic files share one namespace: each starts with `use super::*`.
+use self::cooldowns::*;
 use self::events::*;
 use self::inbound::*;
 use self::items::*;
@@ -220,6 +222,8 @@ pub(crate) struct Core {
     /// 1.9+: the held stack's (item, damage) as the last player tick saw it (the attack
     /// cooldown resets when it changes, [`Capabilities::cooldown_reset`]).
     cooldown_held: (i32, i16),
+    /// 1.9+ item cooldowns ([`crate::cooldown`]).
+    pub(crate) cooldowns: crate::cooldown::ItemCooldowns,
     use_mark: Option<(u32, u8, u16)>,
     /// 1.8: the head yaw the last movement step left (the key handling's pick turns with it,
     /// [`Capabilities::pick_head_yaw`]); `None` before the first step.
@@ -305,6 +309,7 @@ impl Core {
             chat_events: true,
             tabs: crate::hud::TabCompleter::default(),
             cooldown_held: (-1, 0),
+            cooldowns: crate::cooldown::ItemCooldowns::default(),
             use_mark: None,
             head_yaw: None,
             attack_speed: 4.0,
@@ -358,6 +363,8 @@ impl Core {
         self.dead = false;
         self.update_rare();
         self.hands.reset();
+        // a new player entity has a new cooldown manager
+        self.cooldowns.clear();
         self.buttons = Buttons::default();
         self.effects.clear();
         if !self.active_effects.is_empty() {
@@ -668,6 +675,16 @@ mod tests_combat;
 #[path = "tests/entities.rs"]
 mod tests_entities;
 
+/// The bot's own fishing bobber on every version (`tests/fishing.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "tests/fishing.rs"]
+mod tests_fishing;
 /// The HUD and tab completion on every version (`tests/hud.rs`).
 #[cfg(all(
     test,
@@ -760,6 +777,11 @@ mod tests_pistons_1_8;
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
 #[path = "tests/mounts.rs"]
 mod tests_mounts;
+
+/// Item cooldowns through the engine (`tests/cooldowns.rs`).
+#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[path = "tests/cooldowns.rs"]
+mod tests_cooldowns;
 
 /// The world's time on the legacy versions (`tests/time.rs`).
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]

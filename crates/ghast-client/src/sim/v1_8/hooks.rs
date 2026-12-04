@@ -87,6 +87,12 @@ impl Sim for Sim18 {
         }
         use ghast_protocol::v1_8::play::clientbound as cb;
         if self.entities.is_some()
+            && (raw.id == cb::id::SPAWN_ENTITY
+                || (self.fishing.active() && raw.id == cb::id::NAMED_SOUND_EFFECT))
+        {
+            self.fishing_packet(raw)?;
+        }
+        if self.entities.is_some()
             && (raw.id == cb::id::SPAWN_ENTITY_LIVING
                 || (!self.watched.is_empty()
                     && matches!(
@@ -513,6 +519,24 @@ impl Sim for Sim18 {
         Vec3::new(v[0], v[1], v[2])
     }
 
+    fn fishing(&self) -> Option<&crate::fishing::Bobber> {
+        self.fishing.bobber()
+    }
+
+    #[inline(always)]
+    fn fishing_news(&self) -> bool {
+        self.fishing.has_events()
+    }
+
+    fn drain_fishing(&mut self, out: &mut Vec<crate::fishing::FishingEvent>) {
+        self.fishing.drain(out);
+    }
+
+    #[inline(always)]
+    fn take_filter_dirty(&mut self) -> bool {
+        std::mem::take(&mut self.filter_dirty)
+    }
+
     fn entity_config(&self) -> Option<ghast_entity::Config> {
         self.entities.as_ref().map(|t| t.config())
     }
@@ -536,6 +560,9 @@ impl Sim for Sim18 {
         if let Some(n) = &mut self.nonliving {
             n.clear();
         }
+        if self.fishing.gone() {
+            self.filter_dirty = true;
+        }
     }
 
     fn set_entity_physics(&mut self, on: bool) {
@@ -555,6 +582,9 @@ impl Sim for Sim18 {
             if self.nonliving.is_some() {
                 self.tick_nonliving();
             }
+            if self.fishing.active() {
+                self.tick_fishing();
+            }
             if self.piston_phase {
                 self.tick_piston_phase(pose);
             }
@@ -566,9 +596,16 @@ impl Sim for Sim18 {
     }
 
     fn entity_packet_ids(&self) -> Vec<i32> {
+        use ghast_protocol::v1_8::play::clientbound as cb;
+        // our bobber's bite: the splash sound
+        let fishing: &[i32] = if self.fishing.active() {
+            &[cb::id::NAMED_SOUND_EFFECT]
+        } else {
+            &[]
+        };
         self.entities
             .as_ref()
-            .map(|t| t.packet_ids().collect())
+            .map(|t| t.packet_ids().chain(fishing.iter().copied()).collect())
             .unwrap_or_default()
     }
 

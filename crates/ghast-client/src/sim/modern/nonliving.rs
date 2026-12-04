@@ -16,14 +16,19 @@
 //! Entity data that changes the tick: `NO_GRAVITY` (such an entity is not simulated: the
 //! physics has no no-gravity rule yet, it stays where its packets put it), an arrow's
 //! `IN_GROUND` and no-physics flag, a wither skull's `DANGEROUS`, a TNT's fuse, a bobber's hooked
-//! entity (a hooked bobber is not simulated); `projectile_power` sets a hurting projectile's
-//! acceleration. A motion packet with a non-zero motion frees a stuck arrow
+//! entity (the bobber follows it at 0.8 of its height, from the entity's drawn position) and
+//! `DATA_BITING` (the bite's jerk, applied when the packet arrives, and the pull while biting:
+//! drawn from `FishingHook.syncronizedRandom`, which is seeded from the bobber's UUID and the
+//! level's game time each tick, so a client can draw it exactly); `projectile_power` sets a
+//! hurting projectile's acceleration. A motion packet with a non-zero motion frees a stuck arrow
 //! (`AbstractArrow.lerpMotion`).
 //!
 //! Not simulated: entity hits, pickup, merging, an orb following a player within 8 blocks
-//! (`followNearbyPlayer`, which a client runs too), a biting bobber's jerk, passengers (they
-//! ride, `rideTick`), and the random draws of a client entity (unseeded in vanilla: a bobber's
-//! bobbing differs between two vanilla clients too).
+//! (`followNearbyPlayer`, which a client runs too), passengers (they ride, `rideTick`), the
+//! order of a hooked entity's own tick against the bobber's (the bobber reads the entity's
+//! position as the tracker has it when the non-living entities tick), and the random draws of a
+//! client entity (unseeded in vanilla: a bobber's bobbing differs between two vanilla clients
+//! too; a bite flag before the bobber's first tick draws its jerk from an unseeded random).
 
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
@@ -31,7 +36,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 use super::*;
 use ghast_physics::modern::Side;
 use ghast_physics::modern::drop::{self, Drop, DropKind};
-use ghast_physics::modern::projectile::{self, Projectile, ProjectileKind};
+use ghast_physics::modern::projectile::{self, HookedEntity, Projectile, ProjectileKind};
 
 /// Entity data indices (26.1 – 26.3: the `Entity` class defines 0 – 7, a subclass starts at 8).
 mod data_index {
@@ -39,6 +44,8 @@ mod data_index {
     /// `AbstractArrow.ID_FLAGS` (0x02: no physics), `WitherSkull.DATA_DANGEROUS`,
     /// `PrimedTnt.DATA_FUSE_ID`, `FishingHook.DATA_HOOKED_ENTITY`.
     pub(super) const FIRST: u8 = 8;
+    /// `FishingHook.DATA_BITING`.
+    pub(super) const BITING: u8 = 9;
     /// `AbstractArrow.IN_GROUND`.
     pub(super) const ARROW_IN_GROUND: u8 = 10;
 }
@@ -105,6 +112,10 @@ struct Entry {
     power: Option<f64>,
     /// Position and rotation before this tick's interpolation step (orbs and bobbers).
     pre: Option<([f64; 3], [f32; 2])>,
+    /// A bobber's hooked entity (`hookedIn`: the synced id named an entity the client has).
+    hook: Option<i32>,
+    /// A bobber's bite flag that arrived before its first tick.
+    biting: Option<bool>,
 }
 
 impl Entry {
@@ -119,6 +130,8 @@ impl Entry {
             fuse: None,
             power: None,
             pre: None,
+            hook: None,
+            biting: None,
         }
     }
 
@@ -212,6 +225,7 @@ impl ModernSim {
                     return Ok(());
                 };
                 let p: cb::EntityMetadata = raw.decode_as()?;
+                let mut bitten = None;
                 for m in &p.metadata {
                     match (&m.value, m.key, en.kind) {
                         (V::Boolean(b), data_index::NO_GRAVITY, _) => en.no_gravity = *b,
@@ -242,9 +256,36 @@ impl ModernSim {
                             V::Int(h),
                             data_index::FIRST,
                             Kind::Projectile(ProjectileKind::FishingBobber),
-                        ) => en.no_physics = *h > 0,
+                        ) => {
+                            // onSyncedDataUpdated: hookedIn = level.getEntity(id - 1)
+                            en.hook = (*h > 0).then(|| *h - 1).filter(|&i| t.get(i).is_some());
+                            if en.hook.is_none()
+                                && let Some(p) = en.projectile()
+                            {
+                                p.set_hooked(None);
+                            }
+                        }
+                        (
+                            V::Boolean(b),
+                            data_index::BITING,
+                            Kind::Projectile(ProjectileKind::FishingBobber),
+                        ) => match en.projectile() {
+                            // the jerk, seen by the tracker at once
+                            Some(p) => {
+                                p.set_biting(*b);
+                                let (pos, vel, rot, g) =
+                                    (p.pos(), p.vel(), [p.yaw(), p.pitch()], p.on_ground());
+                                bitten = Some((id, pos, vel, rot, g));
+                            }
+                            None => en.biting = Some(*b),
+                        },
                         _ => {}
                     }
+                }
+                if let Some((id, pos, vel, rot, g)) = bitten
+                    && let Some(t) = &mut self.entities
+                {
+                    t.client_simulated(id, pos, vel, rot, g);
                 }
             }
             cb::id::ENTITY_VELOCITY => {
@@ -306,6 +347,8 @@ impl ModernSim {
     #[cold]
     #[inline(never)]
     pub(super) fn tick_nonliving(&mut self) {
+        // The level's game time while the entities tick (a bobber seeds its bite random with it).
+        let game_time = self.game_time();
         let (Some(n), Some(t)) = (&mut self.nonliving, &mut self.entities) else {
             return;
         };
@@ -344,7 +387,8 @@ impl ModernSim {
                         p.set_acceleration_power(a);
                     }
                     // FishingHook.getPlayerOwner: the spawn's owner must be a player.
-                    if p.kind() == ProjectileKind::FishingBobber {
+                    let bobber = p.kind() == ProjectileKind::FishingBobber;
+                    if bobber {
                         let owner = e.data();
                         let pos = if owner == me {
                             Some([0.0; 3])
@@ -356,10 +400,31 @@ impl ModernSim {
                         p.set_owner_pos(pos);
                     }
                     take_packets_p(p, e);
+                    if bobber {
+                        // a bite flag from before the first tick (its jerk's random unseeded in
+                        // vanilla: here the seed of a fresh bobber)
+                        if let Some(b) = en.biting.take() {
+                            p.set_biting(b);
+                        }
+                        p.set_game_time(game_time);
+                        // hookedIn: where the hooked entity is now; gone from the level, it lets go
+                        p.set_hooked(en.hook.map(|h| {
+                            t.get(h)
+                                .and_then(|he| {
+                                    he.size().map(|(_, height)| {
+                                        HookedEntity::new(he.drawn_position(), height)
+                                    })
+                                })
+                                .unwrap_or(HookedEntity::removed())
+                        }));
+                    }
                     if let Some((pos, r)) = en.pre.take() {
                         p.set_interpolation_start(pos, r[0], r[1]);
                     }
                     projectile::tick_projectile::<Rules, _>(p, Side::Client, world);
+                    if bobber && p.hooked().is_none() {
+                        en.hook = None;
+                    }
                     if p.removed() {
                         discards.push(id);
                         return false;
@@ -419,12 +484,18 @@ fn build(kind: Kind, e: &ghast_entity::Entity) -> State {
     let (pos, vel) = (e.position(), e.velocity());
     let seed = i64::from(e.id());
     match kind {
-        Kind::Projectile(k) => State::Projectile(
-            Projectile::new(k, pos, vel)
+        Kind::Projectile(k) => {
+            let p = Projectile::new(k, pos, vel)
                 .with_rotation(e.yaw(), e.pitch())
                 .with_on_ground(e.on_ground())
-                .with_random_seed(seed),
-        ),
+                .with_random_seed(seed);
+            State::Projectile(if k == ProjectileKind::FishingBobber {
+                // FishingHook.syncronizedRandom's seed: the UUID's least significant bits
+                p.with_uuid_lsb(e.uuid().as_u64_pair().1 as i64)
+            } else {
+                p
+            })
+        }
         Kind::Drop(k) => State::Drop(
             Drop::new(k, pos, vel)
                 .with_id(e.id())

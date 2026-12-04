@@ -7,10 +7,11 @@
 //! ([`AirResult::Consume`]); PASS and FAIL both give the off hand its turn ([`AirResult::Pass`]).
 //! The classes the held-item flags already decide answer [`AirAnswer::Flags`].
 //!
-//! Not modelled (answered [`AirAnswer::Unknown`]): a boat item with other tracked entities
-//! near, a glass bottle with an area effect cloud tracked, the item cooldowns (an item cooling
-//! down passes after its packet), stacks with `CanPlaceOn` in adventure mode. Without an entity
-//! tracker only the player's own box counts as an entity.
+//! An item cooling down passes after its packet before these rules are asked (the hands,
+//! [`crate::cooldown`]). Not modelled (answered [`AirAnswer::Unknown`]): a boat item with other
+//! tracked entities near, a glass bottle with an area effect cloud tracked, stacks with
+//! `CanPlaceOn` in adventure mode. Without an entity tracker only the player's own box counts
+//! as an entity.
 
 use std::sync::atomic::{AtomicI16, Ordering};
 
@@ -154,7 +155,7 @@ pub(crate) fn air_use(cx: &Ctx<'_>, q: &AirQuery<'_>) -> AirAnswer {
         UseClass::FishingRod => known(AirResult::Success, false),
         // passes on the client (the server spawns)
         UseClass::SpawnEgg => known(PASS, false),
-        // thrown by the server; the client uses one up (and sets the cooldown: not modelled)
+        // thrown by the server; the client uses one up (its 20-tick cooldown: the engine's)
         UseClass::EnderPearl => AirAnswer::Known(AirUse {
             result: DONE,
             starts: false,

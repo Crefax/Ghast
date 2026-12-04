@@ -108,6 +108,42 @@ macro_rules! shared_getters {
             self.core.game_mode
         }
     };
+    (@ item_cooldowns) => {
+        /// The player's item cooldowns now (1.9+; always empty on 1.8.9): the server's and the
+        /// ones the client's own item uses started. See [`crate::cooldown`].
+        #[must_use]
+        pub fn item_cooldowns(&self) -> &crate::cooldown::ItemCooldowns {
+            &self.core.cooldowns
+        }
+
+        /// The cooldown `stack` is under (its item on 1.12.2 / 1.16.5, its cooldown group on
+        /// 26.x), while it cools down: a right click with it does nothing but its packets.
+        /// `None` when it does not cool down (always on 1.8.9).
+        #[must_use]
+        pub fn item_cooldown(
+            &self,
+            stack: &ghast_inventory::Stack,
+        ) -> Option<crate::cooldown::ItemCooldown> {
+            if self.core.cooldowns.is_empty() {
+                return None;
+            }
+            let key = crate::cooldown::key_of(
+                self.core.opts.caps.item_cooldowns,
+                self.core.inv.version(),
+                stack,
+            )?;
+            self.core
+                .cooldowns
+                .get(&key)
+                .filter(|c| c.fraction > 0.0)
+        }
+
+        /// [`Self::item_cooldown`] of the main hand's stack.
+        #[must_use]
+        pub fn held_cooldown(&self) -> Option<crate::cooldown::ItemCooldown> {
+            self.core.inv.held().and_then(|s| self.item_cooldown(s))
+        }
+    };
 }
 pub(super) use shared_getters;
 
@@ -199,7 +235,8 @@ impl TickView<'_> {
         hud,
         last_hurt_tick,
         world_time,
-        game_mode
+        game_mode,
+        item_cooldowns
     );
 
     /// The selected hotbar slot.

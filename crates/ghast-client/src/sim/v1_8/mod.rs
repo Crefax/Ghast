@@ -7,6 +7,7 @@ use crate::common::{Abilities, Controls, Outbound, Pose, Teleport, Vec3};
 use crate::hands::{BlockQuery, HeldItem};
 
 mod entities;
+mod fishing;
 mod hooks;
 mod nonliving;
 mod piston;
@@ -108,6 +109,10 @@ pub(crate) struct Sim18 {
     /// With entity tracking and [`crate::Interests::ENTITY_PHYSICS`]: the client-side physics
     /// of the tracked non-living entities (`None`: off, nothing runs for them).
     nonliving: Option<Box<nonliving::NonLiving18>>,
+    /// The bot's own fishing bobber ([`crate::fishing`]).
+    fishing: crate::fishing::Fishing,
+    /// The packet filter must change ([`Sim::take_filter_dirty`]: our bobber's splash sound).
+    filter_dirty: bool,
 }
 
 /// Test hook: `Math.sin` / `Math.cos` from a table, the platform's for other arguments.
@@ -281,6 +286,8 @@ impl Sim18 {
             jump_bar: ghast_physics::v1_8::JumpBar::default(),
             asleep: false,
             nonliving: None,
+            fishing: crate::fishing::Fishing::default(),
+            filter_dirty: false,
         }
     }
 

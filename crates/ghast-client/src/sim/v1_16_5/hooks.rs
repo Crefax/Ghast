@@ -148,6 +148,12 @@ impl Sim for Sim16 {
             self.record_vehicle_packet(raw);
         }
         use ghast_protocol::v1_16_5::play::clientbound as cb;
+        if self.entities.is_some()
+            && (raw.id == cb::id::SPAWN_ENTITY
+                || (self.fishing.active() && raw.id == cb::id::ENTITY_METADATA))
+        {
+            self.fishing_packet(raw)?;
+        }
         if raw.id == cb::id::TEAMS {
             if let Some(t) = &mut self.teams
                 && !t.apply(&raw.body, super::teams::TeamLayout::Legacy1_16)
@@ -568,6 +574,19 @@ impl Sim for Sim16 {
         Some(s)
     }
 
+    fn fishing(&self) -> Option<&crate::fishing::Bobber> {
+        self.fishing.bobber()
+    }
+
+    #[inline(always)]
+    fn fishing_news(&self) -> bool {
+        self.fishing.has_events()
+    }
+
+    fn drain_fishing(&mut self, out: &mut Vec<crate::fishing::FishingEvent>) {
+        self.fishing.drain(out);
+    }
+
     fn velocity_now(&self) -> Vec3 {
         let v = self.player.vel;
         Vec3::new(v[0], v[1], v[2])
@@ -675,6 +694,9 @@ impl Sim for Sim16 {
         if let Some(n) = &mut self.nonliving {
             n.clear();
         }
+        if self.fishing.gone() {
+            self.rt.held.filter_dirty.set(true);
+        }
         use ghast_physics::v1_16_5::MountKind;
         let (carrot, fungus) = (
             self.mounts.holds_stick(MountKind::Pig),
@@ -688,9 +710,20 @@ impl Sim for Sim16 {
 
     fn entity_packet_ids(&self) -> Vec<i32> {
         use ghast_protocol::v1_16_5::play::clientbound as cb;
+        // Our bobber's entity data (hooked, biting) even when the tracker does not read it.
+        let fishing: &[i32] = if self.fishing.active() {
+            &[cb::id::ENTITY_METADATA]
+        } else {
+            &[]
+        };
         self.entities
             .as_ref()
-            .map(|t| t.packet_ids().chain([cb::id::TEAMS]).collect())
+            .map(|t| {
+                t.packet_ids()
+                    .chain([cb::id::TEAMS])
+                    .chain(fishing.iter().copied())
+                    .collect()
+            })
             .unwrap_or_default()
     }
 
@@ -711,6 +744,9 @@ impl Sim for Sim16 {
             if self.nonliving.is_some() {
                 self.tick_nonliving();
             }
+        }
+        if self.fishing.active() {
+            self.tick_fishing();
         }
         // Attached rockets make the tick slow: the common tick reads one inline flag.
         if self.slow && !self.glide.rockets.is_empty() {

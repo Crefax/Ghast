@@ -642,6 +642,20 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
         let _ = pose;
         None
     }
+    /// The bot's own fishing bobber (with entity tracking; see [`crate::fishing`]).
+    #[inline(always)]
+    fn fishing(&self) -> Option<&crate::fishing::Bobber> {
+        None
+    }
+    /// Fishing events are waiting ([`Sim::drain_fishing`]).
+    #[inline(always)]
+    fn fishing_news(&self) -> bool {
+        false
+    }
+    /// Moves the fishing events since the last call into `out`.
+    fn drain_fishing(&mut self, out: &mut Vec<crate::fishing::FishingEvent>) {
+        let _ = out;
+    }
     /// 26.x: the player's `block_interaction_range` attribute (4.5 by default).
     fn block_interaction_range(&self) -> f64 {
         4.5

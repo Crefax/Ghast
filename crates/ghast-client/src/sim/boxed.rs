@@ -269,6 +269,15 @@ impl Sim for Box<dyn Sim> {
     fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
         (**self).take_sleep(pose)
     }
+    fn fishing(&self) -> Option<&crate::fishing::Bobber> {
+        (**self).fishing()
+    }
+    fn fishing_news(&self) -> bool {
+        (**self).fishing_news()
+    }
+    fn drain_fishing(&mut self, out: &mut Vec<crate::fishing::FishingEvent>) {
+        (**self).drain_fishing(out);
+    }
     fn block_interaction_range(&self) -> f64 {
         (**self).block_interaction_range()
     }

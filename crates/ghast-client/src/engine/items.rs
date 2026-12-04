@@ -26,10 +26,18 @@ pub(super) fn use_equips(
     off_held: &mut Option<hands::HeldItem>,
 ) {
     let swings = c.opts.caps.use_equip_swings;
+    let modern = c.opts.caps.item_cooldowns == crate::version::ItemCooldownRules::Groups;
     for (h, off) in [(held, false), (off_held, true)] {
         if let Some(h) = h.as_mut() {
             h.equips = c.inv.use_equips(off, creative);
             h.equip_swings = swings;
+            // 26.x: the thrown items' `use` answers SUCCESS with a client swing
+            if modern
+                && let Some(s) = if off { c.inv.offhand() } else { c.inv.held() }
+                && thrown_modern(c.inv.version(), s)
+            {
+                h.swing_on_use = true;
+            }
         }
     }
 }
@@ -306,17 +314,21 @@ pub(super) fn click_stack_effects(c: &mut Core, first: usize, entity: Option<han
     }
 }
 
-/// The client's own stack changes of this tick's item uses and releases (no packet; 1.8 –
-/// 1.16.5, not in creative mode): a thrown snowball, egg, bottle o' enchanting or splash /
-/// lingering potion (1.8: also an ender pearl) loses one item from its hand; a bow shot
-/// released after at least 3 ticks of drawing takes one point of damage (1.8; 1.12 and
-/// 1.16.5 damage it on the server only). Not modelled: the arrow taken from the inventory, ender
-/// pearls on 1.12+ (their cooldown), Unbreaking.
+/// The client's own stack changes of this tick's item uses and releases (no packet; not in
+/// creative mode): a thrown snowball, egg, bottle o' enchanting or splash / lingering potion
+/// (1.8: also an ender pearl; 26.x: also ender pearls and wind charges) loses one item from its
+/// hand, unless the stack cooled down (its use passed); a bow shot released after at least 3
+/// ticks of drawing takes one point of damage (1.8; 1.12 and 1.16.5 damage it on the server
+/// only). 1.12.2 / 1.16.5 ender pearls go through the version's air-use rules. Not modelled:
+/// the arrow taken from the inventory, Unbreaking.
 pub(super) fn predict_use_effects(c: &mut Core, first: usize) {
     if c.game_mode == GameMode::Creative {
         return;
     }
     let data = c.opts.caps.data;
+    // a cooling stack's use passed after its packet: nothing is thrown
+    let cooled = c.hands.cooled;
+    let inv = c.inv.version();
     for k in first..c.out.len() {
         let Outbound::UseItem {
             held: Some(s),
@@ -325,7 +337,7 @@ pub(super) fn predict_use_effects(c: &mut Core, first: usize) {
         else {
             continue;
         };
-        if thrown(data, s) {
+        if (thrown(data, s) || thrown_modern(inv, s)) && cooled & (1 << u8::from(*off_hand)) == 0 {
             let off = *off_hand;
             if off {
                 c.inv.consume_offhand(1);
@@ -444,6 +456,26 @@ pub(super) fn thrown(data: crate::version::DataSet, s: &ghast_inventory::Stack) 
             false
         }
     }
+}
+
+/// 26.x: the thrown items whose `use` takes one on the client (`itemStack.consume(1, player)`:
+/// snowballs, eggs, ender pearls, bottles o' enchanting, splash / lingering potions, wind
+/// charges); `false` on the legacy versions.
+pub(super) fn thrown_modern(inv: ghast_inventory::Version, s: &ghast_inventory::Stack) -> bool {
+    matches!(
+        crate::cooldown::modern_item_name(inv, s.id()),
+        Some(
+            "snowball"
+                | "egg"
+                | "blue_egg"
+                | "brown_egg"
+                | "ender_pearl"
+                | "experience_bottle"
+                | "splash_potion"
+                | "lingering_potion"
+                | "wind_charge"
+        )
+    )
 }
 
 /// A bow whose release damages it on the client (1.8 `ItemStack.damage`).

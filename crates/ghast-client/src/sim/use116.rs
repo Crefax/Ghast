@@ -5,9 +5,10 @@
 //! ammunition (bows, crossbows), the blocks and stacks they change on the client. The classes
 //! the held-item flags already decide answer [`AirAnswer::Flags`].
 //!
-//! Not modelled (answered [`AirAnswer::Unknown`]): an item the ray of a boat could meet with
-//! other entities near it, the item cooldowns (an item cooling down passes after its packet).
-//! Without an entity tracker only the player's own box counts as an entity.
+//! An item cooling down passes after its packet before these rules are asked (the hands,
+//! [`crate::cooldown`]). Not modelled (answered [`AirAnswer::Unknown`]): an item the ray of a
+//! boat could meet with other entities near it. Without an entity tracker only the player's own
+//! box counts as an entity.
 
 use ghast_data::v1_16_5::item_use::{UseClass, arrow, crossbow_held_ammo, use_class};
 use ghast_data::v1_16_5::place::{Held, Mode, Use, inert, lily_pad};
@@ -140,7 +141,7 @@ pub(crate) fn air_use(cx: &Ctx<'_>, q: &AirQuery<'_>) -> AirAnswer {
         | UseClass::Trident
         | UseClass::Thrown
         | UseClass::FishingRod => AirAnswer::Flags,
-        // thrown by the server; the client uses one up (and sets the cooldown: not modelled)
+        // thrown by the server; the client uses one up (its 20-tick cooldown: the engine's)
         UseClass::EnderPearl => AirAnswer::Known(AirUse {
             result: AirResult::Success,
             starts: false,

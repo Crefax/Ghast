@@ -190,6 +190,9 @@ impl<S: Sim> Engine<S> {
                     m.entities_dropped = skip;
                 }
             }
+            if self.sim.fishing_news() {
+                self.sim.drain_fishing(&mut c.current.more().fishing);
+            }
             c.current.block_updates_dropped =
                 self.sim.drain_block_updates(&mut c.current.block_updates);
             if c.current.inventory.player_changed {
@@ -339,10 +342,16 @@ impl<S: Sim> Engine<S> {
             }
             let mut placed = false;
             let first = c.out.len();
+            // the hands' stacks that cool down (1.9+), read only for a right click
+            let cooling = if right && !c.cooldowns.is_empty() {
+                cooling_hands(c)
+            } else {
+                [false; 2]
+            };
             // right clicks: the version's oracle-proven rules (`Sim::place_rules`,
             // `Sim::air_use`), built only on a tick with the right button (no work on the plain
             // tick)
-            let rules_now;
+            let mut rules_now;
             let rules: &dyn hands::RightRules = if right {
                 rules_now = click_rules(
                     sim,
@@ -353,6 +362,7 @@ impl<S: Sim> Engine<S> {
                     eyes,
                     use_food_level_of(&c.abilities, c.opts.caps.invulnerable_eating, c.health.food),
                 );
+                rules_now.cooling = cooling;
                 &rules_now
             } else {
                 &hands::NoRightRules
@@ -384,8 +394,16 @@ impl<S: Sim> Engine<S> {
                 creative_dig: creative && c.opts.caps.creative_instant_dig,
                 place_blocked: &blocked,
                 rules,
+                cooling,
             };
             c.hands.tick(left, right, &mut io);
+            // the cooldowns this tick's item uses start (from the stacks before the uses)
+            if c.hands.used_ok != 0 {
+                let used = std::mem::take(&mut c.hands.used_ok);
+                if c.opts.caps.item_cooldowns != crate::version::ItemCooldownRules::None {
+                    use_cooldowns(c, used);
+                }
+            }
             // Other placements: the server's set_slot brings the new count of the held stack.
             let _ = placed;
             // interactItem: the item's use put the stack on (the server's slot updates follow).
@@ -503,6 +521,10 @@ impl<S: Sim> Engine<S> {
         self.sim.send_changes(c.entity_id, &mut c.out);
         c.stamp_entities(&mut self.sim);
         c.hands.count_use_tick();
+        // PlayerEntity.tick: the item cooldowns count (only while one is kept)
+        if !c.cooldowns.is_empty() {
+            tick_cooldowns(c);
+        }
         for o in &c.out[first..] {
             let Outbound::Move(m) = o else { continue };
             match *m {
@@ -774,6 +796,8 @@ pub(super) struct ClickRules<'a, W: Sim + ?Sized> {
     pub(super) food: i32,
     /// `abilities.creativeMode`.
     pub(super) creative: bool,
+    /// The main / off hand's stack cools down (1.9+).
+    pub(super) cooling: [bool; 2],
 }
 
 /// [`ClickRules`] of a tick with the right button (out of the plain tick's way).
@@ -798,6 +822,7 @@ pub(super) fn click_rules<'a, W: Sim + ?Sized>(
         eyes,
         food,
         creative: abilities.creative_mode(),
+        cooling: [false; 2],
     }
 }
 
@@ -810,7 +835,7 @@ impl<W: Sim + ?Sized> hands::RightRules for ClickRules<'_, W> {
         off_hand: bool,
     ) -> crate::sim::predict::PlaceRules {
         let inv = self.inv;
-        self.sim.place_rules(&crate::sim::predict::PlaceQuery {
+        let q = crate::sim::predict::PlaceQuery {
             pos,
             face,
             cursor,
@@ -820,7 +845,16 @@ impl<W: Sim + ?Sized> hands::RightRules for ClickRules<'_, W> {
             game_mode: self.game_mode,
             yaw: self.yaw,
             food: self.food,
-        })
+        };
+        let rules = self.sim.place_rules(&q);
+        if !self.cooling[usize::from(off_hand)] || rules.block_packet == Some(false) {
+            return rules;
+        }
+        // A cooling stack: the block's own use as with an empty hand (sneaking still reads
+        // both hands), then PASS instead of the item's use on the block (a 1.12 block item
+        // that cannot go there still fails first, without a packet).
+        self.sim
+            .place_rules(&crate::sim::predict::PlaceQuery { held: None, ..q })
     }
 
     fn air(&self, off_hand: bool) -> crate::sim::predict::AirAnswer {

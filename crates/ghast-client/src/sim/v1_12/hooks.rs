@@ -105,6 +105,13 @@ impl Sim for Sim12 {
             self.record_vehicle_packet(raw);
         }
         use ghast_protocol::v1_12_2::play::clientbound as cb;
+        if self.entities.is_some()
+            && (raw.id == cb::id::SPAWN_ENTITY
+                || (self.fishing.active()
+                    && matches!(raw.id, cb::id::ENTITY_METADATA | cb::id::SOUND_EFFECT)))
+        {
+            self.fishing_packet(raw)?;
+        }
         if let Some(n) = self.near.as_deref_mut()
             && (raw.id == cb::id::SPAWN_ENTITY_LIVING
                 || (!n.watched.is_empty()
@@ -524,6 +531,19 @@ impl Sim for Sim12 {
         Vec3::new(v[0], v[1], v[2])
     }
 
+    fn fishing(&self) -> Option<&crate::fishing::Bobber> {
+        self.fishing.bobber()
+    }
+
+    #[inline(always)]
+    fn fishing_news(&self) -> bool {
+        self.fishing.has_events()
+    }
+
+    fn drain_fishing(&mut self, out: &mut Vec<crate::fishing::FishingEvent>) {
+        self.fishing.drain(out);
+    }
+
     fn mount_rules(&self, entity_id: i32) -> Option<ghast_inventory::MountRules> {
         // HorseScreenHandler: the saddle slot asks canBeSaddled (every mount but llamas), the
         // armor slot isArmor (horse armor for horses, carpets for llamas): the type decides.
@@ -658,12 +678,18 @@ impl Sim for Sim12 {
         if let Some(n) = &mut self.nonliving {
             n.clear();
         }
+        if self.fishing.gone() {
+            self.glide.filter_dirty = true;
+        }
     }
 
     fn entity_packet_ids(&self) -> Vec<i32> {
         use ghast_protocol::v1_12_2::play::clientbound as cb;
-        // The simulated entities read entity data even when the tracker does not.
-        let data: &[i32] = if self.nonliving.is_some() {
+        // The simulated entities read entity data even when the tracker does not; our bobber
+        // reads its entity data and the bite's splash sound.
+        let data: &[i32] = if self.fishing.active() {
+            &[cb::id::ENTITY_METADATA, cb::id::SOUND_EFFECT]
+        } else if self.nonliving.is_some() {
             &[cb::id::ENTITY_METADATA]
         } else {
             &[]
@@ -693,6 +719,9 @@ impl Sim for Sim12 {
         // Each non-living entity's own client tick.
         if self.nonliving.is_some() {
             self.tick_nonliving();
+        }
+        if self.fishing.active() {
+            self.tick_fishing();
         }
         // The block entities tick last; then ClientWorld.tick advances the world time.
         if !self.pistons.is_empty() {

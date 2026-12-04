@@ -8,6 +8,7 @@ use crate::hands::{BlockQuery, HeldItem};
 
 mod elytra;
 mod entities;
+mod fishing;
 mod hooks;
 mod nonliving;
 mod piston;
@@ -129,6 +130,8 @@ pub(crate) struct Sim12 {
     /// With entity tracking and [`crate::Interests::ENTITY_PHYSICS`]: the client-side physics
     /// of the tracked non-living entities (`None`: off, nothing runs for them).
     nonliving: Option<Box<nonliving::NonLiving12>>,
+    /// The bot's own fishing bobber ([`crate::fishing`]).
+    fishing: crate::fishing::Fishing,
 }
 
 /// The boat the player last left, as it was then: a boat the client does not move keeps its
@@ -310,6 +313,7 @@ impl Sim12 {
             piston_time: 0,
             piston_carry: Vec::new(),
             nonliving: None,
+            fishing: crate::fishing::Fishing::default(),
         }
     }
 

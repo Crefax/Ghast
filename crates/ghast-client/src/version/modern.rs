@@ -835,6 +835,8 @@ impl ClientVersion for Marker {
             .with(cb::id::SPAWN_POSITION)
             .with(cb::id::DAMAGE_EVENT)
             .with(cb::id::ENTITY_STATUS)
+            // Item cooldowns (right clicks with a cooling item do nothing on the client).
+            .with(cb::id::SET_COOLDOWN)
             .with(cb::id::ENTITY_UPDATE_ATTRIBUTES)
             .with(cb::id::ENTITY_EFFECT)
             .with(cb::id::REMOVE_ENTITY_EFFECT)
@@ -1126,6 +1128,15 @@ impl ClientVersion for Marker {
                 Inbound::EntityStatus {
                     entity_id: p.entity_id,
                     status: p.entity_status,
+                }
+            }
+            cb::id::SET_COOLDOWN => {
+                let p: cb::SetCooldown = raw.decode_as()?;
+                Inbound::ItemCooldown {
+                    key: crate::cooldown::CooldownKey::Group(crate::cooldown::identifier(
+                        &p.cooldown_group,
+                    )),
+                    ticks: p.cooldown_ticks,
                 }
             }
             cb::id::DEATH_COMBAT_EVENT => {

@@ -25,6 +25,7 @@ use super::{
 mod blocks;
 mod elytra;
 mod entities;
+mod fishing;
 mod hooks;
 mod nonliving;
 mod piston;
@@ -146,6 +147,8 @@ pub(crate) struct ModernSim {
     /// With entity tracking and [`crate::Interests::ENTITY_PHYSICS`]: the client-side physics
     /// of the tracked non-living entities (`None`: off, nothing runs for them).
     nonliving: Option<Box<nonliving::NonLiving>>,
+    /// The bot's own fishing bobber ([`crate::fishing`]).
+    fishing: crate::fishing::Fishing,
 }
 
 /// An entity a piston moved into another entity section: its id, the section
@@ -829,6 +832,7 @@ impl ModernSim {
             section_moves: Vec::new(),
             section_moves_n: 0,
             nonliving: None,
+            fishing: crate::fishing::Fishing::default(),
         }
     }
 
@@ -994,6 +998,7 @@ pub(crate) fn held_item_facts(id: u16, count: u8, efficiency: u8) -> HeldItem {
         // The modern destroy progress reads the item itself.
         tool_speed: None,
         modern_item: item.map(|_| id),
+        // (the thrown items' SUCCESS: set for a right click, `engine::items::use_equips`)
         swing_on_use: false,
         equips: false,
         equip_swings: false,

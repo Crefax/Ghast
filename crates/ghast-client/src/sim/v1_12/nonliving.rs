@@ -21,8 +21,10 @@
 //!   packet's;
 //! * velocity (`setVelocityClient`): a thrown item or an arrow with a previous rotation of 0 / 0
 //!   also turns to the motion;
-//! * entity data: no gravity, a TNT's fuse, a dangerous wither skull, a tipped arrow's colour;
-//!   a bobber hooked to an entity stops the simulation (not modelled).
+//! * entity data: no gravity, a TNT's fuse, a dangerous wither skull, a tipped arrow's colour,
+//!   a bobber's hooked entity (it follows the entity's drawn position at 0.8 of its height; the
+//!   order of the entity's own tick against the bobber's is not modelled). A 1.12 server sends
+//!   no bite flag: a bite reaches the client as the server's velocity packet.
 //!
 //! A 1.12 client ticks every entity it holds, loaded column or not; an entity spawned in an
 //! unloaded column waits for its chunk (not simulated here). The client discards a TNT whose
@@ -40,7 +42,7 @@ use super::*;
 use ghast_entity::EntityType;
 use ghast_physics::v1_12::Side;
 use ghast_physics::v1_12::drop::{self, Drop, DropKind};
-use ghast_physics::v1_12::projectile::{self, Projectile, ProjectileKind};
+use ghast_physics::v1_12::projectile::{self, HookedEntity, Projectile, ProjectileKind};
 
 #[derive(Debug)]
 enum State {
@@ -52,8 +54,8 @@ enum State {
 #[derive(Debug)]
 struct Entry {
     state: State,
-    /// A bobber hooked to an entity: not simulated.
-    no_physics: bool,
+    /// A bobber's hooked entity (`caughtEntity`: the tracked id named an entity the client has).
+    hook: Option<i32>,
 }
 
 /// A position / motion / rotation / ground update for the tracker.
@@ -162,13 +164,7 @@ impl Sim12 {
                 let Some(state) = spawned(e, packet_vel) else {
                     return Ok(());
                 };
-                n.map.insert(
-                    id,
-                    Entry {
-                        state,
-                        no_physics: false,
-                    },
-                );
+                n.map.insert(id, Entry { state, hook: None });
                 id
             }
             cb::id::ENTITY_VELOCITY => {
@@ -247,7 +243,11 @@ impl Sim12 {
                         (State::Projectile(p), data_index::FIRST, V::VarInt(h))
                             if p.kind() == ProjectileKind::FishingBobber =>
                         {
-                            en.no_physics = *h > 0;
+                            // onTrackedDataSet: caughtEntity = world.getEntityById(id - 1)
+                            en.hook = (*h > 0).then(|| *h - 1).filter(|&i| t.get(i).is_some());
+                            if en.hook.is_none() {
+                                p.set_hooked(None);
+                            }
                         }
                         (State::Drop(d), data_index::FIRST, V::VarInt(f))
                             if d.kind() == DropKind::PrimedTnt =>
@@ -296,12 +296,6 @@ impl Sim12 {
             if e.vehicle().is_some() {
                 return true;
             }
-            if en.no_physics {
-                if let State::Projectile(p) = &mut en.state {
-                    p.skip_tick();
-                }
-                return true;
-            }
             match &mut en.state {
                 State::Projectile(p) => {
                     if p.kind() == ProjectileKind::FishingBobber {
@@ -315,8 +309,21 @@ impl Sim12 {
                                 .map(ghast_entity::Entity::position)
                         };
                         p.set_owner_pos(pos);
+                        // caughtEntity: the bottom of its box now; gone, the bobber lets go
+                        p.set_hooked(en.hook.map(|h| {
+                            t.get(h)
+                                .and_then(|he| {
+                                    he.size().map(|(_, height)| {
+                                        HookedEntity::new(he.drawn_position(), height)
+                                    })
+                                })
+                                .unwrap_or(HookedEntity::removed())
+                        }));
                     }
                     projectile::tick_projectile(p, Side::Client, world);
+                    if p.hooked().is_none() {
+                        en.hook = None;
+                    }
                     if p.removed() {
                         discards.push(id);
                         return false;

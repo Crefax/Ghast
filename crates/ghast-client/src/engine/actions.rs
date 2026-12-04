@@ -90,6 +90,15 @@ impl TickContext<'_> {
         self.world.entities()
     }
 
+    /// The bot's own fishing bobber, while one is out (needs entity tracking:
+    /// [`Interests::ENTITIES`] or [`Interests::ENTITY_TRACKING`]; see [`crate::fishing`]).
+    /// Cast and reel in with a right click ([`TickContext::set_buttons`]) while holding a
+    /// fishing rod; the changes arrive as [`crate::TickEvents::fishing`].
+    #[must_use]
+    pub fn fishing(&self) -> Option<&crate::fishing::Bobber> {
+        self.world.fishing()
+    }
+
     /// The entity the crosshair is on as the server judges it (from the sent pose; vanilla's
     /// pick: within 3 blocks outside creative, nearer than the block hit, boxes grown by the
     /// type's targeting margin, each entity's box at its drawn position,
@@ -212,6 +221,11 @@ impl TickContext<'_> {
         };
         let c = &mut *self.core;
         let mut placed = false;
+        let cooling = if c.cooldowns.is_empty() {
+            [false; 2]
+        } else {
+            cooling_hands(c)
+        };
         // right clicks on blocks: the version's oracle-proven rules (`Sim::place_rules`)
         let rules = ClickRules {
             sim: world,
@@ -223,6 +237,7 @@ impl TickContext<'_> {
             eyes: Vec3::new(0.0, 0.0, 0.0),
             food: use_food_level(c),
             creative: c.abilities.creative_mode(),
+            cooling,
         };
         let mut io = HandsIo {
             blocks: &blocks,
@@ -245,6 +260,7 @@ impl TickContext<'_> {
             creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
             place_blocked: &blocked,
             rules: &rules,
+            cooling,
         };
         run(&mut c.hands, &mut io)
     }

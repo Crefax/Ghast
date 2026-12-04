@@ -165,6 +165,14 @@ impl TickEvents {
         &self.more.item_use
     }
 
+    /// Our item cooldowns' starts (the server's `set_cooldown` or our own item use) and ends,
+    /// in order (1.9+; at most 64 between two behaviour ticks). See [`crate::cooldown`];
+    /// [`TickContext::item_cooldowns`] holds them now.
+    #[must_use]
+    pub fn cooldowns(&self) -> &[crate::cooldown::CooldownEvent] {
+        &self.more.cooldowns
+    }
+
     /// HUD changes in arrival order (only with [`Interests::HUD`]): boss bars, titles, the
     /// action bar, the tab list's header and footer, and the countdowns running out (see
     /// [`crate::hud`]). Kept while the behaviour is on hold, at most 256.
@@ -199,6 +207,14 @@ impl TickEvents {
     pub fn sleep(&self) -> &[crate::common::SleepEvent] {
         &self.more.sleep
     }
+
+    /// Our fishing bobber's changes, in arrival order: cast, bite, bite over, hooked, gone
+    /// (with entity tracking; see [`crate::fishing`]; [`crate::TickContext::fishing`] is the
+    /// bobber now). At most 64 between two behaviour ticks.
+    #[must_use]
+    pub fn fishing(&self) -> &[crate::fishing::FishingEvent] {
+        &self.more.fishing
+    }
 }
 
 /// The rarely filled event lists of [`TickEvents`].
@@ -212,9 +228,11 @@ pub(super) struct MoreEvents {
     pub(super) entities: Vec<ghast_entity::Event>,
     pub(super) entities_dropped: usize,
     pub(super) item_use: Vec<crate::common::UseEvent>,
+    pub(super) cooldowns: Vec<crate::cooldown::CooldownEvent>,
     pub(super) hud: Vec<crate::hud::HudEvent>,
     pub(super) hud_dropped: usize,
     pub(super) tabs: Vec<crate::hud::TabCompletion>,
     pub(super) signs: Vec<crate::sign::SignEvent>,
     pub(super) sleep: Vec<crate::common::SleepEvent>,
+    pub(super) fishing: Vec<crate::fishing::FishingEvent>,
 }

@@ -172,6 +172,12 @@ impl Sim for ModernSim {
         if self.nonliving.is_some() {
             self.nonliving_packet(raw)?;
         }
+        if self.entities.is_some()
+            && (raw.id == cb::id::SPAWN_ENTITY
+                || (self.fishing.active() && raw.id == cb::id::ENTITY_METADATA))
+        {
+            self.fishing_packet(raw)?;
+        }
         if self.rec.is_some() {
             self.record_vehicle_packet(raw);
         }
@@ -353,7 +359,8 @@ impl Sim for ModernSim {
         {
             held.usable = held.usable && self.wet();
         }
-        held.swing_on_use =
+        // (the thrown items' SUCCESS is set for a right click: `engine::items::use_equips`)
+        held.swing_on_use |=
             self.ext.fall_flying && super::inv::item_name(stack.id()) == Some("firework_rocket");
         held
     }
@@ -763,6 +770,19 @@ impl Sim for ModernSim {
         Some(s)
     }
 
+    fn fishing(&self) -> Option<&crate::fishing::Bobber> {
+        self.fishing.bobber()
+    }
+
+    #[inline(always)]
+    fn fishing_news(&self) -> bool {
+        self.fishing.has_events()
+    }
+
+    fn drain_fishing(&mut self, out: &mut Vec<crate::fishing::FishingEvent>) {
+        self.fishing.drain(out);
+    }
+
     fn eye_height(&self) -> Option<f64> {
         // asleep: the sleeping pose's 0.2 (the other poses: the engine's standing / crouching)
         self.ext
@@ -901,6 +921,9 @@ impl Sim for ModernSim {
         if let Some(n) = &mut self.nonliving {
             n.clear();
         }
+        if self.fishing.gone() {
+            self.filter_dirty = true;
+        }
         // The tracker knows the boats from now on (it starts empty: boats spawned before are
         // known again once the server resends them).
         if self.entities.is_some() && self.vehicles.take().is_some() {
@@ -915,6 +938,7 @@ impl Sim for ModernSim {
                 t.packet_ids()
                     .chain([super::proto::play::clientbound::id::TEAMS])
                     .chain(self.nonliving_packet_ids().iter().copied())
+                    .chain(self.fishing_packet_ids().iter().copied())
                     .collect()
             })
             .unwrap_or_default()
@@ -996,6 +1020,9 @@ impl Sim for ModernSim {
         };
         if tracking {
             self.track_player_section();
+        }
+        if self.fishing.active() {
+            self.tick_fishing();
         }
         self.check_parked();
         if self.left_mount.is_some() {

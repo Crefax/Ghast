@@ -877,6 +877,9 @@ pub(crate) struct HandsIo<'a> {
     /// The version's oracle-proven rules for a right click on a block (pos, face, the
     /// cursor as sent) and for a hand's item use in the air (1.9+).
     pub rules: &'a dyn RightRules,
+    /// 1.9+: the stack of the main / off hand cools down ([`crate::cooldown`]): its use on a
+    /// block and in the air pass after their packets (the rules answer so too).
+    pub cooling: [bool; 2],
 }
 
 /// The version's oracle-proven rules of a right click, as the hands ask for them.
@@ -992,6 +995,12 @@ pub struct Hands {
     /// `use_item` packet in the tick's outbound list, the use): the engine applies its blocks and
     /// stack change.
     pub(crate) air_used: Vec<(bool, u32, crate::sim::predict::AirUse)>,
+    /// 1.9+: this tick's item uses that ran and succeeded, per hand (the engine starts the
+    /// cooldowns they set): bit 0 / 1 the main / off hand's `use`, bit 2 / 3 its `useOn`.
+    pub(crate) used_ok: u8,
+    /// 1.9+: this tick's key handling wrote a `use_item` for a cooling stack (bit 0 / 1 the
+    /// main / off hand): nothing was used, the engine changes no stack for it.
+    pub(crate) cooled: u8,
 }
 
 /// Most item use steps kept between two behaviour ticks.
@@ -1195,6 +1204,7 @@ impl Hands {
     }
 
     pub(crate) fn tick(&mut self, left: bool, right: bool, io: &mut HandsIo<'_>) {
+        self.cooled = 0;
         if self.cooldown_reset_pending {
             self.cooldown_reset_pending = false;
             self.ticks_since_swing = 0;
@@ -1721,11 +1731,14 @@ impl Hands {
                     io.use_swing(off_hand);
                     return;
                 }
+                // useItemOn after the packet: a cooling stack is not used on the block (PASS)
                 if rules.used.is_none()
                     && let Some(h) = held
                     && h.places_block
                     && h.count > 0
+                    && !io.cooling[usize::from(off_hand)]
                 {
+                    self.used_ok |= 4 << u8::from(off_hand);
                     if !off_hand {
                         *io.placed = true;
                     }
@@ -1743,13 +1756,28 @@ impl Hands {
                     held: stack,
                     off_hand,
                 });
-                match io.rules.air(off_hand) {
+                // interactItem / useItem after the packet: a cooling stack passes
+                let answer = if io.cooling[usize::from(off_hand)] {
+                    self.cooled |= 1 << u8::from(off_hand);
+                    crate::sim::predict::AirAnswer::Known(crate::sim::predict::AirUse {
+                        result: crate::sim::predict::AirResult::Pass,
+                        starts: false,
+                        blocks: Some(Vec::new()),
+                        hand: crate::sim::predict::HandChange::Keep,
+                    })
+                } else {
+                    io.rules.air(off_hand)
+                };
+                match answer {
                     crate::sim::predict::AirAnswer::Known(a) => {
                         use crate::sim::predict::AirResult;
                         if a.starts {
                             self.start_using(off_hand, h.id);
                         }
                         let result = a.result;
+                        if result != AirResult::Pass {
+                            self.used_ok |= 1 << u8::from(off_hand);
+                        }
                         // (the off hand's changes after an undecided main hand: not predicted)
                         if (!off_hand || main_decided)
                             && (!matches!(a.hand, crate::sim::predict::HandChange::Keep)
@@ -1775,21 +1803,25 @@ impl Hands {
                 }
                 if h.swing_on_use {
                     // InteractionResult.SUCCESS with a client swing: the use ends here.
+                    self.used_ok |= 1 << u8::from(off_hand);
                     io.use_swing(off_hand);
                     return;
                 }
                 if h.use_succeeds {
                     // 1.12 SUCCESS without a swing (thrown items, the fishing rod).
+                    self.used_ok |= 1 << u8::from(off_hand);
                     return;
                 }
                 if h.usable {
                     if !h.food || (io.food >= 0 && (h.always_edible || io.food < 20)) {
+                        self.used_ok |= 1 << u8::from(off_hand);
                         self.start_using(off_hand, h.id);
                         return;
                     }
                 } else if h.equips {
                     // ArmorItem / ElytraItem.use, 26.x Equippable.swapWithEquipmentSlot:
                     // SUCCESS (1.16.5 / 26.x swing on the client), the click ends.
+                    self.used_ok |= 1 << u8::from(off_hand);
                     self.equipped = Some(off_hand);
                     if h.equip_swings {
                         io.use_swing(off_hand);
@@ -2008,6 +2040,7 @@ mod tests {
                         creative_dig: creative,
                         place_blocked: &|_, _, _| false,
                         rules: &NoRightRules,
+                        cooling: [false; 2],
                     };
                     h.tick(true, false, &mut io);
                     if t == 0 {
@@ -2057,6 +2090,7 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
+                cooling: [false; 2],
             };
             h.tick(false, true, &mut io);
             kinds(&out)
@@ -2120,6 +2154,7 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &check,
                 rules: &NoRightRules,
+                cooling: [false; 2],
             };
             h.tick(false, true, &mut io);
             assert_eq!(placed, !blocked);
@@ -2173,6 +2208,7 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &|_, _, _| true,
                 rules: &NoRightRules,
+                cooling: [false; 2],
             };
             h.tick(false, true, &mut io);
             assert!(!placed);
@@ -2244,6 +2280,7 @@ mod tests {
                     creative_dig: false,
                     place_blocked: &|_, _, _| false,
                     rules: &NoRightRules,
+                    cooling: [false; 2],
                 };
                 h.tick(true, false, &mut io);
                 let starts = out
@@ -2301,6 +2338,7 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
+                cooling: [false; 2],
             };
             h.click_mouse(hit, &mut io);
             assert_eq!(kinds(&out)[..2], want);
@@ -2359,6 +2397,7 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
+                cooling: [false; 2],
             };
             h.tick(true, false, &mut io);
             ticks += 1;

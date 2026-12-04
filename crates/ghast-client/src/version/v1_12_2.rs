@@ -136,6 +136,8 @@ impl ClientVersion for V1_12_2 {
             .with(cb::id::COMBAT_EVENT)
             .with(cb::id::SPAWN_POSITION)
             .with(cb::id::ENTITY_STATUS)
+            // Item cooldowns (right clicks with a cooling item do nothing on the client).
+            .with(cb::id::SET_COOLDOWN)
             // Our speed attribute and status effects (physics, dig speed).
             .with(cb::id::ENTITY_UPDATE_ATTRIBUTES)
             .with(cb::id::ENTITY_EFFECT)
@@ -337,6 +339,13 @@ impl ClientVersion for V1_12_2 {
                 Inbound::EntityStatus {
                     entity_id: p.entity_id,
                     status: p.entity_status,
+                }
+            }
+            cb::id::SET_COOLDOWN => {
+                let p: cb::SetCooldown = raw.decode_as()?;
+                Inbound::ItemCooldown {
+                    key: crate::cooldown::CooldownKey::Item(p.item_id),
+                    ticks: p.cooldown_ticks,
                 }
             }
             cb::id::SPAWN_POSITION => Inbound::SpawnPoint(SpawnPoint {

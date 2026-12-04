@@ -603,6 +603,10 @@ impl<S: Sim> Engine<S> {
                 }
                 // 9: the server finished our item use (eating, drinking).
                 if entity_id == c.entity_id && status == 9 {
+                    // 26.x finishUsingItem: the used stack's use_cooldown (chorus fruit)
+                    if c.opts.caps.item_cooldowns == crate::version::ItemCooldownRules::Groups {
+                        finish_cooldown(c);
+                    }
                     finish_food(c);
                     finish_consumes(c);
                     c.hands.finish_using();
@@ -617,6 +621,7 @@ impl<S: Sim> Engine<S> {
                         .push(crate::common::Hurt::from_status(entity_id, status));
                 }
             }
+            Inbound::ItemCooldown { key, ticks } => server_cooldown(c, key, ticks),
             Inbound::Attributes {
                 entity_id,
                 attributes,

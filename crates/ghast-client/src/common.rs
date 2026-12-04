@@ -792,6 +792,14 @@ pub enum Inbound {
         /// Status id.
         status: i8,
     },
+    /// `set_cooldown` (1.9+): an item (1.12.2, 1.16.5) or cooldown group (26.x) cools down for
+    /// `ticks`; 0 removes its cooldown (see [`crate::cooldown`]).
+    ItemCooldown {
+        /// The item or group.
+        key: crate::cooldown::CooldownKey,
+        /// Its length in ticks (0: removed).
+        ticks: i32,
+    },
     /// An entity (the player, if it is our id) died (1.16 `combat_event` "entity dead").
     Died {
         /// The dead player's entity id.

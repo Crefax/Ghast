@@ -216,7 +216,7 @@ impl TickContext<'_> {
         self.core.dead
     }
 
-    shared_getters!(game_mode);
+    shared_getters!(game_mode, item_cooldowns);
 
     /// Abilities as the server sent them.
     #[must_use]

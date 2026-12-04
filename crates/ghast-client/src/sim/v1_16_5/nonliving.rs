@@ -20,8 +20,11 @@
 //! * velocity (`setVelocityClient`): a projectile with a previous rotation of 0 / 0 also turns
 //!   to the motion, an arrow's despawn timer restarts;
 //! * entity data: no gravity, a TNT's fuse, a dangerous wither skull, a tipped arrow's colour,
-//!   a fire-proof item stack; an arrow's no-clip flag and a bobber hooked to an entity stop the
-//!   simulation (not modelled).
+//!   a fire-proof item stack; an arrow's no-clip flag stops the simulation (not modelled); a
+//!   bobber's hooked entity (it follows the entity's drawn position at 0.8 of its height; the
+//!   order of the entity's own tick against the bobber's is not modelled) and `CAUGHT_FISH`
+//!   (the bite's jerk when the packet arrives and the pull while biting, drawn from
+//!   `velocityRandom`, which is seeded from the UUID and the world time each tick: exact).
 //!
 //! The client discards a TNT whose fuse ran out, a falling block of air and a bobber without its
 //! player owner; it creates no bobber whose owner is not a player (not simulated here).
@@ -35,7 +38,7 @@ use std::collections::HashMap;
 use super::*;
 use ghast_physics::v1_16_5::Side;
 use ghast_physics::v1_16_5::drop::{self, Drop, DropKind};
-use ghast_physics::v1_16_5::projectile::{self, Projectile, ProjectileKind};
+use ghast_physics::v1_16_5::projectile::{self, HookedEntity, Projectile, ProjectileKind};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Kind {
@@ -71,6 +74,8 @@ struct Entry {
     /// `updateNeeded`: filed in a loaded chunk (an entity that comes into the loaded area
     /// first gets filed, and ticks from the next tick on).
     filed: bool,
+    /// A bobber's hooked entity (`hookedEntity`: the tracked id named an entity the client has).
+    hook: Option<i32>,
 }
 
 /// A position / motion / rotation / ground update for the tracker.
@@ -99,6 +104,8 @@ mod data_index {
     pub(super) const FIRST: u8 = 7;
     /// `ArrowEntity.COLOR`.
     pub(super) const ARROW_COLOR: u8 = 9;
+    /// `FishingBobberEntity.CAUGHT_FISH`.
+    pub(super) const CAUGHT_FISH: u8 = 8;
 }
 
 impl Sim16 {
@@ -143,6 +150,7 @@ impl Sim16 {
                             state,
                             no_physics: false,
                             filed,
+                            hook: None,
                         },
                     );
                 } else {
@@ -194,6 +202,7 @@ impl Sim16 {
                     return Ok(());
                 };
                 let p: cb::EntityMetadata = raw.decode_as()?;
+                let mut bitten = false;
                 for m in &p.metadata {
                     match (&mut en.state, m.key, &m.value) {
                         (State::Projectile(p), data_index::NO_GRAVITY, V::Boolean(b)) => {
@@ -225,7 +234,18 @@ impl Sim16 {
                         (State::Projectile(p), data_index::FIRST, V::VarInt(h))
                             if p.kind() == ProjectileKind::FishingBobber =>
                         {
-                            en.no_physics = *h > 0;
+                            // onTrackedDataSet: hookedEntity = world.getEntityById(id - 1)
+                            en.hook = (*h > 0).then(|| *h - 1).filter(|&i| t.get(i).is_some());
+                            if en.hook.is_none() {
+                                p.set_hooked(None);
+                            }
+                        }
+                        (State::Projectile(p), data_index::CAUGHT_FISH, V::Boolean(b))
+                            if p.kind() == ProjectileKind::FishingBobber =>
+                        {
+                            // the bite's jerk, seen by the tracker at once
+                            p.set_biting(*b);
+                            bitten = true;
                         }
                         (State::Drop(d), data_index::FIRST, V::VarInt(f))
                             if d.kind() == DropKind::PrimedTnt =>
@@ -240,7 +260,10 @@ impl Sim16 {
                         _ => {}
                     }
                 }
-                return Ok(());
+                if !bitten {
+                    return Ok(());
+                }
+                id
             }
             _ => return Ok(()),
         };
@@ -265,6 +288,8 @@ impl Sim16 {
         }
         let world = &self.world;
         let me = self.rt.own_id;
+        // The world's time while the entities tick (a bobber seeds its bite random with it).
+        let time = self.piston_time;
         let NonLiving16 {
             map,
             updates,
@@ -305,8 +330,22 @@ impl Sim16 {
                                 .map(ghast_entity::Entity::position)
                         };
                         p.set_owner_pos(pos);
+                        p.set_game_time(time);
+                        // hookedEntity: where the hooked entity is now; gone, it lets go
+                        p.set_hooked(en.hook.map(|h| {
+                            t.get(h)
+                                .and_then(|he| {
+                                    he.size().map(|(_, height)| {
+                                        HookedEntity::new(he.drawn_position(), height)
+                                    })
+                                })
+                                .unwrap_or(HookedEntity::removed())
+                        }));
                     }
                     projectile::tick_projectile(p, Side::Client, world);
+                    if p.hooked().is_none() {
+                        en.hook = None;
+                    }
                     if p.removed() {
                         discards.push(id);
                         return false;
@@ -369,6 +408,10 @@ fn spawned(e: &ghast_entity::Entity, owner_is_player: impl Fn(i32) -> bool) -> O
             }
             // Only a hurting projectile reads the spawn motion (its acceleration).
             let mut p = Projectile::new(k, pos, vel).with_random_seed(seed);
+            if k == ProjectileKind::FishingBobber {
+                // velocityRandom's seed: the UUID's least significant bits
+                p = p.with_uuid_lsb(e.uuid().as_u64_pair().1 as i64);
+            }
             p.set_vel([0.0; 3]);
             p.set_rotation(e.yaw(), e.pitch());
             State::Projectile(p)

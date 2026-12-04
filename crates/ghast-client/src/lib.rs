@@ -66,6 +66,7 @@
 pub mod book;
 mod client;
 pub mod common;
+pub mod cooldown;
 pub mod dialog;
 mod engine;
 #[cfg(all(
@@ -78,6 +79,7 @@ mod engine;
 #[path = "engine/tests/bench.rs"]
 mod engine_bench;
 mod error;
+pub mod fishing;
 pub mod hands;
 pub mod hud;
 mod interact;
