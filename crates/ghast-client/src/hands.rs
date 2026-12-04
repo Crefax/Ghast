@@ -877,9 +877,6 @@ pub(crate) struct HandsIo<'a> {
     /// The version's oracle-proven rules for a right click on a block (pos, face, the
     /// cursor as sent) and for a hand's item use in the air (1.9+).
     pub rules: &'a dyn RightRules,
-    /// 1.9+: the stack of the main / off hand cools down ([`crate::cooldown`]): its use on a
-    /// block and in the air pass after their packets (the rules answer so too).
-    pub cooling: [bool; 2],
 }
 
 /// The version's oracle-proven rules of a right click, as the hands ask for them.
@@ -896,6 +893,12 @@ pub(crate) trait RightRules {
     /// A hand's item use in the air (the off hand?), asked after its `use_item` packet;
     /// [`AirAnswer::Flags`](crate::sim::predict::AirAnswer::Flags) keeps the held-item flags.
     fn air(&self, off_hand: bool) -> crate::sim::predict::AirAnswer;
+    /// 1.9+: the stack of the hand (the off hand?) cools down ([`crate::cooldown`]): its use
+    /// on a block and in the air pass after their packets ([`Self::place`] answers so too).
+    fn cooling(&self, off_hand: bool) -> bool {
+        let _ = off_hand;
+        false
+    }
 }
 
 /// No rules (no right click this tick, or a version without them).
@@ -999,7 +1002,9 @@ pub struct Hands {
     /// cooldowns they set): bit 0 / 1 the main / off hand's `use`, bit 2 / 3 its `useOn`.
     pub(crate) used_ok: u8,
     /// 1.9+: this tick's key handling wrote a `use_item` for a cooling stack (bit 0 / 1 the
-    /// main / off hand): nothing was used, the engine changes no stack for it.
+    /// main / off hand): nothing was used, the engine changes no stack for it. Set only after
+    /// a `use_item` packet, so the engine's look at the key handling's packets takes it
+    /// (`engine::items::predict_use_effects`); a behaviour action's bits are dropped after it.
     pub(crate) cooled: u8,
 }
 
@@ -1208,7 +1213,6 @@ impl Hands {
     /// is a whole click with the same crosshair, so a miss's delay holds back the ones after
     /// it. A use in progress drops them.
     pub(crate) fn tick(&mut self, left: bool, right: bool, clicks: u8, io: &mut HandsIo<'_>) {
-        self.cooled = 0;
         if self.cooldown_reset_pending {
             self.cooldown_reset_pending = false;
             self.ticks_since_swing = 0;
@@ -1743,7 +1747,7 @@ impl Hands {
                     && let Some(h) = held
                     && h.places_block
                     && h.count > 0
-                    && !io.cooling[usize::from(off_hand)]
+                    && !io.rules.cooling(off_hand)
                 {
                     self.used_ok |= 4 << u8::from(off_hand);
                     if !off_hand {
@@ -1764,7 +1768,7 @@ impl Hands {
                     off_hand,
                 });
                 // interactItem / useItem after the packet: a cooling stack passes
-                let answer = if io.cooling[usize::from(off_hand)] {
+                let answer = if io.rules.cooling(off_hand) {
                     self.cooled |= 1 << u8::from(off_hand);
                     crate::sim::predict::AirAnswer::Known(crate::sim::predict::AirUse {
                         result: crate::sim::predict::AirResult::Pass,
@@ -2047,7 +2051,6 @@ mod tests {
                         creative_dig: creative,
                         place_blocked: &|_, _, _| false,
                         rules: &NoRightRules,
-                        cooling: [false; 2],
                     };
                     h.tick(true, false, 0, &mut io);
                     if t == 0 {
@@ -2097,7 +2100,6 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
-                cooling: [false; 2],
             };
             h.tick(false, true, 0, &mut io);
             kinds(&out)
@@ -2161,7 +2163,6 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &check,
                 rules: &NoRightRules,
-                cooling: [false; 2],
             };
             h.tick(false, true, 0, &mut io);
             assert_eq!(placed, !blocked);
@@ -2215,7 +2216,6 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &|_, _, _| true,
                 rules: &NoRightRules,
-                cooling: [false; 2],
             };
             h.tick(false, true, 0, &mut io);
             assert!(!placed);
@@ -2287,7 +2287,6 @@ mod tests {
                     creative_dig: false,
                     place_blocked: &|_, _, _| false,
                     rules: &NoRightRules,
-                    cooling: [false; 2],
                 };
                 h.tick(true, false, 0, &mut io);
                 let starts = out
@@ -2345,7 +2344,6 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
-                cooling: [false; 2],
             };
             h.click_mouse(hit, &mut io);
             assert_eq!(kinds(&out)[..2], want);
@@ -2404,7 +2402,6 @@ mod tests {
                 creative_dig: false,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
-                cooling: [false; 2],
             };
             h.tick(true, false, 0, &mut io);
             ticks += 1;

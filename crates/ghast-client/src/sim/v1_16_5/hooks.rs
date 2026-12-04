@@ -748,9 +748,10 @@ impl Sim for Sim16 {
             if self.nonliving.is_some() {
                 self.tick_nonliving();
             }
-        }
-        if self.fishing.active() {
-            self.tick_fishing();
+            // our bobber (only with a tracker: `set_entities` drops it)
+            if self.fishing.active() {
+                self.tick_fishing();
+            }
         }
         // Attached rockets make the tick slow: the common tick reads one inline flag.
         if self.slow && !self.glide.rockets.is_empty() {

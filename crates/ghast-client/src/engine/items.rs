@@ -336,12 +336,13 @@ pub(super) fn click_stack_effects(c: &mut Core, first: usize, entity: Option<han
 /// only). 1.12.2 / 1.16.5 ender pearls go through the version's air-use rules. Not modelled:
 /// the arrow taken from the inventory, Unbreaking.
 pub(super) fn predict_use_effects(c: &mut Core, first: usize) {
+    // a cooling stack's use passed after its packet: nothing is thrown (the bits of this
+    // tick's key handling, taken here: it wrote a packet for each)
+    let cooled = std::mem::take(&mut c.hands.cooled);
     if c.game_mode == GameMode::Creative {
         return;
     }
     let data = c.opts.caps.data;
-    // a cooling stack's use passed after its packet: nothing is thrown
-    let cooled = c.hands.cooled;
     let inv = c.inv.version();
     for k in first..c.out.len() {
         let Outbound::UseItem {

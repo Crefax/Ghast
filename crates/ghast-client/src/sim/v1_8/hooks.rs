@@ -574,7 +574,8 @@ impl Sim for Sim18 {
     }
 
     /// `World.tickEntities`: the other entities' interpolation steps (what the next tick's
-    /// pick sees).
+    /// pick sees). Inlined: without a tracker the plain tick pays one test.
+    #[inline(always)]
     fn tick_entities(&mut self, pose: &mut Pose) {
         if let Some(t) = &mut self.entities {
             t.tick_client();

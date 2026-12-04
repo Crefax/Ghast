@@ -716,16 +716,19 @@ impl Sim for Sim12 {
         if self.glide_on && !self.glide.rockets.is_empty() {
             self.tick_rockets(pose);
         }
-        // The other entities' interpolation steps (what the next tick's pick sees).
+        // The other entities' interpolation steps (what the next tick's pick sees), then each
+        // non-living entity's own client tick, then our bobber (only with a tracker:
+        // `set_entities` drops it).
         if let Some(t) = &mut self.entities {
             t.tick_client();
-        }
-        // Each non-living entity's own client tick.
-        if self.nonliving.is_some() {
+            if self.nonliving.is_some() {
+                self.tick_nonliving();
+            }
+            if self.fishing.active() {
+                self.tick_fishing();
+            }
+        } else if self.nonliving.is_some() {
             self.tick_nonliving();
-        }
-        if self.fishing.active() {
-            self.tick_fishing();
         }
         // The block entities tick last; then ClientWorld.tick advances the world time.
         if !self.pistons.is_empty() {

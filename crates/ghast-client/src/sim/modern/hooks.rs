@@ -1024,9 +1024,10 @@ impl Sim for ModernSim {
         };
         if tracking {
             self.track_player_section();
-        }
-        if self.fishing.active() {
-            self.tick_fishing();
+            // our bobber (only with a tracker: `set_entities` drops it)
+            if self.fishing.active() {
+                self.tick_fishing();
+            }
         }
         self.check_parked();
         if self.left_mount.is_some() {

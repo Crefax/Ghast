@@ -286,15 +286,12 @@ impl<S: Sim> Engine<S> {
                     awake_eye_height(&self.sim, c.opts.caps, c.pose.sneaking),
                 )
             };
-            // Queued presses (`TickContext::press`): vanilla handles them in this key handling
-            // with the look the frames turned to before the tick, so on a tick with queued
-            // clicks the turn comes first and the whole key handling picks with the look the
-            // movement packet then carries. A screen or death drops them.
-            let clicks = std::mem::take(&mut c.clicks);
-            let clicks = if taken { 0 } else { clicks };
-            if clicks != 0 && c.aimed && !c.gate_tick {
-                turn(c, &self.sim);
-            }
+            // Queued presses (`TickContext::press`, [`queued_presses`]).
+            let clicks = if c.clicks != 0 {
+                queued_presses(c, &self.sim, taken)
+            } else {
+                0
+            };
             // 26.1: the riptide strength of the held tridents, while it can matter.
             if self.sim.modern_inputs() && ((c.buttons.right && !gui) || c.hands.using_item()) {
                 self.sim.held_use_inputs(&mut c.inv);
@@ -351,12 +348,6 @@ impl<S: Sim> Engine<S> {
             }
             let mut placed = false;
             let first = c.out.len();
-            // the hands' stacks that cool down (1.9+), read only for a right click
-            let cooling = if right && !c.cooldowns.is_empty() {
-                cooling_hands(c)
-            } else {
-                [false; 2]
-            };
             // right clicks: the version's oracle-proven rules (`Sim::place_rules`,
             // `Sim::air_use`), built only on a tick with the right button (no work on the plain
             // tick)
@@ -371,7 +362,10 @@ impl<S: Sim> Engine<S> {
                     eyes,
                     use_food_level_of(&c.abilities, c.opts.caps.invulnerable_eating, c.health.food),
                 );
-                rules_now.cooling = cooling;
+                // the hands' stacks that cool down (1.9+)
+                if !c.cooldowns.is_empty() {
+                    rules_now.cooling = cooling_hands(c);
+                }
                 &rules_now
             } else {
                 &hands::NoRightRules
@@ -403,7 +397,6 @@ impl<S: Sim> Engine<S> {
                 creative_dig: creative && c.opts.caps.creative_instant_dig,
                 place_blocked: &blocked,
                 rules,
-                cooling,
             };
             c.hands.tick(left, right, clicks, &mut io);
             // the cooldowns this tick's item uses start (from the stacks before the uses)
@@ -419,10 +412,11 @@ impl<S: Sim> Engine<S> {
             if right && let Some(off_hand) = c.hands.equipped.take() {
                 equip_from_hand(&mut c.inv, off_hand, creative);
             }
-            predict_planting(c, sim, first);
             // The client's own stack changes of this tick's clicks (a use, a release, an
-            // entity click: each one wrote a packet, so idle ticks skip it all).
+            // entity click, a seed planted: each one wrote a packet, so idle ticks skip it
+            // all).
             if c.out.len() != first {
+                predict_planting(c, sim, first);
                 click_stack_effects(c, first, entity);
                 // this tick's item uses in the air that the version's rules decided (each wrote
                 // its packet): their blocks and the hands' stacks on the client
@@ -520,10 +514,6 @@ impl<S: Sim> Engine<S> {
         self.sim.send_changes(c.entity_id, &mut c.out);
         c.stamp_entities(&mut self.sim);
         c.hands.count_use_tick();
-        // PlayerEntity.tick: the item cooldowns count (only while one is kept)
-        if !c.cooldowns.is_empty() {
-            tick_cooldowns(c);
-        }
         for o in &c.out[first..] {
             let Outbound::Move(m) = o else { continue };
             match *m {
@@ -564,6 +554,11 @@ impl<S: Sim> Engine<S> {
         // Minecraft.tick ends with `tick_end` (1.21.2+), after the player's packets.
         if c.opts.caps.sends_tick_end {
             c.out.push(Outbound::TickEnd);
+        }
+        // PlayerEntity.tick: the item cooldowns count (only while one is kept; nothing since
+        // the player's step reads them, and the tick's packets are written)
+        if !c.cooldowns.is_empty() {
+            tick_cooldowns(c);
         }
 
         if self.state.started && !self.state.failed {
@@ -636,8 +631,28 @@ fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64) {
     )
 }
 
+/// Queued presses ([`TickContext::press`]), taken for this tick's key handling: vanilla
+/// handles them there with the look the frames turned to before the tick, so on a tick with
+/// queued clicks the turn comes first and the whole key handling picks with the look the
+/// movement packet then carries. A screen or death (`taken`) drops them. Out of the plain
+/// tick's way.
+#[cold]
+#[inline(never)]
+fn queued_presses(c: &mut Core, sim: &(impl Sim + ?Sized), taken: bool) -> u8 {
+    let clicks = std::mem::take(&mut c.clicks);
+    if taken {
+        return 0;
+    }
+    if c.aimed && !c.gate_tick {
+        turn(c, sim);
+    }
+    clicks
+}
+
 /// The turn toward the aim (whole mouse counts), unless an action written so far needs the
-/// old look ([`CoreOptions::hold_turn_on_action`]).
+/// old look ([`CoreOptions::hold_turn_on_action`]). Inlined into the tick: a call here costs
+/// the plain tick more than the turn's own tests.
+#[inline(always)]
 fn turn(c: &mut Core, sim: &(impl Sim + ?Sized)) {
     let (yaw, pitch) = c.rotation.step(c.pose.yaw, c.pose.pitch);
     if c.opts.hold_turn_on_action && !post_look_ok(c, sim, yaw, pitch) {
@@ -870,6 +885,10 @@ impl<W: Sim + ?Sized> hands::RightRules for ClickRules<'_, W> {
         // that cannot go there still fails first, without a packet).
         self.sim
             .place_rules(&crate::sim::predict::PlaceQuery { held: None, ..q })
+    }
+
+    fn cooling(&self, off_hand: bool) -> bool {
+        self.cooling[usize::from(off_hand)]
     }
 
     fn air(&self, off_hand: bool) -> crate::sim::predict::AirAnswer {

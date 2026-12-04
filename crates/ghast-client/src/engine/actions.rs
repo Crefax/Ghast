@@ -298,9 +298,11 @@ impl TickContext<'_> {
             creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
             place_blocked: &blocked,
             rules: &rules,
-            cooling,
         };
-        run(&mut c.hands, &mut io)
+        let r = run(&mut c.hands, &mut io);
+        // (the key handling's own `cooled` bits are what the engine reads)
+        c.hands.cooled = 0;
+        r
     }
 
     /// 1.16 attack strength 0 … 1 for an attack speed (4.0 for an empty hand, swords 1.6,

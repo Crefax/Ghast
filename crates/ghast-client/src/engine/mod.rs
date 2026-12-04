@@ -127,8 +127,10 @@ pub(crate) struct Core {
     open_window: i32,
     dimension: String,
     respawn_screen: bool,
-    pending: TickEvents,
-    current: TickEvents,
+    /// The events gathered for the next behaviour tick and the ones it sees, boxed: each tick
+    /// swaps them (two pointers, not two large structs).
+    pending: Box<TickEvents>,
+    current: Box<TickEvents>,
     out: Vec<Outbound>,
     last_inbound: Option<Instant>,
     silent: bool,
@@ -292,8 +294,8 @@ impl Core {
             open_window: 0,
             dimension: String::new(),
             respawn_screen: true,
-            pending: TickEvents::default(),
-            current: TickEvents::default(),
+            pending: Box::default(),
+            current: Box::default(),
             out: Vec::with_capacity(16),
             last_inbound: None,
             silent: false,
