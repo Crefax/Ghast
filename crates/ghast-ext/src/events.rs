@@ -62,6 +62,9 @@ pub enum Event {
     Sign(ghast_client::sign::SignEvent),
     /// The player fell asleep or woke up ([`Bot::sleep_in`], [`Bot::leave_bed`]).
     Sleep(ghast_client::common::SleepEvent),
+    /// Our fishing bobber was cast, bit, got hooked or went away ([`ghast_client::fishing`];
+    /// needs entity tracking).
+    Fishing(ghast_client::fishing::FishingEvent),
 }
 
 pub(crate) struct SubState {

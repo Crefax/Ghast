@@ -74,6 +74,7 @@ mod error;
 mod events;
 mod executor;
 mod find;
+mod fishing;
 #[cfg(feature = "pathfinder")]
 mod goto;
 mod items;

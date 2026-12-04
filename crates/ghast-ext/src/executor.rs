@@ -45,6 +45,7 @@ pub(crate) struct Snapshot {
     pub(crate) open_window: Option<i32>,
     pub(crate) entity_id: i32,
     pub(crate) dimension: String,
+    pub(crate) held_cooldown: Option<ghast_client::cooldown::ItemCooldown>,
 }
 
 impl Snapshot {
@@ -63,6 +64,7 @@ impl Snapshot {
             open_window: None,
             entity_id: 0,
             dimension: String::new(),
+            held_cooldown: None,
         }
     }
 
@@ -79,6 +81,8 @@ impl Snapshot {
         self.held_slot = ctx.held_slot();
         self.open_window = ctx.open_window();
         self.entity_id = ctx.entity_id();
+        // `None` at once while no item cools down
+        self.held_cooldown = ctx.held_cooldown();
         if self.dimension != ctx.dimension() {
             ctx.dimension().clone_into(&mut self.dimension);
         }
@@ -208,6 +212,9 @@ impl Shared {
         }
         for s in ev.sleep() {
             out.push(Event::Sleep(*s));
+        }
+        for f in ev.fishing() {
+            out.push(Event::Fishing(*f));
         }
         if let Some(es) = ctx.entities() {
             let me = es.self_id();
@@ -415,6 +422,37 @@ impl Bot {
     #[must_use]
     pub fn held_slot(&self) -> u8 {
         self.lock().snap.held_slot
+    }
+
+    /// The cooldown of the held stack, while it cools down (1.9+: an ender pearl after a throw,
+    /// chorus fruit, a shield the server disabled, a 26.x `use_cooldown`; see
+    /// [`ghast_client::cooldown`]). A right click with it does nothing but its packets until
+    /// then. Always `None` on 1.8.9.
+    ///
+    /// ```no_run
+    /// # fn f(bot: ghast_ext::Bot) {
+    /// if let Some(c) = bot.held_cooldown() {
+    ///     println!("{} ticks left", c.ticks_left);
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn held_cooldown(&self) -> Option<ghast_client::cooldown::ItemCooldown> {
+        self.lock().snap.held_cooldown.clone()
+    }
+
+    /// Waits until the held stack no longer cools down ([`Bot::held_cooldown`]; at once when
+    /// it does not).
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// bot.equip("ender_pearl").await?;
+    /// bot.wait_cooldown().await?;
+    /// bot.activate_item(); // thrown, not refused
+    /// # Ok(()) }
+    /// ```
+    pub async fn wait_cooldown(&self) -> Result<(), Error> {
+        self.wait_until(|ctx| ctx.held_cooldown().is_none()).await
     }
 
     /// Id of the open container window.

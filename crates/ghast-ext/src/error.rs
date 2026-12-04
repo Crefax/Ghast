@@ -114,4 +114,10 @@ pub enum Error {
     /// The player is not asleep (the server did not put it in the bed, or it is awake).
     #[error("not asleep")]
     NotAsleep,
+    /// The bot has no fishing bobber out (none was cast, or it went away).
+    #[error("no fishing bobber out")]
+    NoBobber,
+    /// A fishing bobber is out already (reel it in first).
+    #[error("a fishing bobber is out already")]
+    AlreadyCast,
 }

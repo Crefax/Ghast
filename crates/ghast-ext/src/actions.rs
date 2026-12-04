@@ -401,7 +401,9 @@ impl Bot {
     }
 
     /// Starts using the held item (right button held: draw a bow, block with a sword /
-    /// shield, start eating). Release it with [`Bot::deactivate_item`].
+    /// shield, start eating). Release it with [`Bot::deactivate_item`]. While the held item
+    /// cools down ([`Bot::held_cooldown`]) the held button only sends its packets, every 4
+    /// ticks, like vanilla ([`Bot::wait_cooldown`] waits for the end).
     ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
@@ -440,6 +442,24 @@ impl Bot {
     /// ```
     pub fn swing(&self) {
         self.act(|ctx| ctx.swing());
+    }
+
+    /// Clicks the left button once in this tick's (or the next tick's) key handling, like a
+    /// vanilla mouse click: attacks the entity the crosshair is on, starts a dig, or misses
+    /// (then the 10-tick miss delay holds back the clicks after it in the same tick). Several
+    /// calls before a tick are several clicks in it. See
+    /// [`TickContext::press`](ghast_client::TickContext::press).
+    ///
+    /// ```no_run
+    /// # fn f(bot: ghast_ext::Bot) {
+    /// bot.left_click();
+    /// bot.left_click(); // two clicks in one tick
+    /// # }
+    /// ```
+    pub fn left_click(&self) {
+        self.act(|ctx| {
+            ctx.press(ghast_client::hands::Button::Left);
+        });
     }
 
     /// Attacks entity `id`: turns until the server's crosshair is on it, then attacks

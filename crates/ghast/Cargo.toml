@@ -135,5 +135,9 @@ required-features = ["ext"]
 name = "sign_book_bed"
 required-features = ["ext"]
 
+[[example]]
+name = "fishing"
+required-features = ["ext"]
+
 [package.metadata.docs.rs]
 all-features = true
