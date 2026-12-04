@@ -62,6 +62,8 @@ pub const EQUIPMENT_IDS: &[i32] = &[id::ENTITY_EQUIPMENT];
 pub const EFFECT_IDS: &[i32] = &[id::ENTITY_EFFECT, id::REMOVE_ENTITY_EFFECT];
 /// `player_info`.
 pub const PLAYER_LIST_IDS: &[i32] = &[id::PLAYER_INFO];
+/// `animation` (arm swings, [`Event::Swing`]): wanted only with [`Config::events`].
+pub const EVENT_IDS: &[i32] = &[id::ANIMATION];
 
 /// Registry ids used by the tracker's rules.
 mod ty {
@@ -128,6 +130,9 @@ impl Tracker {
         }
         if config.reads_tab_list() {
             wanted.add(PLAYER_LIST_IDS);
+        }
+        if config.events {
+            wanted.add(EVENT_IDS);
         }
         let mut t = Tracker {
             store: Entities {
@@ -501,6 +506,17 @@ impl Tracker {
                     any |= s.remove(eid);
                 })?;
                 any
+            }
+            id::ANIMATION => {
+                let eid = r.read_varint()?;
+                let action = r.read_u8()?;
+                if (action == 0 || action == 3) && s.map.contains_key(&eid) {
+                    s.event(Event::Swing {
+                        id: eid,
+                        off_hand: action == 3,
+                    });
+                }
+                false
             }
             id::ENTITY_STATUS => {
                 let eid = r.read_i32()?;

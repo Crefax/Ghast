@@ -114,6 +114,8 @@ pub const EFFECT_IDS: &[i32] = &[id::ENTITY_EFFECT, id::REMOVE_ENTITY_EFFECT];
 /// `player_info` (update), `player_remove`. Player spawns need the tab list: vanilla skips a
 /// player spawn whose profile is not in it (with [`Config::player_list`] off every spawn is kept).
 pub const PLAYER_LIST_IDS: &[i32] = &[id::PLAYER_INFO, id::PLAYER_REMOVE];
+/// `animate` (arm swings, [`Event::Swing`]): wanted only with [`Config::events`].
+pub const EVENT_IDS: &[i32] = &[id::ANIMATION];
 
 /// Index of the fox flags byte (`Fox.DATA_FLAGS_ID`; 0x20 = sleeping).
 const FOX_FLAGS: u8 = 19;

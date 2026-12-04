@@ -212,6 +212,14 @@ pub enum Event {
     },
     /// The tab list changed.
     PlayerList,
+    /// A tracked entity swung its arm (`animation` / `animate`: 1.8 action 0; 1.9+ action 0
+    /// the main hand, 3 the off hand) — the server's echo of an attack, a dig or a use.
+    Swing {
+        /// Id.
+        id: i32,
+        /// The off hand's swing (1.9+).
+        off_hand: bool,
+    },
 }
 
 /// A tab-list entry (`#[non_exhaustive]`: read-only for callers, fields may be added).
