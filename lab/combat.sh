@@ -16,6 +16,9 @@
 #   inventory                   own inventory opened with movement keys held (+ two clicks, close)
 #   inventory-repress           the same, the keys let go for a tick and pressed again while it is
 #                               open (1.16.5 walks and sprints on: InventoryScreen passes the keys)
+#   clicks<N> clicks<N>-mob     queued left clicks (TickContext::press) at N per second (e.g.
+#                               clicks12, clicks20) while strafing and turning, on a walking bot
+#                               (resistance) or on the NoAI cow (-mob)
 #
 # Starts the lab if it is not running (and stops it at the end in that case). Run time: about
 # 40 s per scenario. MINUTES (default 0.5) sets each run's length; KEEP=1 leaves a lab it started
@@ -86,6 +89,15 @@ run() {
       probe "$s" "$A" PROBE=use SPRINT=$t HOLD=$hold; pids+=($!) ;;
     inventory) probe "$s" "$A" PROBE=inventory; pids+=($!) ;;
     inventory-repress) probe "$s" "$A" PROBE=inventory REPRESS=1; pids+=($!) ;;
+    clicks*)
+      local cps=${s#clicks}; cps=${cps%-mob}
+      if [ "${s%-mob}" != "$s" ]; then
+        con "summon $cow 5.5 4 -6.5 ${nbt%\}}${COW_NBT:+,$COW_NBT}}"
+        probe "$s" "$A" PROBE=clicks TARGET=mob CPS="$cps"; pids+=($!)
+      else
+        victims+=("${V[0]}"); probe "$s" "${V[0]}" PROBE=victim; pids+=($!)
+        probe "$s" "$A" PROBE=clicks TARGET=player CPS="$cps"; pids+=($!)
+      fi ;;
     *) echo "unknown scenario $s" >&2; return ;;
   esac
   sleep 4

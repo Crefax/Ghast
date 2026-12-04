@@ -18,6 +18,11 @@
 //! - `inventory`: keeps the movement keys held (forward + sprint, then back), opens the own
 //!   inventory, clicks a slot twice, closes it after 20 ticks, every 80 ticks. `REPRESS=1`
 //!   lets go of the keys for a tick after the opening (1.16.5 then walks with it open).
+//! - `clicks`: queued left clicks (`TickContext::press`) at `CPS` clicks per second (default
+//!   12) on the nearest target (`TARGET=mob|player`) while strafing (left and right in turn,
+//!   forward / back to stay 2 … 3 blocks away) and turning (the aim sweeps a few degrees around
+//!   the target's middle, so some clicks miss and start the miss delay). Logs the presses, the
+//!   attacks and the swings sent.
 //!
 //! Every mode logs Grim alerts seen in chat and server corrections (`ALERT`) and a summary at
 //! the end.
@@ -41,6 +46,7 @@ enum Mode {
     Equip,
     Use,
     Inventory,
+    Clicks,
 }
 
 fn env(name: &str) -> Option<String> {
@@ -83,6 +89,11 @@ struct Probe {
     opens: u32,
     clicks: u32,
     refusals: u32,
+    // clicks
+    cps: f64,
+    click_budget: f64,
+    sent_attacks: u32,
+    sent_swings: u32,
     // all
     alerts: u32,
     setbacks: u32,
@@ -101,6 +112,7 @@ impl Probe {
             Some("equip") => Mode::Equip,
             Some("use") => Mode::Use,
             Some("inventory") => Mode::Inventory,
+            Some("clicks") => Mode::Clicks,
             Some(m) => {
                 log::error!("unknown PROBE {m}");
                 std::process::exit(2);
@@ -135,6 +147,10 @@ impl Probe {
             opens: 0,
             clicks: 0,
             refusals: 0,
+            cps: env("CPS").and_then(|v| v.parse().ok()).unwrap_or(12.0),
+            click_budget: 0.0,
+            sent_attacks: 0,
+            sent_swings: 0,
             alerts: 0,
             setbacks: 0,
             started: Instant::now(),
@@ -145,7 +161,8 @@ impl Probe {
     fn summary(&self) -> String {
         format!(
             "summary mode {:?}: attacks {} (sprinting {}), hurts {}, presses {}, equips {}, \
-             corrections {}, uses {}, opens {}, clicks {}, refusals {}, alerts {}, setbacks {}",
+             corrections {}, uses {}, opens {}, clicks {}, refusals {}, sent attacks {}, \
+             sent swings {}, alerts {}, setbacks {}",
             self.mode,
             self.attacks,
             self.sprint_attacks,
@@ -157,6 +174,8 @@ impl Probe {
             self.opens,
             self.clicks,
             self.refusals,
+            self.sent_attacks,
+            self.sent_swings,
             self.alerts,
             self.setbacks
         )
@@ -312,6 +331,71 @@ impl Probe {
                 self.approaching = true;
                 self.state_ticks = 0;
             }
+        }
+    }
+
+    /// The nearest living target of the probe's kind within 16 blocks: id and box.
+    fn nearest(&self, ctx: &TickContext<'_>) -> Option<(i32, [f64; 6])> {
+        let me = ctx.entity_id();
+        let eyes = ctx.eyes(ctx.pose());
+        let players = self.players;
+        ctx.entities()?
+            .within([eyes.x, eyes.y, eyes.z], 16.0)
+            .filter(|e| {
+                e.id() != me
+                    && e.is_player() == players
+                    && e.is_alive()
+                    && !matches!(
+                        e.class(),
+                        ghast::entity::EntityClass::Item
+                            | ghast::entity::EntityClass::ExperienceOrb
+                    )
+            })
+            .filter_map(|e| Some((e.id(), e.drawn_bounding_box().or(e.bounding_box())?)))
+            .min_by(|a, b| {
+                let d = |x: &[f64; 6]| {
+                    let (cx, cz) = ((x[0] + x[3]) / 2.0 - eyes.x, (x[2] + x[5]) / 2.0 - eyes.z);
+                    cx * cx + cz * cz
+                };
+                d(&a.1).total_cmp(&d(&b.1))
+            })
+    }
+
+    fn clicks(&mut self, ctx: &mut TickContext<'_>) {
+        let Some((id, b)) = self.nearest(ctx) else {
+            ctx.set_controls(Controls::NONE);
+            return;
+        };
+        let (yaw, pitch, dist) = Self::look_at(ctx, b);
+        // Turning: the aim sweeps around the target's middle.
+        let t = self.n as f64;
+        ctx.set_aim(
+            yaw + (5.0 * (t * 0.15).sin()) as f32,
+            pitch + (3.0 * (t * 0.11).cos()) as f32,
+        );
+        let left = (self.n / 30).is_multiple_of(2);
+        ctx.set_controls(Controls {
+            left,
+            right: !left,
+            forward: dist > 3.0,
+            back: dist < 2.0,
+            ..Controls::NONE
+        });
+        self.click_budget += self.cps / 20.0;
+        while self.click_budget >= 1.0 {
+            self.click_budget -= 1.0;
+            if ctx.press(ghast::hands::Button::Left) {
+                self.presses += 1;
+            }
+        }
+        if self.n.is_multiple_of(100) {
+            log::info!(
+                "tick {}: target {id} at {dist:.2}, presses {}, attacks sent {}, swings sent {}",
+                ctx.tick(),
+                self.presses,
+                self.sent_attacks,
+                self.sent_swings
+            );
         }
     }
 
@@ -591,8 +675,26 @@ impl Behavior for Probe {
 
     fn interests(&self) -> Interests {
         match self.mode {
-            Mode::Attack => Interests::CHAT | Interests::ENTITIES,
+            Mode::Attack | Mode::Clicks => Interests::CHAT | Interests::ENTITIES,
             _ => Interests::CHAT,
+        }
+    }
+
+    fn after_tick(&mut self, view: &ghast::TickView<'_>) {
+        if self.mode != Mode::Clicks {
+            return;
+        }
+        for o in view.outbound() {
+            match o {
+                ghast::common::Outbound::UseEntity {
+                    action: ghast::common::EntityUse::Attack,
+                    ..
+                } => self.sent_attacks += 1,
+                ghast::common::Outbound::Swing | ghast::common::Outbound::Punch => {
+                    self.sent_swings += 1;
+                }
+                _ => {}
+            }
         }
     }
 
@@ -637,6 +739,7 @@ impl Behavior for Probe {
             Mode::Equip => self.equip(ctx),
             Mode::Use => self.use_item(ctx),
             Mode::Inventory => self.inventory(ctx),
+            Mode::Clicks => self.clicks(ctx),
         }
     }
 }
