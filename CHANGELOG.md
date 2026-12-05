@@ -6,6 +6,76 @@ Versioning: until 1.0, a **patch** release (0.y.Z) adds features and fixes witho
 public API; a **minor** release (0.Y.0) may break it and says how to migrate. 1.0 comes only when
 the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are met.
 
+## Unreleased
+
+### Added
+
+- With `Interests::ENTITY_PHYSICS`, experience orbs now follow the nearest player within 8
+  blocks on every version, as the vanilla client's own orb tick does (26.x
+  `ExperienceOrb.followNearbyPlayer`; 1.8.9 / 1.12.2 / 1.16.5 `ExperienceOrbEntity.tick`: a
+  target search every 20 + `id % 100` ticks of the orb's clock, 1.8.9 pulling towards the full
+  eye height, later versions half of it). The players are ours and the tracked ones, each where
+  it is when the orb ticks (one that ticks after the orb is read before its own interpolation
+  step), with its eye height (1.8.9 / 1.12.2 from the sneaking and gliding flags, 1.12.2's box
+  height following at the player's tick; 1.16.5 / 26.x from the pose), its tab-list spectator
+  flag and (26.x) its health; an orb keeps following a player object that left the world.
+  New in `ghast-physics`: `orb::OrbPlayer` and `tick_drop_near` / `Drop::following` per
+  version, `v1_12::collides_with_any_block`, `modern::LoadGate::player_dead`; in
+  `ghast-entity`: `Entities::tab_generation`, `v26_x::tab_generation`,
+  `v1_16_5::Tracker::client_eye_height`. With `ENTITY_PHYSICS` the tracker also keeps the
+  players' names and game modes on 1.8.9 / 1.12.2 / 1.16.5, and 1.8.9 reads entity data for
+  the simulated entities even when the tracker does not (a dangerous wither skull's flag was
+  missed there). Oracle: orb cases in every `nonliving_tracking.jsonl.gz` (our player on the
+  floor, up to three other players coming and going), 0 diffs on all six versions.
+- Cached large runs of the non-living tracking dump (`oracle/cache/<v>/fuzz-nonliving/`,
+  git-ignored, orb cases included) and the ignored `ghast-client` test
+  `nonliving_cache_matches_the_oracle` (per version) that replays them one line at a time:
+  720 cases per 26.x version, 920 per legacy version, 0 diffs. They found that a followed
+  player's pose or flags sent just before it leaves the world must change the eye height the
+  orb keeps reading (fixed).
+
+- Queued-click oracle cases on 1.12.2 and 1.16.5 (`tests/golden/<v>/attacks.jsonl.gz`, cases
+  `attack_player_clicks`, `attack_player_clicks_creative`: three clicks on one pick with a
+  cooldown reset each, held clicks, misses at the sky with the delay inside a tick, a yaw turn
+  away), as on 1.8.9 and 26.x; the engine replays them at 0 diffs. `oracle/run.sh verify` for
+  1.12.2 and 1.16.5: every golden the same.
+- Grim-vs-vanilla case (12) in the ghast-client README: a signed 1.8.9 book's pages are bare
+  JSON strings (vanilla `BookEditScreen.finalizeBook` through `Text.Serializer`; ghast sends the
+  same bytes), and Grim 2.3.73's ExploitB on a 1.8 server reads them as `{"text": …}` objects
+  with the server's strict Gson 2.2.4, which throws `MalformedJsonException` (logged, no flag,
+  the book is signed). ghast keeps the vanilla encoding.
+- `sign_book_bed` example: each check waits up to 100 ticks for the server's answer (and 20
+  ticks after its first line) and prints `WAIT[<step>]`. On the 1.8 lab the bot still gets no
+  answer to its failing `/blockdata`: CraftBukkit 1.8.8 reports a failed vanilla command to the
+  other ops and the console only (packet trace: no chat packet after the command), so the
+  script keeps reading the sign from the console.
+
+### Fixed
+
+- Item drop spreads (`launch::drop_velocity` on every version) are now bit-exact: the random
+  angle's `Math.cos` / `Math.sin` come from a platform-independent double-double reference
+  corrected by a table of HotSpot x86-64's own values for all 2^24 angles a `nextFloat()` can
+  make (`MC=26.1 oracle/run.sh jdk-drop-trig`; 20,299 cosine and 20,876 sine one-ulp
+  exceptions; JDK 21 and 25, interpreted or compiled, agree). Rust's `f64::cos` / `f64::sin`
+  missed the JVM by one ulp on about 0.2 % of the angles; the launch tests no longer allow it
+  (1.8.9, 1.12.2, 1.16.5, 26.x goldens: 0 drop lines off).
+- **Behaviour change:** the held mouse buttons now pick their target with the look of this
+  tick's turn, on every version. Vanilla turns the player at frame time, between ticks, and the
+  tick's crosshair pick and key handling read that look (1.8.9 `MinecraftClient.runGameLoop`,
+  1.12.2 its game loop `method_14464`: `tick` then `GameRenderer.render` →
+  `Entity.increaseTransforms`; 1.16.5 `MinecraftClient.render` → `tick` then
+  `Mouse.updateMouse`; 26.x `Minecraft.runTick` → `tick` then
+  `MouseHandler.handleAccumulatedMovement`). The engine turned after the key handling unless a
+  press was queued, so with `set_aim` and a held button the click acted on what the old look
+  picked while the movement packet carried the new one, and `TickContext::press_preview` /
+  `planned_look` disagreed with the click. The turn now runs before the key handling on every
+  tick; the previews were already right. `Client::hold_turn_on_action` now only holds for the
+  behaviour's own digs, places, uses and attacks (the buttons pick with the turned look, so
+  they never need it). Oracle evidence: the 1.8.9 / 1.12.2 / 1.16.5 `attacks` + `item_use`
+  goldens and the 26.x `held_dig` goldens replayed with each tick's look arriving as the
+  tick's turn: 27 / 27 / 50 of 129 / 131 / 160 attack cases and 249 / 249 / 254 of 268
+  held-dig cases differed before, 0 after.
+
 ## 0.5.4 — 2026-12-04
 
 ### Added
