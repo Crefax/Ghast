@@ -19,6 +19,8 @@
 //!   the boats / shulkers around succeeds, else fails;
 //! - bundles (start using, success), books (the screen; success), empty maps (success), the
 //!   fishing rod (success), knowledge books (one used up outside creative; no recipes: fail);
+//! - goat horns (`InstrumentItem.use`): an instrument (the stack's, else the item's default)
+//!   starts using (`CONSUME`; the horn's own cooldown is the engine's), none fails;
 //! - bows and crossbows (`BowItem.use` / `CrossbowItem.use`): with ammunition (an arrow in a hand
 //!   or the inventory, a crossbow also a firework in a hand) or in creative: start using
 //!   (`CONSUME`), else fail.
@@ -115,22 +117,18 @@ impl ModernSim {
                 };
                 known(result, false, hand)
             }
+            // InstrumentItem.use: an instrument starts the use (`CONSUME`; its cooldown is the
+            // engine's), none fails.
+            "goat_horn" => match crate::cooldown::instrument_seconds(q.inv, q.stack) {
+                Some(_) => known(AirResult::Consume, true, HandChange::Keep),
+                None => known(AirResult::Pass, false, HandChange::Keep),
+            },
             "bow" => {
                 let ammo = creative || ammunition(q.inv, false);
                 ammo_use(ammo)
             }
             "crossbow" => {
-                let ty = super::proto::types::SlotComponentType::CHARGED_PROJECTILES.0;
-                let charged = q
-                    .stack
-                    .components()
-                    .and_then(|c| c.get(ty))
-                    .is_some_and(|v| {
-                        ghast_protocol::Reader::new(&v)
-                            .read_varint()
-                            .is_ok_and(|n| n > 0)
-                    });
-                if charged {
+                if charged(q.stack) {
                     return AirAnswer::Unknown;
                 }
                 // Player.getProjectile: creative finds an arrow when nothing else is there.
@@ -396,7 +394,7 @@ fn ammo_use(ammo: bool) -> AirAnswer {
 /// `Player.getProjectile` finds something (besides creative's arrow): an arrow (`#arrows`) in
 /// a hand or anywhere in the inventory; a crossbow (`crossbow`) also takes a firework rocket in a
 /// hand.
-fn ammunition(inv: &ghast_inventory::Inventory, crossbow: bool) -> bool {
+pub(super) fn ammunition(inv: &ghast_inventory::Inventory, crossbow: bool) -> bool {
     let name = |s: &ghast_inventory::Stack| super::inv::item_name(s.id()).unwrap_or("");
     let arrow = |n: &str| matches!(n, "arrow" | "spectral_arrow" | "tipped_arrow");
     let held = [inv.offhand(), inv.held()]
@@ -404,6 +402,25 @@ fn ammunition(inv: &ghast_inventory::Inventory, crossbow: bool) -> bool {
         .flatten()
         .any(|s| arrow(name(s)) || (crossbow && name(s) == "firework_rocket"));
     held || (0..64).any(|k| inv.player(k).is_some_and(|s| arrow(name(s))))
+}
+
+/// `CrossbowItem.isCharged`: the stack's `charged_projectiles` holds something.
+pub(super) fn charged(s: &ghast_inventory::Stack) -> bool {
+    let ty = super::proto::types::SlotComponentType::CHARGED_PROJECTILES.0;
+    s.components().and_then(|c| c.get(ty)).is_some_and(|v| {
+        ghast_protocol::Reader::new(&v)
+            .read_varint()
+            .is_ok_and(|n| n > 0)
+    })
+}
+
+/// `CrossbowItem.getChargeDuration`: 1.25 s (25 ticks) without Quick Charge; `None` with it
+/// (its data-driven `crossbow_charge_time` effect is not evaluated).
+pub(super) fn crossbow_charge_ticks(
+    inv: &ghast_inventory::Inventory,
+    s: &ghast_inventory::Stack,
+) -> Option<u32> {
+    (inv.enchantment_level(s, "quick_charge") == 0).then_some(25)
 }
 
 /// `LiquidBlockContainer` (a water bucket pours into the block itself): the waterloggable

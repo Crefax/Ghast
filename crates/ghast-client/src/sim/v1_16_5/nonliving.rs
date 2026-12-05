@@ -157,9 +157,16 @@ impl Sim16 {
                 n.clear();
                 return Ok(());
             }
+            cb::id::SPAWN_ENTITY_LIVING | cb::id::SPAWN_ENTITY_PAINTING => {
+                // A new entity of another kind under the id: no simulation state is left over.
+                let id = r.read_varint()?;
+                n.map.remove(&id);
+                return Ok(());
+            }
             cb::id::NAMED_ENTITY_SPAWN => {
                 // Another player: a new object (an orb keeps following the old one).
                 let id = r.read_varint()?;
+                n.map.remove(&id);
                 if t.get(id).is_some_and(ghast_entity::Entity::is_player) {
                     n.idents.spawned(id);
                 }

@@ -73,21 +73,36 @@ impl ModernSim {
         modern::in_water_or_rain::<Rules, _>(&q, &view, true)
     }
 
-    /// `releaseUsingItem` → `TridentItem.releaseUsing` with riptide: the launch, before the tick,
-    /// along the tick's look (the mouse turned before the key handling).
+    /// `releaseUsingItem` → the item's `releaseUsing` on the client; returns its answer (`true`:
+    /// the stack's `use_cooldown` starts). `TridentItem` with riptide: the launch, before the
+    /// tick, along the tick's look (the mouse turned before the key handling); without riptide
+    /// the client answers `false` (the throw is the server's). `BowItem`: ammunition (or
+    /// creative) and a draw of at least 3 ticks (power 0.1). `CrossbowItem`: charged (the
+    /// server's stack) and drawn for the whole charge. `SpyglassItem`: always.
     pub(super) fn release_use(
         &mut self,
         inv: &ghast_inventory::Inventory,
         (off, id, ticks): (bool, u16, u32),
         look: (f32, f32),
-    ) {
+        creative: bool,
+    ) -> bool {
         let stack = if off { inv.offhand() } else { inv.held() };
         let Some(s) = stack.filter(|s| i64::from(s.id()) == i64::from(id)) else {
-            return;
+            return false;
         };
+        match super::inv::item_name(s.id()) {
+            Some("trident") => {}
+            Some("bow") => return ticks >= 3 && (creative || super::air::ammunition(inv, false)),
+            Some("crossbow") => {
+                return super::air::charged(s)
+                    && super::air::crossbow_charge_ticks(inv, s).is_some_and(|t| ticks >= t);
+            }
+            Some("spyglass") => return true,
+            _ => return false,
+        }
         let strength = self.riptide[usize::from(off)];
         if ticks < 10 || strength <= 0.0 || super::inv::next_damage_will_break(s) {
-            return;
+            return false;
         }
         let (yaw, pitch) = (self.player.yaw, self.player.pitch);
         self.player.yaw = look.0;
@@ -95,7 +110,7 @@ impl ModernSim {
         if !self.wet() {
             self.player.yaw = yaw;
             self.player.pitch = pitch;
-            return;
+            return false;
         }
         let p = &mut self.player;
         let view = self
@@ -103,5 +118,6 @@ impl ModernSim {
             .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
         modern::riptide::<Rules, _>(p, &mut self.ext, &view, strength);
         self.ext_active = true;
+        true
     }
 }

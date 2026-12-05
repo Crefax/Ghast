@@ -112,6 +112,14 @@ pub(super) fn use_cooldowns(c: &mut Core, used: u8) {
                 }
             }
             ItemCooldownRules::Groups => {
+                // InstrumentItem.use: the instrument's own cooldown (`floor(use_duration * 20)`;
+                // 26.3 only above 0 s) while the use starts (no `use_cooldown`: not instant).
+                if instant && let Some(t) = instrument_ticks(c, s) {
+                    if let Some(k) = key_of(rules, v, s) {
+                        client_cooldown(c, k, t);
+                    }
+                    continue;
+                }
                 let Some(ticks) = use_cooldown_ticks(v, s) else {
                     continue;
                 };
@@ -124,6 +132,42 @@ pub(super) fn use_cooldowns(c: &mut Core, used: u8) {
             }
             _ => {}
         }
+    }
+}
+
+/// A goat horn's own cooldown in ticks (`InstrumentItem.use`, any item with an `instrument`):
+/// `None` without an instrument, with one whose `use_duration` is not known, or on 26.3 with
+/// a `use_duration` of 0 (no cooldown there).
+fn instrument_ticks(c: &Core, s: &ghast_inventory::Stack) -> Option<i32> {
+    let v = c.inv.version();
+    if crate::cooldown::modern_item_name(v, s.id()) != Some("goat_horn") {
+        return None;
+    }
+    let secs = crate::cooldown::instrument_seconds(&c.inv, s)??;
+    if secs <= 0.0 && c.opts.caps.protocol >= 777 {
+        return None;
+    }
+    Some((secs * 20.0).floor() as i32)
+}
+
+/// 26.x `ItemStack.releaseUsing` after an item's `releaseUsing` answered `true` (the sim's
+/// [`Sim::release_succeeded`]): the released stack's `use_cooldown`, when the hand still holds
+/// the item.
+#[cold]
+#[inline(never)]
+pub(super) fn release_cooldown(c: &mut Core) {
+    let Some((off, item, _)) = c.hands.released_use() else {
+        return;
+    };
+    let v = c.inv.version();
+    let Some(s) = hand(c, off).filter(|s| u16::try_from(s.id()) == Ok(item)) else {
+        return;
+    };
+    let Some(ticks) = use_cooldown_ticks(v, s) else {
+        return;
+    };
+    if let Some(k) = key_of(c.opts.caps.item_cooldowns, v, s) {
+        client_cooldown(c, k, ticks);
     }
 }
 

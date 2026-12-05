@@ -291,6 +291,8 @@ impl Sim16 {
         if let Some(n) = &mut self.nonliving {
             n.own_before = self.player.pos;
         }
+        // A bobber hooked to us that ticks before us reads this (entity status 31's pull).
+        self.own_before = (self.player.pos, self.player.pose.dimensions().1);
         // The key handling (before the entities tick): the riptide launch.
         if self.rt.using.is_some() || input.using_item {
             self.riptide_use(input, out);

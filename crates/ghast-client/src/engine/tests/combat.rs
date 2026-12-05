@@ -799,6 +799,64 @@ fn sprint_queries_follow_the_server_flags() {
     }
 }
 
+/// `press_slows` says what a queued left press on the pick does to the player, on every
+/// version: a sprint hit slows (motion and sprint as after the press), a press after this
+/// tick's `attack` does not, and on 1.9+ a press one tick before full sprint strength (the key
+/// handling counts that tick first) slows where `attack_slows` says no.
+#[test]
+fn press_slows_matches_the_press() {
+    let t0 = Instant::now();
+    for v in VERSIONS {
+        // (ticks since the last swing before the tick, attack() first) -> (attack_slows,
+        // press_slows, the press slowed)
+        let run = |since: Option<u32>, attack_first: bool, press: bool| {
+            let mut e = sprinting_at(v, Kind::Player, t0);
+            if let Some(t) = since {
+                e.core.hands.ticks_since_swing = t;
+            }
+            let mut seen = (false, false);
+            tick(&mut e, t0, |ctx| {
+                ctx.set_controls(WALK);
+                if attack_first {
+                    assert!(ctx.attack(50));
+                }
+                seen = (ctx.attack_slows(50), ctx.press_slows(50));
+                if press {
+                    assert!(matches!(
+                        ctx.press_preview(crate::hands::Button::Left),
+                        crate::hands::PressOutcome::Entity(h) if h.id == 50
+                    ));
+                    assert!(ctx.press(crate::hands::Button::Left));
+                }
+            });
+            (seen, e.core.pose.motion, e.core.pose.sprinting)
+        };
+        let slowed = |since: Option<u32>, attack_first: bool| {
+            let (seen, with, sprint) = run(since, attack_first, true);
+            let (_, without, _) = run(since, attack_first, false);
+            (seen, with != without, sprint)
+        };
+        let (seen, slow, sprint) = slowed(None, false);
+        assert_eq!(
+            (seen.1, slow, sprint),
+            (true, true, false),
+            "{v}: a fresh press"
+        );
+        let (seen, slow, _) = slowed(None, true);
+        assert_eq!((seen, slow), ((false, false), false), "{v}: after attack()");
+        if v != GameVersion::V1_8_9 {
+            let (seen, slow, _) = slowed(Some(4), false);
+            assert_eq!((seen, slow), ((false, true), true), "{v}: one tick short");
+            let (seen, slow, _) = slowed(Some(3), false);
+            assert_eq!(
+                (seen, slow),
+                ((false, false), false),
+                "{v}: two ticks short"
+            );
+        }
+    }
+}
+
 /// `set_turn_rate` changes the aim's cap from this tick's turn on and stays; `turn_rate` reads
 /// it; a bad value keeps the axis's cap.
 #[test]

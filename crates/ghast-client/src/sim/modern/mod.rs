@@ -77,6 +77,9 @@ pub(crate) struct ModernSim {
     ext_active: bool,
     /// Riptide strength of the trident in the main / off hand (`held_use_inputs`).
     riptide: [f32; 2],
+    /// This tick's release: the item's `releaseUsing` on the client answered `true`
+    /// ([`Sim::release_succeeded`]).
+    release_ok: bool,
     /// With entity tracking: the boxes the player collides with this tick and the entities
     /// that push it after its tick (buffers kept between ticks).
     around: Around,
@@ -803,6 +806,7 @@ impl ModernSim {
             rain_level: 0.0,
             ext_active: false,
             riptide: [0.0; 2],
+            release_ok: false,
             around: Around::default(),
             teams: None,
             profile_name: "".into(),

@@ -16,6 +16,30 @@ const WINDOW: u8 = 20;
 const BOBBER: EntityType = EntityType::LegacyObject(90);
 
 impl Sim12 {
+    /// Entity status 31 for entity `id`: a bobber hooked to our player pulls it toward the
+    /// bobber's owner (`FishingBobberEntity.handleStatus` → `pullHookedEntity`,
+    /// [`crate::fishing::hooked_pull`]; the bobber sits at our box's bottom plus 0.8 of our
+    /// height).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn bobber_pull(&mut self, id: i32) {
+        let p = &self.player;
+        let at = [p.pos[0], p.pos[1] + f64::from(p.height) * 0.8, p.pos[2]];
+        let Some(t) = &self.entities else {
+            return;
+        };
+        let Some(e) = t.get(id).filter(|e| e.entity_type() == BOBBER) else {
+            return;
+        };
+        let owner = t
+            .get(e.data())
+            .filter(|o| o.is_player())
+            .map(ghast_entity::Entity::drawn_position);
+        if let Some(v) = crate::fishing::hooked_pull(e, HOOKED, self.glide.own_id, owner, at) {
+            Sim::velocity(self, v, true);
+        }
+    }
+
     /// A spawn, (our bobber's) entity data or a sound packet, after the tracker applied it.
     #[cold]
     #[inline(never)]

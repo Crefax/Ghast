@@ -41,6 +41,7 @@ fn packet_id(name: &str) -> i32 {
         "remove_entities" => id::ENTITY_DESTROY,
         "projectile_power" => id::SET_PROJECTILE_POWER,
         "player_info_update" => id::PLAYER_INFO,
+        "take_item_entity" => id::COLLECT,
         n => panic!("unknown packet {n}"),
     }
 }
@@ -155,6 +156,21 @@ fn compare(e: &Engine<Box<dyn Sim>>, rec: &Value, at: &str) -> usize {
             w["ground"].as_bool().unwrap(),
             "{at}: {ty} {id} ground"
         );
+        // Pickup cases: an item's stack size (the stack and the count the tracker keeps).
+        if let Some(n) = w["count"].as_i64() {
+            let n = n as i32;
+            assert_eq!(
+                ghast_entity::v26_1::item_count(x),
+                n,
+                "{at}: item {id} count"
+            );
+            // `ItemEntity.DATA_ITEM` (index 8 on every 26.x version).
+            let stack = match x.metadata().get(8) {
+                Some(ghast_entity::MetaValue::Stack(s)) => s.as_ref().map_or(0, |s| s.count),
+                v => panic!("{at}: item {id} stack {v:?}"),
+            };
+            assert_eq!(stack, n, "{at}: item {id} stack count");
+        }
     }
     want.len()
 }
@@ -164,6 +180,9 @@ fn compare(e: &Engine<Box<dyn Sim>>, rec: &Value, at: &str) -> usize {
 struct Totals {
     cases: usize,
     orb_cases: usize,
+    /// Cases with `take_item_entity` packets, and how many those were.
+    pickup_cases: usize,
+    pickups: usize,
     ticks: usize,
     compared: usize,
     kinds: std::collections::BTreeSet<String>,
@@ -182,8 +201,8 @@ fn nonliving_physics_matches_the_oracle() {
     });
     let t = replay(&path);
     eprintln!(
-        "{GOLDEN} non-living physics: {} cases ({} with orbs around players), {} ticks, {} entity states identical, kinds {:?}",
-        t.cases, t.orb_cases, t.ticks, t.compared, t.kinds
+        "{GOLDEN} non-living physics: {} cases ({} with orbs around players, {} with {} pickups), {} ticks, {} entity states identical, kinds {:?}",
+        t.cases, t.orb_cases, t.pickup_cases, t.pickups, t.ticks, t.compared, t.kinds
     );
     assert!(
         t.cases >= 10 && t.orb_cases >= 3 && t.ticks >= 400 && t.compared >= 2000,
@@ -192,6 +211,12 @@ fn nonliving_physics_matches_the_oracle() {
         t.orb_cases,
         t.ticks,
         t.compared
+    );
+    assert!(
+        t.pickup_cases >= 3 && t.pickups >= 30,
+        "{} {}",
+        t.pickup_cases,
+        t.pickups
     );
     assert!(t.kinds.len() >= 15, "{:?}", t.kinds);
 }
@@ -218,13 +243,15 @@ fn nonliving_cache_matches_the_oracle() {
         let t = replay(f.to_str().unwrap());
         all.cases += t.cases;
         all.orb_cases += t.orb_cases;
+        all.pickup_cases += t.pickup_cases;
+        all.pickups += t.pickups;
         all.ticks += t.ticks;
         all.compared += t.compared;
         all.kinds.extend(t.kinds);
     }
     eprintln!(
-        "{GOLDEN} non-living cache: {} cases ({} with orbs around players), {} ticks, {} entity states identical",
-        all.cases, all.orb_cases, all.ticks, all.compared
+        "{GOLDEN} non-living cache: {} cases ({} with orbs around players, {} with {} pickups), {} ticks, {} entity states identical",
+        all.cases, all.orb_cases, all.pickup_cases, all.pickups, all.ticks, all.compared
     );
 }
 
@@ -250,6 +277,9 @@ fn replay(path: &str) -> Totals {
         ));
         e.sim.set_entity_physics(true);
         e.sim.test_set_own_id(me);
+        if sc["tracking"]["pickup"].as_bool() == Some(true) {
+            t.pickup_cases += 1;
+        }
         if sc["tracking"]["orbs"].as_bool() == Some(true) {
             // Our player stands still where it spawned (survival): the orbs read it there.
             t.orb_cases += 1;
@@ -263,6 +293,9 @@ fn replay(path: &str) -> Totals {
         while let Some(rec) = lines.next_if(|l| l["type"] == "tick") {
             let k = rec["tick"].as_i64().unwrap();
             for p in rec["packets"].as_array().unwrap() {
+                if p[0] == "take_item_entity" {
+                    t.pickups += 1;
+                }
                 let raw = RawPacket {
                     id: packet_id(p[0].as_str().unwrap()),
                     body: unhex(p[1].as_str().unwrap()),

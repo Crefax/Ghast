@@ -100,6 +100,9 @@ pub(crate) struct Sim16 {
     nonliving: Option<Box<nonliving::NonLiving16>>,
     /// The bot's own fishing bobber ([`crate::fishing`]).
     fishing: crate::fishing::Fishing,
+    /// With a tracker: our position and box height when the last tick started (a bobber that
+    /// ticks before us in the client world's order follows us there).
+    own_before: ([f64; 3], f32),
 }
 
 /// A boat the player drove and left: the client moved it, the server sends no move for it, so
@@ -770,6 +773,7 @@ impl Sim16 {
             piston_moved_shulker: false,
             nonliving: None,
             fishing: crate::fishing::Fishing::default(),
+            own_before: ([0.0; 3], 1.8),
         }
     }
 

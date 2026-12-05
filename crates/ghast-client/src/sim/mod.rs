@@ -269,6 +269,8 @@ pub(crate) struct PreTick {
     pub(crate) controls: Controls,
     /// The tick's look (after the mouse turn): a riptide launches along it.
     pub(crate) look: (f32, f32),
+    /// Creative mode (`hasInfiniteMaterials`: a bow finds an arrow without one).
+    pub(crate) creative: bool,
 }
 
 /// World + movement of one version.
@@ -306,6 +308,12 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// (26.1: attached rockets).
     #[inline(always)]
     fn pre_tick_wanted(&self) -> bool {
+        false
+    }
+    /// After [`Sim::pre_tick`] of a tick that released a use: whether the item's `releaseUsing`
+    /// answered `true` on the client (26.x: its `use_cooldown` then starts).
+    #[inline(always)]
+    fn release_succeeded(&self) -> bool {
         false
     }
     /// Once per tick before the movement: the inputs of the modern movement that come from the

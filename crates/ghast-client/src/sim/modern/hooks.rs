@@ -339,6 +339,10 @@ impl Sim for ModernSim {
         self.ext.rocket_count() > 0
     }
 
+    fn release_succeeded(&self) -> bool {
+        self.release_ok
+    }
+
     fn item_use_facts(
         &self,
         stack: &ghast_inventory::Stack,
@@ -370,7 +374,7 @@ impl Sim for ModernSim {
             self.ext_inputs(inv, t.controls);
         }
         if let Some(released) = t.released {
-            self.release_use(inv, released, t.look);
+            self.release_ok = self.release_use(inv, released, t.look, t.creative);
         }
         self.use_effects = None;
         let Some((off, id)) = t.using else {
@@ -1000,6 +1004,10 @@ impl Sim for ModernSim {
     }
 
     fn entity_event(&mut self, entity_id: i32, status: i8) {
+        // FishingHook.handleEntityEvent(31): a hook on our player pulls it.
+        if status == 31 {
+            self.bobber_pull(entity_id);
+        }
         // 26.3 AbstractBoat.handleEntityEvent: BOAT_SINK (71) / BOAT_LAUNCH (72) move the boat
         // the client simulates (no earlier server sends these numbers).
         if let (71 | 72, Some(Riding::Boat { id, boat })) = (status, &mut self.riding)

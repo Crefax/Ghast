@@ -674,9 +674,12 @@ The 1.16 crosshair also picks entities (see Entities below), the attack cooldown
 Item cooldowns (1.12.2, 1.16.5, 26.x; module `cooldown`): the client's cooldown manager. The
 server's `set_cooldown` (an item on 1.12.2 / 1.16.5, a cooldown group on 26.x; 0 removes it)
 and the client's own starts (1.12.2 / 1.16.5: an ender pearl's 20 ticks; 26.x: the
-`use_cooldown` component after an instant use, a use on a block or a finished use, so ender
+`use_cooldown` component after an instant use, a use on a block, a finished use or a release
+whose `releaseUsing` succeeds on the client — a bow with an arrow or in creative drawn at least 3
+ticks, a charged crossbow drawn for the whole charge, a spyglass, a riptide launch — so ender
 pearls, wind charges, chorus fruit and any item a server gives the component, groups shared
-between items included) count down in the player tick and end with a new player entity. While
+between items included; and a goat horn's own cooldown, its instrument's `use_duration`, from
+the item's default, the stack's component inline or the server's instrument registry) count down in the player tick and end with a new player entity. While
 a stack cools down a right click with it sends its packets and does nothing else (no throw, no
 placement, no use started; the off hand gets its turn), so the held button throws a pearl every
 20 ticks and sends `use_item` every 4, like vanilla. Read them with `ctx.item_cooldowns()`,
@@ -684,9 +687,8 @@ placement, no use started; the off hand gets its turn), so the held button throw
 `getCooldownPercent`) and `ctx.events().cooldowns()` (started, removed, ended). Oracle-proven:
 `tests/golden/<v>/cooldowns.jsonl.gz` on 1.12.2, 1.16.5 (`Combat.cooldownGolden`) and 26.1 –
 26.3 (`Cooldowns`, which also records the client's cooldowns and hands each tick). 1.8.9 has no
-item cooldowns. Not modelled: a goat horn's own cooldown before the server's packet (its length
-comes from the instrument registry), a 26.x `use_cooldown` on an item whose release
-(`releaseUsing`: bows, crossbows, tridents) starts it.
+item cooldowns. Not modelled: the release of a crossbow with Quick Charge (its data-driven charge
+time) starts no `use_cooldown`; the riptide release is not in the oracle cases.
 
 ## Entities (ghast-entity, opt-in)
 
@@ -717,7 +719,9 @@ and dimension (it replays the session's join / respawn packets); switching off d
   button is not queued.
 - `ctx.sprinting()` is the client's sprint flag now (after this tick's entity data, before the
   attacks); `ctx.attack_slows(id)` says whether an attack issued now slows the bot (a landed hit
-  with knockback: x / z × 0.6, the sprint ends). `ctx.set_turn_rate(yaw, pitch)` /
+  with knockback: x / z × 0.6, the sprint ends), `ctx.press_slows(id)` the same for one more
+  queued left press on that pick (it attacks in the key handling, with one more tick of 1.9+
+  attack strength, after the tick's `attack` calls and earlier presses). `ctx.set_turn_rate(yaw, pitch)` /
   `ctx.turn_rate()` change and read the aim's cap per tick mid-session.
 - With `Interests::ENTITY_EVENTS`: `ghast_entity::Event::Swing { id, off_hand }` for the arm
   swings of tracked entities (1.16.5 / 26.x read the packet only then). Always:
@@ -997,9 +1001,18 @@ to, walked and removed; 1.16.5 and 26.x 44 cases / 2,669 ticks, 1.12.2 42 cases 
 
 Not modelled: a bite flag that arrives before the bobber's first tick (vanilla draws that jerk
 from an unseeded random), the order of the hooked entity's own tick against the bobber's (the
-bobber reads the entity's position as the tracker has it), and the pull of an entity status
-31 (a bobber reeled in while hooked to our player pulls our player on 1.12.2+; the server
-pulls other entities).
+bobber reads the entity's position as the tracker has it).
+
+Hooked by another player's bobber (1.12.2+, with `Interests::ENTITIES`: the bobber's hooked
+entity is entity data): the bobber's entity status 31 (the angler reeled in) pulls our player
+toward the angler on the client, a tenth of the way from the bobber to the angler added to our
+velocity (`pullHookedEntity` / `pullEntity`). The bobber sits on our body (0.8 of our pose's
+height), where its own client tick put it: after ours, on 1.16.5 before ours when the client
+world's hash order ticks it first. 1.8.9 has no such status (its server pulls alone).
+Oracle-proven: `tests/golden/<v>/fishing_pull.jsonl.gz` on 1.12.2, 1.16.5 (`Combat.pullGolden`)
+and 26.1 – 26.3 (`FishingPull`): standing, walking, sneaking, a bobber on the angler itself;
+0 diffs. Not modelled: a status within two ticks of the hook (the bobber's first tick after it
+only changes its state; it is then where its own flight left it).
 
 `ghast-ext`: `bot.cast()`, `bot.wait_for_bite(ticks)`, `bot.reel_in()`, `bot.fish(ticks)` (equip
 a rod, cast, wait, reel in; recast when the bobber is lost without a bite), `bot.bobber()`,

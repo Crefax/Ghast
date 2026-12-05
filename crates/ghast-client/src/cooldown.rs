@@ -251,6 +251,21 @@ pub(crate) fn instant_use(_: ghast_inventory::Version, _: &Stack) -> bool {
     false
 }
 
+/// 26.x: the `use_duration` (seconds) of the stack's `instrument` (`None` without one;
+/// `Some(None)`: not known; `None` too without a modern version in this build).
+#[cfg(ghast_modern)]
+pub(crate) fn instrument_seconds(
+    inv: &ghast_inventory::Inventory,
+    s: &Stack,
+) -> Option<Option<f32>> {
+    ghast_inventory::modern::instrument_seconds(inv.version(), s, inv.registries_modern())
+}
+
+#[cfg(not(ghast_modern))]
+pub(crate) fn instrument_seconds(_: &ghast_inventory::Inventory, _: &Stack) -> Option<Option<f32>> {
+    None
+}
+
 /// 26.x registry name of item `id` (`None` on the legacy versions or without a modern version
 /// in this build).
 #[cfg(ghast_modern)]

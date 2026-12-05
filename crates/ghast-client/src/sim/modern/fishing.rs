@@ -14,6 +14,37 @@ mod data_index {
 }
 
 impl ModernSim {
+    /// Entity status 31 for entity `id`: a bobber hooked to our player pulls it toward the
+    /// bobber's owner (`FishingHook.handleEntityEvent` → `pullEntity`,
+    /// [`crate::fishing::hooked_pull`]; the hook sits at our feet plus 0.8 of our height).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn bobber_pull(&mut self, id: i32) {
+        let p = &self.player;
+        let at = [
+            p.pos[0],
+            p.pos[1] + f64::from(p.dims.height) * 0.8,
+            p.pos[2],
+        ];
+        let Some(t) = &self.entities else {
+            return;
+        };
+        let Some(e) = t
+            .get(id)
+            .filter(|e| super::entity::entity_type(e).is_some_and(|t| t.name == "fishing_bobber"))
+        else {
+            return;
+        };
+        let owner = t
+            .get(e.data())
+            .filter(|o| o.is_player())
+            .map(ghast_entity::Entity::drawn_position);
+        if let Some(v) = crate::fishing::hooked_pull(e, data_index::HOOKED, self.own.id, owner, at)
+        {
+            Sim::velocity(self, v, true);
+        }
+    }
+
     /// The packet ids our bobber needs beyond the tracker's: its entity data (a lean tracker
     /// does not read it).
     pub(super) fn fishing_packet_ids(&self) -> &'static [i32] {

@@ -2257,6 +2257,7 @@ fn item_use_facts() {
         released: None,
         controls: Controls::NONE,
         look: (0.0, 0.0),
+        creative: false,
     };
     let id = |n| inv::item_id(n).unwrap();
     let mut inv = Inventory::new(INVENTORY).unwrap();

@@ -56,6 +56,43 @@ impl Sim16 {
         Ok(())
     }
 
+    /// Entity status 31 for entity `id`: a bobber hooked to our player pulls it toward the
+    /// bobber's owner (`FishingBobberEntity.handleStatus` → `pullHookedEntity`,
+    /// [`crate::fishing::hooked_pull`]; our box's height from the pose). The bobber took its
+    /// place at our body on its own tick: before ours in the client world's tick order (its
+    /// hash map), it read where our last tick started.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn bobber_pull(&mut self, id: i32) {
+        let Some(t) = &self.entities else {
+            return;
+        };
+        let me = self.rt.own_id;
+        let first = t
+            .client_tick_rank(id)
+            .zip(t.client_tick_rank(me))
+            .is_some_and(|(b, m)| b < m);
+        let p = &self.player;
+        let (pos, height) = if first {
+            self.own_before
+        } else {
+            (p.pos, p.pose.dimensions().1)
+        };
+        let at = [pos[0], pos[1] + f64::from(height) * 0.8, pos[2]];
+        let Some(e) = t.get(id).filter(|e| {
+            ghast_entity::v1_16_5::info(e.entity_type()).is_some_and(|i| i.name == "fishing_bobber")
+        }) else {
+            return;
+        };
+        let owner = t
+            .get(e.data())
+            .filter(|o| o.is_player())
+            .map(ghast_entity::Entity::drawn_position);
+        if let Some(v) = crate::fishing::hooked_pull(e, data_index::HOOKED, me, owner, at) {
+            Sim::velocity(self, v, true);
+        }
+    }
+
     /// One client tick with our bobber: its tracked position and state.
     #[cold]
     #[inline(never)]

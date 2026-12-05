@@ -1141,6 +1141,23 @@ impl Hands {
         attack_strength_at(self.ticks_since_swing, attack_speed)
     }
 
+    /// For a queued left press (`TickContext::press_slows`): the clicks this tick's key handling
+    /// runs before one more press (the button's press edge, if `left` is newly down, and
+    /// `queued`), the attack strength ticks the first of them reads, and whether the presses
+    /// are taken at all (no use in progress, no miss delay left after its count).
+    pub(crate) fn press_preview_ticks(&self, left: bool, queued: u8) -> Option<(u32, u32)> {
+        if self.using || self.left_click_counter > 1 {
+            return None;
+        }
+        let ticks = if self.cooldown_reset_pending {
+            0
+        } else {
+            self.ticks_since_swing.saturating_add(1)
+        };
+        let before = u32::from(queued) + u32::from(left && !self.left_was);
+        Some((before, ticks))
+    }
+
     /// `PlayerController.attackEntity`: the attack packet, then `PlayerEntity.attack` (its
     /// effect on the player is the engine's, see [`Hands::attacks`]; 1.9+: then the cooldown
     /// resets).

@@ -174,6 +174,9 @@ impl Sim for Box<dyn Sim> {
     fn pre_tick_wanted(&self) -> bool {
         (**self).pre_tick_wanted()
     }
+    fn release_succeeded(&self) -> bool {
+        (**self).release_succeeded()
+    }
     fn pre_tick(&mut self, inv: &ghast_inventory::Inventory, t: &PreTick) -> bool {
         (**self).pre_tick(inv, t)
     }

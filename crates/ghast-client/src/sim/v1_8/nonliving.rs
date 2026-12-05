@@ -201,10 +201,18 @@ impl Sim18 {
                 n.map.insert(id, Entry { state, filed, seq });
                 id
             }
+            cb::id::SPAWN_ENTITY_LIVING | cb::id::SPAWN_ENTITY_PAINTING => {
+                // A new entity of another kind under the id: no simulation state is left over.
+                let id = r.read_varint()?;
+                n.map.remove(&id);
+                n.flags.remove(&id);
+                return Ok(());
+            }
             cb::id::NAMED_ENTITY_SPAWN => {
                 // Another player: a new object at the end of the lists, with its entity flags.
                 let p: cb::NamedEntitySpawn = raw.decode_as()?;
                 let id = p.entity_id;
+                n.map.remove(&id);
                 if !t.get(id).is_some_and(ghast_entity::Entity::is_player) {
                     return Ok(());
                 }

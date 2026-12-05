@@ -360,6 +360,45 @@ impl Fishing {
     }
 }
 
+/// Entity status 31 for bobber `e` (1.12.2+ `handleStatus` / `handleEntityEvent`: the server
+/// reeled in the entity the bobber hooked): when the bobber is hooked to our player (`me`, its
+/// entity data entry `hooked_index`: entity id + 1), the client pulls our player toward the
+/// bobber's owner (`pullHookedEntity` / `pullEntity`): a tenth of the way from the bobber to the
+/// owner, added to our velocity. The returned velocity change; `None` when nothing is pulled.
+///
+/// `owner`: the owner's position on the client (a player the tracker knows; the client makes
+/// no bobber for any other owner). `at`: the bobber's position, which the hooked bobber's own
+/// client tick has put at our feet raised by 0.8 of our height (the status comes in a tick
+/// after the hook).
+#[cfg_attr(
+    not(any(feature = "v1_12_2", feature = "v1_16_5", ghast_modern)),
+    allow(dead_code)
+)]
+#[cold]
+#[inline(never)]
+pub(crate) fn hooked_pull(
+    e: &ghast_entity::Entity,
+    hooked_index: u8,
+    me: i32,
+    owner: Option<[f64; 3]>,
+    at: [f64; 3],
+) -> Option<crate::common::Vec3> {
+    use ghast_entity::MetaValue as M;
+    let hooked = match e.metadata().get(hooked_index)? {
+        M::VarInt(h) | M::Int(h) => *h,
+        _ => return None,
+    };
+    if hooked == 0 || hooked - 1 != me {
+        return None;
+    }
+    let o = owner?;
+    Some(crate::common::Vec3::new(
+        (o[0] - at[0]) * 0.1,
+        (o[1] - at[1]) * 0.1,
+        (o[2] - at[2]) * 0.1,
+    ))
+}
+
 #[cfg_attr(not(any(feature = "v1_8", feature = "v1_12_2")), allow(dead_code))]
 fn dist_sq(a: [f64; 3], b: [f64; 3]) -> f64 {
     let (x, y, z) = (a[0] - b[0], a[1] - b[1], a[2] - b[2]);

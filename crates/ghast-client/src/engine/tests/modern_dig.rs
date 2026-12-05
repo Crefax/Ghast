@@ -47,6 +47,8 @@ fn cb_id(name: &str) -> i32 {
         "cooldown" => id::SET_COOLDOWN,
         "set_health" => id::UPDATE_HEALTH,
         "entity_event" => id::ENTITY_STATUS,
+        "player_info_update" => id::PLAYER_INFO,
+        "set_entity_data" => id::ENTITY_METADATA,
         other => panic!("clientbound {other}"),
     }
 }
@@ -105,6 +107,8 @@ struct Keys {
     drop: bool,
     /// Queued left presses (`clicks` events: [`TickContext::press`]).
     presses: u8,
+    /// The movement keys (`forward`, `sneak` in the record's keys).
+    controls: Controls,
 }
 
 impl Behavior for Keys {
@@ -122,6 +126,7 @@ impl Behavior for Keys {
             ctx.drop_held(false);
         }
         ctx.set_buttons(self.buttons);
+        ctx.set_controls(self.controls);
         for _ in 0..std::mem::take(&mut self.presses) {
             assert!(ctx.press(crate::hands::Button::Left));
         }
@@ -245,6 +250,18 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
             respawn_screen: true,
         }));
         e.sim.test_set_own_id(own_id);
+        // The server's instrument registry (the goat horn cases name its entries by id).
+        let mut reg = ghast_inventory::modern::HashRegistries::default();
+        reg.add(
+            "minecraft:instrument",
+            [
+                "admire", "call", "dream", "feel", "ponder", "seek", "sing", "yearn",
+            ]
+            .map(|n| format!("minecraft:{n}_goat_horn"))
+            .iter()
+            .map(String::as_str),
+        );
+        e.core.inv.set_registries_modern(reg);
         // Entity tracking: the attack cases' zombie is picked.
         e.sim.set_entities(Some(
             ghast_entity::Config::default()
@@ -322,6 +339,7 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
                 swap: false,
                 drop: false,
                 presses: 0,
+                controls: Controls::NONE,
             };
             for ev in input["events"].as_array().into_iter().flatten() {
                 match ev["type"].as_str().unwrap() {
@@ -344,6 +362,11 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
             b.buttons = Buttons {
                 left: has("attack"),
                 right: has("use"),
+            };
+            b.controls = Controls {
+                forward: has("forward"),
+                sneak: has("sneak"),
+                ..Controls::NONE
             };
             let look = (f32v(&input["yaw"]), f32v(&input["pitch"]));
             if aim {
@@ -445,6 +468,17 @@ fn cooldowns_match_the_oracle() {
     );
     assert!(s.failed.is_empty(), "{} failed: {first:#?}", s.failed.len());
     assert!(s.cases >= 12, "{} cases", s.cases);
+}
+
+/// A fishing hook of another player hooked to our player, entity event 31 (`fishing_pull.jsonl.gz`,
+/// oracle `FishingPull`): the client's pull toward the angler (standing, walking, sneaking, a hook
+/// on the angler itself).
+#[test]
+fn fishing_pull_matches_the_oracle() {
+    let s = replay("fishing_pull.jsonl.gz", 1, false);
+    let first: Vec<&String> = s.failed.iter().take(8).collect();
+    assert!(s.failed.is_empty(), "{} failed: {first:#?}", s.failed.len());
+    assert_eq!(s.cases, 4);
 }
 
 /// Every held-dig case of the version through the engine: 0 diffs.

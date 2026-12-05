@@ -406,6 +406,13 @@ impl Sim for Sim16 {
             .map(|s| s.block().name().ends_with("_sign"))
     }
 
+    fn entity_event(&mut self, entity_id: i32, status: i8) {
+        // FishingBobberEntity.handleStatus(31): a bobber on our player pulls it.
+        if status == 31 {
+            self.bobber_pull(entity_id);
+        }
+    }
+
     fn velocity(&mut self, v: Vec3, add: bool) {
         if let Some(r) = &mut self.rec {
             if add {

@@ -126,7 +126,7 @@ impl TickContext<'_> {
 
     /// Whether an attack on `entity` issued now with [`TickContext::attack`] would slow the bot
     /// (a press's attack runs in the key handling, where 1.9+ has counted one more tick of
-    /// attack strength): a hit the client counts as landed (another
+    /// attack strength: [`TickContext::press_slows`]): a hit the client counts as landed (another
     /// player, a boat, a minecart, an end crystal; never a mob, nor an entity it does not
     /// track) with knockback (the held item's Knockback level on 1.8 – 1.16.5, plus one for a
     /// sprint attack, which 1.9+ grants only above 0.9 attack strength). Such a hit multiplies
@@ -153,6 +153,42 @@ impl TickContext<'_> {
             sprinting,
             sprint_bonus(c, c.hands.ticks_since_swing),
         )
+    }
+
+    /// [`TickContext::attack_slows`] for one more queued left press
+    /// ([`TickContext::press`]) whose pick is `entity` ([`TickContext::press_preview`]): the
+    /// press attacks in this tick's key handling, after this tick's [`TickContext::attack`]
+    /// calls, the button's press edge and the presses queued before it (which attack the same
+    /// pick, each resetting the 1.9+ attack strength), with one more tick of attack strength
+    /// counted (none after a held-item change that resets it). `false` when the key handling
+    /// drops the press (a use in progress, the miss delay, an open screen or death).
+    #[must_use]
+    pub fn press_slows(&self, entity: i32) -> bool {
+        use super::items::{attack_hurts, attack_knockback, sprint_bonus};
+        use crate::sim::attack_knockback_applies as applies;
+        let c = &*self.core;
+        let taken = c.inv.gui_open() || c.dead || c.sign.is_some() || c.sleeping.is_some();
+        let Some((before, mut ticks)) = c.hands.press_preview_ticks(c.buttons.left, c.clicks)
+        else {
+            return false;
+        };
+        if taken || c.game_mode == GameMode::Spectator || !attack_hurts(self.world, entity) {
+            return false;
+        }
+        let knockback = attack_knockback(c);
+        let mut sprinting = self.world.sprinting();
+        for &(id, t) in &c.hands.attacks {
+            if attack_hurts(self.world, id) && applies(knockback, sprinting, sprint_bonus(c, t)) {
+                sprinting = false;
+            }
+        }
+        for _ in 0..before {
+            if applies(knockback, sprinting, sprint_bonus(c, ticks)) {
+                sprinting = false;
+            }
+            ticks = 0;
+        }
+        applies(knockback, sprinting, sprint_bonus(c, ticks))
     }
 
     /// Eye position of `pose` (standing or sneaking eye height of this version).

@@ -771,6 +771,17 @@ impl ClientVersion for Marker {
         // Every data-driven registry's names (click hashes of components that name entries).
         wire.hash_registries
             .add(&p.id, p.entries.iter().map(|e| &*e.key));
+        // The goat horns' cooldowns: each instrument's `use_duration` sent with its data.
+        if &*p.id == "minecraft:instrument" {
+            wire.hash_registries
+                .set_instrument_seconds(p.entries.iter().map(|e| {
+                    let tag = e.value.as_ref()?.parse().ok()??;
+                    match tag.as_compound()?.get("use_duration")? {
+                        ghast_protocol::nbt::Tag::Float(f) => Some(*f),
+                        _ => None,
+                    }
+                }));
+        }
     }
 
     fn write_configuration_acknowledged(enc: &mut FrameEncoder) -> Result<(), EncodeError> {

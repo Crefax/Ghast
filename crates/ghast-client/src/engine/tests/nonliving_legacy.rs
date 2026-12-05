@@ -43,6 +43,8 @@ pub(super) trait Fixture {
     const KINDS: usize;
     /// The spawn packet of a motionless snowball with entity id 50 at (4.5, 66, 4.5).
     fn snowball() -> RawPacket;
+    /// The living spawn packet of a motionless pig with entity id 50 at (10.5, 70, 10.5).
+    fn pig() -> RawPacket;
     /// The legacy join packet with our entity id `me` (the tracker learns it); `None`: the sim
     /// is told directly.
     fn login(me: i32) -> Option<RawPacket> {
@@ -114,6 +116,7 @@ impl Fixture for V18 {
                 id::ENTITY_DESTROY,
                 id::PLAYER_INFO,
                 id::NAMED_ENTITY_SPAWN,
+                id::COLLECT,
             ],
         )
     }
@@ -123,6 +126,16 @@ impl Fixture for V18 {
             false,
             true,
         )
+    }
+    fn pig() -> RawPacket {
+        // id, type 90, fixed-point x y z, yaw pitch head, zero motion, metadata end 0x7f
+        let mut b = Body::default().varint(50).bytes(&[90]);
+        for v in [10.5f64, 70.0, 10.5] {
+            b = b.bytes(&((v * 32.0) as i32).to_be_bytes());
+        }
+        b.bytes(&[0; 3 + 6])
+            .bytes(&[0x7f])
+            .raw(ghast_protocol::v1_8::play::clientbound::id::SPAWN_ENTITY_LIVING)
     }
     fn login(me: i32) -> Option<RawPacket> {
         // entity id, game mode, dimension, difficulty, max players, level type, reduced debug
@@ -177,6 +190,7 @@ impl Fixture for V112 {
                 id::ENTITY_DESTROY,
                 id::PLAYER_INFO,
                 id::NAMED_ENTITY_SPAWN,
+                id::COLLECT,
             ],
         )
     }
@@ -186,6 +200,16 @@ impl Fixture for V112 {
             true,
             false,
         )
+    }
+    fn pig() -> RawPacket {
+        // id, uuid, type 90, x y z, yaw pitch head, zero motion, metadata end 0xff
+        let mut b = Body::default().varint(50).bytes(&[7; 16]).varint(90);
+        for v in [10.5f64, 70.0, 10.5] {
+            b = b.bytes(&v.to_be_bytes());
+        }
+        b.bytes(&[0; 3 + 6])
+            .bytes(&[0xff])
+            .raw(ghast_protocol::v1_12_2::play::clientbound::id::SPAWN_ENTITY_LIVING)
     }
     fn login(me: i32) -> Option<RawPacket> {
         // entity id, game mode, dimension (int), difficulty, max players, level type, reduced
@@ -255,6 +279,51 @@ fn only_with_the_interest<F: Fixture>() {
     assert!(p[1] < 66.0 && p[0] == 4.5 && p[2] == 4.5, "{p:?}");
 }
 
+/// A simulated entity whose id comes back as another kind before the next client tick (a
+/// living spawn: a proxy's server switch, a reused id) leaves no simulation state behind: the
+/// pig stays where its spawn put it instead of flying on as the snowball.
+fn reused_id_drops_the_old_state<F: Fixture>() {
+    let mut e = Engine::new(opts(F::GAME), F::sim());
+    e.sim.set_entities(crate::client::entity_config(
+        crate::Interests::ENTITY_TRACKING | crate::Interests::ENTITY_PHYSICS,
+        F::GAME.caps(),
+    ));
+    e.sim.set_entity_physics(true);
+    e.sim.world_packet(&F::chunk(0, 0)).unwrap();
+    e.sim.world_packet(&F::snowball()).unwrap();
+    let mut pose = e.core.pose;
+    for _ in 0..3 {
+        e.sim.tick_entities(&mut pose);
+    }
+    assert!(e.sim.entities().unwrap().get(50).unwrap().position()[1] < 66.0);
+    e.sim.world_packet(&F::pig()).unwrap();
+    for _ in 0..3 {
+        e.sim.tick_entities(&mut pose);
+    }
+    let pig = e.sim.entities().unwrap().get(50).unwrap();
+    assert!(
+        !pig.is_player() && pig.velocity() == [0.0; 3],
+        "{:?}",
+        pig.velocity()
+    );
+    assert_eq!(pig.position(), [10.5, 70.0, 10.5]);
+}
+
+#[test]
+fn reused_id_drops_the_old_state_1_16_5() {
+    reused_id_drops_the_old_state::<V116>();
+}
+
+#[test]
+fn reused_id_drops_the_old_state_1_12_2() {
+    reused_id_drops_the_old_state::<V112>();
+}
+
+#[test]
+fn reused_id_drops_the_old_state_1_8_9() {
+    reused_id_drops_the_old_state::<V18>();
+}
+
 pub(super) struct V116;
 
 impl Fixture for V116 {
@@ -277,6 +346,23 @@ impl Fixture for V116 {
         }
         b.bytes(&[0; 2 + 4 + 6])
             .raw(ghast_protocol::v1_16_5::play::clientbound::id::SPAWN_ENTITY)
+    }
+    fn pig() -> RawPacket {
+        let ty = ghast_data::v1_16_5::entities()
+            .iter()
+            .find(|e| e.name == "pig")
+            .unwrap()
+            .id;
+        // id, uuid, type, x y z, yaw pitch head, zero motion
+        let mut b = Body::default()
+            .varint(50)
+            .bytes(&[7; 16])
+            .varint(i32::from(ty));
+        for v in [10.5f64, 70.0, 10.5] {
+            b = b.bytes(&v.to_be_bytes());
+        }
+        b.bytes(&[0; 3 + 6])
+            .raw(ghast_protocol::v1_16_5::play::clientbound::id::SPAWN_ENTITY_LIVING)
     }
     fn sim() -> Self::S {
         crate::sim::Sim16::new()
@@ -306,12 +392,13 @@ impl Fixture for V116 {
                 id::ENTITY_DESTROY,
                 id::PLAYER_INFO,
                 id::NAMED_ENTITY_SPAWN,
+                id::COLLECT,
             ],
         )
     }
 }
 
-fn legacy_id(name: &str, ids: [i32; 12]) -> i32 {
+fn legacy_id(name: &str, ids: [i32; 13]) -> i32 {
     let i = match name {
         "spawn_entity" => 0,
         "spawn_entity_experience_orb" => 1,
@@ -325,6 +412,7 @@ fn legacy_id(name: &str, ids: [i32; 12]) -> i32 {
         "entity_destroy" => 9,
         "player_info" => 10,
         "named_entity_spawn" => 11,
+        "collect" => 12,
         n => panic!("unknown packet {n}"),
     };
     ids[i]
@@ -386,6 +474,11 @@ fn compare<S: Sim>(e: &Engine<S>, rec: &Value, at: &str) -> usize {
             w["ground"].as_bool().unwrap(),
             "{at}: {ty} {id} ground"
         );
+        // Pickup cases: an item's stack size.
+        if let Some(n) = w["count"].as_i64() {
+            let got = x.item().map_or(0, |i| i64::from(i.count));
+            assert_eq!(got, n, "{at}: item {id} count");
+        }
     }
     want.len()
 }
@@ -403,10 +496,12 @@ fn replay<F: Fixture>() {
     });
     let t = replay_file::<F>(&path);
     eprintln!(
-        "{} non-living physics: {} cases ({} with orbs around players), {} ticks, {} entity states identical, kinds {:?}",
+        "{} non-living physics: {} cases ({} with orbs around players, {} with {} pickups), {} ticks, {} entity states identical, kinds {:?}",
         F::GOLDEN,
         t.cases,
         t.orb_cases,
+        t.pickup_cases,
+        t.pickups,
         t.ticks,
         t.compared,
         t.kinds
@@ -418,6 +513,12 @@ fn replay<F: Fixture>() {
         t.orb_cases,
         t.ticks,
         t.compared
+    );
+    assert!(
+        t.pickup_cases >= 3 && t.pickups >= 30,
+        "{} {}",
+        t.pickup_cases,
+        t.pickups
     );
     assert!(t.kinds.len() >= F::KINDS, "{:?}", t.kinds);
 }
@@ -443,14 +544,18 @@ fn replay_cache<F: Fixture>() {
         let t = replay_file::<F>(f.to_str().unwrap());
         all.cases += t.cases;
         all.orb_cases += t.orb_cases;
+        all.pickup_cases += t.pickup_cases;
+        all.pickups += t.pickups;
         all.ticks += t.ticks;
         all.compared += t.compared;
     }
     eprintln!(
-        "{} non-living cache: {} cases ({} with orbs around players), {} ticks, {} entity states identical",
+        "{} non-living cache: {} cases ({} with orbs around players, {} with {} pickups), {} ticks, {} entity states identical",
         F::GOLDEN,
         all.cases,
         all.orb_cases,
+        all.pickup_cases,
+        all.pickups,
         all.ticks,
         all.compared
     );
@@ -461,6 +566,9 @@ fn replay_cache<F: Fixture>() {
 struct Totals {
     cases: usize,
     orb_cases: usize,
+    /// Cases with collect packets, and how many those were.
+    pickup_cases: usize,
+    pickups: usize,
     ticks: usize,
     compared: usize,
     kinds: std::collections::BTreeSet<String>,
@@ -482,10 +590,16 @@ fn replay_file<F: Fixture>(path: &str) -> Totals {
         let name = sc["name"].as_str().unwrap().to_owned();
         let me = sc["tracking"]["player_id"].as_i64().unwrap() as i32;
         let mut e = Engine::new(opts(F::GAME), F::sim());
-        e.sim.set_entities(crate::client::entity_config(
-            crate::Interests::ENTITY_TRACKING | crate::Interests::ENTITY_PHYSICS,
-            F::GAME.caps(),
-        ));
+        // Pickup cases compare item counts: with entity metadata (1.8 / 1.12 keep an item's
+        // stack only then).
+        let pickup = sc["tracking"]["pickup"].as_bool() == Some(true);
+        let mut interests = crate::Interests::ENTITY_TRACKING | crate::Interests::ENTITY_PHYSICS;
+        if pickup {
+            t.pickup_cases += 1;
+            interests |= crate::Interests::ENTITIES;
+        }
+        e.sim
+            .set_entities(crate::client::entity_config(interests, F::GAME.caps()));
         e.sim.set_entity_physics(true);
         e.sim.test_set_own_id(me);
         if let Some(login) = F::login(me) {
@@ -521,6 +635,9 @@ fn replay_file<F: Fixture>(path: &str) -> Totals {
         while let Some(rec) = lines.next_if(|l| l["type"] == "tick") {
             let k = rec["tick"].as_i64().unwrap();
             for p in rec["packets"].as_array().unwrap() {
+                if p[0] == "collect" {
+                    t.pickups += 1;
+                }
                 let raw = RawPacket {
                     id: F::packet_id(p[0].as_str().unwrap()),
                     body: unhex(p[1].as_str().unwrap()),

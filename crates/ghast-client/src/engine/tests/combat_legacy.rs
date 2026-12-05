@@ -290,7 +290,9 @@ where
             .iter()
             .any(|k| name.starts_with("mob_") && name.ends_with(k))
             // A shulker's attached block.
-            || name.contains("_shulker_");
+            || name.contains("_shulker_")
+            // A bobber's hooked entity (the pull of entity status 31 reads it).
+            || name.starts_with("pull_");
         let filter = filter_of::<V, S>(&mut e, state);
         let mode = game_mode(&sc["setup"]);
         if mode != GameMode::Survival {
@@ -451,6 +453,17 @@ where
     sum
 }
 
+/// A fishing bobber (1.12.2 object 90, 1.16.5 `fishing_bobber`).
+fn fishing_bobber(ty: ghast_entity::EntityType) -> bool {
+    match ty {
+        ghast_entity::EntityType::LegacyObject(90) => true,
+        ghast_entity::EntityType::Registry(_) => {
+            ghast_entity::v1_16_5::info(ty).is_some_and(|i| i.name == "fishing_bobber")
+        }
+        _ => false,
+    }
+}
+
 /// The first entity whose drawn position differs from the oracle's (removed ones skipped).
 fn entities_differ<S: Sim>(e: &Engine<S>, rec: &Value) -> Option<String> {
     let list = rec["combat"]["entities"].as_array()?;
@@ -466,6 +479,9 @@ fn entities_differ<S: Sim>(e: &Engine<S>, rec: &Value) -> Option<String> {
         let id = x[0].as_i64().unwrap() as i32;
         let want = [f64v(&x[1]), f64v(&x[2]), f64v(&x[3])];
         match view.and_then(|v| v.get(id)) {
+            // A fishing bobber's client copy follows what it hooked on its own client tick
+            // (the non-living entity physics, not on here): its drawn position is the server's.
+            Some(en) if fishing_bobber(en.entity_type()) => {}
             Some(en) => {
                 let got = en.drawn_position();
                 if got.map(f64::to_bits) != want.map(f64::to_bits) {
@@ -969,6 +985,14 @@ mod v1_12 {
     fn cooldowns_match_the_oracle_1_12_2() {
         check("1.12.2 cooldowns", &run("cooldowns.jsonl.gz"), 10);
     }
+
+    /// A bobber hooked to our player, reeled in (entity status 31): the client's pull toward
+    /// the angler (`fishing_pull.jsonl.gz`: standing, walking, sneaking, a bobber on another
+    /// entity).
+    #[test]
+    fn fishing_pull_matches_the_oracle_1_12_2() {
+        check("1.12.2 fishing pull", &run("fishing_pull.jsonl.gz"), 4);
+    }
 }
 
 mod v1_16_5 {
@@ -1099,5 +1123,13 @@ mod v1_16_5 {
     #[test]
     fn cooldowns_match_the_oracle_1_16_5() {
         check("1.16.5 cooldowns", &run("cooldowns.jsonl.gz"), 10);
+    }
+
+    /// A bobber hooked to our player, reeled in (entity status 31): the client's pull toward
+    /// the angler (`fishing_pull.jsonl.gz`: standing, walking, sneaking with the crouching
+    /// box, a bobber on another entity).
+    #[test]
+    fn fishing_pull_matches_the_oracle_1_16_5() {
+        check("1.16.5 fishing pull", &run("fishing_pull.jsonl.gz"), 4);
     }
 }

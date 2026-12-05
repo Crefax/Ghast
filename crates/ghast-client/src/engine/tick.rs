@@ -505,9 +505,17 @@ impl<S: Sim> Engine<S> {
                 released: c.hands.released_use(),
                 controls,
                 look: (c.pose.yaw, c.pose.pitch),
+                creative: c.game_mode == GameMode::Creative,
             };
             if !self.sim.pre_tick(&c.inv, &pre) {
                 c.hands.stop_using();
+            }
+            // 26.x: a release whose `releaseUsing` succeeded starts the stack's `use_cooldown`
+            if pre.released.is_some()
+                && c.opts.caps.item_cooldowns == crate::version::ItemCooldownRules::Groups
+                && self.sim.release_succeeded()
+            {
+                release_cooldown(c);
             }
         }
         let using = c.hands.using_item();
