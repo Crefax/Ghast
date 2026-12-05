@@ -74,9 +74,13 @@ fn check(t: &Tracker, tick: &Value, label: &str) -> usize {
         .map(|e| e["id"].as_i64().unwrap() as i32)
         .collect();
     assert_eq!(ids, want_ids, "{label}: entity ids");
+    // The box dump has no riders: its tick order must be equal (not counted in the ratchet).
+    let boxes = want.iter().any(|w| w.get("pick_radius").is_some());
     if let Some(order) = tick.get("tick_order").and_then(Value::as_array) {
         let want: Vec<i32> = order.iter().map(|v| v.as_i64().unwrap() as i32).collect();
-        if t.tick_order() != want {
+        if boxes {
+            assert_eq!(t.tick_order(), want, "{label}: tick order");
+        } else if t.tick_order() != want {
             ORDER_MISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             if std::env::var("ORDER_DEBUG").is_ok() {
                 eprintln!(
@@ -85,7 +89,9 @@ fn check(t: &Tracker, tick: &Value, label: &str) -> usize {
                 );
             }
         }
-        ORDER_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        if !boxes {
+            ORDER_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        }
     }
     for (e, w) in got.iter().zip(want) {
         let l = format!("{label} entity {} {}", e.id(), w["type"].as_str().unwrap());
@@ -164,6 +170,13 @@ fn check(t: &Tracker, tick: &Value, label: &str) -> usize {
             "{l}: ticking"
         );
         let wb: Vec<u64> = w["box"].as_array().unwrap().iter().map(h64).collect();
+        // The box dump (`entity_boxes`): every type has its box, and the pick radius is recorded.
+        if let Some(r) = w.get("pick_radius") {
+            let p = ver::pick_radius(e);
+            assert_eq!(p.to_bits(), h32(r), "{l}: pick radius {p}");
+            assert!(e.bounding_box().is_some(), "{l}: no box");
+            fields += 1;
+        }
         match e.bounding_box() {
             Some(b) => assert_eq!(b.map(f64::to_bits).to_vec(), wb, "{l}: box {b:?}"),
             None => assert!(
@@ -324,6 +337,21 @@ fn replay(path: &PathBuf) -> (usize, usize, usize) {
         );
     }
     (ticks, packets, fields)
+}
+
+/// The types whose box is not the centred dimensions box (item frames, paintings, leash knots,
+/// shulkers, interactions, wind charges), oracle `EntityBoxDump`: positions, boxes and pick
+/// radii bit for bit, with metadata tracking on and off.
+#[test]
+fn entity_boxes_match_the_real_client() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join(GOLDEN.replace("entity_tracking", "entity_boxes"));
+    let (ticks, packets, fields) = replay(&path);
+    eprintln!(
+        "{}: {ticks} ticks, {packets} packets, {fields} fields equal",
+        path.display()
+    );
+    assert!(ticks > 100);
 }
 
 #[test]

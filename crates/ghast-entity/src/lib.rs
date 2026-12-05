@@ -58,6 +58,8 @@ mod entity;
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 mod hanging;
 #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+mod modern_boxes;
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
 mod modern_state;
 mod store;
 #[cfg(feature = "v1_12")]

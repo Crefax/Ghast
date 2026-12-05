@@ -333,7 +333,10 @@ impl Tracker {
                 let dir = r.read_u8()?;
                 let mut e = Entity::new(eid, EntityType::Painting);
                 e.data = i32::from(dir) | i32::from(crate::hanging::motive_1_8(title)) << 8;
-                // Where it hangs (the position packets of a painting carry no position).
+                // `setDirection`: turned to the facing; its tracked position stays at the origin
+                // (the spawn handler never sets it).
+                e.yaw = f32::from(dir % 4) * 90.0;
+                // Where it hangs.
                 e.pos = crate::hanging::attach_1_8(&e, [p.x, p.y, p.z], e.data).unwrap_or([
                     f64::from(p.x),
                     f64::from(p.y),
@@ -526,10 +529,23 @@ fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bool) -> R<bo
         (e.traced[1] as i32).wrapping_add(i32::from(d[1])),
         (e.traced[2] as i32).wrapping_add(i32::from(d[2])),
     ];
-    set_fixed(e, f);
-    if let Some((y, p)) = rot {
-        e.yaw = angle(y);
-        e.pitch = angle(p);
+    if crate::hanging::is_hanging(e) {
+        // Paintings, item frames, knots move from the tracked position (look-only and bare
+        // packets too); a painting never turns.
+        e.traced = f.map(i64::from);
+        crate::hanging::tracked_move(e, f.map(|c| f64::from(c) / 32.0));
+        if let Some((y, p)) = rot
+            && !crate::hanging::is_painting(e)
+        {
+            e.yaw = angle(y);
+            e.pitch = angle(p);
+        }
+    } else {
+        set_fixed(e, f);
+        if let Some((y, p)) = rot {
+            e.yaw = angle(y);
+            e.pitch = angle(p);
+        }
     }
     e.on_ground = on_ground;
     let d = crate::drawn::relative(e, rot.is_some(), now);
@@ -550,9 +566,30 @@ fn teleport(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     let Some(e) = s.map.get_mut(&eid) else {
         return Ok(false);
     };
-    set_fixed(e, p);
-    e.yaw = angle(y);
-    e.pitch = angle(pi);
+    if crate::hanging::is_hanging(e) {
+        // `onEntityPosition`: within 1/32 (y 1/64) of the client's position it moves to where
+        // it stands (a painting: onto its block's corner).
+        e.traced = p.map(i64::from);
+        let t = p.map(|c| f64::from(c) / 32.0);
+        let far = |a: f64, t: f64| a.partial_cmp(&t).is_some_and(|o| o.is_ge());
+        let to = if far((e.pos[0] - t[0]).abs(), 0.031_25)
+            || far((e.pos[1] - t[1]).abs(), 0.015_625)
+            || far((e.pos[2] - t[2]).abs(), 0.031_25)
+        {
+            t
+        } else {
+            e.pos
+        };
+        crate::hanging::tracked_move(e, to);
+        if !crate::hanging::is_painting(e) {
+            e.yaw = angle(y);
+            e.pitch = angle(pi);
+        }
+    } else {
+        set_fixed(e, p);
+        e.yaw = angle(y);
+        e.pitch = angle(pi);
+    }
     e.on_ground = on_ground;
     let d = crate::drawn::teleport(e, now);
     s.lerp_changed(d);

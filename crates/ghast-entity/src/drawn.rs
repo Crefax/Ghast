@@ -11,8 +11,9 @@
 //!   rotation as the target rotation). A teleport to within 1/32 (y: 1/64) of the drawn position
 //!   freezes it there (1.8: 3 steps towards the drawn position, 1.12: 0 steps). Spawns place the
 //!   entity at once. Both versions tick every entity of the client world every tick (their
-//!   client chunk check passes for any column). A 1.12 shulker sits on its block (the server's
-//!   position snapped to the block centre).
+//!   client chunk check passes for any column). A 1.12 shulker ignores position packets and sits
+//!   on the attached block of its entity data, its box stretched by the lid's opening
+//!   ([`Shulker12`]).
 //! * **1.16.5** keeps its own client view (`client16`); the drawn position and box are copied
 //!   from it.
 //! * **26.x** entities *are* the drawn state ([`crate::Entity::position`]); only the clocks live
@@ -32,7 +33,9 @@ pub(crate) enum Lerp {
     Player,
     /// `LivingEntity` (yaw wrapped with `MathHelper.wrapDegrees`).
     Living,
-    /// 1.12 shulker: the server position's block centre, set by its tick.
+    /// 1.12 shulker: position and look packets do nothing; attached-block entity data puts it
+    /// on the block, and its tick keeps it there with the box the lid's opening stretches
+    /// ([`Shulker12`]).
     Shulker,
     /// 1.8 boat (`BoatEntity` of another entity, its "empty" flag set): a position packet
     /// interpolates over 3 + 5 steps and restores the server's velocity; between packets it
@@ -108,6 +111,106 @@ pub(crate) struct Client {
     /// position packet).
     pub(crate) vel: [f64; 3],
     pub(crate) server_vel: [f64; 3],
+    /// 1.12 shulker: its client state (`None` for everything else).
+    pub(crate) shulker: Option<Box<Shulker12>>,
+}
+
+/// The 1.12 client's own shulker state (`ShulkerEntity`): the entity data its tick reads and
+/// the lid's opening it animates.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(crate) struct Shulker12 {
+    /// The attached block (entity data 13).
+    pub(crate) attached: Option<[i32; 3]>,
+    /// The attached face (`Direction` id, entity data 12).
+    pub(crate) face: u8,
+    /// The peek amount (entity data 14).
+    pub(crate) peek: i8,
+    /// `field_14768`: the lid's opening, 0.05 a tick towards `peek / 100`.
+    pub(crate) open: f32,
+    /// Nothing for its tick to change (the opening reached the peek, the shulker sits on its
+    /// block with its box).
+    pub(crate) settled: bool,
+}
+
+/// 1.12 shulker entity data entries in packet order (`onTrackedDataSet`): the face (12), the
+/// attached block (13: a block puts the shulker on it at once, its box stays until the next
+/// tick) and the peek (14). Returns the change of the store's busy count.
+pub(crate) fn shulker_data(e: &mut Entity, entries: &[(u8, crate::entity::MetaValue)]) -> i32 {
+    use crate::entity::MetaValue;
+    let held = e.drawn_bounding_box();
+    let Some(c) = e.client.as_deref_mut() else {
+        return 0;
+    };
+    let idle = !c.busy();
+    let Some(s) = c.shulker.as_mut() else {
+        return 0;
+    };
+    let mut on = None;
+    for (i, v) in entries {
+        match (*i, v) {
+            (12, MetaValue::Direction(f)) => s.face = (*f).clamp(0, 5) as u8,
+            (13, MetaValue::OptBlockPos(p)) => {
+                s.attached = *p;
+                if p.is_some() {
+                    on = *p;
+                }
+            }
+            (14, MetaValue::Byte(b)) => s.peek = *b,
+            _ => continue,
+        }
+        s.settled = false;
+    }
+    if let Some(b) = on {
+        c.bb = held;
+        c.pos = [
+            f64::from(b[0]) + 0.5,
+            f64::from(b[1]),
+            f64::from(b[2]) + 0.5,
+        ];
+    }
+    c.lerp_delta(idle)
+}
+
+impl Shulker12 {
+    /// One `ShulkerEntity.tick` on the client at drawn position `pos`: the opening moves, then
+    /// on an attached block the position and the box (`None`: no block, nothing moves).
+    fn tick(&mut self) -> Option<([f64; 3], [f64; 6])> {
+        let g = f32::from(self.peek) * 0.01;
+        // MathHelper.clamp(float): below the minimum gives the minimum, then the maximum.
+        let clamp = |v: f32, lo: f32, hi: f32| {
+            if v < lo {
+                lo
+            } else if v > hi {
+                hi
+            } else {
+                v
+            }
+        };
+        if self.open > g {
+            self.open = clamp(self.open - 0.05, g, 1.0);
+        } else if self.open < g {
+            self.open = clamp(self.open + 0.05, 0.0, g);
+        }
+        self.settled = self.open == g;
+        let b = self.attached?;
+        let (x, y, z) = (
+            f64::from(b[0]) + 0.5,
+            f64::from(b[1]),
+            f64::from(b[2]) + 0.5,
+        );
+        let d = 0.5 - f64::from(table_sin((0.5 + self.open) * std::f32::consts::PI)) * 0.5;
+        let mut bb = [x - 0.5, y, z - 0.5, x + 0.5, y + 1.0, z + 0.5];
+        // The box grows away from the attached face (down, up, north, south, west, east).
+        match self.face {
+            0 => bb[4] += d,
+            1 => bb[1] -= d,
+            2 => bb[5] += d,
+            3 => bb[2] -= d,
+            4 => bb[3] += d,
+            _ => bb[0] -= d,
+        }
+        Some(([x, y, z], bb))
+    }
 }
 
 /// The legacy (1.8 / 1.12) interpolation kind of `e` ([`Lerp::Fixed`]: drawn at the server
@@ -164,6 +267,8 @@ impl Client {
             order_pending: false,
             vel: [0.0; 3],
             server_vel: [0.0; 3],
+            // Its first tick turns it (busy until then).
+            shulker: (lerp == Lerp::Shulker).then(Box::<Shulker12>::default),
         }
     }
 
@@ -200,7 +305,10 @@ impl Client {
     /// The next client tick has work: interpolation steps, or a section check.
     #[inline]
     pub(crate) fn busy(&self) -> bool {
-        self.steps > 0 || self.order_pending || self.drifts()
+        self.steps > 0
+            || self.order_pending
+            || self.drifts()
+            || self.shulker.as_ref().is_some_and(|s| !s.settled)
     }
 
     /// The pick's order key: chunk x, chunk z, the section list (`chunkY` clamped to 0 … 15)
@@ -317,11 +425,13 @@ impl Client {
                 self.rot = [yaw % 360.0, pitch % 360.0];
                 self.steps == 0
             }
-            Lerp::Shulker if self.steps > 0 => {
-                let [x, y, z] = self.to;
-                self.pos = [x.floor() + 0.5, y.floor(), z.floor() + 0.5];
-                self.bb = None;
-                self.steps = 0;
+            Lerp::Shulker => {
+                if let Some((p, bb)) = self.shulker.as_mut().and_then(|s| s.tick()) {
+                    self.pos = p;
+                    self.bb = Some(bb);
+                }
+                // `tickMovement` turns it to 180 every tick.
+                self.rot[0] = 180.0;
                 true
             }
             _ => false,
@@ -396,9 +506,11 @@ impl Client {
         self.ground = Some(on_ground);
         self.in_web = in_web;
         self.order_pending = true;
-        if self.lerp == Lerp::Shulker && sits_back {
-            // Its next tick puts it back on its block (the server's position's block centre).
-            self.steps = 1;
+        if let Some(s) = self.shulker.as_mut()
+            && sits_back
+        {
+            // Its next tick puts it back on its attached block.
+            s.settled = false;
         }
         self.lerp_delta(idle)
     }
@@ -508,7 +620,7 @@ pub(crate) fn wrap_degrees_f32(d: f32) -> f32 {
 }
 
 /// MathHelper's table sine of a float angle (65536 entries, `i * 2 PI / 65536`).
-fn table_sin(a: f32) -> f32 {
+pub(crate) fn table_sin(a: f32) -> f32 {
     SIN_TABLE[((a * 10430.378) as i32 & 0xFFFF) as usize]
 }
 
@@ -562,9 +674,8 @@ pub(crate) fn relative(e: &mut Entity, rotated: bool, now: u64) -> i32 {
             let rot = if rotated { rot } else { c.rot };
             c.track(pos, rot, 3);
         }
-        // The shulker's next tick snaps it onto the new position's block.
-        Lerp::Shulker => c.steps = 1,
-        Lerp::External => {}
+        // `ShulkerEntity.updateTrackedPositionAndAngles` does nothing.
+        Lerp::Shulker | Lerp::External => {}
         Lerp::Fixed => c.fixed_move(pos, rot),
         Lerp::Boat | Lerp::Minecart | Lerp::Boat12 => {
             let rot = if rotated { rot } else { c.rot };
@@ -592,10 +703,7 @@ pub(crate) fn teleport(e: &mut Entity, now: u64) -> i32 {
     c.ground = None;
     match c.lerp {
         Lerp::Player | Lerp::Living => {}
-        Lerp::Shulker => {
-            c.steps = 1;
-            return c.lerp_delta(idle);
-        }
+        Lerp::Shulker => return c.lerp_delta(idle),
         Lerp::External => return 0,
         Lerp::Fixed => {
             c.fixed_move(pos, rot);

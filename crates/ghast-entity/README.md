@@ -113,7 +113,31 @@ variants come from metadata:
 
 Variants vanilla applies on the next client tick are applied immediately, and the old-min-corner
 quirk after a resize is not modelled. Hanging entities (paintings, item frames, leash knots) have
-no box here: vanilla builds it from facing and motive. Variants need `Config::metadata`.
+no dimensions: their box comes from the block they hang on, the facing and the motive (below).
+Variants need `Config::metadata`.
+
+**Types with their own box (legacy).** Paintings, item frames and leash knots hang where the
+client puts them and `Entity::bounding_box` / `drawn_bounding_box` build their box as the client
+does; 1.12.2 / 1.16.5 shulkers get theirs from the client view (position packets ignored,
+attached-block entity data puts them on the block, their tick keeps them there with the box
+stretched away from the attached face by the lid's opening, which the client animates 0.05 per
+tick towards the peek amount; 1.12.2 also turns them to yaw 180 every tick). Proven against the
+real client (`entity_boxes.jsonl.gz`: drawn position, rotation, box and targeting margin) on
+1.8.9, 1.12.2 and 1.16.5. A position packet moves a hanging entity by its tracked position
+(`hanging::tracked_move`): a frame onto that position's block, a knot into its centre (keeping
+its spawn box: only its constructor builds one), a painting by the floored distance from its
+position to the tracked one, which starts at the origin (the painting spawn never sets it). On
+1.12.2 every relative move, look and bare `entity` packet re-hangs it from the tracked position;
+a teleport within 1/32 of its position leaves it. 1.8.9 puts the entity at the tracked position
+itself and keeps its box; only a new block re-hangs a frame or painting (a painting first moves
+onto its block's corner), a knot never re-hangs. Not modelled on 1.8.9: such a packet also pushes
+the entity up out of the blocks its box (grown 1/32 on x and z) meets, which needs the world (a
+1.8 server sends hanging entities hardly any position packets). Paintings never turn after the
+spawn. With the
+client view on, the 1.12.2 tracker reads shulker entity data even without `Config::metadata`, and
+the 1.16.5 tracker keeps an item frame's item (`v1_16_5::item`; a right click with an empty hand
+reads it). A knot's spawn block lives in the entity's
+rarely-set links block, allocated only when a packet moves the knot to another block.
 
 ## 26.1: positions as the client holds them, proven against the real client
 
@@ -176,9 +200,27 @@ Not modelled on 26.1: client-side physics of non-interpolated entities between p
 projectiles and experience orbs move on their own), passenger positions (placed on the vehicle
 every tick), controlled vehicles other than boats, body / head turning of camels, creakings,
 happy ghasts, phantoms, shulkers, armadillos (own body controls) and players' body yaw,
-velocity decay (`velocity()` is the last value sent), boxes of hanging entities, shulkers,
-interactions and wind charges (`bounding_box()` is `None`), phantom size, pufferfish puff state,
-display interpolation durations. Equipment items carry id and count only (no components);
+velocity decay (`velocity()` is the last value sent), phantom size, pufferfish puff state,
+display interpolation durations, a riding shulker's attach face (vanilla turns it down at
+`startRiding`), the client's own reset of a moved shulker's peek entry in the metadata store
+(the box follows it).
+
+**Types with their own box (26.x).** Item frames, glow item frames, paintings, leash knots,
+shulkers, interaction entities and wind charges have no centred dimensions box; the tracker
+places them and `Entity::bounding_box` builds their box as the client does: hanging entities
+from the block they hang on (`floor` of the spawn / move position), the facing (spawn data, then
+the direction entry; it also turns the entity), a framed map (`map_id` component: 1 × 1 instead
+of 0.75 × 0.75) and the painting variant's size (the vanilla registry by id, or an inline
+variant; even sizes shift the box half a block left and up), with the position at the box centre
+(an item frame's packet base too); knots 0.375 above their block's bottom; shulkers snapped onto
+their block (unless riding), the box opened from the attach face by the peek amount the client
+animates 0.05 per tick and the scale (capped at 3, `Shulker.sanitizeScale`) of the last box
+rebuild; interactions from the width / height entries; wind charges lowered by 0.15. Pick radii
+come from the type facts (wind charges 1.0). Only these types run any of it (one flag test at a
+spawn, a move of a non-interpolated entity, a metadata packet and a tick). **Proof:**
+`tests/golden/26.{1,2,3}/entity_boxes.jsonl.gz` (oracle `EntityBoxDump`, 1440 ticks each),
+replayed by the `entity_boxes_match_the_real_client` tests with metadata on and off: positions,
+rotations, boxes, pick radii and tick order at 0 diffs. Equipment items carry id and count only (no components);
 item entity stacks keep their components (`v26_1::item_stack`).
 
 Not tracked yet by this crate (1.8 – 1.16): `update_attributes` (`ghast-client` reads the

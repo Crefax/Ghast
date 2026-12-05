@@ -301,6 +301,9 @@ pub(crate) struct Links {
     pub(crate) leash_holder: Option<i32>,
     pub(crate) passengers: Vec<i32>,
     pub(crate) effects: Vec<Effect>,
+    /// 1.16.5 leash knot moved by a position packet: the block it spawned on, whose box the
+    /// client keeps (only the knot's constructor builds one).
+    pub(crate) knot_block: Option<[i32; 3]>,
 }
 
 /// The protocol family an entity was tracked with (selects metadata indices and size rules).
@@ -510,6 +513,7 @@ impl Entity {
                 && l.profile_name.is_none()
                 && l.passengers.is_empty()
                 && l.effects.is_empty()
+                && l.knot_block.is_none()
         }) {
             self.links = None;
         }
@@ -788,9 +792,15 @@ impl Entity {
         Some([b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z])
     }
 
-    /// The box of a hanging entity (1.8 paintings, item frames, leash knots: from its facing).
+    /// The box of an entity without a centred dimensions box: 1.8 – 1.16 hanging entities
+    /// (paintings, item frames, leash knots: from the facing); 26.x also shulkers, interaction
+    /// entities and wind charges (`crate::modern_boxes`, at the entity's own position).
     #[inline]
     fn hanging_box(&self, p: [f64; 3]) -> Option<[f64; 6]> {
+        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        if let Some(k) = crate::modern_boxes::kind(self.m.td) {
+            return crate::modern_boxes::bounding_box(self, k);
+        }
         #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
         {
             crate::hanging::hanging_box(self, p)
@@ -827,6 +837,7 @@ impl Entity {
                         | crate::drawn::Lerp::Boat
                         | crate::drawn::Lerp::Minecart
                         | crate::drawn::Lerp::Boat12
+                        | crate::drawn::Lerp::Shulker
                 ) || (c.lerp == crate::drawn::Lerp::External && c.bb.is_some()) =>
             {
                 (c.rot[0], c.rot[1])

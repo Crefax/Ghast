@@ -69,6 +69,7 @@ pub const EVENT_IDS: &[i32] = &[id::ANIMATION];
 mod ty {
     pub const BOAT: u16 = 6;
     pub const ITEM: u16 = 37;
+    pub const ITEM_FRAME: u16 = 38;
 }
 
 /// 1.16.5 metadata indices.
@@ -594,6 +595,8 @@ impl Tracker {
                 e.velocity = v.map(|c| f64::from(c) / 8000.0);
                 // Item frames (38) and leash knots (40) hang on the block of the position.
                 if t == 38 || t == 40 {
+                    // Their tracked position is the packet's (a later move starts from there).
+                    e.traced = e.pos.map(|c| c.to_bits() as i64);
                     let b = e.pos.map(|c| c.floor() as i32);
                     e.pos = if t == 40 {
                         crate::hanging::knot_1_8(b)
@@ -622,7 +625,8 @@ impl Tracker {
                 e.uuid = uuid;
                 e.pos = pos;
                 e.yaw = angle(yaw);
-                e.pitch = angle(pitch);
+                // `updatePositionAndAngles` clamps the pitch to ±90.
+                e.pitch = angle(pitch).clamp(-90.0, 90.0);
                 e.head_yaw = angle(head);
                 e.velocity = v.map(|c| f64::from(f32::from(c) / 8000.0));
                 s.spawn(e);
@@ -647,6 +651,9 @@ impl Tracker {
                 let mut e = Entity::new(eid, EntityType::Registry(55));
                 e.uuid = uuid;
                 e.data = i32::from(dir) | i32::from(crate::hanging::motive_1_16(motive)) << 8;
+                // `setFacing`: turned to the facing; its tracked position stays at the origin
+                // (the spawn handler never sets it).
+                e.yaw = f32::from(dir % 4) * 90.0;
                 // Where it hangs (on the block, facing `dir`).
                 e.pos = crate::hanging::attach_1_8(&e, [p.x, p.y, p.z], e.data).unwrap_or([
                     f64::from(p.x),
@@ -707,8 +714,11 @@ impl Tracker {
                 let wanted = match s.map.get(&eid) {
                     None => false,
                     // Without metadata tracking, item entities still need their stack for
-                    // pickup counts.
-                    Some(e) => s.config.metadata || e.ty == EntityType::Registry(ty::ITEM),
+                    // pickup counts, item frames theirs for a right click (entry 7 too).
+                    Some(e) => {
+                        s.config.metadata
+                            || matches!(e.ty, EntityType::Registry(ty::ITEM | ty::ITEM_FRAME))
+                    }
                 };
                 // The client view reads the size, health and attachment entries.
                 let viewed = client.as_ref().is_some_and(|c| c.motion.contains_key(&eid));
@@ -834,7 +844,8 @@ pub fn health(e: &Entity) -> Option<f32> {
     e.metadata().float(meta::HEALTH)
 }
 
-/// 1.16.5 item of an item entity.
+/// 1.16.5 item of an item entity or of an item frame (kept for both without
+/// [`Config::metadata`]).
 #[must_use]
 pub fn item(e: &Entity) -> Option<&Item> {
     e.metadata().item(meta::ITEM).flatten()
@@ -991,6 +1002,17 @@ fn relative(
     let Some(e) = s.map.get_mut(&eid) else {
         return Ok(false);
     };
+    if crate::hanging::is_hanging(e) {
+        return Ok(hanging_moved(
+            s,
+            client,
+            eid,
+            pos.then_some(d),
+            None,
+            rot,
+            on_ground,
+        ));
+    }
     if pos {
         // `calculateDeltaPosition(getTrackedPosition())`; the entity moves to the new tracked
         // position (a client-simulated one keeps the tracked position apart from its own).
@@ -1026,6 +1048,50 @@ fn relative(
     Ok(true)
 }
 
+/// A position packet for a painting, item frame or leash knot: the tracked position moves (by
+/// the relative move `d`, or to the teleport's `to`), then the entity hangs where
+/// [`crate::hanging::tracked_move`] puts it; a look turns it (a painting never turns).
+#[cold]
+#[inline(never)]
+fn hanging_moved(
+    s: &mut Entities,
+    client: Option<&mut crate::client16::Client16>,
+    eid: i32,
+    d: Option<[i16; 3]>,
+    to: Option<[f64; 3]>,
+    rot: Option<(i8, i8)>,
+    on_ground: bool,
+) -> bool {
+    let Some(e) = s.map.get_mut(&eid) else {
+        return false;
+    };
+    let t = e.traced.map(|b| f64::from_bits(b as u64));
+    let t = match (d, to) {
+        (_, Some(p)) => Some(p),
+        (Some(d), None) => Some([axis(t[0], d[0]), axis(t[1], d[1]), axis(t[2], d[2])]),
+        (None, None) => None,
+    };
+    if let Some(t) = t {
+        e.traced = t.map(|c| c.to_bits() as i64);
+        crate::hanging::tracked_move(e, t);
+    }
+    if let Some((y, p)) = rot
+        && !crate::hanging::is_painting(e)
+    {
+        e.yaw = angle(y);
+        e.pitch = angle(p);
+    }
+    e.on_ground = on_ground;
+    if let Some(c) = client
+        && t.is_some()
+    {
+        // Not interpolated: its section is checked at its next tick.
+        c.moved(eid, e.pos, None);
+    }
+    s.event(Event::Moved(eid));
+    true
+}
+
 fn teleport(
     s: &mut Entities,
     client: Option<&mut crate::client16::Client16>,
@@ -1047,6 +1113,17 @@ fn teleport(
     let Some(e) = s.map.get_mut(&eid) else {
         return Ok(false);
     };
+    if crate::hanging::is_hanging(e) {
+        return Ok(hanging_moved(
+            s,
+            client,
+            eid,
+            None,
+            Some(p),
+            Some((y, pi)),
+            on_ground,
+        ));
+    }
     // Packet coordinates are set even for a vehicle the bot controls.
     e.pos = p;
     if e.bits & Entity::SIMULATED != 0 {

@@ -113,6 +113,32 @@ pub(super) fn snap_to(e: &mut Entity, p: [f64; 3], y: f32, x: f32) {
     set_xrot(e, x);
 }
 
+/// `setPos` of the types with their own box and placement (hanging entities, shulkers), after
+/// the raw position was written to `e.pos` (`old`: the position before; `None` through
+/// `snapTo`). Nothing for other types.
+#[inline]
+pub(super) fn special_set_pos(e: &mut Entity, old: Option<[f64; 3]>) {
+    if let Some(k) = crate::modern_boxes::kind(e.m.td)
+        && let Some(b) = crate::modern_boxes::set_pos(e, k, old)
+    {
+        set_base(e, b);
+    }
+}
+
+/// [`special_set_pos`] after a `snapTo` (`rot`: the rotation before it; `Painting.snapTo` only
+/// sets the position).
+#[inline]
+pub(super) fn special_snapped(e: &mut Entity, rot: (f32, f32)) {
+    if let Some(k) = crate::modern_boxes::kind(e.m.td) {
+        if k == crate::modern_boxes::Kind::Painting {
+            (e.yaw, e.pitch) = rot;
+        }
+        if let Some(b) = crate::modern_boxes::set_pos(e, k, None) {
+            set_base(e, b);
+        }
+    }
+}
+
 /// One step of a 26.3 position path: an absolute position and the ticks to reach it.
 pub(super) type PathStep = ([f64; 3], i32);
 
@@ -187,7 +213,11 @@ pub(super) fn move_or_interpolate(
         }
         None => {
             if let Some(p) = p {
+                let old = e.pos;
                 e.pos = p;
+                if m.td.is_some_and(|t| t.flags & type_flags::NO_BOX != 0) {
+                    special_set_pos(e, Some(old));
+                }
             }
             if let Some(y) = y {
                 set_yrot(e, y % 360.0);
@@ -558,11 +588,23 @@ pub(super) fn tick_entity(
         set_xrot(e, 0.0);
     }
     // refreshDirtyAttributes, at the end of LivingEntity.tick.
-    if e.m.flag(st::SCALE_DIRTY) {
+    let rescaled = e.m.flag(st::SCALE_DIRTY);
+    if rescaled {
         e.m.set_flag(st::SCALE_DIRTY, false);
         {
             let d = compute_dims(e);
             e.m.set_dims(d);
+        }
+    }
+    // Shulkers: the box follows the rescale and the lid's client-side opening.
+    if t.flags & type_flags::NO_BOX != 0
+        && let Some(k) = crate::modern_boxes::kind(Some(t))
+    {
+        if rescaled {
+            crate::modern_boxes::rescaled(e, k);
+        }
+        if k == crate::modern_boxes::Kind::Shulker && crate::modern_boxes::shulker_tick(e) {
+            settled = false;
         }
     }
     e.m.set_flag(st::SETTLED, settled);

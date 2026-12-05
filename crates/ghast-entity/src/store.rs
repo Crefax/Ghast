@@ -800,7 +800,10 @@ impl Entities {
         };
         if let Some(l) = lerp {
             self.order_seq = self.order_seq.wrapping_add(1);
-            e.client = Some(Box::new(Client::new(e, l, self.now, self.order_seq)));
+            let c = Client::new(e, l, self.now, self.order_seq);
+            // A 1.12 shulker starts busy (its first tick turns it).
+            self.lerping += u32::from(c.busy());
+            e.client = Some(Box::new(c));
         }
     }
 
@@ -954,14 +957,11 @@ impl Entities {
         let Some(e) = self.map.get_mut(&id) else {
             return false;
         };
-        // A 1.12 shulker's attached block (entity data 13).
-        let attached = matches!(
-            e.meta.get(13),
-            Some(crate::entity::MetaValue::OptBlockPos(Some(_)))
-        );
         let Some(c) = e.client.as_deref_mut() else {
             return false;
         };
+        // A 1.12 shulker on its attached block.
+        let attached = c.shulker.as_ref().is_some_and(|s| s.attached.is_some());
         if c.lerp == crate::drawn::Lerp::External {
             return false;
         }

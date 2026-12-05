@@ -64,6 +64,12 @@ pub(super) fn spawn(
     }
     let d = compute_dims(&e);
     e.m.set_dims(d);
+    // Hanging entities, shulkers, interactions, wind charges: their own box and placement.
+    if let Some(k) = crate::modern_boxes::kind(Some(td))
+        && let Some(b) = crate::modern_boxes::spawned(&mut e, k, data)
+    {
+        set_base(&mut e, b);
+    }
     // ClientLevel.addEntity: the old entity with this id goes first; then the entity lookup
     // refuses a UUID that another entity already has ("Duplicate entity UUID").
     let removed = s.remove(eid);
@@ -280,7 +286,9 @@ pub(super) fn sync(
         if ticking && !far {
             move_or_interpolate(e, &mut s.stepped, Some(p), &path, Some(y), Some(x));
         } else {
+            let rot = (e.yaw, e.pitch);
             snap_to(e, p, y, x);
+            special_snapped(e, rot);
         }
         e.on_ground = on_ground;
         stamp_move(e, now);
@@ -342,7 +350,9 @@ pub(super) fn teleport(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     // that case (and a jump over 64 blocks) sets the values directly.
     let far = dist_sqr(sp, p) > 4096.0;
     if far {
+        let old = e.pos;
         e.pos = p;
+        special_set_pos(e, Some(old));
         set_yrot(e, y);
         set_xrot(e, x);
     } else {

@@ -140,7 +140,8 @@ impl Tracker {
     pub fn new(config: Config) -> Self {
         let mut wanted = IdMask::default();
         wanted.add(CORE_IDS);
-        if config.metadata {
+        // The client view reads a shulker's entity data.
+        if config.metadata || config.client_motion {
             wanted.add(METADATA_IDS);
         }
         if config.equipment {
@@ -175,13 +176,18 @@ impl Tracker {
 
     /// Keeps what the vanilla client draws of the other entities from now on (off by default):
     /// [`Entity::drawn_position`] / [`Entity::drawn_bounding_box`] (the 3-step interpolation of
-    /// players, mobs and armor stands; shulkers on their block) and the clocks
+    /// players, mobs and armor stands; shulkers on their attached block, read from their entity
+    /// data even without [`Config::metadata`]) and the clocks
     /// [`Entity::position_tick`], [`Entity::spawn_tick`], [`Entity::last_hurt_tick`] and
     /// [`Entity::estimated_velocity`]. Call [`Tracker::tick_client`] once per client tick and
     /// [`Entities::set_tick`] for the clock. Turning it on draws every entity at its server
     /// position.
     pub fn track_client_motion(&mut self, on: bool) {
         self.store.set_client_motion(on);
+        if on {
+            // The view reads a shulker's entity data (the other entities' is skipped).
+            self.wanted.add(METADATA_IDS);
+        }
     }
 
     /// `true` while [`Tracker::track_client_motion`] is on.
@@ -386,6 +392,9 @@ impl Tracker {
                 let mut e = Entity::new(eid, EntityType::Painting);
                 e.uuid = uuid;
                 e.data = i32::from(dir) | i32::from(crate::hanging::motive_1_8(title)) << 8;
+                // `setDirection`: turned to the facing; its tracked position stays at the origin
+                // (the spawn handler never sets it).
+                e.yaw = f32::from(dir % 4) * 90.0;
                 // Where it hangs (on the block, facing `dir`).
                 e.pos = crate::hanging::attach_1_8(&e, [p.x, p.y, p.z], e.data).unwrap_or([
                     f64::from(p.x),
@@ -439,7 +448,14 @@ impl Tracker {
             }
             id::ENTITY_METADATA => {
                 let eid = r.read_varint()?;
-                if !s.map.contains_key(&eid) {
+                let Some(e) = s.map.get(&eid) else {
+                    return Ok(Applied::Ignored);
+                };
+                // The client view reads a shulker's attached block, face and peek (wanted for
+                // that even without `Config::metadata`).
+                let shulker = e.client.as_ref().is_some_and(|c| c.shulker.is_some());
+                let keep = s.config.metadata;
+                if !keep && !shulker {
                     return Ok(Applied::Ignored);
                 }
                 let mut scratch = std::mem::take(&mut s.scratch);
@@ -448,11 +464,17 @@ impl Tracker {
                 if res.is_ok()
                     && let Some(e) = s.map.get_mut(&eid)
                 {
-                    // Updates mostly overwrite: `set` keeps that path tight.
-                    for (i, v) in scratch.drain(..) {
-                        e.meta.set(i, v);
+                    if shulker {
+                        let d = crate::drawn::shulker_data(e, &scratch);
+                        s.lerp_changed(d);
                     }
-                    s.event(Event::Metadata(eid));
+                    if keep && let Some(e) = s.map.get_mut(&eid) {
+                        // Updates mostly overwrite: `set` keeps that path tight.
+                        for (i, v) in scratch.drain(..) {
+                            e.meta.set(i, v);
+                        }
+                        s.event(Event::Metadata(eid));
+                    }
                 }
                 s.scratch = scratch;
                 res?;
@@ -634,10 +656,23 @@ fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bool, carrot:
     if ctl {
         return Ok(false);
     }
-    e.pos = e.traced.map(|t| t as f64 / 4096.0);
-    if let Some((y, p)) = rot {
-        e.yaw = angle(y);
-        e.pitch = angle(p);
+    let t = e.traced.map(|t| t as f64 / 4096.0);
+    if crate::hanging::is_hanging(e) {
+        // Paintings, item frames, knots hang from the tracked position (look-only and bare
+        // packets too); a painting never turns.
+        crate::hanging::tracked_move(e, t);
+        if let Some((y, p)) = rot
+            && !crate::hanging::is_painting(e)
+        {
+            e.yaw = angle(y);
+            e.pitch = angle(p);
+        }
+    } else {
+        e.pos = t;
+        if let Some((y, p)) = rot {
+            e.yaw = angle(y);
+            e.pitch = angle(p);
+        }
     }
     e.on_ground = on_ground;
     let d = crate::drawn::relative(e, rot.is_some(), now);
@@ -667,9 +702,25 @@ fn teleport(s: &mut Entities, r: &mut Reader<'_>, carrot: bool) -> R<bool> {
         e.traced = p.map(encode);
         return Ok(false);
     }
-    set_pos(e, p);
-    e.yaw = angle(y);
-    e.pitch = angle(pi);
+    if crate::hanging::is_hanging(e) {
+        // `onEntityPosition`: within 1/32 (y 1/64) of the client's position it stays put.
+        e.traced = p.map(encode);
+        let far = |a: f64, t: f64| a.partial_cmp(&t).is_some_and(|o| o.is_ge());
+        if far((e.pos[0] - p[0]).abs(), 0.031_25)
+            || far((e.pos[1] - p[1]).abs(), 0.015_625)
+            || far((e.pos[2] - p[2]).abs(), 0.031_25)
+        {
+            crate::hanging::tracked_move(e, p);
+        }
+        if !crate::hanging::is_painting(e) {
+            e.yaw = angle(y);
+            e.pitch = angle(pi);
+        }
+    } else {
+        set_pos(e, p);
+        e.yaw = angle(y);
+        e.pitch = angle(pi);
+    }
     e.on_ground = on_ground;
     let d = crate::drawn::teleport(e, now);
     s.lerp_changed(d);
@@ -758,7 +809,37 @@ fn spawn_mob(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     e.head_yaw = angle(head);
     // Mob spawn divides in float: (double)((float) v / 8000.0F).
     e.velocity = v.map(|c| f64::from(f32::from(c) / 8000.0));
+    if t == SHULKER && s.client_motion {
+        return spawn_shulker(s, r, e);
+    }
     spawn_with_metadata(s, r, e, read_metadata)
+}
+
+/// 1.12 mob id of a shulker.
+const SHULKER: u8 = 69;
+
+/// A shulker spawn with the client view on: the entity data of the packet reaches the view after
+/// the spawn (`writeUpdatedEntries` after `addEntity`: attached-block data puts it on the block).
+#[cold]
+#[inline(never)]
+fn spawn_shulker(s: &mut Entities, r: &mut Reader<'_>, mut e: Entity) -> R<bool> {
+    let eid = e.id;
+    let mut scratch = std::mem::take(&mut s.scratch);
+    scratch.clear();
+    if let Err(err) = read_metadata(r, &mut scratch) {
+        s.scratch = scratch;
+        return Err(err);
+    }
+    if s.config.metadata {
+        e.meta.set_from(&mut scratch.clone(), |_| true);
+    }
+    s.spawn(e);
+    if let Some(e) = s.map.get_mut(&eid) {
+        let d = crate::drawn::shulker_data(e, &scratch);
+        s.lerp_changed(d);
+    }
+    s.scratch = scratch;
+    Ok(true)
 }
 
 /// 1.9 – 1.12 metadata: index byte (`0xFF` ends), VarInt serializer id, value.

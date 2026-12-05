@@ -1,6 +1,7 @@
 //! Modern entity metadata (values, size keys), attributes and the player list (tab) packets.
 
 use super::*;
+use crate::modern_boxes::Kind;
 
 /// The value of one metadata entry: stored (owned) when wanted, else skipped. Size keys are
 /// returned through `keys`.
@@ -14,6 +15,49 @@ struct Keys {
     count: Option<i32>,
     stack: Option<Option<ItemStack>>,
     health: Option<f32>,
+    /// The entries of the types with their own box (`NO_BOX`: hanging entities, shulkers,
+    /// interactions).
+    special: crate::modern_boxes::Keys,
+}
+
+/// Entity data indices the types with their own box read (`HangingEntity.DATA_DIRECTION`, then
+/// `ItemFrame.DATA_ITEM` / `Painting.DATA_PAINTING_VARIANT_ID`; `Interaction.DATA_WIDTH_ID` /
+/// `DATA_HEIGHT_ID`; `Shulker.DATA_ATTACH_FACE_ID` / `DATA_PEEK_ID`).
+mod special_meta {
+    pub const DIRECTION: u8 = 8;
+    pub const FRAME_ITEM: u8 = 9;
+    pub const VARIANT: u8 = 9;
+    pub const WIDTH: u8 = 8;
+    pub const HEIGHT: u8 = 9;
+    pub const ATTACH_FACE: u8 = 16;
+    pub const PEEK: u8 = 17;
+}
+
+/// The kind of `td` when it has its own box (one flag test for the other types).
+#[inline]
+fn special(td: &EntityTypeData) -> Option<crate::modern_boxes::Kind> {
+    crate::modern_boxes::kind(Some(td))
+}
+
+/// A painting variant holder (`ByteBufCodecs.holder`): registry id + 1, or 0 and the variant
+/// inline (`PaintingVariant.DIRECT_STREAM_CODEC`: VarInt width, VarInt height, asset id, optional
+/// title and author components). Returns the variant's size (`None`: an id the vanilla registry
+/// does not have).
+fn painting_variant(r: &mut Reader<'_>) -> R<Option<(u8, u8)>> {
+    let id = r.read_varint()?;
+    if id != 0 {
+        return Ok(crate::modern_boxes::painting_size(id - 1));
+    }
+    let w = r.read_varint()?;
+    let h = r.read_varint()?;
+    skip_string(r)?;
+    for _ in 0..2 {
+        if r.read_bool()? {
+            AnonNbt::read(r)?;
+        }
+    }
+    // ExtraCodecs.intRange(1, 16) holds for registry data; a direct holder is not checked.
+    Ok(Some((w.clamp(0, 255) as u8, h.clamp(0, 255) as u8)))
 }
 
 pub(super) fn block_pos(v: i64) -> [i32; 3] {
@@ -48,6 +92,9 @@ fn read_value(
             if index == FOX_FLAGS && td.name == "fox" {
                 keys.fox = Some(b as u8);
             }
+            if index == special_meta::PEEK && special(td) == Some(Kind::Shulker) {
+                keys.special.peek = Some(b);
+            }
             MetaValue::Byte(b)
         }
         1 => {
@@ -63,6 +110,13 @@ fn read_value(
             if !keep && live && index == meta::HEALTH {
                 // Without the store, `alive` keeps this one fact.
                 keys.health = Some(f);
+            }
+            if !live && special(td) == Some(Kind::Interaction) {
+                match index {
+                    special_meta::WIDTH => keys.special.width = Some(f),
+                    special_meta::HEIGHT => keys.special.height = Some(f),
+                    _ => {}
+                }
             }
             MetaValue::Float(f)
         }
@@ -96,6 +150,12 @@ fn read_value(
         7 => {
             let start = r.position();
             let s = read_stack(r)?;
+            if index == special_meta::FRAME_ITEM && special(td) == Some(Kind::Frame) {
+                // ItemFrame.hasFramedMap: the stack has a map_id component.
+                let map = proto::types::SlotComponentType::MAP_ID.0;
+                keys.special.map =
+                    Some(s.as_ref().is_some_and(|s| s.components.get(map).is_some()));
+            }
             let is_item = td.id == data::ITEM && index == meta::ITEM;
             if is_item {
                 keys.count = Some(s.as_ref().map_or(0, |s| s.count));
@@ -134,7 +194,22 @@ fn read_value(
             }
             MetaValue::OptBlockPos(p)
         }
-        12 => MetaValue::Direction(r.read_varint()?),
+        12 => {
+            let d = r.read_varint()?;
+            if let Some(k) = special(td) {
+                // Direction.STREAM_CODEC: ids wrap (floorMod 6).
+                match (k, index) {
+                    (Kind::Frame | Kind::Painting, special_meta::DIRECTION) => {
+                        keys.special.direction = Some(d.rem_euclid(6));
+                    }
+                    (Kind::Shulker, special_meta::ATTACH_FACE) => {
+                        keys.special.face = Some(d.rem_euclid(6));
+                    }
+                    _ => {}
+                }
+            }
+            MetaValue::Direction(d)
+        }
         13 => MetaValue::OptUuid(if r.read_bool()? {
             Some(r.read_uuid()?)
         } else {
@@ -156,7 +231,21 @@ fn read_value(
         43 if super::PATHS => MetaValue::Enum(ty as u8, r.read_varint()?),
         39 => MetaValue::Vector3([r.read_f32()?, r.read_f32()?, r.read_f32()?]),
         40 => MetaValue::Quaternion([r.read_f32()?, r.read_f32()?, r.read_f32()?, r.read_f32()?]),
-        15 | 16 | 17 | 33 | 34 | 41 => {
+        34 => {
+            let start = r.position();
+            let size = painting_variant(r)?;
+            if index == special_meta::VARIANT
+                && special(td) == Some(Kind::Painting)
+                && let Some(s) = size
+            {
+                keys.special.variant = Some(s);
+            }
+            if !keep {
+                return Ok(None);
+            }
+            MetaValue::Raw(ty as u8, owned(r, start))
+        }
+        15 | 16 | 17 | 33 | 41 => {
             let start = r.position();
             skip_complex(r, ty)?;
             if !keep {
@@ -171,9 +260,7 @@ fn read_value(
 
 /// Skips the values with a complex layout using the generated decoders.
 fn skip_complex(r: &mut Reader<'_>, ty: u32) -> R<()> {
-    use super::proto::types::{
-        EntityMetadataPaintingVariant, GlobalPos, Particle, ResolvableProfile,
-    };
+    use super::proto::types::{GlobalPos, Particle, ResolvableProfile};
     match ty {
         15 => {
             r.read_varint()?;
@@ -191,12 +278,6 @@ fn skip_complex(r: &mut Reader<'_>, ty: u32) -> R<()> {
         33 => {
             if r.read_bool()? {
                 GlobalPos::decode(r)?;
-            }
-        }
-        34 => {
-            // Holder: registry id + 1, or 0 and the variant inline.
-            if r.read_varint()? == 0 {
-                EntityMetadataPaintingVariant::decode(r)?;
             }
         }
         41 => {
@@ -230,6 +311,7 @@ pub(super) fn metadata(
         count: None,
         stack: None,
         health: None,
+        special: crate::modern_boxes::Keys::default(),
     };
     let mut scratch = std::mem::take(&mut s.scratch);
     scratch.clear();
@@ -278,6 +360,13 @@ pub(super) fn metadata(
                 e.m.set_dims(d);
             }
         }
+        if (resize || keys.special.any())
+            && let Some(k) = special(td)
+            && let Some(b) = crate::modern_boxes::metadata(e, k, &keys.special, resize)
+        {
+            set_base(e, b);
+        }
+        let before_bed = e.pos;
         if let Some(b) = keys.bed {
             e.m.set_flag(st::SLEEPING, b.is_some());
             if super::PATHS {
@@ -309,6 +398,10 @@ pub(super) fn metadata(
                     f64::from(b[1]) + 0.6875,
                     f64::from(b[2]) + 0.5,
                 ];
+            }
+            // setPosToBed is a setPos: a shulker snaps onto its block.
+            if e.pos != before_bed {
+                special_set_pos(e, Some(before_bed));
             }
         }
         if let Some(h) = keys.health {
@@ -385,6 +478,8 @@ pub(super) fn attributes(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
         e.m.scale = match e.m.td.map(|t| t.name) {
             Some("ender_dragon") => 1.0,
             Some("happy_ghast") => v.min(1.0),
+            // Shulker.sanitizeScale (MAX_SCALE).
+            Some("shulker") => v.min(3.0),
             _ => v,
         };
         e.m.set_flag(st::SCALE_DIRTY, true);

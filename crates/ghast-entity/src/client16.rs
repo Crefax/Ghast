@@ -253,6 +253,11 @@ pub(crate) struct Motion {
     baby: bool,
     /// Shulkers: the attached block.
     attached: Option<[i32; 3]>,
+    /// Shulkers: the attached face (`Direction` id), the peek amount the server sent and the
+    /// lid's opening the client animates towards it (`openProgress`).
+    face: u8,
+    peek: i8,
+    open: f32,
     /// Living: the last health the server sent is not above 0 (`isAlive` is false).
     pub(crate) dead: bool,
     /// `isOnGround` of the client copy: set by the server's move packets and by moves the
@@ -482,6 +487,9 @@ impl Client16 {
             stand: 0,
             baby: false,
             attached: None,
+            face: 0,
+            peek: 0,
+            open: 0.0,
             dead: false,
             on_ground: false,
             name,
@@ -562,8 +570,24 @@ impl Client16 {
                     m.stand = *b as u8;
                     true
                 }
+                (15, MetaValue::Direction(f)) if id == Some(ty::SHULKER) => {
+                    m.face = (*f).clamp(0, 5) as u8;
+                    false
+                }
                 (16, MetaValue::OptBlockPos(p)) if id == Some(ty::SHULKER) => {
                     m.attached = *p;
+                    // `onTrackedDataSet`: `resetPosition` onto the block (the box stays).
+                    if let Some(b) = p {
+                        m.pos = [
+                            f64::from(b[0]) + 0.5,
+                            f64::from(b[1]),
+                            f64::from(b[2]) + 0.5,
+                        ];
+                    }
+                    false
+                }
+                (17, MetaValue::Byte(b)) if id == Some(ty::SHULKER) => {
+                    m.peek = *b;
                     false
                 }
                 (i, MetaValue::Bool(b)) if has_baby && i == baby_index => {
@@ -774,18 +798,8 @@ impl Client16 {
 impl Motion {
     /// One client tick: one interpolation step; a shulker sits on its attached block.
     fn tick_one(&mut self) {
-        if let Some(b) = self.attached {
-            // ShulkerEntity.tick: resetPosition (no box) and the closed shell's box.
-            let (x, y, z) = (f64::from(b[0]), f64::from(b[1]), f64::from(b[2]));
-            self.pos = [x + 0.5, y, z + 0.5];
-            self.bb = [
-                self.pos[0] - 0.5,
-                y,
-                self.pos[2] - 0.5,
-                self.pos[0] + 0.5,
-                y + 1.0,
-                self.pos[2] + 0.5,
-            ];
+        if self.lerp == Lerp::Still {
+            self.tick_shulker();
             return;
         }
         if self.steps > 0 && self.lerp != Lerp::Still {
@@ -811,6 +825,61 @@ impl Motion {
             self.steps -= 1;
             self.set_position(p);
         }
+    }
+
+    /// `ShulkerEntity.tick` on the client: the lid opens or closes 0.05 a tick towards the
+    /// peek amount; on an attached block the shulker sits on it (`resetPosition`) and its box
+    /// is the block's cube stretched away from the attached face by the lid's opening.
+    #[cold]
+    #[inline(never)]
+    fn tick_shulker(&mut self) {
+        let g = f32::from(self.peek) * 0.01;
+        // MathHelper.clamp(float): below the minimum gives the minimum, then the maximum.
+        let clamp = |v: f32, lo: f32, hi: f32| {
+            if v < lo {
+                lo
+            } else if v > hi {
+                hi
+            } else {
+                v
+            }
+        };
+        if self.open > g {
+            self.open = clamp(self.open - 0.05, g, 1.0);
+        } else if self.open < g {
+            self.open = clamp(self.open + 0.05, 0.0, g);
+        }
+        let Some(b) = self.attached else { return };
+        let (x, y, z) = (
+            f64::from(b[0]) + 0.5,
+            f64::from(b[1]),
+            f64::from(b[2]) + 0.5,
+        );
+        self.pos = [x, y, z];
+        let d = 0.5
+            - f64::from(crate::drawn::table_sin(
+                (0.5 + self.open) * std::f32::consts::PI,
+            )) * 0.5;
+        // The face opposite the attached one (`Direction.byId` offsets).
+        let (ox, oy, oz) = match self.face {
+            0 => (0, 1, 0),
+            1 => (0, -1, 0),
+            2 => (0, 0, 1),
+            3 => (0, 0, -1),
+            4 => (1, 0, 0),
+            _ => (-1, 0, 0),
+        };
+        let mut bb = [x - 0.5, y, z - 0.5, x + 0.5, y + 1.0, z + 0.5];
+        // Box.stretch.
+        for (k, o) in [ox, oy, oz].into_iter().enumerate() {
+            let s = f64::from(o) * d;
+            if s < 0.0 {
+                bb[k] += s;
+            } else if s > 0.0 {
+                bb[k + 3] += s;
+            }
+        }
+        self.bb = bb;
     }
 }
 
