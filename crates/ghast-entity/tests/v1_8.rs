@@ -528,6 +528,58 @@ fn config_filters_packets() {
 }
 
 #[test]
+fn pickup_events_carry_the_stack_and_the_collector() {
+    let mut t = tracker(events());
+    spawn_zombie(&mut t, 7, 0, 0, 0, [0; 3], no_meta());
+    // An item (object 2, data 1) with 9 of item 4, and an orb.
+    let w = W::new()
+        .varint(12)
+        .i8(2)
+        .i32(0)
+        .i32(0)
+        .i32(0)
+        .i8(0)
+        .i8(0)
+        .i32(1)
+        .i16(0)
+        .i16(0)
+        .i16(0);
+    t.apply(&w.raw(id::SPAWN_ENTITY)).unwrap();
+    let w = W::new()
+        .varint(12)
+        .u8((5 << 5) | 10)
+        .i16(4)
+        .i8(9)
+        .i16(0)
+        .u8(0)
+        .u8(0x7F);
+    t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+    let orb = W::new().varint(13).i32(0).i32(0).i32(0).i16(7);
+    t.apply(&orb.raw(id::SPAWN_ENTITY_EXPERIENCE_ORB)).unwrap();
+    t.store_mut().drain_events().for_each(drop);
+    t.apply(&W::new().varint(12).varint(555).raw(id::COLLECT))
+        .unwrap();
+    t.apply(&W::new().varint(13).varint(7).raw(id::COLLECT))
+        .unwrap();
+    let got: Vec<_> = t
+        .store_mut()
+        .drain_events()
+        .filter_map(|e| match e {
+            Event::PickedUp(p) => Some((p.collected, p.by_self, p.amount, p.item, p.removed)),
+            _ => None,
+        })
+        .collect();
+    // No count in the 1.8 packet; an unknown collector is our own player.
+    assert_eq!(
+        got,
+        [
+            (12, true, None, Some((4, 9)), true),
+            (13, false, None, None, true)
+        ]
+    );
+}
+
+#[test]
 fn class_item_and_box() {
     use ghast_entity::EntityClass;
     let mut t = tracker(Config::default());

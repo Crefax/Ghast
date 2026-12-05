@@ -5,7 +5,7 @@ use std::hash::{BuildHasherDefault, Hasher};
 
 use uuid::Uuid;
 
-use crate::entity::{Entity, EntityType, MetaValue};
+use crate::entity::{Entity, EntityClass, EntityType, MetaValue};
 
 /// What the tracker keeps. Everything off costs nothing beyond position tracking; packets for a
 /// disabled part are not parsed (and the client should not even decode them, see the version
@@ -210,6 +210,10 @@ pub enum Event {
         /// Collector.
         collector: i32,
     },
+    /// The same pickup as [`Event::Collected`] (queued right after it, before the
+    /// [`Event::Removed`] it may cause), with what was taken: the amount, the item stack, the
+    /// collector resolved the way the client does it.
+    PickedUp(Pickup),
     /// The tab list changed.
     PlayerList,
     /// A tracked entity swung its arm (`animation` / `animate`: 1.8 action 0; 1.9+ action 0
@@ -220,6 +224,51 @@ pub enum Event {
         /// The off hand's swing (1.9+).
         off_hand: bool,
     },
+}
+
+/// A pickup packet (`collect` / `take_item_entity`) for a tracked entity, with what the client
+/// held before it ([`Event::PickedUp`]; `#[non_exhaustive]`: read-only for callers, fields may
+/// be added).
+///
+/// ```
+/// use ghast_entity::Event;
+/// # fn f(events: &[Event]) {
+/// for ev in events {
+///     if let Event::PickedUp(p) = ev
+///         && p.by_self
+///         && let Some((item, count)) = p.item
+///     {
+///         let taken = p.amount.unwrap_or(count);
+///         println!("we picked up {taken} of item {item} (entity {})", p.collected);
+///     }
+/// }
+/// # }
+/// ```
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Pickup {
+    /// The picked-up entity.
+    pub collected: i32,
+    /// The collector's id as sent.
+    pub collector: i32,
+    /// The collector is the bot: its own id, or an id the client does not know (the vanilla
+    /// client then animates the pickup towards its own player).
+    pub by_self: bool,
+    /// The picked-up entity's type.
+    pub ty: EntityType,
+    /// Its class (an item, an experience orb, an arrow is an [`EntityClass::Object`]).
+    pub class: EntityClass,
+    /// The packet's count (1.12+): an item's server stack size, 1 for an orb or an arrow.
+    /// `None` on 1.8, whose packet carries none. The server sends the count its stack had before
+    /// the pickup, so it can exceed what was taken when the inventory took only a part.
+    pub amount: Option<i32>,
+    /// An item entity's stack before the packet: the version's raw item id and the count (`None`
+    /// for other entities, and on 1.8 / 1.12 without [`Config::metadata`], which keeps no stack).
+    pub item: Option<(i32, i32)>,
+    /// The packet removed the entity (always on 1.8 / 1.12 and for anything but items on
+    /// 1.16.5; on 26.x not for orbs, which the server removes itself; an item stays while its
+    /// stack is not empty).
+    pub removed: bool,
 }
 
 /// A tab-list entry (`#[non_exhaustive]`: read-only for callers, fields may be added).
@@ -733,6 +782,41 @@ impl Entities {
         if self.config.events {
             self.events.push(e);
         }
+    }
+
+    /// Queues [`Event::Collected`] and [`Event::PickedUp`] for a tracked `collected` (before the
+    /// packet changes it): `amount` as sent, `item` the stack the client held, `removed` what
+    /// the packet does to the entity.
+    pub(crate) fn picked_up(
+        &mut self,
+        collected: i32,
+        collector: i32,
+        amount: Option<i32>,
+        item: Option<(i32, i32)>,
+        removed: bool,
+    ) {
+        if !self.config.events {
+            return;
+        }
+        let Some(e) = self.map.get(&collected) else {
+            return;
+        };
+        let (ty, class) = (e.ty, e.class());
+        let by_self = Some(collector) == self.self_id || !self.map.contains_key(&collector);
+        self.events.push(Event::Collected {
+            collected,
+            collector,
+        });
+        self.events.push(Event::PickedUp(Pickup {
+            collected,
+            collector,
+            by_self,
+            ty,
+            class,
+            amount,
+            item,
+            removed,
+        }));
     }
 
     pub(crate) fn set_self(&mut self, id: i32) {

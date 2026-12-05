@@ -690,15 +690,16 @@ impl Tracker {
                 match s.map.get_mut(&collected) {
                     None => false,
                     Some(e) => {
-                        let gone = if e.ty == EntityType::Registry(ty::ITEM) {
+                        let is_item = e.ty == EntityType::Registry(ty::ITEM);
+                        let held = is_item
+                            .then(|| item(e).map(|i| (i.id, i32::from(i.count))))
+                            .flatten();
+                        let gone = if is_item {
                             shrink_item(e, amount)
                         } else {
                             true
                         };
-                        s.event(Event::Collected {
-                            collected,
-                            collector,
-                        });
+                        s.picked_up(collected, collector, Some(amount), held, gone);
                         if gone {
                             s.remove(collected);
                             if let Some(c) = client {
@@ -904,12 +905,14 @@ fn shrink_item(e: &mut Entity, amount: i32) -> bool {
     false
 }
 
-/// `lfloor(x * 4096)`.
+/// `lfloor(x * 4096)` (`EntityS2CPacket.encodePacketCoordinate`): the cast saturates like
+/// Java's (NaN gives 0) and the `- 1` wraps like Java's `long` arithmetic, so a coordinate
+/// below `i64::MIN / 4096` encodes to `i64::MAX` as in vanilla instead of overflowing.
 #[inline]
 fn encode(x: f64) -> i64 {
     let d = x * 4096.0;
     let l = d as i64;
-    if d < l as f64 { l - 1 } else { l }
+    if d < l as f64 { l.wrapping_sub(1) } else { l }
 }
 
 #[inline]
@@ -1294,4 +1297,34 @@ pub(crate) fn dims_with(
         return Some(b);
     }
     Some(base)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `MathHelper.lfloor(x * 4096)` with Java's saturating cast and wrapping `long` maths,
+    /// also at coordinates no server sends (no overflow panic in debug builds).
+    #[test]
+    fn encode_floors_and_wraps_like_java() {
+        assert_eq!(encode(1.0), 4096);
+        assert_eq!(encode(-0.0001), -1);
+        assert_eq!(encode(0.5 / 4096.0), 0);
+        assert_eq!(encode(-1.0), -4096);
+        // -2^51 encodes to exactly i64::MIN; the next double below it floors below that and
+        // Java's `l - 1L` wraps to i64::MAX.
+        assert_eq!(encode(-2_251_799_813_685_248.0), i64::MIN);
+        assert_eq!(encode(-2_251_799_813_685_248.5), i64::MAX);
+        assert_eq!(encode(-1e300), i64::MAX);
+        assert_eq!(encode(f64::NEG_INFINITY), i64::MAX);
+        assert_eq!(encode(1e300), i64::MAX);
+        assert_eq!(encode(f64::INFINITY), i64::MAX);
+        assert_eq!(encode(f64::NAN), 0);
+        // A relative move from there: `encode + delta` wraps as well, decoded as a double.
+        assert_eq!(axis(-1e300, 1), i64::MIN as f64 / 4096.0);
+        assert_eq!(axis(1e300, -1), (i64::MAX - 1) as f64 / 4096.0);
+        assert_eq!(axis(f64::NAN, 4096), 1.0);
+        assert!(axis(f64::NAN, 0).is_nan());
+        assert_eq!(axis(-1e300, 0), -1e300);
+    }
 }

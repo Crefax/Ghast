@@ -363,6 +363,56 @@ const FIXTURE: &[u8] = include_bytes!("../../ghast-protocol/tests/fixtures/captu
 /// Every clientbound play packet of the real capture through the tracker (metadata on and off):
 /// no errors, spawns at the packet coordinates, the tab list holds the captured player.
 #[test]
+fn pickup_events_keep_orbs_and_partial_stacks() {
+    let orb = ghast_data::v26_1::entities::entity_types()
+        .iter()
+        .find(|t| t.name == "experience_orb")
+        .unwrap()
+        .id;
+    let mut t = tracker(Config::default().with_events(true));
+    spawn(&mut t, 11, ITEM, [0.0, 64.0, 0.0], [0; 3]);
+    // 5 of item 1
+    metadata(
+        &mut t,
+        11,
+        W::new()
+            .u8(8)
+            .varint(7)
+            .varint(5)
+            .varint(1)
+            .varint(0)
+            .varint(0),
+    );
+    spawn(&mut t, 12, i32::from(orb), [0.0, 64.0, 0.0], [0; 3]);
+    spawn(&mut t, 13, ZOMBIE, [0.0, 64.0, 0.0], [0; 3]);
+    t.store_mut().drain_events().for_each(drop);
+    let take = |e: i32, by: i32, n: i32| W::new().varint(e).varint(by).varint(n).raw(id::COLLECT);
+    t.apply(&take(11, SELF, 2)).unwrap();
+    t.apply(&take(12, 13, 1)).unwrap();
+    t.apply(&take(11, 4242, 3)).unwrap();
+    let got: Vec<_> = t
+        .store_mut()
+        .drain_events()
+        .filter_map(|e| match e {
+            ghast_entity::Event::PickedUp(p) => {
+                Some((p.collected, p.by_self, p.class, p.amount, p.item, p.removed))
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        got,
+        [
+            (11, true, EntityClass::Item, Some(2), Some((1, 5)), false),
+            // The client never removes an orb for a pickup (the server's removal does).
+            (12, false, EntityClass::ExperienceOrb, Some(1), None, false),
+            (11, true, EntityClass::Item, Some(3), Some((1, 3)), true),
+        ]
+    );
+    assert!(t.get(12).is_some() && t.get(11).is_none());
+}
+
+#[test]
 fn real_capture_26_1_2() {
     let mut data = Vec::new();
     flate2::read::ZlibDecoder::new(FIXTURE)

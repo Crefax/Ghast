@@ -833,6 +833,9 @@ impl Tracker {
                             EntityType::Registry(t) => t,
                             _ => u16::MAX,
                         };
+                        let held = (t == data::ITEM)
+                            .then(|| item_stack(e).map(|st| (st.id, st.count)))
+                            .flatten();
                         let gone = match t {
                             data::ITEM => {
                                 if e.m.item_count > 0 {
@@ -844,10 +847,7 @@ impl Tracker {
                             data::EXPERIENCE_ORB => false,
                             _ => true,
                         };
-                        s.event(Event::Collected {
-                            collected,
-                            collector,
-                        });
+                        s.picked_up(collected, collector, Some(amount), held, gone);
                         if gone {
                             s.remove(collected);
                         }

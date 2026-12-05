@@ -362,12 +362,14 @@ impl Tracker {
             id::COLLECT => {
                 let collected = r.read_varint()?;
                 let collector = r.read_varint()?;
+                // The client removes the collected entity, whatever it is (no count in 1.8).
+                let item = s
+                    .map
+                    .get(&collected)
+                    .and_then(|e| e.item().map(|i| (i.id, i32::from(i.count))));
                 let known = s.map.contains_key(&collected);
                 if known {
-                    s.event(Event::Collected {
-                        collected,
-                        collector,
-                    });
+                    s.picked_up(collected, collector, None, item, true);
                     s.remove(collected);
                 }
                 known

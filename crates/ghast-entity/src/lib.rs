@@ -171,7 +171,7 @@ pub use modern_777::tracker as v26_3;
 pub use entity::{
     EQUIPMENT_SLOTS, Effect, Entity, EntityClass, EntityType, Item, MetaValue, Metadata,
 };
-pub use store::{Config, Entities, Event, PlayerInfo};
+pub use store::{Config, Entities, Event, Pickup, PlayerInfo};
 
 /// What applying a packet did.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]

@@ -54,6 +54,11 @@ for e in entities.within([0.5, 64.0, 0.5], 6.0) {
   `"textures"` profile property (skin / cape URLs) of tab-list entries. `Event` covers spawned / removed / moved / velocity / status / metadata /
   equipment / effects / mounted / collected / player list / hurt / arm swing (`Event::Swing { id,
   off_hand }`: the `animation` / `animate` packet, read only with `events` on).
+  `Event::PickedUp(Pickup)` follows each `Event::Collected` with what was taken: the collected
+  entity's type and class, the collector resolved like the client (`by_self`: our id or an id
+  the client does not know), the packet's count (`None` on 1.8), the item stack the client held
+  (raw item id, count; on 1.8 / 1.12 only with `metadata`) and whether the packet removed the
+  entity.
 - Packet id lists per version: `CORE_IDS`, `METADATA_IDS`, `EQUIPMENT_IDS`, `EFFECT_IDS`,
   `PLAYER_LIST_IDS`, `EVENT_IDS` (wanted only with `Config::events`).
 
@@ -95,6 +100,13 @@ first passenger); in 1.12 the tracked 1/4096 value keeps following the packets m
 On 1.16 it also holds for the horse family (not llamas) and for a pig / strider while the bot
 holds its stick (`Tracker::set_steering_items`). On 1.12 it holds for the horse family (not
 llamas) and for a pig while the bot holds a carrot on a stick (`v1_12::Tracker::set_steer_carrot`).
+
+The pickup rules (the table's row, and on 26.x: an item's stack shrinks by the amount and it goes
+once empty, an orb is never removed by the packet, anything else is; an unknown collector means
+our own player) are proven on all six versions by the pickup cases of the oracle's non-living
+tracking dump (`nonliving_tracking.jsonl.gz`: whole and partial stacks, orbs, arrows, tridents
+and other entities, by us, by another player and by an unknown collector, followed by the
+server's remove and entity data packets), with the client's item counts compared each tick.
 
 The rendered (interpolated) position is not computed: vanilla moves towards the server position
 over 3 ticks, and the 1.8 teleport keeps the rendered position when it is within 1/32. A bot

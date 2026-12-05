@@ -335,6 +335,41 @@ fn item_meta(eid: i32, count: i8) -> ghast_protocol::RawPacket {
 }
 
 #[test]
+fn pickup_events_carry_the_stack_and_the_collector() {
+    for metadata in [true, false] {
+        let mut t = tracker(Config::default().with_events(true).with_metadata(metadata));
+        spawn_object(&mut t, 10, 2, [0.0; 3], 1, [0; 3]);
+        t.apply(&item_meta(10, 5)).unwrap();
+        spawn_object(&mut t, 11, 60, [0.0; 3], 0, [0; 3]);
+        spawn_mob(&mut t, 12, 54, [0.0; 3], [0; 3]);
+        let collect =
+            |e: i32, by: i32, n: i32| W::new().varint(e).varint(by).varint(n).raw(id::COLLECT);
+        t.store_mut().drain_events().for_each(drop);
+        t.apply(&collect(10, SELF, 2)).unwrap();
+        t.apply(&collect(11, 12, 1)).unwrap();
+        let got: Vec<_> = t
+            .store_mut()
+            .drain_events()
+            .filter_map(|e| match e {
+                ghast_entity::Event::PickedUp(p) => {
+                    Some((p.collected, p.by_self, p.class, p.amount, p.item, p.removed))
+                }
+                _ => None,
+            })
+            .collect();
+        // Without metadata tracking 1.12 keeps no stack.
+        let item = metadata.then_some((264, 5));
+        assert_eq!(
+            got,
+            [
+                (10, true, EntityClass::Item, Some(2), item, true),
+                (11, false, EntityClass::Object, Some(1), None, true),
+            ]
+        );
+    }
+}
+
+#[test]
 fn pickup_removes_and_item_stacks() {
     let mut t = tracker(Config::default());
     spawn_object(&mut t, 10, 2, [0.0; 3], 1, [0; 3]);
