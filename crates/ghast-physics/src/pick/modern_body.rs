@@ -43,17 +43,34 @@ pub fn view_vector(yaw: f32, pitch: f32) -> [f64; 3] {
 /// The shapes the pick tests at a block: the outline (the held-item variant when the player holds
 /// this block's own item; moved by the model offset where the block does that) and the
 /// interaction shape.
+// (inlined into each ray: the crosshair's pick keeps its code with the item ray as a second user)
 #[must_use]
+#[inline(always)]
 pub fn shapes(
     state: BlockState,
     pos: [i32; 3],
     held_block: Option<Block>,
 ) -> (PlacedShape, PlacedShape) {
-    let outline = if held_block == Some(state.block()) {
+    placed(state, pos, outline(state, held_block))
+}
+
+/// The unshifted outline of [`shapes`].
+#[inline(always)]
+fn outline(state: BlockState, held_block: Option<Block>) -> &'static ghast_data::SelectionShape {
+    if held_block == Some(state.block()) {
         state.outline_shape_holding_own_item()
     } else {
         state.outline_shape()
-    };
+    }
+}
+
+/// [`shapes`] from the outline: the model offset and the interaction shape.
+#[inline(always)]
+fn placed(
+    state: BlockState,
+    pos: [i32; 3],
+    outline: &'static ghast_data::SelectionShape,
+) -> (PlacedShape, PlacedShape) {
     let shift = state
         .outline_offset()
         .then(|| model_offset(state.block().data().offset, pos[0], pos[2]));
@@ -80,8 +97,11 @@ pub fn clip<W: BlockView<State = BlockState>>(
     held_block: Option<Block>,
 ) -> BlockHit {
     super::clip(from, to, |pos| {
-        let (o, i) = shapes(world.block(pos[0], pos[1], pos[2]), pos, held_block);
-        (!o.shape.empty).then_some((o, i))
+        // The empty outline first: the ray crosses mostly air, which needs no offset or
+        // interaction shape.
+        let state = world.block(pos[0], pos[1], pos[2]);
+        let o = outline(state, held_block);
+        (!o.empty).then(|| placed(state, pos, o))
     })
 }
 
