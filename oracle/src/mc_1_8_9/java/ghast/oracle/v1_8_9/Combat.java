@@ -504,6 +504,18 @@ final class Combat {
             b.writeByte(Integer.parseInt(k[2]));
             return new Wire(0x10, bytes(b));
         }
+        if (kind.startsWith("item_frame:")) {
+            // "item_frame:F": facing F (horizontal index; object data above 0: the velocity follows).
+            int facing = Integer.parseInt(kind.split(":")[1]);
+            b.writeByte(71);
+            b.writeInt(fixed(x)).writeInt(fixed(y)).writeInt(fixed(z));
+            b.writeByte(0).writeByte(0);
+            b.writeInt(facing);
+            if (facing > 0) {
+                b.writeShort(0).writeShort(0).writeShort(0);
+            }
+            return new Wire(0x0E, bytes(b));
+        }
         switch (kind) {
             case "item_frame" -> {
                 b.writeByte(71);
@@ -1278,7 +1290,90 @@ final class Combat {
         for (int i = 0; i < ATTACK_FUZZ; i++) {
             out.add(attackFuzz(1, i, 60));
         }
+        out.addAll(aimCases());
         return out;
+    }
+
+    /**
+     * Attacks and right clicks on the types with their own box from several aims: item frames
+     * (empty, with an apple, with a map; facing the player and side on), paintings (1 x 1, 2 x 1,
+     * 4 x 3, 4 x 4) and a leash knot, each aim a random point around the box (edges, the 0.1 pick
+     * margin of paintings and knots, near misses); the 4 x 4 painting's corners are out of reach.
+     */
+    static List<Scenario> aimCases() {
+        List<Scenario> out = new ArrayList<>();
+        // name, kind, framed item (0 none, 1 apple, 2 map), box centre (x, y, z from block
+        // (0, 64, 2)'s corner), half extents across and up, the axis the box is thin along
+        Object[][] targets = {
+            {"frame", "item_frame:2", 0, 0.5, 0.5, 0.96875, 0.375, 0.375, 'z'},
+            {"frame_apple", "item_frame:2", 1, 0.5, 0.5, 0.96875, 0.375, 0.375, 'z'},
+            {"frame_map", "item_frame:2", 2, 0.5, 0.5, 0.96875, 0.375, 0.375, 'z'},
+            {"frame_east", "item_frame:3", 0, 0.03125, 0.5, 0.5, 0.375, 0.375, 'x'},
+            {"painting_kebab", "painting:Kebab:2", 0, 0.5, 0.5, 0.96875, 0.5, 0.5, 'z'},
+            {"painting_pool", "painting:Pool:2", 0, 0.0, 0.5, 0.96875, 1.0, 0.5, 'z'},
+            {"painting_skeleton", "painting:Skeleton:2", 0, 0.0, 0.5, 0.96875, 2.0, 1.5, 'z'},
+            {"painting_pointer", "painting:Pointer:2", 0, 0.0, 1.0, 0.96875, 2.0, 2.0, 'z'},
+            {"knot", "leash_knot", 0, 0.5, 0.625, 0.5, 0.1875, 0.25, 'z'},
+        };
+        long seed = 0x61696d;
+        for (Object[] t : targets) {
+            for (boolean attack : new boolean[] {true, false}) {
+                out.add(aimCase("aim_" + (attack ? "attack_" : "use_") + t[0], (String) t[1], (int) t[2], (double) t[3],
+                        (double) t[4], (double) t[5], (double) t[6], (double) t[7], (char) t[8], attack, false, seed++));
+            }
+        }
+        // An empty hand: a frame takes the click whether it holds an item or not.
+        out.add(aimCase("aim_use_frame_bare", "item_frame:2", 0, 0.5, 0.5, 0.96875, 0.375, 0.375, 'z', false, true, seed++));
+        out.add(aimCase("aim_use_frame_apple_bare", "item_frame:2", 1, 0.5, 0.5, 0.96875, 0.375, 0.375, 'z', false, true,
+                seed++));
+        return out;
+    }
+
+    /**
+     * A target on block (0, 64, 2), the player standing still at (0.5, 64, 0.5) with apples (food
+     * full: no eating) and pressing the attack (every 12 ticks: a miss's delay is 10) or use key
+     * (every 5 ticks) once per aim; the look turns one tick before the press. Each aim looks at a
+     * random point of the box's plane through its centre, up to 1.5 half extents away.
+     */
+    private static Scenario aimCase(String name, String kind, int framed, double cx, double cy, double cz, double h, double hy,
+            char thin, boolean attack, boolean bare, long seed) {
+        Scenario sc = flat(name, 0.0F).desc("clicks at a " + kind + " from random aims around its box");
+        Setup s = setupOf(sc, "attack");
+        s.setup.add(spawn(kind, 100, 0.5, 64, 2.5, 180.0F));
+        if (framed > 0) {
+            // The frame's item: entity data 8 (an item stack, type 5).
+            PacketByteBuf m = buf();
+            m.writeVarInt(100);
+            m.writeByte(5 << 5 | 8);
+            m.writeItemStack(framed == 2 ? stack(358, 1, 3) : stack(260, 1, 0));
+            m.writeByte(0x7f);
+            s.setup.add(new Wire(0x1C, bytes(m)));
+        }
+        if (!bare) {
+            s.setup.add(slot(36, stack(260, 3, 0)));
+        }
+        s.setup.add(health(20.0F, 20, 5.0F));
+        Rng r = new Rng(seed);
+        int start = 3, every = attack ? 12 : 5, aims = attack ? 6 : 9;
+        float yaw = 0.0F, pitch = 20.0F;
+        for (int i = 0, ticks = start + aims * every + 2; i < ticks; i++) {
+            int k = i - start;
+            int keys = k >= 0 && k % every == 0 && k / every < aims ? (attack ? ATTACK : USE) : 0;
+            int n = k + 1;
+            if (n >= 0 && n % every == 0 && n / every < aims) {
+                double u = (r.nextDouble() * 2 - 1) * 1.5, v = (r.nextDouble() * 2 - 1) * 1.5;
+                if (r.chance(0.3)) {
+                    // On an edge, give or take a hair.
+                    u = Math.signum(u) * (1.0 + (r.nextDouble() * 2 - 1) * 0.02);
+                }
+                double px = thin == 'x' ? cx : cx + u * h, py = 64 + cy + v * hy, pz = 2 + (thin == 'x' ? cz + u * h : cz);
+                double dx = px - 0.5, dy = py - (64.0 + 1.62), dz = pz - 0.5;
+                yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                pitch = (float) -Math.toDegrees(Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+            }
+            sc.ticks.add(new Scenario.Tick(keys, yaw, pitch, List.of()));
+        }
+        return sc;
     }
 
     private static Scenario useCase(String name, ItemStack held, int food, int finish, String desc, int... useTicks) {

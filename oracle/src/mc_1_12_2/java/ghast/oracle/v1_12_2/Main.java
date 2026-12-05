@@ -81,6 +81,9 @@ public final class Main {
             case "nonliving-tracking" -> write(a.path("--out", golden.resolve("nonliving_tracking.jsonl.gz")),
                     sink -> NonLivingTrackDump.lines(a.lng("--seed", 1), (int) a.lng("--cases", NonLivingTrackDump.CASES),
                             (int) a.lng("--ticks", NonLivingTrackDump.TICKS), sink));
+            case "entity-boxes" -> write(a.path("--out", golden.resolve("entity_boxes.jsonl.gz")),
+                    sink -> EntityBoxDump.lines(a.lng("--seed", 1), (int) a.lng("--cases", EntityBoxDump.CASES),
+                            (int) a.lng("--ticks", EntityBoxDump.TICKS), sink));
             case "minecarts" -> write(a.path("--out", golden.resolve("minecarts.jsonl.gz")), sink -> runAll(Boats.cartsGolden(), sink));
             case "mounts" -> write(a.path("--out", golden.resolve("mounts.jsonl.gz")), sink -> runAll(Mounts.golden(), sink));
             case "mount-boards" -> write(a.path("--out", golden.resolve("mounts_board.jsonl.gz")), sink -> runAll(Mounts.boardGolden(), sink));
@@ -217,6 +220,7 @@ public final class Main {
                   sleep [--out FILE]                   asleep in a bed: bed packet, keys held, pushes, wake-up
                   hud [--out FILE]                     titles, action bar, boss bars, tab list header / footer under server packets
                   nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out FILE]  non-living entities' client physics under entity packets
+                  entity-boxes [--seed N] [--cases N] [--ticks N] [--out FILE]  boxes of item frames, paintings, leash knots, shulkers
                   mounts [--out FILE]                  riding a horse, llama or pig (cases + golden fuzz)
                   entities [--out FILE] [--only NAME]  the hand-written entity cases (pushes, entity collisions)
                   boxes [--out FILE]                   collision box dump for every block id/meta
@@ -335,6 +339,8 @@ public final class Main {
         write(dir.resolve("hud.jsonl.gz"), HudDump::golden);
         write(dir.resolve("nonliving_tracking.jsonl.gz"),
                 sink -> NonLivingTrackDump.lines(1, NonLivingTrackDump.CASES, NonLivingTrackDump.TICKS, sink));
+        write(dir.resolve("entity_boxes.jsonl.gz"),
+                sink -> EntityBoxDump.lines(1, EntityBoxDump.CASES, EntityBoxDump.TICKS, sink));
         bestCompression = false;
     }
 

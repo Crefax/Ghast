@@ -79,6 +79,9 @@ public final class Main {
             case "nonliving-tracking" -> Io.write(a.path("--out", golden.resolve("nonliving_tracking.jsonl.gz")),
                     sink -> NonLivingTrackDump.lines(a.lng("--seed", 1), (int) a.lng("--cases", NonLivingTrackDump.CASES),
                             (int) a.lng("--ticks", NonLivingTrackDump.TICKS), sink));
+            case "entity-boxes" -> Io.write(a.path("--out", golden.resolve("entity_boxes.jsonl.gz")),
+                    sink -> EntityBoxDump.lines(a.lng("--seed", 1), (int) a.lng("--cases", EntityBoxDump.CASES),
+                            (int) a.lng("--ticks", EntityBoxDump.TICKS), sink));
             case "minecarts" -> Io.write(a.path("--out", golden.resolve("minecarts.jsonl.gz")), sink -> runAll(Ext.minecartsGolden(), sink));
             case "mounts" -> Io.write(a.path("--out", golden.resolve("mounts.jsonl.gz")), sink -> runAll(Mounts.golden(), sink));
             case "mount-boards" -> Io.write(a.path("--out", golden.resolve("mounts_board.jsonl.gz")), sink -> runAll(Mounts.boardGolden(), sink));
@@ -180,6 +183,7 @@ public final class Main {
                   sleep [--out FILE]                   asleep in a bed: entity data, keys held, pushes, wake-up
                   hud [--out FILE]                     titles, action bar, boss bars, tab list header / footer under server packets
                   nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out FILE]  non-living entities' client physics under entity packets
+                  entity-boxes [--seed N] [--cases N] [--ticks N] [--out FILE]  boxes of item frames, paintings, leash knots, shulkers
                   minecarts [--out FILE]               sitting in a minecart the server moves (cases + golden fuzz)
                   mounts [--out FILE]                  riding living mounts: horses, llamas, pigs, striders (cases + golden fuzz)
                   mount-boards [--out FILE]            boarding a mount the server moved while the client watched it
@@ -259,6 +263,8 @@ public final class Main {
         Io.write(dir.resolve("hud.jsonl.gz"), HudDump::golden);
         Io.write(dir.resolve("nonliving_tracking.jsonl.gz"),
                 sink -> NonLivingTrackDump.lines(1, NonLivingTrackDump.CASES, NonLivingTrackDump.TICKS, sink));
+        Io.write(dir.resolve("entity_boxes.jsonl.gz"),
+                sink -> EntityBoxDump.lines(1, EntityBoxDump.CASES, EntityBoxDump.TICKS, sink));
         Io.bestCompression = false;
     }
 

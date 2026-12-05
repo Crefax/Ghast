@@ -65,6 +65,13 @@ public final class Main {
                 int ticks = (int) a.lng("--ticks", EntityTrackDump.TICKS);
                 Io.write(a.path("--out", golden.resolve("entity_tracking.jsonl.gz")), sink -> EntityTrackDump.lines(seed, cases, ticks, sink));
             }
+            case "entity-boxes" -> {
+                long seed = a.lng("--seed", 1);
+                int cases = (int) a.lng("--cases", EntityBoxDump.CASES);
+                int ticks = (int) a.lng("--ticks", EntityBoxDump.TICKS);
+                Io.bestCompression = true;
+                Io.write(a.path("--out", golden.resolve("entity_boxes.jsonl.gz")), sink -> EntityBoxDump.lines(seed, cases, ticks, sink));
+            }
             case "selection" -> Io.write(a.path("--out", golden.resolve("selection_shapes.jsonl.gz")), Main::selection);
             case "items" -> Io.write(a.path("--out", golden.resolve("items.jsonl.gz")), ItemDump::lines);
             case "hashed-stacks" -> Io.write(a.path("--out", golden.resolve("hashed_stacks.jsonl.gz")), HashDump::lines);
@@ -162,6 +169,7 @@ public final class Main {
                   voxels [--out FILE]                  voxel grids of every collision shape + per-state facts
                   entity-sizes [--out FILE]            dimensions / eye heights of every entity type, poses, variants
                   entity-tracking [--seed N] [--cases N] [--ticks N] [--out FILE]  entity packets through the real client
+                  entity-boxes [--seed N] [--cases N] [--ticks N] [--out FILE]  the same for the types with their own box
                   selection [--out FILE]               outline / interaction shapes of every block state
                   items [--out FILE]                   item facts (stack, damage, food, block, tool) + dig facts per block
                   dig [--seed N] [--count N] [--out FILE]  block breaking through the real client
@@ -274,6 +282,7 @@ public final class Main {
                 sink -> NonLivingTrackDump.lines(1, NonLivingTrackDump.CASES, NonLivingTrackDump.TICKS, sink));
         Io.write(dir.resolve("sleep.jsonl.gz"), Sleep::golden);
         Io.write(dir.resolve("hud.jsonl.gz"), HudDump::golden);
+        Io.write(dir.resolve("entity_boxes.jsonl.gz"), sink -> EntityBoxDump.lines(1, EntityBoxDump.CASES, EntityBoxDump.TICKS, sink));
         Io.bestCompression = false;
     }
 

@@ -95,7 +95,7 @@ final class EntityTrackDump {
     private static net.minecraft.network.syncher.EntityDataAccessor<ItemStack> ITEM_STACK;
 
     @SuppressWarnings("unchecked")
-    private static void init() {
+    static void init() {
         Harness.init();
         if (POOL != null) {
             return;
@@ -110,8 +110,8 @@ final class EntityTrackDump {
         ITEM_STACK = (net.minecraft.network.syncher.EntityDataAccessor<ItemStack>) Reflect.get(ItemEntity.class, null, "DATA_ITEM");
     }
 
-    private static final int ID_BASE = 100;
-    private static final int ID_COUNT = 18;
+    static final int ID_BASE = 100;
+    static final int ID_COUNT = 18;
     private static final int PLAYERS = 4;
 
     static UUID playerUuid(int k) {
@@ -127,7 +127,7 @@ final class EntityTrackDump {
         }
     }
 
-    private static final class Case {
+    static final class Case {
         final Rng rng;
         final Harness.Run run;
         final List<String[]> packets = new ArrayList<>();
@@ -135,6 +135,8 @@ final class EntityTrackDump {
         final Set<Long> forgotten = new TreeSet<>();
         /** Moves and position syncs may carry stepped paths (see {@link #steppedMove}). */
         final boolean stepped;
+        /** An {@link EntityBoxDump} case: its own types and actions, the pick radius recorded. */
+        boolean boxes;
 
         Case(Rng rng, Harness.Run run, boolean stepped) {
             this.rng = rng;
@@ -144,6 +146,10 @@ final class EntityTrackDump {
     }
 
     static void one(long seed, int index, int ticks, Consumer<String> sink, boolean stepped) {
+        one(seed, index, ticks, sink, stepped, false);
+    }
+
+    static void one(long seed, int index, int ticks, Consumer<String> sink, boolean stepped, boolean boxes) {
         Rng rng = new Rng(seed * 0x9E3779B97F4A7C15L + index * 7919L + 17);
         Scenario sc = new Scenario("entity_tracking_" + index).spawn(0.5, 61, 0.5, 0, 0);
         int stone = Block.getId(Blocks.STONE.defaultBlockState());
@@ -153,6 +159,7 @@ final class EntityTrackDump {
         }
         Harness.Run run = new Harness.Run(sc);
         Case c = new Case(rng, run, stepped);
+        c.boxes = boxes;
         Json h = new Json().beginObject().field("type", "case").field("case", index).field("seed", seed);
         if (stepped) {
             h.field("stepped", true);
@@ -168,6 +175,12 @@ final class EntityTrackDump {
         sink.accept(h.endObject().toString());
         for (int t = 0; t < ticks; t++) {
             c.packets.clear();
+            if (boxes) {
+                EntityBoxDump.tick(c, t);
+                sink.accept(record(c, index, t));
+                run.step(sc.ticks.get(t));
+                continue;
+            }
             int actions = rng.range(0, 4);
             if (t == 0) {
                 // Tab list entries first, so most player spawns find their profile.
@@ -188,7 +201,7 @@ final class EntityTrackDump {
     // ---------------------------------------------------------------------------------------------
     // packets
 
-    private static <P extends Packet<? super ClientGamePacketListener>> void send(Case c, String name,
+    static <P extends Packet<? super ClientGamePacketListener>> void send(Case c, String name,
             StreamCodec<? super RegistryFriendlyByteBuf, P> codec, Consumer<RegistryFriendlyByteBuf> body) {
         RegistryFriendlyByteBuf b = Harness.buf();
         body.accept(b);
@@ -203,12 +216,12 @@ final class EntityTrackDump {
     }
 
     /** A packet built as a record and written with its own codec. */
-    private static <P extends Packet<? super ClientGamePacketListener>> void sendPacket(Case c, String name,
+    static <P extends Packet<? super ClientGamePacketListener>> void sendPacket(Case c, String name,
             StreamCodec<? super RegistryFriendlyByteBuf, P> codec, P packet) {
         send(c, name, codec, b -> codec.encode(b, packet));
     }
 
-    private static List<Entity> entities(Case c) {
+    static List<Entity> entities(Case c) {
         List<Entity> out = new ArrayList<>();
         for (Entity e : c.run.level.entitiesForRendering()) {
             if (e.getId() != Harness.PLAYER_ENTITY_ID) {
@@ -219,13 +232,13 @@ final class EntityTrackDump {
         return out;
     }
 
-    private static Entity anyEntity(Case c) {
+    static Entity anyEntity(Case c) {
         List<Entity> es = entities(c);
         return es.isEmpty() ? null : es.get(c.rng.nextInt(es.size()));
     }
 
     /** An existing entity id most of the time, sometimes a random (maybe unknown) one. */
-    private static int targetId(Case c) {
+    static int targetId(Case c) {
         Entity e = c.rng.chance(0.9) ? anyEntity(c) : null;
         return e != null ? e.getId() : ID_BASE + c.rng.nextInt(ID_COUNT + 2);
     }
@@ -274,11 +287,11 @@ final class EntityTrackDump {
         }
     }
 
-    private static double pickD(Rng r, double[] values) {
+    static double pickD(Rng r, double[] values) {
         return values[r.nextInt(values.length)];
     }
 
-    private static double near(Rng r, double around, double spread) {
+    static double near(Rng r, double around, double spread) {
         return around + (r.nextDouble() * 2 - 1) * spread;
     }
 
@@ -324,7 +337,7 @@ final class EntityTrackDump {
         }
     }
 
-    private static Vec3 randomVelocity(Rng r) {
+    static Vec3 randomVelocity(Rng r) {
         double s = pickD(r, new double[] {0.001, 0.05, 0.4, 2.0, 9.0});
         return new Vec3(near(r, 0, s), near(r, 0, s), near(r, 0, s));
     }
@@ -337,7 +350,7 @@ final class EntityTrackDump {
         };
     }
 
-    private static void move(Case c) {
+    static void move(Case c) {
         Rng r = c.rng;
         if (c.stepped && r.chance(0.6)) {
             steppedMove(c);
@@ -457,7 +470,7 @@ final class EntityTrackDump {
         return r.chance(0.2) ? (float) near(r, 0, 720) : (float) near(r, 0, 180);
     }
 
-    private static void sync(Case c) {
+    static void sync(Case c) {
         Rng r = c.rng;
         if (c.stepped && r.chance(0.6)) {
             steppedSync(c);
@@ -472,7 +485,7 @@ final class EntityTrackDump {
                 Compat.positionSyncPacket(id, pos, dm, yRot, xRot, r.chance(0.5)));
     }
 
-    private static void teleport(Case c) {
+    static void teleport(Case c) {
         Rng r = c.rng;
         int id = targetId(c);
         int flags = r.chance(0.3) ? 0 : r.nextInt(512);
@@ -518,7 +531,7 @@ final class EntityTrackDump {
 
     /** A random value of the item's own serializer, or its current value where a random one is awkward. */
     @SuppressWarnings({"unchecked", "rawtypes"})
-    private static SynchedEntityData.DataValue<?> randomValue(Case c, Entity e, SynchedEntityData.DataItem<?> item) {
+    static SynchedEntityData.DataValue<?> randomValue(Case c, Entity e, SynchedEntityData.DataItem<?> item) {
         Rng r = c.rng;
         EntityDataSerializer s = item.getAccessor().serializer();
         int id = item.getAccessor().id();
@@ -583,7 +596,7 @@ final class EntityTrackDump {
         sendPacket(c, "set_entity_data", ClientboundSetEntityDataPacket.STREAM_CODEC, new ClientboundSetEntityDataPacket(e.getId(), values));
     }
 
-    private static void attributes(Case c) {
+    static void attributes(Case c) {
         Rng r = c.rng;
         Entity e = anyEntity(c);
         if (!(e instanceof LivingEntity living)) {
@@ -611,7 +624,7 @@ final class EntityTrackDump {
         }
     }
 
-    private static void remove(Case c) {
+    static void remove(Case c) {
         Rng r = c.rng;
         IntArrayList ids = new IntArrayList();
         for (int i = r.range(1, 3); i > 0; i--) {
@@ -728,7 +741,7 @@ final class EntityTrackDump {
         });
     }
 
-    private static void chunk(Case c) {
+    static void chunk(Case c) {
         Rng r = c.rng;
         if (!c.forgotten.isEmpty() && r.chance(0.5)) {
             long k = c.forgotten.iterator().next();
@@ -793,6 +806,9 @@ final class EntityTrackDump {
             j.key("box").beginArray().value(hex64(b.minX)).value(hex64(b.minY)).value(hex64(b.minZ))
                     .value(hex64(b.maxX)).value(hex64(b.maxY)).value(hex64(b.maxZ)).endArray();
             j.field("pickable", e.isPickable()).field("spectator", e.isSpectator());
+            if (c.boxes) {
+                j.field("pick_radius", hex32(e.getPickRadius()));
+            }
             j.field("ticking", c.run.level.isTickingEntity(e)).field("rode", c.rode.contains(e.getId()));
             j.field("vehicle", e.getVehicle() == null ? -1 : e.getVehicle().getId());
             j.key("passengers").beginArray();

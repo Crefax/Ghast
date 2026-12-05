@@ -54,7 +54,7 @@ final class NonLivingTrackDump {
     private static final int ID_BASE = 100;
     private static final int ID_COUNT = 14;
     private static final int MAX_ENTITIES = 9;
-    private static final int PLAYER_ID = 1;
+    static final int PLAYER_ID = 1;
 
     private NonLivingTrackDump() {}
 
@@ -131,7 +131,7 @@ final class NonLivingTrackDump {
         }
     }
 
-    private static final class Case {
+    static final class Case {
         final Rng rng;
         final Harness.Run run;
         final List<String[]> packets = new ArrayList<>();
@@ -307,7 +307,7 @@ final class NonLivingTrackDump {
         }
     }
 
-    private static void destroy(Case c, int id) {
+    static void destroy(Case c, int id) {
         send(c, "entity_destroy", EntitiesDestroyS2CPacket::new, b -> {
             b.writeVarInt(1);
             b.writeVarInt(id);
@@ -532,7 +532,7 @@ final class NonLivingTrackDump {
 
     /** Writes a packet body, reads it into a fresh packet and lets the real handler apply it. */
     @SuppressWarnings("unchecked")
-    private static void send(Case c, String name, Supplier<Packet<?>> make, Consumer<PacketByteBuf> body) {
+    static void send(Case c, String name, Supplier<Packet<?>> make, Consumer<PacketByteBuf> body) {
         PacketByteBuf b = new PacketByteBuf(io.netty.buffer.Unpooled.buffer());
         body.accept(b);
         byte[] bytes = new byte[b.readableBytes()];
@@ -566,7 +566,7 @@ final class NonLivingTrackDump {
      * The entities the client world ticks (not the player, not one a destroy packet removed: it leaves the
      * list at the next tick), by id.
      */
-    private static List<Entity> entities(Case c) {
+    static List<Entity> entities(Case c) {
         List<Entity> out = new ArrayList<>();
         for (Entity e : c.run.world.loadedEntities) {
             if (!(e instanceof PlayerEntity) && !e.removed) {
@@ -577,14 +577,14 @@ final class NonLivingTrackDump {
         return out;
     }
 
-    private static Entity anyEntity(Case c) {
+    static Entity anyEntity(Case c) {
         List<Entity> es = entities(c);
         return es.isEmpty() ? null : es.get(c.rng.nextInt(es.size()));
     }
 
-    private static final java.util.Map<Integer, String> KINDS = new java.util.HashMap<>();
+    static final java.util.Map<Integer, String> KINDS = new java.util.HashMap<>();
 
-    private static String kind(Entity e) {
+    static String kind(Entity e) {
         return KINDS.get(e.getEntityId());
     }
 
@@ -612,7 +612,7 @@ final class NonLivingTrackDump {
         }
     }
 
-    private static double near(Rng r, double around, double spread) {
+    static double near(Rng r, double around, double spread) {
         return around + (r.nextDouble() * 2 - 1) * spread;
     }
 
@@ -719,7 +719,7 @@ final class NonLivingTrackDump {
         }
     }
 
-    private static void metadata(Case c, int id, List<DataTracker.DataEntry<?>> entries) {
+    static void metadata(Case c, int id, List<DataTracker.DataEntry<?>> entries) {
         send(c, "entity_metadata", EntityTrackerUpdateS2CPacket::new, b -> {
             b.writeVarInt(id);
             try {
@@ -746,7 +746,7 @@ final class NonLivingTrackDump {
         };
     }
 
-    private static void move(Case c, Entity e) {
+    static void move(Case c, Entity e) {
         Rng r = c.rng;
         int id = e.getEntityId();
         boolean ground = r.chance(0.3);
@@ -779,7 +779,7 @@ final class NonLivingTrackDump {
         }
     }
 
-    private static void teleport(Case c, Entity e) {
+    static void teleport(Case c, Entity e) {
         Rng r = c.rng;
         int id = e.getEntityId();
         // Near the tracked position, or within 1/32 of the client's own (the client keeps its position).
@@ -827,11 +827,11 @@ final class NonLivingTrackDump {
     // ---------------------------------------------------------------------------------------------
     // record
 
-    private static String hex64(double d) {
+    static String hex64(double d) {
         return String.format("%016x", Double.doubleToRawLongBits(d));
     }
 
-    private static String hex32(float f) {
+    static String hex32(float f) {
         return String.format("%08x", Float.floatToRawIntBits(f));
     }
 

@@ -81,6 +81,7 @@ tests/golden/1.8.9/
   minecarts.jsonl.gz         sitting in a minecart the server moves (hand cases + 100 fuzz cases)
   mounts.jsonl.gz            riding a horse (any kind) or a pig the server moves (hand cases + 60 fuzz cases)
   entity_tracking.jsonl.gz   (26.1) random entity packets through the real client, entity state per tick
+  entity_boxes.jsonl.gz      item frames, paintings, leash knots, shulkers (26.x also interactions, wind charges): boxes per tick
   nonliving_tracking.jsonl.gz projectiles / items / orbs / TNT / falling blocks under entity packets, client physics per tick
   joins.jsonl.gz             (26.1) joins through the level-load gate (delayed load)
   net_crypto.jsonl.gz        (26.1) login encryption: session hash, hello / key packets, AES/CFB8
@@ -2454,6 +2455,69 @@ real `ClientPacketListener`; then `Harness.Run.step` ticks the level (`ClientLev
   (item entities), and `tab` = `[profile k, name, game mode id (-1 none), latency, has display name]`.
 - Items get no-gravity metadata at spawn and never a velocity, so the client's own item physics leaves
   them where the packets put them. No collidable entities (boats, minecarts, shulkers) are spawned.
+
+## `entity_boxes.jsonl.gz` (26.1, 26.2, 26.3): the types with their own box
+
+`EntityBoxDump` (`entity-boxes [--seed N] [--cases N] [--ticks N]`, last in `golden`): the
+`entity_tracking` machinery and schema (24 cases × 60 ticks) for the types whose client box is not
+the centred dimensions box: item frames and glow item frames, paintings, leash knots, shulkers,
+interaction entities, wind charges and breeze wind charges. Differences from `entity_tracking`:
+
+- Spawns put hanging entities on whole block coordinates 80 % of the time (as a server sends them);
+  frame spawn data is a 3-D direction (sometimes out of range), painting data a horizontal one.
+- `set_entity_data` sends the entries that move the box: the hanging direction (paintings
+  horizontal only: a vertical one throws in `HangingEntity.setDirection`), the framed item (empty,
+  a plain item, a map without and with a `map_id` component), the frame rotation, the painting
+  variant (a registry id, 12 % an inline variant of 1–16 × 1–16 blocks), the shulker attach face,
+  peek byte (0, 30, 100, random, sometimes negative), colour and sleeping position, the interaction
+  width / height (1, 0, small, large, sometimes negative) and response, plus the shared flags and
+  the pose. `update_attributes` reaches the shulkers' scale.
+- No passengers, links, pickups or player infos. Wind charges leave (`remove_entities`) at the start
+  of the tick after their spawn: their flight is projectile physics (`nonliving_tracking`).
+- Every entity also carries `pick_radius` (`getPickRadius`, f32 hex); the Rust replay requires a box
+  for every entity and an equal tick order.
+
+## `entity_boxes.jsonl.gz` (1.8.9, 1.12.2, 1.16.5): the legacy types with their own box
+
+`EntityBoxDump` of the version (`entity-boxes [--seed N] [--cases N] [--ticks N]`, last in
+`golden`): the `nonliving_tracking` machinery (16 cases × 60 ticks, the player a spectator high
+above a stone floor) for item frames, paintings, leash knots and shulkers. The header's
+`tracking` object has `case`, `seed`, `player_id` and `"boxes": true`.
+
+- Spawns: item frames and leash knots by `spawn_entity` (frame data a `Direction` id, 10 % out of
+  range or negative), paintings by `spawn_entity_painting` (every motive, a horizontal facing),
+  shulkers by `spawn_entity_living`; 70 % on whole block coordinates. 70 % of the spawns get
+  entity data at once (1.12.2 shulkers: 60 % carry face, attached block and peek in the spawn
+  packet itself). 1.12.2 frames use horizontal facings (`Direction.fromHorizontal`), a painting
+  spawn names its motive by title, the framed map's id is its damage value. 1.8.9: no shulkers,
+  positions in 1/32 fixed point, entity data by index (item 8, rotation 9), and no blocks at all
+  (a 1.8 position packet pushes an entity up out of the blocks its box meets, which the tracker
+  does not model).
+- Then random `rel_entity_move` / `entity_look` / `entity_move_look` / bare `entity`,
+  `entity_teleport`, `entity_metadata` and `entity_destroy`. Entity data: the shared flags, no
+  gravity, the framed item (empty, stone, a filled map without and with a `map` tag) and rotation,
+  the shulker's attached face, attached block (empty, its own block, a block nearby), peek byte (0,
+  30, 100, random, sometimes negative) and colour.
+- Tick line: `tick`, `packets` (`[name, body hex]`), `entities` sorted by id, each `id`, `type`,
+  `pos` (f64 hex ×3), `rot` (yaw, pitch: f32 hex), `box` (the client's bounding box, f64 hex ×6),
+  `margin` (`getTargetingMargin`, f32 hex) and for hanging entities `facing` (the `Direction` id),
+  all after the tick's packets and before its client tick.
+- The Rust replay (`crates/ghast-client/src/engine/tests/boxes_legacy.rs`) checks the drawn
+  position, drawn rotation, drawn box and targeting margin of every entity, with entity data
+  tracked and without.
+
+Clicks on these types: the `aim_attack_*` / `aim_use_*` cases at the end of each legacy
+`attacks.jsonl.gz` (`Combat.aimCases`, same scenario format as the other attack cases). A target
+on block (0, 64, 2): item frames (empty, with an item, with a map; facing the player, side on, and
+on 1.16.5 lying on the floor), paintings (1 × 1, 2 × 1, 4 × 3, 4 × 4: the corners of the last out
+of reach), a leash knot and (1.12.2, 1.16.5) shulkers closed and fully open (attached below, the
+peek in their entity data; the aims start after the lid's 20-tick opening). The player stands at
+(0.5, 64, 0.5) with apples (food full) and presses attack every 12 ticks (a miss's delay is 10) or
+use every 5, each press after a one-tick turn to a random point in the box's plane up to 1.5 half
+extents from its centre (30 % within 2 % of an edge): hits, edge hits, the 1.8 margin of 0.1 and
+misses onto the floor or the sky. Two more use cases (`aim_use_frame*_bare`) right-click an empty
+frame and one with an item with an empty hand. Replayed by `combat_legacy.rs` like every attack
+case.
 
 ## `biome_climate.jsonl.gz` (26.1): biome precipitation, temperature and zoom
 
