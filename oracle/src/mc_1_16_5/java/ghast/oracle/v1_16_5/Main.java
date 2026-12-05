@@ -70,6 +70,7 @@ public final class Main {
             case "attacks" -> Io.write(a.path("--out", golden.resolve("attacks.jsonl.gz")), sink -> runAll(Combat.attackGolden(), sink));
             case "item-use" -> Io.write(a.path("--out", golden.resolve("item_use.jsonl.gz")), sink -> runAll(Combat.useGolden(), sink));
             case "cooldowns" -> Io.write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), sink -> runAll(Combat.cooldownGolden(), sink));
+            case "fishing-pull" -> Io.write(a.path("--out", golden.resolve("fishing_pull.jsonl.gz")), sink -> runAll(Combat.pullGolden(), sink));
             case "elytra" -> Io.write(a.path("--out", golden.resolve("elytra.jsonl.gz")), sink -> runAll(Ext.elytraGolden(), sink));
             case "boats" -> Io.write(a.path("--out", golden.resolve("boats.jsonl.gz")), sink -> runAll(Ext.boatsGolden(), sink));
             case "boat-seats" -> Io.write(a.path("--out", golden.resolve("boats_seat.jsonl.gz")), sink -> runAll(Ext.boatSeatsGolden(), sink));
@@ -242,6 +243,7 @@ public final class Main {
         Io.write(dir.resolve("attacks.jsonl.gz"), sink -> runAll(Combat.attackGolden(), sink));
         Io.write(dir.resolve("item_use.jsonl.gz"), sink -> runAll(Combat.useGolden(), sink));
         Io.write(dir.resolve("cooldowns.jsonl.gz"), sink -> runAll(Combat.cooldownGolden(), sink));
+        Io.write(dir.resolve("fishing_pull.jsonl.gz"), sink -> runAll(Combat.pullGolden(), sink));
         Io.write(dir.resolve("interp.jsonl.gz"), sink -> InterpDump.lines(1, sink));
         Io.write(dir.resolve("collision_shapes.jsonl.gz"), CollisionDump::lines);
         Io.write(dir.resolve("collision_shapes_far.jsonl.gz"), CollisionDump::farLines);

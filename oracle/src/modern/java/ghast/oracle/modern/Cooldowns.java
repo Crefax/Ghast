@@ -131,6 +131,126 @@ final class Cooldowns {
         // Stone on a server cooldown clicked on block A: no placement until it ends (then one).
         out.add(base("cd_block_item_cooldown", stack("stone", 32), null).wire(cooldown("minecraft:stone", 30)).idle(1, A_N)
                 .run(33, USE, A_N, null).idle(3, A_N).sc);
+        out.addAll(instrumentCases());
+        out.addAll(releaseCases());
+        return out;
+    }
+
+    /** A goat horn with a registry instrument (vanilla: 7 s). */
+    private static ItemStack horn(net.minecraft.resources.ResourceKey<net.minecraft.world.item.Instrument> key) {
+        ItemStack s = stack("goat_horn", 1);
+        s.set(DataComponents.INSTRUMENT, new net.minecraft.world.item.component.InstrumentComponent(
+                Harness.registries.lookupOrThrow(net.minecraft.core.registries.Registries.INSTRUMENT).getOrThrow(key)));
+        return s;
+    }
+
+    /**
+     * A goat horn with an inline instrument of {@code seconds} (the record's canonical constructor by
+     * reflection: 26.3 adds a durability damage).
+     */
+    private static ItemStack inlineHorn(float seconds) {
+        try {
+            java.lang.reflect.RecordComponent[] rc = net.minecraft.world.item.Instrument.class.getRecordComponents();
+            Class<?>[] types = new Class<?>[rc.length];
+            Object[] args = new Object[rc.length];
+            int floats = 0;
+            for (int i = 0; i < rc.length; i++) {
+                types[i] = rc[i].getType();
+                if (types[i] == float.class) {
+                    args[i] = floats++ == 0 ? seconds : 32.0F;
+                } else if (types[i] == int.class) {
+                    args[i] = 0;
+                } else if (types[i] == net.minecraft.core.Holder.class) {
+                    args[i] = net.minecraft.core.registries.BuiltInRegistries.SOUND_EVENT
+                            .wrapAsHolder(net.minecraft.sounds.SoundEvents.NOTE_BLOCK_BELL.value());
+                } else {
+                    args[i] = net.minecraft.network.chat.Component.literal("horn");
+                }
+            }
+            Object inst = net.minecraft.world.item.Instrument.class.getDeclaredConstructor(types).newInstance(args);
+            ItemStack s = stack("goat_horn", 1);
+            s.set(DataComponents.INSTRUMENT, new net.minecraft.world.item.component.InstrumentComponent(
+                    net.minecraft.core.Holder.direct((net.minecraft.world.item.Instrument) inst)));
+            return s;
+        } catch (ReflectiveOperationException ex) {
+            throw new IllegalStateException(ex);
+        }
+    }
+
+    /** Whether this version's instrument has a durability damage (26.3: a 0 s instrument has no cooldown). */
+    private static boolean instrumentDamage() {
+        return net.minecraft.world.item.Instrument.class.getRecordComponents().length > 4;
+    }
+
+    /**
+     * Goat horns ({@code InstrumentItem.use}): the client's own cooldown of the instrument's
+     * {@code use_duration} when the use starts (a registry instrument, an inline one, a horn whose
+     * {@code use_cooldown} names a group: the group cools down, the item's default instrument), none
+     * without an instrument (the use fails and the off hand gets its turn).
+     */
+    private static List<Scenario> instrumentCases() {
+        List<Scenario> out = new ArrayList<>();
+        out.add(base("cd_goat_horn", horn(net.minecraft.world.item.Instruments.SING_GOAT_HORN), null).idle(1, SKY)
+                .run(10, USE, SKY, null).idle(3, SKY).run(10, USE, SKY, null).idle(130, SKY).run(6, USE, SKY, null)
+                .idle(2, SKY).sc);
+        // The item's default instrument (the registry's ponder_goat_horn), then a horn without one.
+        out.add(base("cd_goat_horn_default", stack("goat_horn", 1), stack("snowball", 16)).idle(1, SKY)
+                .run(8, USE, SKY, null).idle(2, SKY).sc);
+        ItemStack bare = stack("goat_horn", 1);
+        bare.remove(DataComponents.INSTRUMENT);
+        out.add(base("cd_goat_horn_no_instrument", bare, stack("snowball", 16)).idle(1, SKY).run(8, USE, SKY, null)
+                .idle(2, SKY).sc);
+        out.add(base("cd_goat_horn_inline", inlineHorn(2.5F), stack("snowball", 16)).idle(1, SKY).run(5, USE, SKY, null)
+                .idle(2, SKY).run(50, USE, SKY, null).idle(2, SKY).sc);
+        ItemStack grouped = horn(net.minecraft.world.item.Instruments.CALL_GOAT_HORN);
+        grouped.set(DataComponents.USE_COOLDOWN, new UseCooldown(0.5F, Optional.of(Identifier.parse("test:horn"))));
+        out.add(base("cd_goat_horn_group", grouped, null).idle(1, SKY).run(4, USE, SKY, null).idle(2, SKY)
+                .run(6, USE, SKY, null).idle(2, SKY).sc);
+        if (instrumentDamage()) {
+            out.add(base("cd_goat_horn_zero", inlineHorn(0.0F), null).idle(1, SKY).run(4, USE, SKY, null).idle(2, SKY)
+                    .run(4, USE, SKY, null).idle(2, SKY).sc);
+        }
+        return out;
+    }
+
+    /**
+     * Releases ({@code ItemStack.releaseUsing}): the stack's {@code use_cooldown} starts when the item's
+     * {@code releaseUsing} answers true on the client: a bow with an arrow (or in creative) drawn long
+     * enough, a charged crossbow drawn for the whole charge, a spyglass always; a trident without
+     * riptide never (its throw is the server's).
+     */
+    private static List<Scenario> releaseCases() {
+        List<Scenario> out = new ArrayList<>();
+        // A bow released after 1, 2, 3 and 4 ticks of drawing, arrows in hotbar slot 1.
+        HeldDig.Case bow = base("cd_bow_release", cooling("bow", 1, 1.0F, null), null).menuSlot(37, stack("arrow", 16))
+                .idle(1, SKY);
+        for (int n = 1; n <= 4; n++) {
+            bow.run(n, USE, SKY, null).idle(2, SKY);
+        }
+        out.add(bow.run(25, USE, SKY, null).idle(2, SKY).sc);
+        // No arrow: the use never starts; in creative it does and the release cools down.
+        out.add(base("cd_bow_release_creative", cooling("bow", 1, 1.0F, null), null).idle(1, SKY).run(6, USE, SKY, null)
+                .idle(2, SKY).mode(net.minecraft.world.level.GameType.CREATIVE).idle(1, SKY).run(6, USE, SKY, null)
+                .idle(2, SKY).run(6, USE, SKY, null).idle(2, SKY).sc);
+        // A spyglass: every release.
+        out.add(base("cd_spyglass_release", cooling("spyglass", 1, 0.5F, "test:glass"), null).idle(1, SKY)
+                .run(1, USE, SKY, null).idle(2, SKY).run(5, USE, SKY, null).idle(12, SKY).run(3, USE, SKY, null)
+                .idle(2, SKY).sc);
+        // A crossbow: released uncharged (no cooldown), then charged by the server mid-draw and released
+        // before and after the whole charge (25 ticks).
+        ItemStack charged = cooling("crossbow", 1, 1.0F, null);
+        charged.set(DataComponents.CHARGED_PROJECTILES,
+                net.minecraft.world.item.component.ChargedProjectiles.ofNonEmpty(List.of(stack("arrow", 1))));
+        out.add(base("cd_crossbow_release", cooling("crossbow", 1, 1.0F, null), null).menuSlot(37, stack("arrow", 16))
+                .idle(1, SKY).run(30, USE, SKY, null).idle(2, SKY).sc);
+        // (a charged crossbow's press shoots: charged mid-draw instead)
+        out.add(base("cd_crossbow_release_charged", cooling("crossbow", 1, 1.0F, null), null)
+                .menuSlot(37, stack("arrow", 16)).idle(1, SKY).run(10, USE, SKY, null).menuSlot(36, charged.copy())
+                .run(5, USE, SKY, null).idle(2, SKY).menuSlot(36, cooling("crossbow", 1, 1.0F, null)).idle(1, SKY)
+                .run(20, USE, SKY, null).menuSlot(36, charged.copy()).run(8, USE, SKY, null).idle(2, SKY).sc);
+        // A trident without riptide: the client's release answers false.
+        out.add(base("cd_trident_release", cooling("trident", 1, 1.0F, null), null).idle(1, SKY).run(12, USE, SKY, null)
+                .idle(2, SKY).run(12, USE, SKY, null).idle(2, SKY).sc);
         return out;
     }
 

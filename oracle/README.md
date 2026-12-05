@@ -1810,8 +1810,21 @@ away from our player, so no position or interpolation step pushes ours. Their he
 player's position: it must not move) and `players: [{id, pos, eye (f32 hex), spectator,
 dead}]` (the other players before the tick).
 
+**Pickup cases** (`nonliving_pickup_<k>`, a third as many as `--cases`, after the orb cases):
+the plain setup with items, orbs, arrows, tridents and a snowball, and `take_item_entity`
+packets among the others (`ClientPacketListener.handleTakeItemEntity`: an item's stack shrinks
+by the amount and the item goes once it is empty, an orb is never removed, anything else is).
+The collector is our player, another player standing at y 250 (listed and spawned on tick 0, out
+of every orb's reach) or an unknown id (the client falls back to its own player); 8 % of the
+pickups name an id that may be gone. Amounts: an item's client count, a smaller or larger one
+(the server sends the count it held) or 0; otherwise 1, now and then 0 – 3. The server's
+follow-up in vanilla order: a full pickup, an arrow's or an orb's discard is a
+`remove_entities` right after the take or on the next tick; a partial pickup may be followed by
+the stack's new `set_entity_data` (a merge). Their header's `tracking` adds `pickup: true` and
+`collector`; their tick lines add `count` (the stack size, `ItemStack.getCount`) to items.
+
 Command: `MC=26.x oracle/run.sh nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out
-FILE]` (golden: seed 1, 12 cases × 48 ticks plus 4 orb cases). Replayed through the client's sim by
+FILE]` (golden: seed 1, 12 cases × 48 ticks plus 4 orb and 4 pickup cases). Replayed through the client's sim by
 `engine::tests_26_x::nonliving` (`GHAST_NONLIVING_26_x=FILE` replays one larger run).
 Cached runs: `oracle/cache/<v>/fuzz-nonliving/*.jsonl.gz` (git-ignored; `s2-c300-t60`: seed 2,
 300 cases plus 100 orb cases × 60 ticks; `s5-c240-t80`: seed 5, 240 + 80 orb cases × 80
@@ -1855,10 +1868,18 @@ Differences from 26.x:
   (1.8.9 / 1.12.2 with the entity flags), the flags (0x02 sneaking; 1.12.2 also 0x80 gliding,
   whose box follows at the player's next tick; 1.16.5 with the matching pose) and no health
   changes (no legacy orb checks it); `players` entries have no `dead`. 1.8.9 / 1.12.2 other
-  players sometimes move into the floor (a box that cannot grow keeps its height in 1.12.2).
+  players sometimes move into the floor (a box that cannot grow keeps its height in 1.12.2);
+- pickup cases as on 26.x with the `collect` packet (the collector spawned with
+  `named_entity_spawn`; Legacy Yarn names the 1.8.9 / 1.12.2 packet
+  `ChunkRenderDistanceCenterS2CPacket` and its handler `onChunkRenderDistanceCenter`):
+  1.16.5 `onItemPickupAnimation` shrinks an item's stack by the amount (removed once empty) and
+  removes anything else, orbs included; 1.12.2 sets an item's stack size to the amount (for the
+  particle) and removes the entity, whatever it is; 1.8.9's packet has no amount and the entity
+  is always removed. Pools: 1.16.5 as 26.x, 1.12.2 a spectral arrow for the trident, 1.8.9
+  neither. The pickup particle is dropped by a particle manager stub (drawn only).
 
 Command: `MC=<v> oracle/run.sh nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out
-FILE]` (golden: seed 1, 12 cases × 48 ticks plus 4 orb cases, at the end of the golden set). Replayed by
+FILE]` (golden: seed 1, 12 cases × 48 ticks plus 4 orb and 4 pickup cases, at the end of the golden set). Replayed by
 `engine::tests_nonliving_legacy` (`GHAST_NONLIVING_1_16_5=FILE`, `GHAST_NONLIVING_1_12_2=FILE`,
 `GHAST_NONLIVING_1_8_9=FILE` replay one larger run). Cached runs:
 `oracle/cache/<v>/fuzz-nonliving/` (git-ignored) with `s2-c300-t60` (seed 2, 300 + 100 orb
@@ -2231,6 +2252,62 @@ packets' own stream codecs). Faked: crack particles of the held dig (dropped; 26
 stand-in model manager and block colours for their constructor) and the first-person item renderer
 (26.1 / 26.2 `itemUsed`). Replayed through the engine by
 `crates/ghast-client/src/engine/tests/modern_dig.rs` (`held_dig_matches_the_oracle`, per version).
+
+## `cooldowns.jsonl.gz` (1.12.2, 1.16.5, 26.x): item cooldowns
+
+1.12.2 / 1.16.5: `Combat.cooldownGolden` (`cooldowns`, part of `golden`), 11 cases in the attack
+format of `attacks.jsonl.gz` (setup: the held stack in hotbar slot 0, an optional off-hand stack,
+health and food; per tick the keys — the use key over given tick ranges, standing still at pitch
+10 (the air ahead) or 70 (the floor within reach) — and the server packets of that tick:
+`set_cooldown`, slot updates, entity status). Compared: the packets sent, the velocity and the
+hands. Cases: held ender pearls, the server's pearl cooldown echoed the tick after each throw,
+snowballs in the off hand while the pearl cools down, creative, pearls clicked on the floor, server
+cooldowns on snowballs set / replaced / removed mid-hold and on another item, chorus fruit, a
+disabled shield, a block item on a cooldown, and stone held on the floor without one (one placed
+ahead, then its north face clicked: the block would go into the player, refused without a swing;
+1.8.9 has the same case as `use_block_into_player` in `item_use.jsonl.gz`).
+
+26.x: `Cooldowns` (`cooldowns`, part of `golden`), in the `held_dig.jsonl.gz` format (its world,
+keys and `wire` events; the stacks are `container_set_slot` events with their components), with
+two more fields per tick record: `cooldowns` — the player's `ItemCooldowns` after the tick,
+`[[group, ticks left, duration], ...]` sorted by group (`endTime − tickCount`, `endTime −
+startTime`) — and `hands` — `[main, off]`, each `[item id, count]` or `null`. Cases (24 on 26.1 /
+26.2, 25 on 26.3):
+
+- the client's `use_cooldown` after an instant use: held ender pearls, the server's pearl echo,
+  snowballs in the off hand, pearls clicked on a block, wind charges, a custom group two items
+  share (hotbar switches, the server's removal of the group), a component without a group, a
+  removed component;
+- server `cooldown` packets: snowballs mid-hold (set, replaced, removed, another group), a disabled
+  shield (with entity event 30), a block item;
+- a finished use: chorus fruit finished by entity event 9, with and without the server's cooldown;
+- goat horns (`InstrumentItem.use`, the instrument's `use_duration` as the horn's own cooldown):
+  a registry instrument (7 s, re-pressed while it cools and after), the item's default instrument,
+  a horn whose `instrument` is removed (the use fails, the off hand throws), an inline instrument of
+  2.5 s, a horn whose `use_cooldown` names a group (the group cools down, for 7 s), and on 26.3 an
+  inline 0 s instrument (no cooldown);
+- releases (`ItemStack.releaseUsing`: the stack's `use_cooldown` when the item's `releaseUsing`
+  answers true on the client): a bow drawn 1 – 4 ticks with arrows in the hotbar (3 is the first
+  that counts), a bow without arrows in survival and in creative, a spyglass (always), a crossbow
+  released uncharged and charged by a server slot update mid-draw (before and after its 25-tick
+  charge), a trident without riptide (never: its throw is the server's).
+
+Replayed through the engine by `crates/ghast-client/src/engine/tests/combat_legacy.rs`
+(1.12.2 / 1.16.5) and `modern_dig.rs` (`cooldowns_match_the_oracle`, which also compares the
+cooldowns and hands each tick).
+
+## `fishing_pull.jsonl.gz` (1.12.2, 1.16.5, 26.x): a bobber's pull on our player
+
+Entity status 31 of a fishing bobber hooked to our player (the server reeled it in): the client
+adds a tenth of the way from the bobber to its owner to our velocity (`pullHookedEntity` /
+`FishingHook.pullEntity`). 1.12.2 / 1.16.5: `Combat.pullGolden` (`fishing-pull`, part of
+`golden`) in the attack format; 26.x: `FishingPull` (`fishing-pull`, part of `golden`, last) in
+the `held_dig.jsonl.gz` format with `forward` / `sneak` keys. Four cases each: player 100 six
+blocks ahead casts bobber 101 at tick 2 (spawn and its hooked-entity data in one tick), the
+status at tick 6 and 14 standing, at tick 8 walking toward the angler and sneaking, and a bobber
+hooked to the angler itself (no pull). Replayed by `combat_legacy.rs` (bobbers' drawn positions
+not compared: their client copies follow what they hooked) and `modern_dig.rs`
+(`fishing_pull_matches_the_oracle`).
 
 ## `entity_click_table.jsonl.gz` / `entity_clicks.jsonl.gz` (26.x): right clicks on entities
 

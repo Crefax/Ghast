@@ -110,6 +110,7 @@ public final class Main {
             }
             case "held-dig" -> Io.write(a.path("--out", golden.resolve("held_dig.jsonl.gz")), HeldDig::lines);
             case "cooldowns" -> Io.write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), Cooldowns::lines);
+            case "fishing-pull" -> Io.write(a.path("--out", golden.resolve("fishing_pull.jsonl.gz")), FishingPull::lines);
             case "sleep" -> Io.write(a.path("--out", golden.resolve("sleep.jsonl.gz")), Sleep::golden);
             case "hud" -> Io.write(a.path("--out", golden.resolve("hud.jsonl.gz")), HudDump::golden);
             case "joins" -> Io.write(a.path("--out", golden.resolve("joins.jsonl.gz")), sink -> runAll(Scenarios26.joins(), sink));
@@ -283,6 +284,8 @@ public final class Main {
         Io.write(dir.resolve("sleep.jsonl.gz"), Sleep::golden);
         Io.write(dir.resolve("hud.jsonl.gz"), HudDump::golden);
         Io.write(dir.resolve("entity_boxes.jsonl.gz"), sink -> EntityBoxDump.lines(1, EntityBoxDump.CASES, EntityBoxDump.TICKS, sink));
+        // Last: the held-dig world again, with a remote player and its hook.
+        Io.write(dir.resolve("fishing_pull.jsonl.gz"), FishingPull::lines);
         Io.bestCompression = false;
     }
 

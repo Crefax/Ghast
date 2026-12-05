@@ -1444,6 +1444,18 @@ final class Combat {
         Scenario ss = useCase("slot_server_same_key", stack(364, 5, 0), 10, -1, "the server's held slot and a hotbar key to it", 3, 20);
         ss.ticks.set(8, new Scenario.Tick(ss.ticks.get(8).keys(), 0.0F, 10.0F, List.of(heldSlot(1), new Hotbar(1, true))));
         out.add(ss);
+        // Stone held on the floor while standing: one placed ahead, then its north face clicked
+        // (the block would go where the player stands: refused).
+        Scenario ip = flat("use_block_into_player", 0.0F).desc("stone held on the floor: one placed ahead, then its"
+                + " north face clicked (the block would go where the player stands: refused)");
+        ip.pitch = 70.0F;
+        Setup is = setupOf(ip, "use");
+        is.setup.add(slot(36, stack(1, 32, 0)));
+        is.setup.add(health(20.0F, 20, 0.0F));
+        for (int i = 0; i < 24; i++) {
+            ip.ticks.add(new Scenario.Tick(i >= 2 && i < 22 ? USE : 0, 0.0F, 70.0F, List.of()));
+        }
+        out.add(ip);
         return out;
     }
 

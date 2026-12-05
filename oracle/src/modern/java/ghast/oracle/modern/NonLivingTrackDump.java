@@ -17,6 +17,7 @@ import net.minecraft.network.protocol.game.ClientboundProjectilePowerPacket;
 import net.minecraft.network.protocol.game.ClientboundRemoveEntitiesPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
+import net.minecraft.network.protocol.game.ClientboundTakeItemEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import net.minecraft.network.syncher.EntityDataAccessor;
 import net.minecraft.network.syncher.SynchedEntityData;
@@ -112,6 +113,10 @@ final class NonLivingTrackDump {
         for (int k = 0; k < (cases + 2) / 3; k++) {
             orbCase(seed, k, ticks, sink);
         }
+        // Then a third as many pickup cases (pickupCase).
+        for (int k = 0; k < (cases + 2) / 3; k++) {
+            pickupCase(seed, k, ticks, sink);
+        }
     }
 
     private static final class Case {
@@ -121,6 +126,10 @@ final class NonLivingTrackDump {
         final String[] pool;
         /** An orb case: other players come and go, our player stands on the floor. */
         boolean orbs;
+        /** A pickup case: take_item_entity packets, item counts in the lines. */
+        boolean pickup;
+        /** Removals the server sends on the next tick (a pickup's discard seen a tick later). */
+        final List<Integer> later = new ArrayList<>();
 
         Case(Rng rng, Harness.Run run, String[] pool) {
             this.rng = rng;
@@ -457,6 +466,155 @@ final class NonLivingTrackDump {
                 new ClientboundSetEntityDataPacket(p.getId(), List.of(SynchedEntityData.DataValue.create(HEALTH, h))));
     }
 
+    // ---------------------------------------------------------------------------------------------
+    // pickups
+
+    /*
+     * The plain setup (our player a spectator high above, a floor with walls, water and patches) with item
+     * entities, orbs, arrows, tridents and a snowball, and take_item_entity packets among the others:
+     * handleTakeItemEntity shrinks an item's stack by the amount (removed once empty), never removes an orb and
+     * removes anything else. The collector is our player, another player (it stands far above, out of every
+     * orb's reach) or an id the client does not know (the client falls back to its own player). The server's
+     * follow-up comes in vanilla order: a full pickup or an arrow's discard is a remove_entities right after
+     * the take (or on the next tick), an orb may be removed once its count ran out, a partial pickup may be
+     * followed by the stack's new entity data (a merge). Tick lines add "count" (the stack size) to items.
+     */
+    private static final String[] PICKUP_POOL = {
+        "item", "item", "item", "experience_orb", "experience_orb", "arrow", "trident", "snowball",
+    };
+    private static final int COLLECTOR_ID = 230;
+    private static final int UNKNOWN_COLLECTOR_ID = 999;
+
+    private static void pickupCase(long seed, int index, int ticks, Consumer<String> sink) {
+        Reflect.set(net.minecraft.client.Minecraft.class, Harness.client, "entityRenderDispatcher", Stubs.NoEntityRenderers.create());
+        Rng rng = new Rng(seed * 0x5851F42D4C957F2DL + index * 6151L + 0x7069636bL);
+        Scenario sc = new Scenario("nonliving_pickup_" + index);
+        sc.outside = Scenario.Outside.AIR;
+        sc.gameMode = Scenario.GameMode.SPECTATOR;
+        sc.flying = true;
+        sc.spawn(0.5, 300, 0.5, 0, 0);
+        for (int t = 0; t < ticks; t++) {
+            sc.ticks.add(new Scenario.Tick(0, 0, 0, List.of()));
+        }
+        world(sc, rng);
+        Harness.Run run = new Harness.Run(sc);
+        Case c = new Case(rng, run, PICKUP_POOL);
+        c.pickup = true;
+        String h = Recorder.header(sc, run, Main.VERSION);
+        Json extra = new Json().beginObject().field("case", index).field("seed", seed)
+                .field("player_id", Harness.PLAYER_ENTITY_ID).field("pickup", true).field("collector", COLLECTOR_ID).endObject();
+        sink.accept(h.substring(0, h.length() - 1) + ",\"tracking\":" + extra + "}");
+        try {
+            for (int t = 0; t < ticks; t++) {
+                c.packets.clear();
+                for (int id : c.later) {
+                    removeOne(c, id);
+                }
+                c.later.clear();
+                if (t == 0) {
+                    collector(c);
+                }
+                int actions = t == 0 ? 4 : c.rng.chance(0.45) ? 0 : c.rng.range(1, 3);
+                for (int a = 0; a < actions; a++) {
+                    Entity e = anyEntity(c);
+                    if (e != null && c.rng.chance(0.3)) {
+                        pickup(c, e);
+                    } else {
+                        action(c);
+                    }
+                }
+                sink.accept(record(c, t));
+                run.step(sc.ticks.get(t));
+            }
+        } finally {
+            Harness.releaseKeys();
+        }
+    }
+
+    /** The other player that picks things up: on the tab list, standing far above the entities. */
+    private static void collector(Case c) {
+        UUID uuid = new UUID(0x7069_636b_7570_0000L, 1);
+        EnumSet<ClientboundPlayerInfoUpdatePacket.Action> actions = EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.ADD_PLAYER,
+                ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE, ClientboundPlayerInfoUpdatePacket.Action.UPDATE_LISTED);
+        send(c, "player_info_update", ClientboundPlayerInfoUpdatePacket.STREAM_CODEC, b -> {
+            b.writeEnumSet(actions, ClientboundPlayerInfoUpdatePacket.Action.class);
+            b.writeVarInt(1);
+            b.writeUUID(uuid);
+            b.writeUtf("collector", 16);
+            b.writeVarInt(0);
+            b.writeVarInt(0);
+            b.writeBoolean(true);
+        });
+        send(c, "add_entity", ClientboundAddEntityPacket.STREAM_CODEC, b -> {
+            b.writeVarInt(COLLECTOR_ID);
+            b.writeUUID(uuid);
+            b.writeVarInt(BuiltInRegistries.ENTITY_TYPE.getId(Reg.entity("player")));
+            b.writeDouble(0.5);
+            b.writeDouble(250);
+            b.writeDouble(0.5);
+            Vec3.LP_STREAM_CODEC.encode(b, Vec3.ZERO);
+            b.writeByte(0);
+            b.writeByte(0);
+            b.writeByte(0);
+            b.writeVarInt(0);
+        });
+    }
+
+    private static void removeOne(Case c, int id) {
+        send(c, "remove_entities", ClientboundRemoveEntitiesPacket.STREAM_CODEC, b -> {
+            b.writeVarInt(1);
+            b.writeVarInt(id);
+        });
+    }
+
+    private static void pickup(Case c, Entity e) {
+        Rng r = c.rng;
+        int id = r.chance(0.08) ? ID_BASE + r.nextInt(ID_COUNT) : e.getId();
+        int w = r.nextInt(10);
+        int collector = w < 4 ? Harness.PLAYER_ENTITY_ID : w < 8 ? COLLECTOR_ID : UNKNOWN_COLLECTOR_ID;
+        Entity target = c.run.level.getEntity(id);
+        int amount;
+        int held = target instanceof ItemEntity item ? item.getItem().getCount() : 0;
+        if (target instanceof ItemEntity) {
+            // The server sends the count it held: the client's, or a smaller or larger one when its view was stale.
+            int k = r.nextInt(10);
+            amount = k < 5 ? held : k < 8 ? r.range(1, Math.max(1, held - 1)) : k < 9 ? held + r.range(1, 5) : 0;
+        } else {
+            amount = r.chance(0.9) ? 1 : r.range(0, 3);
+        }
+        sendPacket(c, "take_item_entity", ClientboundTakeItemEntityPacket.STREAM_CODEC,
+                new ClientboundTakeItemEntityPacket(id, collector, amount));
+        if (target == null) {
+            return;
+        }
+        // The server's own follow-up (its entity is discarded, its orb count runs out, its stack shrinks).
+        boolean discard;
+        if (target instanceof ItemEntity) {
+            if (amount >= held) {
+                discard = r.chance(0.8);
+            } else {
+                discard = false;
+                if (r.chance(0.4)) {
+                    int left = r.chance(0.7) ? held - amount : r.range(1, 64);
+                    ItemStack s = new ItemStack(net.minecraft.world.item.Items.WHEAT, left);
+                    sendPacket(c, "set_entity_data", ClientboundSetEntityDataPacket.STREAM_CODEC,
+                            new ClientboundSetEntityDataPacket(id, List.of(SynchedEntityData.DataValue.create(ITEM_STACK, s))));
+                }
+            }
+        } else if (target instanceof net.minecraft.world.entity.ExperienceOrb) {
+            discard = r.chance(0.5);
+        } else {
+            discard = r.chance(0.9);
+        }
+        if (discard) {
+            if (r.chance(0.7)) {
+                removeOne(c, id);
+            } else {
+                c.later.add(id);
+            }
+        }
+    }
+
     private static void one(long seed, int index, int ticks, Consumer<String> sink) {
         Rng rng = new Rng(seed * 0x9E3779B97F4A7C15L + index * 104729L + 31);
         Scenario sc = new Scenario("nonliving_tracking_" + index);
@@ -770,6 +928,9 @@ final class NonLivingTrackDump {
             j.key("vel").beginArray().value(hex64(v.x)).value(hex64(v.y)).value(hex64(v.z)).endArray();
             j.key("rot").beginArray().value(hex32(e.getYRot())).value(hex32(e.getXRot())).endArray();
             j.field("ground", e.onGround());
+            if (c.pickup && e instanceof ItemEntity item) {
+                j.field("count", item.getItem().getCount());
+            }
             j.endObject();
         }
         j.endArray();

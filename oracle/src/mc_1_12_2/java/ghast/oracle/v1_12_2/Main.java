@@ -91,6 +91,7 @@ public final class Main {
             case "attacks" -> write(a.path("--out", golden.resolve("attacks.jsonl.gz")), sink -> runAll(Combat.attackGolden(), sink));
             case "item-use" -> write(a.path("--out", golden.resolve("item_use.jsonl.gz")), sink -> runAll(Combat.useGolden(), sink));
             case "cooldowns" -> write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), sink -> runAll(Combat.cooldownGolden(), sink));
+            case "fishing-pull" -> write(a.path("--out", golden.resolve("fishing_pull.jsonl.gz")), sink -> runAll(Combat.pullGolden(), sink));
             case "pistons" -> write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
             case "piston-entities" -> write(a.path("--out", golden.resolve("piston_entities.jsonl.gz")),
                     sink -> runAll(PistonEntities.golden(), sink));
@@ -321,6 +322,7 @@ public final class Main {
         write(dir.resolve("attacks.jsonl.gz"), sink -> runAll(Combat.attackGolden(), sink));
         write(dir.resolve("item_use.jsonl.gz"), sink -> runAll(Combat.useGolden(), sink));
         write(dir.resolve("cooldowns.jsonl.gz"), sink -> runAll(Combat.cooldownGolden(), sink));
+        write(dir.resolve("fishing_pull.jsonl.gz"), sink -> runAll(Combat.pullGolden(), sink));
         write(dir.resolve("piston_facts.jsonl.gz"), Pistons::facts);
         write(dir.resolve("face_shapes.jsonl.gz"), sink -> FaceDump.lines().forEach(sink));
         write(dir.resolve("selection_boxes.jsonl.gz"), sink -> SelectionDump.lines().forEach(sink));

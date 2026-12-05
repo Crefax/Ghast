@@ -107,6 +107,10 @@ final class NonLivingTrackDump {
         for (int k = 0; k < (cases + 2) / 3; k++) {
             orbCase(seed, k, ticks, sink);
         }
+        // Then a third as many pickup cases (pickupCase).
+        for (int k = 0; k < (cases + 2) / 3; k++) {
+            pickupCase(seed, k, ticks, sink);
+        }
     }
 
     static final class Case {
@@ -117,11 +121,162 @@ final class NonLivingTrackDump {
         final Map<Integer, String> kinds = new HashMap<>();
         /** An orb case: other players come and go, our player stands on the floor. */
         boolean orbs;
+        /** A pickup case: collect packets, item counts in the lines. */
+        boolean pickup;
+        /** Removals the server sends on the next tick (a pickup's discard seen a tick later). */
+        final List<Integer> later = new ArrayList<>();
 
         Case(Rng rng, Harness.Run run, String[] pool) {
             this.rng = rng;
             this.run = run;
             this.pool = pool;
+        }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // pickups
+
+    /*
+     * The plain setup (our player a spectator high above) with item entities, orbs, arrows and a snowball, and
+     * collect packets among the others (Legacy Yarn names the packet ChunkRenderDistanceCenterS2CPacket and its
+     * handler onChunkRenderDistanceCenter): the client removes the collected entity, whatever it is (the
+     * packet carries no count). The collector is our player, another player (standing far above, out of
+     * every orb's reach) or an id the client does not know (the client falls back to its own player). The
+     * server's follow-up comes in vanilla order: the discard of a picked-up entity is an entity_destroy right
+     * after the collect (or on the next tick); a partial pickup leaves the server's item with the rest, which
+     * a merge may send as entity data. Tick lines add "count" (the stack size) to items.
+     */
+    private static final String[] PICKUP_POOL = {
+        "item", "item", "item", "experience_orb", "experience_orb", "arrow", "snowball",
+    };
+    private static final int COLLECTOR_ID = 230;
+    private static final int UNKNOWN_COLLECTOR_ID = 999;
+
+    /** Drops the pickup particle (drawn only: it never reaches an entity's state). */
+    static final class NoPickupParticles extends net.minecraft.client.particle.ParticleManager {
+        private NoPickupParticles() {
+            super(null, null); // never called: allocated without its constructor
+        }
+
+        @Override
+        public void addParticle(net.minecraft.client.particle.Particle particle) {
+        }
+    }
+
+    private static void pickupCase(long seed, int index, int ticks, Consumer<String> sink) {
+        MinecraftClient mc = MinecraftClient.getInstance();
+        net.minecraft.client.particle.ParticleManager particles = mc.particleManager;
+        Reflect.set(MinecraftClient.class, mc, "particleManager", Reflect.allocate(NoPickupParticles.class));
+        try {
+            pickupCase1(seed, index, ticks, sink);
+        } finally {
+            Reflect.set(MinecraftClient.class, mc, "particleManager", particles);
+        }
+    }
+
+    private static void pickupCase1(long seed, int index, int ticks, Consumer<String> sink) {
+        Rng rng = new Rng(seed * 0x5851F42D4C957F2DL + index * 6151L + 0x7069636bL);
+        Scenario sc = new Scenario("nonliving_pickup_" + index);
+        sc.outside = Scenario.Outside.AIR;
+        sc.gameMode = Scenario.GameMode.SPECTATOR;
+        sc.flying = true;
+        sc.spawn(0.5, 300, 0.5, 0, 0);
+        for (int t = 0; t < ticks; t++) {
+            sc.ticks.add(new Scenario.Tick(0, 0, 0, List.of()));
+        }
+        world(sc, rng);
+        Harness.restoreBlockBounds();
+        Harness.Run run = new Harness.Run(sc);
+        run.player.setEntityId(PLAYER_ID);
+        Case c = new Case(rng, run, PICKUP_POOL);
+        c.pickup = true;
+        String h = Recorder.header(sc, run, Main.VERSION);
+        Json extra = new Json().beginObject().field("case", index).field("seed", seed)
+                .field("player_id", PLAYER_ID).field("pickup", true).field("collector", COLLECTOR_ID).endObject();
+        sink.accept(h.substring(0, h.length() - 1) + ",\"tracking\":" + extra + "}");
+        try {
+            for (int t = 0; t < ticks; t++) {
+                c.packets.clear();
+                for (int id : c.later) {
+                    destroy(c, id);
+                }
+                c.later.clear();
+                if (t == 0) {
+                    collector(c);
+                }
+                int actions = t == 0 ? 4 : c.rng.chance(0.45) ? 0 : c.rng.range(1, 3);
+                for (int a = 0; a < actions; a++) {
+                    Entity e = anyEntity(c);
+                    if (e != null && c.rng.chance(0.3)) {
+                        pickup(c, e);
+                    } else {
+                        action(c);
+                    }
+                }
+                sink.accept(record(c, t));
+                run.step(sc.ticks.get(t));
+            }
+        } finally {
+            Harness.releaseKeys();
+        }
+    }
+
+    /** The other player that picks things up: on the tab list, standing far above the entities. */
+    private static void collector(Case c) {
+        UUID uuid = new UUID(0x7069_636b_7570_0000L, 1);
+        send(c, "player_info", PlayerListS2CPacket::new, b -> {
+            b.writeVarInt(0); // ADD_PLAYER
+            b.writeVarInt(1);
+            b.writeUUID(uuid);
+            b.writeString("collector");
+            b.writeVarInt(0);
+            b.writeVarInt(0);
+            b.writeVarInt(0);
+            b.writeBoolean(false);
+        });
+        send(c, "named_entity_spawn", PlayerSpawnS2CPacket::new, b -> {
+            b.writeVarInt(COLLECTOR_ID);
+            b.writeUUID(uuid);
+            b.writeInt(16);
+            b.writeInt(250 * 32);
+            b.writeInt(16);
+            b.writeByte(0).writeByte(0);
+            b.writeShort(0);
+            // entity data: flags (byte 0), then the end marker
+            b.writeByte(0).writeByte(0).writeByte(0x7f);
+        });
+    }
+
+    private static void pickup(Case c, Entity e) {
+        Rng r = c.rng;
+        int id = r.chance(0.08) ? ID_BASE + r.nextInt(ID_COUNT) : e.getEntityId();
+        int w = r.nextInt(10);
+        int collector = w < 4 ? PLAYER_ID : w < 8 ? COLLECTOR_ID : UNKNOWN_COLLECTOR_ID;
+        Entity target = c.run.world.getEntityById(id);
+        if (target != null && target.removed) {
+            target = null;
+        }
+        send(c, "collect", net.minecraft.network.packet.s2c.play.ChunkRenderDistanceCenterS2CPacket::new, b -> {
+            b.writeVarInt(id);
+            b.writeVarInt(collector);
+        });
+        if (target == null) {
+            return;
+        }
+        // The server's own follow-up: its entity is discarded (a whole stack, an orb, an arrow), or a partial
+        // pickup leaves its item, whose new stack a merge may send.
+        if (target instanceof ItemEntity && r.chance(0.3)) {
+            if (r.chance(0.4)) {
+                List<DataTracker.DataEntry> v = new ArrayList<>();
+                v.add(new DataTracker.DataEntry(5, 10, new net.minecraft.item.ItemStack(net.minecraft.item.Items.WHEAT, r.range(1, 64))));
+                metadata(c, id, v);
+            }
+        } else if (r.chance(0.85)) {
+            if (r.chance(0.7)) {
+                destroy(c, id);
+            } else {
+                c.later.add(id);
+            }
         }
     }
 
@@ -806,6 +961,10 @@ final class NonLivingTrackDump {
             j.key("vel").beginArray().value(hex64(e.velocityX)).value(hex64(e.velocityY)).value(hex64(e.velocityZ)).endArray();
             j.key("rot").beginArray().value(hex32(e.yaw)).value(hex32(e.pitch)).endArray();
             j.field("ground", e.onGround);
+            if (c.pickup && e instanceof ItemEntity) {
+                net.minecraft.item.ItemStack s = e.getDataTracker().getStack(10);
+                j.field("count", s == null ? 0 : s.count);
+            }
             j.endObject();
         }
         j.endArray();

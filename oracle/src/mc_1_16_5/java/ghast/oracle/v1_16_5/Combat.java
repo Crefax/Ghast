@@ -1705,6 +1705,72 @@ final class Combat {
     }
 
     /** The item cooldown cases: golden {@code cooldowns.jsonl.gz}. */
+    /** A fishing bobber of player {@code owner} at the position, no motion. */
+    static Wire bobberSpawn(int id, int owner, double x, double y, double z) {
+        PacketByteBuf b = Harness.buf();
+        b.writeVarInt(id);
+        b.writeUuid(uuid(id, false));
+        b.writeVarInt(Registry.ENTITY_TYPE.getRawId(EntityType.FISHING_BOBBER));
+        b.writeDouble(x);
+        b.writeDouble(y);
+        b.writeDouble(z);
+        b.writeByte(0);
+        b.writeByte(0);
+        b.writeInt(owner);
+        b.writeShort(0);
+        b.writeShort(0);
+        b.writeShort(0);
+        return wire(new net.minecraft.network.packet.s2c.play.EntitySpawnS2CPacket(), b);
+    }
+
+    /** The bobber's {@code HOOK_ENTITY_ID} (entity data 7, a VarInt: the hooked entity's id + 1). */
+    static Wire bobberHooked(int id, int hooked) {
+        PacketByteBuf b = Harness.buf();
+        b.writeVarInt(id);
+        b.writeByte(7);
+        b.writeVarInt(1);
+        b.writeVarInt(hooked + 1);
+        b.writeByte(0xff);
+        return wire(new EntityTrackerUpdateS2CPacket(), b);
+    }
+
+    /**
+     * Entity status 31 of a bobber (the server reeled in what it hooked): player 100 six blocks ahead
+     * casts bobber 101 onto {@code hooked} at tick 2; the statuses come at the given ticks; {@code keys}
+     * from tick 2.
+     */
+    private static Scenario pullCase(String name, String desc, int keys, int hooked, int... statusTicks) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        sc.pitch = 10.0F;
+        Setup s = setupOf(sc, "attack");
+        spawnAtSetup(sc, "player", 100, 0.5, 64.0, 6.5, 180.0F);
+        s.setup.add(health(20.0F, 20, 0.0F));
+        for (int i = 0; i < 30; i++) {
+            List<Scenario.Event> ev = new ArrayList<>();
+            if (i == 2) {
+                ev.add(bobberSpawn(101, 100, 0.5, 65.2, 1.5));
+                ev.add(bobberHooked(101, hooked));
+            }
+            for (int t : statusTicks) {
+                if (t == i) {
+                    ev.add(status(101, 31));
+                }
+            }
+            sc.ticks.add(new Scenario.Tick(i >= 2 ? keys : 0, 0.0F, 10.0F, ev));
+        }
+        return sc;
+    }
+
+    /** The bobber pull cases: golden {@code fishing_pull.jsonl.gz}. */
+    static List<Scenario> pullGolden() {
+        List<Scenario> out = new ArrayList<>();
+        out.add(pullCase("pull_standing", "hooked while standing, reeled in twice", 0, ME, 6, 14));
+        out.add(pullCase("pull_walking", "hooked while walking toward the angler", Scenario.FORWARD, ME, 8));
+        out.add(pullCase("pull_sneaking", "hooked while sneaking (the crouching box: 1.5 high)", Scenario.SNEAK, ME, 8));
+        out.add(pullCase("pull_other_hooked", "the bobber hooked the angler itself: no pull", 0, 100, 8));
+        return out;
+    }
+
     static List<Scenario> cooldownGolden() {
         List<Scenario> out = new ArrayList<>();
         ItemStack pearls = stack("ender_pearl", 16);
@@ -1748,6 +1814,10 @@ final class Combat {
         out.add(cooldownCase("cd_block_item_cooldown", stack("stone", 32), null, 20, 60, 70.0F,
                 "stone on a server cooldown clicked on the floor: no placement until it ends (then one)",
                 new int[] {4, 36}, new Object[] {2, cooldown("stone", 30)}));
+        out.add(cooldownCase("cd_block_item_into_player", stack("stone", 32), null, 20, 24, 70.0F,
+                "stone held on the floor: one placed ahead, then its north face clicked (the block would go where the"
+                        + " player stands: refused)",
+                new int[] {2, 22}));
         return out;
     }
 
