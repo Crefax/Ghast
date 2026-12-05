@@ -461,6 +461,15 @@ fn entity_clicks_lean_tracking() {
     assert!(first.is_empty(), "{} unexplained: {first:#?}", first.len());
 }
 
+/// A replay line whose case holds a spear (an item with an attack range component) in the main
+/// hand.
+fn main_hand_spear(line: &str) -> bool {
+    line.split("held [[\"")
+        .nth(1)
+        .and_then(|r| r.split('"').next())
+        .is_some_and(|name| name.ends_with("_spear"))
+}
+
 fn check_clicks(interests: Option<Interests>) {
     let s = entity_clicks_replay(interests);
     if std::env::var_os("GHAST_CLICK_LIST").is_some() {
@@ -486,6 +495,23 @@ fn check_clicks(interests: Option<Interests>) {
         s.item_use.len()
     );
     assert!(s.failed.is_empty(), "{} failed: {first:#?}", s.failed.len());
+    // The crosshair pick: every type's box and the spectator's eye are exact. Left: a main hand
+    // with an attack range component (spears) picks with `AttackRange.getClosesetHit`, which the
+    // engine does not model.
+    let pick: Vec<&String> = s.pick.iter().filter(|l| !main_hand_spear(l)).collect();
+    assert!(
+        pick.is_empty(),
+        "{} pick differences: {:#?}",
+        pick.len(),
+        &pick[..pick.len().min(6)]
+    );
+    // The hand's item use after a click the entity passed (`sim::modern::air`).
+    assert!(
+        s.item_use.is_empty(),
+        "{} item use differences: {:#?}",
+        s.item_use.len(),
+        &s.item_use[..s.item_use.len().min(6)]
+    );
     if std::env::var_os("GHAST_CLICK_CASE").is_none() {
         assert!(s.cases >= 1500, "{} cases", s.cases);
     }

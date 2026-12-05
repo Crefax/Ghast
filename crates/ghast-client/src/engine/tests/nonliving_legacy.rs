@@ -14,15 +14,15 @@ use ghast_protocol::RawPacket;
 use serde_json::Value;
 use std::io::BufRead;
 
-fn hex64(v: &Value) -> f64 {
+pub(super) fn hex64(v: &Value) -> f64 {
     f64::from_bits(u64::from_str_radix(v.as_str().unwrap(), 16).unwrap())
 }
 
-fn hex32(v: &Value) -> f32 {
+pub(super) fn hex32(v: &Value) -> f32 {
     f32::from_bits(u32::from_str_radix(v.as_str().unwrap(), 16).unwrap())
 }
 
-fn unhex(s: &str) -> bytes::Bytes {
+pub(super) fn unhex(s: &str) -> bytes::Bytes {
     (0..s.len() / 2)
         .map(|i| u8::from_str_radix(&s[2 * i..2 * i + 2], 16).unwrap())
         .collect::<Vec<u8>>()
@@ -30,7 +30,7 @@ fn unhex(s: &str) -> bytes::Bytes {
 }
 
 /// A version's sim, world and packet ids.
-trait Fixture {
+pub(super) trait Fixture {
     type S: Sim;
     const GAME: GameVersion;
     const GOLDEN: &'static str;
@@ -74,7 +74,7 @@ fn legacy_snowball(id: i32, uuid: bool, fixed: bool) -> RawPacket {
     b.raw(id)
 }
 
-struct V18;
+pub(super) struct V18;
 
 impl Fixture for V18 {
     type S = crate::sim::Sim18;
@@ -137,7 +137,7 @@ impl Fixture for V18 {
     }
 }
 
-struct V112;
+pub(super) struct V112;
 
 impl Fixture for V112 {
     type S = crate::sim::Sim12;
@@ -255,7 +255,7 @@ fn only_with_the_interest<F: Fixture>() {
     assert!(p[1] < 66.0 && p[0] == 4.5 && p[2] == 4.5, "{p:?}");
 }
 
-struct V116;
+pub(super) struct V116;
 
 impl Fixture for V116 {
     type S = crate::sim::Sim16;

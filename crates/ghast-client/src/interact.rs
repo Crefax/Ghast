@@ -351,9 +351,11 @@ fn v1_16_5(e: &Entity, spectator: bool, sneaking: bool, item: Option<u16>) -> In
         "minecart" | "chest_minecart" | "hopper_minecart" | "furnace_minecart" | "leash_knot" => {
             Interact::HandledSwing
         }
-        // ItemFrameEntity.interact on the client: PASS with an empty hand (the frame's item
-        // is not tracked: taken as empty), else SUCCESS.
-        "item_frame" if item.is_none() => Interact::NotHandled,
+        // ItemFrameEntity.interact on the client: PASS with an empty hand on an empty frame,
+        // else SUCCESS.
+        "item_frame" if item.is_none() && ghast_entity::v1_16_5::item(e).is_none() => {
+            Interact::NotHandled
+        }
         "item_frame" => Interact::HandledSwing,
         // Command block minecarts need an operator; TNT / spawner minecarts, players, mobs.
         _ => Interact::NotHandled,

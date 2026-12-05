@@ -740,6 +740,12 @@ mod tests_sleep;
 #[path = "tests/nonliving_legacy.rs"]
 mod tests_nonliving_legacy;
 
+/// The legacy goldens of the entity types with their own box through the sim
+/// (`tests/boxes_legacy.rs`).
+#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[path = "tests/boxes_legacy.rs"]
+mod tests_boxes_legacy;
+
 /// The player's own effects, absorption, spawn point, hurts and death (`tests/self.rs`).
 #[cfg(all(
     test,

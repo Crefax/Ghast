@@ -187,7 +187,7 @@ pub mod type_flags {
     pub const PICKABLE: u8 = 2;
     /// The client box is not the centred dimensions box (hanging entities: from facing; shulker:
     /// attach face and peek; interaction: width / height metadata; wind charges: lowered box).
-    /// Not modelled.
+    /// `ghast-entity` builds these boxes itself.
     pub const NO_BOX: u8 = 4;
     /// The type's registered dimensions are fixed (not scaled for babies / the scale attribute).
     pub const FIXED: u8 = 8;

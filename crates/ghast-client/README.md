@@ -653,6 +653,21 @@ first success ending it, so empty hands send a `block_place` per hand; swords no
 shields / bows / crossbows / tridents / potions / milk / food are used; the swing names its
 hand.
 
+26.x item uses in the air (`sim/modern/air.rs`, the items whose `use` reads more than the
+stack's flags): spawn eggs succeed with a block on their own ray (from the eyes along the look
+to the block interaction range), filled buckets pour into air (success; outside creative the
+hand's stack becomes an empty bucket; the fluid itself comes with the server's block update),
+boats succeed when their box at the hit point is free of blocks, the border and the boats,
+minecarts, shulkers and pushable mobs it meets, bundles start using and succeed, books, empty
+maps and fishing rods succeed, a knowledge book is used up outside creative (no recipes:
+fail), bows and crossbows start using only with ammunition or in creative (else fail, and the
+off hand's turn follows). A creative (invulnerable) player eats whether hungry or not
+(`Player.canEat`). Not decided (nothing after the use is predicted): a fluid on the ray of a
+spawn egg or boat, a bucket poured into anything but air, a charged crossbow, a boat next to a
+happy ghast, a creaking or a mob whose feet are not in air; 26.3's peaceful refusal of hostile
+spawn eggs is not modelled (the difficulty is not tracked). Proven by the entity click replays
+(the item-use class fails the test).
+
 The 1.16 crosshair also picks entities (see Entities below), the attack cooldown is kept
 (`Hands::attack_strength`), and the ray boxes are the oracle-verified outline shapes.
 
@@ -715,6 +730,12 @@ and dimension (it replays the session's join / respawn packets); switching off d
   for every pickable entity type and item (`EntityClicks`), read from the tracked entity data,
   equipment, riders, leash holder and effects (without entity tracking every entity reads as a
   fresh one). Not predicted: what the server then does (trading screens, boarding).
+  26.x picks also hit the types with their own box (item frames, paintings, leash knots,
+  shulkers, interaction entities, wind charges: ghast-entity builds their boxes), and the engine
+  gives the player the game mode's abilities at a join, respawn and game mode change as vanilla
+  does before the server's abilities packet (a spectator flies at once). The engine replay of
+  every `entity_clicks.jsonl.gz` case fails on any pick difference except with a spear in the main
+  hand (an attack range component: `AttackRange.getClosesetHit`, not modelled).
 
 ### Client-side physics of projectiles, items, orbs, TNT, falling blocks (opt-in `Interests::ENTITY_PHYSICS`, every version)
 

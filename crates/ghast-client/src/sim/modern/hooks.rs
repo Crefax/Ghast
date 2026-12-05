@@ -963,6 +963,10 @@ impl Sim for ModernSim {
         self.ranges[0].value()
     }
 
+    fn air_use(&self, q: &crate::sim::predict::AirQuery<'_>) -> crate::sim::predict::AirAnswer {
+        self.air_use_26(q)
+    }
+
     fn level_load_start(&mut self) {
         self.gate.level_chunks_load_start();
     }

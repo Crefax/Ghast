@@ -77,9 +77,9 @@ pub enum ItemCooldownRules {
 pub enum InvulnerableEating {
     /// Nothing (1.8, 1.12: `!abilities.invulnerable` is part of the test).
     Never,
-    /// Anything, full or not (1.14+: `abilities.invulnerable || …`).
+    /// Anything, full or not (1.14+ and 26.x: `abilities.invulnerable || …`).
     Always,
-    /// As any player (the hunger rule only; the versions not checked yet).
+    /// As any player (the hunger rule only; no version uses it any more).
     Hunger,
 }
 
@@ -405,7 +405,8 @@ pub(crate) const V26_1: Capabilities = Capabilities {
     spectator_switch_stops_use: true,
     attack_knockback_enchantment: false,
     creative_instant_dig: true,
-    invulnerable_eating: InvulnerableEating::Hunger,
+    // Player.canEat: abilities.invulnerable || canAlwaysEat || needsFood (26.1 – 26.3).
+    invulnerable_eating: InvulnerableEating::Always,
     living_flags_drive_use: false,
     cooldown_reset: CooldownReset::AtSelect,
     item_cooldowns: ItemCooldownRules::Groups,

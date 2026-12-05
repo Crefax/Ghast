@@ -142,6 +142,22 @@ pub(super) fn close_sign_screen(c: &mut Core, reason: Option<crate::sign::SignCl
 /// A server push on us for [`TickEvents::knockback`] (at most [`MAX_PENDING_KNOCKBACK`]).
 #[cold]
 #[inline(never)]
+/// The local game mode's abilities (`GameType.updatePlayerAbilities`, every version: on a join, a
+/// respawn and a game mode change, before the server's own abilities packet): creative may fly,
+/// builds instantly and is invulnerable; spectator may fly, is invulnerable and flies; survival
+/// and adventure lose all four. The flying speeds stay.
+fn game_mode_abilities(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
+    let mut a = c.abilities;
+    a.flags = match c.game_mode {
+        GameMode::Creative => a.flags | 1 | 4 | 8,
+        GameMode::Spectator => (a.flags & !8) | 1 | 2 | 4,
+        _ => a.flags & !(1 | 2 | 4 | 8),
+    };
+    c.abilities = a;
+    c.pose.flying = a.flying();
+    sim.abilities(a);
+}
+
 fn knockback(c: &mut Core, motion: Vec3, explosion: bool) {
     let m = c.pending.more();
     if m.knockback.len() < MAX_PENDING_KNOCKBACK {
@@ -297,6 +313,7 @@ impl<S: Sim> Engine<S> {
                 c.reset_player("join game");
                 sim.reset_player();
                 sim.spectator(c.game_mode == GameMode::Spectator);
+                game_mode_abilities(c, sim);
                 // ClientPlayNetworkHandler.onGameJoin: settings, then the brand (1.20.2+ sends
                 // both in the configuration state instead).
                 if !c.opts.caps.configuration_state {
@@ -329,6 +346,9 @@ impl<S: Sim> Engine<S> {
                 c.reset_player("respawn");
                 sim.respawn_player(keep);
                 sim.spectator(c.game_mode == GameMode::Spectator);
+                // A new client player: fresh abilities, then the game mode's.
+                c.abilities = Abilities::default();
+                game_mode_abilities(c, sim);
             }
             Inbound::Teleport(t) => {
                 if c.teleported_once {
@@ -532,6 +552,7 @@ impl<S: Sim> Engine<S> {
                 3 => {
                     c.game_mode = GameMode::from_wire(value as u8);
                     sim.spectator(c.game_mode == GameMode::Spectator);
+                    game_mode_abilities(c, sim);
                     // 26.x ServerPlayer.setGameMode(SPECTATOR) calls stopUsingItem and the living
                     // flags clear the client's use: stopping at once stands in for that. 1.8.9 –
                     // 1.16.5 stop nothing (the use runs until release or finish).
