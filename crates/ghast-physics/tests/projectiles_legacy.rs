@@ -56,9 +56,7 @@ fn launch_file(version: &str) -> Option<std::path::PathBuf> {
 fn launches_1_8_9() {
     if let Some(p) = launch_file("1.8.9") {
         match common::projectiles_legacy::v1_8::replay_launches(&p) {
-            Ok((n, u)) => eprintln!(
-                "1.8.9: {n} launch lines matched ({u} drops one unit off in the JVM's sin/cos term)"
-            ),
+            Ok(n) => eprintln!("1.8.9: {n} launch lines matched"),
             Err(e) => panic!("1.8.9: {e}"),
         }
     }
@@ -77,9 +75,7 @@ fn projectiles_1_8_9() {
 fn launches_1_12_2() {
     if let Some(p) = launch_file("1.12.2") {
         match common::projectiles_legacy::v1_12::replay_launches(&p) {
-            Ok((n, u)) => eprintln!(
-                "1.12.2: {n} launch lines matched ({u} drops one unit off in the JVM's sin/cos term)"
-            ),
+            Ok(n) => eprintln!("1.12.2: {n} launch lines matched"),
             Err(e) => panic!("1.12.2: {e}"),
         }
     }
@@ -101,9 +97,7 @@ fn projectiles_1_12_2() {
 fn launches_1_16_5() {
     if let Some(p) = launch_file("1.16.5") {
         match common::projectiles_legacy::v1_16_5::replay_launches(&p) {
-            Ok((n, u)) => eprintln!(
-                "1.16.5: {n} launch lines matched ({u} drops one unit off in the JVM's sin/cos term)"
-            ),
+            Ok(n) => eprintln!("1.16.5: {n} launch lines matched"),
             Err(e) => panic!("1.16.5: {e}"),
         }
     }

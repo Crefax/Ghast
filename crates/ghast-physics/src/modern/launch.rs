@@ -203,12 +203,12 @@ pub fn drop_velocity(yaw: f32, pitch: f32, noise: DropNoise) -> [f64; 3] {
     let cos_x = cos(f64::from(pitch * DEG_TO_RAD));
     let sin_y = sin(f64::from(yaw * DEG_TO_RAD));
     let cos_y = cos(f64::from(yaw * DEG_TO_RAD));
-    let dir = f64::from(r1 * core::f32::consts::TAU);
+    let (cos_dir, sin_dir) = crate::jdk_trig::drop_cos_sin(r1);
     let pow2 = f64::from(0.02f32 * r2);
     [
-        f64::from(-sin_y * cos_x * 0.3) + dir.cos() * pow2,
+        f64::from(-sin_y * cos_x * 0.3) + cos_dir * pow2,
         f64::from(-sin_x * 0.3 + 0.1 + (r3 - r4) * 0.1),
-        f64::from(cos_y * cos_x * 0.3) + dir.sin() * pow2,
+        f64::from(cos_y * cos_x * 0.3) + sin_dir * pow2,
     ]
 }
 

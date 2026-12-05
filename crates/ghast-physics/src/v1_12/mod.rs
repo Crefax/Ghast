@@ -53,6 +53,12 @@ use crate::input::{Packets, TickInput};
 use crate::math::Aabb;
 use crate::world::BlockView;
 
+/// `World.collidesWithAnyBlock(box)` (no entity, no world border): a block collision box
+/// intersects `b`. A player's size update keeps its old box when the new one does not fit.
+pub fn collides_with_any_block<W: BlockView<State = BlockState>>(world: &W, b: &Aabb) -> bool {
+    body::collides_any(world, b)
+}
+
 /// The 1.12.2 rule set as a type, for code generic over versions (see [`crate::Ruleset`]).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
 pub struct V1_12;

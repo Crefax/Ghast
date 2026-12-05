@@ -3,9 +3,13 @@
 //! water, the inside-block effects — each ticked as the server and as a client tick it, checked
 //! bit for bit against the vanilla oracle (`tests/golden/1.16.5/projectiles.jsonl.gz`).
 //!
-//! Not modelled: merging, pickup, an orb following a player, a TNT explosion (the entity is
-//! removed when the fuse runs out), where a landing falling block places its block (the server
-//! removes the entity then; the world is not changed here).
+//! An orb follows the nearest player within 8 blocks ([`tick_drop_near`]: the target search
+//! every 20 + `id % 100` ticks of the orb's clock, the pull towards half the player's standing
+//! eye height).
+//!
+//! Not modelled: merging, pickup, a TNT explosion (the entity is removed when the fuse runs
+//! out), where a landing falling block places its block (the server removes the entity then;
+//! the world is not changed here).
 //!
 //! What the sides do differently (all from the vanilla tick):
 //!
@@ -25,6 +29,7 @@ use super::projectile::ProjectileHit;
 use crate::math::{Aabb, floor, java_min};
 use crate::nonliving::LegacyRandom;
 pub use crate::nonliving::Side;
+pub use crate::orb::OrbPlayer;
 use crate::world::{BlockView, WorldBorder};
 
 /// The kinds.
@@ -99,6 +104,10 @@ pub struct Drop {
     cleared: Option<[i32; 3]>,
     /// The block hit of a falling concrete powder's water ray this tick (server).
     last_hit: Option<ProjectileHit>,
+    /// An orb's followed player, its clock (`renderTicks`) and last target search.
+    target: Option<OrbPlayer>,
+    clock: i32,
+    last_search: i32,
 }
 
 impl Drop {
@@ -130,7 +139,16 @@ impl Drop {
             block: Block::SAND.default_state(),
             cleared: None,
             last_hit: None,
+            target: None,
+            clock: 0,
+            last_search: 0,
         }
+    }
+
+    /// The player an orb follows (its entity id), if any.
+    #[must_use]
+    pub fn following(&self) -> Option<i32> {
+        self.target.map(|t| t.id)
     }
 
     /// The entity id (an item resting on the ground moves every fourth tick, counted with it).
@@ -358,15 +376,27 @@ impl<W: BlockView<State = BlockState>> BlockView for Cleared<'_, W> {
     }
 }
 
-/// One tick (the world's entity tick, then the kind's `tick`). A removed entity does not tick.
+/// One tick (the world's entity tick, then the kind's `tick`) with no player in the world. A
+/// removed entity does not tick.
 pub fn tick_drop<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, world: &W) {
+    tick_drop_near(d, side, world, &[]);
+}
+
+/// [`tick_drop`] with the world's players as this tick reads them, in `World.getPlayers()`
+/// order (an orb follows the nearest one; see [`crate::orb`]).
+pub fn tick_drop_near<W: BlockView<State = BlockState>>(
+    d: &mut Drop,
+    side: Side,
+    world: &W,
+    players: &[OrbPlayer],
+) {
     if d.b.removed {
         return;
     }
     d.last_hit = None;
     match d.kind {
         DropKind::Item => item(d, side, world),
-        DropKind::ExperienceOrb => orb(d, side, world),
+        DropKind::ExperienceOrb => orb(d, side, world, players),
         DropKind::PrimedTnt => tnt(d, world),
         DropKind::FallingBlock => falling(d, side, world),
     }
@@ -467,7 +497,7 @@ fn item<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W) {
 }
 
 /// `ExperienceOrbEntity.tick`.
-fn orb<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W) {
+fn orb<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W, players: &[OrbPlayer]) {
     let b = &mut d.b;
     b.start_tick();
     body::base_tick(b, w, side);
@@ -493,6 +523,27 @@ fn orb<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W) {
         let (x, y, z) = (b.pos.x, (b.bb.min_y + b.bb.max_y) / 2.0, b.pos.z);
         body::push_out_of_blocks(b, w, x, y, z);
     }
+    let pos = [b.pos.x, b.pos.y, b.pos.z];
+    if let Some(t) = crate::orb::legacy_target(
+        &mut d.target,
+        &mut d.last_search,
+        d.clock,
+        d.id,
+        players,
+        pos,
+    ) {
+        // Vec3d: the pull along the normalized offset (float length), while within 8 blocks.
+        let to = V3::new(
+            t.pos[0] - pos[0],
+            t.pos[1] + f64::from(t.eye_height) / 2.0 - pos[1],
+            t.pos[2] - pos[2],
+        );
+        let e = to.length_sq();
+        if e < 64.0 {
+            let f = 1.0 - e.sqrt() / 8.0;
+            b.vel = b.vel.add(to.normalize().scale(f * f * 0.1));
+        }
+    }
     let v = b.vel;
     body::entity_move(b, w, v);
     let g = if b.on_ground {
@@ -504,6 +555,7 @@ fn orb<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W) {
     if b.on_ground {
         b.vel = mul(b.vel, 1.0, -0.9, 1.0);
     }
+    d.clock = d.clock.wrapping_add(1);
     d.age += 1;
     if d.age >= 6000 {
         b.removed = true;

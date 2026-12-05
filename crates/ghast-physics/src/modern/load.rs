@@ -87,6 +87,12 @@ impl LoadGate {
         self.dead = !alive;
     }
 
+    /// The last [`LoadGate::player_alive`] said dead (`isDeadOrDying`).
+    #[must_use]
+    pub fn player_dead(&self) -> bool {
+        self.dead
+    }
+
     /// `hasClientLoaded()`.
     #[must_use]
     pub fn is_loaded(&self) -> bool {

@@ -4,8 +4,10 @@
 //! and as a client tick it, checked bit for bit against the vanilla oracle
 //! (`tests/golden/<v>/projectiles.jsonl.gz`).
 //!
-//! Not modelled: merging, pickup, an orb following a player, a TNT explosion (the entity is
-//! removed when the fuse runs out), a falling block's landing (the server places the block; only
+//! An orb follows the nearest player within 8 blocks (`followNearbyPlayer`,
+//! [`tick_drop_near`]).
+//!
+//! Not modelled: merging, pickup, a TNT explosion (the entity is removed when the fuse runs out), a falling block's landing (the server places the block; only
 //! the client's tick is modelled for falling blocks), burning in lava (a server destroys an item
 //! that is not fire resistant and an orb within a few ticks; the tick here keeps them).
 //!
@@ -26,6 +28,7 @@ use super::fluid::kind;
 use super::math::{V3, deflate, java_min, mv};
 use super::rules::Rules;
 use crate::math::Aabb;
+pub use crate::orb::OrbPlayer;
 use crate::world::BlockView;
 
 /// The kinds.
@@ -105,6 +108,8 @@ pub struct Drop {
     age: i32,
     fuse: i32,
     time: i32,
+    /// An orb's followed player (`followingPlayer`).
+    target: Option<OrbPlayer>,
 }
 
 impl Drop {
@@ -124,7 +129,14 @@ impl Drop {
             age: 0,
             fuse: 80,
             time: 0,
+            target: None,
         }
+    }
+
+    /// The player an orb follows (its entity id), if any.
+    #[must_use]
+    pub fn following(&self) -> Option<i32> {
+        self.target.map(|t| t.id)
     }
 
     /// The entity id (an item resting on the ground moves every fourth tick, counted with it).
@@ -296,8 +308,20 @@ const ENTITY_INSIDE: InsideRules = InsideRules {
     no_bubbles: false,
 };
 
-/// One tick (`tickNonPassenger` then the kind's `tick`). A removed entity does not tick.
+/// One tick (`tickNonPassenger` then the kind's `tick`) with no player in the level. A removed
+/// entity does not tick.
 pub fn tick_drop<R: Rules, W: BlockView<State = R::State>>(d: &mut Drop, side: Side, world: &W) {
+    tick_drop_near::<R, W>(d, side, world, &[]);
+}
+
+/// [`tick_drop`] with the level's players as this tick reads them, in `players()` order (an orb
+/// follows the nearest one; see [`crate::orb`]).
+pub fn tick_drop_near<R: Rules, W: BlockView<State = R::State>>(
+    d: &mut Drop,
+    side: Side,
+    world: &W,
+    players: &[OrbPlayer],
+) {
     if d.b.removed {
         return;
     }
@@ -310,7 +334,7 @@ pub fn tick_drop<R: Rules, W: BlockView<State = R::State>>(d: &mut Drop, side: S
     };
     with_env::<R, W, _>(world, |w| match d.kind {
         DropKind::Item => item::<R, W>(d, server, mr, w),
-        DropKind::ExperienceOrb => orb::<R, W>(d, server, mr, w),
+        DropKind::ExperienceOrb => orb::<R, W>(d, server, mr, w, players),
         DropKind::PrimedTnt => tnt::<R, W>(d, mr, w),
         DropKind::FallingBlock => falling::<R, W>(d, mr, w),
     });
@@ -423,6 +447,7 @@ fn orb<R: Rules, W: BlockView<State = R::State>>(
     server: bool,
     mr: MoveRules,
     w: &body::Env<'_, R, W>,
+    players: &[OrbPlayer],
 ) {
     let b = &mut d.b;
     b.start_tick();
@@ -448,7 +473,8 @@ fn orb<R: Rules, W: BlockView<State = R::State>>(
         let z = (b.rng.next_float() - b.rng.next_float()) * 0.2;
         b.vel = V3::new(f64::from(x), f64::from(0.2f32), f64::from(z));
     }
-    if server && colliding {
+    follow_nearby_player(b, &mut d.target, players);
+    if server && d.target.is_none() && colliding {
         let next = mv(&b.bb, b.vel.x, b.vel.y, b.vel.z);
         if !body::no_collision_empty::<R, W>(w, &next) {
             let y = (b.bb.min_y + b.bb.max_y) / 2.0;
@@ -474,6 +500,38 @@ fn orb<R: Rules, W: BlockView<State = R::State>>(
     if d.age >= 6000 {
         b.removed = true;
     }
+}
+
+/// `ExperienceOrb.followNearbyPlayer`: a new target (the nearest non-spectator within 8 blocks,
+/// none if that one is dead) when there is none, it turned spectator or went farther than 8
+/// blocks; then the pull towards half its eye height, `(1 - distance / 8)² · 0.1` along the
+/// normalized offset.
+fn follow_nearby_player(b: &mut Body, target: &mut Option<OrbPlayer>, players: &[OrbPlayer]) {
+    use crate::orb::{dist_sqr, nearest, refresh};
+    refresh(target, players);
+    let p = b.pos;
+    if target.is_none_or(|t| t.spectator || dist_sqr(&t, p.x, p.y, p.z) > 64.0) {
+        *target = nearest(players, p.x, p.y, p.z, 64.0).filter(|n| !n.dead);
+    }
+    let Some(t) = *target else {
+        return;
+    };
+    let (x, y, z) = (
+        t.pos[0] - p.x,
+        t.pos[1] + f64::from(t.eye_height) / 2.0 - p.y,
+        t.pos[2] - p.z,
+    );
+    let length = x * x + y * y + z * z;
+    let power = 1.0 - length.sqrt() / 8.0;
+    // Vec3.normalize: a length below 1e-5F is the zero vector.
+    let d = (x * x + y * y + z * z).sqrt();
+    let (nx, ny, nz) = if d < f64::from(1.0e-5f32) {
+        (0.0, 0.0, 0.0)
+    } else {
+        (x / d, y / d, z / d)
+    };
+    let k = power * power * 0.1;
+    b.vel = V3::new(b.vel.x + nx * k, b.vel.y + ny * k, b.vel.z + nz * k);
 }
 
 /// `PrimedTnt.tick` (no base tick: only the fluid update after the fuse).

@@ -246,10 +246,9 @@ impl DropNoise {
 /// at rotation `yaw`, `pitch` (it starts at `x, eye_y - 0.3, z`, [`drop_y`]).
 ///
 /// The random horizontal term reads `Math.cos` / `Math.sin` of the angle, which the JVM computes
-/// with its own intrinsic; here they are Rust's `f64::cos` / `f64::sin`, which differ from it by
-/// one unit in the last place for about 0.2 % of the angles (measured on x86-64 Linux), so a
-/// replay with a known seed may be one unit off in x or z. [`DropNoise::NONE`], the expected
-/// drop, is exact.
+/// with its own intrinsic: here the values HotSpot x86-64 (JDK 9 and later) gives for every
+/// angle a `nextFloat()` can make, exact on every platform. A server on another JVM (Java 8,
+/// another architecture: not checked) may differ by one unit in the last place.
 #[must_use]
 pub fn drop_velocity(yaw: f32, pitch: f32, noise: DropNoise) -> [f64; 3] {
     let [r1, r2, r3, r4] = noise.0;
@@ -257,12 +256,12 @@ pub fn drop_velocity(yaw: f32, pitch: f32, noise: DropNoise) -> [f64; 3] {
     let j = cos(pitch * DEG_TO_RAD);
     let k = sin(yaw * DEG_TO_RAD);
     let l = cos(yaw * DEG_TO_RAD);
-    let m = f64::from(r1 * core::f32::consts::TAU);
+    let (cos_m, sin_m) = crate::jdk_trig::drop_cos_sin(r1);
     let n = f64::from(0.02f32 * r2);
     [
-        f64::from(-k * j * 0.3) + m.cos() * n,
+        f64::from(-k * j * 0.3) + cos_m * n,
         f64::from(-i * 0.3 + 0.1 + (r3 - r4) * 0.1),
-        f64::from(l * j * 0.3) + m.sin() * n,
+        f64::from(l * j * 0.3) + sin_m * n,
     ]
 }
 

@@ -3,9 +3,12 @@
 //! effects — each ticked as the server and as a client tick it, checked bit for bit against the
 //! vanilla oracle (`tests/golden/1.8.9/projectiles.jsonl.gz`).
 //!
-//! Not modelled: merging, pickup, an orb following a player, a TNT explosion (the entity is
-//! removed when the fuse runs out), where a landing falling block places its block (the server
-//! removes the entity then; the world is not changed here).
+//! An orb follows the nearest player within 8 blocks ([`tick_drop_near`]: the target search
+//! every 20 + `id % 100` ticks of the orb's clock, the pull towards the player's eyes).
+//!
+//! Not modelled: merging, pickup, a TNT explosion (the entity is removed when the fuse runs
+//! out), where a landing falling block places its block (the server removes the entity then;
+//! the world is not changed here).
 //!
 //! What the sides do differently (all from the vanilla tick): only the server burns an item or
 //! an orb with the fire ticks left after lava, removes an old item, and lands a falling block (or
@@ -19,6 +22,7 @@ use super::body::{self, Body, Health, Water, nid};
 use crate::math::{Aabb, floor};
 use crate::nonliving::LegacyRandom;
 pub use crate::nonliving::Side;
+pub use crate::orb::OrbPlayer;
 use crate::world::{BlockView, WorldBorder};
 
 /// The kinds.
@@ -83,6 +87,10 @@ pub struct Drop {
     time: i32,
     block: BlockState,
     cleared: Option<[i32; 3]>,
+    /// An orb's followed player, its clock (`renderTicks`) and last target search.
+    target: Option<OrbPlayer>,
+    clock: i32,
+    last_search: i32,
 }
 
 impl Drop {
@@ -111,7 +119,16 @@ impl Drop {
             time: 0,
             block: ghast_data::v1_8::Block::SAND.default_state(),
             cleared: None,
+            target: None,
+            clock: 0,
+            last_search: 0,
         }
+    }
+
+    /// The player an orb follows (its entity id), if any.
+    #[must_use]
+    pub fn following(&self) -> Option<i32> {
+        self.target.map(|t| t.id)
     }
 
     /// The entity id.
@@ -338,14 +355,26 @@ impl<W: BlockView<State = BlockState>> BlockView for Cleared<'_, W> {
     }
 }
 
-/// One tick (the world's entity update, then the kind's `tick`). A removed entity does not tick.
+/// One tick (the world's entity update, then the kind's `tick`) with no player in the world. A
+/// removed entity does not tick.
 pub fn tick_drop<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, world: &W) {
+    tick_drop_near(d, side, world, &[]);
+}
+
+/// [`tick_drop`] with the world's players as this tick reads them, in `World.playerEntities`
+/// order (an orb follows the nearest one; see [`crate::orb`]).
+pub fn tick_drop_near<W: BlockView<State = BlockState>>(
+    d: &mut Drop,
+    side: Side,
+    world: &W,
+    players: &[OrbPlayer],
+) {
     if d.b.removed {
         return;
     }
     match d.kind {
         DropKind::Item => item(d, side, world),
-        DropKind::ExperienceOrb => orb(d, side, world),
+        DropKind::ExperienceOrb => orb(d, side, world, players),
         DropKind::PrimedTnt => tnt(d, world),
         DropKind::FallingBlock => falling(d, side, world),
     }
@@ -424,7 +453,7 @@ fn item<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W) {
 }
 
 /// `ExperienceOrbEntity.tick`.
-fn orb<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W) {
+fn orb<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W, players: &[OrbPlayer]) {
     let b = &mut d.b;
     b.start_tick();
     body::base_tick(b, w, side);
@@ -435,6 +464,16 @@ fn orb<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W) {
     }
     let (x, y, z) = (b.pos[0], (b.bb.min_y + b.bb.max_y) / 2.0, b.pos[2]);
     body::push_out_of_blocks(b, w, x, y, z);
+    if let Some(t) = crate::orb::legacy_target(
+        &mut d.target,
+        &mut d.last_search,
+        d.clock,
+        d.id,
+        players,
+        b.pos,
+    ) {
+        crate::orb::legacy_pull(&mut b.vel, b.pos, &t, false);
+    }
     let v = b.vel;
     body::entity_move(b, w, v);
     let g = if b.on_ground {
@@ -448,6 +487,7 @@ fn orb<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, w: &W) {
     if b.on_ground {
         b.vel[1] *= f64::from(-0.9f32);
     }
+    d.clock = d.clock.wrapping_add(1);
     d.age += 1;
     if d.age >= 6000 {
         b.removed = true;

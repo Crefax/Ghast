@@ -343,22 +343,10 @@ pub fn bits3(v: &Value) -> [u64; 3] {
     super::f3(v).map(f64::to_bits)
 }
 
-/// A drop's motion against the expected one: bit for bit, except that the horizontal spread of
-/// a hand drop reads the JVM's `Math.cos` / `Math.sin` intrinsics, which Rust's functions miss by
-/// one unit in the last place for a few angles: x and z may then be one unit off (counted in
-/// `ulp_lines`).
-pub fn drop_matches(vel: [f64; 3], want: &Value, randomly: bool, ulp_lines: &mut usize) -> bool {
-    let w = bits3(want);
-    let got = vel.map(f64::to_bits);
-    if got == w {
-        return true;
-    }
-    let near = |a: u64, b: u64| a.abs_diff(b) <= 1;
-    if !randomly && got[1] == w[1] && near(got[0], w[0]) && near(got[2], w[2]) {
-        *ulp_lines += 1;
-        return true;
-    }
-    false
+/// A drop's motion against the expected one, bit for bit (the spread's `Math.cos` /
+/// `Math.sin` come from the JVM's own values, `jdk_trig`).
+pub fn drop_matches(vel: [f64; 3], want: &Value) -> bool {
+    vel.map(f64::to_bits) == bits3(want)
 }
 
 /// 1.8.9.
@@ -376,13 +364,12 @@ pub mod v1_8 {
         |_: &Projectile, _: &mut Map<String, Value>| {}
     );
 
-    /// The lines of `projectile_launch.jsonl.gz`: `Ok((lines compared, drop lines one unit off))`.
-    pub fn replay_launches(path: &Path) -> Result<(usize, usize), String> {
+    /// The lines of `projectile_launch.jsonl.gz`: `Ok(lines compared)`.
+    pub fn replay_launches(path: &Path) -> Result<usize, String> {
         use ghast_physics::v1_8::launch::{self, DropNoise, LaunchSpec, Noise, Shooter};
 
         use super::bits3;
         let mut n = 0;
-        let ulp_lines = &mut 0;
         for (k, line) in super::super::open_lines(path).enumerate() {
             let v: Value = serde_json::from_str(&line).unwrap();
             let yaw = f32_of(&v["yaw"]);
@@ -450,7 +437,7 @@ pub mod v1_8 {
                     } else {
                         launch::drop_velocity(yaw, pitch, d)
                     };
-                    if !super::drop_matches(vel, &v["vel"], randomly, ulp_lines) {
+                    if !super::drop_matches(vel, &v["vel"]) {
                         return Err(format!("line {k}: drop vel {vel:?} (randomly {randomly})"));
                     }
                     let y = launch::drop_y(f64_of(&v["player_pos"][1]), f32_of(&v["eye_height"]));
@@ -461,7 +448,7 @@ pub mod v1_8 {
             }
             n += 1;
         }
-        Ok((n, *ulp_lines))
+        Ok(n)
     }
 }
 
@@ -510,13 +497,12 @@ pub mod v1_12 {
         }
     );
 
-    /// The lines of `projectile_launch.jsonl.gz`: `Ok((lines compared, drop lines one unit off))`.
-    pub fn replay_launches(path: &Path) -> Result<(usize, usize), String> {
+    /// The lines of `projectile_launch.jsonl.gz`: `Ok(lines compared)`.
+    pub fn replay_launches(path: &Path) -> Result<usize, String> {
         use ghast_physics::v1_12::launch::{self, DropNoise, LaunchSpec, Noise};
 
         use super::bits3;
         let mut n = 0;
-        let ulp_lines = &mut 0;
         for (k, line) in super::super::open_lines(path).enumerate() {
             let v: Value = serde_json::from_str(&line).unwrap();
             let yaw = f32_of(&v["yaw"]);
@@ -594,7 +580,7 @@ pub mod v1_12 {
                     } else {
                         launch::drop_velocity(yaw, pitch, d)
                     };
-                    if !super::drop_matches(vel, &v["vel"], randomly, ulp_lines) {
+                    if !super::drop_matches(vel, &v["vel"]) {
                         return Err(format!("line {k}: drop vel {vel:?} (randomly {randomly})"));
                     }
                     let y = launch::drop_y(f64_of(&v["player_pos"][1]), f32_of(&v["eye_height"]));
@@ -605,7 +591,7 @@ pub mod v1_12 {
             }
             n += 1;
         }
-        Ok((n, *ulp_lines))
+        Ok(n)
     }
 }
 
@@ -648,13 +634,12 @@ pub mod v1_16_5 {
         }
     );
 
-    /// The lines of `projectile_launch.jsonl.gz`: `Ok((lines compared, drop lines one unit off))`.
-    pub fn replay_launches(path: &Path) -> Result<(usize, usize), String> {
+    /// The lines of `projectile_launch.jsonl.gz`: `Ok(lines compared)`.
+    pub fn replay_launches(path: &Path) -> Result<usize, String> {
         use ghast_physics::v1_16_5::launch::{self, DropNoise, LaunchSpec, Noise};
 
         use super::bits3;
         let mut n = 0;
-        let ulp_lines = &mut 0;
         for (k, line) in super::super::open_lines(path).enumerate() {
             let v: Value = serde_json::from_str(&line).unwrap();
             let yaw = f32_of(&v["yaw"]);
@@ -733,7 +718,7 @@ pub mod v1_16_5 {
                     } else {
                         launch::drop_velocity(yaw, pitch, d)
                     };
-                    if !super::drop_matches(vel, &v["vel"], randomly, ulp_lines) {
+                    if !super::drop_matches(vel, &v["vel"]) {
                         return Err(format!("line {k}: drop vel {vel:?} (randomly {randomly})"));
                     }
                     let eye = f64_of(&v["player_pos"][1]) + f64::from(f32_of(&v["eye_height"]));
@@ -744,6 +729,6 @@ pub mod v1_16_5 {
             }
             n += 1;
         }
-        Ok((n, *ulp_lines))
+        Ok(n)
     }
 }

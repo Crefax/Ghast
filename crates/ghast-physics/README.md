@@ -398,11 +398,19 @@ bounds (the full cube until a collision scan of the entity sets them to the item
 1.12.2 records the arrow's hit with a float offset and resets a non-finite position after the
 update (an arrow that hits the point it starts from); 1.16.5 uses voxel-shape rays, applies
 the bubble column, honey and cobweb effects to projectiles, and pushes items twice per tick
-through water. Item drop spreads read the JVM's `Math.cos` / `Math.sin` intrinsics: Rust's
-functions miss them by one unit in the last place for about 0.2 % of the angles (one golden
-drop line each on 1.12.2 and 1.16.5; the test allows that one unit and counts it).
+through water. Item drop spreads read the JVM's `Math.cos` / `Math.sin` intrinsics, which are
+not correctly rounded (and Rust's `f64::cos` / `f64::sin` are the platform's libm): every
+version takes them from `jdk_trig`, a double-double reference corrected by a table taken from
+HotSpot x86-64 itself for all 2^24 angles a `nextFloat()` can make (41,175 one-ulp exceptions;
+JDK 21 and 25, interpreted or compiled, give the same values). Every golden drop line matches
+bit for bit. A server on another JVM (Java 8's intrinsics were different code) or another
+architecture may still differ by one unit (not checked).
 
-Not covered: entity hits, piercing, merging, pickup, an orb following a player, trident
+An orb follows the nearest player within 8 blocks (`tick_drop_near` with the players as
+`orb::OrbPlayer`s: position, eye height, spectator and, on 26.x, dead flags; the client
+oracle's orb cases prove it with the client's sim on all six versions).
+
+Not covered: entity hits, piercing, merging, pickup, trident
 loyalty, explosion pushes (the server's large fireball removal tick includes its own
 explosion's push: only `removed` is compared there), the server's bite logic while bobbing,
 where a landing falling block places its block (and block updates it causes: one cached 1.8.9
