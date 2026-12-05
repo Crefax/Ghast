@@ -33,8 +33,8 @@ impl TickContext<'_> {
     /// queued: only [`hands::Button::Left`] is (the right button's repeated presses in one
     /// tick are not modelled; a right press is a [`TickContext::set_buttons`] edge).
     ///
-    /// Each click is the left button's own click, vanilla-exact: on a tick with queued clicks
-    /// the turn toward [`TickContext::set_aim`] comes first, then the whole key handling
+    /// Each click is the left button's own click, vanilla-exact: the turn toward
+    /// [`TickContext::set_aim`] comes first (as on every tick), then the whole key handling
     /// picks once (from the client's current position with this tick's look, on 1.8 with the
     /// head yaw; entities at their drawn position: [`TickContext::press_preview`] gives the
     /// result) and every click of the tick acts on that pick in order: an entity is attacked
@@ -531,16 +531,19 @@ impl TickContext<'_> {
     }
 
     /// The yaw / pitch this tick's movement step will use, from this tick's
-    /// [`TickContext::set_aim`] and the digs / places written so far (incl. the turn held by
-    /// [`crate::Client::hold_turn_on_action`]). Computed on a copy: the rotation's carried
-    /// budget does not change. Clicks of held buttons, which run after the behaviour, are not
-    /// seen. Without an aim this tick: the current look.
+    /// [`TickContext::set_aim`] and the digs / places / attacks written so far (incl. the turn
+    /// held by [`crate::Client::hold_turn_on_action`]); also the look this tick's key handling
+    /// picks with (the turn runs after the behaviour, before the buttons and queued presses).
+    /// Computed on a copy: the rotation's carried budget does not change. Without an aim this
+    /// tick: the current look.
     #[must_use]
     pub fn planned_look(&self) -> (f32, f32) {
         let c = &*self.core;
         let now = (c.pose.yaw, c.pose.pitch);
         #[cfg(test)]
-        if let Some(l) = c.forced_look {
+        if let Some(l) = c.forced_look
+            && !c.forced_aim
+        {
             return l;
         }
         if !c.aimed {

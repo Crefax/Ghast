@@ -71,10 +71,11 @@ capability row); the engine and the behaviour are version-free.
    `attack`, clicks, `swing`, `respawn`) are written in call order before this tick's
    movement packet; `set_aim` / `set_controls` / `set_buttons` / `set_flying` only record
    intent.
-3. Held-slot sync (`ClientPlayerInteractionManager.tick`) → key processing (hands: held
-   buttons) → `set_flying`'s `abilities` → rotation step (only on ticks the behaviour aimed;
-   held back for one tick when it would take the crosshair off a block dug or placed this
-   tick, see below) → movement step →
+3. Rotation step (vanilla's frame-time turn; only on ticks the behaviour aimed; held back for
+   one tick when it would take the crosshair off a block the behaviour dug or placed this
+   tick, see below) → held-slot sync (`ClientPlayerInteractionManager.tick`) → key processing
+   (hands: held buttons and queued presses, picking with the turned look) → `set_flying`'s
+   `abilities` → movement step →
    sprint `entity_action` → sneak `entity_action` → **exactly one** of `flying` / `position` /
    `look` / `position_look` (moved > 0.03, or the position refresh: 1.8 checks
    `ticksSinceLastPositionPacketSent >= 20` before incrementing it — every 21st tick — while 1.9+ increments
@@ -560,14 +561,22 @@ strider / soul speed from the armour NBT) and spectator mode (1.16). Haste / min
 > `Client::entity_push(false)` if needed, a non-vanilla opt-in).
 
 `hands.rs` ports 1.8.9 `MinecraftClient.tick` key processing and
-`ClientPlayerInteractionManager` (verified against recorded lab packet traces); it runs after the behaviour and the held-slot sync
-and before the movement step, so its packets precede the tick's movement packet.
+`ClientPlayerInteractionManager` (verified against recorded lab packet traces); it runs after the behaviour, this tick's turn
+and the held-slot sync and before the movement step, so its packets precede the tick's movement packet.
+Vanilla turns the player at frame time, between ticks, and the tick's crosshair pick and key
+handling then read that look (1.8 – 26.x alike), so the held buttons and queued presses pick
+with the look the tick's movement packet carries: `ctx.planned_look()` and
+`ctx.press_preview(..)` describe it once `ctx.set_aim(..)` is called. Oracle-proven by
+replaying the 1.8.9 / 1.12.2 / 1.16.5 attack and item-use goldens and the 26.x held-dig
+goldens with each tick's look arriving as the tick's turn. (Up to 0.5.4 the buttons picked
+with the look before the turn when no press was queued.)
 
 **Turn held on action ticks** (`Client::hold_turn_on_action`, on by default): Grim's RotationPlace re-checks a dig / place with the look of the movement packet
-that follows it. When this tick's rotation step would take the crosshair off a block dug
-(start / finish) or placed this tick — full-cube ray from the sent and the current feet,
-standing or sneaking eyes, old or new yaw, 6 blocks — the look stays for one tick and the turn
-continues the next time the behaviour aims (`ctx.held_turns()` counts them).
+that follows it. When this tick's rotation step would take the crosshair off a block the
+behaviour dug (start / finish) or placed this tick — full-cube ray from the sent and the current
+feet, standing or sneaking eyes, old or new yaw, 6 blocks — the look stays for one tick and the
+turn continues the next time the behaviour aims (`ctx.held_turns()` counts them). The buttons'
+own digs and places come after the turn and pick with its look, so they never hold it.
 
 - `ctx.set_buttons(Buttons { left, right })`: left held mines the crosshair block —
   `block_dig` start (abort of a previous block), damage from `relative_hardness` (hardness,
@@ -684,11 +693,11 @@ and dimension (it replays the session's join / respawn packets); switching off d
   crosshair is on it; no miss delay or cooldown check, the attack tick holds the turn),
   `ctx.attack_strength(attack_speed)` (1.16 cooldown, 1.0 on 1.8).
 - `ctx.press(Button::Left)` queues one vanilla click for this tick's key handling (N calls, N
-  clicks): on a tick with queued presses the turn comes first, the key handling picks once
+  clicks): the turn comes first (as on every tick), the key handling picks once
   (1.8 with the head yaw) and every click acts on that pick — attack with the swing in the
   version's order and its slow-down, 1.9+ cooldown reset per click, a miss's 10-tick delay that
   holds back the rest of the tick (released, it ends with the tick). The movement packet then
-  carries the pick's look. Oracle-proven on 1.8.9 (`attacks.jsonl.gz`, cases
+  carries the pick's look. Oracle-proven on 1.8.9, 1.12.2 and 1.16.5 (`attacks.jsonl.gz`, cases
   `attack_player_clicks*`) and 26.x (`held_dig.jsonl.gz`, `attack_mob_clicks*`). The right
   button is not queued.
 - `ctx.sprinting()` is the client's sprint flag now (after this tick's entity data, before the
@@ -726,12 +735,24 @@ Proof: `tests/golden/<v>/nonliving_tracking.jsonl.gz` (oracle `NonLivingTrackDum
 spawn / move / sync / teleport / motion / entity data / power packets through the real
 client's packet listener over a floor with walls, water and slippery patches, the client
 level ticking them): every entity's position, motion, rotation and ground flag after each
-tick's packets, bit for bit, 12 cases / 576 ticks / 2,982 entity states per version, and a
-cached run of 300 cases / 18,000 ticks / 88,395 entity states per version with 0 diffs.
+tick's packets, bit for bit, 16 cases (4 with orbs around players) / 768 ticks / 3,922 entity
+states per version, and a cached run (`oracle/cache/<v>/fuzz-nonliving/`, the ignored test
+`nonliving_cache_matches_the_oracle`) of 720 cases / 49,600 ticks / 260,195 entity states per
+26.x version (1.8.9 – 1.16.5: 920 cases, about 370,000 states each) with 0 diffs.
+
+Experience orbs follow the nearest player within 8 blocks, as the vanilla client's own orb
+tick does on every version (26.x `followNearbyPlayer`; 1.8.9 – 1.16.5 a target search every
+20 + `id % 100` ticks of the orb's clock). The players are ours and the tracked ones, each
+where it is when the orb ticks (one that ticks after the orb is read before its own
+interpolation step), with the eye height its pose (1.8.9 / 1.12.2: its sneaking and gliding
+flags) gives it and its tab-list spectator flag (26.x: also its health); an orb keeps
+following a player object that left the world. Checked by the orb cases of the same oracle
+dump (our player standing on the floor, up to three other players coming, moving, crouching,
+turning spectator and leaving). Pickup, merging and hits are the server's on every version:
+the vanilla client runs none of them itself.
 
 Not simulated: entity hits (a projectile hitting a pickable entity: TNT, falling blocks,
-fireballs, wind charges, mobs), pickup, merging, an orb following a player within 8 blocks
-(`followNearbyPlayer`, which a client runs too), entities with `NO_GRAVITY` (they stay where
+fireballs, wind charges, mobs), entities with `NO_GRAVITY` (they stay where
 their packets put them), passengers, explosions. A client entity's random is unseeded in
 vanilla (a bobber's bobbing differs between two vanilla clients); here it is seeded with the
 entity id. A bobber hooked to an entity follows it and a biting bobber takes the bite's jerk
@@ -992,7 +1013,7 @@ sent bookkeeping): (1) disappears on both labs (16 min, 0 setbacks); (2) remains
 is implemented on every version (on 1.12.2 and 26.x a status-only movement packet whose feet
 height changed gets the position; unit-tested), but shown to matter in the lab only on 1.8.9 and
 1.16.5: on 26.3 the sub-threshold landing it exists for did not occur in 80 attempts (the code
-is the 26.1 / 26.2 one). Cases (3) – (11) below were found later.
+is the 26.1 / 26.2 one). Cases (3) – (12) below were found later.
 
 (3) **26.2 (and 26.3), an idle fall onto slime whose landing move is below the position threshold** (in the
 lab: exactly 20 blocks): Grim 2.3.74 and 2.3.75 (alpha e457d55) flag Simulation ≈ 0.0417 at the
@@ -1114,6 +1135,18 @@ replay that diverges later does so where the scene's walls were removed, which a
 cannot express). The boarding itself is oracle-proven by
 `tests/golden/26.x/mounts_wander.jsonl.gz`, `mounts_board_yaw.jsonl.gz` and 200 k cached fuzz
 ticks per version (0 differences through the engine).
+
+(12) **1.8.9, signing a book and quill (`MC|BSign`): an exception in Grim's ExploitB.** The
+vanilla 1.8.9 book screen (`BookEditScreen.finalizeBook`) writes each page of a signed book
+through `Text.Serializer` as a `LiteralText`, and a plain literal text serializes as a bare
+JSON string
+(`"page text"`, Gson's HTML-safe escaping), not as an object; ghast sends the same bytes
+(`sign::gson_string`, unit-tested). On a 1.8 server Grim 2.3.73 reads every signed page with
+a strict Gson `JsonReader` and expects `{"text": …}`: the server's Gson 2.2.4 refuses a
+top-level string in strict mode (`MalformedJsonException`), which Grim rethrows as a
+`RuntimeException` (a stack trace in the server log, no flag; the server still signs the book:
+`lab/sign_book_bed.sh 1.8` passes with 0 flags). `MC|BEdit` (Done) sends plain pages and is not
+affected. ghast keeps the vanilla encoding.
 
 ## Recording (`Client::record(path)`, every version)
 

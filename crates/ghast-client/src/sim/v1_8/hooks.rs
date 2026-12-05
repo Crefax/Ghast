@@ -578,6 +578,9 @@ impl Sim for Sim18 {
     #[inline(always)]
     fn tick_entities(&mut self, pose: &mut Pose) {
         if let Some(t) = &mut self.entities {
+            if let Some(n) = &mut self.nonliving {
+                Self::nonliving_before_tick(n, t);
+            }
             t.tick_client();
             if !self.watched.is_empty() {
                 let ridden = self.ride.as_ref().map(|r| r.id);
@@ -602,11 +605,13 @@ impl Sim for Sim18 {
 
     fn entity_packet_ids(&self) -> Vec<i32> {
         use ghast_protocol::v1_8::play::clientbound as cb;
-        // our bobber's bite: the splash sound
-        let fishing: &[i32] = if self.fishing.active() {
-            &[cb::id::NAMED_SOUND_EFFECT]
-        } else {
-            &[]
+        // our bobber's bite: the splash sound; the simulated entities read entity data (a
+        // dangerous wither skull, the other players' flags) even when the tracker does not
+        let fishing: &[i32] = match (self.fishing.active(), self.nonliving.is_some()) {
+            (true, true) => &[cb::id::NAMED_SOUND_EFFECT, cb::id::ENTITY_METADATA],
+            (true, false) => &[cb::id::NAMED_SOUND_EFFECT],
+            (false, true) => &[cb::id::ENTITY_METADATA],
+            (false, false) => &[],
         };
         self.entities
             .as_ref()

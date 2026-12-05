@@ -31,17 +31,22 @@
 //! fuse ran out, a falling block of air, a bobber without its player owner and an entity below
 //! y −64.
 //!
-//! Not simulated: entity hits, pickup, merging, an orb following a player within 8 blocks,
-//! passengers, the falling block's removal of its own block from the client world, a hurting
+//! An orb follows the nearest player within 8 blocks (as 1.8.9, pulled towards half the eye
+//! height): the eye height from the entity flags (sneaking 1.54, gliding 0.4) or the box height
+//! the player's last `updateSize` left (1.65, 0.6: a box that cannot grow keeps its height).
+//!
+//! Not simulated: entity hits, pickup, merging (the client runs none of them), passengers,
+//! the falling block's removal of its own block from the client world, a hurting
 //! projectile spawned without motion (its acceleration is NaN in vanilla), and the random
 //! draws of a client entity (unseeded in vanilla; seeded with the entity id here).
 
 use std::collections::HashMap;
 
 use super::*;
+use crate::sim::shared::PlayerFacts;
 use ghast_entity::EntityType;
 use ghast_physics::v1_12::Side;
-use ghast_physics::v1_12::drop::{self, Drop, DropKind};
+use ghast_physics::v1_12::drop::{self, Drop, DropKind, OrbPlayer};
 use ghast_physics::v1_12::projectile::{self, HookedEntity, Projectile, ProjectileKind};
 
 #[derive(Debug)]
@@ -56,6 +61,8 @@ struct Entry {
     state: State,
     /// A bobber's hooked entity (`caughtEntity`: the tracked id named an entity the client has).
     hook: Option<i32>,
+    /// Its place in `World.loadedEntityList`.
+    seq: u64,
 }
 
 /// A position / motion / rotation / ground update for the tracker.
@@ -67,12 +74,83 @@ pub(super) struct NonLiving12 {
     map: HashMap<i32, Entry>,
     updates: Vec<Update>,
     discards: Vec<i32>,
+    /// The order of `World.loadedEntityList` (spawn order) for the entries and the players.
+    seq: u64,
+    /// Player entities: entity flags (index 0: 0x02 sneaking, 0x80 gliding), place in the list
+    /// and box height (`updateSize` at the player's tick: 1.65 sneaking, 0.6 gliding).
+    flags: HashMap<i32, (u8, u64, f32)>,
+    idents: crate::sim::shared::PlayerIdents,
+    /// Orbs are simulated: the other players' drawn positions before this tick's entity ticks.
+    pre: Vec<(i32, [f64; 3])>,
+    /// `World.playerEntities` after the entity ticks: each player, the same player as an
+    /// entity that ticks later reads it (position, box height before its tick) and its place.
+    players: Vec<(OrbPlayer, OrbPlayer, u64)>,
+    /// The players one orb reads.
+    seen: Vec<OrbPlayer>,
 }
 
 impl NonLiving12 {
     /// Forgets every entity (a new world, a new tracker).
     pub(super) fn clear(&mut self) {
         self.map.clear();
+        self.flags.clear();
+        self.idents.clear();
+    }
+
+    fn has_orbs(&self) -> bool {
+        self.map
+            .values()
+            .any(|en| matches!(&en.state, State::Drop(d) if d.kind() == DropKind::ExperienceOrb))
+    }
+}
+
+/// `PlayerEntity.getEyeHeight` of 1.12.2: 0.2 asleep, 1.54 sneaking or 1.65 high, 0.4 gliding
+/// or 0.6 high, else 1.62.
+pub(super) fn eye_height(asleep: bool, sneaking: bool, gliding: bool, height: f32) -> f32 {
+    if asleep {
+        0.2
+    } else if sneaking || height == 1.65 {
+        1.62 - 0.08
+    } else if gliding || height == 0.6 {
+        0.4
+    } else {
+        1.62
+    }
+}
+
+/// The box height a player's `updateSize` picks from its flags (gliding 0.6, sneaking 1.65,
+/// else 1.8).
+fn size_height(flags: u8) -> f32 {
+    if flags & 0x80 != 0 {
+        0.6
+    } else if flags & 0x02 != 0 {
+        1.65
+    } else {
+        1.8
+    }
+}
+
+/// Another player's `updateSize` at its tick (after its interpolation step, at `pos`): the
+/// height its flags ask for when the box of that height, grown from the box's minimum corner,
+/// is free of blocks; else the old `height`.
+fn resize<W: ghast_physics::BlockView<State = ghast_physics::v1_12::BlockState>>(
+    world: &W,
+    pos: [f64; 3],
+    height: f32,
+    flags: u8,
+) -> f32 {
+    let h = size_height(flags);
+    if h == height {
+        return h;
+    }
+    let half = f64::from(0.6f32 / 2.0);
+    let (x, z) = (pos[0] - half, pos[2] - half);
+    let w = f64::from(0.6f32);
+    let b = ghast_physics::math::Aabb::new(x, pos[1], z, x + w, pos[1] + f64::from(h), z + w);
+    if ghast_physics::v1_12::collides_with_any_block(world, &b) {
+        height
+    } else {
+        h
     }
 }
 
@@ -130,6 +208,8 @@ impl Sim12 {
         }
         // Entities spawned before are known again once the server sends them again.
         self.nonliving = on.then(Box::default);
+        // entity data packets (entity_packet_ids)
+        self.glide.filter_dirty = true;
     }
 
     /// A packet the simulated entities care about, after the tracker applied it.
@@ -147,9 +227,31 @@ impl Sim12 {
                 n.clear();
                 return Ok(());
             }
+            cb::id::NAMED_ENTITY_SPAWN => {
+                // Another player: a new object at the end of the lists, with its entity flags.
+                let p: cb::NamedEntitySpawn = raw.decode_as()?;
+                let id = p.entity_id;
+                if !t.get(id).is_some_and(ghast_entity::Entity::is_player) {
+                    return Ok(());
+                }
+                let flags = p
+                    .metadata
+                    .iter()
+                    .find_map(|m| match (m.key, &m.value) {
+                        (0, V::Byte(b)) => Some(*b as u8),
+                        _ => None,
+                    })
+                    .unwrap_or(0);
+                n.seq += 1;
+                // the constructor's 0.6 x 1.8 until its first tick
+                n.flags.insert(id, (flags, n.seq, 1.8));
+                n.idents.spawned(id);
+                return Ok(());
+            }
             cb::id::SPAWN_ENTITY | cb::id::SPAWN_ENTITY_EXPERIENCE_ORB => {
                 let id = r.read_varint()?;
                 n.map.remove(&id);
+                n.flags.remove(&id);
                 // The spawn packet's motion (the tracker keeps it only when the client applies
                 // it): uuid, type, x, y, z, pitch, yaw, data, then the motion.
                 let packet_vel = if raw.id == cb::id::SPAWN_ENTITY {
@@ -164,7 +266,16 @@ impl Sim12 {
                 let Some(state) = spawned(e, packet_vel) else {
                     return Ok(());
                 };
-                n.map.insert(id, Entry { state, hook: None });
+                n.seq += 1;
+                let seq = n.seq;
+                n.map.insert(
+                    id,
+                    Entry {
+                        state,
+                        hook: None,
+                        seq,
+                    },
+                );
                 id
             }
             cb::id::ENTITY_VELOCITY => {
@@ -218,6 +329,27 @@ impl Sim12 {
             }
             cb::id::ENTITY_METADATA => {
                 let id = r.read_varint()?;
+                if let Some(e) = t.get(id).filter(|e| e.is_player()) {
+                    let orbs = n.has_orbs();
+                    // A player's entity flags (sneaking, gliding; one spawned before the
+                    // physics was on counts as first in the list).
+                    let f = n.flags.entry(id).or_insert((0, 0, 1.8));
+                    let m: cb::EntityMetadata = raw.decode_as()?;
+                    for m in &m.metadata {
+                        if let (0, V::Byte(b)) = (m.key, &m.value) {
+                            f.0 = *b as u8;
+                        }
+                    }
+                    // No orb reads the player's box height before its next tick: no need to
+                    // wait for that tick.
+                    if !orbs {
+                        f.2 = resize(&self.world, e.drawn_position(), f.2, f.0);
+                    }
+                    // a followed player's eye height reads the flags at once
+                    let eye = eye_height(false, f.0 & 0x02 != 0, f.0 & 0x80 != 0, f.2);
+                    n.idents.eye_changed(id, eye);
+                    return Ok(());
+                }
                 let Some(en) = n.map.get_mut(&id) else {
                     return Ok(());
                 };
@@ -269,23 +401,125 @@ impl Sim12 {
         Ok(())
     }
 
+    /// Before the other entities' interpolation steps: where the other players are, when an
+    /// orb may read them before their own tick. Called only with a tracker and simulated
+    /// entities (the plain tick tests neither).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn nonliving_before_tick(n: &mut NonLiving12, t: &ghast_entity::v1_12::Tracker) {
+        n.pre.clear();
+        if !n.has_orbs() {
+            return;
+        }
+        n.pre.extend(
+            t.iter()
+                .filter(|e| e.is_player())
+                .map(|e| (e.id(), e.drawn_position())),
+        );
+    }
+
+    /// `World.playerEntities` for the orbs: ours first (where this tick's movement left it),
+    /// then the others in spawn order, after the entity ticks and as an orb before them reads
+    /// them; then the followed players that left the world. Each other player's box height
+    /// follows its flags at its tick.
+    fn orb_players(&mut self) {
+        let (Some(n), Some(t)) = (&mut self.nonliving, &self.entities) else {
+            return;
+        };
+        n.players.clear();
+        if !n.has_orbs() {
+            return;
+        }
+        let NonLiving12 {
+            map,
+            flags,
+            idents,
+            pre,
+            players,
+            ..
+        } = &mut **n;
+        let p = &self.player;
+        let me = t.self_id().unwrap_or(self.glide.own_id);
+        let eye = eye_height(
+            self.ext.sleeping,
+            p.sneaking(),
+            self.ext.fall_flying,
+            p.height,
+        );
+        let own = OrbPlayer::new(me, p.pos, eye).with_spectator(p.spectator);
+        players.push((own, own, 0));
+        flags.retain(|&id, _| t.get(id).is_some_and(ghast_entity::Entity::is_player));
+        for e in t.iter().filter(|e| e.is_player() && e.id() != me) {
+            let id = e.id();
+            // A player spawned before the physics was on: first in the list, flags unknown.
+            let f = flags.entry(id).or_insert((0, 0, 1.8));
+            let (bits, seq, height) = *f;
+            let (sneak, glide) = (bits & 0x02 != 0, bits & 0x80 != 0);
+            let now_pos = e.drawn_position();
+            f.2 = resize(&self.world, now_pos, height, bits);
+            let before_pos = pre.iter().find(|q| q.0 == id).map_or(now_pos, |q| q.1);
+            let ident = idents.of(id);
+            let uuid = e.uuid();
+            // AbstractClientPlayerEntity.isSpectator: the tab-list entry, looked up each time.
+            let spectator = t.tab_game_mode(&uuid) == Some(3);
+            let now_eye = eye_height(false, sneak, glide, f.2);
+            idents.seen(
+                ident,
+                PlayerFacts {
+                    uuid,
+                    #[cfg(ghast_modern)]
+                    generation: 0,
+                    spectator,
+                    pos: now_pos,
+                    eye_height: now_eye,
+                },
+            );
+            let now = OrbPlayer::new(ident, now_pos, now_eye).with_spectator(spectator);
+            let before = OrbPlayer::new(ident, before_pos, eye_height(false, sneak, glide, height))
+                .with_spectator(spectator);
+            players.push((now, before, seq));
+        }
+        players[1..].sort_by_key(|q| q.2);
+        for en in map.values() {
+            let State::Drop(d) = &en.state else { continue };
+            let Some(ident) = d.following() else { continue };
+            if players.iter().any(|q| q.0.id == ident) {
+                continue;
+            }
+            let Some(mut f) = idents.facts(ident) else {
+                continue;
+            };
+            f.spectator = t.tab_game_mode(&f.uuid) == Some(3);
+            idents.seen(ident, f);
+            let gone = OrbPlayer::new(ident, f.pos, f.eye_height)
+                .with_spectator(f.spectator)
+                .with_removed(true);
+            players.push((gone, gone, u64::MAX));
+        }
+        idents.retain(|k| players.iter().any(|q| q.0.id == k));
+    }
+
     /// One client tick of the simulated entities (`World.checkChunk` of each one that is not
     /// riding: a 1.12 client ticks every entity it holds).
     #[cold]
     #[inline(never)]
     pub(super) fn tick_nonliving(&mut self) {
+        if self.nonliving.as_ref().is_none_or(|n| n.map.is_empty()) {
+            return;
+        }
+        self.orb_players();
         let (Some(n), Some(t)) = (&mut self.nonliving, &mut self.entities) else {
             return;
         };
-        if n.map.is_empty() {
-            return;
-        }
         let world = &self.world;
         let me = self.glide.own_id;
         let NonLiving12 {
             map,
             updates,
             discards,
+            players,
+            seen,
+            ..
         } = &mut **n;
         updates.clear();
         discards.clear();
@@ -330,7 +564,16 @@ impl Sim12 {
                     }
                 }
                 State::Drop(d) => {
-                    drop::tick_drop(d, Side::Client, world);
+                    seen.clear();
+                    if d.kind() == DropKind::ExperienceOrb {
+                        // A player before the orb in the list has ticked already.
+                        seen.extend(
+                            players
+                                .iter()
+                                .map(|&(now, before, seq)| if seq > en.seq { before } else { now }),
+                        );
+                    }
+                    drop::tick_drop_near(d, Side::Client, world, seen);
                     if d.removed() {
                         discards.push(id);
                         return false;

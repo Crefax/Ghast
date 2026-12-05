@@ -1,7 +1,7 @@
 //! The client tick in vanilla's order (`Engine::tick_with`): clocks and HUD countdowns, the
-//! level-load gate, the silent-server hold, the behaviour's tick, held slot sync, the key
-//! handling (crosshair pick, hands, right-click rules), attacks, item-use checks, dig and place
-//! predictions, flight, rotation, the movement step and its packets, `tick_end` and the
+//! level-load gate, the silent-server hold, the behaviour's tick, the turn (rotation), held slot
+//! sync, the key handling (crosshair pick, hands, right-click rules), attacks, item-use checks,
+//! dig and place predictions, flight, the movement step and its packets, `tick_end` and the
 //! behaviour's `after_tick`; plus the behaviour's lifecycle (`interests`, `stop`).
 
 use super::*;
@@ -246,16 +246,37 @@ impl<S: Sim> Engine<S> {
         }
 
         let c = &mut self.core;
-        // The turn: vanilla turns the player at frame time, before the tick's key handling, so
-        // the buttons pick with this tick's look and the movement packet carries the same look.
+        // The turn: vanilla turns the player at frame time (1.8 / 1.12 `GameRenderer.render`
+        // calling `Entity.increaseTransforms`, 1.16.5 `Mouse.updateMouse`, 26.x
+        // `MouseHandler.handleAccumulatedMovement`, each after the frame's ticks), so the
+        // tick's crosshair pick and key handling (held buttons and queued clicks alike) use
+        // the look the frames turned to, and the movement packet carries the same look.
         // Rotation runs only on ticks the behaviour aimed (budgets untouched otherwise).
         c.turned = false;
         #[cfg(test)]
         if let Some((yaw, pitch)) = c.forced_look.take() {
-            c.turned = yaw != c.pose.yaw || pitch != c.pose.pitch;
-            c.pose.yaw = yaw;
-            c.pose.pitch = pitch;
-            c.aimed = false;
+            if !c.forced_aim || (c.aimed && !c.gate_tick) {
+                // A forced aim lands where the turn would (below), skipping the rotation.
+                c.forced_aim = false;
+                c.turned = yaw != c.pose.yaw || pitch != c.pose.pitch;
+                c.pose.yaw = yaw;
+                c.pose.pitch = pitch;
+                c.aimed = false;
+            } else {
+                // No turn on this tick: the forced aim waits for the next turn.
+                c.forced_look = Some((yaw, pitch));
+            }
+        }
+        // The gate tick keeps the look (the loading screen held the mouse); an aim set on it
+        // turns from the next tick. A sleeping tick is a held-look tick too (set by the sleep
+        // timer, `held_look`). The turn is held when it would take the crosshair off a dig /
+        // place / attack the behaviour wrote this tick (`hold_turn_on_action`).
+        // (A test and a store only on the gate tick: `mem::take` stores on every tick.)
+        if c.gate_tick {
+            c.gate_tick = false;
+            held_look(c);
+        } else if c.aimed {
+            turn(c, &self.sim);
         }
         // The behaviour may have switched entity pushes for this tick's entity ticks.
         if c.entity_push != c.entity_push_sim {
@@ -288,7 +309,7 @@ impl<S: Sim> Engine<S> {
             };
             // Queued presses (`TickContext::press`, [`queued_presses`]).
             let clicks = if c.clicks != 0 {
-                queued_presses(c, &self.sim, taken)
+                queued_presses(c, taken)
             } else {
                 0
             };
@@ -465,14 +486,6 @@ impl<S: Sim> Engine<S> {
                 );
             }
         }
-        // The gate tick keeps the look (the loading screen held the mouse); an aim set on it
-        // turns from the next tick. A sleeping tick is a held-look tick too (set by the sleep
-        // timer, `held_look`).
-        if std::mem::take(&mut c.gate_tick) {
-            held_look(c);
-        } else if c.aimed {
-            turn(c, &self.sim);
-        }
         let first = c.out.len();
         // 26.1 per-tick inputs: updatingUsingItem, the glider (the other versions' sims do
         // nothing here).
@@ -632,21 +645,14 @@ fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64) {
 }
 
 /// Queued presses ([`TickContext::press`]), taken for this tick's key handling: vanilla
-/// handles them there with the look the frames turned to before the tick, so on a tick with
-/// queued clicks the turn comes first and the whole key handling picks with the look the
-/// movement packet then carries. A screen or death (`taken`) drops them. Out of the plain
-/// tick's way.
+/// handles them there with the look the frames turned to before the tick (the turn already
+/// ran), so the whole key handling picks with the look the movement packet then carries. A
+/// screen or death (`taken`) drops them. Out of the plain tick's way.
 #[cold]
 #[inline(never)]
-fn queued_presses(c: &mut Core, sim: &(impl Sim + ?Sized), taken: bool) -> u8 {
+fn queued_presses(c: &mut Core, taken: bool) -> u8 {
     let clicks = std::mem::take(&mut c.clicks);
-    if taken {
-        return 0;
-    }
-    if c.aimed && !c.gate_tick {
-        turn(c, sim);
-    }
-    clicks
+    if taken { 0 } else { clicks }
 }
 
 /// The turn toward the aim (whole mouse counts), unless an action written so far needs the

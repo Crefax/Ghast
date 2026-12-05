@@ -735,6 +735,9 @@ impl Sim for Sim16 {
     fn tick_entities(&mut self, pose: &mut Pose) {
         // Without a tracker nothing ticks (`around` is only filled with one).
         if let Some(t) = self.entities.as_mut() {
+            if let Some(n) = &mut self.nonliving {
+                Self::nonliving_before_tick(n, t);
+            }
             // checkEntityChunkPos right after the player's tick.
             t.self_filed(self.filed_pos);
             self.tick_tracked(pose);
@@ -969,6 +972,9 @@ impl Sim for Sim16 {
     #[cfg(test)]
     fn set_player_pos(&mut self, p: Vec3) {
         self.player.set_position(p.x, p.y, p.z);
+        if let Some(n) = &mut self.nonliving {
+            n.own_before = self.player.pos;
+        }
     }
 
     #[inline(always)]

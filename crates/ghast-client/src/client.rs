@@ -327,11 +327,14 @@ impl Client {
         self
     }
 
-    /// Keep the look still on a tick that dug or placed when this tick's turn would take the
-    /// crosshair off the clicked block, or that used an item without a block when the new look
-    /// would pick one (on by default). Grim's RotationPlace re-checks a dig / place / item use
-    /// with the look of the movement packet that follows it; holding the mouse for one tick is
-    /// what a player does anyway. The held turn continues on the next tick the behaviour aims.
+    /// Keep the look still on a tick whose behaviour dug or placed when this tick's turn would
+    /// take the crosshair off the clicked block, or that used an item without a block when the
+    /// new look would pick one, or attacked / interacted with an entity (on by default). Grim's
+    /// RotationPlace re-checks a dig / place / item use with the look of the movement packet
+    /// that follows it; holding the mouse for one tick is what a player does anyway. The held
+    /// turn continues on the next tick the behaviour aims. Only the behaviour's own actions
+    /// count: the turn runs before the key handling, so the held buttons and queued presses
+    /// pick with the look the turn reached, as vanilla's do.
     #[must_use]
     pub fn hold_turn_on_action(mut self, on: bool) -> Self {
         self.hold_turn_on_action = on;
@@ -1068,8 +1071,11 @@ pub(crate) fn entity_config(
             // Without the tab list, still each player's name and game mode where the client
             // pushes the player itself: pushes are judged by the pusher's team under its
             // profile name, spectators do not push, and vanilla skips a player spawn whose
-            // profile is not in the tab list. Older versions decode no player_info then.
-            .with_player_names(!list && caps.client_entity_push)
+            // profile is not in the tab list. Older versions decode no player_info then, unless
+            // orbs follow players (`ENTITY_PHYSICS`): spectators are never followed.
+            .with_player_names(
+                !list && (caps.client_entity_push || interests.contains(Interests::ENTITY_PHYSICS)),
+            )
             .with_events(interests.contains(Interests::ENTITY_EVENTS))
             .with_skins(interests.contains(Interests::PLAYER_SKINS))
             // What the vanilla client draws and picks (interpolated positions) and the

@@ -23,8 +23,18 @@
 //! hurting projectile's acceleration. A motion packet with a non-zero motion frees a stuck arrow
 //! (`AbstractArrow.lerpMotion`).
 //!
-//! Not simulated: entity hits, pickup, merging, an orb following a player within 8 blocks
-//! (`followNearbyPlayer`, which a client runs too), passengers (they ride, `rideTick`), the
+//! An orb follows the nearest player within 8 blocks (`followNearbyPlayer`, which a client runs
+//! too): the level's players are ours (where this tick's movement left it) and the tracked ones,
+//! each where it is when the orb ticks (one that ticks after the orb is read before its own
+//! interpolation step), with its pose's eye height, its tab-list spectator flag and its health.
+//! An orb keeps following a player object that left the level (or was spawned again under the
+//! same id) where its last tick left it, with the spectator flag of the tab-list object it
+//! cached.
+//!
+//! The client does nothing itself for pickup, merging and hits on these entities (the server's
+//! `take_item_entity` / remove packets do it); vanilla's client never runs them.
+//!
+//! Not simulated: entity hits, pickup, merging, passengers (they ride, `rideTick`), the
 //! order of a hooked entity's own tick against the bobber's (the bobber reads the entity's
 //! position as the tracker has it when the non-living entities tick), and the random draws of a
 //! client entity (unseeded in vanilla: a bobber's bobbing differs between two vanilla clients
@@ -34,8 +44,9 @@ use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
 use super::*;
+use crate::sim::shared::PlayerFacts;
 use ghast_physics::modern::Side;
-use ghast_physics::modern::drop::{self, Drop, DropKind};
+use ghast_physics::modern::drop::{self, Drop, DropKind, OrbPlayer};
 use ghast_physics::modern::projectile::{self, HookedEntity, Projectile, ProjectileKind};
 
 /// Entity data indices (26.1 – 26.3: the `Entity` class defines 0 – 7, a subclass starts at 8).
@@ -159,12 +170,23 @@ pub(super) struct NonLiving {
     /// 26.3: the moves of this tick's entity ticks (`recordMovement`).
     moves: Vec<(i32, [f64; 3])>,
     discards: Vec<i32>,
+    /// Orbs are simulated: the other players' positions before this tick's entity ticks.
+    pre: Vec<(i32, [f64; 3])>,
+    /// The level's players after the entity ticks, with the position before and the tick
+    /// order (what an orb reads of them depends on whether they ticked before it).
+    players: Vec<(OrbPlayer, [f64; 3], u64)>,
+    /// The players one orb sees.
+    seen: Vec<OrbPlayer>,
+    /// Player objects: a player spawned again under the same id is a new object (an orb keeps
+    /// following the old one), so each player spawn gets its own identity.
+    idents: crate::sim::shared::PlayerIdents,
 }
 
 impl NonLiving {
     /// Forgets every entity (a new level, a new tracker).
     pub(super) fn clear(&mut self) {
         self.map.clear();
+        self.idents.clear();
     }
 }
 
@@ -205,10 +227,13 @@ impl ModernSim {
                 let id = r.read_varint()?;
                 r.skip(16)?; // uuid
                 let ty = r.read_varint()?;
-                let kind = u16::try_from(ty)
-                    .ok()
-                    .and_then(super::data::entity_type)
-                    .and_then(|t| Kind::of(t.name));
+                let data = u16::try_from(ty).ok().and_then(super::data::entity_type);
+                if data.is_some_and(|t| t.name == "player")
+                    && t.get(id).is_some_and(|e| e.is_player())
+                {
+                    n.idents.spawned(id);
+                }
+                let kind = data.and_then(|t| Kind::of(t.name));
                 // A spawn is a new entity: a fresh state (or none, for another type).
                 match kind {
                     Some(k) if t.get(id).is_some() => {
@@ -221,6 +246,12 @@ impl ModernSim {
             }
             cb::id::ENTITY_METADATA => {
                 let id = r.read_varint()?;
+                // A followed player's pose (eye height) changes at once.
+                if let Some(e) = t.get(id).filter(|e| e.is_player()) {
+                    n.idents
+                        .eye_changed(id, e.dimensions().map_or(1.62, |d| d.eye_height));
+                    return Ok(());
+                }
                 let Some(en) = n.map.get_mut(&id) else {
                     return Ok(());
                 };
@@ -335,12 +366,101 @@ impl ModernSim {
         let (Some(n), Some(t)) = (&mut self.nonliving, &self.entities) else {
             return;
         };
+        let mut orbs = false;
         for (&id, en) in &mut n.map {
+            orbs |= en.kind == Kind::Drop(DropKind::ExperienceOrb);
             en.pre = t
                 .get(id)
                 .filter(|e| super::entity::interpolation_target(e).is_some())
                 .map(|e| (e.position(), [e.yaw(), e.pitch()]));
         }
+        // An orb reads the players that tick after it where they were before their tick.
+        n.pre.clear();
+        if orbs {
+            let me = self.own.id;
+            n.pre.extend(
+                t.iter()
+                    .filter(|e| e.is_player() && e.id() != me)
+                    .map(|e| (e.id(), e.position())),
+            );
+        }
+    }
+
+    /// The level's players for the orbs (`ClientLevel.players()`: ours first, then the others
+    /// in tick order), after the entity ticks, each with its position before them.
+    fn orb_players(&mut self) {
+        let (Some(n), Some(t)) = (&mut self.nonliving, &self.entities) else {
+            return;
+        };
+        let NonLiving {
+            map,
+            pre,
+            players,
+            idents,
+            ..
+        } = &mut **n;
+        players.clear();
+        let orb = |en: &Entry| en.kind == Kind::Drop(DropKind::ExperienceOrb);
+        if !map.values().any(orb) {
+            return;
+        }
+        let me = self.own.id;
+        let p = &self.player;
+        let own = OrbPlayer::new(me, p.pos, p.dims.eye_height)
+            .with_spectator(p.spectator)
+            .with_dead(self.gate.player_dead());
+        players.push((own, self.old_pos, t.tick_seq(me).unwrap_or(0)));
+        for e in t.iter().filter(|e| e.is_player() && e.id() != me) {
+            let id = e.id();
+            let now = e.position();
+            let before = pre.iter().find(|q| q.0 == id).map_or(now, |q| q.1);
+            let eye = e.dimensions().map_or(1.62, |d| d.eye_height);
+            let ident = idents.of(id);
+            let spectator = t.is_spectator(e);
+            idents.seen(
+                ident,
+                PlayerFacts {
+                    uuid: e.uuid(),
+                    generation: super::entity::tab_generation(e),
+                    spectator,
+                    pos: now,
+                    eye_height: eye,
+                },
+            );
+            let o = OrbPlayer::new(ident, now, eye)
+                .with_spectator(spectator)
+                .with_dead(!super::entity::alive(e));
+            players.push((o, before, t.tick_seq(id).unwrap_or(u64::MAX)));
+        }
+        players[1..].sort_by_key(|q| q.2);
+        // Followed players that left the level: `isSpectator` through the tab-list object they
+        // cached (once the server removed it, its last game mode).
+        for en in map.values() {
+            let Some(State::Drop(d)) = &en.state else {
+                continue;
+            };
+            let Some(ident) = d.following() else {
+                continue;
+            };
+            if players.iter().any(|q| q.0.id == ident) {
+                continue;
+            }
+            let Some(mut f) = idents.facts(ident) else {
+                continue;
+            };
+            if let Some(g) = t.tab_generation(&f.uuid)
+                && (f.generation == 0 || g == f.generation)
+            {
+                f.spectator = t.tab_game_mode(&f.uuid) == Some(3);
+                f.generation = g;
+            }
+            idents.seen(ident, f);
+            let gone = OrbPlayer::new(ident, f.pos, f.eye_height)
+                .with_spectator(f.spectator)
+                .with_removed(true);
+            players.push((gone, f.pos, u64::MAX));
+        }
+        idents.retain(|k| players.iter().any(|q| q.0.id == k));
     }
 
     /// One client tick of the simulated entities, after the tracker's tick.
@@ -349,12 +469,13 @@ impl ModernSim {
     pub(super) fn tick_nonliving(&mut self) {
         // The level's game time while the entities tick (a bobber seeds its bite random with it).
         let game_time = self.game_time();
+        if self.nonliving.as_ref().is_none_or(|n| n.map.is_empty()) {
+            return;
+        }
+        self.orb_players();
         let (Some(n), Some(t)) = (&mut self.nonliving, &mut self.entities) else {
             return;
         };
-        if n.map.is_empty() {
-            return;
-        }
         let world = &self.world;
         let me = self.own.id;
         let NonLiving {
@@ -362,6 +483,9 @@ impl ModernSim {
             updates,
             moves,
             discards,
+            players,
+            seen,
+            ..
         } = &mut **n;
         updates.clear();
         moves.clear();
@@ -448,7 +572,19 @@ impl ModernSim {
                     if let Some((pos, r)) = en.pre.take() {
                         d.set_interpolation_start(pos, r[0], r[1]);
                     }
-                    drop::tick_drop::<Rules, _>(d, Side::Client, world);
+                    seen.clear();
+                    if d.kind() == DropKind::ExperienceOrb {
+                        // A player that ticks before the orb has moved already.
+                        let at = t.tick_seq(id).unwrap_or(u64::MAX);
+                        seen.extend(players.iter().map(|&(p, before, seq)| {
+                            let mut p = p;
+                            if seq > at {
+                                p.pos = before;
+                            }
+                            p
+                        }));
+                    }
+                    drop::tick_drop_near::<Rules, _>(d, Side::Client, world, seen);
                     if d.removed() {
                         discards.push(id);
                         return false;

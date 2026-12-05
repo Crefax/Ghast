@@ -286,6 +286,11 @@ impl Sim16 {
     /// The tick with entities around and / or the extension state.
     #[inline(never)]
     pub(super) fn slow_tick(&mut self, input: &ghast_physics::TickInput, out: &[Outbound]) {
+        // An orb that ticks before us reads where our tick starts. Orbs tick only with a
+        // tracker, and a tracker always takes this path (`update_slow`).
+        if let Some(n) = &mut self.nonliving {
+            n.own_before = self.player.pos;
+        }
         // The key handling (before the entities tick): the riptide launch.
         if self.rt.using.is_some() || input.using_item {
             self.riptide_use(input, out);

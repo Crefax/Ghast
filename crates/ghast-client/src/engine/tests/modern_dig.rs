@@ -170,7 +170,7 @@ pub(super) struct DigSummary {
 
 /// Replays `held_dig.jsonl.gz` (`GHAST_DIG_CASE=<name>`: that case alone, every tick printed).
 pub(super) fn held_dig_replay() -> DigSummary {
-    replay("held_dig.jsonl.gz", 7)
+    replay("held_dig.jsonl.gz", 7, false)
 }
 
 /// The item cooldowns after a tick as the oracle records them (`cooldowns.jsonl.gz`): group,
@@ -200,7 +200,9 @@ fn hands_of(e: &Engine<Box<dyn Sim>>) -> [Option<(i64, i64)>; 2] {
 
 /// Replays a held-dig format golden (`file` under the version's golden directory; our entity
 /// id `own_id`). Records with `cooldowns` / `hands` (`cooldowns.jsonl.gz`) are compared too.
-fn replay(file: &str, own_id: i32) -> DigSummary {
+/// `aim`: each tick's look arrives as the tick's turn (toward the behaviour's aim) instead of
+/// being set before the key handling.
+fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
     use golden::{ext_of, player_of};
     use proto::play::clientbound as cb;
     let path = format!(
@@ -343,7 +345,14 @@ fn replay(file: &str, own_id: i32) -> DigSummary {
                 left: has("attack"),
                 right: has("use"),
             };
-            e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+            let look = (f32v(&input["yaw"]), f32v(&input["pitch"]));
+            if aim {
+                e.core.forced_look = Some(look);
+                e.core.forced_aim = true;
+                e.core.aimed = true;
+            } else {
+                e.core.forced_look = Some(look);
+            }
             e.note_inbound(t0);
             e.tick(&mut b, t0);
             let out = std::mem::take(e.outbound());
@@ -425,7 +434,7 @@ fn replay(file: &str, own_id: i32) -> DigSummary {
 /// cooldowns and hands as the real client's.
 #[test]
 fn cooldowns_match_the_oracle() {
-    let s = replay("cooldowns.jsonl.gz", 1);
+    let s = replay("cooldowns.jsonl.gz", 1, false);
     let first: Vec<&String> = s.failed.iter().take(8).collect();
     eprintln!(
         "cooldowns {GOLDEN}: {} cases, {} ticks, {} packets, {} failed",
@@ -455,6 +464,23 @@ fn held_dig_matches_the_oracle() {
         s.packets,
         s.failed.len(),
         s.skipped
+    );
+    assert!(s.failed.is_empty(), "{} failed: {first:#?}", s.failed.len());
+    assert!(s.cases >= 250, "{} cases", s.cases);
+}
+
+/// [`held_dig_matches_the_oracle`] with each tick's look as the tick's turn: vanilla's key
+/// handling picks with the look the frames turned to before the tick, so the held buttons
+/// pick with the turned look (the look the movement packet carries).
+#[test]
+fn held_buttons_pick_with_the_turned_look() {
+    let s = replay("held_dig.jsonl.gz", 7, true);
+    let first: Vec<&String> = s.failed.iter().take(8).collect();
+    eprintln!(
+        "held_dig {GOLDEN} (aimed): {} cases, {} ticks, {} failed",
+        s.cases,
+        s.ticks,
+        s.failed.len()
     );
     assert!(s.failed.is_empty(), "{} failed: {first:#?}", s.failed.len());
     assert!(s.cases >= 250, "{} cases", s.cases);

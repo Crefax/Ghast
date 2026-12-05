@@ -220,6 +220,11 @@ pub(crate) struct Core {
     /// Test hook: this tick's look, set instead of a rotation step.
     #[cfg(test)]
     forced_look: Option<(f32, f32)>,
+    /// Test hook: `forced_look` is where this tick's turn lands (set with `aimed`), instead of
+    /// a rotation step: the look reaches the tick at the aim's turn point, not before the
+    /// behaviour's actions. A flag on `forced_look` (one test on the tick, not two).
+    #[cfg(test)]
+    forced_aim: bool,
     /// 1.9+: our `attack_speed` attribute as the server synced it (the attack strength).
     /// The held slot and its server write count when the item use in progress was first
     /// seen ([`Capabilities::use_stop`]): use serial, then the hand's slot (255: off hand)
@@ -347,6 +352,8 @@ impl Core {
             sequence: None,
             #[cfg(test)]
             forced_look: None,
+            #[cfg(test)]
+            forced_aim: false,
         }
     }
 

@@ -112,6 +112,8 @@ impl Fixture for V18 {
                 id::ENTITY_TELEPORT,
                 id::ENTITY_METADATA,
                 id::ENTITY_DESTROY,
+                id::PLAYER_INFO,
+                id::NAMED_ENTITY_SPAWN,
             ],
         )
     }
@@ -173,6 +175,8 @@ impl Fixture for V112 {
                 id::ENTITY_TELEPORT,
                 id::ENTITY_METADATA,
                 id::ENTITY_DESTROY,
+                id::PLAYER_INFO,
+                id::NAMED_ENTITY_SPAWN,
             ],
         )
     }
@@ -300,12 +304,14 @@ impl Fixture for V116 {
                 id::ENTITY_TELEPORT,
                 id::ENTITY_METADATA,
                 id::ENTITY_DESTROY,
+                id::PLAYER_INFO,
+                id::NAMED_ENTITY_SPAWN,
             ],
         )
     }
 }
 
-fn legacy_id(name: &str, ids: [i32; 10]) -> i32 {
+fn legacy_id(name: &str, ids: [i32; 12]) -> i32 {
     let i = match name {
         "spawn_entity" => 0,
         "spawn_entity_experience_orb" => 1,
@@ -317,6 +323,8 @@ fn legacy_id(name: &str, ids: [i32; 10]) -> i32 {
         "entity_teleport" => 7,
         "entity_metadata" => 8,
         "entity_destroy" => 9,
+        "player_info" => 10,
+        "named_entity_spawn" => 11,
         n => panic!("unknown packet {n}"),
     };
     ids[i]
@@ -325,8 +333,22 @@ fn legacy_id(name: &str, ids: [i32; 10]) -> i32 {
 /// Compares the tracker with one tick line; returns the number of entities compared.
 fn compare<S: Sim>(e: &Engine<S>, rec: &Value, at: &str) -> usize {
     let t = e.sim.entities().unwrap();
+    // The other players (orb cases): where the client draws them is what the orbs read.
+    for w in rec["players"].as_array().into_iter().flatten() {
+        let id = w["id"].as_i64().unwrap() as i32;
+        let p = t
+            .get(id)
+            .unwrap_or_else(|| panic!("{at}: player {id} missing"));
+        let pos: Vec<u64> = (0..3).map(|k| hex64(&w["pos"][k]).to_bits()).collect();
+        let got: Vec<u64> = p.drawn_position().iter().map(|v| v.to_bits()).collect();
+        assert_eq!(got, pos, "{at}: player {id} pos {:?}", p.drawn_position());
+    }
     let want = rec["entities"].as_array().unwrap();
-    let mut got: Vec<i32> = t.iter().map(ghast_entity::Entity::id).collect();
+    let mut got: Vec<i32> = t
+        .iter()
+        .filter(|e| !e.is_player())
+        .map(ghast_entity::Entity::id)
+        .collect();
     got.sort_unstable();
     let ids: Vec<i32> = want
         .iter()
@@ -379,27 +401,103 @@ fn replay<F: Fixture>() {
             F::GOLDEN
         )
     });
-    let f = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let t = replay_file::<F>(&path);
+    eprintln!(
+        "{} non-living physics: {} cases ({} with orbs around players), {} ticks, {} entity states identical, kinds {:?}",
+        F::GOLDEN,
+        t.cases,
+        t.orb_cases,
+        t.ticks,
+        t.compared,
+        t.kinds
+    );
+    assert!(
+        t.cases >= 10 && t.orb_cases >= 3 && t.ticks >= 400 && t.compared >= 2000,
+        "{} {} {} {}",
+        t.cases,
+        t.orb_cases,
+        t.ticks,
+        t.compared
+    );
+    assert!(t.kinds.len() >= F::KINDS, "{:?}", t.kinds);
+}
+
+/// The cached large runs of a version (`oracle/cache/<version>/fuzz-nonliving/*.jsonl.gz`,
+/// git-ignored; made by `MC=<version> oracle/run.sh nonliving-tracking --seed N --cases N
+/// --ticks N --out FILE`), one line in memory at a time.
+fn replay_cache<F: Fixture>() {
+    let dir = format!(
+        "{}/../../oracle/cache/{}/fuzz-nonliving",
+        env!("CARGO_MANIFEST_DIR"),
+        F::GOLDEN
+    );
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{dir}: {e}"))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.to_string_lossy().ends_with(".jsonl.gz"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "{dir}: no runs");
+    let mut all = Totals::default();
+    for f in files {
+        let t = replay_file::<F>(f.to_str().unwrap());
+        all.cases += t.cases;
+        all.orb_cases += t.orb_cases;
+        all.ticks += t.ticks;
+        all.compared += t.compared;
+    }
+    eprintln!(
+        "{} non-living cache: {} cases ({} with orbs around players), {} ticks, {} entity states identical",
+        F::GOLDEN,
+        all.cases,
+        all.orb_cases,
+        all.ticks,
+        all.compared
+    );
+}
+
+/// What one replayed file held.
+#[derive(Default)]
+struct Totals {
+    cases: usize,
+    orb_cases: usize,
+    ticks: usize,
+    compared: usize,
+    kinds: std::collections::BTreeSet<String>,
+}
+
+/// Replays one dump file through the version's sim; panics at the first difference.
+fn replay_file<F: Fixture>(path: &str) -> Totals {
+    let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let mut lines = std::io::BufReader::new(flate2::read::GzDecoder::new(f))
         .lines()
         .map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap())
         .peekable();
-    let (mut cases, mut ticks, mut compared) = (0, 0, 0);
-    let mut kinds = std::collections::BTreeSet::new();
+    let mut t = Totals::default();
+    let (cases, ticks, compared, kinds) =
+        (&mut t.cases, &mut t.ticks, &mut t.compared, &mut t.kinds);
     while let Some(sc) = lines.next() {
         assert_eq!(sc["type"], "scenario");
-        cases += 1;
+        *cases += 1;
         let name = sc["name"].as_str().unwrap().to_owned();
         let me = sc["tracking"]["player_id"].as_i64().unwrap() as i32;
         let mut e = Engine::new(opts(F::GAME), F::sim());
         e.sim.set_entities(crate::client::entity_config(
-            crate::Interests::ENTITY_TRACKING,
+            crate::Interests::ENTITY_TRACKING | crate::Interests::ENTITY_PHYSICS,
             F::GAME.caps(),
         ));
         e.sim.set_entity_physics(true);
         e.sim.test_set_own_id(me);
         if let Some(login) = F::login(me) {
             e.sim.world_packet(&login).unwrap();
+        }
+        if sc["tracking"]["orbs"].as_bool() == Some(true) {
+            // Our player stands still where it spawned (survival): the orbs read it there.
+            t.orb_cases += 1;
+            let s = &sc["tracking"];
+            let at = |k: &str| hex64(&s[k][1]);
+            e.sim
+                .set_player_pos(Vec3::new(at("own_x"), at("own_y"), at("own_z")));
         }
         for r in sc["loaded_chunks"].as_array().unwrap() {
             let r: Vec<i32> = (0..4).map(|k| r[k].as_i64().unwrap() as i32).collect();
@@ -432,25 +530,46 @@ fn replay<F: Fixture>() {
             for w in rec["entities"].as_array().unwrap() {
                 kinds.insert(w["type"].as_str().unwrap().to_owned());
             }
-            compared += compare(&e, &rec, &format!("{name} tick {k}"));
+            // Orb cases: the real client's player stood still (the replay keeps ours there).
+            if let Some(o) = rec["own"].as_array() {
+                let s = &sc["tracking"];
+                for (i, c) in ["own_x", "own_y", "own_z"].iter().enumerate() {
+                    assert_eq!(
+                        hex64(&o[i]),
+                        hex64(&s[c][1]),
+                        "{name} tick {k}: player moved"
+                    );
+                }
+            }
+            *compared += compare(&e, &rec, &format!("{name} tick {k}"));
             e.sim.tick_entities(&mut pose);
-            ticks += 1;
+            *ticks += 1;
         }
     }
-    eprintln!(
-        "{} non-living physics: {cases} cases, {ticks} ticks, {compared} entity states identical, kinds {kinds:?}",
-        F::GOLDEN
-    );
-    assert!(
-        cases >= 10 && ticks >= 400 && compared >= 2000,
-        "{cases} {ticks} {compared}"
-    );
-    assert!(kinds.len() >= F::KINDS, "{kinds:?}");
+    t
 }
 
 #[test]
 fn nonliving_physics_matches_the_oracle_1_16_5() {
     replay::<V116>();
+}
+
+#[test]
+#[ignore = "needs the cached oracle runs"]
+fn nonliving_cache_matches_the_oracle_1_16_5() {
+    replay_cache::<V116>();
+}
+
+#[test]
+#[ignore = "needs the cached oracle runs"]
+fn nonliving_cache_matches_the_oracle_1_12_2() {
+    replay_cache::<V112>();
+}
+
+#[test]
+#[ignore = "needs the cached oracle runs"]
+fn nonliving_cache_matches_the_oracle_1_8_9() {
+    replay_cache::<V18>();
 }
 
 #[test]

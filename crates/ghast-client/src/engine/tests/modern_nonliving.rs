@@ -40,6 +40,7 @@ fn packet_id(name: &str) -> i32 {
         "teleport_entity" => id::ENTITY_TELEPORT,
         "remove_entities" => id::ENTITY_DESTROY,
         "projectile_power" => id::SET_PROJECTILE_POWER,
+        "player_info_update" => id::PLAYER_INFO,
         n => panic!("unknown packet {n}"),
     }
 }
@@ -95,8 +96,28 @@ fn world(e: &mut Engine<Box<dyn Sim>>, sc: &Value) {
 /// Compares the tracker with one tick line; returns the number of entities compared.
 fn compare(e: &Engine<Box<dyn Sim>>, rec: &Value, at: &str) -> usize {
     let t = e.sim.entities().unwrap();
+    // The other players (orb cases): where the tracker holds them is what the orbs read.
+    for w in rec["players"].as_array().into_iter().flatten() {
+        let id = w["id"].as_i64().unwrap() as i32;
+        let p = t
+            .get(id)
+            .unwrap_or_else(|| panic!("{at}: player {id} missing"));
+        let pos: Vec<u64> = (0..3).map(|k| hex64(&w["pos"][k]).to_bits()).collect();
+        let got: Vec<u64> = p.position().iter().map(|v| v.to_bits()).collect();
+        assert_eq!(got, pos, "{at}: player {id} pos {:?}", p.position());
+        let eye = p.dimensions().map_or(1.62, |d| d.eye_height);
+        assert_eq!(
+            eye.to_bits(),
+            hex32(&w["eye"]).to_bits(),
+            "{at}: player {id} eye"
+        );
+    }
     let want = rec["entities"].as_array().unwrap();
-    let mut got: Vec<i32> = t.iter().map(ghast_entity::Entity::id).collect();
+    let mut got: Vec<i32> = t
+        .iter()
+        .filter(|e| !e.is_player())
+        .map(ghast_entity::Entity::id)
+        .collect();
     got.sort_unstable();
     let ids: Vec<i32> = want
         .iter()
@@ -138,6 +159,16 @@ fn compare(e: &Engine<Box<dyn Sim>>, rec: &Value, at: &str) -> usize {
     want.len()
 }
 
+/// What one replayed file held.
+#[derive(Default)]
+struct Totals {
+    cases: usize,
+    orb_cases: usize,
+    ticks: usize,
+    compared: usize,
+    kinds: std::collections::BTreeSet<String>,
+}
+
 #[test]
 fn nonliving_physics_matches_the_oracle() {
     // A larger run of the same dump (`oracle/run.sh nonliving-tracking --seed N --cases N
@@ -149,25 +180,84 @@ fn nonliving_physics_matches_the_oracle() {
             env!("CARGO_MANIFEST_DIR")
         )
     });
-    let f = std::fs::File::open(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+    let t = replay(&path);
+    eprintln!(
+        "{GOLDEN} non-living physics: {} cases ({} with orbs around players), {} ticks, {} entity states identical, kinds {:?}",
+        t.cases, t.orb_cases, t.ticks, t.compared, t.kinds
+    );
+    assert!(
+        t.cases >= 10 && t.orb_cases >= 3 && t.ticks >= 400 && t.compared >= 2000,
+        "{} {} {} {}",
+        t.cases,
+        t.orb_cases,
+        t.ticks,
+        t.compared
+    );
+    assert!(t.kinds.len() >= 15, "{:?}", t.kinds);
+}
+
+/// The cached large runs (`oracle/cache/<version>/fuzz-nonliving/*.jsonl.gz`, git-ignored; made
+/// by `MC=<version> oracle/run.sh nonliving-tracking --seed N --cases N --ticks N --out FILE`),
+/// one line in memory at a time.
+#[test]
+#[ignore = "needs the cached oracle runs"]
+fn nonliving_cache_matches_the_oracle() {
+    let dir = format!(
+        "{}/../../oracle/cache/{GOLDEN}/fuzz-nonliving",
+        env!("CARGO_MANIFEST_DIR")
+    );
+    let mut files: Vec<_> = std::fs::read_dir(&dir)
+        .unwrap_or_else(|e| panic!("{dir}: {e}"))
+        .filter_map(|e| e.ok().map(|e| e.path()))
+        .filter(|p| p.to_string_lossy().ends_with(".jsonl.gz"))
+        .collect();
+    files.sort();
+    assert!(!files.is_empty(), "{dir}: no runs");
+    let mut all = Totals::default();
+    for f in files {
+        let t = replay(f.to_str().unwrap());
+        all.cases += t.cases;
+        all.orb_cases += t.orb_cases;
+        all.ticks += t.ticks;
+        all.compared += t.compared;
+        all.kinds.extend(t.kinds);
+    }
+    eprintln!(
+        "{GOLDEN} non-living cache: {} cases ({} with orbs around players), {} ticks, {} entity states identical",
+        all.cases, all.orb_cases, all.ticks, all.compared
+    );
+}
+
+/// Replays one dump file through the client's sim; panics at the first difference.
+fn replay(path: &str) -> Totals {
+    let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{path}: {e}"));
     let mut lines = std::io::BufReader::new(flate2::read::GzDecoder::new(f))
         .lines()
         .map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap())
         .peekable();
-    let (mut cases, mut ticks, mut compared) = (0, 0, 0);
-    let mut kinds = std::collections::BTreeSet::new();
+    let mut t = Totals::default();
+    let (cases, ticks, compared, kinds) =
+        (&mut t.cases, &mut t.ticks, &mut t.compared, &mut t.kinds);
     while let Some(sc) = lines.next() {
         assert_eq!(sc["type"], "scenario");
-        cases += 1;
+        *cases += 1;
         let name = sc["name"].as_str().unwrap().to_owned();
         let me = sc["tracking"]["player_id"].as_i64().unwrap() as i32;
         let mut e = engine(GAME);
         e.sim.set_entities(crate::client::entity_config(
-            crate::Interests::ENTITY_TRACKING,
+            crate::Interests::ENTITY_TRACKING | crate::Interests::ENTITY_PHYSICS,
             GAME.caps(),
         ));
         e.sim.set_entity_physics(true);
         e.sim.test_set_own_id(me);
+        if sc["tracking"]["orbs"].as_bool() == Some(true) {
+            // Our player stands still where it spawned (survival): the orbs read it there.
+            t.orb_cases += 1;
+            let s = &sc["tracking"];
+            let at = |k: &str| hex64(&s[k][1]);
+            e.sim
+                .set_player_pos(Vec3::new(at("own_x"), at("own_y"), at("own_z")));
+        }
         world(&mut e, &sc);
         let mut pose = e.core.pose;
         while let Some(rec) = lines.next_if(|l| l["type"] == "tick") {
@@ -182,19 +272,23 @@ fn nonliving_physics_matches_the_oracle() {
             for w in rec["entities"].as_array().unwrap() {
                 kinds.insert(w["type"].as_str().unwrap().to_owned());
             }
-            compared += compare(&e, &rec, &format!("{name} tick {k}"));
+            // Orb cases: the real client's player stood still (the replay keeps ours there).
+            if let Some(own) = rec["own"].as_array() {
+                let s = &sc["tracking"];
+                for (i, c) in ["own_x", "own_y", "own_z"].iter().enumerate() {
+                    assert_eq!(
+                        hex64(&own[i]),
+                        hex64(&s[c][1]),
+                        "{name} tick {k}: player moved"
+                    );
+                }
+            }
+            *compared += compare(&e, &rec, &format!("{name} tick {k}"));
             e.sim.tick_entities(&mut pose);
-            ticks += 1;
+            *ticks += 1;
         }
     }
-    eprintln!(
-        "{GOLDEN} non-living physics: {cases} cases, {ticks} ticks, {compared} entity states identical, kinds {kinds:?}"
-    );
-    assert!(
-        cases >= 10 && ticks >= 400 && compared >= 2000,
-        "{cases} {ticks} {compared}"
-    );
-    assert!(kinds.len() >= 15, "{kinds:?}");
+    t
 }
 
 /// Without `Interests::ENTITY_PHYSICS` nothing is simulated: a snowball keeps the position of

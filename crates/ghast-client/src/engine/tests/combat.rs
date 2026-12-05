@@ -943,8 +943,8 @@ fn queued_sprint_hits_slow_once() {
 
 /// On a tick with queued presses the turn comes first: the pitch turns onto the target (the old
 /// look passes above its head) and the presses attack it, the movement packet carrying the
-/// pick's look. The held button's press edge without queued presses keeps picking with the
-/// look before the turn (unchanged).
+/// pick's look. The held button's press edge without queued presses picks after the turn too
+/// (vanilla's key handling always reads the look the frames turned to before the tick).
 #[test]
 fn queued_presses_pick_after_the_turn() {
     let t0 = Instant::now();
@@ -971,16 +971,36 @@ fn queued_presses_pick_after_the_turn() {
             .collect();
         assert_eq!(looks, [now], "{v}: the pick's look goes out");
 
-        // The button edge alone: picked before the turn, a miss.
+        // The button edge alone: picked after the turn as well, a hit.
+        // The preview and the planned look before the aim describe the old look (a miss),
+        // after it the turned one (the hit the key handling then makes).
         let mut e = facing(v, (90.0, -10.0), t0);
+        let mut seen = None;
         let out = press_tick(&mut e, t0, 0, |ctx| {
+            let before = ctx.press_preview(hands::Button::Left);
             ctx.set_aim(90.0, 0.0);
+            seen = Some((
+                before,
+                ctx.press_preview(hands::Button::Left),
+                ctx.planned_look(),
+            ));
             ctx.set_buttons(Buttons {
                 left: true,
                 right: false,
             });
         });
-        assert_eq!(hand_order(&out), ["swing"], "{v}");
+        assert_eq!(hand_order(&out), want, "{v}");
+        let (before, after, planned) = seen.unwrap();
+        assert!(
+            matches!(before, hands::PressOutcome::Nothing),
+            "{v}: {before:?}"
+        );
+        assert!(
+            matches!(after, hands::PressOutcome::Entity(_)),
+            "{v}: {after:?}"
+        );
+        assert_eq!(planned, now, "{v}");
+        assert_eq!((e.core.pose.yaw, e.core.pose.pitch), now, "{v}");
     }
 }
 

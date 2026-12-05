@@ -135,3 +135,96 @@ macro_rules! recorded_vehicle_packets {
 pub(super) fn aabb(b: [f64; 6]) -> ghast_physics::math::Aabb {
     ghast_physics::math::Aabb::new(b[0], b[1], b[2], b[3], b[4], b[5])
 }
+
+/// The identity of each player object for the orbs that follow players
+/// (`ghast_physics::orb::OrbPlayer::id`): an orb keeps following the player object it picked,
+/// and a player spawned again under the same entity id is a new object. The entity id until a
+/// spawn packet for that id arrives, then a fresh number per spawn.
+///
+/// An orb may follow a player that left the level: that copy still answers `isSpectator()` from
+/// the tab list, by its profile's UUID (26.x: through the tab-list object it cached, see
+/// [`PlayerIdents::seen`]), so the last facts of each followed identity are kept.
+#[cfg(any(
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    ghast_modern
+))]
+#[derive(Debug, Default)]
+pub(super) struct PlayerIdents {
+    map: std::collections::HashMap<i32, i32>,
+    next: i32,
+    /// The last facts of each identity.
+    known: std::collections::HashMap<i32, PlayerFacts>,
+}
+
+/// What a removed player object still answers ([`PlayerIdents`]).
+#[cfg(any(
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    ghast_modern
+))]
+#[derive(Debug, Clone, Copy)]
+pub(super) struct PlayerFacts {
+    /// Profile UUID (its tab-list entry).
+    pub(super) uuid: uuid::Uuid,
+    /// 26.x: the generation of the tab-list object it cached (0: none yet).
+    #[cfg(ghast_modern)]
+    pub(super) generation: u32,
+    /// `isSpectator()` when last asked.
+    pub(super) spectator: bool,
+    /// Where its last tick left it, and its eye height then.
+    pub(super) pos: [f64; 3],
+    pub(super) eye_height: f32,
+}
+
+#[cfg(any(
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    ghast_modern
+))]
+impl PlayerIdents {
+    /// Player entity `id` was spawned (again).
+    pub(super) fn spawned(&mut self, id: i32) {
+        // Bit 30 set: above every entity id a server hands out in practice.
+        self.next = self.next.wrapping_add(1) | 0x4000_0000;
+        self.map.insert(id, self.next);
+    }
+
+    /// The identity of player entity `id`.
+    pub(super) fn of(&self, id: i32) -> i32 {
+        self.map.get(&id).copied().unwrap_or(id)
+    }
+
+    /// Player identity `ident` is (or was last) like this.
+    pub(super) fn seen(&mut self, ident: i32, facts: PlayerFacts) {
+        self.known.insert(ident, facts);
+    }
+
+    /// Player entity `id`'s eye height changed between ticks (entity data): an orb that keeps
+    /// following it after it leaves the world reads the new one.
+    pub(super) fn eye_changed(&mut self, id: i32, eye_height: f32) {
+        let ident = self.of(id);
+        if let Some(f) = self.known.get_mut(&ident) {
+            f.eye_height = eye_height;
+        }
+    }
+
+    /// The last facts of identity `ident` ([`PlayerIdents::seen`]).
+    pub(super) fn facts(&self, ident: i32) -> Option<PlayerFacts> {
+        self.known.get(&ident).copied()
+    }
+
+    /// Keeps the facts of the identities `keep` says yes to.
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(i32) -> bool) {
+        self.known.retain(|&k, _| keep(k));
+    }
+
+    /// Forgets every player (a new level).
+    pub(super) fn clear(&mut self) {
+        self.map.clear();
+        self.known.clear();
+    }
+}

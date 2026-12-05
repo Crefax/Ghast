@@ -226,6 +226,30 @@ thread_local! {
     /// The replay starts entity tracking only after the case's setup packets (its spawns):
     /// a tracker started mid-session, which has not seen those entities.
     static LATE_TRACKER: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Each tick's look arrives as the behaviour's aim (the turn of the tick) instead of being
+    /// set before the key handling: the key handling must pick with the look the turn reaches,
+    /// as vanilla's picks with the look the frames turned to before the tick.
+    static AIM_LOOKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Sets this tick's look as the golden's input names it: forced before the key handling, or
+/// as the tick's turn ([`AIM_LOOKS`]).
+fn set_look<S: Sim>(e: &mut Engine<S>, look: (f32, f32), aim: bool) {
+    if aim {
+        e.core.forced_look = Some(look);
+        e.core.forced_aim = true;
+        e.core.aimed = true;
+    } else {
+        e.core.forced_look = Some(look);
+    }
+}
+
+/// Runs `f` with [`AIM_LOOKS`] on.
+fn with_aims<T>(f: impl FnOnce() -> T) -> T {
+    AIM_LOOKS.set(true);
+    let r = f();
+    AIM_LOOKS.set(false);
+    r
 }
 
 /// Replays one version's file: `setup` builds the engine (join, world, player) from the case
@@ -332,7 +356,8 @@ where
                 hotbar,
                 presses,
             };
-            e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+            let look = (f32v(&input["yaw"]), f32v(&input["pitch"]));
+            set_look(&mut e, look, AIM_LOOKS.get());
             e.note_inbound(t0);
             e.tick(&mut b, t0);
             if e.sim.piston_uncertain() {
@@ -757,6 +782,15 @@ mod v1_8 {
     fn item_use_matches_the_oracle_1_8_9() {
         check("1.8.9 item use", &run("item_use.jsonl.gz"), 80);
     }
+
+    /// [`attacks_match_the_oracle_1_8_9`] and [`item_use_matches_the_oracle_1_8_9`] with each
+    /// tick's look as the tick's turn: the held buttons pick with the turned look.
+    #[test]
+    fn buttons_pick_with_the_turned_look_1_8_9() {
+        let (a, u) = super::with_aims(|| (run("attacks.jsonl.gz"), run("item_use.jsonl.gz")));
+        check("1.8.9 attacks (aimed)", &a, 80);
+        check("1.8.9 item use (aimed)", &u, 80);
+    }
 }
 
 mod v1_12 {
@@ -922,6 +956,14 @@ mod v1_12 {
         check("1.12.2 item use", &run("item_use.jsonl.gz"), 80);
     }
 
+    /// The 1.12.2 attacks and item uses with each tick's look as the tick's turn.
+    #[test]
+    fn buttons_pick_with_the_turned_look_1_12_2() {
+        let (a, u) = super::with_aims(|| (run("attacks.jsonl.gz"), run("item_use.jsonl.gz")));
+        check("1.12.2 attacks (aimed)", &a, 80);
+        check("1.12.2 item use (aimed)", &u, 80);
+    }
+
     /// Item cooldowns on 1.12.2 (`cooldowns.jsonl.gz`, the 1.16.5 cases).
     #[test]
     fn cooldowns_match_the_oracle_1_12_2() {
@@ -1040,6 +1082,14 @@ mod v1_16_5 {
     #[test]
     fn item_use_matches_the_oracle_1_16_5() {
         check("1.16.5 item use", &run("item_use.jsonl.gz"), 80);
+    }
+
+    /// The 1.16.5 attacks and item uses with each tick's look as the tick's turn.
+    #[test]
+    fn buttons_pick_with_the_turned_look_1_16_5() {
+        let (a, u) = super::with_aims(|| (run("attacks.jsonl.gz"), run("item_use.jsonl.gz")));
+        check("1.16.5 attacks (aimed)", &a, 80);
+        check("1.16.5 item use (aimed)", &u, 80);
     }
 
     /// Item cooldowns on 1.16.5 (`cooldowns.jsonl.gz`): held right clicks with ender pearls

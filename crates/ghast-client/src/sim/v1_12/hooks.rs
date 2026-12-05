@@ -720,6 +720,9 @@ impl Sim for Sim12 {
         // non-living entity's own client tick, then our bobber (only with a tracker:
         // `set_entities` drops it).
         if let Some(t) = &mut self.entities {
+            if let Some(n) = &mut self.nonliving {
+                Self::nonliving_before_tick(n, t);
+            }
             t.tick_client();
             if self.nonliving.is_some() {
                 self.tick_nonliving();
