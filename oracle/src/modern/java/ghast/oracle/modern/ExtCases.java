@@ -107,6 +107,10 @@ final class ExtCases {
             jdkCos(Path.of(a.str("--out", null)));
             return true;
         }
+        if (cmd.equals("jdk-drop-trig")) {
+            jdkDropTrig(Path.of(a.str("--out", null)));
+            return true;
+        }
         if (cmd.equals("ext-fuzz")) {
             String m = a.str("--mechanic", "elytra");
             long seed = a.lng("--seed", 1);
@@ -366,6 +370,34 @@ final class ExtCases {
                 }
             }
             o.write(buf, 0, k);
+        }
+    }
+
+    /**
+     * {@code Math.cos} then {@code Math.sin} of every item drop angle {@code nextFloat() * (float) (2 pi)}
+     * ({@code k / 2^24} for each 24-bit {@code k}), each as 8 bytes little-endian, for the table of
+     * {@code ghast_physics::jdk_trig} (a hand drop's random spread reads this JVM's intrinsics).
+     */
+    static void jdkDropTrig(Path out) throws IOException {
+        float tau = (float) (Math.PI * 2);
+        try (java.io.OutputStream o = new java.io.BufferedOutputStream(java.nio.file.Files.newOutputStream(out), 1 << 20)) {
+            byte[] buf = new byte[16 * 4096];
+            int n = 0;
+            for (int k = 0; k < 1 << 24; k++) {
+                float a = k / (float) (1 << 24) * tau;
+                long c = Double.doubleToRawLongBits(Math.cos(a));
+                long s = Double.doubleToRawLongBits(Math.sin(a));
+                for (int i = 0; i < 8; i++) {
+                    buf[n + i] = (byte) (c >>> (8 * i));
+                    buf[n + 8 + i] = (byte) (s >>> (8 * i));
+                }
+                n += 16;
+                if (n == buf.length) {
+                    o.write(buf);
+                    n = 0;
+                }
+            }
+            o.write(buf, 0, n);
         }
     }
 

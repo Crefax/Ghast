@@ -104,6 +104,13 @@ final class Combat {
         }
     }
 
+    /**
+     * {@code n} clicks of the attack button this tick on top of its held state: the mouse handling's
+     * press and release of each ({@code onKeyPressed} queues one {@code wasPressed}), before the key
+     * dispatch.
+     */
+    record Clicks(int n) implements Scenario.VersionEvent {}
+
     /** A server packet whose body is made when it is applied (it reads the client's state). */
     static final class Lazy implements Scenario.VersionEvent {
         final java.util.function.Function<Harness.Run, Wire> make;
@@ -131,6 +138,7 @@ final class Combat {
         attackWas = false;
         pendingSlot = -1;
         keySlot = -1;
+        pendingClicks = 0;
         if (s == null) {
             return;
         }
@@ -184,6 +192,10 @@ final class Combat {
             }
             return true;
         }
+        if (e instanceof Clicks k) {
+            pendingClicks = k.n();
+            return true;
+        }
         if (e instanceof Lazy l) {
             if (l.wire == null) {
                 l.wire = l.make.apply(run);
@@ -220,6 +232,7 @@ final class Combat {
     }
 
     private static boolean useWas, attackWas;
+    private static int pendingClicks;
     private static int pendingSlot = -1;
     private static int keySlot = -1;
 
@@ -282,6 +295,9 @@ final class Combat {
             button(c.options.useKey, use, useWas);
             attackWas = attack;
             useWas = use;
+            for (; pendingClicks > 0; pendingClicks--) {
+                KeyBinding.onKeyPressed(c.options.attackKey.getCode());
+            }
             int cd = Reflect.getInt(MinecraftClient.class, c, "attackCooldown");
             if (cd > 0) {
                 Reflect.setInt(MinecraftClient.class, c, "attackCooldown", cd - 1);
@@ -322,6 +338,8 @@ final class Combat {
             j.field("type", "wire").field("id", w.id()).field("hex", hex(w.body()));
         } else if (e instanceof Lazy l) {
             j.field("type", "wire").field("id", l.wire.id()).field("hex", hex(l.wire.body()));
+        } else if (e instanceof Clicks k) {
+            j.field("type", "clicks").field("n", k.n());
         } else if (e instanceof Hotbar h) {
             j.field("type", "hotbar").field("slot", h.slot());
             if (h.key()) {
@@ -1136,7 +1154,49 @@ final class Combat {
         out.add(attackCase("attack_player_axe", "player", stack(279, 1, 0), sv, true, 8, 16, "an axe (attack speed 0.8)"));
         out.add(attackCase("attack_player_spectator", "player", null, Scenario.GameMode.SPECTATOR, true, 5, 12,
                 "spectator: the attack packet only"));
+        out.add(clicksCase("attack_player_clicks", sv,
+                "queued clicks: several attacks in one tick on one pick (each resets the cooldown), the miss delay inside a tick"));
+        out.add(clicksCase("attack_player_clicks_creative", cr, "queued clicks in creative: a miss has no delay"));
         return out;
+    }
+
+    /**
+     * Queued clicks ({@link Clicks}) at a player 3.3 blocks ahead: a sprint hit of three clicks, two
+     * more with the button held, misses at the sky (one swing, the delay holding back the rest; held,
+     * it lasts into the next ticks; released, it ends with the tick), a yaw turn away (1.9+ picks with
+     * the turned yaw: a miss).
+     */
+    private static Scenario clicksCase(String name, Scenario.GameMode mode, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        sc.mode(mode);
+        Setup s = setupOf(sc, "attack");
+        s.setup.addAll(spawn("player", 100, 0.5, 64, 3.3, 180.0F));
+        hold(s, null, null);
+        // tick -> {clicks, attack held, yaw, pitch}
+        int[][] plan = {
+            {3, 3, 0, 0, 25}, {4, 2, 1, 0, 25}, {6, 3, 0, 0, -60}, {7, 2, 1, 0, -60}, {8, 1, 1, 0, -60},
+            {9, 2, 0, 0, 25}, {10, 2, 0, 0, 25}, {12, 2, 0, 30, 25}, {13, 1, 0, 30, 25}, {14, 0, 0, 0, 25},
+            {15, 4, 0, 0, 25},
+        };
+        for (int i = 0; i < 20; i++) {
+            int keys = i < 6 ? FORWARD | SPRINT : 0;
+            float yaw = 0.0F, pitch = 25.0F;
+            List<Scenario.Event> events = List.of();
+            for (int[] p : plan) {
+                if (p[0] == i) {
+                    if (p[1] > 0) {
+                        events = List.of(new Clicks(p[1]));
+                    }
+                    if (p[2] != 0) {
+                        keys |= ATTACK;
+                    }
+                    yaw = p[3];
+                    pitch = p[4];
+                }
+            }
+            sc.ticks.add(new Scenario.Tick(keys, yaw, pitch, events));
+        }
+        return sc;
     }
 
     /**

@@ -1438,7 +1438,9 @@ jump presses, pitch changes, flag events, rockets and chest swaps. Quirks seen i
   no chunk never boosts) and is discarded more than 64 blocks below the world.
 - `Math.cos` (glide lift) is HotSpot x86-64's intrinsic, not the correctly rounded cosine:
   `jdk-cos --out F` writes it for every float in `[0, pi/2]` for the Rust table (see
-  `crates/ghast-physics/src/modern/jdk_math.rs`).
+  `crates/ghast-physics/src/modern/jdk_math.rs`). Likewise `jdk-drop-trig --out F` writes
+  `Math.cos` and `Math.sin` of every item drop angle `k / 2^24 * (float) (2 pi)` (16 bytes per
+  `k`, 268 MB) for `crates/ghast-physics/src/jdk_trig.rs` (every version's drop spread).
 - An attached rocket's ray that hits a big dripleaf tilts it on the client (`onProjectileHit`
   runs client-side); the elytra fuzz removes big dripleaf from its terrain because the physics
   does not model that block change.
@@ -1790,12 +1792,31 @@ Rust client seeds it with the id). No `NO_GRAVITY` entity data is sent.
 Header: the scenario header (`loaded_chunks`, `fills`, `states`) plus `"tracking": {case,
 seed, player_id}`. Tick line: `{type: "tick", tick, packets: [[name, body hex]], entities:
 [{id, type, pos: [x, y, z] (f64 hex), vel: [..] (f64 hex), rot: [yaw, pitch] (f32 hex),
-ground}]}` — every entity after the tick's packets, before its tick, by id.
+ground}]}` — every non-player entity after the tick's packets, before its tick, by id.
+
+**Orb cases** (`nonliving_orbs_<k>`, a third as many as `--cases`, after them): experience
+orbs follow the nearest non-spectating player within 8 blocks on the client too
+(`followNearbyPlayer`). Our player stands still on the floor at (0.5, 64, 0.5) in survival;
+orbs (and some items) spawn around it and around up to three other players. Those get a
+`player_info_update` (add with a game mode, sometimes again: a new tab-list object) and an
+`add_entity`, then relative moves, syncs and teleports (interpolated by the client), entity
+data with the shared flags and the matching pose (crouching, gliding, swimming, standing — as
+a server sends them together), game mode changes (spectator and back), health 0 and back
+(`isDeadOrDying`) and `remove_entities`; a removed player may spawn again under its id (a new
+object: an orb keeps following the old one). Each other player keeps to its own half-plane
+away from our player, so no position or interpolation step pushes ours. Their header's
+`tracking` adds `orbs: true` and `own_x`/`own_y`/`own_z`; their tick lines add `own` (our
+player's position: it must not move) and `players: [{id, pos, eye (f32 hex), spectator,
+dead}]` (the other players before the tick).
 
 Command: `MC=26.x oracle/run.sh nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out
-FILE]` (golden: seed 1, 12 cases × 48 ticks). Replayed through the client's sim by
-`engine::tests_26_x::nonliving` (`GHAST_NONLIVING_26_x=FILE` replays a larger run: seed 2,
-300 cases × 60 ticks, 0 diffs on 26.1, 26.2 and 26.3).
+FILE]` (golden: seed 1, 12 cases × 48 ticks plus 4 orb cases). Replayed through the client's sim by
+`engine::tests_26_x::nonliving` (`GHAST_NONLIVING_26_x=FILE` replays one larger run).
+Cached runs: `oracle/cache/<v>/fuzz-nonliving/*.jsonl.gz` (git-ignored; `s2-c300-t60`: seed 2,
+300 cases plus 100 orb cases × 60 ticks; `s5-c240-t80`: seed 5, 240 + 80 orb cases × 80
+ticks), replayed one line at a time by the ignored test `nonliving_cache_matches_the_oracle`
+(see the legacy section for the command): 720 cases, 260,195 entity states per version, 0
+diffs on 26.1, 26.2 and 26.3.
 
 ### Legacy non-living entities under server packets (`nonliving_tracking.jsonl.gz`)
 
@@ -1828,13 +1849,25 @@ Differences from 26.x:
   the tracked position or within 1/32 of the client's own), no uuid, the spawn's motion only
   with object data above 0, an item's stack (entity data 10) after its spawn and a wither
   skull's dangerous byte (entity data 10) as the only entity data with a physics effect; no
-  spectral arrows, tridents or dragon fireballs exist.
+  spectral arrows, tridents or dragon fireballs exist;
+- orb cases as on 26.x, with `player_info` (add, game mode update) and `named_entity_spawn`
+  (1.8.9 / 1.12.2 with the entity flags), the flags (0x02 sneaking; 1.12.2 also 0x80 gliding,
+  whose box follows at the player's next tick; 1.16.5 with the matching pose) and no health
+  changes (no legacy orb checks it); `players` entries have no `dead`. 1.8.9 / 1.12.2 other
+  players sometimes move into the floor (a box that cannot grow keeps its height in 1.12.2).
 
 Command: `MC=<v> oracle/run.sh nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out
-FILE]` (golden: seed 1, 12 cases × 48 ticks, at the end of the golden set). Replayed by
+FILE]` (golden: seed 1, 12 cases × 48 ticks plus 4 orb cases, at the end of the golden set). Replayed by
 `engine::tests_nonliving_legacy` (`GHAST_NONLIVING_1_16_5=FILE`, `GHAST_NONLIVING_1_12_2=FILE`,
-`GHAST_NONLIVING_1_8_9=FILE` replay a larger run: seed 2, 300 × 48 ticks and seed 3,
-150 × 96 ticks, 0 diffs on all three).
+`GHAST_NONLIVING_1_8_9=FILE` replay one larger run). Cached runs:
+`oracle/cache/<v>/fuzz-nonliving/` (git-ignored) with `s2-c300-t60` (seed 2, 300 + 100 orb
+cases × 60 ticks), `s3-c150-t96` (seed 3, 150 + 50 orb cases × 96 ticks) and `s5-c240-t80`
+(seed 5, 240 + 80 orb cases × 80 ticks): 920 cases, 373,599 (1.8.9), 366,128 (1.12.2) and
+374,143 (1.16.5) entity states, 0 diffs. All six versions' caches:
+
+```sh
+cargo test -p ghast-client --lib nonliving_cache -- --ignored --nocapture --test-threads=2
+```
 
 ### Legacy projectiles (1.8.9, 1.12.2, 1.16.5: `projectiles.jsonl.gz`, `projectile_launch.jsonl.gz`)
 

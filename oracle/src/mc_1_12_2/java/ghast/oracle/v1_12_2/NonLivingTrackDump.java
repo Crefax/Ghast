@@ -9,6 +9,7 @@ import net.minecraft.entity.ItemEntity;
 import net.minecraft.entity.TntEntity;
 import net.minecraft.entity.data.DataTracker;
 import net.minecraft.entity.data.TrackedData;
+import net.minecraft.entity.player.PlayerEntity;
 import net.minecraft.entity.projectile.ArrowEntity;
 import net.minecraft.entity.projectile.WitherSkullEntity;
 import net.minecraft.item.ItemStack;
@@ -44,7 +45,8 @@ import java.util.function.Supplier;
  * client world ticks as it holds it after the packets, before the tick: position, motion, rotation, ground
  * flag (raw hex bits). The player (entity id 1) is a spectator high above. A client entity's random is
  * unseeded: the dump reseeds it with the entity id after the spawn, as the Rust client seeds its copy.
- * Schema: oracle/README.md, "nonliving_tracking.jsonl.gz".
+ * After those cases come a third as many orb cases (orbCase: our player on the floor, other players
+ * around it, orbs following them). Schema: oracle/README.md, "nonliving_tracking.jsonl.gz".
  */
 final class NonLivingTrackDump {
     static final int CASES = 12;
@@ -123,6 +125,10 @@ final class NonLivingTrackDump {
         for (int c = 0; c < cases; c++) {
             one(seed, c, ticks, sink);
         }
+        // Then a third as many cases of orbs around players (orbCase).
+        for (int k = 0; k < (cases + 2) / 3; k++) {
+            orbCase(seed, k, ticks, sink);
+        }
     }
 
     private static final class Case {
@@ -130,6 +136,8 @@ final class NonLivingTrackDump {
         final Harness.Run run;
         final List<String[]> packets = new ArrayList<>();
         final String[] pool;
+        /** An orb case: other players come and go, our player stands on the floor. */
+        boolean orbs;
 
         Case(Rng rng, Harness.Run run, String[] pool) {
             this.rng = rng;
@@ -169,6 +177,328 @@ final class NonLivingTrackDump {
         } finally {
             Harness.releaseKeys();
         }
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // orbs around players
+
+    /*
+     * Orbs (and some items) spawn around our player, who stands still on the floor in survival, and
+     * around up to three other players. Those are listed (player_info), spawn, move (relative moves and
+     * teleports: the client interpolates them over three ticks), sneak or glide (entity flags; the box
+     * follows at the player's next tick), turn spectator and back, and leave. Each orb follows the nearest
+     * non-spectator within 8 blocks (World.playerEntities, the client's own tick of the orb). Each other
+     * player keeps to its own half-plane away from our player, so nothing pushes ours.
+     */
+    private static final String[] ORB_POOL = {"experience_orb", "experience_orb", "experience_orb", "item"};
+    private static final int ORB_PLAYERS = 3;
+    private static final int PLAYER_ID_BASE = 200;
+    private static final double OWN_X = 0.5, OWN_Y = 64, OWN_Z = 0.5;
+    private static TrackedData<Byte> FLAGS;
+
+    @SuppressWarnings("unchecked")
+    private static UUID orbPlayerUuid(int k) {
+        if (FLAGS == null) {
+            FLAGS = (TrackedData<Byte>) Reflect.get(Entity.class, null, "FLAGS");
+        }
+        return new UUID(0x6f72_6270_6c61_7900L, k);
+    }
+
+    private static void orbCase(long seed, int index, int ticks, Consumer<String> sink) {
+        orbPlayerUuid(0);
+        Rng rng = new Rng(seed * 0x2545F4914F6CDD1DL + index * 7919L + 0x6f7262L);
+        Scenario sc = new Scenario("nonliving_orbs_" + index);
+        sc.outside = Scenario.Outside.AIR;
+        sc.gameMode = Scenario.GameMode.SURVIVAL;
+        sc.flying = false;
+        sc.spawn(OWN_X, OWN_Y, OWN_Z, 0, 0);
+        for (int t = 0; t < ticks; t++) {
+            sc.ticks.add(new Scenario.Tick(0, 0, 0, List.of()));
+        }
+        orbWorld(sc, rng);
+        Harness.Run run = new Harness.Run(sc);
+        run.player.setEntityId(PLAYER_ID);
+        Case c = new Case(rng, run, ORB_POOL);
+        c.orbs = true;
+        String h = Recorder.header(sc, run, Main.VERSION);
+        Json extra = new Json().beginObject().field("case", index).field("seed", seed)
+                .field("player_id", PLAYER_ID).field("orbs", true)
+                .fieldF64("own_x", OWN_X).fieldF64("own_y", OWN_Y).fieldF64("own_z", OWN_Z).endObject();
+        sink.accept(h.substring(0, h.length() - 1) + ",\"tracking\":" + extra + "}");
+        try {
+            for (int t = 0; t < ticks; t++) {
+                c.packets.clear();
+                int actions = t == 0 ? 5 : c.rng.chance(0.4) ? 0 : c.rng.range(1, 3);
+                for (int a = 0; a < actions; a++) {
+                    orbAction(c);
+                }
+                sink.accept(record(c, t));
+                run.step(sc.ticks.get(t));
+            }
+        } finally {
+            Harness.releaseKeys();
+        }
+    }
+
+    /** The stone floor with a few patches and walls, none within two blocks of our player. */
+    private static void orbWorld(Scenario sc, Rng r) {
+        int k = 2 + sc.ticks.size() / 12;
+        sc.fill(-16 * k, 63, -16 * k, 16 * k + 15, 63, 16 * k + 15, Blocks.STONE, 0);
+        int[] patches = {Blocks.ICE, Blocks.SLIME, Blocks.SOUL_SAND};
+        int[] walls = {Blocks.STONE, Blocks.GLASS, Blocks.FENCE, Blocks.STONE_SLAB};
+        for (int i = r.range(1, 3); i > 0; i--) {
+            int x = r.range(3, 7) * (r.chance(0.5) ? 1 : -1), z = r.range(-8, 8);
+            int w = r.range(1, 3), d = r.range(1, 3);
+            // away from our player on either side
+            sc.fill(x < 0 ? x - w : x, 63, z, x < 0 ? x : x + w, 63, z + d, r.pick(patches), 0);
+        }
+        for (int i = r.range(0, 2); i > 0; i--) {
+            int x = r.range(-9, 9), z = r.range(3, 8) * (r.chance(0.5) ? 1 : -1);
+            sc.fill(x, 64, z, x + r.range(1, 5), 63 + r.range(1, 3), z, r.pick(walls), 0);
+        }
+    }
+
+    private static List<PlayerEntity> remotes(Case c) {
+        List<PlayerEntity> out = new ArrayList<>();
+        for (Entity e : c.run.world.loadedEntities) {
+            if (e instanceof PlayerEntity p && e != c.run.player && !e.removed) {
+                out.add(p);
+            }
+        }
+        out.sort((a, b) -> Integer.compare(a.getEntityId(), b.getEntityId()));
+        return out;
+    }
+
+    private static void orbAction(Case c) {
+        Rng r = c.rng;
+        List<PlayerEntity> ps = remotes(c);
+        double w = r.nextDouble() * 100;
+        if (w < 34) {
+            Entity e = anyEntity(c);
+            if (e == null || entities(c).size() < MAX_ENTITIES && r.chance(0.6)) {
+                orbSpawn(c, ps);
+            } else if (r.chance(0.12)) {
+                destroy(c, e.getEntityId());
+            } else if (r.chance(0.5)) {
+                velocity(c, e.getEntityId(), motion(r, kind(e)));
+            } else if (r.chance(0.6)) {
+                move(c, e);
+            } else {
+                teleport(c, e);
+            }
+        } else if (ps.isEmpty() || (ps.size() < ORB_PLAYERS && w < 44)) {
+            spawnPlayer(c);
+        } else {
+            PlayerEntity p = ps.get(r.nextInt(ps.size()));
+            if (w < 74) {
+                movePlayer(c, p);
+            } else if (w < 86) {
+                // Entity flags: 0x02 sneaking, 0x80 gliding.
+                int f = r.nextInt(10);
+                byte flags = (byte) (f < 5 ? 0x02 : f < 6 ? 0x80 : 0);
+                List<DataTracker.DataEntry<?>> v = new ArrayList<>();
+                v.add(new DataTracker.DataEntry<>(FLAGS, flags));
+                metadata(c, p.getEntityId(), v);
+            } else if (w < 94) {
+                gameMode(c, p.getUuid(), p.isSpectator() ? r.pick(new Integer[] {0, 1}) : 3);
+            } else {
+                destroy(c, p.getEntityId());
+            }
+        }
+    }
+
+    private static void destroy(Case c, int id) {
+        send(c, "entity_destroy", EntitiesDestroyS2CPacket::new, b -> {
+            b.writeVarInt(1);
+            b.writeVarInt(id);
+        });
+    }
+
+    /** An orb (or an item) near one of the players, ours or another. */
+    private static void orbSpawn(Case c, List<PlayerEntity> ps) {
+        Rng r = c.rng;
+        int id = ID_BASE + r.nextInt(ID_COUNT);
+        String kind = r.pick(c.pool);
+        double ax = OWN_X, az = OWN_Z;
+        if (!ps.isEmpty() && !r.chance(0.4)) {
+            PlayerEntity p = ps.get(r.nextInt(ps.size()));
+            ax = p.x;
+            az = p.z;
+        }
+        double x = near(r, ax, 8), y = 64 + r.nextDouble() * 4, z = near(r, az, 8);
+        double[] movement = motion(r, kind);
+        if (kind.equals("experience_orb")) {
+            int amount = r.range(1, 20);
+            send(c, "spawn_entity_experience_orb", ExperienceOrbSpawnS2CPacket::new, b -> {
+                b.writeVarInt(id);
+                b.writeDouble(x);
+                b.writeDouble(y);
+                b.writeDouble(z);
+                b.writeShort(amount);
+            });
+        } else {
+            UUID uuid = new UUID(r.nextLong(), r.nextLong());
+            byte pitch = (byte) r.nextInt(256), yaw = (byte) r.nextInt(256);
+            send(c, "spawn_entity", EntitySpawnS2CPacket::new, b -> {
+                b.writeVarInt(id);
+                b.writeUuid(uuid);
+                b.writeByte(objectType("item"));
+                b.writeDouble(x);
+                b.writeDouble(y);
+                b.writeDouble(z);
+                b.writeByte(pitch);
+                b.writeByte(yaw);
+                b.writeInt(1);
+                b.writeShort(unit(movement[0]));
+                b.writeShort(unit(movement[1]));
+                b.writeShort(unit(movement[2]));
+            });
+        }
+        Entity e = c.run.world.getEntityById(id);
+        if (e == null || e instanceof PlayerEntity) {
+            return;
+        }
+        KINDS.put(id, kind);
+        Reflect.set(Entity.class, e, "random", new Random(id));
+        if (e instanceof ItemEntity) {
+            List<DataTracker.DataEntry<?>> meta = new ArrayList<>();
+            meta.add(new DataTracker.DataEntry<>(ITEM_STACK, new ItemStack(Items.WHEAT, r.range(1, 64))));
+            metadata(c, id, meta);
+        }
+        velocity(c, id, movement);
+    }
+
+    /** Each other player keeps to its own half-plane away from our player's box (no pushes). */
+    private static boolean allowed(int k, double x, double z) {
+        return switch (k % 3) {
+            case 0 -> x <= OWN_X - 1.3;
+            case 1 -> x >= OWN_X + 1.3;
+            default -> z >= OWN_Z + 1.3;
+        };
+    }
+
+    /** A random place in player {@code k}'s half-plane within about 7.5 blocks (null: none). */
+    private static double[] place(Rng r, int k) {
+        for (int i = 0; i < 12; i++) {
+            double a = r.nextDouble() * Math.PI * 2, d = 1.9 + r.nextDouble() * 5.6;
+            double x = OWN_X + Math.cos(a) * d, z = OWN_Z + Math.sin(a) * d;
+            if (allowed(k, x, z)) {
+                return new double[] {x, r.chance(0.6) ? 64 : 64 + r.nextDouble() * 2.5, z};
+            }
+        }
+        return null;
+    }
+
+    private static void gameMode(Case c, UUID uuid, int gm) {
+        send(c, "player_info", net.minecraft.network.packet.s2c.play.PlayerListS2CPacket::new, b -> {
+            b.writeVarInt(1); // UPDATE_GAME_MODE
+            b.writeVarInt(1);
+            b.writeUuid(uuid);
+            b.writeVarInt(gm);
+        });
+    }
+
+    private static void spawnPlayer(Case c) {
+        Rng r = c.rng;
+        int k = -1;
+        for (int i = 0; i < ORB_PLAYERS; i++) {
+            Entity e = c.run.world.getEntityById(PLAYER_ID_BASE + i);
+            if (e == null || e.removed) {
+                k = i;
+                break;
+            }
+        }
+        if (k < 0) {
+            return;
+        }
+        UUID uuid = orbPlayerUuid(k);
+        String name = "orbplayer" + k;
+        int gm = r.chance(0.2) ? 3 : r.pick(new Integer[] {0, 1, 2});
+        if (c.run.net.getPlayerListEntry(uuid) == null || r.chance(0.3)) {
+            send(c, "player_info", net.minecraft.network.packet.s2c.play.PlayerListS2CPacket::new, b -> {
+                b.writeVarInt(0); // ADD_PLAYER
+                b.writeVarInt(1);
+                b.writeUuid(uuid);
+                b.writeString(name);
+                b.writeVarInt(0);
+                b.writeVarInt(gm);
+                b.writeVarInt(r.range(0, 300));
+                b.writeBoolean(false);
+            });
+        }
+        double[] at = place(r, k);
+        if (at == null) {
+            return;
+        }
+        int id = PLAYER_ID_BASE + k;
+        byte yaw = (byte) r.nextInt(256);
+        byte flags = (byte) (r.chance(0.3) ? 0x02 : 0);
+        send(c, "named_entity_spawn", net.minecraft.network.packet.s2c.play.PlayerSpawnS2CPacket::new, b -> {
+            b.writeVarInt(id);
+            b.writeUuid(uuid);
+            b.writeDouble(at[0]);
+            b.writeDouble(at[1]);
+            b.writeDouble(at[2]);
+            b.writeByte(yaw);
+            b.writeByte(0);
+            List<DataTracker.DataEntry<?>> v = new ArrayList<>();
+            v.add(new DataTracker.DataEntry<>(FLAGS, flags));
+            try {
+                DataTracker.method_12749(v, b);
+            } catch (IOException ex) {
+                throw new IllegalStateException(ex);
+            }
+        });
+    }
+
+    private static void movePlayer(Case c, PlayerEntity p) {
+        Rng r = c.rng;
+        int id = p.getEntityId(), k = id - PLAYER_ID_BASE;
+        if (r.chance(0.65)) {
+            short dx = (short) r.range(-1500, 1500), dy = (short) (r.chance(0.7) ? 0 : r.range(-800, 800)),
+                    dz = (short) r.range(-1500, 1500);
+            double x = (p.tracedX + dx) / 4096.0, y = (p.tracedY + dy) / 4096.0, z = (p.tracedZ + dz) / 4096.0;
+            if (!allowed(k, x, z) || y < 63.5 || y > 68) {
+                return;
+            }
+            boolean ground = y == 64;
+            byte yaw = (byte) r.nextInt(256), pitch = (byte) r.nextInt(256);
+            if (r.chance(0.5)) {
+                send(c, "rel_entity_move", EntityS2CPacket.MoveRelative::new, b -> {
+                    b.writeVarInt(id);
+                    b.writeShort(dx);
+                    b.writeShort(dy);
+                    b.writeShort(dz);
+                    b.writeBoolean(ground);
+                });
+            } else {
+                send(c, "entity_move_look", EntityS2CPacket.RotateAndMoveRelative::new, b -> {
+                    b.writeVarInt(id);
+                    b.writeShort(dx);
+                    b.writeShort(dy);
+                    b.writeShort(dz);
+                    b.writeByte(yaw);
+                    b.writeByte(pitch);
+                    b.writeBoolean(ground);
+                });
+            }
+            return;
+        }
+        double[] at = place(r, k);
+        if (at == null) {
+            return;
+        }
+        byte yaw = (byte) r.nextInt(256);
+        boolean ground = at[1] == 64;
+        send(c, "entity_teleport", EntityPositionS2CPacket::new, b -> {
+            b.writeVarInt(id);
+            b.writeDouble(at[0]);
+            b.writeDouble(at[1]);
+            b.writeDouble(at[2]);
+            b.writeByte(yaw);
+            b.writeByte(0);
+            b.writeBoolean(ground);
+        });
     }
 
     /** A stone floor at y 63 around the spawn, with walls, a water pool and slippery / slow patches. */
@@ -239,7 +569,7 @@ final class NonLivingTrackDump {
     private static List<Entity> entities(Case c) {
         List<Entity> out = new ArrayList<>();
         for (Entity e : c.run.world.loadedEntities) {
-            if (e != c.run.player && !e.removed) {
+            if (!(e instanceof PlayerEntity) && !e.removed) {
                 out.add(e);
             }
         }
@@ -522,6 +852,20 @@ final class NonLivingTrackDump {
             j.endObject();
         }
         j.endArray();
+        if (c.orbs) {
+            // Our player (it must stay where it stands: nothing pushes it).
+            PlayerEntity own = c.run.player;
+            j.key("own").beginArray().value(hex64(own.x)).value(hex64(own.y)).value(hex64(own.z)).endArray();
+            // The other players as the orbs read them before this tick (position, eye height).
+            j.key("players").beginArray();
+            for (PlayerEntity p : remotes(c)) {
+                j.beginObject().field("id", p.getEntityId());
+                j.key("pos").beginArray().value(hex64(p.x)).value(hex64(p.y)).value(hex64(p.z)).endArray();
+                j.field("eye", hex32(p.getEyeHeight())).field("spectator", p.isSpectator());
+                j.endObject();
+            }
+            j.endArray();
+        }
         return j.endObject().toString();
     }
 }
