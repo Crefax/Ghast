@@ -322,6 +322,19 @@ impl Motion {
         self.steps = steps;
     }
 
+    /// `getDimensions(getPose())` of the client's copy as its size data is now (the pose's eye
+    /// height included).
+    pub(crate) fn dimensions(&self, e: &Entity) -> Option<ghast_data::EntityDimensions> {
+        crate::v1_16_5::dims_with(
+            e.ty,
+            e.sizer?,
+            self.pose,
+            Some(self.slime),
+            self.stand,
+            self.baby,
+        )
+    }
+
     /// `calculateDimensions` with the size data as it is now.
     fn resize(&mut self, e: &Entity) {
         let Some(vs) = e.sizer else { return };

@@ -584,6 +584,14 @@ impl Entities {
         self.tab(uuid).map(|t| t.game_mode)
     }
 
+    /// 26.x: the generation of `uuid`'s tab-list object (a new number each time the server
+    /// adds the entry): a player entity that looked its entry up keeps reading that object
+    /// (`v26_x::tab_generation`) while it is in the list.
+    #[must_use]
+    pub fn tab_generation(&self, uuid: &Uuid) -> Option<u32> {
+        self.tab(uuid).map(|t| t.generation)
+    }
+
     /// Number of tab-list entries kept (full list or names only).
     #[must_use]
     pub fn tab_len(&self) -> usize {

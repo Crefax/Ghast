@@ -347,6 +347,16 @@ impl Tracker {
         self.client.as_ref()?.search_order(id)
     }
 
+    /// `getStandingEyeHeight()` of the vanilla client's copy of entity `id`: the eye height of
+    /// the pose its entity data set (a player: crouching 1.27, swimming / gliding 0.4, ...; see
+    /// [`Tracker::client_position`]).
+    #[must_use]
+    pub fn client_eye_height(&self, id: i32) -> Option<f32> {
+        let e = self.store.map.get(&id)?;
+        let d = self.client.as_ref()?.motion.get(&id)?.dimensions(e)?;
+        Some(d.eye_height)
+    }
+
     /// The bounding box the vanilla client holds for entity `id` (see
     /// [`Tracker::client_position`]), `[min_x, min_y, min_z, max_x, max_y, max_z]`.
     #[must_use]

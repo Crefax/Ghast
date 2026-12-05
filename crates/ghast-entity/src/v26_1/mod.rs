@@ -220,6 +220,14 @@ pub fn pose(e: &Entity) -> u8 {
     e.m.pose
 }
 
+/// A player entity's cached tab-list object (`AbstractClientPlayer.getPlayerInfo`): the
+/// generation of the entry it looked up ([`crate::Entities::tab_generation`]), 0 before its
+/// first look-up.
+#[must_use]
+pub fn tab_generation(e: &Entity) -> u32 {
+    e.m.info_gen
+}
+
 /// The `minecraft:scale` value the client uses for the entity's size.
 #[must_use]
 pub fn scale(e: &Entity) -> f32 {
