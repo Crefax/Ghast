@@ -22,7 +22,10 @@ if [ $legacy = 1 ]; then
   sign_item=sign
   bed_foot="minecraft:bed 0"; bed_head="minecraft:bed 8"
   # (the 1.8 client cuts chat at 100 characters: short commands; the sign is also read back
-  # from the console after the run)
+  # from the console after the run: `blockdata 2 4 0 {}` fails when nothing changes, and
+  # CraftBukkit 1.8.8's VanillaCommandWrapper reports a failed vanilla command to the other ops
+  # and the console only, never to the player who ran it, so the bot sees no answer there —
+  # the packet trace shows no chat packet at all after it; `WAIT[sign] no line` is expected)
   check_sign="blockdata 2 4 0 {}"
   check_book="testfor $BOT {Inventory:[{tag:{title:\"Ghast Book\",author:\"$BOT\"}}]}"
   check_sleep="testfor $BOT {Sleeping:1b}"

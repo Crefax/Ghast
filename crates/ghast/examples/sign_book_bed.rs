@@ -67,20 +67,34 @@ impl Opts {
     }
 }
 
-/// Runs `cmd` (without the `/`) and prints the chat lines of the next `ticks` ticks as
-/// `CHAT[<step>] <text>`.
+/// Runs `cmd` (without the `/`) and prints the chat lines that follow as `CHAT[<step>] <text>`:
+/// until 20 ticks after the first line (one command's answers arrive together), at most
+/// `ticks` ticks. `WAIT[<step>]` says after how many ticks the first line came (or none).
 async fn check(bot: &Bot, step: &str, cmd: &Option<String>, ticks: u64) {
     let mut ev = bot.events();
     if let Some(c) = cmd {
         bot.chat(format!("/{c}"));
     }
-    let end = bot.tick() + ticks;
+    let start = bot.tick();
+    let mut end = start + ticks;
+    let mut first = None;
     while bot.tick() < end {
         match bot.timeout(end - bot.tick(), ev.recv()).await {
-            Ok(Some(Event::Chat(m))) => println!("CHAT[{step}] {}", m.plain()),
+            Ok(Some(Event::Chat(m))) => {
+                println!("CHAT[{step}] {}", m.plain());
+                if first.is_none() {
+                    let now = bot.tick();
+                    first = Some(now - start);
+                    end = end.min(now + 20);
+                }
+            }
             Ok(Some(_)) => {}
             _ => break,
         }
+    }
+    match first {
+        Some(t) => println!("WAIT[{step}] first line after {t} ticks"),
+        None => println!("WAIT[{step}] no line in {ticks} ticks"),
     }
 }
 
@@ -133,7 +147,7 @@ async fn sleep(bot: &Bot, o: &Opts, bed: BlockPos) -> Result<(), Error> {
         .with(|ctx| (ctx.sleep_ticks(), ctx.pose().pitch))
         .await?;
     println!("SLEEP_TICKS {t} pitch {pitch}");
-    check(bot, "sleep", &o.check_sleep, 20).await;
+    check(bot, "sleep", &o.check_sleep, 100).await;
     bot.leave_bed().await?;
     println!("WOKE");
     Ok(())
@@ -146,12 +160,12 @@ async fn run(bot: Bot, o: Opts) -> Result<(), Error> {
         if let Err(e) = sign(&bot, &o, g).await {
             println!("FAIL sign {e}");
         }
-        check(&bot, "sign", &o.check_sign, 20).await;
+        check(&bot, "sign", &o.check_sign, 100).await;
     }
     if let Err(e) = book(&bot).await {
         println!("FAIL book {e}");
     }
-    check(&bot, "book", &o.check_book, 20).await;
+    check(&bot, "book", &o.check_book, 100).await;
     if let Some(b) = o.bed
         && let Err(e) = sleep(&bot, &o, b).await
     {
