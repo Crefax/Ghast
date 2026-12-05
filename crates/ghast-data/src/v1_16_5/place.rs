@@ -465,8 +465,12 @@ pub fn right_click(c: &Click, at: &dyn Fn([i32; 3]) -> u16) -> Outcome {
         return out;
     }
     // the clicked block or the target of the same item has its own merge rules (slabs, snow,
-    // pickles, eggs, vines, scaffolding): not modelled
-    if name(clicked) == iname || state(offset(c.pos, c.face)).is_some_and(|t| name(t) == iname) {
+    // pickles, eggs, vines, scaffolding): not modelled. A plain full cube has none (stone on
+    // stone is the ordinary placement beside the face).
+    if !is_plain
+        && (name(clicked) == iname
+            || state(offset(c.pos, c.face)).is_some_and(|t| name(t) == iname))
+    {
         return out;
     }
     // `ItemPlacementContext`: the clicked block replaced, else the spot beside the face
