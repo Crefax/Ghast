@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.5.5 — 2026-12-05
+
 ### Added
 
 - With `Interests::ENTITY_PHYSICS`, experience orbs now follow the nearest player within 8
