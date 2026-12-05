@@ -8,6 +8,65 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- 26.x goat horns: the horn's own cooldown starts on the client when its use starts (the
+  instrument's `use_duration`: the item's default instrument, an inline one, or an entry of the
+  server's instrument registry, whose `use_duration` the configuration now keeps), and a horn
+  whose instrument was removed fails its use (the off hand gets its turn). New
+  `ghast_inventory::modern::instrument_seconds` and `HashRegistries::set_instrument_seconds` /
+  `instrument_seconds`.
+- 26.x `use_cooldown` started by a release: when the item's `releaseUsing` succeeds on the
+  client (a bow with an arrow or in creative drawn at least 3 ticks, a charged crossbow drawn for
+  its whole charge, a spyglass, a riptide launch) the released stack's `use_cooldown` starts, as
+  in vanilla. Oracle: 11 new `cooldowns.jsonl.gz` cases on 26.1 / 26.2 (12 on 26.3), 0 diffs;
+  8 of them fail without the change.
+- `TickContext::press_slows(entity)`: `attack_slows` for one more queued left press on that
+  pick, exact where the press differs from `attack()` (the key handling counts one more tick of
+  1.9+ attack strength, after the tick's `attack` calls, the button's press edge and the
+  earlier presses; a use in progress, the miss delay, a screen or death drop the press).
+
+- The fishing rod's pull on our player (1.12.2, 1.16.5, 26.x): a bobber of another player
+  hooked to us that is reeled in (entity status 31) adds a tenth of the way from the bobber to
+  its owner to our velocity on the client, as vanilla does (needs `Interests::ENTITIES`, which
+  reads the bobber's hooked entity). Oracle: new `fishing_pull.jsonl.gz` on all five versions,
+  4 cases each, 0 diffs.
+
+### Fixed
+
+- 1.16.5: a block item clicked on a block of its own kind was left undecided by the placement
+  rules (meant for slabs, snow and the other blocks that merge), so a plain full cube held on
+  itself was always placed and swung by the engine; stone clicked on the north face of a stone
+  ahead, where the new block would go into the player, is refused silently as in vanilla. Oracle:
+  new `cd_block_item_into_player` cases in `cooldowns.jsonl.gz` (1.12.2, 1.16.5) and
+  `use_block_into_player` in `item_use.jsonl.gz` (1.8.9), 0 diffs; the 1.16.5 one failed before.
+- Oracle proof of the pickup packet on every version: the non-living tracking dump
+  (`nonliving_tracking.jsonl.gz`) has 4 new pickup cases per version (`take_item_entity` /
+  `collect` of whole and partial item stacks, orbs, arrows, tridents and other entities, by us,
+  by another player and by an unknown collector, followed by the server's remove and entity
+  data packets in vanilla order; tick lines carry the item counts). The trackers already matched:
+  0 diffs on 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3 (old cases byte-identical; a larger run of
+  15 pickup cases × 60 ticks per version, 252 – 273 pickups each, also 0 diffs).
+
+- `ghast_entity::Event::PickedUp(Pickup)` on every version: queued right after
+  `Event::Collected` (with `Config::events`, i.e. `Interests::ENTITY_EVENTS`), it says what was
+  picked up — the entity's type and class, the collector resolved like the vanilla client
+  (`by_self`: our id, or an id the client does not know), the packet's count (`None` on 1.8), the
+  item stack the client held before (raw item id and count; 1.8 / 1.12 only with metadata) and
+  whether the packet removed the entity (26.x keeps orbs and partly taken items). ghast-ext
+  publishes it as `Event::PickedUp`.
+
+### Fixed
+
+- 1.8.9 / 1.12.2 / 1.16.5 client-side physics of non-living entities (`Interests::ENTITY_PHYSICS`):
+  when a simulated entity's id came back as a mob, a painting or a player (a reused id, e.g.
+  after a proxy's server switch) before the next client tick, the old simulation state stayed
+  and moved the new entity as the old projectile / item / orb. A living, painting or player
+  spawn now drops it (packet handlers only).
+- 1.16.5 entity tracking: a relative move of an entity at a coordinate below −2^51 (none a
+  server sends) overflowed the packed-position floor and panicked in debug builds; it now wraps
+  like vanilla's `MathHelper.lfloor` (`long` arithmetic), as 1.12.2 already did.
+
 ## 0.5.6 — 2026-12-05
 
 ### Added
