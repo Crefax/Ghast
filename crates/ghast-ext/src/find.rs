@@ -355,9 +355,36 @@ pub(crate) fn entity_info(ctx: &TickContext<'_>, id: i32) -> Option<EntityInfo> 
         class: e.class(),
         pos: Vec3::new(x, y, z),
         player_name: es.player_name(id).map(str::to_owned),
-        item: e.item().map(|i| (i.id, i32::from(i.count))),
+        item: item_of(ctx.version(), e),
         alive: e.is_alive(),
     })
+}
+
+/// An item entity's stack (id, count); 26.x stacks carry data components and come from the
+/// version's own accessor.
+fn item_of(version: GameVersion, e: &ghast_client::entity::Entity) -> Option<(i32, i32)> {
+    if let Some(i) = e.item() {
+        return Some((i.id, i32::from(i.count)));
+    }
+    // Only 26.x builds have component stacks; without a 26.x version there is nothing to ask.
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    {
+        let stack = match version.caps().data {
+            #[cfg(feature = "v26_1")]
+            DataSet::V26_1 => ghast_client::entity::v26_1::item_stack(e),
+            #[cfg(feature = "v26_2")]
+            DataSet::V26_2 => ghast_client::entity::v26_2::item_stack(e),
+            #[cfg(feature = "v26_3")]
+            DataSet::V26_3 => ghast_client::entity::v26_3::item_stack(e),
+            _ => None,
+        };
+        stack.map(|s| (s.id, s.count))
+    }
+    #[cfg(not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+    {
+        let _ = version;
+        None
+    }
 }
 
 impl Bot {

@@ -48,6 +48,10 @@ TP_EVERY=2.3 ./dig-place.sh 26.3   # dig-place with a server teleport onto the b
 ./sign_book_bed.sh 1.8|1.12|1.16|26.1|26.2|26.3   # sign_book_bed example: places a sign and writes 4 lines, edits
                              # a book and quill (Done) and signs it, sleeps in a bed at night and leaves it; the
                              # server's side read back with the bot's op commands; PASS = all confirmed, 0 flags
+./item_frame.sh 1.8|1.12|1.16|26.1|26.2|26.3   # item_frame example: a frame summoned on a wall block in front
+                             # of the bot; Bot::interact puts the held diamond in, again turns it, Bot::attack
+                             # knocks it out; the server's frame and the dropped item read back with the bot's
+                             # op commands; PASS = all confirmed, the bot sees the drop, 0 flags
 ./mounts.sh 1.8|1.12|1.16|26.1|26.2|26.3 [scene ...]  # riding with the ghast-ext helpers (ride example): per
                              # scene a saddled / tamed mount summoned west of the spawn, Bot::mount, a course
                              # (horse square with a jump bar jump, horse over a slab and a block row, pig and

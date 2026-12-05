@@ -57,8 +57,9 @@ look and the movement keys at a time.
 - Looking: `look`, `look_at`, `look_at_block`, `yaw_pitch`; `predict_throw` (where a throw or
   bow shot from the current pose would fly and land, every version).
 - Hands: `dig`, `dig_with(DigOptions)`, `place`, `activate_block`, `consume`,
-  `activate_item`, `deactivate_item`, `swing`, `attack`, `left_click` (a vanilla click in the
-  key handling, several per tick).
+  `activate_item`, `deactivate_item`, `swing`, `attack`, `interact` (one right click on an
+  entity: an item frame takes the held item or turns its item, `attack` knocks it out),
+  `left_click` (a vanilla click in the key handling, several per tick).
 - Items: `count`, `find_item`, `held_item`, `select_slot`, `equip`, `equip_for_block`,
   `swap_to_hotbar`, `drop_slot`, `toss`, `click`, `close_window`, `open_container`,
   `container_items`, `deposit`, `withdraw`; `ItemMatch` (name, id or predicate), `item_id`,

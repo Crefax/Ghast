@@ -142,9 +142,10 @@ fn aim_point(b: [f64; 6], eyes: Vec3) -> (Vec3, f64) {
     (p, (d.x * d.x + d.y * d.y + d.z * d.z).sqrt())
 }
 
-/// One aiming tick of [`Bot::mount`]: `Ok(true)` once this tick's right press acts on the
-/// entity (the press is made), `Ok(false)` while turning.
-fn mount_step(ctx: &mut TickContext<'_>, id: i32) -> Result<bool, Error> {
+/// One aiming tick of a right click on an entity ([`Bot::mount`], [`Bot::interact`]):
+/// `Ok(true)` once this tick's right press acts on the entity (the press is made), `Ok(false)`
+/// while turning.
+pub(crate) fn mount_step(ctx: &mut TickContext<'_>, id: i32) -> Result<bool, Error> {
     let es = ctx.entities().ok_or(Error::NoSuchEntity(id))?;
     let e = es
         .get(id)

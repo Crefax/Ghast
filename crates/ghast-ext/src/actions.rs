@@ -487,13 +487,19 @@ impl Bot {
                         .get(id)
                         .filter(|e| e.is_alive())
                         .ok_or(Error::NoSuchEntity(id))?;
-                    // Aim at the middle of its box.
+                    // Aim at the middle of its box (types without dimensions: item frames,
+                    // paintings, shulkers, ... have their own box).
                     let [x, y, z] = e.position();
-                    let h = e.size().map_or(0.9, |(_, h)| f64::from(h) / 2.0);
-                    let (yaw, pitch) = crate::yaw_pitch(
-                        ctx.eyes(ctx.pose()),
-                        ghast_client::Vec3::new(x, y + h, z),
-                    );
+                    let at = match (e.size(), e.bounding_box()) {
+                        (Some((_, h)), _) => ghast_client::Vec3::new(x, y + f64::from(h) / 2.0, z),
+                        (None, Some(b)) => ghast_client::Vec3::new(
+                            (b[0] + b[3]) / 2.0,
+                            (b[1] + b[4]) / 2.0,
+                            (b[2] + b[5]) / 2.0,
+                        ),
+                        (None, None) => ghast_client::Vec3::new(x, y + 0.9, z),
+                    };
+                    let (yaw, pitch) = crate::yaw_pitch(ctx.eyes(ctx.pose()), at);
                     if ctx.target_entity().is_some_and(|t| t.id == id) {
                         return Ok(ctx.attack(id));
                     }
@@ -505,6 +511,44 @@ impl Bot {
                 return Ok(());
             }
             self.next_tick().await;
+            self.check(mark)?;
+        }
+        Err(Error::Timeout)
+    }
+
+    /// Right clicks entity `id` once: turns until this tick's crosshair and the server's view
+    /// are on it, presses the right button for that tick and releases it. The client sends
+    /// what vanilla sends for the click (the interact packet per hand, the held item's use
+    /// where the entity passes the click). Needs [`ghast_client::Interests::ENTITIES`].
+    ///
+    /// An item frame takes the held item when it is empty and turns its item otherwise
+    /// ([`Bot::attack`] knocks the item out); a villager opens its trades, a sheep is sheared,
+    /// a mob takes a name tag. The server's answer is not waited for.
+    ///
+    /// Errors: [`Error::NoSuchEntity`] (gone or dead), [`Error::EntityOutOfReach`] (more than
+    /// 3 blocks from the eyes to its box), [`Error::Timeout`] (3 s without the crosshair on it).
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// if let Some(frame) = bot.nearest_entity(|e| e.name == "item_frame", 3.0).await? {
+    ///     bot.interact(frame.id).await?; // put the held item in, or turn it
+    ///     bot.attack(frame.id).await?; // take it out again
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn interact(&self, id: i32) -> Result<(), Error> {
+        let mark = self.mark();
+        let release = ReleaseButtons::new(self);
+        for _ in 0..60 {
+            let pressed = self
+                .with(move |ctx| crate::ride::mount_step(ctx, id))
+                .await??;
+            self.next_tick().await;
+            if pressed {
+                self.act(|ctx| ctx.set_buttons(Buttons::default()));
+                release.disarm();
+                return Ok(());
+            }
             self.check(mark)?;
         }
         Err(Error::Timeout)

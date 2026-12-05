@@ -136,6 +136,10 @@ name = "sign_book_bed"
 required-features = ["ext"]
 
 [[example]]
+name = "item_frame"
+required-features = ["ext"]
+
+[[example]]
 name = "fishing"
 required-features = ["ext"]
 
