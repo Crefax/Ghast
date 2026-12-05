@@ -710,6 +710,39 @@ fn default_use_cooldown(name: &str) -> Option<f32> {
     }
 }
 
+/// The `instrument` component of a 26.x stack (`InstrumentItem.getInstrument`): `None` without
+/// one, else its `use_duration` in seconds (`Some(None)`: a registry entry whose value is not
+/// known). The value is a holder: a registry id + 1, or 0 and the inline `Instrument` (its sound
+/// event holder first, then `use_duration`).
+pub(crate) fn instrument_seconds(mv: Mv, s: &Stack, regs: &HashRegistries) -> Option<Option<f32>> {
+    let b = match patched(mv, s, component::INSTRUMENT) {
+        Some(Some(b)) => b,
+        Some(None) => return None,
+        // the goat horn's default: the registry's `ponder_goat_horn`
+        None => {
+            return (row(mv, s.id)?.name(mv) == "goat_horn")
+                .then(|| regs.instrument_seconds_named("minecraft:ponder_goat_horn"));
+        }
+    };
+    let mut r = Reader::new(&b);
+    let Ok(holder) = r.read_varint() else {
+        return Some(None);
+    };
+    if holder > 0 {
+        return Some(regs.instrument_seconds(holder as usize - 1));
+    }
+    let mut inline = || -> Option<f32> {
+        if r.read_varint().ok()? == 0 {
+            r.read_string().ok()?;
+            if r.read_bool().ok()? {
+                r.read_f32().ok()?;
+            }
+        }
+        r.read_f32().ok()
+    };
+    Some(inline())
+}
+
 /// [`UseCooldown`] of a 26.x stack: the patch's component, else the item's default.
 pub(crate) fn use_cooldown(mv: Mv, s: &Stack) -> Option<UseCooldown> {
     match patched(mv, s, component::USE_COOLDOWN) {

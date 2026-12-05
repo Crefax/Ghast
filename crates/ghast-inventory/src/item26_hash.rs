@@ -38,6 +38,9 @@ struct RegistryNames {
     enchantments: Vec<String>,
     /// Every other registry received, by registry id (`"minecraft:damage_type"`).
     others: BTreeMap<String, Vec<String>>,
+    /// `minecraft:instrument` entries' `use_duration` (f32 bits) by id, for the entries sent
+    /// with their data; `None`: sent without data (a known pack's entry).
+    instrument_seconds: Vec<Option<u32>>,
 }
 
 impl HashRegistries {
@@ -58,6 +61,37 @@ impl HashRegistries {
         }
     }
 
+    /// Records the `use_duration` (seconds) of each `minecraft:instrument` entry in registry
+    /// order, as its `registry_data` packet carried it: `None` for an entry sent without data
+    /// (a known pack's entry, whose value the client takes from its own data).
+    pub fn set_instrument_seconds(&mut self, seconds: impl IntoIterator<Item = Option<f32>>) {
+        let v: Vec<Option<u32>> = seconds.into_iter().map(|s| s.map(f32::to_bits)).collect();
+        std::sync::Arc::make_mut(&mut self.names).instrument_seconds = v;
+    }
+
+    /// The `use_duration` of `minecraft:instrument` entry `id`: the one its `registry_data`
+    /// carried, else the vanilla value of a vanilla entry (the eight goat horns: 7 s on 26.1 –
+    /// 26.3); `None` when unknown.
+    #[must_use]
+    pub fn instrument_seconds(&self, id: usize) -> Option<f32> {
+        if let Some(Some(bits)) = self.names.instrument_seconds.get(id) {
+            return Some(f32::from_bits(*bits));
+        }
+        vanilla_instrument_seconds(self.names("minecraft:instrument")?.get(id)?)
+    }
+
+    /// [`HashRegistries::instrument_seconds`] of the entry named `name` (a vanilla value when
+    /// the registry was not received).
+    pub(crate) fn instrument_seconds_named(&self, name: &str) -> Option<f32> {
+        match self
+            .names("minecraft:instrument")
+            .and_then(|n| n.iter().position(|k| k == name))
+        {
+            Some(id) => self.instrument_seconds(id),
+            None => vanilla_instrument_seconds(name),
+        }
+    }
+
     /// The entry names of a data-driven registry, if received.
     #[must_use]
     pub fn names(&self, registry: &str) -> Option<&[String]> {
@@ -73,6 +107,24 @@ impl HashRegistries {
             names: ghast_protocol::intern::shared(std::sync::Arc::unwrap_or_clone(self.names)),
         }
     }
+}
+
+/// The `use_duration` of a vanilla instrument (`minecraft:` optional): the eight goat horns,
+/// 7 s on 26.1 – 26.3.
+fn vanilla_instrument_seconds(name: &str) -> Option<f32> {
+    let name = name.strip_prefix("minecraft:").unwrap_or(name);
+    matches!(
+        name,
+        "ponder_goat_horn"
+            | "sing_goat_horn"
+            | "seek_goat_horn"
+            | "feel_goat_horn"
+            | "admire_goat_horn"
+            | "call_goat_horn"
+            | "yearn_goat_horn"
+            | "dream_goat_horn"
+    )
+    .then_some(7.0)
 }
 
 /// Where a registry id's name comes from.

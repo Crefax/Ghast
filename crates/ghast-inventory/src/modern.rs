@@ -104,6 +104,15 @@ pub fn use_cooldown(v: Version, s: &Stack) -> Option<UseCooldown> {
     crate::item26::use_cooldown(Mv::of(v)?, s)
 }
 
+/// The `instrument` component of a stack (a goat horn's default: the registry's
+/// `ponder_goat_horn`): `None` without one (the horn's use fails), else the instrument's
+/// `use_duration` in seconds, read inline or from `regs` (the server's `minecraft:instrument`
+/// registry; [`HashRegistries::instrument_seconds`]); `Some(None)` when that value is not known.
+#[must_use]
+pub fn instrument_seconds(v: Version, s: &Stack, regs: &HashRegistries) -> Option<Option<f32>> {
+    crate::item26::instrument_seconds(Mv::of(v)?, s, regs)
+}
+
 /// The `HashOps` hash of one component value as it appears on the wire (`ty` is this
 /// version's component type id; `None`: not covered, or a registry name it needs is unknown).
 #[must_use]
