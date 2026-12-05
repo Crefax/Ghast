@@ -478,6 +478,21 @@ pub const PATCHES: &[Patch] = &[
           byte length, then one unnamed tag (TAG_End when absent), no presence bool (26.1.2, \
           26.2 and 26.3 alike)",
     },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/EntityMetadataPaintingVariant/1/0/type",
+        expect: r#""i32""#,
+        replace: r#""varint""#,
+        why: "PaintingVariant.DIRECT_STREAM_CODEC (an inline painting variant in entity data) \
+          writes the width with ByteBufCodecs.VAR_INT (26.1.2, 26.2 and 26.3 alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/EntityMetadataPaintingVariant/1/1/type",
+        expect: r#""i32""#,
+        replace: r#""varint""#,
+        why: "PaintingVariant.DIRECT_STREAM_CODEC writes the height with ByteBufCodecs.VAR_INT too",
+    },
 ];
 
 /// Applies the [`PATCHES`] of one minecraft-data version.

@@ -194,3 +194,23 @@ fn path_debug_data_target_order() {
         assert_eq!(decode_exact::<PathDebugData>(&Bytes::from(want)), Ok(d));
     }
 }
+
+/// 26.x inline painting variant (`PaintingVariant.DIRECT_STREAM_CODEC`): VarInt width and
+/// height (minecraft-data has two i32). The bytes are the variant of a `set_entity_data` the
+/// real 26.1 client's codec wrote in the oracle dump (`tests/golden/26.1/entity_boxes.jsonl.gz`:
+/// entity 100, entry 9, serializer 34, holder 0): 13 × 2 blocks, asset id
+/// `minecraft:oracle_2`, no title, no author.
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[test]
+fn painting_variant_size_is_varint() {
+    use ghast_protocol::defs::p775::types::EntityMetadataPaintingVariant;
+    let mut want = vec![0x0d, 0x02, 0x12];
+    want.extend_from_slice(b"minecraft:oracle_2");
+    want.extend_from_slice(&[0, 0]);
+    let v = decode_exact::<EntityMetadataPaintingVariant>(&Bytes::from(want.clone())).unwrap();
+    assert_eq!((v.width, v.height), (13, 2));
+    assert!(v.title.is_none() && v.author.is_none());
+    let mut w = BytesMut::new();
+    v.encode(&mut w).unwrap();
+    assert_eq!(&w[..], &want[..]);
+}

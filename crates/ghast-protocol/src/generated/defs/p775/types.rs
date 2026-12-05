@@ -2608,8 +2608,8 @@ pub struct EntityMetadataPaintingVariant {
 impl Decode for EntityMetadataPaintingVariant {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
-            let v1 = r.read_i32()?;
-            let v2 = r.read_i32()?;
+            let v1 = r.read_varint()?;
+            let v2 = r.read_varint()?;
             let v3 = r.read_string()?;
             let v4 = if r.read_bool()? {
                 Some(AnonNbt::read(r)?)
@@ -2634,8 +2634,8 @@ impl Decode for EntityMetadataPaintingVariant {
 #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
 impl Encode for EntityMetadataPaintingVariant {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
-        w.put_i32((*self).width);
-        w.put_i32((*self).height);
+        w.put_varint((*self).width);
+        w.put_varint((*self).height);
         w.put_string(&(*self).asset_id)?;
         match &(*self).title {
             Some(v1) => {
@@ -12583,8 +12583,8 @@ impl SlotComponent {
                     let id = r.read_varint()?;
                     if id == 0 {
                         let _ = {
-                            let v371 = r.read_i32()?;
-                            let v372 = r.read_i32()?;
+                            let v371 = r.read_varint()?;
+                            let v372 = r.read_varint()?;
                             let v373 = r.read_string()?;
                             let v374 = if r.read_bool()? {
                                 Some(AnonNbt::read(r)?)

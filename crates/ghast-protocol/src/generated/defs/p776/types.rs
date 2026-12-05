@@ -7454,8 +7454,8 @@ impl SlotComponent {
                     let id = r.read_varint()?;
                     if id == 0 {
                         let _ = {
-                            let v371 = r.read_i32()?;
-                            let v372 = r.read_i32()?;
+                            let v371 = r.read_varint()?;
+                            let v372 = r.read_varint()?;
                             let v373 = r.read_string()?;
                             let v374 = if r.read_bool()? {
                                 Some(AnonNbt::read(r)?)
