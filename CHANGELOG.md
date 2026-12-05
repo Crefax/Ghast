@@ -8,6 +8,105 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- 26.x boxes of the entity types without a centred dimensions box: item frames and glow item
+  frames (from the block they hang on and the facing, 1 × 1 with a framed map), paintings (the
+  variant's size, even sizes shifted half a block), leash knots, shulkers (snapped onto their
+  block, the lid's opening the client animates, scale capped at 3), interaction entities (width /
+  height entries) and wind charges (lowered by 0.15). `Entity::bounding_box` was `None` for
+  them; the tracker now also places hanging entities and shulkers where the client does and turns
+  frames and paintings with their facing. The crosshair pick therefore hits them: attacks and
+  right clicks on item frames, paintings, shulkers and interaction entities now work end to end.
+  Oracle: new `EntityBoxDump` (`tests/golden/26.{1,2,3}/entity_boxes.jsonl.gz`), 0 diffs on all
+  three versions; the engine replay of the entity click cases went from 127 / 131 / 144 pick
+  differences (26.1 / 26.2 / 26.3) to 7 each, all with a spear in the main hand (attack range
+  picks, not modelled), and now fails on any other pick difference.
+
+- 26.x item uses in the air for the items whose `use` reads more than the stack: spawn eggs
+  (their own block ray), filled buckets (water, lava, the mob buckets: pour into air, the hand
+  becomes an empty bucket outside creative), boats and rafts (the boat box against blocks, the
+  border and the entities it may collide with), bundles, books, empty maps, fishing rods,
+  knowledge books, bows and crossbows (ammunition). A use the item fails now hands the turn to
+  the off hand as vanilla does, and a success ends it with the swing. The engine replay of the
+  entity click cases went from 41 / 46 / 32 item-use differences (26.1 / 26.2 / 26.3) to 0 and
+  now fails on any.
+
+- `ghast-ext`: `Bot::interact(id)`, one right click on an entity (turns until the crosshair is
+  on it, presses for one tick): put an item into an item frame or turn it, trade, shear, name.
+  `Bot::attack` aims at the box centre of the types without dimensions (item frames,
+  paintings, shulkers, ...), so it knocks an item out of a frame.
+
+- `item_frame` example (`ghast` feature `ext`) and `lab/item_frame.sh`: puts the held item into a
+  frame, turns it and knocks it out with `Bot::interact` / `Bot::attack`, the server's side read
+  back with op commands. Lab results: PASS with 0 Grim flags on 1.8.9, 1.12.2, 1.16.5 and 26.3.
+
+### Fixed
+
+- 1.16.5 boxes of item frames, paintings, leash knots and shulkers, now proven by the oracle
+  (new `EntityBoxDump`, `tests/golden/1.16.5/entity_boxes.jsonl.gz`, 0 diffs on drawn position,
+  rotation, box and targeting margin, with entity data tracked and without):
+  - position packets move a hanging entity by its tracked position: an item frame hangs on the
+    block of the new tracked position, a leash knot sits in its centre (its box stays where it
+    spawned: only the knot's constructor builds one), a painting moves its block by the floored
+    distance from its position to the tracked one, whose start is the origin (the painting spawn
+    never sets it). Before, the entity jumped to the packet coordinates;
+  - a painting is turned to its facing (yaw = facing × 90) and position packets never turn it;
+  - an item frame's facing takes any spawn data (`Direction.byId`: `abs(data % 6)`);
+  - a shulker's lid: the box grows away from the attached face by the opening the client
+    animates 0.05 a tick towards the peek amount (it was the closed shell), and attached-block
+    entity data moves the shulker onto the block at once;
+  - a mob spawn clamps the pitch to ±90 (`updatePositionAndAngles`).
+- 1.12.2 boxes of the same types, proven the same way (`tests/golden/1.12.2/entity_boxes.jsonl.gz`,
+  0 diffs):
+  - hanging entities follow their tracked position on every relative move, look and bare
+    `entity` packet (a look re-hangs them from it too), a teleport within 1/32 of the client's
+    position leaves them where they are, a painting turns to its facing and never by packets,
+    an item frame's facing takes any spawn data (`Direction.fromHorizontal`: `abs(data % 4)`);
+  - a shulker no longer follows position packets (vanilla ignores them, the look too): its
+    attached-block entity data puts it on the block at once, its tick keeps it there with the
+    box stretched away from the attached face by the lid's opening (animated towards the peek
+    amount), and turns it to yaw 180 (`tickMovement`). The entity data of the spawn packet
+    counts. With the client view on (the ghast client's default) the 1.12.2 tracker now reads
+    shulker entity data even without `Config::metadata`.
+- 1.8.9 boxes of item frames, paintings and leash knots, proven the same way
+  (`tests/golden/1.8.9/entity_boxes.jsonl.gz`, 0 diffs): a position packet puts a hanging entity
+  at its tracked position itself and keeps its box; only a new block re-hangs a frame or a
+  painting there (a painting first moves onto its block's corner); a leash knot never re-hangs
+  and keeps its spawn box. A painting turns to its facing and never by packets; an item frame's
+  facing takes any spawn data. Not modelled: such a packet also pushes the entity up out of the
+  blocks its box meets (the tracker has no world; a 1.8 server sends hanging entities hardly any
+  position packets).
+- Legacy click proof for these types: new `aim_*` cases in the 1.8.9 / 1.12.2 / 1.16.5
+  `attacks.jsonl.gz` attack and right-click item frames (empty, with an item, with a map),
+  paintings of four sizes, leash knots and (1.12.2 / 1.16.5) closed and open shulkers from random
+  aims around their boxes (edge hits, the 1.8 pick margin, misses, out of reach), and right-click
+  frames with an empty hand; the engine replays them with identical packets (20 / 24 / 24 new
+  cases).
+- 1.16.5: a right click with an empty hand on an item frame that holds an item is taken by the
+  frame (SUCCESS: it turns the item), as `ItemFrameEntity.interact` answers on the client; the
+  engine took every frame for empty and also sent the off hand's click, so the server turned the
+  item twice (seen live on the lab). The tracker now keeps an item frame's item (entity data 7)
+  without `Config::metadata`, as it does for item entities.
+- `ghast-ext`: `EntityInfo::item` is filled on 26.x too (the item entity's stack id and count);
+  it was always `None` there.
+- 26.x: a creative (invulnerable) player eats when full, as `Player.canEat` allows
+  (`Capabilities::invulnerable_eating` is `Always` on 26.x).
+- A join, a respawn and a game mode change give the player the game mode's abilities at once
+  (vanilla `GameType.updatePlayerAbilities`, every version), before the server's abilities
+  packet: a spectator flies (it fell for those ticks, so its eye and picks were off), creative
+  may fly and builds instantly, survival / adventure lose all of it. A respawn also starts from
+  fresh abilities (a new client player).
+- 26.x: a painting variant sent inline (`set_entity_data` with a direct holder) is read with its
+  VarInt width and height (the tracker's own reader).
+- `ghast-protocol` 26.x: the generated `EntityMetadataPaintingVariant` and the skip path of the
+  `painting/variant` item component now read and write the width and height as VarInts, as
+  vanilla's `PaintingVariant.DIRECT_STREAM_CODEC` does (26.1.2, 26.2, 26.3; minecraft-data has
+  two `i32`, corrected by the codegen patch layer, which fails once upstream changes it). The
+  public type is unchanged (`width` / `height` stay `i32`); before, an inline variant misread
+  the rest of the packet.
+- 26.x: a shulker's scale is capped at 3 (`Shulker.sanitizeScale`).
+
 ## 0.5.5 — 2026-12-05
 
 ### Added
