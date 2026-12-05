@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.5.6 — 2026-12-05
+
 ### Added
 
 - 26.x boxes of the entity types without a centred dimensions box: item frames and glow item
