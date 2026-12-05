@@ -324,6 +324,19 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
                         flags: 0,
                     }))
                     .await;
+                } else if text == "/pickup" {
+                    // the player picks up every orb (the server's collect, then its removal)
+                    for &(id, _) in &setup.orbs {
+                        c.send(&raw(&cb::Collect {
+                            collected_entity_id: id,
+                            collector_entity_id: 42,
+                        }))
+                        .await;
+                        c.send(&raw(&cb::EntityDestroy {
+                            entity_ids: vec![id],
+                        }))
+                        .await;
+                    }
                 } else if text == "/title" {
                     // the vanilla order of `/title @s times`, `subtitle`, `title`
                     for (action, t, times) in [

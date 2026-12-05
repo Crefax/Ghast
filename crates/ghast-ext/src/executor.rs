@@ -216,6 +216,11 @@ impl Shared {
         for f in ev.fishing() {
             out.push(Event::Fishing(*f));
         }
+        for e in ev.entities() {
+            if let ghast_client::entity::Event::PickedUp(p) = e {
+                out.push(Event::PickedUp(*p));
+            }
+        }
         if let Some(es) = ctx.entities() {
             let me = es.self_id();
             let now: HashSet<i32> = es

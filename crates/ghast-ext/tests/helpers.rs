@@ -282,6 +282,41 @@ async fn walk_straight_and_find() {
     );
 }
 
+/// `Event::PickedUp`: the server's collect of an orb by our player reaches the subscribers
+/// (with entity events), followed by the entity going away.
+#[tokio::test]
+async fn pickup_event_for_our_player() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(2).await;
+        assert!(bot.entity(77).await?.is_some());
+        let mut events = bot.events();
+        // one published tick first: the subscription's list of entities that exist
+        bot.next_tick().await;
+        bot.chat("/pickup");
+        let ev = bot.wait_for(|e| matches!(e, Event::PickedUp(_))).await?;
+        let Event::PickedUp(p) = ev else {
+            unreachable!()
+        };
+        assert!(p.by_self && p.removed, "{p:?}");
+        assert_eq!(p.collected, 77);
+        assert_eq!(p.class, ghast_client::entity::EntityClass::ExperienceOrb);
+        assert_eq!((p.amount, p.item), (None, None), "1.8: no count, no stack");
+        bot.next_tick().await;
+        let mut gone = false;
+        while let Some(e) = events.try_next() {
+            gone |= matches!(e, Event::EntityGone(77));
+        }
+        assert!(gone);
+        assert_eq!(bot.entity(77).await?, None);
+        Ok(())
+    })
+    .interests(Interests::ENTITIES | Interests::ENTITY_EVENTS);
+    let mut setup = Setup::flat();
+    setup.orbs.push((77, [10.5, 64.0, 8.5]));
+    support::run(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
 #[tokio::test]
 async fn executor_ticks_timeouts_and_tasks() {
     let order = Arc::new(Mutex::new(Vec::new()));

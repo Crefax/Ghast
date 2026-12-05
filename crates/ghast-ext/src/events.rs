@@ -65,6 +65,22 @@ pub enum Event {
     /// Our fishing bobber was cast, bit, got hooked or went away ([`ghast_client::fishing`];
     /// needs entity tracking).
     Fishing(ghast_client::fishing::FishingEvent),
+    /// An item, orb or arrow was picked up, by us ([`ghast_client::entity::Pickup::by_self`])
+    /// or by another player, with the stack the client held and the packet's count (needs
+    /// [`ghast_client::Interests::ENTITY_EVENTS`] with entity tracking).
+    ///
+    /// ```no_run
+    /// use ghast_ext::Event;
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// let ev = bot
+    ///     .wait_for(|ev| matches!(ev, Event::PickedUp(p) if p.by_self && p.item.is_some()))
+    ///     .await?;
+    /// if let Event::PickedUp(p) = ev {
+    ///     println!("picked up entity {} ({:?})", p.collected, p.item);
+    /// }
+    /// # Ok(()) }
+    /// ```
+    PickedUp(ghast_client::entity::Pickup),
 }
 
 pub(crate) struct SubState {
