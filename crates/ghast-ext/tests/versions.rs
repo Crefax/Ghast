@@ -2,6 +2,14 @@
 //! (26.x: a captured vanilla login and configuration), real ticks, real packets. Each
 //! scenario runs once per enabled version; `helpers.rs` covers the 1.8.9 details (tab
 //! completion, titles, the executor, `goto`) once.
+#![cfg(any(
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3"
+))]
 
 mod fake;
 
