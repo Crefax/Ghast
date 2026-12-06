@@ -411,7 +411,7 @@ fn press_preview_matches_the_key_handling() {
         assert_eq!(p, Some((PressOutcome::Nothing, PressOutcome::Item)), "{v}");
 
         // Straight down: the stone floor under the feet.
-        e.core.forced_look = Some((90.0, 90.0));
+        e.core.force_look((90.0, 90.0));
         tick_with(&mut e, t, |_| {});
         let mut r = None;
         let out = tick_out(&mut e, t, |ctx| {
@@ -430,7 +430,7 @@ fn press_preview_matches_the_key_handling() {
         tick_with(&mut e, t, |ctx| ctx.set_buttons(Buttons::default()));
 
         // Level again, a player 1.5 blocks to the west at the same height.
-        e.core.forced_look = Some((90.0, 0.0));
+        e.core.force_look((90.0, 0.0));
         tick_with(&mut e, t, |_| {});
         let s = e.core.pose.pos;
         put(&mut e, 50, Kind::Player, Vec3::new(s.x - 1.5, s.y, s.z));

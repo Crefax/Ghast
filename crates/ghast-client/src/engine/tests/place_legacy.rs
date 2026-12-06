@@ -250,7 +250,7 @@ pub(super) fn $name(path: &std::path::Path) -> Summary {
 
         let mut target = None;
         // the right button for one tick
-        e.core.forced_look = Some((yaw, pitch));
+        e.core.force_look((yaw, pitch));
         e.note_inbound(t0);
         e.tick(
             &mut super::super::tests::Script(|ctx: &mut TickContext<'_>| {

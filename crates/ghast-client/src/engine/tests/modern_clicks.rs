@@ -259,7 +259,7 @@ fn replay_with(case: &Value, interests: Option<Interests>) -> Replayed {
         ..Default::default()
     }));
     e.core.level_load_started = true;
-    e.core.client_loaded = true;
+    e.core.test_set_loaded();
     e.core.ready = true;
     for p in case["packets"].as_array().unwrap() {
         let raw = RawPacket::new(cb_id(p[0].as_str().unwrap()), unhex(p[1].as_str().unwrap()));
@@ -272,7 +272,7 @@ fn replay_with(case: &Value, interests: Option<Interests>) -> Replayed {
     // One tick with the keys (the sneak) held, then the click.
     for right in [false, true] {
         let mut b = Keys { sneak, right };
-        e.core.forced_look = Some(look);
+        e.core.force_look(look);
         e.note_inbound(t0);
         e.tick(&mut b, t0);
         if !right {

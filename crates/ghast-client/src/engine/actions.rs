@@ -66,6 +66,7 @@ impl TickContext<'_> {
     /// whose client never pushes the player.
     pub fn set_entity_push(&mut self, on: bool) {
         self.core.entity_push = on;
+        self.core.armed |= super::armed::PUSH;
     }
 
     /// Whether other entities push the player ([`TickContext::set_entity_push`]).
@@ -563,6 +564,7 @@ impl TickContext<'_> {
     /// the server's "may fly" ability; asking for the current state sends nothing.
     pub fn set_flying(&mut self, flying: bool) {
         self.core.want_flying = Some(flying);
+        self.core.armed |= super::armed::FLYING;
     }
 
     /// Turns held back so far because they would have taken the crosshair off a block dug or

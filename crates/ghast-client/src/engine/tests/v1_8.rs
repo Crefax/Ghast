@@ -371,7 +371,8 @@ fn replay_file(path: &std::path::Path, jvm: bool) -> (usize, usize, Vec<String>)
             if jvm {
                 e.sim.test_set_trig(jvm_trig(rec));
             }
-            e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+            e.core
+                .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
             e.note_inbound(t0);
             e.tick(&mut b, t0);
             let out = std::mem::take(e.outbound());

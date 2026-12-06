@@ -327,7 +327,7 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
         e.core.pose.yaw = p.yaw;
         e.core.pose.pitch = p.pitch;
         e.core.level_load_started = true;
-        e.core.client_loaded = true;
+        e.core.test_set_loaded();
         e.core.ready = true;
         e.outbound().clear();
         let t0 = Instant::now();
@@ -370,11 +370,11 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
             };
             let look = (f32v(&input["yaw"]), f32v(&input["pitch"]));
             if aim {
-                e.core.forced_look = Some(look);
+                e.core.force_look(look);
                 e.core.forced_aim = true;
                 e.core.aimed = true;
             } else {
-                e.core.forced_look = Some(look);
+                e.core.force_look(look);
             }
             e.note_inbound(t0);
             e.tick(&mut b, t0);

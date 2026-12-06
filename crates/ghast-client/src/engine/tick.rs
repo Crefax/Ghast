@@ -58,8 +58,7 @@ impl<S: Sim> Engine<S> {
         let was_ready = c.ready;
         // 1.21.4+ (`LocalPlayer.tick` without the old `hasChunkAt` check): once the level
         // loaded, the player ticks in an unloaded column too (its blocks read as void air).
-        c.ready = c.teleported_once
-            && ((c.opts.caps.player_loaded_gate && c.client_loaded) || c.column_loaded(&self.sim));
+        c.ready = c.teleported_once && (c.level == LevelGate::Loaded || c.column_loaded(&self.sim));
         if c.ready != was_ready {
             if c.ready {
                 log::info!(
@@ -84,7 +83,7 @@ impl<S: Sim> Engine<S> {
             c.chat_session_due = false;
             c.out.push(Outbound::ChatSessionUpdate);
         }
-        if c.opts.caps.player_loaded_gate && c.joined && !c.client_loaded {
+        if c.level == LevelGate::Waiting && c.joined {
             // 1.21.4+ LevelLoadTracker: after the server's "chunks load start" the level is
             // ready once the player's section is compiled and visible
             // (`isSectionCompiledAndVisible`; spectators and dead players at once); after 30 s
@@ -107,20 +106,21 @@ impl<S: Sim> Engine<S> {
             #[cfg(test)]
             let (compiled, timed_out) = c.test_gate.unwrap_or((compiled, timed_out));
             if self.sim.load_gate_tick(compiled, timed_out) {
-                c.client_loaded = true;
+                c.level = LevelGate::Loaded;
                 c.gate_tick = true;
+                c.armed |= armed::GATE;
                 c.out.push(Outbound::PlayerLoaded);
                 log::debug!("[{}] t{} player loaded", c.opts.name, c.tick);
             }
         }
-        if !c.ready || (c.opts.caps.player_loaded_gate && !c.client_loaded) {
+        if !c.ready || c.level == LevelGate::Waiting {
             // The client player does not tick outside a loaded column (1.16 vanilla; on 1.8
             // the bot waits for its column as well) nor before its level loaded (1.21.4+).
             if c.opts.caps.sends_tick_end && c.joined {
                 c.out.push(Outbound::TickEnd);
             }
             // Behind the level-load gate only the player's entity tick counter runs.
-            if c.opts.caps.player_loaded_gate && c.joined && !c.client_loaded {
+            if c.level == LevelGate::Waiting && c.joined {
                 self.sim.tick_unloaded();
             }
             self.sim.tick_entities(&mut c.pose);
@@ -253,43 +253,22 @@ impl<S: Sim> Engine<S> {
         // the look the frames turned to, and the movement packet carries the same look.
         // Rotation runs only on ticks the behaviour aimed (budgets untouched otherwise).
         c.turned = false;
+        // The gate tick, an entity push switch and the test hook's forced look take one cold
+        // branch ([`armed_turn`]); the plain tick only turns. The turn is held when it would
+        // take the crosshair off a dig / place / attack the behaviour wrote this tick
+        // (`hold_turn_on_action`).
+        debug_assert!(!c.gate_tick || c.armed & armed::GATE != 0);
+        debug_assert!(c.entity_push == c.entity_push_sim || c.armed & armed::PUSH != 0);
         #[cfg(test)]
-        if let Some((yaw, pitch)) = c.forced_look.take() {
-            if !c.forced_aim || (c.aimed && !c.gate_tick) {
-                // A forced aim lands where the turn would (below), skipping the rotation.
-                c.forced_aim = false;
-                c.turned = yaw != c.pose.yaw || pitch != c.pose.pitch;
-                c.pose.yaw = yaw;
-                c.pose.pitch = pitch;
-                c.aimed = false;
-            } else {
-                // No turn on this tick: the forced aim waits for the next turn.
-                c.forced_look = Some((yaw, pitch));
-            }
-        }
-        // The gate tick keeps the look (the loading screen held the mouse); an aim set on it
-        // turns from the next tick. A sleeping tick is a held-look tick too (set by the sleep
-        // timer, `held_look`). The turn is held when it would take the crosshair off a dig /
-        // place / attack the behaviour wrote this tick (`hold_turn_on_action`).
-        // (A test and a store only on the gate tick: `mem::take` stores on every tick.)
-        if c.gate_tick {
-            c.gate_tick = false;
-            held_look(c);
+        debug_assert!(c.forced_look.is_none() || c.armed & armed::FORCED != 0);
+        debug_assert!(
+            (c.held_slot == c.sent_slot && !c.slot_from_server) || c.armed & armed::SLOT != 0
+        );
+        if c.armed & armed::TURN != 0 {
+            armed_turn(c, &mut self.sim);
         } else if c.aimed {
             turn(c, &self.sim);
         }
-        // The behaviour may have switched entity pushes for this tick's entity ticks.
-        if c.entity_push != c.entity_push_sim {
-            c.entity_push_sim = c.entity_push;
-            self.sim.set_entity_push(c.entity_push);
-        }
-        // ClientPlayerInteractionManager.tick (syncSelectedSlot) runs before the key
-        // processing: a held slot the server changed is echoed before any click.
-        if c.held_slot != c.sent_slot {
-            c.sent_slot = c.held_slot;
-            c.out.push(Outbound::HeldSlot(i16::from(c.sent_slot)));
-        }
-        c.slot_from_server = false;
         // MinecraftClient.tick key processing (a GUI takes the mouse: buttons up).
         {
             // The screen as the inventory models it (vanilla: a window the client has no
@@ -473,18 +452,9 @@ impl<S: Sim> Engine<S> {
             c.hands.placing.clear();
         }
         // ClientPlayerEntity.tickMovement: a flight toggle is told to the server before the move.
-        if let Some(f) = c.want_flying.take() {
-            let first = c.out.len();
-            self.sim.set_flying(f, &mut c.out);
-            if c.out.len() > first {
-                c.pose.flying = f;
-            } else if f && !c.pose.flying {
-                log::debug!(
-                    "[{}] t{} set_flying(true) refused: flight not allowed",
-                    c.opts.name,
-                    c.tick
-                );
-            }
+        debug_assert!(c.want_flying.is_none() || c.armed & armed::FLYING != 0);
+        if c.armed & armed::FLYING != 0 {
+            armed_flying(c, &mut self.sim);
         }
         let first = c.out.len();
         // 26.1 per-tick inputs: updatingUsingItem, the glider (the other versions' sims do
@@ -679,6 +649,68 @@ fn turn(c: &mut Core, sim: &(impl Sim + ?Sized)) {
         c.pose.pitch = pitch;
     }
     c.aimed = false;
+}
+
+/// The turn of a tick with [`armed::TURN`] work, in this order: the test hook's forced look,
+/// then the gate tick's held look (the loading screen held the mouse; an aim set on it turns
+/// from the next tick) or the turn, then the behaviour's entity push switch for this tick's
+/// entity ticks, then the held slot sync.
+#[cold]
+#[inline(never)]
+fn armed_turn<S: Sim>(c: &mut Core, sim: &mut S) {
+    c.armed &= !armed::TURN;
+    #[cfg(test)]
+    if let Some((yaw, pitch)) = c.forced_look.take() {
+        if !c.forced_aim || (c.aimed && !c.gate_tick) {
+            // A forced aim lands where the turn would (below), skipping the rotation.
+            c.forced_aim = false;
+            c.turned = yaw != c.pose.yaw || pitch != c.pose.pitch;
+            c.pose.yaw = yaw;
+            c.pose.pitch = pitch;
+            c.aimed = false;
+        } else {
+            // No turn on this tick: the forced aim waits for the next turn.
+            c.force_look((yaw, pitch));
+        }
+    }
+    if c.gate_tick {
+        c.gate_tick = false;
+        held_look(c);
+    } else if c.aimed {
+        turn(c, &*sim);
+    }
+    if c.entity_push != c.entity_push_sim {
+        c.entity_push_sim = c.entity_push;
+        sim.set_entity_push(c.entity_push);
+    }
+    // ClientPlayerInteractionManager.tick (syncSelectedSlot) runs before the key processing:
+    // a held slot the server changed is echoed before any click.
+    if c.held_slot != c.sent_slot {
+        c.sent_slot = c.held_slot;
+        c.out.push(Outbound::HeldSlot(i16::from(c.sent_slot)));
+    }
+    c.slot_from_server = false;
+}
+
+/// `ClientPlayerEntity.tickMovement`'s flight toggle ([`armed::FLYING`]): told to the server
+/// before the move.
+#[cold]
+#[inline(never)]
+fn armed_flying<S: Sim>(c: &mut Core, sim: &mut S) {
+    c.armed &= !armed::FLYING;
+    if let Some(f) = c.want_flying.take() {
+        let first = c.out.len();
+        sim.set_flying(f, &mut c.out);
+        if c.out.len() > first {
+            c.pose.flying = f;
+        } else if f && !c.pose.flying {
+            log::debug!(
+                "[{}] t{} set_flying(true) refused: flight not allowed",
+                c.opts.name,
+                c.tick
+            );
+        }
+    }
 }
 
 /// A tick that holds the look: the level-load gate tick (an aim set on it turns from the next

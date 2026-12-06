@@ -67,6 +67,7 @@ impl TickContext<'_> {
         }
         // `selectedSlot` changed on the client; the slot sync sends it
         c.held_slot = c.inv.selected();
+        c.armed |= super::armed::SLOT;
         Ok(())
     }
 

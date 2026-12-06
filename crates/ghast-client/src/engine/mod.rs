@@ -99,6 +99,36 @@ pub(crate) struct CoreOptions {
     pub gui_releases_keys: bool,
 }
 
+/// [`Core::armed`] bits: rare per-tick work, armed where it is asked for, so the plain tick
+/// tests one byte per group instead of each condition.
+pub(super) mod armed {
+    /// `Core::gate_tick`: this tick sent `player_loaded` (held look).
+    pub(crate) const GATE: u8 = 1;
+    /// `Core::entity_push` may differ from the sim's switch.
+    pub(crate) const PUSH: u8 = 2;
+    /// `Core::want_flying` may be set.
+    pub(crate) const FLYING: u8 = 4;
+    /// Test hook: `Core::forced_look` may be set (only test builds set it).
+    pub(crate) const FORCED: u8 = 8;
+    /// `Core::held_slot` may differ from `Core::sent_slot`, or `Core::slot_from_server` may be
+    /// set (the slot sync after the turn).
+    pub(crate) const SLOT: u8 = 16;
+    /// The bits handled at the turn and the slot sync (`armed_turn`).
+    pub(crate) const TURN: u8 = GATE | PUSH | FORCED | SLOT;
+}
+
+/// 1.21.4+ level loading as the tick sees it (`LevelLoadTracker`, `player_loaded`): one
+/// compare per test instead of the capability and the flag.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum LevelGate {
+    /// The version has no level-load gate ([`Capabilities::player_loaded_gate`] off).
+    Off,
+    /// `player_loaded` was not sent yet for the current level.
+    Waiting,
+    /// `player_loaded` was sent for the current level.
+    Loaded,
+}
+
 /// Client state shared by the connection and the behaviour context.
 #[derive(Debug)]
 pub(crate) struct Core {
@@ -176,8 +206,8 @@ pub(crate) struct Core {
     swings: u64,
     /// 1.21.4+ level loading: the server said the level's chunks are coming (game event 13).
     level_load_started: bool,
-    /// 1.21.4+: `player_loaded` was sent for the current level.
-    client_loaded: bool,
+    /// 1.21.4+: whether `player_loaded` was sent for the current level.
+    level: LevelGate,
     /// 1.19.3+ signed chat: a chat session is ready to be announced (`setKeyPair`).
     chat_session_due: bool,
     /// 1.21.4+: this tick sent `player_loaded` (no mouse turn on it).
@@ -208,6 +238,10 @@ pub(crate) struct Core {
     /// `dead`; [`Core::update_rare`]): the one flag the tick tests for all three, so a living
     /// bot that does none of them pays one branch where it would test each.
     rare: bool,
+    /// Rare per-tick work armed where it is asked for ([`armed`] bits; a bit may stay set after
+    /// its work is gone, its handler checks again): the plain tick tests one byte for all of it
+    /// instead of each condition.
+    armed: u8,
     /// The keys held in the first movement step of the own inventory screen opened last
     /// ([`Capabilities::own_inventory_passes_keys`]; still released until let go once).
     screen_keys: Option<Controls>,
@@ -275,6 +309,7 @@ impl Core {
         let inv = ghast_inventory::Inventory::new(opts.inventory)
             .expect("the version's feature enables its ghast-inventory feature");
         let entity_push = opts.entity_push;
+        let gate = opts.caps.player_loaded_gate;
         Core {
             opts,
             tick: 0,
@@ -331,7 +366,11 @@ impl Core {
             held_turns: 0,
             swings: 0,
             level_load_started: false,
-            client_loaded: false,
+            level: if gate {
+                LevelGate::Waiting
+            } else {
+                LevelGate::Off
+            },
             chat_session_due: false,
             gate_tick: false,
             #[cfg(test)]
@@ -346,6 +385,7 @@ impl Core {
             sleeping: None,
             sleep_ticks: 0,
             rare: false,
+            armed: 0,
             screen_keys: None,
             dialogs_pending: Vec::new(),
             dialogs: Vec::new(),
@@ -390,7 +430,9 @@ impl Core {
         self.last_hurt = None;
         // A new level waits for its chunks again (1.21.4+ LevelLoadTracker).
         self.level_load_started = false;
-        self.client_loaded = false;
+        if self.level == LevelGate::Loaded {
+            self.level = LevelGate::Waiting;
+        }
         self.load_wait = 0;
         self.near_loaded = 0;
         log::debug!(
@@ -420,6 +462,37 @@ impl Core {
         let cx = (self.pose.pos.x.floor() as i64 >> 4) as i32;
         let cz = (self.pose.pos.z.floor() as i64 >> 4) as i32;
         (-1..=1).all(|dx| (-1..=1).all(|dz| world.is_column_loaded(cx + dx, cz + dz)))
+    }
+}
+
+#[cfg(test)]
+impl Core {
+    /// Test hook: this tick's look without a rotation step ([`Core::forced_look`]).
+    pub(crate) fn force_look(&mut self, look: (f32, f32)) {
+        self.forced_look = Some(look);
+        self.armed |= armed::FORCED;
+    }
+
+    /// Test hook: whether `player_loaded` was sent for the current level (the modern engine
+    /// replays, `tests/modern.rs`).
+    #[cfg(all(
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
+    pub(crate) fn client_loaded(&self) -> bool {
+        self.level == LevelGate::Loaded
+    }
+
+    /// Test hook: the level counts as loaded (1.21.4+; no effect without the gate). Its
+    /// callers (`tests/cooldowns.rs`, `tests/sleep.rs`, the modern replays) all need the three
+    /// legacy versions.
+    #[cfg(all(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+    pub(crate) fn test_set_loaded(&mut self) {
+        if self.level != LevelGate::Off {
+            self.level = LevelGate::Loaded;
+        }
     }
 }
 

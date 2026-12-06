@@ -900,7 +900,7 @@ fn facing(v: GameVersion, look: (f32, f32), t0: Instant) -> Engine<Box<dyn Sim>>
     tick(&mut e, t0, |_| {});
     let s = e.core.pose.pos;
     put(&mut e, 50, Kind::Player, Vec3::new(s.x - 2.5, s.y, s.z));
-    e.core.forced_look = Some(look);
+    e.core.force_look(look);
     for _ in 0..4 {
         tick(&mut e, t0, |_| {});
     }
@@ -1087,7 +1087,7 @@ fn queued_presses_share_one_pick_and_the_miss_delay() {
         }
         // Looking at the sky: one swing per tick however many presses, the delay ends with
         // the tick (the button is up).
-        e.core.forced_look = Some((90.0, -60.0));
+        e.core.force_look((90.0, -60.0));
         tick(&mut e, t0, |_| {});
         for _ in 0..2 {
             let out = press_tick(&mut e, t0, 3, |_| {});

@@ -422,7 +422,8 @@ fn replay_file(path: &std::path::Path, metadata: bool) -> (usize, usize, Vec<Str
                 sneak: has("sneak"),
                 sprint: has("sprint"),
             });
-            e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+            e.core
+                .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
             e.note_inbound(t0);
             e.tick(&mut b, t0);
             let out = std::mem::take(e.outbound());

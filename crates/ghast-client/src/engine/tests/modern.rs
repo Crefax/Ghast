@@ -361,7 +361,7 @@ fn elytra_matches_the_oracle() {
         e.core.pose.yaw = p.yaw;
         e.core.pose.pitch = p.pitch;
         e.core.level_load_started = true;
-        e.core.client_loaded = true;
+        e.core.test_set_loaded();
         e.core.ready = true;
         e.outbound().clear();
         let t0 = Instant::now();
@@ -441,7 +441,8 @@ fn elytra_matches_the_oracle() {
                 },
                 has("use"),
             );
-            e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+            e.core
+                .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
             e.note_inbound(t0);
             let sent_look = (e.core.sent.yaw, e.core.sent.pitch);
             e.tick(&mut b, t0);
@@ -849,7 +850,7 @@ fn riptide_matches_the_oracle() {
         e.core.pose.yaw = p.yaw;
         e.core.pose.pitch = p.pitch;
         e.core.level_load_started = true;
-        e.core.client_loaded = true;
+        e.core.test_set_loaded();
         e.core.ready = true;
         e.outbound().clear();
         let t0 = Instant::now();
@@ -937,7 +938,8 @@ fn riptide_matches_the_oracle() {
                 },
                 has("use"),
             );
-            e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+            e.core
+                .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
             e.note_inbound(t0);
             let sent_look = (e.core.sent.yaw, e.core.sent.pitch);
             e.tick(&mut b, t0);
@@ -1882,7 +1884,7 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
             e.core.pose.yaw = p.yaw;
             e.core.pose.pitch = p.pitch;
             e.core.level_load_started = true;
-            e.core.client_loaded = true;
+            e.core.test_set_loaded();
             e.core.ready = true;
             e.outbound().clear();
             let t0 = Instant::now();
@@ -2214,7 +2216,8 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                     sneak: has("sneak"),
                     sprint: has("sprint"),
                 });
-                e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+                e.core
+                    .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
                 e.note_inbound(t0);
                 e.tick(&mut b, t0);
                 let out = std::mem::take(e.outbound());
@@ -2653,8 +2656,9 @@ fn joins_match_the_oracle() {
                 }
                 e.core.test_gate = Some((compiled, timed_out));
                 // The oracle's mouse: the input look, from the tick after the gate on.
-                if e.core.client_loaded {
-                    e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+                if e.core.client_loaded() {
+                    e.core
+                        .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
                 }
                 e.note_inbound(t0);
                 e.tick(&mut b, t0);
@@ -2665,7 +2669,7 @@ fn joins_match_the_oracle() {
                 .collect();
             assert_eq!(got, want, "{name} tick {k}");
             assert_eq!(
-                e.core.client_loaded,
+                e.core.client_loaded(),
                 rec["client_loaded"].as_bool().unwrap(),
                 "{name} tick {k}"
             );
@@ -3233,7 +3237,7 @@ pub(super) fn pistons_replay(path: &std::path::Path, tracking: bool) -> (usize, 
         e.core.pose.yaw = p.yaw;
         e.core.pose.pitch = p.pitch;
         e.core.level_load_started = true;
-        e.core.client_loaded = true;
+        e.core.test_set_loaded();
         e.core.ready = true;
         e.outbound().clear();
         let watch: Vec<i32> = setup["ext"]["pistons"]["watch"]
@@ -3309,7 +3313,8 @@ pub(super) fn pistons_replay(path: &std::path::Path, tracking: bool) -> (usize, 
                 sneak: has("sneak"),
                 sprint: has("sprint"),
             });
-            e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+            e.core
+                .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
             e.note_inbound(t0);
             e.tick(&mut b, t0);
             if e.sim.piston_uncertain() {

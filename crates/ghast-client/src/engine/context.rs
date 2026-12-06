@@ -35,7 +35,7 @@ impl std::fmt::Debug for TickContext<'_> {
 impl TickContext<'_> {
     /// Test hook: this tick's look without a rotation step.
     pub(crate) fn test_force_look(&mut self, yaw: f32, pitch: f32) {
-        self.core.forced_look = Some((yaw, pitch));
+        self.core.force_look((yaw, pitch));
     }
 
     /// Test hook: the rotation controller (to predict a step).

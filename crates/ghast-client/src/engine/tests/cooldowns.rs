@@ -165,7 +165,7 @@ fn group_cooldowns_26_1() {
     use ghast_protocol::v26_1::play::clientbound::id;
     let mut e = engine(GameVersion::V26_1);
     join(&mut e);
-    e.core.client_loaded = true;
+    e.core.test_set_loaded();
     e.core.ready = true;
     let v = ghast_inventory::Version::V26_1;
     let pearl = ghast_inventory::modern::item_id(v, "ender_pearl").unwrap();

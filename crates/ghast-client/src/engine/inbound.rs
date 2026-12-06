@@ -270,6 +270,7 @@ fn sleep_tick(c: &mut Core, change: Option<Option<ghast_protocol::BlockPos>>) {
         // The sleep screen holds the mouse: the tick's look step takes the held-look path
         // (`tick::held_look`), so the plain tick tests no sleep flag there.
         c.gate_tick = true;
+        c.armed |= armed::GATE;
     }
 }
 
@@ -544,6 +545,7 @@ impl<S: Sim> Engine<S> {
                     }
                     c.held_slot = s as u8;
                     c.slot_from_server = true;
+                    c.armed |= armed::SLOT;
                 }
             }
             Inbound::GameState { reason, value } => match reason {

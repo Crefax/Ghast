@@ -292,7 +292,8 @@ fn replay<F: Fixture>(path: &str) -> (usize, usize, Vec<String>) {
             let asleep = sleep["sleeping"].as_bool().unwrap();
             // The sleep screen holds the mouse: the case's look applies only while awake.
             if !asleep {
-                e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+                e.core
+                    .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
             }
             e.note_inbound(t0);
             e.tick(&mut b, t0);
@@ -659,7 +660,7 @@ macro_rules! modern_fixture {
                 e.core.pose.yaw = p.yaw;
                 e.core.pose.pitch = p.pitch;
                 e.core.level_load_started = true;
-                e.core.client_loaded = true;
+                e.core.test_set_loaded();
             }
             fn packet(ev: &Value) -> RawPacket {
                 use ghast_protocol::$proto::play::clientbound as cb;

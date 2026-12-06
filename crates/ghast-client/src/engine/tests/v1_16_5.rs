@@ -1237,7 +1237,8 @@ pub(super) fn replay_file_with(
                 },
                 has("use"),
             );
-            e.core.forced_look = Some((f32v(&input["yaw"]), f32v(&input["pitch"])));
+            e.core
+                .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
             e.note_inbound(t0);
             e.tick(&mut b, t0);
             // A tick the engine flags (`piston_uncertain`) is outside the model: the case ends.
