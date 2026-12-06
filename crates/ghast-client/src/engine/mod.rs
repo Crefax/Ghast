@@ -97,6 +97,9 @@ pub(crate) struct CoreOptions {
     pub turn_rate: (f64, f64),
     /// A screen releases the movement keys (vanilla; [`crate::Client::gui_releases_keys`]).
     pub gui_releases_keys: bool,
+    /// 1.8.9's terrain screen sends its keep-alives (vanilla; off is the opt-out of
+    /// [`crate::Client::terrain_screen_keep_alive`]).
+    pub terrain_screen_keep_alive: bool,
 }
 
 /// [`Core::armed`] bits: rare per-tick work, armed where it is asked for, so the plain tick

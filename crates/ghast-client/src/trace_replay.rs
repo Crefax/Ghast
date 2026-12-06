@@ -1141,6 +1141,7 @@ fn opts(sensitivity: f32) -> CoreOptions {
             crate::rotation::Rotation::MAX_PITCH_PER_TICK,
         ),
         gui_releases_keys: true,
+        terrain_screen_keep_alive: true,
     }
 }
 

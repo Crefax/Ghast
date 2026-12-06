@@ -114,6 +114,7 @@ pub struct Client {
     entity_push: bool,
     turn_rate: (f64, f64),
     gui_releases_keys: bool,
+    terrain_screen_keep_alive: bool,
     world_config: Option<ghast_world::WorldConfig>,
     shared_chunks: Option<ghast_world::SharedChunks>,
     accept_required_packs: bool,
@@ -151,6 +152,7 @@ impl Client {
                 crate::rotation::Rotation::MAX_PITCH_PER_TICK,
             ),
             gui_releases_keys: true,
+            terrain_screen_keep_alive: true,
             world_config: None,
             shared_chunks: None,
             accept_required_packs: true,
@@ -341,6 +343,18 @@ impl Client {
     #[must_use]
     pub fn hold_turn_on_action(mut self, on: bool) -> Self {
         self.hold_turn_on_action = on;
+        self
+    }
+
+    /// 1.8.9's terrain-screen keep-alive (default on, like vanilla): while the client waits
+    /// for its first position after a join or a dimension change, vanilla's
+    /// `DownloadingTerrainScreen` sends a keep-alive with id 0 on every 20th tick (only when
+    /// the position takes 20 ticks or more). Grim 2.3.73 flags each one as BadPacketsO, as it
+    /// does for the vanilla client. Off: never sent (not vanilla; the behaviour up to 0.5.7).
+    /// No effect on 1.12.2 and later, whose loading screens send none.
+    #[must_use]
+    pub fn terrain_screen_keep_alive(mut self, on: bool) -> Self {
+        self.terrain_screen_keep_alive = on;
         self
     }
 
@@ -638,6 +652,7 @@ where
         entity_push: client.entity_push,
         turn_rate: client.turn_rate,
         gui_releases_keys: client.gui_releases_keys,
+        terrain_screen_keep_alive: client.terrain_screen_keep_alive,
     };
     let mut play = Play::<V, _, _> {
         rd,

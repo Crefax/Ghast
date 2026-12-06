@@ -78,6 +78,7 @@ fn opts(caps_version: GameVersion) -> CoreOptions {
             crate::rotation::Rotation::MAX_PITCH_PER_TICK,
         ),
         gui_releases_keys: true,
+        terrain_screen_keep_alive: true,
         inventory: match caps_version {
             GameVersion::V1_8_9 => ghast_inventory::Version::V1_8,
             GameVersion::V1_12_2 => ghast_inventory::Version::V1_12,

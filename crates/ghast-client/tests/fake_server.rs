@@ -967,8 +967,9 @@ both!(read_timeout, read_timeout);
 
 /// The server holds the first position for 45 ticks after the join: 1.8.9's terrain screen
 /// sends a keep-alive with id 0 on its 20th and 40th tick (none after the position); 1.12.2
-/// and 1.16.5 send none.
-async fn terrain_screen_keep_alive<V: Fake>(v: GameVersion) {
+/// and 1.16.5 send none. Switched off (`Client::terrain_screen_keep_alive(false)`), none on
+/// any version.
+async fn terrain_screen_keep_alive_with<V: Fake>(v: GameVersion, on: bool) {
     let (l, addr) = listen().await;
     let server = async {
         let mut c = accept(&l).await;
@@ -988,16 +989,28 @@ async fn terrain_screen_keep_alive<V: Fake>(v: GameVersion) {
         collect::<V>(&mut c, Duration::from_millis(45 * 50), &mut kas).await;
         c.send(&V::position(8.5, 64.0, 8.5, 1)).await;
         collect::<V>(&mut c, Duration::from_millis(1500), &mut kas).await;
-        assert_eq!(kas, if V::PROTOCOL == 47 { &[0, 0][..] } else { &[] });
+        let expected: &[i64] = if V::PROTOCOL == 47 && on {
+            &[0, 0]
+        } else {
+            &[]
+        };
+        assert_eq!(kas, expected);
     };
-    let cl = client(addr, v, "Tester");
+    let cl = client(addr, v, "Tester").terrain_screen_keep_alive(on);
     let mut idle = Idle;
     tokio::select! {
         end = cl.run(&mut idle) => panic!("session ended early: {end:?}"),
         () = server => {}
     }
 }
+async fn terrain_screen_keep_alive<V: Fake>(v: GameVersion) {
+    terrain_screen_keep_alive_with::<V>(v, true).await;
+}
 both!(terrain_screen_keep_alive, terrain_screen_keep_alive);
+async fn terrain_screen_keep_alive_off<V: Fake>(v: GameVersion) {
+    terrain_screen_keep_alive_with::<V>(v, false).await;
+}
+both!(terrain_screen_keep_alive_off, terrain_screen_keep_alive_off);
 
 /// Counts behaviour ticks; sends a chat line on tick 5 and quits on tick 60.
 struct Counter {

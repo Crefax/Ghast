@@ -25,6 +25,7 @@ pub(super) fn opts(version: GameVersion) -> CoreOptions {
             crate::rotation::Rotation::MAX_PITCH_PER_TICK,
         ),
         gui_releases_keys: true,
+        terrain_screen_keep_alive: true,
         inventory: match version.instance() {
             GameVersion::V1_8_9 => ghast_inventory::Version::V1_8,
             GameVersion::V1_12_2 => ghast_inventory::Version::V1_12,
@@ -525,6 +526,17 @@ fn terrain_screen_keep_alives() {
 
     let mut e = engine(GameVersion::V1_12_2);
     e.handle(Inbound::JoinGame(joined()));
+    e.outbound().clear();
+    assert_eq!(run(&mut e, 45), NONE);
+
+    // Switched off (`Client::terrain_screen_keep_alive(false)`): never sent.
+    let mut e = engine(GameVersion::V1_8_9);
+    e.core.opts.terrain_screen_keep_alive = false;
+    e.handle(Inbound::JoinGame(joined()));
+    e.outbound().clear();
+    assert_eq!(run(&mut e, 45), NONE);
+    e.handle(teleport());
+    e.handle(respawn("-1"));
     e.outbound().clear();
     assert_eq!(run(&mut e, 45), NONE);
 }

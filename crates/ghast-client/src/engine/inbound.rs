@@ -312,7 +312,7 @@ impl<S: Sim> Engine<S> {
                 c.health = Health::default();
                 c.abilities = Abilities::default();
                 c.reset_player("join game");
-                if c.opts.caps.terrain_screen_keep_alive {
+                if c.opts.caps.terrain_screen_keep_alive && c.opts.terrain_screen_keep_alive {
                     c.terrain_screen = Some(0);
                 }
                 sim.reset_player();
@@ -345,7 +345,7 @@ impl<S: Sim> Engine<S> {
                 if dimension != c.dimension {
                     c.dimension = dimension;
                     // 1.8.9 onPlayerRespawn: a new world opens the terrain screen again.
-                    if c.opts.caps.terrain_screen_keep_alive {
+                    if c.opts.caps.terrain_screen_keep_alive && c.opts.terrain_screen_keep_alive {
                         c.terrain_screen = Some(0);
                     }
                 }

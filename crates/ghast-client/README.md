@@ -92,7 +92,7 @@ well). Nothing is sent before the first position packet, except 1.8.9's terrain-
 keep-alive: while the client waits for its first position after a join or a dimension change,
 vanilla's `DownloadingTerrainScreen` sends a keep-alive with id 0 on every 20th tick, and so
 does ghast (only when the position takes 20 ticks or more; 1.12.2 and later send none; see
-Grim case (13)).
+Grim case (13); `Client::terrain_screen_keep_alive(false)` turns it off).
 
 The tick schedule is a tokio interval with `MissedTickBehavior::Skip`: after a stall the
 missed ticks are skipped, never caught up (a burst of movement packets trips timer checks).
@@ -1200,7 +1200,9 @@ never sent. Grim 2.3.73 flags each one as BadPacketsO (`id=0`): in the lab, with
 stream held for 2.3 s after the join by a local relay, the client sent two (ticks 20 and 40
 after the join) and Grim flagged BadPacketsO x1, x2 (the default punishments alert only after
 20 BadPackets violations in 5 minutes). A server that sends the position within a second
-never sees it. ghast keeps the vanilla behaviour.
+never sees it. ghast keeps the vanilla behaviour by default;
+`Client::terrain_screen_keep_alive(false)` never sends these keep-alives (not vanilla; the same
+relay run then had 0 flags).
 
 ## Recording (`Client::record(path)`, every version)
 
