@@ -26,10 +26,15 @@ types per protocol version, framing, compression, encryption, NBT. No game logic
 
 ## Using it (client side)
 
-```rust,ignore
+```rust,no_run
 use ghast_protocol::{FramedReader, FramedWriter, PacketFilter, PacketSet};
 use ghast_protocol::v1_8::{self, play::clientbound::{self as cb, ClientboundPlayPacket}};
 
+# async fn run(
+#     tcp: tokio::net::TcpStream,
+#     threshold: i32,
+#     secret: [u8; 16],
+# ) -> Result<(), Box<dyn std::error::Error>> {
 let (rd, wr) = tcp.into_split();
 let mut reader = FramedReader::new(rd);
 let mut writer = FramedWriter::new(wr);
@@ -54,6 +59,7 @@ while let Some(raw) = reader.read_packet().await? {
 // One tick: queue the actions and the movement packet, then write them in one syscall.
 writer.queue(&v1_8::play::serverbound::KeepAlive { keep_alive_id: 1 })?;
 writer.flush().await?;
+# Ok(()) }
 ```
 
 Since 1.20.2 (here: `v26_1`) a configuration state sits between login and play: after

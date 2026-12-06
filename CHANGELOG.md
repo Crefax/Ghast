@@ -15,6 +15,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `ghast-data` `lookup` (block, item, food, entity and dig facts per version), `ghast-pathfinder`
   `grid_path` (plan and simulate a route through an ASCII maze) and `ghast-client` `walk_square`
   (the low-level `Client` with a hand-written `Behavior`). Listed in each crate's README.
+- The Rust code blocks of the crate READMEs run as doctests (`cargo test --doc`; ghast-auth,
+  -client, -data, -entity, -ext, -inventory, -pathfinder, -physics, -protocol, -world). Fixed
+  the blocks that did not compile: the ghast-inventory example (`?` outside a function), the
+  ghast-physics `BlockView` listing and crosshair-pick sketch (missing names), and the
+  ghast-protocol client-side walkthrough (was `ignore`, now a checked `no_run`).
 
 ## 0.5.8 — 2026-12-06
 

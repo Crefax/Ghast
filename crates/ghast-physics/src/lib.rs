@@ -103,3 +103,8 @@ pub trait Ruleset {
         Self::tick_with(player, input, world, &Self::Options::default(), out);
     }
 }
+
+/// The README's Rust code blocks, checked by `cargo test --doc` (they use 1.8 and 26.1).
+#[cfg(all(doctest, feature = "v1_8", feature = "v26_1"))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

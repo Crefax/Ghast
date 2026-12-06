@@ -55,3 +55,8 @@ pub mod microsoft;
 mod secret;
 
 pub use secret::SecretString;
+
+/// The README's Rust code blocks, checked by `cargo test --doc`.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

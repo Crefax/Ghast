@@ -78,3 +78,8 @@ pub use common::{
     FluidKind, FoodInfo, ItemInfo, NeighbourShape, PhysicsFlags, SelectionShape, ShapeDependency,
     VanillaEntitySize, WorldCoord, WorldCoords, break_time,
 };
+
+/// The README's Rust code blocks, checked by `cargo test --doc` (they use 1.8 and 1.16.5).
+#[cfg(all(doctest, feature = "v1_8", feature = "v1_16_5"))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

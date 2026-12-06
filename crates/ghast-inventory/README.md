@@ -10,6 +10,7 @@ sync: packets in, packets out; no I/O, no clock.
 ```rust
 use ghast_inventory::{Click, Inventory, Outgoing, Version};
 
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
 let mut inv = Inventory::new(Version::V1_8)?; // Err when the `v1_8` feature is off
 // inbound, on arrival: Some(..) is a confirm answer to write at once
 // if let Some(out) = inv.apply_v1_8(&packet) { writer.queue(&out.to_v1_8())?; }
@@ -20,6 +21,7 @@ match inv.click(Click::QuickMove { slot: 36, right: false }) {
     Ok(out) => { /* write out.to_v1_8() before this tick's movement packet */ }
     Err(e) => { /* Pending, Resyncing, SameTick, NoScreen, InvalidSlot, Unpredictable, ... */ }
 }
+# Ok(()) }
 ```
 
 ## Model

@@ -176,3 +176,8 @@ mod from_game_tests {
         );
     }
 }
+
+/// The README's Rust code blocks, checked by `cargo test --doc` (they use 1.8).
+#[cfg(all(doctest, feature = "v1_8"))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

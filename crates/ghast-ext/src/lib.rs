@@ -94,3 +94,8 @@ pub use ghast_pathfinder as pathfinder;
 pub use items::{Container, ItemMatch, item_id, item_name};
 pub use look::yaw_pitch;
 pub use ride::Ride;
+
+/// The README's Rust code blocks, checked by `cargo test --doc` (they use the path finder).
+#[cfg(all(doctest, feature = "pathfinder"))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

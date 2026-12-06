@@ -94,3 +94,8 @@ pub use packet::{
 };
 pub use types::BlockPos;
 pub use versions::ProtocolVersion;
+
+/// The README's Rust code blocks, checked by `cargo test --doc` (they use 1.8 and `tokio`).
+#[cfg(all(doctest, feature = "v1_8", feature = "tokio"))]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

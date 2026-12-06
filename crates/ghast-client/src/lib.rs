@@ -155,3 +155,8 @@ pub mod connect {
     };
     pub use ghast_auth::socks5::Socks5Proxy;
 }
+
+/// The README's Rust code blocks, checked by `cargo test --doc`.
+#[cfg(doctest)]
+#[doc = include_str!("../README.md")]
+pub struct ReadmeDoctests;

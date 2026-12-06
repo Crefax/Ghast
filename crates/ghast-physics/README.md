@@ -64,6 +64,7 @@ same code path.
 ### The world: `BlockView`
 
 ```rust
+# use ghast_physics::WorldBorder;
 pub trait BlockView {
     type State: Copy;                                    // v1_8::BlockState for 1.8
     fn block(&self, x: i32, y: i32, z: i32) -> Self::State; // only called for valid positions
@@ -356,6 +357,16 @@ version modules add the eye, look vector, ranges and per-state shapes (`ghast-da
 
 ```rust
 use ghast_physics::pick::{Target, v26_1};
+# use ghast_physics::pick::PickEntity;
+# let world = ghast_physics::modern::memory_world_26_1();
+# let (feet, old_feet, eye_height) = ([0.5, 64.0, 0.5], [0.5, 64.0, 0.5], 1.62_f32);
+# let (yaw, pitch) = (0.0_f32, 30.0_f32);
+# let player_bb = ghast_data::Aabb {
+#     min_x: 0.2, min_y: 64.0, min_z: 0.2, max_x: 0.8, max_y: 65.8, max_z: 0.8,
+# };
+# let (block_range, entity_range) = (4.5, 3.0);
+# let held_block = None;
+# let entities: Vec<PickEntity> = Vec::new();
 
 let eye = v26_1::eye_position(feet, old_feet, eye_height);
 let view = v26_1::view_vector(yaw, pitch);
