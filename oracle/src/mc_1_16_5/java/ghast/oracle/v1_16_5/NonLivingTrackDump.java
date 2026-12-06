@@ -115,6 +115,95 @@ final class NonLivingTrackDump {
         for (int k = 0; k < (cases + 2) / 3; k++) {
             pickupCase(seed, k, ticks, sink);
         }
+        // Then one case of falling blocks spawned on their own block (ownBlockCase).
+        ownBlockCase(seed, ticks, sink);
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // falling blocks on their own block
+
+    /*
+     * FallingBlockEntity.tick on the client: on its first tick (timeFalling 0, never synced) a falling block
+     * whose cell holds its own block removes that block from the client world (World.removeBlock) and then
+     * moves (no collision with the cell any more); on another block it stays inside it. Falling sand, gravel
+     * and an anvil are spawned on sand / gravel / anvil cells (a pillar, a floating block, a floor cell), a
+     * falling gravel on sand (no removal), and later a falling sand on a cell its predecessor already
+     * cleared. Tick lines add "cells": the client's block state id (Block.getRawIdFromState) at each listed
+     * cell, before the tick.
+     */
+    private static void ownBlockCase(long seed, int ticks, Consumer<String> sink) {
+        Rng rng = new Rng(seed * 0x2545F4914F6CDD1DL + 0x6f776e62L);
+        Scenario sc = new Scenario("nonliving_falling_own_block");
+        sc.outside = Scenario.Outside.AIR;
+        sc.gameMode = Scenario.GameMode.SPECTATOR;
+        sc.flying = true;
+        sc.spawn(0.5, 300, 0.5, 0, 0);
+        for (int t = 0; t < ticks; t++) {
+            sc.ticks.add(new Scenario.Tick(0, 0, 0, List.of()));
+        }
+        int k = 2 + sc.ticks.size() / 12;
+        sc.fill(-16 * k, 63, -16 * k, 16 * k + 15, 63, 16 * k + 15, States.id("stone"), 0);
+        int sand = Block.getRawIdFromState(Blocks.SAND.getDefaultState());
+        int gravel = Block.getRawIdFromState(Blocks.GRAVEL.getDefaultState());
+        int anvil = Block.getRawIdFromState(Blocks.ANVIL.getDefaultState());
+        sc.fill(3, 64, 3, 3, 66, 3, sand, 0);
+        sc.fill(-3, 63, -3, -3, 63, -3, gravel, 0);
+        sc.fill(0, 70, 5, 0, 70, 5, sand, 0);
+        sc.fill(5, 64, -2, 5, 64, -2, anvil, 0);
+        sc.fill(-5, 64, 4, -5, 64, 4, sand, 0);
+        Harness.Run run = new Harness.Run(sc);
+        Case c = new Case(rng, run, DROPS);
+        c.cells = List.of(new net.minecraft.util.math.BlockPos(3, 64, 3), new net.minecraft.util.math.BlockPos(3, 65, 3),
+                new net.minecraft.util.math.BlockPos(3, 66, 3), new net.minecraft.util.math.BlockPos(-3, 63, -3),
+                new net.minecraft.util.math.BlockPos(0, 70, 5), new net.minecraft.util.math.BlockPos(5, 64, -2),
+                new net.minecraft.util.math.BlockPos(-5, 64, 4));
+        String h = Recorder.header(sc, run, Main.VERSION);
+        Json extra = new Json().beginObject().field("case", 0).field("seed", seed)
+                .field("player_id", Harness.PLAYER_ENTITY_ID).field("own_block", true).endObject();
+        sink.accept(h.substring(0, h.length() - 1) + ",\"tracking\":" + extra + "}");
+        try {
+            for (int t = 0; t < ticks; t++) {
+                c.packets.clear();
+                if (t == 0) {
+                    fallingAt(c, 100, 3.5, 64, 3.5, sand);
+                    fallingAt(c, 101, 3.5, 66, 3.5, sand);
+                    fallingAt(c, 102, -2.5, 63, -2.5, gravel);
+                    fallingAt(c, 103, 0.5, 70, 5.5, sand);
+                    fallingAt(c, 104, 5.5, 64, -1.5, anvil);
+                    fallingAt(c, 105, -4.5, 64, 4.5, gravel);
+                } else if (t == 12) {
+                    fallingAt(c, 106, 3.5, 64, 3.5, sand);
+                }
+                sink.accept(record(c, t));
+                run.step(sc.ticks.get(t));
+            }
+        } finally {
+            Harness.releaseKeys();
+        }
+    }
+
+    /** A falling block of state {@code data} spawned at rest at a position (spawn_entity, no motion). */
+    private static void fallingAt(Case c, int id, double x, double y, double z, int data) {
+        EntityType<?> type = EntityType.FALLING_BLOCK;
+        UUID uuid = new UUID(0x66616c6cL, id);
+        send(c, "spawn_entity", EntitySpawnS2CPacket::new, b -> {
+            b.writeVarInt(id);
+            b.writeUuid(uuid);
+            b.writeVarInt(Registry.ENTITY_TYPE.getRawId(type));
+            b.writeDouble(x);
+            b.writeDouble(y);
+            b.writeDouble(z);
+            b.writeByte(0);
+            b.writeByte(0);
+            b.writeInt(data);
+            b.writeShort(0);
+            b.writeShort(0);
+            b.writeShort(0);
+        });
+        Entity e = c.run.world.getEntityById(id);
+        if (e != null) {
+            Reflect.set(Entity.class, e, "random", new Random(id));
+        }
     }
 
     static final class Case {
@@ -128,6 +217,8 @@ final class NonLivingTrackDump {
         boolean pickup;
         /** Removals the server sends on the next tick (a pickup's discard seen a tick later). */
         final List<Integer> later = new ArrayList<>();
+        /** Cells whose client block state the tick lines list ({@code cells}; empty: none). */
+        List<net.minecraft.util.math.BlockPos> cells = List.of();
 
         Case(Rng rng, Harness.Run run, String[] pool) {
             this.rng = rng;
@@ -973,6 +1064,13 @@ final class NonLivingTrackDump {
             j.endObject();
         }
         j.endArray();
+        if (!c.cells.isEmpty()) {
+            j.key("cells").beginArray();
+            for (net.minecraft.util.math.BlockPos p : c.cells) {
+                j.value(Block.getRawIdFromState(c.run.world.getBlockState(p)));
+            }
+            j.endArray();
+        }
         if (c.orbs) {
             // Our player (it must stay where it stands: nothing pushes it).
             Entity own = c.run.player;

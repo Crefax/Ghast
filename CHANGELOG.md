@@ -32,6 +32,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `team_*` cases in `entities.jsonl.gz` of 26.1, 26.2 and 26.3 (`never`, `pushOwnTeam`,
   `pushOtherTeams`, `always` on the pusher's and the player's side, teams created, updated,
   filled and removed mid-case), the real `set_player_team` bytes through the engine, 0 diffs.
+- Oracle case for 1.16.5 falling blocks spawned on their own block (`nonliving_tracking.jsonl.gz`,
+  `nonliving_falling_own_block`): the falling entities match (0 diffs). Known gap, now
+  measured: the vanilla client also removes that block from its own world on the entity's first
+  tick (`FallingBlockEntity.tick`); ghast-client keeps it until the server's block change.
 - ghast-ext: the helper tests run on every game version (`tests/versions.rs`, 13 scenarios ×
   6 versions) against a version-generic fake server (`tests/fake`; 26.x replays a captured
   vanilla login and configuration): look, chat and commands, dig, place / equip, inventory
