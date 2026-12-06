@@ -11,6 +11,17 @@ keywords = ["minecraft", "chunk", "world", "bot"]
 categories = ["game-development", "data-structures"]
 readme = "README.md"
 documentation = "https://docs.rs/ghast-world"
+# The captured-session fixtures (~1.4 MB) stay in the repository: they and the tests and bench
+# that read them (some also the protocol crate's captures) run only from a checkout.
+exclude = [
+    "/tests/fixtures/",
+    "/tests/data/",
+    "/tests/v26_1.rs",
+    "/tests/v26_2.rs",
+    "/tests/v26_3.rs",
+    "/tests/shared_chunks.rs",
+    "/benches/world_26_1.rs",
+]
 
 [features]
 default = ["v1_8", "v1_12", "v1_16_5", "v26_1", "v26_2", "v26_3", "physics"]

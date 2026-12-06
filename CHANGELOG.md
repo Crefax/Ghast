@@ -37,6 +37,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   (26.1, 26.2, 26.3 added; their Java 25 toolchain is provisioned by Gradle and cached), with a
   60-minute limit per version.
 
+### Changed
+
+- The published `ghast-world` package no longer carries the captured-session test fixtures
+  and the tests / bench that read them: 116 KiB instead of about 1.6 MB compressed. They still
+  run from a checkout.
+
 ### Fixed
 
 - ghast-ext: `reel_in` (and a `cast`) right after the previous rod click sent nothing: the
