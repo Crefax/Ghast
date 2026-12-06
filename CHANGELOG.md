@@ -8,6 +8,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- Examples for the crates that had none, each showing what that crate gives on its own:
+  `ghast-physics` `walk_and_jump` (a player stepped through an in-memory world on 1.8.9 and 26.1),
+  `ghast-data` `lookup` (block, item, food, entity and dig facts per version), `ghast-pathfinder`
+  `grid_path` (plan and simulate a route through an ASCII maze) and `ghast-client` `walk_square`
+  (the low-level `Client` with a hand-written `Behavior`). Listed in each crate's README.
+
 ## 0.5.8 — 2026-12-06
 
 ### Added

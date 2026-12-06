@@ -32,6 +32,11 @@ let end = client.run(&mut Afk).await?; // Kicked / ServerClosed / Quit / Shutdow
 # Ok(()) }
 ```
 
+Example of this crate alone (no `ghast-ext`, no facade): `cargo run -p ghast-client --example
+walk_square -- localhost:25565 1.8.9 Walker` connects with an offline account, walks a square with
+`set_aim` / `set_controls` and prints the client's pose next to the pose the server has
+(`TickContext::sent`) every 10 ticks (needs an offline-mode server, e.g. a local lab).
+
 Examples (facade crate): `cargo run -p ghast --release --example afk -- --host … --port …
 --username … --version 1.8.9|1.12.2|1.16.5 [--proxy socks5h://…] [--minutes N] [--reconnect]`, and
 `--example chat` (stdin lines → chat).

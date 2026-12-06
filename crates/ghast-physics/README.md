@@ -40,6 +40,10 @@ fn step<W: BlockView<State = v1_8::BlockState>>(
 }
 ```
 
+Example: `cargo run -p ghast-physics --example walk_and_jump` builds a small in-memory world (floor,
+slabs, a one-block platform) and sprints a player through it on 1.8.9 and on 26.1, printing every
+tick's position, ground flag and packets (step-up onto the slabs, a jump onto the platform).
+
 Per client tick the caller (ghast-client) does what `MinecraftClient.tick` does:
 
 1. apply inbound packets that arrived since the last tick, in order:

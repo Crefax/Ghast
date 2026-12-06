@@ -30,6 +30,11 @@ assert_eq!(stairs.get(Property::Half), Some("bottom"));
 println!("{stairs}"); // minecraft:oak_stairs[facing=east,half=bottom,shape=straight,waterlogged=false]
 ```
 
+Example: `cargo run -p ghast-data --example lookup` looks up the same facts on 1.8.9, 1.16.5 and
+26.1: collision boxes of slabs, stairs and soul sand, friction and speed factors, a
+neighbour-dependent shape, item stack sizes and durability, foods, oracle-measured entity sizes
+(adult and baby) and the 26.1 break time of stone by hand and with a pickaxe.
+
 ## Design
 
 - Everything is generated into `src/generated/` by `codegen/data` and **committed**; building needs

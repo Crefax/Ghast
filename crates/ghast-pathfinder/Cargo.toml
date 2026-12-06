@@ -62,5 +62,10 @@ required-features = ["v1_8", "v1_12_2", "v1_16_5", "v26_1", "v26_2"]
 name = "validation"
 required-features = ["v1_8", "v1_12_2", "v1_16_5", "v26_1", "v26_2"]
 
+# Plans and simulates a path through an ASCII maze on 1.8.9 and 26.1.
+[[example]]
+name = "grid_path"
+required-features = ["v1_8", "v26_1"]
+
 [package.metadata.docs.rs]
 all-features = true

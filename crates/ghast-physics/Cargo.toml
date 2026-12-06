@@ -41,5 +41,10 @@ criterion = { workspace = true }
 name = "tick"
 harness = false
 
+# Steps a player through a tiny in-memory world on 1.8.9 and 26.1.
+[[example]]
+name = "walk_and_jump"
+required-features = ["v1_8", "v26_1"]
+
 [package.metadata.docs.rs]
 all-features = true

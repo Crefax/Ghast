@@ -19,6 +19,10 @@ let run = simulate(&path, &world, &ControllerConfig::default());
 assert_eq!(run.outcome, SimOutcome::Arrived);
 ```
 
+Example: `cargo run -p ghast-pathfinder --example grid_path` implements `BlockSource` for an
+ASCII maze, plans a route through it on 1.8.9 and 26.1 (walks, diagonals, a jump onto a block),
+runs it with `simulate` and draws the route back onto the map. No client, no server.
+
 From a bot, use `Follower` (feature `client`, on by default) in `Behavior::tick`, or
 `ghast-ext`'s `Bot::goto`.
 

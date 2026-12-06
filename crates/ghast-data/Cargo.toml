@@ -32,5 +32,10 @@ display-names = []
 serde_json = { workspace = true }
 flate2 = { workspace = true }
 
+# Looks up block, item, food, entity and dig facts on 1.8.9, 1.16.5 and 26.1.
+[[example]]
+name = "lookup"
+required-features = ["v1_8", "v1_16_5", "v26_1"]
+
 [package.metadata.docs.rs]
 all-features = true
