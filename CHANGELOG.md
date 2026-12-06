@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.5.8 — 2026-12-06
+
 ### Added
 
 - 1.8.9 terrain-screen keep-alive: while the client waits for its first position after a join
