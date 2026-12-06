@@ -36,6 +36,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - CI: the manual oracle-verify job (`workflow_dispatch` with `oracle`) covers all six versions
   (26.1, 26.2, 26.3 added; their Java 25 toolchain is provisioned by Gradle and cached), with a
   60-minute limit per version.
+- ghast-viewer: a test for recordings on 26.1, 26.2 and 26.3 (`tests/recording_26.rs`): a
+  session recorded through `FeedRecorder` and played back headless through `ReplayStream`
+  arrives with its game in the HELLO and STATE, its column, pose and block change mapped onto
+  the 1.8 blocks and shifted by 64 rows as live. The README's "recordings untested" is gone.
 
 ### Changed
 
