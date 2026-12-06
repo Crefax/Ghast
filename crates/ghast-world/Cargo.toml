@@ -26,21 +26,22 @@ exclude = [
 [features]
 default = ["v1_8", "v1_12", "v1_16_5", "v26_1", "v26_2", "v26_3", "physics"]
 # Per-version worlds (chunk formats and packet handling).
-v1_8 = ["ghast-protocol/v1_8", "ghast-data/v1_8"]
-v1_12 = ["ghast-protocol/v1_12_2", "ghast-data/v1_12"]
-v1_16_5 = ["ghast-protocol/v1_16_5", "ghast-data/v1_16_5"]
-v26_1 = ["ghast-protocol/v26_1", "ghast-data/v26_1", "ghast-physics?/v26_1"]
+v1_8 = ["ghast-protocol/v1_8", "dep:ghast-data", "ghast-data/v1_8"]
+v1_12 = ["ghast-protocol/v1_12_2", "dep:ghast-data", "ghast-data/v1_12"]
+v1_16_5 = ["ghast-protocol/v1_16_5", "dep:ghast-data", "ghast-data/v1_16_5"]
+v26_1 = ["ghast-protocol/v26_1", "dep:ghast-data", "ghast-data/v26_1", "ghast-physics?/v26_1"]
 # 26.2: the 26.1 world source over the 26.2 data and packets (the physics view uses the modern
 # core's border, which ghast-physics builds with its `v26_1` feature).
-v26_2 = ["ghast-protocol/v26_2", "ghast-data/v26_2", "ghast-physics?/v26_1"]
+v26_2 = ["ghast-protocol/v26_2", "dep:ghast-data", "ghast-data/v26_2", "ghast-physics?/v26_1"]
 # 26.3: the same world source over the 26.3 data and packets. Not in the defaults yet.
-v26_3 = ["ghast-protocol/v26_3", "ghast-data/v26_3", "ghast-physics?/v26_1"]
+v26_3 = ["ghast-protocol/v26_3", "dep:ghast-data", "ghast-data/v26_3", "ghast-physics?/v26_1"]
 # Implements `ghast_physics::BlockView` for the worlds.
 physics = ["dep:ghast-physics"]
 
 [dependencies]
 ghast-protocol = { path = "../ghast-protocol", version = "0.5.8", default-features = false }
-ghast-data = { path = "../ghast-data", version = "0.5.8", default-features = false }
+# Only the version features use it (a build without a version needs no block tables).
+ghast-data = { path = "../ghast-data", version = "0.5.8", optional = true, default-features = false }
 ghast-physics = { path = "../ghast-physics", version = "0.5.8", optional = true, default-features = false }
 bytes = { workspace = true }
 thiserror = { workspace = true }

@@ -60,6 +60,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `LAB_PROPS="server-port=N"`; sub-version servers already took it).
 - Oracle: `oracle/run.sh ... --out PATH` takes a relative `PATH` from the caller's directory
   (it was resolved in `oracle/`, where the JVM runs).
+- `ghast-world` without a version feature no longer warns about an unused `ghast-data`
+  dependency (it is now enabled by the version features).
 
 ## 0.5.8 — 2026-12-06
 
