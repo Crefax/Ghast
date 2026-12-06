@@ -239,6 +239,7 @@ final class Scenarios {
                 .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(15, FORWARD | SPRINT));
         Scenarios26.add(l);
         ScenariosRestitution.add(l);
+        ghast.oracle.ExplosionCases.add(l, s("stone"), 0, s("water"), 0);
         if (air != 0) {
             throw new IllegalStateException("air is not state 0");
         }

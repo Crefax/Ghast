@@ -869,6 +869,12 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                         ];
                         p.apply_velocity(lpvec3(v));
                     }
+                    "explosion" => {
+                        // handleExplosion: the knockback (plain doubles) added to the delta movement,
+                        // as ghast-client's sim applies it.
+                        let k = f3(&e["knockback"]);
+                        p.apply_velocity([p.vel[0] + k[0], p.vel[1] + k[1], p.vel[2] + k[2]]);
+                    }
                     "teleport" => {
                         let flags = e.get("flags").and_then(Value::as_u64).unwrap_or(0) as u32;
                         let delta = e.get("delta").map_or([0.0; 3], f3);

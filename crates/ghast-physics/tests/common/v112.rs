@@ -620,6 +620,12 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
             for e in events {
                 match e["type"].as_str().unwrap() {
                     "velocity" => p.apply_velocity_packet(i(&e["x"]), i(&e["y"]), i(&e["z"])),
+                    "explosion" => {
+                        let k = super::explosion_f32(e);
+                        for (v, k) in p.vel.iter_mut().zip(k) {
+                            *v += k;
+                        }
+                    }
                     "teleport" => {
                         let flags = e.get("flags").and_then(Value::as_u64).unwrap_or(0);
                         let rel = [0, 1, 2, 3, 4].map(|bit| flags & (1 << bit) != 0);

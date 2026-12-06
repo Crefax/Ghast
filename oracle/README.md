@@ -308,7 +308,7 @@ and booleans are plain JSON.
 | key | meaning |
 |---|---|
 | `type`, `t` | `"tick"`, tick number (0 = after setup) |
-| `input` | absent for `t = 0`. `keys`: comma-separated held keys from `forward,back,left,right,jump,sneak,sprint,use` (empty string = none; `use` = use key held while the crosshair hits nothing, on 1.16.5 an entity under it is clicked, see "Item use"); `yaw`, `pitch` (f32) set before the tick; optional `events` (applied first, in order): `{"type":"velocity","x","y","z"}` (raw 1/8000 units, ints), `{"type":"teleport","pos":[f64×3],"yaw","pitch","flags"?}` (`flags` = the packet's relative-flags byte: bit 0 x, 1 y, 2 z, 3 yaw, 4 pitch; set bits make the value relative, absent/0 = absolute), `{"type":"abilities","invulnerable","flying","allow_flying","creative","fly_speed","walk_speed"}`, `{"type":"speed_attribute","base":f64,"modifiers":[["<uuid>", f64, op], …]}` (entity properties packet for the movement speed: base set, ALL modifiers replaced in that order — if the server's list lacks the sprint modifier `662a6b8d-da3e-4c1c-8813-96ea6097278d`, the sprint bonus is gone until sprinting restarts, as in vanilla), `{"type":"effects","effects":[[id, amplifier], …]}` (the full active effect set after an add/remove effect packet: missing ids are removed, listed ones added/updated) |
+| `input` | absent for `t = 0`. `keys`: comma-separated held keys from `forward,back,left,right,jump,sneak,sprint,use` (empty string = none; `use` = use key held while the crosshair hits nothing, on 1.16.5 an entity under it is clicked, see "Item use"); `yaw`, `pitch` (f32) set before the tick; optional `events` (applied first, in order): `{"type":"velocity","x","y","z"}` (raw 1/8000 units, ints), `{"type":"teleport","pos":[f64×3],"yaw","pitch","flags"?}` (`flags` = the packet's relative-flags byte: bit 0 x, 1 y, 2 z, 3 yaw, 4 pitch; set bits make the value relative, absent/0 = absolute), `{"type":"abilities","invulnerable","flying","allow_flying","creative","fly_speed","walk_speed"}`, `{"type":"speed_attribute","base":f64,"modifiers":[["<uuid>", f64, op], …]}` (entity properties packet for the movement speed: base set, ALL modifiers replaced in that order — if the server's list lacks the sprint modifier `662a6b8d-da3e-4c1c-8813-96ea6097278d`, the sprint bonus is gone until sprinting restarts, as in vanilla), `{"type":"effects","effects":[[id, amplifier], …]}` (the full active effect set after an add/remove effect packet: missing ids are removed, listed ones added/updated), `{"type":"explosion","center":[f64×3],"radius":f32,"knockback":[3]}` (explosion packet with no destroyed blocks; `knockback` is the player push the client adds to its velocity: f32 on 1.8.9 / 1.12.2 / 1.16.5 as the packet carries it, f64 on 26.x; see "Explosion cases") |
 | `state` | player state **after** the tick (below) |
 | `packets` | packets the client sent during the tick, in order (below) |
 
@@ -394,6 +394,21 @@ at all three positions; e.g. a cactus at x = 29999000 has minX = maxX = 29999000
 lost in float). Soul sand and snow layers also use float arithmetic, but only on y, which is exact for
 y ≤ 255, so they always match. Reproduce the float sums exactly in Rust for those blocks:
 `(pos.x as f32 + 0.0625f32) as f64` etc.
+
+### Explosion cases (every version's `scenarios.jsonl.gz`)
+
+`explosion_*` scenarios (`oracle/src/common/.../ExplosionCases.java`, appended to each version's
+hand-written list, the same cases everywhere) prove the explosion packet's player push: on ground,
+at a sprint-jump's peak into a wall, in water (still, swimming up, sneaking), flying in creative,
+together with a velocity packet in the same tick (both orders; the velocity sets, the explosion
+adds), several explosions in one tick, pushes below the movement thresholds, and 12 seeded random
+cases (strength 0.01 – 4 blocks per tick in any direction while random keys are held). The legacy
+harnesses run the body of `ClientPlayNetworkHandler.onExplosion` (1.8.9 / 1.12.2: `Explosion
+.affectWorld(true)` then the three float components added to the velocity) or the handler itself
+(1.16.5, the packet through its wire form); 26.x runs `ClientPacketListener.handleExplosion` with the
+packet round-tripped through its codec (26.1 / 26.2 `addDeltaMovement`, 26.3 `pushFromExplosion`).
+The Rust replays add the knockback as ghast-client's sim does; the 26.x engine replay
+(`explosions_match_the_oracle`) feeds it as `Inbound::ExplosionPush`.
 
 ### Landing step-up cases (1.8.9 `scenarios.jsonl.gz`)
 
@@ -499,7 +514,7 @@ piglins, … via `setBaby`), `size_1..4` (slime, magma cube), armor stand `small
 Run everything with `MC=1.16.5`, e.g. `MC=1.16.5 oracle/run.sh`, `MC=1.16.5 oracle/run.sh verify`,
 `MC=1.16.5 oracle/run.sh fuzz --seed 7 --count 1000`. Mappings: Fabric **Yarn** `1.16.5+build.10`
 (CC0, mergedv2). Mojang's official mappings are not used. Name report: `YARN_COVERAGE_1.16.5.md`.
-Output: `tests/golden/1.16.5/` — `scenarios.jsonl.gz` (61 cases), `fuzz_seed1.jsonl.gz` and
+Output: `tests/golden/1.16.5/` — `scenarios.jsonl.gz` (79 cases, 18 of them the explosion cases), `fuzz_seed1.jsonl.gz` and
 `fuzz_edges_seed1.jsonl.gz` (100 x 60 each), `entities.jsonl.gz`, `nether.jsonl.gz`,
 `riptide.jsonl.gz`, `elytra.jsonl.gz`, `boats.jsonl.gz`, `minecarts.jsonl.gz`, `collision_shapes.jsonl.gz`, `collision_shapes_far.jsonl.gz`,
 `voxel_shapes.jsonl.gz`.
@@ -821,7 +836,7 @@ Run everything with `MC=1.12.2`, e.g. `MC=1.12.2 oracle/run.sh`, `MC=1.12.2 orac
 `1.12.2+build.604` (CC0, mergedv2). Name report: `YARN_COVERAGE_1.12.2.md` (1.12.2 Legacy Yarn leaves
 much of the movement code unnamed: `travel` is `LivingEntity.method_2657`, the input acceleration is
 `Entity.method_2492`; see its "Names to read carefully" table). Output: `tests/golden/1.12.2/` with the
-same file names as 1.8.9 (`scenarios` 112 cases, `fuzz_seed1` and `fuzz_edges_seed1` 100 x 60,
+same file names as 1.8.9 (`scenarios` 140 cases, `fuzz_seed1` and `fuzz_edges_seed1` 100 x 60,
 `collision_boxes`, `collision_boxes_far`, `selection_boxes`, `raytrace`, `entity_sizes`, `recipes`,
 `clicks_seed1`, `clicks_craft_seed1` 3000 cases each) plus the 1.12-only `face_shapes`,
 `entities` (see "1.12.2 entities"), `elytra`, `boats`, `minecarts` and `mounts` (see "1.12.2 elytra", "1.12.2 boats",
@@ -1139,7 +1154,7 @@ open trapdoors above ladders, and the levitation effect.
 
 Run everything with `MC=26.1`, e.g. `MC=26.1 oracle/run.sh`, `MC=26.1 oracle/run.sh verify`,
 `MC=26.1 oracle/run.sh selftest`, `MC=26.1 oracle/run.sh fuzz --seed 7 --count 1000 --ticks 100`.
-Output: `tests/golden/26.1/` — `scenarios.jsonl.gz` (73 cases: the 61 of 1.16.5 plus 12 for 26.1
+Output: `tests/golden/26.1/` — `scenarios.jsonl.gz` (91 cases: the 79 of 1.16.5 plus 12 for 26.1
 mechanics), `fuzz_seed1.jsonl.gz` (100 × 60), `collision_shapes.jsonl.gz`, `collision_shapes_far.jsonl.gz`,
 `voxel_shapes.jsonl.gz`, `entity_sizes.jsonl.gz`. Commands: `golden`, `scenarios`, `fuzz` (plain and
 `--use-item true`), `replay`, `boxes`, `boxes-far`, `voxels`, `entity-sizes`, `list`, `selftest`, `compare`,

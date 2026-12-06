@@ -299,6 +299,7 @@ final class Scenarios {
         l.add(flat("void_fall_creative").desc("creative flight below y = -64: fly up and down")
                 .mode(Scenario.GameMode.CREATIVE).flying(true).spawn(0.5, -70, 0.5, 0, 0)
                 .run(10, 0).run(15, SNEAK).run(20, JUMP | FORWARD).run(10, 0));
+        ghast.oracle.ExplosionCases.add(l, STONE, 0, WATER, 0);
         return l;
     }
 

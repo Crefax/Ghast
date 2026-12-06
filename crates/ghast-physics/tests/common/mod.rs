@@ -96,6 +96,14 @@ pub fn f3(v: &Value) -> [f64; 3] {
     [f64_of(&v[0]), f64_of(&v[1]), f64_of(&v[2])]
 }
 
+/// The knockback of a legacy `explosion` event (1.8.9, 1.12.2, 1.16.5): the packet's three floats
+/// widened to double, as the client adds them to its velocity (what ghast-client's sim does).
+#[allow(dead_code)]
+pub fn explosion_f32(e: &Value) -> [f64; 3] {
+    let k = &e["knockback"];
+    [0, 1, 2].map(|i| f64::from(f32_of(&k[i])))
+}
+
 pub fn b(v: &Value) -> bool {
     v.as_bool().expect("bool")
 }
@@ -562,6 +570,12 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
             for e in events {
                 match e["type"].as_str().unwrap() {
                     "velocity" => p.apply_velocity_packet(i(&e["x"]), i(&e["y"]), i(&e["z"])),
+                    "explosion" => {
+                        let k = explosion_f32(e);
+                        for (v, k) in p.vel.iter_mut().zip(k) {
+                            *v += k;
+                        }
+                    }
                     "teleport" => {
                         let reply = p.apply_teleport(
                             f3(&e["pos"]),

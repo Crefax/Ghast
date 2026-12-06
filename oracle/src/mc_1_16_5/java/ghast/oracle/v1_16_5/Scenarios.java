@@ -229,6 +229,7 @@ final class Scenarios {
                 .run(8, FORWARD | SPRINT | USE).run(10, FORWARD | SPRINT | JUMP | USE).run(10, FORWARD | SPRINT).run(5, 0));
         l.add(flat("blindness_no_sprint").desc("blindness blocks sprinting").effect(15, 0)
                 .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(15, FORWARD | SPRINT));
+        ghast.oracle.ExplosionCases.add(l, s("stone"), 0, s("water"), 0);
         if (air != 0) {
             throw new IllegalStateException("air is not state 0");
         }

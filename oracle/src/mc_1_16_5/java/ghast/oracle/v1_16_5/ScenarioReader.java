@@ -159,6 +159,12 @@ final class ScenarioReader {
                 switch (ev.get("type").getAsString()) {
                     case "velocity" -> events.add(new Scenario.Velocity(ev.get("x").getAsInt(), ev.get("y").getAsInt(),
                             ev.get("z").getAsInt()));
+                    case "explosion" -> {
+                        JsonArray c = ev.getAsJsonArray("center");
+                        JsonArray kb = ev.getAsJsonArray("knockback");
+                        events.add(new Scenario.Explosion(f64(c.get(0)), f64(c.get(1)), f64(c.get(2)), f32(ev.get("radius")),
+                                f32(kb.get(0)), f32(kb.get(1)), f32(kb.get(2))));
+                    }
                     case "teleport" -> {
                         JsonArray p = ev.getAsJsonArray("pos");
                         events.add(new Scenario.Teleport(f64(p.get(0)), f64(p.get(1)), f64(p.get(2)),

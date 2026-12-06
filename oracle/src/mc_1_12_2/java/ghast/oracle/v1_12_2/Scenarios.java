@@ -293,6 +293,7 @@ final class Scenarios {
         landingVariants(l);
         extras(l);
         v1_12(l);
+        ghast.oracle.ExplosionCases.add(l, STONE, 0, WATER, 0);
         return l;
     }
 

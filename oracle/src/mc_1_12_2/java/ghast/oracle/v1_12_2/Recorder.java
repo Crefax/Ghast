@@ -135,6 +135,8 @@ final class Recorder {
         j.beginObject();
         if (e instanceof Scenario.Velocity v) {
             j.field("type", "velocity").field("x", v.x()).field("y", v.y()).field("z", v.z());
+        } else if (e instanceof Scenario.Explosion x) {
+            explosion(j, x);
         } else if (e instanceof Scenario.Teleport t) {
             j.field("type", "teleport");
             j.key("pos").beginArray().f64(t.x()).f64(t.y()).f64(t.z()).endArray();
@@ -164,6 +166,16 @@ final class Recorder {
             Ent.event(j, e);
         }
         j.endObject();
+    }
+
+    /** An explosion event: centre, radius and the knockback as the packet's floats. */
+    static void explosion(Json j, Scenario.Explosion x) {
+        net.minecraft.network.packet.s2c.play.ExplosionS2CPacket p = Harness.explosionPacket(x);
+        j.field("type", "explosion");
+        j.key("center").beginArray().f64(x.x()).f64(x.y()).f64(x.z()).endArray();
+        j.fieldF32("radius", x.radius());
+        j.key("knockback").beginArray().f32(p.getPlayerVelocityX()).f32(p.getPlayerVelocityY())
+                .f32(p.getPlayerVelocityZ()).endArray();
     }
 
     static void state(Json j, ClientPlayerEntity p, boolean withItemUse) {

@@ -190,6 +190,11 @@ final class Recorder {
         j.beginObject();
         if (e instanceof Scenario.Velocity v) {
             j.field("type", "velocity").field("x", v.x()).field("y", v.y()).field("z", v.z());
+        } else if (e instanceof Scenario.Explosion x) {
+            j.field("type", "explosion");
+            j.key("center").beginArray().f64(x.x()).f64(x.y()).f64(x.z()).endArray();
+            j.fieldF32("radius", x.radius());
+            j.key("knockback").beginArray().f64(x.kx()).f64(x.ky()).f64(x.kz()).endArray();
         } else if (e instanceof Scenario.Teleport t) {
             j.field("type", "teleport");
             j.key("pos").beginArray().f64(t.x()).f64(t.y()).f64(t.z()).endArray();

@@ -530,6 +530,8 @@ final class Harness {
                 b.writeShort(v.y());
                 b.writeShort(v.z());
                 net.onVelocityUpdate(read(new EntityVelocityUpdateS2CPacket(), b));
+            } else if (e instanceof Scenario.Explosion x) {
+                net.onExplosion(explosionPacket(x));
             } else if (e instanceof Scenario.Teleport tp) {
                 teleport(tp.x(), tp.y(), tp.z(), tp.yaw(), tp.pitch(), tp.flags());
             } else if (e instanceof Scenario.SpeedAttribute sa) {
@@ -584,6 +586,18 @@ final class Harness {
         int soulSpeedLevel() {
             return EnchantmentHelper.getEquipmentLevel(Enchantments.SOUL_SPEED, player);
         }
+    }
+
+    /** The explosion packet the server would send for {@code x} (no destroyed blocks), through its wire form. */
+    static net.minecraft.network.packet.s2c.play.ExplosionS2CPacket explosionPacket(Scenario.Explosion x) {
+        PacketByteBuf b = buf();
+        try {
+            new net.minecraft.network.packet.s2c.play.ExplosionS2CPacket(x.x(), x.y(), x.z(), x.radius(), List.of(),
+                    new net.minecraft.util.math.Vec3d(x.kx(), x.ky(), x.kz())).write(b);
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException(ex);
+        }
+        return read(new net.minecraft.network.packet.s2c.play.ExplosionS2CPacket(), b);
     }
 
     static PacketByteBuf buf() {

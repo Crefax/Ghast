@@ -347,6 +347,14 @@ final class Harness {
             if (e instanceof Scenario.Velocity v) {
                 // ClientPlayNetworkHandler.onVelocityUpdate
                 player.setVelocityClient(v.x() / 8000.0, v.y() / 8000.0, v.z() / 8000.0);
+            } else if (e instanceof Scenario.Explosion x) {
+                // ClientPlayNetworkHandler.onExplosion (its body; the packet narrows the knockback to floats).
+                net.minecraft.network.packet.s2c.play.ExplosionS2CPacket p = explosionPacket(x);
+                new net.minecraft.world.explosion.Explosion(world, null, p.getX(), p.getY(), p.getZ(), p.getRadius(),
+                        p.getAffectedBlocks()).affectWorld(true);
+                player.velocityX += p.getPlayerVelocityX();
+                player.velocityY += p.getPlayerVelocityY();
+                player.velocityZ += p.getPlayerVelocityZ();
             } else if (e instanceof Scenario.Teleport tp) {
                 // ClientPlayNetworkHandler.onPlayerPositionLook: a relative component is added to the
                 // current value, an absolute one zeroes that velocity component. Then the client sends
@@ -413,6 +421,12 @@ final class Harness {
                 Ent.apply(this, e);
             }
         }
+    }
+
+    /** The explosion packet the server would send for {@code x} (no destroyed blocks). */
+    static net.minecraft.network.packet.s2c.play.ExplosionS2CPacket explosionPacket(Scenario.Explosion x) {
+        return new net.minecraft.network.packet.s2c.play.ExplosionS2CPacket(x.x(), x.y(), x.z(), x.radius(),
+                java.util.List.of(), new net.minecraft.util.math.Vec3d(x.kx(), x.ky(), x.kz()));
     }
 
     static void releaseKeys() {

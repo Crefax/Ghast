@@ -38,7 +38,13 @@ public final class Scenario {
 
     /** A server packet applied at the start of a tick (before the keys / tick). */
     public sealed interface Event permits Velocity, Teleport, Abilities, SpeedAttribute, Effects, Attribute, LoadStart,
-            SectionCompiled, LoadTimeout, VersionEvent {}
+            SectionCompiled, LoadTimeout, Explosion, VersionEvent {}
+
+    /**
+     * Explosion packet: centre, radius (no destroyed blocks) and the player knockback it carries. The legacy
+     * packet holds the knockback as three floats (its harnesses narrow it), the 26.x packet as doubles.
+     */
+    public record Explosion(double x, double y, double z, float radius, double kx, double ky, double kz) implements Event {}
 
     /**
      * A server packet only one version harness knows (defined, recorded and read back by that harness, e.g.

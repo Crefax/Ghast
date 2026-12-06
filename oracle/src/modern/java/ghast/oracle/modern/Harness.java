@@ -593,6 +593,9 @@ final class Harness {
                 // The scenario format keeps the classic 1/8000 units; 26.1 sends the vector as an LpVec3.
                 listener.handleSetEntityMotion(roundTrip(ClientboundSetEntityMotionPacket.STREAM_CODEC,
                         new ClientboundSetEntityMotionPacket(PLAYER_ENTITY_ID, new Vec3(v.x() / 8000.0, v.y() / 8000.0, v.z() / 8000.0))));
+            } else if (e instanceof Scenario.Explosion x) {
+                listener.handleExplosion(roundTrip(net.minecraft.network.protocol.game.ClientboundExplodePacket.STREAM_CODEC,
+                        explodePacket(x)));
             } else if (e instanceof Scenario.Teleport tp) {
                 teleport(tp.x(), tp.y(), tp.z(), new Vec3(tp.dx(), tp.dy(), tp.dz()), tp.yaw(), tp.pitch(), tp.flags());
             } else if (e instanceof Scenario.SpeedAttribute sa) {
@@ -680,6 +683,18 @@ final class Harness {
     }
 
     /** Encodes a packet with its stream codec into registry-aware bytes and decodes it again. */
+    /**
+     * The explosion packet a vanilla server sends for {@code x}: no block count, the knockback present, the
+     * default explosion particle and sound (looked up by id; their constant holders differ between versions).
+     */
+    static net.minecraft.network.protocol.game.ClientboundExplodePacket explodePacket(Scenario.Explosion x) {
+        net.minecraft.core.particles.ParticleOptions particle = (net.minecraft.core.particles.ParticleOptions)
+                BuiltInRegistries.PARTICLE_TYPE.getValue(Identifier.withDefaultNamespace("explosion"));
+        net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound = BuiltInRegistries.SOUND_EVENT
+                .get(Identifier.withDefaultNamespace("entity.generic.explode")).orElseThrow();
+        return Compat.explodePacket(new Vec3(x.x(), x.y(), x.z()), x.radius(), new Vec3(x.kx(), x.ky(), x.kz()), particle, sound);
+    }
+
     static <B extends io.netty.buffer.ByteBuf, P> P roundTrip(StreamCodec<? super RegistryFriendlyByteBuf, P> codec, P packet) {
         RegistryFriendlyByteBuf b = buf();
         codec.encode(b, packet);

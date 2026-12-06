@@ -236,6 +236,14 @@ final class Compat {
     }
 
     /** Each piston case starts with an empty probe (no record shows the previous case's last tick). */
+    /** The explosion packet: 26.3 added the play-sound flag (a vanilla explosion sets it). */
+    static net.minecraft.network.protocol.game.ClientboundExplodePacket explodePacket(net.minecraft.world.phys.Vec3 center,
+            float radius, net.minecraft.world.phys.Vec3 knockback, net.minecraft.core.particles.ParticleOptions particle,
+            net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound) {
+        return new net.minecraft.network.protocol.game.ClientboundExplodePacket(center, radius, 0,
+                java.util.Optional.of(knockback), particle, sound, net.minecraft.util.random.WeightedList.of(), true);
+    }
+
     static boolean freshProbePerCase() {
         return true;
     }

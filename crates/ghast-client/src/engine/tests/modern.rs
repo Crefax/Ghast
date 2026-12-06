@@ -1474,6 +1474,27 @@ fn minecarts_match_the_oracle() {
     assert!(cases >= 5 && fuzz >= 5, "{cases} {fuzz}");
 }
 
+/// Explosion pushes through the engine (the `explosion_*` cases of
+/// `tests/golden/<version>/scenarios.jsonl.gz`): the knockback is added to the velocity when the
+/// packet is handled, before the next tick; every packet equals the real client's.
+#[test]
+fn explosions_match_the_oracle() {
+    let mut hand: Vec<String> = [
+        "explosion_ground",
+        "explosion_air_into_wall",
+        "explosion_water",
+        "explosion_creative_flying",
+        "explosion_velocity_same_tick",
+        "explosion_tiny",
+    ]
+    .map(String::from)
+    .into();
+    hand.extend((0..12).map(|i| format!("explosion_random_{i}")));
+    let hand: Vec<&str> = hand.iter().map(String::as_str).collect();
+    let (cases, _) = ext_replay_with("scenarios.jsonl.gz", &hand, false);
+    assert_eq!(cases, hand.len());
+}
+
 /// Replays the hand-written cases `hand` and the fuzz cases whose events it drives (entities,
 /// border, own velocity) of a 26.1 oracle file through the engine; returns (cases, fuzz).
 fn ext_replay(file: &str, hand: &[&str]) -> (usize, usize) {
@@ -1952,6 +1973,15 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                                 entity_id: 7,
                                 motion: Vec3::new(x, y, z),
                             });
+                        }
+                        "explosion" => {
+                            // The explosion packet's player knockback (plain doubles).
+                            let k = &ev["knockback"];
+                            e.handle(Inbound::ExplosionPush(Vec3::new(
+                                f64v(&k[0]),
+                                f64v(&k[1]),
+                                f64v(&k[2]),
+                            )));
                         }
                         "ride" => {
                             // The oracle's player is entity 1, ours 7.

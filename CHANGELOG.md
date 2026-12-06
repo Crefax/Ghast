@@ -23,6 +23,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - A guide: `docs/book/` (mdBook) with chapters on getting started, the tick model and why
   actions precede movement, versions and features, interests and lazy decoding, the
   Grim-vs-vanilla cases and the oracle. Built with `mdbook build docs/book` (no CI job).
+- Oracle proof of the explosion push on all six versions: 18 `explosion_*` cases in every
+  `scenarios.jsonl.gz` (on ground, into a wall from a jump, in water, flying, with a velocity
+  packet in the same tick in both orders, several in one tick, sub-threshold pushes, 12 seeded
+  random strengths and directions), 0 diffs in the physics replays and, on 26.x, through the
+  engine. No behaviour change: ghast already added the knockback like vanilla.
 
 ## 0.5.8 — 2026-12-06
 

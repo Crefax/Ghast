@@ -142,6 +142,14 @@ final class Recorder {
         j.beginObject();
         if (e instanceof Scenario.Velocity v) {
             j.field("type", "velocity").field("x", v.x()).field("y", v.y()).field("z", v.z());
+        } else if (e instanceof Scenario.Explosion x) {
+            // Centre, radius and knockback as the client reads them from the packet's floats.
+            net.minecraft.network.packet.s2c.play.ExplosionS2CPacket p = Harness.explosionPacket(x);
+            j.field("type", "explosion");
+            j.key("center").beginArray().f64(p.getX()).f64(p.getY()).f64(p.getZ()).endArray();
+            j.fieldF32("radius", p.getRadius());
+            j.key("knockback").beginArray().f32(p.getPlayerVelocityX()).f32(p.getPlayerVelocityY())
+                    .f32(p.getPlayerVelocityZ()).endArray();
         } else if (e instanceof Scenario.Teleport t) {
             j.field("type", "teleport");
             j.key("pos").beginArray().f64(t.x()).f64(t.y()).f64(t.z()).endArray();

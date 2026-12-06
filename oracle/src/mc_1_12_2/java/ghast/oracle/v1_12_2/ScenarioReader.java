@@ -157,6 +157,7 @@ final class ScenarioReader {
                 switch (ev.get("type").getAsString()) {
                     case "velocity" -> events.add(new Scenario.Velocity(ev.get("x").getAsInt(), ev.get("y").getAsInt(),
                             ev.get("z").getAsInt()));
+                    case "explosion" -> events.add(explosion(ev));
                     case "teleport" -> {
                         JsonArray p = ev.getAsJsonArray("pos");
                         events.add(new Scenario.Teleport(f64(p.get(0)), f64(p.get(1)), f64(p.get(2)),
@@ -195,6 +196,14 @@ final class ScenarioReader {
             }
         }
         return new Scenario.Tick(keys, f32(in.get("yaw")), f32(in.get("pitch")), List.copyOf(events));
+    }
+
+    /** An explosion event (the knockback as the floats it was recorded with). */
+    static Scenario.Explosion explosion(JsonObject ev) {
+        JsonArray c = ev.getAsJsonArray("center");
+        JsonArray k = ev.getAsJsonArray("knockback");
+        return new Scenario.Explosion(f64(c.get(0)), f64(c.get(1)), f64(c.get(2)), f32(ev.get("radius")),
+                f32(k.get(0)), f32(k.get(1)), f32(k.get(2)));
     }
 
     /** Accepts {@code [decimal, "hex"]} (hex wins) or a plain number. */
