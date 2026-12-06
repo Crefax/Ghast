@@ -33,6 +33,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   vanilla login and configuration): look, chat and commands, dig, place / equip, inventory
   clicks, containers, search and walking, pickups, attacks, interact / mount, cooldowns, arm
   swings, fishing.
+- CI: the manual oracle-verify job (`workflow_dispatch` with `oracle`) covers all six versions
+  (26.1, 26.2, 26.3 added; their Java 25 toolchain is provisioned by Gradle and cached), with a
+  60-minute limit per version.
 
 ### Fixed
 

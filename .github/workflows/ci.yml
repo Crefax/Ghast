@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       oracle:
-        description: "Also regenerate the golden vectors with the vanilla oracle and compare (needs network, ~5 min)"
+        description: "Also regenerate the golden vectors with the vanilla oracle and compare, all six versions (needs network; 1.x ~5 min, 26.x longer)"
         type: boolean
         default: false
 
@@ -83,23 +83,30 @@ jobs:
     name: Oracle verify (${{ matrix.mc }})
     if: github.event_name == 'workflow_dispatch' && inputs.oracle
     runs-on: ubuntu-latest
+    # 1.x: a few minutes; 26.x: the larger golden sets take well over ten.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        mc: ["1.8.9", "1.12.2", "1.16.5"]
+        mc: ["1.8.9", "1.12.2", "1.16.5", "26.1", "26.2", "26.3"]
     steps:
       - uses: actions/checkout@v4
+      # Gradle 8.5 runs on JDK 21. The 26.x jars are Java 25 class files: their harness is
+      # compiled and run with a Java 25 toolchain, which Gradle provisions itself (foojay
+      # resolver, oracle/settings.gradle) into ~/.gradle/jdks (cached below).
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
           java-version: "21"
       - uses: actions/cache@v4
         with:
+          # oracle/cache: the downloaded vanilla jar, mappings and remapped jars of this version.
           path: |
             oracle/cache
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: oracle-${{ matrix.mc }}-${{ hashFiles('oracle/versions/*.properties', 'oracle/build.gradle', 'oracle/gradle/wrapper/gradle-wrapper.properties') }}
+            ~/.gradle/jdks
+          key: oracle-${{ matrix.mc }}-${{ hashFiles('oracle/versions/*.properties', 'oracle/build.gradle', 'oracle/settings.gradle', 'oracle/gradle/wrapper/gradle-wrapper.properties') }}
       - name: verify
         run: oracle/run.sh verify
         env:
