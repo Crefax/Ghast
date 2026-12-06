@@ -88,7 +88,8 @@ lab_select() {
   esac
   PAPER_URL="https://fill-data.papermc.io/v1/objects/$PAPER_SHA/$PAPER_JAR"
   DIR="$SERVERS/$VER"
-  # LAB_PORT: another port for this run (when something else holds the lab's own port).
+  # LAB_PORT: another port for this run (when something else holds the lab's own port); start.sh
+  # writes it into server.properties, the other scripts connect to it.
   PORT=${LAB_PORT:-$PORT}
   case "$VER" in 1.8) GAME=1.8.9 ;; 1.12) GAME=1.12.2 ;; 1.16) GAME=1.16.5 ;; *) GAME=$VER ;; esac
   # The lab family whose server template and field commands this server takes.

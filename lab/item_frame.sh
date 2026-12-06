@@ -10,8 +10,7 @@
 #   ./item_frame.sh <1.8|1.12|1.16|26.1|26.2|26.3>
 # Starts the lab if it is not running and stops it again in that case. Needs:
 #   cargo build -p ghast --release --features ext --example item_frame
-# Another project may hold a lab port (25618): move the server with both LAB_PORT=N and
-# LAB_PROPS="server-port=N".
+# Another project may hold a lab port (25618): move the server with LAB_PORT=N.
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
 lab_select "${1:-26.3}"

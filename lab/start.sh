@@ -63,9 +63,11 @@ mkdir -p "$DIR/plugins/GhastLabFly"
 
 echo "eula=true" > "$DIR/eula.txt"
 cp "$here/templates/server-$FAMILY.properties" "$DIR/server.properties"
-# A sub-version server of a family: its own port and motd.
+# The port: the lab's own (a sub-version's differs from its family template's) or LAB_PORT.
+sed -i "s/^server-port=.*/server-port=$PORT/" "$DIR/server.properties"
+# A sub-version server of a family: its own motd.
 if [ "$FAMILY" != "$VER" ]; then
-  sed -i -e "s/^server-port=.*/server-port=$PORT/" -e "s/^motd=.*/motd=ghast lab $GAME (Paper + GrimAC)/" "$DIR/server.properties"
+  sed -i "s/^motd=.*/motd=ghast lab $GAME (Paper + GrimAC)/" "$DIR/server.properties"
 fi
 # LAB_PROPS="key=value ...": per-run overrides of the template (e.g. spawn-protection=16).
 for kv in ${LAB_PROPS:-}; do
