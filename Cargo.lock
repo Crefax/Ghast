@@ -911,6 +911,7 @@ name = "ghast-ext"
 version = "0.5.8"
 dependencies = [
  "bytes",
+ "flate2",
  "ghast-auth",
  "ghast-client",
  "ghast-data",

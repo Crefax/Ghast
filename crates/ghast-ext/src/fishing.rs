@@ -194,7 +194,8 @@ impl Bot {
         }
     }
 
-    /// One right click: the button down for one tick, then up.
+    /// One right click: the button down for one tick, then up for one tick (a press set in
+    /// the tick of the release would overwrite it: the button would stay down, no new click).
     async fn rod_click(&self) -> Result<(), Error> {
         self.with(|ctx| {
             ctx.set_buttons(Buttons {
@@ -204,7 +205,9 @@ impl Bot {
         })
         .await?;
         self.next_tick().await;
-        self.with(|ctx| ctx.set_buttons(Buttons::default())).await
+        self.with(|ctx| ctx.set_buttons(Buttons::default())).await?;
+        self.next_tick().await;
+        Ok(())
     }
 }
 

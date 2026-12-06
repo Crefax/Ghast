@@ -36,6 +36,7 @@ thiserror = { workspace = true }
 [dev-dependencies]
 ghast-client = { path = "../ghast-client", version = "0.5.8" }
 bytes = { workspace = true }
+flate2 = { workspace = true }
 ghast-auth = { path = "../ghast-auth", version = "0.5.8" }
 ghast-protocol = { path = "../ghast-protocol", version = "0.5.8" }
 tokio = { workspace = true, features = ["net", "io-util", "time", "macros", "rt", "rt-multi-thread"] }

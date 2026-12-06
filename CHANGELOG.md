@@ -28,6 +28,17 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   packet in the same tick in both orders, several in one tick, sub-threshold pushes, 12 seeded
   random strengths and directions), 0 diffs in the physics replays and, on 26.x, through the
   engine. No behaviour change: ghast already added the knockback like vanilla.
+- ghast-ext: the helper tests run on every game version (`tests/versions.rs`, 13 scenarios ×
+  6 versions) against a version-generic fake server (`tests/fake`; 26.x replays a captured
+  vanilla login and configuration): look, chat and commands, dig, place / equip, inventory
+  clicks, containers, search and walking, pickups, attacks, interact / mount, cooldowns, arm
+  swings, fishing.
+
+### Fixed
+
+- ghast-ext: `reel_in` (and a `cast`) right after the previous rod click sent nothing: the
+  click's button release and the next press landed in the same tick, so the button never went
+  up. The rod click now holds the button up for one tick.
 
 ## 0.5.8 — 2026-12-06
 

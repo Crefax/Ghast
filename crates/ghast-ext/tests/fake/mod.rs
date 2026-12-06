@@ -1,0 +1,578 @@
+//! An in-process fake server for every game version (`versions.rs`): offline login (26.x: the
+//! login and configuration of a captured vanilla session), a small world, and vanilla-like
+//! answers to digs, places, window clicks, entity actions and chat. The version-specific
+//! packets live behind [`Proto`] (`legacy.rs`: 1.8.9, 1.12.2, 1.16.5; `modern.rs`: 26.x);
+//! the world, the inventory and the scripted answers are shared.
+
+#![allow(dead_code)]
+
+use std::collections::HashMap;
+use std::time::Duration;
+
+use ghast_client::connect::TargetAddr;
+use ghast_client::{Account, BlockPos, Client, ClientError, GameVersion, SessionEnd};
+use ghast_ext::Ext;
+use ghast_protocol::{FrameDecoder, FrameEncoder, RawPacket};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+pub mod legacy;
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+pub mod modern;
+
+/// The player's entity id.
+pub const PLAYER: i32 = 42;
+/// The entity id of the player's fishing bobber.
+pub const BOBBER: i32 = 500;
+
+/// A chest's position and its items (slot, item, count).
+pub type Chest = ([i32; 3], Vec<(usize, &'static str, i8)>);
+
+/// A slot of the fake inventory: (item name, count).
+pub type Item = Option<(&'static str, i8)>;
+
+/// The test world and the player's start (version-free: blocks and items by registry name).
+pub struct Setup {
+    /// Blocks in y 48..=79 of chunks -1..=1 (x, z in -16..=31); everything else is air.
+    pub blocks: HashMap<[i32; 3], &'static str>,
+    /// Window-0 slot -> (item, count): 9..=35 main, 36..=44 hotbar.
+    pub inventory: Vec<(usize, &'static str, i8)>,
+    /// A chest at this position opens a 27-slot window with these items (slot, item, count).
+    pub chest: Option<Chest>,
+    /// Feet position after the join.
+    pub spawn: [f64; 3],
+    /// Experience orbs (entity id, position) spawned after the join.
+    pub orbs: Vec<(i32, [f64; 3])>,
+    /// Mobs (entity id, type, position, hits that kill it) spawned after the join. A pig
+    /// seats the player on an interact and lets them off on a sneak.
+    pub mobs: Vec<(i32, &'static str, [f64; 3], u32)>,
+}
+
+impl Setup {
+    /// A stone floor at y = 63 over all three chunks, the player at (8.5, 64, 8.5).
+    pub fn flat() -> Setup {
+        let mut blocks = HashMap::new();
+        for x in -16..32 {
+            for z in -16..32 {
+                blocks.insert([x, 63, z], "stone");
+            }
+        }
+        Setup {
+            blocks,
+            inventory: Vec::new(),
+            chest: None,
+            spawn: [8.5, 64.0, 8.5],
+            orbs: Vec::new(),
+            mobs: Vec::new(),
+        }
+    }
+
+    pub fn block(mut self, p: [i32; 3], name: &'static str) -> Setup {
+        self.blocks.insert(p, name);
+        self
+    }
+
+    pub fn item(mut self, slot: usize, name: &'static str, count: i8) -> Setup {
+        self.inventory.push((slot, name, count));
+        self
+    }
+
+    pub fn mob(mut self, id: i32, kind: &'static str, pos: [f64; 3], hits: u32) -> Setup {
+        self.mobs.push((id, kind, pos, hits));
+        self
+    }
+}
+
+/// What the server saw.
+#[derive(Debug, Default, Clone)]
+pub struct Log {
+    /// Every serverbound play packet name, in order.
+    pub packets: Vec<&'static str>,
+    /// Digs (status, position).
+    pub digs: Vec<(i32, BlockPos)>,
+    /// Block places (clicked block, face).
+    pub places: Vec<(BlockPos, i32)>,
+    /// Item uses (right clicks into the air).
+    pub uses: u32,
+    /// Window clicks (window, slot, button, mode).
+    pub clicks: Vec<(i32, i16, i8, i32)>,
+    /// Chat lines and commands (with their `/`).
+    pub chats: Vec<String>,
+    /// Selected hotbar slots.
+    pub held: Vec<i16>,
+    /// The last movement packet's position and look.
+    pub pos: [f64; 3],
+    pub look: (f32, f32),
+    /// The final world.
+    pub blocks: HashMap<[i32; 3], &'static str>,
+    /// Attacks: (target, whether the target was already dead).
+    pub attacks: Vec<(i32, bool)>,
+    /// Interacts (target).
+    pub interacts: Vec<i32>,
+    /// Every seat change the server sent for the player (vehicle id, -1 = off).
+    pub rides: Vec<i32>,
+    /// Out-of-order `sequence`s of 26.x block actions (must stay empty).
+    pub bad_sequences: Vec<i32>,
+}
+
+/// A serverbound play packet, version-free.
+#[derive(Debug)]
+pub enum In {
+    /// A chat line or a command (with its `/`).
+    Chat(String),
+    Dig {
+        status: i32,
+        pos: BlockPos,
+        seq: Option<i32>,
+    },
+    Place {
+        pos: BlockPos,
+        face: i32,
+        seq: Option<i32>,
+    },
+    UseItem {
+        seq: Option<i32>,
+    },
+    Attack(i32),
+    Interact(i32),
+    /// A sneak start (an entity action or the 26.x input packet).
+    Sneak,
+    Held(i16),
+    Click {
+        window: i32,
+        slot: i16,
+        button: i8,
+        mode: i32,
+        action: i16,
+    },
+    Move {
+        pos: Option<[f64; 3]>,
+        look: Option<(f32, f32)>,
+    },
+    Other,
+}
+
+/// One version's packets.
+pub trait Proto {
+    const GAME: GameVersion;
+    /// The network state of a block (by registry name; air is 0).
+    fn state(name: &str) -> u32;
+    /// Handshake and login (26.x: also the configuration) up to the play state; the
+    /// player's name.
+    #[allow(async_fn_in_trait)]
+    async fn login(c: &mut Conn) -> String;
+    /// The join game (and what a version needs before its chunks).
+    fn join() -> Vec<RawPacket>;
+    /// A chunk column with sections for y 48..=79 (`state` of every block there).
+    fn chunk(cx: i32, cz: i32, state: &dyn Fn([i32; 3]) -> u32) -> RawPacket;
+    /// What follows the chunks (26.x: the level-load start event).
+    fn after_chunks() -> Vec<RawPacket> {
+        Vec::new()
+    }
+    fn items(window: u8, items: &[Item]) -> RawPacket;
+    fn position(p: [f64; 3], yaw: f32, teleport_id: i32) -> RawPacket;
+    fn keep_alive(id: i32) -> RawPacket;
+    fn chat(text: &str) -> RawPacket;
+    fn block_change(pos: BlockPos, state: u32) -> RawPacket;
+    /// The 26.x answer to a block action's sequence.
+    fn ack(_seq: i32) -> Option<RawPacket> {
+        None
+    }
+    fn open_chest(window: u8) -> RawPacket;
+    /// The legacy click confirm.
+    fn confirm(window: u8, action: i16) -> Option<RawPacket>;
+    fn spawn_orb(id: i32, p: [f64; 3]) -> RawPacket;
+    fn spawn_mob(id: i32, kind: &str, p: [f64; 3]) -> RawPacket;
+    fn collect(collected: i32, collector: i32) -> RawPacket;
+    fn destroy(id: i32) -> RawPacket;
+    fn status(id: i32, status: i8) -> RawPacket;
+    /// The player sits on `vehicle` (`None`: gets off `from`).
+    fn seat(vehicle: Option<i32>, from: i32) -> RawPacket;
+    /// An entity swings its main arm.
+    fn swing(id: i32) -> RawPacket;
+    /// A fishing bobber owned by `owner`.
+    fn bobber(id: i32, owner: i32, p: [f64; 3]) -> RawPacket;
+    /// An item cooldown (`None` on 1.8, which has none).
+    fn cooldown(item: &str, ticks: i32) -> Option<RawPacket>;
+    fn decode(raw: &RawPacket) -> (&'static str, In);
+}
+
+pub struct Conn {
+    pub stream: TcpStream,
+    pub dec: FrameDecoder,
+    pub enc: FrameEncoder,
+}
+
+impl Conn {
+    pub async fn recv(&mut self) -> Option<RawPacket> {
+        loop {
+            if let Some(p) = self.dec.next_packet().ok()? {
+                return Some(p);
+            }
+            let mut buf = [0u8; 8192];
+            let n = self.stream.read(&mut buf).await.ok()?;
+            if n == 0 {
+                return None;
+            }
+            self.dec.push(&buf[..n]);
+        }
+    }
+
+    pub fn queue(&mut self, p: &RawPacket) {
+        self.enc.write_raw(p).unwrap();
+    }
+
+    pub async fn flush(&mut self) {
+        let out = self.enc.take();
+        let _ = self.stream.write_all(&out).await;
+    }
+
+    pub async fn send(&mut self, p: &RawPacket) {
+        self.queue(p);
+        self.flush().await;
+    }
+}
+
+fn offset(p: BlockPos, face: i32) -> BlockPos {
+    match face {
+        0 => BlockPos::new(p.x, p.y - 1, p.z),
+        1 => BlockPos::new(p.x, p.y + 1, p.z),
+        2 => BlockPos::new(p.x, p.y, p.z - 1),
+        3 => BlockPos::new(p.x, p.y, p.z + 1),
+        4 => BlockPos::new(p.x - 1, p.y, p.z),
+        _ => BlockPos::new(p.x + 1, p.y, p.z),
+    }
+}
+
+/// Items that place a block of the same name.
+fn block_item(name: &str) -> bool {
+    matches!(name, "cobblestone" | "dirt" | "stone")
+}
+
+async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
+    let (stream, _) = l.accept().await.unwrap();
+    let mut c = Conn {
+        stream,
+        dec: FrameDecoder::new(),
+        enc: FrameEncoder::new(),
+    };
+    let mut log = Log::default();
+    let mut blocks = setup.blocks;
+    let name = P::login(&mut c).await;
+    for p in P::join() {
+        c.queue(&p);
+    }
+    {
+        let world = &blocks;
+        let state = |p: [i32; 3]| world.get(&p).map_or(0, |n| P::state(n));
+        for cx in -1..=1 {
+            for cz in -1..=1 {
+                c.queue(&P::chunk(cx, cz, &state));
+            }
+        }
+    }
+    for p in P::after_chunks() {
+        c.queue(&p);
+    }
+    let mut inv: Vec<Item> = vec![None; 45];
+    for &(s, n, k) in &setup.inventory {
+        inv[s] = Some((n, k));
+    }
+    c.queue(&P::items(0, &inv));
+    let [sx, sy, sz] = setup.spawn;
+    c.queue(&P::position(setup.spawn, 0.0, 1));
+    for &(id, p) in &setup.orbs {
+        c.queue(&P::spawn_orb(id, p));
+    }
+    for &(id, kind, p, _) in &setup.mobs {
+        c.queue(&P::spawn_mob(id, kind, p));
+    }
+    c.flush().await;
+    let mut seat: Option<i32> = None;
+    let mut bobber = false;
+    let mut hits: HashMap<i32, u32> = HashMap::new();
+    let mut died: Vec<(i32, std::time::Instant)> = Vec::new();
+    let mut held = 0i16;
+    let mut last_seq = -1;
+    let mut keep_alive = 0i32;
+    let mut teleport = 1;
+    let mut beat = tokio::time::interval(Duration::from_millis(250));
+    loop {
+        let p = tokio::select! {
+            p = c.recv() => p,
+            _ = beat.tick() => {
+                keep_alive += 1;
+                c.send(&P::keep_alive(keep_alive)).await;
+                // a killed mob's body goes one second after its death event
+                let mut gone = Vec::new();
+                died.retain(|&(id, t)| {
+                    let done = t.elapsed() >= Duration::from_secs(1);
+                    if done {
+                        gone.push(id);
+                    }
+                    !done
+                });
+                for id in gone {
+                    c.send(&P::destroy(id)).await;
+                }
+                continue;
+            }
+        };
+        let Some(p) = p else { break };
+        let (pname, pkt) = P::decode(&p);
+        log.packets.push(pname);
+        let mut seq_ack = |seq: Option<i32>, c: &mut Conn, log: &mut Log| {
+            if let Some(s) = seq {
+                if s <= last_seq {
+                    log.bad_sequences.push(s);
+                }
+                last_seq = s;
+                if let Some(a) = P::ack(s) {
+                    c.queue(&a);
+                }
+            }
+        };
+        match pkt {
+            In::Chat(text) => {
+                log.chats.push(text.clone());
+                match text.as_str() {
+                    "/tp" => {
+                        teleport += 1;
+                        c.queue(&P::position([sx + 3.0, sy, sz], 90.0, teleport));
+                    }
+                    "/pickup" => {
+                        for &(id, _) in &setup.orbs {
+                            c.queue(&P::collect(id, PLAYER));
+                            c.queue(&P::destroy(id));
+                        }
+                    }
+                    "/swing" => {
+                        for &(id, ..) in &setup.mobs {
+                            c.queue(&P::swing(id));
+                        }
+                    }
+                    "/cooldown" => {
+                        if let Some(p) = P::cooldown("ender_pearl", 20) {
+                            c.queue(&p);
+                        }
+                    }
+                    t if t.starts_with('/') => {
+                        c.queue(&P::chat(&format!("pong {}", &t[1..])));
+                    }
+                    t => c.queue(&P::chat(&format!("<{name}> {t}"))),
+                }
+                c.flush().await;
+            }
+            In::Dig { status, pos, seq } => {
+                log.digs.push((status, pos));
+                seq_ack(seq, &mut c, &mut log);
+                if status == 2 || (status == 0 && seq.is_some() && instant(&blocks, pos)) {
+                    blocks.insert([pos.x, pos.y, pos.z], "air");
+                    c.queue(&P::block_change(pos, 0));
+                }
+                c.flush().await;
+            }
+            In::Place { pos, face, seq } => {
+                log.places.push((pos, face));
+                seq_ack(seq, &mut c, &mut log);
+                if let Some((cp, items)) = &setup.chest
+                    && *cp == [pos.x, pos.y, pos.z]
+                {
+                    c.queue(&P::open_chest(1));
+                    let mut w: Vec<Item> = vec![None; 63];
+                    for &(s, n, k) in items {
+                        w[s] = Some((n, k));
+                    }
+                    // the player's main (window 0 slots 9..=35) and hotbar (36..=44) follow
+                    w[27..63].copy_from_slice(&inv[9..45]);
+                    c.queue(&P::items(1, &w));
+                } else if let Some((item, _)) = inv[36 + held as usize]
+                    && block_item(item)
+                {
+                    let t = offset(pos, face);
+                    blocks.insert([t.x, t.y, t.z], item);
+                    c.queue(&P::block_change(t, P::state(item)));
+                }
+                c.flush().await;
+            }
+            In::UseItem { seq } => {
+                log.uses += 1;
+                seq_ack(seq, &mut c, &mut log);
+                if inv[36 + held as usize].is_some_and(|(n, _)| n == "fishing_rod") {
+                    // a cast throws the bobber, the next use reels it in
+                    if bobber {
+                        c.queue(&P::destroy(BOBBER));
+                    } else {
+                        c.queue(&P::bobber(BOBBER, PLAYER, [8.5, 63.0, 12.5]));
+                    }
+                    bobber = !bobber;
+                }
+                c.flush().await;
+            }
+            In::Attack(target) => {
+                let mob = setup.mobs.iter().find(|m| m.0 == target);
+                let n = hits.entry(target).or_default();
+                let dead = mob.is_some_and(|m| *n >= m.3);
+                log.attacks.push((target, dead));
+                if let Some(m) = mob
+                    && !dead
+                {
+                    *n += 1;
+                    if *n >= m.3 {
+                        c.send(&P::status(target, 3)).await;
+                        died.push((target, std::time::Instant::now()));
+                    }
+                }
+            }
+            In::Interact(target) => {
+                log.interacts.push(target);
+                let pig = setup.mobs.iter().any(|m| m.0 == target && m.1 == "pig");
+                if pig && seat.is_none() {
+                    seat = Some(target);
+                    log.rides.push(target);
+                    c.send(&P::seat(Some(target), target)).await;
+                }
+            }
+            In::Sneak => {
+                if let Some(v) = seat.take() {
+                    log.rides.push(-1);
+                    c.send(&P::seat(None, v)).await;
+                }
+            }
+            In::Held(s) => {
+                held = s;
+                log.held.push(s);
+            }
+            In::Click {
+                window,
+                slot,
+                button,
+                mode,
+                action,
+            } => {
+                log.clicks.push((window, slot, button, mode));
+                if let Some(p) = P::confirm(window as u8, action) {
+                    c.send(&p).await;
+                }
+            }
+            In::Move { pos, look } => {
+                if let Some(p) = pos {
+                    log.pos = p;
+                }
+                if let Some(l) = look {
+                    log.look = l;
+                }
+            }
+            In::Other => {}
+        }
+    }
+    log.blocks = blocks;
+    log
+}
+
+/// Blocks a 26.x client breaks with its start packet alone (none in these tests: dirt and
+/// stone take ticks by hand).
+fn instant(_blocks: &HashMap<[i32; 3], &'static str>, _pos: BlockPos) -> bool {
+    false
+}
+
+/// Runs `ext` on version `P` against a fake server built from `setup` until the session ends
+/// (the main task returns, by default). Panics after `secs` seconds.
+pub async fn run<P: Proto>(setup: Setup, ext: &mut Ext, secs: u64) -> (SessionEnd, Log) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = TargetAddr::from(l.local_addr().unwrap());
+    let client = Client::new(addr, P::GAME, Account::offline("Helper").unwrap())
+        .read_timeout(Duration::from_secs(5))
+        .login_timeout(Duration::from_secs(5));
+    let session = async {
+        tokio::time::timeout(Duration::from_secs(secs), client.run(ext))
+            .await
+            .expect("test session timed out")
+    };
+    let server = async {
+        tokio::time::timeout(Duration::from_secs(secs + 5), serve::<P>(l, setup))
+            .await
+            .expect("server did not end")
+    };
+    let (end, log): (Result<SessionEnd, ClientError>, Log) = tokio::join!(session, server);
+    if !matches!(ext.result(), Some(Ok(()))) {
+        eprintln!("server log of the failed session: {log:#?}");
+    }
+    (end.expect("session failed"), log)
+}
+
+// ---- chunk encoding shared by the paletted versions ---------------------------------
+
+/// Writes the 4096 states of a section as a paletted container: `min_bits` per entry at
+/// least (an indirect palette), `single` = a one-value palette with 0 bits is allowed,
+/// `length` = the long array carries its length, `spanning` = entries may cross longs
+/// (1.12).
+pub fn paletted(
+    out: &mut bytes::BytesMut,
+    states: &[u32],
+    min_bits: u32,
+    single: bool,
+    length: bool,
+    spanning: bool,
+) {
+    use bytes::BufMut;
+    use ghast_protocol::McWrite;
+    let mut palette: Vec<u32> = Vec::new();
+    for &s in states {
+        if !palette.contains(&s) {
+            palette.push(s);
+        }
+    }
+    if single && palette.len() == 1 {
+        out.put_u8(0);
+        out.put_varint(palette[0] as i32);
+        if length {
+            out.put_varint(0);
+        }
+        return;
+    }
+    let need = u32::BITS - (palette.len() as u32 - 1).leading_zeros();
+    let bits = need.max(min_bits);
+    assert!(bits <= 8, "too many states in one section");
+    out.put_u8(bits as u8);
+    out.put_varint(palette.len() as i32);
+    for &s in &palette {
+        out.put_varint(s as i32);
+    }
+    let mut longs: Vec<u64> = Vec::new();
+    if spanning {
+        longs.resize((states.len() * bits as usize).div_ceil(64), 0);
+        for (i, &s) in states.iter().enumerate() {
+            let v = palette.iter().position(|&p| p == s).unwrap() as u64;
+            let bit = i * bits as usize;
+            longs[bit / 64] |= v << (bit % 64);
+            if bit % 64 + bits as usize > 64 {
+                longs[bit / 64 + 1] |= v >> (64 - bit % 64);
+            }
+        }
+    } else {
+        let per = 64 / bits as usize;
+        longs.resize(states.len().div_ceil(per), 0);
+        for (i, &s) in states.iter().enumerate() {
+            let v = palette.iter().position(|&p| p == s).unwrap() as u64;
+            longs[i / per] |= v << ((i % per) * bits as usize);
+        }
+    }
+    if length {
+        out.put_varint(longs.len() as i32);
+    }
+    for l in longs {
+        out.put_u64(l);
+    }
+}
+
+/// The 4096 states of the section at `cx, sy, cz` (index `y << 8 | z << 4 | x`).
+pub fn section_states(cx: i32, sy: i32, cz: i32, state: &dyn Fn([i32; 3]) -> u32) -> Vec<u32> {
+    (0..4096)
+        .map(|i| {
+            let (x, z, y) = (i & 15, (i >> 4) & 15, i >> 8);
+            state([cx * 16 + x, sy * 16 + y, cz * 16 + z])
+        })
+        .collect()
+}

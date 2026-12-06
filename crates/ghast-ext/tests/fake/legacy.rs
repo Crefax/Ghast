@@ -1,0 +1,834 @@
+//! The fake server's packets for 1.8.9, 1.12.2 and 1.16.5.
+
+// each version's feature uses a part of the shared helpers
+#![allow(unused_imports, unused_macros, dead_code)]
+
+use bytes::{BufMut, Bytes, BytesMut};
+use ghast_client::{BlockPos, GameVersion};
+use ghast_protocol::nbt::RawNbt;
+use ghast_protocol::types::{ByteString, Uuid};
+use ghast_protocol::{PacketSet, RawPacket};
+
+use super::{Conn, In, Item, PLAYER, Proto, paletted, section_states};
+
+fn raw<P: ghast_protocol::Packet>(p: &P) -> RawPacket {
+    RawPacket::from_packet(p).unwrap()
+}
+
+fn json(text: &str) -> ByteString {
+    ByteString::from(format!(r#"{{"text":"{text}"}}"#))
+}
+
+fn item_id(game: GameVersion, name: &str) -> i32 {
+    ghast_ext::item_id(game, name).unwrap_or_else(|| panic!("no item {name}"))
+}
+
+/// A mob's legacy network type (1.8 / 1.12: the old numeric mob ids).
+fn legacy_mob(kind: &str) -> u8 {
+    match kind {
+        "zombie" => 54,
+        "pig" => 90,
+        _ => panic!("no legacy id for {kind}"),
+    }
+}
+
+/// `id << 4 | meta`: meta 0, but a chest faces north (2; 0 is not a chest state).
+fn legacy_state(id: u32, name: &str) -> u32 {
+    id << 4 | if name == "chest" { 2 } else { 0 }
+}
+
+fn uuid(id: i32) -> Uuid {
+    Uuid::from_u128(0x1000 + id as u128)
+}
+
+#[cfg(feature = "v1_8")]
+pub struct P18;
+
+#[cfg(feature = "v1_8")]
+impl Proto for P18 {
+    const GAME: GameVersion = GameVersion::V1_8_9;
+
+    fn state(name: &str) -> u32 {
+        if name == "air" {
+            return 0;
+        }
+        legacy_state(
+            u32::from(ghast_data::v1_8::Block::from_name(name).unwrap().id()),
+            name,
+        )
+    }
+
+    async fn login(c: &mut Conn) -> String {
+        use ghast_protocol::v1_8::login;
+        c.recv().await.unwrap();
+        let name = c
+            .recv()
+            .await
+            .unwrap()
+            .decode_as::<login::serverbound::LoginStart>()
+            .unwrap()
+            .username
+            .to_string();
+        c.send(&raw(&login::clientbound::Success {
+            uuid: ByteString::from(ghast_auth::offline::offline_uuid(&name).to_string()),
+            username: ByteString::from(name.as_str()),
+        }))
+        .await;
+        name
+    }
+
+    fn join() -> Vec<RawPacket> {
+        vec![raw(&ghast_protocol::v1_8::play::clientbound::Login {
+            entity_id: PLAYER,
+            game_mode: 0,
+            dimension: 0,
+            difficulty: 1,
+            max_players: 20,
+            level_type: ByteString::from("flat"),
+            reduced_debug_info: false,
+        })]
+    }
+
+    fn chunk(cx: i32, cz: i32, state: &dyn Fn([i32; 3]) -> u32) -> RawPacket {
+        let mut d = BytesMut::with_capacity(2 * 12_288 + 256);
+        for sy in 3..5 {
+            for s in section_states(cx, sy, cz, state) {
+                d.put_u16_le(s as u16);
+            }
+        }
+        d.put_bytes(0, 2 * 2048);
+        d.put_bytes(0xff, 2 * 2048);
+        d.put_bytes(1, 256);
+        raw(&ghast_protocol::v1_8::play::clientbound::MapChunk {
+            x: cx,
+            z: cz,
+            ground_up: true,
+            bit_map: 0b11000,
+            chunk_data: d.freeze(),
+        })
+    }
+
+    fn items(window: u8, items: &[Item]) -> RawPacket {
+        use ghast_protocol::types::slot::legacy::{ItemStack, Slot};
+        raw(&ghast_protocol::v1_8::play::clientbound::WindowItems {
+            window_id: window,
+            items: items
+                .iter()
+                .map(|i| {
+                    Slot(i.map(|(n, k)| ItemStack {
+                        id: item_id(Self::GAME, n) as i16,
+                        count: k,
+                        damage: 0,
+                        nbt: None,
+                    }))
+                })
+                .collect(),
+        })
+    }
+
+    fn position([x, y, z]: [f64; 3], yaw: f32, _teleport_id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::Position {
+            x,
+            y,
+            z,
+            yaw,
+            pitch: 0.0,
+            flags: 0,
+        })
+    }
+
+    fn keep_alive(id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::KeepAlive { keep_alive_id: id })
+    }
+
+    fn chat(text: &str) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::Chat {
+            message: json(text),
+            position: 0,
+        })
+    }
+
+    fn block_change(location: BlockPos, state: u32) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::BlockChange {
+            location,
+            r#type: state as i32,
+        })
+    }
+
+    fn open_chest(window: u8) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::OpenWindow {
+            window_id: window,
+            inventory_type: ByteString::from("minecraft:chest"),
+            window_title: json("Chest"),
+            slot_count: 27,
+            entity_id: None,
+        })
+    }
+
+    fn confirm(window: u8, action: i16) -> Option<RawPacket> {
+        Some(raw(&ghast_protocol::v1_8::play::clientbound::Transaction {
+            window_id: window as i8,
+            action,
+            accepted: true,
+        }))
+    }
+
+    fn spawn_orb(id: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(
+            &ghast_protocol::v1_8::play::clientbound::SpawnEntityExperienceOrb {
+                entity_id: id,
+                x: (x * 32.0) as i32,
+                y: (y * 32.0) as i32,
+                z: (z * 32.0) as i32,
+                count: 1,
+            },
+        )
+    }
+
+    fn spawn_mob(id: i32, kind: &str, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(
+            &ghast_protocol::v1_8::play::clientbound::SpawnEntityLiving {
+                entity_id: id,
+                r#type: legacy_mob(kind),
+                x: (x * 32.0) as i32,
+                y: (y * 32.0) as i32,
+                z: (z * 32.0) as i32,
+                yaw: 0,
+                pitch: 0,
+                head_pitch: 0,
+                velocity: ghast_protocol::v1_8::types::Vec3i16 { x: 0, y: 0, z: 0 },
+                metadata: Vec::new(),
+            },
+        )
+    }
+
+    fn collect(collected: i32, collector: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::Collect {
+            collected_entity_id: collected,
+            collector_entity_id: collector,
+        })
+    }
+
+    fn destroy(id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::EntityDestroy {
+            entity_ids: vec![id],
+        })
+    }
+
+    fn status(id: i32, status: i8) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::EntityStatus {
+            entity_id: id,
+            entity_status: status,
+        })
+    }
+
+    fn seat(vehicle: Option<i32>, _from: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::AttachEntity {
+            entity_id: PLAYER,
+            vehicle_id: vehicle.unwrap_or(-1),
+            leash: false,
+        })
+    }
+
+    fn swing(id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::Animation {
+            entity_id: id,
+            animation: 0,
+        })
+    }
+
+    fn bobber(id: i32, owner: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::SpawnEntity {
+            entity_id: id,
+            r#type: 90,
+            x: (x * 32.0) as i32,
+            y: (y * 32.0) as i32,
+            z: (z * 32.0) as i32,
+            pitch: 0,
+            yaw: 0,
+            object_data: owner,
+            velocity: Some(ghast_protocol::v1_8::types::Vec3i16 { x: 0, y: 0, z: 0 }),
+        })
+    }
+
+    fn cooldown(_item: &str, _ticks: i32) -> Option<RawPacket> {
+        None
+    }
+
+    fn decode(raw: &RawPacket) -> (&'static str, In) {
+        use ghast_protocol::v1_8::play::serverbound::ServerboundPlayPacket as Sb;
+        let Ok(p) = Sb::decode_raw(raw) else {
+            return ("?", In::Other);
+        };
+        let name = p.name();
+        let i = match p {
+            Sb::Chat(m) => In::Chat(m.message.to_string()),
+            Sb::BlockDig(d) => In::Dig {
+                status: d.status,
+                pos: d.location,
+                seq: None,
+            },
+            Sb::BlockPlace(b) if b.direction < 0 => In::UseItem { seq: None },
+            Sb::BlockPlace(b) => In::Place {
+                pos: b.location,
+                face: i32::from(b.direction),
+                seq: None,
+            },
+            Sb::UseEntity(u) if u.mouse == 1 => In::Attack(u.target),
+            Sb::UseEntity(u) if u.mouse == 0 => In::Interact(u.target),
+            Sb::SteerVehicle(v) if v.jump & 2 != 0 => In::Sneak,
+            Sb::HeldItemSlot(h) => In::Held(h.slot_id),
+            Sb::WindowClick(w) => In::Click {
+                window: i32::from(w.window_id),
+                slot: w.slot,
+                button: w.mouse_button,
+                mode: i32::from(w.mode),
+                action: w.action,
+            },
+            Sb::Position(m) => In::Move {
+                pos: Some([m.x, m.y, m.z]),
+                look: None,
+            },
+            Sb::PositionLook(m) => In::Move {
+                pos: Some([m.x, m.y, m.z]),
+                look: Some((m.yaw, m.pitch)),
+            },
+            Sb::Look(m) => In::Move {
+                pos: None,
+                look: Some((m.yaw, m.pitch)),
+            },
+            _ => In::Other,
+        };
+        (name, i)
+    }
+}
+
+/// The 1.12.2 / 1.16.5 serverbound packets have the same shape where the tests look.
+macro_rules! decode_112_116 {
+    ($proto:ident, $raw:expr) => {{
+        use ghast_protocol::$proto::play::serverbound::ServerboundPlayPacket as Sb;
+        let Ok(p) = Sb::decode_raw($raw) else {
+            return ("?", In::Other);
+        };
+        let name = p.name();
+        let i = match p {
+            Sb::Chat(m) => In::Chat(m.message.to_string()),
+            Sb::BlockDig(d) => In::Dig {
+                status: d.status,
+                pos: d.location,
+                seq: None,
+            },
+            Sb::UseItem(_) => In::UseItem { seq: None },
+            Sb::BlockPlace(b) => In::Place {
+                pos: b.location,
+                face: b.direction,
+                seq: None,
+            },
+            Sb::UseEntity(u) if u.mouse == 1 => In::Attack(u.target),
+            Sb::UseEntity(u) if u.mouse == 0 => In::Interact(u.target),
+            Sb::EntityAction(a) if a.action_id.0 == 0 => In::Sneak,
+            Sb::SteerVehicle(v) if v.jump & 2 != 0 => In::Sneak,
+            Sb::HeldItemSlot(h) => In::Held(h.slot_id),
+            Sb::WindowClick(w) => In::Click {
+                window: i32::from(w.window_id),
+                slot: w.slot,
+                button: w.mouse_button,
+                mode: i32::from(w.mode),
+                action: w.action,
+            },
+            Sb::Position(m) => In::Move {
+                pos: Some([m.x, m.y, m.z]),
+                look: None,
+            },
+            Sb::PositionLook(m) => In::Move {
+                pos: Some([m.x, m.y, m.z]),
+                look: Some((m.yaw, m.pitch)),
+            },
+            Sb::Look(m) => In::Move {
+                pos: None,
+                look: Some((m.yaw, m.pitch)),
+            },
+            _ => In::Other,
+        };
+        (name, i)
+    }};
+}
+
+/// Handshake, login start, offline success (1.12.2 / 1.16.5 differ in the uuid's type).
+macro_rules! login_112_116 {
+    ($proto:ident, $c:expr, $uuid:expr) => {{
+        use ghast_protocol::$proto::login;
+        $c.recv().await.unwrap();
+        let name = $c
+            .recv()
+            .await
+            .unwrap()
+            .decode_as::<login::serverbound::LoginStart>()
+            .unwrap()
+            .username
+            .to_string();
+        $c.send(&raw(&login::clientbound::Success {
+            uuid: $uuid(&name),
+            username: ByteString::from(name.as_str()),
+        }))
+        .await;
+        name
+    }};
+}
+
+#[cfg(feature = "v1_12_2")]
+pub struct P112;
+
+#[cfg(feature = "v1_12_2")]
+impl Proto for P112 {
+    const GAME: GameVersion = GameVersion::V1_12_2;
+
+    fn state(name: &str) -> u32 {
+        if name == "air" {
+            return 0;
+        }
+        legacy_state(
+            u32::from(ghast_data::v1_12::Block::from_name(name).unwrap().id()),
+            name,
+        )
+    }
+
+    async fn login(c: &mut Conn) -> String {
+        login_112_116!(v1_12_2, c, |n: &str| ByteString::from(
+            ghast_auth::offline::offline_uuid(n).to_string()
+        ))
+    }
+
+    fn join() -> Vec<RawPacket> {
+        vec![raw(&ghast_protocol::v1_12_2::play::clientbound::Login {
+            entity_id: PLAYER,
+            game_mode: 0,
+            dimension: 0,
+            difficulty: 1,
+            max_players: 20,
+            level_type: ByteString::from("flat"),
+            reduced_debug_info: false,
+        })]
+    }
+
+    fn chunk(cx: i32, cz: i32, state: &dyn Fn([i32; 3]) -> u32) -> RawPacket {
+        let mut d = BytesMut::new();
+        for sy in 3..5 {
+            paletted(
+                &mut d,
+                &section_states(cx, sy, cz, state),
+                4,
+                false,
+                true,
+                true,
+            );
+            d.put_bytes(0, 2048);
+            d.put_bytes(0xff, 2048);
+        }
+        d.put_bytes(1, 256);
+        raw(&ghast_protocol::v1_12_2::play::clientbound::MapChunk {
+            x: cx,
+            z: cz,
+            ground_up: true,
+            bit_map: 0b11000,
+            chunk_data: d.freeze(),
+            block_entities: Vec::new(),
+        })
+    }
+
+    fn items(window: u8, items: &[Item]) -> RawPacket {
+        use ghast_protocol::types::slot::legacy::{ItemStack, Slot};
+        raw(&ghast_protocol::v1_12_2::play::clientbound::WindowItems {
+            window_id: window,
+            items: items
+                .iter()
+                .map(|i| {
+                    Slot(i.map(|(n, k)| ItemStack {
+                        id: item_id(Self::GAME, n) as i16,
+                        count: k,
+                        damage: 0,
+                        nbt: None,
+                    }))
+                })
+                .collect(),
+        })
+    }
+
+    fn position([x, y, z]: [f64; 3], yaw: f32, teleport_id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::Position {
+            x,
+            y,
+            z,
+            yaw,
+            pitch: 0.0,
+            flags: 0,
+            teleport_id,
+        })
+    }
+
+    fn keep_alive(id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::KeepAlive {
+            keep_alive_id: i64::from(id),
+        })
+    }
+
+    fn chat(text: &str) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::Chat {
+            message: json(text),
+            position: 0,
+        })
+    }
+
+    fn block_change(location: BlockPos, state: u32) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::BlockChange {
+            location,
+            r#type: state as i32,
+        })
+    }
+
+    fn open_chest(window: u8) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::OpenWindow {
+            window_id: window,
+            inventory_type: ByteString::from("minecraft:chest"),
+            window_title: json("Chest"),
+            slot_count: 27,
+            entity_id: None,
+        })
+    }
+
+    fn confirm(window: u8, action: i16) -> Option<RawPacket> {
+        Some(raw(
+            &ghast_protocol::v1_12_2::play::clientbound::Transaction {
+                window_id: window as i8,
+                action,
+                accepted: true,
+            },
+        ))
+    }
+
+    fn spawn_orb(id: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(
+            &ghast_protocol::v1_12_2::play::clientbound::SpawnEntityExperienceOrb {
+                entity_id: id,
+                x,
+                y,
+                z,
+                count: 1,
+            },
+        )
+    }
+
+    fn spawn_mob(id: i32, kind: &str, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(
+            &ghast_protocol::v1_12_2::play::clientbound::SpawnEntityLiving {
+                entity_id: id,
+                entity_uuid: uuid(id),
+                r#type: i32::from(legacy_mob(kind)),
+                x,
+                y,
+                z,
+                yaw: 0,
+                pitch: 0,
+                head_pitch: 0,
+                velocity: ghast_protocol::v1_12_2::types::Vec3i16 { x: 0, y: 0, z: 0 },
+                metadata: Vec::new(),
+            },
+        )
+    }
+
+    fn collect(collected: i32, collector: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::Collect {
+            collected_entity_id: collected,
+            collector_entity_id: collector,
+            pickup_item_count: 1,
+        })
+    }
+
+    fn destroy(id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::EntityDestroy {
+            entity_ids: vec![id],
+        })
+    }
+
+    fn status(id: i32, status: i8) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::EntityStatus {
+            entity_id: id,
+            entity_status: status,
+        })
+    }
+
+    fn seat(vehicle: Option<i32>, from: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::SetPassengers {
+            entity_id: vehicle.unwrap_or(from),
+            passengers: vehicle.map(|_| PLAYER).into_iter().collect(),
+        })
+    }
+
+    fn swing(id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::Animation {
+            entity_id: id,
+            animation: 0,
+        })
+    }
+
+    fn bobber(id: i32, owner: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::SpawnEntity {
+            entity_id: id,
+            object_uuid: uuid(id),
+            r#type: 90,
+            x,
+            y,
+            z,
+            pitch: 0,
+            yaw: 0,
+            object_data: owner,
+            velocity: ghast_protocol::v1_12_2::types::Vec3i16 { x: 0, y: 0, z: 0 },
+        })
+    }
+
+    fn cooldown(item: &str, ticks: i32) -> Option<RawPacket> {
+        Some(raw(
+            &ghast_protocol::v1_12_2::play::clientbound::SetCooldown {
+                item_id: item_id(Self::GAME, item),
+                cooldown_ticks: ticks,
+            },
+        ))
+    }
+
+    fn decode(raw: &RawPacket) -> (&'static str, In) {
+        decode_112_116!(v1_12_2, raw)
+    }
+}
+
+#[cfg(feature = "v1_16_5")]
+pub struct P116;
+
+/// A 1.16.5 dimension type and codec good enough for the client: the overworld, y 0..256.
+#[cfg(feature = "v1_16_5")]
+fn empty_compound() -> RawNbt {
+    RawNbt::from_bytes(Bytes::from_static(&[10, 0, 0, 0])).unwrap()
+}
+
+#[cfg(feature = "v1_16_5")]
+impl Proto for P116 {
+    const GAME: GameVersion = GameVersion::V1_16_5;
+
+    fn state(name: &str) -> u32 {
+        if name == "air" {
+            return 0;
+        }
+        u32::from(
+            ghast_data::v1_16_5::Block::from_name(name)
+                .unwrap()
+                .default_state()
+                .id(),
+        )
+    }
+
+    async fn login(c: &mut Conn) -> String {
+        login_112_116!(v1_16_5, c, |n: &str| ghast_auth::offline::offline_uuid(n))
+    }
+
+    fn join() -> Vec<RawPacket> {
+        vec![raw(&ghast_protocol::v1_16_5::play::clientbound::Login {
+            entity_id: PLAYER,
+            is_hardcore: false,
+            game_mode: 0,
+            previous_game_mode: 255,
+            world_names: vec![ByteString::from("minecraft:overworld")],
+            dimension_codec: empty_compound(),
+            dimension: empty_compound(),
+            world_name: ByteString::from("minecraft:overworld"),
+            hashed_seed: 0,
+            max_players: 20,
+            view_distance: 8,
+            reduced_debug_info: false,
+            enable_respawn_screen: true,
+            is_debug: false,
+            is_flat: true,
+        })]
+    }
+
+    fn chunk(cx: i32, cz: i32, state: &dyn Fn([i32; 3]) -> u32) -> RawPacket {
+        let mut d = BytesMut::new();
+        for sy in 3..5 {
+            let states = section_states(cx, sy, cz, state);
+            d.put_i16(states.iter().filter(|&&s| s != 0).count() as i16);
+            paletted(&mut d, &states, 4, false, true, false);
+        }
+        raw(&ghast_protocol::v1_16_5::play::clientbound::MapChunk {
+            x: cx,
+            z: cz,
+            ground_up: true,
+            bit_map: 0b11000,
+            heightmaps: empty_compound(),
+            biomes: Some(vec![1; 1024]),
+            chunk_data: d.freeze(),
+            block_entities: Vec::new(),
+        })
+    }
+
+    fn items(window: u8, items: &[Item]) -> RawPacket {
+        use ghast_protocol::types::slot::modern::{ItemStack, Slot};
+        raw(&ghast_protocol::v1_16_5::play::clientbound::WindowItems {
+            window_id: window,
+            items: items
+                .iter()
+                .map(|i| {
+                    Slot(i.map(|(n, k)| ItemStack {
+                        id: item_id(Self::GAME, n),
+                        count: k,
+                        nbt: None,
+                    }))
+                })
+                .collect(),
+        })
+    }
+
+    fn position([x, y, z]: [f64; 3], yaw: f32, teleport_id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::Position {
+            x,
+            y,
+            z,
+            yaw,
+            pitch: 0.0,
+            flags: 0,
+            teleport_id,
+        })
+    }
+
+    fn keep_alive(id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::KeepAlive {
+            keep_alive_id: i64::from(id),
+        })
+    }
+
+    fn chat(text: &str) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::Chat {
+            message: json(text),
+            position: 0,
+            sender: Uuid::nil(),
+        })
+    }
+
+    fn block_change(location: BlockPos, state: u32) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::BlockChange {
+            location,
+            r#type: state as i32,
+        })
+    }
+
+    fn open_chest(window: u8) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::OpenWindow {
+            window_id: i32::from(window),
+            inventory_type: 2, // generic_9x3
+            window_title: json("Chest"),
+        })
+    }
+
+    fn confirm(window: u8, action: i16) -> Option<RawPacket> {
+        Some(raw(
+            &ghast_protocol::v1_16_5::play::clientbound::Transaction {
+                window_id: window as i8,
+                action,
+                accepted: true,
+            },
+        ))
+    }
+
+    fn spawn_orb(id: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(
+            &ghast_protocol::v1_16_5::play::clientbound::SpawnEntityExperienceOrb {
+                entity_id: id,
+                x,
+                y,
+                z,
+                count: 1,
+            },
+        )
+    }
+
+    fn spawn_mob(id: i32, kind: &str, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(
+            &ghast_protocol::v1_16_5::play::clientbound::SpawnEntityLiving {
+                entity_id: id,
+                entity_uuid: uuid(id),
+                r#type: i32::from(ghast_data::v1_16_5::entity_by_name(kind).unwrap().id),
+                x,
+                y,
+                z,
+                yaw: 0,
+                pitch: 0,
+                head_pitch: 0,
+                velocity: ghast_protocol::v1_16_5::types::Vec3i16 { x: 0, y: 0, z: 0 },
+            },
+        )
+    }
+
+    fn collect(collected: i32, collector: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::Collect {
+            collected_entity_id: collected,
+            collector_entity_id: collector,
+            pickup_item_count: 1,
+        })
+    }
+
+    fn destroy(id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::EntityDestroy {
+            entity_ids: vec![id],
+        })
+    }
+
+    fn status(id: i32, status: i8) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::EntityStatus {
+            entity_id: id,
+            entity_status: status,
+        })
+    }
+
+    fn seat(vehicle: Option<i32>, from: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::SetPassengers {
+            entity_id: vehicle.unwrap_or(from),
+            passengers: vehicle.map(|_| PLAYER).into_iter().collect(),
+        })
+    }
+
+    fn swing(id: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::Animation {
+            entity_id: id,
+            animation: 0,
+        })
+    }
+
+    fn bobber(id: i32, owner: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::SpawnEntity {
+            entity_id: id,
+            object_uuid: uuid(id),
+            r#type: i32::from(
+                ghast_data::v1_16_5::entity_by_name("fishing_bobber")
+                    .unwrap()
+                    .id,
+            ),
+            x,
+            y,
+            z,
+            pitch: 0,
+            yaw: 0,
+            object_data: owner,
+            velocity: ghast_protocol::v1_16_5::types::Vec3i16 { x: 0, y: 0, z: 0 },
+        })
+    }
+
+    fn cooldown(item: &str, ticks: i32) -> Option<RawPacket> {
+        Some(raw(
+            &ghast_protocol::v1_16_5::play::clientbound::SetCooldown {
+                item_id: item_id(Self::GAME, item),
+                cooldown_ticks: ticks,
+            },
+        ))
+    }
+
+    fn decode(raw: &RawPacket) -> (&'static str, In) {
+        decode_112_116!(v1_16_5, raw)
+    }
+}

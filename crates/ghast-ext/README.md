@@ -103,4 +103,15 @@ teleport interrupting a walk (keys released), straight walking, block and entity
 the executor (ticks, same-tick `with`, timeouts, spawn / abort / panics, `act` order) and
 `goto` around a wall.
 
+`tests/versions.rs` runs the helpers on every game version (each enabled version feature)
+against a version-generic fake server (`tests/fake`: hand-built 1.8.9, 1.12.2 and 1.16.5
+packets; on 26.1, 26.2 and 26.3 the login, configuration and join game of a captured vanilla
+session, then hand-built chunks and answers, block-action sequences acknowledged): look and
+look-at-block, chat / commands / teleport events, dig (start / finish, the swing before the
+tick's end, refusals), place and equip, the number-key swap and toss clicks, chest withdraw /
+deposit, block / entity search and straight walking, the `PickedUp` event, attacks until a
+mob dies, interact / mount / dismount, item cooldowns (`held_cooldown`, `wait_cooldown`;
+none on 1.8), another entity's arm swing (`ghast_entity::Event::Swing` in the tick's entity
+events) and fishing (cast, refused second cast, reel-in).
+
 Licensed under MIT OR Apache-2.0.
