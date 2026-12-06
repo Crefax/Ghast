@@ -28,6 +28,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   packet in the same tick in both orders, several in one tick, sub-threshold pushes, 12 seeded
   random strengths and directions), 0 diffs in the physics replays and, on 26.x, through the
   engine. No behaviour change: ghast already added the knockback like vanilla.
+- Oracle proof of the team collision rules on 26.x (1.12.2 and 1.16.5 had cases already): five
+  `team_*` cases in `entities.jsonl.gz` of 26.1, 26.2 and 26.3 (`never`, `pushOwnTeam`,
+  `pushOtherTeams`, `always` on the pusher's and the player's side, teams created, updated,
+  filled and removed mid-case), the real `set_player_team` bytes through the engine, 0 diffs.
 - ghast-ext: the helper tests run on every game version (`tests/versions.rs`, 13 scenarios ×
   6 versions) against a version-generic fake server (`tests/fake`; 26.x replays a captured
   vanilla login and configuration): look, chat and commands, dig, place / equip, inventory

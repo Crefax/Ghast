@@ -7,7 +7,8 @@ use ghast_physics::{Abilities, Packet, Packets, TickInput};
 use serde_json::{Value, json};
 
 use super::{
-    Case, MOVEMENT_PACKETS, Mismatch, b, diff, f3, f32_of, f64_of, i, jf32, jf64, keys_of,
+    Case, MOVEMENT_PACKETS, Mismatch, ORACLE_NAME, Teams, b, diff, f3, f32_of, f64_of, i, jf32,
+    jf64, keys_of,
 };
 
 /// The case's world: fills of global state ids inside the loaded chunk rectangles.
@@ -311,94 +312,6 @@ fn aabb_of(v: &Value) -> ghast_physics::math::Aabb {
         f64_of(&v[5]),
     )
 }
-
-/// The client scoreboard's teams as far as collision rules go (an independent model of
-/// `EntityPredicates.canBePushedBy` for the replay).
-#[derive(Default)]
-pub struct Teams {
-    /// Team name -> collision rule.
-    rules: std::collections::HashMap<String, String>,
-    /// Scoreboard name -> team name.
-    members: std::collections::HashMap<String, String>,
-}
-
-impl Teams {
-    /// Applies a `team` event / setup entry.
-    pub fn apply(&mut self, t: &Value) {
-        let name = t["name"].as_str().unwrap().to_string();
-        let mode = i(&t["mode"]);
-        let members = t["members"]
-            .as_array()
-            .unwrap()
-            .iter()
-            .map(|m| m.as_str().unwrap().to_string());
-        match mode {
-            0 => {
-                self.rules
-                    .entry(name.clone())
-                    .or_insert_with(|| "always".into());
-                if let Some(r) = t.get("rule").and_then(Value::as_str) {
-                    self.rules.insert(name.clone(), r.into());
-                }
-                for m in members {
-                    self.members.insert(m, name.clone());
-                }
-            }
-            1 => {
-                self.rules.remove(&name);
-                self.members.retain(|_, v| *v != name);
-            }
-            2 => {
-                if let Some(r) = t.get("rule").and_then(Value::as_str) {
-                    self.rules.insert(name, r.into());
-                }
-            }
-            3 => {
-                for m in members {
-                    self.members.insert(m, name.clone());
-                }
-            }
-            4 => {
-                for m in members {
-                    if self.members.get(&m) == Some(&name) {
-                        self.members.remove(&m);
-                    }
-                }
-            }
-            _ => panic!("team mode {mode}"),
-        }
-    }
-
-    fn of(&self, who: &str) -> (Option<&str>, &str) {
-        match self.members.get(who) {
-            Some(t) => (
-                Some(t.as_str()),
-                self.rules.get(t).map_or("always", |r| r.as_str()),
-            ),
-            None => (None, "always"),
-        }
-    }
-
-    /// `canBePushedBy(pusher)` for the local player `me`.
-    pub fn may_push(&self, pusher: &str, me: &str) -> bool {
-        let (own, own_rule) = self.of(pusher);
-        if own_rule == "never" {
-            return false;
-        }
-        let (theirs, their_rule) = self.of(me);
-        if their_rule == "never" {
-            return false;
-        }
-        let same = own.is_some() && own == theirs;
-        if (own_rule == "pushOwnTeam" || their_rule == "pushOwnTeam") && same {
-            return false;
-        }
-        (own_rule != "pushOtherTeams" && their_rule != "pushOtherTeams") || same
-    }
-}
-
-/// The local player's scoreboard name in the oracle.
-const ORACLE_NAME: &str = "oracle";
 
 /// Spawned entities of a case: id -> (type, scoreboard name).
 fn spawned(e: &Value, out: &mut std::collections::HashMap<i64, (String, String)>) {

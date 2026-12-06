@@ -592,7 +592,67 @@ final class ExtCases {
                 .desc("a scale-16 player at a section edge: mobs push it, boats only when their query reaches its section");
         large.attributeBases.put("minecraft:scale", 16.0);
         l.add(large.spawn(15.5, 64, 0.5, 0, 0).run(30, 0).run(15, LEFT));
+        teams(l);
         return l;
+    }
+
+    private static Ext.Team team(String name, int mode, String rule, String... members) {
+        return new Ext.Team(name, mode, rule, List.of(members));
+    }
+
+    /**
+     * Team collision rules ({@code EntitySelector.pushableBy}: the pusher's team rule and the local
+     * player's, same team or not): never, pushOwnTeam, pushOtherTeams and always, as the server's
+     * set-player-team packets create, update, fill and remove the teams during the case. Mobs are members
+     * by their UUID string, the player by its name.
+     */
+    private static void teams(List<Scenario> l) {
+        String me = Harness.PLAYER_NAME;
+        // The player stands in a 1 x 1 cell (walls at x -1 and 1, z -1 and, unless open, 1): the mobs
+        // overlapping it keep overlapping it however hard they push, so every rule change shows.
+        java.util.function.BiFunction<String, Boolean, Scenario> cell = (name, open) -> {
+            Scenario sc = flat(name).fill(-1, 64, -1, -1, 65, 1, s("stone"), 0).fill(1, 64, -1, 1, 65, 1, s("stone"), 0)
+                    .fill(0, 64, -1, 0, 65, -1, s("stone"), 0);
+            return open ? sc : sc.fill(0, 64, 1, 0, 65, 1, s("stone"), 0);
+        };
+        Scenario never = with(cell.apply("team_never", false), sp(100, "zombie", 0.8, 64, 0.7), sp(101, "cow", 0.2, 64, 0.3))
+                .desc("a team with collision rule never: its members do not push; then the player joins it, then it is removed")
+                .spawn(0.5, 64, 0.5, 0, 0).run(36, 0);
+        addEvent(never, 0, team("nopush", 0, "never", Ext.scoreName(100)));
+        addEvent(never, 12, team("nopush", 3, null, me));
+        addEvent(never, 24, team("nopush", 1, null));
+        l.add(never);
+        Scenario own = with(cell.apply("team_push_own_team", false), sp(100, "zombie", 0.8, 64, 0.7), sp(101, "pig", 0.2, 64, 0.3),
+                sp(102, "sheep", 0.5, 64, 0.95))
+                .desc("pushOwnTeam: the same team does not push; the rule changes to pushOtherTeams and always")
+                .spawn(0.5, 64, 0.5, 0, 0).run(45, 0);
+        addEvent(own, 0, team("red", 0, "pushOwnTeam", me, Ext.scoreName(100)));
+        addEvent(own, 0, team("blue", 0, "always", Ext.scoreName(101)));
+        addEvent(own, 15, team("red", 2, "pushOtherTeams"));
+        addEvent(own, 25, team("red", 4, null, Ext.scoreName(100)));
+        addEvent(own, 35, team("red", 2, "always"));
+        l.add(own);
+        Scenario others = with(cell.apply("team_push_other_teams", false), sp(100, "zombie", 0.8, 64, 0.7), sp(101, "sheep", 0.2, 64, 0.3))
+                .desc("pushOtherTeams on the player's team: only members of the same team push").spawn(0.5, 64, 0.5, 0, 0).run(40, 0);
+        addEvent(others, 0, team("me", 0, "pushOtherTeams", me, Ext.scoreName(100)));
+        addEvent(others, 20, team("other", 0, "never", Ext.scoreName(100)));
+        addEvent(others, 30, team("me", 4, null, me));
+        l.add(others);
+        Scenario pusher = with(cell.apply("team_pusher_rules", true), sp(100, "zombie", 0.8, 64, 0.7), sp(101, "cow", 0.2, 64, 0.3),
+                sp(102, "oak_boat", 0.5, 64, 1.55))
+                .desc("the player has no team; the pushers' teams cycle through the four rules (a boat among them)")
+                .spawn(0.5, 64, 0.5, 0, 0).run(50, 0);
+        addEvent(pusher, 0, team("mobs", 0, "pushOwnTeam", Ext.scoreName(100), Ext.scoreName(102)));
+        addEvent(pusher, 10, team("mobs", 2, "pushOtherTeams"));
+        addEvent(pusher, 20, team("mobs", 2, "never"));
+        addEvent(pusher, 30, team("mobs", 2, "always"));
+        addEvent(pusher, 40, team("mobs", 2, "never"));
+        l.add(pusher);
+        Scenario boat = with(flat("team_never_player_boat"), sp(100, "zombie", 0.8, 64, 0.7), sp(101, "oak_boat", 0.5, 64, 3.0))
+                .desc("the player on a team with rule never is pushed by nothing; a boat still collides")
+                .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(25, FORWARD).run(10, 0);
+        addEvent(boat, 0, team("solo", 0, "never", me));
+        l.add(boat);
     }
 
     private static final String[] ENTITY_POOL = {"zombie", "villager", "cow", "pig", "sheep", "chicken", "armor_stand", "bat", "parrot",

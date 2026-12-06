@@ -806,6 +806,8 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
     }
     let mut compiled = false;
     let mut out = Packets::new();
+    // Scoreboard teams (`set_player_team` events) for the push rules.
+    let mut teams = super::Teams::default();
     // Entities spawned (setup and events): id -> (type, position, yaw); the boat the player rides.
     let mut spawned: std::collections::HashMap<i64, (String, [f64; 3], f32)> = Default::default();
     if let Some(list) = ext
@@ -985,6 +987,7 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                         }
                         spawned.insert(id, (ty.to_string(), f3(&e["pos"]), f32_of(&e["yaw"])));
                     }
+                    "team" => teams.apply(e),
                     "entity_equipment" => {
                         if e["slot"] == "saddle"
                             && let Some((_, mt)) = mounts.get_mut(&e["id"].as_i64().unwrap())
@@ -1261,7 +1264,13 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                 {
                     boat_colliders.push((order, bb));
                 }
-                if let (Some(kind), Some(bb)) = (modern::push_kind_26_1(name, living), post) {
+                // Team collision rules (`EntitySelector.pushableBy`): the pusher's team and ours.
+                let allowed = e["id"].as_i64().is_none_or(|id| {
+                    teams.may_push(&super::modern_score_name(id), super::ORACLE_NAME)
+                });
+                if let (Some(kind), Some(bb), true) =
+                    (modern::push_kind_26_1(name, living), post, allowed)
+                {
                     let pusher = modern::Pusher::new(f3(&e["pos"]), bb, kind);
                     if before_player {
                         modern::push_by::<R, _>(&mut p, &x, &world, &pusher);

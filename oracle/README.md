@@ -1473,10 +1473,16 @@ attack). Fuzz (`ExtCases.riptideFuzz`, cases `…_x_rt`): the `withExtras` case,
 the spawn and rain, use spans of 3-25 ticks, pitch changes, spin flag events, sometimes an elytra.
 Quirk: the launch reads the rotation the tick's mouse turning set (key handling runs after it).
 
-**`entities`** (14 cases + 100 fuzz): other entities through real `add_entity` (event / setup
-`{"type":"spawn","id","entity","pos","yaw"}`, spawned after the player so they tick after it),
-`teleport_entity` (`{"type":"entity_move","id","pos","yaw","on_ground"}`; the client interpolates)
-and `remove_entities`. Cases: a zombie overlapping the player, a crowd of four mobs, walking into
+**`entities`** (19 cases + 100 fuzz): other entities through real `add_entity` (event / setup
+`{"type":"spawn","id","entity","pos","yaw"}`, spawned after the player so they tick after it,
+UUID `UUID(0x656e74, id)`), `teleport_entity` (`{"type":"entity_move","id","pos","yaw","on_ground"}`;
+the client interpolates), `remove_entities` and `set_player_team` (`{"type":"team","name","mode",
+"rule"?,"members","body"}`: mode 0 create, 1 remove, 2 update the rule, 3 / 4 add / remove one
+member; members are scoreboard names, the player's `oracle` or a mob's UUID string; `body` is the
+packet body as the version's server codec writes it, hex). The `team_*` cases put the player in a
+1 x 1 cell with mobs overlapping it and change the teams of both sides through `never`,
+`pushOwnTeam`, `pushOtherTeams` and `always` (`EntitySelector.pushableBy`; a boat among the
+pushers, a `never` player still colliding with a boat). Cases: a zombie overlapping the player, a crowd of four mobs, walking into
 cows and an iron golem, armor stands / bats / parrots (they do not push players), boats and rafts
 (collide like blocks, push from their own tick), shulkers to stand and jump on, minecarts, a
 zombie walking through the player, a ladder (not pushable), a spectator, a boat moving away under

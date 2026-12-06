@@ -1014,6 +1014,11 @@ fn entities_match_the_oracle() {
             "push_spectator",
             "boat_stand_on",
             "push_spawned_in",
+            "team_never",
+            "team_push_own_team",
+            "team_push_other_teams",
+            "team_pusher_rules",
+            "team_never_player_boat",
         ],
     );
     assert!(cases >= 13 && fuzz >= 5, "{cases} {fuzz}");
@@ -1040,6 +1045,11 @@ fn entities_match_the_oracle_without_metadata() {
             "push_spectator",
             "boat_stand_on",
             "push_spawned_in",
+            "team_never",
+            "team_push_own_team",
+            "team_push_other_teams",
+            "team_pusher_rules",
+            "team_never_player_boat",
         ],
         true,
         false,
@@ -1699,7 +1709,8 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
             id: cb::id::SPAWN_ENTITY,
             body: body(&cb::SpawnEntity {
                 entity_id: id,
-                object_uuid: uuid::Uuid::from_u64_pair(0x656e_7469, id as u64),
+                // The oracle's UUID (`Ext.spawn`): its string is the scoreboard name teams use.
+                object_uuid: uuid::Uuid::from_u64_pair(0x65_6e74, id as u64),
                 r#type: i32::from(ty),
                 x,
                 y,
@@ -1793,7 +1804,11 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
             let sim = if nether {
                 ModernSim::test_nether()
             } else {
-                ModernSim::test_overworld()
+                // The oracle player's name: team membership for the push rules.
+                ModernSim::test_overworld_with(&crate::sim::SimOptions {
+                    profile_name: Some("oracle".into()),
+                    ..Default::default()
+                })
             };
             let mut e: Engine<Box<dyn Sim>> = Engine::new(o, Box::new(sim));
             e.handle(Inbound::JoinGame(JoinGame {
@@ -2229,6 +2244,19 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                                 body: body(&cb::EntityDestroy {
                                     entity_ids: vec![ev["id"].as_i64().unwrap() as i32],
                                 }),
+                            };
+                            e.sim.world_packet(&raw).unwrap();
+                        }
+                        "team" => {
+                            // set_player_team as the version's server codec wrote it.
+                            let hex = ev["body"].as_str().unwrap();
+                            let bytes: Vec<u8> = (0..hex.len())
+                                .step_by(2)
+                                .map(|k| u8::from_str_radix(&hex[k..k + 2], 16).unwrap())
+                                .collect();
+                            let raw = RawPacket {
+                                id: cb::id::TEAMS,
+                                body: bytes.into(),
                             };
                             e.sim.world_packet(&raw).unwrap();
                         }
@@ -3154,7 +3182,8 @@ pub(super) fn pistons_replay(path: &std::path::Path, tracking: bool) -> (usize, 
             id: cb::id::SPAWN_ENTITY,
             body: body(&cb::SpawnEntity {
                 entity_id: id,
-                object_uuid: uuid::Uuid::from_u64_pair(0x656e_7469, id as u64),
+                // The oracle's UUID (`Ext.spawn`): its string is the scoreboard name teams use.
+                object_uuid: uuid::Uuid::from_u64_pair(0x65_6e74, id as u64),
                 r#type: i32::from(ty),
                 x,
                 y,

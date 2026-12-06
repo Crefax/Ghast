@@ -130,6 +130,60 @@ final class Ext {
     /** A teleport-entity packet (absolute position, yaw, on ground): the client interpolates there. */
     record Move(int id, double x, double y, double z, float yaw, boolean onGround) implements Scenario.VersionEvent {}
 
+    /**
+     * A set-player-team packet: mode 0 create (rule and members), 1 remove, 2 update the rule, 3 add one
+     * member, 4 remove one member. Members are scoreboard names: the player's name, a mob's UUID string
+     * ({@link #scoreName}). The record also carries the packet body as the server encodes it.
+     */
+    record Team(String name, int mode, String rule, List<String> members) implements Scenario.VersionEvent {}
+
+    /** The scoreboard name of a spawned entity (its UUID string, see {@link #spawn}). */
+    static String scoreName(int id) {
+        return new UUID(0x656e74L, id).toString();
+    }
+
+    private static net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket teamPacket(Team t) {
+        net.minecraft.world.scores.Scoreboard sb = new net.minecraft.world.scores.Scoreboard();
+        net.minecraft.world.scores.PlayerTeam team = sb.addPlayerTeam(t.name());
+        if (t.rule() != null) {
+            team.setCollisionRule(switch (t.rule()) {
+                case "always" -> net.minecraft.world.scores.Team.CollisionRule.ALWAYS;
+                case "never" -> net.minecraft.world.scores.Team.CollisionRule.NEVER;
+                case "pushOtherTeams" -> net.minecraft.world.scores.Team.CollisionRule.PUSH_OTHER_TEAMS;
+                case "pushOwnTeam" -> net.minecraft.world.scores.Team.CollisionRule.PUSH_OWN_TEAM;
+                default -> throw new IllegalArgumentException("collision rule " + t.rule());
+            });
+        }
+        return switch (t.mode()) {
+            case 0 -> {
+                for (String m : t.members()) {
+                    sb.addPlayerToTeam(m, team);
+                }
+                yield net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(team, true);
+            }
+            case 1 -> net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.createRemovePacket(team);
+            case 2 -> net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.createAddOrModifyPacket(team, false);
+            case 3, 4 -> {
+                if (t.members().size() != 1) {
+                    throw new IllegalArgumentException("one member per add / remove event");
+                }
+                yield net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.createPlayerPacket(team, t.members().get(0),
+                        t.mode() == 3 ? net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.Action.ADD
+                                : net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.Action.REMOVE);
+            }
+            default -> throw new IllegalArgumentException("team mode " + t.mode());
+        };
+    }
+
+    /** The team packet's body bytes as the server's codec writes them. */
+    private static byte[] teamBody(Team t) {
+        net.minecraft.network.RegistryFriendlyByteBuf b = Harness.buf();
+        net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.STREAM_CODEC.encode(b, teamPacket(t));
+        byte[] out = new byte[b.readableBytes()];
+        b.readBytes(out);
+        return out;
+    }
+
     // ---- harness hooks -----------------------------------------------------------------------------
 
     static net.minecraft.resources.ResourceKey<net.minecraft.world.level.Level> dimensionKey(Scenario sc) {
@@ -418,6 +472,10 @@ final class Ext {
         } else if (e instanceof Remove r) {
             Harness.listener.handleRemoveEntities(Harness.roundTrip(ClientboundRemoveEntitiesPacket.STREAM_CODEC,
                     new ClientboundRemoveEntitiesPacket(r.id())));
+        } else if (e instanceof Team t) {
+            net.minecraft.network.RegistryFriendlyByteBuf b = Harness.buf();
+            b.writeBytes(teamBody(t));
+            Harness.listener.handleSetPlayerTeamPacket(net.minecraft.network.protocol.game.ClientboundSetPlayerTeamPacket.STREAM_CODEC.decode(b));
         } else {
             throw new IllegalArgumentException("event " + e);
         }
@@ -559,6 +617,17 @@ final class Ext {
             j.fieldF32("yaw", m.yaw()).field("on_ground", m.onGround());
         } else if (e instanceof Remove r) {
             j.field("type", "remove_entity").field("id", r.id());
+        } else if (e instanceof Team t) {
+            j.field("type", "team").field("name", t.name()).field("mode", t.mode());
+            if (t.rule() != null) {
+                j.field("rule", t.rule());
+            }
+            j.key("members").beginArray();
+            for (String m : t.members()) {
+                j.value(m);
+            }
+            j.endArray();
+            j.field("body", java.util.HexFormat.of().formatHex(teamBody(t)));
         } else if (e instanceof EntityEvent v) {
             j.field("type", "entity_event").field("id", v.id()).field("event", v.event());
         } else if (e instanceof Ride r) {
@@ -641,6 +710,14 @@ final class Ext {
                     ev.has("damage") ? ev.get("damage").getAsInt() : 0);
             case "firework" -> new Firework(ev.get("id").getAsInt());
             case "remove_entity" -> new Remove(ev.get("id").getAsInt());
+            case "team" -> {
+                List<String> members = new ArrayList<>();
+                for (com.google.gson.JsonElement m : ev.getAsJsonArray("members")) {
+                    members.add(m.getAsString());
+                }
+                yield new Team(ev.get("name").getAsString(), ev.get("mode").getAsInt(),
+                        ev.has("rule") ? ev.get("rule").getAsString() : null, List.copyOf(members));
+            }
             case "entity_event" -> new EntityEvent(ev.get("id").getAsInt(), ev.get("event").getAsInt());
             case "spawn" -> readSpawn(ev);
             case "border_center" -> new BorderCenter(ScenarioReader.f64(ev.get("x")), ScenarioReader.f64(ev.get("z")));
