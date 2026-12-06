@@ -666,6 +666,91 @@ fn class_item_and_box() {
     assert_eq!(t.get(12).unwrap().size(), Some((0.25, 0.25)), "item");
 }
 
+/// Every 1.8.9 mob type of the oracle's entity-size dump (`tests/golden/1.8.9/entity_sizes.jsonl.gz`,
+/// the real client spawn path) against the tracker: without entity data the constructor's size
+/// (`default`); with the baby byte (index 12: -1 for an ageable's age, 1 for a zombie's child
+/// flag) its `baby` variant (a zombie keeps the adult box on the client) and, cleared again, the
+/// default size; a slime's or magma cube's size byte (index 16) its `size_<n>` variant.
+#[test]
+fn sizes_match_the_oracle_dump() {
+    use std::io::BufRead;
+    let path = concat!(
+        env!("CARGO_MANIFEST_DIR"),
+        "/../../tests/golden/1.8.9/entity_sizes.jsonl.gz"
+    );
+    let Ok(f) = std::fs::File::open(path) else {
+        eprintln!("skipped: {path} not found");
+        return;
+    };
+    let mut rows: std::collections::BTreeMap<(i64, String), (f32, f32)> = Default::default();
+    let f32v = |v: &serde_json::Value| v[0].as_f64().unwrap() as f32;
+    for l in std::io::BufReader::new(flate2::read::GzDecoder::new(f)).lines() {
+        let e: serde_json::Value = serde_json::from_str(&l.unwrap()).unwrap();
+        if e["spawn"] != "mob" || e.get("width").is_none() {
+            continue;
+        }
+        rows.insert(
+            (
+                e["id"].as_i64().unwrap(),
+                e["variant"].as_str().unwrap().to_owned(),
+            ),
+            (f32v(&e["width"]), f32v(&e["height"])),
+        );
+    }
+    let mut t = tracker(Config::default());
+    let spawn = |t: &mut Tracker, eid: i32, ty: i32, meta: &[(u8, i8)]| {
+        let mut w = W::new()
+            .varint(eid)
+            .u8(ty as u8)
+            .i32(16)
+            .i32(64 * 32)
+            .i32(16)
+            .i8(0)
+            .i8(0)
+            .i8(0)
+            .i16(0)
+            .i16(0)
+            .i16(0);
+        for &(index, v) in meta {
+            w = w.u8(index).i8(v);
+        }
+        t.apply(&w.u8(0x7F).raw(id::SPAWN_ENTITY_LIVING)).unwrap();
+    };
+    let (mut checked, mut eid) = (0, 1000);
+    for ((ty, variant), size) in &rows {
+        let ty = *ty as i32;
+        eid += 1;
+        match variant.as_str() {
+            "default" => spawn(&mut t, eid, ty, &[]),
+            "baby" => {
+                let on: i8 = if matches!(ty, 54 | 57) { 1 } else { -1 };
+                spawn(&mut t, eid, ty, &[(12, on)]);
+                assert_eq!(t.get(eid).unwrap().size(), Some(*size), "mob {ty} baby");
+                let w = W::new().varint(eid).u8(12).i8(0).u8(0x7F);
+                t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+                let adult = rows[&(i64::from(ty), "default".to_owned())];
+                assert_eq!(t.get(eid).unwrap().size(), Some(adult), "mob {ty} grown up");
+                checked += 2;
+                continue;
+            }
+            v if v.starts_with("size_") => {
+                let n: i8 = v[5..].parse().unwrap();
+                spawn(&mut t, eid, ty, &[(16, n)]);
+            }
+            // Variants set by other entity data (elder guardian, wither skeleton, zombie
+            // villager) and the server's own baby size: spot-checked elsewhere.
+            _ => continue,
+        }
+        assert_eq!(
+            t.get(eid).unwrap().size(),
+            Some(*size),
+            "mob {ty} {variant}"
+        );
+        checked += 1;
+    }
+    assert!(checked > 40, "{checked} sizes checked");
+}
+
 #[test]
 fn skin_textures_opt_in() {
     let uuid = 77u128;

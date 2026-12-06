@@ -36,6 +36,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `nonliving_falling_own_block`): the falling entities match (0 diffs). Known gap, now
   measured: the vanilla client also removes that block from its own world on the entity's first
   tick (`FallingBlockEntity.tick`); ghast-client keeps it until the server's block change.
+- ghast-entity: the 1.8.9 tracker's mob sizes against the oracle's size dump (every type's
+  default, baby and grown-up size, slime and magma cube sizes), as 1.12.2 already was. The
+  1.12.2 dump shows the llama as the only mob whose constructor sizes it twice.
 - ghast-ext: the helper tests run on every game version (`tests/versions.rs`, 13 scenarios ×
   6 versions) against a version-generic fake server (`tests/fake`; 26.x replays a captured
   vanilla login and configuration): look, chat and commands, dig, place / equip, inventory
