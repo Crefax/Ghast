@@ -8,6 +8,15 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- 1.8.9 terrain-screen keep-alive: while the client waits for its first position after a join
+  or a dimension-change respawn, it sends a keep-alive with id 0 on every 20th tick, as vanilla
+  1.8.9's `DownloadingTerrainScreen` does (only when the position takes 20 ticks or more; 1.12.2
+  and later have no such packet). New `Capabilities::terrain_screen_keep_alive`. Grim 2.3.73
+  flags these as BadPacketsO, as it does for the vanilla client (Grim case (13) in the
+  ghast-client README).
+
 ### Fixed
 
 - 26.x configuration state: the first configuration phase no longer counts against

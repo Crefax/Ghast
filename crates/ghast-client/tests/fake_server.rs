@@ -965,6 +965,40 @@ async fn read_timeout<V: Fake>(v: GameVersion) {
 }
 both!(read_timeout, read_timeout);
 
+/// The server holds the first position for 45 ticks after the join: 1.8.9's terrain screen
+/// sends a keep-alive with id 0 on its 20th and 40th tick (none after the position); 1.12.2
+/// and 1.16.5 send none.
+async fn terrain_screen_keep_alive<V: Fake>(v: GameVersion) {
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = accept(&l).await;
+        c.login::<V>("Tester", 256).await;
+        c.send(&V::join(42)).await;
+        c.send(&V::chunk(0, 0)).await;
+        /// The keep-alive ids the client sends for `d`.
+        async fn collect<V: Fake>(c: &mut Conn, d: Duration, kas: &mut Vec<i64>) {
+            let deadline = tokio::time::Instant::now() + d;
+            while let Ok(p) = tokio::time::timeout_at(deadline, c.recv()).await {
+                if let Some(id) = V::sb_keep_alive(&p.expect("client closed")) {
+                    kas.push(id);
+                }
+            }
+        }
+        let mut kas = Vec::new();
+        collect::<V>(&mut c, Duration::from_millis(45 * 50), &mut kas).await;
+        c.send(&V::position(8.5, 64.0, 8.5, 1)).await;
+        collect::<V>(&mut c, Duration::from_millis(1500), &mut kas).await;
+        assert_eq!(kas, if V::PROTOCOL == 47 { &[0, 0][..] } else { &[] });
+    };
+    let cl = client(addr, v, "Tester");
+    let mut idle = Idle;
+    tokio::select! {
+        end = cl.run(&mut idle) => panic!("session ended early: {end:?}"),
+        () = server => {}
+    }
+}
+both!(terrain_screen_keep_alive, terrain_screen_keep_alive);
+
 /// Counts behaviour ticks; sends a chat line on tick 5 and quits on tick 60.
 struct Counter {
     ticks: Arc<AtomicU64>,

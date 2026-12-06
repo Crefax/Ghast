@@ -217,6 +217,9 @@ pub(crate) struct Core {
     test_gate: Option<(bool, bool)>,
     /// Ticks spent waiting for the level (vanilla lets the player in after 30 s).
     load_wait: u32,
+    /// 1.8.9 `DownloadingTerrainScreen`: open from a join or a dimension change until the
+    /// first position, with its tick count ([`Capabilities::terrain_screen_keep_alive`]).
+    terrain_screen: Option<u32>,
     /// Consecutive ticks the 3x3 columns around the player have been loaded (vanilla compiles
     /// the player's section only then, and sees it compiled a tick later at the earliest).
     near_loaded: u8,
@@ -376,6 +379,7 @@ impl Core {
             #[cfg(test)]
             test_gate: None,
             load_wait: 0,
+            terrain_screen: None,
             near_loaded: 0,
             origin: Instant::now(),
             entity_push,

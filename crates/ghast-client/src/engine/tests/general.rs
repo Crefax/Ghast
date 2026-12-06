@@ -459,6 +459,76 @@ fn keepalive_answered_transactions_left_to_the_inventory() {
     assert_eq!(std::mem::take(e.outbound()), [Outbound::KeepAlive(42)]);
 }
 
+/// 1.8.9 `DownloadingTerrainScreen`: from a join or a dimension-change respawn until the first
+/// position, a keep-alive with id 0 on every 20th tick; nothing on a same-dimension respawn,
+/// nothing on 1.12.2.
+#[test]
+fn terrain_screen_keep_alives() {
+    const NONE: [usize; 0] = [];
+    fn run(e: &mut Engine<Box<dyn Sim>>, ticks: usize) -> Vec<usize> {
+        let mut b = Script(|_: &mut TickContext<'_>| {});
+        let mut at = Vec::new();
+        for i in 1..=ticks {
+            e.note_inbound(Instant::now());
+            e.tick(&mut b, Instant::now());
+            let out = std::mem::take(e.outbound());
+            for o in out {
+                if let Outbound::KeepAlive(id) = o {
+                    assert_eq!(id, 0);
+                    at.push(i);
+                }
+            }
+        }
+        at
+    }
+    let teleport = || {
+        Inbound::Teleport(Teleport {
+            x: 8.5,
+            y: 64.0,
+            z: 8.5,
+            flags: 0,
+            ..Default::default()
+        })
+    };
+    let respawn = |dimension: &str| Inbound::Respawn {
+        dimension: dimension.into(),
+        game_mode: GameMode::Survival,
+        keep: 0,
+    };
+    let joined = || JoinGame {
+        entity_id: 7,
+        game_mode: GameMode::Survival,
+        dimension: "0".into(),
+        hardcore: false,
+        dimension_nbt: None,
+        respawn_screen: true,
+    };
+
+    let mut e = engine(GameVersion::V1_8_9);
+    e.handle(Inbound::JoinGame(joined()));
+    e.outbound().clear();
+    assert_eq!(run(&mut e, 45), [20, 40]);
+    e.handle(teleport());
+    e.outbound().clear();
+    assert_eq!(run(&mut e, 45), NONE);
+    // Same dimension: no new world, no screen.
+    e.handle(respawn("0"));
+    assert_eq!(run(&mut e, 25), NONE);
+    e.handle(teleport());
+    e.outbound().clear();
+    // A dimension change opens it again, counting from 0.
+    e.handle(respawn("-1"));
+    assert_eq!(run(&mut e, 30), [20]);
+    e.handle(teleport());
+    e.outbound().clear();
+    assert_eq!(run(&mut e, 30), NONE);
+
+    let mut e = engine(GameVersion::V1_12_2);
+    e.handle(Inbound::JoinGame(joined()));
+    e.outbound().clear();
+    assert_eq!(run(&mut e, 45), NONE);
+}
+
 #[test]
 fn panicking_behaviour_does_not_stop_the_tick() {
     let mut e = engine(GameVersion::V1_8_9);

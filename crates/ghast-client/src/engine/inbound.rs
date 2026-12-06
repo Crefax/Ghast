@@ -312,6 +312,9 @@ impl<S: Sim> Engine<S> {
                 c.health = Health::default();
                 c.abilities = Abilities::default();
                 c.reset_player("join game");
+                if c.opts.caps.terrain_screen_keep_alive {
+                    c.terrain_screen = Some(0);
+                }
                 sim.reset_player();
                 sim.spectator(c.game_mode == GameMode::Spectator);
                 game_mode_abilities(c, sim);
@@ -341,6 +344,10 @@ impl<S: Sim> Engine<S> {
                 c.update_rare();
                 if dimension != c.dimension {
                     c.dimension = dimension;
+                    // 1.8.9 onPlayerRespawn: a new world opens the terrain screen again.
+                    if c.opts.caps.terrain_screen_keep_alive {
+                        c.terrain_screen = Some(0);
+                    }
                 }
                 c.game_mode = game_mode;
                 c.pending.respawned = true;
@@ -422,6 +429,8 @@ impl<S: Sim> Engine<S> {
                     );
                 }
                 c.teleported_once = true;
+                // 1.8.9: the first position closes the terrain screen.
+                c.terrain_screen = None;
                 c.pending.teleported = true;
             }
             Inbound::Chat(m) => {

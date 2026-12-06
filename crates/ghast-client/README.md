@@ -88,7 +88,11 @@ capability row); the engine and the behaviour are version-free.
 
 The behaviour only runs once the player has its first server position and its chunk column
 is loaded (1.16 vanilla does not tick the player outside a loaded column; on 1.8 we wait as
-well). Nothing is sent before the first position packet.
+well). Nothing is sent before the first position packet, except 1.8.9's terrain-screen
+keep-alive: while the client waits for its first position after a join or a dimension change,
+vanilla's `DownloadingTerrainScreen` sends a keep-alive with id 0 on every 20th tick, and so
+does ghast (only when the position takes 20 ticks or more; 1.12.2 and later send none; see
+Grim case (13)).
 
 The tick schedule is a tokio interval with `MissedTickBehavior::Skip`: after a stall the
 missed ticks are skipped, never caught up (a burst of movement packets trips timer checks).
@@ -1054,7 +1058,7 @@ sent bookkeeping): (1) disappears on both labs (16 min, 0 setbacks); (2) remains
 is implemented on every version (on 1.12.2 and 26.x a status-only movement packet whose feet
 height changed gets the position; unit-tested), but shown to matter in the lab only on 1.8.9 and
 1.16.5: on 26.3 the sub-threshold landing it exists for did not occur in 80 attempts (the code
-is the 26.1 / 26.2 one). Cases (3) – (12) below were found later.
+is the 26.1 / 26.2 one). Cases (3) – (13) below were found later.
 
 (3) **26.2 (and 26.3), an idle fall onto slime whose landing move is below the position threshold** (in the
 lab: exactly 20 blocks): Grim 2.3.74 and 2.3.75 (alpha e457d55) flag Simulation ≈ 0.0417 at the
@@ -1188,6 +1192,15 @@ top-level string in strict mode (`MalformedJsonException`), which Grim rethrows 
 `RuntimeException` (a stack trace in the server log, no flag; the server still signs the book:
 `lab/sign_book_bed.sh 1.8` passes with 0 flags). `MC|BEdit` (Done) sends plain pages and is not
 affected. ghast keeps the vanilla encoding.
+
+(13) **1.8.9, a slow first position: the terrain screen's keep-alive with id 0.** While the
+vanilla 1.8.9 client waits for its first position after a join or a dimension change, its
+`DownloadingTerrainScreen` sends a keep-alive with id 0 on every 20th tick, an id the server
+never sent. Grim 2.3.73 flags each one as BadPacketsO (`id=0`): in the lab, with the server's
+stream held for 2.3 s after the join by a local relay, the client sent two (ticks 20 and 40
+after the join) and Grim flagged BadPacketsO x1, x2 (the default punishments alert only after
+20 BadPackets violations in 5 minutes). A server that sends the position within a second
+never sees it. ghast keeps the vanilla behaviour.
 
 ## Recording (`Client::record(path)`, every version)
 

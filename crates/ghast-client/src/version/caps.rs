@@ -155,6 +155,10 @@ pub struct Capabilities {
     pub sneak_via_player_input: bool,
     /// The client sends `tick_end` after every tick (1.21.2+).
     pub sends_tick_end: bool,
+    /// While the client waits for its first position after a join or a dimension change it
+    /// sends a keep-alive with id 0 every 20 ticks (1.8.9 `DownloadingTerrainScreen.tick`;
+    /// 1.9+ loading screens send none).
+    pub terrain_screen_keep_alive: bool,
     /// The player does not tick until the client sends `player_loaded` (1.21.4+).
     pub player_loaded_gate: bool,
     /// Chunk batches are acknowledged with the desired chunks per tick (1.20.2+).
@@ -310,6 +314,7 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     configuration_state: false,
     sneak_via_player_input: false,
     sends_tick_end: false,
+    terrain_screen_keep_alive: true,
     player_loaded_gate: false,
     chunk_batch_ack: false,
     block_sequence: false,
@@ -350,6 +355,7 @@ pub(crate) const V1_12_2: Capabilities = Capabilities {
     chat_limit: 256,
     seed_planting_prediction: false,
     teleport_confirm: true,
+    terrain_screen_keep_alive: false,
     client_entity_push: true,
     living_flags_drive_use: true,
     cooldown_reset: CooldownReset::ItemAndDamage,

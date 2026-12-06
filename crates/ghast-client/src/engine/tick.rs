@@ -116,6 +116,14 @@ impl<S: Sim> Engine<S> {
         if !c.ready || c.level == LevelGate::Waiting {
             // The client player does not tick outside a loaded column (1.16 vanilla; on 1.8
             // the bot waits for its column as well) nor before its level loaded (1.21.4+).
+            // 1.8.9: the terrain screen (open until the first position, so only here) sends a
+            // keep-alive with id 0 on every 20th of its ticks.
+            if let Some(t) = &mut c.terrain_screen {
+                *t += 1;
+                if *t % 20 == 0 {
+                    c.out.push(Outbound::KeepAlive(0));
+                }
+            }
             if c.opts.caps.sends_tick_end && c.joined {
                 c.out.push(Outbound::TickEnd);
             }
