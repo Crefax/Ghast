@@ -41,6 +41,14 @@ pub trait Behavior {
     }
 
     /// Called every tick while the player is in the world and the server is answering.
+    ///
+    /// Keep it short and never block in it (no blocking IO, no sleeps, no long computations):
+    /// the connection's reads and writes run on the same task as the tick, so while `tick`
+    /// runs nothing is read and no keep-alive, ping or window confirm is answered. Vanilla
+    /// answers keep-alives on its network thread even when its game thread stalls; here a tick
+    /// that blocks for seconds delays those answers by as long (servers measure a higher ping,
+    /// and from about 15 s on a 1.12+ server may time the client out). Move slow work to
+    /// another thread or task and pick up its result in a later tick.
     fn tick(&mut self, ctx: &mut TickContext<'_>);
 
     /// Whether the behaviour still wants ticks. Once it returns `false` the behaviour is done:
