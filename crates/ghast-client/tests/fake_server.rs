@@ -50,6 +50,8 @@ trait Fake: ClientVersion {
     /// The hash (1.8 only, else empty) and status of a resource pack answer.
     fn pack_status(raw: &RawPacket) -> (String, i32);
     fn sb_play_name(raw: &RawPacket) -> &'static str;
+    /// The id of a serverbound keep-alive (`None` for any other packet).
+    fn sb_keep_alive(raw: &RawPacket) -> Option<i64>;
     fn handshake_protocol(raw: &RawPacket) -> i32;
     fn login_start_name(raw: &RawPacket) -> String;
 }
@@ -225,6 +227,13 @@ impl Fake for V1_8 {
             .expect("valid serverbound packet")
             .name()
     }
+    fn sb_keep_alive(raw: &RawPacket) -> Option<i64> {
+        use ghast_protocol::v1_8::play::serverbound::ServerboundPlayPacket as P;
+        match P::decode_raw(raw).expect("valid serverbound packet") {
+            P::KeepAlive(k) => Some(i64::from(k.keep_alive_id)),
+            _ => None,
+        }
+    }
     fn handshake_protocol(raw: &RawPacket) -> i32 {
         raw.decode_as::<ghast_protocol::v1_8::handshaking::serverbound::SetProtocol>()
             .unwrap()
@@ -396,6 +405,13 @@ impl Fake for V1_12_2 {
         ghast_protocol::v1_12_2::play::serverbound::ServerboundPlayPacket::decode_raw(raw)
             .expect("valid serverbound packet")
             .name()
+    }
+    fn sb_keep_alive(raw: &RawPacket) -> Option<i64> {
+        use ghast_protocol::v1_12_2::play::serverbound::ServerboundPlayPacket as P;
+        match P::decode_raw(raw).expect("valid serverbound packet") {
+            P::KeepAlive(k) => Some(k.keep_alive_id),
+            _ => None,
+        }
     }
     fn handshake_protocol(raw: &RawPacket) -> i32 {
         raw.decode_as::<ghast_protocol::v1_12_2::handshaking::serverbound::SetProtocol>()
@@ -585,6 +601,13 @@ impl Fake for V1_16_5 {
             .expect("valid serverbound packet")
             .name()
     }
+    fn sb_keep_alive(raw: &RawPacket) -> Option<i64> {
+        use ghast_protocol::v1_16_5::play::serverbound::ServerboundPlayPacket as P;
+        match P::decode_raw(raw).expect("valid serverbound packet") {
+            P::KeepAlive(k) => Some(k.keep_alive_id),
+            _ => None,
+        }
+    }
     fn handshake_protocol(raw: &RawPacket) -> i32 {
         raw.decode_as::<ghast_protocol::v1_16_5::handshaking::serverbound::SetProtocol>()
             .unwrap()
@@ -759,16 +782,40 @@ async fn login_join_keepalive_kick<V: Fake>(v: GameVersion) {
             c.enc.set_compression(256);
             c.dec.set_compression(256);
         }
-        c.send(&V::keep_alive(1234)).await;
-        let before = c.until::<V>("keep_alive").await;
+        // Several keep-alives in one write: each id echoed once, in order (1.8 ids are a
+        // VarInt i32, later ones a long).
+        let ids: [i64; 3] = if V::PROTOCOL == 47 {
+            [1234, -1, i64::from(i32::MAX)]
+        } else {
+            [1234, -1, 0x0123_4567_89ab_cdef]
+        };
+        for id in ids {
+            c.enc.write_raw(&V::keep_alive(id)).unwrap();
+        }
+        c.flush().await;
+        let mut echoed = Vec::new();
+        let mut before = Vec::new();
+        while echoed.len() < ids.len() {
+            let p = c
+                .recv()
+                .await
+                .expect("closed before the keep-alive answers");
+            match V::sb_keep_alive(&p) {
+                Some(id) => echoed.push(id),
+                None => before.push(V::sb_play_name(&p)),
+            }
+        }
+        assert_eq!(echoed, ids);
         assert!(
             before
                 .iter()
                 .all(|n| *n == "flying" || n.starts_with("position")),
             "{before:?}"
         );
+        // Nothing echoed twice: no keep-alive before the next answer.
         c.send(&V::transaction(-7)).await;
-        c.until::<V>("transaction").await;
+        let before = c.until::<V>("transaction").await;
+        assert!(!before.contains(&"keep_alive"), "{before:?}");
         c.send(&V::kick(r#"{"text":"bye ","extra":[{"text":"now"}]}"#))
             .await;
     };

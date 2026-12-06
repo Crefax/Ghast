@@ -1,0 +1,343 @@
+//! Keep-alive and the configuration state on 26.1, 26.2 and 26.3, through the whole client
+//! against a fake server that replays a real vanilla server session (the captures of
+//! `ghast-protocol/tests/fixtures`) and adds its own keep-alives, pings and reconfigurations:
+//! the echoed ids in play and in the configuration state, several keep-alives in one read, the
+//! keep-alive that arrives together with `start_configuration`.
+
+#![cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+
+use std::io::Read;
+use std::time::Duration;
+
+use bytes::{BufMut, Bytes, BytesMut};
+use ghast_client::connect::TargetAddr;
+use ghast_client::{Account, Client, GameVersion, Idle, SessionEnd};
+use ghast_protocol::codec::Reader;
+use ghast_protocol::{FrameDecoder, FrameEncoder, RawPacket};
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::{TcpListener, TcpStream};
+
+/// The packet ids a test needs, per version.
+#[derive(Clone, Copy)]
+struct Ids {
+    game: GameVersion,
+    fixture: &'static [u8],
+    cfg_cb_keep_alive: i32,
+    cfg_cb_ping: i32,
+    cfg_cb_finish: i32,
+    cfg_sb_keep_alive: i32,
+    cfg_sb_finish: i32,
+    play_cb_keep_alive: i32,
+    play_cb_ping: i32,
+    play_cb_start_configuration: i32,
+    play_cb_kick: i32,
+    play_cb_transfer: i32,
+    play_sb_keep_alive: i32,
+    play_sb_pong: i32,
+    play_sb_configuration_acknowledged: i32,
+    play_sb_player_loaded: i32,
+}
+
+macro_rules! ids {
+    ($proto:ident, $game:expr, $fixture:literal) => {{
+        use ghast_protocol::$proto::{configuration, play};
+        Ids {
+            game: $game,
+            fixture: include_bytes!(concat!("../../ghast-protocol/tests/fixtures/", $fixture)),
+            cfg_cb_keep_alive: configuration::clientbound::id::KEEP_ALIVE,
+            cfg_cb_ping: configuration::clientbound::id::PING,
+            cfg_cb_finish: configuration::clientbound::id::FINISH_CONFIGURATION,
+            cfg_sb_keep_alive: configuration::serverbound::id::KEEP_ALIVE,
+            cfg_sb_finish: configuration::serverbound::id::FINISH_CONFIGURATION,
+            play_cb_keep_alive: play::clientbound::id::KEEP_ALIVE,
+            play_cb_ping: play::clientbound::id::PING,
+            play_cb_start_configuration: play::clientbound::id::START_CONFIGURATION,
+            play_cb_kick: play::clientbound::id::KICK_DISCONNECT,
+            play_cb_transfer: play::clientbound::id::TRANSFER,
+            play_sb_keep_alive: play::serverbound::id::KEEP_ALIVE,
+            play_sb_pong: play::serverbound::id::PONG,
+            play_sb_configuration_acknowledged: play::serverbound::id::CONFIGURATION_ACKNOWLEDGED,
+            play_sb_player_loaded: play::serverbound::id::PLAYER_LOADED,
+        }
+    }};
+}
+
+struct Record {
+    state: u8,
+    dir: u8,
+    raw: RawPacket,
+}
+
+fn records(fixture: &[u8]) -> Vec<Record> {
+    let mut data = Vec::new();
+    flate2::read::ZlibDecoder::new(fixture)
+        .read_to_end(&mut data)
+        .unwrap();
+    let data = Bytes::from(data);
+    let mut r = Reader::new(&data);
+    let mut out = Vec::new();
+    while r.remaining() > 0 {
+        let state = r.read_u8().unwrap();
+        let dir = r.read_u8().unwrap();
+        let id = r.read_varint().unwrap();
+        let len = r.read_varint().unwrap() as usize;
+        let body = r.read_bytes(len).unwrap();
+        out.push(Record {
+            state,
+            dir,
+            raw: RawPacket::new(id, body),
+        });
+    }
+    out
+}
+
+fn long(id: i64) -> Bytes {
+    let mut b = BytesMut::new();
+    b.put_i64(id);
+    b.freeze()
+}
+
+fn int(id: i32) -> Bytes {
+    let mut b = BytesMut::new();
+    b.put_i32(id);
+    b.freeze()
+}
+
+fn read_long(body: &Bytes) -> i64 {
+    assert_eq!(body.len(), 8, "a long body");
+    i64::from_be_bytes(body[..].try_into().unwrap())
+}
+
+struct Conn {
+    stream: TcpStream,
+    dec: FrameDecoder,
+    enc: FrameEncoder,
+}
+
+impl Conn {
+    /// The next packet; `None` once the client closed.
+    async fn recv(&mut self) -> Option<RawPacket> {
+        loop {
+            if let Some(p) = self.dec.next_packet().unwrap() {
+                return Some(p);
+            }
+            let mut buf = [0u8; 8192];
+            let n = tokio::time::timeout(Duration::from_secs(5), self.stream.read(&mut buf))
+                .await
+                .expect("client went quiet")
+                .ok()?;
+            if n == 0 {
+                return None;
+            }
+            self.dec.push(&buf[..n]);
+        }
+    }
+
+    /// The next packet, skipping the ones `skip` matches.
+    async fn next_besides(&mut self, skip: impl Fn(i32) -> bool) -> RawPacket {
+        loop {
+            let p = self.recv().await.expect("client closed");
+            if !skip(p.id) {
+                return p;
+            }
+        }
+    }
+
+    /// Queues a packet; [`Conn::flush`] writes everything queued in one write.
+    fn queue(&mut self, id: i32, body: Bytes) {
+        self.enc.write_raw(&RawPacket::new(id, body)).unwrap();
+    }
+
+    async fn flush(&mut self) {
+        let out = self.enc.take();
+        self.stream.write_all(&out).await.unwrap();
+    }
+
+    async fn send(&mut self, id: i32, body: Bytes) {
+        self.queue(id, body);
+        self.flush().await;
+    }
+}
+
+async fn listen() -> (TcpListener, TargetAddr) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = TargetAddr::from(l.local_addr().unwrap());
+    (l, addr)
+}
+
+/// Accepts the client and replays the capture's login (with its compression) up to the
+/// client's `login_acknowledged`; the connection is then in the configuration state.
+async fn login(l: &TcpListener, recs: &[Record]) -> Conn {
+    let (stream, _) = l.accept().await.unwrap();
+    let mut c = Conn {
+        stream,
+        dec: FrameDecoder::new(),
+        enc: FrameEncoder::new(),
+    };
+    // Handshake, login start.
+    c.recv().await.unwrap();
+    c.recv().await.unwrap();
+    for r in recs.iter().filter(|r| r.state == 2 && r.dir == 0) {
+        c.send(r.raw.id, r.raw.body.clone()).await;
+        if r.raw.id == 0x03 {
+            // set_compression
+            let t = Reader::new(&r.raw.body).read_varint().unwrap();
+            c.enc.set_compression(t);
+            c.dec.set_compression(t);
+        }
+    }
+    // login_acknowledged
+    assert_eq!(c.recv().await.unwrap().id, 0x03);
+    c
+}
+
+/// Replays the capture's configuration without its end (and without its keep-alives and pings:
+/// the tests send their own).
+async fn configuration(c: &mut Conn, recs: &[Record], ids: &Ids) {
+    for r in recs.iter().filter(|r| {
+        r.state == 3
+            && r.dir == 0
+            && ![ids.cfg_cb_finish, ids.cfg_cb_keep_alive, ids.cfg_cb_ping].contains(&r.raw.id)
+    }) {
+        c.queue(r.raw.id, r.raw.body.clone());
+    }
+    c.flush().await;
+}
+
+/// Ends the configuration and replays the capture's play state until the client is in the
+/// world (its `player_loaded`).
+async fn play(c: &mut Conn, recs: &[Record], ids: &Ids) {
+    c.send(ids.cfg_cb_finish, Bytes::new()).await;
+    let sb_finish = ids.cfg_sb_finish;
+    c.next_besides(|id| id != sb_finish).await;
+    let skip = [
+        ids.play_cb_kick,
+        ids.play_cb_start_configuration,
+        ids.play_cb_transfer,
+        ids.play_cb_keep_alive,
+        ids.play_cb_ping,
+    ];
+    for r in recs
+        .iter()
+        .filter(|r| r.state == 4 && r.dir == 0 && !skip.contains(&r.raw.id))
+    {
+        c.queue(r.raw.id, r.raw.body.clone());
+    }
+    c.flush().await;
+    let loaded = ids.play_sb_player_loaded;
+    c.next_besides(|id| id != loaded).await;
+}
+
+fn client(addr: TargetAddr, ids: &Ids) -> Client {
+    Client::new(addr, ids.game, Account::offline("KeepAlive").unwrap())
+        .read_timeout(Duration::from_secs(10))
+        .login_timeout(Duration::from_secs(10))
+}
+
+/// Play: several keep-alives in one read are echoed in order, each once, with the sent ids;
+/// a keep-alive that arrives together with `start_configuration` is answered before
+/// `configuration_acknowledged`; both configuration phases echo keep-alives.
+async fn keep_alive_and_reconfiguration(ids: Ids) {
+    let recs = records(ids.fixture);
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = login(&l, &recs).await;
+        configuration(&mut c, &recs, &ids).await;
+        // A keep-alive in the first configuration phase.
+        c.send(ids.cfg_cb_keep_alive, long(-42)).await;
+        let cfg_ka = ids.cfg_sb_keep_alive;
+        let p = c.next_besides(|id| id != cfg_ka).await;
+        assert_eq!(read_long(&p.body), -42);
+        play(&mut c, &recs, &ids).await;
+
+        // Three keep-alives in one write, then a ping as the end marker.
+        let sent = [0x0102_0304_0506_0708_i64, -1, i64::MIN];
+        for id in sent {
+            c.queue(ids.play_cb_keep_alive, long(id));
+        }
+        c.flush().await;
+        c.send(ids.play_cb_ping, int(77)).await;
+        let mut echoed = Vec::new();
+        loop {
+            let p = c.recv().await.expect("client closed");
+            if p.id == ids.play_sb_keep_alive {
+                echoed.push(read_long(&p.body));
+            } else if p.id == ids.play_sb_pong {
+                assert_eq!(&p.body[..], &77i32.to_be_bytes());
+                break;
+            }
+        }
+        assert_eq!(echoed, sent);
+
+        // Re-entry: the keep-alive read together with start_configuration goes out first.
+        c.queue(ids.play_cb_keep_alive, long(7));
+        c.queue(ids.play_cb_start_configuration, Bytes::new());
+        c.flush().await;
+        let (ka, ack) = (
+            ids.play_sb_keep_alive,
+            ids.play_sb_configuration_acknowledged,
+        );
+        let p = c.next_besides(|id| id != ka && id != ack).await;
+        assert_eq!(p.id, ka, "keep-alive before configuration_acknowledged");
+        assert_eq!(read_long(&p.body), 7);
+        let p = c.next_besides(|id| id != ka && id != ack).await;
+        assert_eq!(p.id, ack);
+
+        // The re-entered configuration state echoes keep-alives too.
+        c.send(ids.cfg_cb_keep_alive, long(11)).await;
+        let p = c.next_besides(|id| id != cfg_ka).await;
+        assert_eq!(read_long(&p.body), 11);
+
+        // Back into play.
+        configuration(&mut c, &recs, &ids).await;
+        play(&mut c, &recs, &ids).await;
+        c.send(ids.play_cb_keep_alive, long(8)).await;
+        let p = c.next_besides(|id| id != ka).await;
+        assert_eq!(read_long(&p.body), 8);
+        drop(c);
+    };
+    let cl = client(addr, &ids);
+    let mut idle = Idle;
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    assert_eq!(end.unwrap(), SessionEnd::ServerClosed);
+}
+
+macro_rules! version {
+    ($name:ident, $feature:literal, $proto:ident, $game:expr, $fixture:literal) => {
+        #[cfg(feature = $feature)]
+        mod $name {
+            use super::*;
+
+            fn ids() -> Ids {
+                ids!($proto, $game, $fixture)
+            }
+
+            #[tokio::test]
+            async fn keep_alive_and_reconfiguration() {
+                super::keep_alive_and_reconfiguration(ids()).await;
+            }
+        }
+    };
+}
+
+version!(
+    v26_1,
+    "v26_1",
+    v26_1,
+    GameVersion::V26_1,
+    "capture_26_1_2.bin.zz"
+);
+version!(
+    v26_2,
+    "v26_2",
+    v26_2,
+    GameVersion::V26_2,
+    "capture_26_2.bin.zz"
+);
+version!(
+    v26_3,
+    "v26_3",
+    v26_3,
+    GameVersion::V26_3,
+    "capture_26_3.bin.zz"
+);
