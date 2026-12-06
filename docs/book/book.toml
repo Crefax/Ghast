@@ -1,0 +1,13 @@
+[book]
+title = "The ghast guide"
+description = "A headless Minecraft: Java Edition client / bot library in Rust: how to use it and how it is verified"
+authors = ["The ghast contributors"]
+language = "en"
+src = "src"
+
+[build]
+build-dir = "book"
+create-missing = false
+
+[output.html]
+git-repository-url = "https://github.com/Crefax/Ghast"

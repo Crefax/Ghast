@@ -20,6 +20,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   the blocks that did not compile: the ghast-inventory example (`?` outside a function), the
   ghast-physics `BlockView` listing and crosshair-pick sketch (missing names), and the
   ghast-protocol client-side walkthrough (was `ignore`, now a checked `no_run`).
+- A guide: `docs/book/` (mdBook) with chapters on getting started, the tick model and why
+  actions precede movement, versions and features, interests and lazy decoding, the
+  Grim-vs-vanilla cases and the oracle. Built with `mdbook build docs/book` (no CI job).
 
 ## 0.5.8 — 2026-12-06
 

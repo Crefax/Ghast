@@ -22,6 +22,12 @@ Optional:
 - Regenerating code from minecraft-data (pinned 3.119.0, downloaded into the git-ignored
   `.cache/`): `cargo run -p ghast-codegen-protocol` and `cargo run -p ghast-codegen-data`.
   Commit the regenerated output.
+- The guide: `mdbook build docs/book` (or `mdbook serve docs/book`) with
+  [mdBook](https://rust-lang.github.io/mdBook/); the output goes to the git-ignored
+  `docs/book/book/`. Keep it in step with the READMEs it summarises.
+
+The Rust code blocks of the crate READMEs are doctests (`cargo test --doc -p <crate>`): mark a
+block `ignore` only when it is a deliberate fragment.
 
 ## The oracle
 

@@ -10,7 +10,11 @@ A headless Minecraft: Java Edition client / bot library in Rust.
 - **Light:** packets a bot does not ask for are dropped before they are decoded; one bot is one
   thread and a few MB of memory.
 
-Status: early (0.4, on crates.io). APIs will still change; see CONTRIBUTING.md for the versioning policy.
+Status: early (0.5, on crates.io). APIs will still change; see CONTRIBUTING.md for the versioning policy.
+
+Guide: [`docs/book/`](docs/book/src/SUMMARY.md) (an mdBook: getting started, the tick model,
+versions and features, interests, the Grim-vs-vanilla cases, the oracle; `mdbook build docs/book`
+renders it). The API reference is the rustdoc of each crate.
 
 ## Numbers
 

@@ -60,6 +60,9 @@ flamegraph*.svg
 *.profraw
 *.cpuprofile
 
+# mdBook output of the guide (docs/book)
+/docs/book/book/
+
 # Downloaded inputs (minecraft-data, npm deps for differential tests)
 /.cache/
 node_modules/

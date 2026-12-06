@@ -68,9 +68,10 @@ packet traces:
 2. `Behavior::tick(ctx)`. **Actions** (`select_slot`, `place`, `dig`, `attack`, clicks, chat,
    swing) are written immediately, in call order, **before** this tick's movement packet.
    `set_aim`, `set_controls`, `set_buttons` and `set_flying` only record intent.
-3. Held-slot sync → key processing (held buttons) → abilities → rotation step (whole mouse
-   counts, sensitivity GCD, Java `float` maths) → physics step → sprint / sneak entity actions
-   → **exactly one** movement packet.
+3. Rotation step (vanilla turns at frame time, before the tick's key handling; whole mouse
+   counts, sensitivity GCD, Java `float` maths) → held-slot sync → key processing (held
+   buttons, picking with the turned look) → abilities → physics step → sprint / sneak entity
+   actions → **exactly one** movement packet.
 
 So the server judges a tick's actions with the **previous** tick's sent pose. A behaviour aims
 first and acts on a later tick; `ctx.sent()` exposes the pose the server has, and the crosshair
