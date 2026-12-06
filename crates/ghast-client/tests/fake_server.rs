@@ -812,10 +812,22 @@ async fn login_join_keepalive_kick<V: Fake>(v: GameVersion) {
                 .all(|n| *n == "flying" || n.starts_with("position")),
             "{before:?}"
         );
-        // Nothing echoed twice: no keep-alive before the next answer.
-        c.send(&V::transaction(-7)).await;
-        let before = c.until::<V>("transaction").await;
-        assert!(!before.contains(&"keep_alive"), "{before:?}");
+        // A confirm and a keep-alive in one write: the keep-alive is answered first (vanilla
+        // answers it on the network thread, the confirm on the game thread's next frame), and
+        // nothing earlier is echoed again.
+        c.enc.write_raw(&V::transaction(-7)).unwrap();
+        c.enc.write_raw(&V::keep_alive(99)).unwrap();
+        c.flush().await;
+        let mut answers = Vec::new();
+        while answers.len() < 2 {
+            let p = c.recv().await.expect("closed before the answers");
+            match (V::sb_keep_alive(&p), V::sb_play_name(&p)) {
+                (Some(id), _) => answers.push(format!("keep_alive {id}")),
+                (None, "transaction") => answers.push("transaction".to_owned()),
+                (None, n) => assert!(n == "flying" || n.starts_with("position"), "{n}"),
+            }
+        }
+        assert_eq!(answers, ["keep_alive 99", "transaction"]);
         c.send(&V::kick(r#"{"text":"bye ","extra":[{"text":"now"}]}"#))
             .await;
     };

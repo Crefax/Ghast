@@ -65,7 +65,11 @@ capability row); the engine and the behaviour are version-free.
    runs before each tick). Keep-alives, teleports (1.16: `teleport_confirm` +
    `position_look`; 1.8: `position_look`, `on_ground = false`) and window confirms
    (`transaction` for window 0 or the open window, when not accepted) are answered at once.
-   Before a tick the loop also drains whatever the socket already holds.
+   A keep-alive's answer goes ahead of the replies still pending from the packets read before
+   it (vanilla answers keep-alives on its network thread as they arrive, confirms, pongs and
+   teleports on the game thread's next frame), so a confirm or ping and a keep-alive in one read
+   are answered keep-alive first, as vanilla does. Before a tick the loop also drains whatever
+   the socket already holds.
 2. `Behavior::tick(ctx)` (`start` first on the first tick; not called again once
    `Behavior::running()` is `false`). Actions (`chat`, `select_slot`, `place`, `dig`,
    `attack`, clicks, `swing`, `respawn`) are written in call order before this tick's

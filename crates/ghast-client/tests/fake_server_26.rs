@@ -280,6 +280,17 @@ async fn keep_alive_and_reconfiguration(ids: Ids) {
         }
         assert_eq!(echoed, sent);
 
+        // A ping and a keep-alive in one write: the keep-alive is answered first (vanilla
+        // answers it on the network thread, the ping on the game thread's next frame).
+        c.queue(ids.play_cb_ping, int(78));
+        c.queue(ids.play_cb_keep_alive, long(9));
+        c.flush().await;
+        let (ka, pong) = (ids.play_sb_keep_alive, ids.play_sb_pong);
+        let p = c.next_besides(|id| id != ka && id != pong).await;
+        assert_eq!((p.id, read_long(&p.body)), (ka, 9));
+        let p = c.next_besides(|id| id != ka && id != pong).await;
+        assert_eq!((p.id, &p.body[..]), (pong, &78i32.to_be_bytes()[..]));
+
         // Re-entry: the keep-alive read together with start_configuration goes out first.
         c.queue(ids.play_cb_keep_alive, long(7));
         c.queue(ids.play_cb_start_configuration, Bytes::new());

@@ -1477,6 +1477,15 @@ where
                     self.encode_outbound()?;
                     self.enc.set_compression(t);
                 }
+                Some(Inbound::KeepAlive(id)) => {
+                    // Vanilla answers a keep-alive on its network thread the moment it is
+                    // read; confirms, pongs and the other replies wait for its game thread's
+                    // next frame. So the answer goes ahead of the replies still pending from
+                    // the packets before it.
+                    let p = crate::common::Outbound::KeepAlive(id);
+                    log::trace!(target: "ghast::packets", "t{} -> {p:?}", self.engine.tick_count());
+                    V::write_play(&mut self.enc, &p, &mut self.wire)?;
+                }
                 Some(p) => self.engine.handle(p),
             }
         }

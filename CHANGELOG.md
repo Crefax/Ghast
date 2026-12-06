@@ -18,6 +18,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   with `Timeout("connect and login")`, and a server that went silent after
   `start_configuration` hung the session forever (it did not end on shutdown either; now a
   shutdown during a reconfiguration ends it with `SessionEnd::Shutdown`).
+- Reply order (every version): a keep-alive read in the same batch as a window confirm, a ping
+  or a teleport is now answered before their replies, as vanilla does (it answers keep-alives
+  on its network thread, the others on the game thread's next frame); before, the answers went
+  out in arrival order. Lab with Grim: 1.8 AFK 3 min (41 such pairs), 26.3 AFK 3 min (81),
+  1.8 dig-place and three combat scenarios, 0 flags.
 
 ## 0.5.7 — 2026-12-06
 
