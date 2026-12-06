@@ -56,6 +56,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-ext: `reel_in` (and a `cast`) right after the previous rod click sent nothing: the
   click's button release and the next press landed in the same tick, so the button never went
   up. The rod click now holds the button up for one tick.
+- Lab: `LAB_PORT=N` alone moves a family's main lab server too (it also needed
+  `LAB_PROPS="server-port=N"`; sub-version servers already took it).
+- Oracle: `oracle/run.sh ... --out PATH` takes a relative `PATH` from the caller's directory
+  (it was resolved in `oracle/`, where the JVM runs).
 
 ## 0.5.8 — 2026-12-06
 

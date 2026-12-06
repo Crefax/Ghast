@@ -22,7 +22,8 @@ oracle/run.sh selftest   # determinism: two runs, reverse order, read-back repla
 ```
 
 `oracle/run.sh golden --out DIR` writes the whole golden set into `DIR` instead of `tests/golden/<mc>/`
-(every version; give an absolute path: the JVM runs in `oracle/`, a relative `DIR` is resolved there).
+(every version). A relative `--out` path (of any command) is taken from the caller's directory;
+up to 0.5.8 it was resolved in `oracle/`, where the JVM runs.
 Before 0.4.1 `run.sh golden` dropped its arguments and always overwrote `tests/golden/<mc>/`.
 
 `run.sh` uses `./gradlew` (Gradle 8.5, downloaded by the wrapper) unless `GRADLE=/path/to/gradle` is
