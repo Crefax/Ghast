@@ -2,7 +2,11 @@
 //! against a fake server that replays a real vanilla server session (the captures of
 //! `ghast-protocol/tests/fixtures`) and adds its own keep-alives, pings and reconfigurations:
 //! the echoed ids in play and in the configuration state, several keep-alives in one read, the
-//! keep-alive that arrives together with `start_configuration`.
+//! keep-alive that arrives together with `start_configuration`, the read timeout between packets
+//! in the configuration state (vanilla's 30 s, also while a proxy holds the client there) and a
+//! shutdown during a reconfiguration.
+//!
+//! The timeout tests run on tokio's paused clock: the 40 s they span pass without waiting.
 
 #![cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
 
@@ -11,7 +15,7 @@ use std::time::Duration;
 
 use bytes::{BufMut, Bytes, BytesMut};
 use ghast_client::connect::TargetAddr;
-use ghast_client::{Account, Client, GameVersion, Idle, SessionEnd};
+use ghast_client::{Account, Client, ClientError, GameVersion, Idle, SessionEnd};
 use ghast_protocol::codec::Reader;
 use ghast_protocol::{FrameDecoder, FrameEncoder, RawPacket};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -156,6 +160,13 @@ impl Conn {
     async fn send(&mut self, id: i32, body: Bytes) {
         self.queue(id, body);
         self.flush().await;
+    }
+
+    /// Waits until the client closes, reading (and dropping) what it sends, without a time
+    /// limit.
+    async fn until_closed(&mut self) {
+        let mut buf = [0u8; 8192];
+        while matches!(self.stream.read(&mut buf).await, Ok(n) if n > 0) {}
     }
 }
 
@@ -302,6 +313,112 @@ async fn keep_alive_and_reconfiguration(ids: Ids) {
     assert_eq!(end.unwrap(), SessionEnd::ServerClosed);
 }
 
+/// A server (a proxy, a queue) holds the client in the first configuration phase for 40 s,
+/// with a keep-alive every 5 s: vanilla stays (its read timeout is 30 s between packets), so
+/// the client must too, although its login budget is shorter; then it goes on into play.
+async fn configuration_held_with_keep_alives(ids: Ids) {
+    let recs = records(ids.fixture);
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = login(&l, &recs).await;
+        configuration(&mut c, &recs, &ids).await;
+        let cfg_ka = ids.cfg_sb_keep_alive;
+        for i in 0..8 {
+            tokio::time::sleep(Duration::from_secs(5)).await;
+            c.send(ids.cfg_cb_keep_alive, long(1000 + i)).await;
+            let p = c.next_besides(|id| id != cfg_ka).await;
+            assert_eq!(read_long(&p.body), 1000 + i);
+        }
+        play(&mut c, &recs, &ids).await;
+        drop(c);
+    };
+    let cl = client(addr, &ids)
+        .read_timeout(Duration::from_secs(30))
+        .login_timeout(Duration::from_secs(10));
+    let mut idle = Idle;
+    let started = tokio::time::Instant::now();
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    assert_eq!(end.unwrap(), SessionEnd::ServerClosed);
+    assert!(started.elapsed() >= Duration::from_secs(40));
+}
+
+/// A silent server in the configuration state: `Timeout` once nothing arrived for the read
+/// timeout (not after the shorter login budget).
+async fn silent_configuration_times_out(ids: Ids) {
+    let recs = records(ids.fixture);
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = login(&l, &recs).await;
+        configuration(&mut c, &recs, &ids).await;
+        c.until_closed().await;
+    };
+    let cl = client(addr, &ids)
+        .read_timeout(Duration::from_secs(30))
+        .login_timeout(Duration::from_secs(10));
+    let mut idle = Idle;
+    let started = tokio::time::Instant::now();
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    assert!(matches!(end, Err(ClientError::Timeout(_))), "{end:?}");
+    let waited = started.elapsed();
+    assert!(
+        waited >= Duration::from_secs(30) && waited < Duration::from_secs(31),
+        "{waited:?}"
+    );
+}
+
+/// A server that goes silent after asking for a reconfiguration: `Timeout` after the read
+/// timeout, no hang.
+async fn silent_reconfiguration_times_out(ids: Ids) {
+    let recs = records(ids.fixture);
+    let (l, addr) = listen().await;
+    let (acked_tx, acked_rx) = tokio::sync::oneshot::channel();
+    let server = async {
+        let mut c = login(&l, &recs).await;
+        configuration(&mut c, &recs, &ids).await;
+        play(&mut c, &recs, &ids).await;
+        c.send(ids.play_cb_start_configuration, Bytes::new()).await;
+        let ack = ids.play_sb_configuration_acknowledged;
+        c.next_besides(|id| id != ack).await;
+        acked_tx.send(tokio::time::Instant::now()).unwrap();
+        c.until_closed().await;
+    };
+    let cl = client(addr, &ids)
+        .read_timeout(Duration::from_secs(30))
+        .login_timeout(Duration::from_secs(10));
+    let mut idle = Idle;
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    assert!(matches!(end, Err(ClientError::Timeout(_))), "{end:?}");
+    let waited = acked_rx.await.unwrap().elapsed();
+    assert!(
+        waited >= Duration::from_secs(29) && waited < Duration::from_secs(31),
+        "{waited:?}"
+    );
+}
+
+/// A shutdown while the client waits in a re-entered configuration state ends the session.
+async fn shutdown_during_reconfiguration(ids: Ids) {
+    let recs = records(ids.fixture);
+    let (l, addr) = listen().await;
+    let (stop_tx, stop_rx) = tokio::sync::oneshot::channel::<()>();
+    let server = async {
+        let mut c = login(&l, &recs).await;
+        configuration(&mut c, &recs, &ids).await;
+        play(&mut c, &recs, &ids).await;
+        c.send(ids.play_cb_start_configuration, Bytes::new()).await;
+        let ack = ids.play_sb_configuration_acknowledged;
+        c.next_besides(|id| id != ack).await;
+        stop_tx.send(()).unwrap();
+        c.until_closed().await;
+    };
+    let cl = client(addr, &ids);
+    let mut idle = Idle;
+    let shutdown = async {
+        let _ = stop_rx.await;
+    };
+    let (end, ()) = tokio::join!(cl.run_until(&mut idle, shutdown), server);
+    assert_eq!(end.unwrap(), SessionEnd::Shutdown);
+}
+
 macro_rules! version {
     ($name:ident, $feature:literal, $proto:ident, $game:expr, $fixture:literal) => {
         #[cfg(feature = $feature)]
@@ -315,6 +432,26 @@ macro_rules! version {
             #[tokio::test]
             async fn keep_alive_and_reconfiguration() {
                 super::keep_alive_and_reconfiguration(ids()).await;
+            }
+
+            #[tokio::test(start_paused = true)]
+            async fn configuration_held_with_keep_alives() {
+                super::configuration_held_with_keep_alives(ids()).await;
+            }
+
+            #[tokio::test(start_paused = true)]
+            async fn silent_configuration_times_out() {
+                super::silent_configuration_times_out(ids()).await;
+            }
+
+            #[tokio::test(start_paused = true)]
+            async fn silent_reconfiguration_times_out() {
+                super::silent_reconfiguration_times_out(ids()).await;
+            }
+
+            #[tokio::test]
+            async fn shutdown_during_reconfiguration() {
+                super::shutdown_during_reconfiguration(ids()).await;
             }
         }
     };

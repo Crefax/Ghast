@@ -8,6 +8,17 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Fixed
+
+- 26.x configuration state: the first configuration phase no longer counts against
+  `login_timeout` (which now covers connecting and the login state, its default unchanged), and
+  both configuration phases fail with `ClientError::Timeout` after `read_timeout` without data,
+  as vanilla's 30 s read timeout between packets does in every state. Before, a proxy or a queue
+  that held the client in configuration with keep-alives for more than 30 s ended the session
+  with `Timeout("connect and login")`, and a server that went silent after
+  `start_configuration` hung the session forever (it did not end on shutdown either; now a
+  shutdown during a reconfiguration ends it with `SessionEnd::Shutdown`).
+
 ## 0.5.7 — 2026-12-06
 
 ### Added

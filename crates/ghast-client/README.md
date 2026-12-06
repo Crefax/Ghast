@@ -92,7 +92,10 @@ missed ticks are skipped, never caught up (a burst of movement packets trips tim
 **Silent-server guard:** after `silent_hold` (1.5 s) without inbound bytes the behaviour is
 frozen (keys released, events kept) while the vanilla movement packet continues; it resumes
 when data arrives. After `read_timeout` (30 s, vanilla's) the session fails with
-`ClientError::Timeout`.
+`ClientError::Timeout`. The read timeout holds between packets in the configuration state too
+(1.20.2+, the first phase and a reconfiguration), so a proxy or a queue may hold the client there
+as long as it sends keep-alives, like vanilla; `login_timeout` (30 s) covers connecting and the
+login state only. A shutdown also ends a reconfiguration in progress.
 
 **Robustness:** decoding never panics (ghast-protocol); a packet the core needs that does not
 decode ends the session with `ClientError::Decode` (vanilla disconnects too); malformed chunk

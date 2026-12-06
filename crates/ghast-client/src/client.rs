@@ -262,14 +262,17 @@ impl Client {
     }
 
     /// The session fails after this long without data from the server (default 30 s, like
-    /// vanilla's read timeout).
+    /// vanilla's read timeout). Holds in the play state and, on 1.20.2+, between the packets
+    /// of the configuration state (the first one and a reconfiguration).
     #[must_use]
     pub fn read_timeout(mut self, d: Duration) -> Self {
         self.read_timeout = d;
         self
     }
 
-    /// Connecting plus login must finish within this time (default 30 s).
+    /// Connecting plus login must finish within this time (default 30 s). On 1.20.2+ the
+    /// configuration state that follows is not part of it: there the read timeout applies
+    /// between packets ([`Client::read_timeout`]), as in vanilla.
     #[must_use]
     pub fn login_timeout(mut self, d: Duration) -> Self {
         self.login_timeout = d;
@@ -568,27 +571,46 @@ where
     let login = Box::pin(async {
         let stream = client.connector.connect(&address).await?;
         let (mut rd, mut wr) = stream.into_split();
-        login::<V, _, _, B>(
+        login::<V, _, _>(
             client,
-            &mut *behavior,
             &mut rd,
             &mut wr,
             &mut dec,
             &mut enc,
             &mut wire,
-            &mut registries,
             &mut encrypted,
             (&address, transfer),
         )
         .await
         .map(|end| (rd, wr, end))
     });
-    let (rd, wr, end) = tokio::select! {
+    // The login budget covers connecting and the login state; the configuration state that
+    // follows (1.20.2+) waits at most the read timeout per read, like vanilla in every state.
+    let (mut rd, mut wr, end) = tokio::select! {
         r = tokio::time::timeout(client.login_timeout, login) => match r {
             Ok(r) => r?,
             Err(_) => return Err(ClientError::Timeout("connect and login")),
         },
         () = shutdown.as_mut() => return Ok((SessionEnd::Shutdown, Vec::new())),
+    };
+    let end = match end {
+        LoginEnd::Play => ConfigEnd::Play,
+        LoginEnd::Configure => {
+            let config = Box::pin(configure::<V, _, _, B>(
+                client,
+                &mut *behavior,
+                &mut rd,
+                &mut wr,
+                &mut dec,
+                &mut enc,
+                &mut wire,
+                &mut registries,
+            ));
+            tokio::select! {
+                r = config => r?,
+                () = shutdown.as_mut() => return Ok((SessionEnd::Shutdown, Vec::new())),
+            }
+        }
     };
     if let ConfigEnd::Transfer { host, port } = end {
         // Sent on during the configuration state: the connection closes.
@@ -693,26 +715,31 @@ enum ConfigEnd {
     },
 }
 
-/// Handshake and login (and on 1.20.2+ the configuration state). Returns once the
-/// connection is in the play state.
+/// How the login ended.
+enum LoginEnd {
+    /// The connection is in the play state.
+    Play,
+    /// The connection is in the configuration state (1.20.2+).
+    Configure,
+}
+
+/// Handshake and login. Returns once the connection is in the play state or (1.20.2+) in the
+/// configuration state, with the login acknowledged and the brand and settings sent.
 #[allow(clippy::too_many_arguments)] // the session's connection state, borrowed piecewise
-async fn login<V, R, W, B>(
+async fn login<V, R, W>(
     client: &Client,
-    behavior: &mut B,
     rd: &mut R,
     wr: &mut W,
     dec: &mut FrameDecoder,
     enc: &mut FrameEncoder,
     wire: &mut V::Wire,
-    registries: &mut Vec<RawPacket>,
     encrypted: &mut bool,
     (address, transfer): (&TargetAddr, bool),
-) -> Result<ConfigEnd, ClientError>
+) -> Result<LoginEnd, ClientError>
 where
     V: ClientVersion,
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
-    B: Behavior,
 {
     if transfer {
         V::write_transfer_handshake(enc, &address.host(), address.port())?;
@@ -796,12 +823,9 @@ where
                         let settings = ConfigOutbound::Settings(client.settings.clone());
                         V::write_configuration(enc, &settings, wire)?;
                         flush(wr, enc).await?;
-                        return configure::<V, _, _, B>(
-                            client, behavior, rd, wr, dec, enc, wire, registries,
-                        )
-                        .await;
+                        return Ok(LoginEnd::Configure);
                     }
-                    return Ok(ConfigEnd::Play);
+                    return Ok(LoginEnd::Play);
                 }
             }
         }
@@ -908,8 +932,19 @@ where
             }
             flush(wr, enc).await?;
         }
-        if read_more(rd, dec).await? == 0 {
-            return Err(ClientError::LoginClosed);
+        // Vanilla's read timeout holds between packets in every state (a proxy or a queue may
+        // keep the client here for minutes with keep-alives).
+        match tokio::time::timeout(client.read_timeout, read_more(rd, dec)).await {
+            Ok(n) => {
+                if n? == 0 {
+                    return Err(ClientError::LoginClosed);
+                }
+            }
+            Err(_) => {
+                return Err(ClientError::Timeout(
+                    "no data from the server in the configuration state",
+                ));
+            }
         }
     }
 }
@@ -1450,10 +1485,12 @@ where
 
     /// Play → configuration → play (1.20.2+ `start_configuration`): acknowledges, runs the
     /// configuration state (no ticks meanwhile, like vanilla without a level) and resumes play;
-    /// the server then sends a new join game.
-    async fn reconfigure_if_asked<B: Behavior>(
+    /// the server then sends a new join game. Reads wait at most the read timeout each, like
+    /// play; `shutdown` ends the session meanwhile.
+    async fn reconfigure_if_asked<B: Behavior, S: Future<Output = ()>>(
         &mut self,
         behavior: &mut B,
+        shutdown: Pin<&mut S>,
     ) -> Result<Option<SessionEnd>, ClientError> {
         if !self.reconfigure {
             return Ok(None);
@@ -1468,7 +1505,7 @@ where
         self.dec.set_filter(PacketFilter::all());
         self.dec.set_detach_frames(true);
         let mut registries = Vec::new();
-        let end = configure::<V, _, _, B>(
+        let config = Box::pin(configure::<V, _, _, B>(
             self.client,
             behavior,
             &mut self.rd,
@@ -1477,8 +1514,15 @@ where
             &mut self.enc,
             &mut self.wire,
             &mut registries,
-        )
-        .await?;
+        ));
+        let end = tokio::select! {
+            r = config => Some(r?),
+            () = shutdown => None,
+        };
+        let Some(end) = end else {
+            self.close().await;
+            return Ok(Some(SessionEnd::Shutdown));
+        };
         if let ConfigEnd::Transfer { host, port } = end {
             return Ok(Some(SessionEnd::Transferred { host, port }));
         }
@@ -1538,7 +1582,10 @@ where
         if let Some(end) = self.drain_inbound()? {
             return Ok(end);
         }
-        if let Some(end) = self.reconfigure_if_asked(behavior).await? {
+        if let Some(end) = self
+            .reconfigure_if_asked(behavior, shutdown.as_mut())
+            .await?
+        {
             return Ok(end);
         }
         self.encode_outbound()?;
@@ -1580,7 +1627,10 @@ where
                     if let Some(end) = self.drain_inbound()? {
                         return Ok(end);
                     }
-                    if let Some(end) = self.reconfigure_if_asked(behavior).await? {
+                    if let Some(end) = self
+                        .reconfigure_if_asked(behavior, shutdown.as_mut())
+                        .await?
+                    {
                         return Ok(end);
                     }
                     // Replies (keep-alive, teleport, confirms) go out right away, like
@@ -1602,7 +1652,10 @@ where
                                 if let Some(end) = self.drain_inbound()? {
                                     return Ok(end);
                                 }
-                                if let Some(end) = self.reconfigure_if_asked(behavior).await? {
+                                if let Some(end) = self
+                                    .reconfigure_if_asked(behavior, shutdown.as_mut())
+                                    .await?
+                                {
                                     return Ok(end);
                                 }
                             }
