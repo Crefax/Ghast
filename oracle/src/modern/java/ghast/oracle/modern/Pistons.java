@@ -73,6 +73,50 @@ final class Pistons {
     static final class Config {
         /** Fuzz driver (generation only; a case read back from records is not driven). */
         Driver driver;
+        /** Moving pistons the server's chunk data carries (header key {@code chunk_moving} when not empty). */
+        final List<ChunkMoving> chunkMoving = new ArrayList<>();
+    }
+
+    /**
+     * A moving piston in a column as the server holds it: a moving-piston block whose
+     * {@code PistonMovingBlockEntity} (moved state, direction, progress, extending, source) goes into the
+     * chunk packet's block-entity list with its update tag.
+     */
+    record ChunkMoving(int x, int y, int z, int pushed, int facing, float progress, boolean extending, boolean source) {}
+
+    /**
+     * {@code Harness.loadChunk}: the case's moving pistons of column {@code (cx, cz)} become block
+     * entities of the server-side column before it is serialised; the client then decodes the chunk
+     * packet with them (its {@code LevelChunk.replaceWithPacketData}).
+     */
+    static void chunkBlockEntities(Scenario sc, net.minecraft.world.level.chunk.LevelChunk source, int cx, int cz) {
+        Config c = of(sc);
+        if (c == null) {
+            return;
+        }
+        for (ChunkMoving m : c.chunkMoving) {
+            if (m.x() >> 4 != cx || m.z() >> 4 != cz) {
+                continue;
+            }
+            BlockPos pos = new BlockPos(m.x(), m.y(), m.z());
+            BlockState here = source.getBlockState(pos);
+            if (!here.is(Blocks.MOVING_PISTON)) {
+                throw new IllegalArgumentException("chunk moving piston without a moving-piston block: " + m);
+            }
+            PistonMovingBlockEntity be = new PistonMovingBlockEntity(pos, here, States.byId(m.pushed()),
+                    Direction.from3DDataValue(m.facing()), m.extending(), m.source());
+            Reflect.set(PistonMovingBlockEntity.class, be, "progress", m.progress());
+            Reflect.set(PistonMovingBlockEntity.class, be, "progressO", m.progress());
+            source.setBlockEntity(be);
+            if (source.getBlockEntity(pos) != be) {
+                throw new IllegalStateException("block entity not kept: " + m);
+            }
+            // The chunk packet carries the block entity's update tag (PistonMovingBlockEntity.getUpdateTag).
+            var tag = be.getUpdateTag(source.getLevel().registryAccess());
+            if (!tag.contains("blockState") || !tag.contains("progress") || !tag.contains("facing")) {
+                throw new IllegalStateException("moving piston without its update tag: " + tag);
+            }
+        }
     }
 
     /** Block-event packet: type 0 extend, 1 retract, 2 retract without pulling, data = facing; block = registry id. */
@@ -501,12 +545,35 @@ final class Pistons {
         for (int v : WATCH) {
             j.value(v);
         }
-        j.endArray().endObject();
+        j.endArray();
+        Config c = of(sc);
+        if (!c.chunkMoving.isEmpty()) {
+            j.key("chunk_moving").beginArray();
+            for (ChunkMoving m : c.chunkMoving) {
+                j.beginObject();
+                j.key("pos").beginArray().value(m.x()).value(m.y()).value(m.z()).endArray();
+                j.field("pushed", m.pushed()).field("facing", m.facing()).fieldF32("progress", m.progress());
+                j.field("extending", m.extending()).field("source", m.source());
+                j.endObject();
+            }
+            j.endArray();
+        }
+        j.endObject();
     }
 
     static void readHeader(JsonObject ext, Ext.Setup st) {
         if (ext.has("pistons")) {
             st.pistons = new Config();
+            JsonObject p = ext.getAsJsonObject("pistons");
+            if (p.has("chunk_moving")) {
+                for (var e : p.getAsJsonArray("chunk_moving")) {
+                    JsonObject m = e.getAsJsonObject();
+                    JsonArray pos = m.getAsJsonArray("pos");
+                    st.pistons.chunkMoving.add(new ChunkMoving(pos.get(0).getAsInt(), pos.get(1).getAsInt(), pos.get(2).getAsInt(),
+                            m.get("pushed").getAsInt(), m.get("facing").getAsInt(), m.get("progress").getAsFloat(),
+                            m.get("extending").getAsBoolean(), m.get("source").getAsBoolean()));
+                }
+            }
         }
     }
 
@@ -737,7 +804,62 @@ final class Pistons {
         for (int i = 0; i < GOLDEN_FUZZ; i++) {
             l.add(fuzz(1, i, 60));
         }
+        chunkCases(l);
         return l;
+    }
+
+    /** A moving piston at a cell of the case's chunk data (moving-piston block + block entity). */
+    private static void chunkMoving(Scenario sc, int x, int y, int z, String pushed, int facing, float progress, boolean extending,
+            boolean source, boolean sticky) {
+        sc.block(x, y, z, s("moving_piston[facing=" + FACING[facing] + ",type=" + (sticky ? "sticky" : "normal") + "]"), 0);
+        of(sc).chunkMoving.add(new ChunkMoving(x, y, z, s(pushed), facing, progress, extending, source));
+    }
+
+    /**
+     * Moving pistons that arrive in chunk data (the player joins or loads a column while a piston
+     * moves): the player stands on, walks through, sneaks next to and stands beside them. Added after
+     * the golden fuzz cases (the older cases keep their place in the file).
+     */
+    static void chunkCases(List<Scenario> l) {
+        int stone = s("stone");
+        Scenario under = base("chunk_moving_under_player")
+                .desc("a stone moving up into the floor cell under the player arrives in chunk data (progress 0.5)")
+                .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(25, 0);
+        chunkMoving(under, 0, 63, 0, "stone", UP, 0.5F, true, false, false);
+        l.add(under);
+
+        Scenario walk = base("chunk_moving_walk_through").fill(-1, 64, 6, 1, 66, 6, stone, 0)
+                .desc("the player walks south through moving blocks of chunk data; the server's block update ends one")
+                .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(35, FORWARD, 0, 0);
+        chunkMoving(walk, 0, 64, 2, "stone", NORTH, 0.0F, true, false, false);
+        chunkMoving(walk, 0, 65, 2, "oak_planks", NORTH, 1.0F, false, false, false);
+        chunkMoving(walk, 0, 64, 4, "slime_block", SOUTH, 0.5F, true, false, false);
+        addEvent(walk, 30, new BlockChange(0, 64, 2, stone));
+        l.add(walk);
+
+        for (boolean sticky : new boolean[] {false, true}) {
+            Scenario head = base("chunk_moving_head" + (sticky ? "_sticky" : ""))
+                    .block(2, 64, 0, piston(sticky, WEST, true), 0)
+                    .desc("a piston head extending west toward the player arrives in chunk data; the player walks into it")
+                    .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(25, FORWARD, -90, 0);
+            chunkMoving(head, 1, 64, 0, "piston_head[facing=west,short=false,type=" + (sticky ? "sticky" : "normal") + "]", WEST, 0.5F,
+                    true, true, sticky);
+            l.add(head);
+        }
+
+        for (float progress : new float[] {0.0F, 0.5F}) {
+            Scenario base = base("chunk_moving_retracting_base_" + (int) (progress * 10))
+                    .desc("a retracting piston base (its head pushes) arrives in chunk data north of the player; the player walks into it")
+                    .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(25, FORWARD, 180, 0);
+            chunkMoving(base, 0, 64, -2, "piston[facing=south,extended=false]", SOUTH, progress, false, true, false);
+            l.add(base);
+        }
+
+        Scenario sneak = base("chunk_moving_sneak_edge")
+                .desc("the player sneaks east toward a floor cell that holds a moving block of chunk data")
+                .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(25, FORWARD | SNEAK, -90, 0).run(10, JUMP);
+        chunkMoving(sneak, 1, 63, 0, "stone", EAST, 0.5F, true, false, false);
+        l.add(sneak);
     }
 
     static List<Scenario> all() {

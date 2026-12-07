@@ -1687,6 +1687,14 @@ through their stream codecs and the real `ClientPacketListener`; the client runs
   other entities; the driver sends extends / retracts, echo updates, set-time packets and foreign
   block updates in lockstep with the client level). `pistons-fuzz --seed N --count N --ticks N`
   writes cache sets (`cache/<mc>/fuzz-pistons`).
+- After the fuzz cases, 7 `chunk_moving_*` cases: moving pistons that arrive in chunk data (the
+  player joins next to a piston in motion). Header `setup.ext.pistons.chunk_moving` lists them
+  (`pos`, `pushed` state id, `facing`, `progress`, `extending`, `source`); the harness puts a real
+  `PistonMovingBlockEntity` (with that progress) into the server-side column before it is
+  serialised, so its update tag travels in the chunk packet. The client keeps none of them
+  (`MovingPistonBlock.newBlockEntity` is null, so `LevelChunk.replaceWithPacketData` has nothing to
+  load the tag into): `pistons.moving` stays empty and the player stands in, walks through and
+  sneaks next to the cells (empty collision shape) until a block update replaces them.
 - `piston_facts` per block: push reaction, destroy time -1, block entity, the class declaring
   `updateShape`, the connection tags (`#walls`, `#fences`, `#wooden_fences`,
   `#wall_post_override`, `Block.isExceptionForConnection`, `#snow`). `piston_entities` per entity

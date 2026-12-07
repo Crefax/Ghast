@@ -451,6 +451,7 @@ final class Harness {
                 LevelChunkSection section = source.getSection(source.getSectionIndex(b.y()));
                 section.setBlockState(b.x() & 15, b.y() & 15, b.z() & 15, state, false);
             }
+            Pistons.chunkBlockEntities(sc, source, cx, cz);
             Heightmap.primeHeightmaps(source, EnumSet.allOf(Heightmap.Types.class));
             LevelChunk chunk = Compat.loadChunkData(level, new ClientboundLevelChunkPacketData(source), buf(), cx, cz);
             if (chunk == null) {
