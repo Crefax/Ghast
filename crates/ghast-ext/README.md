@@ -119,8 +119,9 @@ events), fishing (cast, refused second cast, reel-in), the fire-and-forget hands
 `nearest_entity`, `player`, `predict_throw`, death (`respawn`, `Ext::auto_respawn`),
 `disconnect`, `tab_complete` and titles, the executor, teleport interrupts, `goto` and planning
 over several ticks (feature `pathfinder`) and riding a pig (`mount`, `boost`, `ride_jump`,
-`dismount`, the mount refusals). Not covered by a fake-server test yet: the sign, book and bed
-helpers, `consume`, bites (`wait_for_bite`, `fish`), `dash` and following a moving entity
-(`follow_straight`, `follow`, `follow_path`).
+`dismount`, the mount refusals) and `consume` (refused with a full food bar, eating until the
+server ends the use). Not covered by a fake-server test yet: the sign, book and bed helpers,
+bites (`wait_for_bite`, `fish`), `dash` and following a moving entity (`follow_straight`,
+`follow`, `follow_path`).
 
 Licensed under MIT OR Apache-2.0.

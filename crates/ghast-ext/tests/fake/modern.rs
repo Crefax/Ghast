@@ -339,10 +339,10 @@ macro_rules! modern {
                 ))
             }
 
-            fn health(health: f32) -> RawPacket {
+            fn health(health: f32, food: i32) -> RawPacket {
                 RawPacket::from_packet(&ghast_protocol::$proto::play::clientbound::UpdateHealth {
                     health,
-                    food: 20,
+                    food,
                     food_saturation: 5.0,
                 })
                 .unwrap()

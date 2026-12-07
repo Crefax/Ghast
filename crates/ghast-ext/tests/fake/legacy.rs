@@ -255,10 +255,10 @@ impl Proto for P18 {
         None
     }
 
-    fn health(health: f32) -> RawPacket {
+    fn health(health: f32, food: i32) -> RawPacket {
         raw(&ghast_protocol::v1_8::play::clientbound::UpdateHealth {
             health,
-            food: 20,
+            food,
             food_saturation: 5.0,
         })
     }
@@ -435,10 +435,10 @@ macro_rules! legacy_titles {
 
 /// `update_health` with full food (the same layout from 1.8 to 26.x).
 macro_rules! health {
-    ($proto:ident, $health:expr) => {
+    ($proto:ident, $health:expr, $food:expr) => {
         raw(&ghast_protocol::$proto::play::clientbound::UpdateHealth {
             health: $health,
-            food: 20,
+            food: $food,
             food_saturation: 5.0,
         })
     };
@@ -685,8 +685,8 @@ impl Proto for P112 {
         ))
     }
 
-    fn health(health: f32) -> RawPacket {
-        health!(v1_12_2, health)
+    fn health(health: f32, food: i32) -> RawPacket {
+        health!(v1_12_2, health, food)
     }
 
     fn respawn() -> RawPacket {
@@ -945,8 +945,8 @@ impl Proto for P116 {
         ))
     }
 
-    fn health(health: f32) -> RawPacket {
-        health!(v1_16_5, health)
+    fn health(health: f32, food: i32) -> RawPacket {
+        health!(v1_16_5, health, food)
     }
 
     fn respawn() -> RawPacket {

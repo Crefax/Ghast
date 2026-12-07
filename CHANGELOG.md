@@ -18,10 +18,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   1.16.5, 26.1, 26.2 and 26.3 against the in-process fake server): `select_slot`, `swing`,
   `left_click`, `activate_block`, `activate_item` / `deactivate_item`, `click`,
   `swap_to_hotbar`, `drop_slot`, `equip_for_block`, `dig_with`, `nearest_entity`, `player`,
-  `predict_throw`, `respawn`, `disconnect`, `Ext::auto_respawn`; and the tests that ran on
-  1.8.9 only: `tab_complete` and titles, the executor, teleport interrupts, `goto` and
+  `predict_throw`, `respawn`, `disconnect`, `Ext::auto_respawn`, `consume`; and the tests that
+  ran on 1.8.9 only: `tab_complete` and titles, the executor, teleport interrupts, `goto` and
   planning over several ticks, `mount` / `boost` / `ride_jump` / `dismount` and the mount
-  refusals. The fake server learned health, respawn, tab completion and titles.
+  refusals. The fake server learned health and hunger, respawn, the end of eating (entity
+  status 9), tab completion and titles.
 
 ### Notes
 

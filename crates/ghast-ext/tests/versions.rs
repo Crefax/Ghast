@@ -962,6 +962,34 @@ async fn mount_refuses_far_and_unrideable_entities<P: Proto>() {
     assert!(log.rides.is_empty());
 }
 
+/// `consume`: refused with a full food bar (the use never starts), then eats once hungry and
+/// returns when the server ends the use (entity status 9; the fake server after 32 ticks of
+/// wall time), the button released.
+async fn consume<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.equip("bread").await?;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/full");
+        assert_eq!(bot.consume().await, Err(Error::CannotUse));
+        bot.chat("/hungry");
+        bot.timeout(40, bot.wait_until(|ctx| ctx.health().food < 20))
+            .await??;
+        let t = bot.tick();
+        bot.consume().await?;
+        let took = bot.tick() - t;
+        assert!((32..=45).contains(&took), "{took} ticks");
+        let (using, buttons) = bot.with(|ctx| (ctx.using_item(), ctx.buttons())).await?;
+        assert!(!using);
+        assert_eq!(buttons, ghast_client::Buttons::default());
+        Ok(())
+    });
+    let setup = Setup::flat().item(36, "bread", 5);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let eat = after_mark(&log, "/hungry");
+    assert_eq!(uses(&eat), 1, "{eat:?}");
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -1053,6 +1081,10 @@ macro_rules! version {
             #[tokio::test]
             async fn mount_refuses_far_and_unrideable_entities() {
                 super::mount_refuses_far_and_unrideable_entities::<P>().await;
+            }
+            #[tokio::test]
+            async fn consume() {
+                super::consume::<P>().await;
             }
             #[tokio::test]
             async fn item_use_clicks() {

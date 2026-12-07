@@ -204,8 +204,8 @@ pub trait Proto {
     fn bobber(id: i32, owner: i32, p: [f64; 3]) -> RawPacket;
     /// An item cooldown (`None` on 1.8, which has none).
     fn cooldown(item: &str, ticks: i32) -> Option<RawPacket>;
-    /// `update_health` (full food).
-    fn health(hp: f32) -> RawPacket;
+    /// `update_health`.
+    fn health(hp: f32, food: i32) -> RawPacket;
     /// A respawn into the same world (the client waits for chunks and a position again).
     fn respawn() -> RawPacket;
     /// The answer to a tab completion of `/ti`: `/time` and `/title` (1.13+: `time` and
@@ -302,10 +302,22 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
     let mut last_seq = -1;
     let mut keep_alive = 0i32;
     let mut teleport = 1;
+    let mut food = 20;
+    // the end of an eating player's use (vanilla: 32 ticks, ended by the server)
+    let mut eaten: Option<tokio::time::Instant> = None;
     let mut beat = tokio::time::interval(Duration::from_millis(250));
     loop {
+        let eat_end = eaten.unwrap_or_else(tokio::time::Instant::now);
         let p = tokio::select! {
             p = c.recv() => p,
+            _ = tokio::time::sleep_until(eat_end), if eaten.is_some() => {
+                eaten = None;
+                food = 20;
+                c.queue(&P::status(PLAYER, 9));
+                c.queue(&P::health(20.0, food));
+                c.flush().await;
+                continue;
+            }
             _ = beat.tick() => {
                 keep_alive += 1;
                 c.send(&P::keep_alive(keep_alive)).await;
@@ -362,7 +374,15 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                             c.queue(&p);
                         }
                     }
-                    "/die" => c.queue(&P::health(0.0)),
+                    "/die" => c.queue(&P::health(0.0, 20)),
+                    "/hungry" => {
+                        food = 10;
+                        c.queue(&P::health(20.0, food));
+                    }
+                    "/full" => {
+                        food = 20;
+                        c.queue(&P::health(20.0, food));
+                    }
                     "/title" => {
                         for p in P::titles() {
                             c.queue(&p);
@@ -418,6 +438,12 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                         c.queue(&P::bobber(BOBBER, PLAYER, [8.5, 63.0, 12.5]));
                     }
                     bobber = !bobber;
+                }
+                if food < 20
+                    && eaten.is_none()
+                    && inv[36 + held as usize].is_some_and(|(n, _)| n == "bread")
+                {
+                    eaten = Some(tokio::time::Instant::now() + Duration::from_millis(32 * 50));
                 }
                 c.flush().await;
             }
@@ -489,7 +515,7 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                 teleport += 1;
                 c.queue(&P::respawn());
                 queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, teleport);
-                c.queue(&P::health(20.0));
+                c.queue(&P::health(20.0, 20));
                 c.flush().await;
             }
             In::Other => {}
