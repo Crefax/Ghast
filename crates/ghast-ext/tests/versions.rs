@@ -1152,6 +1152,34 @@ async fn bite_and_fish<P: Proto>() {
     assert_eq!(log.uses, 7);
 }
 
+/// `dash` on a tame saddled horse (26.x: a saddled camel): refused on foot, then a full jump
+/// bar sends the riding jump with boost 100. 26.x: a second dash during the camel's 55-tick
+/// cooldown charges nothing and sends nothing.
+async fn dash<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        assert_eq!(bot.dash().await, Err(Error::NotRiding));
+        let r = bot.mount(77).await?;
+        // 1.8.9 living mounts are moved by the server; the riding jump still goes out
+        let steers = P::GAME != ghast_client::GameVersion::V1_8_9;
+        assert_eq!(r.controlled, steers, "{r:?}");
+        bot.wait_ticks(2).await;
+        assert_eq!(bot.dash().await?, 1.0);
+        if modern::<P>() {
+            bot.wait_ticks(3).await;
+            bot.dash().await?;
+        }
+        bot.wait_ticks(3).await;
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let kind = if modern::<P>() { "camel" } else { "horse" };
+    let setup = Setup::flat().mob(77, kind, [8.5, 64.0, 10.0], 10);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.jumps, vec![100], "{:?}", log.packets);
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -1283,6 +1311,10 @@ macro_rules! version {
             #[tokio::test]
             async fn bite_and_fish() {
                 super::bite_and_fish::<P>().await;
+            }
+            #[tokio::test]
+            async fn dash() {
+                super::dash::<P>().await;
             }
         }
     };

@@ -28,6 +28,7 @@ fn legacy_mob(kind: &str) -> u8 {
     match kind {
         "zombie" => 54,
         "pig" => 90,
+        "horse" => 100,
         _ => panic!("no legacy id for {kind}"),
     }
 }
@@ -69,6 +70,18 @@ fn splash(packet: i32, named: bool, p: [f64; 3]) -> RawPacket {
     } else {
         b.put_f32(1.0);
     }
+    RawPacket::new(packet, b.freeze())
+}
+
+/// 1.12.2 / 1.16.5: a horse's flags byte at `index` set to tame + saddled.
+fn horse_flags(packet: i32, id: i32, index: u8) -> RawPacket {
+    use ghast_protocol::McWrite;
+    let mut b = BytesMut::new();
+    b.put_varint(id);
+    b.put_u8(index);
+    b.put_varint(0);
+    b.put_u8(6);
+    b.put_u8(0xff);
     RawPacket::new(packet, b.freeze())
 }
 
@@ -362,6 +375,20 @@ impl Proto for P18 {
         )
     }
 
+    fn saddle(id: i32) -> RawPacket {
+        use ghast_protocol::McWrite;
+        // the horse flags: entry 16, int (type 2), tame (2) + saddled (4)
+        let mut b = BytesMut::new();
+        b.put_varint(id);
+        b.put_u8(2 << 5 | 16);
+        b.put_i32(6);
+        b.put_u8(0x7f);
+        RawPacket::new(
+            ghast_protocol::v1_8::play::clientbound::id::ENTITY_METADATA,
+            b.freeze(),
+        )
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
         use ghast_protocol::v1_8::play::serverbound::ServerboundPlayPacket as Sb;
         let Ok(p) = Sb::decode_raw(raw) else {
@@ -379,6 +406,7 @@ impl Proto for P18 {
                 body: c.data.to_vec(),
             },
             Sb::EntityAction(a) if a.action_id.0 == 2 => In::LeaveBed,
+            Sb::EntityAction(a) if a.action_id.0 == 5 => In::RideJump(a.jump_boost),
             Sb::BlockDig(d) => In::Dig {
                 status: d.status,
                 pos: d.location,
@@ -444,6 +472,7 @@ macro_rules! decode_112_116 {
                 body: c.data.to_vec(),
             },
             Sb::EntityAction(a) if a.action_id.0 == 2 => In::LeaveBed,
+            Sb::EntityAction(a) if a.action_id.0 == 5 => In::RideJump(a.jump_boost),
             Sb::BlockDig(d) => In::Dig {
                 status: d.status,
                 pos: d.location,
@@ -817,6 +846,15 @@ impl Proto for P112 {
         )
     }
 
+    fn saddle(id: i32) -> RawPacket {
+        // the horse flags: entry 13, byte (0), tame (2) + saddled (4)
+        horse_flags(
+            ghast_protocol::v1_12_2::play::clientbound::id::ENTITY_METADATA,
+            id,
+            13,
+        )
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
         decode_112_116!(
             v1_12_2,
@@ -1120,6 +1158,15 @@ impl Proto for P116 {
             super::BOBBER,
             8,
             7,
+        )
+    }
+
+    fn saddle(id: i32) -> RawPacket {
+        // the horse flags: entry 16, byte (0), tame (2) + saddled (4)
+        horse_flags(
+            ghast_protocol::v1_16_5::play::clientbound::id::ENTITY_METADATA,
+            id,
+            16,
         )
     }
 

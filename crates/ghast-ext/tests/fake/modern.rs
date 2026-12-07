@@ -195,7 +195,16 @@ macro_rules! modern {
                 let mut b = BytesMut::new();
                 b.put_u8(13);
                 b.put_f32(0.0);
-                vec![RawPacket::new(id::GAME_STATE_CHANGE, b.freeze())]
+                // the world's age, as a server sends it at the join (a camel's pose changes
+                // count from it: one at age 0 would still be standing up)
+                let time = ghast_protocol::$proto::play::clientbound::UpdateTime {
+                    age: 1000,
+                    clock_updates: Vec::new(),
+                };
+                vec![
+                    RawPacket::new(id::GAME_STATE_CHANGE, b.freeze()),
+                    RawPacket::from_packet(&time).unwrap(),
+                ]
             }
 
             fn items(window: u8, items: &[super::Item]) -> RawPacket {
@@ -440,6 +449,21 @@ macro_rules! modern {
                 )
             }
 
+            fn saddle(id: i32) -> RawPacket {
+                // one entry: the SADDLE slot (7), one saddle without component changes
+                let mut b = BytesMut::new();
+                b.put_varint(id);
+                b.put_u8(7);
+                b.put_varint(1);
+                b.put_varint(ghast_ext::item_id($game, "saddle").unwrap());
+                b.put_varint(0);
+                b.put_varint(0);
+                RawPacket::new(
+                    ghast_protocol::$proto::play::clientbound::id::ENTITY_EQUIPMENT,
+                    b.freeze(),
+                )
+            }
+
             fn decode(raw: &RawPacket) -> (&'static str, super::In) {
                 use super::In;
                 use ghast_protocol::PacketSet;
@@ -460,6 +484,7 @@ macro_rules! modern {
                     },
                     // 26.x: STOP_SLEEPING is action 0 (sneaking moved to the input packet)
                     Sb::EntityAction(a) if a.action_id.0 == 0 => In::LeaveBed,
+                    Sb::EntityAction(a) if a.action_id.0 == 3 => In::RideJump(a.jump_boost),
                     Sb::ChatCommand(m) => In::Chat(format!("/{}", m.command)),
                     Sb::BlockDig(d) => In::Dig {
                         status: $dig(d.status),

@@ -125,6 +125,8 @@ pub struct Log {
     pub signs: Vec<(BlockPos, [String; 4])>,
     /// Book edits (signed, the packet's body: the pages are in there as plain bytes).
     pub books: Vec<(bool, Vec<u8>)>,
+    /// Riding jumps (jump boost).
+    pub jumps: Vec<i32>,
     /// Reel-ins: whether a fish was on the hook.
     pub reeled: Vec<bool>,
     /// What the server did with the player's bed: `Some(bed)` put in, `None` woken up.
@@ -189,6 +191,8 @@ pub enum In {
     },
     /// The entity action "stop sleeping" (Leave Bed).
     LeaveBed,
+    /// The entity action "start riding jump" with its jump boost (the bar × 100).
+    RideJump(i32),
     /// A tab-completion request (1.13+: with its transaction id).
     TabComplete {
         id: Option<i32>,
@@ -260,6 +264,9 @@ pub trait Proto {
     /// A fish bites the bobber at `at` (1.8 / 1.12: the splash sound there; after: the
     /// bobber's biting flag).
     fn bite(at: [f64; 3]) -> RawPacket;
+    /// Saddles mount `id` (1.8 – 1.16.5: the horse flags tame + saddled in its entity data;
+    /// 26.x: a saddle in its saddle equipment slot).
+    fn saddle(id: i32) -> RawPacket;
     fn decode(raw: &RawPacket) -> (&'static str, In);
 }
 
@@ -339,6 +346,9 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
     }
     for &(id, kind, p, _) in &setup.mobs {
         c.queue(&P::spawn_mob(id, kind, p));
+        if matches!(kind, "horse" | "camel") {
+            c.queue(&P::saddle(id));
+        }
     }
     c.flush().await;
     let mut seat: Option<i32> = None;
@@ -551,8 +561,11 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             }
             In::Interact(target) => {
                 log.interacts.push(target);
-                let pig = setup.mobs.iter().any(|m| m.0 == target && m.1 == "pig");
-                if pig && seat.is_none() {
+                let mount = setup
+                    .mobs
+                    .iter()
+                    .any(|m| m.0 == target && matches!(m.1, "pig" | "horse" | "camel"));
+                if mount && seat.is_none() {
                     seat = Some(target);
                     log.rides.push(target);
                     c.send(&P::seat(Some(target), target)).await;
@@ -599,6 +612,7 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             }
             In::Sign { pos, lines } => log.signs.push((pos, lines)),
             In::Book { sign, body } => log.books.push((sign, body)),
+            In::RideJump(boost) => log.jumps.push(boost),
             In::LeaveBed => {
                 if let Some(Some(_)) = log.sleeps.last() {
                     log.sleeps.push(None);
