@@ -51,6 +51,28 @@ pub(super) trait Fixture {
         let _ = me;
         None
     }
+    /// The block state id of the client world at a position (golden `cells`; only versions
+    /// whose dump has them).
+    fn block_id(s: &Self::S, x: i32, y: i32, z: i32) -> u64 {
+        let _ = (s, x, y, z);
+        unimplemented!("no `cells` in this version's dump")
+    }
+}
+
+/// The cells of a golden's `cells` lines, by case name (oracle `NonLivingTrackDump`).
+fn listed_cells(name: &str) -> &'static [[i32; 3]] {
+    match name {
+        "nonliving_falling_own_block" => &[
+            [3, 64, 3],
+            [3, 65, 3],
+            [3, 66, 3],
+            [-3, 63, -3],
+            [0, 70, 5],
+            [5, 64, -2],
+            [-5, 64, 4],
+        ],
+        _ => &[],
+    }
 }
 
 /// A 1.8 / 1.12 object spawn of a motionless snowball (object type 61) with entity id 50 at
@@ -375,6 +397,9 @@ impl Fixture for V116 {
             ghast_data::v1_16_5::BlockState::from_id(fill[6].as_u64().unwrap() as u16).unwrap();
         s.test_set_block(x, y, z, st);
     }
+    fn block_id(s: &Self::S, x: i32, y: i32, z: i32) -> u64 {
+        u64::from(s.test_block_id(x, y, z))
+    }
     fn packet_id(name: &str) -> i32 {
         use ghast_protocol::v1_16_5::play::clientbound::id;
         legacy_id(
@@ -496,7 +521,7 @@ fn replay<F: Fixture>() {
     });
     let t = replay_file::<F>(&path);
     eprintln!(
-        "{} non-living physics: {} cases ({} with orbs around players, {} with {} pickups), {} ticks, {} entity states identical, kinds {:?}",
+        "{} non-living physics: {} cases ({} with orbs around players, {} with {} pickups), {} ticks, {} entity states and {} client-world cells identical, kinds {:?}",
         F::GOLDEN,
         t.cases,
         t.orb_cases,
@@ -504,8 +529,13 @@ fn replay<F: Fixture>() {
         t.pickups,
         t.ticks,
         t.compared,
+        t.cells,
         t.kinds
     );
+    if F::GOLDEN == "1.16.5" {
+        // nonliving_falling_own_block
+        assert!(t.cells >= 300, "{}", t.cells);
+    }
     assert!(
         t.cases >= 10 && t.orb_cases >= 3 && t.ticks >= 400 && t.compared >= 2000,
         "{} {} {} {}",
@@ -571,6 +601,8 @@ struct Totals {
     pickups: usize,
     ticks: usize,
     compared: usize,
+    /// Client-world cells compared (`cells` lines).
+    cells: usize,
     kinds: std::collections::BTreeSet<String>,
 }
 
@@ -659,6 +691,16 @@ fn replay_file<F: Fixture>(path: &str) -> Totals {
                 }
             }
             *compared += compare(&e, &rec, &format!("{name} tick {k}"));
+            // The client world's blocks at the listed cells (before the tick).
+            if let Some(want) = rec["cells"].as_array() {
+                let at = listed_cells(&name);
+                assert_eq!(at.len(), want.len(), "{name}: cells listed");
+                for (c, w) in at.iter().zip(want) {
+                    let got = F::block_id(&e.sim, c[0], c[1], c[2]);
+                    assert_eq!(got, w.as_u64().unwrap(), "{name} tick {k}: block at {c:?}");
+                    t.cells += 1;
+                }
+            }
             e.sim.tick_entities(&mut pose);
             *ticks += 1;
         }

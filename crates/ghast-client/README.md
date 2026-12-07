@@ -811,7 +811,15 @@ velocity packet turns a fresh projectile to its motion (`setVelocityClient`); en
 sets no gravity, a TNT fuse, a dangerous wither skull, a tipped arrow's colour, a fire-proof
 item. An item's, orb's and TNT's constructor motion is drawn from the client's unseeded
 random: here it is the spawn packet's motion until the server's velocity packet (which a
-server sends right after every spawn). An arrow with the no-clip flag is not simulated. Proof: `tests/golden/1.16.5/nonliving_tracking.jsonl.gz`
+server sends right after every spawn). An arrow with the no-clip flag is not simulated. A
+falling block whose first tick finds its own block at its cell removes that block from the
+client world, as vanilla's `FallingBlockEntity.tick` does (`World.removeBlock`: the neighbours'
+shape updates follow, through `ghast_physics::v1_16_5::Pistons::remove_block`; a waterlogged
+block or a neighbour kind the model does not cover raises `piston_uncertain`). The cells are
+written after the entity loop in the client's tick order, so an entity that ticks after the
+falling block in the same tick sees the cell a tick late (vanilla writes during the falling
+block's own tick); the oracle case `nonliving_falling_own_block` compares the client world's
+cells each tick. Proof: `tests/golden/1.16.5/nonliving_tracking.jsonl.gz`
 (12 cases / 576 ticks / 2,715 entity states) and cached runs of 300 cases × 48 ticks
 (67,141 entity states) and 150 cases × 96 ticks (78,987 entity states), 0 diffs.
 

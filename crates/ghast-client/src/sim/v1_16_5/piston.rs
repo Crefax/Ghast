@@ -25,6 +25,20 @@ impl Sim16 {
         Ok(())
     }
 
+    /// The client world's `World.removeBlock(p, false)` (flags 3) with the neighbours' shape
+    /// updates, written into the world now (a falling block's own block on its first tick).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn client_remove_block(&mut self, p: [i32; 3]) {
+        self.piston_edits.clear();
+        self.pistons
+            .remove_block(&self.world, p, &mut self.piston_edits);
+        if self.pistons.take_unmodelled() {
+            self.piston_uncertain_at = Some(self.player.age);
+        }
+        self.apply_piston_edits();
+    }
+
     /// The block-entity half of the client tick (after every entity): the moving blocks advance
     /// and push the player and the other entities the client world holds (the client moves its
     /// copies itself; they interpolate on toward the server's positions), whose piston moves

@@ -745,6 +745,20 @@ impl Sim16 {
         self.world.set_block_state(x, y, z, st);
     }
 
+    /// Test hook: the block state id at a position.
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
+    pub(crate) fn test_block_id(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.world
+            .block_state(x, y, z)
+            .map_or(u16::MAX, ghast_data::v1_16_5::BlockState::id)
+    }
+
     pub(crate) fn new() -> Self {
         Sim16 {
             world: ghast_world::v1_16_5::World::new(config()),

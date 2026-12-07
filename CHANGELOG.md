@@ -44,6 +44,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `nonliving_falling_own_block`): the falling entities match (0 diffs). Known gap, now
   measured: the vanilla client also removes that block from its own world on the entity's first
   tick (`FallingBlockEntity.tick`); ghast-client keeps it until the server's block change.
+- ghast-physics: `v1_16_5::Pistons::remove_block`, the 1.16.5 client world's
+  `World.removeBlock` (flags 3) with the neighbours' shape updates of the piston model, as
+  edits to apply; unmodelled kinds and waterlogged blocks are reported by `take_unmodelled`.
 - ghast-entity: the 1.8.9 tracker's mob sizes against the oracle's size dump (every type's
   default, baby and grown-up size, slime and magma cube sizes), as 1.12.2 already was. The
   1.12.2 dump shows the llama as the only mob whose constructor sizes it twice.
@@ -100,6 +103,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - 1.16.5: a moving block touching an entity the client view has no search order for is flagged
   (`piston_uncertain`) instead of being skipped silently; the boat the player left is checked
   before that.
+- 1.16.5 with `Interests::ENTITY_PHYSICS`: a falling block whose first client tick finds its
+  own block at its cell removes that block from the client world, with the neighbours' shape
+  updates (`FallingBlockEntity.tick`); before, the block stayed until the server's block change
+  (a plugin-spawned falling block left it for good). The engine replay of
+  `nonliving_falling_own_block` now compares the client world's cells (336, 0 diffs).
 - `ghast-client --no-default-features --features v1_8,v1_12_2,v1_16_5 --all-targets` builds
   again (the legacy engine tests now need 26.1 like the helpers they share).
 

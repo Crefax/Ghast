@@ -35,9 +35,16 @@
 //! standing eye height and its tab-list spectator flag. An orb keeps following a player object
 //! that left the world.
 //!
+//! A falling block whose first tick finds its own block at its cell removes that block from the
+//! client world (`World.removeBlock`, with the neighbours' shape updates of
+//! `ghast_physics::v1_16_5::Pistons::remove_block`; kinds it does not model raise
+//! `piston_uncertain`). The writes follow the entity loop, in the client world's tick order;
+//! vanilla writes during the falling block's tick, so an entity ticked after it in the same tick
+//! (another falling block, an orb) sees the cell one tick later here.
+//!
 //! Not simulated: entity hits, pickup, merging (the client runs none of them), passengers,
-//! the falling block's removal of its own block from the client world, and the
-//! random draws of a client entity (unseeded in vanilla; seeded with the entity id here).
+//! and the random draws of a client entity (unseeded in vanilla; seeded with the entity id
+//! here).
 
 use std::collections::HashMap;
 
@@ -104,6 +111,9 @@ pub(super) struct NonLiving16 {
     players: Vec<(OrbPlayer, [f64; 3], u32)>,
     /// The players one orb reads.
     seen: Vec<OrbPlayer>,
+    /// This tick's falling blocks that removed their own block on their first tick: (tick
+    /// rank, cell).
+    cleared: Vec<(u32, [i32; 3])>,
 }
 
 impl NonLiving16 {
@@ -430,6 +440,7 @@ impl Sim16 {
             discards,
             players,
             seen,
+            cleared,
             ..
         } = &mut **n;
         updates.clear();
@@ -502,6 +513,12 @@ impl Sim16 {
                         }));
                     }
                     drop::tick_drop_near(d, Side::Client, world, seen);
+                    // A falling block's first tick on its own block removed that block.
+                    if d.time() == 1
+                        && let Some(c) = d.cleared_block()
+                    {
+                        cleared.push((t.client_tick_rank(id).unwrap_or(u32::MAX), c));
+                    }
                     if d.removed() {
                         discards.push(id);
                         return false;
@@ -519,6 +536,31 @@ impl Sim16 {
         }
         for &id in discards.iter() {
             t.client_discarded(id);
+        }
+        if !cleared.is_empty() {
+            self.remove_own_blocks();
+        }
+    }
+
+    /// `FallingBlockEntity.tick` on the client: a falling block whose first tick found its own
+    /// block at its cell removed it from the client world (`World.removeBlock`, flags 3: the
+    /// neighbours' shape updates follow), in the client world's tick order. Written after the
+    /// entity loop (vanilla writes during the entity's tick; the falling block itself already
+    /// moved without the cell).
+    #[cold]
+    #[inline(never)]
+    fn remove_own_blocks(&mut self) {
+        let Some(n) = self.nonliving.as_mut() else {
+            return;
+        };
+        let mut cells = std::mem::take(&mut n.cleared);
+        cells.sort_by_key(|c| c.0);
+        for &(_, p) in &cells {
+            self.client_remove_block(p);
+        }
+        cells.clear();
+        if let Some(n) = self.nonliving.as_mut() {
+            n.cleared = cells;
         }
     }
 }
