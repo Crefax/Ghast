@@ -36,9 +36,13 @@
 //! sneaking: its entity flags, which this table reads itself), spectators by their tab-list
 //! entry. An orb keeps following a player object that left the world.
 //!
+//! A falling block whose first tick finds its own block (the same block, any meta) at its cell
+//! sets that cell to air in the client world. The writes follow the entity loop; vanilla
+//! writes during the falling block's tick, so an entity ticked after it in the same tick sees
+//! the cell one tick later here.
+//!
 //! Not simulated: entity hits, pickup, merging (the client runs none of them),
-//! passengers, other entities' boxes in the position packets' push-up (boats, minecarts), the
-//! falling block's removal of its own block from the client world, a hurting projectile
+//! passengers, other entities' boxes in the position packets' push-up (boats, minecarts), a hurting projectile
 //! spawned without motion (NaN acceleration in vanilla), and the random draws of a client
 //! entity (unseeded in vanilla; seeded with the entity id here).
 
@@ -88,6 +92,8 @@ pub(super) struct NonLiving18 {
     players: Vec<(OrbPlayer, [f64; 3], u64)>,
     /// The players one orb reads.
     seen: Vec<OrbPlayer>,
+    /// This tick's falling blocks that cleared their own block on their first tick.
+    cleared: Vec<[i32; 3]>,
 }
 
 impl NonLiving18 {
@@ -431,6 +437,7 @@ impl Sim18 {
             discards,
             players,
             seen,
+            cleared,
             ..
         } = &mut **n;
         updates.clear();
@@ -471,6 +478,12 @@ impl Sim18 {
                         }));
                     }
                     drop::tick_drop_near(d, Side::Client, world, seen);
+                    // A falling block's first tick on its own block cleared that block.
+                    if d.time() == 1
+                        && let Some(c) = d.cleared_block()
+                    {
+                        cleared.push(c);
+                    }
                     if d.removed() {
                         discards.push(id);
                         return false;
@@ -486,6 +499,33 @@ impl Sim18 {
         }
         for &id in discards.iter() {
             t.client_discarded(id);
+        }
+        if !cleared.is_empty() {
+            self.clear_own_blocks();
+        }
+    }
+
+    /// `FallingBlockEntity.tick` on the client: a falling block whose first tick found its own
+    /// block (the same block, any meta) at its cell set that cell to air in the client world
+    /// (no neighbour state is stored before 1.13). Written after the entity loop; vanilla
+    /// writes during the entity's tick, so an entity ticked after it in the same tick sees the
+    /// cell one tick later here.
+    #[cold]
+    #[inline(never)]
+    fn clear_own_blocks(&mut self) {
+        let Some(n) = self.nonliving.as_mut() else {
+            return;
+        };
+        let cells = std::mem::take(&mut n.cleared);
+        for &[x, y, z] in &cells {
+            let old = self.world.block_state(x, y, z);
+            self.head_change(x, y, z, old, false);
+            self.world
+                .set_block_state(x, y, z, ghast_data::v1_8::BlockState::AIR);
+        }
+        if let Some(n) = self.nonliving.as_mut() {
+            n.cleared = cells;
+            n.cleared.clear();
         }
     }
 }

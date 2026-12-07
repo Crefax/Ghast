@@ -864,6 +864,20 @@ impl Sim12 {
         self.world.set_block_state(x, y, z, st);
     }
 
+    /// Test hook: the raw `id << 4 | meta` block state at a position (`u16::MAX`: unloaded).
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
+    pub(crate) fn test_block_id(&self, x: i32, y: i32, z: i32) -> u16 {
+        self.world
+            .block_state(x, y, z)
+            .map_or(u16::MAX, ghast_data::v1_12::BlockState::raw)
+    }
+
     /// Test hook: the player state (from an oracle record).
     #[cfg(all(
         test,

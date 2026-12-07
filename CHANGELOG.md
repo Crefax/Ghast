@@ -8,6 +8,21 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- Oracle case for 1.8.9 and 1.12.2 falling blocks spawned on their own block
+  (`nonliving_tracking.jsonl.gz`, `nonliving_falling_own_block`, appended; the older cases are
+  unchanged): as on 1.16.5 plus a falling red sand on sand (same block, other meta: cleared).
+  The falling entities and the client world's cells match (0 diffs); see Fixed.
+
+### Fixed
+
+- 1.8.9 and 1.12.2 with `Interests::ENTITY_PHYSICS`: a falling block whose first client tick
+  finds its own block at its cell (same block, any meta) sets that cell to air in the client
+  world (`FallingBlockEntity.tick`); before, the block stayed until the server's block change.
+  The engine replay compares the client world's cells (384 per version, 0 diffs; failed at
+  tick 1 before).
+
 ## 0.5.9 — 2026-12-07
 
 ### Added

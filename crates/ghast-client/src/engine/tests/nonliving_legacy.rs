@@ -59,18 +59,22 @@ pub(super) trait Fixture {
     }
 }
 
-/// The cells of a golden's `cells` lines, by case name (oracle `NonLivingTrackDump`).
-fn listed_cells(name: &str) -> &'static [[i32; 3]] {
-    match name {
-        "nonliving_falling_own_block" => &[
-            [3, 64, 3],
-            [3, 65, 3],
-            [3, 66, 3],
-            [-3, 63, -3],
-            [0, 70, 5],
-            [5, 64, -2],
-            [-5, 64, 4],
-        ],
+/// The cells of a golden's `cells` lines, by version and case name (oracle
+/// `NonLivingTrackDump`): 1.8.9 / 1.12.2 add a red sand cell (same block as sand, other meta).
+fn listed_cells(golden: &str, name: &str) -> &'static [[i32; 3]] {
+    const OWN_BLOCK: [[i32; 3]; 8] = [
+        [3, 64, 3],
+        [3, 65, 3],
+        [3, 66, 3],
+        [-3, 63, -3],
+        [0, 70, 5],
+        [5, 64, -2],
+        [-5, 64, 4],
+        [-4, 64, -5],
+    ];
+    match (golden, name) {
+        ("1.16.5", "nonliving_falling_own_block") => &OWN_BLOCK[..7],
+        (_, "nonliving_falling_own_block") => &OWN_BLOCK,
         _ => &[],
     }
 }
@@ -120,6 +124,9 @@ impl Fixture for V18 {
             z,
             ghast_data::v1_8::BlockState::from_raw_vanilla(id << 4 | (meta & 15)),
         );
+    }
+    fn block_id(s: &Self::S, x: i32, y: i32, z: i32) -> u64 {
+        u64::from(s.test_block_id(x, y, z))
     }
     fn packet_id(name: &str) -> i32 {
         use ghast_protocol::v1_8::play::clientbound::id;
@@ -194,6 +201,9 @@ impl Fixture for V112 {
             z,
             ghast_data::v1_12::BlockState::from_raw_vanilla(id << 4 | (meta & 15)),
         );
+    }
+    fn block_id(s: &Self::S, x: i32, y: i32, z: i32) -> u64 {
+        u64::from(s.test_block_id(x, y, z))
     }
     fn packet_id(name: &str) -> i32 {
         use ghast_protocol::v1_12_2::play::clientbound::id;
@@ -532,10 +542,8 @@ fn replay<F: Fixture>() {
         t.cells,
         t.kinds
     );
-    if F::GOLDEN == "1.16.5" {
-        // nonliving_falling_own_block
-        assert!(t.cells >= 300, "{}", t.cells);
-    }
+    // nonliving_falling_own_block
+    assert!(t.cells >= 300, "{}", t.cells);
     assert!(
         t.cases >= 10 && t.orb_cases >= 3 && t.ticks >= 400 && t.compared >= 2000,
         "{} {} {} {}",
@@ -693,7 +701,7 @@ fn replay_file<F: Fixture>(path: &str) -> Totals {
             *compared += compare(&e, &rec, &format!("{name} tick {k}"));
             // The client world's blocks at the listed cells (before the tick).
             if let Some(want) = rec["cells"].as_array() {
-                let at = listed_cells(&name);
+                let at = listed_cells(F::GOLDEN, &name);
                 assert_eq!(at.len(), want.len(), "{name}: cells listed");
                 for (c, w) in at.iter().zip(want) {
                     let got = F::block_id(&e.sim, c[0], c[1], c[2]);

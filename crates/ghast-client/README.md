@@ -830,7 +830,11 @@ client's resets (fireballs, potions, falling blocks, bobbers reset it); relative
 bare `entity` packet move the copy to the tracked position (`tracedX / 4096`); a teleport
 within 1/32 (1/64 vertically) of the copy keeps the copy's position; a velocity packet turns
 only a fresh thrown item or arrow; a 1.12 client ticks every entity it holds, loaded column or
-not. Proof: `tests/golden/1.12.2/nonliving_tracking.jsonl.gz` (12 cases / 576 ticks / 2,408
+not. A falling block whose first tick finds its own block at its cell (the same block, any
+meta: red sand clears sand) sets that cell to air in the client world
+(`FallingBlockEntity.tick`; no neighbour state is stored before 1.13), written after the
+entity loop as on 1.16.5; the oracle case `nonliving_falling_own_block` compares the client
+world's cells each tick (1.8.9 the same). Proof: `tests/golden/1.12.2/nonliving_tracking.jsonl.gz` (12 cases / 576 ticks / 2,408
 entity states) and cached runs of 300 × 48 (65,618 entity states) and 150 × 96 ticks (76,239
 entity states), 0 diffs. A hurting projectile spawned without motion (NaN acceleration in
 vanilla) is not modelled.
