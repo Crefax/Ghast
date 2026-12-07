@@ -5,7 +5,7 @@ use super::blocks::{fluid_left_behind, outline_box};
 use super::*;
 
 impl WorldView for ModernSim {
-    world_view_forwards!(age: age, also: chunk_pistons_near);
+    world_view_forwards!(age: age);
 
     fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
         self.state(x, y, z).map(|s| u32::from(s.id()))
@@ -290,14 +290,10 @@ impl Sim for ModernSim {
                 self.piston_clock = (0, self.player.age);
                 self.player_section = None;
                 self.section_moves.clear();
-                self.chunk_moving.clear();
             }
         }
         if matches!(raw.id, cb::id::BLOCK_CHANGE | cb::id::MULTI_BLOCK_CHANGE) {
             self.prune_pistons();
-        }
-        if raw.id == cb::id::MAP_CHUNK && applied.is_ok() {
-            self.note_chunk_pistons(&raw.body);
         }
         applied?;
         Ok(())

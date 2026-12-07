@@ -49,6 +49,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- 26.x: a moving piston that arrives in chunk data no longer raises
+  `TickView::piston_uncertain` (added in 0.5.9). The vanilla client gives it no block entity
+  (`MovingPistonBlock.newBlockEntity` is null, so `LevelChunk.replaceWithPacketData` has nothing
+  to load the chunk's tag into): the cell never moves, collides or pushes until a block update
+  replaces it, which is what ghast already did. New oracle cases `chunk_moving_*` in the 26.1 /
+  26.2 / 26.3 `pistons.jsonl.gz` (7 each: standing in, walking through and sneaking next to such
+  cells, a piston head, a retracting base) replay with 0 diffs through ghast-physics and the
+  engine, with no moving block on either side.
 - `ghast-ext` `Bot::activate_item` / `Bot::deactivate_item` lost clicks: a press and a release
   in one tick (or a release and a new press) left one button state for the client's tick, so
   vanilla's click (presses are counted between two ticks) never happened: 0 and 1 item uses

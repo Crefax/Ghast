@@ -24,11 +24,12 @@ fn spawn_raw(eid: i32, uuid: u128, ty: &str, pos: [f64; 3]) -> RawPacket {
     RawPacket::new(cb::id::SPAWN_ENTITY, b.freeze())
 }
 
-/// A moving piston that arrives in chunk data (its block entity in the column's list) is not
-/// modelled: it is flagged while the player is within two blocks of it and its cell still holds
-/// it; a block entity of another cell (not a moving piston) is not.
+/// A moving piston that arrives in chunk data (its block entity in the column's list) stays
+/// inert, as on the vanilla client (`MovingPistonBlock.newBlockEntity` is null, so the chunk's
+/// tag loads into nothing; oracle cases `chunk_moving_*`, where the player also walks through
+/// such cells): no moving block, no flag.
 #[test]
-fn moving_pistons_in_chunk_data_are_flagged() {
+fn moving_pistons_in_chunk_data_stay_inert() {
     use super::super::proto::play::clientbound as cb;
     use bytes::BufMut;
     use ghast_protocol::codec::McWrite;
@@ -77,21 +78,15 @@ fn moving_pistons_in_chunk_data_are_flagged() {
     })
     .unwrap();
     s.world_packet(&chunk).unwrap();
-    assert_eq!(s.chunk_moving, vec![[1, 64, 1]]);
-    s.set_player_pos(Vec3::new(4.0, 64.0, 1.5));
-    assert!(s.piston_uncertain(), "within two blocks");
-    s.set_player_pos(Vec3::new(4.5, 64.0, 1.5));
-    assert!(!s.piston_uncertain(), "farther");
-    s.set_player_pos(Vec3::new(1.5, 66.0, 1.5));
-    assert!(s.piston_uncertain());
-    // The server's block update ends it.
-    let air = RawPacket::from_packet(&cb::BlockChange {
-        location: BlockPos::new(1, 64, 1),
-        r#type: 0,
-    })
-    .unwrap();
-    s.world_packet(&air).unwrap();
-    assert!(!s.piston_uncertain());
+    assert!(s.pistons.is_empty());
+    for pos in [
+        Vec3::new(4.0, 64.0, 1.5),
+        Vec3::new(1.5, 64.0, 1.5),
+        Vec3::new(1.5, 66.0, 1.5),
+    ] {
+        s.set_player_pos(pos);
+        assert!(!s.piston_uncertain(), "{pos:?}");
+    }
 }
 
 /// `isAlive` decides whether a shulker collides: a health that is not above 0 (NaN

@@ -29,12 +29,13 @@ macro_rules! shared_getters {
         /// stems, bubble columns next to a piston's writes); 26.1 / 26.2 a client shape update of a
         /// kind the model does not cover (doors, beds, chests, redstone wire, vines, fire, note
         /// blocks, ... next to a piston's writes), a piston next to a rider or a ridden entity or
-        /// the boat the player left, moving blocks while the player rides; 26.x a moving piston
-        /// that arrived in chunk data, within two blocks of the player, while its cell holds it. The
-        /// simulation goes on with the model's result, so the pose may differ from vanilla's until
-        /// the server corrects it. `false` while nothing moves. Not flagged: on 1.8 the player's own
+        /// the boat the player left, moving blocks while the player rides. The simulation goes on
+        /// with the model's result, so the pose may differ from vanilla's until the server
+        /// corrects it. `false` while nothing moves. Not flagged: on 1.8 the player's own
         /// collision with a moving head whose box comes from a head plate a ray left on a tick the
-        /// engine did not trace.
+        /// engine did not trace. Not a case at all: a 26.x moving piston that arrived in chunk
+        /// data (the vanilla client gives it no block entity either, so it never moves, collides
+        /// or pushes).
         #[must_use]
         pub fn piston_uncertain(&self) -> bool {
             self.world.piston_uncertain()

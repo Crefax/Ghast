@@ -206,8 +206,11 @@ honey drag, retracting heads pulling back, the 5-tick client hold, placement; th
 client copies move too (`PistonEntity`, per-type `entity_facts` from the oracle). Shape updates are
 modelled for fences, bars / panes, walls, stairs, fence gates, snowy blocks, carpets, dead corals and
 mushroom blocks; other classes that change state on the client are reported by
-`Pistons::take_unmodelled`. Oracle: `pistons.jsonl.gz` (206 cases, 9,118 ticks) and 10,000 cached
-cases / 1,000,000 ticks per version at 0 diffs, the other entities' boxes compared every tick.
+`Pistons::take_unmodelled`. A moving piston that arrives in chunk data gets no `MovingBlock`: the
+vanilla client creates no block entity for it either (`MovingPistonBlock.newBlockEntity` is null),
+so its cell is an inert moving-piston block with an empty collision shape. Oracle:
+`pistons.jsonl.gz` (213 cases, 9,334 ticks; 7 `chunk_moving_*` cases) and 10,000 cached cases /
+1,000,000 ticks per version at 0 diffs, the other entities' boxes compared every tick.
 
 Riding a living mount (`modern::{Mount, MountKind, tick_mount}`; module docs of `modern::Mount`):
 horse, donkey, mule, skeleton and zombie horse. Saddled (a donkey's or mule's saddle counts only
