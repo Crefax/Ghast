@@ -69,6 +69,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   (it was resolved in `oracle/`, where the JVM runs).
 - `ghast-world` without a version feature no longer warns about an unused `ghast-data`
   dependency (it is now enabled by the version features).
+- ghast-viewer: a 26.x recording started before the bot joined replays with its game named in
+  the HELLO (the game, `drawnWith` and `worldMinY` come from the first in-game STATE when the
+  recorded HELLO has none). `--no-default-features` no longer warns about an unused constant.
 
 ## 0.5.8 — 2026-12-06
 

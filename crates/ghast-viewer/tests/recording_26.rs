@@ -139,9 +139,11 @@ impl Capture {
     }
 }
 
-async fn record_and_replay(game: GameVersion, label: &str, id: fn(&str) -> u32) {
+/// `before_join`: the recording starts before the bot's first tick, so its HELLO names no game
+/// (the replay takes the game from the first STATE).
+async fn record_and_replay(game: GameVersion, label: &str, id: fn(&str) -> u32, before_join: bool) {
     let dir = std::env::temp_dir().join(format!(
-        "ghast-viewer-test-rec-{label}-{}",
+        "ghast-viewer-test-rec-{label}-{before_join}-{}",
         std::process::id()
     ));
     let _ = std::fs::remove_dir_all(&dir);
@@ -158,11 +160,14 @@ async fn record_and_replay(game: GameVersion, label: &str, id: fn(&str) -> u32) 
         updates: Vec::new(),
     };
 
-    // Record (started in the world, so the recorded HELLO already names the game): a few
-    // ticks, a block change.
+    // Record (started in the world, the recorded HELLO already names the game; or before the
+    // join, it does not): a few ticks, a block change.
+    let mut early = before_join.then(|| FeedRecorder::start(&viewer, &dir));
     viewer.hub().tick(&bot);
     bot.tick += 1;
-    let mut rec = FeedRecorder::start(&viewer, &dir);
+    let mut rec = early
+        .take()
+        .unwrap_or_else(|| FeedRecorder::start(&viewer, &dir));
     for _ in 0..3 {
         viewer.hub().tick(&bot);
         bot.tick += 1;
@@ -179,7 +184,11 @@ async fn record_and_replay(game: GameVersion, label: &str, id: fn(&str) -> u32) 
     let hello = messages(&frames[0].1).next().unwrap().unwrap();
     assert_eq!(hello.ty, s::HELLO);
     let hello: serde_json::Value = serde_json::from_slice(hello.body).unwrap();
-    assert_eq!(hello["game"], label);
+    if before_join {
+        assert!(hello.get("game").is_none(), "{hello}");
+    } else {
+        assert_eq!(hello["game"], label);
+    }
 
     // Replay it to a page, headless.
     let page = Capture::default();
@@ -203,8 +212,13 @@ async fn record_and_replay(game: GameVersion, label: &str, id: fn(&str) -> u32) 
     assert_eq!(hello["drawnWith"], "1.8.9");
     assert_eq!(hello["worldMinY"], -64);
     assert_eq!(hello["replay"]["name"], meta.name.as_str());
-    let state = &msgs.iter().find(|m| m.0 == s::STATE).expect("a STATE").1;
-    let state: serde_json::Value = serde_json::from_slice(state).unwrap();
+    // (a recording started before the join also has the STATE "not in game" first)
+    let state = msgs
+        .iter()
+        .filter(|m| m.0 == s::STATE)
+        .map(|m| serde_json::from_slice::<serde_json::Value>(&m.1).unwrap())
+        .find(|j| j["inGame"] == true)
+        .expect("an in-game STATE");
     assert_eq!(state["game"], label);
     assert_eq!(state["worldMinY"], -64);
 
@@ -254,26 +268,27 @@ async fn record_and_replay(game: GameVersion, label: &str, id: fn(&str) -> u32) 
 #[cfg(feature = "v26_1")]
 #[tokio::test]
 async fn a_26_1_recording_replays() {
-    record_and_replay(GameVersion::V26_1, "26.1", |s| {
-        u32::from(ghast_data::v26_1::BlockState::parse(s).unwrap().id())
-    })
-    .await;
+    let id = |s: &str| u32::from(ghast_data::v26_1::BlockState::parse(s).unwrap().id());
+    record_and_replay(GameVersion::V26_1, "26.1", id, false).await;
+}
+
+#[cfg(feature = "v26_1")]
+#[tokio::test]
+async fn a_recording_started_before_the_join_replays_with_its_game() {
+    let id = |s: &str| u32::from(ghast_data::v26_1::BlockState::parse(s).unwrap().id());
+    record_and_replay(GameVersion::V26_1, "26.1", id, true).await;
 }
 
 #[cfg(feature = "v26_2")]
 #[tokio::test]
 async fn a_26_2_recording_replays() {
-    record_and_replay(GameVersion::V26_2, "26.2", |s| {
-        u32::from(ghast_data::v26_2::BlockState::parse(s).unwrap().id())
-    })
-    .await;
+    let id = |s: &str| u32::from(ghast_data::v26_2::BlockState::parse(s).unwrap().id());
+    record_and_replay(GameVersion::V26_2, "26.2", id, false).await;
 }
 
 #[cfg(feature = "v26_3")]
 #[tokio::test]
 async fn a_26_3_recording_replays() {
-    record_and_replay(GameVersion::V26_3, "26.3", |s| {
-        u32::from(ghast_data::v26_3::BlockState::parse(s).unwrap().id())
-    })
-    .await;
+    let id = |s: &str| u32::from(ghast_data::v26_3::BlockState::parse(s).unwrap().id());
+    record_and_replay(GameVersion::V26_3, "26.3", id, false).await;
 }

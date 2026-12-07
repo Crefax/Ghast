@@ -64,14 +64,19 @@ fn open_recording(file: &Path) -> std::io::Result<Frames> {
     Ok(frames)
 }
 
-/// The first recorded `HELLO`, parsed.
-fn recorded_hello(frames: &[(u32, Bytes)]) -> Option<serde_json::Value> {
-    frames.iter().take(16).find_map(|(_, f)| {
-        crate::protocol::messages(f)
-            .filter_map(Result::ok)
-            .find(|m| m.ty == s::HELLO)
-            .and_then(|m| serde_json::from_slice(m.body).ok())
-    })
+/// The recording's game fields: from its first `HELLO`, or, for a recording started before the
+/// bot joined (its `HELLO` names no game), from the first `STATE` that names one.
+fn recorded_game(frames: &[(u32, Bytes)]) -> Option<serde_json::Value> {
+    let first = |ty: u8, limit: usize| {
+        frames.iter().take(limit).find_map(|(_, f)| {
+            crate::protocol::messages(f)
+                .filter_map(Result::ok)
+                .filter(|m| m.ty == ty)
+                .filter_map(|m| serde_json::from_slice::<serde_json::Value>(m.body).ok())
+                .find(|j| j.get("game").is_some())
+        })
+    };
+    first(s::HELLO, 16).or_else(|| first(s::STATE, usize::MAX))
 }
 
 /// Message types a seek drops (one-off effects that would all play at once).
@@ -429,8 +434,9 @@ impl ReplayStream {
             "viewDistance": 8, "now": now_ms(),
             "replay": { "name": self.meta.name, "start": self.meta.start, "duration": self.duration },
         });
-        // A 26.1 recording: its game fields (the 1.8 HELLO has none, so 1.8 replays are as before).
-        if let Some(rec) = recorded_hello(&self.frames) {
+        // A 26.x recording: its game fields (1.8 recordings have none, so 1.8 replays are as
+        // before).
+        if let Some(rec) = recorded_game(&self.frames) {
             for k in ["game", "drawnWith", "worldMinY"] {
                 if let Some(v) = rec.get(k) {
                     hello[k] = v.clone();

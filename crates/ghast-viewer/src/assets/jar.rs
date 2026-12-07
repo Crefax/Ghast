@@ -11,6 +11,7 @@ use sha1::Digest as _;
 pub const VERSION: &str = "1.8.9";
 /// SHA-1 of the 1.8.9 client jar (from Mojang's version manifest).
 pub const CLIENT_SHA1: &str = "3870888a6c3d349d3771a3e9d16c9bf5e076b908";
+#[cfg(feature = "download")]
 const MANIFEST: &str = "https://piston-meta.mojang.com/mc/game/version_manifest_v2.json";
 
 fn other(e: impl std::fmt::Display) -> std::io::Error {
