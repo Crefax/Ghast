@@ -24,7 +24,7 @@ use ghast_protocol::v1_8::play::clientbound as cb;
 
 use crate::entities::{
     display_name_in, estate_flags_in, kind_of, leather_color_nbt, looks_of_in, name_of_in,
-    object_info, pitch_rad, size_of_entity_in, stack_of_in, variant_of, yaw_rad,
+    object_info, pitch_rad, size_of_entity_in, stack_of_in, variant_of_in, yaw_rad,
 };
 use crate::protocol::{
     Explosion, FX_EVENT, Looks, NO_COLOR, PROTOCOL, Particle, SELF, SectionIn, Sky, Writer, event,
@@ -667,7 +667,7 @@ impl Feed {
         if !drawn(v.version()) {
             // say so instead of showing a wrong world
             self.message =
-                "Only 1.8 and 26.x sessions can be shown (26.x with its viewer feature)".into();
+                "Only 1.8.9, 1.12.2, 1.16.5 and 26.x sessions can be shown (26.x with its viewer feature)".into();
             self.live = false;
             if self.in_game {
                 self.unbind();
@@ -752,15 +752,15 @@ impl Feed {
         self.modern = self.map.is_some();
         if let Some(m) = self.map {
             self.game = m.game;
-            let h = v.build_height().unwrap_or((-64, 384));
+            let h = v.build_height().unwrap_or(m.height);
             self.lo = Window::around(v.pose().pos.y, h).lo;
         }
     }
 
     /// Modern: whether the bot is still inside the shown 256 rows.
     fn keeps_window(&self, v: &dyn BotView) -> bool {
-        if self.modern {
-            let h = v.build_height().unwrap_or((-64, 384));
+        if let Some(m) = self.map {
+            let h = v.build_height().unwrap_or(m.height);
             return Window { lo: self.lo }.keeps(v.pose().pos.y, h);
         }
         true
@@ -782,8 +782,13 @@ impl Feed {
     /// An inventory stack on the page (1.8 `id, meta`).
     fn page_item(&self, st: &Stack) -> (u16, u16) {
         if let Some(m) = self.map {
-            // Modern versions keep the damage in the `damage` component (`Stack::damage` is 0).
-            let d = st.damage_value(m.inventory);
+            // 1.12: the damage is the meta (also of blocks, wool …); later versions keep it in
+            // NBT / the `damage` component (`Stack::damage` is 0).
+            let d = if m.inventory == ghast_inventory::Version::V1_12 {
+                i32::from(st.damage())
+            } else {
+                st.damage_value(m.inventory)
+            };
             return (m.item)(st.id(), d.clamp(0, i32::from(i16::MAX)) as i16);
         }
         (st.id() as u16, st.damage() as u16)
@@ -925,14 +930,30 @@ impl Feed {
         let mut light = vec![None; 16];
         let mut biomes = None;
         if let Some(col) = v.column(cx, cz) {
+            // 1.8.9 states are the page's; 1.12.2 / 1.16.5 ones are mapped onto them
+            let map = self.map;
             for (y, slot) in states.iter_mut().enumerate() {
                 let Some(sec) = col.section(y) else { continue };
                 let mut st = Box::new([0u16; 4096]);
-                sec.for_each(|i, s| st[i] = s);
+                match map {
+                    None => sec.for_each(|i, s| st[i] = s),
+                    Some(m) => sec.for_each(|i, s| st[i] = (m.block)(u32::from(s))),
+                }
                 *slot = Some(st);
             }
-            if let ghast_world::Biomes::Legacy(b) = col.biomes() {
-                biomes = Some(b.clone());
+            match col.biomes() {
+                ghast_world::Biomes::Legacy(b) => biomes = Some(b.clone()),
+                // 1.16.5: the cells at sea level (the page has one biome per x, z)
+                ghast_world::Biomes::Cells(c) => {
+                    let mut b = Box::new([0u8; 256]);
+                    for (i, v) in b.iter_mut().enumerate() {
+                        let (x, z) = (i & 15, i >> 4);
+                        let id = c[(16 << 4) | ((z >> 2) << 2) | (x >> 2)];
+                        *v = u8::try_from(id).unwrap_or(1);
+                    }
+                    biomes = Some(b);
+                }
+                _ => {}
             }
             let base_y = 0;
             for (y, l) in light.iter_mut().enumerate() {
@@ -1088,7 +1109,7 @@ impl Feed {
                         for (i, slot) in k.equip.iter_mut().enumerate() {
                             *slot = e.equipment(i).cloned();
                         }
-                        let variant = variant_of(e);
+                        let variant = variant_of_in(e, self.map);
                         if variant != k.variant {
                             // a new variant (slime size, sheared sheep …): spawn it again
                             respawn = true;
@@ -1188,7 +1209,7 @@ impl Feed {
             pos: self.page_pos(e.position()),
             rot: [e.yaw(), e.pitch(), e.head_yaw()],
             item: stack_of_in(e, self.map),
-            variant: variant_of(e),
+            variant: variant_of_in(e, self.map),
             looks,
             estate: self.known.get(&id).map_or(0, |k| k.estate),
             meta: e.metadata().clone(),

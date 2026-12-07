@@ -20,6 +20,8 @@ const SWING_ANIMATION: Option<i32> = None;
 /// The inventory version of this mapping.
 const INV: ghast_inventory::Version = ghast_inventory::Version::V26_2;
 
+crate::hooks_26!();
+
 #[allow(clippy::duplicate_mod)]
 #[path = "modern_map.rs"]
 mod imp;
@@ -38,8 +40,10 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     stack_text: |st, names| imp::stack_text(st, names),
     entity_name: imp::entity_name,
     info: ent::info,
-    item_stack: ent::item_stack,
+    item_entity,
     flags: ent::flags,
+    legacy_types: false,
+    height: (-64, 384),
     inventory: INV,
     fx_packets: &[cb::ANIMATION, cb::HURT_ANIMATION, cb::ENTITY_STATUS],
     fx: imp::fx,

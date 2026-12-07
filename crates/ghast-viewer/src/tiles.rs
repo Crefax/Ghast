@@ -220,6 +220,16 @@ pub fn entry_from_nbt(
     let root = nbt.parse().ok()??;
     let c = root.tag.as_compound()?;
     let id = string(c.get("id")).unwrap_or("");
+    // 1.12 / 1.16.5 signs come with the chunk (1.8 ones as `update_sign`)
+    if c.get("Text1").is_some() {
+        let line = |k: &str| string(c.get(k)).map(chat_text).unwrap_or_default();
+        return Some(Entry::Sign([
+            line("Text1"),
+            line("Text2"),
+            line("Text3"),
+            line("Text4"),
+        ]));
+    }
     if id == "Skull" || c.get("SkullType").is_some() {
         let skull = num(c.get("SkullType")).clamp(0, 255) as u8;
         let url = if skull == 3 { skull_url(c) } else { None };
@@ -268,6 +278,35 @@ mod tests {
         assert_eq!(chat_text("\"plain\""), "plain");
         assert_eq!(chat_text("not json §cred"), "not json red");
         assert_eq!(chat_text(r#"{"extra":[{"text":"a"}],"text":""}"#), "a");
+    }
+
+    #[test]
+    fn signs_from_the_chunk() {
+        use ghast_protocol::nbt::{Compound, NamedTag};
+        let text = |s: &str| Tag::String(s.into());
+        let nbt = RawNbt::from_named(&NamedTag {
+            name: String::new(),
+            tag: Tag::Compound(Compound(vec![
+                ("id".into(), text("minecraft:sign")),
+                ("Text1".into(), text(r#"{"text":"Hello"}"#)),
+                ("Text2".into(), text(r#"{"text":""}"#)),
+                (
+                    "Text3".into(),
+                    text(r#"{"extra":[{"text":"a"}],"text":"b "}"#),
+                ),
+                ("Text4".into(), text("\"\"")),
+            ])),
+        })
+        .unwrap();
+        assert_eq!(
+            entry_from_nbt(&nbt, &|_| None),
+            Some(Entry::Sign([
+                "Hello".into(),
+                String::new(),
+                "b a".into(),
+                String::new()
+            ]))
+        );
     }
 
     #[test]

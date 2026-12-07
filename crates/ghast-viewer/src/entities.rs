@@ -126,16 +126,22 @@ pub(crate) fn name_of_in(e: &Entity, m: Option<&ModernMap>) -> String {
         (EntityType::Player, _) => "player".into(),
         (EntityType::ExperienceOrb, _) => "XPOrb".into(),
         (EntityType::Painting, _) => "Painting".into(),
-        (t @ EntityType::Registry(_), Some(m)) => {
-            (m.info)(t).map_or_else(String::new, |i| (m.entity_name)(i.name))
-        }
+        (t, Some(m)) => (m.info)(t).map_or_else(String::new, |i| (m.entity_name)(i.name)),
         (t, _) => ghast_entity::v1_8::info(t).map_or_else(String::new, |i| i.name.to_string()),
     }
 }
 
-/// Modern (registry) types: the item ids are the version's ids, the metadata is its own.
+/// Types read through the session's mapping (registry types; on 1.12.2 the legacy mob and
+/// object ids too): the item ids are the version's ids, the metadata is its own.
 fn modern<'m>(e: &Entity, m: Option<&'m ModernMap>) -> Option<&'m ModernMap> {
-    m.filter(|_| matches!(e.entity_type(), EntityType::Registry(_)))
+    m.filter(|m| {
+        matches!(e.entity_type(), EntityType::Registry(_))
+            || (m.legacy_types
+                && matches!(
+                    e.entity_type(),
+                    EntityType::LegacyMob(_) | EntityType::LegacyObject(_)
+                ))
+    })
 }
 
 /// An entity's item `(id, damage)` as the page's 1.8 `(id, meta)`.
@@ -156,11 +162,11 @@ pub fn display_name(e: &Entity) -> &'static str {
 /// [`display_name`] with the session's modern mapping.
 pub(crate) fn display_name_in(e: &Entity, m: Option<&ModernMap>) -> &'static str {
     match (e.entity_type(), modern(e, m)) {
-        (EntityType::LegacyMob(_), _) => {
-            ghast_entity::v1_8::info(e.entity_type()).map_or("", |i| i.display_name)
-        }
-        (EntityType::Registry(_), Some(m)) if e.class() == EntityClass::Mob => {
+        (_, Some(m)) if e.class() == EntityClass::Mob => {
             (m.info)(e.entity_type()).map_or("", |i| i.display_name)
+        }
+        (EntityType::LegacyMob(_), None) => {
+            ghast_entity::v1_8::info(e.entity_type()).map_or("", |i| i.display_name)
         }
         _ => "",
     }
@@ -232,8 +238,9 @@ pub(crate) fn stack_of_in(e: &Entity, m: Option<&ModernMap>) -> (u16, u16) {
         EntityClass::ExperienceOrb => return (0, e.data().clamp(0, 0xffff) as u16),
         EntityClass::Item => {
             if let Some(m) = modern(e, m) {
-                // Modern versions keep the item entity's stack in the component model.
-                return (m.item_stack)(e).map_or((0, 0), |st| (m.item)(st.id, 0));
+                return (m.item_entity)(e)
+                    .filter(|it| it.0 > 0)
+                    .map_or((0, 0), |it| (m.item)(it.0, it.1));
             }
             return e
                 .item()
@@ -244,6 +251,13 @@ pub(crate) fn stack_of_in(e: &Entity, m: Option<&ModernMap>) -> (u16, u16) {
     }
     if let Some(o) = object_info(e) {
         match o.ty {
+            70 if modern(e, m).is_some() => {
+                // 1.12.2: the version's block, mapped
+                let raw = modern(e, m).map_or(0, |m| {
+                    (m.block)((((o.data & 0xfff) << 4) | ((o.data >> 12) & 15)) as u32)
+                });
+                return (raw >> 4, raw & 15);
+            }
             70 => return ((o.data & 0xfff) as u16, ((o.data >> 12) & 15) as u16),
             50 => return (46, 0),
             _ => {}
@@ -316,6 +330,15 @@ pub fn variant_of(e: &Entity) -> u16 {
     }
     let m = e.metadata();
     mob_variant(&name_of(e), |i| num(m.get(i)))
+}
+
+/// [`variant_of`] with the session's mapping: types read through it keep the plain model (their
+/// metadata indices are not 1.8's), minecarts their class's block.
+pub(crate) fn variant_of_in(e: &Entity, m: Option<&ModernMap>) -> u16 {
+    if modern(e, m).is_some() {
+        return object_info(e).map_or(0, |o| cart_block(&o.name));
+    }
+    variant_of(e)
 }
 
 /// Mobs that are babies when the byte at 12 (the growing age) is negative.

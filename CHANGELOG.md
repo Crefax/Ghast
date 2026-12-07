@@ -10,6 +10,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Added
 
+- ghast-viewer draws 1.12.2 (and 1.12.1) and 1.16.5 (and 1.16.2 / 1.16.3) sessions, live and in
+  recordings, with the 1.8.9 assets like 26.x: 1.12.2 keeps every block, item and mob 1.8 has
+  and maps what 1.9 – 1.12 added onto look-alikes (`ghast_viewer::v1_12`); 1.16.5 uses the 26.x
+  mapping rules (`ghast_viewer::v1_16_5`). The page names the game, the hotbar and entity text
+  carry the real items and types, other entities' swings, hurts and deaths are shown, and signs
+  read from the chunk show their text. Tested
+  headless per version (`tests/feed_legacy.rs`). No new features: both are always drawn, like
+  1.8.9 (their data was already compiled in).
 - Examples for the crates that had none, each showing what that crate gives on its own:
   `ghast-physics` `walk_and_jump` (a player stepped through an in-memory world on 1.8.9 and 26.1),
   `ghast-data` `lookup` (block, item, food, entity and dig facts per version), `ghast-pathfinder`

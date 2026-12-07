@@ -14,8 +14,16 @@ dash cam and replays on the same page.
 - **No game assets in the crate.** Textures and block models are built at run time from the
   vanilla client jar, downloaded from Mojang's servers into a local `.cache/ghast-viewer`
   (feature `download`, on by default), or read from a local copy (`ViewerConfig::client_jar`).
-- 1.8.9, 26.1, 26.2 and 26.3 sessions are drawn (26.1 / 26.2 / 26.3 with the `v26_1` /
-  `v26_2` / `v26_3` features, on by default). The page draws with the 1.8.9 assets: a 26.x world is mapped onto them (blocks and items
+- 1.8.9, 1.12.2 (and 1.12.1), 1.16.5 (and 1.16.2 / 1.16.3), 26.1, 26.2 and 26.3 sessions are
+  drawn (26.1 / 26.2 / 26.3 with the `v26_1` / `v26_2` / `v26_3` features, on by default).
+  1.12.2 and 1.16.5 are mapped onto the 1.8.9 assets like 26.x (below): 1.12.2 keeps every
+  block, item and mob 1.8 has and turns what 1.9 – 1.12 added into look-alikes (purpur →
+  quartz, concrete → stained clay, shulker boxes → wool, strays → skeletons …, see
+  `ghast_viewer::v1_12`); 1.16.5 uses the 26.x rules (`ghast_viewer::v1_16_5`). Their worlds
+  are 256 rows high and shown whole; signs show their text; other entities' hand swings, hurts
+  and deaths are shown, while chest lids, particles, weather, experience and other players'
+  block cracks are 1.8-only, as on 26.x, and 1.16.5 banners are drawn white with their
+  patterns. The page draws with the 1.8.9 assets: a 26.x world is mapped onto them (blocks and items
   1.8 has keep their state, newer ones become a look-alike, see `ghast_viewer::v26_1`, `v26_2` and `v26_3`; 26.3's poplar is drawn as birch, every new 26.3 item has an icon, and `poplar_shelf` is shape-only like the other shelves), and
   the page shows the 256 rows of the dimension around the bot (it moves the window and redraws
   when the bot leaves it). Entities are listed from the 26.x tracker (mob models where 1.8 has

@@ -73,6 +73,8 @@ const LOOKALIKES: &[(&str, &str)] = &[
     ("mud_bricks", "bricks"),
     ("rooted_dirt", "coarse_dirt"),
     ("dirt_path", "dirt"),
+    // 1.16.5's name of the dirt path
+    ("grass_path", "dirt"),
     ("moss_block", "grass_block"),
     ("moss_carpet", "green_carpet"),
     ("pale_moss_block", "grass_block"),
@@ -173,9 +175,14 @@ const SHAPES: &[(&str, &str)] = &[
     ("_wall_torch", "wall_torch"),
 ];
 
-/// The flattened name of the legacy table, as 26.1 calls it.
+/// The flattened name of the legacy table, as this version calls it (a rename only when the
+/// version has the new name: 1.16.5 still says `grass`).
 fn renamed(n: &str) -> &str {
-    RENAMED.iter().find(|r| r.0 == n).map_or(n, |r| r.1)
+    RENAMED
+        .iter()
+        .find(|r| r.0 == n)
+        .filter(|r| d26::Block::from_name(r.1).is_some() || d26::Item::from_name(r.1).is_some())
+        .map_or(n, |r| r.1)
 }
 
 /// A 1.8 raw state if 1.8 has this `id:meta`.
@@ -314,17 +321,16 @@ fn lookalike(s: BlockState) -> Option<u16> {
 
 /// The last resort: by shape and fluid.
 fn by_shape(s: BlockState) -> u16 {
-    match s.phys().fluid() >> 6 {
+    match super::fluid_kind(s) {
         1 => return 9 << 4,
         2 => return 11 << 4,
         _ => {}
     }
-    let shape = s.voxel_shape();
-    if shape.empty {
-        return 0;
+    match super::shape_top(s) {
+        None => 0,
+        Some(top) if top <= 0.5 + 1e-9 => 44 << 4,
+        Some(_) => 1 << 4,
     }
-    let top = shape.boxes.iter().map(|b| b.max_y).fold(0.0, f64::max);
-    if top <= 0.5 + 1e-9 { 44 << 4 } else { 1 << 4 }
 }
 
 /// Bit 15 of a table entry: the 1.8 state is a stand-in, not the same block (1.8 states use
@@ -375,11 +381,15 @@ pub(crate) fn fx(id: i32, body: &bytes::Bytes) -> Option<(i32, u8)> {
             matches!(r.read_u8().ok()?, 0 | 3).then_some((e, event::SWING))
         }
         super::cb::HURT_ANIMATION => Some((r.read_varint().ok()?, event::HURT)),
-        // `int` entity id, status 3 = death
+        // `int` entity id, status 3 = death (2 = hurt before `hurt_animation`)
         super::cb::ENTITY_STATUS => {
             let b = r.take(5).ok()?;
             let e = i32::from_be_bytes([b[0], b[1], b[2], b[3]]);
-            (b[4] == 3).then_some((e, event::DEATH))
+            match b[4] {
+                3 => Some((e, event::DEATH)),
+                2 if super::HURT_BY_STATUS => Some((e, event::HURT)),
+                _ => None,
+            }
         }
         // entity, hand, animation type (0 = none), duration
         id if Some(id) == super::SWING_ANIMATION => {
@@ -469,7 +479,7 @@ pub fn item_drawn(id: i32, damage: i16) -> ((u16, u16), bool) {
     let Some(it) = u16::try_from(id).ok().and_then(d26::Item::from_id) else {
         return (UNKNOWN_ITEM, true);
     };
-    let name = it.name();
+    let name = super::item_name(it);
     let damaged = |(i, m): (u16, u16)| (i, if m == 0 { damage.max(0) as u16 } else { m });
     if let Some(&v) = names.get(name) {
         return (damaged(v), false);
@@ -523,8 +533,11 @@ pub fn stack_text<'a>(
         })
         .collect();
     let mut j = serde_json::json!({
-        "id": it.map_or_else(|| format!("#{}", st.id()), |i| format!("minecraft:{}", i.name())),
-        "name": it.map_or("", |i| i.display_name()),
+        "id": it.map_or_else(
+            || format!("#{}", st.id()),
+            |i| format!("minecraft:{}", super::item_name(i))
+        ),
+        "name": it.map_or("", super::item_display_name),
         "count": st.count(),
         "standIn": stand_in,
         "drawn": [did, dmeta],
@@ -553,13 +566,13 @@ pub fn entity_text(e: &ghast_entity::Entity) -> Option<serde_json::Value> {
         "name": info.display_name,
         "standIn": entity_is_stand_in(info.name),
     });
-    if let Some(st) = ent::item_stack(e) {
-        let it = u16::try_from(st.id).ok().and_then(d26::Item::from_id);
-        let (_, stand_in) = item_drawn(st.id, 0);
+    if let Some((id, damage, count)) = super::item_entity(e) {
+        let it = u16::try_from(id).ok().and_then(d26::Item::from_id);
+        let (_, stand_in) = item_drawn(id, damage);
         j["item"] = serde_json::json!({
-            "id": it.map_or_else(|| format!("#{}", st.id), |i| format!("minecraft:{}", i.name())),
-            "name": it.map_or("", |i| i.display_name()),
-            "count": st.count,
+            "id": it.map_or_else(|| format!("#{id}"), |i| format!("minecraft:{}", super::item_name(i))),
+            "name": it.map_or("", super::item_display_name),
+            "count": count,
             "standIn": stand_in,
         });
     }
@@ -603,6 +616,8 @@ const ENTITY_NAMES: &[(&str, &str)] = &[
     ("splash_potion", "ThrownPotion"),
     ("lingering_potion", "ThrownPotion"),
     ("experience_bottle", "ThrownExpBottle"),
+    // 1.16.5: thrown potions of both kinds
+    ("potion", "ThrownPotion"),
     ("eye_of_ender", "EyeOfEnderSignal"),
     ("firework_rocket", "FireworksRocketEntity"),
     ("fishing_bobber", "FishingHook"),
@@ -638,6 +653,7 @@ const SAME_ENTITY: &[&str] = &[
     "egg",
     "ender_pearl",
     "splash_potion",
+    "potion",
     "experience_bottle",
     "eye_of_ender",
     "firework_rocket",
@@ -692,6 +708,8 @@ pub fn entity_name(name: &str) -> String {
     }
 }
 
+// The tests read 26.x data: only the 26.x mounts keep them (1.16.5 has its own).
+super::modern_tests! {
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -886,4 +904,5 @@ mod tests {
         assert!(!Window::around(100.0, ow).keeps(220.0, ow));
         assert_eq!(Window::around(64.0, (0, 256)).lo, 0);
     }
+}
 }

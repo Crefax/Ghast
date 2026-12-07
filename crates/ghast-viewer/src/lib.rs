@@ -29,8 +29,9 @@
 //! # }
 //! ```
 //!
-//! Wire protocol: `docs/protocol.md`. 1.8.9, 26.1, 26.2 and 26.3 (features `v26_1`, `v26_2`,
-//! `v26_3`, mapped onto the 1.8.9 assets, see `v26_1`) sessions are drawn.
+//! Wire protocol: `docs/protocol.md`. 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3 (features
+//! `v26_1`, `v26_2`, `v26_3`) sessions are drawn; the versions after 1.8.9 are mapped onto the
+//! 1.8.9 assets (see [`v1_12`], [`v1_16_5`] and `v26_1`).
 
 #![forbid(unsafe_code)]
 #![warn(rust_2018_idioms)]
@@ -41,7 +42,6 @@ pub mod dashcam;
 pub mod entities;
 pub mod feed;
 pub mod hub;
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
 mod legacy_table;
 pub mod protocol;
 pub mod record;
@@ -50,6 +50,8 @@ mod server;
 pub mod skins;
 pub mod stream;
 pub mod tiles;
+pub mod v1_12;
+pub mod v1_16_5;
 #[cfg(feature = "v26_1")]
 pub mod v26_1;
 #[cfg(feature = "v26_2")]
@@ -59,8 +61,60 @@ pub mod v26_3;
 mod watch;
 mod window;
 
-/// A modern version's mapping onto the page's 1.8 assets and its entity accessors (one constant
-/// per modern version module, chosen once per session).
+/// The version hooks of the shared modern mapping (`modern_map.rs`) for a 26.x module (`d26`,
+/// `ent` in scope): the 26.x data API.
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+macro_rules! hooks_26 {
+    () => {
+        /// The fluid of a state: 0 none, 1 water, 2 lava.
+        fn fluid_kind(s: d26::BlockState) -> u8 {
+            s.phys().fluid() >> 6
+        }
+
+        /// The top of a state's collision shape (`None`: it has none).
+        fn shape_top(s: d26::BlockState) -> Option<f64> {
+            let shape = s.voxel_shape();
+            (!shape.empty).then(|| shape.boxes.iter().map(|b| b.max_y).fold(0.0, f64::max))
+        }
+
+        fn item_name(it: d26::Item) -> &'static str {
+            it.name()
+        }
+
+        fn item_display_name(it: d26::Item) -> &'static str {
+            it.display_name()
+        }
+
+        /// A dropped item's `(id, damage, count)` (26.x keeps the damage in a component).
+        fn item_entity(e: &ghast_entity::Entity) -> Option<(i32, i16, i32)> {
+            ent::item_stack(e).map(|s| (s.id, 0, i32::from(s.count)))
+        }
+
+        /// Hurts come as `hurt_animation`, not as entity status 2.
+        const HURT_BY_STATUS: bool = false;
+
+        use crate::run_tests as modern_tests;
+    };
+}
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+pub(crate) use hooks_26;
+
+/// Keeps the tests of the shared modern mapping (they read 26.x data).
+#[allow(unused_macros)]
+macro_rules! run_tests {
+    ($($t:tt)*) => { $($t)* };
+}
+#[allow(unused_imports)]
+pub(crate) use run_tests;
+
+/// Drops the tests of the shared modern mapping (a version they were not written for).
+macro_rules! skip_tests {
+    ($($t:tt)*) => {};
+}
+pub(crate) use skip_tests;
+
+/// A version's mapping onto the page's 1.8 assets and its entity accessors (one constant per
+/// version module other than 1.8.9, chosen once per session).
 #[derive(Clone, Copy)]
 pub(crate) struct ModernMap {
     pub(crate) block: fn(u32) -> u16,
@@ -70,9 +124,14 @@ pub(crate) struct ModernMap {
         for<'a> fn(&ghast_inventory::Stack, &dyn Fn(i32) -> Option<&'a str>) -> serde_json::Value,
     pub(crate) entity_name: fn(&str) -> String,
     pub(crate) info: fn(ghast_entity::EntityType) -> Option<&'static ghast_data::EntityInfo>,
-    pub(crate) item_stack:
-        fn(&ghast_entity::Entity) -> Option<&ghast_protocol::types::slot::v775::ItemStack>,
+    /// A dropped item's `(id, damage, count)` in the version's ids.
+    pub(crate) item_entity: fn(&ghast_entity::Entity) -> Option<(i32, i16, i32)>,
     pub(crate) flags: fn(&ghast_entity::Entity) -> u8,
+    /// 1.12: the entity types are the legacy mob / object ids (read through this mapping, with
+    /// the version's metadata), not registry ids.
+    pub(crate) legacy_types: bool,
+    /// The build height `(min_y, height)` when the world names none (fixed-height versions).
+    pub(crate) height: (i32, i32),
     pub(crate) inventory: ghast_inventory::Version,
     /// Clientbound ids copied raw while a page watches (hand swings, hurts, deaths).
     pub(crate) fx_packets: &'static [i32],
@@ -90,10 +149,16 @@ impl std::fmt::Debug for ModernMap {
     }
 }
 
-/// The modern mapping of a session's version (`None`: not a modern version, or its feature is
-/// off).
+/// The mapping of a session's version onto the page's 1.8 assets (`None`: 1.8.9, drawn as it
+/// is, or a 26.x version whose feature is off).
 pub(crate) fn modern_map(v: ghast_client::GameVersion) -> Option<&'static ModernMap> {
     match v {
+        ghast_client::GameVersion::V1_12_1 | ghast_client::GameVersion::V1_12_2 => {
+            Some(&v1_12::MAP)
+        }
+        ghast_client::GameVersion::V1_16_2
+        | ghast_client::GameVersion::V1_16_3
+        | ghast_client::GameVersion::V1_16_5 => Some(&v1_16_5::MAP),
         #[cfg(feature = "v26_1")]
         ghast_client::GameVersion::V26_1 => Some(&v26_1::MAP),
         #[cfg(feature = "v26_2")]
