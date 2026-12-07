@@ -52,10 +52,6 @@ impl Sim16 {
                 if Some(id) == me {
                     continue;
                 }
-                // `getOtherEntities` finds what the client world's sections hold.
-                let Some(order) = t.search_order(id) else {
-                    continue;
-                };
                 let (Some(pos), Some(b)) = view(t, parked, id) else {
                     continue;
                 };
@@ -65,6 +61,13 @@ impl Sim16 {
                     unmodelled |= self.pistons.touches(&bb);
                     continue;
                 }
+                // `getOtherEntities` finds what the client world's sections hold; an entity
+                // without a place in them (not expected: the client view files every spawn) is
+                // not moved here, so a moving block touching it is flagged.
+                let Some(order) = t.search_order(id) else {
+                    unmodelled |= self.pistons.touches(&bb);
+                    continue;
+                };
                 let Some(name) = type_name(e) else {
                     continue;
                 };
