@@ -490,6 +490,30 @@ impl Pistons {
         r
     }
 
+    /// The client world's `World.removeBlock(pos, false)` (flags 3: the neighbours' shape
+    /// updates follow, as for a piston's writes) against `world`; appends the world changes to
+    /// `edits` (apply them in order). A falling block removes its own block this way on its
+    /// first client tick (`FallingBlockEntity.tick`). A waterlogged block (it leaves its fluid)
+    /// and the neighbour kinds this model does not cover are reported by
+    /// [`Pistons::take_unmodelled`]. Nothing happens in an unloaded column or outside the
+    /// world's height.
+    pub fn remove_block<W: BlockView<State = BlockState>>(
+        &mut self,
+        world: &W,
+        pos: [i32; 3],
+        edits: &mut Edits,
+    ) {
+        let start = edits.len();
+        let mut ov = Overlay {
+            w: world,
+            edits,
+            start,
+            pistons: self,
+        };
+        ov.remove(pos);
+        self.drop_removed();
+    }
+
     /// The block-entity half of a client tick without the player (it rides: not pushed here).
     pub fn tick_blocks<W: BlockView<State = BlockState>>(
         &mut self,
@@ -2097,6 +2121,50 @@ impl<W: BlockView<State = BlockState>> PushCx<'_, '_, '_, '_, W> {
 mod tests {
     use super::*;
     use std::io::Read;
+
+    struct Cells(std::collections::HashMap<[i32; 3], BlockState>);
+
+    impl BlockView for Cells {
+        type State = BlockState;
+        fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
+            self.0.get(&[x, y, z]).copied().unwrap_or(BlockState::AIR)
+        }
+        fn is_chunk_loaded(&self, _: i32, _: i32) -> bool {
+            true
+        }
+    }
+
+    /// `remove_block`: air at the cell, then the neighbours' shape updates (a fence and a pane
+    /// that connected to the block lose that side); a waterlogged block is reported.
+    #[test]
+    fn remove_block_updates_neighbour_shapes() {
+        let fence = with(Block::OAK_FENCE.default_state(), "west", "true");
+        let pane = with(Block::GLASS_PANE.default_state(), "east", "true");
+        let w = Cells(
+            [
+                ([0, 64, 0], Block::SAND.default_state()),
+                ([1, 64, 0], fence),
+                ([-1, 64, 0], pane),
+            ]
+            .into_iter()
+            .collect(),
+        );
+        let mut p = Pistons::new();
+        let mut edits = Edits::new();
+        p.remove_block(&w, [0, 64, 0], &mut edits);
+        assert!(!p.take_unmodelled());
+        assert_eq!(edits.len(), 3, "{edits:?}");
+        assert_eq!(edits[0], ([0, 64, 0], BlockState::AIR));
+        let at = |q: [i32; 3]| edits.iter().find(|e| e.0 == q).unwrap().1;
+        assert_eq!(at([1, 64, 0]).get(prop("west")), Some("false"));
+        assert_eq!(at([-1, 64, 0]).get(prop("east")), Some("false"));
+
+        let wet = with(Block::SCAFFOLDING.default_state(), "waterlogged", "true");
+        let w = Cells([([0, 64, 0], wet)].into_iter().collect());
+        edits.clear();
+        p.remove_block(&w, [0, 64, 0], &mut edits);
+        assert!(p.take_unmodelled());
+    }
 
     /// The generated source-shape table equals the oracle's dump (`piston_shapes.jsonl.gz`).
     #[test]
