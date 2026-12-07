@@ -414,6 +414,23 @@ fn boats_match_the_oracle_1_8_9() {
     assert!(cases >= 118 && ticks > 7000, "{cases} cases, {ticks} ticks");
 }
 
+/// The walking player next to a boat it does not ride (`boat_solids.jsonl.gz`): the tracked
+/// boat's box is solid for the move, the step-up, the sneak edge guard and the water jump-out
+/// test; a minecart is walked through.
+#[test]
+fn boat_solids_match_the_oracle_1_8_9() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/1.8.9/boat_solids.jsonl.gz");
+    let (cases, ticks, failed) = replay_file(&path, false);
+    assert!(
+        failed.is_empty(),
+        "{} cases differ:\n{}",
+        failed.len(),
+        failed.join("\n")
+    );
+    assert!(cases >= 8 && ticks > 500, "{cases} cases, {ticks} ticks");
+}
+
 /// The cached boat fuzz (`oracle/cache/1.8.9/fuzz-boats/`, git-ignored) through the engine.
 #[test]
 #[ignore = "needs the oracle cache"]

@@ -80,6 +80,7 @@ impl Sim for Sim18 {
             && t.wants(raw.id)
         {
             t.apply(raw)?;
+            self.boats_packet(raw);
         }
         // After the tracker (entity data too, which a tracker without metadata skips).
         if self.nonliving.is_some() {
@@ -560,6 +561,7 @@ impl Sim for Sim18 {
             });
             t
         });
+        self.boats_rescan();
         // A new tracker starts empty: so do the simulated entities.
         if let Some(n) = &mut self.nonliving {
             n.clear();
@@ -779,6 +781,8 @@ impl Sim for Sim18 {
         {
             if self.asleep {
                 self.step_asleep(&input);
+            } else if !self.boats.is_empty() {
+                self.step_beside_boats(&input);
             } else {
                 ghast_physics::v1_8::tick(&mut self.player, &input, &self.world, &mut self.packets);
             }

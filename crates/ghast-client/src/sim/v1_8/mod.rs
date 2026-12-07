@@ -113,6 +113,11 @@ pub(crate) struct Sim18 {
     fishing: crate::fishing::Fishing,
     /// The packet filter must change ([`Sim::take_filter_dirty`]: our bobber's splash sound).
     filter_dirty: bool,
+    /// With entity tracking: the tracked boats, solid for the walking player
+    /// ([`Sim18::step_beside_boats`]). Empty: the plain tick.
+    boats: Vec<i32>,
+    /// The boxes of the boats near the player in this tick (scratch).
+    boat_boxes: Vec<ghast_physics::math::Aabb>,
 }
 
 /// Test hook: `Math.sin` / `Math.cos` from a table, the platform's for other arguments.
@@ -296,6 +301,8 @@ impl Sim18 {
             nonliving: None,
             fishing: crate::fishing::Fishing::default(),
             filter_dirty: false,
+            boats: Vec::new(),
+            boat_boxes: Vec::new(),
         }
     }
 
