@@ -15,7 +15,9 @@ permissions:
   contents: read
 
 concurrency:
-  group: ci-${{ github.ref }}
+  # Manual runs (the long oracle job) get their own group: a push to the same branch must not
+  # cancel them, nor they the push's checks.
+  group: ci-${{ github.event_name == 'workflow_dispatch' && 'manual' || 'auto' }}-${{ github.ref }}
   cancel-in-progress: true
 
 env:
