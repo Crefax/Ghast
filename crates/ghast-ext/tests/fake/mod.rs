@@ -106,6 +106,12 @@ pub struct Log {
     pub look: (f32, f32),
     /// The final world.
     pub blocks: HashMap<[i32; 3], &'static str>,
+    /// Sign texts the client sent (position, the four lines as the packet carries them).
+    pub signs: Vec<(BlockPos, [String; 4])>,
+    /// Book edits (signed, the packet's body: the pages are in there as plain bytes).
+    pub books: Vec<(bool, Vec<u8>)>,
+    /// What the server did with the player's bed: `Some(bed)` put in, `None` woken up.
+    pub sleeps: Vec<Option<BlockPos>>,
     /// Attacks: (target, whether the target was already dead).
     pub attacks: Vec<(i32, bool)>,
     /// Interacts (target).
@@ -154,6 +160,18 @@ pub enum In {
     },
     /// `client_command`: perform respawn.
     Respawn,
+    /// `update_sign` (the lines as the packet carries them; 1.8: JSON).
+    Sign {
+        pos: BlockPos,
+        lines: [String; 4],
+    },
+    /// A book edit (1.8 / 1.12: the `MC|BEdit` / `MC|BSign` payload; `edit_book` after).
+    Book {
+        sign: bool,
+        body: Vec<u8>,
+    },
+    /// The entity action "stop sleeping" (Leave Bed).
+    LeaveBed,
     /// A tab-completion request (1.13+: with its transaction id).
     TabComplete {
         id: Option<i32>,
@@ -213,6 +231,15 @@ pub trait Proto {
     fn tab_answer(id: Option<i32>, matches: &[&str]) -> RawPacket;
     /// `/title @s times 5 20 5`, `subtitle "sub"` and `title "Hello"` in vanilla's order.
     fn titles() -> Vec<RawPacket>;
+    /// The sign item and the block it places (1.8 / 1.12: `sign`, `standing_sign`).
+    fn sign_names() -> (&'static str, &'static str);
+    /// The bed block (1.8 / 1.12: `bed`; after: `red_bed`).
+    fn bed_block() -> &'static str;
+    /// `open_sign_entity` (26.x: the front side).
+    fn open_sign(pos: BlockPos) -> RawPacket;
+    /// The player goes to sleep in `bed` (1.8 / 1.12: `bed`; after: the player's sleeping
+    /// position in its entity data) or wakes up (`None`; 1.8 / 1.12: animation 2).
+    fn sleep(bed: Option<BlockPos>) -> RawPacket;
     fn decode(raw: &RawPacket) -> (&'static str, In);
 }
 
@@ -407,7 +434,19 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             In::Place { pos, face, seq } => {
                 log.places.push((pos, face));
                 seq_ack(seq, &mut c, &mut log);
-                if let Some((cp, items)) = &setup.chest
+                let held_item = inv[36 + held as usize].map(|(n, _)| n);
+                let (sign_item, sign_block) = P::sign_names();
+                if blocks.get(&[pos.x, pos.y, pos.z]) == Some(&P::bed_block()) {
+                    // a bed at night with no monsters near: the player sleeps
+                    log.sleeps.push(Some(pos));
+                    c.queue(&P::sleep(Some(pos)));
+                } else if held_item == Some(sign_item) {
+                    // vanilla places the sign, then opens its editor
+                    let t = offset(pos, face);
+                    blocks.insert([t.x, t.y, t.z], sign_block);
+                    c.queue(&P::block_change(t, P::state(sign_block)));
+                    c.queue(&P::open_sign(t));
+                } else if let Some((cp, items)) = &setup.chest
                     && *cp == [pos.x, pos.y, pos.z]
                 {
                     c.queue(&P::open_chest(1));
@@ -509,6 +548,14 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                     _ => &[],
                 };
                 c.send(&P::tab_answer(id, matches)).await;
+            }
+            In::Sign { pos, lines } => log.signs.push((pos, lines)),
+            In::Book { sign, body } => log.books.push((sign, body)),
+            In::LeaveBed => {
+                if let Some(Some(_)) = log.sleeps.last() {
+                    log.sleeps.push(None);
+                    c.send(&P::sleep(None)).await;
+                }
             }
             In::Respawn => {
                 log.respawns += 1;
@@ -640,6 +687,28 @@ pub fn paletted(
     for l in longs {
         out.put_u64(l);
     }
+}
+
+/// The player's entity data with one optional block position (1.14+: the sleeping position,
+/// entry `index` of type `ty`).
+pub fn sleep_meta(packet: i32, index: u8, ty: i32, bed: Option<BlockPos>) -> RawPacket {
+    use bytes::BufMut;
+    use ghast_protocol::McWrite;
+    let mut b = bytes::BytesMut::new();
+    b.put_varint(PLAYER);
+    b.put_u8(index);
+    b.put_varint(ty);
+    match bed {
+        Some(p) => {
+            b.put_u8(1);
+            let x = (i64::from(p.x) & 0x3ff_ffff) << 38;
+            let z = (i64::from(p.z) & 0x3ff_ffff) << 12;
+            b.put_i64(x | z | (i64::from(p.y) & 0xfff));
+        }
+        None => b.put_u8(0),
+    }
+    b.put_u8(0xff);
+    RawPacket::new(packet, b.freeze())
 }
 
 /// The 4096 states of the section at `cx, sy, cz` (index `y << 8 | z << 4 | x`).

@@ -990,6 +990,137 @@ async fn consume<P: Proto>() {
     assert_eq!(uses(&eat), 1, "{eat:?}");
 }
 
+/// The sign editor: nothing open (the answers are refused, a wait times out); a placed sign
+/// opens it (the server places, then opens), `write_sign` answers with the lines; a second
+/// sign is closed untyped with `close_sign` (four empty lines go out).
+async fn sign_editor<P: Proto>() {
+    use ghast_client::sign::SignError;
+    let (item, _) = P::sign_names();
+    let mut ext = Ext::new(move |bot| async move {
+        assert_eq!(bot.sign_editor().await?, None);
+        assert_eq!(
+            bot.write_sign(&["x"]).await,
+            Err(Error::Sign(SignError::NotOpen))
+        );
+        assert_eq!(bot.close_sign().await, Err(Error::Sign(SignError::NotOpen)));
+        assert_eq!(bot.wait_sign_editor(5).await, Err(Error::Timeout));
+        bot.equip(item).await?;
+        bot.place(BlockPos::new(9, 63, 10), Face::Up).await?;
+        let ed = bot.wait_sign_editor(40).await?;
+        assert_eq!(ed.pos, BlockPos::new(9, 64, 10));
+        assert!(ed.front);
+        assert_eq!(bot.sign_editor().await?, Some(ed));
+        assert_eq!(
+            bot.write_sign(&["1", "2", "3", "4", "5"]).await,
+            Err(Error::Sign(SignError::TooManyLines))
+        );
+        bot.write_sign(&["Hello", "world"]).await?;
+        assert_eq!(bot.sign_editor().await?, None);
+        bot.place(BlockPos::new(10, 63, 10), Face::Up).await?;
+        let ed = bot.wait_sign_editor(40).await?;
+        assert_eq!(ed.pos, BlockPos::new(10, 64, 10));
+        bot.close_sign().await?;
+        assert_eq!(bot.sign_editor().await?, None);
+        bot.next_tick().await;
+        Ok(())
+    });
+    let setup = Setup::flat().item(36, item, 2);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    // 1.8 sends each line as a JSON text
+    let line = |l: &str| {
+        if P::GAME == ghast_client::GameVersion::V1_8_9 {
+            format!("\"{l}\"")
+        } else {
+            l.to_owned()
+        }
+    };
+    assert_eq!(
+        log.signs,
+        vec![
+            (
+                BlockPos::new(9, 64, 10),
+                ["Hello", "world", "", ""].map(line)
+            ),
+            (BlockPos::new(10, 64, 10), ["", "", "", ""].map(line)),
+        ]
+    );
+    assert_eq!(log.blocks[&[9, 64, 10]], P::sign_names().1);
+}
+
+/// `edit_book`: refused without a book and quill in the hand; with one, a right click (the
+/// item use) and the pages with Done, then a second opening signed with a title.
+async fn edit_book<P: Proto>() {
+    use ghast_client::book::BookError;
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.select_slot(1);
+        bot.next_tick().await;
+        assert_eq!(
+            bot.edit_book(false, &["x"], None).await,
+            Err(Error::Book(BookError::NoBook))
+        );
+        bot.equip("writable_book").await?;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/mark edit");
+        bot.edit_book(false, &["page one"], None).await?;
+        bot.wait_ticks(2).await;
+        bot.chat("/mark sign");
+        bot.edit_book(false, &["page two"], Some("Title")).await?;
+        bot.wait_ticks(2).await;
+        bot.chat("/mark end");
+        Ok(())
+    });
+    let setup = Setup::flat().item(36, "writable_book", 1);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let has = |body: &[u8], s: &str| body.windows(s.len()).any(|w| w == s.as_bytes());
+    assert_eq!(log.books.len(), 2, "{:?}", log.packets);
+    let (signed, body) = &log.books[0];
+    assert!(!signed && has(body, "page one"), "{:?}", log.books[0]);
+    let (signed, body) = &log.books[1];
+    assert!(
+        *signed && has(body, "page two") && has(body, "Title"),
+        "{:?}",
+        log.books[1]
+    );
+    // each opening is one item use before the edit
+    for mark in ["/mark edit", "/mark sign"] {
+        let step = after_mark(&log, mark);
+        assert_eq!(uses(&step), 1, "{step:?}");
+    }
+}
+
+/// Beds: awake (`leave_bed` refused), `sleep_in` right-clicks the bed and returns the bed the
+/// server put the player in, `leave_bed` sends the Leave Bed action and waits for the wake-up;
+/// a right click on something that is no bed times out with `NotAsleep`.
+async fn sleep_and_leave_bed<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        assert_eq!(bot.sleeping().await?, None);
+        assert_eq!(bot.leave_bed().await, Err(Error::NotAsleep));
+        let bed = BlockPos::new(10, 64, 8);
+        assert_eq!(bot.sleep_in(bed).await?, bed);
+        assert_eq!(bot.sleeping().await?, Some(bed));
+        bot.wait_ticks(5).await;
+        assert_eq!(bot.sleeping().await?, Some(bed));
+        bot.leave_bed().await?;
+        assert_eq!(bot.sleeping().await?, None);
+        assert_eq!(
+            bot.sleep_in(BlockPos::new(8, 64, 10)).await,
+            Err(Error::NotAsleep)
+        );
+        Ok(())
+    });
+    let setup = Setup::flat()
+        .block([10, 64, 8], P::bed_block())
+        .block([8, 64, 10], "dirt");
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let bed = BlockPos::new(10, 64, 8);
+    assert_eq!(log.sleeps, vec![Some(bed), None]);
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -1105,6 +1236,18 @@ macro_rules! version {
             #[tokio::test]
             async fn auto_respawn() {
                 super::auto_respawn::<P>().await;
+            }
+            #[tokio::test]
+            async fn sign_editor() {
+                super::sign_editor::<P>().await;
+            }
+            #[tokio::test]
+            async fn edit_book() {
+                super::edit_book::<P>().await;
+            }
+            #[tokio::test]
+            async fn sleep_and_leave_bed() {
+                super::sleep_and_leave_bed::<P>().await;
             }
         }
     };

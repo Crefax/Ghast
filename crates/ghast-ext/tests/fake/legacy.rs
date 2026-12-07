@@ -305,6 +305,32 @@ impl Proto for P18 {
             .collect()
     }
 
+    fn sign_names() -> (&'static str, &'static str) {
+        ("sign", "standing_sign")
+    }
+
+    fn bed_block() -> &'static str {
+        "bed"
+    }
+
+    fn open_sign(location: BlockPos) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::OpenSignEntity { location })
+    }
+
+    fn sleep(bed: Option<BlockPos>) -> RawPacket {
+        use ghast_protocol::v1_8::play::clientbound as cb;
+        match bed {
+            Some(location) => raw(&cb::Bed {
+                entity_id: PLAYER,
+                location,
+            }),
+            None => raw(&cb::Animation {
+                entity_id: PLAYER,
+                animation: 2,
+            }),
+        }
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
         use ghast_protocol::v1_8::play::serverbound::ServerboundPlayPacket as Sb;
         let Ok(p) = Sb::decode_raw(raw) else {
@@ -313,6 +339,15 @@ impl Proto for P18 {
         let name = p.name();
         let i = match p {
             Sb::Chat(m) => In::Chat(m.message.to_string()),
+            Sb::UpdateSign(s) => In::Sign {
+                pos: s.location,
+                lines: [s.text1, s.text2, s.text3, s.text4].map(|l| l.to_string()),
+            },
+            Sb::CustomPayload(c) if matches!(&*c.channel, "MC|BEdit" | "MC|BSign") => In::Book {
+                sign: &*c.channel == "MC|BSign",
+                body: c.data.to_vec(),
+            },
+            Sb::EntityAction(a) if a.action_id.0 == 2 => In::LeaveBed,
             Sb::BlockDig(d) => In::Dig {
                 status: d.status,
                 pos: d.location,
@@ -369,6 +404,15 @@ macro_rules! decode_112_116 {
         let name = p.name();
         let i = match p {
             Sb::Chat(m) => In::Chat(m.message.to_string()),
+            Sb::UpdateSign(s) => In::Sign {
+                pos: s.location,
+                lines: [s.text1, s.text2, s.text3, s.text4].map(|l| l.to_string()),
+            },
+            Sb::CustomPayload(c) if matches!(&*c.channel, "MC|BEdit" | "MC|BSign") => In::Book {
+                sign: &*c.channel == "MC|BSign",
+                body: c.data.to_vec(),
+            },
+            Sb::EntityAction(a) if a.action_id.0 == 2 => In::LeaveBed,
             Sb::BlockDig(d) => In::Dig {
                 status: d.status,
                 pos: d.location,
@@ -708,6 +752,32 @@ impl Proto for P112 {
         legacy_titles!(v1_12_2, 3)
     }
 
+    fn sign_names() -> (&'static str, &'static str) {
+        ("sign", "standing_sign")
+    }
+
+    fn bed_block() -> &'static str {
+        "bed"
+    }
+
+    fn open_sign(location: BlockPos) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::OpenSignEntity { location })
+    }
+
+    fn sleep(bed: Option<BlockPos>) -> RawPacket {
+        use ghast_protocol::v1_12_2::play::clientbound as cb;
+        match bed {
+            Some(location) => raw(&cb::Bed {
+                entity_id: PLAYER,
+                location,
+            }),
+            None => raw(&cb::Animation {
+                entity_id: PLAYER,
+                animation: 2,
+            }),
+        }
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
         decode_112_116!(
             v1_12_2,
@@ -982,7 +1052,42 @@ impl Proto for P116 {
         legacy_titles!(v1_16_5, 3)
     }
 
+    fn sign_names() -> (&'static str, &'static str) {
+        ("oak_sign", "oak_sign")
+    }
+
+    fn bed_block() -> &'static str {
+        "red_bed"
+    }
+
+    fn open_sign(location: BlockPos) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::OpenSignEntity { location })
+    }
+
+    fn sleep(bed: Option<BlockPos>) -> RawPacket {
+        // the sleeping position: entry 13, OptPosition (10)
+        super::sleep_meta(
+            ghast_protocol::v1_16_5::play::clientbound::id::ENTITY_METADATA,
+            13,
+            10,
+            bed,
+        )
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
+        use ghast_protocol::v1_16_5::play::serverbound as sb;
+        if raw.id == sb::id::EDIT_BOOK
+            && let Ok(b) = raw.decode_as::<sb::EditBook>()
+        {
+            let body = raw.body.to_vec();
+            return (
+                "edit_book",
+                In::Book {
+                    sign: b.signing,
+                    body,
+                },
+            );
+        }
         decode_112_116!(
             v1_16_5,
             raw,

@@ -83,7 +83,15 @@ pub async fn login(c: &mut Conn, recs: &[Record], finish_cb: i32, finish_sb: i32
 }
 
 macro_rules! modern {
-    ($ty:ident, $feature:literal, $proto:ident, $game:expr, $fixture:literal, $dig:expr) => {
+    (
+        $ty:ident,
+        $feature:literal,
+        $proto:ident,
+        $game:expr,
+        $fixture:literal,
+        $dig:expr,
+        $open_sign:expr
+    ) => {
         #[cfg(feature = $feature)]
         pub struct $ty;
 
@@ -400,6 +408,28 @@ macro_rules! modern {
                 ]
             }
 
+            fn sign_names() -> (&'static str, &'static str) {
+                ("oak_sign", "oak_sign")
+            }
+
+            fn bed_block() -> &'static str {
+                "red_bed"
+            }
+
+            fn open_sign(pos: ghast_client::BlockPos) -> RawPacket {
+                $open_sign(pos)
+            }
+
+            fn sleep(bed: Option<ghast_client::BlockPos>) -> RawPacket {
+                // the sleeping position: entry 14, OptionalBlockPos (11)
+                super::sleep_meta(
+                    ghast_protocol::$proto::play::clientbound::id::ENTITY_METADATA,
+                    14,
+                    11,
+                    bed,
+                )
+            }
+
             fn decode(raw: &RawPacket) -> (&'static str, super::In) {
                 use super::In;
                 use ghast_protocol::PacketSet;
@@ -410,6 +440,16 @@ macro_rules! modern {
                 let name = p.name();
                 let i = match p {
                     Sb::ChatMessage(m) => In::Chat(m.message.to_string()),
+                    Sb::UpdateSign(s) => In::Sign {
+                        pos: s.location,
+                        lines: [s.text1, s.text2, s.text3, s.text4].map(|l| l.to_string()),
+                    },
+                    Sb::EditBook(b) => In::Book {
+                        sign: b.title.is_some(),
+                        body: raw.body.to_vec(),
+                    },
+                    // 26.x: STOP_SLEEPING is action 0 (sneaking moved to the input packet)
+                    Sb::EntityAction(a) if a.action_id.0 == 0 => In::LeaveBed,
                     Sb::ChatCommand(m) => In::Chat(format!("/{}", m.command)),
                     Sb::BlockDig(d) => In::Dig {
                         status: $dig(d.status),
@@ -466,7 +506,12 @@ modern!(
     v26_1,
     ghast_client::GameVersion::V26_1,
     "capture_26_1_2.bin.zz",
-    std::convert::identity::<i32>
+    std::convert::identity::<i32>,
+    |location| RawPacket::from_packet(&ghast_protocol::v26_1::play::clientbound::OpenSignEntity {
+        location,
+        is_front_text: true,
+    })
+    .unwrap()
 );
 modern!(
     P262,
@@ -474,7 +519,12 @@ modern!(
     v26_2,
     ghast_client::GameVersion::V26_2,
     "capture_26_2.bin.zz",
-    std::convert::identity::<i32>
+    std::convert::identity::<i32>,
+    |location| RawPacket::from_packet(&ghast_protocol::v26_2::play::clientbound::OpenSignEntity {
+        location,
+        is_front_text: true,
+    })
+    .unwrap()
 );
 modern!(
     P263,
@@ -482,7 +532,15 @@ modern!(
     v26_3,
     ghast_client::GameVersion::V26_3,
     "capture_26_3.bin.zz",
-    dig_26_3
+    dig_26_3,
+    |location| {
+        use ghast_protocol::v26_3::play::clientbound as cb;
+        RawPacket::from_packet(&cb::OpenSignEntity {
+            location,
+            side: cb::OpenSignEntitySide::FRONT,
+        })
+        .unwrap()
+    }
 );
 
 /// 26.3 inserted `CHANGE_DESTROY_DIRECTION` at 1 into the player actions: back to the
