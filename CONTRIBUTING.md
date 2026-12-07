@@ -24,7 +24,10 @@ Optional:
   Commit the regenerated output.
 - The guide: `mdbook build docs/book` (or `mdbook serve docs/book`) with
   [mdBook](https://rust-lang.github.io/mdBook/); the output goes to the git-ignored
-  `docs/book/book/`. Keep it in step with the READMEs it summarises.
+  `docs/book/book/`. Keep it in step with the READMEs it summarises. Checked with mdBook 0.5.4
+  (builds without warnings, `mdbook test docs/book` passes); its Rust blocks are `ignore`
+  fragments whose names are checked by hand against the crates (the root README's example is
+  the checked doctest).
 
 The Rust code blocks of the crate READMEs are doctests (`cargo test --doc -p <crate>`): mark a
 block `ignore` only when it is a deliberate fragment.
