@@ -333,3 +333,55 @@ fn teleport_matches_the_proven_physics_call() {
         assert_eq!((pose.yaw, pose.pitch), (direct.yaw, direct.pitch));
     }
 }
+
+/// `Level.isUnobstructed` (`BlockItem.canPlace`): `getEntities` skips spectators
+/// (`EntitySelector.NO_SPECTATORS`), and a marker armor stand neither `blocksBuilding` nor has
+/// a box (`Shapes.create` of its zero-size box is empty); a survival player and a plain armor
+/// stand in the cell are in the way.
+#[test]
+fn spectators_and_markers_do_not_block_placing() {
+    use super::super::proto::play::clientbound as cb;
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    let blocked = |ty: &str, game_mode: Option<i32>, stand_flags: Option<u8>| {
+        let mut s = ModernSim::test_overworld();
+        s.set_entities(crate::client::entity_config(
+            crate::Interests::ENTITIES,
+            super::super::GAME.caps(),
+        ));
+        let uuid = 0x56u128;
+        if let Some(gm) = game_mode {
+            // player_info: add_player + update_game_mode.
+            let mut b = bytes::BytesMut::new();
+            b.put_u8(0b101);
+            b.put_varint(1);
+            b.put_u128(uuid);
+            b.put_string("Alex").unwrap();
+            b.put_varint(0);
+            b.put_varint(gm);
+            s.world_packet(&RawPacket::new(cb::id::PLAYER_INFO, b.freeze()))
+                .unwrap();
+        }
+        s.world_packet(&spawn_raw(9, uuid, ty, [2.5, 64.25, 2.5]))
+            .unwrap();
+        if let Some(f) = stand_flags {
+            // entity_metadata: ArmorStand.DATA_CLIENT_FLAGS (index 15, byte serializer 0).
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(9);
+            b.put_u8(15);
+            b.put_varint(0);
+            b.put_u8(f);
+            b.put_u8(0xFF);
+            s.world_packet(&RawPacket::new(cb::id::ENTITY_METADATA, b.freeze()))
+                .unwrap();
+        }
+        assert!(s.entities.as_ref().unwrap().get(9).is_some(), "{ty} spawned");
+        s.entity_in_cell(BlockPos::new(2, 64, 2))
+    };
+    assert!(blocked("player", Some(0), None));
+    assert!(!blocked("player", Some(3), None));
+    assert!(blocked("armor_stand", None, None));
+    assert!(blocked("armor_stand", None, Some(0x01)), "small");
+    assert!(!blocked("armor_stand", None, Some(0x10)), "marker");
+    assert!(!blocked("armor_stand", None, Some(0x11)), "small marker");
+}

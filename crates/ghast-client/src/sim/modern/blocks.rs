@@ -134,8 +134,12 @@ impl ModernSim {
     /// `Level.isUnobstructed` for a full cube at `at`, the tracked entities' part (with entity
     /// tracking; the vehicles-only tracker otherwise): a non-spectator entity that
     /// `blocksBuilding` (living entities, boats, minecarts, primed TNT, falling blocks, end
-    /// crystals) whose box overlaps the cell. Remote spectators are not told apart.
-    fn entity_in_cell(&self, at: BlockPos) -> bool {
+    /// crystals) whose box overlaps the cell. `getEntities` skips spectators
+    /// (`EntitySelector.NO_SPECTATORS`; players by their tab-list game mode, known with entity
+    /// tracking only); a box thinner than `1e-7` on an axis is no shape (`Shapes.create`),
+    /// which covers marker armor stands (they do not `blocksBuilding` either, and their box is
+    /// zero-size).
+    pub(super) fn entity_in_cell(&self, at: BlockPos) -> bool {
         let Some(t) = self.entities.as_ref().or(self.vehicles.as_deref()) else {
             return false;
         };
@@ -156,8 +160,11 @@ impl ModernSim {
                     || matches!(ty.name, "tnt" | "falling_block" | "end_crystal")
             });
             blocks
+                && !t.is_spectator(e)
                 && entity_box(e).is_some_and(|(_, b)| {
-                    b[0] < cell[3]
+                    // Shapes.create: an extent below 1e-7 is the empty shape.
+                    !(b[3] - b[0] < 1.0e-7 || b[4] - b[1] < 1.0e-7 || b[5] - b[2] < 1.0e-7)
+                        && b[0] < cell[3]
                         && b[3] > cell[0]
                         && b[1] < cell[4]
                         && b[4] > cell[1]
