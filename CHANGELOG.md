@@ -14,9 +14,32 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   (`nonliving_tracking.jsonl.gz`, `nonliving_falling_own_block`, appended; the older cases are
   unchanged): as on 1.16.5 plus a falling red sand on sand (same block, other meta: cleared).
   The falling entities and the client world's cells match (0 diffs); see Fixed.
+- `ghast-ext` version tests (`tests/versions.rs`, every helper scenario on 1.8.9, 1.12.2,
+  1.16.5, 26.1, 26.2 and 26.3 against the in-process fake server): `select_slot`, `swing`,
+  `left_click`, `activate_block`, `activate_item` / `deactivate_item`, `click`,
+  `swap_to_hotbar`, `drop_slot`, `equip_for_block`, `dig_with`, `nearest_entity`, `player`,
+  `predict_throw`, `respawn`, `disconnect`, `Ext::auto_respawn`; and the tests that ran on
+  1.8.9 only: `tab_complete` and titles, the executor, teleport interrupts, `goto` and
+  planning over several ticks, `mount` / `boost` / `ride_jump` / `dismount` and the mount
+  refusals. The fake server learned health, respawn, tab completion and titles.
+
+### Notes
+
+- `tests/golden/26.2/dialog_answers.txt` and `tests/golden/26.3/dialog_answers.txt` are written
+  by `oracle/dialogs/DialogVectors.java` (run by hand, see its header), not by
+  `oracle/run.sh golden`, and `oracle/run.sh verify` does not compare them: `cargo test`
+  checks the client against them (`ghast-client` `tests/dialogs.rs` and the `dialog` unit
+  tests). Regenerate them by hand after a dialog change.
 
 ### Fixed
 
+- `ghast-ext` `Bot::activate_item` / `Bot::deactivate_item` lost clicks: a press and a release
+  in one tick (or a release and a new press) left one button state for the client's tick, so
+  vanilla's click (presses are counted between two ticks) never happened: 0 and 1 item uses
+  instead of 1 and 2 on all six versions. The right button now changes once per tick, later
+  changes follow in the next ticks in call order (`tests/versions.rs` `item_use_clicks`).
+- `ghast-world --no-default-features --features physics` no longer warns about an unused
+  `ghast-physics` dependency (without a version feature nothing implements the block view).
 - 1.8.9 and 1.12.2 with `Interests::ENTITY_PHYSICS`: a falling block whose first client tick
   finds its own block at its cell (same block, any meta) sets that cell to air in the client
   world (`FallingBlockEntity.tick`); before, the block stayed until the server's block change.

@@ -57,7 +57,8 @@ look and the movement keys at a time.
 - Looking: `look`, `look_at`, `look_at_block`, `yaw_pitch`; `predict_throw` (where a throw or
   bow shot from the current pose would fly and land, every version).
 - Hands: `dig`, `dig_with(DigOptions)`, `place`, `activate_block`, `consume`,
-  `activate_item`, `deactivate_item`, `swing`, `attack`, `interact` (one right click on an
+  `activate_item`, `deactivate_item` (mouse clicks: the right button changes once per tick,
+  later calls follow in the next ticks), `swing`, `attack`, `interact` (one right click on an
   entity: an item frame takes the held item or turns its item, `attack` knocks it out),
   `left_click` (a vanilla click in the key handling, several per tick).
 - Items: `count`, `find_item`, `held_item`, `select_slot`, `equip`, `equip_for_block`,
@@ -112,6 +113,14 @@ tick's end, refusals), place and equip, the number-key swap and toss clicks, che
 deposit, block / entity search and straight walking, the `PickedUp` event, attacks until a
 mob dies, interact / mount / dismount, item cooldowns (`held_cooldown`, `wait_cooldown`;
 none on 1.8), another entity's arm swing (`ghast_entity::Event::Swing` in the tick's entity
-events) and fishing (cast, refused second cast, reel-in).
+events), fishing (cast, refused second cast, reel-in), the fire-and-forget hands
+(`select_slot`, `swing`, `left_click`, `activate_block`, item-use clicks), single window clicks
+(`click`, `swap_to_hotbar`, `drop_slot`) with `equip_for_block` and `dig_with`,
+`nearest_entity`, `player`, `predict_throw`, death (`respawn`, `Ext::auto_respawn`),
+`disconnect`, `tab_complete` and titles, the executor, teleport interrupts, `goto` and planning
+over several ticks (feature `pathfinder`) and riding a pig (`mount`, `boost`, `ride_jump`,
+`dismount`, the mount refusals). Not covered by a fake-server test yet: the sign, book and bed
+helpers, `consume`, bites (`wait_for_bite`, `fish`), `dash` and following a moving entity
+(`follow_straight`, `follow`, `follow_path`).
 
 Licensed under MIT OR Apache-2.0.
