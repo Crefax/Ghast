@@ -1900,21 +1900,21 @@ Differences from 26.x:
   particle) and removes the entity, whatever it is; 1.8.9's packet has no amount and the entity
   is always removed. Pools: 1.16.5 as 26.x, 1.12.2 a spectral arrow for the trident, 1.8.9
   neither. The pickup particle is dropped by a particle manager stub (drawn only);
-- 1.16.5 only: one last case `nonliving_falling_own_block` (`tracking.own_block`): falling sand,
+- one last case `nonliving_falling_own_block` (`tracking.own_block`): falling sand,
   gravel and an anvil spawned at rest on cells holding their own block (a sand pillar, a floor
   cell, a floating block, an anvil), a falling gravel inside sand and, at tick 12, a falling sand
-  on a cell already cleared. `FallingBlockEntity.tick`'s first tick (`timeFalling` is never
+  on a cell already cleared; 1.8.9 / 1.12.2 add a falling red sand on sand (the same block,
+  another meta: cleared). `FallingBlockEntity.tick`'s first tick (`timeFalling` is never
   synced, so it is 0 on the client) removes the cell's block from the CLIENT world
-  (`World.removeBlock`) when it is the entity's own block, then moves without colliding with it.
-  Tick lines add `cells`: the client's block state id (`Block.getRawIdFromState`) at each of the
-  case's cells, before the tick. The replay compares the entities (ghast's falling block clears
-  its own cell for its own move); ghast-client does not yet write the removal into its world (the
-  client's neighbour shape updates of `removeBlock` would have to follow), so `cells` is not
-  compared.
+  (`World.removeBlock` on 1.16.5, `World.setAir` before 1.13) when it is the entity's own block,
+  then moves without colliding with it. Tick lines add `cells`: the client's block state id
+  (1.16.5 `Block.getRawIdFromState`, 1.8.9 / 1.12.2 `Block.BLOCK_STATES`, `id << 4 | meta`) at
+  each of the case's cells, before the tick. The replay compares the entities and the client
+  world's cells.
 
 Command: `MC=<v> oracle/run.sh nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out
-FILE]` (golden: seed 1, 12 cases × 48 ticks plus 4 orb and 4 pickup cases and, on 1.16.5, the
-own-block case, at the end of the golden set). Replayed by
+FILE]` (golden: seed 1, 12 cases × 48 ticks plus 4 orb and 4 pickup cases and the own-block
+case, at the end of the golden set; 26.x has no own-block case). Replayed by
 `engine::tests_nonliving_legacy` (`GHAST_NONLIVING_1_16_5=FILE`, `GHAST_NONLIVING_1_12_2=FILE`,
 `GHAST_NONLIVING_1_8_9=FILE` replay one larger run). Cached runs:
 `oracle/cache/<v>/fuzz-nonliving/` (git-ignored) with `s2-c300-t60` (seed 2, 300 + 100 orb
