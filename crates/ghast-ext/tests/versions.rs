@@ -1121,6 +1121,37 @@ async fn sleep_and_leave_bed<P: Proto>() {
     assert_eq!(log.sleeps, vec![Some(bed), None]);
 }
 
+/// The bite: `wait_for_bite` without a bobber, then a cast the server bites (1.8 / 1.12: the
+/// splash sound at the bobber; after: the bobber's biting flag), a bite still on returns at
+/// once; `fish` casts again after a bobber the server removed without a bite and reels in the
+/// next bite; `fish` with nothing biting times out and reels the bobber in.
+async fn bite_and_fish<P: Proto>() {
+    use fake::Catch;
+    let mut ext = Ext::new(|bot| async move {
+        assert_eq!(bot.wait_for_bite(5).await, Err(Error::NoBobber));
+        bot.equip("fishing_rod").await?;
+        bot.cast().await?;
+        assert!(!bot.bobber().await?.expect("cast").biting);
+        bot.wait_for_bite(100).await?;
+        assert!(bot.bobber().await?.expect("bitten").biting);
+        bot.wait_for_bite(1).await?;
+        bot.reel_in().await?;
+        bot.fish(300).await?;
+        assert_eq!(bot.bobber().await?, None);
+        assert_eq!(bot.fish(30).await, Err(Error::Timeout));
+        assert_eq!(bot.bobber().await?, None);
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let mut setup = Setup::flat().item(36, "fishing_rod", 1);
+    setup.catches = vec![Catch::Bite(600), Catch::Lost(300), Catch::Bite(400)];
+    let (_, log) = fake::run::<P>(setup, &mut ext, 40).await;
+    ok(&ext);
+    // the first bite, the bite after the lost bobber, the timed out cast
+    assert_eq!(log.reeled, vec![true, true, false]);
+    assert_eq!(log.uses, 7);
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -1248,6 +1279,10 @@ macro_rules! version {
             #[tokio::test]
             async fn sleep_and_leave_bed() {
                 super::sleep_and_leave_bed::<P>().await;
+            }
+            #[tokio::test]
+            async fn bite_and_fish() {
+                super::bite_and_fish::<P>().await;
             }
         }
     };

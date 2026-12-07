@@ -47,7 +47,21 @@ pub struct Setup {
     /// Mobs (entity id, type, position, hits that kill it) spawned after the join. A pig
     /// seats the player on an interact and lets them off on a sneak.
     pub mobs: Vec<(i32, &'static str, [f64; 3], u32)>,
+    /// What happens to each cast's bobber in turn (none left: it just floats).
+    pub catches: Vec<Catch>,
 }
+
+/// The fate of a cast bobber, after the given milliseconds of wall time.
+#[derive(Debug, Clone, Copy)]
+pub enum Catch {
+    /// A fish bites (the bobber stays until reeled in).
+    Bite(u64),
+    /// The server removes the bobber without a bite.
+    Lost(u64),
+}
+
+/// Where the fake server throws the bobber.
+pub const BOBBER_AT: [f64; 3] = [8.5, 63.0, 12.5];
 
 impl Setup {
     /// A stone floor at y = 63 over all three chunks, the player at (8.5, 64, 8.5).
@@ -65,6 +79,7 @@ impl Setup {
             spawn: [8.5, 64.0, 8.5],
             orbs: Vec::new(),
             mobs: Vec::new(),
+            catches: Vec::new(),
         }
     }
 
@@ -110,6 +125,8 @@ pub struct Log {
     pub signs: Vec<(BlockPos, [String; 4])>,
     /// Book edits (signed, the packet's body: the pages are in there as plain bytes).
     pub books: Vec<(bool, Vec<u8>)>,
+    /// Reel-ins: whether a fish was on the hook.
+    pub reeled: Vec<bool>,
     /// What the server did with the player's bed: `Some(bed)` put in, `None` woken up.
     pub sleeps: Vec<Option<BlockPos>>,
     /// Attacks: (target, whether the target was already dead).
@@ -240,6 +257,9 @@ pub trait Proto {
     /// The player goes to sleep in `bed` (1.8 / 1.12: `bed`; after: the player's sleeping
     /// position in its entity data) or wakes up (`None`; 1.8 / 1.12: animation 2).
     fn sleep(bed: Option<BlockPos>) -> RawPacket;
+    /// A fish bites the bobber at `at` (1.8 / 1.12: the splash sound there; after: the
+    /// bobber's biting flag).
+    fn bite(at: [f64; 3]) -> RawPacket;
     fn decode(raw: &RawPacket) -> (&'static str, In);
 }
 
@@ -333,10 +353,29 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
     // the end of an eating player's use (vanilla: 32 ticks, ended by the server)
     let mut eaten: Option<tokio::time::Instant> = None;
     let mut beat = tokio::time::interval(Duration::from_millis(250));
+    let mut catches = setup.catches.iter().copied();
+    // the fate of the bobber that is out, and when
+    let mut fate: Option<(tokio::time::Instant, Catch)> = None;
+    let mut bitten = false;
     loop {
         let eat_end = eaten.unwrap_or_else(tokio::time::Instant::now);
+        let fate_at = fate.map_or_else(tokio::time::Instant::now, |f| f.0);
         let p = tokio::select! {
             p = c.recv() => p,
+            _ = tokio::time::sleep_until(fate_at), if fate.is_some() => {
+                match fate.take().map(|f| f.1) {
+                    Some(Catch::Bite(_)) => {
+                        bitten = true;
+                        c.queue(&P::bite(BOBBER_AT));
+                    }
+                    _ => {
+                        bobber = false;
+                        c.queue(&P::destroy(BOBBER));
+                    }
+                }
+                c.flush().await;
+                continue;
+            }
             _ = tokio::time::sleep_until(eat_end), if eaten.is_some() => {
                 eaten = None;
                 food = 20;
@@ -472,9 +511,18 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                 if inv[36 + held as usize].is_some_and(|(n, _)| n == "fishing_rod") {
                     // a cast throws the bobber, the next use reels it in
                     if bobber {
+                        log.reeled.push(bitten);
+                        fate = None;
                         c.queue(&P::destroy(BOBBER));
                     } else {
-                        c.queue(&P::bobber(BOBBER, PLAYER, [8.5, 63.0, 12.5]));
+                        c.queue(&P::bobber(BOBBER, PLAYER, BOBBER_AT));
+                        bitten = false;
+                        fate = catches.next().map(|f| {
+                            let ms = match f {
+                                Catch::Bite(ms) | Catch::Lost(ms) => ms,
+                            };
+                            (tokio::time::Instant::now() + Duration::from_millis(ms), f)
+                        });
                     }
                     bobber = !bobber;
                 }
@@ -707,6 +755,19 @@ pub fn sleep_meta(packet: i32, index: u8, ty: i32, bed: Option<BlockPos>) -> Raw
         }
         None => b.put_u8(0),
     }
+    b.put_u8(0xff);
+    RawPacket::new(packet, b.freeze())
+}
+
+/// Entity `id`'s data with one boolean entry (`index`, of type `ty`) set.
+pub fn meta_flag(packet: i32, id: i32, index: u8, ty: i32) -> RawPacket {
+    use bytes::BufMut;
+    use ghast_protocol::McWrite;
+    let mut b = bytes::BytesMut::new();
+    b.put_varint(id);
+    b.put_u8(index);
+    b.put_varint(ty);
+    b.put_u8(1);
     b.put_u8(0xff);
     RawPacket::new(packet, b.freeze())
 }

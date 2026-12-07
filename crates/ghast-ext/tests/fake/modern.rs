@@ -430,6 +430,16 @@ macro_rules! modern {
                 )
             }
 
+            fn bite(_at: [f64; 3]) -> RawPacket {
+                // DATA_BITING: entry 9, boolean (8)
+                super::meta_flag(
+                    ghast_protocol::$proto::play::clientbound::id::ENTITY_METADATA,
+                    super::BOBBER,
+                    9,
+                    8,
+                )
+            }
+
             fn decode(raw: &RawPacket) -> (&'static str, super::In) {
                 use super::In;
                 use ghast_protocol::PacketSet;

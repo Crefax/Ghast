@@ -49,6 +49,29 @@ fn title_rows(times: i32) -> [TitleRow; 3] {
     ]
 }
 
+/// The bobber splash sound at `p` (1.8: `named_sound_effect` `random.splash`; 1.12:
+/// `sound_effect` 153 `entity.bobber.splash`, category neutral): the bite on these versions.
+fn splash(packet: i32, named: bool, p: [f64; 3]) -> RawPacket {
+    use ghast_protocol::McWrite;
+    let mut b = BytesMut::new();
+    if named {
+        b.put_string("random.splash").unwrap();
+    } else {
+        b.put_varint(153);
+        b.put_varint(6);
+    }
+    for v in p {
+        b.put_i32((v * 8.0) as i32);
+    }
+    b.put_f32(0.25);
+    if named {
+        b.put_u8(63);
+    } else {
+        b.put_f32(1.0);
+    }
+    RawPacket::new(packet, b.freeze())
+}
+
 fn uuid(id: i32) -> Uuid {
     Uuid::from_u128(0x1000 + id as u128)
 }
@@ -329,6 +352,14 @@ impl Proto for P18 {
                 animation: 2,
             }),
         }
+    }
+
+    fn bite(at: [f64; 3]) -> RawPacket {
+        splash(
+            ghast_protocol::v1_8::play::clientbound::id::NAMED_SOUND_EFFECT,
+            true,
+            at,
+        )
     }
 
     fn decode(raw: &RawPacket) -> (&'static str, In) {
@@ -778,6 +809,14 @@ impl Proto for P112 {
         }
     }
 
+    fn bite(at: [f64; 3]) -> RawPacket {
+        splash(
+            ghast_protocol::v1_12_2::play::clientbound::id::SOUND_EFFECT,
+            false,
+            at,
+        )
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
         decode_112_116!(
             v1_12_2,
@@ -1071,6 +1110,16 @@ impl Proto for P116 {
             13,
             10,
             bed,
+        )
+    }
+
+    fn bite(_at: [f64; 3]) -> RawPacket {
+        // CAUGHT_FISH: entry 8, Boolean (7)
+        super::meta_flag(
+            ghast_protocol::v1_16_5::play::clientbound::id::ENTITY_METADATA,
+            super::BOBBER,
+            8,
+            7,
         )
     }
 
