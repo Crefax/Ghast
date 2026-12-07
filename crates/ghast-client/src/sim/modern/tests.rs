@@ -370,7 +370,10 @@ fn spectators_and_markers_do_not_block_placing() {
             s.world_packet(&RawPacket::new(cb::id::ENTITY_METADATA, b.freeze()))
                 .unwrap();
         }
-        assert!(s.entities.as_ref().unwrap().get(9).is_some(), "{ty} spawned");
+        assert!(
+            s.entities.as_ref().unwrap().get(9).is_some(),
+            "{ty} spawned"
+        );
         s.entity_in_cell(BlockPos::new(2, 64, 2))
     };
     assert!(blocked("player", Some(0), None));

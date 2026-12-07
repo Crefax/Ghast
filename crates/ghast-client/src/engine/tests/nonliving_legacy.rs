@@ -405,7 +405,11 @@ fn restored_own_block_is_solid<F: Fixture>() {
     e.sim.world_packet(&vel).unwrap();
     let mut pose = e.core.pose;
     e.sim.tick_entities(&mut pose);
-    assert_eq!(F::block_id(&e.sim, 3, 64, 3), 0, "the first tick clears the cell");
+    assert_eq!(
+        F::block_id(&e.sim, 3, 64, 3),
+        0,
+        "the first tick clears the cell"
+    );
     // The server's block update puts the sand back.
     F::set_block(&mut e.sim, 3, 64, 3, &sand);
     assert_eq!(F::block_id(&e.sim, 3, 64, 3), sand_id);

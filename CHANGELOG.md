@@ -75,6 +75,21 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   and the pushes really come every `NUDGE_EVERY` s (the console's 0.7 s output wait made them
   about 0.9 s). Lab: 1.8.9 horse and 26.1 camel `NUDGE=0.25` boarded and passed (the 1.8.9
   run's one flag is Grim case (8) at the dismount); the guard fired once in the 26.1 run.
+- 26.x placing (`BlockItem.canPlace` → `Level.isUnobstructed`): a remote spectator player
+  (tab-list game mode 3; `getEntities` uses `EntitySelector.NO_SPECTATORS`) and a marker armor
+  stand (no `blocksBuilding`, and `Shapes.create` of its zero-size box is empty) no longer count
+  as an entity in the way of the placed block.
+- 1.8.9 / 1.12.2 / 1.16.5 with `Interests::ENTITY_PHYSICS`: a falling block that cleared its own
+  cell on its first tick kept reading that cell as air for its whole life, so a block the server
+  put back there was not solid for it (it fell through). As in vanilla (the client world holds
+  the air, later block updates change it) it now reads the world as it is after the first tick.
+  New `Drop::cleared_block_written` (`ghast_physics::v1_8` / `v1_12` / `v1_16_5::drop`): the
+  caller says it wrote the cleared cell into its world view; without the call `Drop` keeps
+  overlaying air there (standalone users and the oracle replays unchanged).
+- 26.x riptide: a passenger of a vehicle the sim does not ride (any entity without modelled
+  vehicle physics) launched; `TridentItem.releaseUsing` refuses every passenger
+  (`isPassenger`). With entity tracking the tracker's own entry knows its vehicle; without it
+  such a vehicle is still unknown.
 
 ## 0.5.9 — 2026-12-07
 

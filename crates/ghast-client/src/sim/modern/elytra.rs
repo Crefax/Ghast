@@ -194,7 +194,7 @@ mod tests {
         assert_eq!(s.own.id, 7);
         let cow = RawPacket::from_packet(&cb::SpawnEntity {
             entity_id: 20,
-            object_uuid: uuid::Uuid::from_u64_pair(0x636f_77, 20),
+            object_uuid: uuid::Uuid::from_u64_pair(0x0063_6f77, 20),
             r#type: i32::from(super::super::data::entity_by_name("cow").unwrap().id),
             x: 0.5,
             y: 64.0,
