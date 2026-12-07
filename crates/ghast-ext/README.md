@@ -120,8 +120,11 @@ events), fishing (cast, refused second cast, reel-in), the fire-and-forget hands
 `disconnect`, `tab_complete` and titles, the executor, teleport interrupts, `goto` and planning
 over several ticks (feature `pathfinder`) and riding a pig (`mount`, `boost`, `ride_jump`,
 `dismount`, the mount refusals) and `consume` (refused with a full food bar, eating until the
-server ends the use). Not covered by a fake-server test yet: the sign, book and bed helpers,
-bites (`wait_for_bite`, `fish`), `dash` and following a moving entity (`follow_straight`,
-`follow`, `follow_path`).
+server ends the use), the sign editor (`sign_editor`, `wait_sign_editor`, `write_sign`,
+`close_sign`: the server places the sign and opens it), `edit_book` (Done and Sign), beds
+(`sleep_in`, `sleeping`, `leave_bed`), bites (`wait_for_bite`, `fish` with a bobber lost
+without a bite and a timeout; the splash sound on 1.8.9 / 1.12.2, the biting flag after),
+`dash` on a saddled horse (26.x: camel, with its cooldown) and following a mob the server
+walks away (`follow_straight`, `follow`, `follow_path` around a wall, `goto_with`).
 
 Licensed under MIT OR Apache-2.0.

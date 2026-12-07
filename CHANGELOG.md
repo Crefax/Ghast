@@ -23,6 +23,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   planning over several ticks, `mount` / `boost` / `ride_jump` / `dismount` and the mount
   refusals. The fake server learned health and hunger, respawn, the end of eating (entity
   status 9), tab completion and titles.
+- More `ghast-ext` version tests (all six versions): the sign editor (`sign_editor`,
+  `wait_sign_editor`, `write_sign`, `close_sign`), `edit_book`, `sleep_in` / `sleeping` /
+  `leave_bed`, `wait_for_bite` and `fish` (1.8.9 / 1.12.2: the bobber splash sound; 1.16.5 and
+  26.x: the biting flag), `dash` (a saddled horse; 26.x a saddled camel and its cooldown),
+  `follow_straight`, `follow`, `follow_path` and `goto_with` with a mob the server walks away.
+  The fake server learned sign placement and its editor, book edits, beds, per-cast bites,
+  saddled horses and camels, riding jumps, the world age on 26.x joins and walking mobs.
 
 ### Notes
 
