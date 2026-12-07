@@ -24,6 +24,76 @@ fn spawn_raw(eid: i32, uuid: u128, ty: &str, pos: [f64; 3]) -> RawPacket {
     RawPacket::new(cb::id::SPAWN_ENTITY, b.freeze())
 }
 
+/// A moving piston that arrives in chunk data (its block entity in the column's list) is not
+/// modelled: it is flagged while the player is within two blocks of it and its cell still holds
+/// it; a block entity of another cell (not a moving piston) is not.
+#[test]
+fn moving_pistons_in_chunk_data_are_flagged() {
+    use super::super::proto::play::clientbound as cb;
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    let mut s = ModernSim::test_overworld();
+    let moving = super::super::data::Block::MOVING_PISTON
+        .default_state()
+        .id();
+    // 24 sections from y -64: section 8 (y 64 ... 79) all moving pistons, the rest air.
+    let mut d = bytes::BytesMut::new();
+    for section in 0..24 {
+        if section == 8 {
+            d.put_i16(4096);
+            d.put_i16(0);
+            d.put_u8(0);
+            d.put_varint(i32::from(moving));
+        } else {
+            d.put_i16(0);
+            d.put_i16(0);
+            d.put_u8(0);
+            d.put_varint(0);
+        }
+        d.put_u8(0);
+        d.put_varint(0);
+    }
+    let be = |x: u8, y: i16, z: u8| super::super::proto::types::ChunkBlockEntity {
+        x,
+        z,
+        y,
+        r#type: 0,
+        nbt_data: None,
+    };
+    let chunk = RawPacket::from_packet(&cb::MapChunk {
+        x: 0,
+        z: 0,
+        heightmaps: Vec::new(),
+        chunk_data: d.freeze(),
+        // (1, 64, 1) holds a moving piston; (8, 10, 8) is air.
+        block_entities: vec![be(8, 10, 8), be(1, 64, 1)],
+        // (Vec on 26.1 / 26.2, Bytes on 26.3)
+        sky_light_mask: Default::default(),
+        block_light_mask: Default::default(),
+        empty_sky_light_mask: Default::default(),
+        empty_block_light_mask: Default::default(),
+        sky_light: Vec::new(),
+        block_light: Vec::new(),
+    })
+    .unwrap();
+    s.world_packet(&chunk).unwrap();
+    assert_eq!(s.chunk_moving, vec![[1, 64, 1]]);
+    s.set_player_pos(Vec3::new(4.0, 64.0, 1.5));
+    assert!(s.piston_uncertain(), "within two blocks");
+    s.set_player_pos(Vec3::new(4.5, 64.0, 1.5));
+    assert!(!s.piston_uncertain(), "farther");
+    s.set_player_pos(Vec3::new(1.5, 66.0, 1.5));
+    assert!(s.piston_uncertain());
+    // The server's block update ends it.
+    let air = RawPacket::from_packet(&cb::BlockChange {
+        location: BlockPos::new(1, 64, 1),
+        r#type: 0,
+    })
+    .unwrap();
+    s.world_packet(&air).unwrap();
+    assert!(!s.piston_uncertain());
+}
+
 /// `isAlive` decides whether a shulker collides: a health that is not above 0 (NaN
 /// included) makes it dead.
 #[test]

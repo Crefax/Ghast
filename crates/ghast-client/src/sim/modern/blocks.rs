@@ -107,6 +107,17 @@ impl ModernSim {
         &self,
         p: &crate::sim::predict::PlaceSent<'_>,
     ) -> Option<(BlockPos, BlockState)> {
+        let (at, state, obstructed) = self.plain_target(p)?;
+        // BlockItem.canPlace: Level.isUnobstructed fails, nothing is placed.
+        (!obstructed).then_some((at, state))
+    }
+
+    /// The plain placement of a click ([`plain_placement_rule`]) and whether an entity is in
+    /// its way (`BlockItem.canPlace` → `Level.isUnobstructed`).
+    fn plain_target(
+        &self,
+        p: &crate::sim::predict::PlaceSent<'_>,
+    ) -> Option<(BlockPos, BlockState, bool)> {
         let at = p.face.offset(p.pos);
         let state = plain_placement_rule(
             p,
@@ -116,11 +127,78 @@ impl ModernSim {
                 .map(|d| (d.kind.min_y, d.kind.height))?,
             &ghast_physics::BlockView::world_border(&self.world),
         )?;
-        if holds_player(state, at, &self.player) {
-            // BlockItem.canPlace: Level.isUnobstructed fails, nothing is placed.
-            return None;
+        let obstructed = holds_player(state, at, &self.player) || self.entity_in_cell(at);
+        Some((at, state, obstructed))
+    }
+
+    /// `Level.isUnobstructed` for a full cube at `at`, the tracked entities' part (with entity
+    /// tracking; the vehicles-only tracker otherwise): a non-spectator entity that
+    /// `blocksBuilding` (living entities, boats, minecarts, primed TNT, falling blocks, end
+    /// crystals) whose box overlaps the cell. Remote spectators are not told apart.
+    fn entity_in_cell(&self, at: BlockPos) -> bool {
+        let Some(t) = self.entities.as_ref().or(self.vehicles.as_deref()) else {
+            return false;
+        };
+        let cell = [
+            f64::from(at.x),
+            f64::from(at.y),
+            f64::from(at.z),
+            f64::from(at.x) + 1.0,
+            f64::from(at.y) + 1.0,
+            f64::from(at.z) + 1.0,
+        ];
+        t.iter().any(|e| {
+            let blocks = super::entity::entity_type(e).is_some_and(|ty| {
+                ty.is_living()
+                    || ty.name.ends_with("boat")
+                    || ty.name.ends_with("raft")
+                    || ty.name.ends_with("minecart")
+                    || matches!(ty.name, "tnt" | "falling_block" | "end_crystal")
+            });
+            blocks
+                && entity_box(e).is_some_and(|(_, b)| {
+                    b[0] < cell[3]
+                        && b[3] > cell[0]
+                        && b[1] < cell[4]
+                        && b[4] > cell[1]
+                        && b[2] < cell[5]
+                        && b[5] > cell[2]
+                })
+        })
+    }
+
+    /// [`crate::sim::Sim::place_rules`] of 26.x: decides only a plain block item placement
+    /// that an entity's box (the player's own included) is in the way of: `BlockItem.place`
+    /// answers `FAIL` (the packet is sent, no swing, no item use in the air).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn modern_place_rules(
+        &self,
+        q: &crate::sim::predict::PlaceQuery<'_>,
+    ) -> crate::sim::predict::PlaceRules {
+        let p = crate::sim::predict::PlaceSent {
+            pos: q.pos,
+            face: q.face,
+            held: q.held,
+            sneaking: q.sneaking,
+            any_item: q.any_item,
+            game_mode: q.game_mode,
+            sequence: 0,
+            player: Vec3::new(0.0, 0.0, 0.0),
+            cursor: q.cursor,
+            yaw: q.yaw,
+        };
+        match self.plain_target(&p) {
+            Some((_, _, true)) => crate::sim::predict::PlaceRules {
+                air_use_unknown: false,
+                block_packet: Some(true),
+                used: Some(false),
+                no_swing: false,
+                ends: true,
+                starts_use: false,
+            },
+            _ => crate::sim::predict::PlaceRules::default(),
         }
-        Some((at, state))
     }
 }
 

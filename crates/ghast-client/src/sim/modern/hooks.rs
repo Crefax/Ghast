@@ -5,7 +5,7 @@ use super::blocks::{fluid_left_behind, outline_box};
 use super::*;
 
 impl WorldView for ModernSim {
-    world_view_forwards!(age: age);
+    world_view_forwards!(age: age, also: chunk_pistons_near);
 
     fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
         self.state(x, y, z).map(|s| u32::from(s.id()))
@@ -290,10 +290,14 @@ impl Sim for ModernSim {
                 self.piston_clock = (0, self.player.age);
                 self.player_section = None;
                 self.section_moves.clear();
+                self.chunk_moving.clear();
             }
         }
         if matches!(raw.id, cb::id::BLOCK_CHANGE | cb::id::MULTI_BLOCK_CHANGE) {
             self.prune_pistons();
+        }
+        if raw.id == cb::id::MAP_CHUNK && applied.is_ok() {
+            self.note_chunk_pistons(&raw.body);
         }
         applied?;
         Ok(())
@@ -1132,6 +1136,13 @@ impl Sim for ModernSim {
             self.predictions
                 .retain(pos, old, sequence, [player.x, player.y, player.z]);
         }
+    }
+
+    fn place_rules(
+        &self,
+        q: &crate::sim::predict::PlaceQuery<'_>,
+    ) -> crate::sim::predict::PlaceRules {
+        self.modern_place_rules(q)
     }
 
     fn place_sent(&mut self, p: &crate::sim::predict::PlaceSent<'_>) -> bool {

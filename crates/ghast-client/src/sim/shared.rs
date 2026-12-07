@@ -3,7 +3,8 @@
 //! compiled against that version's types, exactly as a hand-written copy would be.
 
 /// The `WorldView` methods that only forward to the version's player and world: `$age` is the
-/// player's tick counter that `WorldView::piston_uncertain` compares with.
+/// player's tick counter that `WorldView::piston_uncertain` compares with; `also` names a
+/// method of further piston uncertainty, asked only when the flag is read.
 #[cfg(any(
     feature = "v1_8",
     feature = "v1_12_2",
@@ -11,7 +12,7 @@
     ghast_modern
 ))]
 macro_rules! world_view_forwards {
-    (age: $age:ident) => {
+    (age: $age:ident $(, also: $also:ident)?) => {
         fn collisions(&self) -> (bool, bool) {
             (
                 self.player.horizontal_collision,
@@ -20,7 +21,7 @@ macro_rules! world_view_forwards {
         }
 
         fn piston_uncertain(&self) -> bool {
-            self.piston_uncertain_at == Some(self.player.$age)
+            self.piston_uncertain_at == Some(self.player.$age) $(|| self.$also())?
         }
 
         fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {

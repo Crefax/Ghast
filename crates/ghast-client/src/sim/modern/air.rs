@@ -414,13 +414,22 @@ pub(super) fn charged(s: &ghast_inventory::Stack) -> bool {
     })
 }
 
-/// `CrossbowItem.getChargeDuration`: 1.25 s (25 ticks) without Quick Charge; `None` with it
-/// (its data-driven `crossbow_charge_time` effect is not evaluated).
+/// `CrossbowItem.getChargeDuration`: `floor(max(0, 1.25 s + Quick Charge's
+/// crossbow_charge_time) * 20)` ticks, the effect as vanilla defines it (`AddValue` of
+/// `LevelBasedValue.perLevel(-0.25)`: 25, 20, 15, 10, 5, then 0 ticks). A server data pack that
+/// redefines the enchantment is not read.
 pub(super) fn crossbow_charge_ticks(
     inv: &ghast_inventory::Inventory,
     s: &ghast_inventory::Stack,
 ) -> Option<u32> {
-    (inv.enchantment_level(s, "quick_charge") == 0).then_some(25)
+    let level = inv.enchantment_level(s, "quick_charge");
+    if level == 0 {
+        return Some(25);
+    }
+    // LevelBasedValue.Linear: base + per level above the first * (level - 1), in floats.
+    let add = -0.25f32 + -0.25f32 * (level - 1) as f32;
+    let secs = (1.25f32 + add).max(0.0);
+    Some((secs * 20.0).floor() as u32)
 }
 
 /// `LiquidBlockContainer` (a water bucket pours into the block itself): the waterloggable

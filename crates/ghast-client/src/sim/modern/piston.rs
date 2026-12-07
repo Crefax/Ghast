@@ -4,6 +4,92 @@
 use super::*;
 
 impl ModernSim {
+    /// `level_chunk_with_light`: the cells of its block entities that hold a moving piston
+    /// (`PistonMovingBlockEntity`, sent with its moved state, direction and progress, which the
+    /// vanilla client then runs) are kept for [`ModernSim::chunk_pistons_near`].
+    #[cold]
+    #[inline(never)]
+    pub(super) fn note_chunk_pistons(&mut self, body: &bytes::Bytes) {
+        let mut r = ghast_protocol::Reader::new(body);
+        let mut found = Vec::new();
+        let world = &self.world;
+        let read = (|| {
+            let cx = r.read_i32()?;
+            let cz = r.read_i32()?;
+            for _ in 0..r.read_varint()? {
+                r.read_varint()?;
+                let longs = usize::try_from(r.read_varint()?)
+                    .map_err(|_| ghast_protocol::DecodeError::Invalid("heightmap length"))?;
+                r.skip(longs.saturating_mul(8))?;
+            }
+            let data = usize::try_from(r.read_varint()?)
+                .map_err(|_| ghast_protocol::DecodeError::Invalid("chunk data length"))?;
+            r.skip(data)?;
+            for _ in 0..r.read_varint()? {
+                let xz = r.read_u8()?;
+                let y = i32::from(r.read_i16()?);
+                r.read_varint()?;
+                ghast_protocol::nbt::AnonNbt::read_optional(&mut r)?;
+                let pos = [
+                    cx * 16 + i32::from(xz >> 4),
+                    y,
+                    cz * 16 + i32::from(xz & 15),
+                ];
+                if world
+                    .block_state(pos[0], pos[1], pos[2])
+                    .is_some_and(|s| s.block() == super::data::Block::MOVING_PISTON)
+                {
+                    found.push(pos);
+                }
+            }
+            Ok::<_, ghast_protocol::DecodeError>(())
+        })();
+        if let Err(e) = read {
+            log::debug!("chunk block entities: {e}");
+        }
+        if found.is_empty() {
+            return;
+        }
+        // Forget the cells whose moving piston is gone (a block update, an unloaded column).
+        self.chunk_moving.retain(|&[x, y, z]| {
+            world
+                .block_state(x, y, z)
+                .is_some_and(|s| s.block() == super::data::Block::MOVING_PISTON)
+        });
+        for p in found {
+            if !self.chunk_moving.contains(&p) {
+                self.chunk_moving.push(p);
+            }
+        }
+    }
+
+    /// A moving piston from chunk data ([`ModernSim::note_chunk_pistons`]) whose cell still holds
+    /// it within two blocks of the player's box: the vanilla client moves it and lets it collide
+    /// and push, which is not modelled (read with [`WorldView::piston_uncertain`]).
+    #[inline]
+    pub(super) fn chunk_pistons_near(&self) -> bool {
+        !self.chunk_moving.is_empty() && self.chunk_pistons_near_slow()
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn chunk_pistons_near_slow(&self) -> bool {
+        let b = &self.player.bb;
+        self.chunk_moving.iter().any(|&[x, y, z]| {
+            let (x, y, z) = (f64::from(x), f64::from(y), f64::from(z));
+            x < b.max_x + 2.0
+                && x + 1.0 > b.min_x - 2.0
+                && y < b.max_y + 2.0
+                && y + 1.0 > b.min_y - 2.0
+                && z < b.max_z + 2.0
+                && z + 1.0 > b.min_z - 2.0
+                && self
+                    .world
+                    .block_state(x as i32, y as i32, z as i32)
+                    .is_some_and(|s| s.block() == super::data::Block::MOVING_PISTON)
+        })
+    }
+
     /// `block_action`: a piston's block event runs the client's piston (the block at the
     /// position handles it; the client's shape updates of its writes are in the edits).
     #[cold]

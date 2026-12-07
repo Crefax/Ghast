@@ -104,6 +104,11 @@ impl ModernSim {
         if ticks < 10 || strength <= 0.0 || super::inv::next_damage_will_break(s) {
             return false;
         }
+        // TridentItem.releaseUsing: never as a passenger (a vehicle without modelled physics,
+        // which the sim does not ride, is not seen here).
+        if self.riding.is_some() {
+            return false;
+        }
         let (yaw, pitch) = (self.player.yaw, self.player.pitch);
         self.player.yaw = look.0;
         self.player.pitch = look.1;

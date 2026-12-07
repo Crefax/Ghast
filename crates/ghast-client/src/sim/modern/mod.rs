@@ -132,6 +132,10 @@ pub(crate) struct ModernSim {
     /// An unmodelled piston condition in the last tick (its packets, its step or its block
     /// entities): the player's `age` when it was raised ([`WorldView::piston_uncertain`]).
     piston_uncertain_at: Option<i32>,
+    /// Moving pistons that arrived in chunk data (`level_chunk_with_light` block entities): the
+    /// vanilla client runs them (they collide and push); not modelled, only flagged while the
+    /// cell still holds a moving piston near the player ([`ModernSim::chunk_pistons_near`]).
+    chunk_moving: Vec<[i32; 3]>,
     /// The client level's game time (`update_time`, one more per tick: the piston move limit),
     /// kept as `(time, age)`: the game time of the block-entity phase of the tick in which the
     /// player's `age` becomes `age + 1` (it counts on with the player's ticks).
@@ -831,6 +835,7 @@ impl ModernSim {
             pistons: super::pistons::Pistons::new(),
             piston_edits: super::pistons::Edits::new(),
             piston_uncertain_at: None,
+            chunk_moving: Vec::new(),
             piston_clock: (0, 0),
             piston_carry: Vec::new(),
             player_section: None,

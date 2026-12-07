@@ -80,6 +80,25 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-viewer: a 26.x recording started before the bot joined replays with its game named in
   the HELLO (the game, `drawnWith` and `worldMinY` come from the first in-game STATE when the
   recorded HELLO has none). `--no-default-features` no longer warns about an unused constant.
+- 26.x: a right click with a block item whose block would land inside the player or another
+  entity that blocks building (living entities, boats, minecarts, primed TNT, falling blocks, end
+  crystals; others only with entity tracking) no longer swings or predicts the block: vanilla's
+  `BlockItem.canPlace` fails (`Level.isUnobstructed`), the packet goes out and the click ends.
+  Oracle cases `cd_block_item_into_player` / `cd_block_item_into_mob` in `cooldowns.jsonl.gz`.
+- 26.x: a riptide trident released as a passenger launches nothing and starts no
+  `use_cooldown` (`TridentItem.releaseUsing`); oracle case `riptide_rain_minecart`. Only the
+  vehicles the client rides with modelled physics (boats, minecarts, mounts) are seen.
+- 26.x: a crossbow with Quick Charge charges in 20 / 15 / 10 ticks (I / II / III; vanilla's
+  `crossbow_charge_time` effect), so its release starts the `use_cooldown` (it never did);
+  oracle cases `cd_crossbow_quick_charge_1..3`.
+- 26.x: `TickView::piston_uncertain` is also raised while a moving piston that arrived in chunk
+  data (a `level_chunk_with_light` block entity) is within two blocks of the player: the vanilla
+  client runs it, ghast does not model it.
+- 1.16.5: a moving block touching an entity the client view has no search order for is flagged
+  (`piston_uncertain`) instead of being skipped silently; the boat the player left is checked
+  before that.
+- `ghast-client --no-default-features --features v1_8,v1_12_2,v1_16_5 --all-targets` builds
+  again (the legacy engine tests now need 26.1 like the helpers they share).
 
 ## 0.5.8 — 2026-12-06
 

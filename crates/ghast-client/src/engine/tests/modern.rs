@@ -446,6 +446,11 @@ fn elytra_matches_the_oracle() {
             e.note_inbound(t0);
             let sent_look = (e.core.sent.yaw, e.core.sent.pitch);
             e.tick(&mut b, t0);
+            if name == "riptide_rain_minecart" {
+                // A passenger's release answers false and launches nothing
+                // (`TridentItem.releaseUsing`; the seat hides the launch from the packets).
+                assert!(!e.sim.release_succeeded(), "{name} tick {k}: released");
+            }
             let out = std::mem::take(e.outbound());
             // use_item carries the rotation of the tick's movement packet (the wire layer's
             // prepare_play), the rotation the real client sends.
@@ -703,6 +708,7 @@ fn riptide_matches_the_oracle() {
         "riptide_level3",
         "riptide_spin_pose",
         "riptide_then_glide",
+        "riptide_rain_minecart",
     ];
     let (mut cases, mut ticks_done, mut packets, mut uses) = (0, 0, 0, 0);
     let mut i = 0;
@@ -820,6 +826,37 @@ fn riptide_matches_the_oracle() {
             });
         }
         let mut living = 0u8;
+        // The setup's entities (a vehicle to ride).
+        for ev in ext
+            .and_then(|x| x.get("entities"))
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+        {
+            let id = ev["id"].as_i64().unwrap() as i32;
+            let pos = &ev["pos"];
+            let raw = RawPacket {
+                id: cb::id::SPAWN_ENTITY,
+                body: body(&cb::SpawnEntity {
+                    entity_id: id,
+                    object_uuid: uuid::Uuid::from_u64_pair(0x65_6e74, id as u64),
+                    r#type: i32::from(
+                        data::entity_by_name(ev["entity"].as_str().unwrap())
+                            .unwrap()
+                            .id,
+                    ),
+                    x: f64v(&pos[0]),
+                    y: f64v(&pos[1]),
+                    z: f64v(&pos[2]),
+                    velocity: ghast_protocol::types::LpVec3::ZERO,
+                    pitch: 0,
+                    yaw: (f32v(&ev["yaw"]) * 256.0 / 360.0).floor() as i32 as i8,
+                    head_pitch: 0,
+                    object_data: 0,
+                }),
+            };
+            e.sim.world_packet(&raw).unwrap();
+        }
         if let Some(h) = ext.and_then(|x| x.get("hand")).and_then(Value::as_str) {
             let id = inv::item_id(h).unwrap();
             let mut stack = ghast_inventory::Stack::new(id, 1, 0);
@@ -907,6 +944,26 @@ fn riptide_matches_the_oracle() {
                         };
                         e.sim.world_packet(&raw).unwrap();
                     }
+                    "ride" => {
+                        // The oracle's player is entity 1, ours 7.
+                        let passengers = ev["passengers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|v| match v.as_i64().unwrap() as i32 {
+                                1 => 7,
+                                x => x,
+                            })
+                            .collect();
+                        let raw = RawPacket {
+                            id: cb::id::SET_PASSENGERS,
+                            body: body(&cb::SetPassengers {
+                                entity_id: ev["vehicle"].as_i64().unwrap() as i32,
+                                passengers,
+                            }),
+                        };
+                        e.sim.world_packet(&raw).unwrap();
+                    }
                     "living_flags" => {
                         let set = ev["set"].as_u64().unwrap() as u8;
                         let clear = ev["clear"].as_u64().unwrap() as u8;
@@ -943,6 +1000,11 @@ fn riptide_matches_the_oracle() {
             e.note_inbound(t0);
             let sent_look = (e.core.sent.yaw, e.core.sent.pitch);
             e.tick(&mut b, t0);
+            if name == "riptide_rain_minecart" {
+                // A passenger's release answers false and launches nothing
+                // (`TridentItem.releaseUsing`; the seat hides the launch from the packets).
+                assert!(!e.sim.release_succeeded(), "{name} tick {k}: released");
+            }
             let out = std::mem::take(e.outbound());
             // use_item carries the rotation of the tick's movement packet (the wire layer's
             // prepare_play), the rotation the real client sends.
