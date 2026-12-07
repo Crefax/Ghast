@@ -181,10 +181,6 @@ final class Compat {
         return 0;
     }
 
-    /**
-     * Whether each piston case starts with an empty probe. Here false: the committed vectors keep
-     * the first tick record of a case printing the probe as the previous case left it.
-     */
     /** The explosion packet: 26.1 has no play-sound flag (the client always plays it). */
     static net.minecraft.network.protocol.game.ClientboundExplodePacket explodePacket(net.minecraft.world.phys.Vec3 center,
             float radius, net.minecraft.world.phys.Vec3 knockback, net.minecraft.core.particles.ParticleOptions particle,
@@ -193,8 +189,9 @@ final class Compat {
                 java.util.Optional.of(knockback), particle, sound, net.minecraft.util.random.WeightedList.of());
     }
 
+    /** Each piston case starts with an empty probe (no record shows the previous case's last tick). */
     static boolean freshProbePerCase() {
-        return false;
+        return true;
     }
 
     /** Every dump tool works on this version. */

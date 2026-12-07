@@ -75,6 +75,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `LAB_PROPS="server-port=N"`; sub-version servers already took it).
 - Oracle: `oracle/run.sh ... --out PATH` takes a relative `PATH` from the caller's directory
   (it was resolved in `oracle/`, where the JVM runs).
+- Oracle: the 26.1 and 26.2 piston goldens start every case with an empty probe, as 26.3 does.
+  The first tick of 57 cases printed the previous case's last probe (`entities_mid`,
+  `player_section`, `query`); nothing else changed and the replays did not read it.
 - `ghast-world` without a version feature no longer warns about an unused `ghast-data`
   dependency (it is now enabled by the version features).
 - ghast-viewer: a 26.x recording started before the bot joined replays with its game named in
