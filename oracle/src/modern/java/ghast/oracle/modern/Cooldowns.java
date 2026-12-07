@@ -133,6 +133,22 @@ final class Cooldowns {
                 .run(33, USE, A_N, null).idle(3, A_N).sc);
         out.addAll(instrumentCases());
         out.addAll(releaseCases());
+        out.addAll(placeCases());
+        out.addAll(quickChargeCases());
+        return out;
+    }
+
+    /**
+     * Block items whose block would overlap an entity ({@code BlockItem.canPlace}:
+     * {@code Level.isUnobstructed} fails, nothing is placed): the floor under the player's own feet,
+     * then a cell the zombie stands in, each followed by a free cell (placed).
+     */
+    private static List<Scenario> placeCases() {
+        List<Scenario> out = new ArrayList<>();
+        out.add(base("cd_block_item_into_player", stack("stone", 32), null).idle(1, HeldDig.FLOOR)
+                .run(6, USE, HeldDig.FLOOR, null).idle(2, HeldDig.FLOOR).run(6, USE, A_N, null).idle(2, A_N).sc);
+        out.add(base("cd_block_item_into_mob", stack("stone", 32), null).zombie().idle(1, HeldDig.B_E)
+                .run(6, USE, HeldDig.B_E, null).idle(2, HeldDig.B_E).run(6, USE, A_N, null).idle(2, A_N).sc);
         return out;
     }
 
@@ -251,6 +267,31 @@ final class Cooldowns {
         // A trident without riptide: the client's release answers false.
         out.add(base("cd_trident_release", cooling("trident", 1, 1.0F, null), null).idle(1, SKY).run(12, USE, SKY, null)
                 .idle(2, SKY).run(12, USE, SKY, null).idle(2, SKY).sc);
+        return out;
+    }
+
+    /**
+     * Quick Charge I-III ({@code CrossbowItem.getChargeDuration}: 1.25 s less 0.25 s a level, 20, 15
+     * and 10 ticks): a crossbow charged by the server mid-draw, released after one tick less than the
+     * charge, as many and one more (the release-started {@code use_cooldown}).
+     */
+    private static List<Scenario> quickChargeCases() {
+        List<Scenario> out = new ArrayList<>();
+        for (int lvl = 1; lvl <= 3; lvl++) {
+            int dur = 25 - 5 * lvl;
+            ItemStack qc = cooling("crossbow", 1, 1.0F, null);
+            qc.enchant(Harness.registries.lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT)
+                    .getOrThrow(net.minecraft.world.item.enchantment.Enchantments.QUICK_CHARGE), lvl);
+            ItemStack qcCharged = qc.copy();
+            qcCharged.set(DataComponents.CHARGED_PROJECTILES,
+                    net.minecraft.world.item.component.ChargedProjectiles.ofNonEmpty(List.of(stack("arrow", 1))));
+            HeldDig.Case q = base("cd_crossbow_quick_charge_" + lvl, qc, null).menuSlot(37, stack("arrow", 16)).idle(1, SKY);
+            for (int held = dur - 1; held <= dur + 1; held++) {
+                q.run(2, USE, SKY, null).menuSlot(36, qcCharged.copy()).run(held - 2, USE, SKY, null).idle(2, SKY)
+                        .menuSlot(36, qc.copy()).idle(21, SKY);
+            }
+            out.add(q.sc);
+        }
         return out;
     }
 

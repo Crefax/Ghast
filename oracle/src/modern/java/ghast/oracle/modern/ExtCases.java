@@ -459,6 +459,14 @@ final class ExtCases {
         addEvent(glide, 13, new Ext.LivingFlags(4, 0));
         addEvent(glide, 33, new Ext.LivingFlags(0, 4));
         l.add(glide);
+        // A passenger: TridentItem.use starts (rain), releaseUsing does nothing (26.x checks
+        // isPassenger; 1.16.5 has no such check).
+        Scenario cart = with(trident(flat("riptide_rain_minecart"), 2), sp(100, "minecart", 0.5, 64, 0.5))
+                .desc("in the rain riding a minecart: the use starts, the release launches nothing").spawn(0.5, 64, 0.5, 45, -20);
+        Ext.setup(cart).raining = true;
+        cart.run(3, 0).run(12, USE).run(15, 0);
+        addEvent(cart, 0, new Ext.Ride(100, new int[] {Harness.PLAYER_ENTITY_ID}));
+        l.add(cart);
         return l;
     }
 

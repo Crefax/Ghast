@@ -240,8 +240,10 @@ final class HeldDig {
         {0.5, 67.0, 1.5}, // C down
         null, // the sky
         {0.5, 65.2, 1.75}, // the zombie's front (spawned by the entity cases)
+        {0.5, 64.0, 0.5}, // the floor's top under the player (straight down)
+        {0.0, 65.5, 2.05}, // B east, past the zombie's side (a block there would overlap the zombie)
     };
-    static final int A_N = 0, A_W = 1, B_N = 2, C_D = 3, SKY = 4, MOB = 5;
+    static final int A_N = 0, A_W = 1, B_N = 2, C_D = 3, SKY = 4, MOB = 5, FLOOR = 6, B_E = 7;
     private static final int[] A = {1, 65, 2}, B = {-1, 65, 2}, C = {0, 67, 1};
     private static final double EYE = 64.0 + 1.62;
 

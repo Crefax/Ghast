@@ -1462,12 +1462,13 @@ jump presses, pitch changes, flag events, rockets and chest swaps. Quirks seen i
   runs client-side); the elytra fuzz removes big dripleaf from its terrain because the physics
   does not model that block change.
 
-**`riptide`** (12 cases + 100 fuzz): a trident with riptide I-III in the hand (`setup.ext.hand`
+**`riptide`** (12 cases + 100 fuzz; 26.x): a trident with riptide I-III in the hand (`setup.ext.hand`
 `trident`, `riptide`), the use key held 6-12 ticks and released (`block_dig`
 `release_use_item`): in water, too short, on dry land (the use itself fails), in the rain on open
 ground (`setup.ext.raining`: the server's start-raining and rain-level game events) and under a
 roof, into a wall, straight up and back into the pool, the spin pose under a ceiling, riptide
-then gliding. Event `{"type":"living_flags","set","clear"}`: `set_entity_data` of the player's
+then gliding, and in the rain on a minecart (`setup.ext.entities`, event `ride`: the use starts,
+the release launches nothing — `TridentItem.releaseUsing` refuses a passenger). Event `{"type":"living_flags","set","clear"}`: `set_entity_data` of the player's
 living entity flags (index 8) — the client's byte with the item use bits (1, 2) as the server
 sees them (a server that cleared bit 1 would stop the client's use), then the masks (4: spin
 attack). Fuzz (`ExtCases.riptideFuzz`, cases `…_x_rt`): the `withExtras` case, often a pool at
@@ -2305,8 +2306,8 @@ ahead, then its north face clicked: the block would go into the player, refused 
 keys and `wire` events; the stacks are `container_set_slot` events with their components), with
 two more fields per tick record: `cooldowns` — the player's `ItemCooldowns` after the tick,
 `[[group, ticks left, duration], ...]` sorted by group (`endTime − tickCount`, `endTime −
-startTime`) — and `hands` — `[main, off]`, each `[item id, count]` or `null`. Cases (24 on 26.1 /
-26.2, 25 on 26.3):
+startTime`) — and `hands` — `[main, off]`, each `[item id, count]` or `null`. Cases (29 on 26.1 /
+26.2, 30 on 26.3):
 
 - the client's `use_cooldown` after an instant use: held ender pearls, the server's pearl echo,
   snowballs in the off hand, pearls clicked on a block, wind charges, a custom group two items
@@ -2324,7 +2325,14 @@ startTime`) — and `hands` — `[main, off]`, each `[item id, count]` or `null`
   answers true on the client): a bow drawn 1 – 4 ticks with arrows in the hotbar (3 is the first
   that counts), a bow without arrows in survival and in creative, a spyglass (always), a crossbow
   released uncharged and charged by a server slot update mid-draw (before and after its 25-tick
-  charge), a trident without riptide (never: its throw is the server's).
+  charge), a trident without riptide (never: its throw is the server's);
+- Quick Charge I – III crossbows (`CrossbowItem.getChargeDuration`: 20, 15, 10 ticks), each
+  charged by a server slot update mid-draw and released one tick before, at and one tick after
+  its charge;
+- block items whose block would overlap an entity (`BlockItem.canPlace` → `Level.isUnobstructed`:
+  `FAIL`, the packet without a swing): stone on the floor under the player's feet (looking
+  straight down) and on a cell the zombie stands in (`HeldDig` aims `FLOOR`, `B_E`), each then
+  placed on a free cell.
 
 Replayed through the engine by `crates/ghast-client/src/engine/tests/combat_legacy.rs`
 (1.12.2 / 1.16.5) and `modern_dig.rs` (`cooldowns_match_the_oracle`, which also compares the
