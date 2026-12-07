@@ -716,13 +716,25 @@ impl std::fmt::Debug for Sim16 {
 
 impl Sim16 {
     /// Test hook: the chunk store.
-    #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
     pub(crate) fn test_world(&self) -> &ghast_world::v1_16_5::World {
         &self.world
     }
 
     /// Test hook: sets one block.
-    #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
     pub(crate) fn test_set_block(
         &mut self,
         x: i32,

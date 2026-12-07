@@ -164,7 +164,13 @@ fn java_array_hash(b: &[u8]) -> i32 {
 
 impl Wire {
     /// Test hook: the look of the last movement packet.
-    #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
     pub(crate) fn set_last_look(&mut self, yaw: f32, pitch: f32) {
         self.last_look = (yaw, pitch);
     }

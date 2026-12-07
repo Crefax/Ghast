@@ -494,8 +494,13 @@ impl Core {
 
     /// Test hook: the level counts as loaded (1.21.4+; no effect without the gate). Its
     /// callers (`tests/cooldowns.rs`, `tests/sleep.rs`, the modern replays) all need the three
-    /// legacy versions.
-    #[cfg(all(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+    /// legacy versions and 26.1.
+    #[cfg(all(
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
     pub(crate) fn test_set_loaded(&mut self) {
         if self.level != LevelGate::Off {
             self.level = LevelGate::Loaded;
@@ -816,13 +821,25 @@ mod tests_screens;
 mod tests_sleep;
 
 /// The legacy non-living entity physics goldens through the sim (`tests/nonliving_legacy.rs`).
-#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
 #[path = "tests/nonliving_legacy.rs"]
 mod tests_nonliving_legacy;
 
 /// The legacy goldens of the entity types with their own box through the sim
 /// (`tests/boxes_legacy.rs`).
-#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
 #[path = "tests/boxes_legacy.rs"]
 mod tests_boxes_legacy;
 
@@ -863,32 +880,68 @@ mod tests_hands;
 mod tests_combat_legacy;
 
 /// The legacy creative mode actions through the engine (`tests/creative.rs`).
-#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
 #[path = "tests/creative.rs"]
 mod tests_creative;
 
 /// The 1.8.9 piston goldens through the engine (`tests/pistons_1_8.rs`).
-#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
 #[path = "tests/pistons_1_8.rs"]
 mod tests_pistons_1_8;
 
 /// Mount screen rules read off the tracked entity (`tests/mounts.rs`).
-#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
 #[path = "tests/mounts.rs"]
 mod tests_mounts;
 
 /// Item cooldowns through the engine (`tests/cooldowns.rs`).
-#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
 #[path = "tests/cooldowns.rs"]
 mod tests_cooldowns;
 
 /// The world's time on the legacy versions (`tests/time.rs`).
-#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
 #[path = "tests/time.rs"]
 mod tests_time;
 
 /// The legacy special menus through the open-window path (`tests/menus.rs`).
-#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
 #[path = "tests/menus.rs"]
 mod tests_menus;
 

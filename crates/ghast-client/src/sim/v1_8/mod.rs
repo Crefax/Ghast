@@ -232,7 +232,7 @@ impl Sim18 {
     }
 
     /// Test hook: sets one block.
-    #[cfg(all(test, feature = "v1_12_2", feature = "v1_16_5"))]
+    #[cfg(all(test, feature = "v1_12_2", feature = "v1_16_5", feature = "v26_1"))]
     pub(crate) fn test_set_block(
         &mut self,
         x: i32,

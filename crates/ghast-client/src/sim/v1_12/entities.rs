@@ -847,7 +847,13 @@ impl Sim12 {
     }
 
     /// Test hook: sets one block.
-    #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
     pub(crate) fn test_set_block(
         &mut self,
         x: i32,
@@ -879,7 +885,13 @@ impl Sim12 {
     }
 
     /// Test hook: the client position and box of a tracked entity that pushes or collides.
-    #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
     pub(crate) fn test_near_box(&self, id: i32) -> Option<([f64; 3], ghast_physics::math::Aabb)> {
         let n = self.near.as_deref()?;
         let &k = n.index.get(&id)?;
@@ -888,7 +900,13 @@ impl Sim12 {
     }
 
     /// Test hook: the chunk store.
-    #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
     pub(crate) fn test_world(&self) -> &ghast_world::v1_12::World {
         &self.world
     }
