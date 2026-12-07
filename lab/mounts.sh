@@ -21,7 +21,8 @@
 #   RIDE_EXTRA="--stick-first --record /tmp/pig.rec" ./mounts.sh 26.1 pig   (more example options)
 #   NUDGE=0.25 ./mounts.sh 1.16 horse   (a mount that moves while the bot comes: its Motion set to
 #             +-NUDGE blocks/tick along x by console every NUDGE_EVERY s (0.15), back and forth,
-#             until the bot is on)
+#             until the bot is on; a mount more than NUDGE_RADIUS blocks (2) from its summon point
+#             is teleported back first, so the random walk cannot carry it out of reach)
 # Starts the lab if it is not running and stops it again in that case. Needs:
 #   cargo build -p ghast --release --features ext --example ride
 set -uo pipefail
@@ -40,7 +41,9 @@ case "$FAMILY" in
         boat() { echo "summon Boat $1"; }
         water="minecraft:water 0"; slab="minecraft:stone_slab 0"; stick=carrot_on_a_stick
         give() { echo "give $BOT minecraft:$1 1"; }
-        nudge() { echo "entitydata @e[type=$([ "$1" = horse ] && echo EntityHorse || echo Pig)] {Motion:[$2,0.0,0.0]}"; }
+        etype() { case $1 in horse) echo EntityHorse ;; boat) echo Boat ;; *) echo Pig ;; esac; }
+        nudge() { echo "entitydata @e[type=$(etype "$1")] {Motion:[$2,0.0,0.0]}"; }
+        recall() { echo "tp @e[type=$(etype "$1"),$(old_near "$2")] $2"; }
         players=world/playerdata ;;
   1.12) all="horse step pig boat regress"; others='@e[type=!player]'; fix=0x29
         horse() { echo "summon minecraft:horse $1 {Tame:1b,SaddleItem:{id:\"minecraft:saddle\",Count:1b}}"; }
@@ -49,6 +52,7 @@ case "$FAMILY" in
         water="minecraft:water 0"; slab="minecraft:stone_slab 0"
         give() { echo "give $BOT minecraft:$1 1"; }
         nudge() { echo "entitydata @e[type=$1] {Motion:[${2}d,0.0d,0.0d]}"; }
+        recall() { echo "tp @e[type=$1,$(old_near "$2")] $2"; }
         players=world/playerdata ;;
   1.16) all="horse step pig strider boat regress"; others='@e[type=!player]'; fix=0x2b
         horse() { echo "summon minecraft:horse $1 {Tame:1b,SaddleItem:{id:\"minecraft:saddle\",Count:1b}}"; }
@@ -59,6 +63,7 @@ case "$FAMILY" in
         give() { echo "give $BOT minecraft:$1 1"; }
         fire() { echo "effect give $BOT minecraft:fire_resistance 1000 0 true"; }
         nudge() { echo "data merge entity @e[type=$1,limit=1] {Motion:[${2}d,0.0d,0.0d]}"; }
+        recall() { echo "tp @e[type=$1,$(new_near "$2")] $2"; }
         players=world/playerdata ;;
   26.*) all="horse step pig strider camel ghast nautilus boat regress"; others='@e[type=!player]'
         fix=0x39; [ "$VER" = 26.3 ] && fix=0x3a
@@ -77,8 +82,15 @@ case "$FAMILY" in
         give() { echo "give $BOT minecraft:$1 1"; }
         fire() { echo "effect give $BOT minecraft:fire_resistance 1000 0 true"; }
         nudge() { echo "data merge entity @e[type=$1,limit=1] {Motion:[${2}d,0.0d,0.0d]}"; }
+        recall() { echo "tp @e[type=$1,$(new_near "$2")] $2"; }
         players=world/players/data ;;
 esac
+# NUDGE guard: the selector part "farther than NUDGE_RADIUS blocks from <x y z>" (1.8 - 1.12:
+# integer selector coordinates and rm=; 1.13+: distance=R..).
+old_near() { local x y z; read -r x y z <<<"$1"
+  printf 'x=%d,y=%d,z=%d,rm=%s' "$(floor "$x")" "$(floor "$y")" "$(floor "$z")" "${NUDGE_RADIUS:-2}"; }
+new_near() { local x y z; read -r x y z <<<"$1"; printf 'x=%s,y=%s,z=%s,distance=%s..' "$x" "$y" "$z" "${NUDGE_RADIUS:-2}"; }
+floor() { awk -v v="$1" 'BEGIN { f = int(v); if (f > v) f--; print f }'; }
 scenes=${*:-$all}
 started=0
 # Spigot 1.8 - 1.16.5 remove every animal (horses, pigs, striders) at once with
@@ -101,6 +113,7 @@ for scene in $scenes; do
   # The bot joins at the spawn, not where the last scene left it.
   rm -f "$DIR/$players/$(offline_uuid "$BOT")".dat*
   at="-4.5 4 -3.5"; stand="-4.5 4 -0.5"; setup=(); extra=(); late=(); args=(); opens=()
+  home=$at # where the mount is summoned (the NUDGE guard pulls it back there)
   case $scene in
     horse) setup=("$(horse "$at")"); args=(--mount horse --jump 0.7) ;;
     step)  setup=("$(horse "$at")" "fill -8 4 -6 -1 4 -6 $slab" "fill -8 4 -9 -1 4 -9 minecraft:stone")
@@ -123,7 +136,7 @@ for scene in $scenes; do
            setup=("fill -15 1 -15 -1 3 -3 $water")
            for w in "${walls[@]}"; do setup+=("fill $w minecraft:glass"); opens+=("fill $w $water"); done
            # Inside the walls one block deep, so it stays in reach.
-           setup+=("fill -6 1 -6 -3 2 -3 minecraft:dirt" "$(nautilus "-4.5 3 -3.5")")
+           home="-4.5 3 -3.5"; setup+=("fill -6 1 -6 -3 2 -3 minecraft:dirt" "$(nautilus "$home")")
            args=(--mount nautilus --course swim --jump 1) ;;
     boat)  stand="-4.5 4 -1.5"; setup=("fill -15 2 -15 -1 3 -3 $water" "$(boat "-4.5 4 -3.5")")
            # 1.8: a boat that hits the bank faster than 0.2 breaks (vanilla), and it coasts far:
@@ -139,8 +152,13 @@ for scene in $scenes; do
     for c in "${extra[@]}"; do q "$c"; done
     for c in "${late[@]}"; do q "$c"; done
     if [ -n "${NUDGE:-}" ] && [ ${#args[@]} -gt 1 ] && [ "${args[0]}" = --mount ]; then
+      # Console latency makes the +/- pushes uneven, so the mount random-walks: the guard
+      # teleports it back to its summon point whenever it is more than NUDGE_RADIUS blocks off
+      # (it once drifted out of the bot's search range before the bot looked). CMD_WAIT=0: the
+      # output is not read, and the default 0.7 s wait would stretch NUDGE_EVERY to ~0.9 s.
       ( sign=; for _ in $(seq 1 400); do grep -aq 'boarded\|FAIL' "$log" 2>/dev/null && break
-          q "$(nudge "${args[1]}" "$sign$NUDGE")"; if [ -z "$sign" ]; then sign=-; else sign=; fi
+          CMD_WAIT=0 q "$(recall "${args[1]}" "$home")" "$(nudge "${args[1]}" "$sign$NUDGE")"
+          if [ -z "$sign" ]; then sign=-; else sign=; fi
           sleep "${NUDGE_EVERY:-0.15}"; done ) &
     fi
     if [ ${#opens[@]} -gt 0 ]; then

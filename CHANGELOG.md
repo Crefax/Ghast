@@ -61,6 +61,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   world (`FallingBlockEntity.tick`); before, the block stayed until the server's block change.
   The engine replay compares the client world's cells (384 per version, 0 diffs; failed at
   tick 1 before).
+- `lab/mounts.sh` `NUDGE` could push the mount out of the bot's reach before it looked (1 of 10
+  runs): the uneven console timing made the back-and-forth pushes a random walk. A mount more
+  than `NUDGE_RADIUS` blocks (2) from its summon point is now teleported back before each push,
+  and the pushes really come every `NUDGE_EVERY` s (the console's 0.7 s output wait made them
+  about 0.9 s). Lab: 1.8.9 horse and 26.1 camel `NUDGE=0.25` boarded and passed (the 1.8.9
+  run's one flag is Grim case (8) at the dismount); the guard fired once in the 26.1 run.
 
 ## 0.5.9 — 2026-12-07
 
