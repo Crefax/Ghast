@@ -95,6 +95,13 @@ fn minecarts_1_8_9() {
     check("minecarts.jsonl.gz");
 }
 
+/// Walking next to a boat the player does not ride: its box is solid for the move, the step-up,
+/// the sneak edge guard and the water jump-out test; a minecart is walked through.
+#[test]
+fn boat_solids_1_8_9() {
+    check("boat_solids.jsonl.gz");
+}
+
 /// Riding a horse (every kind) or a pig the server moves: the living interpolation, a saddled
 /// horse turning with its rider, body yaw, rearing and the seat it moves, the jump bar and its
 /// riding-jump action, the server's moves, looks, head yaw, entity data and dismounts (hand

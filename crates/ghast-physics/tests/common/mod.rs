@@ -857,6 +857,11 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                         return Ok((t - 1) as usize);
                     }
                 }
+                // A boat the player does not ride is solid for it (the case never moves it:
+                // its spawn box, checked against the record below).
+                Some(bt) => {
+                    v1_8::tick_in(&mut p, &ti, &world, &options, &[bt.bb], &mut out);
+                }
                 _ => v1_8::tick_with(&mut p, &ti, &world, &options, &mut out),
             }
         }
@@ -961,6 +966,26 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                 "lerp_steps": want["lerp_steps"],
             });
             if let Some(d) = diff("vehicle", &want, &got) {
+                return Err(mm(t, d));
+            }
+        }
+        if let (Some(want), Some(bt), false, None) = (rec.get("vehicle"), &boat, riding, &watch)
+            && !case.ticks.iter().any(|r| {
+                r["input"]["events"]
+                    .as_array()
+                    .is_some_and(|e| e.iter().any(|e| e["type"] == "ride"))
+            })
+        {
+            // The boat beside the walking player stays where it spawned.
+            let bb = json!([
+                jf64(bt.bb.min_x),
+                jf64(bt.bb.min_y),
+                jf64(bt.bb.min_z),
+                jf64(bt.bb.max_x),
+                jf64(bt.bb.max_y),
+                jf64(bt.bb.max_z)
+            ]);
+            if let Some(d) = diff("vehicle.bb", &want["bb"], &bb) {
                 return Err(mm(t, d));
             }
         }

@@ -419,6 +419,19 @@ pub(super) fn tick_with_moving<W: BlockView<State = BlockState>>(
     tick_in_mode(p, input, world, options, Moving(pistons), out);
 }
 
+/// [`tick_with`] next to entities that are solid for the player: their boxes join every
+/// collision query (`World.doesBoxCollide` adds them after the block boxes).
+pub(super) fn tick_with_solids<W: BlockView<State = BlockState>>(
+    p: &mut PlayerState,
+    input: &TickInput,
+    world: &W,
+    options: &Options,
+    solids: &[Aabb],
+    out: &mut Packets,
+) {
+    tick_in_mode(p, input, world, options, Solids(solids), out);
+}
+
 /// A moving block pushes the player (`Entity.move` by the push distance, in the world as it is
 /// in the block-entity loop).
 pub(super) fn push_move<W: BlockView<State = BlockState>>(
@@ -723,6 +736,18 @@ impl Mode for Walking {
     #[inline(always)]
     fn entities(&self) -> &[Aabb] {
         &[]
+    }
+}
+
+/// The walking tick next to solid entities ([`tick_with_solids`]).
+struct Solids<'a>(&'a [Aabb]);
+
+impl Mode for Solids<'_> {
+    const RIDE: bool = false;
+    const SOLIDS: bool = true;
+    #[inline(always)]
+    fn entities(&self) -> &[Aabb] {
+        self.0
     }
 }
 

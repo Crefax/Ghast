@@ -12,6 +12,7 @@ mod blocks;
 mod boat;
 mod body;
 pub mod drop;
+mod entity;
 mod fluid;
 pub mod launch;
 mod minecart;
@@ -27,6 +28,7 @@ pub use blocks::HistoryShapes;
 pub use boat::{
     BOAT_HEIGHT, BOAT_WIDTH, Boat, JavaTrig, StdTrig, boat_item_fits, tick_boat, tick_boat_with,
 };
+pub use entity::tick_in;
 pub use minecart::{MINECART_HEIGHT, MINECART_WIDTH, Minecart, tick_minecart};
 pub use mount::{
     HORSE_HEIGHT, HORSE_REARING, HORSE_SADDLED, HORSE_WIDTH, JumpBar, Mount, MountKind, PIG_HEIGHT,
