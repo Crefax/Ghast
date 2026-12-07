@@ -57,6 +57,11 @@ pub(super) trait Fixture {
         let _ = (s, x, y, z);
         unimplemented!("no `cells` in this version's dump")
     }
+    /// A golden `fills` entry of sand (for [`Fixture::set_block`]).
+    fn sand_fill() -> Value;
+    /// The spawn packet of a falling sand with entity id 51 at (3.5, 64, 3.5), moving up by
+    /// 1.2 blocks per tick.
+    fn falling_sand_up() -> RawPacket;
 }
 
 /// The cells of a golden's `cells` lines, by version and case name (oracle
@@ -127,6 +132,23 @@ impl Fixture for V18 {
     }
     fn block_id(s: &Self::S, x: i32, y: i32, z: i32) -> u64 {
         u64::from(s.test_block_id(x, y, z))
+    }
+    fn sand_fill() -> Value {
+        serde_json::json!([0, 0, 0, 0, 0, 0, 12, 0])
+    }
+    fn falling_sand_up() -> RawPacket {
+        // id, object type 70, fixed-point x y z, pitch yaw, data (block id 12 | meta << 12),
+        // then the motion (data is not 0).
+        let mut b = Body::default().varint(51).bytes(&[70]);
+        for v in [3.5f64, 64.0, 3.5] {
+            b = b.bytes(&((v * 32.0) as i32).to_be_bytes());
+        }
+        b.bytes(&[0, 0])
+            .bytes(&12i32.to_be_bytes())
+            .bytes(&[0, 0])
+            .bytes(&9600i16.to_be_bytes())
+            .bytes(&[0, 0])
+            .raw(ghast_protocol::v1_8::play::clientbound::id::SPAWN_ENTITY)
     }
     fn packet_id(name: &str) -> i32 {
         use ghast_protocol::v1_8::play::clientbound::id;
@@ -204,6 +226,22 @@ impl Fixture for V112 {
     }
     fn block_id(s: &Self::S, x: i32, y: i32, z: i32) -> u64 {
         u64::from(s.test_block_id(x, y, z))
+    }
+    fn sand_fill() -> Value {
+        serde_json::json!([0, 0, 0, 0, 0, 0, 12, 0])
+    }
+    fn falling_sand_up() -> RawPacket {
+        // id, uuid, object type 70, x y z, pitch yaw, data (block id 12 | meta << 12), motion.
+        let mut b = Body::default().varint(51).bytes(&[5; 16]).bytes(&[70]);
+        for v in [3.5f64, 64.0, 3.5] {
+            b = b.bytes(&v.to_be_bytes());
+        }
+        b.bytes(&[0, 0])
+            .bytes(&12i32.to_be_bytes())
+            .bytes(&[0, 0])
+            .bytes(&9600i16.to_be_bytes())
+            .bytes(&[0, 0])
+            .raw(ghast_protocol::v1_12_2::play::clientbound::id::SPAWN_ENTITY)
     }
     fn packet_id(name: &str) -> i32 {
         use ghast_protocol::v1_12_2::play::clientbound::id;
@@ -341,6 +379,59 @@ fn reused_id_drops_the_old_state<F: Fixture>() {
     assert_eq!(pig.position(), [10.5, 70.0, 10.5]);
 }
 
+/// `FallingBlockEntity.tick`: the first client tick on its own block clears that cell in the
+/// client world, and from then on the entity reads the world as it is. A block the server puts
+/// back into the cell is solid for it: the sand thrown upwards lands on it (y 65), it does not
+/// fall through the cell onto the floor (y 64).
+fn restored_own_block_is_solid<F: Fixture>() {
+    let mut e = Engine::new(opts(F::GAME), F::sim());
+    e.sim.set_entities(crate::client::entity_config(
+        crate::Interests::ENTITY_TRACKING | crate::Interests::ENTITY_PHYSICS,
+        F::GAME.caps(),
+    ));
+    e.sim.set_entity_physics(true);
+    e.sim.world_packet(&F::chunk(0, 0)).unwrap();
+    let sand = F::sand_fill();
+    F::set_block(&mut e.sim, 3, 64, 3, &sand);
+    let sand_id = F::block_id(&e.sim, 3, 64, 3);
+    e.sim.world_packet(&F::falling_sand_up()).unwrap();
+    // The server's velocity packet after the spawn, as in the oracle's cases.
+    let vel = Body::default()
+        .varint(51)
+        .bytes(&[0, 0])
+        .bytes(&9600i16.to_be_bytes())
+        .bytes(&[0, 0])
+        .raw(F::packet_id("entity_velocity"));
+    e.sim.world_packet(&vel).unwrap();
+    let mut pose = e.core.pose;
+    e.sim.tick_entities(&mut pose);
+    assert_eq!(F::block_id(&e.sim, 3, 64, 3), 0, "the first tick clears the cell");
+    // The server's block update puts the sand back.
+    F::set_block(&mut e.sim, 3, 64, 3, &sand);
+    assert_eq!(F::block_id(&e.sim, 3, 64, 3), sand_id);
+    let mut lowest = f64::MAX;
+    for _ in 0..80 {
+        e.sim.tick_entities(&mut pose);
+        lowest = lowest.min(e.sim.entities().unwrap().get(51).unwrap().position()[1]);
+    }
+    assert_eq!(lowest, 65.0);
+}
+
+#[test]
+fn restored_own_block_is_solid_1_16_5() {
+    restored_own_block_is_solid::<V116>();
+}
+
+#[test]
+fn restored_own_block_is_solid_1_12_2() {
+    restored_own_block_is_solid::<V112>();
+}
+
+#[test]
+fn restored_own_block_is_solid_1_8_9() {
+    restored_own_block_is_solid::<V18>();
+}
+
 #[test]
 fn reused_id_drops_the_old_state_1_16_5() {
     reused_id_drops_the_old_state::<V116>();
@@ -409,6 +500,32 @@ impl Fixture for V116 {
     }
     fn block_id(s: &Self::S, x: i32, y: i32, z: i32) -> u64 {
         u64::from(s.test_block_id(x, y, z))
+    }
+    fn sand_fill() -> Value {
+        let sand = ghast_data::v1_16_5::Block::SAND.default_state().id();
+        serde_json::json!([0, 0, 0, 0, 0, 0, sand])
+    }
+    fn falling_sand_up() -> RawPacket {
+        let ty = ghast_data::v1_16_5::entities()
+            .iter()
+            .find(|e| e.name == "falling_block")
+            .unwrap()
+            .id;
+        let sand = ghast_data::v1_16_5::Block::SAND.default_state().id();
+        // id, uuid, type, x y z, pitch yaw, data (the block state), motion.
+        let mut b = Body::default()
+            .varint(51)
+            .bytes(&[5; 16])
+            .varint(i32::from(ty));
+        for v in [3.5f64, 64.0, 3.5] {
+            b = b.bytes(&v.to_be_bytes());
+        }
+        b.bytes(&[0, 0])
+            .bytes(&i32::from(sand).to_be_bytes())
+            .bytes(&[0, 0])
+            .bytes(&9600i16.to_be_bytes())
+            .bytes(&[0, 0])
+            .raw(ghast_protocol::v1_16_5::play::clientbound::id::SPAWN_ENTITY)
     }
     fn packet_id(name: &str) -> i32 {
         use ghast_protocol::v1_16_5::play::clientbound::id;

@@ -594,6 +594,8 @@ impl Sim12 {
                         && let Some(c) = d.cleared_block()
                     {
                         cleared.push(c);
+                        // Written into the world below: a block put back there is solid.
+                        d.cleared_block_written();
                     }
                     if d.removed() {
                         discards.push(id);

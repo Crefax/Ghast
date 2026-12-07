@@ -89,6 +89,8 @@ pub struct Drop {
     time: i32,
     block: BlockState,
     cleared: Option<[i32; 3]>,
+    /// The caller wrote the cleared cell into its world view ([`Drop::cleared_block_written`]).
+    cleared_written: bool,
     last_hit: Option<ProjectileHit>,
     /// An orb's followed player, its clock (`renderTicks`) and last target search.
     target: Option<OrbPlayer>,
@@ -121,6 +123,7 @@ impl Drop {
             time: 0,
             block: ghast_data::v1_12::Block::SAND.default_state(),
             cleared: None,
+            cleared_written: false,
             last_hit: None,
             target: None,
             clock: 0,
@@ -288,10 +291,19 @@ impl Drop {
         self.time
     }
 
-    /// The falling block cleared its own block at this cell on its first tick.
+    /// The falling block cleared its own block at this cell on its first tick. Until
+    /// [`Drop::cleared_block_written`] the tick reads that cell as air whatever the world view
+    /// holds.
     #[must_use]
     pub fn cleared_block(&self) -> Option<[i32; 3]> {
         self.cleared
+    }
+
+    /// The caller wrote air at [`Drop::cleared_block`] into the world view it ticks with (as
+    /// vanilla's client world holds it from the first tick on): from now on the tick reads that
+    /// world as it is, so a block the server puts back into the cell is solid for the entity.
+    pub fn cleared_block_written(&mut self) {
+        self.cleared_written = true;
     }
 
     /// The block hit of this tick's ray, if any: a falling concrete powder faster than one block
@@ -558,7 +570,7 @@ fn falling<W: BlockView<State = BlockState>>(d: &mut Drop, side: Side, world: &W
     }
     let w = &Cleared {
         w: world,
-        cell: d.cleared,
+        cell: d.cleared.filter(|_| !d.cleared_written),
     };
     if !b.no_gravity {
         b.vel[1] -= f64::from(0.04f32);

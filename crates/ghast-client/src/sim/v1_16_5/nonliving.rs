@@ -518,6 +518,8 @@ impl Sim16 {
                         && let Some(c) = d.cleared_block()
                     {
                         cleared.push((t.client_tick_rank(id).unwrap_or(u32::MAX), c));
+                        // Written into the world below: a block put back there is solid.
+                        d.cleared_block_written();
                     }
                     if d.removed() {
                         discards.push(id);
