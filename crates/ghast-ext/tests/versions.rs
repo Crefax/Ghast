@@ -400,6 +400,250 @@ async fn fishing_cast_and_reel<P: Proto>() {
     assert_eq!(log.uses, 2);
 }
 
+fn is_chat(name: &str) -> bool {
+    matches!(name, "chat" | "chat_message" | "chat_command")
+}
+
+/// The serverbound packets after the chat line `mark` up to the next chat line (the tests
+/// send `/mark ...` commands to cut the packet log into steps).
+fn after_mark(log: &fake::Log, mark: &str) -> Vec<&'static str> {
+    let k = log
+        .chats
+        .iter()
+        .position(|c| c == mark)
+        .unwrap_or_else(|| panic!("no {mark} in {:?}", log.chats));
+    let mut chats = log
+        .packets
+        .iter()
+        .enumerate()
+        .filter(|(_, n)| is_chat(n))
+        .map(|(i, _)| i);
+    let start = chats.nth(k).expect("the mark's packet") + 1;
+    let end = chats.next().unwrap_or(log.packets.len());
+    log.packets[start..end].to_vec()
+}
+
+/// Arm swings (`arm_animation`; 26.3 calls it `punch`).
+fn swings(packets: &[&str]) -> usize {
+    packets
+        .iter()
+        .filter(|n| matches!(**n, "arm_animation" | "punch"))
+        .count()
+}
+
+/// Fire-and-forget hands: `select_slot`, `swing`, `left_click` (a miss into the sky),
+/// `activate_block` and an item use with `activate_item` / `deactivate_item`.
+async fn hands<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.select_slot(4);
+        bot.next_tick().await;
+        assert_eq!(bot.held_slot(), 4);
+        bot.chat("/mark swing");
+        bot.swing();
+        bot.wait_ticks(2).await;
+        bot.chat("/mark block");
+        bot.activate_block(BlockPos::new(8, 64, 10)).await?;
+        bot.wait_ticks(2).await;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/mark left");
+        bot.left_click();
+        bot.wait_ticks(2).await;
+        bot.select_slot(0);
+        bot.next_tick().await;
+        bot.chat("/mark use");
+        bot.activate_item();
+        bot.next_tick().await;
+        bot.deactivate_item();
+        bot.wait_ticks(2).await;
+        let buttons = bot.with(|ctx| ctx.buttons()).await?;
+        assert_eq!(buttons, ghast_client::Buttons::default());
+        bot.chat("/mark end");
+        Ok(())
+    });
+    let setup = Setup::flat()
+        .block([8, 64, 10], "dirt")
+        .item(36, "fishing_rod", 1);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.held, vec![4, 0]);
+    let swing = after_mark(&log, "/mark swing");
+    assert_eq!(swings(&swing), 1, "{swing:?}");
+    let block = after_mark(&log, "/mark block");
+    assert!(
+        log.places
+            .iter()
+            .any(|(p, _)| *p == BlockPos::new(8, 64, 10)),
+        "{:?} {block:?}",
+        log.places
+    );
+    let left = after_mark(&log, "/mark left");
+    assert_eq!(swings(&left), 1, "{left:?}");
+    assert!(log.digs.is_empty(), "{:?}", log.digs);
+    let used = after_mark(&log, "/mark use");
+    assert_eq!(log.uses, 1, "{used:?}");
+}
+
+/// Window helpers one click at a time: `click` (no screen, then a pickup and its put-back in
+/// the inventory screen), `swap_to_hotbar`, `drop_slot`, then `equip_for_block` brings the
+/// pickaxe from the main inventory and `dig_with` digs with what is held.
+async fn inventory_clicks_and_tools<P: Proto>() {
+    use ghast_client::inventory::{Click, ClickError};
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        let pickup = Click::Pickup {
+            slot: 40,
+            right: false,
+        };
+        assert_eq!(
+            bot.click(pickup).await,
+            Err(Error::Click(ClickError::NoScreen))
+        );
+        bot.with(|ctx| ctx.open_inventory()).await?.expect("screen");
+        bot.next_tick().await;
+        bot.click(pickup).await?;
+        bot.click(pickup).await?;
+        bot.close_window().await?;
+        assert_eq!(bot.count("bread").await?, 5);
+        // dirt: main index 9 -> hotbar 1, then one of it dropped
+        bot.swap_to_hotbar(9, 1).await?;
+        let h1 = bot
+            .with(|ctx| ctx.inventory().hotbar(1).map(|s| s.count()))
+            .await?;
+        assert_eq!(h1, Some(64));
+        bot.drop_slot(1, false).await?;
+        assert_eq!(bot.count("dirt").await?, 63);
+        let pos = BlockPos::new(8, 64, 10);
+        assert_eq!(bot.equip_for_block(pos).await?, 0);
+        let held = bot.held_item().await?.expect("held");
+        assert_eq!(
+            ghast_ext::item_name(bot.version(), held.id()),
+            "diamond_pickaxe"
+        );
+        let opts = ghast_ext::DigOptions::default()
+            .best_tool(false)
+            .face(Face::Up);
+        bot.dig_with(pos, opts).await?;
+        assert!(bot.block_at(pos).await?.expect("loaded").is_air());
+        // the pickaxe is already held: nothing to bring
+        assert_eq!(bot.equip_for_block(BlockPos::new(9, 63, 10)).await?, 0);
+        Ok(())
+    });
+    let setup = Setup::flat()
+        .block([8, 64, 10], "stone")
+        .item(9, "dirt", 64)
+        .item(20, "diamond_pickaxe", 1)
+        .item(40, "bread", 5);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(
+        log.clicks,
+        vec![
+            (0, 40, 0, 0),
+            (0, 40, 0, 0),
+            (0, 9, 1, 2),
+            (0, 37, 0, 4),
+            (0, 20, 0, 2)
+        ]
+    );
+    let pos = BlockPos::new(8, 64, 10);
+    assert_eq!(log.digs.first(), Some(&(0, pos)));
+    assert_eq!(log.blocks[&[8, 64, 10]], "air");
+}
+
+/// `nearest_entity`, `player` (no other player here: `None`) and `predict_throw`.
+async fn entities_and_throws<P: Proto>() {
+    use ghast_client::throw::Throw;
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        let z = bot.nearest_entity(|_| true, 16.0).await?.expect("zombie");
+        assert_eq!(z.id, 77);
+        // (1.8 names are minecraft-data's: "Pig")
+        let pig = bot
+            .nearest_entity(|e| e.name.eq_ignore_ascii_case("pig"), 16.0)
+            .await?;
+        assert_eq!(pig.map(|e| e.id), Some(78));
+        assert_eq!(bot.nearest_entity(|_| true, 1.0).await?, None);
+        assert_eq!(bot.player("Helper").await?, None);
+        assert_eq!(bot.player("Nobody").await?, None);
+        // looking down at the floor: a snowball lands on top of the stone at y 63
+        bot.look(0.0, 60.0).await?;
+        let p = bot
+            .predict_throw(Throw::Snowball, 100)
+            .await?
+            .expect("snowballs exist everywhere");
+        let hit = p.hit.expect("a hit");
+        assert_eq!((hit.block.y, hit.face), (63, Face::Up), "{hit:?}");
+        assert!(hit.block.z > 8, "{hit:?}");
+        assert!(
+            bot.predict_throw(Throw::Bow { ticks_held: 0 }, 100)
+                .await?
+                .is_none(),
+            "an undrawn bow shoots nothing"
+        );
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let setup = Setup::flat().mob(77, "zombie", [8.5, 64.0, 10.5], 10).mob(
+        78,
+        "pig",
+        [12.5, 64.0, 8.5],
+        10,
+    );
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
+/// Death: `respawn` asks once the health is 0, the server's respawn makes the player alive
+/// again; `disconnect` ends the session with its reason.
+async fn respawn_and_disconnect<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.respawn(); // alive: nothing is sent
+        bot.chat("/die");
+        bot.timeout(40, bot.wait_until(|ctx| ctx.is_dead()))
+            .await??;
+        assert!(bot.is_dead());
+        bot.respawn();
+        bot.timeout(40, bot.wait_until(|ctx| !ctx.is_dead()))
+            .await??;
+        bot.timeout(40, bot.wait_until(|ctx| ctx.health().health > 0.0))
+            .await??;
+        bot.disconnect("bye");
+        bot.next_tick().await;
+        Ok(())
+    });
+    let (end, log) = fake::run::<P>(Setup::flat(), &mut ext, 30).await;
+    assert!(
+        matches!(end, SessionEnd::Quit(ref r) if r == "bye"),
+        "{end:?}"
+    );
+    assert_eq!(log.respawns, 1);
+}
+
+/// `Ext::auto_respawn`: the executor asks for the respawn by itself.
+async fn auto_respawn<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        let mut events = bot.events();
+        bot.chat("/die");
+        bot.timeout(60, bot.wait_for(|e| matches!(e, Event::Died)))
+            .await??;
+        bot.timeout(40, bot.wait_until(|ctx| !ctx.is_dead()))
+            .await??;
+        let mut died = 0;
+        while let Some(e) = events.try_next() {
+            died += usize::from(matches!(e, Event::Died));
+        }
+        assert_eq!(died, 1);
+        Ok(())
+    })
+    .auto_respawn(true);
+    let (_, log) = fake::run::<P>(Setup::flat(), &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.respawns, 1);
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -457,6 +701,26 @@ macro_rules! version {
             #[tokio::test]
             async fn fishing_cast_and_reel() {
                 super::fishing_cast_and_reel::<P>().await;
+            }
+            #[tokio::test]
+            async fn hands() {
+                super::hands::<P>().await;
+            }
+            #[tokio::test]
+            async fn inventory_clicks_and_tools() {
+                super::inventory_clicks_and_tools::<P>().await;
+            }
+            #[tokio::test]
+            async fn entities_and_throws() {
+                super::entities_and_throws::<P>().await;
+            }
+            #[tokio::test]
+            async fn respawn_and_disconnect() {
+                super::respawn_and_disconnect::<P>().await;
+            }
+            #[tokio::test]
+            async fn auto_respawn() {
+                super::auto_respawn::<P>().await;
             }
         }
     };

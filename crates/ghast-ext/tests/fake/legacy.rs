@@ -255,6 +255,23 @@ impl Proto for P18 {
         None
     }
 
+    fn health(health: f32) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::UpdateHealth {
+            health,
+            food: 20,
+            food_saturation: 5.0,
+        })
+    }
+
+    fn respawn() -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::Respawn {
+            dimension: 0,
+            difficulty: 1,
+            gamemode: 0,
+            level_type: ByteString::from("flat"),
+        })
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
         use ghast_protocol::v1_8::play::serverbound::ServerboundPlayPacket as Sb;
         let Ok(p) = Sb::decode_raw(raw) else {
@@ -278,6 +295,7 @@ impl Proto for P18 {
             Sb::UseEntity(u) if u.mouse == 0 => In::Interact(u.target),
             Sb::SteerVehicle(v) if v.jump & 2 != 0 => In::Sneak,
             Sb::HeldItemSlot(h) => In::Held(h.slot_id),
+            Sb::ClientCommand(c) if c.payload.0 == 0 => In::Respawn,
             Sb::WindowClick(w) => In::Click {
                 window: i32::from(w.window_id),
                 slot: w.slot,
@@ -329,6 +347,7 @@ macro_rules! decode_112_116 {
             Sb::EntityAction(a) if a.action_id.0 == 0 => In::Sneak,
             Sb::SteerVehicle(v) if v.jump & 2 != 0 => In::Sneak,
             Sb::HeldItemSlot(h) => In::Held(h.slot_id),
+            Sb::ClientCommand(c) if c.action_id.0 == 0 => In::Respawn,
             Sb::WindowClick(w) => In::Click {
                 window: i32::from(w.window_id),
                 slot: w.slot,
@@ -352,6 +371,17 @@ macro_rules! decode_112_116 {
         };
         (name, i)
     }};
+}
+
+/// `update_health` with full food (the same layout from 1.8 to 26.x).
+macro_rules! health {
+    ($proto:ident, $health:expr) => {
+        raw(&ghast_protocol::$proto::play::clientbound::UpdateHealth {
+            health: $health,
+            food: 20,
+            food_saturation: 5.0,
+        })
+    };
 }
 
 /// Handshake, login start, offline success (1.12.2 / 1.16.5 differ in the uuid's type).
@@ -595,6 +625,19 @@ impl Proto for P112 {
         ))
     }
 
+    fn health(health: f32) -> RawPacket {
+        health!(v1_12_2, health)
+    }
+
+    fn respawn() -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::Respawn {
+            dimension: 0,
+            difficulty: 1,
+            gamemode: 0,
+            level_type: ByteString::from("flat"),
+        })
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
         decode_112_116!(v1_12_2, raw)
     }
@@ -826,6 +869,23 @@ impl Proto for P116 {
                 cooldown_ticks: ticks,
             },
         ))
+    }
+
+    fn health(health: f32) -> RawPacket {
+        health!(v1_16_5, health)
+    }
+
+    fn respawn() -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::Respawn {
+            dimension: empty_compound(),
+            world_name: ByteString::from("minecraft:overworld"),
+            hashed_seed: 0,
+            gamemode: 0,
+            previous_gamemode: 255,
+            is_debug: false,
+            is_flat: true,
+            copy_metadata: false,
+        })
     }
 
     fn decode(raw: &RawPacket) -> (&'static str, In) {

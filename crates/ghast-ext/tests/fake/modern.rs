@@ -339,6 +339,28 @@ macro_rules! modern {
                 ))
             }
 
+            fn health(health: f32) -> RawPacket {
+                RawPacket::from_packet(&ghast_protocol::$proto::play::clientbound::UpdateHealth {
+                    health,
+                    food: 20,
+                    food_saturation: 5.0,
+                })
+                .unwrap()
+            }
+
+            fn respawn() -> RawPacket {
+                use ghast_protocol::$proto::play::clientbound as cb;
+                // the join's world, survival
+                let join = Self::join().remove(0);
+                let mut world_state = join.decode_as::<cb::Login>().unwrap().world_state;
+                world_state.gamemode.0 = 0;
+                RawPacket::from_packet(&cb::Respawn {
+                    world_state,
+                    copy_metadata: 0,
+                })
+                .unwrap()
+            }
+
             fn decode(raw: &RawPacket) -> (&'static str, super::In) {
                 use super::In;
                 use ghast_protocol::PacketSet;
@@ -367,6 +389,7 @@ macro_rules! modern {
                     Sb::UseEntity(u) => In::Interact(u.target),
                     Sb::PlayerInput(i) if i.inputs.0 & 0x20 != 0 => In::Sneak,
                     Sb::HeldItemSlot(h) => In::Held(h.slot_id),
+                    Sb::ClientCommand(c) if c.action_id.0 == 0 => In::Respawn,
                     Sb::WindowClick(w) => In::Click {
                         window: w.window_id,
                         slot: w.slot,

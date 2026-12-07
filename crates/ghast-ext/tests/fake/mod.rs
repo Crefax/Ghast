@@ -114,6 +114,8 @@ pub struct Log {
     pub rides: Vec<i32>,
     /// Out-of-order `sequence`s of 26.x block actions (must stay empty).
     pub bad_sequences: Vec<i32>,
+    /// Respawn requests (`client_command` perform respawn).
+    pub respawns: u32,
 }
 
 /// A serverbound play packet, version-free.
@@ -150,6 +152,8 @@ pub enum In {
         pos: Option<[f64; 3]>,
         look: Option<(f32, f32)>,
     },
+    /// `client_command`: perform respawn.
+    Respawn,
     Other,
 }
 
@@ -195,6 +199,10 @@ pub trait Proto {
     fn bobber(id: i32, owner: i32, p: [f64; 3]) -> RawPacket;
     /// An item cooldown (`None` on 1.8, which has none).
     fn cooldown(item: &str, ticks: i32) -> Option<RawPacket>;
+    /// `update_health` (full food).
+    fn health(hp: f32) -> RawPacket;
+    /// A respawn into the same world (the client waits for chunks and a position again).
+    fn respawn() -> RawPacket;
     fn decode(raw: &RawPacket) -> (&'static str, In);
 }
 
@@ -263,25 +271,12 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
     for p in P::join() {
         c.queue(&p);
     }
-    {
-        let world = &blocks;
-        let state = |p: [i32; 3]| world.get(&p).map_or(0, |n| P::state(n));
-        for cx in -1..=1 {
-            for cz in -1..=1 {
-                c.queue(&P::chunk(cx, cz, &state));
-            }
-        }
-    }
-    for p in P::after_chunks() {
-        c.queue(&p);
-    }
     let mut inv: Vec<Item> = vec![None; 45];
     for &(s, n, k) in &setup.inventory {
         inv[s] = Some((n, k));
     }
-    c.queue(&P::items(0, &inv));
+    queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, 1);
     let [sx, sy, sz] = setup.spawn;
-    c.queue(&P::position(setup.spawn, 0.0, 1));
     for &(id, p) in &setup.orbs {
         c.queue(&P::spawn_orb(id, p));
     }
@@ -357,6 +352,7 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                             c.queue(&p);
                         }
                     }
+                    "/die" => c.queue(&P::health(0.0)),
                     t if t.starts_with('/') => {
                         c.queue(&P::chat(&format!("pong {}", &t[1..])));
                     }
@@ -464,11 +460,40 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                     log.look = l;
                 }
             }
+            In::Respawn => {
+                log.respawns += 1;
+                teleport += 1;
+                c.queue(&P::respawn());
+                queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, teleport);
+                c.queue(&P::health(20.0));
+                c.flush().await;
+            }
             In::Other => {}
         }
     }
     log.blocks = blocks;
     log
+}
+
+/// The chunks, the inventory and the position of a join or a respawn.
+fn queue_world<P: Proto>(
+    c: &mut Conn,
+    blocks: &HashMap<[i32; 3], &'static str>,
+    inv: &[Item],
+    spawn: [f64; 3],
+    teleport: i32,
+) {
+    let state = |p: [i32; 3]| blocks.get(&p).map_or(0, |n| P::state(n));
+    for cx in -1..=1 {
+        for cz in -1..=1 {
+            c.queue(&P::chunk(cx, cz, &state));
+        }
+    }
+    for p in P::after_chunks() {
+        c.queue(&p);
+    }
+    c.queue(&P::items(0, inv));
+    c.queue(&P::position(spawn, 0.0, teleport));
 }
 
 /// Blocks a 26.x client breaks with its start packet alone (none in these tests: dirt and
