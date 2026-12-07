@@ -1184,7 +1184,9 @@ nautilus that swims about in an open pool, Grim 2.3.74 flags at the first `vehic
 `set_passengers`: on 26.1 a nautilus Simulation 0.13 – 0.80 with two setbacks (thrown off) and
 a horse 0.0017 – 0.0049; on 26.2 a pig 0.008 – 0.073 and a nautilus 0.49 with setbacks; on 26.3
 a nautilus 0.005 – 0.007 with AimModulo360, and a camel in 4 of 9 runs one or two Simulation of
-0.03 – 0.09 or one AimModulo360 (no setback; 2026-12-07, 150 – 200 riding ticks each); on 26.1 AimModulo360 on a nautilus boarded after
+0.03 – 0.09 or one AimModulo360 (no setback; 2026-12-07, 150 – 200 riding ticks each); on 26.1 one AimModulo360 in
+3 runs of the plain `nautilus` scene (it waits behind glass walls), the boarding `vehicle_move`
+and the 42 ticks after it identical to vanilla's up to where the walls go; on 26.1 AimModulo360 on a nautilus boarded after
 the bot walked into its open pool, where the first `vehicle_move` carries the interpolation's
 wrapped target yaw and the next the mount's own yaw next to the rider's unwrapped one. The real
 client sends the same packets: each of these runs was recorded (`Client::record`) and replayed

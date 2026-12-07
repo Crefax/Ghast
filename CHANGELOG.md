@@ -70,7 +70,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   run from a checkout.
 - Client README Grim case (11) adds the 26.3 camel boarded while the server moves it: 4 of 9
   recorded `lab/mounts.sh` `NUDGE` runs flagged at the boarding (Simulation 0.03 – 0.09 or
-  AimModulo360), every packet of each run identical to the vanilla client's replay.
+  AimModulo360), every packet of each run identical to the vanilla client's replay. The plain
+  26.1 nautilus scene flags AimModulo360 in 1 of 3 runs, also identical to vanilla at the
+  boarding.
 
 ### Fixed
 
