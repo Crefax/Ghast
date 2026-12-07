@@ -624,7 +624,13 @@ the JVM (58 of 29,340 values in the golden file differ from the correctly rounde
 21 x86-64): `tick_boat` uses the platform's functions, `tick_boat_with` takes a `JavaTrig`, and the
 replay feeds the oracle's recorded values. `boats.jsonl.gz` (18 hand cases + 100 fuzz cases) and
 `fuzz --boats true` seeds 81-85 in `fuzz-boats/` (1,000,000 ticks), 0 diffs. Other entities near
-the boat are not modelled on 1.8.9 (as for walking). Sitting in a minecart (`v1_8::{Minecart,
+the boat are not modelled on 1.8.9. Walking next to a boat (`v1_8::tick_in`): `World.doesBoxCollide`
+adds the `getBox` of the entities in the query grown by 0.25, and only a boat's is not null (a
+minecart's is null), so a boat is a floor, a wall and an edge for the move, the step-up, the
+sneak edge guard and the water jump-out test; pass the boats' boxes as they are when the player
+ticks. `boat_solids.jsonl.gz` (8 hand cases: step onto, walls, jump onto, stand on, sneak edges,
+head bump, water jump-out, a minecart walked through), 0 diffs (7 of 8 differed with the plain
+tick). Sitting in a minecart (`v1_8::{Minecart,
 tick_minecart}`): the server moves it; the client interpolates its teleports (within 1/32 the
 position is kept) and relative moves on its 1/32 server position (3 + 2 steps), the rider's own
 tick (a minecart has no box for its rider, unlike a 1.8 boat), `look` + `steer_vehicle`, the seat
@@ -798,8 +804,9 @@ physics on every version (`{v1_8, v1_12, v1_16_5, modern}::{projectile, drop, la
 projectiles, item entities, experience orbs, primed TNT, falling blocks;
 `tests/golden/<v>/projectiles.jsonl.gz`, `projectile_launch.jsonl.gz`).
 
-- 1.8.9: no client-side entity pushes (the 1.8 client leaves them to the server) and boats /
-  minecarts are not solid for the player's move.
+- 1.8.9: no client-side entity pushes (the 1.8 client leaves them to the server). Boats are
+  solid for the walking player (`v1_8::tick_in`, below), but not while blocks move (the piston
+  tick does not take them) or while the player sleeps.
 - Riding a vehicle other than a boat, a minecart or a living mount (1.12.2, 1.16.5), or other
   than a boat, a minecart, a horse kind or a pig (1.8.9); bubble columns under a 1.16.5 boat;
   other entities near a 1.8.9 boat.

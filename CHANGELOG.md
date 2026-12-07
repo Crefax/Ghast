@@ -10,6 +10,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Added
 
+- 1.8.9: boats are solid for the walking player, as in vanilla (`World.doesBoxCollide` adds a
+  boat's `getBox`; a minecart's is null). New `ghast_physics::v1_8::tick_in` takes the boxes of
+  the boats around the player (move, step-up, sneak edge guard, water jump-out test); the 1.8.9
+  client sim uses it with the tracked boats' drawn boxes (needs `Interests::ENTITIES`). New
+  oracle golden file `tests/golden/1.8.9/boat_solids.jsonl.gz` (`oracle/run.sh boat-solids`, 8
+  cases): 7 of 8 differed before, 0 after, through ghast-physics and the engine. The plain tick
+  is unchanged (1.8.9 engine bench 11563 -> 11552 instructions per tick).
+
 - Oracle case for 1.8.9 and 1.12.2 falling blocks spawned on their own block
   (`nonliving_tracking.jsonl.gz`, `nonliving_falling_own_block`, appended; the older cases are
   unchanged): as on 1.16.5 plus a falling red sand on sand (same block, other meta: cleared).

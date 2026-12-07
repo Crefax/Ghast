@@ -80,6 +80,7 @@ tests/golden/1.8.9/
   entity_sizes.jsonl.gz      entity widths / heights / eye heights / boxes per spawn path + metadata variants
   boats.jsonl.gz             riding a boat the client simulates (hand cases + 100 fuzz cases)
   minecarts.jsonl.gz         sitting in a minecart the server moves (hand cases + 100 fuzz cases)
+  boat_solids.jsonl.gz       walking next to a boat (solid) and a minecart (not solid) (8 hand cases)
   mounts.jsonl.gz            riding a horse (any kind) or a pig the server moves (hand cases + 60 fuzz cases)
   entity_tracking.jsonl.gz   (26.1) random entity packets through the real client, entity state per tick
   entity_boxes.jsonl.gz      item frames, paintings, leash knots, shulkers (26.x also interactions, wind charges): boxes per tick
@@ -194,6 +195,21 @@ ticks, 0 diffs):
 ```sh
 for s in 81 82 83 84 85; do oracle/run.sh fuzz --boats true --seed $s --count 2000 --ticks 100 --out "$PWD/oracle/cache/1.8.9/fuzz-boats/boats_s$s.jsonl.gz"; done
 ```
+
+### Boats beside the walking player (`boat_solids.jsonl.gz`, 1.8.9)
+
+`oracle/run.sh boat-solids [--only NAME]` (`Boats.solids`, 8 hand cases). The setup is the boat
+cases' (`setup.ext.boat`, `minecart: true` for a minecart), but the player never boards: no `ride`
+event. `World.doesBoxCollide` adds the `getBox` of the entities in the query box grown by 0.25
+(spectators left out) after the block boxes; only a boat's is not null (minecarts return null),
+and the player's own `getHardCollisionBox` is null. The boat is never moved by the server, so it
+stays where it spawned on the client (an empty boat without interpolation steps moves by its zero
+motion); tick records carry it as `vehicle` with `riding: false`. Cases: walking into a boat on
+stone (its 0.6 top is within the step-up), a boat hanging 0.75 up as a wall (walk, sprint, slide),
+jumping onto one hanging 0.5 up, dropping onto and standing on one high in the air, sneaking to
+its four edges (the edge guard's query meets the boat), the head hitting a boat's bottom, a swim
+to a bank with a boat on its edge (the jump-out test), and a minecart walked through. What is
+faked: nothing.
 
 ### Minecarts (`minecarts.jsonl.gz`, 1.8.9)
 
