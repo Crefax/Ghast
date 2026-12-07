@@ -71,6 +71,11 @@ public final class Main {
             }
             case "boats" -> write(a.path("--out", golden.resolve("boats.jsonl.gz")), sink -> runAll(Boats.golden(), sink));
             case "minecarts" -> write(a.path("--out", golden.resolve("minecarts.jsonl.gz")), sink -> runAll(Boats.cartsGolden(), sink));
+            case "boat-solids" -> {
+                String only = a.str("--only", null);
+                write(a.path("--out", golden.resolve("boat_solids.jsonl.gz")),
+                        sink -> runAll(Boats.solids().stream().filter(sc -> only == null || only.equals(sc.name)).toList(), sink));
+            }
             case "mounts" -> write(a.path("--out", golden.resolve("mounts.jsonl.gz")), sink -> runAll(Mounts.golden(), sink));
             case "mount-boards" -> write(a.path("--out", golden.resolve("mounts_board.jsonl.gz")), sink -> runAll(Mounts.boardGolden(), sink));
             case "dismounts" -> write(a.path("--out", golden.resolve("dismounts.jsonl.gz")), sink -> runAll(Mounts.dismounts(), sink));
@@ -193,6 +198,7 @@ public final class Main {
                                                        randomized cases (default into cache/%s/fuzz/)
                                                        --boats true: riding a boat (Boats.fuzz)
                   boats [--out FILE]                   riding a boat (cases + golden fuzz)
+                  boat-solids [--out FILE] [--only NAME]  walking next to a boat (solid) and a minecart (not solid)
                   dismounts [--out FILE]               the server's placement after a dismount, then free ticks
                   sleep [--out FILE]                   asleep in a bed: bed packet, keys held, pushes, wake-up
                   hud [--out FILE]                     titles, action bar, tab list header / footer under server packets
@@ -284,6 +290,7 @@ public final class Main {
         write(dir.resolve("air_use.jsonl.gz"), sink -> AirUseDump.cases(1, AirUseDump.CASES, sink));
         write(dir.resolve("boats.jsonl.gz"), sink -> runAll(Boats.golden(), sink));
         write(dir.resolve("minecarts.jsonl.gz"), sink -> runAll(Boats.cartsGolden(), sink));
+        write(dir.resolve("boat_solids.jsonl.gz"), sink -> runAll(Boats.solids(), sink));
         write(dir.resolve("mounts.jsonl.gz"), sink -> runAll(Mounts.golden(), sink));
         write(dir.resolve("mounts_board.jsonl.gz"), sink -> runAll(Mounts.boardGolden(), sink));
         write(dir.resolve("dismounts.jsonl.gz"), sink -> runAll(Mounts.dismounts(), sink));
@@ -409,6 +416,7 @@ public final class Main {
         }
         all.addAll(Boats.golden());
         all.addAll(Boats.cartsGolden());
+        all.addAll(Boats.solids());
         all.addAll(Mounts.golden());
         all.addAll(Mounts.boardGolden());
         all.addAll(Mounts.dismounts());
@@ -436,7 +444,7 @@ public final class Main {
 
         // Round trip: the written files, read back as inputs and replayed, reproduce themselves.
         for (String f : new String[] {"scenarios.jsonl.gz", "fuzz_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz",
-                "fuzz_edges_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz", "boats.jsonl.gz", "minecarts.jsonl.gz", "mounts.jsonl.gz", "mounts_board.jsonl.gz", "dismounts.jsonl.gz"}) {
+                "fuzz_edges_seed" + GOLDEN_FUZZ_SEED + ".jsonl.gz", "boats.jsonl.gz", "minecarts.jsonl.gz", "boat_solids.jsonl.gz", "mounts.jsonl.gz", "mounts_board.jsonl.gz", "dismounts.jsonl.gz"}) {
             Path replayed = base.resolve("replayed-" + f);
             write(replayed, sink -> ScenarioReader.read(a.resolve(f), sc -> run(sc, sink)));
             boolean same = sha256(replayed).equals(sha256(a.resolve(f)));

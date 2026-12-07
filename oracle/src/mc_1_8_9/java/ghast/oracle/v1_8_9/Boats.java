@@ -483,6 +483,55 @@ final class Boats {
         return sc;
     }
 
+    // ---- solid boats: the walking player next to a boat it does not ride ---------------------------
+
+    /** A case with a boat (or a minecart) the server spawned at setup, which the player never boards. */
+    private static Scenario beside(Scenario sc, double x, double y, double z, float yaw, boolean cart) {
+        Setup s = new Setup();
+        s.x = x;
+        s.y = y;
+        s.z = z;
+        s.yaw = yaw;
+        s.cart = cart;
+        sc.versionSetup = s;
+        return sc;
+    }
+
+    /**
+     * The walking player and a boat it does not ride ({@code boat_solids.jsonl.gz}). {@code World.doesBoxCollide}
+     * adds the boxes of the entities in the query box grown by 0.25 ({@code getBox}: only a boat's is not null;
+     * a minecart's is), so the move, its step-up, the sneak edge guard and the water jump-out test all meet the
+     * boat; a minecart is walked through. Boats the server never moves stay where they spawned on the client
+     * (an empty boat without interpolation steps moves by its zero motion).
+     */
+    static List<Scenario> solids() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        l.add(beside(flat("boat_solid_step_onto").desc("walk into a boat on stone: its 0.6 top is within the step-up, the player walks over it")
+                .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(40, FORWARD).run(10, 0), 0.5, 64, 3.5, 0.0F, false));
+        l.add(beside(flat("boat_solid_wall").desc("a boat hanging 0.75 above the stone is a wall: walk and sprint into it, slide along it")
+                .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(25, FORWARD).run(15, FORWARD | SPRINT, 30, 0).run(15, FORWARD, -40, 0).run(5, 0),
+                0.5, 64.75, 3.5, 0.0F, false));
+        l.add(beside(flat("boat_solid_jump_onto").desc("jump onto a boat hanging 0.5 above the stone, walk across it and off")
+                .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(8, FORWARD).run(12, FORWARD | JUMP).run(30, FORWARD).run(10, 0),
+                0.5, 64.5, 3.5, 0.0F, false));
+        l.add(beside(flat("boat_solid_stand_on").desc("drop onto a boat high in the air, stand, look around, jump on it")
+                .spawn(0.5, 69, 0.5, 0, 0).run(30, 0).run(10, 0, 120, 30).run(15, JUMP).run(10, 0), 0.5, 66, 0.5, 45.0F, false));
+        l.add(beside(flat("boat_solid_sneak_edge").desc("sneak to every edge of a boat high in the air: the edge guard stops at the boat's box")
+                .spawn(0.5, 67, 0.5, 0, 0).run(15, 0).run(30, SNEAK | FORWARD).run(30, SNEAK | LEFT).run(30, SNEAK | BACK)
+                .run(30, SNEAK | RIGHT | BACK, 60, 0).run(5, SNEAK).run(10, FORWARD), 0.5, 66, 0.5, 0.0F, false));
+        Scenario under = flat("boat_solid_head").fill(-3, 64, -3, 3, 64, 3, Blocks.AIR, 0);
+        l.add(beside(under.desc("jump under a boat hanging 2.1 above the stone: the head hits its bottom")
+                .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(20, JUMP).run(10, JUMP | FORWARD).run(10, 0), 0.5, 66.1, 0.5, 0.0F, false));
+        Scenario pool = new Scenario("boat_solid_water_jump_out").fill(-24, 58, -24, 24, 58, 24, Blocks.STONE, 0)
+                .fill(-24, 59, -24, 24, 62, 24, Blocks.WATER, 0).fill(-24, 59, 4, 24, 63, 24, Blocks.STONE, 0);
+        l.add(beside(pool.desc("swim to a stone bank with a boat on its edge: the jump-out test sees the boat")
+                .spawn(0.5, 62, 0.5, 0, 0).run(3, 0).run(40, FORWARD | JUMP).run(10, 0), 0.5, 64, 4.5, 0.0F, false));
+        l.add(beside(flat("minecart_not_solid").desc("a minecart on stone is not solid for the player: walk through it, jump in it")
+                .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(30, FORWARD).run(10, JUMP).run(20, BACK).run(5, 0), 0.5, 64, 3.5, 0.0F, true));
+        return l;
+    }
+
     // ---- minecarts: the local player sits in a minecart the server moves --------------------------
 
     /** A case with a minecart at a position; the player boards it in the first tick (attach-entity). */
