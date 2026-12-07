@@ -21,6 +21,20 @@ impl ModernSim {
         self.use_effects
     }
 
+    /// `Entity.isPassenger` of the player: it rides a vehicle the sim models (boats, minecarts,
+    /// mounts), or, with entity tracking, the tracker's own entry rides any entity
+    /// (`set_passengers`, which vanilla applies only to an entity it knows). Without entity
+    /// tracking a vehicle without modelled physics is not known (the vehicles-only tracker
+    /// keeps only vehicles the sim can ride).
+    pub(super) fn passenger(&self) -> bool {
+        self.riding.is_some()
+            || self
+                .entities
+                .as_ref()
+                .and_then(|t| t.me())
+                .is_some_and(|me| me.vehicle().is_some())
+    }
+
     /// The inventory-derived inputs of `ext` (see [`Sim::pre_tick`]): kept out of line, they
     /// matter only on jump presses and while rockets are attached.
     #[cold]
@@ -104,9 +118,8 @@ impl ModernSim {
         if ticks < 10 || strength <= 0.0 || super::inv::next_damage_will_break(s) {
             return false;
         }
-        // TridentItem.releaseUsing: never as a passenger (a vehicle without modelled physics,
-        // which the sim does not ride, is not seen here).
-        if self.riding.is_some() {
+        // TridentItem.releaseUsing: never as a passenger (`isPassenger`: any vehicle).
+        if self.passenger() {
             return false;
         }
         let (yaw, pitch) = (self.player.yaw, self.player.pitch);
@@ -124,5 +137,88 @@ impl ModernSim {
         modern::riptide::<Rules, _>(p, &mut self.ext, &view, strength);
         self.ext_active = true;
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// `TridentItem.releaseUsing` refuses a riptide launch to a passenger of any vehicle
+    /// (`isPassenger`), also one the sim does not ride (a cow put under the player by the
+    /// server): with entity tracking the passenger list tells it.
+    #[test]
+    fn passenger_of_an_unmodelled_vehicle() {
+        use super::super::proto::play::clientbound as cb;
+        use bytes::BufMut;
+        use ghast_protocol::codec::McWrite;
+        let mut s = ModernSim::test_overworld();
+        s.set_entities(crate::client::entity_config(
+            crate::Interests::ENTITIES,
+            super::super::GAME.caps(),
+        ));
+        // The play login of player entity 7 in the overworld (the tracker's own entry).
+        let game = super::super::GAME;
+        let mut b = bytes::BytesMut::new();
+        b.put_i32(7);
+        b.put_u8(0);
+        b.put_varint(1);
+        b.put_string("minecraft:overworld").unwrap();
+        b.put_varint(20);
+        b.put_varint(12);
+        b.put_varint(12);
+        b.put_u8(0);
+        b.put_u8(1);
+        b.put_u8(0);
+        b.put_varint(0);
+        b.put_string("minecraft:overworld").unwrap();
+        b.put_i64(0);
+        if game == crate::GameVersion::V26_1 || game == crate::GameVersion::V26_2 {
+            b.put_i8(0);
+            b.put_u8(0xFF);
+        } else {
+            b.put_varint(0);
+            b.put_varint(-1);
+        }
+        b.put_u8(0);
+        b.put_u8(0);
+        b.put_u8(0);
+        b.put_varint(0);
+        b.put_varint(63);
+        b.put_u8(0);
+        if game != crate::GameVersion::V26_1 {
+            b.put_u8(0);
+        }
+        s.world_packet(&RawPacket::new(cb::id::LOGIN, b.freeze()))
+            .unwrap();
+        assert_eq!(s.own.id, 7);
+        let cow = RawPacket::from_packet(&cb::SpawnEntity {
+            entity_id: 20,
+            object_uuid: uuid::Uuid::from_u64_pair(0x636f_77, 20),
+            r#type: i32::from(super::super::data::entity_by_name("cow").unwrap().id),
+            x: 0.5,
+            y: 64.0,
+            z: 0.5,
+            velocity: ghast_protocol::types::LpVec3::ZERO,
+            pitch: 0,
+            yaw: 0,
+            head_pitch: 0,
+            object_data: 0,
+        })
+        .unwrap();
+        s.world_packet(&cow).unwrap();
+        assert!(!s.passenger());
+        let ride = |passengers: Vec<i32>| {
+            RawPacket::from_packet(&cb::SetPassengers {
+                entity_id: 20,
+                passengers,
+            })
+            .unwrap()
+        };
+        s.world_packet(&ride(vec![7])).unwrap();
+        assert!(s.riding.is_none(), "a cow is not ridden by the sim");
+        assert!(s.passenger());
+        s.world_packet(&ride(vec![])).unwrap();
+        assert!(!s.passenger());
     }
 }
