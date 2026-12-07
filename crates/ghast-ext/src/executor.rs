@@ -112,9 +112,56 @@ pub(crate) struct Shared {
     /// Entity ids seen last tick (only while someone listens to events).
     entity_ids: Option<HashSet<i32>>,
     pub(crate) interrupt_on_teleport: bool,
+    /// `activate_item` / `deactivate_item`.
+    right: RightButton,
+}
+
+/// The right button of [`Bot::activate_item`] / [`Bot::deactivate_item`]. Vanilla counts a
+/// key's presses between two ticks; the client only sees the buttons' state at its tick, so
+/// a press and a release in one tick (or a release and a new press) would be lost: the
+/// button changes once per tick, later changes wait for the next ticks, in order.
+#[derive(Default)]
+struct RightButton {
+    /// The tick of the last change.
+    changed: Option<u64>,
+    /// Changes for later ticks (`true` = down).
+    queue: VecDeque<bool>,
 }
 
 impl Shared {
+    /// Presses (`down`) or releases the right button now, or in a later tick when it
+    /// already changed in this one.
+    pub(crate) fn set_right(&mut self, ctx: &mut TickContext<'_>, down: bool) {
+        if self.right.changed == Some(self.tick) || !self.right.queue.is_empty() {
+            self.right.queue.push_back(down);
+        } else {
+            self.apply_right(ctx, down);
+        }
+    }
+
+    /// Sets the buttons (a release lets go of both); whether the right one changed.
+    fn apply_right(&mut self, ctx: &mut TickContext<'_>, down: bool) -> bool {
+        let was = ctx.buttons().right;
+        ctx.set_buttons(ghast_client::Buttons {
+            left: false,
+            right: down,
+        });
+        let changed = was != down;
+        if changed {
+            self.right.changed = Some(self.tick);
+        }
+        changed
+    }
+
+    /// At the start of a tick: the next queued change (ones that change nothing go too).
+    fn next_right(&mut self, ctx: &mut TickContext<'_>) {
+        while let Some(down) = self.right.queue.pop_front() {
+            if self.apply_right(ctx, down) {
+                break;
+            }
+        }
+    }
+
     fn new() -> Self {
         Shared {
             session: 0,
@@ -132,6 +179,7 @@ impl Shared {
             extra_interests: Interests::NONE,
             entity_ids: None,
             interrupt_on_teleport: true,
+            right: RightButton::default(),
         }
     }
 
@@ -1211,6 +1259,7 @@ impl Ext {
             s.teleports = 0;
             s.deaths = 0;
             s.interrupt_on_teleport = self.interrupt_on_teleport;
+            s.right = RightButton::default();
             s.snap.refresh(ctx);
         }
         let fut = (self.factory)(self.bot.clone());
@@ -1351,6 +1400,7 @@ impl Behavior for Ext {
             }
             s.publish(ctx);
             s.wake_ticks();
+            s.next_right(ctx);
         }
         if self.auto_respawn && ctx.is_dead() {
             ctx.respawn();

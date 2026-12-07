@@ -484,6 +484,46 @@ async fn hands<P: Proto>() {
     assert_eq!(log.uses, 1, "{used:?}");
 }
 
+/// Item uses (1.8: `block_place` into the air; 1.9+: `use_item`).
+fn uses(packets: &[&str]) -> usize {
+    packets
+        .iter()
+        .filter(|n| matches!(**n, "block_place" | "use_item"))
+        .count()
+}
+
+/// `activate_item` / `deactivate_item` are clicks like vanilla's mouse: a press and a release
+/// between two ticks is one click, and a release followed by a press is a new click (vanilla
+/// counts the key's presses between ticks; the client only sees the button's state per tick).
+async fn item_use_clicks<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/mark same tick");
+        bot.activate_item();
+        bot.deactivate_item();
+        bot.wait_ticks(8).await;
+        bot.chat("/mark release and press");
+        bot.activate_item();
+        bot.next_tick().await;
+        bot.deactivate_item();
+        bot.activate_item();
+        bot.next_tick().await;
+        bot.deactivate_item();
+        bot.wait_ticks(8).await;
+        let buttons = bot.with(|ctx| ctx.buttons()).await?;
+        assert_eq!(buttons, ghast_client::Buttons::default());
+        bot.chat("/mark end");
+        Ok(())
+    });
+    let setup = Setup::flat().item(36, "stick", 1);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let same = after_mark(&log, "/mark same tick");
+    let again = after_mark(&log, "/mark release and press");
+    assert_eq!((uses(&same), uses(&again)), (1, 2), "{same:?} {again:?}");
+}
+
 /// Window helpers one click at a time: `click` (no screen, then a pickup and its put-back in
 /// the inventory screen), `swap_to_hotbar`, `drop_slot`, then `equip_for_block` brings the
 /// pickaxe from the main inventory and `dig_with` digs with what is held.
@@ -705,6 +745,10 @@ macro_rules! version {
             #[tokio::test]
             async fn hands() {
                 super::hands::<P>().await;
+            }
+            #[tokio::test]
+            async fn item_use_clicks() {
+                super::item_use_clicks::<P>().await;
             }
             #[tokio::test]
             async fn inventory_clicks_and_tools() {

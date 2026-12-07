@@ -405,6 +405,12 @@ impl Bot {
     /// cools down ([`Bot::held_cooldown`]) the held button only sends its packets, every 4
     /// ticks, like vanilla ([`Bot::wait_cooldown`] waits for the end).
     ///
+    /// The calls are mouse clicks: the right button changes once per tick, a change after
+    /// this tick's one waits for the next tick (in call order). So `activate_item();
+    /// deactivate_item();` in one tick is one click (down for one tick), and a release and a
+    /// new press in one tick are a new click a tick later, as vanilla counts the presses
+    /// between two ticks.
+    ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
     /// bot.equip("bow").await?;
@@ -414,15 +420,12 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub fn activate_item(&self) {
-        self.act(|ctx| {
-            ctx.set_buttons(Buttons {
-                left: false,
-                right: true,
-            });
-        });
+        let bot = self.clone();
+        self.act(move |ctx| bot.lock().set_right(ctx, true));
     }
 
-    /// Releases the mouse buttons (ends an item use, stops digging).
+    /// Releases the mouse buttons (ends an item use, stops digging). Waits for the next tick
+    /// when [`Bot::activate_item`] pressed the right button in this one (see there).
     ///
     /// ```no_run
     /// # fn f(bot: ghast_ext::Bot) {
@@ -430,7 +433,8 @@ impl Bot {
     /// # }
     /// ```
     pub fn deactivate_item(&self) {
-        self.act(|ctx| ctx.set_buttons(Buttons::default()));
+        let bot = self.clone();
+        self.act(move |ctx| bot.lock().set_right(ctx, false));
     }
 
     /// Swings the arm.
