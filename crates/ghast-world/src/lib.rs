@@ -33,6 +33,21 @@
 #![forbid(unsafe_code)]
 #![warn(missing_docs, unnameable_types)]
 
+// `physics` without a version feature: no world implements the block view, the crate is only
+// linked (marked used, so cargo does not warn about an unused dependency).
+#[cfg(all(
+    feature = "physics",
+    not(any(
+        feature = "v1_8",
+        feature = "v1_12",
+        feature = "v1_16_5",
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3"
+    ))
+))]
+use ghast_physics as _;
+
 mod border;
 #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
 pub mod climate;
