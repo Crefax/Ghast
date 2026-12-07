@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.5.9 — 2026-12-07
+
 ### Added
 
 - ghast-viewer draws 1.12.2 (and 1.12.1) and 1.16.5 (and 1.16.2 / 1.16.3) sessions, live and in
@@ -41,9 +43,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `pushOtherTeams`, `always` on the pusher's and the player's side, teams created, updated,
   filled and removed mid-case), the real `set_player_team` bytes through the engine, 0 diffs.
 - Oracle case for 1.16.5 falling blocks spawned on their own block (`nonliving_tracking.jsonl.gz`,
-  `nonliving_falling_own_block`): the falling entities match (0 diffs). Known gap, now
-  measured: the vanilla client also removes that block from its own world on the entity's first
-  tick (`FallingBlockEntity.tick`); ghast-client keeps it until the server's block change.
+  `nonliving_falling_own_block`): the falling entities and the client world's cells match
+  (0 diffs); see Fixed for the client's first-tick removal.
 - ghast-physics: `v1_16_5::Pistons::remove_block`, the 1.16.5 client world's
   `World.removeBlock` (flags 3) with the neighbours' shape updates of the piston model, as
   edits to apply; unmodelled kinds and waterlogged blocks are reported by `take_unmodelled`.
