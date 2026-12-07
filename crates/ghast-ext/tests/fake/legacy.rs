@@ -272,6 +272,33 @@ impl Proto for P18 {
         })
     }
 
+    fn tab_answer(_id: Option<i32>, matches: &[&str]) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::TabComplete {
+            matches: matches.iter().map(|m| ByteString::from(*m)).collect(),
+        })
+    }
+
+    fn titles() -> Vec<RawPacket> {
+        [
+            (2, None, Some((5, 20, 5))),
+            (1, Some("sub"), None),
+            (0, Some("Hello"), None),
+        ]
+        .into_iter()
+        .map(
+            |(action, t, times): (i32, Option<&str>, Option<(i32, i32, i32)>)| {
+                raw(&ghast_protocol::v1_8::play::clientbound::Title {
+                    action,
+                    text: t.map(json),
+                    fade_in: times.map(|t| t.0),
+                    stay: times.map(|t| t.1),
+                    fade_out: times.map(|t| t.2),
+                })
+            },
+        )
+        .collect()
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
         use ghast_protocol::v1_8::play::serverbound::ServerboundPlayPacket as Sb;
         let Ok(p) = Sb::decode_raw(raw) else {
@@ -296,6 +323,10 @@ impl Proto for P18 {
             Sb::SteerVehicle(v) if v.jump & 2 != 0 => In::Sneak,
             Sb::HeldItemSlot(h) => In::Held(h.slot_id),
             Sb::ClientCommand(c) if c.payload.0 == 0 => In::Respawn,
+            Sb::TabComplete(t) => In::TabComplete {
+                id: None,
+                text: t.text.to_string(),
+            },
             Sb::WindowClick(w) => In::Click {
                 window: i32::from(w.window_id),
                 slot: w.slot,
@@ -321,9 +352,10 @@ impl Proto for P18 {
     }
 }
 
-/// The 1.12.2 / 1.16.5 serverbound packets have the same shape where the tests look.
+/// The 1.12.2 / 1.16.5 serverbound packets have the same shape where the tests look
+/// (`$tab_id`: a tab completion's transaction id, 1.13+).
 macro_rules! decode_112_116 {
-    ($proto:ident, $raw:expr) => {{
+    ($proto:ident, $raw:expr, $tab_id:expr) => {{
         use ghast_protocol::$proto::play::serverbound::ServerboundPlayPacket as Sb;
         let Ok(p) = Sb::decode_raw($raw) else {
             return ("?", In::Other);
@@ -348,6 +380,10 @@ macro_rules! decode_112_116 {
             Sb::SteerVehicle(v) if v.jump & 2 != 0 => In::Sneak,
             Sb::HeldItemSlot(h) => In::Held(h.slot_id),
             Sb::ClientCommand(c) if c.action_id.0 == 0 => In::Respawn,
+            Sb::TabComplete(t) => In::TabComplete {
+                id: $tab_id(&t),
+                text: t.text.to_string(),
+            },
             Sb::WindowClick(w) => In::Click {
                 window: i32::from(w.window_id),
                 slot: w.slot,
@@ -371,6 +407,30 @@ macro_rules! decode_112_116 {
         };
         (name, i)
     }};
+}
+
+/// The legacy title packet (1.8: actions 0 title, 1 subtitle, 2 times; 1.12+: 3 times).
+macro_rules! legacy_titles {
+    ($proto:ident, $times:expr) => {
+        [
+            ($times, None, Some((5, 20, 5))),
+            (1, Some("sub"), None),
+            (0, Some("Hello"), None),
+        ]
+        .into_iter()
+        .map(
+            |(action, t, times): (i32, Option<&str>, Option<(i32, i32, i32)>)| {
+                raw(&ghast_protocol::$proto::play::clientbound::Title {
+                    action,
+                    text: t.map(json),
+                    fade_in: times.map(|t| t.0),
+                    stay: times.map(|t| t.1),
+                    fade_out: times.map(|t| t.2),
+                })
+            },
+        )
+        .collect()
+    };
 }
 
 /// `update_health` with full food (the same layout from 1.8 to 26.x).
@@ -638,8 +698,22 @@ impl Proto for P112 {
         })
     }
 
+    fn tab_answer(_id: Option<i32>, matches: &[&str]) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::TabComplete {
+            matches: matches.iter().map(|m| ByteString::from(*m)).collect(),
+        })
+    }
+
+    fn titles() -> Vec<RawPacket> {
+        legacy_titles!(v1_12_2, 3)
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
-        decode_112_116!(v1_12_2, raw)
+        decode_112_116!(
+            v1_12_2,
+            raw,
+            |_: &ghast_protocol::v1_12_2::play::serverbound::TabComplete| None
+        )
     }
 }
 
@@ -888,7 +962,31 @@ impl Proto for P116 {
         })
     }
 
+    fn tab_answer(id: Option<i32>, matches: &[&str]) -> RawPacket {
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        raw(&cb::TabComplete {
+            transaction_id: id.expect("1.13+ requests carry an id"),
+            start: 1,
+            length: 2,
+            matches: matches
+                .iter()
+                .map(|m| cb::TabCompleteMatches {
+                    r#match: ByteString::from(*m),
+                    tooltip: None,
+                })
+                .collect(),
+        })
+    }
+
+    fn titles() -> Vec<RawPacket> {
+        legacy_titles!(v1_16_5, 3)
+    }
+
     fn decode(raw: &RawPacket) -> (&'static str, In) {
-        decode_112_116!(v1_16_5, raw)
+        decode_112_116!(
+            v1_16_5,
+            raw,
+            |t: &ghast_protocol::v1_16_5::play::serverbound::TabComplete| Some(t.transaction_id)
+        )
     }
 }

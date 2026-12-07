@@ -154,6 +154,11 @@ pub enum In {
     },
     /// `client_command`: perform respawn.
     Respawn,
+    /// A tab-completion request (1.13+: with its transaction id).
+    TabComplete {
+        id: Option<i32>,
+        text: String,
+    },
     Other,
 }
 
@@ -203,6 +208,11 @@ pub trait Proto {
     fn health(hp: f32) -> RawPacket;
     /// A respawn into the same world (the client waits for chunks and a position again).
     fn respawn() -> RawPacket;
+    /// The answer to a tab completion of `/ti`: `/time` and `/title` (1.13+: `time` and
+    /// `title` replacing the 2 characters after the `/`).
+    fn tab_answer(id: Option<i32>, matches: &[&str]) -> RawPacket;
+    /// `/title @s times 5 20 5`, `subtitle "sub"` and `title "Hello"` in vanilla's order.
+    fn titles() -> Vec<RawPacket>;
     fn decode(raw: &RawPacket) -> (&'static str, In);
 }
 
@@ -353,6 +363,11 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                         }
                     }
                     "/die" => c.queue(&P::health(0.0)),
+                    "/title" => {
+                        for p in P::titles() {
+                            c.queue(&p);
+                        }
+                    }
                     t if t.starts_with('/') => {
                         c.queue(&P::chat(&format!("pong {}", &t[1..])));
                     }
@@ -459,6 +474,15 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                 if let Some(l) = look {
                     log.look = l;
                 }
+            }
+            In::TabComplete { id, text } => {
+                log.chats.push(format!("tab {text}"));
+                let matches: &[&str] = match (text.as_str(), id) {
+                    ("/ti", None) => &["/time", "/title"],
+                    ("/ti", Some(_)) => &["time", "title"],
+                    _ => &[],
+                };
+                c.send(&P::tab_answer(id, matches)).await;
             }
             In::Respawn => {
                 log.respawns += 1;

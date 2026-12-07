@@ -1,7 +1,7 @@
 //! The helpers on every game version against an in-process fake server (`fake`): real login
 //! (26.x: a captured vanilla login and configuration), real ticks, real packets. Each
-//! scenario runs once per enabled version; `helpers.rs` covers the 1.8.9 details (tab
-//! completion, titles, the executor, `goto`) once.
+//! scenario runs once per enabled version (`goto` and planning with the `pathfinder`
+//! feature); `helpers.rs` keeps the older 1.8.9-only copies with a few 1.8 details.
 #![cfg(any(
     feature = "v1_8",
     feature = "v1_12_2",
@@ -410,6 +410,7 @@ fn after_mark(log: &fake::Log, mark: &str) -> Vec<&'static str> {
     let k = log
         .chats
         .iter()
+        .filter(|c| !c.starts_with("tab "))
         .position(|c| c == mark)
         .unwrap_or_else(|| panic!("no {mark} in {:?}", log.chats));
     let mut chats = log
@@ -684,6 +685,283 @@ async fn auto_respawn<P: Proto>() {
     assert_eq!(log.respawns, 1);
 }
 
+/// `tab_complete` waits for the server's answer to its own request; a title shows with the
+/// HUD interest, counts down and arrives as events.
+async fn tab_complete_and_title<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        let c = bot.tab_complete("/ti").await?;
+        let m: Vec<_> = c.matches.iter().map(|m| m.text.as_str()).collect();
+        if c.transaction_id.is_some() {
+            // 1.13+: the server's range, the words without the `/`
+            assert_eq!(m, ["time", "title"]);
+            assert_eq!((c.start, c.length), (1, 2));
+        } else {
+            // the legacy chat screen replaces the last word: here the whole line
+            assert_eq!(m, ["/time", "/title"]);
+            assert_eq!((c.start, c.length), (0, 3));
+        }
+        let mut ev = bot.events();
+        bot.chat("/title");
+        bot.wait_for(|e| matches!(e, Event::Hud(ghast_client::hud::HudEvent::Title(_))))
+            .await?;
+        let hud = bot.hud().await?.expect("HUD interest");
+        assert_eq!(hud.title().map(|t| t.plain()), Some("Hello".to_owned()));
+        assert_eq!(hud.subtitle().map(|t| t.plain()), Some("sub".to_owned()));
+        assert!(hud.title_ticks() <= 30 && hud.title_ticks() > 20);
+        let mut seen = Vec::new();
+        while let Some(e) = ev.try_next() {
+            seen.push(e);
+        }
+        assert!(seen.iter().any(|e| matches!(e, Event::Hud(_))), "{seen:?}");
+        bot.wait_for(|e| matches!(e, Event::Hud(ghast_client::hud::HudEvent::TitleEnded)))
+            .await?;
+        assert!(bot.hud().await?.unwrap().title().is_none());
+        Ok(())
+    })
+    .interests(Interests::CHAT | Interests::HUD);
+    let (end, log) = fake::run::<P>(Setup::flat(), &mut ext, 20).await;
+    ok(&ext);
+    assert!(matches!(end, SessionEnd::Quit(_)), "{end:?}");
+    assert!(log.chats.contains(&"tab /ti".to_owned()), "{:?}", log.chats);
+}
+
+/// The executor: ticks, `with` in one tick, timeouts, spawned tasks, aborts, panics and the
+/// order of `act` requests; `WhenDone::Disconnect` ends the session.
+async fn executor_ticks_timeouts_and_tasks<P: Proto>() {
+    use std::sync::{Arc, Mutex};
+    let order = Arc::new(Mutex::new(Vec::new()));
+    let o = order.clone();
+    let mut ext = Ext::new(move |bot| {
+        let o = o.clone();
+        async move {
+            let t = bot.tick();
+            bot.wait_ticks(10).await;
+            assert!(bot.tick() >= t + 10);
+            let a = bot.with(|ctx| ctx.tick()).await?;
+            let b = bot.with(|ctx| ctx.tick()).await?;
+            assert_eq!(a, b);
+            assert_eq!(
+                bot.timeout(5, bot.wait_ticks(100)).await,
+                Err(Error::Timeout)
+            );
+            assert_eq!(bot.timeout(100, async { 7 }).await, Ok(7));
+            assert_eq!(bot.spawn(async { 3 }).await, Ok(3));
+            let b2 = bot.clone();
+            let forever = bot.spawn(async move {
+                loop {
+                    b2.next_tick().await;
+                }
+            });
+            bot.wait_ticks(3).await;
+            assert!(!forever.is_finished());
+            forever.abort();
+            assert_eq!(forever.await, Err(Error::Cancelled));
+            let r = bot.spawn(async { panic!("boom") }).await;
+            assert!(
+                matches!(&r, Err(Error::Panicked(m)) if m == "boom"),
+                "{r:?}"
+            );
+            for i in 0..3 {
+                let o = o.clone();
+                bot.act(move |_| o.lock().unwrap().push(i));
+            }
+            bot.next_tick().await;
+            assert_eq!(bot.version(), P::GAME);
+            assert_eq!(bot.entity_id(), fake::PLAYER);
+            Ok(())
+        }
+    })
+    .when_done(ghast_ext::WhenDone::Disconnect);
+    let (end, _) = fake::run::<P>(Setup::flat(), &mut ext, 30).await;
+    ok(&ext);
+    assert!(
+        matches!(end, SessionEnd::Quit(ref r) if r == "done"),
+        "{end:?}"
+    );
+    assert_eq!(*order.lock().unwrap(), vec![0, 1, 2]);
+}
+
+/// A teleport fails a running walk with `Error::Teleported` and its keys are released.
+async fn teleports_interrupt_running_helpers<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        let walker = {
+            let b = bot.clone();
+            bot.spawn(async move { b.walk_straight_to(Vec3::new(20.5, 64.0, 8.5), 0.3).await })
+        };
+        bot.wait_ticks(5).await;
+        bot.chat("/tp");
+        assert_eq!(walker.await?, Err(Error::Teleported));
+        bot.wait_ticks(2).await;
+        let c = bot.with(|ctx| ctx.controls()).await?;
+        assert_eq!(c, ghast_client::Controls::NONE);
+        Ok(())
+    });
+    fake::run::<P>(Setup::flat(), &mut ext, 30).await;
+    ok(&ext);
+}
+
+/// A wall at x = 12 (z 0..=14, two high) between the player and the goal.
+#[cfg(feature = "pathfinder")]
+fn walled() -> Setup {
+    let mut setup = Setup::flat();
+    for z in 0..=14 {
+        for y in 64..=65 {
+            setup.blocks.insert([12, y, z], "stone");
+        }
+    }
+    setup
+}
+
+/// `goto` walks a planned path around the wall; a goal inside it has no path.
+#[cfg(feature = "pathfinder")]
+async fn goto_walks_a_planned_path_around_a_wall<P: Proto>() {
+    use ghast_ext::pathfinder::Goal;
+    let mut ext = Ext::new(|bot| async move {
+        // (on top of the two-high wall: no path; first, as 1.16.5 and 26.x walk a few ticks
+        // toward it before they give up)
+        assert_eq!(bot.goto(Goal::Block([12, 66, 8])).await, Err(Error::NoPath));
+        bot.goto(Goal::Block([16, 64, 8])).await?;
+        let p = bot.pose().pos;
+        assert_eq!((p.x.floor() as i32, p.z.floor() as i32), (16, 8), "{p:?}");
+        // 1.9+ sends a position below 0.03 blocks of movement only every 20 ticks
+        bot.wait_ticks(21).await;
+        Ok(())
+    });
+    let (_, log) = fake::run::<P>(walled(), &mut ext, 40).await;
+    ok(&ext);
+    assert_eq!(
+        (log.pos[0].floor() as i32, log.pos[2].floor() as i32),
+        (16, 8),
+        "{:?}",
+        log.pos
+    );
+}
+
+/// A plan spread over ticks: the player stands still (keys released, no turning) while the
+/// follower plans; on 1.8 (a movement packet every tick) the packets keep coming meanwhile.
+#[cfg(feature = "pathfinder")]
+async fn planning_over_several_ticks_holds_still<P: Proto>() {
+    use ghast_ext::pathfinder::{
+        Budget, Config, FollowConfig, FollowStatus, Follower, Goal, Pathfinder,
+    };
+    use std::sync::{Arc, Mutex};
+    let ticks = Arc::new(Mutex::new(0u64));
+    let t = ticks.clone();
+    let mut ext = Ext::new(move |bot| {
+        let t = t.clone();
+        async move {
+            bot.wait_ticks(5).await;
+            let cfg = FollowConfig::default().with_budget(Budget::nodes(15));
+            let mut f = Follower::new(Pathfinder::new(Config::default()), cfg);
+            f.goto(Goal::Block([16, 64, 8]));
+            let p0 = bot.pose();
+            let mut planning = 0u32;
+            loop {
+                let (ff, status, still) = bot
+                    .with(move |ctx| {
+                        let mut f = f;
+                        let s = f.tick(ctx);
+                        let still = f
+                            .is_planning()
+                            .then(|| (*ctx.pose(), ctx.controls(), ctx.planned_look()));
+                        (f, s, still)
+                    })
+                    .await?;
+                f = ff;
+                if let Some((pose, controls, look)) = still {
+                    planning += 1;
+                    assert_eq!(pose.pos, p0.pos);
+                    assert_eq!(controls, ghast_client::Controls::NONE);
+                    assert_eq!(look, (p0.yaw, p0.pitch));
+                }
+                match status {
+                    FollowStatus::Arrived => break,
+                    FollowStatus::Failed(e) => panic!("{e}"),
+                    _ => {}
+                }
+                bot.next_tick().await;
+            }
+            assert!(planning >= 3, "planned in {planning} ticks");
+            assert_eq!(f.plan_ticks(), planning + 1);
+            let p = bot.pose().pos;
+            assert_eq!((p.x.floor() as i32, p.z.floor() as i32), (16, 8), "{p:?}");
+            *t.lock().unwrap() = bot.tick();
+            Ok(())
+        }
+    });
+    let (_, log) = fake::run::<P>(walled(), &mut ext, 40).await;
+    ok(&ext);
+    if P::GAME == ghast_client::GameVersion::V1_8_9 {
+        let end = *ticks.lock().unwrap();
+        let moves = log.packets.iter().filter(|n| is_move(n)).count() as u64;
+        assert!(moves >= end, "{moves} movement packets for {end} ticks");
+    }
+}
+
+/// Riding: `mount`, a second `mount` of the same pig, `boost` (refused while the crosshair is
+/// on the pig), `ride_jump` (no jump bar on a pig), `dismount`, and the refusals once off.
+async fn mount_boost_and_dismount_a_pig<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        assert_eq!(bot.vehicle().await?, None);
+        let r = bot.mount(77).await?;
+        // the stick in hand steers on 1.12.2 / 1.16.5; 26.x needs a saddle too (the fake pig
+        // has none), 1.8 pigs are moved by the server
+        use ghast_client::GameVersion::{V1_12_2, V1_16_5};
+        let steers = matches!(P::GAME, V1_12_2 | V1_16_5);
+        assert_eq!((r.entity_id, r.controlled), (77, steers));
+        assert!(r.name.eq_ignore_ascii_case("pig"), "{r:?}");
+        let again = bot.vehicle().await?.expect("riding");
+        assert_eq!((again.entity_id, again.seat), (77, Some(0)));
+        assert_eq!(bot.mount(77).await?.entity_id, 77);
+        bot.look(0.0, 89.0).await?;
+        assert_eq!(bot.boost().await, Err(Error::CannotUse));
+        bot.look(0.0, -30.0).await?;
+        bot.chat("/mark boost");
+        bot.boost().await?;
+        bot.chat("/mark jump");
+        assert_eq!(bot.ride_jump(0.5).await?, 0.5);
+        bot.dismount().await?;
+        assert_eq!(bot.vehicle().await?, None);
+        assert_eq!(bot.dismount().await, Ok(()));
+        assert_eq!(bot.boost().await, Err(Error::NotRiding));
+        assert_eq!(bot.ride_jump(1.0).await, Err(Error::NotRiding));
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let setup =
+        Setup::flat()
+            .item(36, "carrot_on_a_stick", 1)
+            .mob(77, "pig", [8.5, 64.0, 10.0], 10);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.rides, vec![77, -1]);
+    // the boost is one item use; the jump sends none
+    let boost = after_mark(&log, "/mark boost");
+    assert_eq!(uses(&boost), 1, "{boost:?}");
+    let jump = after_mark(&log, "/mark jump");
+    assert_eq!(uses(&jump), 0, "{jump:?}");
+}
+
+/// `mount` refuses entities out of reach, types that carry no player and unknown ids.
+async fn mount_refuses_far_and_unrideable_entities<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        assert_eq!(bot.mount(77).await, Err(Error::EntityOutOfReach(77)));
+        assert_eq!(bot.mount(78).await, Err(Error::NotRideable(78)));
+        assert_eq!(bot.mount(79).await, Err(Error::NoSuchEntity(79)));
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let setup =
+        Setup::flat()
+            .mob(77, "pig", [8.5, 64.0, 16.5], 10)
+            .mob(78, "zombie", [8.5, 64.0, 10.5], 2);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert!(log.rides.is_empty());
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -745,6 +1023,36 @@ macro_rules! version {
             #[tokio::test]
             async fn hands() {
                 super::hands::<P>().await;
+            }
+            #[tokio::test]
+            async fn tab_complete_and_title() {
+                super::tab_complete_and_title::<P>().await;
+            }
+            #[tokio::test]
+            async fn executor_ticks_timeouts_and_tasks() {
+                super::executor_ticks_timeouts_and_tasks::<P>().await;
+            }
+            #[tokio::test]
+            async fn teleports_interrupt_running_helpers() {
+                super::teleports_interrupt_running_helpers::<P>().await;
+            }
+            #[cfg(feature = "pathfinder")]
+            #[tokio::test]
+            async fn goto_walks_a_planned_path_around_a_wall() {
+                super::goto_walks_a_planned_path_around_a_wall::<P>().await;
+            }
+            #[cfg(feature = "pathfinder")]
+            #[tokio::test]
+            async fn planning_over_several_ticks_holds_still() {
+                super::planning_over_several_ticks_holds_still::<P>().await;
+            }
+            #[tokio::test]
+            async fn mount_boost_and_dismount_a_pig() {
+                super::mount_boost_and_dismount_a_pig::<P>().await;
+            }
+            #[tokio::test]
+            async fn mount_refuses_far_and_unrideable_entities() {
+                super::mount_refuses_far_and_unrideable_entities::<P>().await;
             }
             #[tokio::test]
             async fn item_use_clicks() {

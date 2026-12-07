@@ -361,6 +361,45 @@ macro_rules! modern {
                 .unwrap()
             }
 
+            fn tab_answer(id: Option<i32>, matches: &[&str]) -> RawPacket {
+                use ghast_protocol::$proto::play::clientbound as cb;
+                RawPacket::from_packet(&cb::TabComplete {
+                    transaction_id: id.expect("26.x requests carry an id"),
+                    start: 1,
+                    length: 2,
+                    matches: matches
+                        .iter()
+                        .map(|m| cb::TabCompleteMatches {
+                            r#match: ghast_protocol::types::ByteString::from(*m),
+                            tooltip: None,
+                        })
+                        .collect(),
+                })
+                .unwrap()
+            }
+
+            fn titles() -> Vec<RawPacket> {
+                use ghast_protocol::$proto::play::clientbound as cb;
+                let text = |t: &str| {
+                    let mut b = BytesMut::new();
+                    nbt_text(&mut b, t);
+                    ghast_protocol::nbt::AnonNbt::from_bytes(b.freeze()).unwrap()
+                };
+                vec![
+                    RawPacket::from_packet(&cb::SetTitleTime {
+                        fade_in: 5,
+                        stay: 20,
+                        fade_out: 5,
+                    })
+                    .unwrap(),
+                    RawPacket::from_packet(&cb::SetTitleSubtitle { text: text("sub") }).unwrap(),
+                    RawPacket::from_packet(&cb::SetTitleText {
+                        text: text("Hello"),
+                    })
+                    .unwrap(),
+                ]
+            }
+
             fn decode(raw: &RawPacket) -> (&'static str, super::In) {
                 use super::In;
                 use ghast_protocol::PacketSet;
@@ -390,6 +429,10 @@ macro_rules! modern {
                     Sb::PlayerInput(i) if i.inputs.0 & 0x20 != 0 => In::Sneak,
                     Sb::HeldItemSlot(h) => In::Held(h.slot_id),
                     Sb::ClientCommand(c) if c.action_id.0 == 0 => In::Respawn,
+                    Sb::TabComplete(t) => In::TabComplete {
+                        id: Some(t.transaction_id),
+                        text: t.text.to_string(),
+                    },
                     Sb::WindowClick(w) => In::Click {
                         window: w.window_id,
                         slot: w.slot,
