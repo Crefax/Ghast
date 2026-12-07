@@ -1180,6 +1180,118 @@ async fn dash<P: Proto>() {
     assert_eq!(log.jumps, vec![100], "{:?}", log.packets);
 }
 
+/// Points from `a` to `b` (included) `step` blocks apart.
+fn line(a: [f64; 3], b: [f64; 3], step: f64) -> Vec<[f64; 3]> {
+    let d = [b[0] - a[0], b[1] - a[1], b[2] - a[2]];
+    let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+    let n = (len / step).ceil() as usize;
+    (1..=n)
+        .map(|i| {
+            let t = i as f64 / n as f64;
+            [a[0] + d[0] * t, a[1] + d[1] * t, a[2] + d[2] * t]
+        })
+        .collect()
+}
+
+/// Waits up to `ticks` until the player is within `range` blocks (horizontally) of `p`.
+async fn wait_near(bot: &ghast_ext::Bot, p: [f64; 3], range: f64, ticks: u64) -> bool {
+    bot.timeout(
+        ticks,
+        bot.wait_until(move |ctx| {
+            let me = ctx.pose().pos;
+            (me.x - p[0]).hypot(me.z - p[2]) <= range
+        }),
+    )
+    .await
+    .is_ok_and(|r| r.is_ok())
+}
+
+/// `follow_straight` keeps within range of a mob that walks away (the server's entity
+/// teleports, 3 blocks a second), runs until cancelled and releases the keys; the deprecated
+/// `follow` ends with `NoSuchEntity` once the mob is gone.
+async fn follow_straight_a_walking_mob<P: Proto>() {
+    const END: [f64; 3] = [20.5, 64.0, 12.5];
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        let follower = {
+            let b = bot.clone();
+            bot.spawn(async move { b.follow_straight(77, 2.0).await })
+        };
+        assert!(wait_near(&bot, [8.5, 64.0, 12.5], 2.5, 60).await, "reached");
+        bot.chat("/go");
+        // 80 steps of 50 ms: the mob is on its way for 4 s
+        bot.wait_ticks(40).await;
+        let p = bot.pose().pos;
+        assert!(p.x > 11.0, "following: {p:?}");
+        assert!(wait_near(&bot, END, 2.5, 120).await, "{:?}", bot.pose().pos);
+        assert!(!follower.is_finished());
+        follower.abort();
+        assert_eq!(follower.await, Err(Error::Cancelled));
+        bot.wait_ticks(2).await;
+        let c = bot.with(|ctx| ctx.controls()).await?;
+        assert_eq!(c, ghast_client::Controls::NONE);
+        bot.chat("/vanish");
+        #[allow(deprecated)]
+        let gone = bot.timeout(40, bot.follow(77, 2.0)).await;
+        assert_eq!(gone, Ok(Err(Error::NoSuchEntity(77))));
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let mut setup = Setup::flat().mob(77, "zombie", [8.5, 64.0, 12.5], 10);
+    setup.route = Some((77, line([8.5, 64.0, 12.5], END, 0.15)));
+    let (_, log) = fake::run::<P>(setup, &mut ext, 40).await;
+    ok(&ext);
+    assert!(
+        (log.pos[0] - END[0]).hypot(log.pos[2] - END[2]) <= 3.0,
+        "{:?}",
+        log.pos
+    );
+}
+
+/// `follow_path` follows a mob that walks around the end of a wall to its far side (the
+/// straight walker would run into the wall), stops when the mob is gone (`NoSuchEntity`);
+/// then `goto_with` and a configured follower walk back around the wall.
+#[cfg(feature = "pathfinder")]
+async fn follow_path_around_a_wall<P: Proto>() {
+    use ghast_ext::pathfinder::{Budget, Config, FollowConfig, Follower, Goal, Pathfinder};
+    const END: [f64; 3] = [16.5, 64.0, 8.5];
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        let follower = {
+            let b = bot.clone();
+            bot.spawn(async move { b.follow_path(77, 2.0).await })
+        };
+        bot.wait_ticks(10).await;
+        bot.chat("/go");
+        assert!(wait_near(&bot, END, 2.5, 300).await, "{:?}", bot.pose().pos);
+        assert!(
+            bot.pose().pos.x > 13.0,
+            "behind the wall: {:?}",
+            bot.pose().pos
+        );
+        bot.chat("/vanish");
+        assert_eq!(
+            bot.timeout(40, follower).await,
+            Ok(Ok(Err(Error::NoSuchEntity(77))))
+        );
+        let cfg = FollowConfig::default().with_budget(Budget::nodes(50));
+        let f = Follower::new(Pathfinder::new(Config::default()), cfg);
+        bot.goto_with(f, Goal::Block([8, 64, 8])).await?;
+        let p = bot.pose().pos;
+        assert_eq!((p.x.floor() as i32, p.z.floor() as i32), (8, 8), "{p:?}");
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let start = [10.5, 64.0, 16.5];
+    let mut setup = walled().mob(77, "zombie", start, 10);
+    let corner = [16.5, 64.0, 16.5];
+    let mut route = line(start, corner, 0.15);
+    route.extend(line(corner, END, 0.15));
+    setup.route = Some((77, route));
+    fake::run::<P>(setup, &mut ext, 60).await;
+    ok(&ext);
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -1315,6 +1427,15 @@ macro_rules! version {
             #[tokio::test]
             async fn dash() {
                 super::dash::<P>().await;
+            }
+            #[tokio::test]
+            async fn follow_straight_a_walking_mob() {
+                super::follow_straight_a_walking_mob::<P>().await;
+            }
+            #[cfg(feature = "pathfinder")]
+            #[tokio::test]
+            async fn follow_path_around_a_wall() {
+                super::follow_path_around_a_wall::<P>().await;
             }
         }
     };

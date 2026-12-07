@@ -449,6 +449,24 @@ macro_rules! modern {
                 )
             }
 
+            fn move_entity(id: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+                // `teleport_entity`, every field absolute
+                RawPacket::from_packet(&ghast_protocol::$proto::play::clientbound::EntityTeleport {
+                    entity_id: id,
+                    x,
+                    y,
+                    z,
+                    dx: 0.0,
+                    dy: 0.0,
+                    dz: 0.0,
+                    yaw: 0.0,
+                    pitch: 0.0,
+                    flags: Default::default(),
+                    on_ground: true,
+                })
+                .unwrap()
+            }
+
             fn saddle(id: i32) -> RawPacket {
                 // one entry: the SADDLE slot (7), one saddle without component changes
                 let mut b = BytesMut::new();

@@ -375,6 +375,18 @@ impl Proto for P18 {
         )
     }
 
+    fn move_entity(id: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(&ghast_protocol::v1_8::play::clientbound::EntityTeleport {
+            entity_id: id,
+            x: (x * 32.0).floor() as i32,
+            y: (y * 32.0).floor() as i32,
+            z: (z * 32.0).floor() as i32,
+            yaw: 0,
+            pitch: 0,
+            on_ground: true,
+        })
+    }
+
     fn saddle(id: i32) -> RawPacket {
         use ghast_protocol::McWrite;
         // the horse flags: entry 16, int (type 2), tame (2) + saddled (4)
@@ -846,6 +858,20 @@ impl Proto for P112 {
         )
     }
 
+    fn move_entity(id: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(
+            &ghast_protocol::v1_12_2::play::clientbound::EntityTeleport {
+                entity_id: id,
+                x,
+                y,
+                z,
+                yaw: 0,
+                pitch: 0,
+                on_ground: true,
+            },
+        )
+    }
+
     fn saddle(id: i32) -> RawPacket {
         // the horse flags: entry 13, byte (0), tame (2) + saddled (4)
         horse_flags(
@@ -1158,6 +1184,20 @@ impl Proto for P116 {
             super::BOBBER,
             8,
             7,
+        )
+    }
+
+    fn move_entity(id: i32, [x, y, z]: [f64; 3]) -> RawPacket {
+        raw(
+            &ghast_protocol::v1_16_5::play::clientbound::EntityTeleport {
+                entity_id: id,
+                x,
+                y,
+                z,
+                yaw: 0,
+                pitch: 0,
+                on_ground: true,
+            },
         )
     }
 

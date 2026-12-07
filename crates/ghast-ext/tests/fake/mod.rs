@@ -49,6 +49,9 @@ pub struct Setup {
     pub mobs: Vec<(i32, &'static str, [f64; 3], u32)>,
     /// What happens to each cast's bobber in turn (none left: it just floats).
     pub catches: Vec<Catch>,
+    /// A mob that walks on `/go`: (entity id, the positions it is teleported to, one every
+    /// 50 ms of wall time).
+    pub route: Option<(i32, Vec<[f64; 3]>)>,
 }
 
 /// The fate of a cast bobber, after the given milliseconds of wall time.
@@ -80,6 +83,7 @@ impl Setup {
             orbs: Vec::new(),
             mobs: Vec::new(),
             catches: Vec::new(),
+            route: None,
         }
     }
 
@@ -267,6 +271,8 @@ pub trait Proto {
     /// Saddles mount `id` (1.8 – 1.16.5: the horse flags tame + saddled in its entity data;
     /// 26.x: a saddle in its saddle equipment slot).
     fn saddle(id: i32) -> RawPacket;
+    /// Entity `id` moves to `p` (an absolute entity teleport, on the ground).
+    fn move_entity(id: i32, p: [f64; 3]) -> RawPacket;
     fn decode(raw: &RawPacket) -> (&'static str, In);
 }
 
@@ -364,14 +370,27 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
     let mut eaten: Option<tokio::time::Instant> = None;
     let mut beat = tokio::time::interval(Duration::from_millis(250));
     let mut catches = setup.catches.iter().copied();
+    // the route mob's next step: when, and its index
+    let mut walking: Option<(tokio::time::Instant, usize)> = None;
     // the fate of the bobber that is out, and when
     let mut fate: Option<(tokio::time::Instant, Catch)> = None;
     let mut bitten = false;
     loop {
         let eat_end = eaten.unwrap_or_else(tokio::time::Instant::now);
         let fate_at = fate.map_or_else(tokio::time::Instant::now, |f| f.0);
+        let step_at = walking.map_or_else(tokio::time::Instant::now, |w| w.0);
         let p = tokio::select! {
             p = c.recv() => p,
+            _ = tokio::time::sleep_until(step_at), if walking.is_some() => {
+                let (at, k) = walking.take().unwrap();
+                if let Some((id, route)) = &setup.route
+                    && let Some(&p) = route.get(k)
+                {
+                    c.send(&P::move_entity(*id, p)).await;
+                    walking = Some((at + Duration::from_millis(50), k + 1));
+                }
+                continue;
+            }
             _ = tokio::time::sleep_until(fate_at), if fate.is_some() => {
                 match fate.take().map(|f| f.1) {
                     Some(Catch::Bite(_)) => {
@@ -458,6 +477,12 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                     "/full" => {
                         food = 20;
                         c.queue(&P::health(20.0, food));
+                    }
+                    "/go" => walking = Some((tokio::time::Instant::now(), 0)),
+                    "/vanish" => {
+                        for &(id, ..) in &setup.mobs {
+                            c.queue(&P::destroy(id));
+                        }
                     }
                     "/title" => {
                         for p in P::titles() {
