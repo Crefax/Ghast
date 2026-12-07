@@ -37,6 +37,18 @@ fn legacy_state(id: u32, name: &str) -> u32 {
     id << 4 | if name == "chest" { 2 } else { 0 }
 }
 
+/// A legacy title packet's action, text and times (fade in, stay, fade out).
+type TitleRow = (i32, Option<&'static str>, Option<(i32, i32, i32)>);
+
+/// `/title @s times 5 20 5`, `subtitle "sub"`, `title "Hello"` (`times`: the times action).
+fn title_rows(times: i32) -> [TitleRow; 3] {
+    [
+        (times, None, Some((5, 20, 5))),
+        (1, Some("sub"), None),
+        (0, Some("Hello"), None),
+    ]
+}
+
 fn uuid(id: i32) -> Uuid {
     Uuid::from_u128(0x1000 + id as u128)
 }
@@ -279,14 +291,9 @@ impl Proto for P18 {
     }
 
     fn titles() -> Vec<RawPacket> {
-        [
-            (2, None, Some((5, 20, 5))),
-            (1, Some("sub"), None),
-            (0, Some("Hello"), None),
-        ]
-        .into_iter()
-        .map(
-            |(action, t, times): (i32, Option<&str>, Option<(i32, i32, i32)>)| {
+        title_rows(2)
+            .into_iter()
+            .map(|(action, t, times): TitleRow| {
                 raw(&ghast_protocol::v1_8::play::clientbound::Title {
                     action,
                     text: t.map(json),
@@ -294,9 +301,8 @@ impl Proto for P18 {
                     stay: times.map(|t| t.1),
                     fade_out: times.map(|t| t.2),
                 })
-            },
-        )
-        .collect()
+            })
+            .collect()
     }
 
     fn decode(raw: &RawPacket) -> (&'static str, In) {
@@ -412,14 +418,9 @@ macro_rules! decode_112_116 {
 /// The legacy title packet (1.8: actions 0 title, 1 subtitle, 2 times; 1.12+: 3 times).
 macro_rules! legacy_titles {
     ($proto:ident, $times:expr) => {
-        [
-            ($times, None, Some((5, 20, 5))),
-            (1, Some("sub"), None),
-            (0, Some("Hello"), None),
-        ]
-        .into_iter()
-        .map(
-            |(action, t, times): (i32, Option<&str>, Option<(i32, i32, i32)>)| {
+        title_rows($times)
+            .into_iter()
+            .map(|(action, t, times): TitleRow| {
                 raw(&ghast_protocol::$proto::play::clientbound::Title {
                     action,
                     text: t.map(json),
@@ -427,9 +428,8 @@ macro_rules! legacy_titles {
                     stay: times.map(|t| t.1),
                     fade_out: times.map(|t| t.2),
                 })
-            },
-        )
-        .collect()
+            })
+            .collect()
     };
 }
 
