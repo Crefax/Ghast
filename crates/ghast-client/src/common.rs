@@ -1249,8 +1249,9 @@ pub struct MountJump {
 
 /// The engine replays' check of [`MountJump`] after a tick: a riding jump sent this tick carries
 /// the bar the getter reports (×100, floored), and the counter restarted at −10. `Ok(true)`
-/// when a release was checked.
+/// when a release was checked. (Single-version test builds compile none of those replays.)
 #[cfg(test)]
+#[allow(dead_code)]
 pub(crate) fn check_mount_jump(jump: Option<MountJump>, out: &[Outbound]) -> Result<bool, String> {
     let Some(strength) = out.iter().find_map(|o| match o {
         Outbound::RidingJump { strength, .. } => Some(*strength),
