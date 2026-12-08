@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.5.11 — 2026-12-09
+
 ### Added
 
 - Shulker box lids on 1.12.2, 1.16.5 and 26.x (a box collided as a closed cube before): the
