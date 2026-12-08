@@ -828,7 +828,7 @@ fn position_rider(mount: &Mount, p: &mut PlayerState) {
         (seat, stand)
     };
     let pos = V3::of(mount.e.pos).add(seat.add(stand));
-    let attach = 0.6 * f64::from(p.scale());
+    let attach = p.vehicle_attachment();
     p.set_pos(pos.x, pos.y - attach, pos.z);
 }
 

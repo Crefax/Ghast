@@ -366,6 +366,31 @@ impl Boat {
         self.s.send_target = Some(target);
     }
 
+    /// The status of a boat the client watched before the player boarded it: the client copy of
+    /// every boat ticks, and its last tick took `getStatus()` where it was then; the first
+    /// ridden tick reads that as its old status (a boat that was in the air and now floats snaps
+    /// to the surface). Call it once at boarding, before the first [`tick_boat`]; it takes the
+    /// status where the boat is now, which is exact for a boat that did not move in its last
+    /// tick. The count of ticks under water is not known here and stays 0.
+    #[cold]
+    #[inline(never)]
+    pub fn set_watched_status<R: Rules, W: BlockView<State = R::State>>(&mut self, world: &W) {
+        let e = &self.e;
+        let cache = TickCache::new(world, floor(e.pos[0]), floor(e.pos[1]), floor(e.pos[2]));
+        let border = Border::new(&world.world_border());
+        let w = World::<R, TickCache<'_, W>, Vehicle<'_>> {
+            w: &cache,
+            border: &border,
+            min_y: e.level.min_y,
+            max_y: e.level.min_y + e.level.height - 1,
+            ext: Vehicle(&[]),
+            _r: core::marker::PhantomData,
+        };
+        let s = &mut self.s;
+        let st = get_status::<R, _>(&w, e, &mut s.water_level, &mut s.land_friction, s.last_yd);
+        s.status = Some(st);
+    }
+
     /// A teleport-entity packet for the boat (`setValuesFromPositionPacket`): its motion becomes
     /// the packet's (absolute) delta and its ground flag the packet's (the position goes through
     /// the tracker's interpolation, [`Boat::follow_tracker`]).
@@ -596,7 +621,7 @@ pub fn tick_passenger<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), &keep, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
-    let attach = 0.6 * f64::from(p.scale());
+    let attach = p.vehicle_attachment();
     let y = seat.pos[1] + seat.height;
     p.set_pos(seat.pos[0], y - attach, seat.pos[2]);
     p.fall_distance = 0.0;
@@ -665,7 +690,7 @@ fn position_rider(boat: &Boat, p: &mut PlayerState) {
     let px = 0.0 * c + off * s;
     let pz = off * c - 0.0 * s;
     let pos = V3::of(boat.e.pos).add(V3::new(px, boat.kind.ride_height(), pz));
-    let attach = 0.6 * f64::from(p.scale());
+    let attach = p.vehicle_attachment();
     p.set_pos(pos.x, pos.y - attach, pos.z);
     p.yaw += boat.s.delta_rotation;
     clamp_rotation(p, boat.e.yaw);

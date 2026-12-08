@@ -818,6 +818,9 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
     let mut teams = super::Teams::default();
     // Entities spawned (setup and events): id -> (type, position, yaw); the boat the player rides.
     let mut spawned: std::collections::HashMap<i64, (String, [f64; 3], f32)> = Default::default();
+    // The record whose tick is a spawned entity's first (setup: 1): a boat boarded later has
+    // ticked (its status is taken) before.
+    let mut first_tick: std::collections::HashMap<i64, i64> = Default::default();
     if let Some(list) = ext
         .and_then(|e| e.get("entities"))
         .and_then(Value::as_array)
@@ -1007,6 +1010,7 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                             mounts.insert(id, (ty.to_string(), mt));
                         }
                         spawned.insert(id, (ty.to_string(), f3(&e["pos"]), f32_of(&e["yaw"])));
+                        first_tick.insert(id, t);
                     }
                     "team" => teams.apply(e),
                     "entity_equipment" => {
@@ -1167,7 +1171,10 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                             if riding.as_ref().is_none_or(|r| r.0 != vehicle) {
                                 let (ty, pos, yaw) = spawned[&vehicle].clone();
                                 let kind = modern::BoatKind::from_entity_name(&ty).unwrap();
-                                let bt = modern::Boat::new(kind, pos, angle_byte(yaw), 0.0);
+                                let mut bt = modern::Boat::new(kind, pos, angle_byte(yaw), 0.0);
+                                if t > first_tick.get(&vehicle).copied().unwrap_or(1) {
+                                    bt.set_watched_status::<R, _>(&world);
+                                }
                                 bt.board(&mut p);
                                 riding = Some((vehicle, ty, bt));
                             }

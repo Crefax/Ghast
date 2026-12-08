@@ -1633,6 +1633,13 @@ moved along and off the rails with random speeds and rotations, random keys and 
 The passenger's own move and collisions still run every tick (its flags go out in the rotation
 packet); the seat is 0.1875 above the cart.
 
+Appended after the fuzz cases of `boats`, `minecarts` and `mounts` (`ExtBoard`, same schema): the
+server puts the player on a vehicle at a later tick while it crouches, crawls, swims under water or
+glides (4 boat cases, 2 minecart cases, 2 horse cases). `startRiding` stands the player up; the
+player's tick then takes the swimming or gliding pose again, and those poses' dimensions carry no
+vehicle attachment: the player sits 0.6 higher than in the standing pose. A boat boarded after it
+ticked unridden has that tick's status as its old status.
+
 ### 26.1.1 and 26.1.2 (same protocol 775): one physics row
 
 `versions/26.1.1.properties` and `versions/26.1.2.properties` run the 26.1 harness on those jars.

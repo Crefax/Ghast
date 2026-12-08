@@ -420,6 +420,7 @@ final class Mounts {
         for (int i = 0; i < GOLDEN_COUNT; i++) {
             l.add(fuzz(GOLDEN_SEED, i, GOLDEN_TICKS));
         }
+        l.addAll(ExtBoard.mounts());
         return l;
     }
 

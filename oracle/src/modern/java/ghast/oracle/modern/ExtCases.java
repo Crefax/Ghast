@@ -84,6 +84,7 @@ final class ExtCases {
         for (int i = 0; i < Main.GOLDEN_FUZZ_COUNT; i++) {
             l.add(fuzz(mechanic, Main.GOLDEN_FUZZ_SEED, i, Main.GOLDEN_FUZZ_TICKS));
         }
+        l.addAll(ExtBoard.extra(mechanic));
         return l;
     }
 

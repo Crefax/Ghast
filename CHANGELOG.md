@@ -80,9 +80,18 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   scale (at most 3); a shulker's crowding push uses its box from before its tick. Oracle
   goldens `tests/golden/26.x/shulker_mobs.jsonl.gz` (45 cases per version, every attached
   face, scales 0.5 to 4): 0 differences in the physics replays and through the engine.
+- `modern::Boat::set_watched_status`: the status a boat took in its last unridden tick, for a
+  boat boarded after it ticked (the first ridden tick reads it as its old status). Used by the
+  26.x physics replays; the sim does not call it yet (it cannot tell yet whether a boat it
+  tracks has ticked since its spawn packet).
 
 ### Fixed
 
+- 26.x riding: a passenger in the swimming, gliding or spin attack pose sits on its boat, raft,
+  minecart or mount with no vehicle attachment (its feet at the vehicle's passenger point), as
+  vanilla's pose dimensions have none; only standing and crouching keep the 0.6 offset. It sat
+  0.6 lower. Oracle evidence: the new `board_boat_gliding` / `board_horse_gliding` cases of the
+  26.x boats and mounts goldens (diff at the boarding tick before, 0 after).
 - 26.x entity tracking: passengers tick as vanilla's `ClientLevel.tickPassenger` runs them,
   right after their vehicle (depth first, only while they are players or in the tick list),
   and are then put on their seat; before, they ticked on their own and kept the position of

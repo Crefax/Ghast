@@ -487,6 +487,17 @@ impl PlayerState {
         self.attributes.scale.value() as f32
     }
 
+    /// The height of `getVehicleAttachmentPoint` (how far below the vehicle's passenger point
+    /// the feet go): 0.6 scaled in the standing and crouching poses, which carry the vehicle
+    /// attachment; the other poses' dimensions have none (at the feet: 0).
+    #[must_use]
+    pub(crate) fn vehicle_attachment(&self) -> f64 {
+        match self.pose {
+            Pose::Standing | Pose::Crouching => 0.6 * f64::from(self.scale()),
+            _ => 0.0,
+        }
+    }
+
     /// `isSwimming()` for players.
     #[must_use]
     pub fn is_swimming(&self) -> bool {
