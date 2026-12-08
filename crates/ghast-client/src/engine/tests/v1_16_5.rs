@@ -1390,6 +1390,16 @@ fn pistons_with_entities_match_the_oracle_1_16_5() {
     assert!(cases >= 190 && ticks > 8500, "{cases} cases, {ticks} ticks");
 }
 
+/// The 1.16.5 shulker box goldens through the engine: block events open and close the lids,
+/// the player collides with them and is pushed by them; replaced and removed boxes.
+#[test]
+fn shulker_boxes_match_the_oracle_1_16_5() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/1.16.5/shulker_boxes.jsonl.gz");
+    let (cases, ticks, _) = replay_file(&path, true);
+    assert!(cases >= 85 && ticks > 3300, "{cases} cases, {ticks} ticks");
+}
+
 /// The cached piston fuzz (`oracle/cache/1.16.5/fuzz-pistons/`, git-ignored) with entity
 /// tracking: the pistons push the other entities' client copies; their boxes are compared
 /// every tick.
