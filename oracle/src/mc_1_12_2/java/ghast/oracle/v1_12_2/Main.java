@@ -93,7 +93,13 @@ public final class Main {
             case "cooldowns" -> write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), sink -> runAll(Combat.cooldownGolden(), sink));
             case "fishing-pull" -> write(a.path("--out", golden.resolve("fishing_pull.jsonl.gz")), sink -> runAll(Combat.pullGolden(), sink));
             case "pistons" -> write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
-            case "shulker-boxes" -> write(a.path("--out", golden.resolve("shulker_boxes.jsonl.gz")), sink -> runAll(ShulkerBoxes.golden(), sink));
+            case "shulker-boxes" -> {
+                // --probe true: the collision / block-entity probe on stderr (debug only); --only NAME: one case.
+                CollisionProbe.enabled = Boolean.parseBoolean(a.str("--probe", "false"));
+                String only = a.str("--only", null);
+                write(a.path("--out", golden.resolve("shulker_boxes.jsonl.gz")), sink -> runAll(
+                        ShulkerBoxes.golden().stream().filter(sc -> only == null || only.equals(sc.name)).toList(), sink));
+            }
             case "shulker-mobs" -> write(a.path("--out", golden.resolve("shulker_mobs.jsonl.gz")), sink -> runAll(ShulkerBoxes.mobs(), sink));
             case "piston-entities" -> write(a.path("--out", golden.resolve("piston_entities.jsonl.gz")),
                     sink -> runAll(PistonEntities.golden(), sink));

@@ -40,6 +40,38 @@ final class ShulkerBoxes {
     private static final int[][] OFFSET = Pistons.OFFSET;
     static final int WHITE = Blocks.WHITE_SHULKER_BOX, RED = Blocks.WHITE_SHULKER_BOX + 14, BLUE = Blocks.WHITE_SHULKER_BOX + 11;
 
+    /**
+     * The block-entity tags of the chunk data packets, as the real client handles them: a server sends
+     * the update tag of every block entity of a chunk with the chunk ({@code getUpdatePacketContent}:
+     * id and position for a box without a name or items), and the client's chunk data handler looks
+     * each one up with {@code World.getBlockEntity(new BlockPos(x, y, z))}, which creates the block
+     * entity, and reads the tag into it. The harness writes blocks straight into the chunk sections, so
+     * without this the box's block entity would be created by whoever asks first: usually the player's
+     * own collision query, with the world's pooled mutable position, which {@code World.setBlockEntity}
+     * then keeps as the chunk's map key. The key changes with the pool, later lookups miss and create
+     * more closed block entities, and the player's move collides with a closed one while the block
+     * action opens another (a client with real chunk packets never gets there). Positions go in the
+     * order of the server chunk's own block-entity map (a {@code HashMap} by position), chunks in the
+     * order they were loaded.
+     */
+    static void blockEntityTags(Harness.Run run) {
+        java.util.Map<Long, java.util.HashMap<BlockPos, Boolean>> chunks = new java.util.TreeMap<>();
+        for (Scenario.Block b : run.sc.blocks().values()) {
+            if (Harness.Run.decode(b.id() << 4 | (b.meta() & 15)).getBlock() instanceof net.minecraft.block.BlockEntityProvider) {
+                chunks.computeIfAbsent(Harness.chunkKey(b.x() >> 4, b.z() >> 4), k -> new java.util.HashMap<>())
+                        .put(new BlockPos(b.x(), b.y(), b.z()), Boolean.TRUE);
+            }
+        }
+        for (java.util.HashMap<BlockPos, Boolean> inChunk : chunks.values()) {
+            for (BlockPos pos : inChunk.keySet()) {
+                BlockEntity be = run.world.getBlockEntity(new BlockPos(pos.getX(), pos.getY(), pos.getZ()));
+                if (be != null) {
+                    be.fromNbt(be.getUpdatePacketContent());
+                }
+            }
+        }
+    }
+
     /** The tick record's {@code lids} (inside the {@code pistons} object). */
     static void record(Json j, Harness.Run run) {
         j.key("lids").beginArray();

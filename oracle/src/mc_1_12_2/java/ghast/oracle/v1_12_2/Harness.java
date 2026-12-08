@@ -124,7 +124,10 @@ final class Harness {
             // --- join game (ClientPlayNetworkHandler.onGameJoin + MinecraftClient.connect) ---
             client.interactionManager = new ClientPlayerInteractionManager(client, net);
             LevelInfo info = new LevelInfo(0L, gameMode(sc.gameMode), false, false, LevelGeneratorType.FLAT);
-            world = recordClips ? new Projectiles.RecordingWorld(net, info) : new ClientWorld(net, info, 0, Difficulty.NORMAL, new Profiler());
+            world = recordClips ? new Projectiles.RecordingWorld(net, info)
+                    : CollisionProbe.enabled ? new CollisionProbe.World(net, info)
+                    : new ClientWorld(net, info, 0, Difficulty.NORMAL, new Profiler());
+            CollisionProbe.current = CollisionProbe.enabled ? this : null;
             world.random.setSeed(0L);
             Reflect.set(ClientPlayNetworkHandler.class, net, "world", world);
             client.world = world;
@@ -152,6 +155,10 @@ final class Harness {
             // --- chunk data ---
             loadChunks();
             placeBlocks();
+            if (Pistons.of(sc) != null && Pistons.of(sc).lids) {
+                // The chunk packets' block-entity tags (shulker box cases only; see the method).
+                ShulkerBoxes.blockEntityTags(this);
+            }
 
             // --- abilities packet (what the server sends after join) ---
             player.abilities.flying = sc.flying;
@@ -320,6 +327,7 @@ final class Harness {
             Pistons.beforeTick(this);
             world.tickEntities();
             Pistons.afterTick(this);
+            CollisionProbe.blockEntities(this);
             tick++;
             Combat.afterTick(this);
         }
