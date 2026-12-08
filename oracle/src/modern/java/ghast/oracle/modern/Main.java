@@ -110,6 +110,7 @@ public final class Main {
             }
             case "held-dig" -> Io.write(a.path("--out", golden.resolve("held_dig.jsonl.gz")), HeldDig::lines);
             case "cooldowns" -> Io.write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), Cooldowns::lines);
+            case "attacks" -> Io.write(a.path("--out", golden.resolve("attacks.jsonl.gz")), Attacks::lines);
             case "fishing-pull" -> Io.write(a.path("--out", golden.resolve("fishing_pull.jsonl.gz")), FishingPull::lines);
             case "sleep" -> Io.write(a.path("--out", golden.resolve("sleep.jsonl.gz")), Sleep::golden);
             case "hud" -> Io.write(a.path("--out", golden.resolve("hud.jsonl.gz")), HudDump::golden);
@@ -277,6 +278,7 @@ public final class Main {
         // Last: it leaves the client's attack state and renderer stubs as its cases set them.
         Io.write(dir.resolve("held_dig.jsonl.gz"), HeldDig::lines);
         Io.write(dir.resolve("cooldowns.jsonl.gz"), Cooldowns::lines);
+        Io.write(dir.resolve("attacks.jsonl.gz"), Attacks::lines);
         // After the last player dump: entities other than the player, each in its own run.
         Projectiles.writeGolden(dir);
         Io.write(dir.resolve("nonliving_tracking.jsonl.gz"),
