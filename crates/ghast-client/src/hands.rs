@@ -1298,6 +1298,8 @@ impl Hands {
         }
     }
 
+    // Out of line: only ticks with a left click run it (the plain tick keeps `tick` small).
+    #[inline(never)]
     fn click_mouse(&mut self, t: Option<BlockHit>, io: &mut HandsIo<'_>) {
         if self.left_click_counter > 0 {
             return;
