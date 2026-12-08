@@ -16,7 +16,10 @@ fn touched(inv: &mut Inventory, what: &str) {
     assert!(inv.take_player_touched(), "{what}: flag not set");
     assert!(!inv.take_player_touched(), "{what}: flag not cleared");
     assert!(inv.hands_touched(), "{what}: hands flag not set");
-    assert!(inv.hands_touched(), "{what}: peeking cleared the hands flag");
+    assert!(
+        inv.hands_touched(),
+        "{what}: peeking cleared the hands flag"
+    );
     assert!(inv.take_hands_touched(), "{what}: hands flag not taken");
     assert!(!inv.hands_touched(), "{what}: hands flag not cleared");
 }

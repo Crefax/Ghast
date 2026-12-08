@@ -335,9 +335,7 @@ impl<S: Sim> Engine<S> {
                 // 26.x: the active item's attack range picks first (out of line; only with
                 // something in hand, in use, or a slot change this tick).
                 if c.opts.caps.item_model == crate::version::ItemModel::Components
-                    && (held_id.is_some()
-                        || c.hands.using_item()
-                        || c.pick_select_tick == c.tick)
+                    && (held_id.is_some() || c.hands.using_item() || c.pick_select_tick == c.tick)
                 {
                     let (t, _hit) = modern_crosshair(c, sim, &q, crosshair, right);
                     crosshair = t;

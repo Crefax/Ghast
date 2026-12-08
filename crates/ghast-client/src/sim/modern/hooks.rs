@@ -1548,14 +1548,7 @@ impl ModernSim {
             );
             self.shulker_step = true;
         } else {
-            modern::tick_in::<Rules, _>(
-                p,
-                &mut self.ext,
-                &around,
-                input,
-                &view,
-                &mut self.packets,
-            );
+            modern::tick_in::<Rules, _>(p, &mut self.ext, &around, input, &view, &mut self.packets);
         }
         self.ext_active = self.ext_wanted();
     }
