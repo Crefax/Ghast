@@ -290,12 +290,28 @@ tracker's; the physics replay has no tracker and does not replay that file).
 
 Not modelled: block entities other than moving pistons. The nether's `fast_lava`
 (`LevelInfo`) and build height are oracle-proven (`nether.jsonl.gz`).
-**Known gap, shulker boxes (26.x):** an opening shulker box collides past its cube (the lid follows
-the block entity); the tables hold the closed box (1.16.5 models the lid, see "Verification"; the
-same mechanism is still to be ported here). The client push-out probe also relies on every
-suffocating large shape staying inside its cube — pinned by the `ghast-data` test
-`suffocating_large_shapes_stay_in_their_cube`, which fails if the data ever changes that (an
-open lid never suffocates, so the lid's stretched box does not take part in the probe).
+**Shulker boxes and shulkers (26.x).** The lids live in each rule set's `piston::*::Pistons`
+next to the moving blocks (`Pistons::block_event` with a shulker box's viewer count: 1 opens, 0
+closes; `Pistons::lids`, `ShulkerLid`); the plain tick runs while no lid is out. Every
+block-entity tick moves the progress by 0.1 (`f32`); while the lid is out its block collides as
+the block entity's box (`Shulker.getProgressAabb` of half the progress: the cube stretched along
+the facing) and does not suffocate. Unlike 1.16.5, only an opening lid pushes: the entities in
+the part of the box the step swept (`Shulker.getProgressDeltaAabb` of the previous and the new
+progress, not halved, so the swept part reaches a whole block past the box) move by that part's
+size plus 0.01 (`Entity.move(SHULKER_BOX)`: no piston budget, no edge back-off, the stuck
+multiplier applies, the move stays recorded for the next tick's block effects); the last
+opening step pushes with the progress already set to 1; a closing lid pushes nothing.
+`push_by_opening_shulker` (`ShulkerOpening`): a shulker mob's shell growth moves the player in the
+part of its box it grew into (`Shulker.onPeekAmountChange`: `(physical peek - previous) *
+scale` in float, the `minecraft:scale` attribute capped at 3), at the end of the shulker's
+tick, after its own crowding push (which uses the box from before the tick).
+`shulker_boxes.jsonl.gz` (94 cases; 93 differed without the model) and `shulker_mobs.jsonl.gz`
+(45 cases, scales 0.5 to 4; 30 differed) on each 26.x version: 0 diffs. Not modelled: the lid's neighbour shape updates at the start and
+end of a move (a fence or wall next to a box could connect to its open side), the ticking order
+of a lid against a moving piston in the same tick (lids tick first), and a shulker mob's
+opening among moving pistons (their shapes are left out of that move). The client push-out probe
+relies on every suffocating large shape staying inside its cube — pinned by the `ghast-data`
+test `suffocating_large_shapes_stay_in_their_cube` (a lid that is out never suffocates).
 
 ## 26.2 (`V26_2`)
 
@@ -838,8 +854,8 @@ projectiles, item entities, experience orbs, primed TNT, falling blocks;
   portals / nausea.
 - Which entity a projectile hits (the server's decision), and the rest listed under "Other
   moving entities".
-- Shulker box lids on 1.12.2 and 26.x (1.16.5 is modelled) and opening shulkers on 26.x
-  (1.12.2 and 1.16.5 are modelled). The 1.12.2 oracle vectors (`tests/golden/1.12.2/
+- Shulker box lids on 1.12.2 (1.16.5 and 26.x are modelled). The 1.12.2 oracle vectors
+  (`tests/golden/1.12.2/
   shulker_boxes.jsonl.gz`, their replay `#[ignore]`d) show the player's own move ignoring the
   box of a lid opening under or next to it (it sinks into the lid and each push lifts it again)
   while an open lid stops a player walking into it, and a close event that does not reach a

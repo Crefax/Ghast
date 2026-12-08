@@ -306,9 +306,16 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   `pushOtherTeams`, `pushOwnTeam`) are followed; other players' teams need
   `Interests::PLAYER_LIST` (unit- and lab-tested, not oracle-proven). Pushes follow the
   client's entity tick order. An unridden adult happy ghast collides as the real client decides
-  it (the player's feet at or above its top at the start of its tick, or kept still). Not
-  modelled on 26.x: open or scaled shulkers (the closed shell is used) and open shulker box
-  lids (the closed cube is used); 1.16.5 and 1.12.2 model the shulkers, 1.16.5 the lids.
+  it (the player's feet at or above its top at the start of its tick, or kept still). A
+  shulker opens and closes its shell from the peek entity data (scaled by its `scale`
+  attribute, at most 3): the player collides with the grown box and an opening shell moves it
+  at the end of the shulker's tick (26.3 then sends the movement after the entities); its
+  crowding push uses the box from before its tick (`shulker_mobs.jsonl.gz`, 44 of 45 cases
+  through the engine at 0 differences; left out: a scale change in the same tick as the
+  crowding push, which vanilla does with the old box). Shulker box lids follow the server's
+  block actions: while a lid is out its block collides as the stretched box and an opening lid
+  pushes the player; the tick takes the piston path only while some lid is out
+  (`shulker_boxes.jsonl.gz`, 94 cases through the engine, 0 differences).
 - **Chat** arrives as NBT components: system chat, player chat (rendered with the vanilla
   pattern of its chat type: `<name> message`, whispers, `/say`, `/me`) and disguised chat.
 - **Proven against the real 26.1 client** (oracle vectors, `cargo test`):

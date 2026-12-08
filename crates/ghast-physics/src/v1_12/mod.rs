@@ -45,7 +45,8 @@ pub use player::{
 pub use ghast_data::v1_12::BlockState;
 pub use piston::{
     Edits, Facing, MOVING_PISTON, MovingBlock, PistonCarry, PistonEntity, Pistons, PlayerPlace,
-    push_by_opening_shulker, search_finds, tick_player_among_pistons, tick_with_pistons,
+    ShulkerLid, push_by_opening_shulker, search_finds, tick_player_among_pistons,
+    tick_with_pistons,
 };
 pub use ray::{RayShape, ray_shape};
 

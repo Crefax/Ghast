@@ -283,13 +283,7 @@ fn push_open_slow<R: Rules, W: BlockView<State = R::State>>(
         || p.no_physics
         || !section_query_reaches(&area, p.pos)
         || !intersects(
-            &p.bb,
-            area.min_x,
-            area.min_y,
-            area.min_z,
-            area.max_x,
-            area.max_y,
-            area.max_z,
+            &p.bb, area.min_x, area.min_y, area.min_z, area.max_x, area.max_y, area.max_z,
         )
     {
         return false;

@@ -835,7 +835,7 @@ impl Extra for Moving<'_> {
         true
     }
     #[inline]
-    fn lid<'q>(&'q self, pos: [i32; 3], o: [f64; 3]) -> Option<(Placed<&'q Grid>, bool)> {
+    fn lid(&self, pos: [i32; 3], o: [f64; 3]) -> Option<(Placed<&Grid>, bool)> {
         let (part, suffocates) = self.shapes.lid_at(pos)?;
         let shape = match part {
             Part::Cube => Placed::Cube(o),
@@ -946,10 +946,9 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> World<'_, R, W, E> {
                     }
                     if E::MOVING
                         && fl & sf::LARGE != 0
-                        && let Some((shape, suffocates)) = self.ext.lid(
-                            [x, y, z],
-                            [f64::from(x), f64::from(y), f64::from(z)],
-                        )
+                        && let Some((shape, suffocates)) = self
+                            .ext
+                            .lid([x, y, z], [f64::from(x), f64::from(y), f64::from(z)])
                     {
                         // `ShulkerBoxBlock.getShape`: the block entity's box (only a closed lid
                         // suffocates).

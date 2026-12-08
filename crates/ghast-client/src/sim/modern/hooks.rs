@@ -1076,8 +1076,7 @@ impl Sim for ModernSim {
         if !self.pistons.is_empty() {
             self.tick_piston_phase(pose);
         }
-        if <Rules as modern::Rules>::SEND_AFTER_ENTITIES && std::mem::take(&mut self.shulker_step)
-        {
+        if <Rules as modern::Rules>::SEND_AFTER_ENTITIES && std::mem::take(&mut self.shulker_step) {
             self.send_after_shulkers(pose);
         }
         // ClientLevel.tick: the world border steps after the entities (the player included),

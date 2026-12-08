@@ -14,7 +14,10 @@ use super::{Case, Mismatch, diff, f3, f32_of, i, jf32, jf64, keys_of};
 /// Replays a piston-format golden of `version` (`replay` is the version's file replay) and fails
 /// on any difference (skipped when the file is missing).
 pub fn check_file(version: &str, file: &str, replay: fn(&std::path::Path) -> PistonSummary) {
-    let path = super::repo_root().join("tests/golden").join(version).join(file);
+    let path = super::repo_root()
+        .join("tests/golden")
+        .join(version)
+        .join(file);
     if !path.exists() {
         eprintln!("skipped: {} not found", path.display());
         return;

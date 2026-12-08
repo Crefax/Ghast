@@ -2174,7 +2174,8 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                             let id = ev["id"].as_i64().unwrap() as u8;
                             assert!(id < 0x80);
                             let mut b = vec![id];
-                            let (face, peek) = (ev["face"].as_i64().unwrap(), ev["peek"].as_i64().unwrap());
+                            let (face, peek) =
+                                (ev["face"].as_i64().unwrap(), ev["peek"].as_i64().unwrap());
                             if face >= 0 {
                                 b.extend([16, 12, face as u8]);
                             }

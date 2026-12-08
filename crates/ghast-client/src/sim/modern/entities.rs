@@ -397,13 +397,8 @@ impl ModernSim {
                 && open > before
             {
                 let seq = t.tick_seq(e.id()).map_or(i64::MAX, |q| q as i64);
-                let o = modern::ShulkerOpening::new(
-                    pos,
-                    super::entity::scale(e),
-                    face,
-                    before,
-                    open,
-                );
+                let o =
+                    modern::ShulkerOpening::new(pos, super::entity::scale(e), face, before, open);
                 a.opens.push((seq, o));
             }
             // EntitySelector.pushableBy: the pusher's and the player's team collision rules.

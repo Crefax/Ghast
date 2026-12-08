@@ -60,7 +60,7 @@ impl Anim {
 
     /// The first part of `updateAnimation`. `true`: the opening reached its end; the lid pushes
     /// now, with the progress past 1 (call [`Anim::finish_open`] after that push).
-    #[cfg(feature = "v1_16_5")]
+    #[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
     pub(crate) fn begin_tick(&mut self) -> bool {
         self.last = self.progress;
         match self.stage {
@@ -84,21 +84,21 @@ impl Anim {
     }
 
     /// The end of an opening (after its push).
-    #[cfg(feature = "v1_16_5")]
+    #[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
     pub(crate) fn finish_open(&mut self) {
         self.stage = Stage::Opened;
         self.progress = 1.0;
     }
 
     /// `tick`'s push condition after `updateAnimation`.
-    #[cfg(feature = "v1_16_5")]
+    #[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
     #[inline]
     pub(crate) fn moving(&self) -> bool {
         matches!(self.stage, Stage::Opening | Stage::Closing)
     }
 
     /// One whole tick; returns the number of pushes (tests).
-    #[cfg(all(test, feature = "v1_16_5"))]
+    #[cfg(all(test, any(feature = "v1_12", feature = "v1_16_5")))]
     fn tick(&mut self) -> usize {
         let mut n = 0;
         if self.begin_tick() {
@@ -115,6 +115,13 @@ impl Anim {
     }
 
     /// The block suffocates (the client's push-out probe counts it): only a closed lid.
+    /// (1.12's push-out reads the block state only.)
+    #[cfg(any(
+        feature = "v1_16_5",
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3"
+    ))]
     #[inline]
     pub(crate) fn suffocates(&self) -> bool {
         self.stage == Stage::Closed
@@ -135,7 +142,7 @@ pub(crate) const fn offset(f: Facing) -> [i32; 3] {
 }
 
 /// `Box.stretch`: a negative value moves the minimum, a positive one the maximum.
-#[cfg(feature = "v1_16_5")]
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
 fn stretch(b: &mut Aabb, v: [f64; 3]) {
     if v[0] < 0.0 {
         b.min_x += v[0];
@@ -156,7 +163,7 @@ fn stretch(b: &mut Aabb, v: [f64; 3]) {
 
 /// `getBoundingBox(facing)` in block space: the unit cube stretched along `facing` by
 /// `0.5 * f` (computed in `f32`).
-#[cfg(feature = "v1_16_5")]
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
 pub(crate) fn bounding_box(f: f32, facing: Facing) -> Aabb {
     let o = offset(facing);
     let mut b = Aabb::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
@@ -173,7 +180,7 @@ pub(crate) fn bounding_box(f: f32, facing: Facing) -> Aabb {
 
 /// `getCollisionBox(facing)` at block `pos`: the part of the bounding box outside the cube
 /// (`shrink` by the opposite direction's offset), where the lid pushes.
-#[cfg(feature = "v1_16_5")]
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
 pub(crate) fn push_box(f: f32, facing: Facing, pos: [i32; 3]) -> Aabb {
     let mut b = bounding_box(f, facing);
     // `Box.shrink(x, y, z)` by the opposite offset: a negative value raises the minimum, a
@@ -208,7 +215,7 @@ pub(crate) fn push_box(f: f32, facing: Facing, pos: [i32; 3]) -> Aabb {
 
 /// The move `pushEntities` gives an entity with box `e` out of push box `b` (lid facing
 /// `facing`): the overlap along the facing plus `0.01`, in the facing's direction.
-#[cfg(feature = "v1_16_5")]
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
 pub(crate) fn push_move(b: &Aabb, facing: Facing, e: &Aabb) -> [f64; 3] {
     let o = offset(facing);
     let positive = facing & 1 == 1;
@@ -387,7 +394,7 @@ mod tests {
     }
 
     /// The opening takes ten ticks and ends with one push past the end; the closing takes ten.
-    #[cfg(feature = "v1_16_5")]
+    #[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
     #[test]
     fn open_and_close_steps() {
         let mut a = Anim::CLOSED;

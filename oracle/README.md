@@ -855,9 +855,14 @@ so this file records the grids themselves, deduplicated:
 - Sliding down a honey wall caps the falling speed (`honey_wall_slide`); berry bushes / cobwebs set
   `movement_multiplier`, consumed by the next move.
 
-### Shulker boxes and shulkers (1.16.5 and 1.12.2: `shulker_boxes.jsonl.gz`, `shulker_mobs.jsonl.gz`)
+### Shulker boxes and shulkers (1.16.5, 1.12.2 and 26.x: `shulker_boxes.jsonl.gz`, `shulker_mobs.jsonl.gz`)
 
-`ShulkerBoxes.java` (one per version; `MC=<v> oracle/run.sh shulker-boxes` / `shulker-mobs`).
+`ShulkerBoxes.java` (one per legacy version, one in the shared modern harness;
+`MC=<v> oracle/run.sh shulker-boxes` / `shulker-mobs`). The 26.x sets are the 1.16.5 ones plus
+two reach distances past the swept part of a lid (1.79, 1.81), a box placed by a block update
+after the join, and scaled shulkers (`entity_attribute` events of `scale` 0.5 to 4, the same event
+as the mount cases'); their tick records hold the 26.x names' stage ordinals (`AnimationStatus`:
+the same order).
 `shulker_boxes` cases are piston cases (same header `ext.pistons`, same `block_action` /
 `block_change` events) with `ext.pistons.lids: true`: the block event of a shulker box is type 1
 with the viewer count as data, and every tick record's `pistons` object adds `lids`, the shulker

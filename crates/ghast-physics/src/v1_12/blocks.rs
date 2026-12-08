@@ -217,6 +217,25 @@ impl BoxList {
         self.len
     }
 
+    /// The last box.
+    #[inline]
+    pub(crate) fn last(&self) -> Option<&Aabb> {
+        self.as_slice().last()
+    }
+
+    /// Removes the last box.
+    pub(crate) fn pop(&mut self) {
+        if self.len > INLINE_BOXES {
+            self.heap.pop();
+            if self.len - 1 == INLINE_BOXES {
+                // Back inline (the inline copy is stale once spilled).
+                self.inline.copy_from_slice(&self.heap);
+                self.heap.clear();
+            }
+        }
+        self.len = self.len.saturating_sub(1);
+    }
+
     /// Moves the boxes from index `from` on by `(dx, dy, dz)`.
     pub(crate) fn offset_from(&mut self, from: usize, dx: f64, dy: f64, dz: f64) {
         let s = if self.len <= INLINE_BOXES {

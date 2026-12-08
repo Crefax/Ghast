@@ -64,8 +64,8 @@ pub use boat::{Boat, BoatKind, BoatStatus, Seat, tick_boat, tick_passenger};
 pub use body::Side;
 pub use border::BorderState;
 pub use entity::{
-    PushKind, Pusher, ShulkerOpening, Surroundings, collides_26_1, push_by, push_by_opening_shulker,
-    push_by_pair, push_kind_26_1, section_query_reaches,
+    PushKind, Pusher, ShulkerOpening, Surroundings, collides_26_1, push_by,
+    push_by_opening_shulker, push_by_pair, push_kind_26_1, section_query_reaches,
 };
 pub use ext::{MAX_ROCKETS, MovementAttributes, PlayerExt};
 pub use load::LoadGate;

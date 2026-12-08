@@ -838,7 +838,13 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         Default::default();
     let new_shell = |pos: [f64; 3]| {
         let f = |v: f64| v.floor();
-        ([f(pos[0]) + 0.5, f(pos[1] + 0.5), f(pos[2]) + 0.5], 0u8, 0i8, 0.0f32, 1.0f32)
+        (
+            [f(pos[0]) + 0.5, f(pos[1] + 0.5), f(pos[2]) + 0.5],
+            0u8,
+            0i8,
+            0.0f32,
+            1.0f32,
+        )
     };
     let mut riding: Option<(i64, String, modern::Boat)> = None;
     // Living mounts (spawned ones of a modelled type) and the one the player rides.
@@ -1052,7 +1058,9 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                         }
                     }
                     "entity_attribute"
-                        if e["attribute"].as_str().is_some_and(|a| a.ends_with("scale"))
+                        if e["attribute"]
+                            .as_str()
+                            .is_some_and(|a| a.ends_with("scale"))
                             && spawned
                                 .get(&e["id"].as_i64().unwrap())
                                 .is_some_and(|s| s.0 == "shulker") =>
@@ -1464,9 +1472,7 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                     AfterTick::Open(o) => {
                         // The other entities' boxes as the player's tick saw them.
                         let around = modern::Surroundings::new().with_entities(&colliders);
-                        modern::push_by_opening_shulker::<R, _>(
-                            &mut p, &mut x, &around, &world, o,
-                        );
+                        modern::push_by_opening_shulker::<R, _>(&mut p, &mut x, &around, &world, o);
                     }
                 }
             }

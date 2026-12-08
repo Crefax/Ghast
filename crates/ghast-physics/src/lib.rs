@@ -64,6 +64,7 @@ pub mod orb;
 pub mod pick;
 pub mod rotation;
 #[cfg(any(
+    feature = "v1_12",
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",

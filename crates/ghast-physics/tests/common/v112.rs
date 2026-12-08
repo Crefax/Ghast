@@ -1223,6 +1223,32 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                 }
             }
             let mut got = json!({"moving": moving, "changes": changes});
+            let sorted;
+            let want = if let Some(l) = want.get("lids") {
+                // Compared by position: vanilla ticks the block entities in the client world's
+                // list order (chunk data order), the model in event order.
+                let mut want_lids = l.as_array().unwrap().clone();
+                want_lids.sort_by_key(|l| l["pos"].to_string());
+                let mut lids: Vec<_> = pistons.lids().collect();
+                lids.sort_by_key(|l| json!(l.pos).to_string());
+                got["lids"] = lids
+                    .into_iter()
+                    .map(|l| {
+                        json!({
+                            "pos": l.pos,
+                            "stage": l.stage,
+                            "progress": jf32(l.progress),
+                            "last_progress": jf32(l.last_progress),
+                        })
+                    })
+                    .collect();
+                let mut w = want.clone();
+                w["lids"] = Value::Array(want_lids);
+                sorted = w;
+                &sorted
+            } else {
+                want
+            };
             // The entity snapshot is replay input, not a result.
             for k in ["query", "player_section"] {
                 if let Some(m) = want.get(k) {

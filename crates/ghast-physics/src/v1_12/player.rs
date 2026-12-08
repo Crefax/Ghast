@@ -14,7 +14,7 @@ use super::blocks::{
 };
 use super::ext::PlayerExt;
 use super::fluid::{contains_lava, contains_liquid, water_contact};
-use super::piston::{Facing, MOVING_PISTON, Pistons};
+use super::piston::{Facing, Pistons, has_entity_boxes};
 use crate::attribute::Modifiers;
 use crate::input::{Abilities, Keys, Packet, Packets, TickInput};
 use crate::math::{self, Aabb, BoxOps, floor, sorted_box, sqrt_f32};
@@ -1459,7 +1459,7 @@ impl<W: BlockView<State = BlockState>, E: Solids, X: Extra> Ctx<'_, W, E, X> {
                         state_at(w, x, y, z)
                     };
                     add_collision_boxes(w, x, y, z, s, &mut sink);
-                    if X::MOVING && s.block().id() == MOVING_PISTON {
+                    if X::MOVING && has_entity_boxes(s) {
                         self.x.moving_boxes(w, [x, y, z], &query, sink.out);
                     }
                     if first_only && !sink.out.is_empty() {
@@ -1517,7 +1517,7 @@ impl<W: BlockView<State = BlockState>, E: Solids, X: Extra> Ctx<'_, W, E, X> {
                     }
                     let s = state_at(w, x, y, z);
                     add_collision_boxes(w, x, y, z, s, &mut sink);
-                    if X::MOVING && s.block().id() == MOVING_PISTON {
+                    if X::MOVING && has_entity_boxes(s) {
                         self.x.moving_boxes(w, [x, y, z], &query, sink.out);
                     }
                     if !sink.out.is_empty() {

@@ -59,6 +59,20 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   queued clicks, held-item changes, attacks while eating, entity and block on one ray, spears),
   replayed through the engine with every packet, the attack strength ticker, the miss delay and
   the crosshair per tick: 0 differences.
+- 26.x shulker box lids: the block event (type 1, viewer count) opens or closes the lid of the
+  client's block entity; while the lid is out its block collides as the block entity's box
+  (no suffocation) and an opening lid moves the entities in the part of its box it swept
+  (`Entity.move(SHULKER_BOX)`; unlike 1.16.5 a closing lid pushes nothing). The lids live in
+  `ghast_physics::modern::piston::{v26_1, v26_2, v26_3}::Pistons` (new `Pistons::lids`,
+  `ShulkerLid`); the sim feeds them from the block-action packets it already passes there,
+  and the plain tick runs while no lid is out. Oracle goldens
+  `tests/golden/26.x/shulker_boxes.jsonl.gz` (94 cases per version): 0 differences in the
+  physics replays and through the engine.
+- Opening shulkers move the player on 26.x (`modern::push_by_opening_shulker`,
+  `modern::ShulkerOpening`, `ghast_entity::v26_1::shulker_opening`), scaled ones by their
+  scale (at most 3); a shulker's crowding push uses its box from before its tick. Oracle
+  goldens `tests/golden/26.x/shulker_mobs.jsonl.gz` (45 cases per version, every attached
+  face, scales 0.5 to 4): 0 differences in the physics replays and through the engine.
 
 ### Fixed
 
