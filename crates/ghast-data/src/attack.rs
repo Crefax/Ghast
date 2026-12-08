@@ -1,9 +1,10 @@
-//! Attack attributes of a held item (1.8.9, 1.12.2, 1.16.5), from the jar.
+//! Attack attributes of a held item (1.8.9, 1.12.2, 1.16.5, 26.x), from the jar.
 //!
 //! The tables are generated from the oracle's `item_attacks.jsonl.gz` dumps
 //! (`tests/golden/<version>/`): the real item classes' main-hand attribute modifiers
-//! (`ItemStack.getAttributes` / `getAttributeModifiers(MAINHAND)` of a stack without NBT) and the
-//! real player's base values. minecraft-data has no per-item attack numbers; its attribute
+//! (`ItemStack.getAttributes` / `getAttributeModifiers(MAINHAND)` of a stack without NBT; 26.x:
+//! `ItemStack.forEachModifier(MAINHAND)` of the item's default stack) and the real player's
+//! base values. minecraft-data has no per-item attack numbers; its attribute
 //! defaults (2.0 / 4.0, which a player overrides with base damage 1.0) agree with the jar.
 
 /// What an item held in the main hand gives the player's attack attributes, as a server applies

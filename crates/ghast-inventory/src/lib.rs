@@ -59,7 +59,7 @@
 
 mod anvil12;
 mod anvil16;
-#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5", modern))]
 mod attack;
 mod crafting;
 #[cfg(modern)]
@@ -91,7 +91,7 @@ mod tags16;
 pub mod v26_1;
 mod window;
 
-#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5", modern))]
 pub use attack::ItemAttack;
 pub use crafting::RecipeBook;
 pub use inventory::{

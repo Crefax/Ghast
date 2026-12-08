@@ -62,5 +62,12 @@ fn held_attack_attributes_legacy() {
         );
         assert_eq!(odd.attack(v), Some(s), "{v:?}");
     }
-    assert_eq!(Stack::new(1, 1, 0).attack(Version::V26_1), None);
+    // 26.x: the item's default `attribute_modifiers` (`oracle_attack_26.rs`)
+    #[cfg(feature = "v26_1")]
+    assert_eq!(
+        Stack::new(1, 1, 0)
+            .attack(Version::V26_1)
+            .map(|a| a.attack_damage()),
+        Some(1.0)
+    );
 }

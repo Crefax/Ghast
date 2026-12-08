@@ -43,7 +43,14 @@
     allow(rustdoc::broken_intra_doc_links)
 )]
 
-#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+#[cfg(any(
+    feature = "v1_8",
+    feature = "v1_12",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3"
+))]
 mod attack;
 pub mod common;
 mod generated;
@@ -70,7 +77,14 @@ pub mod v26_2;
 #[cfg(feature = "v26_3")]
 pub mod v26_3;
 
-#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+#[cfg(any(
+    feature = "v1_8",
+    feature = "v1_12",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3"
+))]
 pub use attack::ItemAttack;
 pub use common::{
     Aabb, BiomeInfo, BlockInfo, BlockPhysics, BoundingBox, BreakTime, Collision, DigMaterial, Drop,

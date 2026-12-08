@@ -852,6 +852,81 @@ pub(crate) fn minimum_attack_charge(mv: Mv, s: &Stack) -> f32 {
     }
 }
 
+/// The item's default attack attributes (oracle table of the version).
+fn default_attack(mv: Mv, id: u16) -> ghast_data::ItemAttack {
+    match mv {
+        #[cfg(feature = "v26_1")]
+        Mv::V26_1 => ghast_data::v26_1::item_attack(id),
+        #[cfg(feature = "v26_2")]
+        Mv::V26_2 => ghast_data::v26_2::item_attack(id),
+        #[cfg(feature = "v26_3")]
+        Mv::V26_3 => ghast_data::v26_3::item_attack(id),
+    }
+}
+
+/// `Stack::attack` on 26.x (see there): the patch's `attribute_modifiers` or the item's default.
+pub(crate) fn attack(mv: Mv, s: &Stack, id: u16) -> Option<ghast_data::ItemAttack> {
+    let default = default_attack(mv, id);
+    let bytes = match patched(mv, s, component::ATTRIBUTE_MODIFIERS) {
+        None => return Some(default),
+        Some(None) => {
+            return Some(ghast_data::ItemAttack {
+                damage_modifier: 0.0,
+                speed_modifier: Some(0.0),
+                ..default
+            });
+        }
+        Some(Some(b)) => b,
+    };
+    let damage_id = i32::try_from(mv.position(Names::Attribute, "attack_damage")?).ok()?;
+    let speed_id = i32::try_from(mv.position(Names::Attribute, "attack_speed")?).ok()?;
+    let mut r = Reader::new(&bytes);
+    let n = r.read_varint().ok()?;
+    // (sum, count) of the additive main-hand modifiers per attribute
+    let (mut damage, mut speed) = ((0.0f64, 0u32), (0.0f64, 0u32));
+    for _ in 0..n {
+        let attribute = r.read_varint().ok()?;
+        let _id = r.read_string().ok()?;
+        let amount = r.read_f64().ok()?;
+        let operation = r.read_varint().ok()?;
+        let slot = r.read_varint().ok()?;
+        // Display: 0 default, 1 hidden, 2 override (a text component).
+        match r.read_varint().ok()? {
+            0 | 1 => {}
+            2 => {
+                AnonNbt::read(&mut r).ok()?;
+            }
+            _ => return None,
+        }
+        // EquipmentSlotGroup.test(MAINHAND): any, mainhand, hand.
+        if !matches!(slot, 0 | 1 | 3) {
+            continue;
+        }
+        let sum = if attribute == damage_id {
+            &mut damage
+        } else if attribute == speed_id {
+            &mut speed
+        } else {
+            continue;
+        };
+        if operation != 0 {
+            return None;
+        }
+        sum.0 += amount;
+        sum.1 += 1;
+    }
+    if r.remaining() != 0 || damage.1 > 1 || speed.1 > 1 {
+        return None;
+    }
+    let a = ghast_data::ItemAttack {
+        damage_modifier: damage.0,
+        speed_modifier: Some(speed.0),
+        ..default
+    };
+    let ok = |v: f64, hi: f64| (0.0..=hi).contains(&v);
+    (ok(a.attack_damage(), 2048.0) && a.attack_speed().is_some_and(|v| ok(v, 1024.0))).then_some(a)
+}
+
 // ---------------------------------------------------------------------- hashed stacks
 
 /// Hash put into a click for a component ghast cannot hash: certainly not the real one, so the

@@ -868,8 +868,15 @@ pub fn generate(
     );
     let mods = crate::generate::mod_rs(
         "Generated 26.1 tables.",
-        &["blocks", "entities", "items", "selection"],
+        &["attack", "blocks", "entities", "items", "selection"],
     );
+    let attack = crate::attack_tables::generate(
+        "Minecraft 26.1 attack attribute tables (oracle).",
+        &oracle_voxels.with_file_name("item_attacks.jsonl.gz"),
+        "tests/golden/26.1/item_attacks.jsonl.gz",
+        "minecraft:attack_damage",
+        Some("minecraft:attack_speed"),
+    )?;
     let items = crate::v26_1_items::generate(
         p,
         &oracle_voxels.with_file_name("items.jsonl.gz"),
@@ -886,6 +893,7 @@ pub fn generate(
     let entities =
         crate::v26_1_entities::generate(p, &oracle_voxels.with_file_name("entity_sizes.jsonl.gz"))?;
     Ok(vec![
+        ("v26_1/attack.rs".into(), attack),
         ("v26_1/blocks.rs".into(), out),
         ("v26_1/entities.rs".into(), entities),
         ("v26_1/selection.rs".into(), selection),

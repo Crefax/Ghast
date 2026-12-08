@@ -89,6 +89,8 @@ pub fn generate(
                     rows.push((id, dm, sm));
                 }
             }
+            // 26.x: patched stacks (checked by ghast-inventory's tests, not tabled)
+            Some("stack") => {}
             t => return Err(format!("unknown item attacks line type {t:?}")),
         }
     }

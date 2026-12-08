@@ -34,6 +34,21 @@ pub use entities::{
 };
 pub use items::{BlockSet, Food, Item, Tool, ToolRule, food};
 
+/// The attack attributes item `item`'s default stack gives when held in the main hand (its
+/// `attribute_modifiers` component, from the oracle; unknown ids and items without modifiers
+/// give the bare-hand values). A stack's own component patch: `ghast_inventory`'s
+/// `Stack::attack`.
+#[must_use]
+pub fn item_attack(item: u16) -> crate::ItemAttack {
+    let (damage_modifier, speed_modifier) = crate::attack::find3(&g::attack::ITEM_ATTACK, item);
+    crate::ItemAttack {
+        damage_modifier,
+        speed_modifier: Some(speed_modifier),
+        base_damage: g::attack::BASE_ATTACK_DAMAGE,
+        base_speed: Some(g::attack::BASE_ATTACK_SPEED),
+    }
+}
+
 /// Static per-block data (jar values for everything movement reads).
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct BlockData {
