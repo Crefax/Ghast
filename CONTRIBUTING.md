@@ -72,6 +72,15 @@ A change to physics, collision, raytrace or click behaviour should come with ora
 new or regenerated vectors, or a fuzz run (seeds and tick counts in the PR description).
 See [oracle/README.md](oracle/README.md).
 
+Physics code that no replay executes is not proven, however many replays pass.
+`scripts/coverage.sh` (needs `cargo-llvm-cov`) measures the line coverage of `ghast-physics`
+under every golden test and every cached fuzz file and prints a table per file (`GAPS=1` also
+lists the uncovered lines); `FUZZ=0` skips the large fuzz caches (minutes instead of hours). Run
+it after adding a mechanic or a version, or when you write new oracle cases: a new mechanic's
+lines should be covered by its own oracle cases, and lines nothing reaches need either a new
+case or a reason (unreachable by construction, or proven by the `ghast-client` engine replays
+instead).
+
 ## Adding a modern version (26.x)
 
 The modern client is written once and compiled per version: each modern version is a small
