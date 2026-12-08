@@ -290,6 +290,13 @@ impl Sim for Box<dyn Sim> {
     fn entity_interaction_range(&self) -> f64 {
         (**self).entity_interaction_range()
     }
+    fn attack_range_crosshair(
+        &self,
+        q: &PickQuery<'_>,
+        reach: (f32, f32, f32),
+    ) -> Option<Crosshair> {
+        (**self).attack_range_crosshair(q, reach)
+    }
     fn level_load_start(&mut self) {
         (**self).level_load_start();
     }

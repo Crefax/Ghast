@@ -54,6 +54,13 @@ impl Inventory {
         self.m.player.take_touched()
     }
 
+    /// [`Inventory::take_player_touched`] with its own flag, for a second caller (the client's
+    /// held-item check of the attack strength): the two never clear each other.
+    #[inline]
+    pub fn take_hands_touched(&mut self) -> bool {
+        self.m.player.take_touched2()
+    }
+
     /// The stack in the selected hotbar slot.
     #[must_use]
     pub fn held(&self) -> Option<&Stack> {

@@ -103,7 +103,6 @@ impl TickContext<'_> {
             creative: self.core.game_mode == GameMode::Creative,
             player_bb: pick_box(s.pos),
             entities: &list.entities,
-            attack_range: None,
         });
         list.split(t, eyes)
     }
@@ -178,7 +177,7 @@ impl TickContext<'_> {
         {
             yaw = y;
         }
-        let t = self.world.crosshair_target(&PickQuery {
+        let q = PickQuery {
             eyes,
             rotation: (yaw, pitch),
             look: hands::look_vector(yaw, pitch),
@@ -187,8 +186,11 @@ impl TickContext<'_> {
             creative: c.game_mode == GameMode::Creative,
             player_bb: pick_box(c.pose.pos),
             entities: &list.entities,
-            attack_range: super::items::active_attack_range(c),
-        });
+        };
+        let mut t = self.world.crosshair_target(&q);
+        if c.opts.caps.item_model == crate::version::ItemModel::Components {
+            t = super::items::attack_range_crosshair(c, self.world, &q, t);
+        }
         match list.split(t, eyes) {
             (_, Some(e)) => return PressOutcome::Entity(e),
             (Some(hit), None)

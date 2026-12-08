@@ -92,11 +92,6 @@ pub(crate) struct PickQuery<'a> {
     pub player_bb: ghast_physics::math::Aabb,
     /// The pickable entities near the eyes, in the tracker's order.
     pub entities: &'a [ghast_physics::pick::PickEntity],
-    /// 26.x, with `now`: the active item's `attack_range` component as the player's reach
-    /// (min, max, hitbox margin): the crosshair picks along it first
-    /// (`AttackRange.getClosesetHit`). `None` for every other pick.
-    #[cfg_attr(not(ghast_modern), allow(dead_code))]
-    pub attack_range: Option<(f32, f32, f32)>,
 }
 
 /// The crosshair target.
@@ -707,6 +702,18 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
         } else {
             self.crosshair(q.eyes, q.rotation, q.look, crate::hands::REACH)
         })
+    }
+    /// 26.x: the crosshair along an active item's `attack_range` (`reach`: min, max, hitbox
+    /// margin; `AttackRange.getClosesetHit`), which vanilla tries before the normal pick
+    /// ([`Sim::crosshair_target`], same query); `None` when it falls back to the normal pick.
+    /// Versions without attack ranges: `None`.
+    fn attack_range_crosshair(
+        &self,
+        q: &PickQuery<'_>,
+        reach: (f32, f32, f32),
+    ) -> Option<Crosshair> {
+        let _ = (q, reach);
+        None
     }
     /// 1.20.5+ movement attributes of our entity, in packet order.
     fn attributes(&mut self, attributes: &[crate::common::AttributeUpdate]) {

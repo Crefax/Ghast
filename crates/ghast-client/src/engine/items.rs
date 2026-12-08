@@ -10,17 +10,7 @@ use super::*;
 /// margin; the creative pair in creative mode), for the crosshair of this tick's key handling.
 /// The main hand is the hotbar slot selected when vanilla picks (before this tick's hotbar
 /// keys: [`Core::pick_select`]).
-#[inline]
-pub(super) fn active_attack_range(c: &Core) -> Option<(f32, f32, f32)> {
-    if c.opts.caps.item_model != crate::version::ItemModel::Components {
-        return None;
-    }
-    active_attack_range_modern(c)
-}
-
-#[cold]
-#[inline(never)]
-fn active_attack_range_modern(c: &Core) -> Option<(f32, f32, f32)> {
+fn active_attack_range(c: &Core) -> Option<(f32, f32, f32)> {
     #[cfg(ghast_modern)]
     {
         if c.game_mode == GameMode::Spectator {
@@ -45,16 +35,58 @@ fn active_attack_range_modern(c: &Core) -> Option<(f32, f32, f32)> {
     }
 }
 
+/// 26.x `LocalPlayer.raycastHitResult` after the normal pick `normal` of query `q` (computed
+/// first, on every version): the active item's attack range picks first and wins unless it
+/// misses. Returns the crosshair the key handling acts on and the crosshair itself: a right
+/// click passes an entity the attack range picked beyond the entity interaction range
+/// (`isWithinEntityInteractionRange`) to the item's use, as a miss. Out of line: only 26.x
+/// ticks with a button down run it.
+#[cold]
+#[inline(never)]
+pub(super) fn modern_crosshair(
+    c: &Core,
+    sim: &(impl Sim + ?Sized),
+    q: &PickQuery<'_>,
+    normal: Crosshair,
+    right: bool,
+) -> (Crosshair, Crosshair) {
+    let Some(reach) = active_attack_range(c) else {
+        return (normal, normal);
+    };
+    let Some(t) = sim.attack_range_crosshair(q, reach) else {
+        return (normal, normal);
+    };
+    if right && !use_reaches(q.entities, sim, t, q.eyes) {
+        return (Crosshair::Block(None), t);
+    }
+    (t, t)
+}
+
+/// [`modern_crosshair`] for a preview pick (no button state: the attack range's pick as is).
+#[cold]
+#[inline(never)]
+pub(super) fn attack_range_crosshair(
+    c: &Core,
+    sim: &(impl Sim + ?Sized),
+    q: &PickQuery<'_>,
+    normal: Crosshair,
+) -> Crosshair {
+    modern_crosshair(c, sim, q, normal, false).0
+}
+
 /// 26.x `Player.isWithinEntityInteractionRange(entity, 0)` for an entity crosshair: the
 /// distance from the eyes to the entity's box below the `entity_interaction_range`. A block
 /// crosshair passes.
-#[cold]
-#[inline(never)]
-pub(super) fn use_reaches(c: &Core, sim: &(impl Sim + ?Sized), t: Crosshair, eyes: Vec3) -> bool {
+fn use_reaches(
+    entities: &[ghast_physics::pick::PickEntity],
+    sim: &(impl Sim + ?Sized),
+    t: Crosshair,
+    eyes: Vec3,
+) -> bool {
     let Crosshair::Entity { index, .. } = t else {
         return true;
     };
-    let Some(e) = c.pick.entities.get(index) else {
+    let Some(e) = entities.get(index) else {
         return true;
     };
     let b = &e.bb;
@@ -615,6 +647,11 @@ pub(super) fn finish_container(data: crate::version::DataSet, item: u16) -> Opti
 /// 0). Only a change of the raw (item, damage) pair is looked at further.
 #[inline]
 pub(super) fn cooldown_held_check(c: &mut Core) {
+    // Nothing in the player's slots or the selection changed since the last check: the held
+    // stack is the one it saw.
+    if !c.inv.take_hands_touched() {
+        return;
+    }
     let now = c.inv.held().map_or((-1, 0), |s| (s.id(), s.damage()));
     if now != c.cooldown_held {
         cooldown_held_changed(c, now);

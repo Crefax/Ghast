@@ -321,8 +321,7 @@ impl<S: Sim> Engine<S> {
             // when a button is down — here, at the vanilla pick point, from this state.
             let (target, entity) = if left || right || clicks != 0 {
                 c.pick.fill(sim, c.opts.caps, eyes);
-                let attack_range = active_attack_range(c);
-                let crosshair = sim.crosshair_target(&PickQuery {
+                let q = PickQuery {
                     eyes,
                     rotation: pick_rot,
                     look,
@@ -331,18 +330,18 @@ impl<S: Sim> Engine<S> {
                     creative: c.game_mode == GameMode::Creative,
                     player_bb: pick_box(c.pose.pos),
                     entities: &c.pick.entities,
-                    attack_range,
-                });
-                #[cfg(test)]
-                {
-                    c.test_hit = Some(crosshair);
+                };
+                let mut crosshair = sim.crosshair_target(&q);
+                // 26.x: the active item's attack range picks first (out of line).
+                if c.opts.caps.item_model == crate::version::ItemModel::Components {
+                    let (t, _hit) = modern_crosshair(c, sim, &q, crosshair, right);
+                    crosshair = t;
+                    #[cfg(test)]
+                    {
+                        c.test_hit = Some(_hit);
+                    }
                 }
                 let (b, mut e) = c.pick.split(crosshair, eyes);
-                // An attack-range pick takes entities beyond the interaction range: a right
-                // click passes them by (`isWithinEntityInteractionRange`) to the item's use.
-                if right && attack_range.is_some() && !use_reaches(c, sim, crosshair, eyes) {
-                    e = None;
-                }
                 if right
                     && let Some(h) = &mut e
                     && let Some(ents) = sim.entities()

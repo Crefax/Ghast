@@ -988,6 +988,23 @@ impl Sim for ModernSim {
         self.ranges[1].value()
     }
 
+    fn attack_range_crosshair(
+        &self,
+        q: &PickQuery<'_>,
+        (min, max, margin): (f32, f32, f32),
+    ) -> Option<Crosshair> {
+        use super::pick;
+        let held_block = q
+            .held
+            .and_then(super::data::Item::from_id)
+            .and_then(super::data::Item::block);
+        let p = &self.player;
+        let eye = pick::eye_position(p.pos, self.old_pos, p.dims.eye_height);
+        let t =
+            self.attack_range_target(q, eye, held_block, self.ranges[0].value(), min, max, margin)?;
+        Some(modern_crosshair(t, eye))
+    }
+
     fn air_use(&self, q: &crate::sim::predict::AirQuery<'_>) -> crate::sim::predict::AirAnswer {
         self.air_use_26(q)
     }
@@ -1102,13 +1119,6 @@ impl Sim for ModernSim {
         };
         let view = pick::view_vector(q.rotation.0, q.rotation.1);
         let (block_range, entity_range) = (self.ranges[0].value(), self.ranges[1].value());
-        if q.now
-            && let Some((min, max, margin)) = q.attack_range
-            && let Some(t) =
-                self.attack_range_target(q, eye, held_block, block_range, min, max, margin)
-        {
-            return modern_crosshair(t, eye);
-        }
         if q.entities.is_empty() {
             // pick_target without entities is the block pick.
             let hit = pick::pick(

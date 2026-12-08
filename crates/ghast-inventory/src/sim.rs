@@ -30,6 +30,8 @@ pub(crate) type R<T> = Result<T, Unpredictable>;
 pub(crate) struct PlayerSlots {
     slots: [Option<Stack>; 41],
     touched: bool,
+    /// The same flag for a second reader ([`crate::Inventory::take_hands_touched`]).
+    touched2: bool,
 }
 
 impl Default for PlayerSlots {
@@ -38,6 +40,7 @@ impl Default for PlayerSlots {
         PlayerSlots {
             slots: std::array::from_fn(|_| None),
             touched: true,
+            touched2: true,
         }
     }
 }
@@ -47,12 +50,19 @@ impl PlayerSlots {
     #[inline]
     pub fn touch(&mut self) {
         self.touched = true;
+        self.touched2 = true;
     }
 
     /// Whether a mutable access happened since the last call; clears the flag.
     #[inline]
     pub fn take_touched(&mut self) -> bool {
         std::mem::replace(&mut self.touched, false)
+    }
+
+    /// [`PlayerSlots::take_touched`] for the second reader.
+    #[inline]
+    pub fn take_touched2(&mut self) -> bool {
+        std::mem::replace(&mut self.touched2, false)
     }
 }
 
@@ -61,6 +71,7 @@ impl Clone for PlayerSlots {
         PlayerSlots {
             slots: self.slots.clone(),
             touched: true,
+            touched2: true,
         }
     }
 }
@@ -84,6 +95,7 @@ impl std::ops::DerefMut for PlayerSlots {
     #[inline]
     fn deref_mut(&mut self) -> &mut [Option<Stack>; 41] {
         self.touched = true;
+        self.touched2 = true;
         &mut self.slots
     }
 }
