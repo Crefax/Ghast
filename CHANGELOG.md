@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.5.10 — 2026-12-08
+
 ### Added
 
 - 1.8.9: boats are solid for the walking player, as in vanilla (`World.doesBoxCollide` adds a

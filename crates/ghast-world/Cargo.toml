@@ -39,10 +39,10 @@ v26_3 = ["ghast-protocol/v26_3", "dep:ghast-data", "ghast-data/v26_3", "ghast-ph
 physics = ["dep:ghast-physics"]
 
 [dependencies]
-ghast-protocol = { path = "../ghast-protocol", version = "0.5.9", default-features = false }
+ghast-protocol = { path = "../ghast-protocol", version = "0.5.10", default-features = false }
 # Only the version features use it (a build without a version needs no block tables).
-ghast-data = { path = "../ghast-data", version = "0.5.9", optional = true, default-features = false }
-ghast-physics = { path = "../ghast-physics", version = "0.5.9", optional = true, default-features = false }
+ghast-data = { path = "../ghast-data", version = "0.5.10", optional = true, default-features = false }
+ghast-physics = { path = "../ghast-physics", version = "0.5.10", optional = true, default-features = false }
 bytes = { workspace = true }
 thiserror = { workspace = true }
 
