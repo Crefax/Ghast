@@ -441,6 +441,9 @@ pub struct Entities {
     pub(crate) scratch: Vec<(u8, MetaValue)>,
     /// Set once any leash link exists (skips the leash scan on removal otherwise).
     pub(crate) any_leash: bool,
+    /// How many tracked entities ride a vehicle (never below the true count; a tick with none
+    /// skips every passenger path).
+    pub(crate) riders: u32,
     /// The tracker's protocol family (selects the vanilla size table).
     pub(crate) era: crate::entity::Era,
     /// Modern trackers: a living mount the bot steers (the client set it; vanilla moves it
@@ -766,6 +769,7 @@ impl Entities {
         }
         self.lerping = 0;
         shrink_map(&mut self.map);
+        self.riders = 0;
         if let Some(mut me) = me {
             me.set_vehicle(None);
             if let Some(l) = &mut me.links {
@@ -820,8 +824,10 @@ impl Entities {
     }
 
     pub(crate) fn set_self(&mut self, id: i32) {
-        if let Some(old) = self.self_id {
-            self.map.remove(&old);
+        if let Some(old) = self.self_id
+            && self.map.remove(&old).is_some_and(|e| e.rides())
+        {
+            self.riders = self.riders.saturating_sub(1);
         }
         self.self_id = Some(id);
         let mut me = Entity::new(id, EntityType::Player);
@@ -1141,16 +1147,18 @@ impl Entities {
         }
         let vehicle = e.take_vehicle();
         let passengers = e.take_passengers();
-        if let Some(v) = vehicle
-            && let Some(v) = self.map.get_mut(&v)
-        {
-            v.remove_passenger(id);
+        if let Some(v) = vehicle {
+            self.riders = self.riders.saturating_sub(1);
+            if let Some(v) = self.map.get_mut(&v) {
+                v.remove_passenger(id);
+            }
         }
         for p in passengers {
             if let Some(p) = self.map.get_mut(&p)
                 && p.vehicle() == Some(id)
             {
                 p.set_vehicle(None);
+                self.riders = self.riders.saturating_sub(1);
             }
         }
         if self.any_leash {
@@ -1225,10 +1233,11 @@ impl Entities {
         }
         // Leave the old vehicle.
         let old = self.map.get_mut(&rider).and_then(Entity::take_vehicle);
-        if let Some(o) = old
-            && let Some(o) = self.map.get_mut(&o)
-        {
-            o.remove_passenger(rider);
+        if let Some(o) = old {
+            self.riders = self.riders.saturating_sub(1);
+            if let Some(o) = self.map.get_mut(&o) {
+                o.remove_passenger(rider);
+            }
         }
         if self.client_motion
             && matches!(
@@ -1248,8 +1257,11 @@ impl Entities {
                 Vec::new()
             };
             for p in prev {
-                if let Some(p) = self.map.get_mut(&p) {
+                if let Some(p) = self.map.get_mut(&p)
+                    && p.rides()
+                {
                     p.set_vehicle(None);
+                    self.riders = self.riders.saturating_sub(1);
                 }
             }
             if let Some(ve) = self.map.get_mut(&v) {
@@ -1257,6 +1269,7 @@ impl Entities {
             }
             if let Some(r) = self.map.get_mut(&rider) {
                 r.set_vehicle(Some(v));
+                self.riders += 1;
             }
         }
         self.event(Event::Mounted { id: rider, vehicle });
@@ -1274,6 +1287,7 @@ impl Entities {
                 && p.vehicle() == Some(vehicle)
             {
                 p.set_vehicle(None);
+                self.riders = self.riders.saturating_sub(1);
             }
         }
         // Reuse the old buffer for the new list (no allocation in steady state).

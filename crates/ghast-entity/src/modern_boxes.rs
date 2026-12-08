@@ -181,8 +181,14 @@ fn floor(v: f64) -> i32 {
 
 /// `Mth.sin(double)` (26.x: the 65536-entry table, indexed through a `long`). One entry is
 /// computed as the table computes it.
-fn mth_sin(v: f64) -> f32 {
+pub(crate) fn mth_sin(v: f64) -> f32 {
     let i = (v * 10_430.378_350_470_453) as i64 & 0xFFFF;
+    (i as f64 * std::f64::consts::PI * 2.0 / 65536.0).sin() as f32
+}
+
+/// `Mth.cos(double)`: the same table a quarter turn on.
+pub(crate) fn mth_cos(v: f64) -> f32 {
+    let i = (v * 10_430.378_350_470_453 + 16_384.0) as i64 & 0xFFFF;
     (i as f64 * std::f64::consts::PI * 2.0 / 65536.0).sin() as f32
 }
 

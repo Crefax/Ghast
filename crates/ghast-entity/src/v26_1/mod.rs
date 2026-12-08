@@ -32,8 +32,9 @@
 //! Not modelled here: the client-side physics of projectiles, items, orbs, TNT and falling
 //! blocks between packets (they move on their own in vanilla; a caller that runs it writes the
 //! result back with [`Tracker::client_simulated`], as ghast-client does with
-//! `Interests::ENTITY_PHYSICS`), passenger positions (vanilla places
-//! riders on their vehicle every tick), vehicles the bot controls other than boats (they ignore
+//! `Interests::ENTITY_PHYSICS`), the seats of vehicle types with their own attachment points
+//! (passengers tick after their vehicle and sit on its default seat, see [`Tracker::tick_in`]),
+//! vehicles the bot controls other than boats (they ignore
 //! position packets in vanilla), and the client-side decay of velocities: [`Entity::velocity`] is
 //! the last velocity the server sent (a relative teleport adds to it without `ROTATE_DELTA`).
 //!
@@ -171,6 +172,17 @@ pub struct Tracker {
     /// Tick list membership may have changed in a way only a full re-check finds (passengers
     /// changed vehicles): re-checked at the start of the next tick.
     order_dirty: bool,
+}
+
+/// What a passenger tick pass needs besides the tracker (`Tracker::ride_tick`).
+struct RideTick<'a> {
+    /// Entities already ticked this client tick ([`Tracker::tick_early`]): skipped with their
+    /// passengers.
+    early: &'a [i32],
+    /// Vehicles whose first passenger is a mob.
+    carrying: &'a [i32],
+    /// Seat the passengers (`false` under the local player, whose position is not tracked).
+    seat: bool,
 }
 
 impl Deref for Tracker {

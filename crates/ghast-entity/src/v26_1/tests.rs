@@ -416,3 +416,67 @@ fn block_pos_unpacks() {
         [30_000_000, -64, -30_000_000]
     );
 }
+
+/// Passengers sit on their vehicle after each tick (default attachment: the vehicle's height),
+/// tick after it, and the store's rider count follows mounts, dismounts and removals.
+#[test]
+fn passengers_are_seated_and_counted() {
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite as _;
+    let pig = data::entity_by_name("pig").unwrap();
+    let mut t = Tracker::new(Config::default());
+    for x in -2..=2 {
+        for z in -2..=2 {
+            let mut b = bytes::BytesMut::new();
+            b.put_i32(x);
+            b.put_i32(z);
+            t.apply_body(id::MAP_CHUNK, &b.freeze()).unwrap();
+        }
+    }
+    let spawn = |t: &mut Tracker, eid: i32, x: f64| {
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(eid);
+        b.put_u128(0x7000 + eid as u128);
+        b.put_varint(i32::from(pig.id));
+        for v in [x, 64.0, 0.5] {
+            b.put_f64(v);
+        }
+        LpVec3::from_vec3([0.0; 3]).write(&mut b);
+        b.put_slice(&[0, 0, 0]);
+        b.put_varint(0);
+        t.apply_body(id::SPAWN_ENTITY, &b.freeze()).unwrap();
+    };
+    let ride = |t: &mut Tracker, v: i32, ids: &[i32]| {
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(v);
+        b.put_varint(ids.len() as i32);
+        for &i in ids {
+            b.put_varint(i);
+        }
+        t.apply_body(id::SET_PASSENGERS, &b.freeze()).unwrap();
+    };
+    let count = |t: &Tracker| t.store.map.values().filter(|e| e.rides()).count() as u32;
+    for (id, x) in [(10, 3.5), (11, 9.5), (12, -4.5)] {
+        spawn(&mut t, id, x);
+    }
+    ride(&mut t, 10, &[11]);
+    ride(&mut t, 11, &[12]);
+    assert_eq!((t.store.riders, count(&t)), (2, 2));
+    t.tick();
+    let td = data::entity_type(pig.id).unwrap();
+    let h = f64::from(td.dimensions("default", None, 0).unwrap().height);
+    assert_eq!(t.get(11).unwrap().position(), [3.5, 64.0 + h, 0.5]);
+    assert_eq!(t.get(12).unwrap().position(), [3.5, 64.0 + 2.0 * h, 0.5]);
+    // A vehicle the client moved seats its passengers at once.
+    assert!(t.client_moved(10, [5.5, 64.0, 0.5], 0.0, 0.0, true));
+    assert_eq!(t.get(12).unwrap().position(), [5.5, 64.0 + 2.0 * h, 0.5]);
+    ride(&mut t, 10, &[]);
+    assert_eq!((t.store.riders, count(&t)), (1, 1));
+    let mut b = bytes::BytesMut::new();
+    b.put_varint(1);
+    b.put_varint(11);
+    t.apply_body(id::ENTITY_DESTROY, &b.freeze()).unwrap();
+    assert_eq!((t.store.riders, count(&t)), (0, 0));
+    // A dismounted entity stays where it was seated.
+    assert_eq!(t.get(12).unwrap().position(), [5.5, 64.0 + 2.0 * h, 0.5]);
+}

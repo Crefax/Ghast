@@ -404,6 +404,31 @@ fn stepped_tick(
     e.m.set_flag(st::HAS_PREV, true);
 }
 
+/// `EntityAttachments.transformPoint`: `point.yRot(-yRot * DEG_TO_RAD)` with the `Mth` table.
+fn turn(p: [f64; 3], yaw: f32) -> [f64; 3] {
+    let a = f64::from(-yaw * (std::f64::consts::PI / 180.0) as f32);
+    let c = f64::from(crate::modern_boxes::mth_cos(a));
+    let s = f64::from(crate::modern_boxes::mth_sin(a));
+    [p[0] * c + p[2] * s, p[1], p[2] * c - p[0] * s]
+}
+
+/// `Entity.positionRider`: where vehicle `v` puts its passenger `p` (index `i` in its list):
+/// `getPassengerRidingPosition(p) - p.getVehicleAttachmentPoint(v)`. The default attachments
+/// only: the passenger point at the vehicle's height (`EntityAttachment.PASSENGER` fallback,
+/// one point for every index), the vehicle point at the passenger's feet; types with their own
+/// attachment points or `positionRider` are not modelled yet.
+pub(super) fn seat(v: &Entity, i: usize, p: &Entity) -> [f64; 3] {
+    let _ = i;
+    let h = dimensions(v).map_or(0.0, |d| f64::from(d.height));
+    let a = turn([0.0, h, 0.0], v.yaw);
+    let o = turn([0.0; 3], p.yaw);
+    [
+        v.pos[0] + a[0] - o[0],
+        v.pos[1] + a[1] - o[1],
+        v.pos[2] + a[2] - o[2],
+    ]
+}
+
 /// `true` when the bot (`me`) steers `e` (a boat whose first passenger is the bot, or the mount
 /// the client said it steers, `steered`).
 #[inline]

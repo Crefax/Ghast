@@ -334,6 +334,14 @@ fn collect_colliders(
         if Some(e.id()) == vehicle {
             continue;
         }
+        // canCollideWith: never a passenger of the same vehicle (`isPassengerOfSameVehicle`;
+        // the tracker seats passengers on their vehicle).
+        if let (Some(v), Some(t)) = (vehicle, t)
+            && e.vehicle().is_some()
+            && root_vehicle(t, e.id()) == root_vehicle(t, v)
+        {
+            continue;
+        }
         let Some((pos, b)) = Parked::of(parked, e).or_else(|| entity_box(e)) else {
             continue;
         };
@@ -375,6 +383,18 @@ fn collect_colliders(
             boat_boxes.push(aabb(b));
         }
     }
+}
+
+/// `Entity.getRootVehicle` of tracked entity `id` (itself when it rides nothing).
+#[inline(never)]
+fn root_vehicle(t: &super::entity::Tracker, mut id: i32) -> i32 {
+    for _ in 0..16 {
+        match t.get(id).and_then(ghast_entity::Entity::vehicle) {
+            Some(v) => id = v,
+            None => break,
+        }
+    }
+    id
 }
 
 /// `Level.noCollision` without the entity part, for a tracked entity's moved interpolation

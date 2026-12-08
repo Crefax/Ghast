@@ -82,7 +82,9 @@ impl Tracker {
     /// them in): a number that grows with each entity that starts ticking; `None` while it does
     /// not tick. Entities start ticking when they spawn into a loaded chunk column, when their
     /// column loads, or when they move into a loaded column; they stop when removed or when their
-    /// column unloads, and re-enter at the end. The local player (its id from the login packet)
+    /// column unloads, and re-enter at the end; a passenger by its own position, which its
+    /// vehicle sets in the tick (a passenger whose interpolation step leaves the loaded columns
+    /// and whose seat brings it back re-enters at the end). The local player (its id from the login packet)
     /// enters first at login and at a dimension change, and last at a respawn in the same
     /// dimension. Several entities entering at the same moment for a column load or a move are
     /// ordered by id (vanilla's order there follows its section storage). After 2³² − 1 entries
@@ -123,39 +125,6 @@ impl Tracker {
         v.into_iter().map(|(_, id)| id).collect()
     }
 
-    /// The chunk that decides an entity's tick list membership: a passenger sits where its root
-    /// vehicle puts it (`positionRider`; the tracker keeps a passenger's own last packet position).
-    fn member_chunk(&self, e: &Entity) -> u64 {
-        // `ClientLevel.tickPassenger` only positions passengers that tick already: one that does
-        // not stays in its own section.
-        if e.vehicle().is_some() && !self.order.contains_key(&e.id) {
-            return chunk_of(e.pos);
-        }
-        let mut root = e;
-        for _ in 0..16 {
-            match root.vehicle().and_then(|v| self.store.map.get(&v)) {
-                Some(v) => root = v,
-                None => break,
-            }
-        }
-        chunk_of(root.pos)
-    }
-
-    /// [`Tracker::member_chunk`] for the per-packet path: the common no-vehicle case inline,
-    /// the vehicle walk out of line.
-    #[inline]
-    fn member_chunk_one(&self, e: &Entity) -> u64 {
-        if e.vehicle().is_none() {
-            return chunk_of(e.pos);
-        }
-        self.member_chunk_cold(e)
-    }
-
-    #[inline(never)]
-    fn member_chunk_cold(&self, e: &Entity) -> u64 {
-        self.member_chunk(e)
-    }
-
     /// Re-checks tick list membership after positions changed (a move into or out of a loaded
     /// column), entering newcomers in id order.
     fn refresh_order(&mut self) {
@@ -170,7 +139,7 @@ impl Tracker {
         for e in self.store.map.values() {
             let ticks = Some(e.id) == me
                 || e.is_player()
-                || self.chunks.contains_key(&self.member_chunk(e))
+                || self.chunks.contains_key(&chunk_of(e.pos))
                 || self.ghosts.contains_key(&e.id);
             match (ticks, self.order.contains_key(&e.id)) {
                 (true, false) => enter.push(e.id),
@@ -237,7 +206,7 @@ impl Tracker {
                 .store
                 .map
                 .values()
-                .filter(|e| self.member_chunk(e) == k)
+                .filter(|e| chunk_of(e.pos) == k)
                 .map(|e| e.id)
                 .collect();
             ids.sort_unstable();
@@ -269,7 +238,7 @@ impl Tracker {
             .store
             .map
             .values()
-            .filter(|e| Some(e.id) != me && !e.is_player() && self.member_chunk(e) == k)
+            .filter(|e| Some(e.id) != me && !e.is_player() && chunk_of(e.pos) == k)
             .map(|e| e.id)
             .collect();
         for id in leave {
@@ -346,7 +315,9 @@ impl Tracker {
     }
 
     /// One client tick of the tracked entities (`ClientLevel.tickEntities`): every entity in a
-    /// loaded chunk takes one interpolation step and one head-rotation step. Call it once per
+    /// loaded chunk takes one interpolation step and one head-rotation step; passengers tick
+    /// right after their vehicle (when they are in the tick list or players) and are then put on
+    /// their seat (`rideTick`: no client motion, the tick, `positionRider`). Call it once per
     /// client tick, **after** the tick's crosshair pick (see the module docs). Assumes the
     /// moved interpolation target never collides; use [`Tracker::tick_with`] for vanilla's check.
     pub fn tick(&mut self) {
@@ -376,28 +347,50 @@ impl Tracker {
             self.refresh_order();
         }
         let early = std::mem::take(&mut self.early);
+        if self.store.riders != 0 {
+            self.tick_riding(&early, &mut no_collision, &mut sleep_height);
+            return;
+        }
         // Entities whose column changed in this tick (interpolation steps).
         let mut moved: Vec<i32> = Vec::new();
-        let mut moved_vehicle = false;
+        self.tick_loop::<false, _>(
+            &early,
+            &[],
+            &mut no_collision,
+            &mut sleep_height,
+            &mut moved,
+            &mut Vec::new(),
+        );
+        // Moves made by the tick (interpolation): only when some entity changed its column.
+        if !moved.is_empty() {
+            self.refresh_order();
+        }
+    }
+
+    /// `ClientLevel.tickEntities` over the entities that are not passengers (`RIDERS`: some
+    /// entity rides, so passengers are skipped and the vehicles whose passengers tick after them
+    /// are listed in `roots`). `moved`: the entities whose column changed.
+    #[inline]
+    fn tick_loop<const RIDERS: bool, N: FnMut(&Entity, [f64; 6]) -> bool>(
+        &mut self,
+        early: &[i32],
+        carrying: &[i32],
+        no_collision: &mut N,
+        sleep_height: &mut dyn FnMut([i32; 3]) -> Option<f64>,
+        moved: &mut Vec<i32>,
+        roots: &mut Vec<i32>,
+    ) {
         let me = self.store.self_id;
         let chunks = &self.chunks;
-        // Vehicles whose first passenger is a mob (their body control skips the idle turn).
-        let mut carrying: Vec<i32> = Vec::new();
-        for e in self.store.map.values() {
-            if let Some(v) = e.vehicle()
-                && e.m.td.is_some_and(|t| t.flags & type_flags::MOB != 0)
-                && self
-                    .store
-                    .map
-                    .get(&v)
-                    .is_some_and(|v| v.passengers().first() == Some(&e.id))
-            {
-                carrying.push(v);
-            }
-        }
         let mut discard: Vec<i32> = Vec::new();
         for e in self.store.map.values_mut() {
-            if e.m.flag(st::SETTLED)
+            // `tickEntities` skips passengers: their vehicle ticks them (`tick_riding`).
+            if RIDERS && e.rides() {
+                continue;
+            }
+            // A settled vehicle still ticks its passengers.
+            let settled = e.m.flag(st::SETTLED);
+            if (settled && (!RIDERS || e.passengers().is_empty()))
                 || Some(e.id) == me
                 || (!early.is_empty() && early.contains(&e.id))
             {
@@ -414,6 +407,12 @@ impl Tracker {
                 discard.push(e.id);
                 continue;
             }
+            if RIDERS && !e.passengers().is_empty() {
+                roots.push(e.id);
+                if settled {
+                    continue;
+                }
+            }
             if e.is_player() {
                 let tabs = crate::store::Tabs {
                     players: &self.store.players,
@@ -429,25 +428,203 @@ impl Tracker {
                 &mut self.store.sleeping,
                 &mut self.store.motions,
             );
-            tick_entity(e, side, &mut sleep_height, c, &mut no_collision);
+            tick_entity(e, side, sleep_height, c, no_collision);
             if chunk_of(e.pos) != before {
                 moved.push(e.id);
-                moved_vehicle |= !e.passengers().is_empty();
             }
         }
         for id in discard {
             self.store.remove(id);
         }
-        // Moves made by the tick (interpolation): only when some entity changed its column.
-        if !moved.is_empty() || moved_vehicle {
-            self.refresh_order();
+    }
+
+    /// Vehicles whose first passenger is a mob (their body control skips the idle turn).
+    fn carrying(&self) -> Vec<i32> {
+        let mut carrying: Vec<i32> = Vec::new();
+        for e in self.store.map.values() {
+            if let Some(v) = e.vehicle()
+                && e.m.td.is_some_and(|t| t.flags & type_flags::MOB != 0)
+                && self
+                    .store
+                    .map
+                    .get(&v)
+                    .is_some_and(|v| v.passengers().first() == Some(&e.id))
+            {
+                carrying.push(v);
+            }
+        }
+        carrying
+    }
+
+    /// The entity's tick list number (`u32::MAX` when it is not a member).
+    fn seq_of(&self, id: i32) -> u32 {
+        self.order.get(&id).copied().unwrap_or(u32::MAX)
+    }
+
+    /// [`Tracker::tick_in`] while some entity rides: the entities that are not passengers tick
+    /// (`tickNonPassenger`), then after each vehicle its passengers, depth first
+    /// (`tickPassenger`, [`Tracker::ride_tick`]). Tick list membership then follows every
+    /// position change in vanilla's order: by the tick list place of the root vehicle, then in
+    /// the order the moves happened under it.
+    #[cold]
+    #[inline(never)]
+    fn tick_riding<N: FnMut(&Entity, [f64; 6]) -> bool>(
+        &mut self,
+        early: &[i32],
+        no_collision: &mut N,
+        sleep_height: &mut dyn FnMut([i32; 3]) -> Option<f64>,
+    ) {
+        let carrying = self.carrying();
+        let mut moved: Vec<i32> = Vec::new();
+        let mut roots: Vec<i32> = Vec::new();
+        self.tick_loop::<true, N>(
+            early,
+            &carrying,
+            no_collision,
+            sleep_height,
+            &mut moved,
+            &mut roots,
+        );
+        // The local player ticks its own passengers (its position is not tracked here: they
+        // tick but are not seated).
+        let me = self.store.self_id;
+        if let Some(me) = me
+            && let Some(e) = self.store.map.get(&me)
+            && !e.rides()
+            && !e.passengers().is_empty()
+        {
+            roots.push(me);
+        }
+        let mut events: Vec<(u32, u32, i32, u64)> = moved
+            .iter()
+            .filter_map(|&id| {
+                let e = self.store.map.get(&id)?;
+                Some((self.seq_of(id), 0, id, chunk_of(e.pos)))
+            })
+            .collect();
+        for root in roots {
+            let seq = self.seq_of(root);
+            let mut n = 1;
+            let ride = RideTick {
+                early,
+                carrying: &carrying,
+                seat: Some(root) != me,
+            };
+            self.ride_tick(root, &ride, no_collision, sleep_height, &mut |id, c| {
+                events.push((seq, n, id, c));
+                n += 1;
+            });
+        }
+        events.sort_by_key(|&(seq, n, _, _)| (seq, n));
+        for (_, _, id, c) in events {
+            self.moved_to(id, c);
+        }
+    }
+
+    /// Tick list membership after entity `id` moved into column `c` (`onMove` of its section:
+    /// it starts ticking at the end of the list or stops).
+    fn moved_to(&mut self, id: i32, c: u64) {
+        if Some(id) == self.store.self_id
+            || self.ghosts.contains_key(&id)
+            || self.store.map.get(&id).is_none_or(Entity::is_player)
+        {
+            return;
+        }
+        if self.chunks.contains_key(&c) {
+            self.start_ticking(id);
+        } else {
+            self.order.remove(&id);
+        }
+    }
+
+    /// `tickPassenger` of every passenger of `v`, in list order and depth first: a passenger
+    /// ticks only when it is a player or in the tick list (`rideTick`: no client motion, its
+    /// own tick, then `positionRider`). `moved(id, column)` is called for every column change,
+    /// in the order they happen (the interpolation step, then the seat).
+    fn ride_tick<N: FnMut(&Entity, [f64; 6]) -> bool>(
+        &mut self,
+        v: i32,
+        ride: &RideTick<'_>,
+        no_collision: &mut N,
+        sleep_height: &mut dyn FnMut([i32; 3]) -> Option<f64>,
+        moved: &mut dyn FnMut(i32, u64),
+    ) {
+        let mut stack: Vec<(i32, usize, u8)> = vec![(v, 0, 0)];
+        let me = self.store.self_id;
+        while let Some(top) = stack.last_mut() {
+            let (v, i, depth) = *top;
+            top.1 += 1;
+            let Some(&p) = self.store.map.get(&v).and_then(|e| e.passengers().get(i)) else {
+                stack.pop();
+                continue;
+            };
+            if Some(p) == me || ride.early.contains(&p) {
+                continue;
+            }
+            let ticks = self.order.contains_key(&p);
+            let Some(e) = self.store.map.get_mut(&p) else {
+                continue;
+            };
+            if e.vehicle() != Some(v) || !(ticks || e.is_player()) {
+                continue;
+            }
+            if e.is_player() {
+                let tabs = crate::store::Tabs {
+                    players: &self.store.players,
+                    lite: &self.store.lite,
+                    long_names: &self.store.long_names,
+                };
+                player_tick(e, tabs);
+            }
+            // rideTick: setDeltaMovement(ZERO) before the tick.
+            if !self.store.motions.is_empty() {
+                self.store.motions.remove(&p);
+            }
+            let before = chunk_of(e.pos);
+            let side = (
+                &mut self.store.stepped,
+                &mut self.store.sleeping,
+                &mut self.store.motions,
+            );
+            let c = !ride.carrying.is_empty() && ride.carrying.contains(&p);
+            tick_entity(e, side, sleep_height, c, no_collision);
+            let stepped = chunk_of(e.pos);
+            if stepped != before {
+                moved(p, stepped);
+            }
+            if ride.seat {
+                self.seat_one(v, i, p, stepped, moved);
+            }
+            if depth < 16 {
+                stack.push((p, 0, depth + 1));
+            }
+        }
+    }
+
+    /// `positionRider`: puts passenger `p` (index `i` of `v`'s passengers, now in column `was`)
+    /// on its seat.
+    fn seat_one(&mut self, v: i32, i: usize, p: i32, was: u64, moved: &mut dyn FnMut(i32, u64)) {
+        let (Some(ve), Some(pe)) = (self.store.map.get(&v), self.store.map.get(&p)) else {
+            return;
+        };
+        let s = seat(ve, i, pe);
+        let Some(e) = self.store.map.get_mut(&p) else {
+            return;
+        };
+        e.pos = s;
+        // A rider moves with its vehicle: never settled.
+        e.m.set_flag(st::SETTLED, false);
+        let c = chunk_of(s);
+        if c != was {
+            moved(p, c);
         }
     }
 
     /// Ticks entity `id` now, ahead of the rest of this client tick (a vehicle ticks before
     /// its passenger: the local player riding a vehicle the server moves reads where the vehicle
-    /// is after its tick). The next [`Tracker::tick_with`] skips it once. Returns its position
-    /// after the tick (`None`: not tracked).
+    /// is after its tick); its other passengers tick and are seated right after it, as in
+    /// vanilla. The next [`Tracker::tick_with`] skips them once. Returns its position after the
+    /// tick (`None`: not tracked).
     pub fn tick_early(
         &mut self,
         id: i32,
@@ -455,10 +632,8 @@ impl Tracker {
     ) -> Option<[f64; 3]> {
         let again = self.early.contains(&id);
         let e = self.store.map.get_mut(&id)?;
-        if !again
-            && !e.m.flag(st::SETTLED)
-            && (e.is_player() || self.chunks.contains_key(&chunk_of(e.pos)))
-        {
+        let ticks = e.is_player() || self.chunks.contains_key(&chunk_of(e.pos));
+        if !again && !e.m.flag(st::SETTLED) && ticks {
             let side = (
                 &mut self.store.stepped,
                 &mut self.store.sleeping,
@@ -466,10 +641,71 @@ impl Tracker {
             );
             tick_entity(e, side, &mut |_| None, false, &mut no_collision);
         }
+        let carries = !e.passengers().is_empty();
         if !self.early.contains(&id) {
             self.early.push(id);
         }
-        Some(e.pos)
+        if !again && ticks && carries && self.store.riders != 0 {
+            self.tick_early_riders(id, &mut no_collision);
+        }
+        self.store.map.get(&id).map(|e| e.pos)
+    }
+
+    /// The passengers of a vehicle ticked by [`Tracker::tick_early`]: ticked and seated now
+    /// (their tick list membership follows at once); the next tick skips them.
+    #[cold]
+    #[inline(never)]
+    fn tick_early_riders<N: FnMut(&Entity, [f64; 6]) -> bool>(
+        &mut self,
+        id: i32,
+        no_collision: &mut N,
+    ) {
+        let carrying = self.carrying();
+        let mut events: Vec<(i32, u64)> = Vec::new();
+        let ride = RideTick {
+            early: &[],
+            carrying: &carrying,
+            seat: true,
+        };
+        self.ride_tick(id, &ride, no_collision, &mut |_| None, &mut |p, c| {
+            events.push((p, c));
+        });
+        // The next tick skips the whole subtree with the vehicle (it is in `early`).
+        for (p, c) in events {
+            self.moved_to(p, c);
+        }
+    }
+
+    /// Re-seats the passengers of vehicle `id`, depth first, after the client moved it (no
+    /// tick). Their tick list membership is re-checked at the next tick.
+    #[cold]
+    #[inline(never)]
+    fn reseat(&mut self, id: i32) {
+        let me = self.store.self_id;
+        let mut stack: Vec<(i32, u8)> = vec![(id, 0)];
+        let mut dirty = false;
+        while let Some((v, depth)) = stack.pop() {
+            let n = self.store.map.get(&v).map_or(0, |e| e.passengers().len());
+            for i in 0..n {
+                let Some(&p) = self.store.map.get(&v).and_then(|e| e.passengers().get(i)) else {
+                    break;
+                };
+                let Some(was) = self
+                    .store
+                    .map
+                    .get(&p)
+                    .filter(|e| Some(p) != me && e.vehicle() == Some(v))
+                    .map(|e| chunk_of(e.pos))
+                else {
+                    continue;
+                };
+                self.seat_one(v, i, p, was, &mut |_, _| dirty = true);
+                if depth < 16 {
+                    stack.push((p, depth + 1));
+                }
+            }
+        }
+        self.order_dirty |= dirty;
     }
 
     /// The local player pushed entity `id` (`Entity.push(Entity)` of the player's box against
@@ -490,7 +726,8 @@ impl Tracker {
 
     /// The client moved its copy of vehicle `id` itself (a vehicle the bot steers): position,
     /// rotation and ground flag become the client's, so an interpolation after the bot stops
-    /// steering starts from there, as in vanilla. `false`: not tracked.
+    /// steering starts from there, as in vanilla. Its other passengers are seated on the new
+    /// position (`positionRider`). `false`: not tracked.
     pub fn client_moved(
         &mut self,
         id: i32,
@@ -502,9 +739,15 @@ impl Tracker {
         if !self.client_pushed(id, pos, on_ground) {
             return false;
         }
+        let mut carries = false;
         if let Some(e) = self.store.map.get_mut(&id) {
             e.yaw = yaw;
             e.pitch = pitch;
+            carries = !e.passengers().is_empty();
+        }
+        // positionRider: the other passengers sit on the moved vehicle.
+        if carries && self.store.riders != 0 {
+            self.reseat(id);
         }
         true
     }
@@ -654,7 +897,8 @@ impl Tracker {
         out
     }
 
-    /// Tick list membership of one entity after it moved (a vehicle carries its passengers).
+    /// Tick list membership of one entity after it moved (`setPos` changes its section; a
+    /// passenger's own position counts, its vehicle moves it only in the tick).
     fn refresh_one(&mut self, id: i32) {
         let Some(e) = self.store.map.get(&id) else {
             return;
@@ -663,7 +907,7 @@ impl Tracker {
         if Some(id) == self.store.self_id || e.is_player() || self.ghosts.contains_key(&id) {
             return;
         }
-        if self.chunks.contains_key(&self.member_chunk_one(e)) {
+        if self.chunks.contains_key(&chunk_of(e.pos)) {
             self.start_ticking(id);
         } else {
             self.order.remove(&id);

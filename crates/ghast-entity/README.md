@@ -164,6 +164,19 @@ sleeping (xRot 0), deferred scale-attribute resizes, players leaving the ground 
 passengers, empty item entities being discarded. Entities in unloaded chunk columns do not tick
 (the tracker reads the chunk coordinates of `map_chunk` / `unload_chunk`); players always do.
 
+Passengers tick as vanilla's `ClientLevel.tickPassenger` runs them: never on their own, but right
+after their vehicle, depth first, and only while they are players or in the tick list themselves;
+each such tick takes its interpolation step, then puts the passenger on its seat
+(`positionRider`). So a passenger's `position()` is its seat after every tick (until then, and
+while it or its root vehicle does not tick, it stays where it was last placed; the server sends
+riders no positions). The seat is the default attachment for now: the vehicle's position plus
+its height, turned by its yaw (exact for types without their own passenger points; boats,
+minecarts, horses, camels, pigs and other types with their own points or `positionRider` sit
+elsewhere in vanilla). Tick list membership follows the passenger's own position, updated at
+each move in vanilla's order. `client_moved` seats the other passengers of the vehicle the bot
+steers, `tick_early` ticks and seats them with the vehicle. A dismounted entity stays where it
+was last seated.
+
 The client's own tick of non-living entities (projectiles, items, orbs, TNT, falling blocks)
 is not run here; a caller that runs it (ghast-client with `Interests::ENTITY_PHYSICS`) writes
 each tick's result back with `Tracker::client_simulated` (after `tick()`), hands 26.3's
@@ -209,8 +222,9 @@ moves and position syncs carry stepped position paths, and living entities inter
 capture through the tracker.
 
 Not modelled on 26.1: client-side physics of non-interpolated entities between packets (items,
-projectiles and experience orbs move on their own), passenger positions (placed on the vehicle
-every tick), controlled vehicles other than boats, body / head turning of camels, creakings,
+projectiles and experience orbs move on their own), the seats of vehicle types with their own
+attachment points or `positionRider` (see above) and a passenger's head / body turn on its
+vehicle, controlled vehicles other than boats, body / head turning of camels, creakings,
 happy ghasts, phantoms, shulkers, armadillos (own body controls) and players' body yaw,
 velocity decay (`velocity()` is the last value sent), phantom size, pufferfish puff state,
 display interpolation durations, a riding shulker's attach face (vanilla turns it down at
