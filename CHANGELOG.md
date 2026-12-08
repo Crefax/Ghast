@@ -23,9 +23,26 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `cargo test --doc -p ghast` (doctest-only items in the facade crate; the files lie outside its
   package, so nothing changes for a published build). The guide's three blocks are `rust,no_run`
   with hidden setup lines instead of `rust,ignore`; all three already matched the API.
+- 1.16.5 shulker box lids: the block event (type 1, viewer count) opens or closes the lid of the
+  client's block entity; while the lid is out its block collides as the block entity's box (the
+  cube stretched along the facing by half the progress, no suffocation) and the moving lid
+  pushes the player out of its way (`Entity.move(SHULKER_BOX)`). The lids live in
+  `ghast_physics::v1_16_5::Pistons` (new `Pistons::lids`, `ShulkerLid`); the sim feeds them from
+  the block-action packets it already passes there. Oracle golden
+  `tests/golden/1.16.5/shulker_boxes.jsonl.gz` (85 cases, 84 differed before): 0 differences in
+  the physics replay and through the engine.
+- Opening shulkers move the player on 1.16.5 and 1.12.2: at the end of the shulker's client
+  tick the shell's growth moves the player in its new box (`v1_16_5::push_by_opening_shulker`,
+  `v1_12::push_by_opening_shulker`, `ghast_entity::v1_16_5::Tracker::client_shulker_opening`).
+  The 1.12.2 sim now grows the shulker's box from its peek entity data (the closed shell was
+  used before). Oracle goldens `tests/golden/{1.16.5,1.12.2}/shulker_mobs.jsonl.gz` (34 cases
+  each, every attached face, peek 0 / 30 / 100; 19 and 14 differed before): 0 differences in
+  the physics replays and through the engine.
 
 ### Fixed
 
+- A shulker's own crowding push (1.16.5 and 1.12.2 sims) uses its box from before its tick, as
+  in vanilla (its shell grows after the push); it used the grown box while the shell opened.
 - Client README: the 1.12.2 section no longer says recording is unavailable there
   (`Client::record` covers every version since 0.4.6). README features table: the 1.8.9 boats
   that are solid for the walking player (0.5.10) are listed.

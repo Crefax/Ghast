@@ -25,7 +25,7 @@
 //!
 //! Pistons: [`piston`] (moving blocks, their shapes and pushes). Not modelled (see the crate
 //! README): other block entities. Known gap: an opening shulker box's collision reaches past its cube (its lid moves
-//! with the block entity); the tables have the closed box, and the client push-out probe relies on
+//! with the block entity; modelled on 1.16.5 in `v1_16_5::Pistons`, not yet here); the tables have the closed box, and the client push-out probe relies on
 //! every suffocating large shape staying inside its cube (pinned by the `ghast-data` test
 //! `suffocating_large_shapes_stay_in_their_cube`).
 

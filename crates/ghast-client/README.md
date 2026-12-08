@@ -307,7 +307,8 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   `Interests::PLAYER_LIST` (unit- and lab-tested, not oracle-proven). Pushes follow the
   client's entity tick order. An unridden adult happy ghast collides as the real client decides
   it (the player's feet at or above its top at the start of its tick, or kept still). Not
-  modelled: open or scaled shulkers (the closed shell is used).
+  modelled on 26.x: open or scaled shulkers (the closed shell is used) and open shulker box
+  lids (the closed cube is used); 1.16.5 and 1.12.2 model the shulkers, 1.16.5 the lids.
 - **Chat** arrives as NBT components: system chat, player chat (rendered with the vanilla
   pattern of its chat type: `<name> message`, whispers, `/say`, `/me`) and disguised chat.
 - **Proven against the real 26.1 client** (oracle vectors, `cargo test`):
@@ -391,14 +392,23 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
   follows the team collision rules of the `teams` packet (players by the profile name they
   spawned with) and skips spectator players; a boat breaks the lily pads it touches. Without
   entity tracking none of this happens. Proven against the 1.12.2 oracle through the engine
-  (`tests/golden/1.12.2/entities.jsonl.gz` and a 2 M tick cached fuzz, 0 differences). Not
-  modelled: riding (the bot or the pushing entity), open shulkers, entities left from before a
-  same-dimension respawn that the server does not resend (vanilla ticks those before the
-  player).
+  (`tests/golden/1.12.2/entities.jsonl.gz` and a 2 M tick cached fuzz, 0 differences). A
+  shulker on its attached block opens and closes its shell from the peek entity data: the
+  player collides with the grown box and an opening shell moves it (`shulker_mobs.jsonl.gz`,
+  34 cases through the engine, 0 differences). Not modelled: riding (the bot or the pushing
+  entity), shulker box lids (the closed cube is used; see the `ghast-physics` README), entities
+  left from before a same-dimension respawn that the server does not resend (vanilla ticks
+  those before the player).
 - **1.16.5**: `ghast-physics::v1_16_5` (0 diffs against the 1.16.5 oracle) on the 1.16.5 chunk
   store, fed the same way (teleports with relative flags, abilities, food, velocity). Its packet
   rules are 1.16's: teleport confirm + `position_look`, no packet at all on idle ticks
-  (`flying` only when on-ground changes), a position at least every 20 ticks.
+  (`flying` only when on-ground changes), a position at least every 20 ticks. Shulker box lids
+  follow the server's block events (open / close): while a lid is out its block collides with
+  the stretched box and the moving lid pushes the player; the tick takes the piston path only
+  while some lid is out (a box already open when its chunk arrives is closed, as on the vanilla
+  client). With entity tracking an opening shulker's shell moves the player and the open shell
+  collides. Proven through the engine: `shulker_boxes.jsonl.gz` (85 cases) and
+  `shulker_mobs.jsonl.gz` (34 cases), 0 differences.
 - **Elytra on 1.12.2 / 1.16.5** (`ghast_physics::v1_12::PlayerExt`, `v1_16_5::PlayerExt`):
   `TickContext::start_gliding` / `is_gliding` as on 26.x. The chest slot is read on jump presses
   in the air; 1.16.5 starts the glide itself (and sends `start_fall_flying`), 1.12.2 only sends

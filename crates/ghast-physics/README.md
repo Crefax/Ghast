@@ -290,10 +290,12 @@ tracker's; the physics replay has no tracker and does not replay that file).
 
 Not modelled: block entities other than moving pistons. The nether's `fast_lava`
 (`LevelInfo`) and build height are oracle-proven (`nether.jsonl.gz`).
-**Known gap, shulker boxes:** an opening shulker box collides past its cube (the lid follows the
-block entity); the tables hold the closed box. The client push-out probe also relies on every
+**Known gap, shulker boxes (26.x):** an opening shulker box collides past its cube (the lid follows
+the block entity); the tables hold the closed box (1.16.5 models the lid, see "Verification"; the
+same mechanism is still to be ported here). The client push-out probe also relies on every
 suffocating large shape staying inside its cube — pinned by the `ghast-data` test
-`suffocating_large_shapes_stay_in_their_cube`, which fails if the data ever changes that.
+`suffocating_large_shapes_stay_in_their_cube`, which fails if the data ever changes that (an
+open lid never suffocates, so the lid's stretched box does not take part in the probe).
 
 ## 26.2 (`V26_2`)
 
@@ -554,7 +556,8 @@ oracle (`tests/golden/1.12.2/`, `oracle/README.md` "1.12.2"):
   `MathHelper.sqrt(double)`'s `float` root; boats push only when the player's feet are not above
   the boat's bottom, over the boat's box grown by 0.2 and shrunk by 0.01 vertically (`push_by`,
   `push_kind`). Boats and live shulkers are solid for the player's move, step-up, sneak edge
-  guard and jump-out test (`tick_in` with their boxes; `collides`). A boat's tick breaks the lily
+  guard and jump-out test (`tick_in` with their boxes; `collides`); an opening shulker's shell
+  moves the player in its new box (`push_by_opening_shulker`). A boat's tick breaks the lily
   pads it touches in the client's world (`lily_pads_broken_by_boat`). Team rules, spectator
   pushers, the entities' client positions (interpolation) and their tick order are the caller's
   (`ghast-client` does them).
@@ -691,6 +694,23 @@ packet's 3 steps + 2, its own 1/4096 tracked position for relative moves), the p
 touches water, unlike a boat's), `look` + `steer_vehicle`, the seat 0.35 below the cart and the
 client's own dismount on sneak: `minecarts.jsonl.gz` (8 hand cases + 100 fuzz cases) and
 `fuzz --minecarts true` seeds 91-95 in `fuzz-minecarts/` (1,000,000 ticks), 0 diffs.
+Shulker boxes (1.16.5; in `v1_16_5::Pistons` next to the moving blocks): the block event (type
+1, the viewer count) opens (1) or closes (0) the lid of `ShulkerBoxBlockEntity`; every block-entity
+tick moves the progress by 0.1 (`f32`), and while it moves the lid pushes the entities in its way
+out along the facing by the overlap plus 0.01 (`Entity.move(SHULKER_BOX)`: collisions, no sneak
+edge guard, no piston budget; the last opening step pushes once more with the progress past 1).
+While the lid is out the block collides as the block entity's box (the cube stretched along the
+facing by half the progress) and does not suffocate (the push-out probe skips it). A replaced
+block, a reloaded chunk or a box already open when its chunk arrives is closed, as on the vanilla
+client. `shulker_boxes.jsonl.gz` (85 cases: every facing, the player in, beside and on the lid's
+way, walking, jumping and sneaking into an open lid, repeated and spurious events, replaced and
+removed boxes): 0 diffs (84 cases differed without the model). Not modelled: the neighbours' shape
+updates when a lid starts or stops moving (no block's state depends on a lid), and the ticking
+order of a lid against a moving piston in the same tick (lids tick first). Opening shulkers
+(1.16.5 and 1.12.2, `push_by_opening_shulker`): the shell's growth moves the player in the new box
+at the end of the shulker's tick; the open box collides through the boxes the caller passes.
+`shulker_mobs.jsonl.gz` (34 cases per version, every attached face, peek 0 / 30 / 100): 0 diffs.
+
 Riding a living mount (`Mount`, `MountKind`, `tick_mount`; module docs of `v1_16_5::Mount`): the
 client moves the horse family (not llamas), a pig while the rider holds a carrot on a stick and a
 strider while it holds a warped fungus on a stick: the mount's travel with the rider's input of
@@ -818,6 +838,13 @@ projectiles, item entities, experience orbs, primed TNT, falling blocks;
   portals / nausea.
 - Which entity a projectile hits (the server's decision), and the rest listed under "Other
   moving entities".
+- Shulker box lids on 1.12.2 and 26.x (1.16.5 is modelled) and opening shulkers on 26.x
+  (1.12.2 and 1.16.5 are modelled). The 1.12.2 oracle vectors (`tests/golden/1.12.2/
+  shulker_boxes.jsonl.gz`, their replay `#[ignore]`d) show the player's own move ignoring the
+  box of a lid opening under or next to it (it sinks into the lid and each push lifts it again)
+  while an open lid stops a player walking into it, and a close event that does not reach a
+  box whose lid pushed the player out of the box's own cell; the vanilla rule behind both is
+  not found yet.
 - Server-side corrections are the client's job (teleports), not this crate's.
 - (Covered since 0.4.6.) Below y = −64 the client player keeps ticking on every version (vanilla hurts a living entity
   there instead of removing it, and the client player refuses the damage). 1.8.9 and 1.12.2

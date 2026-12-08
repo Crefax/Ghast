@@ -846,6 +846,19 @@ so this file records the grids themselves, deduplicated:
 - Sliding down a honey wall caps the falling speed (`honey_wall_slide`); berry bushes / cobwebs set
   `movement_multiplier`, consumed by the next move.
 
+### Shulker boxes and shulkers (1.16.5 and 1.12.2: `shulker_boxes.jsonl.gz`, `shulker_mobs.jsonl.gz`)
+
+`ShulkerBoxes.java` (one per version; `MC=<v> oracle/run.sh shulker-boxes` / `shulker-mobs`).
+`shulker_boxes` cases are piston cases (same header `ext.pistons`, same `block_action` /
+`block_change` events) with `ext.pistons.lids: true`: the block event of a shulker box is type 1
+with the viewer count as data, and every tick record's `pistons` object adds `lids`, the shulker
+box block entities of the client world that are not at rest (stage ordinal 0 closed, 1 opening,
+2 opened, 3 closing; `progress` / `last_progress` as f32), in ticking order (replays compare
+them by position: the ticking order follows chunk data, which the model does not see).
+`shulker_mobs` cases are entity cases with a `shulker_data` event (`id`, `face`, `peek`, -1 =
+not sent; 1.12.2 also `attached`, the attached block, which the plain entity cases never send):
+the server's entity data of a shulker, as wire bytes through the real handler.
+
 ## 1.12.2 (third version)
 
 Run everything with `MC=1.12.2`, e.g. `MC=1.12.2 oracle/run.sh`, `MC=1.12.2 oracle/run.sh verify`,
