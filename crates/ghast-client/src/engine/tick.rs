@@ -332,22 +332,13 @@ impl<S: Sim> Engine<S> {
                     entities: &c.pick.entities,
                 };
                 let mut crosshair = sim.crosshair_target(&q);
-                // 26.x: the active item's attack range picks first (out of line; only with
-                // something in hand, in use, or a slot change this tick).
-                if c.opts.caps.item_model == crate::version::ItemModel::Components
-                    && (held_id.is_some() || c.hands.using_item() || c.pick_select_tick == c.tick)
-                {
-                    let (t, _hit) = modern_crosshair(c, sim, &q, crosshair, right);
-                    crosshair = t;
-                    #[cfg(test)]
-                    if c.record_hits {
-                        c.test_hit = Some(_hit);
-                    }
-                } else {
-                    #[cfg(test)]
-                    if c.record_hits {
-                        c.test_hit = Some(crosshair);
-                    }
+                #[cfg(test)]
+                if c.record_hits {
+                    c.test_hit.set(Some(crosshair));
+                }
+                // 26.x: the active item's attack range picks first (out of line).
+                if c.opts.caps.item_model == crate::version::ItemModel::Components {
+                    crosshair = modern_attack_pick(c, sim, &q, crosshair, right);
                 }
                 let (b, mut e) = c.pick.split(crosshair, eyes);
                 if right

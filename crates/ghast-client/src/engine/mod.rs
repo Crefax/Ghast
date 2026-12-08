@@ -267,9 +267,10 @@ pub(crate) struct Core {
     forced_aim: bool,
     /// Test hook: the crosshair of this tick's key handling (`None`: not picked: no button),
     /// recorded only while `record_hits` is set (the engine bench is a test build too: the
-    /// copy is not paid on its pick ticks).
+    /// copy is not paid on its pick ticks). A `Cell`: the out-of-line 26.x attack-range pick
+    /// records it through the shared `Core` the pick query borrows.
     #[cfg(test)]
-    test_hit: Option<Crosshair>,
+    test_hit: std::cell::Cell<Option<Crosshair>>,
     #[cfg(test)]
     record_hits: bool,
     /// The tick of the behaviour's last slot change (`u64::MAX`: none; a sentinel, so the
@@ -417,7 +418,7 @@ impl Core {
             #[cfg(test)]
             forced_aim: false,
             #[cfg(test)]
-            test_hit: None,
+            test_hit: std::cell::Cell::new(None),
             #[cfg(test)]
             record_hits: false,
             pick_select_tick: u64::MAX,

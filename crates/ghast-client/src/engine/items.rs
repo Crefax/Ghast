@@ -63,6 +63,30 @@ pub(super) fn modern_crosshair(
     (t, t)
 }
 
+/// The key handling's 26.x crosshair after the normal pick `normal`: [`modern_crosshair`]
+/// when the attack range can pick (something in hand, an item in use, or a slot change this
+/// tick: [`Core::pick_select_tick`]), else `normal`. In test builds it records the crosshair
+/// itself in `test_hit` (when `record_hits` is set). Out of line: every version's plain tick
+/// sees only one call site, on ticks with a button down, and no 26.x gate.
+#[inline(never)]
+pub(super) fn modern_attack_pick(
+    c: &Core,
+    sim: &(impl Sim + ?Sized),
+    q: &PickQuery<'_>,
+    normal: Crosshair,
+    right: bool,
+) -> Crosshair {
+    if q.held.is_none() && !c.hands.using_item() && c.pick_select_tick != c.tick {
+        return normal;
+    }
+    let (t, _hit) = modern_crosshair(c, sim, q, normal, right);
+    #[cfg(test)]
+    if c.record_hits {
+        c.test_hit.set(Some(_hit));
+    }
+    t
+}
+
 /// [`modern_crosshair`] for a preview pick (no button state: the attack range's pick as is).
 #[cold]
 #[inline(never)]
