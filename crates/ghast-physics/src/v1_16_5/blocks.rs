@@ -39,6 +39,11 @@ pub(crate) mod class {
     pub const SHULKER_BOX: u8 = 16;
 }
 
+/// The block ids of the seventeen shulker boxes (plain, then white to black), contiguous in
+/// 1.16.5 (pinned by `shulker_box_ids_are_contiguous`).
+const SHULKER_BOXES: std::ops::RangeInclusive<u16> =
+    Block::SHULKER_BOX.id()..=Block::BLACK_SHULKER_BOX.id();
+
 /// A shulker box block (any colour).
 #[inline]
 pub(crate) fn is_shulker_box(s: BlockState) -> bool {
@@ -65,7 +70,10 @@ static CLASS: std::sync::LazyLock<Box<[u8]>> = std::sync::LazyLock::new(|| {
             if s.block() == Block::MOVING_PISTON {
                 c |= class::MOVING_PISTON;
             }
-            if s.block().name().ends_with("shulker_box") {
+            // An id range, not the name: the table is built on the first collision query, and
+            // a name test per state costs that query (and a bench's first tick) ~200k
+            // instructions.
+            if SHULKER_BOXES.contains(&s.block().id()) {
                 c |= class::SHULKER_BOX;
             }
             c
@@ -423,4 +431,25 @@ pub(crate) fn boxes_match(a: &Aabb, b: &Aabb) -> bool {
     axis_overlaps(a.min_x, a.max_x, b.min_x, b.max_x)
         && axis_overlaps(a.min_y, a.max_y, b.min_y, b.max_y)
         && axis_overlaps(a.min_z, a.max_z, b.min_z, b.max_z)
+}
+
+#[cfg(test)]
+mod shulker_tests {
+    use super::*;
+
+    /// The id range of [`SHULKER_BOXES`] holds exactly the blocks named `*shulker_box`.
+    #[test]
+    fn shulker_box_ids_are_contiguous() {
+        for id in 0..ghast_data::v1_16_5::STATE_COUNT as u16 {
+            let Some(s) = BlockState::from_id(id) else {
+                continue;
+            };
+            assert_eq!(
+                is_shulker_box(s),
+                s.block().name().ends_with("shulker_box"),
+                "{}",
+                s.block().name()
+            );
+        }
+    }
 }
