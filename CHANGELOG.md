@@ -31,10 +31,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `ghast_entity::v1_16_5::Tracker::client_shulker_opening`,
   `ghast_entity::v26_1::{shulker_opening, shulker_box_before_tick, shulker_opens}`), on 26.x
   scaled by the shulker's `scale` attribute (at most 3). On 26.3 a tick with a shulker about to
-  open near the player sends the movement after the entities' pushes, as vanilla (`modern::tick_in_deferred`, `modern::send_after_entities`,
-  `LoadGate::step_in_deferred`). A shulker's own crowding push now uses its box from before its
-  tick, as in vanilla (the shell grows after the push), and the 1.12.2 sim grows the shulker's
-  box from its peek entity data (it used the closed shell). Oracle goldens
+  open near the player sends the movement after the entities' pushes, as vanilla
+  (`modern::tick_in_deferred`, `modern::send_after_entities`, `LoadGate::step_in_deferred`). A
+  shulker's own crowding push now uses its box from before its tick, as in vanilla (the shell
+  grows after the push), and the 1.12.2 sim grows the shulker's box from its peek entity data
+  (it used the closed shell). Oracle goldens
   `shulker_mobs.jsonl.gz` (1.12.2 and 1.16.5 34 cases each: every attached face, peek 0 / 30 /
   100, 14 and 19 differed before; 26.x 45 per version, scales 0.5 to 4, 30 differed): 0
   differences in the physics replays and through the engine, except one 26.x case the engine
@@ -131,10 +132,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `tick_order`, `is_ticking`) follows a passenger's own position at every move, in vanilla's
   order; `client_moved` re-seats the other passengers of the vehicle the bot steers,
   `tick_early` ticks and seats them with it. Oracle evidence: the entity tracking replays'
-  tick-order misses fall from 58 / 68 / 164 to 12 / 0 / 0 (26.1 / 26.2 / 26.3); riders are now compared (they were skipped) and their
-  remaining differences counted exactly (1700 / 1824 / 2662 entity-ticks with the vehicle's
-  height as the seat, 718 / 608 / 926 with the jar's points). ghast-client: the colliders of
-  the boat the player rides skip passengers of the same vehicle (`isPassengerOfSameVehicle`).
+  tick-order misses fall from 58 / 68 / 164 to 12 / 0 / 0 (26.1 / 26.2 / 26.3); riders are
+  now compared (they were skipped) and their remaining differences counted exactly (1700 /
+  1824 / 2662 entity-ticks with the vehicle's height as the seat, 718 / 608 / 926 with the
+  jar's points). ghast-client: the colliders of the boat the player rides skip passengers of
+  the same vehicle (`isPassengerOfSameVehicle`).
 - 26.x riding: a passenger in the swimming, gliding or spin attack pose sits on its boat, raft,
   minecart or mount with no vehicle attachment (its feet at the vehicle's passenger point), as
   vanilla's pose dimensions have none; only standing and crouching keep the 0.6 offset. It sat
