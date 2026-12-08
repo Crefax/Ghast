@@ -95,6 +95,7 @@ pub(crate) struct PickQuery<'a> {
     /// 26.x, with `now`: the active item's `attack_range` component as the player's reach
     /// (min, max, hitbox margin): the crosshair picks along it first
     /// (`AttackRange.getClosesetHit`). `None` for every other pick.
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
     pub attack_range: Option<(f32, f32, f32)>,
 }
 
