@@ -188,8 +188,9 @@ walls at speed, flowing water, under a water roof, a slab and soul sand, slime, 
 layers (removed by the client), cobwebs, lava, rider keys on water and land, server moves, a
 server dismount. Fuzz: pools, land patches (stone, grass, ice, packed ice, soul sand, slime, sand,
 lava, snow layers, flowing water, lily pads, cobwebs), walls, water roofs, random keys and looks,
-server teleports, relative moves and motion, a dismount near the end. What is faked: nothing
-beyond the attach handler's HUD text. Cached run (`oracle/cache/1.8.9/fuzz-boats/`, 1,000,000
+server teleports, relative moves and motion, a dismount near the end. After the fuzz cases
+(`Boats.extra`): a boat falling into the void (removed below y = -64 under its rider). What is
+faked: nothing beyond the attach handler's HUD text. Cached run (`oracle/cache/1.8.9/fuzz-boats/`, 1,000,000
 ticks, 0 diffs):
 
 ```sh
@@ -1102,8 +1103,9 @@ corrections, a server dismount, jump / sprint / sneak while riding on water and 
 pads (broken in the client's world by the boat's block contacts), cobwebs. Fuzz: pools, land
 patches (stone, grass, ice, packed ice, soul sand, slime, sand, magma, lava, flowing water, lily
 pads, cobwebs), walls, water roofs, random keys and looks, corrections, other entities (boats,
-zombie, pig, minecart, armor stand, bat, item), server dismounts. What is faked beyond the entity
-harness: nothing (the two handlers above are the vanilla steps without their side effects on the
+zombie, pig, minecart, armor stand, bat, item), server dismounts. After the fuzz cases
+(`Boats.extra`): a boat falling into the void (removed below y = -64 under its rider) and one
+dropped onto beds. What is faked beyond the entity harness: nothing (the two handlers above are the vanilla steps without their side effects on the
 HUD and the connection). Cached run (`oracle/cache/1.12.2/fuzz-boats/`, 1,000,000 ticks, 0 diffs):
 
 ```sh

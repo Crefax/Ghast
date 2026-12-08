@@ -325,6 +325,19 @@ final class Boats {
         for (int i = 0; i < GOLDEN_FUZZ; i++) {
             l.add(fuzz(1, i, 60));
         }
+        l.addAll(extra());
+        return l;
+    }
+
+    /**
+     * Cases appended after the fuzz cases (added for ghast 0.5.x): a boat that falls below y = -64
+     * is removed under its rider (who gets off without its own tick and falls on).
+     */
+    static List<Scenario> extra() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        l.add(boat(flat("boat_void_fall").desc("a boat falls into the void: removed below y = -64, the rider gets off and falls on")
+                .spawn(0.5, -57, 0.5, 0, 0).run(60, FORWARD), 0.5, -58, 0.5, 0.0F));
         return l;
     }
 
