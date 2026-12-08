@@ -69,7 +69,11 @@ pub fn compare(
         actual,
     };
     for (key, ev) in exp.as_object().unwrap() {
-        if key == "tick" || key == "pre" || key == "rot" && drop || only_removed && key != "removed"
+        if key == "tick"
+            || key == "pre"
+            || key == "set_blocks"
+            || key == "rot" && drop
+            || only_removed && key != "removed"
         {
             continue;
         }
@@ -131,7 +135,10 @@ macro_rules! legacy_replay {
         /// Replays one case: `Ok(ticks compared)`.
         pub fn replay_case(case: &Case) -> Result<usize, Mismatch> {
             let name = case.header["name"].as_str().unwrap_or("?").to_string();
-            let world = $world(&case.header);
+            let mut world = $world(&case.header);
+            // Blocks changed during the case (`set_blocks`, header fill format): the world is
+            // rebuilt with them appended to the fills.
+            let mut fills = case.header["fills"].clone();
             let e = &case.header["entity"];
             let kind = e["kind"].as_str().unwrap();
             let side = if e["side"] == "server" {
@@ -207,6 +214,13 @@ macro_rules! legacy_replay {
             let mut n = 0;
             for (k, rec) in case.ticks.iter().enumerate() {
                 let tick = rec["tick"].as_i64().unwrap();
+                if let Some(set) = rec.get("set_blocks").and_then(Value::as_array) {
+                    let list = fills.as_array_mut().unwrap();
+                    list.extend(set.iter().cloned());
+                    let mut h = case.header.clone();
+                    h["fills"] = fills.clone();
+                    world = $world(&h);
+                }
                 if let (Some(pre), Ent::P(p)) = (rec.get("pre"), &mut ent) {
                     ($fish)(p, e, Some(pre));
                 }
