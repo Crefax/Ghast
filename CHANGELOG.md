@@ -19,7 +19,7 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   opens or closes, on 26.x only while it opens, by the part of its box the step swept (a whole
   block past the half-block lid). The lids live next to the moving blocks (`v1_12::Pistons`,
   `v1_16_5::Pistons`, `modern::piston::{v26_1, v26_2, v26_3}::Pistons`: new `Pistons::lids`,
-  `ShulkerLid`; `v1_16_5::Pistons::prune_lids`); the client sim feeds them from the
+  `ShulkerLid`); the client sim feeds them from the
   block-action packets it already passes there, and the plain tick runs while no lid is out. A
   box already open when its chunk arrives is closed, as on the vanilla client. Oracle goldens
   `shulker_boxes.jsonl.gz` (1.12.2 86 cases; 1.16.5 85, 84 differed before; 26.x 94 per
@@ -30,8 +30,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `modern::push_by_opening_shulker` with `modern::ShulkerOpening`;
   `ghast_entity::v1_16_5::Tracker::client_shulker_opening`,
   `ghast_entity::v26_1::{shulker_opening, shulker_box_before_tick, shulker_opens}`), on 26.x
-  scaled by the shulker's `scale` attribute (at most 3). On 26.3 a tick with a shulker about to open near the player sends the movement after
-  the entities' pushes, as vanilla (`modern::tick_in_deferred`, `modern::send_after_entities`,
+  scaled by the shulker's `scale` attribute (at most 3). On 26.3 a tick with a shulker about to
+  open near the player sends the movement after the entities' pushes, as vanilla (`modern::tick_in_deferred`, `modern::send_after_entities`,
   `LoadGate::step_in_deferred`). A shulker's own crowding push now uses its box from before its
   tick, as in vanilla (the shell grows after the push), and the 1.12.2 sim grows the shulker's
   box from its peek entity data (it used the closed shell). Oracle goldens
@@ -72,7 +72,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   (1.12.2, 1.16.5); 1.16.5 riptide and elytra gliding together; 1.8.9 and 1.12.2 boats falling
   into the void and removed under their rider; a 1.8.9 spectator that starts with flight off;
   crosshair picks while riding (1.8.9, 1.12.2, 1.16.5: the entity pick's same-root-vehicle
-  skip; entity records carry `same_root`).
+  skip; entity records carry `same_root`); burning arrows, a spectral arrow and (1.16.5) a
+  trident shot through lava into water, and items (1.16.5 also a fire-resistant netherite
+  ingot) and 1.12.2 falling gravel dropped through lava onto water, on 1.12.2 and 1.16.5, both
+  sides (the server's copy catches fire and the water puts it out; the 1.12.2 branch that puts
+  out a burning entity in water is still not reached: 1.12.2 items burn up in the lava);
+  entities (a zombie, a cow, a boat) pushed by pistons into cobwebs and sweet berry bushes
+  (1.16.5, 12 cases).
 - `scripts/coverage.sh`: the line coverage of ghast-physics under every golden replay and
   cached fuzz file (`GAPS=1` lists the lines no replay executes); CONTRIBUTING.md says when
   to run it.
@@ -89,12 +95,6 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
-- 1.16.5 pistons: a boat standing in a cobweb is slowed (x 0.25) from the first piston push, as
-  vanilla's boat tick checks its block contacts also when the client does not move it; it was
-  only slowed from the second push on. New `v1_16_5::PistonCarry::boat_tick`, called by the sim
-  for boats near moving blocks. Oracle evidence: `piston_web_side_boat` in
-  `tests/golden/1.16.5/pistons.jsonl.gz` (diff at tick 4 before, 0 after; 12 new cobweb / berry
-  bush cases).
 - 26.x left clicks as the real client handles them (`Minecraft.startAttack` /
   `continueAttack`): a spectator's attack key sends `spectate_entity` (26.1) /
   `spectator_action` (26.2+) (`Outbound::Spectate`) instead of an attack; a main-hand stack
@@ -130,10 +130,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   vehicles that override it: see Known limitations). Tick list membership (`tick_seq`,
   `tick_order`, `is_ticking`) follows a passenger's own position at every move, in vanilla's
   order; `client_moved` re-seats the other passengers of the vehicle the bot steers,
-  `tick_early` ticks and seats them with it. A tick with no riders skips the passenger paths
-  (and a scan it ran before): with 50 tracked mobs the 26.1 engine tick runs ~700 instructions
-  less. Oracle evidence: the entity tracking replays' tick-order misses fall from 58 / 68 / 164
-  to 12 / 0 / 0 (26.1 / 26.2 / 26.3); riders are now compared (they were skipped) and their
+  `tick_early` ticks and seats them with it. Oracle evidence: the entity tracking replays'
+  tick-order misses fall from 58 / 68 / 164 to 12 / 0 / 0 (26.1 / 26.2 / 26.3); riders are now compared (they were skipped) and their
   remaining differences counted exactly (1700 / 1824 / 2662 entity-ticks with the vehicle's
   height as the seat, 718 / 608 / 926 with the jar's points). ghast-client: the colliders of
   the boat the player rides skip passengers of the same vehicle (`isPassengerOfSameVehicle`).
@@ -165,6 +163,20 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   bubble column above) now pushes it like any entity (up to 0.7 or down to -0.3 per tick, fall
   distance reset); it was ignored. Oracle evidence: the new `boat_bubble_under_roof` case of
   `tests/golden/1.16.5/boats.jsonl.gz` (diff from tick 27 before, 0 after).
+- 1.16.5 pistons: a boat standing in a cobweb is slowed (x 0.25) from the first piston push, as
+  vanilla's boat tick checks its block contacts also when the client does not move it; it was
+  only slowed from the second push on. New `v1_16_5::PistonCarry::boat_tick`, called by the sim
+  for boats near moving blocks (the piston path only). Oracle evidence: `piston_web_side_boat`
+  in `tests/golden/1.16.5/pistons.jsonl.gz` (diff at tick 4 before, 0 after).
+
+### Performance
+
+- The client's key handling computes the pick rotation, its look vector and the held item id
+  only on ticks with a button down or a queued click (they were computed on every tick, though
+  only the crosshair pick reads them).
+- 26.x entity tracking: a tick with no riders skips the passenger paths and the scan for
+  carried entities it ran on every tick before (with 50 tracked mobs the 26.1 engine tick runs
+  ~700 instructions less).
 
 ### Known limitations
 
