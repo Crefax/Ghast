@@ -1491,46 +1491,22 @@ impl Sim for ModernSim {
         } else {
             self.around.boxes.clear();
         }
-        let p = &mut self.player;
-        let view = self
-            .world
-            .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
         self.around.player_ticked = true;
         if !self.around.boxes.is_empty() {
-            // Entities to collide with: the extended tick with them (tick_in).
-            let around = modern::Surroundings::new().with_entities(&self.around.boxes);
-            if <Rules as modern::Rules>::SEND_AFTER_ENTITIES
-                && super::entities::shulker_opens_near(self.entities.as_ref(), p)
-            {
-                // 26.3: a shulker opening into the player after its tick moves it before the
-                // packets go (`send_after_shulkers`).
-                modern::tick_in_deferred::<Rules, _>(
-                    p,
-                    &mut self.ext,
-                    &around,
-                    &input,
-                    &view,
-                    &mut self.packets,
-                );
-                self.shulker_step = true;
-            } else {
-                modern::tick_in::<Rules, _>(
-                    p,
-                    &mut self.ext,
-                    &around,
-                    &input,
-                    &view,
-                    &mut self.packets,
-                );
-            }
-            self.ext_active = self.ext_wanted();
-        } else if self.ext_active {
-            modern::tick_ext::<Rules, _>(p, &mut self.ext, &input, &view, &mut self.packets);
-            self.ext_active = self.ext_wanted();
+            self.step_among_entities(&input);
         } else {
-            // Nothing of the extension state can act (no glide, no glider to start one, no
-            // rocket): the plain tick, which is tick_ext with a default state, folded.
-            modern::tick::<Rules, _>(p, &input, &view, &mut self.packets);
+            let p = &mut self.player;
+            let view = self
+                .world
+                .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
+            if self.ext_active {
+                modern::tick_ext::<Rules, _>(p, &mut self.ext, &input, &view, &mut self.packets);
+                self.ext_active = self.ext_wanted();
+            } else {
+                // Nothing of the extension state can act (no glide, no glider to start one, no
+                // rocket): the plain tick, which is tick_ext with a default state, folded.
+                modern::tick::<Rules, _>(p, &input, &view, &mut self.packets);
+            }
         }
         if self.force_step != ForceStepPosition::Off {
             force_modern_position(&mut self.packets, &mut self.player, self.force_step);
@@ -1546,6 +1522,44 @@ impl Sim for ModernSim {
 }
 
 impl ModernSim {
+    /// [`Sim::step`]'s movement with entities to collide with (`self.around.boxes`, not
+    /// empty): the extended tick with them (tick_in). Out of line: the plain tick's step stays
+    /// small.
+    #[cold]
+    #[inline(never)]
+    fn step_among_entities(&mut self, input: &ghast_physics::TickInput) {
+        let p = &mut self.player;
+        let view = self
+            .world
+            .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
+        let around = modern::Surroundings::new().with_entities(&self.around.boxes);
+        if <Rules as modern::Rules>::SEND_AFTER_ENTITIES
+            && super::entities::shulker_opens_near(self.entities.as_ref(), p)
+        {
+            // 26.3: a shulker opening into the player after its tick moves it before the
+            // packets go (`send_after_shulkers`).
+            modern::tick_in_deferred::<Rules, _>(
+                p,
+                &mut self.ext,
+                &around,
+                input,
+                &view,
+                &mut self.packets,
+            );
+            self.shulker_step = true;
+        } else {
+            modern::tick_in::<Rules, _>(
+                p,
+                &mut self.ext,
+                &around,
+                input,
+                &view,
+                &mut self.packets,
+            );
+        }
+        self.ext_active = self.ext_wanted();
+    }
+
     /// The crosshair along an active item's `attack_range` (see
     /// `ghast_physics::pick::v26_1::attack_range_target`): from the current eye along the
     /// pitch and the head yaw (the yaw of the last step), stretched by the velocity along it.
