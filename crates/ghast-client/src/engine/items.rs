@@ -645,11 +645,16 @@ pub(super) fn finish_container(data: crate::version::DataSet, item: u16) -> Opti
 /// `ItemStack.equals`: the same item, and for an item without durability the same damage
 /// value), the attack cooldown resets after this tick's count (the next key handling reads
 /// 0). Only a change of the raw (item, damage) pair is looked at further.
-#[inline]
+///
+/// Every tick tests [`Inventory::hands_touched`](ghast_inventory::Inventory::hands_touched)
+/// inline (nothing in the player's slots or the selection changed since the last check: the
+/// held stack is the one it saw) and calls this only when it is set: it takes the flag on every
+/// version (an `AtSelect` version only clears it).
+#[cold]
+#[inline(never)]
 pub(super) fn cooldown_held_check(c: &mut Core) {
-    // Nothing in the player's slots or the selection changed since the last check: the held
-    // stack is the one it saw.
-    if !c.inv.take_hands_touched() {
+    c.inv.take_hands_touched();
+    if c.opts.caps.cooldown_reset == crate::version::CooldownReset::AtSelect {
         return;
     }
     let now = c.inv.held().map_or((-1, 0), |s| (s.id(), s.damage()));

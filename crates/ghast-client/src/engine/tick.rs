@@ -466,7 +466,8 @@ impl<S: Sim> Engine<S> {
             c.use_mark = None;
         }
         // PlayerEntity.tick after the cooldown count: another held item resets it.
-        if c.opts.caps.cooldown_reset != crate::version::CooldownReset::AtSelect {
+        // (Out of line, only when the player's slots or the selection may have changed.)
+        if c.inv.hands_touched() {
             cooldown_held_check(c);
         }
         // The tick's dig packets (behaviour actions and buttons): broken blocks turn to air
