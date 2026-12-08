@@ -126,6 +126,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `v1_16_5::Pistons::tick_blocks_among`. Oracle evidence: the new `piston_ride_*` cases of
   `tests/golden/1.16.5/pistons.jsonl.gz` (engine replay: the `near` cases with a boat, a minecart
   and a pig run to the end with 0 differences, the others end flagged).
+- 26.x pistons while the player rides, with entity tracking: the moving blocks now push the
+  other entities (they ticked without any), as on 1.12.2 and 1.16.5. New
+  `modern::piston::*::Pistons::tick_blocks_among`. Oracle evidence: the new `piston_ride_*` cases
+  of `tests/golden/26.{1,2,3}/pistons.jsonl.gz` (engine replay: the `near` cases with a boat, a
+  minecart and a pig run to the end with 0 differences, the 9 others end flagged). The engine
+  tests' boxed simulation now forwards `piston_uncertain` (it always answered `false`, so the
+  26.x engine piston replays never saw a flag).
 - 1.16.5 boats: a bubble column cell the boat is in below the column's top (water or another
   bubble column above) now pushes it like any entity (up to 0.7 or down to -0.3 per tick, fall
   distance reset); it was ignored. Oracle evidence: the new `boat_bubble_under_roof` case of

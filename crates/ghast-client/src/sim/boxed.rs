@@ -23,6 +23,9 @@ impl WorldView for Box<dyn Sim> {
     fn collisions(&self) -> (bool, bool) {
         (**self).collisions()
     }
+    fn piston_uncertain(&self) -> bool {
+        (**self).piston_uncertain()
+    }
 
     fn block_query(&self, x: i32, y: i32, z: i32) -> Option<BlockQuery> {
         (**self).block_query(x, y, z)

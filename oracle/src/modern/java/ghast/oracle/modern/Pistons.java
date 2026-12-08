@@ -820,7 +820,152 @@ final class Pistons {
             l.add(fuzz(1, i, 60));
         }
         chunkCases(l);
+        // Appended after the chunk cases so the older records stay where they were.
+        selfColliding(l);
+        neighbourShapeCases(l);
+        riding(l);
         return l;
+    }
+
+    /**
+     * Slime and honey structures whose sticky branches run forward into blocks the push already
+     * holds (the resolver moves the branch in front of them: {@code reorderListAtCollision}),
+     * pushed and pulled by a sticky piston facing east, up and north, next to the player.
+     */
+    private static void selfColliding(List<Scenario> l) {
+        int[][][] rows = {
+                {{EAST}, {-6, 64, -3}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}},
+                {{UP}, {-3, 63, -4}, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}},
+                {{NORTH}, {3, 64, 4}, {0, 0, -1}, {0, 1, 0}, {1, 0, 0}}};
+        String[] names = {"east", "up", "north"};
+        int b = s("stone");
+        for (String glue : new String[] {"slime_block", "honey_block"}) {
+            int g = s(glue);
+            int[][] push = {{1, 0, 0, g}, {1, 1, 0, b}, {2, 1, 0, g}, {1, 0, 1, g}, {1, 1, 1, b}, {2, 1, 1, b}};
+            int[][] pull = {{2, 0, 0, g}, {2, 1, 0, g}, {2, 0, 1, g}, {3, 0, 1, g}, {2, 1, 1, b}, {3, 1, 1, g}};
+            String tag = glue.equals("honey_block") ? "honey_" : "";
+            for (int r = 0; r < rows.length; r++) {
+                int f = rows[r][0][0];
+                int[] base = rows[r][1], fw = rows[r][2], u = rows[r][3], v = rows[r][4];
+                for (boolean pulled : new boolean[] {false, true}) {
+                    Scenario sc = base("self_colliding_" + tag + (pulled ? "pull_" : "push_") + names[r])
+                            .desc("a " + glue + " structure whose sticky branch runs into blocks already moved, "
+                                    + (pulled ? "pulled, pushed and pulled again" : "pushed, pulled and pushed again"))
+                            .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(40, 0);
+                    sc.block(base[0], base[1], base[2], piston(true, f, pulled), 0);
+                    if (pulled) {
+                        sc.block(base[0] + fw[0], base[1] + fw[1], base[2] + fw[2],
+                                s("piston_head[facing=" + FACING[f] + ",type=sticky]"), 0);
+                    }
+                    for (int[] c : pulled ? pull : push) {
+                        sc.block(base[0] + fw[0] * c[0] + u[0] * c[1] + v[0] * c[2], base[1] + fw[1] * c[0] + u[1] * c[1] + v[1] * c[2],
+                                base[2] + fw[2] * c[0] + u[2] * c[1] + v[2] * c[2], c[3], 0);
+                    }
+                    if (pulled) {
+                        retract(sc, 3, base[0], base[1], base[2], f, true);
+                        extend(sc, 15, base[0], base[1], base[2], f, true);
+                        retract(sc, 27, base[0], base[1], base[2], f, true);
+                    } else {
+                        extend(sc, 3, base[0], base[1], base[2], f, true);
+                        retract(sc, 15, base[0], base[1], base[2], f, true);
+                        extend(sc, 27, base[0], base[1], base[2], f, true);
+                    }
+                    l.add(sc);
+                }
+            }
+        }
+    }
+
+    /**
+     * Neighbour shape updates of more block kinds: stairs that turn into inner and outer corners
+     * when a pushed stairs block arrives beside them (and straight again when it is pulled away),
+     * a dead coral wall fan and a dead coral whose support a piston moves away.
+     */
+    private static void neighbourShapeCases(List<Scenario> l) {
+        for (boolean top : new boolean[] {false, true}) {
+            String half = top ? ",half=top" : "";
+            int moved = s("oak_stairs[facing=east" + half + "]"), fixed = s("oak_stairs[facing=south" + half + "]");
+            Scenario sc = base("shape_update_stair_corners" + (top ? "_top" : ""));
+            pistonAt(sc, -3, 64, 0, true, EAST).block(-2, 64, 0, moved, 0)
+                    .block(-1, 64, -1, fixed, 0).block(-1, 64, 1, fixed, 0).block(0, 64, -1, fixed, 0)
+                    .block(0, 64, 1, s("oak_stairs[facing=west" + half + "]"), 0)
+                    .block(-1, 64, 0, s("air"), 0).block(0, 64, 0, s("air"), 0)
+                    .desc("a stairs block pushed between stairs facing south (outer and inner corners) and pulled back")
+                    .spawn(3.5, 64, 3.5, 0, 0).run(3, 0).run(30, 0);
+            extend(sc, 3, -3, 64, 0, EAST, true);
+            retract(sc, 14, -3, 64, 0, EAST, true);
+            extend(sc, 22, -3, 64, 0, EAST, true);
+            l.add(sc);
+        }
+        Scenario coral = base("shape_update_coral_supports");
+        pistonAt(coral, 1, 63, -4, true, UP).block(1, 64, -4, s("stone"), 0)
+                .block(2, 64, -4, s("dead_tube_coral_wall_fan[facing=east,waterlogged=false]"), 0);
+        pistonAt(coral, 3, 64, -6, true, EAST).block(4, 64, -6, s("stone"), 0)
+                .block(4, 65, -6, s("dead_tube_coral[waterlogged=false]"), 0).block(5, 64, -6, s("air"), 0);
+        // Slabs pushed under dead corals: a top slab's face holds one, a bottom slab's does not.
+        pistonAt(coral, -2, 64, -6, false, EAST).block(-1, 64, -6, s("stone_slab[type=top]"), 0).block(0, 64, -6, s("air"), 0)
+                .block(0, 65, -6, s("dead_tube_coral[waterlogged=false]"), 0);
+        pistonAt(coral, -2, 64, -8, false, EAST).block(-1, 64, -8, s("stone_slab[type=bottom]"), 0).block(0, 64, -8, s("air"), 0)
+                .block(0, 65, -8, s("dead_tube_coral[waterlogged=false]"), 0);
+        coral.desc("supports of a dead coral wall fan and a dead coral moved away by pistons")
+                .spawn(3.5, 64, 3.5, 0, 0).run(3, 0).run(30, 0);
+        extend(coral, 3, 1, 63, -4, UP, true);
+        extend(coral, 4, 3, 64, -6, EAST, true);
+        extend(coral, 5, -2, 64, -6, EAST, false);
+        extend(coral, 6, -2, 64, -8, EAST, false);
+        retract(coral, 15, 1, 63, -4, UP, true);
+        retract(coral, 16, 3, 64, -6, EAST, true);
+        l.add(coral);
+    }
+
+    /**
+     * The local player rides a boat, a minecart or a pig (boarded in the first tick) while pistons
+     * work around it: a zombie pushed by a moved block beside the vehicle and blocks moved next to
+     * it, a block pushed at the rider's head height, the vehicle pushed by a head and by a moved
+     * block.
+     */
+    private static void riding(List<Scenario> l) {
+        for (String kind : new String[] {"oak_boat", "minecart", "pig"}) {
+            for (String part : new String[] {"near", "head", "pushed", "moved_block"}) {
+                Scenario sc = base("piston_ride_" + kind + "_" + part)
+                        .desc("the player rides a " + kind + " while pistons work: " + part.replace('_', ' '))
+                        .spawn(0.5, 64, 0.5, 0, 0);
+                List<Ext.Spawn> list = new ArrayList<>();
+                list.add(new Ext.Spawn(100, kind, 0.5, 64, 0.5, 0.0F));
+                switch (part) {
+                    case "near" -> {
+                        pistonAt(sc, -2, 64, 3, false, EAST).block(-1, 64, 3, s("stone"), 0);
+                        pistonAt(sc, 3, 63, -2, true, UP).block(3, 64, -2, s("stone"), 0);
+                        pistonAt(sc, -3, 64, -2, true, EAST).block(-2, 64, -2, s("oak_planks"), 0);
+                        list.add(new Ext.Spawn(101, "zombie", 0.5, 64, 3.5, 0.0F));
+                        sc.run(40, 0);
+                        extend(sc, 3, -2, 64, 3, EAST, false);
+                        extend(sc, 5, 3, 63, -2, UP, true);
+                        extend(sc, 6, -3, 64, -2, EAST, true);
+                        retract(sc, 15, -2, 64, 3, EAST, false);
+                        retract(sc, 17, 3, 63, -2, UP, true);
+                        retract(sc, 19, -3, 64, -2, EAST, true);
+                        extend(sc, 25, 3, 63, -2, UP, true);
+                    }
+                    case "head" -> {
+                        pistonAt(sc, -2, 65, 0, false, EAST).block(-1, 65, 0, s("stone"), 0).run(20, 0);
+                        extend(sc, 3, -2, 65, 0, EAST, false);
+                        retract(sc, 10, -2, 65, 0, EAST, false);
+                    }
+                    case "pushed" -> {
+                        pistonAt(sc, -1, 64, 0, false, EAST).run(14, 0);
+                        extend(sc, 4, -1, 64, 0, EAST, false);
+                    }
+                    default -> {
+                        pistonAt(sc, -2, 64, 0, false, EAST).block(-1, 64, 0, s("stone"), 0).run(14, 0);
+                        extend(sc, 4, -2, 64, 0, EAST, false);
+                    }
+                }
+                Ext.setup(sc).entities = list;
+                addEvent(sc, 0, new Ext.Ride(100, new int[] {Harness.PLAYER_ENTITY_ID}));
+                l.add(sc);
+            }
+        }
     }
 
     /** A moving piston at a cell of the case's chunk data (moving-piston block + block entity). */

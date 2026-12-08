@@ -3502,6 +3502,26 @@ pub(super) fn pistons_replay(path: &std::path::Path, tracking: bool) -> (usize, 
                         e.sim.world_packet(&raw).unwrap();
                     }
                     "spawn" => spawn(&mut e, ev),
+                    "ride" => {
+                        // The oracle's player is entity 1, ours 7.
+                        let passengers = ev["passengers"]
+                            .as_array()
+                            .unwrap()
+                            .iter()
+                            .map(|v| match v.as_i64().unwrap() as i32 {
+                                1 => 7,
+                                x => x,
+                            })
+                            .collect();
+                        let raw = RawPacket {
+                            id: cb::id::SET_PASSENGERS,
+                            body: body(&cb::SetPassengers {
+                                entity_id: ev["vehicle"].as_i64().unwrap() as i32,
+                                passengers,
+                            }),
+                        };
+                        e.sim.world_packet(&raw).unwrap();
+                    }
                     other => panic!("{name}: event {other}"),
                 }
             }

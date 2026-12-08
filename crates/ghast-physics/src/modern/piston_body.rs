@@ -1800,6 +1800,27 @@ impl Pistons {
             tick_moving(&mut a, world, &level, time, self, edits);
         }
     }
+
+    /// [`Pistons::tick_blocks`] with the other entities of the client level, which the moving
+    /// blocks push as in [`Pistons::tick_after_entities_among`]; the player (riding) is not
+    /// pushed.
+    pub fn tick_blocks_among<W: BlockView<State = BlockState>>(
+        &mut self,
+        world: &W,
+        level: &LevelInfo,
+        others: &mut [PistonEntity],
+        time: i64,
+        edits: &mut Edits,
+    ) {
+        if !self.is_empty() {
+            let mut a = Actors {
+                p: None,
+                others,
+                player_rank: 0,
+            };
+            tick_moving(&mut a, world, level, time, self, edits);
+        }
+    }
 }
 
 type PlayerRef<'a, 'b> = (&'a mut PlayerState, &'a mut PlayerExt, &'a Surroundings<'b>);

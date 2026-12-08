@@ -42,7 +42,8 @@ impl ModernSim {
     #[inline(never)]
     pub(super) fn tick_piston_phase(&mut self, pose: &mut Pose) {
         use super::pistons as pm;
-        if self.riding.is_some() {
+        let riding = self.riding.is_some();
+        if riding && self.entities.is_none() {
             // The vehicle and the player on it are pushed too: not modelled here.
             let p = self.player.bb;
             if self.pistons.touches(&p) {
@@ -185,16 +186,24 @@ impl ModernSim {
             self.player.pos[2].floor() as i32,
         );
         let time = self.game_time();
-        self.pistons.tick_after_entities_among(
-            &mut self.player,
-            &mut self.ext,
-            &around,
-            &mut list,
-            pm::PlayerPlace { rank },
-            &view,
-            time,
-            &mut self.piston_edits,
-        );
+        if riding {
+            // The vehicle and the player on it pushed: not modelled here.
+            unmodelled |= self.pistons.touches(&self.player.bb);
+            let level = self.player.level;
+            self.pistons
+                .tick_blocks_among(&view, &level, &mut list, time, &mut self.piston_edits);
+        } else {
+            self.pistons.tick_after_entities_among(
+                &mut self.player,
+                &mut self.ext,
+                &around,
+                &mut list,
+                pm::PlayerPlace { rank },
+                &view,
+                time,
+                &mut self.piston_edits,
+            );
+        }
         // The client's own moves of its entity copies.
         if let Some(t) = self.entities.as_mut() {
             for ((_, id, before), after) in others.iter().zip(&list) {
@@ -228,6 +237,13 @@ impl ModernSim {
         // The player's own section after the pushes (re-entered when a push took it out, even
         // back into the same one).
         let left = self.pistons.take_player_resectioned();
+        if riding {
+            if unmodelled | self.pistons.take_unmodelled() {
+                self.piston_uncertain_at = Some(self.player.age);
+            }
+            self.apply_piston_edits();
+            return;
+        }
         if let (Some((s, _)), Some(t)) = (self.player_section, self.entities.as_ref()) {
             let k = section_order(self.player.pos);
             if k != s || left {
