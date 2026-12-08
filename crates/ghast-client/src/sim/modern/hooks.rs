@@ -1070,14 +1070,16 @@ impl Sim for ModernSim {
             && (self.entities.is_some() || self.parked.is_some())
         {
             self.push_player(pose, false);
+            // 26.3: a tick that left its packets for a shulker near the player sends them now
+            // (no lid or moving block was out: those ticks take the piston path).
+            if <Rules as modern::Rules>::SEND_AFTER_ENTITIES && self.shulker_step {
+                self.send_after_shulkers(pose);
+            }
         }
         self.around.pre.clear();
         // Level.tickBlockEntities: the moving blocks after every entity.
         if !self.pistons.is_empty() {
             self.tick_piston_phase(pose);
-        }
-        if <Rules as modern::Rules>::SEND_AFTER_ENTITIES && std::mem::take(&mut self.shulker_step) {
-            self.send_after_shulkers(pose);
         }
         // ClientLevel.tick: the world border steps after the entities (the player included),
         // then the game time (`piston_clock` counts on with the player's ticks).

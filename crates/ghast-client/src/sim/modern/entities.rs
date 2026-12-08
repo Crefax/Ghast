@@ -470,6 +470,7 @@ impl ModernSim {
     #[cold]
     #[inline(never)]
     pub(super) fn send_after_shulkers(&mut self, pose: &mut Pose) {
+        self.shulker_step = false;
         self.packets.clear();
         modern::send_after_entities::<Rules>(&mut self.player, &mut self.packets);
         if self.force_step != ForceStepPosition::Off {
