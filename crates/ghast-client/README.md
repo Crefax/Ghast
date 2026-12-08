@@ -383,7 +383,7 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
 - **1.12.2**: `ghast-physics::v1_12` (0 diffs against the 1.12.2 oracle) on the 1.12.2 chunk
   store. A fresh player is added to its chunk on the first tick its column is loaded and moves
   from the next one, as vanilla 1.9+ does; standing still sends no idle packets (only the
-  position refresh every 20 ticks). Recording is not available on 1.12.2 yet. With entity
+  position refresh every 20 ticks). With entity
   tracking (`Interests::ENTITIES` or `ENTITY_TRACKING`) the player is pushed by the mobs, other
   players and boats around it and collides with boats and live shulkers, as the 1.12.2 client
   does (it pushes the local player itself): the sim keeps the entities' client positions
