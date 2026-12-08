@@ -417,7 +417,7 @@ fn block_pos_unpacks() {
     );
 }
 
-/// Passengers sit on their vehicle after each tick (default attachment: the vehicle's height),
+/// Passengers sit on their vehicle after each tick (the vehicle's passenger point),
 /// tick after it, and the store's rider count follows mounts, dismounts and removals.
 #[test]
 fn passengers_are_seated_and_counted() {
@@ -464,7 +464,10 @@ fn passengers_are_seated_and_counted() {
     assert_eq!((t.store.riders, count(&t)), (2, 2));
     t.tick();
     let td = data::entity_type(pig.id).unwrap();
-    let h = f64::from(td.dimensions("default", None, 0).unwrap().height);
+    // The pig's passenger point from the jar (its vehicle point is at its feet).
+    let seat = td.seat_points("default", 0).unwrap();
+    assert_eq!(seat.vehicle, [0.0; 3]);
+    let h = seat.passenger[0][1];
     assert_eq!(t.get(11).unwrap().position(), [3.5, 64.0 + h, 0.5]);
     assert_eq!(t.get(12).unwrap().position(), [3.5, 64.0 + 2.0 * h, 0.5]);
     // A vehicle the client moved seats its passengers at once.

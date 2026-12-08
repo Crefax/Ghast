@@ -169,10 +169,13 @@ after their vehicle, depth first, and only while they are players or in the tick
 each such tick takes its interpolation step, then puts the passenger on its seat
 (`positionRider`). So a passenger's `position()` is its seat after every tick (until then, and
 while it or its root vehicle does not tick, it stays where it was last placed; the server sends
-riders no positions). The seat is the default attachment for now: the vehicle's position plus
-its height, turned by its yaw (exact for types without their own passenger points; boats,
-minecarts, horses, camels, pigs and other types with their own points or `positionRider` sit
-elsewhere in vanilla). Tick list membership follows the passenger's own position, updated at
+riders no positions). The seat comes from the attachment points the oracle measured in the jar
+(`EntityTypeData::seat_points`, per variant and pose, times the slime size and the scale
+attribute): the vehicle's passenger point at the passenger's index, turned by the vehicle's yaw,
+minus the passenger's vehicle point turned by its own yaw. Types that override
+`getPassengerAttachmentPoint` or `positionRider` (slimes and magma cubes, boats, minecarts,
+chickens, the horse family, camels, ...) seat their passengers elsewhere in vanilla: not
+modelled yet. Tick list membership follows the passenger's own position, updated at
 each move in vanilla's order. `client_moved` seats the other passengers of the vehicle the bot
 steers, `tick_early` ticks and seats them with the vehicle. A dismounted entity stays where it
 was last seated.

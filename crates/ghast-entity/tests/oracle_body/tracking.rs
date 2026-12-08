@@ -421,8 +421,9 @@ fn entity_tracking_matches_the_real_client() {
          {rriding} of them while riding)",
         rseen - rmiss
     );
-    // Known gap (a ratchet, the exact count): seats use the default attachment point (the
-    // vehicle's height), and a passenger's head / body turn on its vehicle is not modelled.
+    // Known gap (a ratchet, the exact count): seats of types that override their attachment
+    // points or `positionRider` (slimes, chickens, camels, ...), and a passenger's head / body
+    // turn on its vehicle, are not modelled.
     assert_eq!(
         rmiss, RIDER_POS_RATCHET,
         "riders: {rmiss} entity-ticks differ (ratchet {RIDER_POS_RATCHET}: lower it when it falls)"

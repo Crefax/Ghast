@@ -413,15 +413,17 @@ fn turn(p: [f64; 3], yaw: f32) -> [f64; 3] {
 }
 
 /// `Entity.positionRider`: where vehicle `v` puts its passenger `p` (index `i` in its list):
-/// `getPassengerRidingPosition(p) - p.getVehicleAttachmentPoint(v)`. The default attachments
-/// only: the passenger point at the vehicle's height (`EntityAttachment.PASSENGER` fallback,
-/// one point for every index), the vehicle point at the passenger's feet; types with their own
-/// attachment points or `positionRider` are not modelled yet.
+/// `getPassengerRidingPosition(p) - p.getVehicleAttachmentPoint(v)`, with the attachment points
+/// of the jar ([`Attach`]; an entity without them: the vehicle's height and the passenger's
+/// feet, the fallbacks). Types that override `getPassengerAttachmentPoint` or `positionRider`
+/// are not modelled yet.
 pub(super) fn seat(v: &Entity, i: usize, p: &Entity) -> [f64; 3] {
-    let _ = i;
-    let h = dimensions(v).map_or(0.0, |d| f64::from(d.height));
-    let a = turn([0.0, h, 0.0], v.yaw);
-    let o = turn([0.0; 3], p.yaw);
+    let a = Attach::of(v).map_or_else(
+        || [0.0, dimensions(v).map_or(0.0, |d| f64::from(d.height)), 0.0],
+        |a| a.passenger(i),
+    );
+    let a = turn(a, v.yaw);
+    let o = turn(Attach::of(p).map_or([0.0; 3], |a| a.vehicle()), p.yaw);
     [
         v.pos[0] + a[0] - o[0],
         v.pos[1] + a[1] - o[1],

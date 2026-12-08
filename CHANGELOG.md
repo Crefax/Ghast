@@ -102,18 +102,22 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   right after their vehicle (depth first, only while they are players or in the tick list),
   and are then put on their seat; before, they ticked on their own and kept the position of
   their last packet for the whole ride (the server sends riders no positions). A passenger's
-  `Entity::position()` is now its seat: for now the default attachment (the vehicle's position
-  plus its height, turned by its yaw); types with their own attachment points or
-  `positionRider` (boats, minecarts, horses, camels, chickens, slimes, ...) are not modelled
-  yet. Tick list membership (`tick_seq`, `tick_order`, `is_ticking`) follows a passenger's own
-  position at every move, in vanilla's order; `client_moved` re-seats the other passengers of
-  the vehicle the bot steers, `tick_early` ticks and seats them with it. A tick with no riders
-  skips the passenger paths (and a scan it ran before): with 50 tracked mobs the 26.1 engine
-  tick runs ~700 instructions less. Oracle evidence: the entity tracking replays' tick-order
-  misses fall from 58 / 68 / 164 to 12 / 0 / 0 (26.1 / 26.2 / 26.3); riders are now compared
-  (they were skipped), their remaining differences counted exactly. ghast-client: the
-  colliders of the boat the player rides skip passengers of the same vehicle
-  (`isPassengerOfSameVehicle`).
+  `Entity::position()` is now its seat, from the jar's attachment points (new
+  `ghast_data::modern::SeatPoints`, `EntityTypeData::seats` / `seat_points`, measured per
+  variant and pose by the oracle's `entity_sizes` dump, which gains an `attachments` key; every
+  older field unchanged): the vehicle's passenger point at the passenger's index, turned by its
+  yaw, times the slime size and the scale attribute, minus the passenger's vehicle point. Types
+  that override `getPassengerAttachmentPoint` or `positionRider` (slimes, boats, minecarts,
+  chickens, the horse family, camels, ...) are not modelled yet. Tick list membership
+  (`tick_seq`, `tick_order`, `is_ticking`) follows a passenger's own position at every move, in
+  vanilla's order; `client_moved` re-seats the other passengers of the vehicle the bot steers,
+  `tick_early` ticks and seats them with it. A tick with no riders skips the passenger paths
+  (and a scan it ran before): with 50 tracked mobs the 26.1 engine tick runs ~700 instructions
+  less. Oracle evidence: the entity tracking replays' tick-order misses fall from 58 / 68 / 164
+  to 12 / 0 / 0 (26.1 / 26.2 / 26.3); riders are now compared (they were skipped) and their
+  remaining differences counted exactly: 718 of 3858, 608 of 3906, 926 of 5604 entity-ticks
+  (1700 / 1824 / 2662 with the vehicle's height as the seat). ghast-client: the colliders of
+  the boat the player rides skip passengers of the same vehicle (`isPassengerOfSameVehicle`).
 - 1.8.9 pistons while the player rides: a moving block that reaches the rider's own box (a block
   pushed at head height over a minecart or a pig) now flags the tick as not modelled, as on
   26.x (vanilla moves the rider, its push-out velocity follows); the moving blocks

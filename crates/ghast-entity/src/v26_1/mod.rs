@@ -32,8 +32,9 @@
 //! Not modelled here: the client-side physics of projectiles, items, orbs, TNT and falling
 //! blocks between packets (they move on their own in vanilla; a caller that runs it writes the
 //! result back with [`Tracker::client_simulated`], as ghast-client does with
-//! `Interests::ENTITY_PHYSICS`), the seats of vehicle types with their own attachment points
-//! (passengers tick after their vehicle and sit on its default seat, see [`Tracker::tick_in`]),
+//! `Interests::ENTITY_PHYSICS`), the seats of vehicle types that override their attachment
+//! points or `positionRider` (passengers tick after their vehicle and sit on the seat its
+//! attachment points give, see [`Tracker::tick_in`]),
 //! vehicles the bot controls other than boats (they ignore
 //! position packets in vanilla), and the client-side decay of velocities: [`Entity::velocity`] is
 //! the last velocity the server sent (a relative teleport adds to it without `ROTATE_DELTA`).
@@ -359,7 +360,74 @@ pub(crate) fn dimensions(e: &Entity) -> Option<ghast_data::EntityDimensions> {
 fn compute_dims(e: &Entity) -> Option<ghast_data::EntityDimensions> {
     let t = e.m.td?;
     let m = &e.m;
-    let (variant, slime) = if t.size_meta.is_some() {
+    let (variant, slime) = variant_of(t, m);
+    let d = t.dimensions(variant, slime, i32::from(m.pose))?;
+    if t.is_living() && m.pose != 2 {
+        let fixed = t.flags & type_flags::FIXED != 0
+            || variant.ends_with("marker")
+            || t.fixed_poses & (1 << m.pose) != 0;
+        return Some(EntityTypeData::scaled(d, m.scale, fixed));
+    }
+    Some(d)
+}
+
+/// An entity's riding attachment points as its current dimensions hold them
+/// (`getDimensions(getPose()).attachments()`): the jar's points of its variant and pose, times
+/// the slime size, times the scale attribute (each an `EntityAttachments.scale`, in doubles).
+pub(super) struct Attach {
+    points: &'static ghast_data::modern::SeatPoints,
+    size: Option<f64>,
+    scale: Option<f64>,
+}
+
+impl Attach {
+    pub(super) fn of(e: &Entity) -> Option<Attach> {
+        let t = e.m.td?;
+        let m = &e.m;
+        let (variant, slime) = variant_of(t, m);
+        let points = t.seat_points(variant, i32::from(m.pose))?;
+        let living_sleeping = t.is_living() && m.pose == 2;
+        let size = slime
+            .filter(|&n| !living_sleeping && n as f32 != 1.0)
+            .map(|n| f64::from(n as f32));
+        let fixed = living_sleeping
+            || t.flags & type_flags::FIXED != 0
+            || variant.ends_with("marker")
+            || t.fixed_poses & (1 << m.pose) != 0;
+        let scale = (t.is_living() && !fixed && m.scale != 1.0).then_some(f64::from(m.scale));
+        Some(Attach {
+            points,
+            size,
+            scale,
+        })
+    }
+
+    fn scaled(&self, mut p: [f64; 3]) -> [f64; 3] {
+        if let Some(f) = self.size {
+            p = p.map(|c| c * f);
+        }
+        if let Some(f) = self.scale {
+            p = p.map(|c| c * f);
+        }
+        p
+    }
+
+    /// `getClamped(PASSENGER, index)` before the turn.
+    pub(super) fn passenger(&self, index: usize) -> [f64; 3] {
+        let l = self.points.passenger;
+        l.get(index.min(l.len().saturating_sub(1)))
+            .map_or([0.0; 3], |&p| self.scaled(p))
+    }
+
+    /// `VEHICLE[0]` before the turn.
+    pub(super) fn vehicle(&self) -> [f64; 3] {
+        self.scaled(self.points.vehicle)
+    }
+}
+
+/// The size variant of an entity: the variant name and, for slimes, the size.
+fn variant_of(t: &EntityTypeData, m: &crate::modern_state::State) -> (&'static str, Option<i32>) {
+    if t.size_meta.is_some() {
         ("default", Some(m.slime_size))
     } else if t.flags_meta.is_some() {
         let f = m.stand_flags;
@@ -374,13 +442,5 @@ fn compute_dims(e: &Entity) -> Option<ghast_data::EntityDimensions> {
         ("baby", None)
     } else {
         ("default", None)
-    };
-    let d = t.dimensions(variant, slime, i32::from(m.pose))?;
-    if t.is_living() && m.pose != 2 {
-        let fixed = t.flags & type_flags::FIXED != 0
-            || variant.ends_with("marker")
-            || t.fixed_poses & (1 << m.pose) != 0;
-        return Some(EntityTypeData::scaled(d, m.scale, fixed));
     }
-    Some(d)
 }
