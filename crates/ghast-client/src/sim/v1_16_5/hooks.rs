@@ -772,7 +772,7 @@ impl Sim for Sim16 {
             pose.motion = Vec3::new(p.vel[0], p.vel[1], p.vel[2]);
         }
         // The block entities tick last; then ClientWorld.tick advances the world time.
-        if !self.pistons.is_empty() && self.ride.is_none() {
+        if !self.pistons.is_empty() && (self.ride.is_none() || self.entities.is_some()) {
             self.tick_piston_phase(pose);
         }
         self.piston_time = self.piston_time.wrapping_add(1);

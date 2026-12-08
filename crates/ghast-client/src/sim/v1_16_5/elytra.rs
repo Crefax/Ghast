@@ -320,7 +320,9 @@ impl Sim16 {
                 Ride16::Cart(_) => self.cart_tick(input),
                 Ride16::Mount(_) => self.mount_tick(input),
             }
-            if !self.pistons.is_empty() {
+            // With entity tracking the moving blocks tick after the other entities
+            // ([`Sim16::tick_piston_phase`]): they push those.
+            if !self.pistons.is_empty() && self.entities.is_none() {
                 self.tick_piston_blocks();
             }
             self.update_slow();

@@ -1748,8 +1748,13 @@ through their stream codecs and the real `ClientPacketListener`; the client runs
 The legacy piston goldens (1.8.9, 1.12.2, 1.16.5) use the same record layout. Appended after
 their fuzz cases (older records unchanged): `self_colliding_*` (slime structures whose sticky
 branches run into blocks already in the push, pushed and pulled facing east, up and north),
-1.8.9 `shared_bounds_kinds_*` (every stairs, fence, pane, slab and trapdoor block pushed in lanes)
-and 1.12.2 `stair_corners_*` (stairs pairs making inner and outer corners pushed into the player).
+1.8.9 `shared_bounds_kinds_*` (every stairs, fence, pane, slab and trapdoor block pushed in lanes),
+1.12.2 `stair_corners_*` (stairs pairs making inner and outer corners pushed into the player) and
+1.16.5 `self_colliding_honey_*`, `shape_update_stair_corners*` (a stairs block pushed between
+stairs it turns into corners), `shape_update_chest_pairing`, `shape_update_coral_chorus` (dead
+coral wall fans, dead corals on moved blocks and slabs, a chorus plant held sideways) and
+`piston_ride_*` (the player boarding a boat, a minecart or a pig in the first tick: the
+`setup.ext.ride` layout of the boat cases; the physics replay leaves them to the engine's).
 `piston_entities` (1.8.9, 1.12.2) appends `piston_ride_*`: the local player seated on a boat, a
 minecart or a saddled pig (attach / set-passengers packet) while pistons push a zombie beside it,
 a block at the rider's head height, the vehicle itself and a block into the vehicle.

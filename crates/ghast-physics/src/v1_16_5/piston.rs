@@ -1766,6 +1766,27 @@ impl Pistons {
             tick_moving(&mut cx, world, time, self, edits);
         }
     }
+
+    /// [`Pistons::tick_blocks`] with the other entities of the client world, which the moving
+    /// blocks push as in [`Pistons::tick_after_entities_among`]; the player (riding) is not
+    /// pushed.
+    pub fn tick_blocks_among<W: BlockView<State = BlockState>>(
+        &mut self,
+        others: &mut [PistonEntity],
+        world: &W,
+        time: i64,
+        edits: &mut Edits,
+    ) {
+        if !self.is_empty() {
+            let mut cx = Actors {
+                p: None,
+                others,
+                player_rank: 0,
+                player_section: None,
+            };
+            tick_moving(&mut cx, world, time, self, edits);
+        }
+    }
 }
 
 /// Another entity of the client world as the moving blocks see it
@@ -1930,7 +1951,7 @@ fn tick_moving<W: BlockView<State = BlockState>>(
         } else {
             let f = m.progress + 0.5;
             let m = *m;
-            if actors.p.is_some() {
+            if actors.p.is_some() || !actors.others.is_empty() {
                 let view = Layered {
                     w: world,
                     edits: &edits[start..],

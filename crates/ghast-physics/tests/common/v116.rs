@@ -1682,6 +1682,14 @@ fn watch_snapshot(world: &v1_16_5::MemoryWorld, w: &[i32]) -> Vec<u16> {
 pub fn replay_file(path: &std::path::Path) -> super::Summary {
     let mut s = super::Summary::default();
     for case in super::cases(path) {
+        // Pistons around the riding player (`piston_ride_*`): the vehicle, the pushes of the
+        // other entities and the flags are the engine's (its replay of this file runs them).
+        if case.header["name"]
+            .as_str()
+            .is_some_and(|n| n.starts_with("piston_ride_"))
+        {
+            continue;
+        }
         s.cases += 1;
         match replay(&case) {
             Ok(n) => s.ticks += n,

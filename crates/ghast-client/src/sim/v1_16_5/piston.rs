@@ -127,24 +127,36 @@ impl Sim16 {
         let mut list: Vec<phys::PistonEntity> = others.iter().map(|c| c.3).collect();
         let around = phys::Surroundings::new();
         self.piston_edits.clear();
-        self.pistons.tick_after_entities_among(
-            &mut self.player,
-            &mut self.ext,
-            &around,
-            &mut list,
-            phys::PlayerPlace {
-                rank,
-                // Where its tick left it (`checkEntityChunkPos`).
-                section: {
-                    let f = |v: f64| ghast_physics::math::floor(v) >> 4;
-                    let p = self.filed_pos;
-                    [f(p[0]), f(p[1]).clamp(0, 15), f(p[2])]
+        let riding = self.ride.is_some();
+        if riding {
+            // The player on the vehicle (and the vehicle) pushed: not modelled here.
+            unmodelled |= self.pistons.touches(&self.player.bb);
+            self.pistons.tick_blocks_among(
+                &mut list,
+                &self.world,
+                self.piston_time,
+                &mut self.piston_edits,
+            );
+        } else {
+            self.pistons.tick_after_entities_among(
+                &mut self.player,
+                &mut self.ext,
+                &around,
+                &mut list,
+                phys::PlayerPlace {
+                    rank,
+                    // Where its tick left it (`checkEntityChunkPos`).
+                    section: {
+                        let f = |v: f64| ghast_physics::math::floor(v) >> 4;
+                        let p = self.filed_pos;
+                        [f(p[0]), f(p[1]).clamp(0, 15), f(p[2])]
+                    },
                 },
-            },
-            &self.world,
-            self.piston_time,
-            &mut self.piston_edits,
-        );
+                &self.world,
+                self.piston_time,
+                &mut self.piston_edits,
+            );
+        }
         // The client's own moves of its entity copies.
         if let Some(t) = self.entities.as_mut() {
             for ((_, id, shulker, before), after) in others.iter().zip(&list) {
@@ -178,7 +190,9 @@ impl Sim16 {
             self.piston_uncertain_at = Some(self.player.age);
         }
         self.apply_piston_edits();
-        sync_pose_16(pose, &self.player);
+        if !riding {
+            sync_pose_16(pose, &self.player);
+        }
     }
 
     /// The moving blocks' tick while the player rides (they do not push it here).
