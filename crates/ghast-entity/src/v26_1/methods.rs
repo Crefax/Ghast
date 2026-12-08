@@ -348,7 +348,9 @@ impl Tracker {
         }
         // Some entity rides: passengers tick after their vehicle (out of line).
         if self.store.riders != 0 {
-            self.tick_riding(&mut no_collision, &mut sleep_height);
+            // The closures move (by value): taking their address here would keep the caller's
+            // captures in memory on the plain path too.
+            self.tick_riding(no_collision, sleep_height);
             return;
         }
         let early = std::mem::take(&mut self.early);
@@ -505,9 +507,10 @@ impl Tracker {
     #[inline(never)]
     fn tick_riding<N: FnMut(&Entity, [f64; 6]) -> bool>(
         &mut self,
-        no_collision: &mut N,
-        sleep_height: &mut dyn FnMut([i32; 3]) -> Option<f64>,
+        mut no_collision: N,
+        mut sleep_height: impl FnMut([i32; 3]) -> Option<f64>,
     ) {
+        let (no_collision, sleep_height) = (&mut no_collision, &mut sleep_height);
         let early = std::mem::take(&mut self.early);
         let early = &early[..];
         let carrying = self.carrying();
@@ -667,7 +670,7 @@ impl Tracker {
         mut no_collision: impl FnMut(&Entity, [f64; 6]) -> bool,
     ) -> Option<[f64; 3]> {
         if self.store.riders != 0 {
-            return self.tick_early_riding(id, &mut no_collision);
+            return self.tick_early_riding(id, no_collision);
         }
         let again = self.early.contains(&id);
         let e = self.store.map.get_mut(&id)?;
@@ -696,8 +699,9 @@ impl Tracker {
     fn tick_early_riding<N: FnMut(&Entity, [f64; 6]) -> bool>(
         &mut self,
         id: i32,
-        no_collision: &mut N,
+        mut no_collision: N,
     ) -> Option<[f64; 3]> {
+        let no_collision = &mut no_collision;
         let again = self.early.contains(&id);
         let e = self.store.map.get_mut(&id)?;
         let ticks = e.is_player() || self.chunks.contains_key(&chunk_of(e.pos));
