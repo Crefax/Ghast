@@ -268,11 +268,15 @@ fn replay_with(case: &Value, interests: Option<Interests>) -> Replayed {
     e.outbound().clear();
     let sneak = case["sneak"].as_bool().unwrap();
     let look = (f32v(&case["look"][0]), f32v(&case["look"][1]));
+    // The first tick's look (the head yaw at the click; older goldens: the click's look).
+    let tick_look = case
+        .get("tick_look")
+        .map_or(look, |l| (f32v(&l[0]), f32v(&l[1])));
     let t0 = Instant::now();
     // One tick with the keys (the sneak) held, then the click.
     for right in [false, true] {
         let mut b = Keys { sneak, right };
-        e.core.force_look(look);
+        e.core.force_look(if right { look } else { tick_look });
         e.note_inbound(t0);
         e.tick(&mut b, t0);
         if !right {
@@ -461,15 +465,6 @@ fn entity_clicks_lean_tracking() {
     assert!(first.is_empty(), "{} unexplained: {first:#?}", first.len());
 }
 
-/// A replay line whose case holds a spear (an item with an attack range component) in the main
-/// hand.
-fn main_hand_spear(line: &str) -> bool {
-    line.split("held [[\"")
-        .nth(1)
-        .and_then(|r| r.split('"').next())
-        .is_some_and(|name| name.ends_with("_spear"))
-}
-
 fn check_clicks(interests: Option<Interests>) {
     let s = entity_clicks_replay(interests);
     if std::env::var_os("GHAST_CLICK_LIST").is_some() {
@@ -495,15 +490,13 @@ fn check_clicks(interests: Option<Interests>) {
         s.item_use.len()
     );
     assert!(s.failed.is_empty(), "{} failed: {first:#?}", s.failed.len());
-    // The crosshair pick: every type's box and the spectator's eye are exact. Left: a main hand
-    // with an attack range component (spears) picks with `AttackRange.getClosesetHit`, which the
-    // engine does not model.
-    let pick: Vec<&String> = s.pick.iter().filter(|l| !main_hand_spear(l)).collect();
+    // The crosshair pick: every type's box, the spectator's eye and the attack-range pick of a
+    // main-hand spear (`AttackRange.getClosesetHit`) are exact: no pick difference at all.
     assert!(
-        pick.is_empty(),
+        s.pick.is_empty(),
         "{} pick differences: {:#?}",
-        pick.len(),
-        &pick[..pick.len().min(6)]
+        s.pick.len(),
+        &s.pick[..s.pick.len().min(6)]
     );
     // The hand's item use after a click the entity passed (`sim::modern::air`).
     assert!(

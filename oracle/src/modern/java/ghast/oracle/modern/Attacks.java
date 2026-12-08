@@ -165,8 +165,16 @@ final class Attacks {
             return this;
         }
 
+        /** A game mode change as a server sends it: the game event and abilities, and our tab list entry's mode. */
         C mode(GameType gm) {
             c.mode(gm);
+            c.ev(packet(ClientboundPlayerInfoUpdatePacket.STREAM_CODEC, b -> {
+                b.writeEnumSet(EnumSet.of(ClientboundPlayerInfoUpdatePacket.Action.UPDATE_GAME_MODE),
+                        ClientboundPlayerInfoUpdatePacket.Action.class);
+                b.writeVarInt(1);
+                b.writeUUID(Harness.PLAYER_UUID);
+                b.writeVarInt(gm.getId());
+            }));
             return this;
         }
 
@@ -374,6 +382,10 @@ final class Attacks {
     static void lines(Consumer<String> sink) {
         HeldDig.prepare();
         HeldDig.extraRecord = Attacks::state;
+        // A new LocalPlayer's head yaw is a random angle (LivingEntity's constructor, Math.random)
+        // until its first aiStep, and the teleport keeps it; an attack-range crosshair reads it in
+        // the first tick. The cases start with it at the spawn yaw.
+        HeldDig.onStart = run -> run.player.setYHeadRot(run.player.getYRot());
         try {
             List<Scenario> all = new ArrayList<>(cases());
             for (int k = 0; k < FUZZ_CASES; k++) {
@@ -384,6 +396,7 @@ final class Attacks {
             }
         } finally {
             HeldDig.extraRecord = null;
+            HeldDig.onStart = null;
         }
     }
 }

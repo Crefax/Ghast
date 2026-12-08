@@ -5,6 +5,64 @@
 
 use super::*;
 
+/// 26.x: the `attack_range` of the active item (`LivingEntity.getActiveItem`: the stack in
+/// use, else the main hand; none for a spectator) as the player's reach (min, max, hitbox
+/// margin; the creative pair in creative mode), for the crosshair of this tick's key handling.
+/// `slot`: the hotbar slot selected when vanilla picks (before this tick's hotbar keys).
+#[inline]
+pub(super) fn active_attack_range(c: &Core, slot: u8) -> Option<(f32, f32, f32)> {
+    if c.opts.caps.item_model != crate::version::ItemModel::Components {
+        return None;
+    }
+    active_attack_range_modern(c, slot)
+}
+
+#[cold]
+#[inline(never)]
+fn active_attack_range_modern(c: &Core, slot: u8) -> Option<(f32, f32, f32)> {
+    #[cfg(ghast_modern)]
+    {
+        if c.game_mode == GameMode::Spectator {
+            return None;
+        }
+        let s = match c.hands.use_item() {
+            Some((true, _)) => c.inv.offhand(),
+            _ => c.inv.hotbar(usize::from(slot)),
+        }?;
+        let r = ghast_inventory::modern::attack_range(c.inv.version(), s)?;
+        let (min, max) = r.player_reach(c.game_mode == GameMode::Creative);
+        Some((min, max, r.hitbox_margin))
+    }
+    #[cfg(not(ghast_modern))]
+    {
+        let _ = (c, slot);
+        None
+    }
+}
+
+/// 26.x `Player.isWithinEntityInteractionRange(entity, 0)` for an entity crosshair: the
+/// distance from the eyes to the entity's box below the `entity_interaction_range`. A block
+/// crosshair passes.
+#[cold]
+#[inline(never)]
+pub(super) fn use_reaches(c: &Core, sim: &(impl Sim + ?Sized), t: Crosshair, eyes: Vec3) -> bool {
+    let Crosshair::Entity { index, .. } = t else {
+        return true;
+    };
+    let Some(e) = c.pick.entities.get(index) else {
+        return true;
+    };
+    let b = &e.bb;
+    let d = |lo: f64, hi: f64, p: f64| (lo - p).max(p - hi).max(0.0);
+    let (dx, dy, dz) = (
+        d(b.min_x, b.max_x, eyes.x),
+        d(b.min_y, b.max_y, eyes.y),
+        d(b.min_z, b.max_z, eyes.z),
+    );
+    let range = sim.entity_interaction_range();
+    dx * dx + dy * dy + dz * dz < range * range
+}
+
 /// The held stack's dig / use facts.
 pub(super) fn held_item<W: Sim + ?Sized>(
     inv: &ghast_inventory::Inventory,

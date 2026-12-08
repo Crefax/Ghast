@@ -249,6 +249,7 @@ fn held_look_ok(
                         creative: c.game_mode == GameMode::Creative,
                         player_bb: pick_box(*o),
                         entities: &[],
+                        attack_range: None,
                     });
                     matches!(t, Crosshair::Block(Some(_)))
                 })

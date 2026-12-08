@@ -512,6 +512,22 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
                     break;
                 }
             }
+            // The crosshair of the key handling, on the ticks the engine picks (a button down).
+            if let Some(t) = e.core.test_hit.take()
+                && let Some(want) = rec["hit"].as_str()
+            {
+                use crate::sim::Crosshair;
+                let got = match t {
+                    Crosshair::Entity { index, .. } => format!("e{}", e.core.pick.ids[index].0),
+                    Crosshair::Block(Some(_)) => "block".to_owned(),
+                    Crosshair::Block(None) => "miss".to_owned(),
+                };
+                if got != want {
+                    sum.failed
+                        .push(format!("{name} tick {k}: crosshair {got} want {want}"));
+                    break;
+                }
+            }
             if let Some(cds) = rec["cooldowns"].as_array() {
                 let want: Vec<(String, i64, i64)> = cds
                     .iter()

@@ -984,6 +984,10 @@ impl Sim for ModernSim {
         self.ranges[0].value()
     }
 
+    fn entity_interaction_range(&self) -> f64 {
+        self.ranges[1].value()
+    }
+
     fn air_use(&self, q: &crate::sim::predict::AirQuery<'_>) -> crate::sim::predict::AirAnswer {
         self.air_use_26(q)
     }
@@ -1093,6 +1097,13 @@ impl Sim for ModernSim {
         };
         let view = pick::view_vector(q.rotation.0, q.rotation.1);
         let (block_range, entity_range) = (self.ranges[0].value(), self.ranges[1].value());
+        if q.now
+            && let Some((min, max, margin)) = q.attack_range
+            && let Some(t) =
+                self.attack_range_target(q, eye, held_block, block_range, min, max, margin)
+        {
+            return modern_crosshair(t, eye);
+        }
         if q.entities.is_empty() {
             // pick_target without entities is the block pick.
             let hit = pick::pick(
@@ -1504,6 +1515,40 @@ impl Sim for ModernSim {
 }
 
 impl ModernSim {
+    /// The crosshair along an active item's `attack_range` (see
+    /// `ghast_physics::pick::v26_1::attack_range_target`): from the current eye along the
+    /// pitch and the head yaw (the yaw of the last step), stretched by the velocity along it.
+    /// `None`: the normal pick decides.
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    fn attack_range_target(
+        &self,
+        q: &PickQuery<'_>,
+        eye: [f64; 3],
+        held_block: Option<super::data::Block>,
+        block_range: f64,
+        min: f32,
+        max: f32,
+        margin: f32,
+    ) -> Option<ghast_physics::pick::Target> {
+        use super::pick;
+        let p = &self.player;
+        let eye_now = [p.pos[0], p.pos[1] + f64::from(p.dims.eye_height), p.pos[2]];
+        let head_look = pick::view_vector(p.yaw, q.rotation.1);
+        pick::attack_range_target(
+            &self.world,
+            eye_now,
+            eye,
+            head_look,
+            p.vel,
+            pick::AttackReach { min, max, margin },
+            block_range,
+            held_block,
+            q.entities,
+        )
+    }
+
     /// `ClientLevel.tickEntities` of the trackers: the entities' interpolation step and the
     /// vehicles; whether entities are tracked. A moved interpolation target must be free of
     /// blocks and the border (`Level.noCollision` without the entity part).

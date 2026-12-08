@@ -508,6 +508,9 @@ final class HeldDig {
     /** More tick record fields ({@code "name":value} pairs without braces) after {@code wire}, or none. */
     static java.util.function.Function<Harness.Run, String> extraRecord;
 
+    /** Called with each new run before its first tick, or none. */
+    static Consumer<Harness.Run> onStart;
+
     /** The harness and the {@code Minecraft} methods the key handling calls. */
     static void prepare() {
         Harness.init();
@@ -540,6 +543,9 @@ final class HeldDig {
         pendingSwap = false;
         try {
             Harness.Run run = new Harness.Run(sc);
+            if (onStart != null) {
+                onStart.accept(run);
+            }
             Minecraft mc = Harness.client;
             Reflect.set(Minecraft.class, mc, "hitResult", null);
             Reflect.setInt(Minecraft.class, mc, "missTime", 0);

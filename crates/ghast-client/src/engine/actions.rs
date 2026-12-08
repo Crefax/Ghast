@@ -103,6 +103,7 @@ impl TickContext<'_> {
             creative: self.core.game_mode == GameMode::Creative,
             player_bb: pick_box(s.pos),
             entities: &list.entities,
+            attack_range: None,
         });
         list.split(t, eyes)
     }
@@ -186,6 +187,7 @@ impl TickContext<'_> {
             creative: c.game_mode == GameMode::Creative,
             player_bb: pick_box(c.pose.pos),
             entities: &list.entities,
+            attack_range: super::items::active_attack_range(c, c.inv.selected()),
         });
         match list.split(t, eyes) {
             (_, Some(e)) => return PressOutcome::Entity(e),

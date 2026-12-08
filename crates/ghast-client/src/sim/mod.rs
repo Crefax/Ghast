@@ -92,6 +92,10 @@ pub(crate) struct PickQuery<'a> {
     pub player_bb: ghast_physics::math::Aabb,
     /// The pickable entities near the eyes, in the tracker's order.
     pub entities: &'a [ghast_physics::pick::PickEntity],
+    /// 26.x, with `now`: the active item's `attack_range` component as the player's reach
+    /// (min, max, hitbox margin): the crosshair picks along it first
+    /// (`AttackRange.getClosesetHit`). `None` for every other pick.
+    pub attack_range: Option<(f32, f32, f32)>,
 }
 
 /// The crosshair target.
@@ -672,6 +676,10 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// 26.x: the player's `block_interaction_range` attribute (4.5 by default).
     fn block_interaction_range(&self) -> f64 {
         4.5
+    }
+    /// 26.x: the player's `entity_interaction_range` attribute (3.0 by default).
+    fn entity_interaction_range(&self) -> f64 {
+        3.0
     }
     /// 1.21.4+ level-load gate: the server's `game_event` 13 (`LEVEL_CHUNKS_LOAD_START`).
     fn level_load_start(&mut self) {}

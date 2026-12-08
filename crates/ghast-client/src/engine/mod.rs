@@ -265,6 +265,9 @@ pub(crate) struct Core {
     /// behaviour's actions. A flag on `forced_look` (one test on the tick, not two).
     #[cfg(test)]
     forced_aim: bool,
+    /// Test hook: the crosshair of this tick's key handling (`None`: not picked: no button).
+    #[cfg(test)]
+    test_hit: Option<Crosshair>,
     /// 1.9+: our `attack_speed` attribute as the server synced it (the attack strength).
     /// The held slot and its server write count when the item use in progress was first
     /// seen ([`Capabilities::use_stop`]): use serial, then the hand's slot (255: off hand)
@@ -401,6 +404,8 @@ impl Core {
             forced_look: None,
             #[cfg(test)]
             forced_aim: false,
+            #[cfg(test)]
+            test_hit: None,
         }
     }
 

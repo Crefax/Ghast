@@ -1547,6 +1547,8 @@ final class EntityClicks {
             // One tick with the keys held (sneak), looking at the entity, then the click.
             float[] look = aim(r, target, sneak, rng);
             r.step(new Scenario.Tick(sneak ? Scenario.SNEAK : 0, look[0], look[1], List.of()));
+            // The tick's look stays the head yaw the pick of an attack-range item reads.
+            float[] tickLook = look;
             look = aim(r, target, sneak, rng);
             r.player.setYRot(look[0]);
             r.player.setXRot(look[1]);
@@ -1569,6 +1571,7 @@ final class EntityClicks {
             Json j = new Json().beginObject().field("type", "click").field("k", k).field("entity", name)
                     .field("mode", mode.name().toLowerCase()).field("sneak", sneak);
             j.key("look").beginArray().f32(look[0]).f32(look[1]).endArray();
+            j.key("tick_look").beginArray().f32(tickLook[0]).f32(tickLook[1]).endArray();
             j.key("dims").beginObject();
             for (var en : applied.entrySet()) {
                 j.field(tt.dims.get(en.getKey()).name, en.getValue());

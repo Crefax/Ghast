@@ -287,6 +287,9 @@ impl Sim for Box<dyn Sim> {
     fn block_interaction_range(&self) -> f64 {
         (**self).block_interaction_range()
     }
+    fn entity_interaction_range(&self) -> f64 {
+        (**self).entity_interaction_range()
+    }
     fn level_load_start(&mut self) {
         (**self).level_load_start();
     }

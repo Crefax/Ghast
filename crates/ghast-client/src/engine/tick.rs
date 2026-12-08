@@ -164,6 +164,9 @@ impl<S: Sim> Engine<S> {
         if c.rare || slept.is_some() {
             rare_screens_tick(c, &self.sim, slept);
         }
+        // The hotbar slot before the behaviour's selects: vanilla picks before the hotbar keys
+        // (an attack-range crosshair reads the item held then).
+        let pick_slot = c.inv.selected();
         if silent {
             // Freeze: release the keys, keep only the vanilla movement packet.
             c.controls = Controls::default();
@@ -321,6 +324,7 @@ impl<S: Sim> Engine<S> {
             // when a button is down — here, at the vanilla pick point, from this state.
             let (target, entity) = if left || right || clicks != 0 {
                 c.pick.fill(sim, c.opts.caps, eyes);
+                let attack_range = active_attack_range(c, pick_slot);
                 let crosshair = sim.crosshair_target(&PickQuery {
                     eyes,
                     rotation: pick_rot,
@@ -330,8 +334,18 @@ impl<S: Sim> Engine<S> {
                     creative: c.game_mode == GameMode::Creative,
                     player_bb: pick_box(c.pose.pos),
                     entities: &c.pick.entities,
+                    attack_range,
                 });
+                #[cfg(test)]
+                {
+                    c.test_hit = Some(crosshair);
+                }
                 let (b, mut e) = c.pick.split(crosshair, eyes);
+                // An attack-range pick takes entities beyond the interaction range: a right
+                // click passes them by (`isWithinEntityInteractionRange`) to the item's use.
+                if right && attack_range.is_some() && !use_reaches(c, sim, crosshair, eyes) {
+                    e = None;
+                }
                 if right
                     && let Some(h) = &mut e
                     && let Some(ents) = sim.entities()
