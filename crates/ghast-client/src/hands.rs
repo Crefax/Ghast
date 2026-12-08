@@ -1429,10 +1429,8 @@ impl Hands {
                 }
             }
             // (`reset_block_removing` does nothing while no block is hit)
-            _ if self.hitting => {
-                if !Self::holds_piercing_weapon(io) {
-                    self.reset_block_removing(io);
-                }
+            _ if self.hitting && !Self::holds_piercing_weapon(io) => {
+                self.reset_block_removing(io);
             }
             _ => {}
         }
