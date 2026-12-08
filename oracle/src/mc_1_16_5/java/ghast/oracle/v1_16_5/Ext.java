@@ -1049,7 +1049,7 @@ final class Ext {
     private static final int BOAT = 100;
 
     /** A case with a boat at a position; the player boards it in the first tick (set-passengers). */
-    private static Scenario boat(Scenario sc, double x, double y, double z, float yaw) {
+    static Scenario boat(Scenario sc, double x, double y, double z, float yaw) {
         Setup st = setup(sc);
         st.ride = true;
         st.withEntities = true;
@@ -1067,6 +1067,7 @@ final class Ext {
         for (int i = 0; i < GOLDEN_FUZZ; i++) {
             l.add(boatsFuzz(1, i, 60));
         }
+        l.addAll(RideBlocks.boats());
         return l;
     }
 

@@ -728,6 +728,12 @@ looks, corrections, other boats, dismounts. Cached run (`oracle/cache/1.16.5/fuz
 for s in 81 82 83 84 85; do MC=1.16.5 oracle/run.sh fuzz --boats true --seed $s --count 2000 --ticks 100 --out "$PWD/oracle/cache/1.16.5/fuzz-boats/boats_s$s.jsonl.gz"; done
 ```
 
+Appended after the fuzz cases (`RideBlocks`, same schema): `boats.jsonl.gz` gets 8 boat cases
+(cobwebs on land, above water and in a fall; sweet berry bushes; a drop onto beds; bubble columns
+under a water roof, at the surface and in a drop) and `mounts.jsonl.gz` 9 mount cases (a horse in
+cobwebs, sweet berry bushes, up a vine and a ladder wall, falling into twisting vines, in upward
+and downward bubble columns, dropped onto beds; a steered pig through bushes and cobwebs).
+
 **`minecarts`** (8 cases + 100 fuzz, `minecarts.jsonl.gz`, `MC=1.16.5 oracle/run.sh minecarts`): the
 player sits in a minecart (entity 100, spawned at setup) that it boards in the first tick (the same
 `ride` event as boats). The server moves the cart: `entity_rel` (relative moves in 1/4096, no

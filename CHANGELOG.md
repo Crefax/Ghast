@@ -83,6 +83,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- 1.16.5 boats: a bubble column cell the boat is in below the column's top (water or another
+  bubble column above) now pushes it like any entity (up to 0.7 or down to -0.3 per tick, fall
+  distance reset); it was ignored. Oracle evidence: the new `boat_bubble_under_roof` case of
+  `tests/golden/1.16.5/boats.jsonl.gz` (diff from tick 27 before, 0 after).
 - 26.x attack strength: the ticker now resets in the player tick when the held item becomes
   another item for any reason (a server slot update too; only a slot select did before), when
   a held dig stops (`stopDestroyBlock`), and reads 0 at a new player's first key handling (it

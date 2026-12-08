@@ -468,7 +468,7 @@ final class Mounts {
     }
 
     /** The case rides {@code type} at a position: spawned at setup, boarded in the first tick. */
-    private static Setup mount(Scenario sc, String type, double x, double y, double z, float yaw) {
+    static Setup mount(Scenario sc, String type, double x, double y, double z, float yaw) {
         Ext.Setup st = Ext.setup(sc);
         st.ride = true;
         st.withEntities = true;
@@ -494,6 +494,7 @@ final class Mounts {
         for (int i = 0; i < GOLDEN_FUZZ; i++) {
             l.add(fuzz(1, i, 60));
         }
+        l.addAll(RideBlocks.mounts());
         return l;
     }
 

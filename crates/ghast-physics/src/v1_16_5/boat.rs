@@ -1039,10 +1039,37 @@ fn block_contacts<W: BlockView<State = BlockState>>(b: &mut Boat, w: &W) {
                         }
                         b.fall_distance = 0.0;
                     }
+                } else if block == Block::BUBBLE_COLUMN {
+                    bubble_column_contact(b, w, s, x, y, z);
                 }
             }
         }
     }
+}
+
+/// A bubble column cell the boat is in: below the column's top (no air above) the plain entity's
+/// push (up to 0.7 or down to -0.3, the fall reset); at the top the boat's own surface handling,
+/// which on the client only spawns particles.
+#[cold]
+#[inline(never)]
+fn bubble_column_contact<W: BlockView<State = BlockState>>(
+    b: &mut Boat,
+    w: &W,
+    s: BlockState,
+    x: i32,
+    y: i32,
+    z: i32,
+) {
+    if state_at(w, x, y + 1, z).is_air() {
+        return;
+    }
+    let v = b.vel[1];
+    b.vel[1] = if s.get(ghast_data::v1_16_5::Property::Drag) == Some("true") {
+        math::java_max(-0.3, v - 0.03)
+    } else {
+        math::java_min(0.7, v + 0.06)
+    };
+    b.fall_distance = 0.0;
 }
 
 /// Whether a boat item may put a boat where its ray hit (vanilla `BoatItem.use`: a boat at the
