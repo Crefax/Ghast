@@ -1788,6 +1788,7 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
     };
     let wanted = hand;
     let (mut cases, mut fuzz_cases, mut ticks_done, mut packets) = (0, 0, 0, 0);
+    let (mut jumps, mut dash_ticks) = (0usize, 0usize);
     let mut failed = Vec::new();
     while let Some(head) = src.next() {
         let mut lines = vec![head];
@@ -2352,13 +2353,24 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                     failed.push(format!("{name} tick {k}: got {got:?} want {want:?}"));
                     break;
                 }
+                // `TickContext::mount_jump`: the released bar is the one sent.
+                match crate::common::check_mount_jump(e.sim.mount_jump(), &out) {
+                    Ok(released) => jumps += usize::from(released),
+                    Err(m) => {
+                        failed.push(format!("{name} tick {k}: {m}"));
+                        break;
+                    }
+                }
+                if e.sim.mount_jump().is_some_and(|j| j.dash_cooldown > 0) {
+                    dash_ticks += 1;
+                }
                 packets += want.len();
                 ticks_done += 1;
             }
         }
     }
     eprintln!(
-        "{file} through the engine: {cases} cases ({fuzz_cases} fuzz), {ticks_done} ticks, {packets} packets identical"
+        "{file} through the engine: {cases} cases ({fuzz_cases} fuzz), {ticks_done} ticks, {packets} packets identical, {jumps} jump bar releases, {dash_ticks} dash cooldown ticks"
     );
     assert!(
         failed.is_empty(),

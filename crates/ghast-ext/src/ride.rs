@@ -351,7 +351,9 @@ impl Bot {
     /// The jump only happens where vanilla's does: on a saddled horse family mount or a
     /// camel / nautilus the player controls, on the ground (a nautilus in water too), and
     /// not while its cooldown runs (horse 10 ticks, camel 55, nautilus 40 after the last
-    /// jump: the bar does not charge then). Fails with [`Error::NotRiding`] on foot.
+    /// jump: the bar does not charge then). Fails with [`Error::NotRiding`] on foot. The value
+    /// returned is worked out from the ticks held; `TickContext::mount_jump` (through
+    /// [`Bot::with`]) reports the bar the client really released and the mount's dash cooldown.
     ///
     /// ```no_run
     /// use ghast_client::Controls;

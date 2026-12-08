@@ -433,7 +433,7 @@ fn replay_file_with(path: &str, metadata: bool) -> (usize, usize, Vec<String>) {
         .lines()
         .map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap())
         .peekable();
-    let (mut cases, mut ticks_done, mut packets) = (0, 0, 0);
+    let (mut cases, mut ticks_done, mut packets, mut jumps) = (0, 0, 0, 0usize);
     let mut failed = Vec::new();
     while let Some(header) = lines.next() {
         let sc = &header;
@@ -628,6 +628,14 @@ fn replay_file_with(path: &str, metadata: bool) -> (usize, usize, Vec<String>) {
                 failed.push(format!("{name} tick {k}: got {got:?} want {want:?}"));
                 break;
             }
+            // `TickContext::mount_jump`: the released bar is the one sent.
+            match crate::common::check_mount_jump(e.sim.mount_jump(), &out) {
+                Ok(released) => jumps += usize::from(released),
+                Err(m) => {
+                    failed.push(format!("{name} tick {k}: {m}"));
+                    break;
+                }
+            }
             // The mount the client moves, where vanilla has it.
             if let (Some(v), Some(want)) = (e.sim.vehicle(), rec.get("vehicle")) {
                 let got = [v.pos.x, v.pos.y, v.pos.z].map(f64::to_bits);
@@ -645,7 +653,7 @@ fn replay_file_with(path: &str, metadata: bool) -> (usize, usize, Vec<String>) {
         }
     }
     eprintln!(
-        "1.12.2 {path} through the engine (metadata {metadata}): {cases} cases, {ticks_done} ticks, {packets} packets identical"
+        "1.12.2 {path} through the engine (metadata {metadata}): {cases} cases, {ticks_done} ticks, {packets} packets identical, {jumps} jump bar releases"
     );
     (cases, ticks_done, failed)
 }

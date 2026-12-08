@@ -381,6 +381,11 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
         None
     }
+    /// The jump bar while riding a living mount, when the version models riding.
+    #[inline(always)]
+    fn mount_jump(&self) -> Option<crate::common::MountJump> {
+        None
+    }
     /// The client's main arm setting (left: `true`) for the parts of movement that read it.
     #[inline(always)]
     fn set_main_arm_left(&mut self, left: bool) {

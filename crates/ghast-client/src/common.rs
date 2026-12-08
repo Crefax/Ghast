@@ -1228,6 +1228,42 @@ pub struct Vehicle {
     pub controlled: bool,
 }
 
+/// The rider's jump bar and the mount's dash cooldown ([`crate::TickContext::mount_jump`]), as
+/// the client's last tick left them.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct MountJump {
+    /// The jump bar, 0 to 1 (vanilla's float; the riding jump sends it ×100, floored, when the
+    /// jump key is released). It charges one tenth per tick the key is held after the press,
+    /// is full after 10 ticks and falls again when held longer. Stays 0 on a mount that does
+    /// not jump (pig, strider, happy ghast, a camel or nautilus while its dash cools down, a
+    /// mount the player does not control).
+    pub bar: f32,
+    /// The client's jump counter: ticks the jump key has charged the bar, or negative after a
+    /// release (−10, counting up to 0; the bar is emptied when it reaches 0).
+    pub ticks: i32,
+    /// Ticks left of the mount's dash cooldown (a camel's 55, a nautilus's 40 after a dash;
+    /// 26.x), during which the bar does not charge. 0 on other mounts and versions.
+    pub dash_cooldown: i32,
+}
+
+/// The engine replays' check of [`MountJump`] after a tick: a riding jump sent this tick carries
+/// the bar the getter reports (×100, floored), and the counter restarted at −10. `Ok(true)`
+/// when a release was checked.
+#[cfg(test)]
+pub(crate) fn check_mount_jump(jump: Option<MountJump>, out: &[Outbound]) -> Result<bool, String> {
+    let Some(strength) = out.iter().find_map(|o| match o {
+        Outbound::RidingJump { strength, .. } => Some(*strength),
+        _ => None,
+    }) else {
+        return Ok(false);
+    };
+    match jump {
+        Some(j) if j.ticks == -10 && (j.bar * 100.0).floor() as i32 == strength => Ok(true),
+        _ => Err(format!("riding jump {strength}, mount_jump {jump:?}")),
+    }
+}
+
 /// Serverbound play packets the core writes, common to every version.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]

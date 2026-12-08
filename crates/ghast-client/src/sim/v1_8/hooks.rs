@@ -259,6 +259,17 @@ impl Sim for Sim18 {
         Some(MountRules::new(true, armor))
     }
 
+    fn mount_jump(&self) -> Option<crate::common::MountJump> {
+        match self.ride.as_deref()?.seat {
+            Seat18::Mount(_) => Some(crate::common::MountJump {
+                bar: self.jump_bar.strength,
+                ticks: self.jump_bar.counter,
+                dash_cooldown: 0,
+            }),
+            _ => None,
+        }
+    }
+
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
         let r = self.ride.as_deref()?;
         let b = match &r.seat {

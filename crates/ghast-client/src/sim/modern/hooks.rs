@@ -860,6 +860,23 @@ impl Sim for ModernSim {
         std::mem::take(&mut self.filter_dirty)
     }
 
+    fn mount_jump(&self) -> Option<crate::common::MountJump> {
+        let Some(Riding::Mount { mount, .. }) = self.riding.as_ref() else {
+            return None;
+        };
+        let (ticks, bar) = self.ext.jump_riding();
+        let dash_cooldown = match mount.kind() {
+            modern::MountKind::Camel | modern::MountKind::CamelHusk => mount.camel().0,
+            modern::MountKind::Nautilus | modern::MountKind::ZombieNautilus => mount.dash().1,
+            _ => 0,
+        };
+        Some(crate::common::MountJump {
+            bar,
+            ticks,
+            dash_cooldown,
+        })
+    }
+
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
         match self.riding.as_ref()? {
             Riding::Seat { id } => {

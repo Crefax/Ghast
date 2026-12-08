@@ -312,7 +312,7 @@ fn replay_file(path: &std::path::Path, metadata: bool) -> (usize, usize, Vec<Str
         .lines()
         .map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap())
         .peekable();
-    let (mut cases, mut ticks_done) = (0, 0);
+    let (mut cases, mut ticks_done, mut jumps) = (0, 0, 0usize);
     let mut failed = Vec::new();
     while let Some(sc) = lines.next() {
         let name = sc["name"].as_str().unwrap().to_owned();
@@ -438,6 +438,14 @@ fn replay_file(path: &std::path::Path, metadata: bool) -> (usize, usize, Vec<Str
                 failed.push(format!("{name} tick {k}: got {got:?} want {want:?}"));
                 break;
             }
+            // `TickContext::mount_jump`: the released bar is the one sent.
+            match crate::common::check_mount_jump(e.sim.mount_jump(), &out) {
+                Ok(released) => jumps += usize::from(released),
+                Err(m) => {
+                    failed.push(format!("{name} tick {k}: {m}"));
+                    break;
+                }
+            }
             // The player where vanilla has it (on a mount: its seat, which follows the mount's
             // interpolation and rearing animation).
             let want_pos = [0, 1, 2].map(|i| f64v(&rec["state"]["pos"][i]));
@@ -453,7 +461,7 @@ fn replay_file(path: &std::path::Path, metadata: bool) -> (usize, usize, Vec<Str
     }
     eprintln!(
         "1.8.9 {} through the engine (metadata {metadata}): {cases} cases, {ticks_done} ticks, \
-         {} cases differ",
+         {jumps} jump bar releases, {} cases differ",
         path.display(),
         failed.len()
     );

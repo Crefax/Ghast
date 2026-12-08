@@ -372,6 +372,18 @@ impl TickContext<'_> {
         self.world.vehicle()
     }
 
+    /// The jump bar while riding a living mount (horse family, pig, strider, llama, camel,
+    /// happy ghast, nautilus; every version): the bar the jump key charged, the client's jump
+    /// counter and the mount's dash cooldown, as the client's last tick left them. `None` on
+    /// foot, in a boat or a minecart. Reads existing state only.
+    ///
+    /// The bar released is what the riding jump sends; a camel or nautilus does not charge it
+    /// while [`MountJump::dash_cooldown`](crate::MountJump::dash_cooldown) runs.
+    #[must_use]
+    pub fn mount_jump(&self) -> Option<crate::common::MountJump> {
+        self.world.mount_jump()
+    }
+
     /// Riding a vehicle ([`TickContext::vehicle`]).
     #[must_use]
     pub fn is_riding(&self) -> bool {

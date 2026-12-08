@@ -246,8 +246,9 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
 - **Horses** (26.x: horse, donkey, mule, skeleton and zombie horse): boarded by the server's
   `set_passengers`; saddled (`entity_equipment`; a donkey or mule also tame, entity data) the
   client moves it with the movement keys, the jump key charges the jump bar
-  (`start_riding_jump` on release), `vehicle_move` every tick, the server's `move_vehicle`
-  answered at once; its `update_attributes` (speed, jump strength, step height, gravity) apply.
+  (`start_riding_jump` on release; `TickContext::mount_jump` reads the bar, the client's jump
+  counter and a camel's or nautilus's dash cooldown on every version), `vehicle_move` every
+  tick, the server's `move_vehicle` answered at once; its `update_attributes` (speed, jump strength, step height, gravity) apply.
   Unsaddled the server moves it. No entity tracking needed.
 - **Pigs, striders and camels** (26.x): a saddled pig or strider is steered while either hand
   holds a carrot / warped fungus on a stick (the engine's inventory, each tick); its boost comes

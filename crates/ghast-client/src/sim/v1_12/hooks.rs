@@ -574,6 +574,17 @@ impl Sim for Sim12 {
         self.reply.take()
     }
 
+    fn mount_jump(&self) -> Option<crate::common::MountJump> {
+        match self.ride.as_deref()?.seat {
+            Seat12::Mount(_) => Some(crate::common::MountJump {
+                bar: self.rider_jump.bar,
+                ticks: self.rider_jump.ticks,
+                dash_cooldown: 0,
+            }),
+            _ => None,
+        }
+    }
+
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
         let r = self.ride.as_deref()?;
         let b = match &r.seat {

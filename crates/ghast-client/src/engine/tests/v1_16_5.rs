@@ -765,6 +765,7 @@ pub(super) fn replay_file_with(
         .map(|l| serde_json::from_str::<Value>(&l.unwrap()).unwrap())
         .peekable();
     let (mut cases, mut skipped, mut ticks_done, mut packets, mut orders) = (0, 0, 0, 0, 0);
+    let mut jumps = 0usize;
     // Cases cut short where the player left the loaded columns, or used an item on a block.
     let mut left = 0;
     let mut picked = 0;
@@ -1278,6 +1279,14 @@ pub(super) fn replay_file_with(
                 ));
                 break;
             }
+            // `TickContext::mount_jump`: the released bar is the one sent.
+            match crate::common::check_mount_jump(e.sim.mount_jump(), &out) {
+                Ok(released) => jumps += usize::from(released),
+                Err(m) => {
+                    failed.push(format!("{name} tick {k}: {m}"));
+                    break;
+                }
+            }
             // The player's velocity after the tick (pushes included).
             {
                 let v = e.sim.test_player().vel;
@@ -1351,7 +1360,7 @@ pub(super) fn replay_file_with(
         }
     }
     eprintln!(
-        "1.16.5 {} through the engine (tracking {tracking}, metadata {metadata}): {cases} cases ({skipped} skipped, {left} left the loaded columns, {picked} used an item on a block, {passed_on} block clicks passed on to the item), {ticks_done} ticks, {orders} tick orders, {packets} packets identical",
+        "1.16.5 {} through the engine (tracking {tracking}, metadata {metadata}): {cases} cases ({skipped} skipped, {left} left the loaded columns, {picked} used an item on a block, {passed_on} block clicks passed on to the item), {ticks_done} ticks, {orders} tick orders, {packets} packets identical, {jumps} jump bar releases",
         path.display()
     );
     assert!(

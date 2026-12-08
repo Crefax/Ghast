@@ -803,6 +803,17 @@ impl Sim for Sim16 {
         self.ext.fall_flying
     }
 
+    fn mount_jump(&self) -> Option<crate::common::MountJump> {
+        match self.ride.as_deref()? {
+            Ride16::Mount(_) => Some(crate::common::MountJump {
+                bar: self.ext.mount_jump_bar(),
+                ticks: self.ext.mount_jump_ticks,
+                dash_cooldown: 0,
+            }),
+            _ => None,
+        }
+    }
+
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
         if let Some(Ride16::Mount(r)) = self.ride.as_deref() {
             let m = &r.mount;

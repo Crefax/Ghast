@@ -205,6 +205,9 @@ impl Sim for Box<dyn Sim> {
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
         (**self).vehicle()
     }
+    fn mount_jump(&self) -> Option<crate::common::MountJump> {
+        (**self).mount_jump()
+    }
     #[cfg(all(test, ghast_modern, feature = "v1_8", feature = "v1_16_5"))]
     fn test_set_modern(
         &mut self,
