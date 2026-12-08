@@ -463,6 +463,88 @@ final class Pistons {
         for (int i = 0; i < GOLDEN_FUZZ; i++) {
             l.add(fuzz(1, i, 60));
         }
+        // Appended after the fuzz so the older records stay where they were.
+        l.addAll(selfColliding());
+        l.addAll(sharedBoundsKinds());
+        return l;
+    }
+
+    /**
+     * Every stairs, fence and pane block (their moving boxes come from the block's shared bounds),
+     * each pushed east by its own piston in lanes beside the player, pulled back by the sticky ones,
+     * while the player walks along the lanes' end.
+     */
+    static List<Scenario> sharedBoundsKinds() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        int[][] groups = {
+                {53, 67, 108, 109, 114, 128, 134, 135, 136},
+                {156, 163, 164, 180, 85, 113, 188, 189, 190},
+                {191, 192, 101, 102, 160, 44, 126, 182, 96}};
+        for (int g = 0; g < groups.length; g++) {
+            Scenario sc = piston("shared_bounds_kinds_" + g)
+                    .desc("stairs, fences, panes, slabs and trapdoors pushed east in lanes and pulled back; the player walks past")
+                    .spawn(-1.5, 64, -5.5, 0, 0).run(3, 0).run(40, FORWARD, 0, 0);
+            for (int k = 0; k < groups[g].length; k++) {
+                int z = -5 + k;
+                boolean sticky = k % 2 == 0;
+                sc.block(-6, 64, z, sticky ? STICKY_PISTON : Blocks.PISTON, EAST);
+                // Stairs facings and halves, slab halves, trapdoor states vary by lane.
+                sc.block(-5, 64, z, groups[g][k], (k * 5 + g) & 7);
+                extend(sc, 3 + (k % 3), -6, 64, z, EAST, sticky);
+                retract(sc, 16 + (k % 3), -6, 64, z, EAST, sticky);
+            }
+            l.add(sc);
+        }
+        return l;
+    }
+
+    /**
+     * Slime structures whose sticky branches run forward into blocks the push already holds (the
+     * handler moves the branch in front of them: {@code setMovedBlocks}), pushed and pulled by a
+     * sticky piston facing east, up and north, next to the player.
+     */
+    static List<Scenario> selfColliding() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        int s = Blocks.SLIME, b = Blocks.STONE, sp = STICKY_PISTON;
+        // Cells (forward, first side axis, second side axis) from the piston base, and the block.
+        int[][] push = {{1, 0, 0, s}, {1, 1, 0, b}, {2, 1, 0, s}, {1, 0, 1, s}, {1, 1, 1, b}, {2, 1, 1, b}};
+        int[][] pull = {{2, 0, 0, s}, {2, 1, 0, s}, {2, 0, 1, s}, {3, 0, 1, s}, {2, 1, 1, b}, {3, 1, 1, s}};
+        // facing, base, forward / side / side vectors
+        int[][][] rows = {
+                {{EAST}, {-6, 64, -3}, {1, 0, 0}, {0, 1, 0}, {0, 0, 1}},
+                {{UP}, {-3, 63, -4}, {0, 1, 0}, {1, 0, 0}, {0, 0, 1}},
+                {{NORTH}, {3, 64, 4}, {0, 0, -1}, {0, 1, 0}, {1, 0, 0}}};
+        String[] names = {"east", "up", "north"};
+        for (int r = 0; r < rows.length; r++) {
+            int f = rows[r][0][0];
+            int[] base = rows[r][1], fw = rows[r][2], u = rows[r][3], v = rows[r][4];
+            for (boolean pulled : new boolean[] {false, true}) {
+                Scenario sc = piston("self_colliding_" + (pulled ? "pull_" : "push_") + names[r])
+                        .desc("a slime structure whose sticky branch runs into blocks already moved, "
+                                + (pulled ? "pulled, pushed and pulled again" : "pushed, pulled and pushed again"))
+                        .spawn(0.5, 64, 0.5, 0, 0).run(3, 0).run(40, 0);
+                sc.block(base[0], base[1], base[2], sp, f | (pulled ? 8 : 0));
+                if (pulled) {
+                    sc.block(base[0] + fw[0], base[1] + fw[1], base[2] + fw[2], Blocks.PISTON_HEAD, f | 8);
+                }
+                for (int[] c : pulled ? pull : push) {
+                    sc.block(base[0] + fw[0] * c[0] + u[0] * c[1] + v[0] * c[2], base[1] + fw[1] * c[0] + u[1] * c[1] + v[1] * c[2],
+                            base[2] + fw[2] * c[0] + u[2] * c[1] + v[2] * c[2], c[3], 0);
+                }
+                if (pulled) {
+                    retract(sc, 3, base[0], base[1], base[2], f, true);
+                    extend(sc, 15, base[0], base[1], base[2], f, true);
+                    retract(sc, 27, base[0], base[1], base[2], f, true);
+                } else {
+                    extend(sc, 3, base[0], base[1], base[2], f, true);
+                    retract(sc, 15, base[0], base[1], base[2], f, true);
+                    extend(sc, 27, base[0], base[1], base[2], f, true);
+                }
+                l.add(sc);
+            }
+        }
         return l;
     }
 
