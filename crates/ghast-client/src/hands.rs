@@ -1415,17 +1415,24 @@ impl Hands {
         if self.left_click_counter > 0 || self.using {
             return;
         }
-        if (left || self.hitting) && Self::holds_piercing_weapon(io) {
-            return;
-        }
+        // 26.x: a main-hand piercing weapon neither continues nor stops a dig.
         match t.filter(|_| io.entity.is_none()) {
             Some(hit) if left => {
+                if Self::holds_piercing_weapon(io) {
+                    return;
+                }
                 let solid = io.solid(hit.pos).is_some();
                 if solid && self.damage_block(hit.pos, hit.face, io) {
                     io.attack_swing();
                 }
             }
-            _ => self.reset_block_removing(io),
+            // (`reset_block_removing` does nothing while no block is hit)
+            _ if self.hitting => {
+                if !Self::holds_piercing_weapon(io) {
+                    self.reset_block_removing(io);
+                }
+            }
+            _ => {}
         }
     }
 
