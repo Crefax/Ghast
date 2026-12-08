@@ -101,11 +101,15 @@ impl Sim16 {
                     && !ridden_horse
                     && phys::pushable(name, living)
                     && !(living && phys::climbing_at(&self.world, pos));
-                let carry = self
+                let mut carry: phys::PistonCarry = self
                     .piston_carry
                     .iter()
                     .find(|c| c.0 == id)
                     .map_or_else(Default::default, |c| c.1);
+                if name == "boat" {
+                    // The boat's own tick: its cobweb contacts slow the next piston move.
+                    carry.boat_tick(&self.world, &bb);
+                }
                 let pe = phys::PistonEntity {
                     bb,
                     pos,

@@ -58,6 +58,8 @@ final class Pistons {
     static final int STICKY_PISTON = 29;
     /** Honey block (no 1.8 id: a made-up one for the case builder). */
     static final int HONEY = 1000;
+    /** Ripe sweet berry bush (no 1.8 id: a made-up one for the case builder). */
+    static final int BERRY = 1300;
 
     /** 1.8-style block ids of the case builder ({@link #st} converts them). */
     static final class L {
@@ -118,6 +120,7 @@ final class Pistons {
             case MOVING -> States.id("moving_piston[facing=" + f + ",type=" + ((meta & 8) != 0 ? "sticky" : "normal") + "]");
             case L.SLIME -> States.id("slime_block");
             case HONEY -> States.id("honey_block");
+            case BERRY -> States.id("sweet_berry_bush[age=3]");
             case L.WHITE_GLAZED_TERRACOTTA -> States.id("white_glazed_terracotta");
             default -> {
                 if (id >= NON_FULL_ID && id < NON_FULL_ID + NON_FULL.length) {
@@ -792,6 +795,7 @@ final class Pistons {
         selfColliding(more);
         neighbourShapeCases(more);
         riding(more);
+        slowingBlocks(more);
         more.replaceAll(Pistons::convert);
         l.addAll(more);
         return l;
@@ -851,6 +855,43 @@ final class Pistons {
      * it, a block pushed at the rider's head height, the vehicle pushed by a head and by a moved
      * block.
      */
+    /**
+     * Other entities pushed by pistons into cobwebs and sweet berry bushes (appended cases): the
+     * block contact after a piston move slows the next one (a berry bush only living entities). A
+     * piston under the entity pushes it up into the slowing blocks; a block pushed sideways shoves
+     * it into them.
+     */
+    private static void slowingBlocks(List<Scenario> l) {
+        int pi = L.PISTON;
+        for (int slow : new int[] {L.WEB, BERRY}) {
+            String what = slow == L.WEB ? "web" : "berry";
+            for (String mob : new String[] {"zombie", "cow", "boat"}) {
+                Scenario up = piston("piston_" + what + "_up_" + mob)
+                        .desc("a " + mob + " on a piston is pushed up into " + what + " blocks")
+                        .block(0, 63, 0, pi, UP).block(0, 65, 0, slow, 0).block(0, 66, 0, slow, 0)
+                        .spawn(3.5, 64, 3.5, 0, 0).run(30, 0);
+                Ext.Setup su = Ext.setup(up);
+                su.withEntities = true;
+                su.entities.add(new Ents.Spawn(300, mob, 0.5, 64, 0.5, 0, 0));
+                extend(up, 3, 0, 63, 0, UP, false);
+                retract(up, 15, 0, 63, 0, UP, false);
+                extend(up, 20, 0, 63, 0, UP, false);
+                l.add(up);
+                Scenario side = piston("piston_" + what + "_side_" + mob)
+                        .desc("a block pushed east shoves a " + mob + " into " + what + " blocks")
+                        .block(-1, 64, 0, pi, EAST).block(0, 64, 0, L.STONE, 0)
+                        .block(2, 64, 0, slow, 0).block(2, 65, 0, slow, 0).block(3, 64, 0, slow, 0)
+                        .spawn(3.5, 64, 3.5, 0, 0).run(30, 0);
+                Ext.Setup ss = Ext.setup(side);
+                ss.withEntities = true;
+                ss.entities.add(new Ents.Spawn(300, mob, 1.5, 64, 0.5, 0, 0));
+                extend(side, 3, -1, 64, 0, EAST, false);
+                retract(side, 15, -1, 64, 0, EAST, false);
+                l.add(side);
+            }
+        }
+    }
+
     private static void riding(List<Scenario> l) {
         int pi = L.PISTON, sp = STICKY_PISTON;
         for (String kind : new String[] {"boat", "minecart", "pig"}) {

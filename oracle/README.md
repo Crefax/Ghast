@@ -1780,7 +1780,10 @@ branches run into blocks already in the push, pushed and pulled facing east, up 
 stairs it turns into corners), `shape_update_chest_pairing`, `shape_update_coral_chorus` (dead
 coral wall fans, dead corals on moved blocks and slabs, a chorus plant held sideways) and
 `piston_ride_*` (the player boarding a boat, a minecart or a pig in the first tick: the
-`setup.ext.ride` layout of the boat cases; the physics replay leaves them to the engine's).
+`setup.ext.ride` layout of the boat cases; the physics replay leaves them to the engine's), then
+1.16.5 `piston_web_*` / `piston_berry_*` (a zombie, a cow and a boat pushed up or sideways into
+cobwebs and ripe sweet berry bushes: the slowed next piston move; an unridden boat's own client
+tick checks its block contacts too, so a boat standing in a cobweb is slowed from the first push).
 `piston_entities` (1.8.9, 1.12.2) appends `piston_ride_*`: the local player seated on a boat, a
 minecart or a saddled pig (attach / set-passengers packet) while pistons push a zombie beside it,
 a block at the rider's head height, the vehicle itself and a block into the vehicle.

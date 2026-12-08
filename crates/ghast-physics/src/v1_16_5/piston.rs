@@ -1852,6 +1852,26 @@ pub struct PistonCarry {
     multiplier: [f64; 3],
 }
 
+impl PistonCarry {
+    /// The block contacts of a boat's own client tick (`BoatEntity.tick` calls
+    /// `checkBlockCollision` also when the client does not move it): a cobweb its box (shrunk by
+    /// 0.001) touches slows its next piston move. Call it with the boat's box after its tick,
+    /// before the tick's piston moves.
+    pub fn boat_tick<W: BlockView<State = BlockState>>(&mut self, w: &W, bb: &Aabb) {
+        let lo = |v: f64| crate::math::floor(v + 0.001);
+        let hi = |v: f64| crate::math::floor(v - 0.001);
+        for x in lo(bb.min_x)..=hi(bb.max_x) {
+            for y in lo(bb.min_y)..=hi(bb.max_y) {
+                for z in lo(bb.min_z)..=hi(bb.max_z) {
+                    if w.block(x, y, z).block() == Block::COBWEB {
+                        self.multiplier = [0.25, f64::from(0.05f32), 0.25];
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// The entities a moving block can push: the player (absent while it rides) and the others.
 struct Actors<'a, 'b, 'c> {
     p: Option<PlayerRef<'a, 'b>>,

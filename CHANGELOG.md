@@ -89,6 +89,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- 1.16.5 pistons: a boat standing in a cobweb is slowed (x 0.25) from the first piston push, as
+  vanilla's boat tick checks its block contacts also when the client does not move it; it was
+  only slowed from the second push on. New `v1_16_5::PistonCarry::boat_tick`, called by the sim
+  for boats near moving blocks. Oracle evidence: `piston_web_side_boat` in
+  `tests/golden/1.16.5/pistons.jsonl.gz` (diff at tick 4 before, 0 after; 12 new cobweb / berry
+  bush cases).
 - 26.x left clicks as the real client handles them (`Minecraft.startAttack` /
   `continueAttack`): a spectator's attack key sends `spectate_entity` (26.1) /
   `spectator_action` (26.2+) (`Outbound::Spectate`) instead of an attack; a main-hand stack

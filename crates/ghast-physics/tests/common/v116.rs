@@ -1293,6 +1293,10 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                 let carry = piston_carry
                     .entry(id)
                     .or_insert((false, Default::default()));
+                if ty == "boat" {
+                    // The boat's own tick: its cobweb contacts.
+                    carry.1.boat_tick(&world, &aabb_of(&e["post"]));
+                }
                 let m = mid.and_then(|m| m.iter().find(|m| m["id"] == e["id"]));
                 let pe = v1_16_5::PistonEntity {
                     bb: aabb_of(&e["post"]),
