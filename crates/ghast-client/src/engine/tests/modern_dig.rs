@@ -264,6 +264,7 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
         let mut o = opts(GAME);
         o.inventory = INVENTORY;
         let mut e: Engine<Box<dyn Sim>> = Engine::new(o, Box::new(ModernSim::test_overworld()));
+        e.core.record_hits = true;
         e.handle(Inbound::JoinGame(JoinGame {
             entity_id: own_id,
             game_mode: GameMode::Survival,

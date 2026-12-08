@@ -337,17 +337,17 @@ impl<S: Sim> Engine<S> {
                 if c.opts.caps.item_model == crate::version::ItemModel::Components
                     && (held_id.is_some()
                         || c.hands.using_item()
-                        || c.pick_select.is_some_and(|(t, _)| t == c.tick))
+                        || c.pick_select_tick == c.tick)
                 {
                     let (t, _hit) = modern_crosshair(c, sim, &q, crosshair, right);
                     crosshair = t;
                     #[cfg(test)]
-                    {
+                    if c.record_hits {
                         c.test_hit = Some(_hit);
                     }
                 } else {
                     #[cfg(test)]
-                    {
+                    if c.record_hits {
                         c.test_hit = Some(crosshair);
                     }
                 }

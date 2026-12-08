@@ -265,13 +265,21 @@ pub(crate) struct Core {
     /// behaviour's actions. A flag on `forced_look` (one test on the tick, not two).
     #[cfg(test)]
     forced_aim: bool,
-    /// Test hook: the crosshair of this tick's key handling (`None`: not picked: no button).
+    /// Test hook: the crosshair of this tick's key handling (`None`: not picked: no button),
+    /// recorded only while `record_hits` is set (the engine bench is a test build too: the
+    /// copy is not paid on its pick ticks).
     #[cfg(test)]
     test_hit: Option<Crosshair>,
-    /// The tick of the behaviour's last slot change and the slot selected before it (the
-    /// slot vanilla's crosshair pick of that tick reads: it picks before the hotbar keys).
+    #[cfg(test)]
+    record_hits: bool,
+    /// The tick of the behaviour's last slot change (`u64::MAX`: none; a sentinel, so the
+    /// plain tick's pick gate is one compare) and, in `pick_select_slot`, the slot selected
+    /// before it (the slot vanilla's crosshair pick of that tick reads: it picks before the
+    /// hotbar keys).
     #[cfg_attr(not(ghast_modern), allow(dead_code))]
-    pick_select: Option<(u64, u8)>,
+    pick_select_tick: u64,
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
+    pick_select_slot: u8,
     /// 1.9+: our `attack_speed` attribute as the server synced it (the attack strength).
     /// The held slot and its server write count when the item use in progress was first
     /// seen ([`Capabilities::use_stop`]): use serial, then the hand's slot (255: off hand)
@@ -410,7 +418,10 @@ impl Core {
             forced_aim: false,
             #[cfg(test)]
             test_hit: None,
-            pick_select: None,
+            #[cfg(test)]
+            record_hits: false,
+            pick_select_tick: u64::MAX,
+            pick_select_slot: 0,
         }
     }
 

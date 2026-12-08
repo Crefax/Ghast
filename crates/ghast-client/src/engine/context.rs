@@ -419,13 +419,9 @@ impl TickContext<'_> {
             // 26.x: this tick's crosshair picks with the slot selected before the tick's
             // hotbar keys (an attack-range item, `items::active_attack_range`).
             let before = self.core.inv.selected();
-            if before != slot
-                && self
-                    .core
-                    .pick_select
-                    .is_none_or(|(t, _)| t != self.core.tick)
-            {
-                self.core.pick_select = Some((self.core.tick, before));
+            if before != slot && self.core.pick_select_tick != self.core.tick {
+                self.core.pick_select_tick = self.core.tick;
+                self.core.pick_select_slot = before;
             }
             self.core.held_slot = slot;
             self.core.inv.select(slot);

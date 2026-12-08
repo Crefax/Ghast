@@ -9,16 +9,17 @@ use super::*;
 /// use, else the main hand; none for a spectator) as the player's reach (min, max, hitbox
 /// margin; the creative pair in creative mode), for the crosshair of this tick's key handling.
 /// The main hand is the hotbar slot selected when vanilla picks (before this tick's hotbar
-/// keys: [`Core::pick_select`]).
+/// keys: [`Core::pick_select_tick`]).
 fn active_attack_range(c: &Core) -> Option<(f32, f32, f32)> {
     #[cfg(ghast_modern)]
     {
         if c.game_mode == GameMode::Spectator {
             return None;
         }
-        let slot = match c.pick_select {
-            Some((t, before)) if t == c.tick => before,
-            _ => c.inv.selected(),
+        let slot = if c.pick_select_tick == c.tick {
+            c.pick_select_slot
+        } else {
+            c.inv.selected()
         };
         let s = match c.hands.use_item() {
             Some((true, _)) => c.inv.offhand(),
