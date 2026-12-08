@@ -300,6 +300,14 @@ final class Scenarios {
                 .mode(Scenario.GameMode.CREATIVE).flying(true).spawn(0.5, -70, 0.5, 0, 0)
                 .run(10, 0).run(15, SNEAK).run(20, JUMP | FORWARD).run(10, 0));
         ghast.oracle.ExplosionCases.add(l, STONE, 0, WATER, 0);
+        // A spectator whose abilities say it does not fly: the client's own tick turns flight on
+        // and sends its abilities.
+        l.add(flat("spectator_starts_not_flying").desc("spectator with flying off: the client locks it into flight; fly, sink, land")
+                .mode(Scenario.GameMode.SPECTATOR).flying(false).spawn(0.5, 70, 0.5, 0, 0)
+                .run(5, 0).run(15, FORWARD | JUMP).run(20, SNEAK).run(10, 0));
+        l.add(flat("spectator_starts_not_flying_on_ground").desc("spectator standing on the floor with flying off: locked into flight at once")
+                .mode(Scenario.GameMode.SPECTATOR).flying(false).spawn(0.5, 64, 0.5, 0, 0)
+                .run(5, 0).run(15, FORWARD).run(5, JUMP));
         return l;
     }
 
