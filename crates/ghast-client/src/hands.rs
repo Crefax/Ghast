@@ -1421,8 +1421,8 @@ impl Hands {
             // (The released button first: the plain tick's path stays short.)
             self.left_click_counter = 0;
             // (`reset_block_removing` does nothing while no block is hit)
-            if !self.using && self.hitting && !Self::holds_piercing_weapon(io) {
-                self.reset_block_removing(io);
+            if !self.using && self.hitting {
+                self.stop_hitting(io);
             }
             return;
         }
@@ -1444,6 +1444,15 @@ impl Hands {
                 self.reset_block_removing(io);
             }
             _ => {}
+        }
+    }
+
+    /// The released button's dig stop (a main-hand piercing weapon keeps the dig). Out of
+    /// line but not cold: a cold call here makes the plain tick's no-dig path one jump longer.
+    #[inline(never)]
+    fn stop_hitting(&mut self, io: &mut HandsIo<'_>) {
+        if !Self::holds_piercing_weapon(io) {
+            self.reset_block_removing(io);
         }
     }
 
