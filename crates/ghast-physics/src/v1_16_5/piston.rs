@@ -349,6 +349,9 @@ pub type Edits = Vec<([i32; 3], BlockState)>;
 /// shape and pushes what is in its way, so the world then has "moving blocks" too.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pistons {
+    /// Some moving block or lid exists: the one field the plain tick reads ([`Pistons::sync`]
+    /// keeps it after every change of `blocks` / `lids`).
+    active: bool,
     blocks: Vec<MovingBlock>,
     lids: Vec<Lid>,
     delta: [f64; 3],
@@ -384,6 +387,7 @@ impl Pistons {
     #[must_use]
     pub const fn new() -> Pistons {
         Pistons {
+            active: false,
             blocks: Vec::new(),
             lids: Vec::new(),
             delta: [0.0; 3],
@@ -396,7 +400,13 @@ impl Pistons {
     #[inline]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.blocks.is_empty() && self.lids.is_empty()
+        !self.active
+    }
+
+    /// Recomputes [`Pistons::active`] after `blocks` or `lids` changed.
+    #[inline]
+    fn sync(&mut self) {
+        self.active = !self.blocks.is_empty() || !self.lids.is_empty();
     }
 
     /// The shulker box lids that are not at rest, in ticking order.
@@ -415,6 +425,7 @@ impl Pistons {
     pub fn prune_lids<W: BlockView<State = BlockState>>(&mut self, world: &W) {
         self.lids
             .retain(|l| world.block(l.pos[0], l.pos[1], l.pos[2]).block() == l.block);
+        self.sync();
     }
 
     /// `true` (once: the call clears it) when a block event or moving-block tick since the last
@@ -473,6 +484,7 @@ impl Pistons {
     pub fn clear(&mut self) {
         self.blocks.clear();
         self.lids.clear();
+        self.sync();
     }
 
     /// A new client player entity: its piston move budget starts over.
@@ -484,6 +496,7 @@ impl Pistons {
     /// Keeps only the moving blocks for which `keep` is `true`.
     pub fn retain(&mut self, mut keep: impl FnMut(&MovingBlock) -> bool) {
         self.blocks.retain(|b| !b.removed && keep(b));
+        self.sync();
     }
 
     /// A block at `pos` changed from `old` to `new` in the client world: a moving-piston block
@@ -498,6 +511,7 @@ impl Pistons {
         if old.block() != new.block() {
             self.lids.retain(|l| l.pos != pos);
         }
+        self.sync();
     }
 
     /// The moving blocks and lids inside chunk column `(cx, cz)` are gone.
@@ -506,6 +520,7 @@ impl Pistons {
             .retain(|b| !(b.pos[0] >> 4 == cx && b.pos[2] >> 4 == cz));
         self.lids
             .retain(|b| !(b.pos[0] >> 4 == cx && b.pos[2] >> 4 == cz));
+        self.sync();
     }
 
     fn add(&mut self, mut b: MovingBlock) {
@@ -514,10 +529,12 @@ impl Pistons {
         }
         b.removed = false;
         self.blocks.push(b);
+        self.active = true;
     }
 
     fn drop_removed(&mut self) {
         self.blocks.retain(|b| !b.removed);
+        self.sync();
     }
 
     #[cold]
@@ -545,6 +562,7 @@ impl Pistons {
         if self.lids[i].anim.at_rest() {
             self.lids.remove(i);
         }
+        self.sync();
         true
     }
 
