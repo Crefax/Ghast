@@ -226,9 +226,44 @@ pub struct EntityTypeData {
     pub flags_meta: Option<u8>,
     /// Measured client sizes (`None`: no client instance, e.g. lightning).
     pub size: Option<&'static VanillaEntitySize>,
+    /// Attachment points of the client instance's dimensions (see [`SeatPoints`]): one entry per
+    /// variant (standing pose), plus `"variant/pose"` entries for the poses whose points differ.
+    /// Empty without a client instance.
+    pub seats: &'static [SeatPoints],
+}
+
+/// The riding attachment points of one variant and pose at `yRot` 0, measured by the oracle
+/// (`EntityDimensions.attachments()`, before the scale attribute): what `Entity.positionRider`
+/// reads. A passenger sits at the vehicle's position plus its `passenger` point (the one at the
+/// passenger's index, clamped to the list), turned by the vehicle's yaw, minus the passenger's
+/// own `vehicle` point turned by the passenger's yaw. Types that override
+/// `getPassengerAttachmentPoint` or `positionRider` (slimes, boats, horses, camels, ...) move
+/// their passengers further in vanilla.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct SeatPoints {
+    /// `"default"`, a variant (`"baby"`, `"small"`, `"size_2"`, ...), or `"variant/pose"`
+    /// (`"default/sitting"`).
+    pub key: &'static str,
+    /// The `PASSENGER` points, by passenger index.
+    pub passenger: &'static [[f64; 3]],
+    /// The first `VEHICLE` point (where this entity's feet sit relative to its seat).
+    pub vehicle: [f64; 3],
 }
 
 impl EntityTypeData {
+    /// The attachment points of a variant (`"default"`, `"baby"`, `"small"`, `"size_1"`, ...)
+    /// in pose `pose` (id): the pose's own entry, else the variant's, else the default's.
+    #[must_use]
+    pub fn seat_points(&self, variant: &str, pose: i32) -> Option<&'static SeatPoints> {
+        let pose_name = POSES.get(pose as usize).copied().unwrap_or("standing");
+        let mut key = [0u8; 40];
+        let k = join(&mut key, variant, pose_name);
+        let seats = self.seats;
+        k.and_then(|k| seats.iter().find(|s| s.key == k))
+            .or_else(|| seats.iter().find(|s| s.key == variant))
+            .or_else(|| seats.iter().find(|s| s.key == "default"))
+    }
     /// `instanceof LivingEntity`.
     #[must_use]
     pub fn is_living(&self) -> bool {

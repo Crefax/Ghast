@@ -16,7 +16,7 @@
 
 use super::g;
 use crate::common::{EntityInfo, VanillaEntitySize, lookup_name};
-pub use crate::modern::{EntityTypeData, LIVING_SLEEPING, POSES, type_flags};
+pub use crate::modern::{EntityTypeData, LIVING_SLEEPING, POSES, SeatPoints, type_flags};
 
 /// Network id of `minecraft:player`.
 pub const PLAYER: u16 = g::entities::ID_PLAYER;

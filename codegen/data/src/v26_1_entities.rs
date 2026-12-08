@@ -12,7 +12,7 @@ use std::fmt::Write as _;
 
 use serde_json::Value;
 
-use crate::emit::{f32l, header, lit, name_index};
+use crate::emit::{f32l, f64l, header, lit, name_index};
 use crate::generate::oracle_lines;
 use crate::model::{self, Paths};
 
@@ -107,6 +107,72 @@ struct Type {
     size: Option<u64>,
     flags: Option<u64>,
     measured: bool,
+    /// `(key, passenger points, vehicle point)`: per variant, plus `variant/pose` where a pose's
+    /// points differ from its variant's.
+    seats: Vec<Seat>,
+}
+
+type Seat = (String, Vec<[f64; 3]>, [f64; 3]);
+
+fn hex64(v: &Value) -> R<f64> {
+    let h = v
+        .get(1)
+        .and_then(Value::as_str)
+        .ok_or_else(|| format!("not a [dec, hex] double: {v}"))?;
+    Ok(f64::from_bits(
+        u64::from_str_radix(h, 16).map_err(|e| e.to_string())?,
+    ))
+}
+
+fn point(v: &Value) -> R<[f64; 3]> {
+    let a = v.as_array().ok_or("attachment point")?;
+    Ok([hex64(&a[0])?, hex64(&a[1])?, hex64(&a[2])?])
+}
+
+/// The attachment points of one size line (`attachments`: per pose, passenger list + vehicle
+/// point): the standing pose's under `variant`, other poses' only where they differ.
+fn seats(v: &Value, variant: &str) -> R<Vec<Seat>> {
+    let Some(att) = v.get("attachments").and_then(Value::as_object) else {
+        return Ok(Vec::new());
+    };
+    let read = |p: &Value| -> R<(Vec<[f64; 3]>, [f64; 3])> {
+        let pass = p["passenger"]
+            .as_array()
+            .ok_or("passenger points")?
+            .iter()
+            .map(point)
+            .collect::<R<Vec<_>>>()?;
+        Ok((pass, point(&p["vehicle"])?))
+    };
+    let standing = read(att.get("standing").ok_or("standing attachments")?)?;
+    let same = |a: &(Vec<[f64; 3]>, [f64; 3]), b: &(Vec<[f64; 3]>, [f64; 3])| {
+        let bits = |p: &[f64; 3]| p.map(f64::to_bits);
+        a.0.len() == b.0.len()
+            && a.0.iter().zip(&b.0).all(|(x, y)| bits(x) == bits(y))
+            && bits(&a.1) == bits(&b.1)
+    };
+    let mut out = vec![(variant.to_owned(), standing.0.clone(), standing.1)];
+    for (pose, p) in att {
+        if !POSES.contains(&pose.as_str()) {
+            return Err(format!("unknown pose {pose}"));
+        }
+        let s = read(p)?;
+        if pose != "standing" && !same(&s, &standing) {
+            out.push((format!("{variant}/{pose}"), s.0, s.1));
+        }
+    }
+    Ok(out)
+}
+
+fn seat_lit((key, pass, veh): &Seat) -> String {
+    let p = |x: &[f64; 3]| format!("[{}, {}, {}]", f64l(x[0]), f64l(x[1]), f64l(x[2]));
+    let pass: Vec<String> = pass.iter().map(p).collect();
+    format!(
+        "SeatPoints {{ key: {}, passenger: &[{}], vehicle: {} }}",
+        lit(key),
+        pass.join(", "),
+        p(veh)
+    )
 }
 
 /// `entities.rs` for 26.1.
@@ -197,6 +263,7 @@ pub fn generate(p: &Paths, dump: &std::path::Path) -> R<String> {
                     };
                     t.poses.push((key, pd));
                 }
+                t.seats.extend(seats(v, &variant)?);
                 t.variants.push((variant, d));
             }
             other => return Err(format!("unknown entity line {other:?}")),
@@ -226,7 +293,7 @@ pub fn generate(p: &Paths, dump: &std::path::Path) -> R<String> {
         ],
     );
     out.push_str(
-        "use crate::common::{EntityDimensions, EntityInfo, EntityKind, EntityVariant, VanillaEntitySize, VariantApplied};\nuse crate::v26_1::entities::{EntityTypeData, type_flags};\n\n",
+        "use crate::common::{EntityDimensions, EntityInfo, EntityKind, EntityVariant, VanillaEntitySize, VariantApplied};\nuse crate::modern::SeatPoints;\nuse crate::v26_1::entities::{EntityTypeData, type_flags};\n\n",
     );
     let _ = writeln!(
         out,
@@ -343,15 +410,17 @@ pub fn generate(p: &Paths, dump: &std::path::Path) -> R<String> {
         let size = size_index.get(id).map_or("None".to_owned(), |i| {
             format!("Some(&VANILLA_ENTITY_SIZES[{i}])")
         });
+        let seats: Vec<String> = t.seats.iter().map(seat_lit).collect();
         let _ = writeln!(
             out,
-            "    EntityTypeData {{ id: {id}, name: {}, flags: {flags}, interpolation: {interp}, max_head_y_rot: {}, fixed_poses: {:#x}, baby_meta: {}, size_meta: {}, flags_meta: {}, size: {size} }},",
+            "    EntityTypeData {{ id: {id}, name: {}, flags: {flags}, interpolation: {interp}, max_head_y_rot: {}, fixed_poses: {:#x}, baby_meta: {}, size_meta: {}, flags_meta: {}, size: {size}, seats: &[{}] }},",
             lit(&t.name),
             t.max_head_y_rot,
             t.fixed_poses,
             opt(t.baby),
             opt(t.size),
             opt(t.flags),
+            seats.join(", "),
         );
     }
     out.push_str("];\n");
