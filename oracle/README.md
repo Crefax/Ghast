@@ -1745,6 +1745,15 @@ through their stream codecs and the real `ClientPacketListener`; the client runs
   `moving_shapes`: the same for every distinct movable multi-box shape (extending or retracting).
   26.2 dumps the same shapes as 26.1.
 
+The legacy piston goldens (1.8.9, 1.12.2, 1.16.5) use the same record layout. Appended after
+their fuzz cases (older records unchanged): `self_colliding_*` (slime structures whose sticky
+branches run into blocks already in the push, pushed and pulled facing east, up and north),
+1.8.9 `shared_bounds_kinds_*` (every stairs, fence, pane, slab and trapdoor block pushed in lanes)
+and 1.12.2 `stair_corners_*` (stairs pairs making inner and outer corners pushed into the player).
+`piston_entities` (1.8.9, 1.12.2) appends `piston_ride_*`: the local player seated on a boat, a
+minecart or a saddled pig (attach / set-passengers packet) while pistons push a zombie beside it,
+a block at the rider's head height, the vehicle itself and a block into the vehicle.
+
 ### 26.x pigs, striders and camels (`mounts_steer.jsonl.gz`, `mounts_camel.jsonl.gz`)
 
 `MountsSteer` (pig, strider) and `MountsCamel` (camel, camel husk) build on `Mounts` (the mount
@@ -2040,7 +2049,14 @@ acceleration vector `powerX/Y/Z`; legacy has no scalar `acceleration_power`), `d
 orbs `age`; bobbers 1.8.9 `in_ground` / `life` (its in-ground removal timer), 1.12.2 `state` /
 `in_ground` / `life`, 1.16.5 `state` / `life`; TNT `fuse` (the countdown, `fuseTimer`; not the
 synced start value); falling blocks `time`; entities that move by `Entity.move` (bobber, item, orb, TNT, falling block) `fall` (f32, 8 hex digits), `hcol`,
-`vcol`.
+`vcol`. A tick record may carry `set_blocks`: fills in the header's format the world's own
+`setBlockState` applied before that tick (the block an arrow is stuck in set to air).
+
+Appended after the seeded cases (older records unchanged): `arrow_unstuck_*` (an arrow stuck in a
+wall, a floor and a ceiling, then in a lone block, whose block is set to air at tick 5, 10 or 25;
+1.8.9 has the first three kinds) and, on 1.12.2 and 1.16.5, `falling_concrete_powder_high_*`
+(concrete powder dropped from y 100 to 130 into a water pool, faster than a block per tick when it
+gets there), both sides.
 
 Cases: per version 59-74 hand cases on both sides (1.8.9: 117 runs, 1.12.2: 128, 1.16.5: 148)
 and 40 seeded random cases × 40 ticks of seed 1 (the 26.x generator with the version's blocks:
