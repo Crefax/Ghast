@@ -112,6 +112,8 @@ final class Projectiles {
         boolean onGround;
         float fallDistance;
         boolean noGravity;
+        /** Blocks set to air during the case: {tick, x, y, z} (before that tick's entity tick). */
+        final List<int[]> airAt = new ArrayList<>();
         /** Fishing cases ({@code fishing.jsonl.gz}, added for ghast 0.5.4; 1.12.2 has no bite flag): the
          *  tick before which the bobber is hooked to an armor stand (-1: not a fishing case), the tick
          *  before which the stand is removed (-1: never), the stand's random walk. */
@@ -190,6 +192,7 @@ final class Projectiles {
             c.onGround = onGround;
             c.fallDistance = fallDistance;
             c.noGravity = noGravity;
+            c.airAt.addAll(airAt);
             return c;
         }
     }
@@ -266,6 +269,18 @@ final class Projectiles {
                 }
                 String pre = f != null ? f.before(t) : null;
                 lastClip = null;
+                StringBuilder set = new StringBuilder();
+                for (int[] a : c.airAt) {
+                    if (a[0] == t) {
+                        // The block is removed (broken, or the server's block update): the world's
+                        // own setBlockState with neighbour updates.
+                        world.setBlockState(new net.minecraft.util.math.BlockPos(a[1], a[2], a[3]),
+                                net.minecraft.block.Blocks.AIR.getDefaultState(), 3);
+                        set.append(set.length() == 0 ? "" : ",").append('[').append(a[1]).append(',').append(a[2]).append(',')
+                                .append(a[3]).append(',').append(a[1]).append(',').append(a[2]).append(',').append(a[3])
+                                .append(",0,0]");
+                    }
+                }
                 try {
                     world.checkChunk(e, true);
                 } catch (ClassCastException ex) {
@@ -283,6 +298,10 @@ final class Projectiles {
                 if (pre != null) {
                     // Splice: {...tick record...} + "pre": {...what happened before the tick...}
                     rec = rec.substring(0, rec.length() - 1) + ",\"pre\":" + pre + "}";
+                }
+                if (set.length() > 0) {
+                    // The fills (header format) applied before this tick.
+                    rec = rec.substring(0, rec.length() - 1) + ",\"set_blocks\":[" + set + "]}";
                 }
                 sink.accept(rec);
                 if (e.removed) {
@@ -1080,6 +1099,65 @@ final class Projectiles {
         for (int i = 0; i < GOLDEN_COUNT; i++) {
             run(fuzz(GOLDEN_SEED, i, GOLDEN_TICKS), sink);
         }
+        // Appended after the fuzz so the older records stay where they were.
+        for (Case c : appended()) {
+            run(c, sink);
+        }
+    }
+
+    /**
+     * Arrows stuck in a block that is then removed (vanilla: not the block it hit any more, so it
+     * leaves the ground with its motion scaled by three random factors and flies on): into a wall,
+     * the floor and a ceiling, the block set to air after a few ticks or long after it stuck. And
+     * concrete powder dropped from high enough to reach more than a block per tick before it meets a
+     * water pool (the server looks along its whole step for water).
+     */
+    static List<Case> appended() {
+        List<Case> l = new ArrayList<>();
+        for (int n : new int[] {5, 10, 25}) {
+            Case wall = flat("arrow_unstuck_wall_" + n, "arrow").at(0.5, 65.5, 0.5).vel(1.5, 0.1, 0.2)
+                    .fill(4, 64, -2, 4, 67, 2, STONE).ticks(n + 30).desc("into a wall, its block removed at tick " + n);
+            wall.airAt.add(new int[] {n, 4, 65, 0});
+            l.add(wall);
+            Case floor = flat("arrow_unstuck_floor_" + n, "arrow").at(0.5, 67.5, 0.5).vel(0.6, -1.2, 0.3)
+                    .fill(-3, 64, -3, 4, 64, 3, PLANKS).ticks(n + 30).desc("into a raised floor, its block removed at tick " + n);
+            floor.airAt.add(new int[] {n, 1, 64, 1});
+            l.add(floor);
+            Case ceiling = flat("arrow_unstuck_ceiling_" + n, "arrow").at(0.5, 64.5, 0.5).vel(0.2, 1.4, -0.1)
+                    .fill(-3, 68, -3, 3, 68, 3, STONE).ticks(n + 40).desc("up into a ceiling, its block removed at tick " + n);
+            ceiling.airAt.add(new int[] {n, 1, 68, 0});
+            l.add(ceiling);
+            // Lone blocks: no other block within the arrow's grown box once its own is gone.
+            Case lw = flat("arrow_unstuck_lone_wall_" + n, "arrow").at(0.5, 65.5, 0.5).vel(1.5, 0.1, 0.2)
+                    .fill(4, 65, 0, 4, 65, 0, STONE).ticks(n + 30).desc("into a lone block, removed at tick " + n);
+            lw.airAt.add(new int[] {n, 4, 65, 0});
+            l.add(lw);
+            Case lf = flat("arrow_unstuck_lone_top_" + n, "arrow").at(0.5, 67.5, 0.5).vel(0.6, -1.2, 0.3)
+                    .fill(1, 64, 1, 1, 64, 1, PLANKS).ticks(n + 30).desc("down into a lone block's top, removed at tick " + n);
+            lf.airAt.add(new int[] {n, 1, 64, 1});
+            l.add(lf);
+            Case lc = flat("arrow_unstuck_lone_bottom_" + n, "arrow").at(0.5, 64.5, 0.5).vel(0.2, 1.4, -0.1)
+                    .fill(1, 68, 0, 1, 68, 0, STONE).ticks(n + 40).desc("up into a lone block's bottom, removed at tick " + n);
+            lc.airAt.add(new int[] {n, 1, 68, 0});
+            l.add(lc);
+        }
+        int[][] drops = {{100, 0}, {110, 5}, {130, 14}};
+        for (int[] d : drops) {
+            Case c = pool("falling_concrete_powder_high_" + d[0], "falling_block", WATER).at(0.5, d[0], 0.5)
+                    .vel(0.0, 0.0, 0.0).ticks(80).desc("concrete powder dropped from y " + d[0] + " into a water pool");
+            c.blockId = CONCRETE_POWDER;
+            c.blockMeta = d[1];
+            c.blockAtStart = true;
+            l.add(c);
+        }
+        List<Case> out = new ArrayList<>();
+        long seed = 1001;
+        for (Case c : l) {
+            c.seed = seed++;
+            out.add(c.copy(false));
+            out.add(c.copy(true));
+        }
+        return out;
     }
 
     // ------------------------------------------------------------------------------------------
