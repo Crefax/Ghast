@@ -1103,6 +1103,34 @@ final class Projectiles {
         for (Case c : appended()) {
             run(c, sink);
         }
+        for (Case c : burning()) {
+            run(c, sink);
+        }
+    }
+
+    /**
+     * Arrows that catch fire in a lava layer and fall on into a water pool (both sides; the server's
+     * arrow burns, and water puts it out): shot down through the lava, dropped through it, and a
+     * spectral arrow the same way.
+     */
+    static List<Case> burning() {
+        List<Case> l = new ArrayList<>();
+        String[][] shots = {{"arrow", "0.05", "-1.2"}, {"arrow", "0.0", "-0.1"}, {"spectral_arrow", "0.1", "-0.9"}};
+        int k = 0;
+        for (String[] s : shots) {
+            Case c = pool("burning_" + s[0] + "_into_water_" + k++, s[0], WATER).at(0.5, 71.5, 0.5)
+                    .vel(Double.parseDouble(s[1]), Double.parseDouble(s[2]), 0.03)
+                    .fill(-4, 68, -4, 4, 68, 4, LAVA).ticks(60).desc("through a lava layer into a water pool");
+            l.add(c);
+        }
+        List<Case> out = new ArrayList<>();
+        long seed = 1101;
+        for (Case c : l) {
+            c.seed = seed++;
+            out.add(c.copy(false));
+            out.add(c.copy(true));
+        }
+        return out;
     }
 
     /**

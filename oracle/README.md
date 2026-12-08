@@ -2101,7 +2101,9 @@ Appended after the seeded cases (older records unchanged): `arrow_unstuck_*` (an
 wall, a floor and a ceiling, then in a lone block, whose block is set to air at tick 5, 10 or 25;
 1.8.9 has the first three kinds) and, on 1.12.2 and 1.16.5, `falling_concrete_powder_high_*`
 (concrete powder dropped from y 100 to 130 into a water pool, faster than a block per tick when it
-gets there), both sides.
+gets there), both sides. Then, on 1.12.2 and 1.16.5, `burning_*` (arrows, a spectral arrow and,
+on 1.16.5, a trident through a one-block lava layer into a water pool, both sides: the server's
+copy catches fire in the lava and the water puts it out).
 
 Cases: per version 59-74 hand cases on both sides (1.8.9: 117 runs, 1.12.2: 128, 1.16.5: 148)
 and 40 seeded random cases × 40 ticks of seed 1 (the 26.x generator with the version's blocks:
