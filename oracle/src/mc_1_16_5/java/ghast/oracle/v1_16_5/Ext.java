@@ -825,6 +825,7 @@ final class Ext {
         for (int i = 0; i < GOLDEN_FUZZ; i++) {
             l.add(elytraFuzz(1, i, 60));
         }
+        l.addAll(GlideSpin.cases());
         return l;
     }
 

@@ -971,8 +971,9 @@ pub(super) fn replay_file_with(
                 e.inventory_mut().on_set_slot(0, 8, Some(stack));
             }
         }
-        // Riptide: the trident in the selected hotbar slot, the rain as game state packets.
-        if let Some(h) = hand.filter(|_| !glide) {
+        // Riptide: the trident in the selected hotbar slot, the rain as game state packets (also
+        // in the elytra cases that glide with a riptide trident).
+        if let Some(h) = hand.filter(|h| !glide || *h == "trident") {
             assert_eq!(h, "trident", "{name}");
             let id = ghast_data::v1_16_5::Item::from_name(h).unwrap().id();
             let level = ext

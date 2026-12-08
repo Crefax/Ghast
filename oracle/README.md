@@ -706,6 +706,12 @@ run (`oracle/cache/1.16.5/fuzz-elytra/`, 1,000,000 ticks, 0 diffs):
 for s in 71 72 73 74 75; do MC=1.16.5 oracle/run.sh fuzz --elytra true --seed $s --count 2000 --ticks 100 --out "$PWD/oracle/cache/1.16.5/fuzz-elytra/elytra_s$s.jsonl.gz"; done
 ```
 
+Appended after the fuzz cases (`GlideSpin`, same schema, `setup.ext` also carrying `hand`
+`trident`, `riptide` and `raining`): 4 cases of riptide and gliding together: a launch released
+mid-glide, gliding started during a spin, the server's spin and glide flags toggled against each
+other, a launch out of water while the glide flag is still set (the gliding / spin attack pose
+changes rebuild the box from its minimum corner).
+
 **`boats`** (14 cases + 100 fuzz, `boats.jsonl.gz`, `MC=1.16.5 oracle/run.sh boats`): the player
 rides a boat (entity 100, spawned at setup) that it boards in the first tick
 (`{"type":"ride","vehicle","passengers"}`: `onEntityPassengersSet` minus its overlay text, which
