@@ -1123,6 +1123,24 @@ final class Projectiles {
                     .fill(-4, 68, -4, 4, 68, 4, LAVA).ticks(60).desc("through a lava layer into a water pool");
             l.add(c);
         }
+        // Items moved by Entity.move: a burning one that gets wet is put out at the end of its move.
+        // The lava lies right on the water.
+        String[] speeds = {"-0.2", "-0.6", "-1.1", "-1.7", "-2.6"};
+        for (String v : speeds) {
+            Case c = item(pool("burning_item_stone_" + v.substring(1).replace('.', '_'), "item", WATER).at(0.5, 69.5, 0.5)
+                    .vel(0.02, Double.parseDouble(v), 0.01).fill(-4, 64, -4, 4, 64, 4, LAVA).ticks(40)
+                    .desc("an item of stone falls through lava lying on water"), "stone");
+            l.add(c);
+        }
+        // Items burn up in lava here; falling gravel takes no damage, so it reaches the water burning.
+        for (String v : new String[] {"-0.4", "-1.3"}) {
+            Case c = pool("burning_falling_gravel_" + v.substring(1).replace('.', '_'), "falling_block", WATER).at(0.5, 69.5, 0.5)
+                    .vel(0.0, Double.parseDouble(v), 0.0).fill(-4, 64, -4, 4, 64, 4, LAVA).ticks(40)
+                    .desc("falling gravel through lava lying on water");
+            c.blockId = GRAVEL;
+            c.blockAtStart = true;
+            l.add(c);
+        }
         List<Case> out = new ArrayList<>();
         long seed = 1101;
         for (Case c : l) {

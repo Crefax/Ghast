@@ -1111,6 +1111,17 @@ final class Projectiles {
                     .fill(-4, 68, -4, 4, 68, 4, "lava").ticks(60).desc("through a lava layer into a water pool");
             l.add(c);
         }
+        // Items moved by Entity.move: a burning one that gets wet is put out at the end of its move.
+        // The lava lies right on the water; a fire-resistant item does not catch fire.
+        String[] speeds = {"-0.2", "-0.6", "-1.1", "-1.7", "-2.6"};
+        for (String v : speeds) {
+            for (String it : new String[] {"stone", "netherite_ingot"}) {
+                Case c = item(pool("burning_item_" + it + "_" + v.substring(1).replace('.', '_'), "item", "water").at(0.5, 69.5, 0.5)
+                        .vel(0.02, Double.parseDouble(v), 0.01).fill(-4, 64, -4, 4, 64, 4, "lava").ticks(40)
+                        .desc("an item of " + it + " falls through lava lying on water"), it);
+                l.add(c);
+            }
+        }
         List<Case> out = new ArrayList<>();
         long seed = 1101;
         for (Case c : l) {
