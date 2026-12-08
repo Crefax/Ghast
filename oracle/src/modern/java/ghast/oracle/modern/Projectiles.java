@@ -161,8 +161,12 @@ final class Projectiles {
             c.onGround = onGround;
             c.fallDistance = fallDistance;
             c.ownerNear = ownerNear;
+            c.airAt.addAll(airAt);
             return c;
         }
+
+        /** Blocks set to air during the case: {tick, x, y, z} (before that tick's entity tick). */
+        final List<int[]> airAt = new ArrayList<>();
     }
 
     // ------------------------------------------------------------------------------------------
@@ -253,6 +257,18 @@ final class Projectiles {
                 }
                 String pre = f != null ? f.before(t) : null;
                 lastClip = null;
+                StringBuilder set = new StringBuilder();
+                for (int[] a : c.airAt) {
+                    if (a[0] == t) {
+                        // The block is removed (broken, or the server's block update): the level's
+                        // own setBlock with neighbour updates.
+                        level.setBlock(new net.minecraft.core.BlockPos(a[1], a[2], a[3]),
+                                net.minecraft.world.level.block.Blocks.AIR.defaultBlockState(), 3);
+                        set.append(set.length() == 0 ? "" : ",").append('[').append(a[1]).append(',').append(a[2]).append(',')
+                                .append(a[3]).append(',').append(a[1]).append(',').append(a[2]).append(',').append(a[3])
+                                .append(",0,0]");
+                    }
+                }
                 level.tickNonPassenger(e);
                 BlockHitResult hit = lastClip != null && lastClip.getType() != HitResult.Type.MISS ? lastClip : null;
                 boolean removed = e.isRemoved();
@@ -267,6 +283,10 @@ final class Projectiles {
                 if (pre != null) {
                     // Splice: {...tick record...} + "pre": {...what happened before the tick...}
                     rec = rec.substring(0, rec.length() - 1) + ",\"pre\":" + pre + "}";
+                }
+                if (set.length() > 0) {
+                    // The fills (header format) applied before this tick.
+                    rec = rec.substring(0, rec.length() - 1) + ",\"set_blocks\":[" + set + "]}";
                 }
                 sink.accept(rec);
                 if (removed || bobbing) {
@@ -1083,6 +1103,54 @@ final class Projectiles {
         for (int i = 0; i < GOLDEN_COUNT; i++) {
             run(fuzz(GOLDEN_SEED, i, GOLDEN_TICKS), sink);
         }
+        // Appended after the fuzz so the older records stay where they were.
+        for (Case c : unstuck()) {
+            run(c, sink);
+        }
+    }
+
+    /**
+     * Arrows stuck in a block that is then removed (vanilla: no longer stuck once its block's state
+     * changed and nothing else is within its grown box, so it falls with its motion scaled by three
+     * random factors): into a wall, a floor and a ceiling, then into lone blocks, the block set to
+     * air after a few ticks or long after it stuck.
+     */
+    static List<Case> unstuck() {
+        List<Case> l = new ArrayList<>();
+        for (int n : new int[] {5, 10, 25}) {
+            Case wall = flat("arrow_unstuck_wall_" + n, "arrow").at(0.5, 65.5, 0.5).vel(1.5, 0.1, 0.2)
+                    .fill(4, 64, -2, 4, 67, 2, "stone").ticks(n + 30).desc("into a wall, its block removed at tick " + n);
+            wall.airAt.add(new int[] {n, 4, 65, 0});
+            l.add(wall);
+            Case floor = flat("arrow_unstuck_floor_" + n, "arrow").at(0.5, 67.5, 0.5).vel(0.6, -1.2, 0.3)
+                    .fill(-3, 64, -3, 4, 64, 3, "oak_planks").ticks(n + 30).desc("into a raised floor, its block removed at tick " + n);
+            floor.airAt.add(new int[] {n, 1, 64, 1});
+            l.add(floor);
+            Case ceiling = flat("arrow_unstuck_ceiling_" + n, "arrow").at(0.5, 64.5, 0.5).vel(0.2, 1.4, -0.1)
+                    .fill(-3, 68, -3, 3, 68, 3, "stone").ticks(n + 40).desc("up into a ceiling, its block removed at tick " + n);
+            ceiling.airAt.add(new int[] {n, 1, 68, 0});
+            l.add(ceiling);
+            Case lw = flat("arrow_unstuck_lone_wall_" + n, "arrow").at(0.5, 65.5, 0.5).vel(1.5, 0.1, 0.2)
+                    .fill(4, 65, 0, 4, 65, 0, "stone").ticks(n + 30).desc("into a lone block, removed at tick " + n);
+            lw.airAt.add(new int[] {n, 4, 65, 0});
+            l.add(lw);
+            Case lf = flat("arrow_unstuck_lone_top_" + n, "arrow").at(0.5, 67.5, 0.5).vel(0.6, -1.2, 0.3)
+                    .fill(1, 64, 1, 1, 64, 1, "oak_planks").ticks(n + 30).desc("down into a lone block's top, removed at tick " + n);
+            lf.airAt.add(new int[] {n, 1, 64, 1});
+            l.add(lf);
+            Case lc = flat("arrow_unstuck_lone_bottom_" + n, "arrow").at(0.5, 64.5, 0.5).vel(0.2, 1.4, -0.1)
+                    .fill(1, 68, 0, 1, 68, 0, "stone").ticks(n + 40).desc("up into a lone block's bottom, removed at tick " + n);
+            lc.airAt.add(new int[] {n, 1, 68, 0});
+            l.add(lc);
+        }
+        List<Case> out = new ArrayList<>();
+        long seed = 1001;
+        for (Case c : l) {
+            c.seed = seed++;
+            out.add(c.copy(false));
+            out.add(c.copy(true));
+        }
+        return out;
     }
 
     static void writeGolden(Path dir) throws IOException {

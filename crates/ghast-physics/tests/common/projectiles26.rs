@@ -76,7 +76,10 @@ pub fn replay_case<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         expected,
         actual,
     };
-    let world = world_of::<R>(&case.header);
+    let mut world = world_of::<R>(&case.header);
+    // Blocks changed during the case (`set_blocks`, header fill format): the world is rebuilt
+    // with them appended to the fills.
+    let mut fills = case.header["fills"].clone();
     let e = &case.header["entity"];
     let kind = e["kind"].as_str().unwrap();
     let side = if e["side"] == "server" {
@@ -135,6 +138,12 @@ pub fn replay_case<R: Row>(case: &Case) -> Result<usize, Mismatch> {
     let mut n = 0;
     for (k, rec) in case.ticks.iter().enumerate() {
         let tick = rec["tick"].as_i64().unwrap();
+        if let Some(set) = rec.get("set_blocks").and_then(Value::as_array) {
+            fills.as_array_mut().unwrap().extend(set.iter().cloned());
+            let mut h = case.header.clone();
+            h["fills"] = fills.clone();
+            world = world_of::<R>(&h);
+        }
         // Fishing cases: what the client's packet handlers did before the tick.
         if let (Some(pre), Ent::P(p)) = (rec.get("pre"), &mut ent) {
             p.set_game_time(pre["game_time"].as_i64().unwrap());
@@ -164,7 +173,11 @@ pub fn replay_case<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         let exp = rec.as_object().unwrap();
         for (key, ev) in exp {
             // Drops keep the rotation they were spawned with (not modelled).
-            if key == "tick" || key == "pre" || key == "rot" && matches!(ent, Ent::D(_)) {
+            if key == "tick"
+                || key == "pre"
+                || key == "set_blocks"
+                || key == "rot" && matches!(ent, Ent::D(_))
+            {
                 continue;
             }
             let av = actual.get(key).cloned().unwrap_or(Value::Null);

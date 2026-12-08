@@ -1864,6 +1864,11 @@ uncertainty, known motion and on-ground flag; `vel` with uncertainty 0, `vel_spr
 seeded spread, `rot_yaw` / `rot_pitch`) and 200 `drop` lines (`createItemStackToDrop` with a
 seeded player random, from the hand or random).
 
+Appended after the seeded cases: `arrow_unstuck_*` (an arrow stuck in a wall, a floor, a ceiling
+and lone blocks, whose block is set to air at tick 5, 10 or 25; tick records carry `set_blocks`
+as in the legacy files). Only a server's arrow tests whether it should fall; the client's copy
+stays in the ground.
+
 Commands: `MC=26.x oracle/run.sh projectiles [--only NAME]`, `projectile-launch`, and
 `projectiles-fuzz --seed N --count N --ticks N` (into `cache/<mc>/fuzz-projectiles/`). Cached
 runs: seeds 2-8, 2,000 cases × 100 ticks each on 26.1, 26.2 and 26.3 (1.10 M entity ticks per
