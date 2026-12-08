@@ -234,6 +234,35 @@ pub fn scale(e: &Entity) -> f32 {
     e.m.scale
 }
 
+/// A shulker as the client animates it: its attach face (`Direction` id) and its peek amount
+/// (`currentPeekAmount`) after and before its last client tick (an opening shell moves what is
+/// in the part of its box it grew into). `None` for other entities.
+#[must_use]
+pub fn shulker_opening(e: &Entity) -> Option<(u8, f32, f32)> {
+    (crate::modern_boxes::kind(e.m.td) == Some(crate::modern_boxes::Kind::Shulker))
+        .then(|| crate::modern_boxes::shulker_opening(e))
+}
+
+/// A shulker's box before its last client tick changed its opening (its crowding push in that
+/// tick used this box: `pushEntities` comes before the box grows). `None` for other entities.
+#[must_use]
+pub fn shulker_box_before_tick(e: &Entity) -> Option<[f64; 6]> {
+    let (_, open, before) = shulker_opening(e)?;
+    Some(if open == before {
+        e.bounding_box()?
+    } else {
+        crate::modern_boxes::shulker_box(e, before)
+    })
+}
+
+/// `true` for a shulker whose shell opens further in its next client tick (its peek entity
+/// data is above the peek amount the client animated so far).
+#[must_use]
+pub fn shulker_opens(e: &Entity) -> bool {
+    crate::modern_boxes::kind(e.m.td) == Some(crate::modern_boxes::Kind::Shulker)
+        && e.m.target[2] as f32 * 0.01 > e.m.target[1] as f32
+}
+
 /// Stack size of an item entity (0 before its stack arrived).
 #[must_use]
 pub fn item_count(e: &Entity) -> i32 {

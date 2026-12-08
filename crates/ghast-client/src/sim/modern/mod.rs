@@ -43,6 +43,9 @@ pub(crate) struct ModernSim {
     /// 26.3 (`Rules::SEND_AFTER_ENTITIES`): this tick's player tick ran among moving blocks,
     /// so its movement packets are built after the block-entity phase.
     piston_step: bool,
+    /// 26.3: this tick's player tick left its packets for after the entity pushes (a shulker
+    /// near the player opens).
+    shulker_step: bool,
     /// Those packets are built and wait for [`Sim::send_changes`].
     send_due: bool,
     /// Block changes since the last drain (position, state id), when collected.
@@ -233,6 +236,9 @@ struct Around {
     /// Tick order, the pusher, and the id of a mount whose client motion takes the other half
     /// of the push (`None`: no such entity).
     pushers: Vec<(i64, modern::Pusher, Option<i32>)>,
+    /// Shulkers whose shell opened in this tick near the player: tick order, the opening. Each
+    /// moves the player at the end of its tick (after its own push).
+    opens: Vec<(i64, modern::ShulkerOpening)>,
     /// The player ticked since the last entity tick (pushes come after its tick).
     player_ticked: bool,
     /// The entities near the player that tick before it in the client's tick list (ticked
@@ -793,6 +799,7 @@ impl ModernSim {
             player: modern::PlayerState::new([0.0; 3], 0.0, 0.0),
             packets: ghast_physics::Packets::new(),
             piston_step: false,
+            shulker_step: false,
             send_due: false,
             updates: BlockUpdates::default(),
             mining: mining_attributes(),

@@ -1076,6 +1076,10 @@ impl Sim for ModernSim {
         if !self.pistons.is_empty() {
             self.tick_piston_phase(pose);
         }
+        if <Rules as modern::Rules>::SEND_AFTER_ENTITIES && std::mem::take(&mut self.shulker_step)
+        {
+            self.send_after_shulkers(pose);
+        }
         // ClientLevel.tick: the world border steps after the entities (the player included),
         // then the game time (`piston_clock` counts on with the player's ticks).
         self.world.tick();
@@ -1484,14 +1488,30 @@ impl Sim for ModernSim {
         if !self.around.boxes.is_empty() {
             // Entities to collide with: the extended tick with them (tick_in).
             let around = modern::Surroundings::new().with_entities(&self.around.boxes);
-            modern::tick_in::<Rules, _>(
-                p,
-                &mut self.ext,
-                &around,
-                &input,
-                &view,
-                &mut self.packets,
-            );
+            if <Rules as modern::Rules>::SEND_AFTER_ENTITIES
+                && super::entities::shulker_opens_near(self.entities.as_ref(), p)
+            {
+                // 26.3: a shulker opening into the player after its tick moves it before the
+                // packets go (`send_after_shulkers`).
+                modern::tick_in_deferred::<Rules, _>(
+                    p,
+                    &mut self.ext,
+                    &around,
+                    &input,
+                    &view,
+                    &mut self.packets,
+                );
+                self.shulker_step = true;
+            } else {
+                modern::tick_in::<Rules, _>(
+                    p,
+                    &mut self.ext,
+                    &around,
+                    &input,
+                    &view,
+                    &mut self.packets,
+                );
+            }
             self.ext_active = self.ext_wanted();
         } else if self.ext_active {
             modern::tick_ext::<Rules, _>(p, &mut self.ext, &input, &view, &mut self.packets);

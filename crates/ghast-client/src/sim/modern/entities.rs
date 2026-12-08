@@ -336,6 +336,7 @@ impl ModernSim {
         let p = &self.player;
         let a = &mut self.around;
         a.pushers.clear();
+        a.opens.clear();
         let parked = self.parked.as_ref();
         // The boat the player left pushes from where it is (without the tracker, only it).
         if let Some(k) = parked
@@ -389,6 +390,22 @@ impl ModernSim {
             if t.is_spectator(e) {
                 continue;
             }
+            // A shulker (the one living type the player collides with) whose shell opened in its
+            // tick moves the player at the end of that tick (`Shulker.onPeekAmountChange`).
+            if bits & COLLIDES != 0
+                && let Some((face, open, before)) = super::entity::shulker_opening(e)
+                && open > before
+            {
+                let seq = t.tick_seq(e.id()).map_or(i64::MAX, |q| q as i64);
+                let o = modern::ShulkerOpening::new(
+                    pos,
+                    super::entity::scale(e),
+                    face,
+                    before,
+                    open,
+                );
+                a.opens.push((seq, o));
+            }
             // EntitySelector.pushableBy: the pusher's and the player's team collision rules.
             if let Some(teams) = self.teams.as_deref().filter(|t| t.any_rule()) {
                 let mut buf = [0u8; 36];
@@ -407,24 +424,41 @@ impl ModernSim {
             // the same `Entity.push` pushes it too.
             let half =
                 (e.passengers().is_empty() && t.client_motion(e.id()).is_some()).then_some(e.id());
+            // A shulker pushes with its box from before its tick (its shell grows after).
+            let b = if bits & COLLIDES != 0 {
+                super::entity::shulker_box_before_tick(e).unwrap_or(b)
+            } else {
+                b
+            };
             a.pushers
                 .push((seq, modern::Pusher::new(pos, aabb(b), kind), half));
         }
-        if a.pushers.is_empty() {
+        if a.pushers.is_empty() && a.opens.is_empty() {
             return;
         }
         a.pushers.sort_by_key(|x| x.0);
+        if !a.opens.is_empty() {
+            a.opens.sort_by_key(|x| x.0);
+        }
         let p = &mut self.player;
         let view = self
             .world
             .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
         let mut halves: Vec<(i32, [f64; 2])> = Vec::new();
-        for (_, pusher, half) in &a.pushers {
+        let mut k = 0;
+        for (seq, pusher, half) in &a.pushers {
+            if !a.opens.is_empty() {
+                k = run_opens(&a.opens, k, Some(*seq), p, &mut self.ext, &a.boxes, &view);
+            }
             if let Some(d) = modern::push_by_pair::<Rules, _>(p, &self.ext, &view, pusher)
                 && let Some(id) = half
             {
                 halves.push((*id, d));
             }
+        }
+        if !a.opens.is_empty() {
+            run_opens(&a.opens, k, None, p, &mut self.ext, &a.boxes, &view);
+            a.opens.clear();
         }
         if let Some(t) = &mut self.entities {
             for (id, d) in halves {
@@ -433,4 +467,68 @@ impl ModernSim {
         }
         pose.motion = Vec3::new(p.vel[0], p.vel[1], p.vel[2]);
     }
+}
+
+impl ModernSim {
+    /// 26.3 `Minecraft.tick`: `LocalPlayer.sendChanges` after the entities, for a player tick
+    /// that left its packets because a shulker near it opened.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn send_after_shulkers(&mut self, pose: &mut Pose) {
+        self.packets.clear();
+        modern::send_after_entities::<Rules>(&mut self.player, &mut self.packets);
+        if self.force_step != ForceStepPosition::Off {
+            force_modern_position(&mut self.packets, &mut self.player, self.force_step);
+        }
+        self.send_due = true;
+        sync_pose_26(pose, &self.player);
+    }
+}
+
+/// A tracked shulker near the player (`p`) whose shell opens in its next tick: it may move the
+/// player after the player's tick (26.3 then sends the packets after the entities).
+#[cold]
+#[inline(never)]
+pub(super) fn shulker_opens_near(
+    t: Option<&super::entity::Tracker>,
+    p: &modern::PlayerState,
+) -> bool {
+    let Some(t) = t else {
+        return false;
+    };
+    t.iter().any(|e| {
+        entity_bits(e) & (COLLIDES | PUSH_LIVING) == COLLIDES | PUSH_LIVING
+            && super::entity::shulker_opens(e)
+            && entity_box(e).is_some_and(|(_, b)| {
+                // A shell grows at most 3 blocks (scale 3) in a tick's worth of opening.
+                let m = 3.5;
+                !(b[3] < p.bb.min_x - m
+                    || b[0] > p.bb.max_x + m
+                    || b[4] < p.bb.min_y - m
+                    || b[1] > p.bb.max_y + m
+                    || b[5] < p.bb.min_z - m
+                    || b[2] > p.bb.max_z + m)
+            })
+    })
+}
+
+/// Moves the player by the opening shulkers of `opens` from index `k` on whose tick order is
+/// below `upto` (`None`: all); returns the next index. `boxes`: the collidable entity boxes.
+#[cold]
+#[inline(never)]
+fn run_opens<W: ghast_physics::BlockView<State = BlockState>>(
+    opens: &[(i64, modern::ShulkerOpening)],
+    mut k: usize,
+    upto: Option<i64>,
+    p: &mut modern::PlayerState,
+    ext: &mut modern::PlayerExt,
+    boxes: &[ghast_physics::math::Aabb],
+    world: &W,
+) -> usize {
+    while k < opens.len() && upto.is_none_or(|s| opens[k].0 < s) {
+        let around = modern::Surroundings::new().with_entities(boxes);
+        modern::push_by_opening_shulker::<Rules, _>(p, ext, &around, world, &opens[k].1);
+        k += 1;
+    }
+    k
 }

@@ -67,7 +67,8 @@ fn kind_of(name: &str) -> Option<Kind> {
 // (3-D id, bits 0 - 2) | width << 8 | height << 16 (painting variant, blocks) | 1 << 24 (a frame
 // holds a map).
 // Shulkers: `target` = [scale at the last box rebuild, current peek amount, peek entity data],
-// `slime_size` = attach face (3-D id).
+// `slime_size` = attach face (3-D id), `item_count` = the peek amount before the last tick
+// (`f32` bits; 0 = 0.0 for a new one).
 // Interactions: `target` = [width, height, 0].
 
 const MAP: i32 = 1 << 24;
@@ -237,32 +238,36 @@ pub(crate) fn bounding_box(e: &Entity, k: Kind) -> Option<[f64; 6]> {
             let h = f64::from(m.target[1] as f32);
             aabb([x - w, y, z - w], [x + w, y + h, z + w])
         }
-        Kind::Shulker => {
-            let size = m.target[0] as f32;
-            let peek = m.target[1] as f32;
-            let phys = 0.5_f32 - mth_sin(f64::from((0.5_f32 + peek) * std::f32::consts::PI)) * 0.5;
-            let d = STEP[opposite(m.slime_size as usize % 6)];
-            let s = f64::from(size);
-            // getProgressDeltaAabb(size, direction, -1, phys, position).
-            let mut lo = [-s * 0.5, 0.0, -s * 0.5];
-            let mut hi = [s * 0.5, s, s * 0.5];
-            let max = f64::from((-1.0_f32).max(phys));
-            for i in 0..3 {
-                let a = f64::from(d[i]) * max * s;
-                if a < 0.0 {
-                    lo[i] += a;
-                } else if a > 0.0 {
-                    hi[i] += a;
-                }
-            }
-            let b = aabb(lo, hi);
-            // contract(-step * (1 + min) * size) with min = -1: a zero (no change); then move.
-            aabb(
-                [b[0] + x, b[1] + y, b[2] + z],
-                [b[3] + x, b[4] + y, b[5] + z],
-            )
-        }
+        Kind::Shulker => shulker_box(e, m.target[1] as f32),
     })
+}
+
+/// A shulker's box with the peek amount `peek` (`Shulker.makeBoundingBox`).
+pub(crate) fn shulker_box(e: &Entity, peek: f32) -> [f64; 6] {
+    let [x, y, z] = e.pos;
+    let m = &*e.m;
+    let size = m.target[0] as f32;
+    let phys = 0.5_f32 - mth_sin(f64::from((0.5_f32 + peek) * std::f32::consts::PI)) * 0.5;
+    let d = STEP[opposite(m.slime_size as usize % 6)];
+    let s = f64::from(size);
+    // getProgressDeltaAabb(size, direction, -1, phys, position).
+    let mut lo = [-s * 0.5, 0.0, -s * 0.5];
+    let mut hi = [s * 0.5, s, s * 0.5];
+    let max = f64::from((-1.0_f32).max(phys));
+    for i in 0..3 {
+        let a = f64::from(d[i]) * max * s;
+        if a < 0.0 {
+            lo[i] += a;
+        } else if a > 0.0 {
+            hi[i] += a;
+        }
+    }
+    let b = aabb(lo, hi);
+    // contract(-step * (1 + min) * size) with min = -1: a zero (no change); then move.
+    aabb(
+        [b[0] + x, b[1] + y, b[2] + z],
+        [b[3] + x, b[4] + y, b[5] + z],
+    )
 }
 
 // ------------------------------------------------------------------------------- tracker hooks
@@ -530,6 +535,8 @@ pub(crate) fn metadata(e: &mut Entity, k: Kind, keys: &Keys, resize: bool) -> Op
 pub(crate) fn shulker_tick(e: &mut Entity) -> bool {
     e.m.set_flag(st::TICKED, true);
     let current = e.m.target[1] as f32;
+    // `currentPeekAmountO`.
+    e.m.item_count = current.to_bits() as i32;
     let target = e.m.target[2] as f32 * 0.01;
     if current == target {
         return false;
@@ -542,6 +549,16 @@ pub(crate) fn shulker_tick(e: &mut Entity) -> bool {
     e.m.target[1] = f64::from(next);
     shulker_set_pos(e, None);
     true
+}
+
+/// A shulker's attach face (3-D id) and its peek amount after and before its last client tick
+/// (`currentPeekAmount`, `currentPeekAmountO`).
+pub(crate) fn shulker_opening(e: &Entity) -> (u8, f32, f32) {
+    (
+        facing(&e.m) as u8,
+        e.m.target[1] as f32,
+        f32::from_bits(e.m.item_count as u32),
+    )
 }
 
 /// `Mth.clamp(float, float, float)`: `value < min ? min : Math.min(value, max)`.
