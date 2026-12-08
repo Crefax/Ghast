@@ -130,6 +130,64 @@ final class PistonEntities {
         for (int i = 0; i < GOLDEN_FUZZ; i++) {
             l.add(fuzz(1, i, 60));
         }
+        // Appended after the fuzz so the older records stay where they were.
+        l.addAll(riding());
+        return l;
+    }
+
+    /**
+     * The local player rides a boat, a minecart or a saddled pig (seated at setup) while pistons work
+     * around it: the moving blocks tick without the player's own push. Pistons that push a zombie (by
+     * a moved block) and move blocks next to the vehicle; one that pushes a block across the rider's
+     * head; one that pushes the vehicle itself, directly and through a moved block.
+     */
+    static List<Scenario> riding() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        int pi = Blocks.PISTON, sp = Pistons.STICKY_PISTON;
+        for (String kind : new String[] {"boat", "minecart", "pig@saddled"}) {
+            String k = kind.replace('@', '_');
+            Scenario near = base("piston_ride_" + k + "_near").block(-2, 64, 3, pi, EAST).block(-1, 64, 3, Blocks.STONE, 0)
+                    .block(3, 63, -2, sp, UP).block(3, 64, -2, Blocks.STONE, 0).block(-3, 64, -2, sp, EAST)
+                    .block(-2, 64, -2, Blocks.PLANKS, 0)
+                    .desc("the player rides a " + kind + "; pistons push a zombie and move blocks next to it")
+                    .spawn(0.5, 64, 0.5, 180, 0);
+            combat(near).setup.addAll(Combat.spawn(kind, 100, 0.5, 64, 0.5, 0));
+            combat(near).setup.addAll(Combat.spawn("zombie", 101, 0.5, 64, 3.5, 0));
+            combat(near).setup.add(passengers(100, Combat.ME));
+            run(near, 40, 0, aim(new double[] {0.5, 64, 0.5}, new double[] {0.5, 64.8, 3.5}), 30);
+            Pistons.extend(near, 3, -2, 64, 3, EAST, false);
+            Pistons.extend(near, 5, 3, 63, -2, UP, true);
+            Pistons.extend(near, 6, -3, 64, -2, EAST, true);
+            Pistons.retract(near, 15, -2, 64, 3, EAST, false);
+            Pistons.retract(near, 17, 3, 63, -2, UP, true);
+            Pistons.retract(near, 19, -3, 64, -2, EAST, true);
+            Pistons.extend(near, 25, 3, 63, -2, UP, true);
+            l.add(near);
+            Scenario head = base("piston_ride_" + k + "_head").block(-2, 65, 0, pi, EAST).block(-1, 65, 0, Blocks.STONE, 0)
+                    .desc("the player rides a " + kind + "; a piston pushes a block at the height of the rider's head")
+                    .spawn(0.5, 64, 0.5, 180, 0);
+            combat(head).setup.addAll(Combat.spawn(kind, 100, 0.5, 64, 0.5, 0));
+            combat(head).setup.add(passengers(100, Combat.ME));
+            run(head, 20, 0, new float[] {180, 0});
+            Pistons.extend(head, 3, -2, 65, 0, EAST, false);
+            Pistons.retract(head, 10, -2, 65, 0, EAST, false);
+            l.add(head);
+            Scenario pushed = base("piston_ride_" + k + "_pushed").block(-1, 64, 0, pi, EAST)
+                    .desc("the player rides a " + kind + " a piston head pushes").spawn(0.5, 64, 0.5, 180, 0);
+            combat(pushed).setup.addAll(Combat.spawn(kind, 100, 0.5, 64, 0.5, 0));
+            combat(pushed).setup.add(passengers(100, Combat.ME));
+            run(pushed, 14, 0, new float[] {180, 0});
+            Pistons.extend(pushed, 4, -1, 64, 0, EAST, false);
+            l.add(pushed);
+            Scenario moved = base("piston_ride_" + k + "_moved_block").block(-2, 64, 0, pi, EAST).block(-1, 64, 0, Blocks.STONE, 0)
+                    .desc("the player rides a " + kind + " a block moved by a piston pushes").spawn(0.5, 64, 0.5, 180, 0);
+            combat(moved).setup.addAll(Combat.spawn(kind, 100, 0.5, 64, 0.5, 0));
+            combat(moved).setup.add(passengers(100, Combat.ME));
+            run(moved, 14, 0, new float[] {180, 0});
+            Pistons.extend(moved, 4, -2, 64, 0, EAST, false);
+            l.add(moved);
+        }
         return l;
     }
 

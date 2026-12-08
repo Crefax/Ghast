@@ -940,7 +940,15 @@ mod v1_12 {
         let s = run_pistons(&super::golden("1.12.2", "piston_entities.jsonl.gz"));
         check("1.12.2 piston entities", &s, 80);
         let flagged: Vec<&str> = s.flagged.iter().map(|f| f.0.as_str()).collect();
-        assert_eq!(flagged, ["piston_entity_flagged_rider"]);
+        // The player riding: the moving blocks push the other entities without the rider
+        // (followed to the end); a push of the rider or its vehicle is flagged.
+        let mut want = vec!["piston_entity_flagged_rider".to_owned()];
+        for kind in ["boat", "minecart", "pig_saddled"] {
+            for part in ["head", "pushed", "moved_block"] {
+                want.push(format!("piston_ride_{kind}_{part}"));
+            }
+        }
+        assert_eq!(flagged, want);
         assert!(s.ticks > 4000, "{} ticks compared", s.ticks);
     }
 

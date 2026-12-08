@@ -514,6 +514,27 @@ impl Pistons {
         }
     }
 
+    /// [`Pistons::tick_blocks`] with the other entities of the client world, which the moving
+    /// blocks push as in [`Pistons::tick_after_entities_among`]; the player (riding) is not
+    /// pushed.
+    pub fn tick_blocks_among<W: BlockView<State = BlockState>>(
+        &mut self,
+        world: &W,
+        others: &mut [PistonEntity],
+        time: i64,
+        edits: &mut Edits,
+    ) {
+        if !self.is_empty() {
+            let mut a = Actors {
+                p: None,
+                others,
+                player_rank: 0,
+                player_section: None,
+            };
+            tick_moving(&mut a, world, time, self, edits);
+        }
+    }
+
     /// Adds the boxes of the moving block at `(x, y, z)` that intersect `query` to `out`
     /// (`PistonBlockEntity` collision while it moves). `pushing`: the direction the entity
     /// asking is being pushed in (blocks moving that way are left out). A shulker box with its
@@ -1328,7 +1349,7 @@ fn tick_moving<W: BlockView<State = BlockState>>(
         } else {
             let f = m.progress + 0.5;
             let m = *m;
-            if a.p.is_some() {
+            if a.p.is_some() || !a.others.is_empty() {
                 let view = Layered {
                     w: world,
                     edits: &edits[start..],

@@ -66,7 +66,8 @@ impl Sim12 {
     #[inline(never)]
     pub(super) fn tick_piston_phase(&mut self, pose: &mut Pose) {
         use ghast_physics::v1_12 as phys;
-        if self.ride.is_some() {
+        let riding = self.ride.is_some();
+        if riding && self.entities.is_none() {
             self.tick_piston_blocks();
             return;
         }
@@ -209,16 +210,27 @@ impl Sim12 {
             section: [f(p[0]), f(p[1]).clamp(0, 15), f(p[2])],
         };
         self.piston_edits.clear();
-        self.pistons.tick_after_entities_among(
-            &mut self.player,
-            &mut self.ext,
-            &self.world,
-            &ghosts,
-            &mut list,
-            place,
-            self.piston_time,
-            &mut self.piston_edits,
-        );
+        if riding {
+            // The player on the vehicle (and the vehicle) pushed: not modelled here.
+            unmodelled |= self.pistons.touches(&self.player.bb);
+            self.pistons.tick_blocks_among(
+                &self.world,
+                &mut list,
+                self.piston_time,
+                &mut self.piston_edits,
+            );
+        } else {
+            self.pistons.tick_after_entities_among(
+                &mut self.player,
+                &mut self.ext,
+                &self.world,
+                &ghosts,
+                &mut list,
+                place,
+                self.piston_time,
+                &mut self.piston_edits,
+            );
+        }
         self.apply_piston_edits();
         // The client's own moves of its entity copies, which the crosshair picks there too.
         if let Some(n) = self.near.as_deref_mut() {
@@ -281,13 +293,19 @@ impl Sim12 {
         if unmodelled {
             self.piston_uncertain_at = Some(self.player.ticks_alive);
         }
-        sync_pose_12(pose, &self.player);
+        if !riding {
+            sync_pose_12(pose, &self.player);
+        }
     }
 
     /// The moving blocks' tick while the player rides (they do not push it here).
     #[cold]
     #[inline(never)]
     fn tick_piston_blocks(&mut self) {
+        // The player on the vehicle (and the vehicle) pushed: not modelled here.
+        if self.pistons.touches(&self.player.bb) {
+            self.piston_uncertain_at = Some(self.player.ticks_alive);
+        }
         self.piston_edits.clear();
         self.pistons
             .tick_blocks(&self.world, self.piston_time, &mut self.piston_edits);

@@ -223,6 +223,23 @@ final class Combat {
             if (b.readableBytes() != 0) {
                 throw new IllegalStateException(p.getClass().getSimpleName() + ": " + b.readableBytes() + " bytes left");
             }
+            if (p instanceof net.minecraft.network.packet.s2c.play.SetPassengersS2CPacket sp
+                    && java.util.Arrays.stream(sp.getPassengerIds()).anyMatch(id -> id == run.player.getEntityId())) {
+                // ClientPlayNetworkHandler.onSetPassengers seating the local player, without its
+                // overlay text (no language storage here): the passengers leave, then each listed
+                // entity starts riding (forced).
+                Entity v = run.world.getEntityById(sp.getEntityId());
+                if (v != null) {
+                    v.removeAllPassengers();
+                    for (int id : sp.getPassengerIds()) {
+                        Entity e2 = run.world.getEntityById(id);
+                        if (e2 != null) {
+                            e2.startRiding(v, true);
+                        }
+                    }
+                }
+                return;
+            }
             p.apply(run.net);
         } catch (java.io.IOException ex) {
             throw new IllegalStateException(ex);

@@ -89,6 +89,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   around a vehicle tick on as before. New `v1_8::Pistons::touches`. Oracle evidence: the new
   `piston_ride_*` cases of `tests/golden/1.8.9/piston_entities.jsonl.gz` (the head cases
   differed in the rider's velocity before; the `near` cases run to the end with 0 differences).
+- 1.12.2 pistons while the player rides: the moving blocks now push the other entities the
+  client follows (a zombie pushed by a moved block beside the vehicle was left in place), and a
+  moving block that reaches the rider flags the tick as not modelled. New
+  `v1_12::Pistons::tick_blocks_among`. Oracle evidence: the new `piston_ride_*` cases of
+  `tests/golden/1.12.2/piston_entities.jsonl.gz` (the `near` cases differed from tick 4, the
+  pushed vehicles from tick 5; 0 differences and the expected flags after).
 - 1.16.5 boats: a bubble column cell the boat is in below the column's top (water or another
   bubble column above) now pushes it like any entity (up to 0.7 or down to -0.3 per tick, fall
   distance reset); it was ignored. Oracle evidence: the new `boat_bubble_under_roof` case of
