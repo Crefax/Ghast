@@ -334,14 +334,6 @@ fn collect_colliders(
         if Some(e.id()) == vehicle {
             continue;
         }
-        // canCollideWith: never a passenger of the same vehicle (`isPassengerOfSameVehicle`;
-        // the tracker seats passengers on their vehicle).
-        if let (Some(v), Some(t)) = (vehicle, t)
-            && e.vehicle().is_some()
-            && root_vehicle(t, e.id()) == root_vehicle(t, v)
-        {
-            continue;
-        }
         let Some((pos, b)) = Parked::of(parked, e).or_else(|| entity_box(e)) else {
             continue;
         };
@@ -371,6 +363,11 @@ fn collect_colliders(
         if !collides && !living {
             continue;
         }
+        // canCollideWith: never a passenger of the same vehicle (`isPassengerOfSameVehicle`;
+        // the tracker seats passengers on their vehicle).
+        if e.vehicle().is_some() && same_vehicle(t, e.id(), vehicle) {
+            continue;
+        }
         found.push((section_order(pos), b, collides));
     }
     // getEntities walks sections by x, then z / y.
@@ -385,8 +382,17 @@ fn collect_colliders(
     }
 }
 
-/// `Entity.getRootVehicle` of tracked entity `id` (itself when it rides nothing).
+/// `isPassengerOfSameVehicle` of tracked passenger `id` and the player riding `vehicle`.
+#[cold]
 #[inline(never)]
+fn same_vehicle(t: Option<&super::entity::Tracker>, id: i32, vehicle: Option<i32>) -> bool {
+    match (t, vehicle) {
+        (Some(t), Some(v)) => root_vehicle(t, id) == root_vehicle(t, v),
+        _ => false,
+    }
+}
+
+/// `Entity.getRootVehicle` of tracked entity `id` (itself when it rides nothing).
 fn root_vehicle(t: &super::entity::Tracker, mut id: i32) -> i32 {
     for _ in 0..16 {
         match t.get(id).and_then(ghast_entity::Entity::vehicle) {
