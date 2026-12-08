@@ -710,7 +710,8 @@ packet's 3 steps + 2, its own 1/4096 tracked position for relative moves), the p
 touches water, unlike a boat's), `look` + `steer_vehicle`, the seat 0.35 below the cart and the
 client's own dismount on sneak: `minecarts.jsonl.gz` (8 hand cases + 100 fuzz cases) and
 `fuzz --minecarts true` seeds 91-95 in `fuzz-minecarts/` (1,000,000 ticks), 0 diffs.
-Shulker boxes (1.16.5; in `v1_16_5::Pistons` next to the moving blocks): the block event (type
+Shulker boxes (1.16.5 and 1.12.2; in `v1_16_5::Pistons` / `v1_12::Pistons` next to the moving
+blocks, the same rules on both): the block event (type
 1, the viewer count) opens (1) or closes (0) the lid of `ShulkerBoxBlockEntity`; every block-entity
 tick moves the progress by 0.1 (`f32`), and while it moves the lid pushes the entities in its way
 out along the facing by the overlap plus 0.01 (`Entity.move(SHULKER_BOX)`: collisions, no sneak
@@ -720,7 +721,9 @@ facing by half the progress) and does not suffocate (the push-out probe skips it
 block, a reloaded chunk or a box already open when its chunk arrives is closed, as on the vanilla
 client. `shulker_boxes.jsonl.gz` (85 cases: every facing, the player in, beside and on the lid's
 way, walking, jumping and sneaking into an open lid, repeated and spurious events, replaced and
-removed boxes): 0 diffs (84 cases differed without the model). Not modelled: the neighbours' shape
+removed boxes; 1.12.2: 86 cases): 0 diffs (84 cases differed without the model). On 1.12.2 the
+block collides as one box (`getCollisionBox` of the block entity), which replaces the cube in the
+collision query. Not modelled: the neighbours' shape
 updates when a lid starts or stops moving (no block's state depends on a lid), and the ticking
 order of a lid against a moving piston in the same tick (lids tick first). Opening shulkers
 (1.16.5 and 1.12.2, `push_by_opening_shulker`): the shell's growth moves the player in the new box
@@ -854,13 +857,6 @@ projectiles, item entities, experience orbs, primed TNT, falling blocks;
   portals / nausea.
 - Which entity a projectile hits (the server's decision), and the rest listed under "Other
   moving entities".
-- Shulker box lids on 1.12.2 (1.16.5 and 26.x are modelled). The 1.12.2 oracle vectors
-  (`tests/golden/1.12.2/
-  shulker_boxes.jsonl.gz`, their replay `#[ignore]`d) show the player's own move ignoring the
-  box of a lid opening under or next to it (it sinks into the lid and each push lifts it again)
-  while an open lid stops a player walking into it, and a close event that does not reach a
-  box whose lid pushed the player out of the box's own cell; the vanilla rule behind both is
-  not found yet.
 - Server-side corrections are the client's job (teleports), not this crate's.
 - (Covered since 0.4.6.) Below y = −64 the client player keeps ticking on every version (vanilla hurts a living entity
   there instead of removing it, and the client player refuses the damage). 1.8.9 and 1.12.2

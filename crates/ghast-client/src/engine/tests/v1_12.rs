@@ -816,6 +816,20 @@ fn shulker_mobs_match_the_oracle_1_12_2() {
     assert!(cases >= 34 && ticks > 1500, "{cases} cases, {ticks} ticks");
 }
 
+/// The 1.12.2 shulker box goldens through the engine: block actions open and close the lids,
+/// the player collides with them and is pushed by them; replaced and removed boxes.
+#[test]
+fn shulker_boxes_match_the_oracle_1_12_2() {
+    let (cases, ticks) = replay_file(
+        &format!(
+            "{}/../../tests/golden/1.12.2/shulker_boxes.jsonl.gz",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+        true,
+    );
+    assert!(cases >= 86 && ticks > 3300, "{cases} cases, {ticks} ticks");
+}
+
 /// The 1.12.2 piston goldens through the engine with entity tracking: mobs, boats and shulkers
 /// next to moving pistons (their pushes and collisions after the player's tick, the moving
 /// blocks last), world-time packets mid-push.

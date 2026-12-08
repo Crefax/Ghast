@@ -31,6 +31,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   the block-action packets it already passes there. Oracle golden
   `tests/golden/1.16.5/shulker_boxes.jsonl.gz` (85 cases, 84 differed before): 0 differences in
   the physics replay and through the engine.
+- 1.12.2 shulker box lids, by the same rules: while a lid is out its block collides as one box
+  (the block entity's stretched cube, in place of the cube) and the moving lid pushes the
+  player. The lids live in `ghast_physics::v1_12::Pistons` (new `Pistons::lids`,
+  `v1_12::ShulkerLid`); the sim feeds them from the block-action packets it already passes
+  there, and the plain tick runs while no lid is out. Oracle golden
+  `tests/golden/1.12.2/shulker_boxes.jsonl.gz` (86 cases): 0 differences in the physics replay
+  and through the engine (its replay is no longer ignored).
 - Opening shulkers move the player on 1.16.5 and 1.12.2: at the end of the shulker's client
   tick the shell's growth moves the player in its new box (`v1_16_5::push_by_opening_shulker`,
   `v1_12::push_by_opening_shulker`, `ghast_entity::v1_16_5::Tracker::client_shulker_opening`).
@@ -82,6 +89,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   read 1). A sprint attack right after such a change no longer counts as full strength.
 - A shulker's own crowding push (1.16.5 and 1.12.2 sims) uses its box from before its tick, as
   in vanilla (its shell grows after the push); it used the grown box while the shell opened.
+- Oracle (1.12.2): the shulker box cases now create the block entities the way a client does
+  from chunk data. Before, the box's block entity was first created by the player's own
+  collision query with a pooled mutable position, which 1.12's chunk keeps as its map key; later
+  lookups missed and made more, closed block entities, so the vectors showed the player sinking
+  through an opening lid (30 of the 86 cases changed; no other golden did).
 - Client README: the 1.12.2 section no longer says recording is unavailable there
   (`Client::record` covers every version since 0.4.6). README features table: the 1.8.9 boats
   that are solid for the walking player (0.5.10) are listed.

@@ -402,8 +402,11 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
   (`tests/golden/1.12.2/entities.jsonl.gz` and a 2 M tick cached fuzz, 0 differences). A
   shulker on its attached block opens and closes its shell from the peek entity data: the
   player collides with the grown box and an opening shell moves it (`shulker_mobs.jsonl.gz`,
-  34 cases through the engine, 0 differences). Not modelled: riding (the bot or the pushing
-  entity), shulker box lids (the closed cube is used; see the `ghast-physics` README), entities
+  34 cases through the engine, 0 differences). Shulker box lids follow the server's block
+  actions as on 1.16.5: while a lid is out its block collides as the stretched box and the
+  moving lid pushes the player; the tick takes the piston path only while some lid is out
+  (`shulker_boxes.jsonl.gz`, 86 cases through the engine, 0 differences). Not modelled: riding
+  (the bot or the pushing entity), entities
   left from before a same-dimension respawn that the server does not resend (vanilla ticks
   those before the player).
 - **1.16.5**: `ghast-physics::v1_16_5` (0 diffs against the 1.16.5 oracle) on the 1.16.5 chunk
