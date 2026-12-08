@@ -93,7 +93,8 @@ fn world_entities(l: &Value) -> (Vec<PickEntity>, Vec<u64>) {
             out.0.push(PickEntity {
                 bb: aabb(&e["bb"]),
                 pick_radius: f32v(&e["pick_radius"]),
-                same_root_vehicle: false,
+                // Only the riding worlds carry it (the player's root vehicle and its passengers).
+                same_root_vehicle: e["same_root"].as_bool().unwrap_or(false),
             });
             out.1.push(e["id"].as_u64().unwrap());
         }

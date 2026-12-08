@@ -29,6 +29,8 @@ import java.util.function.Consumer;
  */
 final class PickDump {
     static final int WORLDS = 16, RAYS = 200;
+    /** Worlds appended after the random ones in which the player rides a vehicle. */
+    static final int RIDING_WORLDS = 4;
     static final int X0 = -6, X1 = 6, Y0 = 59, Y1 = 71, Z0 = -6, Z1 = 6;
 
     private PickDump() {}
@@ -69,7 +71,9 @@ final class PickDump {
                 }
             }
         }
-        for (int w = 0; w < worlds; w++) {
+        for (int w = 0; w < worlds + RIDING_WORLDS; w++) {
+            // The last worlds: the player rides a vehicle of the world (see riding()).
+            boolean riding = w >= worlds;
             Rng rng = new Rng(seed * 1_000_003L + w ^ 0x7069636b73L);
             double density = 0.05 + rng.nextDouble() * 0.45;
             double partialShare = rng.nextDouble();
@@ -92,6 +96,7 @@ final class PickDump {
             }
             world.endArray();
             List<Entity> spawned = spawn(run.world, rng, 1000 + 100 * w);
+            List<Entity> ridden = riding ? riding(run, rng, 1000 + 100 * w + 90) : List.of();
             world.key("entities").beginArray();
             // The world's iteration order. Entities of earlier worlds stay in the chunk lists after
             // ClientWorld.removeEntity (removed, so living ones no longer collide; end crystals do).
@@ -100,6 +105,9 @@ final class PickDump {
                 world.beginObject().field("id", e.getEntityId()).field("class", e.getClass().getSimpleName());
                 world.key("bb").beginArray().f64(b.minX).f64(b.minY).f64(b.minZ).f64(b.maxX).f64(b.maxY).f64(b.maxZ).endArray();
                 world.fieldF32("margin", e.getTargetingMargin()).field("pickable", e.collides() && net.minecraft.entity.predicate.EntityPredicate.EXCEPT_SPECTATOR.apply(e));
+                if (riding) {
+                    world.field("same_root", e.getRootVehicle() == run.player.getRootVehicle());
+                }
                 world.endObject();
             }
             world.endArray();
@@ -138,6 +146,23 @@ final class PickDump {
                 double rr = rng.nextDouble();
                 double reach = rr < 0.4 ? 4.5 : rr < 0.6 ? 5.0 : rr < 0.65 ? (rng.chance(0.5) ? 0.0 : 64.0) : rng.nextDouble() * 12;
 
+                if (riding && rng.chance(0.7)) {
+                    // In the seat; half of the rays aimed at the vehicle or its other passenger.
+                    ridden.get(0).updatePassengerPosition(run.player);
+                    x = run.player.x;
+                    y = run.player.y;
+                    z = run.player.z;
+                    if (rng.chance(0.5)) {
+                        Box tb = ridden.get(rng.nextInt(ridden.size())).getBoundingBox();
+                        double tx = tb.minX - 0.1 + rng.nextDouble() * (tb.maxX - tb.minX + 0.2);
+                        double ty = tb.minY - 0.1 + rng.nextDouble() * (tb.maxY - tb.minY + 0.2);
+                        double tz = tb.minZ - 0.1 + rng.nextDouble() * (tb.maxZ - tb.minZ + 0.2);
+                        double dx = tx - x, dy = ty - (y + run.player.getEyeHeight()), dz = tz - z;
+                        yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                        pitch = (float) Math.toDegrees(-Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+                        headYaw = yaw;
+                    }
+                }
                 run.player.updatePosition(x, y, z);
                 run.player.yaw = yaw;
                 run.player.pitch = pitch;
@@ -173,6 +198,13 @@ final class PickDump {
             for (Entity e : spawned) {
                 run.world.removeEntity(e.getEntityId());
             }
+            if (riding) {
+                run.player.stopRiding();
+                for (Entity e : ridden) {
+                    e.stopRiding();
+                    run.world.removeEntity(e.getEntityId());
+                }
+            }
             for (int x = X0; x <= X1; x++) {
                 for (int y = Y0; y <= Y1; y++) {
                     for (int z = Z0; z <= Z1; z++) {
@@ -182,6 +214,32 @@ final class PickDump {
             }
         }
         client.interactionManager.setGameMode(GameMode.SURVIVAL);
+    }
+
+    /**
+     * A vehicle (a boat, sometimes with a zombie as its second passenger, or a pig) somewhere in the
+     * world, with the player riding it: the vehicle (first) and its other passenger. The pick skips
+     * them unless nothing nearer is hit ({@code getRootVehicle()} equal to the player's).
+     */
+    private static List<Entity> riding(Harness.Run run, Rng rng, int id) throws Exception {
+        World world = run.world;
+        boolean boat = rng.chance(0.6);
+        Entity v = (Entity) Class.forName("net.minecraft.entity." + (boat ? "vehicle.BoatEntity" : "passive.PigEntity"))
+                .getConstructor(World.class).newInstance(world);
+        v.yaw = (float) (rng.nextDouble() * 360);
+        v.updatePosition(X0 + 1 + rng.nextDouble() * (X1 - X0 - 2), Y0 + rng.nextDouble() * (Y1 - Y0 - 3), Z0 + 1 + rng.nextDouble() * (Z1 - Z0 - 2));
+        ((net.minecraft.client.world.ClientWorld) world).addEntity(id, v);
+        List<Entity> out = new ArrayList<>(List.of(v));
+        run.player.startRiding(v, true);
+        if (boat && rng.chance(0.5)) {
+            Entity z = (Entity) Class.forName("net.minecraft.entity.mob.ZombieEntity").getConstructor(World.class).newInstance(world);
+            ((net.minecraft.client.world.ClientWorld) world).addEntity(id + 1, z);
+            z.startRiding(v, true);
+            v.updatePassengerPosition(z);
+            out.add(z);
+        }
+        v.updatePassengerPosition(run.player);
+        return out;
     }
 
     private static List<Entity> spawn(World world, Rng rng, int firstId) throws Exception {

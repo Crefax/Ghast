@@ -301,7 +301,9 @@ fn replay_picks<W>(
                     ents.0.push(PickEntity {
                         bb: aabb(&e["bb"]),
                         pick_radius: f32v(&e["margin"]),
-                        same_root_vehicle: false,
+                        // Only the riding worlds carry it (1.8.9: the player's vehicle; 1.12.2:
+                        // the same root vehicle as the player).
+                        same_root_vehicle: e["same_root"].as_bool().unwrap_or(false),
                     });
                     ents.1.push(e["id"].as_i64().unwrap());
                 }

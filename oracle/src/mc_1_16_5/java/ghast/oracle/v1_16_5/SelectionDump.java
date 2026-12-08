@@ -230,6 +230,8 @@ final class SelectionDump {
     // Raytrace vectors
 
     static final int RAY_WORLDS = 16, RAY_RAYS = 200;
+    /** Ray worlds appended after the random ones in which the player rides a vehicle. */
+    static final int RIDING_WORLDS = 4;
     static final int X0 = -6, X1 = 6, Y0 = 59, Y1 = 71, Z0 = -6, Z1 = 6;
 
     private static boolean excluded(Block b) {
@@ -285,7 +287,9 @@ final class SelectionDump {
         }
         EntityPose[] poses = {EntityPose.STANDING, EntityPose.CROUCHING, EntityPose.SWIMMING, EntityPose.FALL_FLYING,
                 EntityPose.SPIN_ATTACK};
-        for (int w = 0; w < worlds; w++) {
+        for (int w = 0; w < worlds + RIDING_WORLDS; w++) {
+            // The last worlds: the player rides a vehicle of the world (see riding()).
+            boolean riding = w >= worlds;
             Rng rng = new Rng(seed * 1_000_003L + w ^ 0x7261797472616365L);
             double density = 0.05 + rng.nextDouble() * 0.45;
             double partialShare = rng.nextDouble();
@@ -314,12 +318,16 @@ final class SelectionDump {
             used.forEach((k, v) -> world.field(Integer.toString(k), v));
             world.endObject();
             List<Entity> spawned = spawnEntities(run, rng);
+            List<Entity> ridden = riding ? riding(run, rng) : List.of();
             world.key("entities").beginArray();
             for (Entity e : run.world.getOtherEntities(run.player, new Box(-1.0E4, -1.0E4, -1.0E4, 1.0E4, 1.0E4, 1.0E4), e -> true)) {
                 Box b = e.getBoundingBox();
                 world.beginObject().field("id", e.getEntityId()).field("type", Registry.ENTITY_TYPE.getId(e.getType()).toString());
                 world.key("bb").beginArray().f64(b.minX).f64(b.minY).f64(b.minZ).f64(b.maxX).f64(b.maxY).f64(b.maxZ).endArray();
                 world.fieldF32("pick_radius", e.getTargetingMargin()).field("pickable", !e.isSpectator() && e.collides());
+                if (riding) {
+                    world.field("same_root", e.getRootVehicle() == run.player.getRootVehicle());
+                }
                 world.endObject();
             }
             world.endArray();
@@ -386,6 +394,29 @@ final class SelectionDump {
                     run.player.yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
                     run.player.pitch = (float) Math.toDegrees(-Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
                 }
+                if (riding && rng.chance(0.7)) {
+                    // In the seat; half of the rays aimed at the vehicle or its other passenger.
+                    ridden.get(0).updatePassengerPosition(run.player);
+                    run.player.prevX = run.player.getX();
+                    run.player.prevY = run.player.getY();
+                    run.player.prevZ = run.player.getZ();
+                    if (rng.chance(0.5)) {
+                        Box tb = ridden.get(rng.nextInt(ridden.size())).getBoundingBox().expand(0.1);
+                        double tx = tb.minX + rng.nextDouble() * (tb.maxX - tb.minX);
+                        double ty = tb.minY + rng.nextDouble() * (tb.maxY - tb.minY);
+                        double tz = tb.minZ + rng.nextDouble() * (tb.maxZ - tb.minZ);
+                        Vec3d e0 = run.player.getCameraPosVec(1.0F);
+                        double dx = tx - e0.x, dy = ty - e0.y, dz = tz - e0.z;
+                        run.player.yaw = (float) Math.toDegrees(Math.atan2(-dx, dz));
+                        run.player.pitch = (float) Math.toDegrees(-Math.atan2(dy, Math.sqrt(dx * dx + dz * dz)));
+                    }
+                }
+                if (riding) {
+                    // A passenger's view vector reads the head yaw (LivingEntity.getYaw(tickDelta));
+                    // the player's tick sets it to the yaw, as here.
+                    run.player.headYaw = run.player.yaw;
+                    run.player.prevHeadYaw = run.player.yaw;
+                }
                 Harness.client.interactionManager.setGameMode(creative ? GameMode.CREATIVE : GameMode.SURVIVAL);
                 renderer.updateTargetedEntity(1.0F);
                 HitResult target = Harness.client.crosshairTarget;
@@ -415,6 +446,13 @@ final class SelectionDump {
             for (Entity e : spawned) {
                 run.world.removeEntity(e.getEntityId());
             }
+            if (riding) {
+                run.player.stopRiding();
+                for (Entity e : ridden) {
+                    e.stopRiding();
+                    run.world.removeEntity(e.getEntityId());
+                }
+            }
             for (int x = X0; x <= X1; x++) {
                 for (int y = Y0; y <= Y1; y++) {
                     for (int z = Z0; z <= Z1; z++) {
@@ -431,6 +469,32 @@ final class SelectionDump {
         return new EntityType<?>[] {EntityType.ARMOR_STAND, EntityType.PIG, EntityType.CHICKEN, EntityType.ZOMBIE,
                 EntityType.VILLAGER, EntityType.BOAT, EntityType.MINECART, EntityType.END_CRYSTAL, EntityType.ITEM_FRAME,
                 EntityType.SLIME, EntityType.SHULKER, EntityType.ITEM, EntityType.EXPERIENCE_ORB, EntityType.ARROW};
+    }
+
+    /**
+     * A vehicle (a boat, sometimes with a zombie as its second passenger, or a pig) somewhere in the
+     * world, with the player riding it: the vehicle (first) and its other passenger. The pick skips
+     * them unless nothing nearer is hit ({@code getRootVehicle()} equal to the player's).
+     */
+    private static List<Entity> riding(Harness.Run run, Rng rng) {
+        boolean boat = rng.chance(0.6);
+        Entity v = (boat ? EntityType.BOAT : EntityType.PIG).create(run.world);
+        v.setEntityId(1090);
+        v.yaw = (float) (rng.nextDouble() * 360);
+        v.setPosition(X0 + 1 + rng.nextDouble() * (X1 - X0 - 2), Y0 + rng.nextDouble() * (Y1 - Y0 - 3), Z0 + 1 + rng.nextDouble() * (Z1 - Z0 - 2));
+        run.world.addEntity(1090, v);
+        List<Entity> out = new ArrayList<>(List.of(v));
+        run.player.startRiding(v, true);
+        if (boat && rng.chance(0.5)) {
+            Entity z = EntityType.ZOMBIE.create(run.world);
+            z.setEntityId(1091);
+            run.world.addEntity(1091, z);
+            z.startRiding(v, true);
+            v.updatePassengerPosition(z);
+            out.add(z);
+        }
+        v.updatePassengerPosition(run.player);
+        return out;
     }
 
     private static List<Entity> spawnEntities(Harness.Run run, Rng rng) {

@@ -2295,7 +2295,11 @@ iteration order, which the pick follows). A `ray` line: `feet`, `yaw`, `pitch`, 
 
 Hit objects: `type` (`block` / `miss` / `entity`), `location`, and `block`, `face`, `inside` for
 block results or `entity` (id) for entity results. About 45 % of the viewpoints aim at an entity
-(15 % of those stand inside it); 25 % of entities overlap the previous one.
+(15 % of those stand inside it); 25 % of entities overlap the previous one. 1.16.5 appends four
+riding worlds: the player rides a boat (sometimes with a zombie as second passenger) or a pig; their
+entities carry `same_root` (`getRootVehicle()` equal to the player's), 70 % of their rays start
+from the seat (half aimed at the vehicle or its other passenger) and the head yaw is set to the yaw
+(a passenger's view vector reads the head yaw).
 
 Cached sets: `rays --seed 2..6 --worlds 100 --rays 400 --out cache/<v>/rays/…` (200k rays per
 version, ~75 MB each), replayed with `cargo test -p ghast-physics --features oracle-cache --test pick`.
@@ -2871,7 +2875,11 @@ leaves them in the chunk lists, removed — end crystals still collide). A `pick
 `bb`, `eyes`, `look`, `raw` = `Entity.rayTrace(reach, 1.0F)`, `target` = `client.result` after the
 real `GameRenderer.updateTargetedEntity(1.0F)` (game-mode reach 4.5 / 5.0, entities to 3 / 6;
 `miss` with `side: null` = an entity hit beyond 3 blocks outside creative), `targeted_entity`.
-About 45 % of the picks aim at an entity (15 % of those from inside it).
+About 45 % of the picks aim at an entity (15 % of those from inside it). Four riding worlds follow
+the random ones (`RIDING_WORLDS`): the player rides a boat or a pig of the world (1.12.2: a boat
+sometimes also carries a zombie); their entities carry `same_root` (1.8.9: the entity is the
+player's vehicle; 1.12.2: `getRootVehicle()` equal to the player's), and 70 % of their picks start
+from the seat, half of those aimed at the vehicle or its other passenger.
 
 Replayed by `crates/ghast-physics/tests/pick_legacy.rs` (also the older `raytrace.jsonl.gz` of both
 versions and every 1.12.2 `selection_boxes.jsonl.gz` entry); cached seeds 2–4 (100 worlds × 400
