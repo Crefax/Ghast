@@ -74,6 +74,7 @@ public final class Main {
             }
             case "selection" -> Io.write(a.path("--out", golden.resolve("selection_shapes.jsonl.gz")), Main::selection);
             case "items" -> Io.write(a.path("--out", golden.resolve("items.jsonl.gz")), ItemDump::lines);
+            case "item-attacks" -> Io.write(a.path("--out", golden.resolve("item_attacks.jsonl.gz")), ItemAttackDump::lines);
             case "hashed-stacks" -> Io.write(a.path("--out", golden.resolve("hashed_stacks.jsonl.gz")), HashDump::lines);
             case "net-crypto" -> Io.write(a.path("--out", golden.resolve("net_crypto.jsonl.gz")), NetCryptoDump::lines);
             case "chat-signing" -> Io.write(a.path("--out", golden.resolve("chat_signing.jsonl.gz")), ChatSigningDump::lines);
@@ -256,6 +257,7 @@ public final class Main {
         Io.write(dir.resolve("entity_tracking.jsonl.gz"), sink -> EntityTrackDump.lines(1, EntityTrackDump.CASES, EntityTrackDump.TICKS, sink));
         Io.write(dir.resolve("selection_shapes.jsonl.gz"), Main::selection);
         Io.write(dir.resolve("items.jsonl.gz"), ItemDump::lines);
+        Io.write(dir.resolve("item_attacks.jsonl.gz"), ItemAttackDump::lines);
         Io.write(dir.resolve("hashed_stacks.jsonl.gz"), HashDump::lines);
         Io.write(dir.resolve("net_crypto.jsonl.gz"), NetCryptoDump::lines);
         Io.write(dir.resolve("chat_signing.jsonl.gz"), ChatSigningDump::lines);
