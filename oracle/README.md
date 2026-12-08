@@ -737,9 +737,10 @@ for s in 81 82 83 84 85; do MC=1.16.5 oracle/run.sh fuzz --boats true --seed $s 
 
 Appended after the fuzz cases (`RideBlocks`, same schema): `boats.jsonl.gz` gets 8 boat cases
 (cobwebs on land, above water and in a fall; sweet berry bushes; a drop onto beds; bubble columns
-under a water roof, at the surface and in a drop) and `mounts.jsonl.gz` 9 mount cases (a horse in
-cobwebs, sweet berry bushes, up a vine and a ladder wall, falling into twisting vines, in upward
-and downward bubble columns, dropped onto beds; a steered pig through bushes and cobwebs).
+under a water roof, at the surface and in a drop) and `mounts.jsonl.gz` 11 mount cases (a horse in
+cobwebs, sweet berry bushes, against a vine and a ladder wall, falling into twisting vines, in
+upward and downward bubble columns and deep in a downward one, dropped onto beds; a steered pig
+through bushes and cobwebs and up a vine and ladder wall: horses never climb, pigs do).
 
 **`minecarts`** (8 cases + 100 fuzz, `minecarts.jsonl.gz`, `MC=1.16.5 oracle/run.sh minecarts`): the
 player sits in a minecart (entity 100, spawned at setup) that it boards in the first tick (the same
@@ -1343,7 +1344,10 @@ client sends references to the client's own copy of the same data pack, which gi
   `EntityType.create(level, EntitySpawnReason.LOAD)` (what the add-entity handler does). Every
   `entity_size` line carries `poses`: per `Pose` the instance's width, height, eye height and
   `fixed` after `setPose(pose)` (the cached dimensions the client refreshes on a pose update; some
-  types look at their own pose, e.g. the digging warden). The `default` line adds `living`
+  types look at their own pose, e.g. the digging warden), and (last key, since 2026-12-08)
+  `attachments`: per `Pose` the riding attachment points of `getDimensions(pose).attachments()` at
+  yRot 0 as `[decimal, hex]` doubles, `{"passenger": [[x, y, z], ...], "vehicle": [x, y, z]}` (the
+  `PASSENGER` list `positionRider` reads by passenger index, and `VEHICLE[0]`). The `default` line adds `living`
   (`instanceof LivingEntity`), `interpolation` (steps of the instance's `InterpolationHandler`,
   `-1` = none: position packets snap the entity; `0` = displays), `pickable` (`isPickable()` of the
   fresh instance), and for mobs `mob`, `max_head_y_rot` and `body_control` (the simple class name of

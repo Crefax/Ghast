@@ -76,6 +76,19 @@ final class RideBlocks {
         Mounts.Setup m = Mounts.mount(pig, "pig", 0.5, 64, 0.5, 0.0F);
         m.hand = "carrot_on_a_stick";
         l.add(pig);
+        // Horses never climb (HorseBaseEntity.isClimbing); a steered pig does.
+        Scenario vines = flat("pig_vine_wall").desc("a steered pig walks into a wall of vines: it climbs; a ladder column beside it")
+                .fill(-4, 64, 8, 4, 72, 8, s("stone"), 0).fill(-4, 64, 7, 0, 72, 7, s("vine[south=true]"), 0)
+                .fill(1, 64, 7, 4, 72, 7, s("ladder[facing=north]"), 0)
+                .spawn(0.5, 65, 0.5, 0, 0).run(3, 0).run(60, 0).run(20, 0, 60, 0).run(20, 0, -30, 0);
+        m = Mounts.mount(vines, "pig", 0.5, 64, 0.5, 0.0F);
+        m.hand = "carrot_on_a_stick";
+        l.add(vines);
+        Scenario deep = new Scenario("horse_bubble_down_deep").fill(-24, 63, -24, 24, 63, 24, s("stone"), 0)
+                .fill(-6, 53, -6, 6, 53, 6, s("stone"), 0).fill(-6, 54, -6, 6, 63, 6, s("water"), 0)
+                .fill(-2, 54, -2, 2, 63, 2, s("bubble_column[drag=true]"), 0)
+                .desc("a horse in the middle of a deep downward bubble column: pulled down below the top, then ridden out");
+        l.add(scene(deep.spawn(0.5, 60, 0.5, 0, 0).run(30, 0).run(40, FORWARD | JUMP), 58));
         return l;
     }
 
