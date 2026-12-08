@@ -322,7 +322,12 @@ fn run<S: Sim>(
         position: ChatPosition::Chat,
         sender: None,
     };
-    let t0 = Instant::now();
+    // The clock steps by 50 ms from a start instant: the nanosecond carry of the addition runs
+    // exactly once per 20 ticks whatever the start's sub-second part (`t0 + 50 ms * i` carried
+    // on 0 to 20 of every 20 ticks depending on it: up to 3 instructions per tick of noise
+    // between runs). The engine sees the same instants.
+    let mut now = Instant::now();
+    let step = Duration::from_millis(50);
     let mut b = Walker {
         active: std::env::var_os("GHAST_BENCH_ACTIVE").is_some(),
     };
@@ -331,7 +336,6 @@ fn run<S: Sim>(
     let digest = std::env::var_os("GHAST_BENCH_DIGEST").is_some();
     let mut h = std::collections::hash_map::DefaultHasher::new();
     for i in 0..ticks {
-        let now = t0 + Duration::from_millis(50 * i);
         e.note_inbound(now);
         e.handle(Inbound::KeepAlive(i as i64));
         e.handle(Inbound::Velocity {
@@ -362,6 +366,7 @@ fn run<S: Sim>(
             i.hash(&mut h);
         }
         e.outbound().clear();
+        now += step;
     }
     if digest {
         use std::hash::Hasher;
