@@ -8,6 +8,28 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- `TickContext::mount_jump` (and `common::MountJump`, re-exported as `ghast::MountJump`): while
+  riding a living mount, on every version, the jump bar the jump key charged, the client's jump
+  counter (negative for the 10 ticks after a release) and on 26.x a camel's or nautilus's dash
+  cooldown; `None` on foot, in a boat or a minecart. It reads the state the client already
+  keeps: nothing new runs on a tick. The engine replays of the mount goldens on 1.8.9, 1.12.2,
+  1.16.5 and 26.x check that every riding jump sent carries the bar it reports (1.8.9 86
+  releases, 1.12.2 272, 1.16.5 50, 26.x horses 189, camels 7, nautili 13). `ghast-ext`'s
+  `ride_jump` still returns its estimate from the ticks held (on a pig the bar stays 0 while the
+  helper reports what it held) and its docs point at the getter.
+- The mdBook guide's Rust code blocks and the repository README's are compiled by
+  `cargo test --doc -p ghast` (doctest-only items in the facade crate; the files lie outside its
+  package, so nothing changes for a published build). The guide's three blocks are `rust,no_run`
+  with hidden setup lines instead of `rust,ignore`; all three already matched the API.
+
+### Fixed
+
+- Client README: the 1.12.2 section no longer says recording is unavailable there
+  (`Client::record` covers every version since 0.4.6). README features table: the 1.8.9 boats
+  that are solid for the walking player (0.5.10) are listed.
+
 ## 0.5.10 — 2026-12-08
 
 ### Added
