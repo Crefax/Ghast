@@ -258,6 +258,8 @@ pub(crate) struct Motion {
     face: u8,
     peek: i8,
     open: f32,
+    /// Shulkers: `prevOpenProgress` (the opening before the last tick).
+    prev_open: f32,
     /// Living: the last health the server sent is not above 0 (`isAlive` is false).
     pub(crate) dead: bool,
     /// `isOnGround` of the client copy: set by the server's move packets and by moves the
@@ -490,6 +492,7 @@ impl Client16 {
             face: 0,
             peek: 0,
             open: 0.0,
+            prev_open: 0.0,
             dead: false,
             on_ground: false,
             name,
@@ -827,6 +830,13 @@ impl Motion {
         }
     }
 
+    /// Shulkers on an attached block: the attached face and the opening after and before the
+    /// last client tick.
+    pub(crate) fn shulker_opening(&self) -> Option<(u8, f32, f32)> {
+        self.attached
+            .map(|_| (self.face, self.open, self.prev_open))
+    }
+
     /// `ShulkerEntity.tick` on the client: the lid opens or closes 0.05 a tick towards the
     /// peek amount; on an attached block the shulker sits on it (`resetPosition`) and its box
     /// is the block's cube stretched away from the attached face by the lid's opening.
@@ -834,6 +844,7 @@ impl Motion {
     #[inline(never)]
     fn tick_shulker(&mut self) {
         let g = f32::from(self.peek) * 0.01;
+        self.prev_open = self.open;
         // MathHelper.clamp(float): below the minimum gives the minimum, then the maximum.
         let clamp = |v: f32, lo: f32, hi: f32| {
             if v < lo {

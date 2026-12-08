@@ -1651,6 +1651,48 @@ pub fn tick_player_among_pistons<W: BlockView<State = BlockState>>(
     tick_with_moving(p, x, around, input, &view, &shapes, out);
 }
 
+/// The push of a shulker whose shell opens, at the end of its client tick
+/// (`ShulkerEntity.tick`): when the opening grew (`open` after the tick, `prev_open` before it,
+/// both `openProgress`) and the player (not a spectator) is in the shulker's new box `bb`, the
+/// player moves away from the attached `face` (a direction id) by the growth
+/// (`Entity.move(SHULKER, ..)`: collisions, no sneak edge guard), its collisions against
+/// `around`'s entity boxes and `pistons`' moving blocks and lids. Call it in the client's entity
+/// tick order, after the shulker's own push ([`push_by`](super::push_by)). Returns whether it
+/// moved the player.
+#[allow(clippy::too_many_arguments)]
+pub fn push_by_opening_shulker<W: BlockView<State = BlockState>>(
+    p: &mut PlayerState,
+    x: &mut PlayerExt,
+    around: &Surroundings<'_>,
+    world: &W,
+    pistons: &Pistons,
+    bb: &Aabb,
+    face: Facing,
+    open: f32,
+    prev_open: f32,
+) -> bool {
+    let peek = |f: f32| 0.5 - f64::from(crate::math::sin((0.5 + f) * std::f32::consts::PI)) * 0.5;
+    let h = peek(open) - peek(prev_open);
+    #[allow(clippy::neg_cmp_op_on_partial_ord)]
+    if !(h > 0.0) || p.spectator || p.no_clip || !p.bb.intersects(bb) {
+        return false;
+    }
+    let o = offset(opposite(face));
+    let d = [
+        h * f64::from(o[0]),
+        h * f64::from(o[1]),
+        h * f64::from(o[2]),
+    ];
+    let shapes = MovingShapes::of(pistons, None);
+    let cx = PlayerStepCtx {
+        x,
+        around,
+        shapes: &shapes,
+    };
+    piston_move(p, cx, &Distinct(world), d);
+    true
+}
+
 impl Pistons {
     /// The block-entity half of a client tick (`ClientWorld.tickEntities` ends with the block
     /// entities): every moving block advances and pushes the player, whose piston moves collide

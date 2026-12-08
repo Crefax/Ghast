@@ -365,6 +365,15 @@ impl Tracker {
         self.client.as_ref()?.motion.get(&id).map(|m| m.bb)
     }
 
+    /// A shulker sitting on its attached block, as the client view animates it: its attached
+    /// face (`Direction` id) and its `openProgress` after and before its last client tick (an
+    /// opening shell moves what is in its box by the growth). `None` for other entities and
+    /// without the client view.
+    #[must_use]
+    pub fn client_shulker_opening(&self, id: i32) -> Option<(u8, f32, f32)> {
+        self.client.as_ref()?.motion.get(&id)?.shulker_opening()
+    }
+
     /// `isAlive` as far as the client view knows it: `false` once the last health the server
     /// sent a living entity is not above 0 (`true` without the client view).
     #[must_use]

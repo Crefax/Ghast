@@ -143,3 +143,10 @@ fn pistons_1_16_5() {
 fn shulker_boxes_1_16_5() {
     check("shulker_boxes.jsonl.gz");
 }
+
+/// Shulker mobs that open and close (peek 30 / 100 / 0, attached to each face): the player
+/// collides with the open shell and is moved by the opening one.
+#[test]
+fn shulker_mobs_1_16_5() {
+    check("shulker_mobs.jsonl.gz");
+}

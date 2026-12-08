@@ -179,6 +179,9 @@ final class Pistons {
     // ---- packets ----------------------------------------------------------------------------------
 
     static boolean apply(Harness.Run run, Scenario.Event e) {
+        if (ShulkerBoxes.apply(run, e)) {
+            return true;
+        }
         if (e instanceof BlockAction a) {
             PacketByteBuf b = Harness.buf();
             b.writeBlockPos(new BlockPos(a.x(), a.y(), a.z()));
@@ -482,6 +485,9 @@ final class Pistons {
     }
 
     static boolean event(Json j, Scenario.Event e) {
+        if (e instanceof Scenario.VersionEvent ve && ShulkerBoxes.event(j, ve)) {
+            return true;
+        }
         if (e instanceof BlockAction a) {
             j.field("type", "block_action");
             j.key("pos").beginArray().value(a.x()).value(a.y()).value(a.z()).endArray();
@@ -510,7 +516,7 @@ final class Pistons {
                 com.google.gson.JsonArray p = ev.getAsJsonArray("pos");
                 yield new BlockChange(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt(), ev.get("raw").getAsInt());
             }
-            default -> null;
+            default -> ShulkerBoxes.read(ev);
         };
     }
 

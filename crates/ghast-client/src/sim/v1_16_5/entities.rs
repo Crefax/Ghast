@@ -178,11 +178,20 @@ impl Sim16 {
             }
             return;
         }
-        if self.around.after.is_empty() {
+        if self.around.after.is_empty() && self.around.opens.is_empty() {
             return;
         }
         let p = &mut self.player;
+        let opens = Opens {
+            list: &self.around.opens,
+            before: false,
+            boxes: &self.around.boxes,
+        };
+        let mut k = 0;
         for (rank, pusher) in &self.around.after {
+            if !opens.list.is_empty() {
+                k = opens.run(k, Some(*rank), p, &mut self.ext, &self.world, &self.pistons);
+            }
             let push = ghast_physics::v1_16_5::push_by_with(p, self.filed_pos, &self.world, pusher);
             if let Some(v) = push
                 && !self.mounts.seen.is_empty()
@@ -191,7 +200,11 @@ impl Sim16 {
                 watched_mount_pushed(&mut self.mounts, t, *rank, v);
             }
         }
+        if !opens.list.is_empty() {
+            opens.run(k, None, p, &mut self.ext, &self.world, &self.pistons);
+        }
         self.around.after.clear();
+        self.around.opens.clear();
         if !self.around.empty_boats_after.is_empty() {
             let a = &mut self.around;
             for pusher in std::mem::take(&mut a.empty_boats_after) {
@@ -219,9 +232,10 @@ impl Sim16 {
         a.after.clear();
         a.before.clear();
         a.riders.clear();
-        if !a.boat_pushes.is_empty() || !a.empty_boats_after.is_empty() {
+        if !a.boat_pushes.is_empty() || !a.empty_boats_after.is_empty() || !a.opens.is_empty() {
             a.boat_pushes.clear();
             a.empty_boats_after.clear();
+            a.opens.clear();
         }
         let Some(t) = self.entities.as_mut() else {
             return;
@@ -257,12 +271,16 @@ impl Sim16 {
         }
         // The colliders that tick after the player: their boxes before their tick.
         let mut any = false;
+        let mut shulker_seen = false;
         for e in t.iter() {
             let bits = entity_bits(e);
             if bits == 0 {
                 continue;
             }
             any = true;
+            if bits & COLLIDES != 0 && !shulker_seen {
+                shulker_seen = t.client_shulker_opening(e.id()).is_some();
+            }
             if bits & (PUSH_LIVING | PUSH_BOAT) != 0
                 && e.vehicle().is_some()
                 && let (Some(q), Some(b)) = view(t, parked, e.id())
@@ -283,9 +301,11 @@ impl Sim16 {
             }
         }
         t.self_filed(self.filed_pos);
-        // A shulker a piston moved pushes from there (its tick pushes before it sits back).
+        // A shulker pushes from where its tick began (its tick pushes before it sits back on
+        // its block with the box of its new opening): a piston may have moved it, its shell
+        // may open.
         let mut shulkers: Vec<(i32, [f64; 3], [f64; 6])> = Vec::new();
-        if std::mem::take(&mut self.piston_moved_shulker) {
+        if std::mem::take(&mut self.piston_moved_shulker) || shulker_seen {
             for e in t.iter() {
                 if type_name(e) == Some("shulker")
                     && let (Some(p), Some(b)) = view(t, parked, e.id())
@@ -344,6 +364,21 @@ impl Sim16 {
             {
                 a.boxes.push(aabb(b));
             }
+            // An opening shulker shell moves what is in its new box (`ShulkerEntity.tick`).
+            if self.entity_push
+                && bits & COLLIDES != 0
+                && let Some((face, open, prev)) = t.client_shulker_opening(id)
+                && open > prev
+                && near(
+                    &b,
+                    if before { &p.bb } else { &at },
+                    if before { [0.25; 3] } else { m },
+                )
+                && t.client_ticks(e, loaded)
+            {
+                let rank = t.client_tick_rank(id).unwrap_or(u32::MAX).saturating_mul(4);
+                a.opens.push((rank, before, aabb(b), face, open, prev));
+            }
             if !self.entity_push || bits & (PUSH_LIVING | PUSH_BOAT) == 0 {
                 continue;
             }
@@ -394,14 +429,34 @@ impl Sim16 {
         }
         a.before.sort_by_key(|x| x.0);
         a.after.sort_by_key(|x| x.0);
+        if !a.opens.is_empty() {
+            a.opens.sort_by_key(|x| x.0);
+        }
         let p = &mut self.player;
+        let mut k = 0;
         for (rank, pusher) in &a.before {
+            if !a.opens.is_empty() {
+                let o = Opens {
+                    list: &a.opens,
+                    before: true,
+                    boxes: &a.boxes,
+                };
+                k = o.run(k, Some(*rank), p, &mut self.ext, &self.world, &self.pistons);
+            }
             let push = ghast_physics::v1_16_5::push_by_with(p, self.filed_pos, &self.world, pusher);
             if let Some(v) = push
                 && !self.mounts.seen.is_empty()
             {
                 watched_mount_pushed(&mut self.mounts, t, *rank, v);
             }
+        }
+        if !a.opens.is_empty() {
+            let o = Opens {
+                list: &a.opens,
+                before: true,
+                boxes: &a.boxes,
+            };
+            o.run(k, None, p, &mut self.ext, &self.world, &self.pistons);
         }
     }
 
@@ -473,5 +528,41 @@ impl Sim16 {
         }
         self.update_slow();
         Ok(())
+    }
+}
+
+/// The opening shulkers of one side of the player's tick ([`Around16::opens`]).
+struct Opens<'a> {
+    list: &'a [ShulkerOpen],
+    before: bool,
+    boxes: &'a [ghast_physics::math::Aabb],
+}
+
+impl Opens<'_> {
+    /// Moves the player by the opening shulkers from index `k` on whose tick rank is below
+    /// `upto` (`None`: all); returns the next index.
+    #[cold]
+    #[inline(never)]
+    fn run<W: ghast_physics::BlockView<State = ghast_physics::v1_16_5::BlockState>>(
+        &self,
+        mut k: usize,
+        upto: Option<u32>,
+        p: &mut ghast_physics::v1_16_5::PlayerState,
+        ext: &mut ghast_physics::v1_16_5::PlayerExt,
+        world: &W,
+        pistons: &ghast_physics::v1_16_5::Pistons,
+    ) -> usize {
+        while k < self.list.len() && upto.is_none_or(|r| self.list[k].0 < r) {
+            let o = &self.list[k];
+            k += 1;
+            if o.1 != self.before {
+                continue;
+            }
+            let around = ghast_physics::v1_16_5::Surroundings::new().with_entities(self.boxes);
+            ghast_physics::v1_16_5::push_by_opening_shulker(
+                p, ext, &around, world, pistons, &o.2, o.3, o.4, o.5,
+            );
+        }
+        k
     }
 }

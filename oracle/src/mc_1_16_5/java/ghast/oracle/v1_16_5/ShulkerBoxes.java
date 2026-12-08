@@ -38,6 +38,116 @@ final class ShulkerBoxes {
     private static final String[] FACING = {"down", "up", "north", "south", "west", "east"};
     private static final int[][] OFFSET = Pistons.OFFSET;
 
+    // ---- shulker mobs ----------------------------------------------------------------------------
+
+    /**
+     * Entity data of a shulker mob (a server's tracker update): its attached face (a direction id,
+     * -1: not sent) and its peek amount (-1: not sent).
+     */
+    record ShulkerData(int id, int face, int peek) implements Scenario.VersionEvent {}
+
+    @SuppressWarnings("unchecked")
+    static boolean apply(Harness.Run run, Scenario.Event e) {
+        if (!(e instanceof ShulkerData d)) {
+            return false;
+        }
+        java.util.List<net.minecraft.entity.data.DataTracker.Entry<?>> entries = new ArrayList<>();
+        if (d.face() >= 0) {
+            var t = (net.minecraft.entity.data.TrackedData<net.minecraft.util.math.Direction>) Reflect.get(
+                    net.minecraft.entity.mob.ShulkerEntity.class, null, "ATTACHED_FACE");
+            entries.add(new net.minecraft.entity.data.DataTracker.Entry<>(t, net.minecraft.util.math.Direction.byId(d.face())));
+        }
+        if (d.peek() >= 0) {
+            var t = (net.minecraft.entity.data.TrackedData<Byte>) Reflect.get(
+                    net.minecraft.entity.mob.ShulkerEntity.class, null, "PEEK_AMOUNT");
+            entries.add(new net.minecraft.entity.data.DataTracker.Entry<>(t, (byte) d.peek()));
+        }
+        net.minecraft.network.PacketByteBuf b = Harness.buf();
+        b.writeVarInt(d.id());
+        try {
+            net.minecraft.entity.data.DataTracker.entriesToPacket(entries, b);
+        } catch (java.io.IOException ex) {
+            throw new IllegalStateException(ex);
+        }
+        Harness.net.onEntityTrackerUpdate(Harness.read(new net.minecraft.network.packet.s2c.play.EntityTrackerUpdateS2CPacket(), b));
+        return true;
+    }
+
+    static boolean event(Json j, Scenario.VersionEvent e) {
+        if (!(e instanceof ShulkerData d)) {
+            return false;
+        }
+        j.field("type", "shulker_data").field("id", d.id()).field("face", d.face()).field("peek", d.peek());
+        return true;
+    }
+
+    static Scenario.Event read(com.google.gson.JsonObject ev) {
+        if (!ev.get("type").getAsString().equals("shulker_data")) {
+            return null;
+        }
+        return new ShulkerData(ev.get("id").getAsInt(), ev.get("face").getAsInt(), ev.get("peek").getAsInt());
+    }
+
+    /**
+     * Shulker mobs that open (peek 30, 100, then 0) attached to each face, with the player in the
+     * way of the opening shell, beside it, on it and walking into it (golden {@code shulker_mobs.jsonl.gz}).
+     * The client's shulker tick moves its opening 0.05 a tick towards the peek, its box grows from the
+     * attached face, and an opening shell moves the entities in its new box by the growth
+     * ({@code Entity.move(SHULKER, ..)}); the player's own move collides with the open box.
+     */
+    static List<Scenario> mobs() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        String[] kn = {"idle", "jump", "walk", "sneak"};
+        for (int face = 0; face < 6; face++) {
+            int open = face ^ 1;
+            int[] o = OFFSET[open];
+            for (int k = 0; k < kn.length; k++) {
+                int keys = new int[] {0, JUMP, FORWARD, SNEAK | FORWARD}[k];
+                // The shulker one block up for a face-up (ceiling) one, so it opens down onto the player.
+                double sx = 0.5, sy = open == DOWN ? 66 : 64, sz = 0.5;
+                // The player in the opening's way (or on top for a face-down one).
+                double px = 0.5 + o[0] * 1.0, pz = 0.5 + o[2] * 1.0, py = open == UP ? 65 : 64;
+                float yaw = open >= NORTH ? yawTowards(open ^ 1) : 0;
+                Scenario sc = new Scenario("shulker_mob_face_" + FACING[face] + "_" + kn[k]).fill(-8, 63, -8, 8, 63, 8, States.id("stone"), 0);
+                Ents.setup(sc).entities.add(new Ents.Spawn(100, "shulker", sx, sy, sz, 0.0F, 0));
+                sc.desc("a shulker attached to its " + FACING[face] + " face opens (peek 30, 100, then 0) with the player in the way ("
+                        + kn[k] + ")").spawn(px, py, pz, yaw, 0).run(3, 0).run(45, keys, yaw, 0);
+                addEvent(sc, 1, new ShulkerData(100, face, -1));
+                addEvent(sc, 4, new ShulkerData(100, -1, 30));
+                addEvent(sc, 15, new ShulkerData(100, -1, 100));
+                addEvent(sc, 32, new ShulkerData(100, -1, 0));
+                l.add(sc);
+            }
+        }
+        // Already open: walk / jump into it and sneak along its top; peek values on the edge of a step.
+        for (int peek : new int[] {0, 30, 100}) {
+            for (int[] v : new int[][] {{FORWARD, 0}, {FORWARD | JUMP, 1}, {FORWARD | SNEAK, 2}}) {
+                String[] names = {"walk", "jump", "sneak"};
+                Scenario sc = new Scenario("shulker_mob_open_" + peek + "_" + names[v[1]]).fill(-8, 63, -8, 8, 63, 8, States.id("stone"), 0);
+                Ents.setup(sc).entities.add(new Ents.Spawn(100, "shulker", 0.5, 64, 2.5, 0.0F, 0));
+                Ents.setup(sc).entities.add(new Ents.Spawn(101, "shulker", 2.5, 64, 4.5, 0.0F, 0));
+                sc.desc("walk into two open shulkers (peek " + peek + ", one opening north): " + names[v[1]])
+                        .spawn(0.5, 64, 0.5, 0, 0).run(30, 0).run(30, v[0], 0, 0).run(20, v[0], -60, 0);
+                addEvent(sc, 1, new ShulkerData(101, SOUTH, -1));
+                addEvent(sc, 2, new ShulkerData(100, -1, peek));
+                addEvent(sc, 2, new ShulkerData(101, -1, peek));
+                l.add(sc);
+            }
+        }
+        // Standing on a shulker that opens and closes (the player rides up and falls back).
+        Scenario sc = new Scenario("shulker_mob_stand_on").fill(-8, 63, -8, 8, 63, 8, States.id("stone"), 0);
+        Ents.setup(sc).entities.add(new Ents.Spawn(100, "shulker", 0.5, 64, 0.5, 0.0F, 0));
+        sc.desc("the player stands on a shulker that opens fully, half closes, reopens and closes")
+                .spawn(0.5, 65, 0.5, 0, 0).run(70, 0);
+        addEvent(sc, 3, new ShulkerData(100, -1, 100));
+        addEvent(sc, 30, new ShulkerData(100, -1, 50));
+        addEvent(sc, 36, new ShulkerData(100, -1, 100));
+        addEvent(sc, 50, new ShulkerData(100, -1, 0));
+        l.add(sc);
+        return l;
+    }
+
     /** The tick record's {@code lids} (inside the {@code pistons} object). */
     static void record(Json j, Harness.Run run) {
         j.key("lids").beginArray();

@@ -224,6 +224,17 @@ fn event_packets(ev: &Value) -> Vec<RawPacket> {
                 .bool(ev["on_ground"].as_bool().unwrap())
                 .raw(cb::id::ENTITY_TELEPORT),
         ],
+        "shulker_data" => {
+            // The shulker's attached face (index 15, a direction) and peek (index 17, a byte).
+            let mut m = Body::default().varint(id("id"));
+            if id("face") >= 0 {
+                m = m.i8(15).varint(11).varint(id("face"));
+            }
+            if id("peek") >= 0 {
+                m = m.i8(17).varint(0).i8(id("peek") as i8);
+            }
+            vec![m.i8(-1).raw(cb::id::ENTITY_METADATA)]
+        }
         "entity_rel" => {
             let d = &ev["delta"];
             vec![
@@ -632,6 +643,7 @@ fn driven(ev: &Value) -> bool {
                 | "block_action"
                 | "block_change"
                 | "world_time"
+                | "shulker_data"
         )
     )
 }
@@ -1398,6 +1410,16 @@ fn shulker_boxes_match_the_oracle_1_16_5() {
         .join("../../tests/golden/1.16.5/shulker_boxes.jsonl.gz");
     let (cases, ticks, _) = replay_file(&path, true);
     assert!(cases >= 85 && ticks > 3300, "{cases} cases, {ticks} ticks");
+}
+
+/// The 1.16.5 shulker mob goldens through the engine: shulkers attached to every face open
+/// (peek entity data); the player collides with the open shell and is moved by the opening one.
+#[test]
+fn shulker_mobs_match_the_oracle_1_16_5() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/golden/1.16.5/shulker_mobs.jsonl.gz");
+    let (cases, ticks, _) = replay_file(&path, true);
+    assert!(cases >= 34 && ticks > 1500, "{cases} cases, {ticks} ticks");
 }
 
 /// The cached piston fuzz (`oracle/cache/1.16.5/fuzz-pistons/`, git-ignored) with entity

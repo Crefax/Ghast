@@ -412,6 +412,10 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
     // Other entities' piston state carried between ticks: on the ground, budget, multiplier.
     let mut piston_carry: std::collections::HashMap<i64, (bool, v1_16_5::PistonCarry)> =
         std::collections::HashMap::new();
+    // Shulkers' client state: attached face, peek, `openProgress` after and before its tick.
+    let mut shulkers: std::collections::HashMap<i64, (u8, u8, f32, f32)> =
+        std::collections::HashMap::new();
+    let mut scratch_ext = v1_16_5::PlayerExt::new();
     if let Some(x) = case.header["setup"].get("ext") {
         for t in x["teams"].as_array().unwrap() {
             teams.apply(t);
@@ -822,6 +826,19 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                         world.set_raw(x, y, z, new.id());
                         pistons.block_changed([x, y, z], old, new);
                     }
+                    // A shulker's face and peek (its boxes are in the tick records; its opening
+                    // push needs the progress).
+                    "shulker_data" => {
+                        let s = shulkers
+                            .entry(e["id"].as_i64().unwrap())
+                            .or_insert((0, 0, 0.0, 0.0));
+                        if e["face"].as_i64().unwrap() >= 0 {
+                            s.0 = e["face"].as_i64().unwrap() as u8;
+                        }
+                        if e["peek"].as_i64().unwrap() >= 0 {
+                            s.1 = e["peek"].as_i64().unwrap() as u8;
+                        }
+                    }
                     other => panic!("unknown event {other}"),
                 }
             }
@@ -894,6 +911,8 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
         let mut after_ids: Vec<i64> = Vec::new();
         // The ones after the player in tick order: a pusher (index into `after`) or a rocket.
         let mut after_order: Vec<Option<usize>> = Vec::new();
+        // Opening shulkers after the player: (place in `after_order`, box, face, open, before).
+        let mut after_shulkers: Vec<(usize, ghast_physics::math::Aabb, u8, f32, f32)> = Vec::new();
         if let Some(ents) = rec.get("entities").and_then(Value::as_array) {
             let mut before_player = true;
             // Passengers of the boat tick right after it (`tickPassenger`): they push the player
@@ -975,6 +994,35 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                         after_order.push(Some(after.len()));
                         after.push(pusher);
                         after_ids.push(id);
+                    }
+                }
+                // The end of a shulker's tick: its opening moves towards the peek and an
+                // opening shell moves the player in its new box.
+                if name == "shulker" && b(&e["ticks"]) {
+                    let s = shulkers.entry(id).or_insert((0, 0, 0.0, 0.0));
+                    let g = f32::from(s.1) * 0.01;
+                    s.3 = s.2;
+                    if s.2 > g {
+                        s.2 = (s.2 - 0.05).max(g).min(1.0);
+                    } else if s.2 < g {
+                        s.2 = (s.2 + 0.05).max(0.0).min(g);
+                    }
+                    let item = (after_order.len(), aabb_of(&e["post"]), s.0, s.2, s.3);
+                    if before_player {
+                        let x = ext.as_mut().unwrap_or(&mut scratch_ext);
+                        v1_16_5::push_by_opening_shulker(
+                            &mut p,
+                            x,
+                            &v1_16_5::Surroundings::new(),
+                            &world,
+                            &pistons,
+                            &item.1,
+                            item.2,
+                            item.3,
+                            item.4,
+                        );
+                    } else {
+                        after_shulkers.push(item);
                     }
                 }
                 // The boat's passengers tick right after it (`tickPassenger`).
@@ -1178,7 +1226,22 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
             use_key.held += 1;
         }
         filed = p.pos;
-        for k in &after_order {
+        let shulker_pushes = |at: usize,
+                              p: &mut v1_16_5::PlayerState,
+                              x: &mut v1_16_5::PlayerExt,
+                              pistons: &v1_16_5::Pistons| {
+            for s in after_shulkers.iter().filter(|s| s.0 == at) {
+                let around = v1_16_5::Surroundings::new().with_entities(&colliders);
+                v1_16_5::push_by_opening_shulker(
+                    p, x, &around, &world, pistons, &s.1, s.2, s.3, s.4,
+                );
+            }
+        };
+        for (at, k) in after_order.iter().enumerate() {
+            {
+                let x = ext.as_mut().unwrap_or(&mut scratch_ext);
+                shulker_pushes(at, &mut p, x, &pistons);
+            }
             match k {
                 Some(k) => {
                     let push = v1_16_5::push_by_with(&mut p, filed, &world, &after[*k]);
@@ -1194,6 +1257,10 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                     v1_16_5::rocket_boost(&mut p, x, yaw, pitch);
                 }
             }
+        }
+        {
+            let x = ext.as_mut().unwrap_or(&mut scratch_ext);
+            shulker_pushes(after_order.len(), &mut p, x, &pistons);
         }
         // The moving blocks tick after every entity and push the other entities too; the
         // player's piston moves collide with the solid entities as they are then.

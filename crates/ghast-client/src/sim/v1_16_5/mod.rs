@@ -531,7 +531,14 @@ struct Around16 {
     /// The empty boats whose last tick pushed the player: their position and the velocity
     /// they took (read when the player boards one before its next tick).
     boat_pushes: Vec<([f64; 3], [f64; 2])>,
+    /// Shulkers whose shell opened this tick near the player: (tick rank, ticks before the
+    /// player, box after its tick, attached face, opening after and before its tick). Each
+    /// moves the player at the end of its tick (after its own push).
+    opens: Vec<ShulkerOpen>,
 }
+
+/// One opening shulker of [`Around16::opens`].
+type ShulkerOpen = (u32, bool, ghast_physics::math::Aabb, u8, f32, f32);
 
 /// Per entity type: the player collides with it.
 const COLLIDES: u8 = 1;
