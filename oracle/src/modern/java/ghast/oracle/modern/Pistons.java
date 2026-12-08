@@ -75,6 +75,8 @@ final class Pistons {
         Driver driver;
         /** Moving pistons the server's chunk data carries (header key {@code chunk_moving} when not empty). */
         final List<ChunkMoving> chunkMoving = new ArrayList<>();
+        /** Shulker box case ({@link ShulkerBoxes}): tick records also hold the lids (header key {@code lids}). */
+        boolean lids;
     }
 
     /**
@@ -156,6 +158,9 @@ final class Pistons {
     // ---- packets ----------------------------------------------------------------------------------
 
     static boolean apply(Harness.Run run, Scenario.VersionEvent e) {
+        if (ShulkerBoxes.apply(e)) {
+            return true;
+        }
         if (e instanceof BlockAction a) {
             ClientboundBlockEventPacket p = new ClientboundBlockEventPacket(new BlockPos(a.x(), a.y(), a.z()),
                     BuiltInRegistries.BLOCK.byId(a.block()), a.type(), a.data());
@@ -484,6 +489,9 @@ final class Pistons {
             j.key("player_section").beginArray().value(PROBE.playerSection[0]).value(PROBE.playerSection[1]).value(PROBE.playerSection[2])
                     .endArray();
         }
+        if (of(run.sc).lids) {
+            ShulkerBoxes.record(j, run);
+        }
         j.key("changes").beginArray();
         int[] now = snapshot(run);
         int[] w = WATCH;
@@ -504,6 +512,9 @@ final class Pistons {
     }
 
     static boolean event(Json j, Scenario.VersionEvent e) {
+        if (ShulkerBoxes.event(j, e)) {
+            return true;
+        }
         if (e instanceof BlockAction a) {
             j.field("type", "block_action");
             j.key("pos").beginArray().value(a.x()).value(a.y()).value(a.z()).endArray();
@@ -532,7 +543,7 @@ final class Pistons {
                 JsonArray p = ev.getAsJsonArray("pos");
                 yield new BlockChange(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt(), ev.get("raw").getAsInt());
             }
-            default -> null;
+            default -> ShulkerBoxes.read(ev);
         };
     }
 
@@ -547,6 +558,9 @@ final class Pistons {
         }
         j.endArray();
         Config c = of(sc);
+        if (c.lids) {
+            j.field("lids", true);
+        }
         if (!c.chunkMoving.isEmpty()) {
             j.key("chunk_moving").beginArray();
             for (ChunkMoving m : c.chunkMoving) {
@@ -565,6 +579,7 @@ final class Pistons {
         if (ext.has("pistons")) {
             st.pistons = new Config();
             JsonObject p = ext.getAsJsonObject("pistons");
+            st.pistons.lids = p.has("lids");
             if (p.has("chunk_moving")) {
                 for (var e : p.getAsJsonArray("chunk_moving")) {
                     JsonObject m = e.getAsJsonObject();

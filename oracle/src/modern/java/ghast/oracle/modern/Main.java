@@ -127,6 +127,8 @@ public final class Main {
                     sink -> NonLivingTrackDump.lines(a.lng("--seed", 1), (int) a.lng("--cases", NonLivingTrackDump.CASES),
                             (int) a.lng("--ticks", NonLivingTrackDump.TICKS), sink));
             case "pistons" -> Io.write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
+            case "shulker-boxes" -> Io.write(a.path("--out", golden.resolve("shulker_boxes.jsonl.gz")), sink -> runAll(ShulkerBoxes.golden(), sink));
+            case "shulker-mobs" -> Io.write(a.path("--out", golden.resolve("shulker_mobs.jsonl.gz")), sink -> runAll(ShulkerBoxes.mobs(), sink));
             case "piston-facts" -> Io.write(a.path("--out", golden.resolve("piston_facts.jsonl.gz")), Pistons::facts);
             case "piston-entities" -> Io.write(a.path("--out", golden.resolve("piston_entities.jsonl.gz")), Pistons::entityFacts);
             case "piston-shapes" -> Io.write(a.path("--out", golden.resolve("piston_shapes.jsonl.gz")), Pistons::shapes);
@@ -188,6 +190,7 @@ public final class Main {
                   elytra [--out FILE]                  movement mechanics beyond the plain player (cases + golden fuzz)
                   ext-fuzz --mechanic M [--seed N] [--count N] [--ticks N] [--out FILE]  randomized cases of one mechanic
                   pistons [--out FILE]                 pistons around the player (hand cases + golden fuzz)
+                  shulker-boxes | shulker-mobs [--out FILE]  shulker box lids / opening shulker mobs around the player
                   projectiles [--only NAME] [--out FILE]  projectiles, items, orbs, TNT, falling blocks (hand cases + golden fuzz)
                   projectiles-fuzz [--seed N] [--count N] [--ticks N] [--out FILE]  randomized projectile / item cases
                   nonliving-tracking [--seed N] [--cases N] [--ticks N] [--out FILE]  non-living entities' client physics under entity packets
@@ -240,6 +243,8 @@ public final class Main {
         Io.write(dir.resolve("joins.jsonl.gz"), sink -> runAll(Scenarios26.joins(), sink));
         ExtCases.writeGolden(dir);
         Io.write(dir.resolve("pistons.jsonl.gz"), sink -> runAll(Pistons.golden(), sink));
+        Io.write(dir.resolve("shulker_boxes.jsonl.gz"), sink -> runAll(ShulkerBoxes.golden(), sink));
+        Io.write(dir.resolve("shulker_mobs.jsonl.gz"), sink -> runAll(ShulkerBoxes.mobs(), sink));
         Mounts.writeGolden(dir);
         MountsSteer.writeGolden(dir);
         MountsCamel.writeGolden(dir);
@@ -405,6 +410,8 @@ public final class Main {
             replayFiles.add(m + ".jsonl.gz");
         }
         replayFiles.add("pistons.jsonl.gz");
+        replayFiles.add("shulker_boxes.jsonl.gz");
+        replayFiles.add("shulker_mobs.jsonl.gz");
         replayFiles.add("mounts.jsonl.gz");
         for (String f : replayFiles) {
             Path replayed = base.resolve("replayed-" + f);
