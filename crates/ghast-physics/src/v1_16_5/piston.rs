@@ -419,15 +419,6 @@ impl Pistons {
         })
     }
 
-    /// Drops the lids whose block in `world` is no longer the shulker box they belong to (the
-    /// client replaces the block entity of a replaced block: a new one is closed). Call after
-    /// packets changed blocks.
-    pub fn prune_lids<W: BlockView<State = BlockState>>(&mut self, world: &W) {
-        self.lids
-            .retain(|l| world.block(l.pos[0], l.pos[1], l.pos[2]).block() == l.block);
-        self.sync();
-    }
-
     /// `true` (once: the call clears it) when a block event or moving-block tick since the last
     /// call made the client run a shape update this model does not cover (a neighbour that is
     /// redstone wire, a vine, fire, bamboo, ...; see the module docs): the client's
