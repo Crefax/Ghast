@@ -15,8 +15,8 @@ use crate::tables::{Mv, Names};
 use crate::window::WindowKind;
 
 pub use crate::item26::{
-    Equip, Food, HashRegistries, ItemDefaults, ItemUse, UNKNOWN_HASH, UseAnimation, UseCooldown,
-    enchantment_specs,
+    AttackRange, Equip, Food, HashRegistries, ItemDefaults, ItemUse, UNKNOWN_HASH, UseAnimation,
+    UseCooldown, enchantment_specs,
 };
 
 /// Registry name of item `id` without `minecraft:` (`"diamond_sword"`).
@@ -102,6 +102,27 @@ pub fn item_use(v: Version, s: &Stack) -> Option<ItemUse> {
 #[must_use]
 pub fn use_cooldown(v: Version, s: &Stack) -> Option<UseCooldown> {
     crate::item26::use_cooldown(Mv::of(v)?, s)
+}
+
+/// The stack's [`AttackRange`] (its `attack_range` component, else the item's default: the
+/// spears); `None` without one.
+#[must_use]
+pub fn attack_range(v: Version, s: &Stack) -> Option<AttackRange> {
+    crate::item26::attack_range(Mv::of(v)?, s)
+}
+
+/// Whether the stack has a `piercing_weapon` component (the spears): a left click with it
+/// sends a stab instead of attacking the entity under the crosshair.
+#[must_use]
+pub fn piercing_weapon(v: Version, s: &Stack) -> bool {
+    Mv::of(v).is_some_and(|m| crate::item26::piercing_weapon(m, s))
+}
+
+/// The stack's `minimum_attack_charge` (the spears: 1.0): the attack strength a left click
+/// needs; 0 without one.
+#[must_use]
+pub fn minimum_attack_charge(v: Version, s: &Stack) -> f32 {
+    Mv::of(v).map_or(0.0, |m| crate::item26::minimum_attack_charge(m, s))
 }
 
 /// The `instrument` component of a stack (a goat horn's default: the registry's

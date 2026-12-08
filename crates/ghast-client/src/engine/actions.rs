@@ -297,6 +297,7 @@ impl TickContext<'_> {
             caps: c.opts.caps,
             creative: c.game_mode == GameMode::Creative,
             creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
+            attack_speed: c.attack_speed,
             place_blocked: &blocked,
             rules: &rules,
         };

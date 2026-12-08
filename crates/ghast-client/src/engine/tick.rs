@@ -403,6 +403,7 @@ impl<S: Sim> Engine<S> {
                 caps: c.opts.caps,
                 creative,
                 creative_dig: creative && c.opts.caps.creative_instant_dig,
+                attack_speed: c.attack_speed,
                 place_blocked: &blocked,
                 rules,
             };

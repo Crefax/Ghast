@@ -765,6 +765,93 @@ pub(crate) fn use_cooldown(mv: Mv, s: &Stack) -> Option<UseCooldown> {
     }
 }
 
+// ---------------------------------------------------------------------- attack components
+
+/// The `attack_range` component (vanilla `AttackRange`): the reach of a left click with the
+/// item and of the crosshair while it is the active item. Survival / adventure players use
+/// `min_reach` .. `max_reach`, creative players the creative pair (a mob attacker's reach is
+/// scaled by `mob_factor`); `hitbox_margin` grows the targets' boxes.
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct AttackRange {
+    /// `min_reach` (blocks from the eyes).
+    pub min_reach: f32,
+    /// `max_reach`.
+    pub max_reach: f32,
+    /// `min_creative_reach`.
+    pub min_creative_reach: f32,
+    /// `max_creative_reach`.
+    pub max_creative_reach: f32,
+    /// `hitbox_margin`.
+    pub hitbox_margin: f32,
+    /// `mob_factor`.
+    pub mob_factor: f32,
+}
+
+impl AttackRange {
+    /// `effectiveMinRange` / `effectiveMaxRange` for a player attacker: `(min, max)`.
+    #[must_use]
+    pub fn player_reach(&self, creative: bool) -> (f32, f32) {
+        if creative {
+            (self.min_creative_reach, self.max_creative_reach)
+        } else {
+            (self.min_reach, self.max_reach)
+        }
+    }
+}
+
+/// The default `attack_range` of the 26.x spears (`Item.Properties.spear`; checked for every
+/// item against the jar by the oracle's `item_attacks.jsonl.gz`).
+const SPEAR_RANGE: AttackRange = AttackRange {
+    min_reach: 2.0,
+    max_reach: 4.5,
+    min_creative_reach: 2.0,
+    max_creative_reach: 6.5,
+    hitbox_margin: 0.125,
+    mob_factor: 0.5,
+};
+
+/// Whether the item's default components carry the spear set (`attack_range`,
+/// `piercing_weapon`, `minimum_attack_charge` 1.0): in 26.1 – 26.3 exactly the items with a
+/// `kinetic_weapon`.
+fn spear_defaults(mv: Mv, s: &Stack) -> bool {
+    row(mv, s.id).is_some_and(|r| r.kinetic_weapon)
+}
+
+/// [`AttackRange`] of a 26.x stack: the patch's component, else the item's default.
+pub(crate) fn attack_range(mv: Mv, s: &Stack) -> Option<AttackRange> {
+    match patched(mv, s, component::ATTACK_RANGE) {
+        Some(Some(b)) => {
+            let mut r = Reader::new(&b);
+            Some(AttackRange {
+                min_reach: r.read_f32().ok()?,
+                max_reach: r.read_f32().ok()?,
+                min_creative_reach: r.read_f32().ok()?,
+                max_creative_reach: r.read_f32().ok()?,
+                hitbox_margin: r.read_f32().ok()?,
+                mob_factor: r.read_f32().ok()?,
+            })
+        }
+        Some(None) => None,
+        None => spear_defaults(mv, s).then_some(SPEAR_RANGE),
+    }
+}
+
+/// Whether a 26.x stack has a `piercing_weapon` component (a left click stabs).
+pub(crate) fn piercing_weapon(mv: Mv, s: &Stack) -> bool {
+    has_component(mv, s, component::PIERCING_WEAPON, spear_defaults(mv, s))
+}
+
+/// The `minimum_attack_charge` of a 26.x stack (0 without one).
+pub(crate) fn minimum_attack_charge(mv: Mv, s: &Stack) -> f32 {
+    match patched(mv, s, component::MINIMUM_ATTACK_CHARGE) {
+        Some(Some(b)) => Reader::new(&b).read_f32().unwrap_or(0.0),
+        Some(None) => 0.0,
+        None if spear_defaults(mv, s) => 1.0,
+        None => 0.0,
+    }
+}
+
 // ---------------------------------------------------------------------- hashed stacks
 
 /// Hash put into a click for a component ghast cannot hash: certainly not the real one, so the

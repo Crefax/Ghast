@@ -414,7 +414,9 @@ pub(crate) const V26_1: Capabilities = Capabilities {
     // Player.canEat: abilities.invulnerable || canAlwaysEat || needsFood (26.1 – 26.3).
     invulnerable_eating: InvulnerableEating::Always,
     living_flags_drive_use: false,
-    cooldown_reset: CooldownReset::AtSelect,
+    // Player.tick after the key handling: another item (`ItemStack.isSameItem`) resets the
+    // attack strength ticker (oracle `attacks.jsonl.gz`).
+    cooldown_reset: CooldownReset::Item,
     item_cooldowns: ItemCooldownRules::Groups,
     pick_head_yaw: false,
     use_stop: UseStop::AtSelect,

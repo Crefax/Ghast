@@ -620,7 +620,9 @@ impl ClientVersion for V1_12_2 {
                 action_id: sb::ClientCommandActionId::PERFORM_RESPAWN,
             }),
             // 26.3 only
-            Outbound::TeleportConfirmPose { .. } | Outbound::Punch => Ok(()),
+            Outbound::TeleportConfirmPose { .. } | Outbound::Punch | Outbound::Spectate(_) => {
+                Ok(())
+            }
             Outbound::Transaction {
                 window_id,
                 action,

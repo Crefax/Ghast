@@ -128,6 +128,17 @@ pub(crate) fn write_swing(
     Ok(())
 }
 
+/// `ServerboundSpectatorActionPacket(OptionalInt)`: the attack key in spectator mode (the
+/// entity id + 1, 0 for none).
+pub(crate) fn write_spectate(
+    enc: &mut ghast_protocol::FrameEncoder,
+    entity: Option<i32>,
+) -> Result<(), ghast_protocol::EncodeError> {
+    enc.write_packet(&proto::play::serverbound::SpectatorAction {
+        spectate_entity_id: entity.map_or(0, |e| e.wrapping_add(1)),
+    })
+}
+
 /// `punch` (`ServerboundPunchPacket.INSTANCE`, no payload).
 #[inline(always)]
 pub(crate) fn write_punch(

@@ -246,7 +246,10 @@ final class Attacks {
         out.add(rush("player_sprint_axe", "player", "iron_axe", GameType.SURVIVAL, sprint, 21, 30, 5.6));
         out.add(rush("player_walk_stick", "player", "stick", GameType.SURVIVAL, FWD, 5, 16, 3.0));
         out.add(rush("player_sprint_creative", "player", "diamond_sword", GameType.CREATIVE, sprint, 7, 16, 4.0));
-        out.add(rush("player_spectator", "player", null, GameType.SPECTATOR, sprint, 5, 12, 3.0));
+        // (Stops before the spectator flies deep into the target: not an attack question.)
+        out.add(rush("player_spectator", "player", null, GameType.SPECTATOR, sprint, 5, 8, 3.0));
+        out.add(new C("spectator_miss", null, null, null).mode(GameType.SPECTATOR).run(2, 0, SKY).clicks(1).run(1, 0, SKY)
+                .run(2, ATTACK, SKY).sc());
         // Held attack key on an entity (no dig, no repeat), then onto a block and the sky.
         out.add(new C("held_on_entity", "dirt", "stone", null).target("zombie", 0.5, 2.0).run(1, 0, AHEAD)
                 .run(6, ATTACK, AHEAD).run(5, ATTACK, 25.0F, 15.0F).run(4, ATTACK, SKY).run(2, 0, SKY).run(4, ATTACK, AHEAD).sc());

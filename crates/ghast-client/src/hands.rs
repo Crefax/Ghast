@@ -868,6 +868,9 @@ pub(crate) struct HandsIo<'a> {
     /// Creative mode: a missed attack sets no miss delay (`hasLimitedAttackSpeed` /
     /// `hasMissTime` is false).
     pub creative: bool,
+    /// 1.9+: the player's `attack_speed` attribute (26.x: a `minimum_attack_charge` reads the
+    /// attack strength from it).
+    pub attack_speed: f64,
     /// Creative digging: a start packet breaks the block at once, repeated every 5 ticks
     /// ([`crate::version::Capabilities::creative_instant_dig`]).
     pub creative_dig: bool,
@@ -960,7 +963,8 @@ pub struct Hands {
     /// 26.3 `destroyDirection`: the face of the block being dug the server was told (set by a
     /// start, cleared by a finish; an abort keeps it).
     destroy_face: Option<Face>,
-    left_click_counter: u32,
+    /// The miss delay (`missTime`): left clicks wait while it runs.
+    pub(crate) left_click_counter: u32,
     right_click_delay: u32,
     using: bool,
     /// The hand and item id of the use in progress (`getUsedItemHand`, `useItem`).
@@ -1023,6 +1027,9 @@ impl Hands {
         self.dug = dug;
         self.placing = placing;
         self.use_events = use_events;
+        // A new player's attack strength ticker is 0 at its first key handling (the engine
+        // counts the tick there: start from the reset).
+        self.cooldown_reset_pending = true;
     }
 
     /// Records an item use step for the behaviour.
@@ -1297,6 +1304,11 @@ impl Hands {
         if self.left_click_counter > 0 {
             return;
         }
+        // 26.x: spectator mode, the attack charge and the piercing weapons come before the
+        // crosshair's target (`Minecraft.startAttack`).
+        if io.caps.item_model == crate::version::ItemModel::Components && self.modern_click(io) {
+            return;
+        }
         if let Some(e) = io.entity {
             if io.caps.combat_1_9 {
                 self.attack(e.id, io);
@@ -1337,6 +1349,62 @@ impl Hands {
         }
     }
 
+    /// The 26.x part of `Minecraft.startAttack` before the crosshair's target: whether it
+    /// ended the click. A spectator watches the entity under the crosshair
+    /// (`MultiPlayerGameMode.spectate`, 26.2+: `spectatorNoAction` without one). A main-hand
+    /// stack with a `minimum_attack_charge` does nothing until the attack strength
+    /// (`attackStrengthTicker / delay`) reaches it (`Player.cannotAttackWithItem`); one with a
+    /// `piercing_weapon` stabs whatever the crosshair is on (`piercingAttack`: the `STAB`
+    /// action, the strength ticker reset, 26.1 / 26.2 the swing).
+    #[cold]
+    #[inline(never)]
+    fn modern_click(&mut self, io: &mut HandsIo<'_>) -> bool {
+        if io.spectator {
+            let entity = io.entity.map(|e| e.id);
+            io.out.push(Outbound::Spectate(entity));
+            return true;
+        }
+        #[cfg(ghast_modern)]
+        if let Some(st) = io.held_stack.as_ref() {
+            use ghast_inventory::modern::{minimum_attack_charge, piercing_weapon};
+            let v = io.inv_version;
+            let charge = minimum_attack_charge(v, st);
+            if charge > 0.0 {
+                let delay = (1.0 / io.attack_speed * 20.0) as f32;
+                if self.ticks_since_swing as f32 / delay < charge {
+                    return true;
+                }
+            }
+            if piercing_weapon(v, st) {
+                io.out.push(Outbound::Dig {
+                    status: DigStatus::Stab,
+                    pos: BlockPos::new(0, 0, 0),
+                    face: Face::Down,
+                });
+                self.ticks_since_swing = 0;
+                if !io.caps.sends_punch {
+                    io.out.push(Outbound::Swing);
+                }
+                return true;
+            }
+        }
+        false
+    }
+
+    /// 26.x `continueAttack`: a main-hand piercing weapon neither digs nor stops a dig.
+    #[cold]
+    #[inline(never)]
+    fn holds_piercing_weapon(io: &HandsIo<'_>) -> bool {
+        #[cfg(ghast_modern)]
+        if io.caps.item_model == crate::version::ItemModel::Components
+            && let Some(st) = io.held_stack.as_ref()
+        {
+            return ghast_inventory::modern::piercing_weapon(io.inv_version, st);
+        }
+        let _ = io;
+        false
+    }
+
     fn send_click_block_to_controller(
         &mut self,
         left: bool,
@@ -1347,6 +1415,9 @@ impl Hands {
             self.left_click_counter = 0;
         }
         if self.left_click_counter > 0 || self.using {
+            return;
+        }
+        if (left || self.hitting) && Self::holds_piercing_weapon(io) {
             return;
         }
         match t.filter(|_| io.entity.is_none()) {
@@ -1555,6 +1626,10 @@ impl Hands {
         }
         self.hitting = false;
         self.damage = 0.0;
+        // 26.x `stopDestroyBlock` resets the attack strength ticker.
+        if io.caps.item_model == crate::version::ItemModel::Components {
+            self.ticks_since_swing = 0;
+        }
     }
 
     /// `doUse` (nothing while a block is being hit).
@@ -2066,6 +2141,7 @@ mod tests {
                         caps: test_caps(modern, true),
                         creative,
                         creative_dig: creative,
+                        attack_speed: 4.0,
                         place_blocked: &|_, _, _| false,
                         rules: &NoRightRules,
                     };
@@ -2115,6 +2191,7 @@ mod tests {
                 caps: test_caps(true, true),
                 creative: false,
                 creative_dig: false,
+                attack_speed: 4.0,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
             };
@@ -2178,6 +2255,7 @@ mod tests {
                 caps: test_caps(modern, true),
                 creative: false,
                 creative_dig: false,
+                attack_speed: 4.0,
                 place_blocked: &check,
                 rules: &NoRightRules,
             };
@@ -2231,6 +2309,7 @@ mod tests {
                 caps: test_caps(modern, swings),
                 creative: false,
                 creative_dig: false,
+                attack_speed: 4.0,
                 place_blocked: &|_, _, _| true,
                 rules: &NoRightRules,
             };
@@ -2302,6 +2381,7 @@ mod tests {
                     caps: test_caps(modern, true),
                     creative: false,
                     creative_dig: false,
+                    attack_speed: 4.0,
                     place_blocked: &|_, _, _| false,
                     rules: &NoRightRules,
                 };
@@ -2359,6 +2439,7 @@ mod tests {
                 caps: test_caps(modern, true),
                 creative: false,
                 creative_dig: false,
+                attack_speed: 4.0,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
             };
@@ -2417,6 +2498,7 @@ mod tests {
                 caps: test_caps(false, true),
                 creative: false,
                 creative_dig: false,
+                attack_speed: 4.0,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
             };

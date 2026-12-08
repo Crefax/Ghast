@@ -484,6 +484,7 @@ fn engine_text(o: &Outbound) -> Option<String> {
                 DigStatus::DropStack => "DROP_ALL_ITEMS",
                 DigStatus::DropItem => "DROP_ITEM",
                 DigStatus::SwapHands => "SWAP_HELD_ITEMS",
+                DigStatus::Stab => "STAB",
             };
             format!("C07 {a} {} {} {} f={}", pos.x, pos.y, pos.z, face.id())
         }

@@ -1174,6 +1174,9 @@ pub enum DigStatus {
     /// 26.3 `CHANGE_DESTROY_DIRECTION` (1 on the 26.3 wire, which shifts the later ids by
     /// one): the crosshair moved to another face of the block being dug.
     ChangeDirection,
+    /// 26.x `STAB` (7; 26.3: 8): a left click with a piercing weapon (a spear); the server
+    /// finds the entities along the look.
+    Stab,
 }
 
 impl DigStatus {
@@ -1188,6 +1191,7 @@ impl DigStatus {
             DigStatus::DropStack => 3,
             DigStatus::DropItem => 4,
             DigStatus::SwapHands => 6,
+            DigStatus::Stab => 7,
             // 26.3 only (its own numbering: `id_777`)
             DigStatus::ChangeDirection => 1,
         }
@@ -1206,6 +1210,7 @@ impl DigStatus {
             DigStatus::DropItem => 5,
             DigStatus::ReleaseUseItem => 6,
             DigStatus::SwapHands => 7,
+            DigStatus::Stab => 8,
         }
     }
 }
@@ -1328,6 +1333,10 @@ pub enum Outbound {
     HeldSlot(i16),
     /// Arm swing (main hand).
     Swing,
+    /// 26.x: the attack key in spectator mode: the entity under the crosshair to watch (26.1
+    /// `spectate_entity`, sent only for an entity; 26.2+ `spectator_action`, `None` when the
+    /// crosshair is on no entity).
+    Spectate(Option<i32>),
     /// 26.3 `punch`: the payload-less packet an attack or a dig click sends where earlier
     /// versions sent the main-hand swing.
     Punch,

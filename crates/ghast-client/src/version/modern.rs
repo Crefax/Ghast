@@ -1582,6 +1582,7 @@ impl ClientVersion for Marker {
             Outbound::Swing => super::write_swing(enc, false),
             Outbound::SwingOffHand => super::write_swing(enc, true),
             Outbound::Punch => super::write_punch(enc),
+            Outbound::Spectate(entity) => super::write_spectate(enc, *entity),
             Outbound::Dig { status, pos, face } => {
                 use crate::common::DigStatus;
                 // Start and finish are predictions (a new sequence); abort and release are not.

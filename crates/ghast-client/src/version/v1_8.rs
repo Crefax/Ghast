@@ -449,7 +449,9 @@ impl ClientVersion for V1_8 {
             }),
             Outbound::TeleportConfirm(_) => Ok(()),
             // 26.3 only
-            Outbound::TeleportConfirmPose { .. } | Outbound::Punch => Ok(()),
+            Outbound::TeleportConfirmPose { .. } | Outbound::Punch | Outbound::Spectate(_) => {
+                Ok(())
+            }
             Outbound::Move(m) => match *m {
                 MovePacket::Flying { on_ground, .. } => enc.write_packet(&sb::Flying { on_ground }),
                 MovePacket::Position { pos, on_ground, .. } => enc.write_packet(&sb::Position {

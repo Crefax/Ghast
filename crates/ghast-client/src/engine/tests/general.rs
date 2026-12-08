@@ -120,6 +120,7 @@ pub(super) fn names(out: &mut Vec<Outbound>) -> Vec<&'static str> {
                 "teleport_confirm"
             }
             Outbound::Punch => "punch",
+            Outbound::Spectate(_) => "spectate",
             Outbound::Respawn => "respawn",
             Outbound::Settings(_) => "settings",
             Outbound::Brand(_) => "brand",

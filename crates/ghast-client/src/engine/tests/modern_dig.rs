@@ -49,6 +49,7 @@ fn cb_id(name: &str) -> i32 {
         "entity_event" => id::ENTITY_STATUS,
         "player_info_update" => id::PLAYER_INFO,
         "set_entity_data" => id::ENTITY_METADATA,
+        "update_attributes" => id::ENTITY_UPDATE_ATTRIBUTES,
         other => panic!("clientbound {other}"),
     }
 }
@@ -70,6 +71,7 @@ fn sb_name(id: i32) -> String {
         (sb::TICK_END, "client_tick_end"),
         (sb::PLAYER_INPUT, "player_input"),
         (sb::ENTITY_ACTION, "player_command"),
+        (sb::USE_ENTITY, "interact"),
     ];
     if let Some((_, n)) = names.iter().find(|(i, _)| *i == id) {
         return (*n).to_owned();
@@ -85,7 +87,28 @@ fn sb_name(id: i32) -> String {
     if swing == Some(id) {
         return "swing".to_owned();
     }
+    if let Some(name) = spectate_name(id) {
+        return name.to_owned();
+    }
     format!("id_{id:#x}")
+}
+
+/// The spectator attack packet (26.1 `spectate_entity`, 26.2+ `spectator_action`).
+fn spectate_name(id: i32) -> Option<&'static str> {
+    match GAME {
+        #[cfg(feature = "v26_1")]
+        GameVersion::V26_1 => (id == ghast_protocol::v26_1::play::serverbound::id::SPECTATE_ENTITY)
+            .then_some("spectate_entity"),
+        #[cfg(feature = "v26_2")]
+        GameVersion::V26_2 => (id
+            == ghast_protocol::v26_2::play::serverbound::id::SPECTATOR_ACTION)
+            .then_some("spectator_action"),
+        #[cfg(feature = "v26_3")]
+        GameVersion::V26_3 => (id
+            == ghast_protocol::v26_3::play::serverbound::id::SPECTATOR_ACTION)
+            .then_some("spectator_action"),
+        _ => None,
+    }
 }
 
 #[cfg(feature = "v26_3")]
@@ -417,6 +440,7 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
             };
             b.controls = Controls {
                 forward: has("forward"),
+                sprint: has("sprint"),
                 sneak: has("sneak"),
                 ..Controls::NONE
             };
@@ -465,6 +489,28 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
                     "{name} tick {k}: packets {got:?} want {want:?} (ours {out:?})"
                 ));
                 break;
+            }
+            // `attacks.jsonl.gz`: the attack strength ticker and the miss delay after the tick.
+            // Vanilla counts the ticker in the player tick after the key handling (a changed
+            // held item resets it there); the engine counts it at the next key handling, and
+            // counts the miss delay down there too (vanilla: at the end of this one).
+            if let Some(atk) = rec["atk"].as_array() {
+                let want = (atk[0].as_i64().unwrap(), atk[1].as_i64().unwrap());
+                let h = &e.core.hands;
+                let ticker = if h.cooldown_reset_pending {
+                    0
+                } else {
+                    i64::from(h.ticks_since_swing) + 1
+                };
+                let got = (ticker, (i64::from(h.left_click_counter) - 1).max(0));
+                if only.is_some() {
+                    eprintln!("    atk {got:?} want {want:?} hit {}", rec["hit"]);
+                }
+                if got != want {
+                    sum.failed
+                        .push(format!("{name} tick {k}: atk {got:?} want {want:?}"));
+                    break;
+                }
             }
             if let Some(cds) = rec["cooldowns"].as_array() {
                 let want: Vec<(String, i64, i64)> = cds
@@ -520,6 +566,28 @@ fn cooldowns_match_the_oracle() {
     );
     assert!(s.failed.is_empty(), "{} failed: {first:#?}", s.failed.len());
     assert!(s.cases >= 12, "{} cases", s.cases);
+}
+
+/// Left clicks on entities (`attacks.jsonl.gz`, oracle `Attacks`): every tick's packets, the
+/// attack strength ticker and the miss delay as the real client's.
+#[test]
+fn attacks_match_the_oracle() {
+    let s = replay("attacks.jsonl.gz", 1, false);
+    if std::env::var_os("GHAST_DIG_LIST").is_some() {
+        for f in &s.failed {
+            eprintln!("FAIL {GOLDEN} {f}");
+        }
+    }
+    let first: Vec<&String> = s.failed.iter().take(8).collect();
+    eprintln!(
+        "attacks {GOLDEN}: {} cases, {} ticks, {} packets, {} failed",
+        s.cases,
+        s.ticks,
+        s.packets,
+        s.failed.len()
+    );
+    assert!(s.failed.is_empty(), "{} failed: {first:#?}", s.failed.len());
+    assert!(s.cases >= 180, "{} cases", s.cases);
 }
 
 /// A fishing hook of another player hooked to our player, entity event 31 (`fishing_pull.jsonl.gz`,

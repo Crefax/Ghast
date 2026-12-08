@@ -119,6 +119,20 @@ pub(crate) fn write_swing(
     })
 }
 
+/// `ServerboundSpectateEntityPacket(entityId)`: the attack key in spectator mode on an entity
+/// (no packet without one).
+pub(crate) fn write_spectate(
+    enc: &mut ghast_protocol::FrameEncoder,
+    entity: Option<i32>,
+) -> Result<(), ghast_protocol::EncodeError> {
+    match entity {
+        Some(entity_id) => {
+            enc.write_packet(&proto::play::serverbound::SpectateEntity { entity_id })
+        }
+        None => Ok(()),
+    }
+}
+
 /// 26.3's `punch` (no such packet here: the engine never produces it for this version).
 #[inline(always)]
 pub(crate) fn write_punch(
