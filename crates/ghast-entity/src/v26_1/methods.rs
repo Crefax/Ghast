@@ -346,51 +346,19 @@ impl Tracker {
         if std::mem::take(&mut self.order_dirty) {
             self.refresh_order();
         }
-        let early = std::mem::take(&mut self.early);
+        // Some entity rides: passengers tick after their vehicle (out of line).
         if self.store.riders != 0 {
-            self.tick_riding(&early, &mut no_collision, &mut sleep_height);
+            self.tick_riding(&mut no_collision, &mut sleep_height);
             return;
         }
+        let early = std::mem::take(&mut self.early);
         // Entities whose column changed in this tick (interpolation steps).
         let mut moved: Vec<i32> = Vec::new();
-        self.tick_loop::<false, _>(
-            &early,
-            &[],
-            &mut no_collision,
-            &mut sleep_height,
-            &mut moved,
-            &mut Vec::new(),
-        );
-        // Moves made by the tick (interpolation): only when some entity changed its column.
-        if !moved.is_empty() {
-            self.refresh_order();
-        }
-    }
-
-    /// `ClientLevel.tickEntities` over the entities that are not passengers (`RIDERS`: some
-    /// entity rides, so passengers are skipped and the vehicles whose passengers tick after them
-    /// are listed in `roots`). `moved`: the entities whose column changed.
-    #[inline]
-    fn tick_loop<const RIDERS: bool, N: FnMut(&Entity, [f64; 6]) -> bool>(
-        &mut self,
-        early: &[i32],
-        carrying: &[i32],
-        no_collision: &mut N,
-        sleep_height: &mut dyn FnMut([i32; 3]) -> Option<f64>,
-        moved: &mut Vec<i32>,
-        roots: &mut Vec<i32>,
-    ) {
         let me = self.store.self_id;
         let chunks = &self.chunks;
         let mut discard: Vec<i32> = Vec::new();
         for e in self.store.map.values_mut() {
-            // `tickEntities` skips passengers: their vehicle ticks them (`tick_riding`).
-            if RIDERS && e.rides() {
-                continue;
-            }
-            // A settled vehicle still ticks its passengers.
-            let settled = e.m.flag(st::SETTLED);
-            if (settled && (!RIDERS || e.passengers().is_empty()))
+            if e.m.flag(st::SETTLED)
                 || Some(e.id) == me
                 || (!early.is_empty() && early.contains(&e.id))
             {
@@ -407,7 +375,74 @@ impl Tracker {
                 discard.push(e.id);
                 continue;
             }
-            if RIDERS && !e.passengers().is_empty() {
+            if e.is_player() {
+                let tabs = crate::store::Tabs {
+                    players: &self.store.players,
+                    lite: &self.store.lite,
+                    long_names: &self.store.long_names,
+                };
+                player_tick(e, tabs);
+            }
+            let before = chunk_of(e.pos);
+            let side = (
+                &mut self.store.stepped,
+                &mut self.store.sleeping,
+                &mut self.store.motions,
+            );
+            tick_entity(e, side, &mut sleep_height, false, &mut no_collision);
+            if chunk_of(e.pos) != before {
+                moved.push(e.id);
+            }
+        }
+        for id in discard {
+            self.store.remove(id);
+        }
+        // Moves made by the tick (interpolation): only when some entity changed its column.
+        if !moved.is_empty() {
+            self.refresh_order();
+        }
+    }
+
+    /// `ClientLevel.tickEntities` over the entities that are not passengers while some entity
+    /// rides (passengers are skipped; the vehicles whose passengers tick after them are listed
+    /// in `roots`). `moved`: the entities whose column changed.
+    fn riding_loop<N: FnMut(&Entity, [f64; 6]) -> bool>(
+        &mut self,
+        early: &[i32],
+        carrying: &[i32],
+        no_collision: &mut N,
+        sleep_height: &mut dyn FnMut([i32; 3]) -> Option<f64>,
+        moved: &mut Vec<i32>,
+        roots: &mut Vec<i32>,
+    ) {
+        let me = self.store.self_id;
+        let chunks = &self.chunks;
+        let mut discard: Vec<i32> = Vec::new();
+        for e in self.store.map.values_mut() {
+            // `tickEntities` skips passengers: their vehicle ticks them (`tick_riding`).
+            if e.rides() {
+                continue;
+            }
+            // A settled vehicle still ticks its passengers.
+            let settled = e.m.flag(st::SETTLED);
+            if (settled && e.passengers().is_empty())
+                || Some(e.id) == me
+                || (!early.is_empty() && early.contains(&e.id))
+            {
+                continue;
+            }
+            if !e.is_player() && !chunks.contains_key(&chunk_of(e.pos)) {
+                continue;
+            }
+            if !self.ghosts.is_empty() {
+                self.ghosts.remove(&e.id);
+            }
+            if e.ty == EntityType::Registry(data::ITEM) && e.m.item_count <= 0 {
+                // ItemEntity.tick: an empty stack discards the entity.
+                discard.push(e.id);
+                continue;
+            }
+            if !e.passengers().is_empty() {
                 roots.push(e.id);
                 if settled {
                     continue;
@@ -470,14 +505,15 @@ impl Tracker {
     #[inline(never)]
     fn tick_riding<N: FnMut(&Entity, [f64; 6]) -> bool>(
         &mut self,
-        early: &[i32],
         no_collision: &mut N,
         sleep_height: &mut dyn FnMut([i32; 3]) -> Option<f64>,
     ) {
+        let early = std::mem::take(&mut self.early);
+        let early = &early[..];
         let carrying = self.carrying();
         let mut moved: Vec<i32> = Vec::new();
         let mut roots: Vec<i32> = Vec::new();
-        self.tick_loop::<true, N>(
+        self.riding_loop(
             early,
             &carrying,
             no_collision,
@@ -630,6 +666,38 @@ impl Tracker {
         id: i32,
         mut no_collision: impl FnMut(&Entity, [f64; 6]) -> bool,
     ) -> Option<[f64; 3]> {
+        if self.store.riders != 0 {
+            return self.tick_early_riding(id, &mut no_collision);
+        }
+        let again = self.early.contains(&id);
+        let e = self.store.map.get_mut(&id)?;
+        if !again
+            && !e.m.flag(st::SETTLED)
+            && (e.is_player() || self.chunks.contains_key(&chunk_of(e.pos)))
+        {
+            let side = (
+                &mut self.store.stepped,
+                &mut self.store.sleeping,
+                &mut self.store.motions,
+            );
+            tick_entity(e, side, &mut |_| None, false, &mut no_collision);
+        }
+        if !self.early.contains(&id) {
+            self.early.push(id);
+        }
+        Some(e.pos)
+    }
+
+    /// [`Tracker::tick_early`] while some entity rides: the vehicle's passengers tick and are
+    /// seated right after it (their tick list membership follows at once); the next tick skips
+    /// them with the vehicle.
+    #[cold]
+    #[inline(never)]
+    fn tick_early_riding<N: FnMut(&Entity, [f64; 6]) -> bool>(
+        &mut self,
+        id: i32,
+        no_collision: &mut N,
+    ) -> Option<[f64; 3]> {
         let again = self.early.contains(&id);
         let e = self.store.map.get_mut(&id)?;
         let ticks = e.is_player() || self.chunks.contains_key(&chunk_of(e.pos));
@@ -639,22 +707,19 @@ impl Tracker {
                 &mut self.store.sleeping,
                 &mut self.store.motions,
             );
-            tick_entity(e, side, &mut |_| None, false, &mut no_collision);
+            tick_entity(e, side, &mut |_| None, false, no_collision);
         }
         let carries = !e.passengers().is_empty();
         if !self.early.contains(&id) {
             self.early.push(id);
         }
-        if !again && ticks && carries && self.store.riders != 0 {
-            self.tick_early_riders(id, &mut no_collision);
+        if !again && ticks && carries {
+            self.tick_early_riders(id, no_collision);
         }
         self.store.map.get(&id).map(|e| e.pos)
     }
 
-    /// The passengers of a vehicle ticked by [`Tracker::tick_early`]: ticked and seated now
-    /// (their tick list membership follows at once); the next tick skips them.
-    #[cold]
-    #[inline(never)]
+    /// The passengers of a vehicle ticked by [`Tracker::tick_early`]: ticked and seated now.
     fn tick_early_riders<N: FnMut(&Entity, [f64; 6]) -> bool>(
         &mut self,
         id: i32,
@@ -739,14 +804,12 @@ impl Tracker {
         if !self.client_pushed(id, pos, on_ground) {
             return false;
         }
-        let mut carries = false;
         if let Some(e) = self.store.map.get_mut(&id) {
             e.yaw = yaw;
             e.pitch = pitch;
-            carries = !e.passengers().is_empty();
         }
         // positionRider: the other passengers sit on the moved vehicle.
-        if carries && self.store.riders != 0 {
+        if self.store.riders != 0 {
             self.reseat(id);
         }
         true
