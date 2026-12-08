@@ -134,3 +134,12 @@ fn mounts_dismounts_1_16_5() {
 fn pistons_1_16_5() {
     check("pistons.jsonl.gz");
 }
+
+/// Shulker box lids on 1.16.5: the block event opens / closes the lid, the block collides as
+/// the block entity's stretched box, the moving lid pushes the player (each facing, the player
+/// in and beside the lid's way, on top of it, walking, jumping and sneaking into it; repeated
+/// and spurious events, replaced and removed blocks).
+#[test]
+fn shulker_boxes_1_16_5() {
+    check("shulker_boxes.jsonl.gz");
+}

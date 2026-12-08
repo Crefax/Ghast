@@ -9,6 +9,7 @@ use super::blocks::{
 };
 use super::entity::{collision_hit, cuboid_max_distance};
 use super::fluid::V3;
+use super::piston::facing_of;
 use crate::math::{Aabb, floor, java_max, java_min};
 use crate::voxel::{EPSILON, Points, VoxelShape};
 use crate::world::{BlockView, WorldBorder};
@@ -227,8 +228,9 @@ pub(crate) struct Collider<'w, W, E> {
 impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
     /// Vanilla `BlockCollisionSpliterator` for the player whose box is `entity_box`: the border
     /// shape (when the player is near it) and every block shape overlapping `query`, in order.
-    /// `pred` filters blocks (`isBlockSpaceEmpty`); `f` returns `false` to stop.
-    fn each_collision<'s>(
+    /// `pred` filters blocks (`isBlockSpaceEmpty`); `f` returns `false` to stop. `SUFFOCATION`:
+    /// `pred` is `shouldSuffocate` (a shulker box whose lid is not closed fails it).
+    fn each_collision<'s, const SUFFOCATION: bool>(
         &'s self,
         entity_box: &Aabb,
         query: &Aabb,
@@ -307,6 +309,23 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
                         }
                         continue;
                     }
+                    if E::MOVING
+                        && c & class::SHULKER_BOX != 0
+                        && let Some(lid) = self.entities.moving().and_then(|m| m.lid_at([x, y, z]))
+                        && lid.block == s.block()
+                    {
+                        // `ShulkerBoxBlock.getOutlineShape`: the block entity's stretched box.
+                        if edges == 2 || !pred(s) || (SUFFOCATION && !lid.suffocates) {
+                            continue;
+                        }
+                        if let Some(shape) = facing_of(s).and_then(|k| lid.shape(k)) {
+                            let o = [f64::from(x), f64::from(y), f64::from(z)];
+                            if shape.intersects(query, Some(o)) && !f(Placed::Block(shape, o)) {
+                                return;
+                            }
+                            continue;
+                        }
+                    }
                     // An empty shape never collides whatever the other filters say.
                     if c & class::NONEMPTY == 0
                         || (edges == 1 && c & class::EXCEEDS == 0)
@@ -345,7 +364,7 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
         query: &Aabb,
         mut f: impl FnMut([i32; 3]) -> bool,
     ) {
-        self.each_collision(
+        self.each_collision::<false>(
             entity_box,
             query,
             |_| true,
@@ -360,7 +379,7 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
     /// (`getEntityCollisions`).
     pub(crate) fn is_space_empty(&self, entity_box: &Aabb, query: &Aabb) -> bool {
         let mut empty = true;
-        self.each_collision(
+        self.each_collision::<false>(
             entity_box,
             query,
             |_| true,
@@ -373,7 +392,8 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
         empty && (E::NONE || ents.is_empty() || !ents.iter().any(|e| collision_hit(query, e)))
     }
 
-    /// Vanilla `isBlockSpaceEmpty(entity, box, predicate)`.
+    /// Vanilla `isBlockSpaceEmpty(entity, box, predicate)` with `shouldSuffocate` as the
+    /// predicate (`pred`: its block-state part; a shulker box with a lid out never suffocates).
     pub(crate) fn is_block_space_empty(
         &self,
         entity_box: &Aabb,
@@ -381,7 +401,7 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
         pred: impl Fn(BlockState) -> bool,
     ) -> bool {
         let mut empty = true;
-        self.each_collision(entity_box, query, pred, |_| {
+        self.each_collision::<true>(entity_box, query, pred, |_| {
             empty = false;
             false
         });
@@ -508,7 +528,7 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
         if border_extra {
             shapes.push(Placed::Border(self.border));
         }
-        self.each_collision(
+        self.each_collision::<false>(
             entity_box,
             &query,
             |_| true,
@@ -661,6 +681,20 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
                             }
                             n = clamp(initial);
                         }
+                        continue;
+                    }
+                    if E::MOVING
+                        && collision_class(s) & class::SHULKER_BOX != 0
+                        && let Some(lid) = self.entities.moving().and_then(|m| m.lid_at(c))
+                        && lid.block == s.block()
+                        && let Some(shape) = facing_of(s).and_then(|k| lid.shape(k))
+                    {
+                        let local = offset(b, -f64::from(c[0]), -f64::from(c[1]), -f64::from(c[2]));
+                        initial = shape.max_distance(axis, &local, initial, None);
+                        if initial.abs() < EPSILON {
+                            return 0.0;
+                        }
+                        n = clamp(initial);
                         continue;
                     }
                     let shape = match collision_shape(s, c[0], c[1], c[2], Some(&self.ctx)) {

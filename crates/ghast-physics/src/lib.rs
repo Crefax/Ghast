@@ -63,6 +63,8 @@ mod nonliving;
 pub mod orb;
 pub mod pick;
 pub mod rotation;
+#[cfg(feature = "v1_16_5")]
+mod shulker_lid;
 #[cfg(feature = "v1_12")]
 pub mod v1_12;
 #[cfg(feature = "v1_16_5")]

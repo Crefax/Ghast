@@ -88,6 +88,7 @@ public final class Main {
             case "mount-boards" -> Io.write(a.path("--out", golden.resolve("mounts_board.jsonl.gz")), sink -> runAll(Mounts.boardGolden(), sink));
             case "mount-dismounts" -> Io.write(a.path("--out", golden.resolve("mounts_dismounts.jsonl.gz")), sink -> runAll(Mounts.dismounts(), sink));
             case "pistons" -> Io.write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
+            case "shulker-boxes" -> Io.write(a.path("--out", golden.resolve("shulker_boxes.jsonl.gz")), sink -> runAll(ShulkerBoxes.golden(), sink));
             case "piston-facts" -> Io.write(a.path("--out", golden.resolve("piston_facts.jsonl.gz")), Pistons::facts);
             case "piston-shapes" -> Io.write(a.path("--out", golden.resolve("piston_shapes.jsonl.gz")), Pistons::shapes);
             case "moving-shapes" -> Io.write(a.path("--out", golden.resolve("moving_shapes.jsonl.gz")), Pistons::movingShapes);
@@ -237,6 +238,7 @@ public final class Main {
         Io.write(dir.resolve("mounts_board.jsonl.gz"), sink -> runAll(Mounts.boardGolden(), sink));
         Io.write(dir.resolve("mounts_dismounts.jsonl.gz"), sink -> runAll(Mounts.dismounts(), sink));
         Io.write(dir.resolve("pistons.jsonl.gz"), sink -> runAll(Pistons.golden(), sink));
+        Io.write(dir.resolve("shulker_boxes.jsonl.gz"), sink -> runAll(ShulkerBoxes.golden(), sink));
         Io.write(dir.resolve("piston_facts.jsonl.gz"), Pistons::facts);
         Io.write(dir.resolve("piston_shapes.jsonl.gz"), Pistons::shapes);
         Io.write(dir.resolve("moving_shapes.jsonl.gz"), Pistons::movingShapes);

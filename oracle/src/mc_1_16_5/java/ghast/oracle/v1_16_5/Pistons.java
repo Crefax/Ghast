@@ -159,6 +159,8 @@ final class Pistons {
     static final class Setup extends Ext.Setup {
         /** Fuzz driver (generation only; a case read back from records is not driven). */
         Driver driver;
+        /** Shulker box case ({@link ShulkerBoxes}): tick records also hold the lids. */
+        boolean lids;
     }
 
     static Setup of(Scenario sc) {
@@ -457,6 +459,9 @@ final class Pistons {
             j.endArray();
             j.key("player_section").beginArray().value(PROBE.playerSection[0]).value(PROBE.playerSection[1]).value(PROBE.playerSection[2]).endArray();
         }
+        if (of(run.sc).lids) {
+            ShulkerBoxes.record(j, run);
+        }
         j.key("changes").beginArray();
         int[] now = snapshot(run);
         int[] w = WATCH;
@@ -521,6 +526,9 @@ final class Pistons {
             j.value(v);
         }
         j.endArray();
+        if (of(sc).lids) {
+            j.field("lids", true);
+        }
         j.endObject().endObject();
     }
 
@@ -533,12 +541,18 @@ final class Pistons {
         for (int v : WATCH) {
             j.value(v);
         }
-        j.endArray().endObject();
+        j.endArray();
+        if (of(sc).lids) {
+            j.field("lids", true);
+        }
+        j.endObject();
     }
 
     static void readHeader(Scenario sc, com.google.gson.JsonObject ext) {
         if (ext.has("pistons")) {
-            sc.versionSetup = new Setup();
+            Setup s = new Setup();
+            s.lids = ext.getAsJsonObject("pistons").has("lids");
+            sc.versionSetup = s;
         }
     }
 

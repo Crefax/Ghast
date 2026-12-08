@@ -35,6 +35,14 @@ pub(crate) mod class {
     pub const EXCEEDS: u8 = 4;
     /// Moving piston (collides even at the cuboid's two-edge cells).
     pub const MOVING_PISTON: u8 = 8;
+    /// A shulker box (its block entity's lid may stretch the shape).
+    pub const SHULKER_BOX: u8 = 16;
+}
+
+/// A shulker box block (any colour).
+#[inline]
+pub(crate) fn is_shulker_box(s: BlockState) -> bool {
+    collision_class(s) & class::SHULKER_BOX != 0
 }
 
 static CLASS: std::sync::LazyLock<Box<[u8]>> = std::sync::LazyLock::new(|| {
@@ -56,6 +64,9 @@ static CLASS: std::sync::LazyLock<Box<[u8]>> = std::sync::LazyLock::new(|| {
             }
             if s.block() == Block::MOVING_PISTON {
                 c |= class::MOVING_PISTON;
+            }
+            if s.block().name().ends_with("shulker_box") {
+                c |= class::SHULKER_BOX;
             }
             c
         })

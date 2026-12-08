@@ -37,8 +37,8 @@ pub use ghast_data::v1_16_5::BlockState;
 pub use minecart::{MINECART_HEIGHT, MINECART_WIDTH, Minecart, tick_minecart};
 pub use mount::{HorseView, Mount, MountKind, tick_mount, tick_watched};
 pub use piston::{
-    Edits, Facing, MovingBlock, PistonCarry, PistonEntity, Pistons, PlayerPlace, search_finds,
-    tick_player_among_pistons, tick_with_pistons,
+    Edits, Facing, MovingBlock, PistonCarry, PistonEntity, Pistons, PlayerPlace, ShulkerLid,
+    search_finds, tick_player_among_pistons, tick_with_pistons,
 };
 #[allow(deprecated)]
 pub use piston::{edits_need_shape_updates, follows_neighbours};
