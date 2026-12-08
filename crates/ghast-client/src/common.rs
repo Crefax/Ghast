@@ -1238,11 +1238,19 @@ pub struct Vehicle {
 #[derive(Debug, Clone, Copy, PartialEq)]
 #[non_exhaustive]
 pub struct MountJump {
-    /// The jump bar, 0 to 1 (vanilla's float; the riding jump sends it ×100, floored, when the
-    /// jump key is released). It charges one tenth per tick the key is held after the press,
-    /// is full after 10 ticks and falls again when held longer. Stays 0 on a mount that does
-    /// not jump (pig, strider, happy ghast, a camel or nautilus while its dash cools down, a
-    /// mount the player does not control).
+    /// The jump bar (vanilla's float). It charges one tenth per tick the key is held after the
+    /// press, is full (1) after 10 ticks and falls again when held longer. Stays 0 on a mount
+    /// that does not jump (pig, strider, happy ghast, a camel or nautilus while its dash cools
+    /// down, a mount the player does not control).
+    ///
+    /// It can be negative: a counter left negative by a release (see [`MountJump::ticks`])
+    /// that is still negative when the key is held again without a fresh press (the key held
+    /// across a moment the mount could not jump) counts up to 0, and the bar follows it
+    /// (counter × 0.1, e.g. −0.3).
+    ///
+    /// The riding jump sent on the release carries the bar × 100 as an int: 1.8.9 casts it
+    /// (toward zero: −0.3 sends −30), 1.12.2 and later floor it (`MathHelper.floor` /
+    /// `Mth.floor`: −0.3 sends −31). Both agree for a bar of 0 or more.
     pub bar: f32,
     /// The client's jump counter: ticks the jump key has charged the bar, or negative after a
     /// release (−10, counting up to 0; the bar is emptied when it reaches 0).
@@ -1252,12 +1260,41 @@ pub struct MountJump {
     pub dash_cooldown: i32,
 }
 
-/// The engine replays' check of [`MountJump`] after a tick: a riding jump sent this tick carries
-/// the bar the getter reports (×100, floored), and the counter restarted at −10. `Ok(true)`
-/// when a release was checked. (Single-version test builds compile none of those replays.)
+/// How a version's client turns the jump bar into the riding jump's int (bar × 100 as `f32`).
+/// (Single-version test builds use only one of them.)
 #[cfg(test)]
 #[allow(dead_code)]
-pub(crate) fn check_mount_jump(jump: Option<MountJump>, out: &[Outbound]) -> Result<bool, String> {
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum BarToStrength {
+    /// 1.8.9: a cast, toward zero (−30.000001 → −30).
+    Cast,
+    /// 1.12.2 and later: `MathHelper.floor` / `Mth.floor` (−30.000001 → −31).
+    Floor,
+}
+
+#[cfg(test)]
+#[allow(dead_code)]
+impl BarToStrength {
+    pub(crate) fn strength(self, bar: f32) -> i32 {
+        let v = bar * 100.0;
+        match self {
+            Self::Cast => v as i32,
+            Self::Floor => v.floor() as i32,
+        }
+    }
+}
+
+/// The engine replays' check of [`MountJump`] after a tick: a riding jump sent this tick carries
+/// the bar the getter reports (×100, converted by `rule`, the version's), and the counter
+/// restarted at −10. `Ok(true)` when a release was checked. (Single-version test builds
+/// compile none of those replays.)
+#[cfg(test)]
+#[allow(dead_code)]
+pub(crate) fn check_mount_jump(
+    jump: Option<MountJump>,
+    out: &[Outbound],
+    rule: BarToStrength,
+) -> Result<bool, String> {
     let Some(strength) = out.iter().find_map(|o| match o {
         Outbound::RidingJump { strength, .. } => Some(*strength),
         _ => None,
@@ -1265,8 +1302,58 @@ pub(crate) fn check_mount_jump(jump: Option<MountJump>, out: &[Outbound]) -> Res
         return Ok(false);
     };
     match jump {
-        Some(j) if j.ticks == -10 && (j.bar * 100.0).floor() as i32 == strength => Ok(true),
+        Some(j) if j.ticks == -10 && rule.strength(j.bar) == strength => Ok(true),
         _ => Err(format!("riding jump {strength}, mount_jump {jump:?}")),
+    }
+}
+
+#[cfg(test)]
+mod mount_jump_check_tests {
+    use super::{BarToStrength, MountJump, Outbound, check_mount_jump};
+
+    fn release(bar: f32, strength: i32, rule: BarToStrength) -> Result<bool, String> {
+        let jump = MountJump {
+            bar,
+            ticks: -10,
+            dash_cooldown: 0,
+        };
+        let out = [Outbound::RidingJump {
+            entity_id: 1,
+            strength,
+        }];
+        check_mount_jump(Some(jump), &out, rule)
+    }
+
+    #[test]
+    fn a_negative_bar_is_cast_on_1_8_and_floored_later() {
+        // -0.3f32 * 100 = -30.000002: 1.8.9 sent -30 (oracle case), later clients send -31.
+        let bar = -0.3f32;
+        assert_eq!(release(bar, -30, BarToStrength::Cast), Ok(true));
+        assert!(release(bar, -31, BarToStrength::Cast).is_err());
+        assert_eq!(release(bar, -31, BarToStrength::Floor), Ok(true));
+        assert!(release(bar, -30, BarToStrength::Floor).is_err());
+    }
+
+    #[test]
+    fn a_positive_bar_is_the_same_under_both_rules() {
+        // The bars vanilla charges: counter × 0.1 below 10 ticks, then 0.8 + 2 / (n − 9) × 0.1.
+        let charged = (0..10).map(|n| (n as f32 * 0.1, n * 10));
+        let held = (10..13).map(|n| {
+            (
+                0.8 + 2.0 / (n - 9) as f32 * 0.1,
+                [100, 90, 86][n as usize - 10],
+            )
+        });
+        for (bar, s) in charged.chain(held) {
+            for rule in [BarToStrength::Cast, BarToStrength::Floor] {
+                assert_eq!(rule.strength(bar), s, "{bar} {rule:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn no_riding_jump_is_not_a_release() {
+        assert_eq!(check_mount_jump(None, &[], BarToStrength::Cast), Ok(false));
     }
 }
 

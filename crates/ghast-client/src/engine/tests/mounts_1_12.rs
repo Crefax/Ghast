@@ -629,7 +629,8 @@ fn replay_file_with(path: &str, metadata: bool) -> (usize, usize, Vec<String>) {
                 break;
             }
             // `TickContext::mount_jump`: the released bar is the one sent.
-            match crate::common::check_mount_jump(e.sim.mount_jump(), &out) {
+            let rule = crate::common::BarToStrength::Floor;
+            match crate::common::check_mount_jump(e.sim.mount_jump(), &out, rule) {
                 Ok(released) => jumps += usize::from(released),
                 Err(m) => {
                     failed.push(format!("{name} tick {k}: {m}"));

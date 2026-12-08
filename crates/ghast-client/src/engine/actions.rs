@@ -381,7 +381,9 @@ impl TickContext<'_> {
     /// counter and the mount's dash cooldown, as the client's last tick left them. `None` on
     /// foot, in a boat or a minecart. Reads existing state only.
     ///
-    /// The bar released is what the riding jump sends; a camel or nautilus does not charge it
+    /// The bar released is what the riding jump sends (×100 as an int, converted as the
+    /// version's client does: see [`MountJump::bar`](crate::MountJump::bar), which can be
+    /// negative); a camel or nautilus does not charge it
     /// while [`MountJump::dash_cooldown`](crate::MountJump::dash_cooldown) runs.
     #[must_use]
     pub fn mount_jump(&self) -> Option<crate::common::MountJump> {
