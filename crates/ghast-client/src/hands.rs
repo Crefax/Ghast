@@ -1306,7 +1306,12 @@ impl Hands {
         }
         // 26.x: spectator mode, the attack charge and the piercing weapons come before the
         // crosshair's target (`Minecraft.startAttack`).
-        if io.caps.item_model == crate::version::ItemModel::Components && self.modern_click(io) {
+        // (`modern_click` does nothing for a player who is no spectator and holds nothing: the
+        // call is skipped inline then.)
+        if io.caps.item_model == crate::version::ItemModel::Components
+            && (io.spectator || io.held_stack.is_some())
+            && self.modern_click(io)
+        {
             return;
         }
         if let Some(e) = io.entity {
@@ -1411,15 +1416,21 @@ impl Hands {
         t: Option<BlockHit>,
         io: &mut HandsIo<'_>,
     ) {
+        // 26.x: a main-hand piercing weapon neither continues nor stops a dig.
         if !left {
+            // (The released button first: the plain tick's path stays short.)
             self.left_click_counter = 0;
+            // (`reset_block_removing` does nothing while no block is hit)
+            if !self.using && self.hitting && !Self::holds_piercing_weapon(io) {
+                self.reset_block_removing(io);
+            }
+            return;
         }
         if self.left_click_counter > 0 || self.using {
             return;
         }
-        // 26.x: a main-hand piercing weapon neither continues nor stops a dig.
         match t.filter(|_| io.entity.is_none()) {
-            Some(hit) if left => {
+            Some(hit) => {
                 if Self::holds_piercing_weapon(io) {
                     return;
                 }
