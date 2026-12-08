@@ -4,6 +4,8 @@ import ghast.oracle.Json;
 import ghast.oracle.Scenario;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.entity.Entity;
+import net.minecraft.world.entity.EntityAttachment;
+import net.minecraft.world.entity.EntityAttachments;
 import net.minecraft.world.entity.EntityDimensions;
 import net.minecraft.world.entity.EntitySpawnReason;
 import net.minecraft.world.entity.EntityType;
@@ -12,10 +14,12 @@ import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.Pose;
 import net.minecraft.world.entity.decoration.ArmorStand;
 import net.minecraft.world.phys.AABB;
+import net.minecraft.world.phys.Vec3;
 
 import java.lang.reflect.Method;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.Objects;
 import java.util.function.Consumer;
 import net.minecraft.network.syncher.EntityDataSerializers;
@@ -168,6 +172,25 @@ final class EntitySizeDump {
             EntityDimensions d = e.getDimensions(e.getPose());
             j.key(p.name().toLowerCase()).beginArray().f32(e.getBbWidth()).f32(e.getBbHeight()).f32(e.getEyeHeight())
                     .value(d.fixed()).endArray();
+        }
+        e.setPose(was);
+        j.endObject();
+        // Attachment points of each pose's dimensions at yRot 0 (what positionRider reads: the
+        // vehicle's PASSENGER list, getClamped by passenger index, and the passenger's VEHICLE[0]),
+        // as doubles. Added after the other keys: older readers see the same fields.
+        j.key("attachments").beginObject();
+        for (Pose p : Pose.values()) {
+            e.setPose(p);
+            EntityAttachments a = e.getDimensions(e.getPose()).attachments();
+            @SuppressWarnings("unchecked")
+            Map<EntityAttachment, List<Vec3>> points =
+                    (Map<EntityAttachment, List<Vec3>>) Reflect.get(EntityAttachments.class, a, "attachments");
+            j.key(p.name().toLowerCase()).beginObject().key("passenger").beginArray();
+            for (Vec3 v : points.get(EntityAttachment.PASSENGER)) {
+                j.beginArray().f64(v.x).f64(v.y).f64(v.z).endArray();
+            }
+            Vec3 v = points.get(EntityAttachment.VEHICLE).get(0);
+            j.endArray().key("vehicle").beginArray().f64(v.x).f64(v.y).f64(v.z).endArray().endObject();
         }
         e.setPose(was);
         j.endObject();
