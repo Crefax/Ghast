@@ -449,7 +449,8 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
   client box, interpolation and tracked position, the push an empty boat took from us), its
   other passengers' pushes after we leave are followed. Proven through the engine
   (`boats_seat.jsonl.gz` and the 300 k tick cached seat fuzz, 0 differences).
-  Not modelled: bubble columns under a boat.
+  A bubble column cell the boat is in below the column's top pushes it like any entity; at the
+  top the client, like vanilla's, only shows particles (`boats.jsonl.gz`, through the engine).
 - **Boats on 1.12.2** (`ghast_physics::v1_12::{Boat, tick_boat}`, needs `Interests::ENTITIES`):
   the same boarding and packets (`steer_boat`, `look`, `steer_vehicle`, `vehicle_move` every
   tick; the server's `vehicle_move` applied and answered at once). The boat ticks at its place
@@ -797,8 +798,8 @@ and dimension (it replays the session's join / respawn packets); switching off d
   shulkers, interaction entities, wind charges: ghast-entity builds their boxes), and the engine
   gives the player the game mode's abilities at a join, respawn and game mode change as vanilla
   does before the server's abilities packet (a spectator flies at once). The engine replay of
-  every `entity_clicks.jsonl.gz` case fails on any pick difference except with a spear in the main
-  hand (an attack range component: `AttackRange.getClosesetHit`, not modelled).
+  every `entity_clicks.jsonl.gz` case fails on any pick difference, spears included (the
+  attack-range pick above).
 
 ### Client-side physics of projectiles, items, orbs, TNT, falling blocks (opt-in `Interests::ENTITY_PHYSICS`, every version)
 

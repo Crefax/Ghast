@@ -232,7 +232,9 @@ happy ghasts, phantoms, shulkers, armadillos (own body controls) and players' bo
 velocity decay (`velocity()` is the last value sent), phantom size, pufferfish puff state,
 display interpolation durations, a riding shulker's attach face (vanilla turns it down at
 `startRiding`), the client's own reset of a moved shulker's peek entry in the metadata store
-(the box follows it).
+(the box follows it), and the tick order of entities in one chunk section when a column loads
+(vanilla keeps the order they entered the section in; the 26.1 entity tracking replay still
+shows 12 tick-order misses from one case, 26.2 and 26.3 none).
 
 **Types with their own box (26.x).** Item frames, glow item frames, paintings, leash knots,
 shulkers, interaction entities and wind charges have no centred dimensions box; the tracker

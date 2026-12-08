@@ -288,7 +288,7 @@ server moved it, a teleport-entity of it) follows the tracker's step before the 
 (`mounts_board_moving.jsonl.gz`, 9 cases on each 26.x version, the interpolation being the
 tracker's; the physics replay has no tracker and does not replay that file).
 
-Not modelled: block entities other than moving pistons. The nether's `fast_lava`
+Not modelled: block entities other than moving pistons and shulker box lids. The nether's `fast_lava`
 (`LevelInfo`) and build height are oracle-proven (`nether.jsonl.gz`).
 **Shulker boxes and shulkers (26.x).** The lids live in each rule set's `piston::*::Pistons`
 next to the moving blocks (`Pistons::block_event` with a shulker box's viewer count: 1 opens, 0
@@ -309,7 +309,10 @@ tick, after its own crowding push (which uses the box from before the tick).
 (45 cases, scales 0.5 to 4; 30 differed) on each 26.x version: 0 diffs. Not modelled: the lid's neighbour shape updates at the start and
 end of a move (a fence or wall next to a box could connect to its open side), the ticking order
 of a lid against a moving piston in the same tick (lids tick first), and a shulker mob's
-opening among moving pistons (their shapes are left out of that move). The client push-out probe
+opening among moving pistons (their shapes are left out of that move), a lid moving a
+shulker's client copy, a box replaced and put back as the same block between two ticks (it
+keeps its lid), and several shulker moves between two ticks (only the first recorded
+movement is kept for the next tick's block effects). The client push-out probe
 relies on every suffocating large shape staying inside its cube — pinned by the `ghast-data`
 test `suffocating_large_shapes_stay_in_their_cube` (a lid that is out never suffocates).
 
@@ -407,8 +410,11 @@ Verified against both oracles: 3200 + 3200 committed viewpoints (`tests/pick.rs`
 ones per version (feature `oracle-cache`), random worlds of all states (partial shapes, offset
 plants, scaffolding / light held-item outlines, cauldron / hopper / composter interaction shapes)
 with entities: 0 diffs in location bits, block, face, inside flag and entity. Not covered: fluid
-picks, 26.1 attack-range items (spears), multipart entities, riding (`same_root_vehicle` is
-implemented but has no oracle vector), block-entity outlines (shulker boxes, moving pistons).
+picks, multipart entities, riding on 26.x (`same_root_vehicle` has oracle vectors on 1.8.9,
+1.12.2 and 1.16.5 only: riding worlds in their `picks` / `raytrace` goldens), block-entity
+outlines (shulker boxes, moving pistons). The 26.x attack-range pick of spears
+(`attack_range_target`, `AttackReach`) is proven through ghast-client's engine replays only
+(`attacks.jsonl.gz`, `entity_clicks.jsonl.gz`).
 
 ## Other moving entities (projectiles, items, orbs, TNT, falling blocks)
 
@@ -724,8 +730,12 @@ way, walking, jumping and sneaking into an open lid, repeated and spurious event
 removed boxes; 1.12.2: 86 cases): 0 diffs (84 cases differed without the model). On 1.12.2 the
 block collides as one box (`getCollisionBox` of the block entity), which replaces the cube in the
 collision query. Not modelled: the neighbours' shape
-updates when a lid starts or stops moving (no block's state depends on a lid), and the ticking
-order of a lid against a moving piston in the same tick (lids tick first). Opening shulkers
+updates when a lid starts or stops moving (no block's state depends on a lid), the ticking
+order of a lid against a moving piston in the same tick (lids tick first), and a box replaced
+and put back as the same block between two ticks (a lid checks its block when it ticks, and
+ghast-client does not call `Pistons::block_changed` per block packet, so the old lid stays;
+vanilla makes a new, closed block entity; the same holds on 26.x). No
+1.12.2 case rides next to a lid. Opening shulkers
 (1.16.5 and 1.12.2, `push_by_opening_shulker`): the shell's growth moves the player in the new box
 at the end of the shulker's tick; the open box collides through the boxes the caller passes.
 `shulker_mobs.jsonl.gz` (34 cases per version, every attached face, peek 0 / 30 / 100): 0 diffs.
@@ -850,8 +860,7 @@ projectiles, item entities, experience orbs, primed TNT, falling blocks;
   solid for the walking player (`v1_8::tick_in`, below), but not while blocks move (the piston
   tick does not take them) or while the player sleeps.
 - Riding a vehicle other than a boat, a minecart or a living mount (1.12.2, 1.16.5), or other
-  than a boat, a minecart, a horse kind or a pig (1.8.9); bubble columns under a 1.16.5 boat;
-  other entities near a 1.8.9 boat.
+  than a boat, a minecart, a horse kind or a pig (1.8.9); other entities near a 1.8.9 boat.
 - Sleeping: ghast-client puts the player on the bed as each client does and keeps it still,
   but the movement step keeps the standing box (the 0.2 × 0.2 sleeping box is not simulated);
   portals / nausea.

@@ -168,8 +168,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - Shulker box lids: the neighbours' shape updates when a lid starts or stops moving are not
   run; lids always tick before the moving pistons (vanilla follows the block-entity list); a
   26.x shulker opening among moving pistons leaves their shapes out of its push; a box
-  replaced and restored to the same block between two ticks keeps its lid on 1.12.2 / 1.16.5
-  (vanilla makes a new, closed block entity); no 1.12.2 oracle case rides next to a lid.
+  replaced and restored to the same block between two ticks keeps its lid (vanilla makes a
+  new, closed block entity); no 1.12.2 oracle case rides next to a lid.
 - 26.x passengers whose vehicle overrides its seat (`getPassengerAttachmentPoint` /
   `positionRider`: slimes and magma cubes, boats, minecarts, chickens, the horse family,
   camels, ...) are seated at the generic attachment point, and a rider's body / head yaw is not

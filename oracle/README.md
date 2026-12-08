@@ -883,6 +883,13 @@ with the viewer count as data, and every tick record's `pistons` object adds `li
 box block entities of the client world that are not at rest (stage ordinal 0 closed, 1 opening,
 2 opened, 3 closing; `progress` / `last_progress` as f32), in ticking order (replays compare
 them by position: the ticking order follows chunk data, which the model does not see).
+On 1.12.2 the lids cases first create the chunks' block entities the way the client's chunk
+data handler does (`ShulkerBoxes.blockEntityTags`: one `World.getBlockEntity` with a fresh
+position per block-entity tag, then the tag): 1.12's chunk keeps the position it was first
+asked with as its map key, and a collision query's pooled mutable position would make later
+lookups miss and create more, closed block entities. `shulker-boxes --probe true [--only
+NAME]` prints the player's collision queries and the shulker block entities per tick on
+stderr (debugging only; the golden is unchanged).
 `shulker_mobs` cases are entity cases with a `shulker_data` event (`id`, `face`, `peek`, -1 =
 not sent; 1.12.2 also `attached`, the attached block, which the plain entity cases never send):
 the server's entity data of a shulker, as wire bytes through the real handler.
