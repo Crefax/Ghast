@@ -87,6 +87,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- 26.x arrows, tridents and fishing bobbers bounce off the world border as vanilla does
+  (`ProjectileDeflection.REVERSE`: half the motion backwards, turned by 170 to 190 degrees,
+  then x 0.2; on 26.3 only the server's copy deflects, the client's flies on); they stuck in
+  it as in a block. New rule constant `modern::Rules::DEFLECT_ON_SERVER_ONLY` (default
+  `false`, 26.3 `true`). Oracle evidence: the new `border_*` cases of the 26.x
+  `projectiles.jsonl.gz` (arrows and bobbers differed at the border tick, 0 after).
 - 26.x riding: a passenger in the swimming, gliding or spin attack pose sits on its boat, raft,
   minecart or mount with no vehicle attachment (its feet at the vehicle's passenger point), as
   vanilla's pose dimensions have none; only standing and crouching keep the 0.6 offset. It sat

@@ -674,6 +674,19 @@ const PROJECTILE_INSIDE: InsideRules = InsideRules {
     no_bubbles: false,
 };
 
+/// `ProjectileDeflection.REVERSE` of a projectile that bounces off the world border (arrows,
+/// tridents, bobbers: `shouldBounceOnWorldBorder`), then its motion scaled by 0.2: half the
+/// motion backwards and turned by 170 to 190 degrees (its random), old rotation too.
+#[cold]
+#[inline(never)]
+fn bounce_off_border(b: &mut Body) {
+    let turn = 170.0 + b.rng.next_float() * 20.0;
+    b.vel = b.vel.scale(-0.5);
+    b.yaw += turn;
+    b.yaw_o += turn;
+    b.vel = b.vel.scale(0.2);
+}
+
 fn to_hit(h: BlockHit, border: bool) -> Option<ProjectileHit> {
     h.is_block().then_some(ProjectileHit {
         pos: h.pos,
@@ -928,7 +941,13 @@ fn arrow<R: Rules, W: BlockView<State = R::State>>(
     b.set_pos(V3::of(hit.location));
     body::apply_effects_between::<R, W>(b, w, origin, V3::of(hit.location), PROJECTILE_INSIDE);
     let result = to_hit(hit, border);
-    if hit.is_block() && !b.removed {
+    if hit.is_block() && !b.removed && border {
+        // hitTargetOrDeflectSelf: an arrow bounces off the world border instead of sticking
+        // (26.3: on the server only; the client's arrow flies on).
+        if side == Side::Server || !R::DEFLECT_ON_SERVER_ONLY {
+            bounce_off_border(b);
+        }
+    } else if hit.is_block() && !b.removed {
         // onHitBlock
         p.last_state = Some(R::state_id(w.state(hit.pos[0], hit.pos[1], hit.pos[2])));
         let v = b.vel;
@@ -1017,7 +1036,14 @@ fn bobber<R: Rules, W: BlockView<State = R::State>>(
             }
             let ctx = b.ctx();
             let (hit, border) = body::clip::<R, W>(w, b.pos, b.pos.add(b.vel), &ctx);
-            if hit.is_block() {
+            if hit.is_block() && border {
+                // hitTargetOrDeflectSelf: a bobber bounces off the world border (26.3: on the
+                // server only).
+                if side == Side::Server || !R::DEFLECT_ON_SERVER_ONLY {
+                    bounce_off_border(b);
+                }
+                result = to_hit(hit, border);
+            } else if hit.is_block() {
                 // onHitBlock: the motion's length becomes the hit's squared distance.
                 let l = V3::of(hit.location);
                 let d = l.dist_sqr(b.pos);

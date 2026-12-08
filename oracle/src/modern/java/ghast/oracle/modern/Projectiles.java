@@ -162,11 +162,17 @@ final class Projectiles {
             c.fallDistance = fallDistance;
             c.ownerNear = ownerNear;
             c.airAt.addAll(airAt);
+            c.borderSize = borderSize;
+            c.borderX = borderX;
+            c.borderZ = borderZ;
             return c;
         }
 
         /** Blocks set to air during the case: {tick, x, y, z} (before that tick's entity tick). */
         final List<int[]> airAt = new ArrayList<>();
+        /** A world border of this size (NaN: the default one) around ({@code borderX}, {@code borderZ}). */
+        double borderSize = Double.NaN;
+        double borderX, borderZ;
     }
 
     // ------------------------------------------------------------------------------------------
@@ -238,6 +244,10 @@ final class Projectiles {
             Harness.recordClips = false;
         }
         ClientLevel level = run.level;
+        if (!Double.isNaN(c.borderSize)) {
+            level.getWorldBorder().setCenter(c.borderX, c.borderZ);
+            level.getWorldBorder().setSize(c.borderSize);
+        }
         if (c.ownerNear) {
             run.player.getInventory().setItem(run.player.getInventory().getSelectedSlot(), new ItemStack(Reg.item("fishing_rod")));
         }
@@ -296,6 +306,10 @@ final class Projectiles {
         } finally {
             Reflect.set(Level.class, level, "isClientSide", true);
             Harness.releaseKeys();
+            if (!Double.isNaN(c.borderSize)) {
+                level.getWorldBorder().setCenter(0.0, 0.0);
+                level.getWorldBorder().setSize(5.9999968E7);
+            }
         }
     }
 
@@ -387,8 +401,16 @@ final class Projectiles {
             j.key("owner_pos").beginArray().f64(run.player.getX()).f64(run.player.getY()).f64(run.player.getZ()).endArray();
         }
         j.endObject();
+        String border = "";
+        if (!Double.isNaN(c.borderSize)) {
+            // The header's world border (what the physics replay's world reads): centre and size.
+            Json b = new Json().beginObject();
+            b.key("center").beginArray().f64(c.borderX).f64(c.borderZ).endArray();
+            b.fieldF64("size", c.borderSize);
+            border = ",\"border\":" + b.endObject();
+        }
         // Splice: {...player header...} + "entity": {...}
-        return h.substring(0, h.length() - 1) + ",\"entity\":" + j + "}";
+        return h.substring(0, h.length() - 1) + ",\"entity\":" + j + border + "}";
     }
 
     private static final Method ARROW_IN_GROUND = method(AbstractArrow.class, "isInGround");
@@ -1107,6 +1129,52 @@ final class Projectiles {
         for (Case c : unstuck()) {
             run(c, sink);
         }
+        for (Case c : bordered()) {
+            run(c, sink);
+        }
+    }
+
+    /**
+     * Projectiles crossing a small world border (appended last): a move from inside to outside the
+     * border ends at the border ({@code clipIncludingBorder}: a block hit at the border's face); from
+     * outside nothing stops it. Arrows, a trident, a snowball, an egg and a fireball, square and
+     * off-centre borders.
+     */
+    static List<Case> bordered() {
+        List<Case> l = new ArrayList<>();
+        l.add(border(flat("border_arrow_x", "arrow").at(0.5, 66.5, 0.5).vel(1.6, 0.05, 0.1).ticks(40), 0.0, 0.0, 10.0)
+                .desc("an arrow flies +x through a border of size 10"));
+        l.add(border(flat("border_arrow_corner", "arrow").at(1.2, 66.5, 1.7).vel(1.3, 0.2, 1.1).ticks(40), 0.0, 0.0, 10.0)
+                .desc("an arrow flies at the border's corner"));
+        l.add(border(flat("border_arrow_from_outside", "arrow").at(8.5, 66.5, 0.5).vel(-1.5, 0.1, 0.05).ticks(30), 0.0, 0.0, 10.0)
+                .desc("an arrow from outside flies in through the border (not stopped)"));
+        l.add(border(flat("border_trident_z", "trident").at(0.5, 66.5, 0.5).vel(0.1, 0.1, -2.2).ticks(30), 0.0, 0.0, 10.0)
+                .desc("a trident flies -z through the border"));
+        l.add(border(flat("border_snowball_offset", "snowball").at(2.0, 66.5, -1.0).vel(1.2, 0.3, -0.9).ticks(30), 2.25, -1.75, 8.5)
+                .desc("a snowball through an off-centre border of size 8.5"));
+        l.add(border(flat("border_egg_down", "egg").at(3.9, 70.5, 0.5).vel(0.4, -0.2, 0.0).ticks(30), 0.0, 0.0, 9.0)
+                .desc("an egg arcs slowly over the border's edge"));
+        l.add(border(flat("border_fireball_x", "fireball").at(0.5, 66.5, 0.5).vel(0.3, 0.0, 0.05).ticks(40), 0.0, 0.0, 10.0)
+                .desc("a fireball accelerates through the border"));
+        Case bob = border(flat("border_bobber_x", "fishing_bobber").at(0.5, 66.0, 0.5).vel(1.4, 0.2, 0.1).ticks(30), 0.0, 0.0, 10.0)
+                .desc("a bobber cast at the border");
+        bob.ownerNear = true;
+        l.add(bob);
+        List<Case> out = new ArrayList<>();
+        long seed = 2001;
+        for (Case c : l) {
+            c.seed = seed++;
+            out.add(c.copy(false));
+            out.add(c.copy(true));
+        }
+        return out;
+    }
+
+    private static Case border(Case c, double x, double z, double size) {
+        c.borderX = x;
+        c.borderZ = z;
+        c.borderSize = size;
+        return c;
     }
 
     /**

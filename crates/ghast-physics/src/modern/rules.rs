@@ -201,6 +201,11 @@ pub trait Rules: 'static {
     /// living entity's x 0.98 slowdown then asks whether it still interpolates after the step.
     const INTERPOLATE_IN_COMMON_TICK: bool = false;
 
+    /// 26.3's `Projectile.deflect`: a deflection (an arrow or bobber bouncing off the world
+    /// border) runs on the server only; the client's projectile neither bounces nor hits there.
+    /// Until 26.2 both sides deflect.
+    const DEFLECT_ON_SERVER_ONLY: bool = false;
+
     /// `BlockState.getInteractionShape` (the projectile clip re-faces a collision hit by it, as
     /// `BlockGetter.clipWithInteractionOverride` does). The default is the empty shape (no
     /// re-facing); every built-in row answers its version's table.
@@ -463,6 +468,7 @@ impl Rules for V26_3 {
     const FLOAT_AIR_DRAG: bool = true;
     const SIMULATED_ON_CLIENT: bool = true;
     const BOBBER_DEFAULT_GRAVITY: bool = true;
+    const DEFLECT_ON_SERVER_ONLY: bool = true;
 
     #[inline]
     fn interaction_shape(s: Self::State) -> &'static ghast_data::SelectionShape {
