@@ -93,3 +93,21 @@ fn minecarts_1_12_2() {
 fn pistons_1_12_2() {
     check("pistons.jsonl.gz");
 }
+
+/// Shulker box lids on 1.12.2: block actions open and close the lid, the moving lid pushes the
+/// player. Not modelled yet: the vanilla vectors show the player's own move ignoring an opening
+/// lid's box (it sinks into a lid opening under it and is lifted again by each push) while an
+/// open lid stops a player walking into it, and a close event that does not reach a box whose
+/// lid pushed the player out of its own cell; the rule behind both is not found yet.
+#[test]
+#[ignore = "1.12.2 shulker box lids are not modelled (see the doc comment)"]
+fn shulker_boxes_1_12_2() {
+    check("shulker_boxes.jsonl.gz");
+}
+
+/// Shulkers on an attached block that open and close (every attached face): the player
+/// collides with the open shell and is moved by the opening one.
+#[test]
+fn shulker_mobs_1_12_2() {
+    check("shulker_mobs.jsonl.gz");
+}

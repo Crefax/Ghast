@@ -74,8 +74,24 @@ impl Sim12 {
             });
         n.tick(t, &self.world, &p.bb, pushing, &self.profile_name, seqs);
         let mut changed = false;
+        let opens = std::mem::take(&mut n.opens);
+        let mut open_at = 0;
         for k in 0..n.pushers.len() {
             let (seq, pusher) = n.pushers[k];
+            if !opens.is_empty() {
+                let o = Opens12 {
+                    list: &opens,
+                    solids: &n.solids,
+                };
+                changed |= o.run(
+                    &mut open_at,
+                    Some(seq),
+                    p,
+                    &mut self.ext,
+                    &self.world,
+                    &self.pistons,
+                );
+            }
             if let Some(v) = ghast_physics::v1_12::push_by_with(p, &self.world, &pusher) {
                 changed = true;
                 if !n.watched.is_empty() {
@@ -83,6 +99,21 @@ impl Sim12 {
                 }
             }
         }
+        if !opens.is_empty() {
+            let o = Opens12 {
+                list: &opens,
+                solids: &n.solids,
+            };
+            changed |= o.run(
+                &mut open_at,
+                None,
+                p,
+                &mut self.ext,
+                &self.world,
+                &self.pistons,
+            );
+        }
+        n.opens = opens;
         if changed {
             pose.motion = Vec3::new(p.vel[0], p.vel[1], p.vel[2]);
             if let Some(r) = &mut self.rec {
@@ -94,6 +125,47 @@ impl Sim12 {
             self.world
                 .set_block_state(x, y, z, ghast_data::v1_12::BlockState::AIR);
         }
+    }
+}
+
+/// The opening shulkers of one tick ([`Near12::opens`]) and the solid boxes their pushes
+/// collide with.
+struct Opens12<'a> {
+    list: &'a [(u64, ghast_physics::math::Aabb, u8, f32, f32)],
+    solids: &'a [ghast_physics::math::Aabb],
+}
+
+impl Opens12<'_> {
+    /// Moves the player by the opening shulkers from `*at` on whose tick key is below `upto`
+    /// (`None`: all); `true` when one moved it.
+    #[cold]
+    #[inline(never)]
+    fn run<W: ghast_physics::BlockView<State = ghast_physics::v1_12::BlockState>>(
+        &self,
+        at: &mut usize,
+        upto: Option<u64>,
+        p: &mut ghast_physics::v1_12::PlayerState,
+        ext: &mut ghast_physics::v1_12::PlayerExt,
+        world: &W,
+        pistons: &ghast_physics::v1_12::Pistons,
+    ) -> bool {
+        let mut moved = false;
+        while *at < self.list.len() && upto.is_none_or(|u| self.list[*at].0 < u) {
+            let (_, bb, face, open, prev) = self.list[*at];
+            *at += 1;
+            moved |= ghast_physics::v1_12::push_by_opening_shulker(
+                p,
+                ext,
+                self.solids,
+                world,
+                pistons,
+                &bb,
+                face,
+                open,
+                prev,
+            );
+        }
+        moved
     }
 }
 
@@ -186,6 +258,58 @@ pub(super) struct Client12 {
     pub(super) pushed: bool,
     /// A shulker with an attached block (entity data 13): its tick puts it back there.
     pub(super) attached: bool,
+    /// A shulker's shell: attached face (entity data 12), peek (14) and the opening after and
+    /// before its last tick (`field_14768` / `field_14767`).
+    pub(super) shell: Shell12,
+}
+
+/// A 1.12 shulker's shell as its client tick animates it.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub(super) struct Shell12 {
+    pub(super) face: u8,
+    pub(super) peek: i8,
+    pub(super) open: f32,
+    pub(super) prev: f32,
+}
+
+impl Shell12 {
+    /// The tick's step of the opening towards the peek.
+    fn step(&mut self) {
+        let g = f32::from(self.peek) * 0.01;
+        self.prev = self.open;
+        // MathHelper.clamp(float): below the minimum gives the minimum, then the maximum.
+        let clamp = |v: f32, lo: f32, hi: f32| {
+            if v < lo {
+                lo
+            } else if v > hi {
+                hi
+            } else {
+                v
+            }
+        };
+        if self.open > g {
+            self.open = clamp(self.open - 0.05, g, 1.0);
+        } else if self.open < g {
+            self.open = clamp(self.open + 0.05, 0.0, g);
+        }
+    }
+
+    /// The shulker's box at its block cube `bb`: grown away from the attached face.
+    fn grow(&self, bb: &mut ghast_physics::math::Aabb) {
+        // Not 0 even when closed: the table sine of a half turn is below 1.
+        let d = 0.5
+            - f64::from(ghast_physics::math::sin(
+                (0.5 + self.open) * std::f32::consts::PI,
+            )) * 0.5;
+        match self.face {
+            0 => bb.max_y += d,
+            1 => bb.min_y -= d,
+            2 => bb.max_z += d,
+            3 => bb.min_z -= d,
+            4 => bb.max_x += d,
+            _ => bb.min_x -= d,
+        }
+    }
 }
 
 /// A shulker's attached block (1.12 entity data 13, an optional block position) is set.
@@ -249,15 +373,31 @@ impl Client12 {
         }
     }
 
+    /// `ShulkerEntity.tick` on the client: the opening moves towards the peek; on its attached
+    /// block it sits there with its box grown away from the attached face (a shulker never
+    /// interpolates).
+    #[cold]
+    #[inline(never)]
+    fn step_shulker(&mut self) {
+        self.shell.step();
+        if self.attached {
+            self.placed();
+            self.shell.grow(&mut self.bb);
+        }
+    }
+
     /// One interpolation step of the entity's client tick.
     #[inline]
     fn step(&mut self) {
-        let pushed = std::mem::take(&mut self.pushed);
-        if (pushed && self.class == Class12::Shulker && self.attached)
-            || (self.class == Class12::Cart && self.steps == 0)
-        {
-            // ShulkerEntity.tick: back on its attached block; a minecart's client tick sets
-            // its position (the box follows it) when it does not interpolate.
+        self.pushed = false;
+        if self.class == Class12::Shulker {
+            // ShulkerEntity.tick: back on its attached block (where a piston moved it from).
+            self.step_shulker();
+            return;
+        }
+        if self.class == Class12::Cart && self.steps == 0 {
+            // A minecart's client tick sets its position (the box follows it) when it does not
+            // interpolate.
             self.placed();
         }
         if self.steps > 0 {
@@ -309,6 +449,9 @@ pub(crate) struct Near12 {
     /// Scratch: this tick's solid boxes, pushers and broken lily pads.
     pub(super) solids: Vec<ghast_physics::math::Aabb>,
     pub(super) pushers: Vec<(u64, ghast_physics::v1_12::Pusher)>,
+    /// Scratch: the shulkers whose shell opened this tick near the player (tick order key as
+    /// in `pushers`, box after the tick, attached face, opening after and before the tick).
+    pub(super) opens: Vec<(u64, ghast_physics::math::Aabb, u8, f32, f32)>,
     pub(super) lily_pads: Vec<[i32; 3]>,
     /// Bumped by every block packet (lily pads may have appeared).
     pub(in crate::sim) world_version: u32,
@@ -431,6 +574,7 @@ impl Near12 {
                         },
                         pushed: false,
                         attached: class == Class12::Shulker && shulker_attached(e),
+                        shell: Shell12::default(),
                     };
                     c.placed();
                     self.index.insert(eid, self.list.len() as u32);
@@ -483,6 +627,12 @@ impl Near12 {
                     && c.class == Class12::Shulker
                 {
                     c.attached = shulker_attached(e);
+                    if let Some(ghast_entity::MetaValue::Direction(f)) = e.metadata().get(12) {
+                        c.shell.face = (*f).clamp(0, 5) as u8;
+                    }
+                    if let Some(ghast_entity::MetaValue::Byte(b)) = e.metadata().get(14) {
+                        c.shell.peek = *b;
+                    }
                 }
                 if let (Some(c), Some(e)) = (self.get_mut(eid), t.get(eid))
                     && let Some(d) = e.dimensions()
@@ -682,6 +832,7 @@ impl Near12 {
     ) {
         use ghast_physics::v1_12::{PushKind, Pusher};
         self.pushers.clear();
+        self.opens.clear();
         self.lily_pads.clear();
         let version = self.world_version;
         let ridden = self.ridden;
@@ -691,9 +842,21 @@ impl Near12 {
             if !seqs.contains(&c.seq) || ridden == Some(c.id) {
                 continue;
             }
-            // A shulker a piston moved pushes from there before it sits back.
-            let pre = (c.pushed && c.class == Class12::Shulker).then_some((c.at, c.bb));
+            // A shulker pushes from where its tick began (a piston may have moved it, its shell
+            // grows after the push).
+            let pre = (c.class == Class12::Shulker).then_some((c.at, c.bb));
             c.step();
+            // ShulkerEntity.tick: an opening shell moves what is in its new box.
+            if pushing
+                && c.class == Class12::Shulker
+                && c.attached
+                && c.shell.open > c.shell.prev
+                && !far(&c.bb, p, [0.25; 3])
+                && Self::present(t, world, c)
+            {
+                self.opens
+                    .push((c.seq * 4, c.bb, c.shell.face, c.shell.open, c.shell.prev));
+            }
             // `updateEntityWithOptionalForce`: a new chunk entity list after its tick.
             let sec = section_of(c.at);
             if sec != c.section {

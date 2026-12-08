@@ -68,6 +68,8 @@ final class Pistons {
     static final class Setup extends Ent.Setup {
         /** Fuzz driver (generation only; a case read back from records is not driven). */
         Driver driver;
+        /** Shulker box case ({@link ShulkerBoxes}): tick records also hold the lids. */
+        boolean lids;
     }
 
     static Setup of(Scenario sc) {
@@ -92,7 +94,7 @@ final class Pistons {
     // ---- packets ----------------------------------------------------------------------------------
 
     @SuppressWarnings("unchecked")
-    private static void handle(Harness.Run run, Packet<?> p, PacketByteBuf b) {
+    static void handle(Harness.Run run, Packet<?> p, PacketByteBuf b) {
         Object thread = Reflect.get(MinecraftClient.class, MinecraftClient.getInstance(), "currentThread");
         Reflect.set(MinecraftClient.class, MinecraftClient.getInstance(), "currentThread", Thread.currentThread());
         try {
@@ -109,6 +111,9 @@ final class Pistons {
     }
 
     static boolean apply(Harness.Run run, Scenario.Event e) {
+        if (ShulkerBoxes.apply(run, e)) {
+            return true;
+        }
         if (e instanceof BlockAction a) {
             PacketByteBuf b = new PacketByteBuf(Unpooled.buffer());
             b.writeBlockPos(new BlockPos(a.x(), a.y(), a.z()));
@@ -382,6 +387,9 @@ final class Pistons {
             j.endArray();
             j.key("player_section").beginArray().value(PROBE.playerSection[0]).value(PROBE.playerSection[1]).value(PROBE.playerSection[2]).endArray();
         }
+        if (of(run.sc).lids) {
+            ShulkerBoxes.record(j, run);
+        }
         j.key("changes").beginArray();
         int[] now = snapshot(run);
         int[] w = WATCH;
@@ -424,6 +432,9 @@ final class Pistons {
     }
 
     static boolean event(Json j, Scenario.Event e) {
+        if (ShulkerBoxes.event(j, e)) {
+            return true;
+        }
         if (e instanceof BlockAction a) {
             j.field("type", "block_action");
             j.key("pos").beginArray().value(a.x()).value(a.y()).value(a.z()).endArray();
@@ -452,7 +463,7 @@ final class Pistons {
                 com.google.gson.JsonArray p = ev.getAsJsonArray("pos");
                 yield new BlockChange(p.get(0).getAsInt(), p.get(1).getAsInt(), p.get(2).getAsInt(), ev.get("raw").getAsInt());
             }
-            default -> null;
+            default -> ShulkerBoxes.read(ev);
         };
     }
 
@@ -468,6 +479,9 @@ final class Pistons {
             j.value(v);
         }
         j.endArray();
+        if (of(sc).lids) {
+            j.field("lids", true);
+        }
         j.endObject().endObject();
     }
 
@@ -475,6 +489,7 @@ final class Pistons {
     static void readHeader(Scenario sc, com.google.gson.JsonObject setup) {
         Setup s = new Setup();
         sc.versionSetup = s;
+        s.lids = setup.getAsJsonObject("ext").getAsJsonObject("pistons").has("lids");
         if (setup.has("entities")) {
             setup.getAsJsonArray("entities").forEach(e -> s.events.add(Ent.read(e.getAsJsonObject())));
         }

@@ -468,7 +468,13 @@ fn entity_inputs(
         if !rules.may_push(&scoreboard_name(e)) {
             continue;
         }
-        let p = v1_12::Pusher::new(f3(&e["pos"]), aabb_of(&e["post"]), kind);
+        // A shulker's crowding push (in its tick before the shell moves) uses its box from
+        // before its tick.
+        let bb = match e.get("pre") {
+            Some(pre) if name == "shulker" => aabb_of(pre),
+            _ => aabb_of(&e["post"]),
+        };
+        let p = v1_12::Pusher::new(f3(&e["pos"]), bb, kind);
         if before_player {
             out.before.push(p);
         } else {
@@ -608,6 +614,11 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
     // Other entities' piston state carried between ticks: on the ground, in a web, budget.
     let mut piston_carry: std::collections::HashMap<i64, (bool, bool, v1_12::PistonCarry)> =
         std::collections::HashMap::new();
+    // Shulkers' client state: attached face, peek, has an attached block, opening after and
+    // before its tick.
+    let mut shulkers: std::collections::HashMap<i64, (u8, u8, bool, f32, f32)> =
+        std::collections::HashMap::new();
+    let mut scratch_ext = v1_12::PlayerExt::default();
     // A rocket in the hand: `FireworkItem.use` never starts an item use.
     let rocket_hand = x.and_then(|x| x.get("hand")).and_then(Value::as_str) == Some("fireworks");
     for (k, rec) in case.ticks[1..].iter().enumerate() {
@@ -791,6 +802,22 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                         world.set_raw(x, y, z, new.raw());
                         pistons.block_changed([x, y, z], old, new);
                     }
+                    // A shulker's face, peek and attached block (boxes come with the records;
+                    // its opening push needs the progress).
+                    "shulker_data" => {
+                        let s = shulkers
+                            .entry(e["id"].as_i64().unwrap())
+                            .or_insert((0, 0, false, 0.0, 0.0));
+                        if e["face"].as_i64().unwrap() >= 0 {
+                            s.0 = e["face"].as_i64().unwrap() as u8;
+                        }
+                        if e["peek"].as_i64().unwrap() >= 0 {
+                            s.1 = e["peek"].as_i64().unwrap() as u8;
+                        }
+                        if e.get("attached").is_some() {
+                            s.2 = true;
+                        }
+                    }
                     other => panic!("unknown event {other}"),
                 }
             }
@@ -947,6 +974,41 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                     &mut p,
                     ext.as_ref().expect("rockets need the extended tick"),
                 ),
+            }
+        }
+        // Shulkers (after the player): the opening moves towards the peek; an opening shell
+        // moves the player in its new box.
+        if !shulkers.is_empty()
+            && let Some(list) = rec.get("entities").and_then(Value::as_array)
+        {
+            for e in list {
+                let (Some(id), Some(post)) = (e["id"].as_i64(), e.get("post")) else {
+                    continue;
+                };
+                let Some(s) = shulkers.get_mut(&id) else {
+                    continue;
+                };
+                let g = f32::from(s.1) * 0.01;
+                s.4 = s.3;
+                if s.3 > g {
+                    s.3 = (s.3 - 0.05).max(g).min(1.0);
+                } else if s.3 < g {
+                    s.3 = (s.3 + 0.05).max(0.0).min(g);
+                }
+                if s.2 && p.added_to_chunk {
+                    let x = ext.as_mut().unwrap_or(&mut scratch_ext);
+                    v1_12::push_by_opening_shulker(
+                        &mut p,
+                        x,
+                        &ent.solid,
+                        &world,
+                        &pistons,
+                        &aabb_of(post),
+                        s.0,
+                        s.3,
+                        s.4,
+                    );
+                }
             }
         }
         break_lily_pads(&mut world, &ent.boats_after);

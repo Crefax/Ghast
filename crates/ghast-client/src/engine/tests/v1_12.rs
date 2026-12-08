@@ -219,6 +219,26 @@ fn packet(ev: &Value) -> RawPacket {
             .raw(cb::id::VEHICLE_MOVE),
         // Piston cases (`oracle/src/mc_1_12_2/.../Pistons.java`).
         "block_action" | "block_change" | "world_time" => piston_packet(ev),
+        // A shulker's attached face (index 12, a direction), attached block (13, an optional
+        // position) and peek (14, a byte) (`oracle/src/mc_1_12_2/.../ShulkerBoxes.java`).
+        "shulker_data" => {
+            let mut m = Body::default().varint(id("id"));
+            if id("face") >= 0 {
+                m = m.i8(12).varint(10).varint(id("face"));
+            }
+            if let Some(a) = ev.get("attached") {
+                let c = |k: usize| i64::from(a[k].as_i64().unwrap() as i32);
+                let v = ((c(0) & 0x3FF_FFFF) << 38) | ((c(1) & 0xFFF) << 26) | (c(2) & 0x3FF_FFFF);
+                m = m.i8(13).varint(9).bool(true);
+                for b in v.to_be_bytes() {
+                    m = m.i8(b as i8);
+                }
+            }
+            if id("peek") >= 0 {
+                m = m.i8(14).varint(0).i8(id("peek") as i8);
+            }
+            m.i8(-1).raw(cb::id::ENTITY_METADATA)
+        }
         other => panic!("event {other}"),
     }
 }
@@ -780,6 +800,20 @@ fn replay_file(path: &str, metadata: bool) -> (usize, usize) {
         failed.join("\n")
     );
     (cases, ticks_done)
+}
+
+/// The 1.12.2 shulker goldens through the engine: shulkers on an attached block (entity data)
+/// open and close; the player collides with the open shell and is moved by the opening one.
+#[test]
+fn shulker_mobs_match_the_oracle_1_12_2() {
+    let (cases, ticks) = replay_file(
+        &format!(
+            "{}/../../tests/golden/1.12.2/shulker_mobs.jsonl.gz",
+            env!("CARGO_MANIFEST_DIR")
+        ),
+        true,
+    );
+    assert!(cases >= 34 && ticks > 1500, "{cases} cases, {ticks} ticks");
 }
 
 /// The 1.12.2 piston goldens through the engine with entity tracking: mobs, boats and shulkers

@@ -93,6 +93,8 @@ public final class Main {
             case "cooldowns" -> write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), sink -> runAll(Combat.cooldownGolden(), sink));
             case "fishing-pull" -> write(a.path("--out", golden.resolve("fishing_pull.jsonl.gz")), sink -> runAll(Combat.pullGolden(), sink));
             case "pistons" -> write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
+            case "shulker-boxes" -> write(a.path("--out", golden.resolve("shulker_boxes.jsonl.gz")), sink -> runAll(ShulkerBoxes.golden(), sink));
+            case "shulker-mobs" -> write(a.path("--out", golden.resolve("shulker_mobs.jsonl.gz")), sink -> runAll(ShulkerBoxes.mobs(), sink));
             case "piston-entities" -> write(a.path("--out", golden.resolve("piston_entities.jsonl.gz")),
                     sink -> runAll(PistonEntities.golden(), sink));
             case "piston-facts" -> write(a.path("--out", golden.resolve("piston_facts.jsonl.gz")), Pistons::facts);
@@ -318,6 +320,8 @@ public final class Main {
         write(dir.resolve("mounts_board.jsonl.gz"), sink -> runAll(Mounts.boardGolden(), sink));
         write(dir.resolve("mounts_dismounts.jsonl.gz"), sink -> runAll(Mounts.dismounts(), sink));
         write(dir.resolve("pistons.jsonl.gz"), sink -> runAll(Pistons.golden(), sink));
+        write(dir.resolve("shulker_boxes.jsonl.gz"), sink -> runAll(ShulkerBoxes.golden(), sink));
+        write(dir.resolve("shulker_mobs.jsonl.gz"), sink -> runAll(ShulkerBoxes.mobs(), sink));
         write(dir.resolve("piston_entities.jsonl.gz"), sink -> runAll(PistonEntities.golden(), sink));
         write(dir.resolve("attacks.jsonl.gz"), sink -> runAll(Combat.attackGolden(), sink));
         write(dir.resolve("item_use.jsonl.gz"), sink -> runAll(Combat.useGolden(), sink));
