@@ -868,9 +868,6 @@ pub(crate) struct HandsIo<'a> {
     /// Creative mode: a missed attack sets no miss delay (`hasLimitedAttackSpeed` /
     /// `hasMissTime` is false).
     pub creative: bool,
-    /// 1.9+: the player's `attack_speed` attribute (26.x: a `minimum_attack_charge` reads the
-    /// attack strength from it).
-    pub attack_speed: f64,
     /// Creative digging: a start packet breaks the block at once, repeated every 5 ticks
     /// ([`crate::version::Capabilities::creative_instant_dig`]).
     pub creative_dig: bool,
@@ -991,6 +988,10 @@ pub struct Hands {
     pub(crate) placing: Vec<u32>,
     /// 1.9+: ticks since the last swing / attack (`ticksSinceLastSwing`, attack cooldown).
     pub ticks_since_swing: u32,
+    /// 26.x: the player's `attack_speed` attribute as the engine keeps it (a
+    /// `minimum_attack_charge` reads the attack strength from it); set by the engine when the
+    /// server syncs it and for a new player.
+    pub(crate) attack_speed: f64,
     /// The last player tick reset the cooldown after its count (a held item change): the next
     /// key handling reads 0.
     pub(crate) cooldown_reset_pending: bool,
@@ -1367,7 +1368,7 @@ impl Hands {
             let v = io.inv_version;
             let charge = minimum_attack_charge(v, st);
             if charge > 0.0 {
-                let delay = (1.0 / io.attack_speed * 20.0) as f32;
+                let delay = (1.0 / self.attack_speed * 20.0) as f32;
                 if self.ticks_since_swing as f32 / delay < charge {
                     return true;
                 }
@@ -2138,7 +2139,6 @@ mod tests {
                         caps: test_caps(modern, true),
                         creative,
                         creative_dig: creative,
-                        attack_speed: 4.0,
                         place_blocked: &|_, _, _| false,
                         rules: &NoRightRules,
                     };
@@ -2188,7 +2188,6 @@ mod tests {
                 caps: test_caps(true, true),
                 creative: false,
                 creative_dig: false,
-                attack_speed: 4.0,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
             };
@@ -2252,7 +2251,6 @@ mod tests {
                 caps: test_caps(modern, true),
                 creative: false,
                 creative_dig: false,
-                attack_speed: 4.0,
                 place_blocked: &check,
                 rules: &NoRightRules,
             };
@@ -2306,7 +2304,6 @@ mod tests {
                 caps: test_caps(modern, swings),
                 creative: false,
                 creative_dig: false,
-                attack_speed: 4.0,
                 place_blocked: &|_, _, _| true,
                 rules: &NoRightRules,
             };
@@ -2378,7 +2375,6 @@ mod tests {
                     caps: test_caps(modern, true),
                     creative: false,
                     creative_dig: false,
-                    attack_speed: 4.0,
                     place_blocked: &|_, _, _| false,
                     rules: &NoRightRules,
                 };
@@ -2436,7 +2432,6 @@ mod tests {
                 caps: test_caps(modern, true),
                 creative: false,
                 creative_dig: false,
-                attack_speed: 4.0,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
             };
@@ -2495,7 +2490,6 @@ mod tests {
                 caps: test_caps(false, true),
                 creative: false,
                 creative_dig: false,
-                attack_speed: 4.0,
                 place_blocked: &|_, _, _| false,
                 rules: &NoRightRules,
             };

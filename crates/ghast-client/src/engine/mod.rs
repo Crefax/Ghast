@@ -268,6 +268,10 @@ pub(crate) struct Core {
     /// Test hook: the crosshair of this tick's key handling (`None`: not picked: no button).
     #[cfg(test)]
     test_hit: Option<Crosshair>,
+    /// The tick of the behaviour's last slot change and the slot selected before it (the
+    /// slot vanilla's crosshair pick of that tick reads: it picks before the hotbar keys).
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
+    pick_select: Option<(u64, u8)>,
     /// 1.9+: our `attack_speed` attribute as the server synced it (the attack strength).
     /// The held slot and its server write count when the item use in progress was first
     /// seen ([`Capabilities::use_stop`]): use serial, then the hand's slot (255: off hand)
@@ -406,6 +410,7 @@ impl Core {
             forced_aim: false,
             #[cfg(test)]
             test_hit: None,
+            pick_select: None,
         }
     }
 
@@ -428,6 +433,7 @@ impl Core {
         self.dead = false;
         self.update_rare();
         self.hands.reset();
+        self.hands.attack_speed = self.attack_speed;
         // 26.x (oracle `attacks.jsonl.gz`): a new player's attack strength ticker is 0 at its
         // first key handling (the engine counts the tick there: start from a reset).
         if self.opts.caps.item_model == crate::version::ItemModel::Components {

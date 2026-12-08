@@ -8,23 +8,28 @@ use super::*;
 /// 26.x: the `attack_range` of the active item (`LivingEntity.getActiveItem`: the stack in
 /// use, else the main hand; none for a spectator) as the player's reach (min, max, hitbox
 /// margin; the creative pair in creative mode), for the crosshair of this tick's key handling.
-/// `slot`: the hotbar slot selected when vanilla picks (before this tick's hotbar keys).
+/// The main hand is the hotbar slot selected when vanilla picks (before this tick's hotbar
+/// keys: [`Core::pick_select`]).
 #[inline]
-pub(super) fn active_attack_range(c: &Core, slot: u8) -> Option<(f32, f32, f32)> {
+pub(super) fn active_attack_range(c: &Core) -> Option<(f32, f32, f32)> {
     if c.opts.caps.item_model != crate::version::ItemModel::Components {
         return None;
     }
-    active_attack_range_modern(c, slot)
+    active_attack_range_modern(c)
 }
 
 #[cold]
 #[inline(never)]
-fn active_attack_range_modern(c: &Core, slot: u8) -> Option<(f32, f32, f32)> {
+fn active_attack_range_modern(c: &Core) -> Option<(f32, f32, f32)> {
     #[cfg(ghast_modern)]
     {
         if c.game_mode == GameMode::Spectator {
             return None;
         }
+        let slot = match c.pick_select {
+            Some((t, before)) if t == c.tick => before,
+            _ => c.inv.selected(),
+        };
         let s = match c.hands.use_item() {
             Some((true, _)) => c.inv.offhand(),
             _ => c.inv.hotbar(usize::from(slot)),
@@ -35,7 +40,7 @@ fn active_attack_range_modern(c: &Core, slot: u8) -> Option<(f32, f32, f32)> {
     }
     #[cfg(not(ghast_modern))]
     {
-        let _ = (c, slot);
+        let _ = c;
         None
     }
 }

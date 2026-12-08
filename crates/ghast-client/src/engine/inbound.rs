@@ -620,6 +620,7 @@ impl<S: Sim> Engine<S> {
                             m.insert(id.as_u128(), amount, op as u8);
                         }
                         c.attack_speed = m.value(base);
+                        c.hands.attack_speed = c.attack_speed;
                     }
                 }
             }
@@ -676,6 +677,7 @@ impl<S: Sim> Engine<S> {
                 if entity_id == c.entity_id {
                     if let Some(a) = attributes.iter().find(|a| a.name == "attack_speed") {
                         c.attack_speed = modern_attribute_value(a);
+                        c.hands.attack_speed = c.attack_speed;
                     }
                     sim.attributes(&attributes);
                 } else {

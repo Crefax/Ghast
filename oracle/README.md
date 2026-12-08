@@ -525,6 +525,15 @@ piglins, … via `setBaby`), `size_1..4` (slime, magma cube), armor stand `small
   with `replay` — all must reproduce identical content. Last result: pass.
 - `verify`: a fresh JVM regenerates the golden set and compares it with `tests/golden/1.8.9/`.
 - Compare *decompressed* content across machines: gzip bytes may differ between zlib builds.
+- Hand-kept: `tests/golden/26.2/dialog_answers.txt` and `tests/golden/26.3/dialog_answers.txt`
+  are not part of the golden set, so `golden` does not write them and `verify` does not compare
+  them. They come from `oracle/dialogs/DialogVectors.java` over `oracle/dialogs/cases.txt`, a
+  standalone program outside the Gradle harness (no `Harness.Run`: it only needs the version's
+  jar on the classpath and reads the cases from stdin; how to run it is in its header). It
+  rebuilds the GUI controls' value getters (they cannot run headless) from the vanilla helpers
+  they call, so it is a different kind of check than the harness dumps. Regenerate both files
+  by hand after a dialog change or a new modern version; `cargo test` (`ghast-client`
+  `tests/dialogs.rs`, the `dialog` unit tests) checks the client against them.
 
 ## 1.16.5 (second version)
 

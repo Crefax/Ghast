@@ -164,9 +164,6 @@ impl<S: Sim> Engine<S> {
         if c.rare || slept.is_some() {
             rare_screens_tick(c, &self.sim, slept);
         }
-        // The hotbar slot before the behaviour's selects: vanilla picks before the hotbar keys
-        // (an attack-range crosshair reads the item held then).
-        let pick_slot = c.inv.selected();
         if silent {
             // Freeze: release the keys, keep only the vanilla movement packet.
             c.controls = Controls::default();
@@ -324,7 +321,7 @@ impl<S: Sim> Engine<S> {
             // when a button is down — here, at the vanilla pick point, from this state.
             let (target, entity) = if left || right || clicks != 0 {
                 c.pick.fill(sim, c.opts.caps, eyes);
-                let attack_range = active_attack_range(c, pick_slot);
+                let attack_range = active_attack_range(c);
                 let crosshair = sim.crosshair_target(&PickQuery {
                     eyes,
                     rotation: pick_rot,
@@ -417,7 +414,6 @@ impl<S: Sim> Engine<S> {
                 caps: c.opts.caps,
                 creative,
                 creative_dig: creative && c.opts.caps.creative_instant_dig,
-                attack_speed: c.attack_speed,
                 place_blocked: &blocked,
                 rules,
             };
