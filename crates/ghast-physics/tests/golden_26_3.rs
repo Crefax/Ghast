@@ -204,6 +204,22 @@ fn pistons_26_3() {
     );
 }
 
+/// Opening shulker mobs with the 26.3 rules and data (see `golden_26_1.rs`).
+#[test]
+fn shulker_mobs_26_3() {
+    check("shulker_mobs.jsonl.gz");
+}
+
+/// Shulker box lids with the 26.3 rules and data (see `golden_26_1.rs`).
+#[test]
+fn shulker_boxes_26_3() {
+    common::pistons26::check_file(
+        "26.3",
+        "shulker_boxes.jsonl.gz",
+        common::pistons26::replay_file_26_3,
+    );
+}
+
 /// Two passengers on a camel (the player behind or in front of an armor stand), the server moving
 /// the camel the player does not steer, hand-overs both ways.
 #[test]

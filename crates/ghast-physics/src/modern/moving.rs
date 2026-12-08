@@ -144,12 +144,36 @@ pub(crate) fn union(boxes: impl Iterator<Item = Aabb>) -> Option<Part> {
 #[derive(Clone, Debug, Default)]
 pub(crate) struct MovingShapes {
     parts: Vec<([i32; 3], Part)>,
+    /// Shulker boxes whose lid is out: the block's shape (the block entity's box,
+    /// `ShulkerBoxBlock.getShape`) and whether the block suffocates (only a closed lid does).
+    lids: Vec<([i32; 3], Part, bool)>,
 }
 
 impl MovingShapes {
     /// No shapes.
     pub(crate) fn new() -> MovingShapes {
-        MovingShapes { parts: Vec::new() }
+        MovingShapes {
+            parts: Vec::new(),
+            lids: Vec::new(),
+        }
+    }
+
+    /// Adds the shape of a shulker box whose lid is out (it replaces the block's own shape).
+    pub(crate) fn push_lid(&mut self, pos: [i32; 3], part: Part, suffocates: bool) {
+        self.lids.push((pos, part, suffocates));
+    }
+
+    /// The shape of the shulker box at a block position whose lid is out, and whether it
+    /// suffocates.
+    #[inline]
+    pub(crate) fn lid_at(&self, pos: [i32; 3]) -> Option<(&Part, bool)> {
+        if self.lids.is_empty() {
+            return None;
+        }
+        self.lids
+            .iter()
+            .find(|l| l.0 == pos)
+            .map(|(_, part, s)| (part, *s))
     }
 
     /// Adds a shape at a block position.

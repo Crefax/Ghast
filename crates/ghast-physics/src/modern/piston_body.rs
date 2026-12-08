@@ -5,7 +5,7 @@ use super::super::collide::model_offset;
 use super::super::moving::{MovingShapes, Part, union as union_shape};
 use super::super::piston_facts::UPDATE_CLASSES;
 use super::super::piston_shapes::SOURCE_SHAPES;
-use super::super::player::{move_player_by_piston, tick_among_moving};
+use super::super::player::{move_player_by_piston, move_player_by_shulker, tick_among_moving};
 use super::super::rules::Rules;
 use super::super::rules::shared::state_flags as sf;
 use super::super::{LevelInfo, PlayerExt, PlayerState, Surroundings};
@@ -16,6 +16,7 @@ use super::{
 };
 use crate::input::{Packets, TickInput};
 use crate::math::{Aabb, BoxOps};
+use crate::shulker_lid::{self, Anim};
 use crate::world::{BlockView, WorldBorder};
 use ver::{Block, BlockState, Property};
 
@@ -409,10 +410,19 @@ pub type Edits = Vec<([i32; 3], BlockState)>;
 /// The moving blocks of a client level in vanilla's ticking order (the level's block-entity
 /// ticker list: a block entity replacing a live one at the same position takes over its place),
 /// and the player's piston move budget of the current game tick.
+///
+/// It also holds the shulker box lids that are not at rest (the block entity's animation, see
+/// [`Pistons::block_event`]): an opening, open or closing lid stretches its block's shape and an
+/// opening one pushes what is in its way, so the level then has "moving blocks" too.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Pistons {
     /// Ticker slots; `None`: the slot's block entity was removed (dropped at the next tick).
     slots: Vec<Option<MovingBlock>>,
+    /// Shulker box block entities whose lid is not at rest, in the order their events came.
+    lids: Vec<Lid>,
+    /// Some slot or lid exists: the one field the plain tick reads ([`Pistons::sync`] keeps it
+    /// after every change of `slots` / `lids`).
+    active: bool,
     delta: [f64; 3],
     delta_time: i64,
     unmodelled: bool,
@@ -427,6 +437,8 @@ impl Pistons {
     pub const fn new() -> Pistons {
         Pistons {
             slots: Vec::new(),
+            lids: Vec::new(),
+            active: false,
             delta: [0.0; 3],
             delta_time: 0,
             unmodelled: false,
@@ -434,11 +446,27 @@ impl Pistons {
         }
     }
 
-    /// `true` when nothing moves (the plain tick applies).
+    /// `true` when nothing moves and no shulker box lid is out (the plain tick applies).
     #[inline]
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.slots.is_empty()
+        !self.active
+    }
+
+    /// Recomputes [`Pistons::active`] after `slots` or `lids` changed.
+    #[inline]
+    fn sync(&mut self) {
+        self.active = !self.slots.is_empty() || !self.lids.is_empty();
+    }
+
+    /// The shulker box lids that are not at rest (in the order their first events came).
+    pub fn lids(&self) -> impl Iterator<Item = ShulkerLid> + '_ {
+        self.lids.iter().map(|l| ShulkerLid {
+            pos: l.pos,
+            stage: l.anim.stage as u8,
+            progress: l.anim.progress,
+            last_progress: l.anim.last,
+        })
     }
 
     /// `true` (once: the call clears it) when a block event or moving-block tick since the last
@@ -490,9 +518,11 @@ impl Pistons {
             .position(|b| b.is_some_and(|b| b.pos == pos))
     }
 
-    /// Forgets every moving block (level unload, dimension change).
+    /// Forgets every moving block and lid (level unload, dimension change).
     pub fn clear(&mut self) {
         self.slots.clear();
+        self.lids.clear();
+        self.sync();
     }
 
     /// A new client player entity: its piston move budget starts over.
@@ -504,10 +534,12 @@ impl Pistons {
     /// Keeps only the moving blocks for which `keep` is `true`.
     pub fn retain(&mut self, mut keep: impl FnMut(&MovingBlock) -> bool) {
         self.slots.retain(|b| b.is_some_and(|b| keep(&b)));
+        self.sync();
     }
 
     /// A block at `pos` changed from `old` to `new` in the client level (a server block update):
-    /// a moving-piston block replaced by another block loses its block entity.
+    /// a moving-piston block replaced by another block loses its block entity, and so does a
+    /// shulker box replaced by another block (another colour too: the new one is closed).
     pub fn block_changed(&mut self, pos: [i32; 3], old: BlockState, new: BlockState) {
         if old.block() == Block::MOVING_PISTON
             && new.block() != Block::MOVING_PISTON
@@ -515,12 +547,48 @@ impl Pistons {
         {
             self.slots[i] = None;
         }
+        if !self.lids.is_empty() && old.block() != new.block() {
+            self.lids.retain(|l| l.pos != pos);
+            self.sync();
+        }
     }
 
-    /// The moving blocks inside chunk column `(cx, cz)` are gone.
+    /// The moving blocks and lids inside chunk column `(cx, cz)` are gone.
     pub fn chunk_replaced(&mut self, cx: i32, cz: i32) {
         self.slots
             .retain(|b| b.is_some_and(|b| !(b.pos[0] >> 4 == cx && b.pos[2] >> 4 == cz)));
+        self.lids
+            .retain(|b| !(b.pos[0] >> 4 == cx && b.pos[2] >> 4 == cz));
+        self.sync();
+    }
+
+    /// `ShulkerBoxBlockEntity.triggerEvent(1, count)` of the box `block` at `pos`.
+    #[cold]
+    #[inline(never)]
+    fn lid_event(&mut self, pos: [i32; 3], block: Block, count: u8) {
+        let i = match self.lids.iter().position(|l| l.pos == pos) {
+            Some(i) => {
+                if self.lids[i].block != block {
+                    // A replaced block: a new, closed block entity.
+                    self.lids[i].block = block;
+                    self.lids[i].anim = Anim::CLOSED;
+                }
+                i
+            }
+            None => {
+                self.lids.push(Lid {
+                    pos,
+                    block,
+                    anim: Anim::CLOSED,
+                });
+                self.lids.len() - 1
+            }
+        };
+        self.lids[i].anim.viewers(count);
+        if self.lids[i].anim.at_rest() {
+            self.lids.remove(i);
+        }
+        self.sync();
     }
 
     /// `setBlockEntity` of a new moving block: it takes the ticker slot of a live one at the
@@ -530,6 +598,7 @@ impl Pistons {
             Some(i) => self.slots[i] = Some(b),
             None => self.slots.push(Some(b)),
         }
+        self.active = true;
     }
 
     /// `removeBlockEntity`.
@@ -543,6 +612,10 @@ impl Pistons {
     /// pulling; `data` the facing; the block at `pos` handles it, the packet's block is not
     /// read): runs the client's piston against `world` (build height from `level`) and appends
     /// the world changes to `edits` (apply them in order). `false`: ignored (no piston at `pos`).
+    ///
+    /// A shulker box at `pos` takes action 1 (its viewer count `data`): 1 starts its lid
+    /// opening, 0 closing (`ShulkerBoxBlockEntity.triggerEvent`). The lid's neighbour shape
+    /// updates at the start and end of a move are not run.
     pub fn block_event<W: BlockView<State = BlockState>>(
         &mut self,
         world: &W,
@@ -552,6 +625,19 @@ impl Pistons {
         data: u8,
         edits: &mut Edits,
     ) -> bool {
+        let inside = pos[1] >= level.min_y && pos[1] < level.min_y + level.height;
+        let here = if inside {
+            world.block(pos[0], pos[1], pos[2])
+        } else {
+            BlockState::AIR
+        };
+        if is_shulker_box(here.block()) {
+            if action == 1 {
+                self.lid_event(pos, here.block(), data);
+                return true;
+            }
+            return false;
+        }
         let start = edits.len();
         let mut ov = Overlay {
             w: world,
@@ -605,14 +691,70 @@ impl Pistons {
         }
     }
 
-    /// The moving blocks' collision shapes as an entity pushed towards `pushing` sees them.
-    fn shapes(&self, pushing: Option<Facing>) -> MovingShapes {
+    /// The moving blocks' collision shapes as an entity pushed towards `pushing` sees them, and
+    /// the shapes of the shulker boxes in `world` whose lid is out.
+    fn shapes<W: BlockView<State = BlockState>>(
+        &self,
+        world: &W,
+        pushing: Option<Facing>,
+    ) -> MovingShapes {
         let mut out = MovingShapes::new();
         for m in self.iter() {
             add_shape(&mut out, m, pushing);
         }
+        if !self.lids.is_empty() {
+            self.add_lids(world, &mut out);
+        }
         out
     }
+
+    /// `ShulkerBoxBlock.getShape` of every box whose lid is out: the block entity's box for the
+    /// facing of the block now at its position.
+    #[cold]
+    #[inline(never)]
+    fn add_lids<W: BlockView<State = BlockState>>(&self, world: &W, out: &mut MovingShapes) {
+        for l in &self.lids {
+            let s = world.block(l.pos[0], l.pos[1], l.pos[2]);
+            if s.block() != l.block {
+                continue;
+            }
+            let Some(facing) = facing_of(s) else {
+                continue;
+            };
+            let b = shulker_lid::lid_box(l.anim.shape_progress(), facing);
+            if let Some(part) = union_shape(std::iter::once(b)) {
+                out.push_lid(l.pos, part, l.anim.suffocates());
+            }
+        }
+    }
+}
+
+/// A shulker box block (any colour).
+fn is_shulker_box(b: Block) -> bool {
+    b.name().ends_with("shulker_box")
+}
+
+/// A shulker box block entity whose lid is not at rest.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lid {
+    pos: [i32; 3],
+    /// The shulker box block (colour) the block entity belongs to.
+    block: Block,
+    anim: Anim,
+}
+
+/// A shulker box lid that is not at rest ([`Pistons::lids`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ShulkerLid {
+    /// The box's block position.
+    pub pos: [i32; 3],
+    /// `AnimationStatus` ordinal: 0 closed, 1 opening, 2 opened, 3 closing.
+    pub stage: u8,
+    /// Progress `0..=1` after the last tick.
+    pub progress: f32,
+    /// Progress before the last tick.
+    pub last_progress: f32,
 }
 
 /// `PistonMovingBlockEntity.getCollisionShape` of one block as an entity pushed towards
@@ -769,6 +911,11 @@ impl<W: BlockView<State = BlockState>> Overlay<'_, W> {
         if old.block() != s.block() && old.block() == Block::MOVING_PISTON {
             // `LevelChunk.setBlockState`: a changed block loses its block entity.
             self.pistons.remove_at(p);
+        }
+        if !self.pistons.lids.is_empty() && old.block() != s.block() {
+            // A shulker box destroyed or replaced: its lid goes with its block entity.
+            self.pistons.lids.retain(|l| l.pos != p);
+            self.pistons.sync();
         }
         self.edits.push((p, s));
         if flags & 16 == 0 && depth > 0 {
@@ -1474,7 +1621,7 @@ pub fn tick_player_among_pistons<W: BlockView<State = BlockState>>(
     pistons: &Pistons,
     out: &mut Packets,
 ) {
-    let shapes = pistons.shapes(None);
+    let shapes = pistons.shapes(world, None);
     tick_among_moving::<R, W>(p, x, around, input, world, &shapes, out);
 }
 
@@ -1666,10 +1813,14 @@ fn tick_moving<W: BlockView<State = BlockState>>(
     pistons: &mut Pistons,
     edits: &mut Edits,
 ) {
+    if !pistons.lids.is_empty() {
+        tick_lids(actors, world, level, time, pistons);
+    }
     let border = world.world_border();
     let start = edits.len();
     // Removed slots are dropped as the ticker list is walked (`Level.tickBlockEntities`).
     pistons.slots.retain(Option::is_some);
+    pistons.sync();
     let mut i = 0;
     while i < pistons.slots.len() {
         let Some(b) = pistons.slots[i] else {
@@ -1747,6 +1898,62 @@ fn tick_moving<W: BlockView<State = BlockState>>(
             }
         }
     }
+}
+
+/// The shulker box lids' block-entity ticks (before the moving blocks': a box that arrived with
+/// its chunk was in the ticking list before any piston moved; a box placed after a moving block
+/// started is not ordered this way).
+#[cold]
+#[inline(never)]
+fn tick_lids<W: BlockView<State = BlockState>>(
+    actors: &mut Actors<'_, '_, '_>,
+    world: &W,
+    level: &LevelInfo,
+    time: i64,
+    pistons: &mut Pistons,
+) {
+    let border = world.world_border();
+    let pushes = actors.p.is_some() || !actors.others.is_empty();
+    let view = Layered {
+        w: world,
+        edits: &[],
+    };
+    let mut i = 0;
+    while i < pistons.lids.len() {
+        let l = pistons.lids[i];
+        i += 1;
+        let s = view.block(l.pos[0], l.pos[1], l.pos[2]);
+        if s.block() != l.block {
+            // The block was replaced: its block entity is gone (a new one is closed).
+            pistons.lids[i - 1].anim = Anim::CLOSED;
+            continue;
+        }
+        // `LevelChunk.isTicking`: inside the border and the build height.
+        if !border.contains_block(l.pos[0], l.pos[2])
+            || l.pos[1] < level.min_y
+            || l.pos[1] >= level.min_y + level.height
+        {
+            continue;
+        }
+        let mut a = l.anim;
+        let push = a.tick_modern();
+        pistons.lids[i - 1].anim = a;
+        if push
+            && pushes
+            && let Some(facing) = facing_of(s)
+        {
+            let mut cx = PushCx {
+                a: actors,
+                world: &view,
+                level: *level,
+                time,
+                pistons,
+            };
+            cx.lid_push(l.pos, facing, a.last, a.progress);
+        }
+    }
+    pistons.lids.retain(|l| !l.anim.at_rest());
+    pistons.sync();
 }
 
 /// The entities while a moving block pushes them.
@@ -1889,8 +2096,27 @@ impl<W: BlockView<State = BlockState>> PushCx<'_, '_, '_, '_, W> {
             e * f64::from(o[2]),
         ];
         match a {
-            Actor::Player => self.move_player(pushing, d),
-            Actor::Other(k) => self.move_other(k, pushing, d),
+            Actor::Player => self.move_player(Some(pushing), d),
+            Actor::Other(k) => self.move_other(k, Some(pushing), d),
+        }
+    }
+
+    /// 26.x `ShulkerBoxBlockEntity.moveCollidedEntities` of the box at `pos` (facing `facing`)
+    /// whose lid stepped from `from` to `to`: the entities in the swept area (listed first) each
+    /// move by the area's size plus 0.01 with `Entity.move(SHULKER_BOX, ..)` (no budget, no edge
+    /// back-off; a shulker's client copy would teleport and is left alone).
+    fn lid_push(&mut self, pos: [i32; 3], facing: Facing, from: f32, to: f32) {
+        let (b, d) = shulker_lid::lid_push(facing, from, to, pos);
+        let list: Vec<Actor> = self.a.order().filter(|&a| self.found(a, &b)).collect();
+        for a in list {
+            match a {
+                Actor::Player => self.move_player(None, d),
+                Actor::Other(k) => {
+                    if !self.a.others[k].snaps {
+                        self.move_other(k, None, d);
+                    }
+                }
+            }
         }
     }
 
@@ -1927,9 +2153,11 @@ impl<W: BlockView<State = BlockState>> PushCx<'_, '_, '_, '_, W> {
         super::super::on_climbable::<R, W>(p, self.world)
     }
 
-    fn move_player(&mut self, pushing: Facing, d: [f64; 3]) {
+    /// The player's move by a piston (`pushing`: its direction, within the per-game-tick budget)
+    /// or a shulker box lid (`None`).
+    fn move_player(&mut self, pushing: Option<Facing>, d: [f64; 3]) {
         let time = self.time;
-        let shapes = self.pistons.shapes(Some(pushing));
+        let shapes = self.pistons.shapes(self.world, pushing);
         let swept = {
             let p = &*self.a.p.as_ref().expect("player").0;
             let mv = |b: &Aabb| b.stretch(d[0], d[1], d[2]);
@@ -1950,16 +2178,22 @@ impl<W: BlockView<State = BlockState>> PushCx<'_, '_, '_, '_, W> {
             p.minor_horizontal_collision = false;
             return;
         }
-        let Some(d) = piston_budget(&mut pistons.delta, &mut pistons.delta_time, time, d) else {
-            return;
-        };
         let before = section_of(p.pos);
-        if others.is_empty() {
-            move_player_by_piston::<R, W>(p, x, around.entities, self.world, &shapes, d);
+        let ents: std::borrow::Cow<'_, [Aabb]> = if others.is_empty() {
+            std::borrow::Cow::Borrowed(around.entities)
         } else {
             let mut ents = around.entities.to_vec();
             ents.extend(others);
+            std::borrow::Cow::Owned(ents)
+        };
+        if pushing.is_some() {
+            let Some(d) = piston_budget(&mut pistons.delta, &mut pistons.delta_time, time, d)
+            else {
+                return;
+            };
             move_player_by_piston::<R, W>(p, x, &ents, self.world, &shapes, d);
+        } else {
+            move_player_by_shulker::<R, W>(p, x, &ents, self.world, &shapes, d);
         }
         if section_of(p.pos) != before {
             pistons.player_resectioned = true;
@@ -1969,17 +2203,22 @@ impl<W: BlockView<State = BlockState>> PushCx<'_, '_, '_, '_, W> {
     /// `Entity.move(PISTON, d)` of another entity's client copy: its own budget, step height and
     /// collisions; the box is rebuilt from the new position; the ground state changes only with
     /// a vertical move (the client does not simulate it).
-    fn move_other(&mut self, k: usize, pushing: Facing, d: [f64; 3]) {
+    fn move_other(&mut self, k: usize, pushing: Option<Facing>, d: [f64; 3]) {
         let time = self.time;
         let o = self.a.others[k];
         let mut carry = o.carry;
-        let Some(m) = piston_budget(&mut carry.delta, &mut carry.delta_time, time, d) else {
-            self.a.others[k].carry = carry;
-            return;
+        let m = if pushing.is_some() {
+            let Some(m) = piston_budget(&mut carry.delta, &mut carry.delta_time, time, d) else {
+                self.a.others[k].carry = carry;
+                return;
+            };
+            m
+        } else {
+            d
         };
         let q = o.bb.stretch(m[0], m[1], m[2]);
         let ents = self.colliders(Actor::Other(k), &q);
-        let shapes = self.pistons.shapes(Some(pushing));
+        let shapes = self.pistons.shapes(self.world, pushing);
         let mv = super::super::player::collide_other::<R, W>(
             self.world,
             &self.level,

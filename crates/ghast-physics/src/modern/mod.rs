@@ -23,11 +23,13 @@
 //! [`launch`] (the launch velocities of thrown and shot projectiles and dropped items), each on
 //! the server's and a client's side.
 //!
-//! Pistons: [`piston`] (moving blocks, their shapes and pushes). Not modelled (see the crate
-//! README): other block entities. Known gap: an opening shulker box's collision reaches past its cube (its lid moves
-//! with the block entity; modelled on 1.16.5 in `v1_16_5::Pistons`, not yet here); the tables have the closed box, and the client push-out probe relies on
-//! every suffocating large shape staying inside its cube (pinned by the `ghast-data` test
-//! `suffocating_large_shapes_stay_in_their_cube`).
+//! Pistons: [`piston`] (moving blocks, their shapes and pushes) and the shulker box lids
+//! (`Pistons::block_event` with a shulker box's viewer count: the lid's block collides as the
+//! block entity's box and the opening lid pushes; [`push_by_opening_shulker`] for shulker mobs).
+//! Not modelled (see the crate README): other block entities. The tables have the closed shulker
+//! box, and the client push-out probe relies on every suffocating large shape staying inside its
+//! cube (pinned by the `ghast-data` test `suffocating_large_shapes_stay_in_their_cube`; a lid
+//! that is out never suffocates).
 
 mod attr;
 mod boat;
@@ -62,8 +64,8 @@ pub use boat::{Boat, BoatKind, BoatStatus, Seat, tick_boat, tick_passenger};
 pub use body::Side;
 pub use border::BorderState;
 pub use entity::{
-    PushKind, Pusher, Surroundings, collides_26_1, push_by, push_by_pair, push_kind_26_1,
-    section_query_reaches,
+    PushKind, Pusher, ShulkerOpening, Surroundings, collides_26_1, push_by, push_by_opening_shulker,
+    push_by_pair, push_kind_26_1, section_query_reaches,
 };
 pub use ext::{MAX_ROCKETS, MovementAttributes, PlayerExt};
 pub use load::LoadGate;
@@ -71,7 +73,8 @@ pub use mount::{Mount, MountKind, happy_ghast_collides, tick_mount};
 pub use player::{
     AttributeKind, Attributes, ClientInput, ClientOptions, CollisionContext, Dimensions, Effects,
     LevelInfo, PlayerState, Pose, SentState, UseEffects, in_water_or_rain, no_block_collision,
-    on_climbable, on_climbable_ext, riptide, state_collides, tick, tick_ext, tick_in,
+    on_climbable, on_climbable_ext, riptide, send_after_entities, state_collides, tick, tick_ext,
+    tick_in, tick_in_deferred,
 };
 pub use rules::Rules;
 #[cfg(feature = "v26_1")]

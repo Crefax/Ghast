@@ -186,4 +186,37 @@ impl LoadGate {
             tick_in::<R, W>(p, x, around, &still, world, out);
         }
     }
+
+    /// [`LoadGate::step_in`] with [`super::tick_in_deferred`]: on 26.3 the movement packets are
+    /// left for [`super::send_after_entities`] (call it only when the player ticked:
+    /// [`LoadGate::is_loaded`]).
+    #[cold]
+    #[inline(never)]
+    #[allow(clippy::too_many_arguments)]
+    pub fn step_in_deferred<R: Rules, W: BlockView<State = R::State>>(
+        &mut self,
+        p: &mut PlayerState,
+        x: &mut PlayerExt,
+        around: &Surroundings<'_>,
+        input: &TickInput,
+        world: &W,
+        section_compiled: bool,
+        out: &mut Packets,
+    ) {
+        let was_loaded = self.is_loaded();
+        if self.tick(p, section_compiled) {
+            out.push(Packet::PlayerLoaded);
+        }
+        if !self.is_loaded() {
+            p.age += 1;
+            return;
+        }
+        let still = TickInput {
+            yaw: p.yaw,
+            pitch: p.pitch,
+            ..*input
+        };
+        let input = if was_loaded { input } else { &still };
+        super::tick_in_deferred::<R, W>(p, x, around, input, world, out);
+    }
 }

@@ -855,6 +855,35 @@ pub(crate) fn tick_among_moving<R: Rules, W: BlockView<State = R::State>>(
     x.tick_rockets(p, |cx, cz| world.is_chunk_loaded(cx, cz));
 }
 
+/// [`tick_in`] for a tick in which something moves the player after its own tick and before the
+/// level's entities finished (an opening shulker that ticks after it,
+/// [`push_by_opening_shulker`](super::push_by_opening_shulker)): on a rule set that sends the
+/// movement packets after the level's entities and block entities
+/// ([`Rules::SEND_AFTER_ENTITIES`], 26.3) nothing is sent here; call [`send_after_entities`]
+/// once the rest of the level ticked. On the other rule sets it is [`tick_in`].
+#[cold]
+#[inline(never)]
+pub fn tick_in_deferred<R: Rules, W: BlockView<State = R::State>>(
+    p: &mut PlayerState,
+    x: &mut PlayerExt,
+    around: &super::Surroundings<'_>,
+    input: &TickInput,
+    world: &W,
+    out: &mut Packets,
+) {
+    let shapes = super::moving::MovingShapes::new();
+    tick_among_moving::<R, W>(p, x, around, input, world, &shapes, out);
+}
+
+/// The movement packets of a tick run with [`tick_in_deferred`] on a rule set that sends them
+/// after the level's entities and block entities ([`Rules::SEND_AFTER_ENTITIES`], 26.3:
+/// `LocalPlayer.sendChanges` from `Minecraft.tick`); nothing on the other rule sets.
+pub fn send_after_entities<R: Rules>(p: &mut PlayerState, out: &mut Packets) {
+    if R::SEND_AFTER_ENTITIES {
+        send_changes::<R>(p, out);
+    }
+}
+
 /// A piston moves the player (`PistonMovingBlockEntity.moveEntityByPiston`): `delta` is already
 /// within the piston budget of the world tick; `ents` are the entity boxes the move collides with,
 /// `shapes` the moving blocks as this move sees them (the pushing direction's left out).
@@ -893,6 +922,53 @@ pub(crate) fn move_player_by_piston<R: Rules, W: BlockView<State = R::State>>(
         using_item: false,
     };
     t.move_by_piston(V3::new(delta[0], delta[1], delta[2]));
+}
+
+/// A shulker box lid or an opening shulker moves the player (`Entity.move` with the shulker box
+/// or shulker move type, outside the player's own tick): `ents` are the entity boxes the move
+/// collides with, `shapes` the moving blocks and lids. The recorded movement is kept for the
+/// block effects of the player's next tick (`movementThisTick`; only the first of several such
+/// moves between two ticks is kept).
+#[cold]
+#[inline(never)]
+pub(crate) fn move_player_by_shulker<R: Rules, W: BlockView<State = R::State>>(
+    p: &mut PlayerState,
+    x: &mut PlayerExt,
+    ents: &[Aabb],
+    world: &W,
+    shapes: &super::moving::MovingShapes,
+    delta: [f64; 3],
+) {
+    let cache = TickCache::new(world, floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2]));
+    let border = Border::new(&world.world_border());
+    let w = World::<R, TickCache<'_, W>, Moving<'_>> {
+        w: &cache,
+        border: &border,
+        min_y: p.level.min_y,
+        max_y: p.level.min_y + p.level.height - 1,
+        ext: Moving { ents, shapes },
+        _r: core::marker::PhantomData,
+    };
+    let mut t = Ctx {
+        p,
+        x: Glide {
+            fall_flying: x.fall_flying,
+            glider: x.glider,
+            spin_attack: x.spin_attack,
+            auto_spin_ticks: x.auto_spin_ticks,
+            riding: None,
+            last_yd: 0.0,
+            ..Glide::with_attributes(x)
+        },
+        w: &w,
+        old_pos: V3::ZERO,
+        moves: [None; 4],
+        using_item: false,
+    };
+    let m = t.move_by_shulker(V3::new(delta[0], delta[1], delta[2]));
+    if x.pending_move.is_none() {
+        x.pending_move = m;
+    }
 }
 
 /// `Entity.collide(delta)` of another entity of the client level (a piston moves it): its box,
@@ -2189,7 +2265,22 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     /// `Entity.move(SELF, delta)`.
     #[inline(always)]
     pub(super) fn entity_move(&mut self, delta: V3) {
-        self.entity_move_as::<false>(delta);
+        self.entity_move_as::<false, false>(delta);
+    }
+
+    /// `LocalPlayer.move(SHULKER_BOX or SHULKER, delta)` (a shulker box lid or a shulker shell
+    /// opening into the player): the entity move with the stuck multiplier but without the edge
+    /// back-off, then auto-jump. The move stays recorded for the next tick's block effects
+    /// (returned).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn move_by_shulker(&mut self, delta: V3) -> Option<Movement> {
+        let (x, z) = (self.p.pos[0], self.p.pos[2]);
+        self.entity_move_as::<false, true>(delta);
+        let dx = (self.p.pos[0] - x) as f32;
+        let dz = (self.p.pos[2] - z) as f32;
+        self.update_auto_jump(dx, dz);
+        self.moves.iter().rev().flatten().next().copied()
     }
 
     /// `LocalPlayer.move(PISTON, delta)` with `delta` within the piston budget of the world tick
@@ -2199,7 +2290,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     pub(super) fn move_by_piston(&mut self, delta: V3) {
         let from = self.pos();
         let (x, z) = (self.p.pos[0], self.p.pos[2]);
-        self.entity_move_as::<true>(delta);
+        self.entity_move_as::<true, false>(delta);
         let dx = (self.p.pos[0] - x) as f32;
         let dz = (self.p.pos[2] - z) as f32;
         self.update_auto_jump(dx, dz);
@@ -2215,9 +2306,10 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         }
     }
 
-    /// `Entity.move(SELF or PISTON, delta)`.
+    /// `Entity.move(SELF or PISTON, delta)`; `SHULKER`: the shulker box / shulker move types
+    /// (no edge back-off).
     #[allow(clippy::too_many_lines)]
-    fn entity_move_as<const PISTON: bool>(&mut self, delta: V3) {
+    fn entity_move_as<const PISTON: bool, const SHULKER: bool>(&mut self, delta: V3) {
         if self.p.no_physics {
             let p = self.pos();
             let n = p.add(delta);
@@ -2239,7 +2331,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             self.set_vel(V3::ZERO);
         }
         // Player.maybeBackOffFromEdge: SELF and PLAYER moves only.
-        if !E::VEHICLE && !E::MOUNT && !PISTON {
+        if !E::VEHICLE && !E::MOUNT && !PISTON && !SHULKER {
             delta = self.back_off_from_edge(delta);
         }
         let ctx = self.ctx();

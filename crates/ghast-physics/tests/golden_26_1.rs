@@ -197,6 +197,27 @@ fn pistons_26_1() {
     );
 }
 
+/// Shulker box lids: the block event opens / closes the lid, the block collides as the block
+/// entity's stretched box, the opening lid pushes the player (each facing, the player in and
+/// beside the lid's way, on top of it, walking, jumping and sneaking into it; repeated and
+/// spurious events, replaced and removed blocks).
+#[test]
+fn shulker_boxes_26_1() {
+    common::pistons26::check_file(
+        "26.1",
+        "shulker_boxes.jsonl.gz",
+        common::pistons26::replay_file_26_1,
+    );
+}
+
+/// Shulker mobs attached to every face open (peek entity data) with the player in the way, on
+/// top and walking into them, also scaled (the scale attribute, at most 3): the open shell
+/// collides, the opening one moves the player.
+#[test]
+fn shulker_mobs_26_1() {
+    check("shulker_mobs.jsonl.gz");
+}
+
 /// Two passengers on a camel (the player behind or in front of an armor stand), the server moving
 /// the camel the player does not steer, hand-overs both ways.
 #[test]

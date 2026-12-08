@@ -60,6 +60,7 @@ impl Anim {
 
     /// The first part of `updateAnimation`. `true`: the opening reached its end; the lid pushes
     /// now, with the progress past 1 (call [`Anim::finish_open`] after that push).
+    #[cfg(feature = "v1_16_5")]
     pub(crate) fn begin_tick(&mut self) -> bool {
         self.last = self.progress;
         match self.stage {
@@ -83,19 +84,21 @@ impl Anim {
     }
 
     /// The end of an opening (after its push).
+    #[cfg(feature = "v1_16_5")]
     pub(crate) fn finish_open(&mut self) {
         self.stage = Stage::Opened;
         self.progress = 1.0;
     }
 
     /// `tick`'s push condition after `updateAnimation`.
+    #[cfg(feature = "v1_16_5")]
     #[inline]
     pub(crate) fn moving(&self) -> bool {
         matches!(self.stage, Stage::Opening | Stage::Closing)
     }
 
     /// One whole tick; returns the number of pushes (tests).
-    #[cfg(test)]
+    #[cfg(all(test, feature = "v1_16_5"))]
     fn tick(&mut self) -> usize {
         let mut n = 0;
         if self.begin_tick() {
@@ -132,6 +135,7 @@ pub(crate) const fn offset(f: Facing) -> [i32; 3] {
 }
 
 /// `Box.stretch`: a negative value moves the minimum, a positive one the maximum.
+#[cfg(feature = "v1_16_5")]
 fn stretch(b: &mut Aabb, v: [f64; 3]) {
     if v[0] < 0.0 {
         b.min_x += v[0];
@@ -152,6 +156,7 @@ fn stretch(b: &mut Aabb, v: [f64; 3]) {
 
 /// `getBoundingBox(facing)` in block space: the unit cube stretched along `facing` by
 /// `0.5 * f` (computed in `f32`).
+#[cfg(feature = "v1_16_5")]
 pub(crate) fn bounding_box(f: f32, facing: Facing) -> Aabb {
     let o = offset(facing);
     let mut b = Aabb::new(0.0, 0.0, 0.0, 1.0, 1.0, 1.0);
@@ -168,6 +173,7 @@ pub(crate) fn bounding_box(f: f32, facing: Facing) -> Aabb {
 
 /// `getCollisionBox(facing)` at block `pos`: the part of the bounding box outside the cube
 /// (`shrink` by the opposite direction's offset), where the lid pushes.
+#[cfg(feature = "v1_16_5")]
 pub(crate) fn push_box(f: f32, facing: Facing, pos: [i32; 3]) -> Aabb {
     let mut b = bounding_box(f, facing);
     // `Box.shrink(x, y, z)` by the opposite offset: a negative value raises the minimum, a
@@ -202,6 +208,7 @@ pub(crate) fn push_box(f: f32, facing: Facing, pos: [i32; 3]) -> Aabb {
 
 /// The move `pushEntities` gives an entity with box `e` out of push box `b` (lid facing
 /// `facing`): the overlap along the facing plus `0.01`, in the facing's direction.
+#[cfg(feature = "v1_16_5")]
 pub(crate) fn push_move(b: &Aabb, facing: Facing, e: &Aabb) -> [f64; 3] {
     let o = offset(facing);
     let positive = facing & 1 == 1;
@@ -236,11 +243,151 @@ pub(crate) fn push_move(b: &Aabb, facing: Facing, e: &Aabb) -> [f64; 3] {
     ]
 }
 
+// ---- 26.x ---------------------------------------------------------------------------------------
+//
+// The modern block entity animates the lid the same way, but pushes only while it opens, with
+// the progress already clamped on the last step, and moves what is in the part of the lid's box
+// the step swept (`Shulker.getProgressDeltaAabb` of the previous and the new progress, not
+// halved) by that part's size plus 0.01. The block's shape is `Shulker.getProgressAabb` of half
+// the progress around the block's bottom centre. A shulker mob uses the same boxes (its scale
+// for the size, its physical peek for the progress).
+
+impl Anim {
+    /// 26.x `ShulkerBoxBlockEntity.updateAnimation`. `true`: the lid opened this tick and moves
+    /// what is in its way (`moveCollidedEntities` with the previous and the new progress).
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    pub(crate) fn tick_modern(&mut self) -> bool {
+        self.last = self.progress;
+        match self.stage {
+            Stage::Closed => self.progress = 0.0,
+            Stage::Opening => {
+                self.progress += 0.1;
+                if self.progress >= 1.0 {
+                    self.stage = Stage::Opened;
+                    self.progress = 1.0;
+                }
+                return true;
+            }
+            Stage::Opened => self.progress = 1.0,
+            Stage::Closing => {
+                self.progress -= 0.1;
+                if self.progress <= 0.0 {
+                    self.stage = Stage::Closed;
+                    self.progress = 0.0;
+                }
+            }
+        }
+        false
+    }
+}
+
+/// `Shulker.getProgressDeltaAabb(size, direction, from, to, at)`: the `size` cube on its bottom
+/// centre `at`, grown towards `facing` by `max(from, to) * size` and cut back from the other side
+/// by `(1 + min(from, to)) * size` (the boundaries computed in vanilla's order).
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+pub(crate) fn progress_delta_box(
+    size: f32,
+    facing: Facing,
+    from: f32,
+    to: f32,
+    at: [f64; 3],
+) -> Aabb {
+    let s = f64::from(size);
+    // `new AABB(-size * 0.5, 0, -size * 0.5, size * 0.5, size, size * 0.5)`.
+    let h = f64::from(-size) * 0.5;
+    let k = s * 0.5;
+    let mut lo = [h, 0.0, h];
+    let mut hi = [k, s, k];
+    // `Math.max(float, float)` / `Math.min`: both floats, widened after.
+    let max = f64::from(from.max(to));
+    let min = f64::from(from.min(to));
+    let o = offset(facing);
+    for a in 0..3 {
+        let st = f64::from(o[a]);
+        // `expandTowards(step * max * size)`.
+        let e = st * max * s;
+        if e < 0.0 {
+            lo[a] += e;
+        } else if e > 0.0 {
+            hi[a] += e;
+        }
+        // `contract(-step * (1 + min) * size)`.
+        let c = f64::from(-o[a]) * (1.0 + min) * s;
+        if c < 0.0 {
+            lo[a] -= c;
+        } else if c > 0.0 {
+            hi[a] -= c;
+        }
+    }
+    Aabb::new(
+        lo[0] + at[0],
+        lo[1] + at[1],
+        lo[2] + at[2],
+        hi[0] + at[0],
+        hi[1] + at[1],
+        hi[2] + at[2],
+    )
+}
+
+/// 26.x `ShulkerBoxBlockEntity.getBoundingBox(state)` in block space: the box its block collides
+/// as (`f` is `getProgress(1)`, [`Anim::shape_progress`]).
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+pub(crate) fn lid_box(f: f32, facing: Facing) -> Aabb {
+    progress_delta_box(1.0, facing, -1.0, 0.5 * f, [0.5, 0.0, 0.5])
+}
+
+/// 26.x `moveCollidedEntities` of the box at `pos` stepping from `from` to `to`: the area it
+/// sweeps and the move it gives each entity in it (the area's size along the facing plus 0.01).
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+pub(crate) fn lid_push(facing: Facing, from: f32, to: f32, pos: [i32; 3]) -> (Aabb, [f64; 3]) {
+    let at = [
+        f64::from(pos[0]) + 0.5,
+        f64::from(pos[1]),
+        f64::from(pos[2]) + 0.5,
+    ];
+    let b = progress_delta_box(1.0, facing, from, to, at);
+    let o = offset(facing);
+    let d = [
+        (b.max_x - b.min_x + 0.01) * f64::from(o[0]),
+        (b.max_y - b.min_y + 0.01) * f64::from(o[1]),
+        (b.max_z - b.min_z + 0.01) * f64::from(o[2]),
+    ];
+    (b, d)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
+    /// 26.x: ten opening steps, each pushing (the last with the progress already at 1), ten
+    /// closing steps without a push.
+    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[test]
+    fn modern_open_and_close_steps() {
+        let mut a = Anim::CLOSED;
+        a.viewers(1);
+        let mut n = 0;
+        while a.stage != Stage::Opened {
+            assert!(a.tick_modern());
+            n += 1;
+        }
+        assert_eq!((n, a.progress), (10, 1.0));
+        a.viewers(0);
+        let mut n = 0;
+        while a.stage != Stage::Closed {
+            assert!(!a.tick_modern());
+            n += 1;
+        }
+        assert_eq!(n, 10);
+        a.tick_modern();
+        assert!(a.at_rest());
+        // The full lid of a box facing up reaches half a block above it.
+        let b = lid_box(1.0, 1);
+        assert_eq!((b.min_y, b.max_y, b.min_x, b.max_x), (0.0, 1.5, 0.0, 1.0));
+    }
+
     /// The opening takes ten ticks and ends with one push past the end; the closing takes ten.
+    #[cfg(feature = "v1_16_5")]
     #[test]
     fn open_and_close_steps() {
         let mut a = Anim::CLOSED;

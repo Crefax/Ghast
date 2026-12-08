@@ -690,6 +690,12 @@ pub(crate) trait Extra: Copy {
     ) -> bool {
         true
     }
+    /// The shape of the shulker box at block `pos` (corner `o`) whose lid is out, and whether it
+    /// suffocates ([`Extra::MOVING`] only; `None`: the block's own shape).
+    #[inline(always)]
+    fn lid<'q>(&'q self, _pos: [i32; 3], _o: [f64; 3]) -> Option<(Placed<Self::M<'q>>, bool)> {
+        None
+    }
 }
 
 /// The plain player: no extensions.
@@ -828,6 +834,16 @@ impl Extra for Moving<'_> {
         }
         true
     }
+    #[inline]
+    fn lid<'q>(&'q self, pos: [i32; 3], o: [f64; 3]) -> Option<(Placed<&'q Grid>, bool)> {
+        let (part, suffocates) = self.shapes.lid_at(pos)?;
+        let shape = match part {
+            Part::Cube => Placed::Cube(o),
+            Part::Table(r) => Placed::Shape(r, None, o),
+            Part::Grid(g) => Placed::Moving(g, o),
+        };
+        Some((shape, suffocates))
+    }
 }
 
 /// The block collision queries of one player for one tick.
@@ -928,6 +944,23 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> World<'_, R, W, E> {
                         }
                         continue;
                     }
+                    if E::MOVING
+                        && fl & sf::LARGE != 0
+                        && let Some((shape, suffocates)) = self.ext.lid(
+                            [x, y, z],
+                            [f64::from(x), f64::from(y), f64::from(z)],
+                        )
+                    {
+                        // `ShulkerBoxBlock.getShape`: the block entity's box (only a closed lid
+                        // suffocates).
+                        if only_suffocating && !suffocates {
+                            continue;
+                        }
+                        if placed_intersects(&shape, query) && !f(x, y, z, shape) {
+                            return;
+                        }
+                        continue;
+                    }
                     // Empty context-free shapes never collide (context / offset shapes are
                     // resolved below).
                     if fl & (sf::EMPTY | sf::CONTEXT) == sf::EMPTY {
@@ -988,6 +1021,13 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> World<'_, R, W, E> {
                     let s = self.w.block(x, y, z);
                     let p = R::phys(s);
                     if p.flags() & sf::SUFFOCATING == 0 {
+                        continue;
+                    }
+                    if E::MOVING
+                        && p.flags() & sf::LARGE != 0
+                        && let Some((_, false)) = self.ext.lid([x, y, z], [0.0; 3])
+                    {
+                        // A shulker box whose lid is not closed does not suffocate.
                         continue;
                     }
                     let Some(shape) = self.shape_of_state(s, x, y, z, Some(ctx)) else {

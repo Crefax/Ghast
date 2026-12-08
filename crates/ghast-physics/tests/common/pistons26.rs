@@ -11,6 +11,33 @@ use serde_json::{Value, json};
 use super::v261::{PACKETS_26, aabb_of, ext_of, packet_json, player_of, state_json_ext, world_of};
 use super::{Case, Mismatch, diff, f3, f32_of, i, jf32, jf64, keys_of};
 
+/// Replays a piston-format golden of `version` (`replay` is the version's file replay) and fails
+/// on any difference (skipped when the file is missing).
+pub fn check_file(version: &str, file: &str, replay: fn(&std::path::Path) -> PistonSummary) {
+    let path = super::repo_root().join("tests/golden").join(version).join(file);
+    if !path.exists() {
+        eprintln!("skipped: {} not found", path.display());
+        return;
+    }
+    let s = replay(&path);
+    for f in s.failures.iter().take(40) {
+        eprintln!("MISMATCH {f}");
+    }
+    eprintln!(
+        "{file}: {} cases, {} ticks matched, {} with a push, {} differ",
+        s.cases,
+        s.ticks,
+        s.pushed,
+        s.failures.len()
+    );
+    assert!(
+        s.failures.is_empty(),
+        "{} of {} cases in {file} differ",
+        s.failures.len(),
+        s.cases
+    );
+}
+
 /// How a case ended.
 #[derive(Default)]
 pub struct PistonSummary {
@@ -84,6 +111,16 @@ macro_rules! piston_replay {
                             "block_action" => {
                                 let q = e["pos"].as_array().unwrap();
                                 let pos = [i(&q[0]), i(&q[1]), i(&q[2])];
+                                // GHAST_SHULKER_BEFORE: replay as before the lids were modelled
+                                // (a shulker box ignores its block event).
+                                if std::env::var_os("GHAST_SHULKER_BEFORE").is_some()
+                                    && ghast_physics::BlockView::block(&world, pos[0], pos[1], pos[2])
+                                        .block()
+                                        .name()
+                                        .ends_with("shulker_box")
+                                {
+                                    continue;
+                                }
                                 pistons.block_event(
                                     &world,
                                     &p.level,
@@ -303,6 +340,32 @@ macro_rules! piston_replay {
                         got[k] = m.clone();
                     }
                 }
+                let sorted;
+                let want = if let Some(l) = want.get("lids").and_then(Value::as_array) {
+                    // Shulker box lids, compared by position: vanilla lists them in the level's
+                    // ticker order, the model in event order.
+                    let mut w = want.clone();
+                    let mut l = l.clone();
+                    l.sort_by_key(|v| v["pos"].to_string());
+                    w["lids"] = Value::Array(l);
+                    let mut lids: Vec<_> = pistons.lids().collect();
+                    lids.sort_by_key(|l| json!(l.pos).to_string());
+                    got["lids"] = lids
+                        .into_iter()
+                        .map(|l| {
+                            json!({
+                                "pos": l.pos,
+                                "stage": l.stage,
+                                "progress": jf32(l.progress),
+                                "last_progress": jf32(l.last_progress),
+                            })
+                        })
+                        .collect();
+                    sorted = w;
+                    &sorted
+                } else {
+                    want
+                };
                 if let Some(d) = diff("pistons", want, &got) {
                     if std::env::var_os("GHAST_DEBUG_PISTONS").is_some() {
                         eprintln!("ours {got}\nwant {want}");

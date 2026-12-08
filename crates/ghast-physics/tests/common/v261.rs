@@ -734,6 +734,14 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
 }
 
 /// [`replay`] with another rule set over the 26.1 block data (family checks).
+/// What an entity that ticks after the player does to it.
+enum AfterTick {
+    /// Its crowding push.
+    Push(modern::Pusher),
+    /// Its shell opened (a shulker).
+    Open(modern::ShulkerOpening),
+}
+
 pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
     let name = case.header["name"].as_str().unwrap_or("?").to_string();
     let mut world = world_of::<R>(&case.header);
@@ -825,6 +833,13 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
             );
         }
     }
+    // Shulker shells: id -> (position, attach face, peek byte, peek amount, scale).
+    let mut shells: std::collections::HashMap<i64, ([f64; 3], u8, i8, f32, f32)> =
+        Default::default();
+    let new_shell = |pos: [f64; 3]| {
+        let f = |v: f64| v.floor();
+        ([f(pos[0]) + 0.5, f(pos[1] + 0.5), f(pos[2]) + 0.5], 0u8, 0i8, 0.0f32, 1.0f32)
+    };
     let mut riding: Option<(i64, String, modern::Boat)> = None;
     // Living mounts (spawned ones of a modelled type) and the one the player rides.
     let mut mounts: std::collections::BTreeMap<i64, (String, modern::Mount)> = Default::default();
@@ -1025,6 +1040,29 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                             mt.set_horse_flags(i(&e["flags"]) as u8);
                         }
                     }
+                    "shulker_data" => {
+                        let id = e["id"].as_i64().unwrap();
+                        let pos = spawned.get(&id).expect("spawned shulker").1;
+                        let s = shells.entry(id).or_insert_with(|| new_shell(pos));
+                        if i(&e["face"]) >= 0 {
+                            s.1 = i(&e["face"]) as u8;
+                        }
+                        if i(&e["peek"]) >= 0 {
+                            s.2 = i(&e["peek"]) as i8;
+                        }
+                    }
+                    "entity_attribute"
+                        if e["attribute"].as_str().is_some_and(|a| a.ends_with("scale"))
+                            && spawned
+                                .get(&e["id"].as_i64().unwrap())
+                                .is_some_and(|s| s.0 == "shulker") =>
+                    {
+                        // Shulker.sanitizeScale: the attribute (0.0625 ..= 16), at most 3.
+                        let id = e["id"].as_i64().unwrap();
+                        let pos = spawned[&id].1;
+                        let s = shells.entry(id).or_insert_with(|| new_shell(pos));
+                        s.4 = (f64_of(&e["base"]).clamp(0.0625, 16.0) as f32).min(3.0);
+                    }
                     "entity_attribute" => {
                         if let Some((_, mt)) = mounts.get_mut(&e["id"].as_i64().unwrap()) {
                             mt.apply_attribute(
@@ -1208,7 +1246,7 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         // when it ticks; those after it push it after its tick.
         let ents = rec.get("entities").and_then(Value::as_array);
         let mut colliders: Vec<(i64, ghast_physics::math::Aabb)> = Vec::new();
-        let mut after: Vec<modern::Pusher> = Vec::new();
+        let mut after: Vec<AfterTick> = Vec::new();
         let vehicle_id = riding.as_ref().map(|r| r.0).or(mounted).or(seat);
         let mut boat_colliders: Vec<(i64, ghast_physics::math::Aabb)> = Vec::new();
         if let Some(ents) = ents {
@@ -1268,14 +1306,51 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                 let allowed = e["id"].as_i64().is_none_or(|id| {
                     teams.may_push(&super::modern_score_name(id), super::ORACLE_NAME)
                 });
+                // A shulker pushes with its box from before its tick (`pushEntities` comes before
+                // `onPeekAmountChange` rebuilds the box with the new opening).
+                // GHAST_SHULKER_BEFORE: replay as before opening shulkers were modelled.
+                let before_model = std::env::var_os("GHAST_SHULKER_BEFORE").is_some();
+                let push_box = if name == "shulker" && !before_model {
+                    pre.or(post)
+                } else {
+                    post
+                };
                 if let (Some(kind), Some(bb), true) =
-                    (modern::push_kind_26_1(name, living), post, allowed)
+                    (modern::push_kind_26_1(name, living), push_box, allowed)
                 {
                     let pusher = modern::Pusher::new(f3(&e["pos"]), bb, kind);
                     if before_player {
                         modern::push_by::<R, _>(&mut p, &x, &world, &pusher);
                     } else {
-                        after.push(pusher);
+                        after.push(AfterTick::Push(pusher));
+                    }
+                }
+                // A shulker's shell eases 0.05 a tick towards its peek; an opening one moves the
+                // player in the part of its box it grew into (end of its tick).
+                if name == "shulker"
+                    && !before_model
+                    && let Some(id) = e["id"].as_i64()
+                    && let Some(sp) = spawned.get(&id)
+                {
+                    let s = shells.entry(id).or_insert_with(|| new_shell(sp.1));
+                    let old = s.3;
+                    let target = f32::from(s.2) * 0.01;
+                    if old != target {
+                        let clamp = |v: f32, lo: f32, hi: f32| if v < lo { lo } else { v.min(hi) };
+                        s.3 = if old > target {
+                            clamp(old - 0.05, target, 1.0)
+                        } else {
+                            clamp(old + 0.05, 0.0, target)
+                        };
+                        let o = modern::ShulkerOpening::new(s.0, s.4, s.1, old, s.3);
+                        if before_player {
+                            let around = modern::Surroundings::new();
+                            modern::push_by_opening_shulker::<R, _>(
+                                &mut p, &mut x, &around, &world, &o,
+                            );
+                        } else {
+                            after.push(AfterTick::Open(o));
+                        }
                     }
                 }
             }
@@ -1346,6 +1421,13 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                 mt.follow_tracker(f3(pos), mt.yaw(), mt.pitch(), true, true);
             }
         }
+        // 26.3 sends the movement packets after the level's entities: a shulker that opens into
+        // the player after its tick moves it before they are sent.
+        let deferred = R::SEND_AFTER_ENTITIES
+            && mounted.is_none()
+            && seat.is_none()
+            && riding.is_none()
+            && after.iter().any(|a| matches!(a, AfterTick::Open(_)));
         if let Some((_, mt)) = mounted.and_then(|id| mounts.get_mut(&id)) {
             let holds = |n: &str| hands.0.as_deref() == Some(n) || hands.1.as_deref() == Some(n);
             mt.set_rider_sticks(
@@ -1362,6 +1444,8 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
             boat_colliders.sort_by_key(|c| c.0);
             let bc: Vec<ghast_physics::math::Aabb> = boat_colliders.iter().map(|c| c.1).collect();
             modern::tick_boat::<R, _>(bt, &mut p, &mut x, &around, &bc, &ti, &world, &mut out);
+        } else if deferred {
+            gate.step_in_deferred::<R, _>(&mut p, &mut x, &around, &ti, &world, compiled, &mut out);
         } else {
             gate.step_in::<R, _>(&mut p, &mut x, &around, &ti, &world, compiled, &mut out);
         }
@@ -1372,8 +1456,22 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
             }
         }
         if gate.is_loaded() {
-            for pusher in &after {
-                modern::push_by::<R, _>(&mut p, &x, &world, pusher);
+            for a in &after {
+                match a {
+                    AfterTick::Push(pusher) => {
+                        modern::push_by::<R, _>(&mut p, &x, &world, pusher);
+                    }
+                    AfterTick::Open(o) => {
+                        // The other entities' boxes as the player's tick saw them.
+                        let around = modern::Surroundings::new().with_entities(&colliders);
+                        modern::push_by_opening_shulker::<R, _>(
+                            &mut p, &mut x, &around, &world, o,
+                        );
+                    }
+                }
+            }
+            if deferred {
+                modern::send_after_entities::<R>(&mut p, &mut out);
             }
         }
         if let Some(t) = &mut game_time {

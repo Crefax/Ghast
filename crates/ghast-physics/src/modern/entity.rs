@@ -202,6 +202,110 @@ pub fn push_by_pair<R: Rules, W: BlockView<State = R::State>>(
     Some(other_half)
 }
 
+/// A shulker whose shell opened during its client tick (`Shulker.onPeekAmountChange`).
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct ShulkerOpening {
+    /// The shulker's position (its block's bottom centre unless it rides).
+    pub pos: [f64; 3],
+    /// `getScale()` (the `minecraft:scale` attribute, at most 3).
+    pub scale: f32,
+    /// The attach face (a direction id: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east); the
+    /// shell opens towards the opposite side.
+    pub face: u8,
+    /// The peek amount (`currentPeekAmountO`, `0..=1`) before the tick.
+    pub open_before: f32,
+    /// The peek amount (`currentPeekAmount`) after the tick.
+    pub open_after: f32,
+}
+
+impl ShulkerOpening {
+    /// A shulker at `pos` of scale `scale` attached to face `face` whose peek amount went from
+    /// `open_before` to `open_after` in its tick.
+    #[must_use]
+    pub fn new(pos: [f64; 3], scale: f32, face: u8, open_before: f32, open_after: f32) -> Self {
+        ShulkerOpening {
+            pos,
+            scale,
+            face,
+            open_before,
+            open_after,
+        }
+    }
+}
+
+/// `Shulker.getPhysicalPeek`.
+fn physical_peek(amount: f32) -> f32 {
+    0.5 - super::math::sin(f64::from((0.5 + amount) * std::f32::consts::PI)) * 0.5
+}
+
+/// The push of an opening shulker on the player at the end of the shulker's client tick
+/// (`Shulker.onPeekAmountChange`): when the shell grew, the player in the part of the box it
+/// grew into (`Shulker.getProgressDeltaAabb`; not a spectator, no `noPhysics`) moves by the growth
+/// (`(physical peek - previous) * scale` in float) towards the open side with
+/// `Entity.move(SHULKER, ..)`: collisions with blocks and `around`'s entity boxes, no edge
+/// back-off. Call it in the client's entity tick order, after the shulker's own [`push_by`].
+/// Returns `true` when the player was moved.
+pub fn push_by_opening_shulker<R: Rules, W: BlockView<State = R::State>>(
+    p: &mut PlayerState,
+    x: &mut PlayerExt,
+    around: &Surroundings<'_>,
+    world: &W,
+    s: &ShulkerOpening,
+) -> bool {
+    let new = physical_peek(s.open_after);
+    let old = physical_peek(s.open_before);
+    let dir = s.face ^ 1;
+    let push = (new - old) * s.scale;
+    if push <= 0.0 || push.is_nan() {
+        return false;
+    }
+    push_open_slow::<R, W>(p, x, around, world, s, dir, old, new, push)
+}
+
+#[cold]
+#[inline(never)]
+#[allow(clippy::too_many_arguments)]
+fn push_open_slow<R: Rules, W: BlockView<State = R::State>>(
+    p: &mut PlayerState,
+    x: &mut PlayerExt,
+    around: &Surroundings<'_>,
+    world: &W,
+    s: &ShulkerOpening,
+    dir: u8,
+    old: f32,
+    new: f32,
+    push: f32,
+) -> bool {
+    let area = crate::shulker_lid::progress_delta_box(s.scale, dir, old, new, s.pos);
+    // Level.getEntities(this, area, NO_SPECTATORS): the sections of the area, a strict overlap.
+    if p.spectator
+        || p.no_physics
+        || !section_query_reaches(&area, p.pos)
+        || !intersects(
+            &p.bb,
+            area.min_x,
+            area.min_y,
+            area.min_z,
+            area.max_x,
+            area.max_y,
+            area.max_z,
+        )
+    {
+        return false;
+    }
+    let o = crate::shulker_lid::offset(dir);
+    // `push * step` in float, widened.
+    let d = [
+        f64::from(push * o[0] as f32),
+        f64::from(push * o[1] as f32),
+        f64::from(push * o[2] as f32),
+    ];
+    let shapes = super::moving::MovingShapes::new();
+    super::player::move_player_by_shulker::<R, W>(p, x, around.entities, world, &shapes, d);
+    true
+}
+
 /// `true` when an entity query over `area` (`Level.getEntities` through
 /// `EntitySectionStorage.forEachAccessibleNonEmptySection`) visits the entity section holding an
 /// entity at `pos`. The query looks at the sections of `area` grown by 2 blocks horizontally and
