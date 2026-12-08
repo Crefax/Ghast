@@ -19,12 +19,15 @@ The play-state filter is built per version from two parts:
 Everything else is dropped by the frame decoder before it is decoded — for a compressed frame
 after inflating only as much as the packet id needs. A change of interests rebuilds the filter.
 
-```rust,ignore
+```rust,no_run
+# use ghast::{Behavior, Interests, TickContext};
+# struct MyBot;
 impl Behavior for MyBot {
     fn interests(&self) -> Interests {
         Interests::CHAT | Interests::ENTITIES
     }
     // ...
+#   fn tick(&mut self, _ctx: &mut TickContext<'_>) {}
 }
 ```
 

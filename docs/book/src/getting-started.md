@@ -20,7 +20,7 @@ repository's `lab/` scripts start local Paper servers with the Grim anticheat (s
 A behaviour is a type with a `tick`. The client calls it once per game tick (every 50 ms) after
 the player has its first position and its chunk column is loaded:
 
-```rust,ignore
+```rust,no_run
 use ghast::{Account, Behavior, Client, GameVersion, Interests, TickContext};
 
 struct Afk;
@@ -87,14 +87,18 @@ facts per version.
 `socks5h://`) and enforces a policy, e.g. `ProxyPolicy::RequireProxyExceptLocal` (local addresses
 direct, everything else must use the proxy):
 
-```rust,ignore
+```rust,no_run
 use ghast::connect::{Connector, ProxyPolicy};
+# use ghast::{Account, Client, GameVersion};
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
 
 let connector = Connector::new()
     .with_proxy("socks5h://user:pass@proxy:1080".parse()?)
     .with_policy(ProxyPolicy::RequireProxyExceptLocal);
 let client = Client::new("mc.example.net:25565".parse()?, GameVersion::V1_8_9, Account::offline("Bot")?)
     .connector(connector);
+# drop(client);
+# Ok(()) }
 ```
 
 ## Sequential helpers: `ghast-ext`

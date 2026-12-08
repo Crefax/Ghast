@@ -66,3 +66,36 @@ pub use ghast_pathfinder as pathfinder;
 /// at run time.
 #[cfg(feature = "viewer")]
 pub use ghast_viewer as viewer;
+
+/// The repository README's Rust code blocks, checked by `cargo test --doc` (they use 1.8 and
+/// 26.2). The file lies outside this crate's package, so this exists only in doctest builds.
+#[cfg(all(doctest, feature = "v1_8", feature = "v26_2"))]
+#[doc = include_str!("../../../README.md")]
+pub struct RepoReadmeDoctests;
+
+/// The mdBook guide's Rust code blocks (`docs/book/src`), checked by `cargo test --doc` (they
+/// use 1.8). Like the repository README, only in doctest builds.
+#[cfg(all(doctest, feature = "v1_8"))]
+pub mod book_doctests {
+    /// `getting-started.md`.
+    #[doc = include_str!("../../../docs/book/src/getting-started.md")]
+    pub struct GettingStarted;
+    /// `interests.md`.
+    #[doc = include_str!("../../../docs/book/src/interests.md")]
+    pub struct InterestsChapter;
+    /// `introduction.md`.
+    #[doc = include_str!("../../../docs/book/src/introduction.md")]
+    pub struct Introduction;
+    /// `tick-model.md`.
+    #[doc = include_str!("../../../docs/book/src/tick-model.md")]
+    pub struct TickModel;
+    /// `versions-and-features.md`.
+    #[doc = include_str!("../../../docs/book/src/versions-and-features.md")]
+    pub struct VersionsAndFeatures;
+    /// `oracle.md`.
+    #[doc = include_str!("../../../docs/book/src/oracle.md")]
+    pub struct Oracle;
+    /// `grim-vs-vanilla.md`.
+    #[doc = include_str!("../../../docs/book/src/grim-vs-vanilla.md")]
+    pub struct GrimVsVanilla;
+}
