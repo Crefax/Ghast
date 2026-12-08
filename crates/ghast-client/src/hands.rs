@@ -1027,9 +1027,6 @@ impl Hands {
         self.dug = dug;
         self.placing = placing;
         self.use_events = use_events;
-        // A new player's attack strength ticker is 0 at its first key handling (the engine
-        // counts the tick there: start from the reset).
-        self.cooldown_reset_pending = true;
     }
 
     /// Records an item use step for the behaviour.

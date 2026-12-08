@@ -38,9 +38,34 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   used before). Oracle goldens `tests/golden/{1.16.5,1.12.2}/shulker_mobs.jsonl.gz` (34 cases
   each, every attached face, peek 0 / 30 / 100; 19 and 14 differed before): 0 differences in
   the physics replays and through the engine.
+- 26.x spears: a left click with a piercing weapon sends the `STAB` player action
+  (`DigStatus::Stab`; 26.1 / 26.2 with the swing, 26.3 without a punch) instead of attacking
+  the picked entity, waits for the `minimum_attack_charge` (nothing at all is sent before), and
+  the held button neither digs nor stops a dig with it. While the active item has an
+  `attack_range` the crosshair picks along it (`AttackRange.getClosesetHit`); a right click
+  passes an entity beyond the interaction range to the item's use. The engine replay of the
+  entity click cases went from 7 pick differences per 26.x version (all spears, tolerated) to
+  0 and now fails on any. Lab (Paper 26.1 / 26.3 + Grim 2.3.74): queued clicks on a cow with
+  the bare hand, a sword, an iron and a wooden spear: the cow takes the hits, 0 flags.
+- `Stack::attack` on 26.x: the stack's `attribute_modifiers` patch or the item's default
+  (`ghast_data::v26_1` / `v26_2` / `v26_3::item_attack`, generated from the new oracle golden
+  `tests/golden/26.x/item_attacks.jsonl.gz`); `ghast_inventory::modern::attack_range`,
+  `minimum_attack_charge`, `piercing_weapon` (with `modern::AttackRange`). Checked for every
+  item and 11 patched stacks per version.
+- 26.x spectators: the attack key sends `spectate_entity` (26.1) / `spectator_action` (26.2+)
+  (`Outbound::Spectate`) instead of an attack.
+- New 26.x combat oracle `tests/golden/26.x/attacks.jsonl.gz` (190 cases per version: sprint
+  attacks on a player, mob, boat, minecart, end crystal and armor stand, weak hits, misses,
+  queued clicks, held-item changes, attacks while eating, entity and block on one ray, spears),
+  replayed through the engine with every packet, the attack strength ticker, the miss delay and
+  the crosshair per tick: 0 differences.
 
 ### Fixed
 
+- 26.x attack strength: the ticker now resets in the player tick when the held item becomes
+  another item for any reason (a server slot update too; only a slot select did before), when
+  a held dig stops (`stopDestroyBlock`), and reads 0 at a new player's first key handling (it
+  read 1). A sprint attack right after such a change no longer counts as full strength.
 - A shulker's own crowding push (1.16.5 and 1.12.2 sims) uses its box from before its tick, as
   in vanilla (its shell grows after the push); it used the grown box while the shell opened.
 - Client README: the 1.12.2 section no longer says recording is unavailable there

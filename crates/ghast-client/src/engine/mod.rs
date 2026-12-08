@@ -428,6 +428,11 @@ impl Core {
         self.dead = false;
         self.update_rare();
         self.hands.reset();
+        // 26.x (oracle `attacks.jsonl.gz`): a new player's attack strength ticker is 0 at its
+        // first key handling (the engine counts the tick there: start from a reset).
+        if self.opts.caps.item_model == crate::version::ItemModel::Components {
+            self.hands.cooldown_reset_pending = true;
+        }
         // a new player entity has a new cooldown manager
         self.cooldowns.clear();
         self.buttons = Buttons::default();

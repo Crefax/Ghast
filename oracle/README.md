@@ -2431,12 +2431,69 @@ copy, riders' `add_entity` + `set_passengers`, `set_entity_link`, `update_mob_ef
 as `container_set_slot` (items from the type's interesting ones, random ones and none; random counts
 and damage). One tick with the sneak key as drawn, the look at a random point in the box, then the
 real `pick(1.0F)` and `startUseItem` (cases whose pick misses the entity, and items whose use opens a
-screen the harness lacks, are dropped). Record: `k`, `entity`, `mode`, `sneak`, `look`, `dims`,
-`held` / `after` (`[item, count, damage, named]` per hand), `packets` (clientbound, in order) and
-`sent` (the click's serverbound packets, `[official name, body hex]`). Replayed through the engine by
+screen the harness lacks, are dropped). Record: `k`, `entity`, `mode`, `sneak`, `look` (the click's
+look, set after the tick), `tick_look` (the tick's look: the head yaw the pick of an attack-range
+item reads, `getHeadLookAngle`), `dims`, `held` / `after` (`[item, count, damage, named]` per
+hand), `packets` (clientbound, in order) and `sent` (the click's serverbound packets, `[official
+name, body hex]`). Replayed through the engine by
 `crates/ghast-client/src/engine/tests/modern_clicks.rs` (`entity_clicks_match_the_oracle`, per
-version), which tells differences of the entity's answer (must be none) from differences of the
-crosshair pick and of the item's own use in the air that follows a click the entity passed.
+version), which tells differences of the entity's answer, of the crosshair pick (spears
+included) and of the item's own use in the air that follows a click the entity passed; all
+must be none.
+
+## `attacks.jsonl.gz` (26.x): left clicks on entities
+
+`Attacks` (`attacks`, part of `golden`, after `cooldowns`), in the `held_dig.jsonl.gz` format (its
+world, key handling and `wire` record) with targets spawned in front of the player and held items
+that change an attack. 30 hand-written cases and 160 random ones (seed 1, 40 ticks each):
+
+- sprint attacks with the bare hand on another player (`player_info_update` + `add_entity`), a
+  zombie, a boat, a minecart, an end crystal and an armor stand (whether the client counts the hit
+  as landed: the 0.6 motion scale and the sprint stop show in the movement packets); weak hits
+  (below 0.9 strength), full ones with a sword, an axe, a stick; creative; spectator (the
+  `spectate_entity` / `spectator_action` packet, also at the sky);
+- the held attack key on an entity, then onto a block (a dig) and the sky (its abort);
+- misses at the sky (the 10-tick miss delay, queued clicks held back; creative: none);
+- held item changes: hotbar keys to the same item and to others, a server count change;
+- attacks while eating (dropped); an entity in front of a block and a block in front of an entity;
+- spears (`iron_spear`, `wooden_spear`, `netherite_spear`, `stone_spear`, `golden_spear`): clicks
+  before the attack charge is full (nothing), the stab (`player_action` `STAB`, 26.1 / 26.2 with
+  the swing), the held key (no dig), the crosshair along the attack range (2 – 4.5 blocks, the
+  margin, creative reach, the velocity along the look), a held use, a switch to a sword.
+
+The random cases draw the target (player, zombie, pig, boat, minecart, end crystal, armor stand)
+1.6 – 6.1 blocks ahead, items for three hotbar slots (hand, swords, an axe, a stick, dirt, spears,
+a trident, a mace), walking / sprinting, the held key, clicks, looks, hotbar keys and creative.
+Held-item changes come with the server's `update_attributes` (the attack speed with the item's
+main-hand modifier); game mode changes with our tab-list entry's mode (`player_info_update`, as a
+server sends it: `isCreative` reads it). Each run's player gets its spawn yaw as the head yaw
+(`LivingEntity`'s constructor draws a random one, which the teleport keeps until the first
+`aiStep`; an attack-range pick in the first tick would read it).
+
+Each tick record adds `atk`: `[attackStrengthTicker, missTime]` after the tick, and `hit`: the
+crosshair of the tick's key handling (`"e<id>"`, `"block"`, `"miss"`). Replayed through the
+engine by `modern_dig.rs` (`attacks_match_the_oracle`): every packet, the ticker and miss delay,
+and the crosshair on the ticks the engine picks (a button down).
+
+## `item_attacks.jsonl.gz` (26.x): attack attributes and components of held stacks
+
+`ItemAttackDump` (`item-attacks`, part of `golden`). First line `{"type":"base",
+"attack_damage","attack_speed"}`: the real player's base values. Then per item of the registry
+(its default stack) `{"type":"item","id","name","modifiers":[{"attribute","op","amount","id"}…],
+"attack_damage","attack_speed","delay","attack_range","minimum_attack_charge","piercing"}`: the
+modifiers `ItemStack.forEachModifier(MAINHAND)` hands out (in its order), the player's attribute
+values with them added as transient modifiers (removed again after), the client's
+`getCurrentItemAttackStrengthDelay` with them, and the stack's `attack_range` (six floats: min /
+max reach, min / max creative reach, hitbox margin, mob factor; `null` without one),
+`minimum_attack_charge` (0 without one) and whether it has a `piercing_weapon`. Then
+`{"type":"stack","name","wire", …}` lines with the same fields for stacks with a component patch
+(`wire`: `ItemStack.OPTIONAL_STREAM_CODEC`): custom `attribute_modifiers` in several slot groups,
+an empty list, a removed component, a multiplying modifier, two additive ones on one attribute,
+and spears (and a sword) with patched attack components. The item lines are generated into
+`ghast-data` (`generated/v26_*/attack.rs`, `item_attack`; `ghast-codegen-data` checks base +
+modifier against the values) and replayed by `crates/ghast-data/tests/oracle_attack.rs`; every
+line by `crates/ghast-inventory/tests/oracle_attack_26.rs` (`Stack::attack`, the delay,
+`modern::attack_range` / `minimum_attack_charge` / `piercing_weapon`).
 
 Faked or fixed: the level (stone), the server (nothing answers), the renderers. Client state no
 packet carries keeps its fresh value: a boat's time out of control (0), a furnace minecart's fuel

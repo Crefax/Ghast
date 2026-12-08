@@ -343,6 +343,14 @@ functions fix the version to 26.1.
   `select_trade_modern(index)` (`select_trade`, payment moved into the slots like the screen).
 - Item use facts for the client engine: `v26_1::item_use(&stack)` (animation, duration,
   `use_effects` speed multiplier and sprinting, consumable, food).
+- Attack facts (every modern version): `Stack::attack(v)` — the player's attack damage and
+  attack speed with the stack in the main hand, from its `attribute_modifiers` patch (main-hand
+  slot groups) or the item's default (`ghast_data::v26_*::item_attack`, from the oracle); `None`
+  for several modifiers on one attack attribute, a multiplying one or a clamped value;
+  enchantment attribute effects are not read. `modern::attack_range`,
+  `modern::minimum_attack_charge`, `modern::piercing_weapon` (the spears' left-click
+  components, the patch or the item's default). All checked against the jar for every item
+  and patched stacks (`tests/oracle_attack_26.rs`, golden `item_attacks.jsonl.gz`).
 
 | 26.1 | predicted (proven by the click vectors) | sent unpredicted |
 |---|---|---|

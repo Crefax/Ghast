@@ -751,6 +751,21 @@ and dimension (it replays the session's join / respawn packets); switching off d
   carries the pick's look. Oracle-proven on 1.8.9, 1.12.2 and 1.16.5 (`attacks.jsonl.gz`, cases
   `attack_player_clicks*`) and 26.x (`held_dig.jsonl.gz`, `attack_mob_clicks*`). The right
   button is not queued.
+- 26.x left clicks (`Minecraft.startAttack`, oracle `attacks.jsonl.gz`: packets, attack
+  strength ticker, miss delay and crosshair per tick on 26.1 / 26.2 / 26.3): spectators send
+  `spectate_entity` / `spectator_action` (`Outbound::Spectate`); a main-hand stack with a
+  `minimum_attack_charge` does nothing until the attack strength reaches it; a piercing weapon
+  (the spears) sends the `STAB` player action (`DigStatus::Stab`; 26.1 / 26.2 with the swing,
+  26.3 without a punch) whatever the crosshair is on, and the held key neither digs nor stops a
+  dig with it. The attack strength ticker resets in the player tick when the held item becomes
+  another item (any cause), and when a held dig stops. While the active item has an
+  `attack_range` (the spears) the crosshair picks along it first
+  (`AttackRange.getClosesetHit`: the head yaw of the last tick, 2 – 4.5 blocks, 6.5 in
+  creative, the hitbox margin, the velocity along the look, no entity range check); a right
+  click passes an entity beyond the entity interaction range to the item's use. Holding the
+  right button with a spear is a plain item use on the client (`use_item`, then the release):
+  the kinetic hits are the server's. `ctx.attack(id)` stays a direct attack packet (vanilla
+  never sends one with a spear: use `ctx.press`).
 - `ctx.sprinting()` is the client's sprint flag now (after this tick's entity data, before the
   attacks); `ctx.attack_slows(id)` says whether an attack issued now slows the bot (a landed hit
   with knockback: x / z × 0.6, the sprint ends), `ctx.press_slows(id)` the same for one more
