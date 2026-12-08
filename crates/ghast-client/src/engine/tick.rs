@@ -310,9 +310,6 @@ impl<S: Sim> Engine<S> {
             let blocked = |p: ghast_protocol::BlockPos, f: crate::common::Face, id: u16| {
                 sim.place_suppressed(p, f, id)
             };
-            let pick_rot = pick_rotation(c);
-            let look = hands::look_vector(pick_rot.0, pick_rot.1);
-            let held_id = c.inv.held().and_then(|s| u16::try_from(s.id()).ok());
             // The death screen takes the input too, until the respawn.
             let (left, right) = (c.buttons.left && !taken, c.buttons.right && !taken);
             // GameRenderer.updateTargetedEntity before the key handling: one oracle-proven
@@ -320,6 +317,10 @@ impl<S: Sim> Engine<S> {
             // (no click, and the dig is reset whatever the target), so it is only computed
             // when a button is down — here, at the vanilla pick point, from this state.
             let (target, entity) = if left || right || clicks != 0 {
+                // (Only the pick reads these: the plain tick does not compute them.)
+                let pick_rot = pick_rotation(c);
+                let look = hands::look_vector(pick_rot.0, pick_rot.1);
+                let held_id = c.inv.held().and_then(|s| u16::try_from(s.id()).ok());
                 c.pick.fill(sim, c.opts.caps, eyes);
                 let q = PickQuery {
                     eyes,
