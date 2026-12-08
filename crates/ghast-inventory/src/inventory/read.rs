@@ -61,6 +61,14 @@ impl Inventory {
         self.m.player.take_touched2()
     }
 
+    /// The flag [`Inventory::take_hands_touched`] returns, without clearing it: a caller can
+    /// test it inline and take it out of line only when it is set.
+    #[inline]
+    #[must_use]
+    pub fn hands_touched(&self) -> bool {
+        self.m.player.touched2()
+    }
+
     /// The stack in the selected hotbar slot.
     #[must_use]
     pub fn held(&self) -> Option<&Stack> {

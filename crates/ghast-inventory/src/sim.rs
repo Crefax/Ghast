@@ -64,6 +64,12 @@ impl PlayerSlots {
     pub fn take_touched2(&mut self) -> bool {
         std::mem::replace(&mut self.touched2, false)
     }
+
+    /// The second reader's flag, left as it is.
+    #[inline]
+    pub fn touched2(&self) -> bool {
+        self.touched2
+    }
 }
 
 impl Clone for PlayerSlots {

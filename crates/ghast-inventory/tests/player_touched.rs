@@ -11,9 +11,14 @@
 use ghast_inventory::{Click, Inventory, Stack, Version};
 
 /// Takes the flag, asserting it was set by `what`, and that a second take finds it clear.
+/// The second reader's flag (`hands_touched` peeks, `take_hands_touched` clears) likewise.
 fn touched(inv: &mut Inventory, what: &str) {
     assert!(inv.take_player_touched(), "{what}: flag not set");
     assert!(!inv.take_player_touched(), "{what}: flag not cleared");
+    assert!(inv.hands_touched(), "{what}: hands flag not set");
+    assert!(inv.hands_touched(), "{what}: peeking cleared the hands flag");
+    assert!(inv.take_hands_touched(), "{what}: hands flag not taken");
+    assert!(!inv.hands_touched(), "{what}: hands flag not cleared");
 }
 
 fn fresh(v: Version) -> Inventory {
@@ -22,6 +27,7 @@ fn fresh(v: Version) -> Inventory {
     touched(&mut inv, "new");
     inv.tick();
     assert!(!inv.take_player_touched(), "a quiet tick sets the flag");
+    assert!(!inv.hands_touched(), "a quiet tick sets the hands flag");
     inv
 }
 
