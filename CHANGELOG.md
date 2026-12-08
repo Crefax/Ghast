@@ -84,6 +84,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   boat boarded after it ticked (the first ridden tick reads it as its old status). Used by the
   26.x physics replays; the sim does not call it yet (it cannot tell yet whether a boat it
   tracks has ticked since its spawn packet).
+- Oracle proofs of formerly unexecuted physics (0 differences): arrows whose block is removed
+  under them (every version), concrete powder falling faster than a block per tick into water
+  (1.12.2, 1.16.5 server side), slime and honey structures that run into their own push,
+  1.8.9 shared-bounds blocks of every kind pushed, stairs corners, chest pairing and coral /
+  chorus supports next to moving blocks.
 
 ### Fixed
 
