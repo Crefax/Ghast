@@ -511,6 +511,11 @@ fn piston_others_differ<S: Sim>(e: &Engine<S>, rec: &Value) -> Option<String> {
         let Some(en) = view.get(id) else {
             return Some(format!("entity {id} not tracked"));
         };
+        // The vehicle the player rides: its client copy is the ride's (the vehicle replays
+        // compare it), not the tracker's.
+        if en.passengers().contains(&1) {
+            continue;
+        }
         // Items, orbs and projectiles: the view does not follow their client copies (their drawn
         // state is the server's).
         if matches!(
@@ -698,6 +703,16 @@ mod v1_8 {
             "piston_entity_flagged_rider",
         ] {
             assert!(flagged.contains(&n), "{n} is not flagged");
+        }
+        // The player riding: the moving blocks tick without its push (followed to the end);
+        // a push of the rider or its vehicle is flagged.
+        for kind in ["boat", "minecart", "pig_saddled"] {
+            let near = format!("piston_ride_{kind}_near");
+            assert!(!flagged.contains(&near.as_str()), "{near} is flagged");
+            for part in ["head", "pushed", "moved_block"] {
+                let n = format!("piston_ride_{kind}_{part}");
+                assert!(flagged.contains(&n.as_str()), "{n} is not flagged");
+            }
         }
         // An empty boat or a minecart at rest does not move through `Entity.move` on the
         // client: the bounds the ray left stay (not flagged with entity tracking).

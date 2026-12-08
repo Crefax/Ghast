@@ -346,6 +346,10 @@ impl Sim18 {
         let mut list: Vec<phys::PistonEntity> = others.iter().map(|o| o.1).collect();
         self.piston_edits.clear();
         if self.ride.is_some() {
+            // The player on the vehicle is pushed too: not modelled here.
+            if self.pistons.touches(&self.player.bb) {
+                self.piston_uncertain_at = Some(self.player.ticks_alive);
+            }
             self.pistons.tick_blocks_among(
                 &self.world,
                 &phys::Options::default(),
@@ -390,6 +394,10 @@ impl Sim18 {
     #[cold]
     #[inline(never)]
     pub(super) fn tick_piston_blocks(&mut self) {
+        // The player on the vehicle is pushed too: not modelled here.
+        if self.pistons.touches(&self.player.bb) {
+            self.piston_uncertain_at = Some(self.player.ticks_alive);
+        }
         self.piston_edits.clear();
         self.pistons
             .tick_blocks(&self.world, &mut self.piston_edits);

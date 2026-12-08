@@ -83,6 +83,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- 1.8.9 pistons while the player rides: a moving block that reaches the rider's own box (a block
+  pushed at head height over a minecart or a pig) now flags the tick as not modelled, as on
+  26.x (vanilla moves the rider, its push-out velocity follows); the moving blocks
+  around a vehicle tick on as before. New `v1_8::Pistons::touches`. Oracle evidence: the new
+  `piston_ride_*` cases of `tests/golden/1.8.9/piston_entities.jsonl.gz` (the head cases
+  differed in the rider's velocity before; the `near` cases run to the end with 0 differences).
 - 1.16.5 boats: a bubble column cell the boat is in below the column's top (water or another
   bubble column above) now pushes it like any entity (up to 0.7 or down to -0.3 per tick, fall
   distance reset); it was ignored. Oracle evidence: the new `boat_bubble_under_roof` case of

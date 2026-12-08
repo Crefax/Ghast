@@ -773,6 +773,23 @@ impl Pistons {
         self.blocks.iter().filter(|b| !b.removed)
     }
 
+    /// `true` when a live moving block's cell, grown by one block, meets `bb`: a piston may
+    /// move or push what is in `bb` this tick (e.g. the player riding a vehicle, whose push
+    /// [`Pistons::tick_blocks`] does not model).
+    #[must_use]
+    pub fn touches(&self, bb: &Aabb) -> bool {
+        self.iter().any(|m| {
+            bb.intersects(&Aabb::new(
+                f64::from(m.pos[0]) - 1.0,
+                f64::from(m.pos[1]) - 1.0,
+                f64::from(m.pos[2]) - 1.0,
+                f64::from(m.pos[0]) + 2.0,
+                f64::from(m.pos[1]) + 2.0,
+                f64::from(m.pos[2]) + 2.0,
+            ))
+        })
+    }
+
     /// The live moving block at a position (vanilla `getBlockEntity`).
     #[must_use]
     pub fn at(&self, pos: [i32; 3]) -> Option<&MovingBlock> {

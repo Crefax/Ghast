@@ -218,6 +218,20 @@ final class Combat {
     @SuppressWarnings("unchecked")
     private static void handle(Harness.Run run, Wire w) {
         MinecraftClient c = client();
+        if (w.id() == 0x1B) {
+            PacketByteBuf b = new PacketByteBuf(Unpooled.wrappedBuffer(w.body()));
+            int rider = b.readInt(), vehicle = b.readInt();
+            if (rider == run.player.getEntityId() && b.readByte() == 0) {
+                // ClientPlayNetworkHandler.onEntityAttach for the local player, without its overlay
+                // text (no language storage here).
+                Entity v = run.world.getEntityById(vehicle);
+                if (v instanceof net.minecraft.entity.vehicle.BoatEntity boat) {
+                    boat.method_3052(false);
+                }
+                run.player.startRiding(v);
+                return;
+            }
+        }
         Packet<ClientPlayPacketListener> p;
         try {
             p = NetworkState.PLAY.createPacket(NetworkSide.CLIENTBOUND, w.id());
