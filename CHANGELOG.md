@@ -10,6 +10,35 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Added
 
+- Shulker box lids on 1.12.2, 1.16.5 and 26.x (a box collided as a closed cube before): the
+  block event (type 1, the viewer count) opens or closes the lid of the client's block entity,
+  every block-entity tick moves it by 0.1, and while it is out its block collides as the block
+  entity's box (the cube stretched along the facing by half the progress; on 1.12.2 one box in
+  place of the cube; no suffocation). The moving lid pushes the entities in its way
+  (`Entity.move(SHULKER_BOX)`, no piston budget): on 1.12.2 / 1.16.5 by the overlap while it
+  opens or closes, on 26.x only while it opens, by the part of its box the step swept (a whole
+  block past the half-block lid). The lids live next to the moving blocks (`v1_12::Pistons`,
+  `v1_16_5::Pistons`, `modern::piston::{v26_1, v26_2, v26_3}::Pistons`: new `Pistons::lids`,
+  `ShulkerLid`; `v1_16_5::Pistons::prune_lids`); the client sim feeds them from the
+  block-action packets it already passes there, and the plain tick runs while no lid is out. A
+  box already open when its chunk arrives is closed, as on the vanilla client. Oracle goldens
+  `shulker_boxes.jsonl.gz` (1.12.2 86 cases; 1.16.5 85, 84 differed before; 26.x 94 per
+  version, 93 differed): 0 differences in the physics replays and through the engine.
+- Opening shulkers move the player on 1.12.2, 1.16.5 and 26.x: at the end of the shulker's
+  client tick the shell's growth moves the player in the part of the box it grew into
+  (`v1_12::push_by_opening_shulker`, `v1_16_5::push_by_opening_shulker`,
+  `modern::push_by_opening_shulker` with `modern::ShulkerOpening`;
+  `ghast_entity::v1_16_5::Tracker::client_shulker_opening`,
+  `ghast_entity::v26_1::{shulker_opening, shulker_box_before_tick, shulker_opens}`), on 26.x
+  scaled by the shulker's `scale` attribute (at most 3). On 26.3 a tick with a shulker about to open near the player sends the movement after
+  the entities' pushes, as vanilla (`modern::tick_in_deferred`, `modern::send_after_entities`,
+  `LoadGate::step_in_deferred`). A shulker's own crowding push now uses its box from before its
+  tick, as in vanilla (the shell grows after the push), and the 1.12.2 sim grows the shulker's
+  box from its peek entity data (it used the closed shell). Oracle goldens
+  `shulker_mobs.jsonl.gz` (1.12.2 and 1.16.5 34 cases each: every attached face, peek 0 / 30 /
+  100, 14 and 19 differed before; 26.x 45 per version, scales 0.5 to 4, 30 differed): 0
+  differences in the physics replays and through the engine, except one 26.x case the engine
+  replay leaves out (see Known limitations).
 - `TickContext::mount_jump` (and `common::MountJump`, re-exported as `ghast::MountJump`): while
   riding a living mount, on every version, the jump bar the jump key charged, the client's jump
   counter (negative for the 10 ticks after a release) and on 26.x a camel's or nautilus's dash
@@ -19,90 +48,70 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   releases, 1.12.2 272, 1.16.5 50, 26.x horses 189, camels 7, nautili 13). `ghast-ext`'s
   `ride_jump` still returns its estimate from the ticks held (on a pig the bar stays 0 while the
   helper reports what it held) and its docs point at the getter.
-- The mdBook guide's Rust code blocks and the repository README's are compiled by
-  `cargo test --doc -p ghast` (doctest-only items in the facade crate; the files lie outside its
-  package, so nothing changes for a published build). The guide's three blocks are `rust,no_run`
-  with hidden setup lines instead of `rust,ignore`; all three already matched the API.
-- 1.16.5 shulker box lids: the block event (type 1, viewer count) opens or closes the lid of the
-  client's block entity; while the lid is out its block collides as the block entity's box (the
-  cube stretched along the facing by half the progress, no suffocation) and the moving lid
-  pushes the player out of its way (`Entity.move(SHULKER_BOX)`). The lids live in
-  `ghast_physics::v1_16_5::Pistons` (new `Pistons::lids`, `ShulkerLid`); the sim feeds them from
-  the block-action packets it already passes there. Oracle golden
-  `tests/golden/1.16.5/shulker_boxes.jsonl.gz` (85 cases, 84 differed before): 0 differences in
-  the physics replay and through the engine.
-- 1.12.2 shulker box lids, by the same rules: while a lid is out its block collides as one box
-  (the block entity's stretched cube, in place of the cube) and the moving lid pushes the
-  player. The lids live in `ghast_physics::v1_12::Pistons` (new `Pistons::lids`,
-  `v1_12::ShulkerLid`); the sim feeds them from the block-action packets it already passes
-  there, and the plain tick runs while no lid is out. Oracle golden
-  `tests/golden/1.12.2/shulker_boxes.jsonl.gz` (86 cases): 0 differences in the physics replay
-  and through the engine (its replay is no longer ignored).
-- Opening shulkers move the player on 1.16.5 and 1.12.2: at the end of the shulker's client
-  tick the shell's growth moves the player in its new box (`v1_16_5::push_by_opening_shulker`,
-  `v1_12::push_by_opening_shulker`, `ghast_entity::v1_16_5::Tracker::client_shulker_opening`).
-  The 1.12.2 sim now grows the shulker's box from its peek entity data (the closed shell was
-  used before). Oracle goldens `tests/golden/{1.16.5,1.12.2}/shulker_mobs.jsonl.gz` (34 cases
-  each, every attached face, peek 0 / 30 / 100; 19 and 14 differed before): 0 differences in
-  the physics replays and through the engine.
-- 26.x spears: a left click with a piercing weapon sends the `STAB` player action
-  (`DigStatus::Stab`; 26.1 / 26.2 with the swing, 26.3 without a punch) instead of attacking
-  the picked entity, waits for the `minimum_attack_charge` (nothing at all is sent before), and
-  the held button neither digs nor stops a dig with it. While the active item has an
-  `attack_range` the crosshair picks along it (`AttackRange.getClosesetHit`); a right click
-  passes an entity beyond the interaction range to the item's use. The engine replay of the
-  entity click cases went from 7 pick differences per 26.x version (all spears, tolerated) to
-  0 and now fails on any. Lab (Paper 26.1 / 26.3 + Grim 2.3.74): queued clicks on a cow with
-  the bare hand, a sword, an iron and a wooden spear: the cow takes the hits, 0 flags.
 - `Stack::attack` on 26.x: the stack's `attribute_modifiers` patch or the item's default
   (`ghast_data::v26_1` / `v26_2` / `v26_3::item_attack`, generated from the new oracle golden
-  `tests/golden/26.x/item_attacks.jsonl.gz`); `ghast_inventory::modern::attack_range`,
+  `tests/golden/26.{1,2,3}/item_attacks.jsonl.gz`); `ghast_inventory::modern::attack_range`,
   `minimum_attack_charge`, `piercing_weapon` (with `modern::AttackRange`). Checked for every
-  item and 11 patched stacks per version.
-- 26.x spectators: the attack key sends `spectate_entity` (26.1) / `spectator_action` (26.2+)
-  (`Outbound::Spectate`) instead of an attack.
-- New 26.x combat oracle `tests/golden/26.x/attacks.jsonl.gz` (190 cases per version: sprint
-  attacks on a player, mob, boat, minecart, end crystal and armor stand, weak hits, misses,
-  queued clicks, held-item changes, attacks while eating, entity and block on one ray, spears),
-  replayed through the engine with every packet, the attack strength ticker, the miss delay and
-  the crosshair per tick: 0 differences.
-- 26.x shulker box lids: the block event (type 1, viewer count) opens or closes the lid of the
-  client's block entity; while the lid is out its block collides as the block entity's box
-  (no suffocation) and an opening lid moves the entities in the part of its box it swept
-  (`Entity.move(SHULKER_BOX)`; unlike 1.16.5 a closing lid pushes nothing). The lids live in
-  `ghast_physics::modern::piston::{v26_1, v26_2, v26_3}::Pistons` (new `Pistons::lids`,
-  `ShulkerLid`); the sim feeds them from the block-action packets it already passes there,
-  and the plain tick runs while no lid is out. Oracle goldens
-  `tests/golden/26.x/shulker_boxes.jsonl.gz` (94 cases per version): 0 differences in the
-  physics replays and through the engine.
-- Opening shulkers move the player on 26.x (`modern::push_by_opening_shulker`,
-  `modern::ShulkerOpening`, `ghast_entity::v26_1::shulker_opening`), scaled ones by their
-  scale (at most 3); a shulker's crowding push uses its box from before its tick. Oracle
-  goldens `tests/golden/26.x/shulker_mobs.jsonl.gz` (45 cases per version, every attached
-  face, scales 0.5 to 4): 0 differences in the physics replays and through the engine.
+  item and 11 patched stacks per version. `None` for several modifiers on one attack
+  attribute, a multiplying modifier or a value the attribute clamps; enchantment attribute
+  effects are not read.
 - `modern::Boat::set_watched_status`: the status a boat took in its last unridden tick, for a
   boat boarded after it ticked (the first ridden tick reads it as its old status). Used by the
   26.x physics replays; the sim does not call it yet (it cannot tell yet whether a boat it
   tracks has ticked since its spawn packet).
+- `Inventory::take_hands_touched` / `Inventory::hands_touched`: a second changed-flag of the
+  player's slots with its own reader (the client's held-item check of the 26.x attack
+  strength), which never clears the `take_player_touched` flag or is cleared by it.
 - Oracle proofs of formerly unexecuted physics (0 differences): arrows whose block is removed
-  under them (every version), concrete powder falling faster than a block per tick into water
-  (1.12.2, 1.16.5 server side), slime and honey structures that run into their own push,
-  1.8.9 shared-bounds blocks of every kind pushed, stairs corners, chest pairing and coral /
-  chorus supports next to moving blocks.
+  under them (every version; on 26.x only the server's arrow falls, the client's copy stays
+  stuck, as in vanilla), concrete powder falling faster than a block per tick into water
+  (1.12.2, 1.16.5), slime and honey structures that run into their own push, 1.8.9
+  shared-bounds blocks of every kind pushed, stair corners, chest pairing and coral / chorus
+  supports next to moving blocks; 1.16.5 boats and mounts in cobwebs, sweet berry bushes and
+  bubble columns, a steered pig climbing a vine and ladder wall, boats dropped onto beds
+  (1.12.2, 1.16.5); 1.16.5 riptide and elytra gliding together; 1.8.9 and 1.12.2 boats falling
+  into the void and removed under their rider; a 1.8.9 spectator that starts with flight off;
+  crosshair picks while riding (1.8.9, 1.12.2, 1.16.5: the entity pick's same-root-vehicle
+  skip; entity records carry `same_root`).
+- `scripts/coverage.sh`: the line coverage of ghast-physics under every golden replay and
+  cached fuzz file (`GAPS=1` lists the lines no replay executes); CONTRIBUTING.md says when
+  to run it.
+- The mdBook guide's Rust code blocks and the repository README's are compiled by
+  `cargo test --doc -p ghast` (doctest-only items in the facade crate; the files lie outside its
+  package, so nothing changes for a published build). The guide's three blocks are `rust,no_run`
+  with hidden setup lines instead of `rust,ignore`; all three already matched the API.
+
+### Changed
+
+- Client README: the 1.12.2 section no longer says recording is unavailable there
+  (`Client::record` covers every version since 0.4.6). README features table: the 1.8.9 boats
+  that are solid for the walking player (0.5.10) are listed.
 
 ### Fixed
 
-- 26.x arrows, tridents and fishing bobbers bounce off the world border as vanilla does
-  (`ProjectileDeflection.REVERSE`: half the motion backwards, turned by 170 to 190 degrees,
-  then x 0.2; on 26.3 only the server's copy deflects, the client's flies on); they stuck in
-  it as in a block. New rule constant `modern::Rules::DEFLECT_ON_SERVER_ONLY` (default
-  `false`, 26.3 `true`). Oracle evidence: the new `border_*` cases of the 26.x
-  `projectiles.jsonl.gz` (arrows and bobbers differed at the border tick, 0 after).
-- 26.x riding: a passenger in the swimming, gliding or spin attack pose sits on its boat, raft,
-  minecart or mount with no vehicle attachment (its feet at the vehicle's passenger point), as
-  vanilla's pose dimensions have none; only standing and crouching keep the 0.6 offset. It sat
-  0.6 lower. Oracle evidence: the new `board_boat_gliding` / `board_horse_gliding` cases of the
-  26.x boats and mounts goldens (diff at the boarding tick before, 0 after).
+- 26.x left clicks as the real client handles them (`Minecraft.startAttack` /
+  `continueAttack`): a spectator's attack key sends `spectate_entity` (26.1) /
+  `spectator_action` (26.2+) (`Outbound::Spectate`) instead of an attack; a main-hand stack
+  with a `minimum_attack_charge` sends nothing at all until the attack strength reaches it; a
+  piercing weapon (the spears) sends the `STAB` player action (`DigStatus::Stab`; 26.1 / 26.2
+  with the swing, 26.3 without a punch) instead of attacking the picked entity, and the held
+  button neither digs nor stops a dig with it. The attack strength ticker now resets in the
+  player tick when the held item becomes another item for any reason (a server slot update
+  too; only a slot select did before) and when a held dig stops (`stopDestroyBlock`), and
+  reads 0 at a new player's first key handling (it read 1), so a sprint attack right after
+  such a change no longer counts as full strength. While the active item has an
+  `attack_range` the crosshair picks along it (`AttackRange.getClosesetHit`; new
+  `ghast_physics::pick::{v26_1, v26_2, v26_3}::attack_range_target` and `AttackReach`), and a
+  right click passes an entity beyond the interaction range to the item's use. Oracle
+  evidence: the new combat golden `tests/golden/26.{1,2,3}/attacks.jsonl.gz` (190 cases per
+  version: sprint attacks on a player, mob, boat, minecart, end crystal and armor stand, weak
+  hits, misses, queued clicks, held-item changes, attacks while eating, entity and block on
+  one ray, spears), replayed through the engine with every packet, the attack strength ticker,
+  the miss delay and the crosshair per tick (188 cases per version failed before, 0 after);
+  the engine replay of the entity click cases went from 7 pick differences per 26.x version
+  (all spears, tolerated) to 0 and now fails on any. Lab (Paper 26.1 / 26.3 + Grim 2.3.74):
+  queued clicks on a cow with the bare hand, a sword, an iron and a wooden spear: the cow
+  takes the hits, 0 flags.
 - 26.x entity tracking: passengers tick as vanilla's `ClientLevel.tickPassenger` runs them,
   right after their vehicle (depth first, only while they are players or in the tick list),
   and are then put on their seat; before, they ticked on their own and kept the position of
@@ -111,61 +120,65 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `ghast_data::modern::SeatPoints`, `EntityTypeData::seats` / `seat_points`, measured per
   variant and pose by the oracle's `entity_sizes` dump, which gains an `attachments` key; every
   older field unchanged): the vehicle's passenger point at the passenger's index, turned by its
-  yaw, times the slime size and the scale attribute, minus the passenger's vehicle point. Types
-  that override `getPassengerAttachmentPoint` or `positionRider` (slimes, boats, minecarts,
-  chickens, the horse family, camels, ...) are not modelled yet. Tick list membership
-  (`tick_seq`, `tick_order`, `is_ticking`) follows a passenger's own position at every move, in
-  vanilla's order; `client_moved` re-seats the other passengers of the vehicle the bot steers,
+  yaw, times the slime size and the scale attribute, minus the passenger's vehicle point (the
+  vehicles that override it: see Known limitations). Tick list membership (`tick_seq`,
+  `tick_order`, `is_ticking`) follows a passenger's own position at every move, in vanilla's
+  order; `client_moved` re-seats the other passengers of the vehicle the bot steers,
   `tick_early` ticks and seats them with it. A tick with no riders skips the passenger paths
   (and a scan it ran before): with 50 tracked mobs the 26.1 engine tick runs ~700 instructions
   less. Oracle evidence: the entity tracking replays' tick-order misses fall from 58 / 68 / 164
   to 12 / 0 / 0 (26.1 / 26.2 / 26.3); riders are now compared (they were skipped) and their
-  remaining differences counted exactly: 718 of 3858, 608 of 3906, 926 of 5604 entity-ticks
-  (1700 / 1824 / 2662 with the vehicle's height as the seat). ghast-client: the colliders of
+  remaining differences counted exactly (1700 / 1824 / 2662 entity-ticks with the vehicle's
+  height as the seat, 718 / 608 / 926 with the jar's points). ghast-client: the colliders of
   the boat the player rides skip passengers of the same vehicle (`isPassengerOfSameVehicle`).
-- 1.8.9 pistons while the player rides: a moving block that reaches the rider's own box (a block
-  pushed at head height over a minecart or a pig) now flags the tick as not modelled, as on
-  26.x (vanilla moves the rider, its push-out velocity follows); the moving blocks
-  around a vehicle tick on as before. New `v1_8::Pistons::touches`. Oracle evidence: the new
-  `piston_ride_*` cases of `tests/golden/1.8.9/piston_entities.jsonl.gz` (the head cases
-  differed in the rider's velocity before; the `near` cases run to the end with 0 differences).
-- 1.12.2 pistons while the player rides: the moving blocks now push the other entities the
-  client follows (a zombie pushed by a moved block beside the vehicle was left in place), and a
-  moving block that reaches the rider flags the tick as not modelled. New
-  `v1_12::Pistons::tick_blocks_among`. Oracle evidence: the new `piston_ride_*` cases of
-  `tests/golden/1.12.2/piston_entities.jsonl.gz` (the `near` cases differed from tick 4, the
-  pushed vehicles from tick 5; 0 differences and the expected flags after).
-- 1.16.5 pistons while the player rides, with entity tracking: the moving blocks now tick after
-  the other entities and push them (they ticked right after the vehicle and pushed no entity),
-  and a moving block that reaches the rider flags the tick. New
-  `v1_16_5::Pistons::tick_blocks_among`. Oracle evidence: the new `piston_ride_*` cases of
-  `tests/golden/1.16.5/pistons.jsonl.gz` (engine replay: the `near` cases with a boat, a minecart
-  and a pig run to the end with 0 differences, the others end flagged).
-- 26.x pistons while the player rides, with entity tracking: the moving blocks now push the
-  other entities (they ticked without any), as on 1.12.2 and 1.16.5. New
-  `modern::piston::*::Pistons::tick_blocks_among`. Oracle evidence: the new `piston_ride_*` cases
-  of `tests/golden/26.{1,2,3}/pistons.jsonl.gz` (engine replay: the `near` cases with a boat, a
-  minecart and a pig run to the end with 0 differences, the 9 others end flagged). The engine
-  tests' boxed simulation now forwards `piston_uncertain` (it always answered `false`, so the
-  26.x engine piston replays never saw a flag).
+- 26.x riding: a passenger in the swimming, gliding or spin attack pose sits on its boat, raft,
+  minecart or mount with no vehicle attachment (its feet at the vehicle's passenger point), as
+  vanilla's pose dimensions have none; only standing and crouching keep the 0.6 offset. It sat
+  0.6 lower. Oracle evidence: the new `board_boat_gliding` / `board_horse_gliding` cases of the
+  26.x boats and mounts goldens (diff at the boarding tick before, 0 after).
+- Pistons while the player rides, on every version: on 1.12.2, 1.16.5 and 26.x (with entity
+  tracking) the moving blocks now push the other entities the client follows (a zombie pushed
+  by a moved block beside the vehicle was left in place; 1.16.5 also ticked the moving blocks
+  right after the vehicle instead of after the other entities), and on 1.8.9, 1.12.2 and 1.16.5
+  a moving block that reaches the rider's own box (a block pushed at head height over a
+  minecart or a pig) now raises `piston_uncertain`, as 26.x already did (vanilla moves the
+  rider and its push-out velocity follows; ghast does not model that). New
+  `v1_8::Pistons::touches` and `Pistons::tick_blocks_among` (`v1_12`, `v1_16_5`,
+  `modern::piston::{v26_1, v26_2, v26_3}`). Oracle evidence: the new `piston_ride_*` cases of
+  the 1.8.9 / 1.12.2 `piston_entities.jsonl.gz` and the 1.16.5 / 26.x `pistons.jsonl.gz`
+  (1.12.2: the `near` cases differed from tick 4, the pushed vehicles from tick 5; 1.8.9: the
+  head cases differed in the rider's velocity). Through the engine the `near` cases with a
+  boat, a minecart and a pig now run to the end with 0 differences and the others end flagged.
+- 26.x arrows, tridents and fishing bobbers bounce off the world border as vanilla does
+  (`ProjectileDeflection.REVERSE`: half the motion backwards, turned by 170 to 190 degrees,
+  then x 0.2; on 26.3 only the server's copy deflects, the client's flies on); they stuck in
+  it as in a block. New rule constant `modern::Rules::DEFLECT_ON_SERVER_ONLY` (default
+  `false`, 26.3 `true`). Oracle evidence: the new `border_*` cases of the 26.x
+  `projectiles.jsonl.gz` (arrows and bobbers differed at the border tick, 0 after).
 - 1.16.5 boats: a bubble column cell the boat is in below the column's top (water or another
   bubble column above) now pushes it like any entity (up to 0.7 or down to -0.3 per tick, fall
   distance reset); it was ignored. Oracle evidence: the new `boat_bubble_under_roof` case of
   `tests/golden/1.16.5/boats.jsonl.gz` (diff from tick 27 before, 0 after).
-- 26.x attack strength: the ticker now resets in the player tick when the held item becomes
-  another item for any reason (a server slot update too; only a slot select did before), when
-  a held dig stops (`stopDestroyBlock`), and reads 0 at a new player's first key handling (it
-  read 1). A sprint attack right after such a change no longer counts as full strength.
-- A shulker's own crowding push (1.16.5 and 1.12.2 sims) uses its box from before its tick, as
-  in vanilla (its shell grows after the push); it used the grown box while the shell opened.
-- Oracle (1.12.2): the shulker box cases now create the block entities the way a client does
-  from chunk data. Before, the box's block entity was first created by the player's own
-  collision query with a pooled mutable position, which 1.12's chunk keeps as its map key; later
-  lookups missed and made more, closed block entities, so the vectors showed the player sinking
-  through an opening lid (30 of the 86 cases changed; no other golden did).
-- Client README: the 1.12.2 section no longer says recording is unavailable there
-  (`Client::record` covers every version since 0.4.6). README features table: the 1.8.9 boats
-  that are solid for the walking player (0.5.10) are listed.
+
+### Known limitations
+
+- 26.x opening shulkers: when a shulker's scale changes in the tick of its crowding push,
+  vanilla pushes with the box of the old scale; the tracker keeps only the rebuilt box (the
+  engine replay leaves out `shulker_mob_scale_0_5_side`).
+- Shulker box lids: the neighbours' shape updates when a lid starts or stops moving are not
+  run; lids always tick before the moving pistons (vanilla follows the block-entity list); a
+  26.x shulker opening among moving pistons leaves their shapes out of its push; a box
+  replaced and restored to the same block between two ticks keeps its lid on 1.12.2 / 1.16.5
+  (vanilla makes a new, closed block entity); no 1.12.2 oracle case rides next to a lid.
+- 26.x passengers whose vehicle overrides its seat (`getPassengerAttachmentPoint` /
+  `positionRider`: slimes and magma cubes, boats, minecarts, chickens, the horse family,
+  camels, ...) are seated at the generic attachment point, and a rider's body / head yaw is not
+  copied from its vehicle (`Mob.rideTick`). In the 26.x entity tracking replays 718 of 3858,
+  608 of 3906 and 926 of 5604 rider entity-ticks still differ (26.1 / 26.2 / 26.3), and 12
+  tick-order misses remain on 26.1 (entities in one section load in the order they entered it,
+  which the tracker does not keep).
+- `ctx.attack(id)` with a spear still sends an attack packet (vanilla never does; use
+  `ctx.press`).
 
 ## 0.5.10 — 2026-12-08
 
