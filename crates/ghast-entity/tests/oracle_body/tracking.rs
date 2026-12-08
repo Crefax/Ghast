@@ -1,7 +1,7 @@
 // The shared body of the modern entity tracking replays (`oracle_26_1.rs`, `oracle_26_2.rs`,
 // `oracle_26_3.rs`),
 // included after the version aliases `ver`, `data_v`, `id` and the items `GOLDEN`,
-// `ORDER_RATCHET`, `login`, `world`, `no_collision`.
+// `ORDER_RATCHET`, `RIDER_POS_RATCHET`, `login`, `world`, `no_collision`.
 
 fn hex(s: &str) -> Vec<u8> {
     (0..s.len() / 2)
@@ -47,6 +47,67 @@ fn player_uuid(k: u64) -> uuid::Uuid {
 
 static ORDER_MISS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
 static ORDER_SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// Entity-ticks of entities that rode in their case (compared, see `check`), and how many of
+/// them differ (all, and those while riding).
+static RIDER_SEEN: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static RIDER_MISS: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+static RIDER_MISS_RIDING: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// `Err` with a message unless `a == b`.
+macro_rules! same {
+    ($a:expr, $b:expr, $($m:tt)+) => {
+        let (a, b) = (&$a, &$b);
+        if a != b {
+            return Err(format!("{}: ours {a:?} real {b:?}", format!($($m)+)));
+        }
+    };
+}
+
+/// One entity's position, rotation, head / body turn, ground flag, ticking flag, box (and pick
+/// radius) against the dump: the number of fields compared, or the first difference.
+fn compare(t: &Tracker, e: &Entity, w: &Value, l: &str) -> Result<usize, String> {
+    let mut fields = 0;
+    let pos = e.position().map(f64::to_bits);
+    let wp: Vec<u64> = w["pos"].as_array().unwrap().iter().map(h64).collect();
+    same!(pos.to_vec(), wp, "{l}: pos {:?}", e.position());
+    let rot = w["rot"].as_array().unwrap();
+    same!(e.yaw().to_bits(), h32(&rot[0]), "{l}: yaw {}", e.yaw());
+    same!(e.pitch().to_bits(), h32(&rot[1]), "{l}: pitch {}", e.pitch());
+    // Head and body turn: exact for living entities except mobs with their own body control
+    // (camels here) and players' body (turned from movement).
+    let td = ver::entity_type(e).unwrap();
+    use data_v::entities::type_flags as tf;
+    let custom_body = td.flags & tf::MOB != 0 && td.flags & tf::DEFAULT_BODY == 0;
+    if let Some(h) = w.get("head").filter(|_| !custom_body) {
+        same!(e.head_yaw().to_bits(), h32(h), "{l}: head {}", e.head_yaw());
+        let body_known = td.flags & tf::MOB != 0 || td.flags_meta.is_some();
+        if body_known {
+            let b = ver::body_yaw(e);
+            same!(b.to_bits(), h32(&w["body"]), "{l}: body {b}");
+        }
+    }
+    same!(e.on_ground(), w["ground"].as_bool().unwrap(), "{l}: on ground");
+    same!(t.is_ticking(e), w["ticking"].as_bool().unwrap(), "{l}: ticking");
+    let wb: Vec<u64> = w["box"].as_array().unwrap().iter().map(h64).collect();
+    // The box dump (`entity_boxes`): every type has its box, and the pick radius is recorded.
+    if let Some(r) = w.get("pick_radius") {
+        let p = ver::pick_radius(e);
+        same!(p.to_bits(), h32(r), "{l}: pick radius {p}");
+        same!(e.bounding_box().is_some(), true, "{l}: no box");
+        fields += 1;
+    }
+    match e.bounding_box() {
+        Some(b) => {
+            same!(b.map(f64::to_bits).to_vec(), wb, "{l}: box {b:?}");
+        }
+        None => {
+            let no_box = ver::entity_type(e).is_none_or(|t| t.flags & tf::NO_BOX != 0);
+            same!(no_box, true, "{l}: no box");
+        }
+    }
+    Ok(fields + 9)
+}
 
 struct Case {
     tracker: Tracker,
@@ -132,60 +193,26 @@ fn check(t: &Tracker, tick: &Value, label: &str) -> usize {
             );
         }
         fields += 4;
-        if w["rode"].as_bool().unwrap() {
-            continue; // the position comes from the vehicle
-        }
-        let pos = e.position().map(f64::to_bits);
-        let wp: Vec<u64> = w["pos"].as_array().unwrap().iter().map(h64).collect();
-        assert_eq!(pos.to_vec(), wp, "{l}: pos {:?}", e.position());
-        let rot = w["rot"].as_array().unwrap();
-        assert_eq!(e.yaw().to_bits(), h32(&rot[0]), "{l}: yaw {}", e.yaw());
-        assert_eq!(
-            e.pitch().to_bits(),
-            h32(&rot[1]),
-            "{l}: pitch {}",
-            e.pitch()
-        );
-        // Head and body turn: exact for living entities except mobs with their own body control
-        // (camels here) and players' body (turned from movement).
-        let td = ver::entity_type(e).unwrap();
-        use data_v::entities::type_flags as tf;
-        let custom_body = td.flags & tf::MOB != 0 && td.flags & tf::DEFAULT_BODY == 0;
-        if let Some(h) = w.get("head").filter(|_| !custom_body) {
-            assert_eq!(e.head_yaw().to_bits(), h32(h), "{l}: head {}", e.head_yaw());
-            let body_known = td.flags & tf::MOB != 0 || td.flags_meta.is_some();
-            if body_known {
-                let b = ver::body_yaw(e);
-                assert_eq!(b.to_bits(), h32(&w["body"]), "{l}: body {b}");
+        // Entities that rode at some point of the case (the dump's flag is sticky): compared
+        // like the others, but a difference is counted (`RIDER_POS_RATCHET`), not fatal, while
+        // seats of vehicles with their own attachment points are not modelled.
+        let rode = w["rode"].as_bool().unwrap();
+        match compare(t, e, w, &l) {
+            Ok(n) => fields += n,
+            Err(m) if rode => {
+                RIDER_MISS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                if w["vehicle"].as_i64().unwrap() >= 0 {
+                    RIDER_MISS_RIDING.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                }
+                if std::env::var("RIDER_DEBUG").is_ok() {
+                    eprintln!("rider differs: {m}");
+                }
             }
+            Err(m) => panic!("{m}"),
         }
-        assert_eq!(
-            e.on_ground(),
-            w["ground"].as_bool().unwrap(),
-            "{l}: on ground"
-        );
-        assert_eq!(
-            t.is_ticking(e),
-            w["ticking"].as_bool().unwrap(),
-            "{l}: ticking"
-        );
-        let wb: Vec<u64> = w["box"].as_array().unwrap().iter().map(h64).collect();
-        // The box dump (`entity_boxes`): every type has its box, and the pick radius is recorded.
-        if let Some(r) = w.get("pick_radius") {
-            let p = ver::pick_radius(e);
-            assert_eq!(p.to_bits(), h32(r), "{l}: pick radius {p}");
-            assert!(e.bounding_box().is_some(), "{l}: no box");
-            fields += 1;
+        if rode {
+            RIDER_SEEN.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         }
-        match e.bounding_box() {
-            Some(b) => assert_eq!(b.map(f64::to_bits).to_vec(), wb, "{l}: box {b:?}"),
-            None => assert!(
-                ver::entity_type(e)
-                    .is_none_or(|t| t.flags & data_v::entities::type_flags::NO_BOX != 0),
-                "{l}: no box"
-            ),
-        }
-        fields += 9;
     }
     let tab = tick["tab"].as_array().unwrap();
     let mut known = 0;
@@ -378,10 +405,26 @@ fn entity_tracking_matches_the_real_client() {
         "tick order: {} of {seen} ticks equal to the real client's",
         seen - miss
     );
-    // Known gap (a ratchet, not a proof): the tracker does not place passengers on their
-    // vehicles, so a passenger's column (and the order after it dismounts) can differ.
-    assert!(
-        miss <= ORDER_RATCHET,
-        "tick order: {miss} ticks differ (was {ORDER_RATCHET})"
+    // Known gap (a ratchet, always the exact count): entities entering together at a column
+    // load are ordered by id, vanilla follows its section storage.
+    assert_eq!(
+        miss, ORDER_RATCHET,
+        "tick order: {miss} ticks differ (ratchet {ORDER_RATCHET}: lower it when it falls)"
+    );
+    let (rmiss, rriding, rseen) = (
+        RIDER_MISS.load(std::sync::atomic::Ordering::Relaxed),
+        RIDER_MISS_RIDING.load(std::sync::atomic::Ordering::Relaxed),
+        RIDER_SEEN.load(std::sync::atomic::Ordering::Relaxed),
+    );
+    eprintln!(
+        "riders: {} of {rseen} entity-ticks equal to the real client's ({rmiss} differ, \
+         {rriding} of them while riding)",
+        rseen - rmiss
+    );
+    // Known gap (a ratchet, the exact count): seats use the default attachment point (the
+    // vehicle's height), and a passenger's head / body turn on its vehicle is not modelled.
+    assert_eq!(
+        rmiss, RIDER_POS_RATCHET,
+        "riders: {rmiss} entity-ticks differ (ratchet {RIDER_POS_RATCHET}: lower it when it falls)"
     );
 }

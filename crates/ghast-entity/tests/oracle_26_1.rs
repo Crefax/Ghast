@@ -21,8 +21,11 @@ use serde_json::Value;
 
 /// The golden dump replayed by default.
 const GOLDEN: &str = "../../tests/golden/26.1/entity_tracking.jsonl.gz";
-/// Known tick-order misses (passengers are not placed on their vehicles).
-const ORDER_RATCHET: usize = 58;
+/// Known tick-order misses (case 23: entities entering at a column load in id order, not in
+/// vanilla's section order).
+const ORDER_RATCHET: usize = 12;
+/// Known differences of entities that rode (entity-ticks; see `oracle_body/tracking.rs`).
+const RIDER_POS_RATCHET: usize = 1700;
 
 fn login(player: i32) -> W {
     W::new()
