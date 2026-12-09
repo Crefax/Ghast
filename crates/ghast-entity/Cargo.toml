@@ -92,6 +92,10 @@ name = "oracle_26_4"
 required-features = ["v26_4"]
 
 [[test]]
+name = "sizes_26_4"
+required-features = ["v26_4"]
+
+[[test]]
 name = "robustness"
 required-features = ["v1_8", "v1_12", "v1_16_5"]
 
