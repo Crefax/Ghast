@@ -876,3 +876,142 @@ fn batch_size_matches_vanilla_formula() {
     // empty batches change nothing
     assert_eq!(b.on_batch_finished(0, 5), v);
 }
+
+/// A biome container in the wire format of this version: `bits`, the palette (none for a
+/// global container), then [`BIOME_CELLS`] indices packed `bits` (or `storage`) per entry.
+fn biome_container(bits: u8, palette: Option<&[i32]>, storage: u32, cells: &[u16]) -> Vec<u8> {
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    let mut d = bytes::BytesMut::new();
+    d.put_u8(bits);
+    if let Some(p) = palette {
+        d.put_varint(p.len() as i32);
+        for &id in p {
+            d.put_varint(id);
+        }
+    }
+    let per = (64 / storage) as usize;
+    for chunk in cells.chunks(per) {
+        let mut w = 0u64;
+        for (k, &c) in chunk.iter().enumerate() {
+            w |= u64::from(c) << (k as u32 * storage);
+        }
+        d.put_u64(w);
+    }
+    d.to_vec()
+}
+
+#[test]
+fn biome_containers_of_this_version() {
+    let read = |bytes: &[u8], count: usize| {
+        let b = Bytes::copy_from_slice(bytes);
+        let mut r = Reader::new(&b);
+        let got = read_biomes(&mut r, ceil_log2(count), count);
+        assert!(got.is_err() || r.remaining() == 0, "every byte read");
+        got
+    };
+    // Linear palettes: 1..=3 bits before 26.4, 1..=4 from 26.4 on, `bits`-bit storage.
+    let max_linear = if BLOCK_BIOMES { 4 } else { 3 };
+    for bits in 1..=max_linear {
+        let pal: Vec<i32> = (0..1 << bits).map(|i| 10 + i).collect();
+        let cells: Vec<u16> = (0..BIOME_CELLS).map(|i| (i % pal.len()) as u16).collect();
+        let s = read(&biome_container(bits as u8, Some(&pal), bits, &cells), 80).unwrap();
+        for (i, &c) in cells.iter().enumerate() {
+            assert_eq!(s.get(i), 10 + c, "bits {bits} cell {i}");
+        }
+        // One id too many: vanilla's linear palette array overflows.
+        let long: Vec<i32> = (0..=1 << bits).map(|i| 10 + i).collect();
+        assert!(read(&biome_container(bits as u8, Some(&long), bits, &cells), 80).is_err());
+    }
+    // Hash palettes (26.4 on: 5..=8 bits); before 26.4 these bit counts are global.
+    for bits in 5..=8u32 {
+        let n = 20 + bits as usize;
+        let cells: Vec<u16> = (0..BIOME_CELLS).map(|i| (i * 7 % n) as u16).collect();
+        if BLOCK_BIOMES {
+            let pal: Vec<i32> = (0..n as i32).map(|i| 3 * i).collect();
+            let s = read(&biome_container(bits as u8, Some(&pal), bits, &cells), 200).unwrap();
+            for (i, &c) in cells.iter().enumerate() {
+                assert_eq!(s.get(i), 3 * c, "bits {bits} cell {i}");
+            }
+            // An index past the palette.
+            let mut bad = cells.clone();
+            bad[BIOME_CELLS - 1] = n as u16;
+            assert!(read(&biome_container(bits as u8, Some(&pal), bits, &bad), 200).is_err());
+        } else {
+            let g = ceil_log2(200);
+            let s = read(&biome_container(bits as u8, None, g, &cells), 200).unwrap();
+            assert_eq!(s.get(BIOME_CELLS - 1), cells[BIOME_CELLS - 1]);
+        }
+    }
+    // Global ids: `ceil(log2(biome count))` bits whatever the sent count.
+    let cells: Vec<u16> = (0..BIOME_CELLS).map(|i| (i % 68) as u16).collect();
+    let s = read(&biome_container(12, None, 7, &cells), 68).unwrap();
+    assert_eq!(s.get(BIOME_CELLS - 1), cells[BIOME_CELLS - 1]);
+    // A global id past the registry.
+    let mut bad = cells.clone();
+    bad[3] = 70;
+    assert!(read(&biome_container(12, None, 7, &bad), 68).is_err());
+    // A section with one biome in every cell reads as a single biome.
+    let s = read(&biome_container(1, Some(&[5, 6]), 1, &[0; BIOME_CELLS]), 68).unwrap();
+    assert_eq!(s, BiomeSection::Single(5));
+}
+
+#[test]
+fn biome_at_reads_this_version_s_layout() {
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    let mut w = World::new(WorldConfig::default().with_biomes(true));
+    w.apply_registry(
+        "minecraft:dimension_type",
+        [("minecraft:overworld", None)].into_iter(),
+    );
+    w.apply_registry(
+        "minecraft:worldgen/biome",
+        (0..68).map(|_| ("minecraft:plains", None)),
+    );
+    w.enter_dimension("minecraft:overworld", 0, 8);
+    // Section 0 (y -64..-48): biome = x + 16 * z of the cell (block or 4×4×4 cell).
+    let per_axis = if BLOCK_BIOMES { 16 } else { 4 };
+    let cells: Vec<u16> = (0..BIOME_CELLS)
+        .map(|i| ((i % per_axis) + 4 * ((i / per_axis) % per_axis)) as u16 % 64)
+        .collect();
+    let pal: Vec<i32> = (0..64).collect();
+    let (bits, palette, storage) = if BLOCK_BIOMES {
+        (6, Some(&pal[..]), 6)
+    } else {
+        (7, None, 7)
+    };
+    let mut d = bytes::BytesMut::new();
+    for s in 0..24 {
+        d.put_i16(0);
+        d.put_i16(0);
+        d.put_u8(0);
+        d.put_varint(0);
+        if s == 0 {
+            d.put_slice(&biome_container(bits, palette, storage, &cells));
+        } else {
+            d.put_u8(0);
+            d.put_varint(1);
+        }
+    }
+    let mut b = bytes::BytesMut::new();
+    b.put_i32(0);
+    b.put_i32(0);
+    b.put_varint(0);
+    b.put_varint(d.len() as i32);
+    b.put_slice(&d);
+    b.put_varint(0);
+    w.apply_map_chunk_body(&b.freeze()).unwrap();
+    if BLOCK_BIOMES {
+        // The block's own entry, `y` clamped to the build height.
+        assert_eq!(w.biome_at(5, -60, 3), Some(5 + 12));
+        assert_eq!(w.biome_at(5, -500, 3), Some(5 + 12));
+        assert_eq!(w.biome_at(15, -64, 15), Some((15 + 60) % 64));
+        assert_eq!(w.biome_at(15, 400, 15), Some(1));
+    } else {
+        // The zoomed noise cell: some neighbouring 4×4×4 cell of the block's.
+        let id = w.biome_at(5, -60, 3).unwrap();
+        assert!(cells.contains(&id) || id == 1);
+    }
+    assert_eq!(w.biome_at(16, -60, 0), None, "column not loaded");
+}

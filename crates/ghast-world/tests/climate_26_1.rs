@@ -1,16 +1,29 @@
-//! Biome precipitation and temperature against the real 26.1 classes
-//! (`tests/golden/26.1/biome_climate.jsonl.gz`, oracle `biome-climate`).
-#![cfg(feature = "v26_1")]
+//! Biome precipitation and temperature against the real 26.1 and 26.4 classes
+//! (`tests/golden/<version>/biome_climate.jsonl.gz`, oracle `biome-climate`). The climate
+//! table is shared by every modern version; 26.4 added `ice_caves`.
+#![cfg(any(feature = "v26_1", feature = "v26_4"))]
 
 use std::io::Read;
 
 use ghast_world::climate::{Climate, Precipitation, zoom_cell};
 
+#[cfg(feature = "v26_1")]
 #[test]
 fn climate_matches_the_real_biomes() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/golden/26.1/biome_climate.jsonl.gz"
+    replay("26.1", 60);
+}
+
+#[cfg(feature = "v26_4")]
+#[test]
+fn climate_matches_the_real_26_4_biomes() {
+    replay("26.4", 68);
+}
+
+/// Replays one version's golden; `min_biomes` guards against a truncated file.
+fn replay(version: &str, min_biomes: usize) {
+    let path = format!(
+        "{}/../../tests/golden/{version}/biome_climate.jsonl.gz",
+        env!("CARGO_MANIFEST_DIR")
     );
     let mut text = String::new();
     flate2::read::GzDecoder::new(std::fs::File::open(path).unwrap())
@@ -67,8 +80,8 @@ fn climate_matches_the_real_biomes() {
         biomes += 1;
     }
     eprintln!(
-        "biome climate: {biomes} biomes, {samples} positions identical; {zooms} zoomed cells identical"
+        "biome climate {version}: {biomes} biomes, {samples} positions identical; {zooms} zoomed cells identical"
     );
-    assert!(biomes >= 60);
+    assert!(biomes >= min_biomes);
     assert!(zooms >= 3000);
 }

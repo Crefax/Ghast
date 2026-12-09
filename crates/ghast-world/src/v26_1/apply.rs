@@ -287,7 +287,8 @@ impl World {
     }
 
     /// [`World::enter_dimension`] with the spawn info's hashed seed (the biome zoom seed) and
-    /// sea level.
+    /// sea level. From 26.4 on ([`BLOCK_BIOMES`]) the seed is only stored: biomes are not
+    /// zoomed.
     pub fn enter_dimension_with(
         &mut self,
         name: &str,
@@ -310,7 +311,7 @@ impl World {
             &p.world_state.name,
             p.world_state.dimension,
             Some(p.view_distance),
-            (p.world_state.hashed_seed, p.world_state.sea_level),
+            (zoom_seed(&p.world_state), p.world_state.sea_level),
         )
     }
 
@@ -327,7 +328,7 @@ impl World {
             &p.world_state.name,
             p.world_state.dimension,
             None,
-            (p.world_state.hashed_seed, p.world_state.sea_level),
+            (zoom_seed(&p.world_state), p.world_state.sea_level),
         )
     }
 

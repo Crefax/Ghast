@@ -1,6 +1,6 @@
 [package]
 name = "ghast-world"
-description = "Chunk storage for the ghast Minecraft Java Edition client library: compact, O(1) block lookup, explicit loaded/unloaded columns, decoding of 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3 chunk and block-change packets"
+description = "Chunk storage for the ghast Minecraft Java Edition client library: compact, O(1) block lookup, explicit loaded/unloaded columns, decoding of 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4 chunk and block-change packets"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -19,6 +19,7 @@ exclude = [
     "/tests/v26_1.rs",
     "/tests/v26_2.rs",
     "/tests/v26_3.rs",
+    "/tests/v26_4.rs",
     "/tests/shared_chunks.rs",
     "/benches/world_26_1.rs",
 ]
@@ -35,6 +36,8 @@ v26_1 = ["ghast-protocol/v26_1", "dep:ghast-data", "ghast-data/v26_1", "ghast-ph
 v26_2 = ["ghast-protocol/v26_2", "dep:ghast-data", "ghast-data/v26_2", "ghast-physics?/v26_1"]
 # 26.3: the same world source over the 26.3 data and packets. Not in the defaults yet.
 v26_3 = ["ghast-protocol/v26_3", "dep:ghast-data", "ghast-data/v26_3", "ghast-physics?/v26_1"]
+# 26.4: the same world source over the 26.4 data and packets. Not in the defaults yet.
+v26_4 = ["ghast-protocol/v26_4", "dep:ghast-data", "ghast-data/v26_4", "ghast-physics?/v26_1"]
 # Implements `ghast_physics::BlockView` for the worlds.
 physics = ["dep:ghast-physics"]
 

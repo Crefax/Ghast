@@ -7,7 +7,8 @@
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 use crate::Applied;
 
@@ -18,7 +19,8 @@ use crate::Applied;
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[inline]
 pub(crate) fn changed(b: bool) -> Applied {
@@ -54,7 +56,8 @@ pub(crate) fn nibbles(s: &[u8]) -> Box<[u8; LIGHT_BYTES]> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[inline]
 pub(crate) fn raw_state_or_air<const STATE_COUNT: usize>(v: i64) -> u16 {

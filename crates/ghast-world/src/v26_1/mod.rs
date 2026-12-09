@@ -21,8 +21,11 @@
 //! - blocks: `0` single value; `1..=4` linear palette (at most 16 ids) with 4-bit storage;
 //!   `5..=8` hash palette with `bits`-bit storage; anything else global ids with
 //!   `ceil(log2(state count))` bits (15), whatever the sent value;
-//! - biomes: `0` single value; `1..=3` linear palette with `bits`-bit storage; anything else
-//!   global ids with `ceil(log2(biome count))` bits.
+//! - biomes before 26.4: 4×4×4 cells; `0` single value; `1..=3` linear palette with
+//!   `bits`-bit storage; anything else global ids with `ceil(log2(biome count))` bits;
+//! - biomes from 26.4 on ([`BLOCK_BIOMES`]): one per block; `0` single value; `1..=4` linear
+//!   palette (at most `2^bits` ids) and `5..=8` hash palette, both with `bits`-bit storage;
+//!   anything else global ids with `ceil(log2(biome count))` bits.
 //!
 //! Palette ids that are not registry entries are an error (vanilla's `byIdOrThrow`), as are
 //! stored indices past the palette (vanilla throws when such a block is read). An error unloads
@@ -50,7 +53,7 @@ use decode::*;
 
 // Row item (the per-version module this source is compiled in) the topic files name as
 // `super::PROTOCOL`.
-use super::PROTOCOL;
+use super::{PROTOCOL, zoom_seed};
 
 use super::data::{Block, BlockState, STATE_COUNT};
 use super::proto::configuration::clientbound::RegistryData;
@@ -77,6 +80,19 @@ use crate::{Applied, ChunkPos, SharedChunks, WorldConfig, WorldError};
 /// whatever bit count the server wrote (`Strategy.getConfigurationForBitCount` →
 /// `Configuration.Global(globalPaletteBitsInMemory, …)`).
 pub const GLOBAL_BITS: u32 = ceil_log2(STATE_COUNT);
+
+/// Whether chunk sections carry one biome per block (26.4 on) instead of one per 4×4×4 noise
+/// cell. 26.4 resolves the biome zoom on the server: a section's biome container is a
+/// 16×16×16 paletted container (`Strategy.createForBiomes`: linear palettes for 1 – 4 bits,
+/// hash palettes for 5 – 8, each with exactly the sent bit count), the client reads
+/// `LevelChunkSection.getBiome` at the block directly and the spawn info lost the hashed
+/// seed. Earlier versions send 4×4×4 cells (`createForNoiseBiomes`: linear palettes for
+/// 1 – 3 bits) that the client zooms with `BiomeManager`.
+pub const BLOCK_BIOMES: bool = super::PROTOCOL >= 778;
+
+/// Biome entries of one section: 4096 (one per block) with [`BLOCK_BIOMES`], else 64 (one per
+/// 4×4×4 cell).
+pub const BIOME_CELLS: usize = if BLOCK_BIOMES { 4096 } else { 64 };
 
 /// Vanilla `Mth.ceillog2`.
 const fn ceil_log2(n: usize) -> u32 {
@@ -301,17 +317,19 @@ fn sections_mut(sections: &mut Arc<[Section]>) -> &mut [Section] {
 pub enum BiomeSection {
     /// One biome for the whole section.
     Single(u16),
-    /// One biome per 4×4×4 cell, index `y << 4 | z << 2 | x` (cell coordinates).
-    Cells(Box<[u16; 64]>),
+    /// [`BIOME_CELLS`] biomes: before 26.4 one per 4×4×4 cell, index `y << 4 | z << 2 | x`
+    /// (cell coordinates); from 26.4 on ([`BLOCK_BIOMES`]) one per block, index
+    /// `y << 8 | z << 4 | x` (section-relative block coordinates).
+    Cells(Box<[u16; BIOME_CELLS]>),
 }
 
 impl BiomeSection {
-    /// The biome of cell `index` (`0..64`).
+    /// The biome of cell `index` (`0..BIOME_CELLS`).
     #[must_use]
     pub fn get(&self, index: usize) -> u16 {
         match self {
             BiomeSection::Single(b) => *b,
-            BiomeSection::Cells(c) => c[index & 63],
+            BiomeSection::Cells(c) => c[index & (BIOME_CELLS - 1)],
         }
     }
 }
@@ -405,7 +423,7 @@ impl Column {
                 + b.iter()
                     .map(|s| match s {
                         BiomeSection::Single(_) => 0,
-                        BiomeSection::Cells(_) => 128,
+                        BiomeSection::Cells(_) => 2 * BIOME_CELLS,
                     })
                     .sum::<usize>()
         });

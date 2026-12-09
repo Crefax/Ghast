@@ -61,7 +61,12 @@ pub(crate) struct BorderPacket {
 impl BorderPacket {
     /// A packet with every optional field absent.
     #[cfg_attr(
-        not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")),
+        not(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        )),
         allow(dead_code)
     )]
     pub(crate) const EMPTY: BorderPacket = BorderPacket {

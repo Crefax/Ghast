@@ -2,7 +2,7 @@
 
 Chunk storage for the ghast Minecraft Java Edition client library: decodes the chunk and
 block-change packets of 1.8.9 (protocol 47), 1.12.2 (protocol 340), 1.16.5 (protocol 754), 26.1
-(protocol 775), 26.2 (protocol 776) and 26.3 (protocol 777) into compact sections with O(1) block lookup, and keeps
+(protocol 775), 26.2 (protocol 776), 26.3 (protocol 777) and 26.4 (protocol 778) into compact sections with O(1) block lookup, and keeps
 loaded and unloaded columns explicitly apart.
 
 | module | feature | chunk format |
@@ -13,6 +13,7 @@ loaded and unloaded columns explicitly apart.
 | `v26_1` | `v26_1` | `level_chunk_with_light` paletted block + biome containers, dimension height from the configuration registries (sections in `paletted`) |
 | `v26_2` | `v26_2` | the `v26_1` world over the 26.2 block-state ids and packets |
 | `v26_3` | `v26_3` | the `v26_1` world over the 26.3 block-state ids and packets |
+| `v26_4` | `v26_4` (not default yet) | the `v26_1` world over the 26.4 block-state ids and packets; one biome per block (16×16×16 biome containers, no client-side biome zoom) |
 | — | `physics` (default) | `ghast_physics::BlockView` for every world |
 
 All features are on by default; any subset builds. The 26.x worlds store sections in the compact
@@ -212,6 +213,13 @@ cargo bench -p ghast-world
   section with 356 distinct states, sent with the global palette: 26.3 is the first version
   whose global palette needs 16 bits); 9,227 positions probed on the live server with
   `execute if block`, all confirmed.
+- `tests/v26_4.rs` (2026-12-09): the 26.4 world against two captures of a local vanilla 26.4
+  server (the protocol crate's capture and a world capture with every block 26.4 added, the
+  jukebox's new `playlist_mode` and a section with 272 distinct states sent with the global
+  palette); 9,226 positions probed with `execute if block` and 4,024 with `execute if biome`
+  (3,233 of them in sections with more than one biome) on the live server, all confirmed. 26.4
+  sends one biome per block: section biome containers are 16×16×16 (linear palettes for 1 – 4
+  bits, hash palettes for 5 – 8) and the spawn info has no hashed seed any more.
 - Hook for real captures: put clean lab packets (uncompressed `VarInt id + body`, one per file)
   into `tests/captured/1.8.9/*.bin` or `tests/captured/1.16.5/*.bin`; `captured_packets` applies
   them all and fails on any error. No such files are committed yet.

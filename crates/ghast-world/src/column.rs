@@ -408,25 +408,45 @@ impl<C> ColumnMap<C> {
     }
 
     /// Inserts a column and returns the one it replaced.
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) fn replace(&mut self, cx: i32, cz: i32, column: C) -> Option<C> {
         self.map.insert(key(cx, cz), column)
     }
 
     /// Removes and returns a column.
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) fn take(&mut self, cx: i32, cz: i32) -> Option<C> {
         self.map.remove(&key(cx, cz))
     }
 
     /// Removes and returns every column.
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) fn drain(&mut self) -> impl Iterator<Item = C> + '_ {
         self.map.drain().map(|(_, c)| c)
     }
 
     /// Removes and returns the columns for which `keep` returns `false`.
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) fn extract(
         &mut self,
         mut keep: impl FnMut(ChunkPos) -> bool,

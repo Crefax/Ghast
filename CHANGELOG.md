@@ -30,6 +30,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - `ghast_protocol::types::chunk::v778`: 26.4 chunk sections, whose biome containers hold one
   biome per block (16³ entries, indirect palettes up to 8 bits stored with exactly that many
   bits); `BiomeContainer` also reads the sections of 26.4's `chunks_biomes`.
+- `ghast_world::v26_4` (feature `v26_4`, not default yet): the 26.1 world source over the 26.4
+  data and packets. Sections keep one biome per block (`BLOCK_BIOMES`, `BIOME_CELLS`; chosen
+  per version at compile time) and `biome_at` reads the block's own entry, since 26.4 resolves
+  the biome zoom on the server and sends no hashed seed. Checked on two captures of a vanilla
+  26.4 server: 9,226 block and 4,024 biome positions confirmed by the live server.
+- The biome climate table has 26.4's `ice_caves`; `tests/golden/26.4/biome_climate.jsonl.gz`
+  replays.
 - The oracle runs Minecraft 26.4 (`MC=26.4 oracle/run.sh`), and `tests/golden/26.4/` holds the
   full 26.3 set made on the 26.4 jar, the X25519 login vectors, and new 26.4 cases: brittle ice,
   ice bricks, icicles and ice crystals, the Freezing effect, mixed water and lava currents, the

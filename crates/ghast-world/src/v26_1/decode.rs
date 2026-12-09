@@ -231,27 +231,32 @@ pub(super) fn read_biomes(
     global_bits: u32,
     count: usize,
 ) -> Result<BiomeSection, &'static str> {
-    let mut cells = [0u16; 64];
-    Ok(match read_biome_cells(r, global_bits, count, &mut cells)? {
-        Some(single) => BiomeSection::Single(single),
-        None => BiomeSection::Cells(Box::new(cells)),
-    })
+    let mut cells = [0u16; BIOME_CELLS];
+    Ok(
+        match read_biome_cells(r, global_bits, count, Some(&mut cells))? {
+            Some(single) => BiomeSection::Single(single),
+            None => BiomeSection::Cells(Box::new(cells)),
+        },
+    )
 }
 
 /// Reads and checks one biome container without keeping it (the same errors as
 /// [`read_biomes`], no allocation).
 fn skip_biomes(r: &mut Reader<'_>, global_bits: u32, count: usize) -> Result<(), &'static str> {
-    read_biome_cells(r, global_bits, count, &mut [0u16; 64]).map(|_| ())
+    read_biome_cells(r, global_bits, count, None).map(|_| ())
 }
 
-/// Reads one biome container into `cells`; `Some(biome)` when the whole section has one biome
-/// (`cells` is then unspecified).
+/// Reads one biome container (into `cells` when given); `Some(biome)` when `cells` is given
+/// and the whole section has one biome (`cells` is then unspecified).
 fn read_biome_cells(
     r: &mut Reader<'_>,
     global_bits: u32,
     count: usize,
-    cells: &mut [u16; 64],
+    mut cells: Option<&mut [u16; BIOME_CELLS]>,
 ) -> Result<Option<u16>, &'static str> {
+    // Palette bit counts: 1..=3 linear before 26.4; 1..=4 linear and 5..=8 hash from 26.4 on.
+    const PALETTE_BITS: i8 = if BLOCK_BIOMES { 8 } else { 3 };
+    const LINEAR_BITS: i8 = if BLOCK_BIOMES { 4 } else { 3 };
     const EOF: &str = "truncated";
     let check = |id: i32| -> Result<u16, &'static str> {
         u16::try_from(id)
@@ -265,33 +270,41 @@ fn read_biome_cells(
             let id = check(r.read_varint().map_err(|_| EOF)?)?;
             return Ok(Some(id));
         }
-        1..=3 => {
+        1..=PALETTE_BITS => {
             let n = r.read_varint().map_err(|_| EOF)?;
             let n = usize::try_from(n).map_err(|_| "negative palette length")?;
-            if n > 1 << bits {
+            // A linear palette holds at most 2^bits ids (vanilla's array overflows); a hash
+            // palette grows, but `bits`-bit indices reach only its first 2^bits entries.
+            if bits <= LINEAR_BITS && n > 1 << bits {
                 return Err("biome palette too long");
             }
-            let mut pal = [0u16; 8];
-            for p in pal.iter_mut().take(n) {
-                *p = check(r.read_varint().map_err(|_| EOF)?)?;
+            if n > r.remaining() {
+                return Err(EOF);
+            }
+            let mut pal = [0u16; 256];
+            for i in 0..n {
+                let id = check(r.read_varint().map_err(|_| EOF)?)?;
+                if let Some(p) = pal.get_mut(i) {
+                    *p = id;
+                }
             }
             (bits as u32, Some((pal, n)))
         }
         _ => (global_bits.max(1), None),
     };
     let per = (64 / storage) as usize;
-    let longs = 64usize.div_ceil(per);
+    let longs = BIOME_CELLS.div_ceil(per);
     let data = r.take(longs * 8).map_err(|_| EOF)?;
     let mask = (1u64 << storage) - 1;
     let mut i = 0;
     for w in data.as_chunks::<8>().0 {
         let mut x = u64::from_be_bytes(*w);
         for _ in 0..per {
-            if i == 64 {
+            if i == BIOME_CELLS {
                 break;
             }
             let v = (x & mask) as usize;
-            cells[i] = match &palette {
+            let id = match &palette {
                 Some((pal, n)) => {
                     if v >= *n {
                         return Err("biome index past the palette");
@@ -300,12 +313,15 @@ fn read_biome_cells(
                 }
                 None => check(v as i32)?,
             };
+            if let Some(c) = cells.as_deref_mut() {
+                c[i] = id;
+            }
             x >>= storage;
             i += 1;
         }
     }
-    if cells.iter().all(|&c| c == cells[0]) {
-        return Ok(Some(cells[0]));
+    match cells {
+        Some(c) if c.iter().all(|&v| v == c[0]) => Ok(Some(c[0])),
+        _ => Ok(None),
     }
-    Ok(None)
 }

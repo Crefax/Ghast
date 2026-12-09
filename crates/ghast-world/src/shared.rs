@@ -2,13 +2,33 @@
 
 use std::sync::Arc;
 
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 use crate::paletted::{Ident, Section, VOLUME, WeakSection};
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 use std::collections::HashMap;
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 use std::hash::{BuildHasher, BuildHasherDefault, Hasher, RandomState};
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 use std::sync::{Mutex, MutexGuard, PoisonError, Weak};
 
 /// A process-wide store that lets the worlds of many bots hold **one** copy of each identical
@@ -91,19 +111,39 @@ pub struct SharedChunks {
 /// The table of section arrays needs no such argument: its 64-bit hash only finds a candidate,
 /// which is then compared handle by handle (uniform value or section key).
 #[cfg_attr(
-    not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")),
+    not(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    )),
     derive(Default)
 )]
 pub(crate) struct Inner {
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     key: [u64; 2],
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     tables: Mutex<Tables>,
 }
 
 /// What the store's lock guards. Nothing that can be the last handle to a section or to a
 /// section array is ever dropped while the lock is held (the last drop of a section takes it).
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 #[derive(Default)]
 pub(crate) struct Tables {
     /// Shared section storage by wire key or content key.
@@ -118,7 +158,12 @@ pub(crate) struct Tables {
     uniform: HashMap<u32, u128, BuildHasherDefault<KeyHasher>>,
 }
 
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 impl Default for Inner {
     fn default() -> Self {
         let rs = RandomState::new();
@@ -131,7 +176,12 @@ impl Default for Inner {
 
 /// SipHash-c-d (Aumasson and Bernstein's reference algorithm), 128-bit output when `WIDE`,
 /// else the 64-bit one (in the low half).
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 fn siphash<const C: usize, const D: usize, const WIDE: bool>(k0: u64, k1: u64, m: &[u8]) -> u128 {
     #[inline(always)]
     fn round(v: &mut [u64; 4]) {
@@ -185,11 +235,21 @@ fn siphash<const C: usize, const D: usize, const WIDE: bool>(k0: u64, k1: u64, m
 }
 
 /// The keys are already uniformly random: use their low bits.
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 #[derive(Default)]
 pub(crate) struct KeyHasher(u64);
 
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 impl Hasher for KeyHasher {
     #[inline]
     fn finish(&self) -> u64 {
@@ -237,7 +297,12 @@ impl SharedChunks {
     /// Number of distinct sections currently held by at least one world.
     #[must_use]
     pub fn sections(&self) -> usize {
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         {
             self.lock()
                 .sections
@@ -245,7 +310,12 @@ impl SharedChunks {
                 .filter(|w| !w.is_dead())
                 .count()
         }
-        #[cfg(not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+        #[cfg(not(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        )))]
         0
     }
 
@@ -253,7 +323,12 @@ impl SharedChunks {
     /// shared) currently held by at least one world.
     #[must_use]
     pub fn columns(&self) -> usize {
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         {
             self.lock()
                 .columns
@@ -261,7 +336,12 @@ impl SharedChunks {
                 .filter(|w| w.strong_count() > 0)
                 .count()
         }
-        #[cfg(not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+        #[cfg(not(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        )))]
         0
     }
 
@@ -270,7 +350,12 @@ impl SharedChunks {
     /// [`heap_bytes`](crate::v26_1::World::heap_bytes) does not count what it shares.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         {
             let t = self.lock();
             let sections = t.sections.capacity() * (size_of::<(u128, WeakSection)>() + 1)
@@ -287,7 +372,12 @@ impl SharedChunks {
                     .sum::<usize>();
             sections + columns + t.uniform.capacity() * (size_of::<(u32, u128)>() + 1)
         }
-        #[cfg(not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+        #[cfg(not(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        )))]
         0
     }
 
@@ -299,7 +389,12 @@ impl SharedChunks {
 }
 
 /// What a call collected to drop once the store's lock is released (see [`Tables`]).
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 #[derive(Default)]
 struct Trash {
     sections: [Option<Section>; 2],
@@ -307,12 +402,22 @@ struct Trash {
 }
 
 /// `true` when `entry` is the store entry of `arr`.
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 fn is_entry_of(entry: &Weak<[Section]>, arr: &Arc<[Section]>) -> bool {
     std::ptr::addr_eq(entry.as_ptr(), Arc::as_ptr(arr))
 }
 
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 impl Tables {
     /// Stores `arr` under `hash` unless a live array is there (then `arr` stays unshared).
     fn register_column(&mut self, hash: u64, arr: &Arc<[Section]>) {
@@ -341,7 +446,12 @@ impl Tables {
     }
 }
 
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 impl SharedChunks {
     fn lock(&self) -> MutexGuard<'_, Tables> {
         self.inner
@@ -782,7 +892,12 @@ impl SharedChunks {
 
 /// Called by a shared section's storage when its last holder dropped it: removes the dead
 /// entry (unless the key was stored again meanwhile).
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub(crate) fn forget(cache: &Weak<Inner>, key: u128) {
     let Some(inner) = cache.upgrade() else {
         return;
@@ -795,7 +910,15 @@ pub(crate) fn forget(cache: &Weak<Inner>, key: u128) {
     drop(inner);
 }
 
-#[cfg(all(test, any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+#[cfg(all(
+    test,
+    any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    )
+))]
 mod tests {
     use super::siphash;
 

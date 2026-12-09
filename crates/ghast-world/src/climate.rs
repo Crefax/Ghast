@@ -31,9 +31,10 @@ pub struct Climate {
     pub frozen: bool,
 }
 
-/// The vanilla 26.1 – 26.3 biomes' climate (name without `minecraft:`, precipitation,
+/// The vanilla 26.1 – 26.4 biomes' climate (name without `minecraft:`, precipitation,
 /// temperature bits, frozen modifier), as the real client holds them after a vanilla
-/// configuration. 26.2 added `sulfur_caves`, 26.3 `dappled_forest`; no other biome's climate changed.
+/// configuration. 26.2 added `sulfur_caves`, 26.3 `dappled_forest`, 26.4 `ice_caves`; no other
+/// biome's climate changed.
 const VANILLA: &[(&str, bool, u32, bool)] = &[
     ("badlands", false, 0x40000000, false),
     ("bamboo_jungle", true, 0x3f733333, false),
@@ -62,6 +63,7 @@ const VANILLA: &[(&str, bool, u32, bool)] = &[
     ("frozen_peaks", true, 0xbf333333, false),
     ("frozen_river", true, 0x0, false),
     ("grove", true, 0xbe4ccccd, false),
+    ("ice_caves", true, 0x0, false),
     ("ice_spikes", true, 0x0, false),
     ("jagged_peaks", true, 0xbf333333, false),
     ("jungle", true, 0x3f733333, false),

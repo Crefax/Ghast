@@ -187,7 +187,8 @@ impl World {
         }
     }
 
-    /// `BiomeManager.biomeZoomSeed`: the hashed seed of the last login / dimension change.
+    /// `BiomeManager.biomeZoomSeed`: the hashed seed of the last login / dimension change
+    /// (always 0 from 26.4 on, whose spawn info has no seed: [`BLOCK_BIOMES`]).
     #[must_use]
     pub fn biome_zoom_seed(&self) -> i64 {
         self.biome_zoom_seed
@@ -200,12 +201,20 @@ impl World {
     }
 
     /// `Level.getBiome(pos)`: the `minecraft:worldgen/biome` registry id of the block at `x`,
-    /// `y`, `z` (the zoomed noise cell, `BiomeManager`), or `None` when the cell's column is not
-    /// loaded or was loaded without biomes ([`WorldConfig::biomes`], [`World::set_biomes`]).
-    /// Vanilla reads plains in a column it does not have.
+    /// `y`, `z` (before 26.4 the zoomed noise cell, `BiomeManager`; from 26.4 on the block's
+    /// own entry, `ChunkAccess.getBiome` with `y` clamped to the build height), or `None` when
+    /// the column is not loaded or was loaded without biomes ([`WorldConfig::biomes`],
+    /// [`World::set_biomes`]). Vanilla reads plains in a column it does not have.
     #[must_use]
     pub fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         let d = self.dim.as_ref()?;
+        if BLOCK_BIOMES {
+            let biomes = self.columns.get(x >> 4, z >> 4)?.biomes()?;
+            let y = y.clamp(d.kind.min_y, d.kind.min_y + d.kind.height - 1);
+            let ry = y - d.kind.min_y;
+            let section = biomes.get((ry >> 4) as usize)?;
+            return Some(section.get((((ry & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize));
+        }
         let [qx, qy, qz] = crate::climate::zoom_cell(self.biome_zoom_seed, x, y, z);
         let biomes = self.columns.get(qx >> 2, qz >> 2)?.biomes()?;
         let lo = d.kind.min_y >> 2;

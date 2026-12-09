@@ -1,7 +1,7 @@
 //! Chunk storage for the ghast Minecraft Java Edition client library.
 //!
 //! One world type per protocol version ([`v1_8::World`], [`v1_12::World`], [`v1_16_5::World`],
-//! [`v26_1::World`], [`v26_2::World`], `v26_3::World`, each behind the feature of its
+//! [`v26_1::World`], [`v26_2::World`], `v26_3::World`, `v26_4::World`, each behind the feature of its
 //! module's name) decodes the version's chunk and block-change packets into a version-independent
 //! [`ColumnMap`] of [`Column`]s made of compact [`Section`]s.
 //!
@@ -43,19 +43,30 @@
         feature = "v1_16_5",
         feature = "v26_1",
         feature = "v26_2",
-        feature = "v26_3"
+        feature = "v26_3",
+        feature = "v26_4"
     ))
 ))]
 use ghast_physics as _;
 
 mod border;
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub mod climate;
 mod column;
 mod error;
 mod helpers;
 pub mod packed;
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub mod paletted;
 mod section;
 mod shared;
@@ -75,6 +86,10 @@ mod modern_775 {
     pub(crate) use ghast_protocol::v26_1 as proto;
     /// Protocol number (keeps the sections of different block-id tables apart in a store).
     pub(crate) const PROTOCOL: u16 = 775;
+    /// The spawn info's biome zoom seed (`BiomeManager.biomeZoomSeed`).
+    pub(crate) fn zoom_seed(s: &proto::play::clientbound::SpawnInfo) -> i64 {
+        s.hashed_seed
+    }
     #[path = "v26_1/mod.rs"]
     pub mod world;
 }
@@ -91,6 +106,10 @@ mod modern_776 {
     pub(crate) use ghast_protocol::v26_2 as proto;
     /// Protocol number (keeps the sections of different block-id tables apart in a store).
     pub(crate) const PROTOCOL: u16 = 776;
+    /// The spawn info's biome zoom seed (`BiomeManager.biomeZoomSeed`).
+    pub(crate) fn zoom_seed(s: &proto::play::clientbound::SpawnInfo) -> i64 {
+        s.hashed_seed
+    }
     #[allow(clippy::duplicate_mod)]
     #[path = "v26_1/mod.rs"]
     pub mod world;
@@ -111,6 +130,10 @@ mod modern_777 {
     pub(crate) use ghast_protocol::v26_3 as proto;
     /// Protocol number (keeps the sections of different block-id tables apart in a store).
     pub(crate) const PROTOCOL: u16 = 777;
+    /// The spawn info's biome zoom seed (`BiomeManager.biomeZoomSeed`).
+    pub(crate) fn zoom_seed(s: &proto::play::clientbound::SpawnInfo) -> i64 {
+        s.hashed_seed
+    }
     #[allow(clippy::duplicate_mod)]
     #[path = "v26_1/mod.rs"]
     pub mod world;
@@ -118,6 +141,33 @@ mod modern_777 {
 #[cfg(feature = "v26_3")]
 #[doc(inline)]
 pub use modern_777::world as v26_3;
+
+/// The same world source for protocol 778 (26.4). Block containers, block updates and block
+/// entities keep the 26.3 layout; the block-state ids (37,840 states, a 16-bit global palette)
+/// come from `ghast_data::v26_4`. What changed: sections carry one biome per block instead of
+/// one per 4×4×4 cell, and the spawn info lost the hashed seed (the client no longer zooms
+/// biomes; `v26_1::BLOCK_BIOMES` picks the layout at compile time). The removed `flowing_*`
+/// fluids do not reach the world: it stores block states only, and a block state's fluid is
+/// a `ghast-data` fact.
+#[cfg(feature = "v26_4")]
+#[path = "."]
+mod modern_778 {
+    pub(crate) use ghast_data::v26_4 as data;
+    pub(crate) use ghast_protocol::v26_4 as proto;
+    /// Protocol number (keeps the sections of different block-id tables apart in a store).
+    pub(crate) const PROTOCOL: u16 = 778;
+    /// 26.4 sends no hashed seed: the server resolves the biome zoom and sends a biome per
+    /// block (`BLOCK_BIOMES`), so the client has no zoom seed.
+    pub(crate) fn zoom_seed(_: &proto::play::clientbound::SpawnInfo) -> i64 {
+        0
+    }
+    #[allow(clippy::duplicate_mod)]
+    #[path = "v26_1/mod.rs"]
+    pub mod world;
+}
+#[cfg(feature = "v26_4")]
+#[doc(inline)]
+pub use modern_778::world as v26_4;
 
 pub use border::Border;
 pub use column::{

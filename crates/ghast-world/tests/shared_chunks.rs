@@ -308,6 +308,18 @@ fn protocols_never_mix() {
         let c = &w3.column(0, 0).unwrap().sections()[7];
         assert!(c.is_shared() && !same_storage(a, c) && !same_storage(b, c));
     }
+    #[cfg(feature = "v26_4")]
+    {
+        let before = cache.sections();
+        let mut w4 = ghast_world::v26_4::World::new(WorldConfig::default());
+        w4.set_shared_chunks(Some(cache.clone()));
+        w4.apply_registry("minecraft:dimension_type", dim.into_iter());
+        w4.enter_dimension("minecraft:overworld", 0, 8);
+        w4.apply_map_chunk_body(&body).unwrap();
+        assert_eq!(cache.sections(), before + 1);
+        let d = &w4.column(0, 0).unwrap().sections()[7];
+        assert!(d.is_shared() && !same_storage(a, d) && !same_storage(b, d));
+    }
 }
 
 /// Mutated and truncated server chunks: a sharing world returns exactly what an unshared world
