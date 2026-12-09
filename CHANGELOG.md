@@ -31,6 +31,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   full 26.3 set made on the 26.4 jar, the X25519 login vectors, and new 26.4 cases: brittle ice,
   ice bricks, icicles and ice crystals, the Freezing effect, mixed water and lava currents, the
   jump out of a liquid, fall distance in liquids and berry bushes, and ice balls.
+- `ghast-inventory` 26.4 (feature `v26_4`, not default yet; `Version::V26_4`): the 26.4 item
+  and menu tables, the `dispense_behavior` component, the optional consumable / equippable
+  sounds and `tooltip_display.split_lines` in the click hashes, and the new `jukebox` menu (a
+  3-row chest menu; modern menus are now recognised by registry name, since 26.4 moved every
+  menu id after 7). The 26.4 click goldens (25,853 clicks, 1,000 creative cases) replay
+  byte-identically and all 4,000 hashed stacks are exact.
 
 ## 0.5.11 — 2026-12-09
 

@@ -55,7 +55,8 @@ pub fn component_name(v: Version, id: i32) -> Option<&'static str> {
     Mv::of(v)?.name(Names::Component, usize::try_from(id).ok()?)
 }
 
-/// Number of data component types (26.1: 110, 26.2: 111, 26.3: 122); 0 for a legacy version.
+/// Number of data component types (26.1: 110, 26.2: 111, 26.3: 122, 26.4: 123); 0 for a
+/// legacy version.
 #[must_use]
 pub fn component_count(v: Version) -> usize {
     Mv::of(v).map_or(0, |m| m.names(Names::Component).1.len())
@@ -148,7 +149,7 @@ pub fn hash_covers(v: Version, ty: i32) -> bool {
 }
 
 /// Clientbound play packet ids [`crate::Inventory::apply_raw_modern`] handles (the same in
-/// 26.1 and 26.2; 26.3 renumbered them); empty for a legacy version.
+/// 26.1 and 26.2; 26.3 and 26.4 renumbered them); empty for a legacy version.
 #[must_use]
 pub fn packet_ids(v: Version) -> &'static [i32] {
     match Mv::of(v) {

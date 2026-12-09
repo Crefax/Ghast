@@ -583,6 +583,27 @@ static CONSUMABLE_263: S = S::Rec(&[
     ),
 ]);
 
+/// 26.4 `Consumable.CODEC`: the sound is optional (no default).
+static CONSUMABLE_264: S = S::Rec(&[
+    Field("consume_seconds", S::Float, Def::Default(Value::Float(1.6))),
+    Field(
+        "animation",
+        S::Enum(USE_ANIMATION),
+        Def::Default(Value::Name("eat")),
+    ),
+    Field("sound", SOUND, Def::Optional),
+    Field(
+        "has_consume_particles",
+        S::Bool,
+        Def::Default(Value::Bool(true)),
+    ),
+    Field(
+        "on_consume_effects",
+        S::List(&CONSUME_EFFECT_263),
+        Def::Default(Value::EmptyList),
+    ),
+]);
+
 /// 26.3 `DeathProtection.CODEC`.
 static DEATH_PROTECTION_263: S = S::Rec(&[Field(
     "death_effects",
@@ -736,12 +757,52 @@ const AXOLOTL: &[(i32, &str)] = &[
 /// The schema of component kind `ty` in version `mv` (`None`: not covered): the rows a
 /// version changed, then the shared rows.
 fn schema(mv: Mv, ty: i32) -> Option<S> {
+    if mv.since_26_4()
+        && let Some(s) = schema_26_4(ty)
+    {
+        return Some(s);
+    }
     if mv.since_26_3()
         && let Some(s) = schema_26_3(ty)
     {
         return Some(s);
     }
     schema_shared(ty)
+}
+
+/// The codecs 26.4 changed: sounds without a default became optional (written only when
+/// present), and `tooltip_display` gained `split_lines`.
+fn schema_26_4(ty: i32) -> Option<S> {
+    use Def::{Default as D, Optional as O, Required as R};
+    Some(match ty {
+        c::CONSUMABLE => S::Ref(&CONSUMABLE_264),
+        // persistent only: on the wire as the NBT of its codec (a `dispense_behavior` registry
+        // id or an inline list), whose conversion is the hash
+        c::DISPENSE_BEHAVIOR => S::Nbt,
+        c::EQUIPPABLE => S::Rec(&[
+            Field("slot", S::Enum(EQUIPMENT_SLOT), R),
+            Field("equip_sound", SOUND, O),
+            Field("asset_id", S::Ident, O),
+            Field("camera_overlay", S::Ident, O),
+            Field("allowed_entities", S::HolderSet(Reg::EntityType), O),
+            Field("dispensable", S::Bool, D(Value::Bool(true))),
+            Field("swappable", S::Bool, D(Value::Bool(true))),
+            Field("damage_on_hurt", S::Bool, D(Value::Bool(true))),
+            Field("equip_on_interact", S::Bool, D(Value::Bool(false))),
+            Field("can_be_sheared", S::Bool, D(Value::Bool(false))),
+            Field("shearing_sound", SOUND, O),
+        ]),
+        c::TOOLTIP_DISPLAY => S::Rec(&[
+            Field("split_lines", S::Bool, D(Value::Bool(true))),
+            Field("hide_tooltip", S::Bool, D(Value::Bool(false))),
+            Field(
+                "hidden_components",
+                S::List(&S::Reg(Reg::ComponentType)),
+                D(Value::EmptyList),
+            ),
+        ]),
+        _ => return None,
+    })
 }
 
 /// The codecs 26.3 changed.

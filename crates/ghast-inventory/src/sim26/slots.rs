@@ -137,7 +137,7 @@ impl Sim26<'_> {
     pub(super) fn mount_equips(&self, s: &Stack, slot: Equip, usable: bool) -> R<bool> {
         let mv = self.mv;
         let (e, allowed) = match v::patched(mv, s, c::EQUIPPABLE) {
-            Some(Some(b)) => equip_allowed(&b).ok_or(Unpredictable)?,
+            Some(Some(b)) => equip_allowed(mv, &b).ok_or(Unpredictable)?,
             Some(None) => return Ok(false),
             None => {
                 let Some(d) = v::row(mv, s.id) else {

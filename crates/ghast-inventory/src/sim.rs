@@ -443,8 +443,10 @@ pub(crate) fn clamp_v(v: Version, s: &mut Option<Stack>) {
         clamp_26::<775>(s);
     } else if v == Version::V26_2 {
         clamp_26::<776>(s);
-    } else {
+    } else if v == Version::V26_3 {
         clamp_26::<777>(s);
+    } else {
+        clamp_26::<778>(s);
     }
 }
 
@@ -458,8 +460,10 @@ fn clamp_26<const P: i32>(s: &mut Option<Stack>) {
             Version::V26_1
         } else if P == 776 {
             Version::V26_2
-        } else {
+        } else if P == 777 {
             Version::V26_3
+        } else {
+            Version::V26_4
         };
         let max = v.max_count(st).min(99);
         if st.count > max {
@@ -627,7 +631,8 @@ impl Sim<'_> {
             | Version::V1_16_5
             | Version::V26_1
             | Version::V26_2
-            | Version::V26_3 => count <= 0,
+            | Version::V26_3
+            | Version::V26_4 => count <= 0,
         }
     }
 
@@ -781,7 +786,8 @@ impl Sim<'_> {
             | Version::V1_16_5
             | Version::V26_1
             | Version::V26_2
-            | Version::V26_3 => {
+            | Version::V26_3
+            | Version::V26_4 => {
                 if whole {
                     return slot.take();
                 }
@@ -828,7 +834,9 @@ impl Sim<'_> {
                     }
                     Version::V1_16_5 => crafting::remainders_1_16(self.book, &grid),
                     // 26.1 recipes are not modelled
-                    Version::V26_1 | Version::V26_2 | Version::V26_3 => return Err(Unpredictable),
+                    Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {
+                        return Err(Unpredictable);
+                    }
                 }
                 .map_err(|()| Unpredictable)?;
                 for (k, &g) in slots.iter().enumerate() {
@@ -852,7 +860,8 @@ impl Sim<'_> {
                                     Version::V1_16_5
                                     | Version::V26_1
                                     | Version::V26_2
-                                    | Version::V26_3,
+                                    | Version::V26_3
+                                    | Version::V26_4,
                                     Some(c),
                                 ) if c.id == r.id && c.nbt_eq(r) => {
                                     self.set(g, Some(r.with_count(r.count + c.count)));
@@ -919,7 +928,8 @@ impl Sim<'_> {
             | Version::V1_16_5
             | Version::V26_1
             | Version::V26_2
-            | Version::V26_3 => self.click_1_16(slot, button, mode),
+            | Version::V26_3
+            | Version::V26_4 => self.click_1_16(slot, button, mode),
         }
     }
 
@@ -1039,7 +1049,11 @@ impl Sim<'_> {
             // 1.12 swaps with the hotbar only (buttons 0..9), 1.16 also with the offhand (40)
             2 if matches!(
                 self.v,
-                Version::V1_16_5 | Version::V26_1 | Version::V26_2 | Version::V26_3
+                Version::V1_16_5
+                    | Version::V26_1
+                    | Version::V26_2
+                    | Version::V26_3
+                    | Version::V26_4
             ) || button < 9 =>
             {
                 if let Ok(i) = usize::try_from(slot) {
@@ -1363,7 +1377,8 @@ impl Sim<'_> {
                                 Version::V1_16_5
                                 | Version::V26_1
                                 | Version::V26_2
-                                | Version::V26_3 => {
+                                | Version::V26_3
+                                | Version::V26_4 => {
                                     self.insert(&mut st, 1, 10, false)?
                                         || if i < 37 {
                                             self.insert(&mut st, 37, 46, false)?
@@ -1517,9 +1532,11 @@ impl Sim<'_> {
                             && (!v.has_subtypes(st.id) || st.damage == t.damage)
                             && t.nbt_eq(st)
                     }
-                    Version::V1_16_5 | Version::V26_1 | Version::V26_2 | Version::V26_3 => {
-                        t.id == st.id && t.nbt_eq(st)
-                    }
+                    Version::V1_16_5
+                    | Version::V26_1
+                    | Version::V26_2
+                    | Version::V26_3
+                    | Version::V26_4 => t.id == st.id && t.nbt_eq(st),
                 };
                 if !same {
                     continue;
@@ -1565,7 +1582,8 @@ impl Sim<'_> {
                     | Version::V1_16_5
                     | Version::V26_1
                     | Version::V26_2
-                    | Version::V26_3 => {
+                    | Version::V26_3
+                    | Version::V26_4 => {
                         if !self.can_insert(i, st)? {
                             continue;
                         }
@@ -1710,7 +1728,8 @@ impl Sim<'_> {
             | Version::V1_16_5
             | Version::V26_1
             | Version::V26_2
-            | Version::V26_3 => {
+            | Version::V26_3
+            | Version::V26_4 => {
                 if st.count <= 0 {
                     return 0;
                 }
@@ -1747,7 +1766,11 @@ impl Sim<'_> {
                         Version::V1_8 | Version::V1_12 => {
                             !v.has_subtypes(t.id) || t.damage == st.damage
                         }
-                        Version::V1_16_5 | Version::V26_1 | Version::V26_2 | Version::V26_3 => true,
+                        Version::V1_16_5
+                        | Version::V26_1
+                        | Version::V26_2
+                        | Version::V26_3
+                        | Version::V26_4 => true,
                     }
                     && t.nbt_eq(st)
             })
@@ -1758,7 +1781,8 @@ impl Sim<'_> {
             | Version::V1_16_5
             | Version::V26_1
             | Version::V26_2
-            | Version::V26_3 => {
+            | Version::V26_3
+            | Version::V26_4 => {
                 let sel = usize::from(self.m.selected.min(8));
                 if room(self.m, sel) {
                     Some(sel)
@@ -1869,9 +1893,11 @@ impl Sim<'_> {
                 // canInsertItemIntoSlot(slot, cursor, true)
                 let same = match v {
                     Version::V1_8 | Version::V1_12 => c.id == t.id && c.damage == t.damage,
-                    Version::V1_16_5 | Version::V26_1 | Version::V26_2 | Version::V26_3 => {
-                        c.id == t.id
-                    }
+                    Version::V1_16_5
+                    | Version::V26_1
+                    | Version::V26_2
+                    | Version::V26_3
+                    | Version::V26_4 => c.id == t.id,
                 };
                 if !(same && t.nbt_eq(&c) && t.count <= max) {
                     continue;
@@ -1900,7 +1926,8 @@ impl Sim<'_> {
             | Version::V1_16_5
             | Version::V26_1
             | Version::V26_2
-            | Version::V26_3 => self.norm(c),
+            | Version::V26_3
+            | Version::V26_4 => self.norm(c),
         };
         Ok(())
     }

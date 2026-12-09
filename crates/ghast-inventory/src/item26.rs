@@ -250,7 +250,9 @@ pub(crate) fn window_kind(mv: Mv, menu: i32) -> Option<WindowKind> {
     Some(match name {
         "generic_9x1" => WindowKind::Chest { rows: 1 },
         "generic_9x2" => WindowKind::Chest { rows: 2 },
-        "generic_9x3" => WindowKind::Chest { rows: 3 },
+        // 26.4 `JukeboxMenu` is a `ChestMenu` of 3 rows over a client-side `SimpleContainer`
+        // (plain slots, the chest's shift-click) plus one data slot (the playlist position)
+        "generic_9x3" | "jukebox" => WindowKind::Chest { rows: 3 },
         "generic_9x4" => WindowKind::Chest { rows: 4 },
         "generic_9x5" => WindowKind::Chest { rows: 5 },
         "generic_9x6" => WindowKind::Chest { rows: 6 },
@@ -354,7 +356,7 @@ pub(crate) fn unbreakable(mv: Mv, s: &Stack) -> bool {
 /// (`Err` when a patch sets `allowed_entities`: whether a player may wear it is not modelled).
 pub(crate) fn equip(mv: Mv, s: &Stack) -> Result<Equip, ()> {
     match patched(mv, s, component::EQUIPPABLE) {
-        Some(Some(b)) => patched_equip(&b).ok_or(()),
+        Some(Some(b)) => patched_equip(mv, &b).ok_or(()),
         Some(None) => Ok(Equip::None),
         None => Ok(row(mv, s.id).map_or(Equip::None, |d| {
             if d.equip_restricted {
@@ -416,19 +418,29 @@ pub(crate) fn can_glide_using(mv: Mv, s: &Stack, slot: Equip) -> bool {
     glider(mv, s) == Some(slot) && !next_damage_will_break(mv, s)
 }
 
-/// The slot of a patched `equippable` (`Equippable.STREAM_CODEC`: slot, equip sound, asset id,
-/// camera overlay, allowed entities, ...); `None` when `allowed_entities` is set or the bytes
-/// do not read.
-fn patched_equip(b: &Bytes) -> Option<Equip> {
-    let mut r = Reader::new(b);
-    let slot = r.read_varint().ok()?;
-    // equip_sound: a registry id + 1, or 0 and an inline `SoundEvent` (id, optional range)
+/// Skips the `equip_sound` of an `equippable` value (after its slot): a `SoundEvent` holder
+/// (a registry id + 1, or 0 and an inline `SoundEvent`: id, optional range); 26.4 made it
+/// optional (a bool first).
+pub(crate) fn skip_equip_sound(mv: Mv, r: &mut Reader<'_>) -> Option<()> {
+    if mv.since_26_4() && !r.read_bool().ok()? {
+        return Some(());
+    }
     if r.read_varint().ok()? == 0 {
         r.read_string().ok()?;
         if r.read_bool().ok()? {
             r.read_f32().ok()?;
         }
     }
+    Some(())
+}
+
+/// The slot of a patched `equippable` (`Equippable.STREAM_CODEC`: slot, equip sound, asset id,
+/// camera overlay, allowed entities, ...); `None` when `allowed_entities` is set or the bytes
+/// do not read.
+fn patched_equip(mv: Mv, b: &Bytes) -> Option<Equip> {
+    let mut r = Reader::new(b);
+    let slot = r.read_varint().ok()?;
+    skip_equip_sound(mv, &mut r)?;
     for _ in 0..2 {
         // asset_id, camera_overlay
         if r.read_bool().ok()? {
@@ -861,6 +873,8 @@ fn default_attack(mv: Mv, id: u16) -> ghast_data::ItemAttack {
         Mv::V26_2 => ghast_data::v26_2::item_attack(id),
         #[cfg(feature = "v26_3")]
         Mv::V26_3 => ghast_data::v26_3::item_attack(id),
+        #[cfg(feature = "v26_4")]
+        Mv::V26_4 => ghast_data::v26_4::item_attack(id),
     }
 }
 

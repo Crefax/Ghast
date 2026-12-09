@@ -47,7 +47,11 @@ impl Inventory {
                 || (hotbar == 40
                     && matches!(
                         self.version,
-                        Version::V1_16_5 | Version::V26_1 | Version::V26_2 | Version::V26_3
+                        Version::V1_16_5
+                            | Version::V26_1
+                            | Version::V26_2
+                            | Version::V26_3
+                            | Version::V26_4
                     ));
             if !ok {
                 return Err(ClickError::InvalidButton);
@@ -128,14 +132,16 @@ impl Inventory {
     #[cfg(modern)]
     pub(super) fn kind_26(&self) -> crate::sim26::Kind {
         match &self.screen {
-            ScreenState::Window(w) => match (crate::sim26::Kind::from_menu(w.menu), w.kind) {
-                (Some(k), _) => k,
-                (None, WindowKind::Horse { slots }) if w.menu == MOUNT_MENU => {
-                    crate::sim26::Kind::Mount(slots.saturating_sub(2) / 3)
+            ScreenState::Window(w) => {
+                match (crate::sim26::Kind::from_menu(self.mv(), w.menu), w.kind) {
+                    (Some(k), _) => k,
+                    (None, WindowKind::Horse { slots }) if w.menu == MOUNT_MENU => {
+                        crate::sim26::Kind::Mount(slots.saturating_sub(2) / 3)
+                    }
+                    (None, WindowKind::Chest { rows }) => crate::sim26::Kind::Chest(rows),
+                    (None, _) => crate::sim26::Kind::Chest(0),
                 }
-                (None, WindowKind::Chest { rows }) => crate::sim26::Kind::Chest(rows),
-                (None, _) => crate::sim26::Kind::Chest(0),
-            },
+            }
             _ => crate::sim26::Kind::Player,
         }
     }
@@ -377,7 +383,11 @@ impl Inventory {
                 self.m.craft_result = None;
                 self.m.craft_result_known = !matches!(
                     self.version,
-                    Version::V1_16_5 | Version::V26_1 | Version::V26_2 | Version::V26_3
+                    Version::V1_16_5
+                        | Version::V26_1
+                        | Version::V26_2
+                        | Version::V26_3
+                        | Version::V26_4
                 );
                 self.m.craft_fresh = false;
             }

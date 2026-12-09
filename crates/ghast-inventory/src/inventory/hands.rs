@@ -186,7 +186,7 @@ impl Inventory {
             Some(_)
                 if !matches!(
                     self.version,
-                    Version::V26_1 | Version::V26_2 | Version::V26_3
+                    Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4
                 ) =>
             {
                 None
@@ -210,7 +210,7 @@ impl Inventory {
         };
         let modern = matches!(
             self.version,
-            Version::V26_1 | Version::V26_2 | Version::V26_3
+            Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4
         );
         let worn = self.m.player[worn_k].take();
         let held = self.m.player[hand].take().expect("planned with a stack");

@@ -4,7 +4,7 @@
 // A new version's component that is not listed here fails the build: append it.
 
 /// Number of kinds.
-pub(crate) const KINDS: usize = 124;
+pub(crate) const KINDS: usize = 125;
 
 /// Kind names (without `minecraft:`), by kind.
 pub(crate) const KIND_NAMES: [&str; KINDS] = [
@@ -132,6 +132,7 @@ pub(crate) const KIND_NAMES: [&str; KINDS] = [
     "sign_text_back",
     "waxed",
     "cushion/color",
+    "dispense_behavior",
 ];
 
 /// `minecraft:custom_data`.
@@ -382,3 +383,5 @@ pub(crate) const SIGN_TEXT_BACK: i32 = 121;
 pub(crate) const WAXED: i32 = 122;
 /// `minecraft:cushion/color` (26.3).
 pub(crate) const CUSHION_COLOR: i32 = 123;
+/// `minecraft:dispense_behavior` (26.4; persistent only: on the wire as NBT).
+pub(crate) const DISPENSE_BEHAVIOR: i32 = 124;

@@ -4,8 +4,8 @@ Inventory and container windows for the ghast client library: the player invento
 open window as the vanilla client holds them, **vanilla's client-side click prediction** and the
 window confirm protocol, for **1.8.9** (protocol 47), **1.12.2** (protocol 340; the click rules
 hold for 1.12 – 1.12.2), **1.16.5** (protocol 754), **26.1** (protocol 775), **26.2**
-(protocol 776) and **26.3** (protocol 777). Pure and
-sync: packets in, packets out; no I/O, no clock.
+(protocol 776), **26.3** (protocol 777) and **26.4** (protocol 778; feature `v26_4`, not a
+default feature yet). Pure and sync: packets in, packets out; no I/O, no clock.
 
 ```rust
 use ghast_inventory::{Click, Inventory, Outgoing, Version};
@@ -267,7 +267,7 @@ grid, or no recipe at all — vanilla then aliases the grid stacks).
 - **Only click while still**: the server and anticheats judge clicks against the last sent pose;
   the client (TickContext) must not click while turning.
 
-## Modern versions (26.1, 26.2, 26.3)
+## Modern versions (26.1, 26.2, 26.3, 26.4)
 
 One implementation serves every modern version: the item readers, hash schemas, click
 simulation and menu logic exist once and read the version's tables (`src/tables.rs`: item rows,
@@ -454,6 +454,15 @@ cargo test -p ghast-inventory
   (`update_recipes`) and the `brewing_potion_inputs` item tag (`update_tags`), the play packet
   ids moved (`modern::packet_ids`), and the hash schemas of `pot_decorations`, `consumable` /
   `death_protection` (`teleport_randomly`) changed.
+- `tests/oracle_clicks_26_4.rs` / `tests/v26_4.rs` (`tests/golden/26.4/`): 25 853 clicks and
+  1000 creative cases byte-identical, 0 differences; 4000 hashed stacks exact, 120 of the 123
+  component kinds proven by the vectors. 26.4 inserted the `dispense_behavior` component at 45
+  (persistent only, sent as NBT and hashed as such), made the sounds of `consumable` and both
+  sounds of `equippable` optional (a bool on the wire, no codec default) and gave
+  `tooltip_display` a leading `split_lines` (default true). It also inserted the `jukebox` menu
+  at registry id 8 (a 3-row chest menu with one data slot), so menus are recognised by name,
+  never by id. The oracle's click cases do not open a jukebox yet (its menu list is 26.3's);
+  `jukebox_menu_and_the_shifted_menu_ids` checks it against the chest rules it shares.
 - `tests/menus_26_3.rs` (`fixtures/menus_26_3.bin.zz`): `examples/live_clicks_26_3.rs` with
   `MENUS=1` on a vanilla 26.3 server (2026-11-27): the 26.1 / 26.2 session below plus a
   non-fuel shift-click in the furnace and a brewing stand (blaze powder to the fuel slot,

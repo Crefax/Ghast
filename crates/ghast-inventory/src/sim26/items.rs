@@ -54,12 +54,7 @@ pub(super) fn equip(mv: Mv, s: &Stack) -> R<(Equip, bool)> {
 pub(super) fn patched_equip(mv: Mv, b: &Bytes) -> Option<(Equip, bool)> {
     let mut r = Reader::new(b);
     let slot = r.read_varint().ok()?;
-    if r.read_varint().ok()? == 0 {
-        r.read_string().ok()?;
-        if r.read_bool().ok()? {
-            r.read_f32().ok()?;
-        }
-    }
+    v::skip_equip_sound(mv, &mut r)?;
     for _ in 0..2 {
         if r.read_bool().ok()? {
             r.read_string().ok()?;
@@ -307,15 +302,10 @@ pub(super) fn set_component(mv: Mv, s: &mut Stack, ty: i32, value: Option<&[u8]>
 }
 
 /// A patched `equippable`: its slot and `allowed_entities`.
-pub(super) fn equip_allowed(b: &Bytes) -> Option<(Equip, Option<Holders>)> {
+pub(super) fn equip_allowed(mv: Mv, b: &Bytes) -> Option<(Equip, Option<Holders>)> {
     let mut r = Reader::new(b);
     let slot = r.read_varint().ok()?;
-    if r.read_varint().ok()? == 0 {
-        r.read_string().ok()?;
-        if r.read_bool().ok()? {
-            r.read_f32().ok()?;
-        }
-    }
+    v::skip_equip_sound(mv, &mut r)?;
     for _ in 0..2 {
         if r.read_bool().ok()? {
             r.read_string().ok()?;

@@ -84,6 +84,10 @@ impl Inventory {
             Version::V26_3 => self.window_items_as::<V263, _>(window_id, items),
             #[cfg(not(feature = "v26_3"))]
             Version::V26_3 => {}
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => self.window_items_as::<V264, _>(window_id, items),
+            #[cfg(not(feature = "v26_4"))]
+            Version::V26_4 => {}
         }
     }
 
@@ -132,7 +136,7 @@ impl Inventory {
                 self.hotbar_writes[k] = self.hotbar_writes[k].wrapping_add(1);
             }
             touched_grid |= is_grid(lay, l);
-            let clamps = if V == V261 || V == V262 || V == V263 {
+            let clamps = if V == V261 || V == V262 || V == V263 || V == V264 {
                 lay.clamps_26(l)
             } else {
                 lay.clamps(l)
@@ -454,6 +458,13 @@ impl Inventory {
 
     /// `craft_progress_bar` (window property).
     pub fn on_window_property(&mut self, window_id: i32, property: i16, value: i16) {
+        #[cfg(modern)]
+        let kind = match &self.screen {
+            ScreenState::Window(w) if self.version.is_modern() => {
+                crate::sim26::Kind::from_menu(self.mv(), w.menu)
+            }
+            _ => None,
+        };
         if let ScreenState::Window(w) = &mut self.screen
             && w.id == window_id
         {
@@ -477,13 +488,17 @@ impl Inventory {
                 *selected = i32::from(value);
             }
             #[cfg(modern)]
-            match w.menu {
+            match kind {
                 // anvil: the cost data slot
-                8 if property == 0 => self.s26[1].anvil_cost = i32::from(value),
+                Some(crate::sim26::Kind::Anvil) if property == 0 => {
+                    self.s26[1].anvil_cost = i32::from(value)
+                }
                 // loom: the selected pattern
-                18 if property == 0 => self.s26[1].loom_selected = i32::from(value),
+                Some(crate::sim26::Kind::Loom) if property == 0 => {
+                    self.s26[1].loom_selected = i32::from(value)
+                }
                 // crafter: slot locks
-                7 if (0..9).contains(&property) => {
+                Some(crate::sim26::Kind::Crafter) if (0..9).contains(&property) => {
                     let bit = 1u16 << property;
                     if value == 1 {
                         self.s26[1].crafter_locked |= bit;

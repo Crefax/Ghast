@@ -79,29 +79,38 @@ pub(crate) enum Oven {
 }
 
 impl Kind {
-    /// The menu of `open_screen`'s `minecraft:menu` registry id.
-    pub(crate) fn from_menu(menu: i32) -> Option<Kind> {
-        Some(match menu {
-            0..=5 => Kind::Chest(menu as u8 + 1),
-            6 => Kind::Dispenser,
-            7 => Kind::Crafter,
-            8 => Kind::Anvil,
-            9 => Kind::Beacon,
-            10 => Kind::Furnace(Oven::Blast),
-            11 => Kind::Brewing,
-            12 => Kind::Crafting,
-            13 => Kind::Enchanting,
-            14 => Kind::Furnace(Oven::Furnace),
-            15 => Kind::Grindstone,
-            16 => Kind::Hopper,
-            17 => Kind::Lectern,
-            18 => Kind::Loom,
-            19 => Kind::Merchant,
-            20 => Kind::Shulker,
-            21 => Kind::Smithing,
-            22 => Kind::Furnace(Oven::Smoker),
-            23 => Kind::Cartography,
-            24 => Kind::Stonecutter,
+    /// The menu of `open_screen`'s `minecraft:menu` registry id (by name: 26.4 inserted
+    /// `jukebox` at 8, moving every later id).
+    pub(crate) fn from_menu(mv: Mv, menu: i32) -> Option<Kind> {
+        let name = mv.name(crate::tables::Names::Menu, usize::try_from(menu).ok()?)?;
+        Some(match name {
+            "generic_9x1" => Kind::Chest(1),
+            "generic_9x2" => Kind::Chest(2),
+            "generic_9x3" => Kind::Chest(3),
+            "generic_9x4" => Kind::Chest(4),
+            "generic_9x5" => Kind::Chest(5),
+            "generic_9x6" => Kind::Chest(6),
+            "generic_3x3" => Kind::Dispenser,
+            "crafter_3x3" => Kind::Crafter,
+            // 26.4 `JukeboxMenu extends ChestMenu` (3 rows, plain slots)
+            "jukebox" => Kind::Chest(3),
+            "anvil" => Kind::Anvil,
+            "beacon" => Kind::Beacon,
+            "blast_furnace" => Kind::Furnace(Oven::Blast),
+            "brewing_stand" => Kind::Brewing,
+            "crafting" => Kind::Crafting,
+            "enchantment" => Kind::Enchanting,
+            "furnace" => Kind::Furnace(Oven::Furnace),
+            "grindstone" => Kind::Grindstone,
+            "hopper" => Kind::Hopper,
+            "lectern" => Kind::Lectern,
+            "loom" => Kind::Loom,
+            "merchant" => Kind::Merchant,
+            "shulker_box" => Kind::Shulker,
+            "smithing" => Kind::Smithing,
+            "smoker" => Kind::Furnace(Oven::Smoker),
+            "cartography_table" => Kind::Cartography,
+            "stonecutter" => Kind::Stonecutter,
             _ => return None,
         })
     }

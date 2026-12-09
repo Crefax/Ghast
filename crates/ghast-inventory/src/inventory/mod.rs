@@ -26,6 +26,7 @@ const V1165: u8 = 2;
 const V261: u8 = 3;
 const V262: u8 = 4;
 const V263: u8 = 5;
+const V264: u8 = 6;
 
 /// One incoming `window_items` slot: [`Incoming::settle`] stores it (normalised and clamped
 /// like vanilla's handler) and says whether the slot changed.
@@ -76,7 +77,7 @@ fn legacy_same<const V: u8>(
     if V != V18 && (count <= 0 || id == 0) {
         return stored.is_none();
     }
-    if V == V261 || V == V262 || V == V263 || V == V1165 {
+    if V == V261 || V == V262 || V == V263 || V == V264 || V == V1165 {
         // legacy slots never reach these versions (see `on_window_items_legacy`)
         return false;
     }
@@ -120,6 +121,8 @@ fn clamp_as<const V: u8>(mut s: Option<Stack>) -> Option<Stack> {
         crate::sim::clamp_v(Version::V26_2, &mut s);
     } else if V == V263 {
         crate::sim::clamp_v(Version::V26_3, &mut s);
+    } else if V == V264 {
+        crate::sim::clamp_v(Version::V26_4, &mut s);
     } else {
         crate::sim::clamp(&mut s);
     }

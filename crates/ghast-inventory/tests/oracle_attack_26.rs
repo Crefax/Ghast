@@ -6,7 +6,12 @@
 //! components the client reads on a left click (`modern::attack_range`,
 //! `modern::minimum_attack_charge`, `modern::piercing_weapon`).
 
-#![cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#![cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 #![allow(dead_code)] // helpers unused with some version features off
 
 use std::io::{BufRead, BufReader};
@@ -156,4 +161,12 @@ fn attacks_26_3() {
     let read =
         |b: &Bytes| Stack::from_v775(ItemStack::read_777(&mut Reader::new(b)).unwrap().unwrap());
     assert_eq!(check("26.3", Version::V26_3, read), (1658, 11, 2));
+}
+
+#[cfg(feature = "v26_4")]
+#[test]
+fn attacks_26_4() {
+    let read =
+        |b: &Bytes| Stack::from_v775(ItemStack::read_778(&mut Reader::new(b)).unwrap().unwrap());
+    assert_eq!(check("26.4", Version::V26_4, read), (1686, 11, 2));
 }

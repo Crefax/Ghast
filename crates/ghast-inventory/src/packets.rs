@@ -705,6 +705,16 @@ modern_packets!(
     t::SlotComponentType::new,
     |_| None
 );
+#[cfg(feature = "v26_4")]
+// 26.4: still no swing packet
+modern_packets!(
+    m778,
+    v26_4,
+    p778,
+    Mv::V26_4,
+    t::SlotComponentType::new,
+    |_| None
+);
 
 #[cfg(modern)]
 use crate::tables::Mv;
@@ -720,6 +730,8 @@ pub(crate) const fn packet_ids_modern(mv: Mv) -> &'static [i32] {
         Mv::V26_2 => m776::PACKET_IDS,
         #[cfg(feature = "v26_3")]
         Mv::V26_3 => m777::PACKET_IDS,
+        #[cfg(feature = "v26_4")]
+        Mv::V26_4 => m778::PACKET_IDS,
     }
 }
 
@@ -849,6 +861,35 @@ mod v26_3_api {
     }
 }
 
+/// The typed 26.4 serverbound packets of the window intents (a client that writes 26.4 packets
+/// itself; [`Inventory::encode_modern`] gives them as raw id + body).
+#[cfg(feature = "v26_4")]
+mod v26_4_api {
+    use ghast_protocol::v26_4::play::serverbound as sb;
+
+    use super::m778;
+    use crate::inventory::{CreativePacket, Outgoing};
+    use crate::modern::HashRegistries;
+
+    impl CreativePacket {
+        /// The 26.4 serverbound packet: `set_creative_mode_slot` (`None` for
+        /// [`CreativePacket::Swing`]: 26.4 has no swing packet, and a 26.4 inventory never
+        /// returns one).
+        #[must_use]
+        pub fn to_v26_4(&self) -> Option<sb::ServerboundPlayPacket> {
+            m778::creative(self)
+        }
+    }
+
+    impl Outgoing {
+        /// The 26.4 serverbound packet (`None` for the legacy-only variants and `Creative`).
+        #[must_use]
+        pub fn to_v26_4(&self, reg: &HashRegistries) -> Option<sb::ServerboundPlayPacket> {
+            m778::outgoing(self, reg)
+        }
+    }
+}
+
 #[cfg(modern)]
 impl Inventory {
     /// Applies a modern window packet from its raw body (ids: [`crate::modern::packet_ids`]):
@@ -869,6 +910,8 @@ impl Inventory {
             Some(Mv::V26_2) => m776::apply_raw(self, raw),
             #[cfg(feature = "v26_3")]
             Some(Mv::V26_3) => m777::apply_raw(self, raw),
+            #[cfg(feature = "v26_4")]
+            Some(Mv::V26_4) => m778::apply_raw(self, raw),
             None => Ok(()),
         }
     }
@@ -885,6 +928,8 @@ impl Inventory {
             Mv::V26_2 => m776::raw(&m776::outgoing(out, self.registries_modern())?),
             #[cfg(feature = "v26_3")]
             Mv::V26_3 => m777::raw(&m777::outgoing(out, self.registries_modern())?),
+            #[cfg(feature = "v26_4")]
+            Mv::V26_4 => m778::raw(&m778::outgoing(out, self.registries_modern())?),
         }
     }
 
@@ -902,6 +947,8 @@ impl Inventory {
             Mv::V26_2 => m776::raw(&m776::creative(p)?),
             #[cfg(feature = "v26_3")]
             Mv::V26_3 => m777::raw(&m777::creative(p)?),
+            #[cfg(feature = "v26_4")]
+            Mv::V26_4 => m778::raw(&m778::creative(p)?),
         }
     }
 
@@ -914,6 +961,8 @@ impl Inventory {
             Some(Mv::V26_2) => m776::ensure_recipes(self),
             #[cfg(feature = "v26_3")]
             Some(Mv::V26_3) => m777::ensure_recipes(self),
+            #[cfg(feature = "v26_4")]
+            Some(Mv::V26_4) => m778::ensure_recipes(self),
             None => {}
         }
     }

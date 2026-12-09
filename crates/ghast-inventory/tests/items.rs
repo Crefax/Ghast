@@ -22,6 +22,8 @@ fn item_kinds_on_every_version() {
     ];
     #[cfg(feature = "v26_3")]
     versions.push(Version::V26_3);
+    #[cfg(feature = "v26_4")]
+    versions.push(Version::V26_4);
     for v in versions {
         for (name, kind) in [
             ("diamond_sword", ItemKind::Sword),

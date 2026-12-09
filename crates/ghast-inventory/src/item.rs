@@ -297,10 +297,12 @@ impl Stack {
     pub fn max_damage(&self, v: Version) -> Option<i32> {
         match v {
             #[cfg(modern)]
-            Version::V26_1 | Version::V26_2 | Version::V26_3 => crate::item26::max_damage(
-                crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
-                self,
-            ),
+            Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {
+                crate::item26::max_damage(
+                    crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
+                    self,
+                )
+            }
             _ => v.max_durability(self.id),
         }
     }
@@ -326,10 +328,12 @@ impl Stack {
             }
             Version::V1_16_5 => self.nbt_int("Damage"),
             #[cfg(modern)]
-            Version::V26_1 | Version::V26_2 | Version::V26_3 => crate::item26::damage_value(
-                crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
-                self,
-            ),
+            Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {
+                crate::item26::damage_value(
+                    crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
+                    self,
+                )
+            }
             #[allow(unreachable_patterns)]
             _ => 0,
         }
@@ -340,10 +344,12 @@ impl Stack {
     pub fn unbreakable(&self, v: Version) -> bool {
         match v {
             #[cfg(modern)]
-            Version::V26_1 | Version::V26_2 | Version::V26_3 => crate::item26::unbreakable(
-                crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
-                self,
-            ),
+            Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {
+                crate::item26::unbreakable(
+                    crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
+                    self,
+                )
+            }
             _ => self.nbt_bool("Unbreakable"),
         }
     }
@@ -353,12 +359,14 @@ impl Stack {
     pub fn custom_name(&self, v: Version) -> Option<ItemText> {
         match v {
             #[cfg(modern)]
-            Version::V26_1 | Version::V26_2 | Version::V26_3 => crate::item26::text(
-                crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
-                self,
-                crate::tables::kind::CUSTOM_NAME,
-            )
-            .map(ItemText::Nbt),
+            Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {
+                crate::item26::text(
+                    crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
+                    self,
+                    crate::tables::kind::CUSTOM_NAME,
+                )
+                .map(ItemText::Nbt)
+            }
             _ => match last(&display(self)?, "Name")? {
                 Tag::String(n) => Some(legacy_text(v, n.clone())),
                 _ => None,
@@ -371,13 +379,15 @@ impl Stack {
     pub fn lore(&self, v: Version) -> Vec<ItemText> {
         match v {
             #[cfg(modern)]
-            Version::V26_1 | Version::V26_2 | Version::V26_3 => crate::item26::lore(
-                crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
-                self,
-            )
-            .into_iter()
-            .map(ItemText::Nbt)
-            .collect(),
+            Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {
+                crate::item26::lore(
+                    crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
+                    self,
+                )
+                .into_iter()
+                .map(ItemText::Nbt)
+                .collect()
+            }
             _ => {
                 let Some(d) = display(self) else {
                     return Vec::new();
@@ -411,18 +421,20 @@ impl Stack {
     fn enchants(&self, v: Version, stored: bool) -> Vec<Enchantment> {
         match v {
             #[cfg(modern)]
-            Version::V26_1 | Version::V26_2 | Version::V26_3 => crate::item26::enchantments(
-                crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
-                self,
-                stored,
-            )
-            .unwrap_or_default()
-            .into_iter()
-            .map(|(id, level)| Enchantment {
-                id: EnchantmentId::Registry(id),
-                level,
-            })
-            .collect(),
+            Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {
+                crate::item26::enchantments(
+                    crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
+                    self,
+                    stored,
+                )
+                .unwrap_or_default()
+                .into_iter()
+                .map(|(id, level)| Enchantment {
+                    id: EnchantmentId::Registry(id),
+                    level,
+                })
+                .collect()
+            }
             _ => nbt_enchantments(self, v, stored),
         }
     }
@@ -433,11 +445,13 @@ impl Stack {
     pub fn potion(&self, v: Version) -> Option<String> {
         match v {
             #[cfg(modern)]
-            Version::V26_1 | Version::V26_2 | Version::V26_3 => crate::item26::potion(
-                crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
-                self,
-            )
-            .map(str::to_string),
+            Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {
+                crate::item26::potion(
+                    crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
+                    self,
+                )
+                .map(str::to_string)
+            }
             Version::V1_12 | Version::V1_16_5 => match last(&root(self)?, "Potion")? {
                 Tag::String(p) => Some(p.clone()),
                 _ => None,

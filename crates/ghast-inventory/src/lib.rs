@@ -1,5 +1,5 @@
 //! Inventory and container windows for the ghast Minecraft Java Edition client library
-//! (1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3).
+//! (1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4).
 //!
 //! [`Inventory`] holds what the vanilla client holds — the player inventory, the cursor stack
 //! and the open window — fed by the server's window packets, and turns click intents into
@@ -19,7 +19,7 @@
 //! - **Lazy NBT.** Stacks keep their NBT as raw bytes ([`ghast_protocol::nbt::RawNbt`]);
 //!   `window_items` is applied without parsing any NBT. Stack comparisons compare the bytes
 //!   and only parse when they differ (vanilla compares trees).
-//! - **26.1 / 26.2 / 26.3** have no confirms: the server applies every click and answers only the slots
+//! - **26.x** have no confirms: the server applies every click and answers only the slots
 //!   whose hash (vanilla `HashedStack`) differs from its own result. A modern click is never refused:
 //!   one ghast cannot predict is sent unpredicted ([`ContainerClick::predicted`]) and the
 //!   server's corrections bring the result. Data components stay raw too

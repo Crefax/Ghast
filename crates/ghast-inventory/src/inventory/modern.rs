@@ -102,7 +102,8 @@ impl Inventory {
         if let Some((window, offers)) = crate::sim26::parse_offers(self.mv(), body)
             && let ScreenState::Window(w) = &self.screen
             && w.id == window
-            && w.menu == 19
+            && crate::sim26::Kind::from_menu(self.mv(), w.menu)
+                == Some(crate::sim26::Kind::Merchant)
         {
             self.s26[1].offers = offers;
         }
