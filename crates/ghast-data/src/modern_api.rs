@@ -1,5 +1,5 @@
-// Shared block API of the modern versions: included by `v26_1/mod.rs`, `v26_2/mod.rs` and
-// `v26_3/mod.rs`, whose `g` (generated tables), `BlockData`, `block_name` and `block_display_name` it uses.
+// Shared block API of the modern versions: included by `v26_1/mod.rs`, `v26_2/mod.rs`,
+// `v26_3/mod.rs` and `v26_4/mod.rs`, whose `g` (generated tables), `BlockData`, `block_name` and `block_display_name` it uses.
 /// Number of blocks (ids `0..BLOCK_COUNT`).
 pub const BLOCK_COUNT: usize = g::blocks::BLOCKS.len();
 /// Number of block states (ids `0..STATE_COUNT`).

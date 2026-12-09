@@ -8,6 +8,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- `ghast_data::v26_4` (feature `v26_4`, not default yet): the Minecraft 26.4 data set (1,311
+  blocks, 37,840 states, 1,686 items, 163 entities), generated from the 26.4 jar's oracle dumps
+  like 26.3; the 25 new blocks, 3 non-block items and 2 entities take reviewed display fields
+  (`codegen/data/src/v26_4.rs`, checked against the jar).
+
 ## 0.5.11 — 2026-12-09
 
 ### Added

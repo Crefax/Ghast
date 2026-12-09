@@ -21,6 +21,8 @@ v1_16_5 = []
 v26_1 = []
 v26_2 = []
 v26_3 = []
+# Minecraft 26.4 (protocol 778); not in `default` yet.
+v26_4 = []
 # English display names (blocks, items, entities, biomes, enchantments, effects; 1.8 item
 # variants): ~6,300 strings. Off: the `display_name` / `variations` fields do not exist. Registry
 # names (`name`) are always present.

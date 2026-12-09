@@ -7,7 +7,8 @@
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #![allow(dead_code)] // helpers unused with some version features off
 
@@ -134,4 +135,13 @@ fn attacks_26_3() {
         .unwrap()
         .id();
     assert_eq!(ghast_data::v26_3::item_attack(spear).attack_damage(), 3.0);
+}
+
+#[cfg(feature = "v26_4")]
+#[test]
+fn attacks_26_4() {
+    assert_eq!(
+        check("26.4", ghast_data::v26_4::item_attack, true),
+        (1686, 44)
+    );
 }

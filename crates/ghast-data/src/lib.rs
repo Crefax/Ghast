@@ -10,6 +10,7 @@
 //! | [`v26_1`] | `v26_1` | 26.1 (protocol 775) | global palette with properties; movement facts from the jar |
 //! | [`v26_2`] | `v26_2` | 26.2 (protocol 776) | global palette with properties; movement facts from the jar |
 //! | [`v26_3`] | `v26_3` | 26.3 (protocol 777) | global palette with properties; movement facts from the jar |
+//! | `v26_4` | `v26_4` (not default) | 26.4 (protocol 778) | global palette with properties; movement facts from the jar |
 //!
 //! All tables are generated (`codegen/data`) from PrismarineJS minecraft-data 3.119.0 plus a small
 //! hand-maintained file of physics facts, and live in `static` memory: no runtime parsing, no lazy
@@ -49,7 +50,8 @@
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 mod attack;
 pub mod common;
@@ -62,7 +64,12 @@ mod macros;
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 mod place;
 
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub mod modern;
 #[cfg(feature = "v1_12")]
 pub mod v1_12;
@@ -76,6 +83,8 @@ pub mod v26_1;
 pub mod v26_2;
 #[cfg(feature = "v26_3")]
 pub mod v26_3;
+#[cfg(feature = "v26_4")]
+pub mod v26_4;
 
 #[cfg(any(
     feature = "v1_8",
@@ -83,7 +92,8 @@ pub mod v26_3;
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 pub use attack::ItemAttack;
 pub use common::{

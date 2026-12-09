@@ -8,7 +8,7 @@ pub(crate) mod v1_12;
 pub(crate) mod v1_16_5;
 #[cfg(feature = "v1_8")]
 pub(crate) mod v1_8;
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 #[rustfmt::skip]
 pub(crate) mod modern;
 #[cfg(feature = "v26_1")]
@@ -17,3 +17,5 @@ pub(crate) mod v26_1;
 pub(crate) mod v26_2;
 #[cfg(feature = "v26_3")]
 pub(crate) mod v26_3;
+#[cfg(feature = "v26_4")]
+pub(crate) mod v26_4;

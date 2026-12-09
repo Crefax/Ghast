@@ -12,8 +12,10 @@ and tool speed multipliers.
 | `v26_1` | `v26_1` | 26.1 (protocol 775) | global palette with properties; movement facts from the jar |
 | `v26_2` | `v26_2` | 26.2 (protocol 776) | global palette with properties; movement facts from the jar |
 | `v26_3` | `v26_3` | 26.3 (protocol 777) | global palette with properties; movement facts from the jar |
+| `v26_4` | `v26_4` | 26.4 (protocol 778) | global palette with properties; movement facts from the jar |
 
-All version features (and `display-names`) are on by default; disable the ones you do not need.
+All version features except `v26_4` (and `display-names`) are on by default; disable the ones you
+do not need.
 
 ```rust
 use ghast_data::v1_8::{Block, BlockState};
@@ -143,3 +145,12 @@ a plain skeleton is 0.6 x 1.8, and the wither skeleton size arrives on the next 
 properties and entity sizes come from the vanilla 26.3 jar through the oracle; all 35,723 state
 ids match Mojang's block report. 26.3 is the first version whose global block palette needs
 16 bits.
+
+## 26.4 (2026-12-09)
+
+`v26_4` (feature `v26_4`, not on by default yet): 1,311 blocks, 37,840 block states, 1,686
+items, 163 entities, from the vanilla 26.4 jar through the oracle like 26.3; all 37,840 state ids
+match Mojang's block report. The fluid registry lost `flowing_water` / `flowing_lava` (a fluid
+state is now water or lava with a `source` flag and an amount); the per-state fluid record is
+unchanged (amount, falling, kind). Packed ice bricks are not slippery (friction 0.6); brittle
+ice is (0.98).
