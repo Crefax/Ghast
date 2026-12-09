@@ -14,6 +14,23 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   blocks, 37,840 states, 1,686 items, 163 entities), generated from the 26.4 jar's oracle dumps
   like 26.3; the 25 new blocks, 3 non-block items and 2 entities take reviewed display fields
   (`codegen/data/src/v26_4.rs`, checked against the jar).
+- `ghast_protocol::v26_4` (feature `v26_4`, not default yet): protocol 778 (Minecraft 26.4),
+  generated from the reviewed delta `codegen/protocol/delta/778.json` over 26.3 (new login
+  packets, commands as a common packet with registry-based argument types, `add_entity_motion`,
+  changed spawn info, explosion, position sync, stepped moves, transfer properties, particle
+  options and item components); packet ids match the 26.4 server report, and real bytes of a
+  vanilla 26.4 server (offline and online mode) decode and re-encode byte-identically.
+- The 26.4 login: `ghast_auth::key_exchange` (the X25519 key exchange that replaced the RSA
+  encryption request: per-direction AES keys and IVs, the integrity signature and the
+  session-server join digest, bit-identical to the vanilla client); `ghast_protocol::login`
+  (where `apply_options` / `options_applied` and `login_finished` / `login_acknowledged` switch
+  encryption and compression, and the handshake host properties); `Cfb8Encryptor::with_iv`,
+  `Cfb8Decryptor::with_iv`, `FrameDecoder::enable_encryption_with_iv` and
+  `FrameEncoder::enable_encryption_with_iv`.
+- The oracle runs Minecraft 26.4 (`MC=26.4 oracle/run.sh`), and `tests/golden/26.4/` holds the
+  full 26.3 set made on the 26.4 jar, the X25519 login vectors, and new 26.4 cases: brittle ice,
+  ice bricks, icicles and ice crystals, the Freezing effect, mixed water and lava currents, the
+  jump out of a liquid, fall distance in liquids and berry bushes, and ice balls.
 
 ## 0.5.11 — 2026-12-09
 
