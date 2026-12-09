@@ -868,6 +868,7 @@ pub fn tick_in<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), input, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
+    x.fluid_touched = g.touched;
     x.tick_rockets::<R>(p, |cx, cz| world.is_chunk_loaded(cx, cz));
 }
 
@@ -898,6 +899,7 @@ pub(crate) fn tick_among_moving<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Moving<'_>>(p, &mut g, pending, ext, input, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
+    x.fluid_touched = g.touched;
     x.tick_rockets::<R>(p, |cx, cz| world.is_chunk_loaded(cx, cz));
 }
 
@@ -935,7 +937,7 @@ pub fn send_after_entities<R: Rules>(p: &mut PlayerState, out: &mut Packets) {
 /// `shapes` the moving blocks as this move sees them (the pushing direction's left out).
 pub(crate) fn move_player_by_piston<R: Rules, W: BlockView<State = R::State>>(
     p: &mut PlayerState,
-    x: &PlayerExt,
+    x: &mut PlayerExt,
     ents: &[Aabb],
     world: &W,
     shapes: &super::moving::MovingShapes,
@@ -968,6 +970,7 @@ pub(crate) fn move_player_by_piston<R: Rules, W: BlockView<State = R::State>>(
         using_item: false,
     };
     t.move_by_piston(V3::new(delta[0], delta[1], delta[2]));
+    x.fluid_touched = t.x.touched;
 }
 
 /// A shulker box lid or an opening shulker moves the player (`Entity.move` with the shulker box
@@ -1113,6 +1116,7 @@ impl Glide {
             bounciness: a.bounciness.value(),
             air_drag_modifier: a.air_drag_modifier.value() as f32,
             friction_modifier: a.friction_modifier.value() as f32,
+            touched: x.fluid_touched,
             ..Glide::default()
         }
     }

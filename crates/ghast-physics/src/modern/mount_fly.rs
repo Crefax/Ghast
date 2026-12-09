@@ -148,7 +148,10 @@ pub(super) fn travel_ridden<R: Rules, W: BlockView<State = R::State>>(
     let speed = fly.flying_speed.value() as f32 * 5.0 / 3.0;
     move_relative(t, speed, input);
     let v = V3::of(t.p.vel);
-    let k = if t.p.touching_water {
+    let k = if R::LIQUID_JUMP_ANY && t.p.lava_height > 0.0 {
+        // 26.4 getDrag: the lowest drag of the liquids it is in (lava 0.5 below water 0.8).
+        0.5
+    } else if t.p.touching_water {
         f64::from(0.8f32)
     } else if t.p.in_lava() {
         0.5

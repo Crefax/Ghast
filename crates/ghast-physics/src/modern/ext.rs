@@ -82,6 +82,10 @@ pub struct PlayerExt {
     /// The player's tick count after its last tick on a jumpable mount: any other tick in between
     /// (on foot, in a boat) zeroed the bar in vanilla.
     pub(super) jump_bar_age: i32,
+    /// 26.4 `Tracker.touchedWhileMoving` of the player's liquids (bit 0 water, bit 1 lava), kept
+    /// from its tick to the piston pushes after it (their fall update reads it); the next fluid
+    /// update clears it.
+    pub(super) fluid_touched: u8,
 }
 
 /// The movement attributes 26.2 added to every living entity. The server sends them like the

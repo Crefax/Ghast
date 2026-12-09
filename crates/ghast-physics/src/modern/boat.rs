@@ -540,6 +540,7 @@ pub fn tick_boat<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), &keep, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
+    x.fluid_touched = g.touched;
     position_rider::<R>(boat, p);
     if R::SEND_AFTER_ENTITIES {
         // 26.3 sendChanges runs after the entities ticked: the rotation it sends is the one
@@ -628,6 +629,7 @@ pub fn tick_passenger<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), &keep, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
+    x.fluid_touched = g.touched;
     let attach = p.vehicle_attachment();
     let y = seat.pos[1] + seat.height;
     p.set_pos(seat.pos[0], y - attach, seat.pos[2]);
