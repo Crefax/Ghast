@@ -12,6 +12,7 @@
 //! left it) until it looks for a target again. [`OrbPlayer::id`] is that identity across ticks.
 //! Such an object still answers `isSpectator()` from the tab list: the caller passes it with
 //! [`OrbPlayer::removed`] set. Without such an entry the orb keeps the copy it last read.
+//! 26.4 looks for a new target as soon as the followed player is removed.
 
 /// One player as an experience orb's tick reads it.
 #[derive(Clone, Copy, Debug, PartialEq)]

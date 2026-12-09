@@ -13,10 +13,10 @@ vanilla's constant 65536-entry sine table, built once).
 | `modern` with `V26_1` (feature `v26_1`, default) | 26.1 (protocol 775) | bit-exact against the vanilla oracle (see "Modern core") |
 | `modern` with `V26_2` (feature `v26_2`, default) | 26.2 (protocol 776) | bit-exact against the vanilla oracle (see "26.2") |
 | `modern` with `V26_3` (feature `v26_3`, default) | 26.3 (protocol 777) | bit-exact against the vanilla oracle (see "26.3") |
-| `modern` with `V26_4` (feature `v26_4`, not default yet) | 26.4 (protocol 778) | bit-exact against the vanilla oracle (see "26.4") |
+| `modern` with `V26_4` (feature `v26_4`, default) | 26.4 (protocol 778) | bit-exact against the vanilla oracle (see "26.4") |
 
 Each version module has a cargo feature of the same name (`v1_8`, `v1_12`, `v1_16_5`, `v26_1`, `v26_2`,
-`v26_3`, all on by default; `v26_4`, off by default for now) that also selects its `ghast-data`
+`v26_3`, `v26_4`, all on by default) that also selects its `ghast-data`
 tables; any subset builds, so a client for one version can turn the others off
 (`default-features = false, features = ["v26_1"]`). `pick` needs `v1_16_5`, `v26_1`, `v26_2`,
 `v26_3` or `v26_4`.
@@ -392,7 +392,8 @@ riptide, entities, nether, world border, boats incl. bubble columns, minecarts, 
   (`Mount::set_boost_time_in`); `Direction.getApproximateNearest` starts from negative
   infinity; a bobber seeds its synchronized random just before the bite's pull; an orb in lava
   jumps with a random seeded from its UUID and the game time (`Drop::with_uuid_lsb`,
-  `Drop::set_game_time`); the ice ball is a new thrown kind.
+  `Drop::set_game_time`) and drops a removed player it follows at once
+  (`ORB_DROPS_REMOVED_TARGET`); the ice ball is a new thrown kind.
 - Data: brittle ice (friction 0.98), the new ice and snow blocks, the honey block's sturdy
   faces, the copper grate's water no longer falling, and the pistons' tables, all from the 26.4
   dumps.
@@ -402,6 +403,12 @@ adds the `powder_snow` speed modifier, now also while airborne; the client reads
 attribute), brittle ice cracking (server block updates), `BlockPos.clampLocationWithin` (arrow
 enchantment effects, server only) and `Math.clamp` replacing `Mth.clamp` (no reachable input
 differs).
+
+Verification (2026-12-09): `tests/golden_26_4.rs` replays every committed 26.4 movement golden
+at 0 diffs, and the large-fuzz test over `oracle/cache/26.4/` is 0 diffs over 19.6 M ticks
+(189,000 cases: plain + item use, edges, extras, restitution, teleports, elytra incl. lava,
+riptide, entities, nether, world border, boats incl. bubble columns, minecarts, pistons, the
+mount and seat sets); the projectile and fishing caches add 1.30 M entity ticks at 0 diffs.
 
 Verification (2026-12-09): `tests/golden_26_4.rs` replays every committed 26.4 movement,
 boat, minecart, mount and piston golden at 0 diffs, `tests/projectiles_26.rs` the projectile,

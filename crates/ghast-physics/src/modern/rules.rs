@@ -303,6 +303,12 @@ pub trait Rules: 'static {
     /// sides; 26.3 drew from the entity's own random. Read by [`drop`](mod@super::drop) only.
     const ORB_LAVA_SYNCED_RANDOM: bool = false;
 
+    /// 26.4's `ExperienceOrb.followNearbyPlayer`: a removed target
+    /// ([`OrbPlayer::removed`](crate::orb::OrbPlayer::removed)) is replaced by a new search like
+    /// a spectator or one out of range; 26.3 kept following it. Read by
+    /// [`drop`](mod@super::drop) only.
+    const ORB_DROPS_REMOVED_TARGET: bool = false;
+
     /// `Mth.sin(double)`: the sine table read at the truncated index. 26.4 rounds the index
     /// (`(long) (|v| * scale + 0.5)`), makes the sine odd and forces the table's quarter points
     /// to `0, 1, 0, -1`.
@@ -677,6 +683,7 @@ impl Rules for V26_4 {
     const NEAREST_FROM_NEGATIVE_INFINITY: bool = true;
     const BOBBER_SYNC_AT_BITE: bool = true;
     const ORB_LAVA_SYNCED_RANDOM: bool = true;
+    const ORB_DROPS_REMOVED_TARGET: bool = true;
 
     #[inline(always)]
     fn sin(v: f64) -> f32 {

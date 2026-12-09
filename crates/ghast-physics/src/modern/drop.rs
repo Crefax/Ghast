@@ -502,7 +502,7 @@ fn orb<R: Rules, W: BlockView<State = R::State>>(
         };
         b.vel = V3::new(f64::from(x), f64::from(0.2f32), f64::from(z));
     }
-    follow_nearby_player(b, &mut d.target, players);
+    follow_nearby_player::<R>(b, &mut d.target, players);
     if server && d.target.is_none() && colliding {
         let next = mv(&b.bb, b.vel.x, b.vel.y, b.vel.z);
         if !body::no_collision_empty::<R, W>(w, &next) {
@@ -533,13 +533,21 @@ fn orb<R: Rules, W: BlockView<State = R::State>>(
 
 /// `ExperienceOrb.followNearbyPlayer`: a new target (the nearest non-spectator within 8 blocks,
 /// none if that one is dead) when there is none, it turned spectator or went farther than 8
-/// blocks; then the pull towards half its eye height, `(1 - distance / 8)² · 0.1` along the
-/// normalized offset.
-fn follow_nearby_player(b: &mut Body, target: &mut Option<OrbPlayer>, players: &[OrbPlayer]) {
+/// blocks (26.4: or was removed, [`Rules::ORB_DROPS_REMOVED_TARGET`]); then the pull towards
+/// half its eye height, `(1 - distance / 8)² · 0.1` along the normalized offset.
+fn follow_nearby_player<R: Rules>(
+    b: &mut Body,
+    target: &mut Option<OrbPlayer>,
+    players: &[OrbPlayer],
+) {
     use crate::orb::{dist_sqr, nearest, refresh};
     refresh(target, players);
     let p = b.pos;
-    if target.is_none_or(|t| t.spectator || dist_sqr(&t, p.x, p.y, p.z) > 64.0) {
+    if target.is_none_or(|t| {
+        (R::ORB_DROPS_REMOVED_TARGET && t.removed)
+            || t.spectator
+            || dist_sqr(&t, p.x, p.y, p.z) > 64.0
+    }) {
         *target = nearest(players, p.x, p.y, p.z, 64.0).filter(|n| !n.dead);
     }
     let Some(t) = *target else {
