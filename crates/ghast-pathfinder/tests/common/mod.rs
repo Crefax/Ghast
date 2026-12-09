@@ -92,8 +92,7 @@ pub enum World {
     V264(ghast_physics::modern::MemoryWorld264),
 }
 
-const N_VERSIONS: usize =
-    5 + cfg!(feature = "v26_3") as usize + cfg!(feature = "v26_4") as usize;
+const N_VERSIONS: usize = 5 + cfg!(feature = "v26_3") as usize + cfg!(feature = "v26_4") as usize;
 
 pub const VERSIONS: [Version; N_VERSIONS] = [
     Version::V1_8,

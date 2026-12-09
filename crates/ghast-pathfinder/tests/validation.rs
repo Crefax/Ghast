@@ -232,8 +232,7 @@ impl World {
     }
 }
 
-const N_VERSIONS: usize =
-    5 + cfg!(feature = "v26_3") as usize + cfg!(feature = "v26_4") as usize;
+const N_VERSIONS: usize = 5 + cfg!(feature = "v26_3") as usize + cfg!(feature = "v26_4") as usize;
 
 const VERSIONS: [Version; N_VERSIONS] = [
     Version::V1_8,

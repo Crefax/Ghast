@@ -312,7 +312,10 @@ fn classify(f: &Facts<'_>) -> Class {
         // 26.4: an icicle hurts on landing like pointed dripstone; brittle ice cracks under a
         // standing player and breaks (the server sends the block change).
         "pointed_dripstone" | "lava_cauldron" | "icicle" => flags |= AVOID_FLOOR | AVOID,
-        "big_dripleaf" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker"
+        "big_dripleaf"
+        | "sculk_sensor"
+        | "calibrated_sculk_sensor"
+        | "sculk_shrieker"
         | "brittle_ice" => {
             flags |= AVOID_FLOOR;
         }
