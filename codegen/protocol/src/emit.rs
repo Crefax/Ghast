@@ -263,7 +263,7 @@ impl<'t> Emitter<'t> {
                 | Prim::LengthPrefixedAnonOptionalNbt
                 | Prim::LpVec3
                 | Prim::Slot => 1,
-                Prim::EntityMoveDelta => 7,
+                Prim::EntityMoveDelta | Prim::EntityMoveDelta778 => 7,
                 Prim::RestBuffer => 0,
             },
             Ty::Named(n, _) => self.named.get(n).map_or(0, |c| self.fields_min(&c.fields)),
@@ -318,6 +318,7 @@ impl<'t> Emitter<'t> {
             Prim::AnonOptionalNbt | Prim::LengthPrefixedAnonOptionalNbt => "Option<AnonNbt>",
             Prim::LpVec3 => "LpVec3",
             Prim::EntityMoveDelta => "crate::types::EntityMoveDelta",
+            Prim::EntityMoveDelta778 => "crate::types::EntityMoveDelta778",
             Prim::Position => "BlockPos",
             Prim::Slot => self.slot_path(),
         }
@@ -1078,6 +1079,9 @@ impl<'t> Emitter<'t> {
             Prim::EntityMoveDelta => {
                 "<crate::types::EntityMoveDelta as Generate>::generate(g)".into()
             }
+            Prim::EntityMoveDelta778 => {
+                "<crate::types::EntityMoveDelta778 as Generate>::generate(g)".into()
+            }
             Prim::Position => "g.position()".into(),
             Prim::Slot => format!("<{} as Generate>::generate(g)", self.slot_path()),
             _ => unreachable!(),
@@ -1508,6 +1512,7 @@ fn dec_prim(p: Prim, layout: &str, slot: Option<&str>) -> String {
         Prim::LengthPrefixedAnonOptionalNbt => "AnonNbt::read_length_prefixed_optional(r)?".into(),
         Prim::LpVec3 => "LpVec3::read(r)?".into(),
         Prim::EntityMoveDelta => "crate::types::EntityMoveDelta::read(r)?".into(),
+        Prim::EntityMoveDelta778 => "crate::types::EntityMoveDelta778::read(r)?".into(),
         Prim::Position => format!("BlockPos::read(r, PositionLayout::{layout})?"),
         Prim::Slot => format!("<{} as Decode>::decode(r)?", slot.expect("slot type")),
     }
@@ -1539,7 +1544,7 @@ fn enc_prim(p: Prim, v: &str, layout: &str) -> String {
         Prim::LengthPrefixedAnonOptionalNbt => {
             format!("AnonNbt::write_length_prefixed_optional(&{v}, w)?;")
         }
-        Prim::LpVec3 | Prim::EntityMoveDelta => format!("{v}.write(w);"),
+        Prim::LpVec3 | Prim::EntityMoveDelta | Prim::EntityMoveDelta778 => format!("{v}.write(w);"),
         Prim::Position => format!("{v}.write(w, PositionLayout::{layout})?;"),
         Prim::Slot => format!("{v}.encode(w)?;"),
     }

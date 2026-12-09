@@ -265,6 +265,37 @@ const VERSIONS: &[VersionSpec] = &[
             ),
         ],
     },
+    VersionSpec {
+        module: "v26_4",
+        feature: "v26_4",
+        marker: "V26_4",
+        name: "26.4",
+        covers: "26.4",
+        // minecraft-data 3.119.0 has no 26.4: the 26.3 rows' input plus the reviewed delta
+        // `delta/778.json`, each op checked against the vanilla 26.4 code.
+        data_key: "26.1",
+        protocol: 778,
+        layout: "Xzy",
+        slot: None,
+        configuration: true,
+        variant_names: &[],
+        deltas: &["776", "777", "778"],
+        // Unchanged in 26.4 (`ItemStack.createOptionalStreamCodec`): empty iff count <= 0.
+        presence: &[
+            (
+                "types.Slot.body",
+                "{d} > 0",
+                &["0", "1", "-1", "64"],
+                "present iff `itemCount > 0`, as vanilla reads it (minecraft-data says `!= 0`)",
+            ),
+            (
+                "types.UntrustedSlot.body",
+                "{d} > 0",
+                &["0", "1", "-1", "64"],
+                "present iff `itemCount > 0`, as vanilla reads it (minecraft-data says `!= 0`)",
+            ),
+        ],
+    },
     // Sub-versions come after the rows they were split from: a shared definition lives in the
     // module of its first user in this list, so 1.12.1 reuses `defs::p340` and owns only what
     // differs (the keep-alive id width).
@@ -1516,9 +1547,18 @@ fn game_versions(pv: &Value, protocol: i32) -> Vec<String> {
         .collect();
     out.dedup();
     out.reverse();
+    if out.is_empty()
+        && let Some((_, names)) = RELEASES_AFTER_PIN.iter().find(|(p, _)| *p == protocol)
+    {
+        out = names.iter().map(|n| n.to_string()).collect();
+    }
     assert!(!out.is_empty(), "no release names for protocol {protocol}");
     out
 }
+
+/// Release names of protocols newer than the pinned minecraft-data's `protocolVersions.json`
+/// (from Mojang's version manifest).
+const RELEASES_AFTER_PIN: &[(i32, &[&str])] = &[(778, &["26.4"])];
 
 /// One row of the protocol table: `(protocol, module, feature, name, layout, configuration)`.
 type TableRow = (
@@ -1677,7 +1717,8 @@ mod tests {
     }
 
     /// Every delta applies to its base (each `replace`/`remove` still finds the value it
-    /// expects), and the registry mappers of deltas 776 / 777 equal the 26.2 / 26.3 server's
+    /// expects), and the registry mappers of deltas 776 / 777 / 778 equal the 26.2 / 26.3 / 26.4
+    /// server's
     /// registries report when that is in the git-ignored cache
     /// (`.cache/mojang/<version>/generated/reports/registries.json`). Since 777 the entity
     /// data serializer mapper is checked too (it is not a registry: its count is pinned).
@@ -1698,6 +1739,7 @@ mod tests {
             let report = match spec.protocol {
                 776 => ".cache/mojang/26.2/generated/reports/registries.json",
                 777 => ".cache/mojang/26.3/generated/reports/registries.json",
+                778 => ".cache/mojang/26.4/generated/reports/registries.json",
                 _ => continue,
             };
             let Ok(reg) = std::fs::read_to_string(root.join(report)) else {
@@ -1749,11 +1791,18 @@ mod tests {
             for (a, w) in parsers.iter().zip(&want) {
                 assert!(a == w || (a == "minecraft:nbt" && w == "minecraft:nbt_compound_tag"));
             }
-            if spec.protocol == 777 {
-                // EntityDataSerializers registers DYE_COLOR last (id 43).
+            if spec.protocol >= 777 {
+                // EntityDataSerializers registers DYE_COLOR last (id 43); 26.4 adds none.
                 let ser = mapping("/types/entityMetadataEntry/1/1/type/1/mappings");
                 assert_eq!(ser.len(), 44);
                 assert_eq!(ser[43], "dye_color");
+            }
+            if spec.protocol >= 778 {
+                // Custom suggestions are a registry since 26.4 (SerializableSuggestionTypes).
+                assert_eq!(
+                    mapping("/types/CommandSuggestion/1/0/type/1/mappings"),
+                    bare(ids("minecraft:command_suggestion_type"))
+                );
             }
         }
     }

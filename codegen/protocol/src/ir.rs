@@ -46,6 +46,9 @@ pub enum Prim {
     /// Relative entity move of protocol 777+ (`EntityMoveDelta`: properties VarInt with
     /// `on_ground` and a step count, then one or several `i16` deltas).
     EntityMoveDelta,
+    /// Relative entity move of protocol 778+ (`EntityMoveDelta778`: as [`Prim::EntityMoveDelta`],
+    /// with a `start_immediately` boolean before the steps of a stepped move).
+    EntityMoveDelta778,
     Position,
     Slot,
 }
@@ -609,6 +612,7 @@ impl<'a> Resolver<'a> {
             "lengthPrefixedAnonOptionalNbt" => Some(Prim::LengthPrefixedAnonOptionalNbt),
             "lpVec3" => Some(Prim::LpVec3),
             "entityMoveDelta" => Some(Prim::EntityMoveDelta),
+            "entityMoveDelta778" => Some(Prim::EntityMoveDelta778),
             "position" => Some(Prim::Position),
             "slot" => Some(Prim::Slot),
             _ => None,
