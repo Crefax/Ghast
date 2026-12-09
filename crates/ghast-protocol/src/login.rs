@@ -17,7 +17,7 @@
 //!      `should_authenticate`, then sends `key` (its X25519 key and the 32-byte signature),
 //!      plain;
 //!    - server: checks the signature and the session server, then sends `apply_options` with
-//!      [`ConnectionOptions::ENCRYPTION`], plain.
+//!      `ConnectionOptions::ENCRYPTION` (bit 0), plain.
 //! 3. Client, on `apply_options`: switches **inbound** decryption on at once (server → client
 //!    key and IV), sends `options_applied` **plain**, then switches **outbound** encryption on
 //!    (client → server key and IV). With the protocol crate: decode `apply_options`, call
@@ -30,13 +30,16 @@
 //! 5. Server (both modes): `setup_compression` with the threshold when compression is on
 //!    (it only announces the threshold; nothing changes yet), then `login_finished` (vanilla's
 //!    name; `success` here) with the profile, a session id and the options to switch on:
-//!    [`ConnectionOptions::COMPRESSION`] when a threshold was sent. Both still uncompressed
+//!    `ConnectionOptions::COMPRESSION` (bit 1) when a threshold was sent. Both still uncompressed
 //!    (encrypted in online mode).
 //! 6. Client, on `login_finished`: switches **inbound** decompression on at once, sends
 //!    `login_acknowledged` **uncompressed**, then switches **outbound** compression on; the
 //!    configuration state starts. The flags are handled exactly like `apply_options`'
 //!    (`applyConnectionOptions`: inbound, answer, outbound), so a server could also switch
-//!    encryption on here.
+//!    encryption on here. A compression flag without an earlier `setup_compression` uses
+//!    threshold 0 (vanilla's `pendingCompressionThreshold` starts at 0).
+//!
+//! The flags type is `ConnectionOptions` (re-exported here with the `v26_4` feature).
 //! 7. Server, on `login_acknowledged`: compresses from then on and starts the configuration
 //!    state. The client sends `minecraft:brand`, an empty `minecraft:mod_list` custom payload
 //!    and its client information first.
