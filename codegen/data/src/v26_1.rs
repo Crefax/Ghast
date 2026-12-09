@@ -280,12 +280,13 @@ impl Pools {
     /// `generated/modern.rs`: the pools of every modern version generated into `self`.
     pub fn emit(&self) -> String {
         let mut out = header(
-            "Shape pools shared by the modern versions (26.1, 26.2, 26.3): collision voxel shapes and crosshair shapes. Later versions append, so indices of earlier versions never move.",
+            "Shape pools shared by the modern versions (26.1, 26.2, 26.3, 26.4): collision voxel shapes and crosshair shapes. Later versions append, so indices of earlier versions never move.",
             &[
                 ORACLE_VOXELS.to_owned(),
                 ORACLE_SELECTION.to_owned(),
                 "tests/golden/26.2/*".to_owned(),
                 "tests/golden/26.3/*".to_owned(),
+                "tests/golden/26.4/*".to_owned(),
             ],
         );
         out.push_str(
@@ -553,7 +554,16 @@ pub fn generate(
             .ok_or_else(|| format!("minecraft-data has no collision shape for {}", b.name))?;
         for s in b.min_state..=b.max_state {
             let k = (s - b.min_state) as usize;
-            let sid = if ids.len() == 1 { ids[0] } else { ids[k] };
+            // A later version's new block whose analogue has fewer states (26.4 icicle vs
+            // pointed dripstone) has no minecraft-data shape for the extra states.
+            let sid = match (ids.len(), ids.get(k)) {
+                (1, _) => ids[0],
+                (_, Some(&id)) => id,
+                (_, None) => {
+                    differ.push(s);
+                    continue;
+                }
+            };
             let md = md_shapes
                 .shapes
                 .get(&sid)
