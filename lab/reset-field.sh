@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
-# Re-apply world rules and rebuild the test pad: ./reset-field.sh <1.8|1.12|1.16|26.1|26.2|26.3> [--tp] [--fly]
+# Re-apply world rules and rebuild the test pad: ./reset-field.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4> [--tp] [--fly]
 #   --tp   teleport $LAB_BOT (default GhastBot) to the spawn pad 0.5 4 0.5
-#   --fly  /fly $LAB_BOT on
+#   --fly  /fly $LAB_BOT on (the lab plugin's command: not on the vanilla 26.4 lab)
 # Superflat: bedrock y0, dirt y1-2, grass y3; players stand at y=4. Pad x -16..47, z -16..47 (spawn chunks).
 # Physics strips at y=3 (floor) / y=4 (on top), each 8 wide in x, from z 8 to 23:
 #   x 0..7 ice | 8..15 packed ice | 16..23 soul sand | 24..31 slime | 32..39 water pool 2 deep (y 2-3)
@@ -53,7 +53,7 @@ CMDS
   [ "$tp" = 1 ] && echo "tp $LAB_BOT 0.5 4 0.5"
   [ "$fly" = 1 ] && echo "fly $LAB_BOT on"
   true
-} | sed '/^$/d' | "$here/console.sh" "$VER" | tee "$DIR/reset.out" | grep -vE 'Game ?rule .*(updated|set to)|[Mm]arked .* to be force loaded|already marked|blocks? (filled|placed)|filled [0-9]+ blocks|No blocks were filled|No entity was found' || true
+} | sed '/^$/d' | "$here/console.sh" "$VER" | tee "$DIR/reset.out" | grep -vE 'Game ?rule .*(updated|set to)|[Mm]arked .* to be force loaded|already marked|blocks? (filled|placed)|filled [0-9]+ block(s|\(s\))|No blocks were filled|No entity was found' || true
 if grep -q 'outside of the world' "$DIR/reset.out"; then
   echo "pad not loaded: the spawn chunks are elsewhere. ./stop.sh $VER && ./start.sh $VER, then retry" >&2; exit 1
 fi

@@ -17,7 +17,7 @@
 # PASS per scene = RESULT PASS (boarded, every side reached, still seated at the end, got off,
 # no server teleport while riding, no Grim alert in the chat) and 0 Grim flags in the log.
 # Also printed: the server's vehicle corrections (vehicle_move, 1.12+) during the run.
-#   ./mounts.sh <1.8|1.12|1.16|26.1|26.2|26.3> [scene ...]   (default: every scene of that version)
+#   ./mounts.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4> [scene ...]   (default: every scene of that version)
 #   RIDE_EXTRA="--stick-first --record /tmp/pig.rec" ./mounts.sh 26.1 pig   (more example options)
 #   NUDGE=0.25 ./mounts.sh 1.16 horse   (a mount that moves while the bot comes: its Motion set to
 #             +-NUDGE blocks/tick along x by console every NUDGE_EVERY s (0.15), back and forth,
@@ -66,7 +66,7 @@ case "$FAMILY" in
         recall() { echo "tp @e[type=$1,$(new_near "$2")] $2"; }
         players=world/playerdata ;;
   26.*) all="horse step pig strider camel ghast nautilus boat regress"; others='@e[type=!player]'
-        fix=0x39; [ "$VER" = 26.3 ] && fix=0x3a
+        case "$VER" in 26.3) fix=0x3a ;; 26.4) fix=0x3b ;; *) fix=0x39 ;; esac
         saddle() { echo "item replace entity @e[type=$1,limit=1] saddle with minecraft:saddle"; }
         horse() { echo "summon minecraft:horse $1 {Tame:1b}"; saddle horse; }
         pig() { echo "summon minecraft:pig $1"; saddle pig; }

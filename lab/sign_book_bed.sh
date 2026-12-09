@@ -7,7 +7,7 @@
 # the written book (title, author), the sleeping player (26.x / 1.16 `SleepingX`, 1.8 / 1.12
 # `testfor {Sleeping:1b}`).
 # PASS = every step printed, the server shows the lines / the book / the sleeper, 0 Grim flags.
-#   ./sign_book_bed.sh <1.8|1.12|1.16|26.1|26.2|26.3>
+#   ./sign_book_bed.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4>
 # Starts the lab if it is not running and stops it again in that case. Needs:
 #   cargo build -p ghast --release --features ext --example sign_book_bed
 set -uo pipefail

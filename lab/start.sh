@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
-# Start a local lab server (idempotent): ./start.sh <1.8|1.12|1.16|26.1|26.2|26.3>
+# Start a local lab server (idempotent): ./start.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4>
 # First run downloads Paper + GrimAC into lab/servers/ (git-ignored), builds the lab /fly plugin,
+# (26.4: Mojang's vanilla server only, no plugins),
 # writes eula/ops/properties, starts the server in the background and waits for "Done".
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
@@ -10,7 +11,7 @@ if p=$(lab_pid); then echo "lab $VER already running (pid $p, 127.0.0.1:$PORT)";
 mkdir -p "$DIR/plugins" "$DL"
 JAVA="$(java_home "$JAVA_MAJOR")/bin/java"; JDK21="$(java_home 21)"
 fetch "$PAPER_URL" "$DL/$PAPER_JAR" "$PAPER_SHA"
-fetch "$GRIM_URL" "$DL/$GRIM_JAR" "$GRIM_SHA"
+is_vanilla || fetch "$GRIM_URL" "$DL/$GRIM_JAR" "$GRIM_SHA"
 ln -sf "$DL/$PAPER_JAR" "$DIR/$PAPER_JAR"
 # Old Paperclip builds (1.12.1) fetch the vanilla server from a retired URL: hand it Mojang's own jar.
 if [ -n "${VANILLA_SERVER_SHA1:-}" ] && [ ! -f "$DIR/cache/mojang_$GAME.jar" ]; then
@@ -19,6 +20,8 @@ if [ -n "${VANILLA_SERVER_SHA1:-}" ] && [ ! -f "$DIR/cache/mojang_$GAME.jar" ]; 
   echo "$VANILLA_SERVER_SHA1  $DIR/cache/mojang_$GAME.jar.part" | sha1sum -c --quiet
   mv "$DIR/cache/mojang_$GAME.jar.part" "$DIR/cache/mojang_$GAME.jar"
 fi
+# A vanilla lab (26.4) loads no plugins: no Grim, no lab /fly plugin.
+if ! is_vanilla; then
 # LAB_GRIM_JAR=<file in lab/servers/dl>: run that Grim build instead of the pinned one (cross-checks
 # against a newer build); exactly one Grim jar is left in plugins/.
 grim=${LAB_GRIM_JAR:-$GRIM_JAR}
@@ -60,6 +63,7 @@ fi
 mkdir -p "$DIR/plugins/GhastLabFly"
 { printf '# Players that get allowFlight automatically on join / respawn / world or gamemode change.\nauto-fly:\n'
   for n in $LAB_FLY; do printf '  - %s\n' "$n"; done; } > "$DIR/plugins/GhastLabFly/config.yml"
+fi
 
 echo "eula=true" > "$DIR/eula.txt"
 cp "$here/templates/server-$FAMILY.properties" "$DIR/server.properties"

@@ -12,6 +12,7 @@
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
 lab_select "${LAB_VER:-26.1}"   # LAB_VER=26.2 / 26.3: Paper 26.2 / 26.3
+is_vanilla && { echo "online-26.1.sh: Paper labs only (26.1, 26.2, 26.3)" >&2; exit 2; }
 LAB26="$DIR"
 D="$SERVERS/online-$VER"
 PORT=25627; SVC=25700

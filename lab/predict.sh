@@ -5,7 +5,7 @@
 # tick (1.12+), drop and swap-hands (swap 1.12+). Each case prints the bot's view of the block (or its
 # hands) after the action, the server's block and the Grim flags in that time.
 #
-#   ./predict.sh <1.8|1.12|1.16|26.1|26.2|26.3>      starts the lab with spawn-protection=16 and command blocks
+#   ./predict.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4>      starts the lab with spawn-protection=16 and command blocks
 #                                              (restarts it if it runs), stops it at the end
 # Needs: cargo build --release -p ghast --example block_probe
 set -uo pipefail

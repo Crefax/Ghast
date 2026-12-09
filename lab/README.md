@@ -28,12 +28,12 @@ read Java 21 direct buffers on x86_64 (every connection is reset with "Unable to
 1.8 survival join spawns are fuzzed by up to 5 blocks (hard-coded in 1.8); use `reset-field.sh 1.8 --tp`.
 
 ```
-./start.sh 1.8|1.12|1.16|26.1|26.2|26.3   # idempotent; first run downloads + creates the world (restarts once to move the spawn chunks)
-./stop.sh 1.8|1.12|1.16|26.1|26.2|26.3|all  # console "stop" (saves), SIGTERM/SIGKILL fallback
+./start.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4   # idempotent; first run downloads + creates the world (restarts once to move the spawn chunks)
+./stop.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4|all  # console "stop" (saves), SIGTERM/SIGKILL fallback
 ./console.sh 1.8 "list" "tp GhastBot 0.5 4 0.5"   # prints the log lines produced; no args = one command per stdin line
 ./alerts.sh 1.8              # follow Grim flags/setbacks/kicks; --all = all such lines in latest.log; --count = flags per player+check
 ./reset-field.sh 1.8 [--tp] [--fly]   # rules (time 6000, clear weather, no ticks) + rebuild the test pad
-./pathfinder-course.sh 1.8|1.12 build|tp NAME|follow|clear   # parkour corridor + maze for the pathfinder (see the script)
+./pathfinder-course.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4 build|tp NAME|follow|clear   # parkour corridor + maze for the pathfinder (see the script)
 ./airborne-join.sh 26.1 [5]  # regression: log in 1 block above the ground N times, PASS = 0 Grim flags (any lab)
 LAB_GRIM_JAR=<jar in servers/dl> ./start.sh 26.1   # run another Grim build instead of the pinned one (cross-checks)
 ./slime-drops.sh [26.2] [2]  # idle drops onto slime (8/12/20/30) and a bed; PASS = 0 flags except the expected Grim
@@ -43,16 +43,16 @@ LAB_GRIM_JAR=<jar in servers/dl> ./start.sh 26.1   # run another Grim build inst
 TP_EVERY=2.3 ./dig-place.sh 26.3   # dig-place with a server teleport onto the bot every 2.3 s (lands during held digs)
 ./transfer.sh                # 26.1: /transfer the bot back to the lab twice (--follow-transfers), PASS = both followed, 0 flags
 ./entities.sh [crowd|horse|villager|border|teams|boat|cart]  # 26.1 with summoned NoAI mobs (the lab spawns none): crowd + boat with entity tracking on/off, horse inventory, villager trade, shrinking world border, two bots with and without a collisionRule-never team; PASS = screens confirmed, 0 flags
-./hud.sh 1.8|1.12|1.16|26.1|26.2|26.3   # HUD and tab completion (hud example): completes "/ti", then /bossbar (1.16+), /title
+./hud.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4   # HUD and tab completion (hud example): completes "/ti", then /bossbar (1.16+), /title
                              # times + subtitle + title, an action bar; PASS = all seen, title countdown 29 ticks, 0 flags
-./sign_book_bed.sh 1.8|1.12|1.16|26.1|26.2|26.3   # sign_book_bed example: places a sign and writes 4 lines, edits
+./sign_book_bed.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4   # sign_book_bed example: places a sign and writes 4 lines, edits
                              # a book and quill (Done) and signs it, sleeps in a bed at night and leaves it; the
                              # server's side read back with the bot's op commands; PASS = all confirmed, 0 flags
-./item_frame.sh 1.8|1.12|1.16|26.1|26.2|26.3   # item_frame example: a frame summoned on a wall block in front
+./item_frame.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4   # item_frame example: a frame summoned on a wall block in front
                              # of the bot; Bot::interact puts the held diamond in, again turns it, Bot::attack
                              # knocks it out; the server's frame and the dropped item read back with the bot's
                              # op commands; PASS = all confirmed, the bot sees the drop, 0 flags
-./mounts.sh 1.8|1.12|1.16|26.1|26.2|26.3 [scene ...]  # riding with the ghast-ext helpers (ride example): per
+./mounts.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4 [scene ...]  # riding with the ghast-ext helpers (ride example): per
                              # scene a saddled / tamed mount summoned west of the spawn, Bot::mount, a course
                              # (horse square with a jump bar jump, horse over a slab and a block row, pig and
                              # strider (on lava) with stick boosts, camel sprinting with a dash, happy ghast
@@ -63,7 +63,7 @@ TP_EVERY=2.3 ./dig-place.sh 26.3   # dig-place with a server teleport onto the b
                              # client sends the same packets; Grim-vs-vanilla cases (5), (6), (8) in
                              # crates/ghast-client/README.md): 1.8 one Simulation (0.0046) after a dismount
                              # above the ground; 26.x strider Simulation from lava onto land and after the dismount
-./predict.sh 1.8|1.12|1.16|26.1|26.2|26.3  # block predictions (block_probe example): breaks / placements the server refuses
+./predict.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4  # block predictions (block_probe example): breaks / placements the server refuses
                              # (spawn-protection=16, a non-op account) and accepts (an op), a broken waterlogged block,
                              # a block a repeating command block puts back every tick, drop / swap hands; prints the bot's
                              # view after each action, the server's block and the Grim flags. PASS = bot == server, 0 flags
@@ -90,6 +90,17 @@ with Grim 2.3.74 and Java 25, the same pad. The 26.x-only scripts (`elytra.sh`, 
 `entities.sh`, `transfer.sh`) run on 26.1 by default and on 26.2 / 26.3 with `LAB_VER=26.2` /
 `LAB_VER=26.3` (`proxy-switch.sh`, `online-26.1.sh` too); the others take the version as
 their first argument.
+
+**26.4 lab (vanilla)**: `26.4` is Mojang's own 26.4 server (`minecraft_server-26.4.jar`, fetched from
+Mojang's download server and sha256-pinned) on `127.0.0.1:25638`, Java 25, the same template and pad.
+There is no anticheat (no GrimAC build supports 26.4 yet; Paper 26.4 is still alpha) and no lab
+plugin, so `/fly` and auto-fly do not exist there. The scripts accept `26.4` (or `LAB_VER=26.4`) like
+the other 26.x labs, except `proxy-switch.sh` and `online-26.1.sh` (Paper only). On this lab
+`alerts.sh --count` counts the vanilla server's own "moved wrongly / too quickly" complaints instead
+of Grim flags, so a script's "0 flags" is the vanilla movement check, not an anticheat run.
+Checked on it: `movement_course` (2 min, seed 7: final pose equal to the server's `data get entity`
+bit for bit, 0 complaints) and the pathfinder course (`pathfinder-course.sh 26.4` + `lab_course`:
+0 failed legs, 0 setbacks, 0 complaints).
 
 Known Paper 26.3 log noise: a join more than 10 blocks from x/y/z 0 logs "moved too quickly!" with
 the absolute position (a few times, then normal). 26.3's `accept_teleportation` runs the movement

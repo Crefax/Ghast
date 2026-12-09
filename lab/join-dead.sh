@@ -2,7 +2,7 @@
 # Joining while already dead (1.16 / 26.x): the bot dies with the death screen on, logs out dead, and
 # logs in again with the immediate-respawn rule on: it must ask to respawn by itself (vanilla's screen
 # check) and be alive afterwards. PASS = "Health" > 0 on the server, 0 Grim flags.
-#   ./join-dead.sh <1.16|26.1|26.2|26.3>
+#   ./join-dead.sh <1.16|26.1|26.2|26.3|26.4>
 # Needs: cargo build --release -p ghast --example block_probe (it never respawns by itself)
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"

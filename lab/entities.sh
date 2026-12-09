@@ -14,11 +14,11 @@
 #           straight / left / right onto land, sneak off (0 flags; Grim checks vehicle moves)
 #   cart    ride a minecart along powered rails (seated by `ride`), sneak off (0 flags)
 #   ./entities.sh [phase ...]   (default: crowd horse villager border)
-# Starts the 26.1 lab (LAB_VER=26.2 or 26.3: that one) if it is not running and stops it again in that case.
+# Starts the 26.1 lab (LAB_VER=26.2, 26.3 or 26.4: that one) if it is not running and stops it again in that case.
 # Needs: cargo build -p ghast --release --example entity_probe
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
-lab_select "${LAB_VER:-26.1}"   # LAB_VER=26.2 / 26.3 for those labs
+lab_select "${LAB_VER:-26.1}"   # LAB_VER=26.2 / 26.3 / 26.4 for those labs
 BOT=${BOT:-GhastBot11}
 bin="$EXAMPLES/entity_probe"
 [ -x "$bin" ] || { echo "build it first: cargo build -p ghast --release --example entity_probe" >&2; exit 2; }

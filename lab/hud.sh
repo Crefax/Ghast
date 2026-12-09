@@ -6,7 +6,7 @@
 # PASS = the completion lists "title"; the bot saw the bar with each change and its removal, the
 # title with its subtitle, the action bar, and the title's countdown lasted fade-in + stay +
 # fade-out - 1 ticks after the tick it arrived (the HUD counts down in that tick already).
-#   ./hud.sh <1.8|1.12|1.16|26.1|26.2|26.3>
+#   ./hud.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4>
 # Starts the lab if it is not running and stops it again in that case. Needs:
 #   cargo build -p ghast --release --features ext --example hud
 set -uo pipefail

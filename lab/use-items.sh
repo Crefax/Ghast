@@ -2,7 +2,7 @@
 # Item use while walking (the movement slowdown from the item's use effects): the use_item
 # example holds the right button with a golden apple (eaten), a shield (blocking) and a bow
 # with arrows (drawn, released after 40 ticks) in turn, walking forward meanwhile.
-#   ./use-items.sh [1.8|1.12|1.16|26.1|26.2|26.3, default 26.1] [minutes per item, default 0.6]
+#   ./use-items.sh [1.8|1.12|1.16|26.1|26.2|26.3|26.4, default 26.1] [minutes per item, default 0.6]
 # Passes when Grim flagged nothing (NoSlow catches a wrong speed multiplier).
 # Starts the lab if it is not running and stops it again in that case.
 # Needs: cargo build -p ghast --release --example use_item

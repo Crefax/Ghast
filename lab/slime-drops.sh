@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Idle drops onto the pad's slime strip (x 24..31, z 8..23) and onto a bed, then the bounce tail:
-#   ./slime-drops.sh [26.1|26.2|26.3, default 26.2] [runs per height, default 2]
+#   ./slime-drops.sh [26.1|26.2|26.3|26.4, default 26.2] [runs per height, default 2]
 # Heights 8, 12, 20, 30 onto slime and 6 onto a bed, with the afk example (no input). Expected on
 # 26.2 with Grim 2.3.74 / 2.3.75: 0 flags, except the 20-block drop: Simulation ~0.0417 on every
 # drop (Grim corner case 3 in crates/ghast-client/README.md; the real client sends the same

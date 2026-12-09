@@ -7,7 +7,7 @@
 # `data get entity` (the frame's Item and ItemRotation, the dropped item), 1.8 / 1.12 `testfor`.
 # PASS = every step printed, the server confirms each of them, the bot sees the dropped diamond,
 # 0 Grim flags.
-#   ./item_frame.sh <1.8|1.12|1.16|26.1|26.2|26.3>
+#   ./item_frame.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4>
 # Starts the lab if it is not running and stops it again in that case. Needs:
 #   cargo build -p ghast --release --features ext --example item_frame
 # Another project may hold a lab port (25618): move the server with LAB_PORT=N.

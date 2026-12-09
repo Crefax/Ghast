@@ -4,11 +4,11 @@
 # (the template sets accepts-transfers=true). Passes when the bot followed both transfers (it
 # logs in again with the transfer intent), stayed until its time limit and Grim flagged nothing.
 #   ./transfer.sh
-# Starts the 26.1 lab (LAB_VER=26.2 or 26.3: that one) if it is not running and stops it again in that case.
+# Starts the 26.1 lab (LAB_VER=26.2, 26.3 or 26.4: that one) if it is not running and stops it again in that case.
 # Needs the afk example: cargo build -p ghast --release --example afk
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
-lab_select "${LAB_VER:-26.1}"   # LAB_VER=26.2 / 26.3 for those labs
+lab_select "${LAB_VER:-26.1}"   # LAB_VER=26.2 / 26.3 / 26.4 for those labs
 BOT=${BOT:-GhastBot7}
 afk="$EXAMPLES/afk"
 [ -x "$afk" ] || { echo "build the afk example first: cargo build -p ghast --release --example afk" >&2; exit 2; }

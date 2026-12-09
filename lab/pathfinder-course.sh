@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Live check of ghast-pathfinder's gap jumps and maze solving on the local 1.8, 1.12, 1.16, 26.1, 26.2 or 26.3
-# lab:
+# Live check of ghast-pathfinder's gap jumps and maze solving on the local 1.8, 1.12, 1.16, 26.1, 26.2, 26.3
+# or 26.4 lab:
 #   ./pathfinder-course.sh 1.8 build    build the course (below) and summon the armor stand
 #   ./pathfinder-course.sh 1.8 tp NAME  teleport NAME to the corridor start (62.5 4 0.5)
 #   ./pathfinder-course.sh 1.8 follow   move the armor stand through the maze (every 15 s, ~2 min)
@@ -22,10 +22,10 @@ case "$VER" in
   1.8) STAND=ArmorStand ;;
   1.12) STAND=armor_stand ;;
   1.16) STAND=armor_stand; GRASS=minecraft:grass_block ;;
-  26.1|26.2|26.3) STAND=armor_stand; GRASS=minecraft:grass_block ;;
-  *) echo "only the 1.8, 1.12, 1.16, 26.1, 26.2 and 26.3 labs (their block and entity names)" >&2; exit 2 ;;
+  26.1|26.2|26.3|26.4) STAND=armor_stand; GRASS=minecraft:grass_block ;;
+  *) echo "only the 1.8, 1.12, 1.16, 26.1, 26.2, 26.3 and 26.4 labs (their block and entity names)" >&2; exit 2 ;;
 esac
-console() { CMD_GAP=${CMD_GAP:-0.02} "$here/console.sh" "$VER" | grep -vE 'blocks? (filled|placed)|filled [0-9]+ blocks|No blocks were filled' || true; }
+console() { CMD_GAP=${CMD_GAP:-0.02} "$here/console.sh" "$VER" | grep -vE 'blocks? (filled|placed)|filled [0-9]+ block(s|\(s\))|No blocks were filled' || true; }
 
 course() { # $1 = block for walls/floors (minecraft:stone, or minecraft:air to clear)
   python3 - "$1" "$STAND" "$GRASS" <<'PY'
@@ -113,5 +113,5 @@ case "$cmd" in
       printf 'tp @e[type=%s] %s.5 %s %s.5\n' "$STAND" "$1" "$2" "$3" | console
       sleep "${FOLLOW_GAP:-15}"
     done ;;
-  *) echo "usage: $0 1.8|1.12|1.16|26.1|26.2|26.3 build|tp NAME|follow|clear" >&2; exit 2 ;;
+  *) echo "usage: $0 1.8|1.12|1.16|26.1|26.2|26.3|26.4 build|tp NAME|follow|clear" >&2; exit 2 ;;
 esac

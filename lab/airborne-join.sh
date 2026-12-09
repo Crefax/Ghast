@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Regression check: joining with the saved position floating above the ground.
-#   ./airborne-join.sh <1.8|1.12|1.16|26.1|26.2|26.3> [runs, default 5]
+#   ./airborne-join.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4> [runs, default 5]
 # Each run uses a fresh offline name: it logs in, stands on a block placed at (21, 4, 21), logs
 # out, the block is removed while it is offline, and it logs in again 1 block above the grass
 # (the bot then falls on its first ticks). Passes when Grim flagged nothing during all runs.

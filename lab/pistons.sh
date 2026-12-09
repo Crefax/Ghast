@@ -28,7 +28,7 @@
 set -uo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
 lab_select "${1:-}"; shift
-case "$FAMILY" in 1.8|1.12|1.16|26.1|26.2|26.3) ;; *) echo "pistons.sh: 1.8, 1.12, 1.16, 26.1, 26.2 or 26.3" >&2; exit 2 ;; esac
+case "$FAMILY" in 1.8|1.12|1.16|26.1|26.2|26.3|26.4) ;; *) echo "pistons.sh: 1.8, 1.12, 1.16, 26.1, 26.2, 26.3 or 26.4" >&2; exit 2 ;; esac
 # Block states in commands (1.16 and 26.x) instead of data values.
 states() { [ "$FAMILY" = 1.16 ] || is_modern; }
 bin="$EXAMPLES/piston_probe"

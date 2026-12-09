@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Held-left-click mining while turning and placing (crates/ghast/examples/dig_place.rs): the bot breaks
 # the grass next to the spawn, turns down and places dirt back, over and over, for MINUTES (default 1).
-#   ./dig-place.sh <1.8|1.12|1.16|26.1|26.2|26.3>      the lab must run; LAB_EXAMPLES picks another build
+#   ./dig-place.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4>      the lab must run; LAB_EXAMPLES picks another build
 # TP_EVERY=<s>: server teleports during the digs (below).
 # PASS = 0 Grim flags, 0 bot alerts, the loop keeps going (more than 20 blocks broken).
 set -uo pipefail

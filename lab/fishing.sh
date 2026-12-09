@@ -6,7 +6,7 @@
 # 1.16.5 / 26.x and from the bobber splash sound on 1.8.9 / 1.12.2 (see ghast-client
 # `fishing`).
 # PASS = cast, bobber bobbing, bite, bobber gone, at least one item caught, 0 Grim flags.
-#   ./fishing.sh <1.8|1.12|1.16|26.1|26.2|26.3> [catches]
+#   ./fishing.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4> [catches]
 # Starts the lab if it is not running and stops it again in that case. Needs:
 #   cargo build -p ghast --release --features ext --example fishing
 set -uo pipefail

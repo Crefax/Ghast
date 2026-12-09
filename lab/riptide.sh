@@ -3,11 +3,11 @@
 # 40 ticks, release, repeat) standing in the test pad's water strip, then on grass in the rain.
 # Passes when it launched in both (a fast climb in the bot's log) and Grim flagged nothing.
 #   ./riptide.sh [minutes per phase, default 0.6]
-# Starts the 26.1 lab (LAB_VER=26.2 or 26.3: that one) if it is not running and stops it again in that case.
+# Starts the 26.1 lab (LAB_VER=26.2, 26.3 or 26.4: that one) if it is not running and stops it again in that case.
 # Needs: cargo build -p ghast --release --example use_item
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
-lab_select "${LAB_VER:-26.1}"   # LAB_VER=26.2 / 26.3 for those labs
+lab_select "${LAB_VER:-26.1}"   # LAB_VER=26.2 / 26.3 / 26.4 for those labs
 mins=${1:-0.6}
 BOT=${BOT:-GhastBot11}
 bin="$EXAMPLES/use_item"

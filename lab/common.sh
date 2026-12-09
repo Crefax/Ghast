@@ -16,10 +16,10 @@ GRIM_JAR=grimac-bukkit-2.3.73.jar
 GRIM_URL=https://cdn.modrinth.com/data/LJNGWSvH/versions/1FIGlM6Q/grimac-bukkit-2.3.73.jar
 GRIM_SHA=a095331a8ba47286b27bdb9b51f0d35ae4a227632a2c50b25cedba85439f1810
 
-# lab_select <1.8|1.12|1.16|26.1|26.2|26.3|1.12.1|1.16.2|1.16.3|1.16.4>: sets VER, GAME (the client's version
-# name), FAMILY, DIR, PORT, PAPER_JAR, PAPER_URL, PAPER_SHA, JAVA, GRIM_*
+# lab_select <1.8|1.12|1.16|26.1|26.2|26.3|26.4|1.12.1|1.16.2|1.16.3|1.16.4>: sets VER, GAME (the client's
+# version name), FAMILY, DIR, PORT, SERVER_KIND (paper|vanilla), PAPER_JAR, PAPER_URL, PAPER_SHA, JAVA, GRIM_*
 lab_select() {
-  VANILLA_SERVER_SHA1=""; PATCHED_JAR=""
+  VANILLA_SERVER_SHA1=""; PATCHED_JAR=""; SERVER_KIND=paper
   case "${1:-}" in
     1.8|1.8.8|1.8.9|18)
       VER=1.8; PORT=25618; JAVA_MAJOR=21; JAVA_FLAGS="-DIReallyKnowWhatIAmDoingISwear=true"
@@ -84,9 +84,20 @@ lab_select() {
       GRIM_JAR=grimac-bukkit-2.3.74.jar
       GRIM_URL=https://cdn.modrinth.com/data/LJNGWSvH/versions/baDrVvfo/grimac-bukkit-2.3.74.jar
       GRIM_SHA=3ac71c0b6ef8ab586c1dd3ab4c0b3254394ef39d048e4985efb2898b9fef628c ;;
-    *) echo "usage: $(basename "$0") <1.8|1.12|1.16|26.1|26.2|26.3|1.12.1|1.16.2|1.16.3|1.16.4> ..." >&2; exit 2 ;;
+    26.4|264)
+      # Protocol 778 (26.4): the VANILLA server from Mojang (Java 25), no anticheat and no lab
+      # plugin (no Grim build knows 26.4 yet; Paper 26.4 is alpha). No /fly: the auto-fly
+      # accounts cannot fly here. Every "0 Grim flags" result on this lab is vacuous; the
+      # server's own "moved wrongly / too quickly" lines are the movement check.
+      VER=26.4; PORT=25638; JAVA_MAJOR=25; JAVA_FLAGS=""; SERVER_KIND=vanilla
+      PAPER_JAR=minecraft_server-26.4.jar
+      PAPER_SHA=1b7108022d738aa558ae4834cc361f9fc0082f63b9d4962f21b191866e62465d
+      PAPER_URL=https://piston-data.mojang.com/v1/objects/61082a6d523bb729ae1e775a0c3c74bdee576c27/server.jar
+      GRIM_JAR=""; GRIM_URL=""; GRIM_SHA="" ;;
+    *) echo "usage: $(basename "$0") <1.8|1.12|1.16|26.1|26.2|26.3|26.4|1.12.1|1.16.2|1.16.3|1.16.4> ..." >&2; exit 2 ;;
   esac
-  PAPER_URL="https://fill-data.papermc.io/v1/objects/$PAPER_SHA/$PAPER_JAR"
+  # PAPER_JAR / PAPER_URL / PAPER_SHA name the server jar, also for a vanilla lab (SERVER_KIND=vanilla).
+  [ "$SERVER_KIND" = vanilla ] || PAPER_URL="https://fill-data.papermc.io/v1/objects/$PAPER_SHA/$PAPER_JAR"
   DIR="$SERVERS/$VER"
   # LAB_PORT: another port for this run (when something else holds the lab's own port); start.sh
   # writes it into server.properties, the other scripts connect to it.
@@ -98,6 +109,10 @@ lab_select() {
 
 is_modern() { # the selected lab runs a 26.x server
   case "$VER" in 26.*) return 0 ;; *) return 1 ;; esac
+}
+
+is_vanilla() { # the selected lab runs Mojang's server: no Grim, no lab plugin
+  [ "$SERVER_KIND" = vanilla ]
 }
 
 java_home() { # java_home <major>: prints a Temurin home for that major, downloading it on first use

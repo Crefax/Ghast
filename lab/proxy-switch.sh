@@ -14,6 +14,7 @@ set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
 switches=${1:-10}
 lab_select "${LAB_VER:-26.1}"   # Paper 26.1.2 (LAB_VER=26.2 / 26.3: Paper 26.2 / 26.3) + Grim 2.3.74, Java 25
+is_vanilla && { echo "proxy-switch.sh: Paper labs only (26.1, 26.2, 26.3)" >&2; exit 2; }
 LAB26="$DIR"
 P="$SERVERS/proxy-$VER"
 VEL_JAR=velocity-3.5.1-615.jar
