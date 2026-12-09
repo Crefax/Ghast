@@ -179,7 +179,8 @@ steps, a fence row (gone around), 1- and 2-block gaps over lava (and none withou
 a pool (swum across; impossible without swimming), a ladder up and down a cliff, a tunnel
 dug through a dirt wall, a trench filled with blocks, a goal beyond unloaded chunks
 (partial path), all goal kinds, verified plans, and 96 fixed random rough terrains
-(heights 0–3 per block, slabs, soul sand, holes). An ignored proptest fuzzes more terrains:
+(heights 0–3 per block, slabs, soul sand, holes). An ignored proptest fuzzes more terrains,
+64 per enabled version (1.8.9 to 26.4) on average:
 `cargo test --release -p ghast-pathfinder -- --ignored`.
 
 `tests/parkour.rs`: trenches 1, 2 and 3 wide (4 deep, no way around), one up and one down,

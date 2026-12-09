@@ -634,13 +634,14 @@ fn random_terrain_paths_run_in_the_physics() {
 }
 
 proptest! {
-    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+    // 64 cases per enabled version on average (the version is drawn per case).
+    #![proptest_config(ProptestConfig { cases: 64 * N_VERSIONS as u32, ..ProptestConfig::default() })]
 
-    /// Fuzzing: `cargo test --release -p ghast-pathfinder -- --ignored`. About 1 in 400
-    /// random terrains still fails (see the crate README).
+    /// Fuzzing over every enabled version: `cargo test --release -p ghast-pathfinder --
+    /// --ignored`. About 1 random terrain in 1000 still fails (see the crate README).
     #[test]
     #[ignore = "fuzzing; run on demand"]
-    fn fuzz_random_terrain(seed in any::<u64>(), vi in 0usize..4) {
+    fn fuzz_random_terrain(seed in any::<u64>(), vi in 0usize..N_VERSIONS) {
         let v = VERSIONS[vi];
         if let Err(e) = run_terrain(seed, v) {
             prop_assert!(false, "{}", e);
