@@ -127,6 +127,10 @@ versions are listed under Fixed.
 - The client on every 26.x version: an allay handing its item to an empty hand is predicted,
   the eye of ender's and the brush's uses in the air follow vanilla, and an explosion's push
   skips the finite check of a set motion as vanilla does.
+- `ghast-pathfinder`, every version: the landing control of drops and jumps no longer steps up
+  onto a higher neighbour (a slab beside a planned 3-block drop) and so never lands with fall
+  damage the plan did not drop into; about 1 rough terrain in 1,700 fell 3.35 blocks before
+  (12 of 21,000 fuzz runs on 1.8.9, 1.12.2 and 26.1 – 26.4, now 0).
 
 ## 0.5.11 — 2026-12-09
 

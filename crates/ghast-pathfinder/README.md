@@ -271,9 +271,11 @@ setbacks; corridor legs 15.1–15.6 s (1.8), 16.1–16.4 s (1.12), 16.2–16.4 s
 
 ## Known limits
 
-- About 1 in 1000 fuzzed rough terrains still ends `Stuck` / `OffPath` in the simulation
-  (walking down onto a slab next to holes; none on a gap jump in 3000 terrains). `plan_verified` and the follower
-  plan around such moves.
+- About 1 in 600 fuzzed rough-terrain runs still ends `Stuck` / `OffPath` in the simulation
+  (35 of 21,000: 3000 terrains on each of 7 versions; mostly walking down onto a slab next to
+  holes, or a box off the column's axis that stays on a higher neighbour; none on a gap jump).
+  None of them falls more than 3 blocks. `plan_verified` and the follower plan around such
+  moves.
 - Gap jumps go along the four axes only (no diagonal jumps), from and onto full-height
   floors with ordinary friction; sprint jumps need food above 6 (the controller reports
   `Stuck` otherwise and the follower plans around them).

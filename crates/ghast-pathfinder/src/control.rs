@@ -1398,7 +1398,8 @@ impl Controller {
 
     /// Bang-bang landing control: tries "`primary` for n ticks, then nothing" (and, in the
     /// air, the same with the back key) in the physics and returns this tick's keys of the
-    /// sequence that lands closest to `t`'s centre. Landing anywhere else is worse than not
+    /// sequence that lands closest to `t`'s centre. Landing anywhere else (or with fall damage
+    /// the plan did not drop into, or after stepping up above both floors) is worse than not
     /// having left the floor yet, which is worse than landing on `t`.
     fn steer<P: Physics, S: BlockSource + ?Sized>(
         &self,
@@ -1410,6 +1411,11 @@ impl Controller {
     ) -> Keys {
         let goal = t.target();
         let from_y = self.path.steps[self.reached].feet_y;
+        // A landing may fall as far as the plan drops, and never into fall damage (above 3)
+        // otherwise; nor may the player step up above both floors: drifting sideways onto a
+        // higher neighbour (a slab) turns a planned 3-block drop into a damaging one.
+        let fall_limit = ((from_y - t.feet_y).max(3.0) + 1e-3) as f32;
+        let top_y = from_y.max(t.feet_y) + 0.02;
         let back = Keys {
             back: true,
             ..Keys::NONE
@@ -1420,10 +1426,13 @@ impl Controller {
             let mut left = !obs.on_ground;
             let mut o = *obs;
             let mut rested = false;
+            let mut hurt = false;
             for i in 0..48 {
                 let k = if i < n { first } else { Keys::NONE };
+                let fall = P::fall_distance(&s);
                 P::tick(&mut s, k, look.0, look.1, view);
                 o = P::observe(&s);
+                hurt |= o.on_ground && (fall > fall_limit || o.pos[1] > top_y);
                 let swim_in = t.node == NodeKind::Swim && o.pos[1] < f64::from(t.pos[1]) + 0.9;
                 let on_target = (o.pos[1] - t.feet_y).abs() < 0.02;
                 if !o.on_ground && !swim_in {
@@ -1442,7 +1451,9 @@ impl Controller {
             let fb = Pathfinder::start_block(o.pos);
             let d = hdist(o.pos, goal);
             let in_col = fb[0] == t.pos[0] && fb[2] == t.pos[2];
-            let score = if !left || rested {
+            let score = if hurt {
+                1000.0 + d
+            } else if !left || rested {
                 100.0 + d
             } else if in_col && (t.node != NodeKind::Ground || (o.pos[1] - t.feet_y).abs() < 0.3) {
                 d

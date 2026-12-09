@@ -633,6 +633,27 @@ fn random_terrain_paths_run_in_the_physics() {
     );
 }
 
+/// Terrains the fuzz found where the follower, lined up for a planned 3-block drop, drifted
+/// sideways onto a neighbouring slab and then fell 3.35 blocks (fall damage). The first one
+/// failed on 1.8.9 and 26.1+, the others on 1.8.9, 1.12.2 or 26.1+ (the last one in a random
+/// fuzz run on 26.1).
+#[test]
+fn fall_limit_regression_terrain() {
+    let seeds = [
+        16_276_163_290_566_166_045,
+        11_436_121_106_025_061_183,
+        2_988_117_994_499_890_878,
+        4_289_038_694_981_753_084,
+        17_870_792_968_731_033_516,
+    ];
+    let fails: Vec<_> = seeds
+        .iter()
+        .flat_map(|&s| VERSIONS.iter().map(move |&v| (s, v)))
+        .filter_map(|(s, v)| run_terrain(s, v).err())
+        .collect();
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
 proptest! {
     // 64 cases per enabled version on average (the version is drawn per case).
     #![proptest_config(ProptestConfig { cases: 64 * N_VERSIONS as u32, ..ProptestConfig::default() })]
