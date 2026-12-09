@@ -1939,8 +1939,8 @@ the client's copy flies on), the others hit it as a block.
 
 Commands: `MC=26.x oracle/run.sh projectiles [--only NAME]`, `projectile-launch`, and
 `projectiles-fuzz --seed N --count N --ticks N` (into `cache/<mc>/fuzz-projectiles/`). Cached
-runs: seeds 2-8, 2,000 cases × 100 ticks each on 26.1, 26.2 and 26.3 (1.10 M entity ticks per
-version), 0 diffs (`cargo test --release -p ghast-physics --features oracle-cache --test
+runs: seeds 2-8, 2,000 cases × 100 ticks each on 26.1, 26.2, 26.3 and 26.4 (1.10 M entity ticks
+per version), 0 diffs (`cargo test --release -p ghast-physics --features oracle-cache --test
 projectiles_cache`).
 
 ### 26.x non-living entities under server packets (`nonliving_tracking.jsonl.gz`)
@@ -2367,7 +2367,9 @@ What 26.4 changed in the game that the harness follows:
   then drops the interpolation in progress). The stepped interpolation now spreads each step by its weight.
 - **Experience orbs in lava** jump with a random seeded from the UUID's low bits xor the game time
   (`Entity.setSynchronizedRandomSeed`), so the `orb_lava` projectile case fixes and records both
-  (`uuid_lsb`, `game_time`, as the fishing cases do).
+  (`uuid_lsb`, `game_time`, as the fishing cases do); so does every `projectiles-fuzz` orb case
+  with lava on 26.4 (values derived from the seed and index, not drawn from the case's random, so
+  every other case is unchanged).
 - **New cases** (only where the 26.4 blocks exist, appended after the older ones, so the earlier cases
   and the older versions' files are unchanged): `Scenarios264` in `scenarios.jsonl.gz` (brittle ice of
   every age and breaking under the player as block updates, packed ice bricks / snow bricks / chiseled

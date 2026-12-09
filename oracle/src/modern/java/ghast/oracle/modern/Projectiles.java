@@ -889,6 +889,12 @@ final class Projectiles {
         }
         c.id = ENTITY_ID + r.range(0, 3);
         c.desc = "random " + kind + " at " + ox + "," + oz;
+        if (usedLava && kind.equals("experience_orb") && Compat.syncedOrbRandom()) {
+            // 26.4: an orb's jump in lava draws from a random seeded by the UUID and the game time, so
+            // the case fixes and records both (like orb_lava). Not drawn from r: the case stays the same.
+            c.uuidLsb = (seed * 0x9E3779B97F4A7C15L + index) ^ 0x5DEECE66DL;
+            c.gameTime0 = 1000L + index;
+        }
         return c;
     }
 
