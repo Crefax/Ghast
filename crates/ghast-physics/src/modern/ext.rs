@@ -39,6 +39,7 @@
 
 use super::math::{self as m, DEG_TO_RAD, V3};
 use super::player::{PlayerState, Pose};
+use super::rules::Rules;
 
 /// Movement state beyond [`PlayerState`]. Default: nothing equipped, not gliding.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -201,7 +202,11 @@ impl PlayerExt {
     /// Ticks the attached rockets after the player (`FireworkRocketEntity.tick` of each rocket in a
     /// loaded chunk): a rocket more than 64 blocks below the world is discarded (but finishes that
     /// tick); boost while gliding, then the rocket moves to the player's hand.
-    pub(super) fn tick_rockets(&mut self, p: &mut PlayerState, loaded: impl Fn(i32, i32) -> bool) {
+    pub(super) fn tick_rockets<R: Rules>(
+        &mut self,
+        p: &mut PlayerState,
+        loaded: impl Fn(i32, i32) -> bool,
+    ) {
         let count = usize::from(self.rocket_count);
         if count == 0 {
             return;
@@ -221,12 +226,12 @@ impl PlayerExt {
                 n += 1;
             }
             let hand = if self.fall_flying {
-                let v = rocket_boost(V3::of(p.vel), yaw, pitch);
+                let v = rocket_boost::<R>(V3::of(p.vel), yaw, pitch);
                 if v.is_finite() {
                     p.vel = v.arr();
                 }
                 let a = if self.rocket_arm_left { -80.0 } else { 80.0 };
-                look_angle(yaw + a, 0.0).scale(0.5)
+                look_angle::<R>(yaw + a, 0.0).scale(0.5)
             } else {
                 V3::ZERO
             };
@@ -265,13 +270,13 @@ impl PlayerExt {
 }
 
 /// `Entity.calculateViewVector(xRot, yRot)` (`getLookAngle`).
-pub(super) fn look_angle(yaw: f32, pitch: f32) -> V3 {
+pub(super) fn look_angle<R: Rules>(yaw: f32, pitch: f32) -> V3 {
     let x_rot = pitch * DEG_TO_RAD;
     let y_rot = -yaw * DEG_TO_RAD;
-    let y_cos = m::cos(f64::from(y_rot));
-    let y_sin = m::sin(f64::from(y_rot));
-    let x_cos = m::cos(f64::from(x_rot));
-    let x_sin = m::sin(f64::from(x_rot));
+    let y_cos = R::cos(f64::from(y_rot));
+    let y_sin = R::sin(f64::from(y_rot));
+    let x_cos = R::cos(f64::from(x_rot));
+    let x_sin = R::sin(f64::from(x_rot));
     V3::new(
         f64::from(y_sin * x_cos),
         f64::from(-x_sin),
@@ -281,8 +286,8 @@ pub(super) fn look_angle(yaw: f32, pitch: f32) -> V3 {
 
 /// `LivingEntity.updateFallFlyingMovement`: lift from the pitch, conversion of falling into forward
 /// speed and of forward speed into climb, steering towards the look direction, drag.
-pub(super) fn glide(mv: V3, yaw: f32, pitch: f32, gravity: f64) -> V3 {
-    let look = look_angle(yaw, pitch);
+pub(super) fn glide<R: Rules>(mv: V3, yaw: f32, pitch: f32, gravity: f64) -> V3 {
+    let look = look_angle::<R>(yaw, pitch);
     let lean = pitch * DEG_TO_RAD;
     let look_h = (look.x * look.x + look.z * look.z).sqrt();
     let move_h = (mv.x * mv.x + mv.z * mv.z).sqrt();
@@ -294,7 +299,7 @@ pub(super) fn glide(mv: V3, yaw: f32, pitch: f32, gravity: f64) -> V3 {
         v = v.add(V3::new(look.x * k / look_h, k, look.z * k / look_h));
     }
     if lean < 0.0 && look_h > 0.0 {
-        let k = move_h * f64::from(-m::sin(f64::from(lean))) * 0.04;
+        let k = move_h * f64::from(-R::sin(f64::from(lean))) * 0.04;
         v = v.add(V3::new(-look.x * k / look_h, k * 3.2, -look.z * k / look_h));
     }
     if look_h > 0.0 {
@@ -308,8 +313,8 @@ pub(super) fn glide(mv: V3, yaw: f32, pitch: f32, gravity: f64) -> V3 {
 }
 
 /// One attached rocket's tick (`FireworkRocketEntity.tick`) on a gliding player.
-pub(super) fn rocket_boost(v: V3, yaw: f32, pitch: f32) -> V3 {
-    let look = look_angle(yaw, pitch);
+pub(super) fn rocket_boost<R: Rules>(v: V3, yaw: f32, pitch: f32) -> V3 {
+    let look = look_angle::<R>(yaw, pitch);
     v.add(V3::new(
         look.x * 0.1 + (look.x * 1.5 - v.x) * 0.5,
         look.y * 0.1 + (look.y * 1.5 - v.y) * 0.5,

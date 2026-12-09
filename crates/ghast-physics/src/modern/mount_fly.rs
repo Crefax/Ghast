@@ -32,7 +32,7 @@
 
 use super::super::attr::{Attribute, ModifierId};
 use super::super::collide::MountExt;
-use super::super::math::{self as m, DEG_TO_RAD, V3};
+use super::super::math::{DEG_TO_RAD, V3};
 use super::super::player::{Ctx, PlayerState};
 use super::super::rules::Rules;
 use super::{Mount, MountKind};
@@ -125,8 +125,8 @@ pub(super) fn travel_ridden<R: Rules, W: BlockView<State = R::State>>(
     let (mut forward, mut up) = (0.0f32, 0.0f32);
     if rider.zza != 0.0 {
         let r = f64::from(rider.pitch * DEG_TO_RAD);
-        let mut forward_look = m::cos(r);
-        let mut up_look = -m::sin(r);
+        let mut forward_look = R::cos(r);
+        let mut up_look = -R::sin(r);
         if rider.zza < 0.0 {
             forward_look *= -0.5;
             up_look *= -0.5;
@@ -174,7 +174,7 @@ pub(super) fn move_relative<R: Rules, W: BlockView<State = R::State>>(
     }
     let i = if len > 1.0 { input.normalize() } else { input }.scale(f64::from(speed));
     let r = f64::from(t.p.yaw * DEG_TO_RAD);
-    let (s, c) = (f64::from(m::sin(r)), f64::from(m::cos(r)));
+    let (s, c) = (f64::from(R::sin(r)), f64::from(R::cos(r)));
     let add = V3::new(i.x * c - i.z * s, i.y, i.z * c + i.x * s);
     t.p.vel = v.add(add).arr();
 }

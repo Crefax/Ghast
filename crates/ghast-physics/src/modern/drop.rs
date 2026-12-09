@@ -110,6 +110,10 @@ pub struct Drop {
     time: i32,
     /// An orb's followed player (`followingPlayer`).
     target: Option<OrbPlayer>,
+    /// The least significant bits of the entity's UUID (26.4: an orb's jump in lava).
+    uuid_lsb: i64,
+    /// The level's game time of the next tick (26.4: an orb's jump in lava).
+    game_time: i64,
 }
 
 impl Drop {
@@ -130,7 +134,24 @@ impl Drop {
             fuse: 80,
             time: 0,
             target: None,
+            uuid_lsb: 0,
+            game_time: 0,
         }
+    }
+
+    /// The least significant bits of the entity's UUID: from 26.4 on an orb in lava jumps with a
+    /// random seeded from them and the game time ([`Drop::set_game_time`]; see
+    /// [`Rules::ORB_LAVA_SYNCED_RANDOM`]).
+    #[must_use]
+    pub fn with_uuid_lsb(mut self, lsb: i64) -> Drop {
+        self.uuid_lsb = lsb;
+        self
+    }
+
+    /// The level's game time as the next tick reads it (`Level.getGameTime`, 26.4: an orb's jump
+    /// in lava). Set it before each tick of an orb that can be in lava.
+    pub fn set_game_time(&mut self, time: i64) {
+        self.game_time = time;
     }
 
     /// The player an orb follows (its entity id), if any.
@@ -326,6 +347,7 @@ pub fn tick_drop_near<R: Rules, W: BlockView<State = R::State>>(
         return;
     }
     let server = side == Side::Server;
+    d.b.server = server;
     let mr = MoveRules {
         authoritative: server,
         simulate: server || R::SIMULATED_ON_CLIENT,
@@ -469,8 +491,15 @@ fn orb<R: Rules, W: BlockView<State = R::State>>(
     }
     let bp = b.block_pos();
     if kind(w.fluid(bp[0], bp[1], bp[2])) == 2 {
-        let x = (b.rng.next_float() - b.rng.next_float()) * 0.2;
-        let z = (b.rng.next_float() - b.rng.next_float()) * 0.2;
+        let (x, z) = if R::ORB_LAVA_SYNCED_RANDOM {
+            // 26.4 setSynchronizedRandomSeed: uuid.lsb ^ gameTime, the same on both sides.
+            let mut r = LegacyRandom::new(d.uuid_lsb ^ d.game_time);
+            let x = (r.next_float() - r.next_float()) * 0.2;
+            (x, (r.next_float() - r.next_float()) * 0.2)
+        } else {
+            let x = (b.rng.next_float() - b.rng.next_float()) * 0.2;
+            (x, (b.rng.next_float() - b.rng.next_float()) * 0.2)
+        };
         b.vel = V3::new(f64::from(x), f64::from(0.2f32), f64::from(z));
     }
     follow_nearby_player(b, &mut d.target, players);

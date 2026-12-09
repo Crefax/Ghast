@@ -1,5 +1,5 @@
 //! Large replay of the projectile oracles: every `*.jsonl.gz` in
-//! `oracle/cache/<v>/fuzz-projectiles/` for 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3 (made by
+//! `oracle/cache/<v>/fuzz-projectiles/` for 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4 (made by
 //! `MC=<v> oracle/run.sh projectiles-fuzz`), and in `oracle/cache/<v>/fuzz-fishing/` for
 //! 1.12.2, 1.16.5 and 26.x (`fishing-fuzz`: client bobbers hooked and biting), compared bit for
 //! bit, one case in memory at a time. Skips a version whose directory is absent.
@@ -129,6 +129,12 @@ fn projectiles_cache_26_3() {
     check("26.3", modern::<ghast_physics::modern::V26_3>);
 }
 
+#[cfg(all(feature = "v26_1", feature = "v26_4"))]
+#[test]
+fn projectiles_cache_26_4() {
+    check("26.4", modern::<ghast_physics::modern::V26_4>);
+}
+
 #[cfg(feature = "v1_8")]
 #[test]
 fn projectiles_cache_1_8_9() {
@@ -186,6 +192,16 @@ fn fishing_cache_26_3() {
         "26.3",
         "fuzz-fishing",
         modern::<ghast_physics::modern::V26_3>,
+    );
+}
+
+#[cfg(all(feature = "v26_1", feature = "v26_4"))]
+#[test]
+fn fishing_cache_26_4() {
+    check_dir(
+        "26.4",
+        "fuzz-fishing",
+        modern::<ghast_physics::modern::V26_4>,
     );
 }
 

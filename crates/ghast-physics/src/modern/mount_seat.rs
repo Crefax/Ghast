@@ -113,9 +113,16 @@ impl Mount {
     }
 
     /// `positionRider` of the player outside the tick (after [`Mount::server_snap`], the
-    /// teleport handler places the passenger at once).
+    /// teleport handler places the passenger at once). The 26.1 – 26.3 sine table;
+    /// [`Mount::position_passenger_in`] picks the rule set's.
     pub fn position_passenger(&self, p: &mut PlayerState) {
-        super::position_rider(self, p);
+        super::position_rider(self, p, super::m::Trig::TRUNCATED);
+    }
+
+    /// [`Mount::position_passenger`] with the rule set's `Mth.sin` / `Mth.cos` (26.4 rounds
+    /// the table index).
+    pub fn position_passenger_in<R: super::Rules>(&self, p: &mut PlayerState) {
+        super::position_rider(self, p, super::m::Trig::of::<R>());
     }
 
     /// The client has ticked this entity before (a mount created at the boarding of an entity

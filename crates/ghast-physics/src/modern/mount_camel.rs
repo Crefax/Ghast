@@ -120,16 +120,17 @@ pub(super) fn ridden_speed(c: &CamelState, attr: f64, rider_sprinting: bool) -> 
 }
 
 /// `Entity.calculateViewVector(xRot, yRot)`.
-fn view_vector(x_rot: f32, y_rot: f32) -> V3 {
+fn view_vector(t: m::Trig, x_rot: f32, y_rot: f32) -> V3 {
     let rx = x_rot * DEG_TO_RAD;
     let ry = -y_rot * DEG_TO_RAD;
-    let (yc, ys) = (m::cos(f64::from(ry)), m::sin(f64::from(ry)));
-    let (xc, xs) = (m::cos(f64::from(rx)), m::sin(f64::from(rx)));
+    let (yc, ys) = ((t.cos)(f64::from(ry)), (t.sin)(f64::from(ry)));
+    let (xc, xs) = ((t.cos)(f64::from(rx)), (t.sin)(f64::from(rx)));
     V3::new(f64::from(ys * xc), f64::from(-xs), f64::from(yc * xc))
 }
 
 /// `Camel.executeRidersJump`'s push: along the look (flattened), the dash and the lift.
 pub(super) fn dash_push(
+    t: m::Trig,
     yaw: f32,
     pitch: f32,
     amount: f32,
@@ -137,7 +138,7 @@ pub(super) fn dash_push(
     block_speed: f32,
     jump_power: f32,
 ) -> V3 {
-    let l = view_vector(pitch, yaw);
+    let l = view_vector(t, pitch, yaw);
     let flat = V3::new(l.x * 1.0, l.y * 0.0, l.z * 1.0).normalize();
     let s = f64::from(22.2222f32 * amount) * speed * f64::from(block_speed);
     flat.scale(s).add(V3::new(
@@ -151,7 +152,14 @@ pub(super) fn dash_push(
 /// half a block forward, the one behind it 0.7 back (only with two or more passengers), at the
 /// body anchor's height of the front or the back (the sitting animation differs), turned with
 /// the camel.
-pub(super) fn seat(c: &CamelState, dims: Dimensions, yaw: f32, index: u8, count: u8) -> V3 {
+pub(super) fn seat(
+    c: &CamelState,
+    dims: Dimensions,
+    yaw: f32,
+    index: u8,
+    count: u8,
+    t: m::Trig,
+) -> V3 {
     let scale = 1.0f32;
     let driver = index == 0;
     // (float) of the anchor height; with two passengers the one behind sits 0.7 back (a player
@@ -160,8 +168,8 @@ pub(super) fn seat(c: &CamelState, dims: Dimensions, yaw: f32, index: u8, count:
     let offset = if count > 1 && !driver { -0.7f32 } else { 0.5 };
     let a = -yaw * DEG_TO_RAD;
     let (cs, sn) = (
-        f64::from(m::cos(f64::from(a))),
-        f64::from(m::sin(f64::from(a))),
+        f64::from((t.cos)(f64::from(a))),
+        f64::from((t.sin)(f64::from(a))),
     );
     let v = V3::new(0.0, height, f64::from(offset * scale));
     V3::new(v.x * cs + v.z * sn, v.y, v.z * cs - v.x * sn)
@@ -240,6 +248,7 @@ pub(super) fn dash<R: super::super::rules::Rules, W: crate::world::BlockView<Sta
     // getJumpPower(): no jump boost on a mount.
     let jump = t.p.attributes.jump_strength.value() as f32 * 1.0 * t.block_jump_factor();
     let push = dash_push(
+        m::Trig::of::<R>(),
         t.p.yaw,
         t.p.pitch,
         amount,

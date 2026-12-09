@@ -10,6 +10,7 @@
 //! | [`V26_1`] | 26.1 (protocol 775) | bit-exact against the vanilla oracle |
 //! | [`V26_2`] | 26.2 (protocol 776) | bit-exact against the vanilla oracle (26.1 + collision restitution) |
 //! | [`V26_3`] | 26.3 (protocol 777) | bit-exact against the vanilla oracle for player movement, boats, minecarts and pistons (26.2 + the rule items marked 26.3 on [`Rules`]) |
+//! | `V26_4` (feature `v26_4`) | 26.4 (protocol 778) | bit-exact against the vanilla oracle for player movement, boats, minecarts, mounts and pistons (26.3 + the rule items marked 26.4 on [`Rules`]) |
 //!
 //! Unloaded chunks are handled exactly as the 26.1 client does: gravity stays normal (the client
 //! reports every chunk as present), collision skips unloaded chunks, and the fluid sweep sees no
@@ -53,7 +54,7 @@ mod piston_shapes;
 mod player;
 pub mod projectile;
 mod rules;
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 mod sturdy_facts;
 
 pub use attr::{
@@ -83,6 +84,8 @@ pub use rules::V26_1;
 pub use rules::V26_2;
 #[cfg(feature = "v26_3")]
 pub use rules::V26_3;
+#[cfg(feature = "v26_4")]
+pub use rules::V26_4;
 
 use crate::input::{Packets, TickInput};
 use crate::world::BlockView;
@@ -145,6 +148,24 @@ impl crate::Ruleset for V26_3 {
     }
 }
 
+#[cfg(feature = "v26_4")]
+impl crate::Ruleset for V26_4 {
+    type BlockState = ghast_data::v26_4::BlockState;
+    type Player = PlayerState;
+    type Options = Options;
+
+    #[inline]
+    fn tick_with<W: BlockView<State = Self::BlockState>>(
+        player: &mut PlayerState,
+        input: &TickInput,
+        world: &W,
+        _options: &Options,
+        out: &mut Packets,
+    ) {
+        tick::<V26_4, W>(player, input, world, out);
+    }
+}
+
 /// A [`crate::MemoryWorld`]-like in-memory world for modern versions (build height `-64..320`).
 #[cfg(feature = "v26_1")]
 pub type MemoryWorld26 = ModernMemoryWorld<ghast_data::v26_1::BlockState>;
@@ -156,6 +177,10 @@ pub type MemoryWorld262 = ModernMemoryWorld<ghast_data::v26_2::BlockState>;
 /// [`MemoryWorld26`] over 26.3 block states.
 #[cfg(feature = "v26_3")]
 pub type MemoryWorld263 = ModernMemoryWorld<ghast_data::v26_3::BlockState>;
+
+/// [`MemoryWorld26`] over 26.4 block states.
+#[cfg(feature = "v26_4")]
+pub type MemoryWorld264 = ModernMemoryWorld<ghast_data::v26_4::BlockState>;
 
 /// An in-memory world with a configurable build height: explicitly loaded chunk columns,
 /// everything else unloaded. For tests, benches and offline planning.
@@ -271,6 +296,20 @@ impl<S: Copy> BlockView for ModernMemoryWorld<S> {
     fn world_border(&self) -> crate::WorldBorder {
         self.border
     }
+}
+
+/// An empty 26.4 world (overworld build height); unknown ids decode to air.
+#[cfg(feature = "v26_4")]
+#[must_use]
+pub fn memory_world_26_4() -> MemoryWorld264 {
+    ModernMemoryWorld::new(
+        |raw| {
+            ghast_data::v26_4::BlockState::from_id(raw)
+                .unwrap_or(ghast_data::v26_4::BlockState::AIR)
+        },
+        -64,
+        384,
+    )
 }
 
 /// An empty 26.3 world (overworld build height); unknown ids decode to air.

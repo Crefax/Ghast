@@ -1,5 +1,6 @@
-// The body of the modern crosshair pick modules (`pick::v26_1`, `pick::v26_2`), included by
-// each with its own `ver` (the version's `ghast_data` module).
+// The body of the modern crosshair pick modules (`pick::v26_1` ... `pick::v26_4`), included by
+// each with its own `ver` (the version's `ghast_data` module) and its own `sin` / `cos` (26.4
+// rounds the sine table index).
 
 use ver::{Block, BlockState};
 
@@ -10,7 +11,7 @@ use super::{
     entity_hit, intersects, length_sqr, search_box,
 };
 use crate::modern::collide::model_offset;
-use crate::modern::math::{DEG_TO_RAD, cos, sin};
+use crate::modern::math::DEG_TO_RAD;
 use crate::world::BlockView;
 
 /// `Entity.getEyePosition(1.0F)`: the eye at the current position, interpolated from the old one
@@ -97,13 +98,30 @@ pub fn clip<W: BlockView<State = BlockState>>(
     to: [f64; 3],
     held_block: Option<Block>,
 ) -> BlockHit {
-    super::clip(from, to, |pos| {
+    let hit = super::clip(from, to, |pos| {
         // The empty outline first: the ray crosses mostly air, which needs no offset or
         // interaction shape.
         let state = world.block(pos[0], pos[1], pos[2]);
         let o = outline(state, held_block);
         (!o.empty).then(|| placed(state, pos, o))
-    })
+    });
+    if NEAREST_26_4 && hit.kind == HitKind::Miss {
+        // The miss at `to` faces back along the ray by 26.4's nearest direction.
+        let face = nearest(from[0] - to[0], from[1] - to[1], from[2] - to[2]);
+        return BlockHit::miss(to, face);
+    }
+    hit
+}
+
+/// `Direction.getApproximateNearest` of this version (26.4 starts the search from negative
+/// infinity, see [`Direction::approximate_nearest_26_4`]).
+#[inline]
+fn nearest(dx: f64, dy: f64, dz: f64) -> Direction {
+    if NEAREST_26_4 {
+        Direction::approximate_nearest_26_4(dx, dy, dz)
+    } else {
+        Direction::approximate_nearest(dx, dy, dz)
+    }
 }
 
 /// The crosshair target with no entity in reach: the block ray from `eye` along `view` to
@@ -141,7 +159,7 @@ pub fn filter(hit: BlockHit, from: [f64; 3], range: f64) -> BlockHit {
     if dx * dx + dy * dy + dz * dz < range * range {
         return hit;
     }
-    let face = Direction::approximate_nearest(l[0] - from[0], l[1] - from[1], l[2] - from[2]);
+    let face = nearest(l[0] - from[0], l[1] - from[1], l[2] - from[2]);
     BlockHit::miss(l, face)
 }
 
@@ -216,7 +234,7 @@ pub fn target(
             return Target::Entity(e);
         }
         let l = e.location;
-        let face = Direction::approximate_nearest(l[0] - eye[0], l[1] - eye[1], l[2] - eye[2]);
+        let face = nearest(l[0] - eye[0], l[1] - eye[1], l[2] - eye[2]);
         return Target::Block(BlockHit::miss(l, face));
     }
     Target::Block(filter(block, eye, block_range))

@@ -19,7 +19,7 @@
 //! neighbour updater) are run for the blocks whose `updateShape` leaves the state as it is;
 //! blocks the model does not cover are reported by `Pistons::take_unmodelled`.
 //!
-//! One module per rule set ([`v26_1`], [`v26_2`], `v26_3`); world changes are returned as `Edits` (apply
+//! One module per rule set ([`v26_1`], [`v26_2`], `v26_3`, `v26_4`); world changes are returned as `Edits` (apply
 //! them in order).
 
 /// A direction id (`Direction.get3DDataValue`): 0 down, 1 up, 2 north, 3 south, 4 west, 5 east.
@@ -239,6 +239,23 @@ pub mod v26_3 {
     #[cfg(test)]
     const GOLDEN: &str = "26.3";
     /// The dump's push reaction (26.3 enum order) in the tables' order.
+    #[cfg(test)]
+    const PISTON_CODES: [u8; 5] = [0, 4, 1, 2, 3];
+    include!("piston_body.rs");
+}
+
+/// 26.4 (the 26.1 piston rules over the 26.4 tables; see [`super::V26_4`]).
+#[cfg(feature = "v26_4")]
+pub mod v26_4 {
+    use super::super::V26_4 as R;
+    use ghast_data::v26_4 as ver;
+    static FACTS: &[u8] = &super::super::piston_facts::FACTS_26_4;
+    static UPDATE: &[u8] = &super::super::piston_facts::UPDATE_26_4;
+    static TAGS: &[u8] = &super::super::piston_facts::TAGS_26_4;
+    static ENTITIES: &[(&str, f32, u8)] = &super::super::piston_facts::ENTITIES_26_4;
+    #[cfg(test)]
+    const GOLDEN: &str = "26.4";
+    /// The dump's push reaction (26.3 enum order, unchanged in 26.4) in the tables' order.
     #[cfg(test)]
     const PISTON_CODES: [u8; 5] = [0, 4, 1, 2, 3];
     include!("piston_body.rs");

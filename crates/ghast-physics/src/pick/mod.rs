@@ -31,7 +31,8 @@
         feature = "v1_16_5",
         feature = "v26_1",
         feature = "v26_2",
-        feature = "v26_3"
+        feature = "v26_3",
+        feature = "v26_4"
     )),
     allow(dead_code, unused_imports)
 )]
@@ -56,7 +57,9 @@ pub mod v26_1 {
     //! miss at the ray's end beyond it) becomes a miss at that point. Verified against the oracle:
     //! `tests/golden/26.1/raytrace.jsonl.gz`.
 
+    use crate::modern::math::{cos, sin};
     use ghast_data::v26_1 as ver;
+    const NEAREST_26_4: bool = false;
     include!("modern_body.rs");
 }
 #[cfg(feature = "v26_2")]
@@ -69,7 +72,9 @@ pub mod v26_2 {
     //! miss at the ray's end beyond it) becomes a miss at that point. Verified against the oracle:
     //! `tests/golden/26.2/raytrace.jsonl.gz`.
 
+    use crate::modern::math::{cos, sin};
     use ghast_data::v26_2 as ver;
+    const NEAREST_26_4: bool = false;
     include!("modern_body.rs");
 }
 #[cfg(feature = "v26_3")]
@@ -82,7 +87,26 @@ pub mod v26_3 {
     //! miss at the ray's end beyond it) becomes a miss at that point. Verified against the oracle:
     //! `tests/golden/26.3/raytrace.jsonl.gz`.
 
+    use crate::modern::math::{cos, sin};
     use ghast_data::v26_3 as ver;
+    const NEAREST_26_4: bool = false;
+    include!("modern_body.rs");
+}
+#[cfg(feature = "v26_4")]
+pub mod v26_4 {
+    //! The 26.4 crosshair block pick (vanilla `LocalPlayer.raycastHitResult`, which `Minecraft.pick`
+    //! stores as the crosshair target), without entities: the 26.3 pick with 26.4's rounded sine
+    //! table index in the look vector and 26.4's nearest direction for a miss's face
+    //! ([`Direction::approximate_nearest_26_4`](super::Direction::approximate_nearest_26_4)).
+    //!
+    //! The block ray runs to `max(block_range, entity_range)` (the `block_interaction_range` and
+    //! `entity_interaction_range` attribute values); a block hit farther than `block_range` (or the
+    //! miss at the ray's end beyond it) becomes a miss at that point. Verified against the oracle:
+    //! `tests/golden/26.4/raytrace.jsonl.gz`.
+
+    use crate::modern::math::{cos_rounded as cos, sin_rounded as sin};
+    use ghast_data::v26_4 as ver;
+    const NEAREST_26_4: bool = true;
     include!("modern_body.rs");
 }
 
@@ -161,6 +185,26 @@ impl Direction {
         let (x, y, z) = (dx as f32, dy as f32, dz as f32);
         let mut result = Direction::North;
         let mut highest = f32::from_bits(1); // Float.MIN_VALUE
+        for d in Direction::ALL {
+            let [nx, ny, nz] = d.normal();
+            let dot = x * nx as f32 + y * ny as f32 + z * nz as f32;
+            if dot > highest {
+                highest = dot;
+                result = d;
+            }
+        }
+        result
+    }
+
+    /// 26.4's `Direction.getApproximateNearest`: the search starts below every dot product
+    /// (`Float.NEGATIVE_INFINITY`), so a vector too short for a positive dot product in `f32`
+    /// (the zero vector) gives `Down` (or `Up` for a positive vertical part) instead of `North`.
+    /// The same as [`Direction::approximate_nearest`] for every other vector.
+    #[must_use]
+    pub fn approximate_nearest_26_4(dx: f64, dy: f64, dz: f64) -> Direction {
+        let (x, y, z) = (dx as f32, dy as f32, dz as f32);
+        let mut result = Direction::North;
+        let mut highest = f32::NEG_INFINITY;
         for d in Direction::ALL {
             let [nx, ny, nz] = d.normal();
             let dot = x * nx as f32 + y * ny as f32 + z * nz as f32;

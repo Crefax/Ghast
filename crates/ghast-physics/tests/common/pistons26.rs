@@ -444,3 +444,12 @@ piston_replay!(
     ghast_data::v26_3,
     [0, 4, 1, 2, 3]
 );
+#[cfg(feature = "v26_4")]
+piston_replay!(
+    replay_26_4,
+    replay_file_26_4,
+    modern::V26_4,
+    ghast_physics::modern::piston::v26_4,
+    ghast_data::v26_4,
+    [0, 4, 1, 2, 3]
+);

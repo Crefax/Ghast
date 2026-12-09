@@ -591,12 +591,47 @@ impl PlayerState {
         }
     }
 
+    /// 26.4 `add_entity_motion` for the player (`handleAddEntityMotion`: `lerpMotion(motion +
+    /// impulse)`, no finite check), with the impulse already decoded from its `LpVec3`. 26.4
+    /// sends an explosion's knockback this way, before the explosion packet (see
+    /// [`Rules::EXPLOSION_MOTION_PACKET`]).
+    pub fn add_entity_motion(&mut self, impulse: [f64; 3]) {
+        let v = self.vel;
+        self.vel = [v[0] + impulse[0], v[1] + impulse[1], v[2] + impulse[2]];
+    }
+
     /// Server position packet with its relative flags (`Relative` bit set: 0 X, 1 Y, 2 Z,
     /// 3 Y_ROT, 4 X_ROT, 5 DELTA_X, 6 DELTA_Y, 7 DELTA_Z, 8 ROTATE_DELTA) and its delta movement.
     /// The client answers with `teleport_confirm` and a position-rotation packet (returned); it
-    /// does not update the last sent position.
+    /// does not update the last sent position. The 26.1 – 26.3 sine table (`ROTATE_DELTA` turns
+    /// the motion with it); [`PlayerState::apply_teleport_in`] picks the rule set's.
     pub fn apply_teleport(
         &mut self,
+        pos: [f64; 3],
+        delta: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        relative: u32,
+    ) -> Packet {
+        self.apply_teleport_with(m::Trig::TRUNCATED, pos, delta, yaw, pitch, relative)
+    }
+
+    /// [`PlayerState::apply_teleport`] with rule set `R`'s `Mth.sin` / `Mth.cos` (26.4 rounds
+    /// the table index).
+    pub fn apply_teleport_in<R: Rules>(
+        &mut self,
+        pos: [f64; 3],
+        delta: [f64; 3],
+        yaw: f32,
+        pitch: f32,
+        relative: u32,
+    ) -> Packet {
+        self.apply_teleport_with(m::Trig::of::<R>(), pos, delta, yaw, pitch, relative)
+    }
+
+    fn apply_teleport_with(
+        &mut self,
+        t: m::Trig,
         pos: [f64; 3],
         delta: [f64; 3],
         yaw: f32,
@@ -616,8 +651,8 @@ impl PlayerState {
         if rel(8) {
             let dy = self.yaw - new_yaw;
             let dx = self.pitch - new_pitch;
-            cur = m::x_rot(cur, f64::from(dx).to_radians() as f32);
-            cur = m::y_rot(cur, f64::from(dy).to_radians() as f32);
+            cur = m::x_rot(t, cur, f64::from(dx).to_radians() as f32);
+            cur = m::y_rot(t, cur, f64::from(dy).to_radians() as f32);
         }
         let d = |c: f64, ch: f64, bit: u32| if rel(bit) { c + ch } else { ch };
         let vel = [
@@ -833,7 +868,7 @@ pub fn tick_in<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), input, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
-    x.tick_rockets(p, |cx, cz| world.is_chunk_loaded(cx, cz));
+    x.tick_rockets::<R>(p, |cx, cz| world.is_chunk_loaded(cx, cz));
 }
 
 /// [`tick_in`] among moving piston blocks: their shapes collide (`shapes`).
@@ -863,7 +898,7 @@ pub(crate) fn tick_among_moving<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Moving<'_>>(p, &mut g, pending, ext, input, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
-    x.tick_rockets(p, |cx, cz| world.is_chunk_loaded(cx, cz));
+    x.tick_rockets::<R>(p, |cx, cz| world.is_chunk_loaded(cx, cz));
 }
 
 /// [`tick_in`] for a tick in which something moves the player after its own tick and before the
@@ -1045,6 +1080,9 @@ pub(super) struct Glide {
     pub(super) air_drag_modifier: f32,
     /// 26.2 `friction_modifier` attribute value, as the float `LivingEntity` reads.
     pub(super) friction_modifier: f32,
+    /// 26.4 `Tracker.touchedWhileMoving` since the last fluid update (bit 0 water, bit 1 lava;
+    /// see [`Rules::FALL_IN_BLOCK_EFFECTS`]).
+    pub(super) touched: u8,
 }
 
 impl Default for Glide {
@@ -1060,6 +1098,7 @@ impl Default for Glide {
             bounciness: 0.0,
             air_drag_modifier: 1.0,
             friction_modifier: 1.0,
+            touched: 0,
         }
     }
 }
@@ -1192,9 +1231,9 @@ pub fn riptide<R: Rules, W: BlockView<State = R::State>>(
 ) {
     let d = DEG_TO_RAD;
     let (yaw, pitch) = (p.yaw, p.pitch);
-    let mut xd = -m::sin(f64::from(yaw * d)) * m::cos(f64::from(pitch * d));
-    let mut yd = -m::sin(f64::from(pitch * d));
-    let mut zd = m::cos(f64::from(yaw * d)) * m::cos(f64::from(pitch * d));
+    let mut xd = -R::sin(f64::from(yaw * d)) * R::cos(f64::from(pitch * d));
+    let mut yd = -R::sin(f64::from(pitch * d));
+    let mut zd = R::cos(f64::from(yaw * d)) * R::cos(f64::from(pitch * d));
     let dist = sqrt_f(xd * xd + yd * yd + zd * zd);
     xd *= strength / dist;
     yd *= strength / dist;
@@ -1359,6 +1398,10 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         let p = &mut *self.p;
         p.was_in_powder_snow = p.in_powder_snow;
         p.in_powder_snow = false;
+        if R::FLUID_TRACKERS {
+            // 26.4: `isInLava` has no `firstTick` guard (the only reader of the flag here).
+            p.first_tick = false;
+        }
         self.update_fluid_interaction();
         // updateSwimming (Player: flying -> false)
         let riding = self.riding();
@@ -1372,10 +1415,16 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
                 self.w
                     .fluid(floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2])),
             );
-            p.swimming = p.sprinting && p.is_underwater() && fluid_here == 1;
+            // 26.4: `isEyeInFluid(#swimmable)` of this tick's sweep.
+            let eyes = if R::EYE_IN_FLUID_NOW {
+                p.eye_in_water
+            } else {
+                p.is_underwater()
+            };
+            p.swimming = p.sprinting && eyes && fluid_here == 1;
         }
         let p = &mut *self.p;
-        if p.in_lava() {
+        if !R::FLUID_TRACKERS && p.in_lava() {
             p.fall_distance *= 0.5;
         }
         p.first_tick = false;
@@ -1394,16 +1443,36 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
                 .fluid_interaction(&p.bb, block_xz, p.eye_y(), !pushed)
         };
         let p = &mut *self.p;
+        // 26.4: a tracker of the last update outlives this one while it had a height or the eyes
+        // in it (`Tracker.reset`); the movement's fluid visits start over.
+        let kept = R::FLUID_TRACKERS
+            && (p.water_height != 0.0 || p.eye_in_water || p.lava_height != 0.0 || p.eye_in_lava);
+        if R::FLUID_TRACKERS {
+            self.x.touched = 0;
+        }
         p.water_height = fi.water.height;
         p.lava_height = fi.lava.height;
         p.eye_in_water = fi.water.eyes_inside;
         p.eye_in_lava = fi.lava.eyes_inside;
         let in_water = fi.water.height > 0.0;
-        if in_water {
+        if in_water && !R::FLUID_TRACKERS {
             p.fall_distance = 0.0;
         }
         p.touching_water = in_water;
-        if pushed {
+        if pushed && R::FLUID_TRACKERS {
+            let lava_scale = if p.level.fast_lava {
+                0.007
+            } else {
+                0.002_333_333_333_333_333_5
+            };
+            let player = !(E::VEHICLE || E::MOUNT);
+            if let Some(i) = fi.summed_impulse(V3::of(p.vel), lava_scale, player, kept) {
+                let v = V3::of(p.vel).add(i);
+                if v.is_finite() {
+                    p.vel = v.arr();
+                }
+            }
+        } else if pushed {
             let water = if E::VEHICLE || E::MOUNT {
                 fi.water.current_impulse_entity(V3::of(p.vel), 0.014)
             } else {
@@ -1682,12 +1751,18 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         let p = &self.p;
         let slow_using = self.using_item && !p.use_effects.can_sprint;
         let moving_slowly = p.crouching || self.visually_crawling();
+        // 26.4: `isEyeInFluid(#swimmable)` of this tick's sweep (26.3: `isUnderWater()`).
+        let eyes = if R::EYE_IN_FLUID_NOW {
+            p.eye_in_water
+        } else {
+            p.is_underwater()
+        };
         !p.sprinting
             && p.input.has_forward_impulse()
             && self.sprinting_possible(p.abilities.flying)
             && !slow_using
-            && (!(E::ON && self.x.fall_flying) || p.is_underwater())
-            && (!moving_slowly || p.is_underwater())
+            && (!(E::ON && self.x.fall_flying) || eyes)
+            && (!moving_slowly || eyes)
     }
 
     fn should_stop_run_sprinting(&self) -> bool {
@@ -1777,7 +1852,22 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         p.zza = mv_in[1];
         p.jumping = p.input.keys.jump;
         // jump
-        if p.jumping && !p.abilities.flying {
+        if p.jumping && !p.abilities.flying && R::LIQUID_JUMP_ANY {
+            // 26.4: getFluidsToJumpIn(onGround ? threshold : 0).
+            let thr = if !p.on_ground || p.dims.eye_height < 0.4 {
+                0.0
+            } else {
+                0.4
+            };
+            if p.water_height > thr || p.lava_height > thr {
+                // addDeltaMovement(0, 0.04F, 0): a signed zero becomes +0.0.
+                let v = p.vel;
+                p.vel = [v[0] + 0.0, v[1] + f64::from(0.04f32), v[2] + 0.0];
+            } else if p.on_ground && p.no_jump_delay == 0 {
+                self.jump_from_ground();
+                self.p.no_jump_delay = 10;
+            }
+        } else if p.jumping && !p.abilities.flying {
             let h = if p.in_lava() {
                 p.lava_height
             } else {
@@ -1868,9 +1958,9 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         if p.sprinting {
             let a = p.yaw * DEG_TO_RAD;
             let add = V3::new(
-                f64::from(-m::sin(f64::from(a))) * 0.2,
+                f64::from(-R::sin(f64::from(a))) * 0.2,
                 0.0,
-                f64::from(m::cos(f64::from(a))) * 0.2,
+                f64::from(R::cos(f64::from(a))) * 0.2,
             );
             let v = V3::of(p.vel).add(add);
             if v.is_finite() {
@@ -1945,7 +2035,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             return;
         }
         if self.p.is_swimming() {
-            let look_y = f64::from(-m::sin(f64::from(self.p.pitch * DEG_TO_RAD)));
+            let look_y = f64::from(-R::sin(f64::from(self.p.pitch * DEG_TO_RAD)));
             let k = if look_y < -0.2 { 0.085 } else { 0.06 };
             let p = &self.p;
             let above = kind(self.w.fluid(
@@ -2034,7 +2124,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             self.x.fall_flying = false;
         } else {
             let g = self.gravity();
-            let v = ext::glide(self.vel(), self.p.yaw, self.p.pitch, g);
+            let v = ext::glide::<R>(self.vel(), self.p.yaw, self.p.pitch, g);
             self.set_vel(v);
             let v = self.vel();
             self.move_self(v);
@@ -2113,6 +2203,10 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     }
 
     fn jump_out_of_fluid(&mut self, old_y: f64) {
+        // 26.4: only while jumping, swimming or steered (a mount the player controls).
+        if R::JUMP_OUT_GATED && !(E::MOUNT || self.p.jumping || self.p.is_swimming()) {
+            return;
+        }
         let v = self.vel();
         if !self.p.horizontal_collision {
             return;
@@ -2221,7 +2315,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         }
         let v = if len > 1.0 { input.normalize() } else { input }.scale(f64::from(speed));
         let r = f64::from(self.p.yaw * DEG_TO_RAD);
-        let (s, c) = (f64::from(m::sin(r)), f64::from(m::cos(r)));
+        let (s, c) = (f64::from(R::sin(r)), f64::from(R::cos(r)));
         let add = V3::new(v.x * c - v.z * s, v.y, v.z * c + v.x * s);
         let nv = self.vel().add(add);
         self.set_vel(nv);
@@ -2366,7 +2460,11 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         );
         let len = movement.length_sqr();
         if len > 1.0e-7 || delta.length_sqr() - len < 1.0e-7 {
-            if self.p.fall_distance != 0.0 && len >= 1.0 && self.fall_reset_raycast(movement) {
+            if !R::FALL_IN_BLOCK_EFFECTS
+                && self.p.fall_distance != 0.0
+                && len >= 1.0
+                && self.fall_reset_raycast(movement)
+            {
                 self.p.fall_distance = 0.0;
             }
             let from = self.pos();
@@ -2392,7 +2490,9 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             && self.minor_collision(movement);
         let effect_pos = self.on_pos(0.2);
         let effect = self.w.state(effect_pos[0], effect_pos[1], effect_pos[2]);
-        if E::VEHICLE {
+        if R::FALL_IN_BLOCK_EFFECTS {
+            // 26.4: the fall is updated by `applyEffectsFromBlocks` (`update_fall`).
+        } else if E::VEHICLE {
             self.boat_fall(movement.y);
         } else if E::MOUNT && self.w.ext.mount().no_fall_check {
             // HappyGhast.checkFallDamage: nothing.
@@ -2546,7 +2646,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
     fn minor_collision(&self, mvm: V3) -> bool {
         let p = &self.p;
         let r = f64::from(p.yaw * DEG_TO_RAD);
-        let (s, c) = (f64::from(m::sin(r)), f64::from(m::cos(r)));
+        let (s, c) = (f64::from(R::sin(r)), f64::from(R::cos(r)));
         let gx = f64::from(p.xxa) * c - f64::from(p.zza) * s;
         let gz = f64::from(p.zza) * c + f64::from(p.xxa) * s;
         let a = gx * gx + gz * gz;
@@ -2771,10 +2871,28 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             }
         }
         visited.clear();
+        if R::FALL_IN_BLOCK_EFFECTS {
+            // `applyEffectsFromBlocks(from, to)` accumulates.
+            self.update_fall(fall_drop(list));
+        }
     }
 
-    /// `applyEffectsFromBlocks()`: step-on effects, then the inside-block sweep.
+    /// `applyEffectsFromBlocks()`: step-on effects, then the inside-block sweep (26.4: then the
+    /// fall update, [`Ctx::update_fall`]).
+    #[inline(always)]
     pub(super) fn apply_effects_from_blocks(&mut self) {
+        self.apply_effects_from_blocks_with(true);
+    }
+
+    /// 26.4 `applyEffectsFromBlocks(oldPosition -> position, false)`: a boat's second sweep, or
+    /// one of an entity this client does not simulate (no fall update); before 26.4 the same as
+    /// [`Ctx::apply_effects_from_blocks`].
+    #[inline(always)]
+    pub(super) fn apply_effects_from_blocks_no_fall(&mut self) {
+        self.apply_effects_from_blocks_with(false);
+    }
+
+    fn apply_effects_from_blocks_with(&mut self, fall: bool) {
         let mut list = [None; 5];
         let mut n = 0;
         for mvt in self.moves.iter().flatten() {
@@ -2837,6 +2955,43 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             }
         }
         visited.clear();
+        if R::FALL_IN_BLOCK_EFFECTS && fall {
+            self.update_fall(fall_drop(&list[..n]));
+        }
+    }
+
+    /// 26.4 `Entity.updateFallDistanceAndCheckFallDamage` and the client's `checkFallDamage`
+    /// (see [`Rules::FALL_IN_BLOCK_EFFECTS`]): the drop `y` (the vertical part of the swept
+    /// movements) grows the fall distance, the liquids scale it
+    /// (`EntityFluidInteraction.getFallDistanceMultiplier`), the ground ends it.
+    fn update_fall(&mut self, y: f64) {
+        let p = &mut *self.p;
+        if y < 0.0 {
+            p.fall_distance -= y;
+        }
+        // Water (0) touched during the movements or around: 0; lava (0.5) around: 0.5.
+        let multiplier: f32 = if self.x.touched & 1 != 0 || p.water_height > 0.0 {
+            0.0
+        } else if p.lava_height > 0.0 {
+            0.5
+        } else {
+            1.0
+        };
+        p.fall_distance *= f64::from(multiplier);
+        if E::VEHICLE {
+            // AbstractBoat.checkFallDamage (the boat is no passenger).
+            self.x.last_yd = p.vel[1];
+            if p.on_ground {
+                p.fall_distance = 0.0;
+            }
+        } else if E::MOUNT && self.w.ext.mount().no_fall_check {
+            // HappyGhast.checkFallDamage: nothing.
+        } else if E::MOUNT && self.w.ext.mount().lava_walker && p.in_lava() {
+            // Strider.checkFallDamage: no fall distance in lava.
+            p.fall_distance = 0.0;
+        } else if p.on_ground {
+            p.fall_distance = 0.0;
+        }
     }
 
     /// One `checkInsideBlocks(from, to, collector, visited, maxIterations)`; returns
@@ -2867,6 +3022,51 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
                 || k == BlockKind::PowderSnow as u8
                 || k == BlockKind::HoneyBlock as u8
                 || k == BlockKind::BubbleColumn as u8;
+            if R::FALL_IN_BLOCK_EFFECTS {
+                // 26.4: liquids are visited too (`visitedFluidDuringMovement`), and a
+                // `#fall_damage_resetting` block resets the fall where the feet path passes
+                // through it (`onInsideBlock`). Every non-air block but powder snow is "inside",
+                // so a block is acted on at its first meeting only.
+                let fluid = ph.fluid();
+                let resets = R::block_flags(s) & bf::FALL_DAMAGE_RESETTING != 0;
+                // A liquid already touched changes nothing more (a cell holding only it is a
+                // no-op at any meeting, so it need not be marked visited either).
+                if !effect_kind
+                    && !resets
+                    && (kind(fluid) == 0 || self.x.touched & kind(fluid) != 0)
+                {
+                    return true;
+                }
+                let inside_block =
+                    k != BlockKind::PowderSnow as u8 || self.inside_powder_snow(pos, s, from, to);
+                let inside_fluid =
+                    kind(fluid) != 0 && self.collided_with_fluid(pos, fluid, from, to);
+                if !(inside_block || inside_fluid) || !visited.add(pos) {
+                    return true;
+                }
+                if inside_block {
+                    if effect_kind {
+                        let precise = far
+                            || intersects(
+                                &at_target,
+                                f64::from(pos[0]),
+                                f64::from(pos[1]),
+                                f64::from(pos[2]),
+                                f64::from(pos[0]) + 1.0,
+                                f64::from(pos[1]) + 1.0,
+                                f64::from(pos[2]) + 1.0,
+                            );
+                        self.entity_inside(pos, s, precise);
+                    }
+                    if resets && m::cube_clip(pos, from, to) {
+                        self.p.fall_distance = 0.0;
+                    }
+                }
+                if inside_fluid {
+                    self.x.touched |= kind(fluid);
+                }
+                return true;
+            }
             if !effect_kind
                 || (k == BlockKind::PowderSnow as u8 && !self.inside_powder_snow(pos, s, from, to))
                 || !visited.add(pos)
@@ -2887,6 +3087,17 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             true
         });
         last_iter + 1
+    }
+
+    /// 26.4 `Entity.collidedWithFluid`: the box at `from` swept to `to` meets the liquid's box
+    /// (`FluidState.getAABB`: the cell up to the liquid's height).
+    fn collided_with_fluid(&self, pos: [i32; 3], fluid: u8, from: V3, to: V3) -> bool {
+        let h = self.w.fluid_height(pos[0], pos[1], pos[2], fluid);
+        let (x, y, z) = (f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2]));
+        let cell = bx(x, y, z, x + 1.0, y + f64::from(h), z + 1.0);
+        let d = self.p.dims;
+        let at_from = make_box(d.width, d.height, from.x, from.y, from.z);
+        m::collided_along(&at_from, to.sub(from), [cell].into_iter())
     }
 
     /// `getEntityInsideCollisionShape` of powder snow (its collision shape, or the full block when
@@ -3040,7 +3251,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             let ix = speed * mvv[0];
             let iz = speed * mvv[1];
             let r = f64::from(p.yaw * DEG_TO_RAD);
-            let (s, c) = (m::sin(r), m::cos(r));
+            let (s, c) = (R::sin(r), R::cos(r));
             diff = V3::new(
                 f64::from(ix * c - iz * s),
                 diff.y,
@@ -3053,7 +3264,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         }
         let inv = 1.0 / sqrt_f(dsq);
         let dir = diff.scale(f64::from(inv));
-        let facing = direction_from_rotation(p.pitch, p.yaw);
+        let facing = direction_from_rotation::<R>(p.pitch, p.yaw);
         let dot = (facing.x * dir.x + facing.z * dir.z) as f32;
         if dot < -0.15 {
             return;
@@ -3327,13 +3538,22 @@ fn sign_f(v: f64) -> f64 {
     }
 }
 
+/// 26.4 `applyEffectsFromBlocks`: the vertical part of the swept movements, summed in order.
+fn fall_drop(list: &[Option<Movement>]) -> f64 {
+    let mut y = 0.0;
+    for m in list.iter().flatten() {
+        y += m.to.y - m.from.y;
+    }
+    y
+}
+
 /// `Vec3.directionFromRotation(xRot, yRot)` (`getForward`).
-fn direction_from_rotation(x_rot: f32, y_rot: f32) -> V3 {
+fn direction_from_rotation<R: Rules>(x_rot: f32, y_rot: f32) -> V3 {
     let pi = std::f32::consts::PI;
-    let yc = m::cos(f64::from(-y_rot * DEG_TO_RAD - pi));
-    let ys = m::sin(f64::from(-y_rot * DEG_TO_RAD - pi));
-    let xc = -m::cos(f64::from(-x_rot * DEG_TO_RAD));
-    let xs = m::sin(f64::from(-x_rot * DEG_TO_RAD));
+    let yc = R::cos(f64::from(-y_rot * DEG_TO_RAD - pi));
+    let ys = R::sin(f64::from(-y_rot * DEG_TO_RAD - pi));
+    let xc = -R::cos(f64::from(-x_rot * DEG_TO_RAD));
+    let xs = R::sin(f64::from(-x_rot * DEG_TO_RAD));
     V3::new(f64::from(ys * xc), f64::from(xs), f64::from(yc * xc))
 }
 

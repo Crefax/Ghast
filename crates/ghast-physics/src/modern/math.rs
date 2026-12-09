@@ -29,6 +29,67 @@ pub fn cos(v: f64) -> f32 {
     crate::math::sin_table()[((v * SIN_SCALE + 16384.0) as i64 & 0xFFFF) as usize]
 }
 
+/// A rule set's `Mth.sin` / `Mth.cos` as values, for the few helpers that are not generic over
+/// the rules (a public non-generic entry point picks [`Trig::TRUNCATED`]).
+#[derive(Clone, Copy)]
+pub(crate) struct Trig {
+    /// `Mth.sin(double)`.
+    pub(crate) sin: fn(f64) -> f32,
+    /// `Mth.cos(double)`.
+    pub(crate) cos: fn(f64) -> f32,
+}
+
+impl Trig {
+    /// The 26.1 – 26.3 lookups ([`sin`], [`cos`]).
+    pub(crate) const TRUNCATED: Trig = Trig { sin, cos };
+
+    /// The lookups of rule set `R`.
+    #[inline(always)]
+    pub(crate) fn of<R: super::Rules>() -> Trig {
+        Trig {
+            sin: R::sin,
+            cos: R::cos,
+        }
+    }
+}
+
+/// 26.4's sine table: the shared one with the four quarter points forced to `0, 1, 0, -1`
+/// (only entry `32768` differs: `(float) Math.sin(PI)` is not zero). Its own table, so a 26.4
+/// client never touches the older one and the older versions' lookups stay as they were.
+#[cfg(feature = "v26_4")]
+static SIN_TABLE_26_4: std::sync::LazyLock<Box<[f32; 65536]>> = std::sync::LazyLock::new(|| {
+    // Built on the heap (a 256 KiB array value would pass through the stack).
+    let mut t = crate::math::sin_table().to_vec();
+    t[0] = 0.0;
+    t[16384] = 1.0;
+    t[32768] = 0.0;
+    t[49152] = -1.0;
+    t.into_boxed_slice().try_into().expect("65536 entries")
+});
+
+/// 26.4's `Mth.sin(double)`: the index is rounded (`(long) (|v| * scale + 0.5)`), and the sine is
+/// odd (a negative angle reads the table at `-v` and negates).
+#[cfg(feature = "v26_4")]
+#[inline]
+#[must_use]
+pub fn sin_rounded(v: f64) -> f32 {
+    if v >= 0.0 {
+        SIN_TABLE_26_4[((v * SIN_SCALE + 0.5) as i64 & 0xFFFF) as usize]
+    } else {
+        -SIN_TABLE_26_4[((-v * SIN_SCALE + 0.5) as i64 & 0xFFFF) as usize]
+    }
+}
+
+/// 26.4's `Mth.cos(double)`: the rounded index a quarter turn on, and the cosine is even (a
+/// negative angle reads the table at `-v`).
+#[cfg(feature = "v26_4")]
+#[inline]
+#[must_use]
+pub fn cos_rounded(v: f64) -> f32 {
+    let a = if v >= 0.0 { v } else { -v };
+    SIN_TABLE_26_4[((a * SIN_SCALE + 16384.0 + 0.5) as i64 & 0xFFFF) as usize]
+}
+
 /// `(float) (Math.PI / 180.0)`.
 pub const DEG_TO_RAD: f32 = (std::f64::consts::PI / 180.0) as f32;
 
@@ -440,17 +501,30 @@ pub fn collided_along(b: &Aabb, vector: V3, boxes: impl Iterator<Item = Aabb>) -
     false
 }
 
-/// `Vec3.xRot(radians)` (float sine/cosine).
-pub fn x_rot(v: V3, radians: f32) -> V3 {
-    let c = f64::from(cos(f64::from(radians)));
-    let s = f64::from(sin(f64::from(radians)));
+/// `Shapes.block().clip(from, to, pos) != null`: the point a thousandth along the path is in
+/// the cell at `pos`, or the path meets the cell's box.
+pub(crate) fn cube_clip(pos: [i32; 3], from: V3, to: V3) -> bool {
+    let diff = to.sub(from);
+    if diff.length_sqr() < 1.0e-7 {
+        return false;
+    }
+    let (x, y, z) = (f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2]));
+    let cell = Aabb::new(x, y, z, x + 1.0, y + 1.0, z + 1.0);
+    let tp = from.add(diff.scale(0.001));
+    contains(&cell, tp) || clip_box(&cell, from, to).is_some()
+}
+
+/// `Vec3.xRot(radians)` (float sine/cosine of the rule set's table, `t`).
+pub(crate) fn x_rot(t: Trig, v: V3, radians: f32) -> V3 {
+    let c = f64::from((t.cos)(f64::from(radians)));
+    let s = f64::from((t.sin)(f64::from(radians)));
     V3::new(v.x, v.y * c + v.z * s, v.z * c - v.y * s)
 }
 
 /// `Vec3.yRot(radians)`.
-pub fn y_rot(v: V3, radians: f32) -> V3 {
-    let c = f64::from(cos(f64::from(radians)));
-    let s = f64::from(sin(f64::from(radians)));
+pub(crate) fn y_rot(t: Trig, v: V3, radians: f32) -> V3 {
+    let c = f64::from((t.cos)(f64::from(radians)));
+    let s = f64::from((t.sin)(f64::from(radians)));
     V3::new(v.x * c + v.z * s, v.y, v.z * c - v.x * s)
 }
 
@@ -522,6 +596,26 @@ mod tests {
             h = (h ^ (v.to_bits() as i32 as i64 as u64)).wrapping_mul(1_099_511_628_211);
         }
         assert_eq!(h, 0x3174_5480_87cb_fee1);
+    }
+
+    /// 26.4: only the forced entry `32768` differs from the shared table; the lookups are odd /
+    /// even and round to the nearest entry.
+    #[cfg(feature = "v26_4")]
+    #[test]
+    fn rounded_trig_26_4() {
+        let old = crate::math::sin_table();
+        let diff: Vec<usize> = (0..65536)
+            .filter(|&i| SIN_TABLE_26_4[i].to_bits() != old[i].to_bits())
+            .collect();
+        assert_eq!(diff, [32768]);
+        assert_eq!(sin_rounded(std::f64::consts::PI), 0.0);
+        assert_eq!(sin_rounded(-0.3), -sin_rounded(0.3));
+        assert_eq!(cos_rounded(-0.3), cos_rounded(0.3));
+        // An index of 0.6 rounds up (the old lookup truncates to 0).
+        let a = 0.6 / SIN_SCALE;
+        assert_eq!(sin_rounded(a), old[1]);
+        assert_eq!(sin(a), 0.0);
+        assert_eq!(cos_rounded(std::f64::consts::FRAC_PI_2), 0.0);
     }
 
     #[test]

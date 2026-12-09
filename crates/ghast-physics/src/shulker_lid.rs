@@ -120,7 +120,8 @@ impl Anim {
         feature = "v1_16_5",
         feature = "v26_1",
         feature = "v26_2",
-        feature = "v26_3"
+        feature = "v26_3",
+        feature = "v26_4"
     ))]
     #[inline]
     pub(crate) fn suffocates(&self) -> bool {
@@ -262,7 +263,12 @@ pub(crate) fn push_move(b: &Aabb, facing: Facing, e: &Aabb) -> [f64; 3] {
 impl Anim {
     /// 26.x `ShulkerBoxBlockEntity.updateAnimation`. `true`: the lid opened this tick and moves
     /// what is in its way (`moveCollidedEntities` with the previous and the new progress).
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) fn tick_modern(&mut self) -> bool {
         self.last = self.progress;
         match self.stage {
@@ -291,7 +297,12 @@ impl Anim {
 /// `Shulker.getProgressDeltaAabb(size, direction, from, to, at)`: the `size` cube on its bottom
 /// centre `at`, grown towards `facing` by `max(from, to) * size` and cut back from the other side
 /// by `(1 + min(from, to)) * size` (the boundaries computed in vanilla's order).
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub(crate) fn progress_delta_box(
     size: f32,
     facing: Facing,
@@ -338,14 +349,24 @@ pub(crate) fn progress_delta_box(
 
 /// 26.x `ShulkerBoxBlockEntity.getBoundingBox(state)` in block space: the box its block collides
 /// as (`f` is `getProgress(1)`, [`Anim::shape_progress`]).
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub(crate) fn lid_box(f: f32, facing: Facing) -> Aabb {
     progress_delta_box(1.0, facing, -1.0, 0.5 * f, [0.5, 0.0, 0.5])
 }
 
 /// 26.x `moveCollidedEntities` of the box at `pos` stepping from `from` to `to`: the area it
 /// sweeps and the move it gives each entity in it (the area's size along the facing plus 0.01).
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub(crate) fn lid_push(facing: Facing, from: f32, to: f32, pos: [i32; 3]) -> (Aabb, [f64; 3]) {
     let at = [
         f64::from(pos[0]) + 0.5,
@@ -368,7 +389,12 @@ mod tests {
 
     /// 26.x: ten opening steps, each pushing (the last with the progress already at 1), ten
     /// closing steps without a push.
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     #[test]
     fn modern_open_and_close_steps() {
         let mut a = Anim::CLOSED;

@@ -46,6 +46,16 @@ impl Row for modern::V26_3 {
     }
 }
 
+#[cfg(feature = "v26_4")]
+impl Row for modern::V26_4 {
+    fn empty_world() -> ModernMemoryWorld<Self::State> {
+        modern::memory_world_26_4()
+    }
+    fn state_name(raw: u16) -> Option<String> {
+        ghast_data::v26_4::BlockState::from_id(raw).map(|s| s.to_string())
+    }
+}
+
 /// The case's world: fills of the row's global state ids inside the loaded chunk rectangles.
 pub fn world_of<R: Row>(header: &Value) -> ModernMemoryWorld<R::State> {
     let mut w = R::empty_world();
@@ -110,9 +120,10 @@ fn effects_of(list: &Value) -> Effects {
             (27, _) => e.slow_falling = true,
             (29, _) => e.dolphins_grace = true,
             (36, _) => e.weaving = true,
-            // Effects that do not change the client's movement.
+            // Effects that do not change the client's movement (40: 26.4's freezing, which slows
+            // through the server's `powder_snow` speed modifier).
             (
-                0 | 1 | 2 | 3 | 4 | 5 | 6 | 8..=13 | 15..=23 | 25 | 26 | 28 | 30..=35 | 37..=39,
+                0 | 1 | 2 | 3 | 4 | 5 | 6 | 8..=13 | 15..=23 | 25 | 26 | 28 | 30..=35 | 37..=40,
                 _,
             ) => {}
             (id, _) => panic!("effect {id} not modelled"),
@@ -899,12 +910,17 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                         // handleExplosion: the knockback (plain doubles) added to the delta movement,
                         // as ghast-client's sim applies it.
                         let k = f3(&e["knockback"]);
-                        p.apply_velocity([p.vel[0] + k[0], p.vel[1] + k[1], p.vel[2] + k[2]]);
+                        if R::EXPLOSION_MOTION_PACKET {
+                            // 26.4: an `add_entity_motion` packet (LpVec3) before the explosion.
+                            p.add_entity_motion(lpvec3(k));
+                        } else {
+                            p.apply_velocity([p.vel[0] + k[0], p.vel[1] + k[1], p.vel[2] + k[2]]);
+                        }
                     }
                     "teleport" => {
                         let flags = e.get("flags").and_then(Value::as_u64).unwrap_or(0) as u32;
                         let delta = e.get("delta").map_or([0.0; 3], f3);
-                        let reply = p.apply_teleport(
+                        let reply = p.apply_teleport_in::<R>(
                             f3(&e["pos"]),
                             delta,
                             f32_of(&e["yaw"]),
@@ -1105,7 +1121,7 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                     }
                     "boost" => {
                         if let Some((_, mt)) = mounts.get_mut(&e["id"].as_i64().unwrap()) {
-                            mt.set_boost_time(i(&e["total"]));
+                            mt.set_boost_time_in::<R>(i(&e["total"]));
                         }
                     }
                     "entity_move" => {
@@ -1120,7 +1136,7 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                             if d > 4096.0 {
                                 mt.server_snap(to, f32_of(&e["yaw"]), 0.0);
                                 if mounted == Some(id) {
-                                    mt.position_passenger(&mut p);
+                                    mt.position_passenger_in::<R>(&mut p);
                                 }
                             }
                         }
@@ -1131,7 +1147,7 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                             let d: f64 = (0..3).map(|k| (to[k] - bt.pos()[k]).powi(2)).sum();
                             if d > 4096.0 {
                                 bt.server_snap(to, f32_of(&e["yaw"]), 0.0);
-                                bt.position_passenger(&mut p);
+                                bt.position_passenger_in::<R>(&mut p);
                             }
                         }
                     }
@@ -1214,6 +1230,11 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                         {
                             bt.bubble_column_event(ev == 71);
                         }
+                    }
+                    // A block the server changed (26.4 brittle ice breaking under the player).
+                    "block_change" => {
+                        let pos: Vec<i32> = e["pos"].as_array().unwrap().iter().map(i).collect();
+                        world.set_raw(pos[0], pos[1], pos[2], i(&e["raw"]) as u16);
                     }
                     "border_center" => border.set_center(f64_of(&e["x"]), f64_of(&e["z"])),
                     "border_size" => border.set_size(f64_of(&e["size"])),

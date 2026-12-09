@@ -50,28 +50,37 @@ fn suffocating_id() -> ModifierId {
 
 impl SteerState {
     /// `ItemBasedSteering.onSynced`: the server's boost time arrived.
-    pub(super) fn boost(&mut self, total: i32) {
+    /// `needs_total` (26.4, [`Rules::BOOST_NEEDS_TOTAL`]): a boost time of 0 (the server's end
+    /// of a boost) stops the boost instead.
+    pub(super) fn boost(&mut self, total: i32, needs_total: bool) {
         self.boost_total = total;
-        self.boosting = true;
-        self.boost_time = 0;
+        if needs_total && total <= 0 {
+            self.boosting = false;
+        } else {
+            self.boosting = true;
+            self.boost_time = 0;
+        }
     }
 
-    /// `tickBoost`.
-    fn tick_boost(&mut self) {
+    /// `tickBoost` (26.4: the end of a boost also zeroes the boost-time entity data).
+    fn tick_boost<R: Rules>(&mut self) {
         if self.boosting {
             let t = self.boost_time;
             self.boost_time += 1;
             if t > self.boost_total {
                 self.boosting = false;
+                if R::BOOST_NEEDS_TOTAL {
+                    self.boost_total = 0;
+                }
             }
         }
     }
 
     /// `boostFactor`.
-    fn boost_factor(&self) -> f32 {
+    fn boost_factor<R: Rules>(&self) -> f32 {
         if self.boosting {
             let a = self.boost_time as f32 / self.boost_total as f32 * core::f32::consts::PI;
-            1.0 + 1.15 * super::super::math::sin(f64::from(a))
+            1.0 + 1.15 * R::sin(f64::from(a))
         } else {
             1.0
         }
@@ -124,14 +133,14 @@ pub(super) fn travel_ridden<R: Rules, W: BlockView<State = R::State>>(
     let input = V3::new(0.0, 0.0, 1.0);
     t.p.yaw = rider.yaw % 360.0;
     t.p.pitch = ((rider.pitch * 0.5) % 360.0 % 360.0).clamp(-90.0, 90.0);
-    st.tick_boost();
+    st.tick_boost::<R>();
     let attr = t.p.attributes.movement_speed.value();
     let speed = match kind {
         MountKind::Strider => {
             let f = if st.suffocating { 0.35f32 } else { 0.55f32 };
-            (attr * f64::from(f) * f64::from(st.boost_factor())) as f32
+            (attr * f64::from(f) * f64::from(st.boost_factor::<R>())) as f32
         }
-        _ => (attr * 0.225 * f64::from(st.boost_factor())) as f32,
+        _ => (attr * 0.225 * f64::from(st.boost_factor::<R>())) as f32,
     };
     // `travel` reads `getSpeed()`: the movement speed for this travel is the ridden speed.
     let saved = t.p.attributes.movement_speed;
@@ -174,9 +183,9 @@ pub(super) fn float_strider<R: Rules, W: BlockView<State = R::State>>(
 }
 
 /// The strider's passenger attachment on the client: up and down with its walk animation.
-pub(super) fn strider_seat_offset(st: &SteerState) -> f64 {
+pub(super) fn strider_seat_offset(st: &SteerState, t: super::super::math::Trig) -> f64 {
     let speed = st.walk_speed.min(0.25);
-    let offset = 0.12f32 * super::super::math::cos(f64::from(st.walk_pos * 1.5)) * 2.0 * speed;
+    let offset = 0.12f32 * (t.cos)(f64::from(st.walk_pos * 1.5)) * 2.0 * speed;
     f64::from(offset * 1.0)
 }
 

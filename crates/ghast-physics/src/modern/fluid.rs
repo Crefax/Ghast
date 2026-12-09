@@ -32,6 +32,8 @@ pub(crate) fn own_height(f: u8) -> f32 {
 pub(crate) struct Tracker {
     pub height: f64,
     pub eyes_inside: bool,
+    /// The sweep met this fluid (its tracker exists after the update, even at height 0).
+    pub found: bool,
     current: V3,
     count: u32,
 }
@@ -58,6 +60,22 @@ impl Tracker {
         Some(imp)
     }
 
+    /// 26.4 `CurrentAccumulator.getImpulse`: the averaged (a player) or normalized (any other
+    /// entity) current times the fluid's flow scale, zero without a current. The minimum push is
+    /// applied once to the sum over the fluids ([`Interaction::summed_impulse`]).
+    #[inline]
+    fn impulse_26_4(&self, scale: f64, player: bool) -> V3 {
+        if self.count == 0 || self.current.length_sqr() < f64::from(1.0e-5f32) {
+            return V3::ZERO;
+        }
+        let i = if player {
+            self.current.scale(1.0 / f64::from(self.count))
+        } else {
+            self.current.normalize()
+        };
+        i.scale(scale)
+    }
+
     /// [`Tracker::current_impulse`] for an entity that is not a player: the current is normalized
     /// instead of averaged.
     pub(crate) fn current_impulse_entity(&self, vel: V3, scale: f64) -> Option<V3> {
@@ -66,6 +84,37 @@ impl Tracker {
         }
         let mut imp = self.current.normalize().scale(scale);
         if vel.x.abs() < 0.003 && vel.z.abs() < 0.003 && imp.length() < 0.004_500_000_000_000_000_5
+        {
+            imp = imp.normalize().scale(0.004_500_000_000_000_000_5);
+        }
+        Some(imp)
+    }
+}
+
+impl Interaction {
+    /// 26.4 `EntityFluidInteraction.applyCurrentsTo`: the impulses of the fluids summed (from
+    /// `Vec3.ZERO`, so a signed zero becomes `+0.0`), then one minimum push on the sum: when the
+    /// horizontal motion after it would stay below `0.003` and the impulse is between `1e-5F`
+    /// and `0.0045`, it is scaled to `0.0045`. `None` when no fluid tracker exists (`kept`: a
+    /// tracker of the last update survived this one), so the motion is left untouched.
+    pub(crate) fn summed_impulse(
+        &self,
+        vel: V3,
+        lava_scale: f64,
+        player: bool,
+        kept: bool,
+    ) -> Option<V3> {
+        if !(kept || self.water.found || self.lava.found) {
+            return None;
+        }
+        let w = self.water.impulse_26_4(0.014, player);
+        let l = self.lava.impulse_26_4(lava_scale, player);
+        let mut imp = V3::ZERO.add(w).add(l);
+        let len = imp.length();
+        let (hx, hz) = (vel.x + imp.x, vel.z + imp.z);
+        if hx * hx + hz * hz < 9.0e-6
+            && len > f64::from(1.0e-5f32)
+            && len < 0.004_500_000_000_000_000_5
         {
             imp = imp.normalize().scale(0.004_500_000_000_000_000_5);
         }
@@ -141,6 +190,9 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> World<'_, R, W, E> {
                     } else {
                         &mut out.lava
                     };
+                    if R::FLUID_TRACKERS {
+                        t.found = true;
+                    }
                     if x == block_xz[0] && z == block_xz[1] && eye_y >= bottom {
                         // 26.3 `FluidState.getHeightForCamera`: a source under a block whose
                         // bottom face is sturdy is full height for the eyes.

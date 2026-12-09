@@ -15,7 +15,8 @@
 //! [`LaunchSpec::eye_offset`]), a dropped item at `eye_y - 0.3`.
 
 use super::body::{LegacyRandom, atan2, degrees};
-use super::math::{DEG_TO_RAD, V3, cos, sin};
+use super::math::{DEG_TO_RAD, Trig, V3};
+use super::rules::Rules;
 
 /// The spread factor per unit of uncertainty (`0.0172275`).
 pub const SPREAD: f64 = 0.017_227_5;
@@ -139,6 +140,8 @@ pub struct Launch {
 /// `Projectile.shootFromRotation(shooter, pitch, yaw, pitch_offset, power, uncertainty)` with the
 /// given spread: the direction from the rotation, normalised, plus the noise, times the power,
 /// plus the shooter's known motion (its vertical part only when it is not on the ground).
+///
+/// The 26.1 – 26.3 sine table; [`shoot_in`] picks the rule set's.
 #[must_use]
 pub fn shoot(
     yaw: f32,
@@ -148,6 +151,48 @@ pub fn shoot(
     shooter_motion: [f64; 3],
     shooter_on_ground: bool,
 ) -> Launch {
+    shoot_with(
+        Trig::TRUNCATED,
+        yaw,
+        pitch,
+        spec,
+        noise,
+        shooter_motion,
+        shooter_on_ground,
+    )
+}
+
+/// [`shoot`] with rule set `R`'s `Mth.sin` / `Mth.cos` (26.4 rounds the table index).
+#[must_use]
+pub fn shoot_in<R: Rules>(
+    yaw: f32,
+    pitch: f32,
+    spec: &LaunchSpec,
+    noise: Noise,
+    shooter_motion: [f64; 3],
+    shooter_on_ground: bool,
+) -> Launch {
+    shoot_with(
+        Trig::of::<R>(),
+        yaw,
+        pitch,
+        spec,
+        noise,
+        shooter_motion,
+        shooter_on_ground,
+    )
+}
+
+fn shoot_with(
+    t: Trig,
+    yaw: f32,
+    pitch: f32,
+    spec: &LaunchSpec,
+    noise: Noise,
+    shooter_motion: [f64; 3],
+    shooter_on_ground: bool,
+) -> Launch {
+    let (sin, cos) = (t.sin, t.cos);
     let ry = f64::from(yaw * DEG_TO_RAD);
     let rx = f64::from(pitch * DEG_TO_RAD);
     let xd = -sin(ry) * cos(rx);
@@ -196,8 +241,21 @@ impl DropNoise {
 
 /// `LivingEntity.createItemStackToDrop(stack, false, _)`: the motion of an item the player drops
 /// from its hand at rotation `yaw`, `pitch` (it starts at `x, eye_y - 0.3, z`).
+///
+/// The 26.1 – 26.3 sine table; [`drop_velocity_in`] picks the rule set's.
 #[must_use]
 pub fn drop_velocity(yaw: f32, pitch: f32, noise: DropNoise) -> [f64; 3] {
+    drop_velocity_with(Trig::TRUNCATED, yaw, pitch, noise)
+}
+
+/// [`drop_velocity`] with rule set `R`'s `Mth.sin` / `Mth.cos` (26.4 rounds the table index).
+#[must_use]
+pub fn drop_velocity_in<R: Rules>(yaw: f32, pitch: f32, noise: DropNoise) -> [f64; 3] {
+    drop_velocity_with(Trig::of::<R>(), yaw, pitch, noise)
+}
+
+fn drop_velocity_with(t: Trig, yaw: f32, pitch: f32, noise: DropNoise) -> [f64; 3] {
+    let (sin, cos) = (t.sin, t.cos);
     let [r1, r2, r3, r4] = noise.0;
     let sin_x = sin(f64::from(pitch * DEG_TO_RAD));
     let cos_x = cos(f64::from(pitch * DEG_TO_RAD));
@@ -214,8 +272,22 @@ pub fn drop_velocity(yaw: f32, pitch: f32, noise: DropNoise) -> [f64; 3] {
 
 /// The motion of an item dropped in a random direction (`createItemStackToDrop(stack, true, _)`:
 /// a death drop or an inventory spill) for its two random floats.
+///
+/// The 26.1 – 26.3 sine table; [`drop_velocity_random_in`] picks the rule set's.
 #[must_use]
 pub fn drop_velocity_random(noise: [f32; 2]) -> [f64; 3] {
+    drop_velocity_random_with(Trig::TRUNCATED, noise)
+}
+
+/// [`drop_velocity_random`] with rule set `R`'s `Mth.sin` / `Mth.cos` (26.4 rounds the table
+/// index).
+#[must_use]
+pub fn drop_velocity_random_in<R: Rules>(noise: [f32; 2]) -> [f64; 3] {
+    drop_velocity_random_with(Trig::of::<R>(), noise)
+}
+
+fn drop_velocity_random_with(t: Trig, noise: [f32; 2]) -> [f64; 3] {
+    let (sin, cos) = (t.sin, t.cos);
     let pow = noise[0] * 0.5;
     let dir = f64::from(noise[1] * core::f32::consts::TAU);
     [

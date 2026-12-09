@@ -220,6 +220,11 @@ pub(crate) struct Body {
     /// The movements `Entity.move` made this tick (`recordMovement`; at most [`MOVED`]).
     pub moved: [[f64; 3]; MOVED],
     pub moved_n: u8,
+    /// `isLocalInstanceAuthoritative()` of this tick (the server's copy), set by the tick: 26.4
+    /// updates the fall distance in `applyEffectsFromBlocks` on that side only.
+    pub server: bool,
+    /// 26.4 `Tracker.touchedWhileMoving` since the last fluid update (bit 0 water, bit 1 lava).
+    pub touched: u8,
 }
 
 /// The most movements of one tick [`Body::moved`] keeps.
@@ -263,6 +268,8 @@ impl Body {
             pending_old: None,
             moved: [[0.0; 3]; MOVED],
             moved_n: 0,
+            server: false,
+            touched: 0,
         };
         b.set_pos(pos);
         b
@@ -400,19 +407,32 @@ pub(crate) fn update_fluids<R: Rules, W: BlockView<State = R::State>>(
         b.pos.y + f64::from(b.eye_height),
         !pushed,
     );
+    // 26.4: the trackers of the last update that had a height or the eyes in them outlive this
+    // one (an entity's eyes are in a liquid only with a height in it); the visits start over.
+    let kept =
+        R::FLUID_TRACKERS && (b.water_height != 0.0 || b.eye_in_water || b.lava_height != 0.0);
+    if R::FLUID_TRACKERS {
+        b.touched = 0;
+    }
     b.water_height = fi.water.height;
     b.lava_height = fi.lava.height;
     b.eye_in_water = fi.water.eyes_inside;
     let in_water = fi.water.height > 0.0;
     let in_lava = fi.lava.height > 0.0;
     if in_water {
-        b.fall = 0.0;
+        if !R::FLUID_TRACKERS {
+            b.fall = 0.0;
+        }
         if !b.in_water && !b.first_tick && splash {
             b.rng.splash(b.width);
         }
     }
     b.in_water = in_water;
-    if pushed {
+    if pushed && R::FLUID_TRACKERS {
+        if let Some(imp) = fi.summed_impulse(b.vel, 0.002_333_333_333_333_333_5, false, kept) {
+            b.vel = b.vel.add(imp);
+        }
+    } else if pushed {
         if in_water && let Some(imp) = fi.water.current_impulse_entity(b.vel, 0.014) {
             b.vel = b.vel.add(imp);
         }
@@ -435,7 +455,7 @@ pub(crate) fn base_tick<R: Rules, W: BlockView<State = R::State>>(
     splash: bool,
 ) {
     update_fluids::<R, W>(b, w, pushed, splash);
-    if b.in_lava() {
+    if !R::FLUID_TRACKERS && b.in_lava() {
         b.fall *= 0.5;
     }
     // checkBelowWorld: 64 blocks under the build height the entity is removed.
@@ -487,7 +507,11 @@ pub(crate) fn entity_move<R: Rules, W: BlockView<State = R::State>>(
     let movement = collide::<R, _, Plain>(w, b.pos.arr(), &b.bb, delta, b.on_ground, 0.0, &ctx);
     let len = movement.length_sqr();
     if len > 1.0e-7 || delta.length_sqr() - len < 1.0e-7 {
-        if b.fall != 0.0 && len >= 1.0 && fall_reset_clip::<R, W>(b, w, movement) {
+        if !R::FALL_IN_BLOCK_EFFECTS
+            && b.fall != 0.0
+            && len >= 1.0
+            && fall_reset_clip::<R, W>(b, w, movement)
+        {
             b.fall = 0.0;
         }
         let from = b.pos;
@@ -512,7 +536,8 @@ pub(crate) fn entity_move<R: Rules, W: BlockView<State = R::State>>(
     }
     let ep = on_pos::<R, W>(b, w, 0.2);
     let effect = w.state(ep[0], ep[1], ep[2]);
-    if mr.authoritative {
+    // (26.4: the fall is updated by `applyEffectsFromBlocks`.)
+    if mr.authoritative && !R::FALL_IN_BLOCK_EFFECTS {
         // checkFallDamage: no block's fallOn moves a non-living entity.
         if !b.in_water && movement.y < 0.0 {
             b.fall -= f64::from(movement.y as f32);
@@ -862,6 +887,28 @@ fn apply_effects_of<R: Rules, W: BlockView<State = R::State>>(
             check_inside::<R, W>(b, w, m.to, m.to, &mut visited, 1, ir);
         }
     }
+    if R::FALL_IN_BLOCK_EFFECTS && b.server {
+        // 26.4 updateFallDistanceAndCheckFallDamage: the drop of the swept movements, scaled by
+        // the liquids (water touched or around 0, lava around 0.5), ended on the ground.
+        let mut y = 0.0;
+        for m in list.iter().flatten() {
+            y += m.to.y - m.from.y;
+        }
+        if y < 0.0 {
+            b.fall -= y;
+        }
+        let multiplier: f32 = if b.touched & 1 != 0 || b.water_height > 0.0 {
+            0.0
+        } else if b.lava_height > 0.0 {
+            0.5
+        } else {
+            1.0
+        };
+        b.fall *= f64::from(multiplier);
+        if b.on_ground {
+            b.fall = 0.0;
+        }
+    }
 }
 
 /// One `checkInsideBlocks(from, to, ..., maxIterations)`; returns `iterations + 1`.
@@ -892,6 +939,51 @@ fn check_inside<R: Rules, W: BlockView<State = R::State>>(
             || k == BlockKind::PowderSnow as u8
             || k == BlockKind::HoneyBlock as u8
             || k == BlockKind::BubbleColumn as u8;
+        if R::FALL_IN_BLOCK_EFFECTS {
+            // 26.4: liquids are visited too, and a `#fall_damage_resetting` block resets the fall
+            // where the path passes through it (`onInsideBlock`); every non-air block but powder
+            // snow is "inside", so a block is acted on at its first meeting only.
+            let fluid = ph.fluid();
+            let resets = R::block_flags(s) & bf::FALL_DAMAGE_RESETTING != 0;
+            // A liquid already touched changes nothing more (a cell holding only it is a no-op
+            // at any meeting, so it need not be marked visited either).
+            if !effect_kind && !resets && (kind(fluid) == 0 || b.touched & kind(fluid) != 0) {
+                return true;
+            }
+            let inside_block = k != BlockKind::PowderSnow as u8
+                || inside_powder_snow::<R, W>(b, w, pos, s, from, to);
+            let inside_fluid = kind(fluid) != 0 && {
+                let h = w.fluid_height(pos[0], pos[1], pos[2], fluid);
+                let (x, y, z) = (f64::from(pos[0]), f64::from(pos[1]), f64::from(pos[2]));
+                let cell = bx(x, y, z, x + 1.0, y + f64::from(h), z + 1.0);
+                super::math::collided_along(&b.box_at(from), to.sub(from), [cell].into_iter())
+            };
+            if !(inside_block || inside_fluid) || !visited.add(pos) {
+                return true;
+            }
+            if inside_block {
+                if effect_kind {
+                    let precise = far
+                        || intersects(
+                            &at_target,
+                            f64::from(pos[0]),
+                            f64::from(pos[1]),
+                            f64::from(pos[2]),
+                            f64::from(pos[0]) + 1.0,
+                            f64::from(pos[1]) + 1.0,
+                            f64::from(pos[2]) + 1.0,
+                        );
+                    entity_inside::<R, W>(b, w, pos, s, precise, ir);
+                }
+                if resets && super::math::cube_clip(pos, from, to) {
+                    b.fall = 0.0;
+                }
+            }
+            if inside_fluid {
+                b.touched |= kind(fluid);
+            }
+            return true;
+        }
         if !effect_kind
             || (k == BlockKind::PowderSnow as u8
                 && !inside_powder_snow::<R, W>(b, w, pos, s, from, to))
@@ -1114,6 +1206,17 @@ pub(crate) fn move_towards_closest_space<R: Rules, W: BlockView<State = R::State
 // The projectile clip
 
 /// A full collision table entry as a clip grid.
+/// `Direction.getApproximateNearest` of rule set `R` (see
+/// [`Rules::NEAREST_FROM_NEGATIVE_INFINITY`]).
+#[inline]
+fn nearest<R: Rules>(dx: f64, dy: f64, dz: f64) -> Direction {
+    if R::NEAREST_FROM_NEGATIVE_INFINITY {
+        Direction::approximate_nearest_26_4(dx, dy, dz)
+    } else {
+        Direction::approximate_nearest(dx, dy, dz)
+    }
+}
+
 fn voxel_cells(r: &'static VoxelShapeRef) -> Cells<'static> {
     Cells {
         cube: r.class == VoxelClass::Simple,
@@ -1164,12 +1267,7 @@ pub(crate) fn clip<R: Rules, W: BlockView<State = R::State>>(
         }
         Some(hit)
     })
-    .unwrap_or_else(|| {
-        BlockHit::miss(
-            t,
-            Direction::approximate_nearest(f[0] - t[0], f[1] - t[1], f[2] - t[2]),
-        )
-    });
+    .unwrap_or_else(|| BlockHit::miss(t, nearest::<R>(f[0] - t[0], f[1] - t[1], f[2] - t[2])));
     // The world border.
     let wb = w.w.world_border();
     let max = 29_999_984.0;
@@ -1186,7 +1284,7 @@ pub(crate) fn clip<R: Rules, W: BlockView<State = R::State>>(
     if within(f[0], f[2]) && !within(hit.location[0], hit.location[2]) {
         let l = hit.location;
         let d = [l[0] - f[0], l[1] - f[1], l[2] - f[2]];
-        let face = Direction::approximate_nearest(d[0], d[1], d[2]);
+        let face = nearest::<R>(d[0], d[1], d[2]);
         let eps = f64::from(1.0e-5f32);
         let at = [
             super::math::clamp(l[0], min_x, max_x - eps),

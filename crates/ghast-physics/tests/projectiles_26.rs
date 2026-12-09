@@ -41,7 +41,7 @@ fn check_file<R: Row>(version: &str, file: &str) {
     );
 }
 
-fn launches(version: &str) {
+fn launches<R: Row>(version: &str) {
     let path = repo_root()
         .join("tests/golden")
         .join(version)
@@ -50,7 +50,7 @@ fn launches(version: &str) {
         eprintln!("skipped: {} not found", path.display());
         return;
     }
-    match replay_launches(&path) {
+    match replay_launches::<R>(&path) {
         Ok(n) => eprintln!("{version}: {n} launches and drops matched"),
         Err(e) => panic!("{version}: {e}"),
     }
@@ -63,7 +63,7 @@ fn projectiles_26_1() {
 
 #[test]
 fn launches_26_1() {
-    launches("26.1");
+    launches::<ghast_physics::modern::V26_1>("26.1");
 }
 
 /// Client bobbers with the bite's jerk and a hooked entity (`fishing.jsonl.gz`).
@@ -93,7 +93,7 @@ fn projectiles_26_2() {
 #[cfg(feature = "v26_2")]
 #[test]
 fn launches_26_2() {
-    launches("26.2");
+    launches::<ghast_physics::modern::V26_2>("26.2");
 }
 
 #[cfg(feature = "v26_3")]
@@ -105,5 +105,23 @@ fn projectiles_26_3() {
 #[cfg(feature = "v26_3")]
 #[test]
 fn launches_26_3() {
-    launches("26.3");
+    launches::<ghast_physics::modern::V26_3>("26.3");
+}
+
+#[cfg(feature = "v26_4")]
+#[test]
+fn fishing_26_4() {
+    check_file::<ghast_physics::modern::V26_4>("26.4", "fishing.jsonl.gz");
+}
+
+#[cfg(feature = "v26_4")]
+#[test]
+fn projectiles_26_4() {
+    check::<ghast_physics::modern::V26_4>("26.4");
+}
+
+#[cfg(feature = "v26_4")]
+#[test]
+fn launches_26_4() {
+    launches::<ghast_physics::modern::V26_4>("26.4");
 }

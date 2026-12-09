@@ -13,11 +13,13 @@ vanilla's constant 65536-entry sine table, built once).
 | `modern` with `V26_1` (feature `v26_1`, default) | 26.1 (protocol 775) | bit-exact against the vanilla oracle (see "Modern core") |
 | `modern` with `V26_2` (feature `v26_2`, default) | 26.2 (protocol 776) | bit-exact against the vanilla oracle (see "26.2") |
 | `modern` with `V26_3` (feature `v26_3`, default) | 26.3 (protocol 777) | bit-exact against the vanilla oracle (see "26.3") |
+| `modern` with `V26_4` (feature `v26_4`, not default yet) | 26.4 (protocol 778) | bit-exact against the vanilla oracle (see "26.4") |
 
 Each version module has a cargo feature of the same name (`v1_8`, `v1_12`, `v1_16_5`, `v26_1`, `v26_2`,
-`v26_3`; all on by default) that also selects its `ghast-data` tables; any subset builds, so a client for
-one version can turn the others off (`default-features = false, features = ["v26_1"]`). `pick`
-needs `v1_16_5`, `v26_1`, `v26_2` or `v26_3`.
+`v26_3`, all on by default; `v26_4`, off by default for now) that also selects its `ghast-data`
+tables; any subset builds, so a client for one version can turn the others off
+(`default-features = false, features = ["v26_1"]`). `pick` needs `v1_16_5`, `v26_1`, `v26_2`,
+`v26_3` or `v26_4`.
 
 ## Use
 
@@ -360,7 +362,52 @@ at 0 diffs, and the large-fuzz test over `oracle/cache/26.3/` is 0 diffs over 17
 (182,000 cases: plain + item use, edges, extras, restitution, teleports, elytra incl. lava,
 riptide, entities, nether, world border, boats incl. bubble columns, minecarts, pistons).
 
-## Crosshair pick (`pick`: 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3)
+## 26.4 (`V26_4`)
+
+`V26_4` is the 26.3 row over the 26.4 tables plus the rule items marked 26.4 on `Rules`:
+
+- `Mth.sin` / `Mth.cos` round the table index (`(long) (|x| * scale + 0.5)`), are odd / even
+  in the angle, and the table's quarter points are exactly `0, 1, 0, -1`. 26.4 has its own
+  table (`Rules::sin`, `Rules::cos`); the older rows read the old one, unchanged. It reaches
+  every look vector, `moveRelative`, sprint jump, glide, riptide, boat and mount, and the
+  helpers outside the tick have `_in::<R>` variants (`PlayerState::apply_teleport_in`,
+  `Boat::position_passenger_in`, `Mount::position_passenger_in`, `launch::shoot_in`,
+  `launch::drop_velocity_in`, `launch::drop_velocity_random_in`); the plain names keep the
+  26.1 – 26.3 table.
+- Liquids (`FLUID_TRACKERS`): one tracker per liquid that outlives an update while it had a
+  height; the currents of water and lava are summed and the minimum push applies once to the
+  sum; no fall reset in water and no lava halving in the base tick; `isInLava` from the first
+  tick.
+- Fall distance (`FALL_IN_BLOCK_EFFECTS`): updated in `applyEffectsFromBlocks` from the
+  vertical part of the tick's movements (a double, no float cast), times the liquids'
+  multiplier (water touched during the movements or around: 0, lava: 0.5), reset on the
+  ground; `#fall_damage_resetting` blocks the feet path passes through reset it; the move
+  itself no longer changes it. The same for item entities, orbs, TNT, falling blocks and
+  projectiles on the server's side; a boat's second sweep does not accumulate.
+- The eyes-in-water tests of swimming and sprinting read this tick's sweep; the jump out of a
+  liquid only while jumping, swimming or steered; the liquid jump takes any liquid above the
+  threshold (`getFluidsToJumpIn`).
+- An explosion's knockback is an `add_entity_motion` packet before the explosion
+  (`PlayerState::add_entity_motion`); a boost time of 0 stops a pig's or strider's boost
+  (`Mount::set_boost_time_in`); `Direction.getApproximateNearest` starts from negative
+  infinity; a bobber seeds its synchronized random just before the bite's pull; an orb in lava
+  jumps with a random seeded from its UUID and the game time (`Drop::with_uuid_lsb`,
+  `Drop::set_game_time`); the ice ball is a new thrown kind.
+- Data: brittle ice (friction 0.98), the new ice and snow blocks, the honey block's sturdy
+  faces, the copper grate's water no longer falling, and the pistons' tables, all from the 26.4
+  dumps.
+
+Not on `Rules` because nothing the client simulates reads it: the Freezing effect (the server
+adds the `powder_snow` speed modifier, now also while airborne; the client reads the
+attribute), brittle ice cracking (server block updates), `BlockPos.clampLocationWithin` (arrow
+enchantment effects, server only) and `Math.clamp` replacing `Mth.clamp` (no reachable input
+differs).
+
+Verification (2026-12-09): `tests/golden_26_4.rs` replays every committed 26.4 movement,
+boat, minecart, mount and piston golden at 0 diffs, `tests/projectiles_26.rs` the projectile,
+fishing and launch files, `tests/pick.rs` the crosshair and selection shapes.
+
+## Crosshair pick (`pick`: 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3, 26.4)
 
 1.8.9 / 1.12.2 (`pick::v1_8`, `pick::v1_12`, shared `pick::legacy`): `eye_position`, `look_vector`
 (1.8: pass the **head** yaw; 1.12: the body yaw), `pick(world, eye, look, reach)` (block or the

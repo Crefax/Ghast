@@ -10,6 +10,11 @@ pub(crate) use ghast_data::v26_1 as shared;
 pub(crate) use ghast_data::v26_2 as shared;
 #[cfg(all(feature = "v26_3", not(any(feature = "v26_1", feature = "v26_2"))))]
 pub(crate) use ghast_data::v26_3 as shared;
+#[cfg(all(
+    feature = "v26_4",
+    not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))
+))]
+pub(crate) use ghast_data::v26_4 as shared;
 
 use shared::{StatePhys, VoxelShapeRef};
 
@@ -238,6 +243,79 @@ pub trait Rules: 'static {
     /// water and which its restitution reads (before: it added the double `0.03` and had no
     /// gravity of its own). Read by [`projectile`](super::projectile) only.
     const BOBBER_DEFAULT_GRAVITY: bool = false;
+
+    /// 26.4's `EntityFluidInteraction`: one tracker per liquid that outlives an update while it
+    /// had a height or the eyes in it; `applyCurrentsTo` sums the liquids' impulses and applies
+    /// the minimum push once to the sum (when the horizontal motion after it stays below 0.003);
+    /// the update no longer resets the fall distance in water, `baseTick` no longer halves it in
+    /// lava, and `isInLava` holds from the first tick on. 26.3: one current per liquid tag, each
+    /// with its own minimum push (`|x|, |z| < 0.003`).
+    const FLUID_TRACKERS: bool = false;
+
+    /// 26.4's fall distance: `Entity.move` no longer changes it (no `checkFallDamage`, no
+    /// fast-move clip, no fluid refresh); `applyEffectsFromBlocks` sums the vertical part of the
+    /// tick's movements and runs `updateFallDistanceAndCheckFallDamage` (the fall grows by the
+    /// drop as a double, is multiplied by the liquids' `getFallDistanceMultiplier`: water 0, lava
+    /// 0.5, 0 at once when water was touched during the movements), with the block state under
+    /// the feet read before the inside-block sweep; the sweep resets it where the feet path
+    /// passes through a `#fall_damage_resetting` block (`Entity.onInsideBlock`); a boat's
+    /// second sweep does not accumulate and its `checkFallDamage` has no drop part.
+    const FALL_IN_BLOCK_EFFECTS: bool = false;
+
+    /// 26.4: the player's "eyes in water" tests (`updateSwimming`, `canStartSprinting`) read
+    /// this tick's fluid tracker (`isEyeInFluid(#swimmable)`); 26.3 read `isUnderWater()`,
+    /// the eyes at the start of the tick.
+    const EYE_IN_FLUID_NOW: bool = false;
+
+    /// 26.4's `LivingEntity.jumpOutOfFluid`: only while jumping, swimming or steered by a
+    /// passenger.
+    const JUMP_OUT_GATED: bool = false;
+
+    /// 26.4's liquid jump (`aiStep`): `getFluidsToJumpIn(onGround ? threshold : 0)`; any liquid
+    /// above it gives the liquid jump (+0.04), else a jump from the ground when on it; and
+    /// `travelFlying` uses the lowest drag of the liquids the entity is in.
+    const LIQUID_JUMP_ANY: bool = false;
+
+    /// 26.4: an explosion's knockback arrives as an `add_entity_motion` packet (an `LpVec3`
+    /// impulse the client adds with `lerpMotion`, see
+    /// [`PlayerState::add_entity_motion`](super::PlayerState::add_entity_motion)) before the
+    /// explosion packet, which no longer carries it. Read by the client, not by the tick.
+    const EXPLOSION_MOTION_PACKET: bool = false;
+
+    /// 26.4's `ItemBasedSteering`: `onSynced` starts a boost only for a boost time above 0 (0
+    /// stops it), and the end of a boost zeroes the boost time.
+    const BOOST_NEEDS_TOTAL: bool = false;
+
+    /// 26.4's `Direction.getApproximateNearest` starts from `Float.NEGATIVE_INFINITY` (26.3:
+    /// `Float.MIN_VALUE`): the zero vector faces `Down`, not `North` (a projectile's miss at its
+    /// start; the crosshair module `pick::v26_4` has the same rule).
+    const NEAREST_FROM_NEGATIVE_INFINITY: bool = false;
+
+    /// 26.4's `FishingHook.synchronizedRandom`: created with seed 0 and seeded from the UUID's
+    /// least significant bits and the game time only just before a biting bobber's pull in
+    /// water (`Entity.setSynchronizedRandomSeed`); 26.3 seeded it at the start of every tick.
+    /// The bite's jerk draws from it as it stands. Read by [`projectile`](super::projectile)
+    /// only.
+    const BOBBER_SYNC_AT_BITE: bool = false;
+
+    /// 26.4's `ExperienceOrb.tick` in lava: the jump draws from a random seeded with the UUID's
+    /// least significant bits and the game time (`setSynchronizedRandomSeed`), the same on both
+    /// sides; 26.3 drew from the entity's own random. Read by [`drop`](mod@super::drop) only.
+    const ORB_LAVA_SYNCED_RANDOM: bool = false;
+
+    /// `Mth.sin(double)`: the sine table read at the truncated index. 26.4 rounds the index
+    /// (`(long) (|v| * scale + 0.5)`), makes the sine odd and forces the table's quarter points
+    /// to `0, 1, 0, -1`.
+    #[inline(always)]
+    fn sin(v: f64) -> f32 {
+        super::math::sin(v)
+    }
+
+    /// `Mth.cos(double)` (26.4: rounded index, even).
+    #[inline(always)]
+    fn cos(v: f64) -> f32 {
+        super::math::cos(v)
+    }
 }
 
 /// `Shapes.empty()` as a selection shape (the default [`Rules::interaction_shape`]).
@@ -496,6 +574,146 @@ impl Rules for V26_3 {
     }
 
     /// The state flag from the oracle's `side_solid_down`.
+    #[inline]
+    fn sturdy_down(s: Self::State) -> bool {
+        s.phys().flags() & shared::state_flags::STURDY_DOWN != 0
+    }
+}
+
+/// Minecraft 26.4 (protocol 778): the 26.3 rules over the 26.4 tables plus the rule items
+/// marked 26.4.
+#[cfg(feature = "v26_4")]
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+pub struct V26_4;
+
+#[cfg(feature = "v26_4")]
+impl Rules for V26_4 {
+    type State = ghast_data::v26_4::BlockState;
+
+    const PROTOCOL: i32 = 778;
+    const AIR: Self::State = ghast_data::v26_4::BlockState::AIR;
+
+    #[inline]
+    fn phys(s: Self::State) -> StatePhys {
+        s.phys()
+    }
+
+    /// The record of the 26.1 block with the same name, stone for a block 26.1 does not have.
+    /// The core does not read it: the per-block facts below come from the 26.4 tables.
+    #[cfg(feature = "v26_1")]
+    fn block(s: Self::State) -> &'static ghast_data::v26_1::BlockData {
+        let stone = ghast_data::v26_1::BlockState::from_id(1).map(|s| s.block());
+        match ghast_data::v26_1::Block::from_name(s.block().name()).or(stone) {
+            Some(b) => b.data(),
+            None => ghast_data::v26_1::BlockState::AIR.block().data(),
+        }
+    }
+
+    #[inline]
+    fn friction(s: Self::State) -> f32 {
+        s.block().data().friction
+    }
+
+    #[inline]
+    fn speed_factor(s: Self::State) -> f32 {
+        s.block().data().speed_factor
+    }
+
+    #[inline]
+    fn jump_factor(s: Self::State) -> f32 {
+        s.block().data().jump_factor
+    }
+
+    #[inline]
+    fn block_flags(s: Self::State) -> u32 {
+        s.block().data().flags
+    }
+
+    #[inline]
+    fn offset(s: Self::State) -> Option<(f32, f32, bool)> {
+        s.block().data().offset
+    }
+
+    #[inline]
+    fn block_name(s: Self::State) -> &'static str {
+        s.block().name()
+    }
+
+    #[inline]
+    fn voxel(i: u16) -> &'static VoxelShapeRef {
+        &ghast_data::v26_4::voxel_shapes()[usize::from(i)]
+    }
+
+    const FULL_CUBE_VOXEL: u16 = ghast_data::v26_4::FULL_CUBE_VOXEL;
+    const SCAFFOLDING_BOTTOM_VOXEL: u16 = ghast_data::v26_4::SCAFFOLDING_BOTTOM_VOXEL;
+    const POWDER_SNOW_FALLING_VOXEL: u16 = ghast_data::v26_4::POWDER_SNOW_FALLING_VOXEL;
+
+    const POSITION_THRESHOLD_SQ: f64 = 2.0e-4 * 2.0e-4;
+    const POSITION_REMINDER: i32 = 20;
+    const HORIZONTAL_CUTOFF_SQ: f64 = 9.0e-6;
+    const RESTITUTION: bool = true;
+    const TELEPORT_CONFIRM_POSE: bool = true;
+    const LIQUID_SCAN_CLOSED: bool = true;
+    const BOUNCE_ABOVE_GRAVITY: bool = true;
+    const EYE_CAMERA_HEIGHT: bool = true;
+    const FLOW_BLOCKED_BY_SIGNS: bool = true;
+    const SEND_AFTER_ENTITIES: bool = true;
+    const GLIDE_START_NOT_IN_LAVA: bool = true;
+    const ENTITY_QUERY_UP_STEP: bool = true;
+    const RIDDEN_FLOAT_AFTER_LAVA: bool = true;
+    const UNSTEERED_BOAT_STOPS_TURNING: bool = true;
+    const INTERPOLATE_IN_COMMON_TICK: bool = true;
+    const FLOAT_AIR_DRAG: bool = true;
+    const SIMULATED_ON_CLIENT: bool = true;
+    const BOBBER_DEFAULT_GRAVITY: bool = true;
+    const DEFLECT_ON_SERVER_ONLY: bool = true;
+    const FLUID_TRACKERS: bool = true;
+    const FALL_IN_BLOCK_EFFECTS: bool = true;
+    const EYE_IN_FLUID_NOW: bool = true;
+    const JUMP_OUT_GATED: bool = true;
+    const LIQUID_JUMP_ANY: bool = true;
+    const EXPLOSION_MOTION_PACKET: bool = true;
+    const BOOST_NEEDS_TOTAL: bool = true;
+    const NEAREST_FROM_NEGATIVE_INFINITY: bool = true;
+    const BOBBER_SYNC_AT_BITE: bool = true;
+    const ORB_LAVA_SYNCED_RANDOM: bool = true;
+
+    #[inline(always)]
+    fn sin(v: f64) -> f32 {
+        super::math::sin_rounded(v)
+    }
+
+    #[inline(always)]
+    fn cos(v: f64) -> f32 {
+        super::math::cos_rounded(v)
+    }
+
+    #[inline]
+    fn interaction_shape(s: Self::State) -> &'static ghast_data::SelectionShape {
+        s.interaction_shape()
+    }
+
+    #[inline]
+    fn state_id(s: Self::State) -> Option<u32> {
+        Some(u32::from(s.id()))
+    }
+
+    /// As 26.3: the shelf mushroom bounces like a bed (0.75); the straw bed does not bounce.
+    #[inline]
+    fn bounce_restitution(s: Self::State) -> f32 {
+        if s.phys().kind() == shared::BlockKind::SlimeBlock as u8 {
+            1.0
+        } else if s.block().data().flags & shared::block_flags::BED != 0
+            || s.block() == ghast_data::v26_4::Block::SHELF_MUSHROOM
+        {
+            0.75
+        } else {
+            0.0
+        }
+    }
+
+    /// The state flag from the oracle's `side_solid_down` (26.4: the honey block's faces are
+    /// sturdy, `HoneyBlock.getBlockSupportShape` is a full block).
     #[inline]
     fn sturdy_down(s: Self::State) -> bool {
         s.phys().flags() & shared::state_flags::STURDY_DOWN != 0

@@ -15,12 +15,13 @@
 //! | [`modern`] (`V26_1`) | 26.1 (protocol 775) | bit-exact against the vanilla oracle |
 //! | [`modern`] (`V26_2`) | 26.2 (protocol 776) | bit-exact against the vanilla oracle |
 //! | [`modern`] (`V26_3`) | 26.3 (protocol 777) | bit-exact against the vanilla oracle |
+//! | [`modern`] (`V26_4`) | 26.4 (protocol 778) | bit-exact against the vanilla oracle |
 //!
 //! Code that is generic over versions uses the [`Ruleset`] trait (static dispatch, no runtime
 //! cost).
 //!
 //! [`pick`] is the crosshair target (block, face, hit point, or entity) for 1.8.9, 1.12.2,
-//! 1.16.5, 26.1, 26.2 and 26.3.
+//! 1.16.5, 26.1, 26.2, 26.3 and 26.4.
 //!
 //! ```
 //! # #[cfg(feature = "v1_8")] {
@@ -52,11 +53,17 @@ mod input;
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 mod jdk_trig;
 pub mod math;
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub mod modern;
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 mod nonliving;
@@ -68,7 +75,8 @@ pub mod rotation;
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 mod shulker_lid;
 #[cfg(feature = "v1_12")]

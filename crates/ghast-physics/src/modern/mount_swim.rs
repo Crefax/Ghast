@@ -36,7 +36,7 @@
 //! runs ([`Mount::set_dash`]).
 
 use super::super::collide::MountExt;
-use super::super::math::{self as m, DEG_TO_RAD, V3};
+use super::super::math::{DEG_TO_RAD, V3};
 use super::super::player::{Ctx, PlayerState};
 use super::super::rules::Rules;
 use super::{Mount, MountKind};
@@ -127,8 +127,8 @@ pub(super) fn travel_ridden<R: Rules, W: BlockView<State = R::State>>(
     let (mut forward, mut up) = (0.0f32, 0.0f32);
     if rider.zza != 0.0 {
         let r = f64::from(rider.pitch * DEG_TO_RAD);
-        let mut forward_look = m::cos(r);
-        let mut up_look = -m::sin(r);
+        let mut forward_look = R::cos(r);
+        let mut up_look = -R::sin(r);
         if rider.zza < 0.0 {
             forward_look *= -0.5;
             up_look *= -0.5;
@@ -148,7 +148,7 @@ pub(super) fn travel_ridden<R: Rules, W: BlockView<State = R::State>>(
         let k = f64::from(k)
             * t.p.attributes.movement_speed.value()
             * f64::from(t.block_speed_factor());
-        let look = view_vector(rider.pitch, rider.yaw).scale(k);
+        let look = view_vector::<R>(rider.pitch, rider.yaw).scale(k);
         t.p.vel = V3::of(t.p.vel).add(look).arr();
         sw.cooldown = DASH_COOLDOWN;
         // setDashing(true): a change made here does not restart the cooldown.
@@ -196,10 +196,10 @@ pub(super) fn after_tick(sw: &mut SwimState) {
 }
 
 /// `Entity.calculateViewVector(xRot, yRot)`.
-fn view_vector(x_rot: f32, y_rot: f32) -> V3 {
+fn view_vector<R: Rules>(x_rot: f32, y_rot: f32) -> V3 {
     let rx = x_rot * DEG_TO_RAD;
     let ry = -y_rot * DEG_TO_RAD;
-    let (yc, ys) = (m::cos(f64::from(ry)), m::sin(f64::from(ry)));
-    let (xc, xs) = (m::cos(f64::from(rx)), m::sin(f64::from(rx)));
+    let (yc, ys) = (R::cos(f64::from(ry)), R::sin(f64::from(ry)));
+    let (xc, xs) = (R::cos(f64::from(rx)), R::sin(f64::from(rx)));
     V3::new(f64::from(ys * xc), f64::from(-xs), f64::from(yc * xc))
 }

@@ -434,9 +434,16 @@ impl Boat {
     }
 
     /// `positionRider` of the player outside the tick (after [`Boat::server_snap`], the
-    /// teleport handler places the passenger at once): on its seat, turned and clamped.
+    /// teleport handler places the passenger at once): on its seat, turned and clamped. The
+    /// 26.1 – 26.3 sine table; [`Boat::position_passenger_in`] picks the rule set's.
     pub fn position_passenger(&self, p: &mut PlayerState) {
-        position_rider(self, p);
+        position_rider_with(self, p, m::Trig::TRUNCATED);
+    }
+
+    /// [`Boat::position_passenger`] with the rule set's `Mth.sin` / `Mth.cos` (26.4 rounds
+    /// the table index).
+    pub fn position_passenger_in<R: Rules>(&self, p: &mut PlayerState) {
+        position_rider::<R>(self, p);
     }
 
     /// A `move_vehicle` packet from the server (`handleMoveVehicle`): the boat snaps to it unless
@@ -533,7 +540,7 @@ pub fn tick_boat<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), &keep, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
-    position_rider(boat, p);
+    position_rider::<R>(boat, p);
     if R::SEND_AFTER_ENTITIES {
         // 26.3 sendChanges runs after the entities ticked: the rotation it sends is the one
         // positionRider left.
@@ -673,7 +680,14 @@ fn clamp_rotation(p: &mut PlayerState, boat_yaw: f32) {
 
 /// `positionRider`: the passenger on the boat's attachment point (minus its own vehicle
 /// attachment, 0.6 blocks scaled), turned with the boat, rotation clamped.
-fn position_rider(boat: &Boat, p: &mut PlayerState) {
+#[inline(always)]
+fn position_rider<R: Rules>(boat: &Boat, p: &mut PlayerState) {
+    position_rider_with(boat, p, m::Trig::of::<R>());
+}
+
+/// [`position_rider`] with the given `Mth.sin` / `Mth.cos`.
+#[inline(always)]
+fn position_rider_with(boat: &Boat, p: &mut PlayerState, t: m::Trig) {
     // AbstractBoat.getPassengerAttachmentPoint: with two passengers 0.2 forward for the first,
     // 0.6 back for the other (a player is not an `Animal`: no extra 0.2).
     let off = f64::from(if boat.s.passengers > 1 {
@@ -683,8 +697,8 @@ fn position_rider(boat: &Boat, p: &mut PlayerState) {
     });
     let a = -boat.e.yaw * DEG_TO_RAD;
     let (c, s) = (
-        f64::from(m::cos(f64::from(a))),
-        f64::from(m::sin(f64::from(a))),
+        f64::from((t.cos)(f64::from(a))),
+        f64::from((t.sin)(f64::from(a))),
     );
     // Vec3(0, rideHeight, offset).yRot(a)
     let px = 0.0 * c + off * s;
@@ -749,8 +763,12 @@ fn boat_tick<R: Rules, W: BlockView<State = R::State>>(
     // Entity.baseTick
     t.p.was_in_powder_snow = t.p.in_powder_snow;
     t.p.in_powder_snow = false;
+    if R::FLUID_TRACKERS {
+        // 26.4: isInLava has no firstTick guard, and baseTick no lava halving.
+        t.p.first_tick = false;
+    }
     t.update_fluid_interaction();
-    if t.p.in_lava() {
+    if !R::FLUID_TRACKERS && t.p.in_lava() {
         t.p.fall_distance *= 0.5;
     }
     if let Some((pos, yaw, pitch)) = b.follow.take() {
@@ -768,7 +786,8 @@ fn boat_tick<R: Rules, W: BlockView<State = R::State>>(
     let v = V3::of(t.p.vel);
     t.entity_move(v);
     t.apply_effects_from_blocks();
-    t.apply_effects_from_blocks();
+    // 26.4: the second sweep (oldPosition -> position) does not accumulate the fall.
+    t.apply_effects_from_blocks_no_fall();
     b.last_yd = t.x.last_yd;
     // The paddles: where a stroke's sound would play, getPaddleSound() calls getStatus() again.
     let tau = (core::f64::consts::PI * 2.0) as f32;
@@ -841,8 +860,11 @@ fn boat_tick_moved<R: Rules, W: BlockView<State = R::State>>(
     };
     t.p.was_in_powder_snow = t.p.in_powder_snow;
     t.p.in_powder_snow = false;
+    if R::FLUID_TRACKERS {
+        t.p.first_tick = false;
+    }
     t.update_fluid_interaction();
-    if t.p.in_lava() {
+    if !R::FLUID_TRACKERS && t.p.in_lava() {
         t.p.fall_distance *= 0.5;
     }
     if let Some((pos, yaw, pitch)) = b.follow.take() {
@@ -859,8 +881,9 @@ fn boat_tick_moved<R: Rules, W: BlockView<State = R::State>>(
     } else {
         b.paddle
     };
-    t.apply_effects_from_blocks();
-    t.apply_effects_from_blocks();
+    // Not this client's to simulate (isLocalInstanceAuthoritative): no fall update.
+    t.apply_effects_from_blocks_no_fall();
+    t.apply_effects_from_blocks_no_fall();
     b.last_yd = t.x.last_yd;
     let tau = (core::f64::consts::PI * 2.0) as f32;
     let quarter = (core::f64::consts::PI / 4.0) as f32;
@@ -1127,8 +1150,8 @@ fn control_boat<R: Rules, W: BlockView<State = R::State>>(
         acc -= 0.005;
     }
     let yaw = t.p.yaw;
-    let dx = m::sin(f64::from(-yaw * DEG_TO_RAD)) * acc;
-    let dz = m::cos(f64::from(yaw * DEG_TO_RAD)) * acc;
+    let dx = R::sin(f64::from(-yaw * DEG_TO_RAD)) * acc;
+    let dz = R::cos(f64::from(yaw * DEG_TO_RAD)) * acc;
     let v = V3::of(t.p.vel).add(V3::new(f64::from(dx), 0.0, f64::from(dz)));
     t.p.vel = v.arr();
     b.paddle = [right && !left || up, left && !right || up];

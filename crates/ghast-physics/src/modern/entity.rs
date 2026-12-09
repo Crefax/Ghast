@@ -235,8 +235,8 @@ impl ShulkerOpening {
 }
 
 /// `Shulker.getPhysicalPeek`.
-fn physical_peek(amount: f32) -> f32 {
-    0.5 - super::math::sin(f64::from((0.5 + amount) * std::f32::consts::PI)) * 0.5
+fn physical_peek<R: Rules>(amount: f32) -> f32 {
+    0.5 - R::sin(f64::from((0.5 + amount) * std::f32::consts::PI)) * 0.5
 }
 
 /// The push of an opening shulker on the player at the end of the shulker's client tick
@@ -253,8 +253,8 @@ pub fn push_by_opening_shulker<R: Rules, W: BlockView<State = R::State>>(
     world: &W,
     s: &ShulkerOpening,
 ) -> bool {
-    let new = physical_peek(s.open_after);
-    let old = physical_peek(s.open_before);
+    let new = physical_peek::<R>(s.open_after);
+    let old = physical_peek::<R>(s.open_before);
     let dir = s.face ^ 1;
     let push = (new - old) * s.scale;
     if push <= 0.0 || push.is_nan() {

@@ -119,6 +119,9 @@ pub fn replay_case<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         if let Some(f) = e.get("fuse") {
             d = d.with_fuse(i(f));
         }
+        if let Some(u) = e.get("uuid_lsb") {
+            d = d.with_uuid_lsb(u.as_i64().unwrap());
+        }
         Ent::D(d)
     };
     // The box the oracle made.
@@ -143,6 +146,10 @@ pub fn replay_case<R: Row>(case: &Case) -> Result<usize, Mismatch> {
             let mut h = case.header.clone();
             h["fills"] = fills.clone();
             world = world_of::<R>(&h);
+        }
+        // 26.4 orbs in lava: the game time their jump's random is seeded with.
+        if let (Some(pre), Ent::D(d)) = (rec.get("pre"), &mut ent) {
+            d.set_game_time(pre["game_time"].as_i64().unwrap());
         }
         // Fishing cases: what the client's packet handlers did before the tick.
         if let (Some(pre), Ent::P(p)) = (rec.get("pre"), &mut ent) {
@@ -284,8 +291,9 @@ pub fn replay_file<R: Row>(path: &Path) -> ProjSummary {
     s
 }
 
-/// The launch records of `projectile_launch.jsonl.gz`: `Ok(lines compared)`.
-pub fn replay_launches(path: &Path) -> Result<usize, String> {
+/// The launch records of `projectile_launch.jsonl.gz` under rule set `R` (its sine table):
+/// `Ok(lines compared)`.
+pub fn replay_launches<R: Row>(path: &Path) -> Result<usize, String> {
     use ghast_physics::modern::launch::{self, DropNoise, LaunchSpec, Noise};
     let mut n = 0;
     for (k, line) in super::open_lines(path).enumerate() {
@@ -302,8 +310,9 @@ pub fn replay_launches(path: &Path) -> Result<usize, String> {
             );
             let motion = f3(&v["shooter_motion"]);
             let og = b(&v["on_ground"]);
-            let exact = launch::shoot(yaw, pitch, &spec, Noise::from_seed(seed, 0.0), motion, og);
-            let spread = launch::shoot(
+            let exact =
+                launch::shoot_in::<R>(yaw, pitch, &spec, Noise::from_seed(seed, 0.0), motion, og);
+            let spread = launch::shoot_in::<R>(
                 yaw,
                 pitch,
                 &spec,
@@ -325,8 +334,8 @@ pub fn replay_launches(path: &Path) -> Result<usize, String> {
                 return Err(format!("line {k}: spread vel {:?} != {want:?}", spread.vel));
             }
             // The spread stays within its bound around the expected launch (no shooter motion).
-            let none = launch::shoot(yaw, pitch, &spec, Noise::NONE, [0.0; 3], true);
-            let with = launch::shoot(
+            let none = launch::shoot_in::<R>(yaw, pitch, &spec, Noise::NONE, [0.0; 3], true);
+            let with = launch::shoot_in::<R>(
                 yaw,
                 pitch,
                 &spec,
@@ -341,9 +350,9 @@ pub fn replay_launches(path: &Path) -> Result<usize, String> {
             let randomly = b(&v["randomly"]);
             let d = DropNoise::from_seed(seed);
             let vel = if randomly {
-                launch::drop_velocity_random([d.0[0], d.0[1]])
+                launch::drop_velocity_random_in::<R>([d.0[0], d.0[1]])
             } else {
-                launch::drop_velocity(yaw, pitch, d)
+                launch::drop_velocity_in::<R>(yaw, pitch, d)
             };
             let want = f3(&v["vel"]);
             if vel.map(f64::to_bits) != want.map(f64::to_bits) {

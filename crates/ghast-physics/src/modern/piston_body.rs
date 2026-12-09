@@ -131,6 +131,9 @@ fn kind(b: Block) -> Kind {
         // The state stays, becomes air or only ticks are scheduled (read on the 26.1 classes).
         "BlockBehaviour"
         | "AmethystClusterBlock"
+        // 26.4: the amethyst clusters and the ice crystal (the same rule as 26.1's
+        // `AmethystClusterBlock`).
+        | "AbstractCrystalClusterBlock"
         | "BannerBlock"
         | "BarrierBlock"
         | "BasePressurePlateBlock"

@@ -243,7 +243,12 @@ impl Packets {
     }
 
     /// The packets in send order, mutable (a later step of the same tick amends one).
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) fn as_mut_slice(&mut self) -> &mut [Packet] {
         &mut self.buf[..self.len]
     }

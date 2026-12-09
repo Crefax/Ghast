@@ -437,8 +437,15 @@ impl Mount {
 
     /// The server's boost time of a pig or strider (entity data `DATA_BOOST_TIME`, sent after the
     /// rider used the stick): a boost of that many ticks starts (`ItemBasedSteering.onSynced`).
+    /// The 26.1 – 26.3 rule; [`Mount::set_boost_time_in`] picks the rule set's.
     pub fn set_boost_time(&mut self, total: i32) {
-        self.st.boost(total);
+        self.st.boost(total, false);
+    }
+
+    /// [`Mount::set_boost_time`] under rule set `R` (26.4: a boost time of 0, the server's end
+    /// of a boost, stops the boost; see [`Rules::BOOST_NEEDS_TOTAL`]).
+    pub fn set_boost_time_in<R: Rules>(&mut self, total: i32) {
+        self.st.boost(total, R::BOOST_NEEDS_TOTAL);
     }
 
     /// A pig or strider is boosted, and the ticks of its boost so far.
@@ -789,19 +796,20 @@ pub fn tick_mount<R: Rules, W: BlockView<State = R::State>>(
             mount.on_player_jump(amount);
         }
     }
-    position_rider(mount, p);
+    position_rider(mount, p, m::Trig::of::<R>());
     // LivingEntity.rideTick
     p.fall_distance = 0.0;
 }
 
 /// `positionRider`: the passenger on the mount's passenger attachment (turned with the mount),
 /// moved by the standing animation, minus its own vehicle attachment (0.6 blocks scaled).
-fn position_rider(mount: &Mount, p: &mut PlayerState) {
+/// `t`: the rule set's `Mth.sin` / `Mth.cos`.
+fn position_rider(mount: &Mount, p: &mut PlayerState, t: m::Trig) {
     let f = mount.kind.facts();
     let a = -mount.e.yaw * DEG_TO_RAD;
     let (c, s) = (
-        f64::from(m::cos(f64::from(a))),
-        f64::from(m::sin(f64::from(a))),
+        f64::from((t.cos)(f64::from(a))),
+        f64::from((t.sin)(f64::from(a))),
     );
     let yrot = |v: V3| V3::new(v.x * c + v.z * s, v.y, v.z * c - v.x * s);
     // getDefaultPassengerAttachmentPoint, then AbstractHorse's standing offset (scale 1).
@@ -813,7 +821,7 @@ fn position_rider(mount: &Mount, p: &mut PlayerState) {
     let anim = f64::from(mount.s.stand_anim_o);
     let stand = if mount.kind == MountKind::Strider {
         // Strider.getPassengerAttachmentPoint on the client: the walk animation's bob.
-        V3::new(0.0, steer::strider_seat_offset(&mount.st), 0.0)
+        V3::new(0.0, steer::strider_seat_offset(&mount.st, t), 0.0)
     } else {
         yrot(V3::new(0.0, 0.15 * anim * 1.0, -0.7 * anim * 1.0))
     };
@@ -821,7 +829,7 @@ fn position_rider(mount: &Mount, p: &mut PlayerState) {
         // Camel.getPassengerAttachmentPoint (no rearing offset).
         let (index, count) = (mount.fly.seat, mount.s.passengers);
         (
-            camel::seat(&mount.cm, mount.e.dims, mount.e.yaw, index, count),
+            camel::seat(&mount.cm, mount.e.dims, mount.e.yaw, index, count, t),
             V3::ZERO,
         )
     } else {
@@ -921,8 +929,12 @@ fn mount_tick<R: Rules, W: BlockView<State = R::State>>(
     // Entity.baseTick
     t.p.was_in_powder_snow = t.p.in_powder_snow;
     t.p.in_powder_snow = false;
+    if R::FLUID_TRACKERS {
+        // 26.4: isInLava has no firstTick guard, and baseTick no lava halving.
+        t.p.first_tick = false;
+    }
     t.update_fluid_interaction();
-    if t.p.in_lava() {
+    if !R::FLUID_TRACKERS && t.p.in_lava() {
         t.p.fall_distance *= 0.5;
     }
     t.p.first_tick = false;
@@ -1091,8 +1103,8 @@ fn execute_riders_jump<R: Rules, W: BlockView<State = R::State>>(
     t.p.vel = [v[0], f64::from(impulse), v[2]];
     if input.z > 0.0 {
         let r = t.p.yaw * DEG_TO_RAD;
-        let sin = m::sin(f64::from(r));
-        let cos = m::cos(f64::from(r));
+        let sin = R::sin(f64::from(r));
+        let cos = R::cos(f64::from(r));
         let add = V3::new(
             f64::from(-0.4f32 * sin * amount),
             0.0,

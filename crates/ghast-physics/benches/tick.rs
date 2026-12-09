@@ -782,6 +782,83 @@ mod modern26 {
     }
 }
 
+#[cfg(feature = "v26_4")]
+mod modern26_4 {
+    //! The modern core with the 26.4 rules over the 26.4 tables: the walk and swim worlds of
+    //! `modern_tick` (group `modern_tick_26_4`, memory world), to compare the rows.
+    use super::{Criterion, TICKS, Throughput, black_box};
+    use ghast_data::v26_4::BlockState;
+    use ghast_physics::modern::{self, MemoryWorld264, PlayerState, V26_4};
+    use ghast_physics::{Keys, Packets, TickInput};
+
+    fn st(spec: &str) -> u16 {
+        BlockState::parse(spec)
+            .unwrap_or_else(|| panic!("{spec}"))
+            .id()
+    }
+
+    fn warm(w: &MemoryWorld264, mut p: PlayerState, input: &TickInput, n: usize) -> PlayerState {
+        let mut out = Packets::new();
+        for _ in 0..n {
+            out.clear();
+            modern::tick::<V26_4, _>(&mut p, input, w, &mut out);
+        }
+        p
+    }
+
+    fn input(yaw: f32, pitch: f32, sprint: bool) -> TickInput {
+        TickInput {
+            keys: Keys {
+                forward: true,
+                sprint,
+                ..Keys::NONE
+            },
+            yaw,
+            pitch,
+            using_item: false,
+        }
+    }
+
+    fn flat() -> (MemoryWorld264, PlayerState, Vec<TickInput>) {
+        let mut w = modern::memory_world_26_4();
+        w.load_chunks(-4, -4, 4, 4);
+        w.fill_raw([-64, 63, -64], [63, 63, 63], st("stone"));
+        let i = input(-45.0, 0.0, false);
+        let p = warm(&w, PlayerState::new([0.5, 64.0, 0.5], -45.0, 0.0), &i, 10);
+        (w, p, vec![i; TICKS])
+    }
+
+    fn swim() -> (MemoryWorld264, PlayerState, Vec<TickInput>) {
+        let mut w = modern::memory_world_26_4();
+        w.load_chunks(-2, -2, 2, 2);
+        w.fill_raw([-16, 55, -16], [15, 55, 15], st("stone"));
+        w.fill_raw([-16, 56, -16], [15, 63, 15], st("water"));
+        w.fill_raw([-3, 56, -3], [3, 58, 3], st("kelp"));
+        let i = input(30.0, 20.0, true);
+        let p = warm(&w, PlayerState::new([0.5, 60.0, 0.5], 30.0, 20.0), &i, 10);
+        (w, p, vec![i; TICKS])
+    }
+
+    pub fn bench(c: &mut Criterion) {
+        let mut g = c.benchmark_group("modern_tick_26_4");
+        g.throughput(Throughput::Elements(TICKS as u64));
+        for (name, (w, start, inputs)) in [("walk_flat", flat()), ("swim", swim())] {
+            g.bench_function(format!("{name}/memory_world"), |b| {
+                let mut out = Packets::new();
+                b.iter(|| {
+                    let mut p = start;
+                    for input in &inputs {
+                        out.clear();
+                        modern::tick::<V26_4, _>(&mut p, input, black_box(&w), &mut out);
+                    }
+                    black_box((p.pos, out.len()))
+                });
+            });
+        }
+        g.finish();
+    }
+}
+
 fn all(c: &mut Criterion) {
     #[cfg(feature = "v1_8")]
     bench(c);
@@ -789,6 +866,8 @@ fn all(c: &mut Criterion) {
     modern::bench(c);
     #[cfg(feature = "v26_1")]
     modern26::bench(c);
+    #[cfg(feature = "v26_4")]
+    modern26_4::bench(c);
     let _ = c;
 }
 

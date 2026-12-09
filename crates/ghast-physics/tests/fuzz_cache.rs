@@ -1,5 +1,5 @@
 //! Large-fuzz replay: every `*.jsonl.gz` in `oracle/cache/1.8.9/fuzz/`, `oracle/cache/1.8.9/fuzz-edges/`, `oracle/cache/1.8.9/fuzz-void/`, `oracle/cache/1.8.9/fuzz-boats/`, `oracle/cache/1.8.9/fuzz-minecarts/`, `oracle/cache/1.8.9/fuzz-mounts/`, `oracle/cache/1.8.9/fuzz-mount-boards/`, `oracle/cache/1.8.9/fuzz-pistons/`,
-//! `oracle/cache/1.16.5/fuzz{,-edges,-extras,-entities,-nether,-riptide,-elytra,-boats,-boat-seats,-minecarts,-mounts,-mount-boards,-pistons}/`, `oracle/cache/1.12.2/fuzz{,-edges,-extras,-entities,-elytra,-boats,-boat-seats,-minecarts,-pistons}/`, the 26.1, 26.2 and 26.3 directories (or the file / directory in `GHAST_FUZZ`) produced by
+//! `oracle/cache/1.16.5/fuzz{,-edges,-extras,-entities,-nether,-riptide,-elytra,-boats,-boat-seats,-minecarts,-mounts,-mount-boards,-pistons}/`, `oracle/cache/1.12.2/fuzz{,-edges,-extras,-entities,-elytra,-boats,-boat-seats,-minecarts,-pistons}/`, the 26.1, 26.2, 26.3 and 26.4 directories (or the file / directory in `GHAST_FUZZ`) produced by
 //! `oracle/run.sh fuzz`, compared bit for bit. The version is taken from the path. The files
 //! run on at most `GHAST_FUZZ_THREADS` worker threads (default: the available parallelism).
 //!
@@ -119,6 +119,26 @@ fn inputs() -> Vec<PathBuf> {
             repo_root().join("oracle/cache/26.3/fuzz-mounts-seat"),
             repo_root().join("oracle/cache/26.3/fuzz-boats-seat"),
             repo_root().join("oracle/cache/26.3/fuzz-pistons"),
+            repo_root().join("oracle/cache/26.4/fuzz"),
+            repo_root().join("oracle/cache/26.4/fuzz-edges"),
+            repo_root().join("oracle/cache/26.4/fuzz-extras"),
+            repo_root().join("oracle/cache/26.4/fuzz-restitution"),
+            repo_root().join("oracle/cache/26.4/fuzz-teleports"),
+            repo_root().join("oracle/cache/26.4/fuzz-elytra"),
+            repo_root().join("oracle/cache/26.4/fuzz-riptide"),
+            repo_root().join("oracle/cache/26.4/fuzz-entities"),
+            repo_root().join("oracle/cache/26.4/fuzz-nether"),
+            repo_root().join("oracle/cache/26.4/fuzz-border"),
+            repo_root().join("oracle/cache/26.4/fuzz-boats"),
+            repo_root().join("oracle/cache/26.4/fuzz-minecarts"),
+            repo_root().join("oracle/cache/26.4/fuzz-mounts"),
+            repo_root().join("oracle/cache/26.4/fuzz-mounts-ghast"),
+            repo_root().join("oracle/cache/26.4/fuzz-mounts-nautilus"),
+            repo_root().join("oracle/cache/26.4/fuzz-mounts-steer"),
+            repo_root().join("oracle/cache/26.4/fuzz-mounts-camel"),
+            repo_root().join("oracle/cache/26.4/fuzz-mounts-seat"),
+            repo_root().join("oracle/cache/26.4/fuzz-boats-seat"),
+            repo_root().join("oracle/cache/26.4/fuzz-pistons"),
         ],
     };
     let mut files = Vec::new();
@@ -157,6 +177,25 @@ fn row_path(path: &std::path::Path) -> String {
 
 fn replay_any(path: &std::path::Path) -> Summary {
     let name = row_path(path);
+    #[cfg(all(feature = "v26_1", feature = "v26_4"))]
+    if name.contains("fuzz-pistons") && name.contains("26.4") {
+        let p = common::pistons26::replay_file_26_4(path);
+        eprintln!(
+            "{}: {} cut at another entity, {} with a push",
+            path.file_name().unwrap().to_string_lossy(),
+            p.cut,
+            p.pushed
+        );
+        return Summary {
+            cases: p.cases,
+            ticks: p.ticks,
+            failures: p.failures,
+        };
+    }
+    #[cfg(all(feature = "v26_1", feature = "v26_4"))]
+    if name.contains("26.4") {
+        return common::v261::replay_file_with::<ghast_physics::modern::V26_4>(path);
+    }
     #[cfg(all(feature = "v26_1", feature = "v26_3"))]
     if name.contains("fuzz-pistons") && name.contains("26.3") {
         let p = common::pistons26::replay_file_26_3(path);
@@ -215,7 +254,7 @@ fn replay_any(path: &std::path::Path) -> Summary {
         return common::v112::replay_file(path);
     }
     #[cfg(feature = "v1_8")]
-    if !["26.1", "26.2", "26.3", "1.16.5", "1.12.2"]
+    if !["26.1", "26.2", "26.3", "26.4", "1.16.5", "1.12.2"]
         .iter()
         .any(|v| name.contains(v))
     {

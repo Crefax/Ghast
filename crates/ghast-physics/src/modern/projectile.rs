@@ -1,4 +1,4 @@
-//! Projectiles of the modern versions (26.1, 26.2, 26.3): thrown items, arrows, hurting
+//! Projectiles of the modern versions (26.1 – 26.4): thrown items, arrows, hurting
 //! projectiles (fireballs, wither skulls, wind charges) and the fishing bobber, each ticked as the
 //! server and as a client tick it, checked bit for bit against the vanilla oracle
 //! (`tests/golden/<v>/projectiles.jsonl.gz`).
@@ -71,6 +71,8 @@ pub enum ProjectileKind {
     WitherSkull,
     /// `fishing_bobber`.
     FishingBobber,
+    /// 26.4 `ice_ball` (a thrown ball like the snowball: gravity 0.03).
+    IceBall,
 }
 
 /// What a kind's tick is.
@@ -83,7 +85,7 @@ enum Family {
 }
 
 impl ProjectileKind {
-    /// Every kind.
+    /// Every kind of 26.1 – 26.3 (26.4 adds [`ProjectileKind::IceBall`]).
     pub const ALL: [ProjectileKind; 15] = [
         ProjectileKind::Snowball,
         ProjectileKind::Egg,
@@ -121,6 +123,7 @@ impl ProjectileKind {
             ProjectileKind::DragonFireball => "dragon_fireball",
             ProjectileKind::WitherSkull => "wither_skull",
             ProjectileKind::FishingBobber => "fishing_bobber",
+            ProjectileKind::IceBall => "ice_ball",
         }
     }
 
@@ -130,12 +133,14 @@ impl ProjectileKind {
         let name = name.strip_prefix("minecraft:").unwrap_or(name);
         ProjectileKind::ALL
             .into_iter()
+            .chain([ProjectileKind::IceBall])
             .find(|k| k.entity_name() == name)
     }
 
     fn family(self) -> Family {
         match self {
             ProjectileKind::Snowball
+            | ProjectileKind::IceBall
             | ProjectileKind::Egg
             | ProjectileKind::EnderPearl
             | ProjectileKind::ExperienceBottle
@@ -180,7 +185,10 @@ impl ProjectileKind {
     #[must_use]
     pub const fn gravity(self) -> f64 {
         match self {
-            ProjectileKind::Snowball | ProjectileKind::Egg | ProjectileKind::EnderPearl => 0.03,
+            ProjectileKind::Snowball
+            | ProjectileKind::IceBall
+            | ProjectileKind::Egg
+            | ProjectileKind::EnderPearl => 0.03,
             ProjectileKind::ExperienceBottle => 0.07,
             ProjectileKind::SplashPotion | ProjectileKind::LingeringPotion => 0.05,
             ProjectileKind::Arrow | ProjectileKind::SpectralArrow | ProjectileKind::Trident => 0.05,
@@ -273,7 +281,8 @@ pub struct Projectile {
 }
 
 /// A bobber's bite and hooked entity: `FishingHook.syncronizedRandom` (seeded from the UUID's
-/// least significant bits and the game time at the start of each tick), `biting` and
+/// least significant bits and the game time at the start of each tick; 26.4: created with seed
+/// 0 and seeded only just before a bite's pull in water), `biting` and
 /// `hookedIn`.
 #[derive(Clone, Debug)]
 struct Fish {
@@ -363,7 +372,8 @@ impl Projectile {
     }
 
     /// The level's game time this tick (`level.getGameTime()` when the bobber ticks; call before
-    /// each tick of a bobber: it seeds the bite's random at the start of the tick).
+    /// each tick of a bobber: it seeds the bite's random at the start of the tick, from 26.4 on
+    /// just before the pull of a biting bobber in water).
     pub fn set_game_time(&mut self, time: i64) {
         self.fish().game_time = time;
     }
@@ -642,6 +652,7 @@ pub fn tick_projectile<R: Rules, W: BlockView<State = R::State>>(
     if p.b.removed {
         return None;
     }
+    p.b.server = side == Side::Server;
     with_env::<R, W, _>(world, |w| match p.kind.family() {
         Family::Thrown => thrown::<R, W>(p, side, w),
         Family::Hurting => hurting::<R, W>(p, side, w),
@@ -985,7 +996,9 @@ fn bobber<R: Rules, W: BlockView<State = R::State>>(
     side: Side,
     w: &body::Env<'_, R, W>,
 ) -> Option<ProjectileHit> {
-    if let Some(f) = p.fish.as_deref_mut() {
+    if let Some(f) = p.fish.as_deref_mut()
+        && !R::BOBBER_SYNC_AT_BITE
+    {
         // syncronizedRandom.setSeed(uuid.lsb ^ gameTime), before everything else
         f.sync = LegacyRandom::new(f.uuid_lsb ^ f.game_time);
     }
@@ -1072,6 +1085,10 @@ fn bobber<R: Rules, W: BlockView<State = R::State>>(
                 if let Some(f) = p.fish.as_deref_mut()
                     && f.biting
                 {
+                    if R::BOBBER_SYNC_AT_BITE {
+                        // 26.4 setSynchronizedRandomSeed: just before the bite's pull.
+                        f.sync = LegacyRandom::new(f.uuid_lsb ^ f.game_time);
+                    }
                     let r1 = f64::from(f.sync.next_float());
                     let r2 = f64::from(f.sync.next_float());
                     b.vel = b.vel.add(V3::new(0.0, -0.1 * r1 * r2, 0.0));

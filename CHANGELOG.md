@@ -41,6 +41,20 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   full 26.3 set made on the 26.4 jar, the X25519 login vectors, and new 26.4 cases: brittle ice,
   ice bricks, icicles and ice crystals, the Freezing effect, mixed water and lava currents, the
   jump out of a liquid, fall distance in liquids and berry bushes, and ice balls.
+- `ghast_physics::modern::V26_4` (feature `v26_4`, not default yet): the 26.3 rules over the
+  26.4 tables plus the 26.4 changes: the rounded, odd / even `Mth.sin` / `Mth.cos` with its own
+  table (`Rules::sin`, `Rules::cos`), liquid trackers with summed currents and one minimum
+  push, the fall distance updated in `applyEffectsFromBlocks` (liquid multipliers,
+  `#fall_damage_resetting` blocks on the feet path, for every entity), the eyes-in-water tests
+  of this tick, the gated jump out of a liquid and the any-liquid jump, explosions as
+  `add_entity_motion` (`PlayerState::add_entity_motion`), boosts that stop at a boost time of
+  0, the nearest direction from negative infinity, the bobber's and lava orb's synchronized
+  random (`Drop::with_uuid_lsb`, `Drop::set_game_time`), the ice ball, and the 26.4 piston
+  tables and crosshair (`pick::v26_4`). Helpers outside the tick that turn by the sine table
+  have rule-set variants (`PlayerState::apply_teleport_in`, `Boat::position_passenger_in`,
+  `Mount::position_passenger_in`, `Mount::set_boost_time_in`, `launch::shoot_in`,
+  `launch::drop_velocity_in`, `launch::drop_velocity_random_in`). Every committed 26.4 golden
+  the physics replays is 0 diffs; the 26.1 – 26.3 and older replays are unchanged.
 - `ghast-inventory` 26.4 (feature `v26_4`, not default yet; `Version::V26_4`): the 26.4 item
   and menu tables, the `dispense_behavior` component, the optional consumable / equippable
   sounds and `tooltip_display.split_lines` in the click hashes, and the new `jukebox` menu (a
