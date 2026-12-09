@@ -135,6 +135,40 @@ final class Cooldowns {
         out.addAll(releaseCases());
         out.addAll(placeCases());
         out.addAll(quickChargeCases());
+        out.addAll(entityCases());
+        return out;
+    }
+
+    /** A name tag with a custom name (its {@code interactLivingEntity} on a zombie: SUCCESS on the client). */
+    private static ItemStack namedTag() {
+        ItemStack s = stack("name_tag", 4);
+        s.set(DataComponents.CUSTOM_NAME, net.minecraft.network.chat.Component.literal("Bob"));
+        return s;
+    }
+
+    /**
+     * Right clicks on a zombie with a stack on cooldown (appended last, so the earlier cases of every
+     * version are unchanged). 26.4 added a gate to {@code MultiPlayerGameMode.interact}: after the
+     * interact packet, a hand whose stack {@code ItemCooldowns.isOnCooldown} answers PASS without
+     * {@code Player.interactOn} (the item use in the air follows); up to 26.3 the cooldown is not
+     * looked at there. A named name tag answers SUCCESS on a zombie, so the gate shows in the packets.
+     */
+    private static List<Scenario> entityCases() {
+        List<Scenario> out = new ArrayList<>();
+        // The server's name tag cooldown, held on the zombie through its end.
+        out.add(base("cd_entity_name_tag", namedTag(), null).zombie().wire(cooldown("minecraft:name_tag", 20))
+                .idle(1, HeldDig.MOB).run(30, USE, HeldDig.MOB, null).idle(2, HeldDig.MOB).sc);
+        // Stone in the main hand (PASS on the zombie), the name tag in the off hand on cooldown; then the
+        // server removes the cooldown mid-hold.
+        out.add(base("cd_entity_offhand_tag", stack("stone", 8), namedTag()).zombie()
+                .wire(cooldown("minecraft:name_tag", 100)).idle(1, HeldDig.MOB).run(10, USE, HeldDig.MOB, null)
+                .wire(cooldown("minecraft:name_tag", 0)).run(10, USE, HeldDig.MOB, null).idle(2, HeldDig.MOB).sc);
+        // A name tag whose use_cooldown names a group: the item's own group changes nothing, the named one gates.
+        ItemStack grouped = namedTag();
+        grouped.set(DataComponents.USE_COOLDOWN, new UseCooldown(1.0F, Optional.of(Identifier.parse("test:tag"))));
+        out.add(base("cd_entity_tag_group", grouped, null).zombie().wire(cooldown("minecraft:name_tag", 40))
+                .idle(1, HeldDig.MOB).run(9, USE, HeldDig.MOB, null).wire(cooldown("test:tag", 12))
+                .run(20, USE, HeldDig.MOB, null).idle(2, HeldDig.MOB).sc);
         return out;
     }
 

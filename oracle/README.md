@@ -2517,8 +2517,8 @@ ahead, then its north face clicked: the block would go into the player, refused 
 keys and `wire` events; the stacks are `container_set_slot` events with their components), with
 two more fields per tick record: `cooldowns` — the player's `ItemCooldowns` after the tick,
 `[[group, ticks left, duration], ...]` sorted by group (`endTime − tickCount`, `endTime −
-startTime`) — and `hands` — `[main, off]`, each `[item id, count]` or `null`. Cases (29 on 26.1 /
-26.2, 30 on 26.3):
+startTime`) — and `hands` — `[main, off]`, each `[item id, count]` or `null`. Cases (32 on 26.1 /
+26.2, 33 on 26.3 / 26.4):
 
 - the client's `use_cooldown` after an instant use: held ender pearls, the server's pearl echo,
   snowballs in the off hand, pearls clicked on a block, wind charges, a custom group two items
@@ -2543,7 +2543,14 @@ startTime`) — and `hands` — `[main, off]`, each `[item id, count]` or `null`
 - block items whose block would overlap an entity (`BlockItem.canPlace` → `Level.isUnobstructed`:
   `FAIL`, the packet without a swing): stone on the floor under the player's feet (looking
   straight down) and on a cell the zombie stands in (`HeldDig` aims `FLOOR`, `B_E`), each then
-  placed on a free cell.
+  placed on a free cell;
+- right clicks on the zombie (`HeldDig` aims `MOB`) with a named name tag on cooldown (appended
+  last, 3 cases): the server's `name_tag` cooldown held through
+  its end, stone in the main hand with the tag on cooldown in the off hand (the server removes it
+  mid-hold), a tag whose `use_cooldown` names a group (the item's own group changes nothing, the
+  group does). 26.4's `MultiPlayerGameMode.interact` answers `PASS` after the interact packet for a
+  hand whose stack is on cooldown (no `Player.interactOn`; the item use in the air follows); up to
+  26.3 the tag still answers `SUCCESS`.
 
 Replayed through the engine by `crates/ghast-client/src/engine/tests/combat_legacy.rs`
 (1.12.2 / 1.16.5) and `modern_dig.rs` (`cooldowns_match_the_oracle`, which also compares the
