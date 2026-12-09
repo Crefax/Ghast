@@ -9,13 +9,15 @@
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 pub mod clientbound;
 #[cfg(any(
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 pub mod serverbound;

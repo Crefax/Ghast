@@ -7,7 +7,8 @@
 //! - [`types`], [`nbt`], [`chat`]: hand-written shared types — [`BlockPos`] with the
 //!   per-version bit layout, slots, lazily parsed NBT ([`nbt::RawNbt`]), chat JSON.
 //! - Generated packet modules per protocol version (`v1_8` = protocol 47, `v1_12_1` = 338,
-//!   `v1_12_2` = 340, `v1_16_5` = 754, `v26_1` = 775, `v26_2` = 776, `v26_3` = 777), each with typed
+//!   `v1_12_2` = 340, `v1_16_5` = 754, `v26_1` = 775, `v26_2` = 776, `v26_3` = 777,
+//!   `v26_4` = 778), each with typed
 //!   packets, one enum per state
 //!   and direction, and id constants. The definitions themselves live once in [`defs`]
 //!   and are shared by every version whose code for them is identical. A [`Version`]
@@ -17,6 +18,8 @@
 //!   AES-128-CFB8 hook ([`crypto`]), and the per-id [`PacketFilter`] that drops unwanted
 //!   packets before they are decoded.
 //! - [`io`] (feature `tokio`): async framed reader/writer.
+//! - [`login`]: the 26.4 (protocol 778) login sequence, where encryption and compression switch
+//!   on, and the handshake host properties.
 //!
 //! Decoding never panics on untrusted input: every failure is a [`DecodeError`] or
 //! [`FrameError`], and allocations are bounded by the input size.
@@ -45,6 +48,7 @@ pub mod frame;
 pub mod intern;
 #[cfg(feature = "tokio")]
 pub mod io;
+pub mod login;
 pub mod nbt;
 pub mod packet;
 #[cfg(feature = "testgen")]
@@ -83,6 +87,9 @@ pub mod v26_2;
 #[cfg(feature = "v26_3")]
 #[path = "generated/v26_3/mod.rs"]
 pub mod v26_3;
+#[cfg(feature = "v26_4")]
+#[path = "generated/v26_4/mod.rs"]
+pub mod v26_4;
 
 pub use codec::{Decode, Encode, McWrite, Reader};
 pub use error::{DecodeError, EncodeError, FrameError};

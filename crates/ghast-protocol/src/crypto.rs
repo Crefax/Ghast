@@ -1,6 +1,9 @@
 //! AES-128-CFB8 stream cipher used after the login encryption handshake.
 //!
-//! Key and IV are both the 16-byte shared secret (negotiated by `ghast-auth`). Both
+//! Up to protocol 777 (26.3), key and IV are both the 16-byte shared secret of the RSA
+//! handshake, the same in both directions ([`Cfb8Encryptor::new`]). From protocol 778 (26.4)
+//! each direction has its own key and IV from the X25519 key exchange
+//! ([`Cfb8Encryptor::with_iv`]); `ghast-auth`'s `key_exchange` derives them. Both
 //! directions are independent streams; [`Cfb8Encryptor`] and [`Cfb8Decryptor`] keep the
 //! running state between calls, so data can be processed in arbitrary pieces.
 //!
@@ -31,8 +34,13 @@ impl std::fmt::Debug for Cfb8Encryptor {
 impl Cfb8Encryptor {
     /// Creates an encryptor with key = IV = `secret`.
     pub fn new(secret: &[u8; 16]) -> Self {
+        Self::with_iv(secret, secret)
+    }
+
+    /// Creates an encryptor with its own key and IV (protocol 778+).
+    pub fn with_iv(key: &[u8; 16], iv: &[u8; 16]) -> Self {
         Cfb8Encryptor {
-            inner: cfb8::Encryptor::<Aes128>::new(&(*secret).into(), &(*secret).into()),
+            inner: cfb8::Encryptor::<Aes128>::new(&(*key).into(), &(*iv).into()),
         }
     }
 
@@ -61,9 +69,14 @@ impl std::fmt::Debug for Cfb8Decryptor {
 impl Cfb8Decryptor {
     /// Creates a decryptor with key = IV = `secret`.
     pub fn new(secret: &[u8; 16]) -> Self {
+        Self::with_iv(secret, secret)
+    }
+
+    /// Creates a decryptor with its own key and IV (protocol 778+).
+    pub fn with_iv(key: &[u8; 16], iv: &[u8; 16]) -> Self {
         Cfb8Decryptor {
-            cipher: Aes128::new(&(*secret).into()),
-            shift: *secret,
+            cipher: Aes128::new(&(*key).into()),
+            shift: *iv,
             blocks: Box::new([aes::Block::default(); BATCH]),
         }
     }
@@ -141,6 +154,45 @@ mod tests {
         let mut buf = ct.clone();
         dec.decrypt(&mut buf);
         assert_eq!(buf, pt);
+    }
+
+    /// Protocol 778 (26.4): separate keys and IVs. The keys and IVs are those `ghast-auth`'s
+    /// `key_exchange` tests derive; the ciphertexts come from the vanilla 26.4 classes
+    /// (`StreamCryptoUtils.getCipher`, encrypting the 16 bytes "ghast 26.4 login").
+    #[test]
+    fn separate_key_and_iv_match_vanilla_26_4() {
+        let arr = |s: &str| -> [u8; 16] { hex(s).try_into().unwrap() };
+        let cases = [
+            // client -> server and server -> client of the two key exchange cases.
+            (
+                "f8add00773a1aa335e319dc27d67de12",
+                "d43e224ba786de9b75b343856a0fa175",
+                "9de9e34fd427f347ae856f130fabd3e3",
+            ),
+            (
+                "56f2083b4439ffecf3950ac66497d460",
+                "60066395d57ad7c9d5bc2fa65c46689e",
+                "88c9bd8ea6318aec0760b5cf55b74857",
+            ),
+            (
+                "18ce77a3d8918d059f3fda25bb46564e",
+                "5ab08aa90b7503b487bc4b55cf245ffe",
+                "c63fde0054aa2c68dcf30712c93599a1",
+            ),
+            (
+                "7864e5de69fd2a4e26a1021004394e4e",
+                "026daf84566c7f1f471b34d11c643bec",
+                "a1983d24180b5ac72c5a5f23bf0c4438",
+            ),
+        ];
+        for (key, iv, ct) in cases {
+            let (key, iv) = (arr(key), arr(iv));
+            let mut buf = *b"ghast 26.4 login";
+            Cfb8Encryptor::with_iv(&key, &iv).encrypt(&mut buf);
+            assert_eq!(buf.to_vec(), hex(ct));
+            Cfb8Decryptor::with_iv(&key, &iv).decrypt(&mut buf);
+            assert_eq!(&buf, b"ghast 26.4 login");
+        }
     }
 
     #[test]

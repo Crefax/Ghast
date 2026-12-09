@@ -31,7 +31,8 @@ use bytes::{BufMut, Bytes, BytesMut};
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `disconnect` (clientbound login).
 #[derive(Debug, Clone, PartialEq)]
@@ -45,7 +46,8 @@ pub struct Disconnect<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for Disconnect<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -61,7 +63,8 @@ impl<const V: i32> Decode for Disconnect<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for Disconnect<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -75,7 +78,8 @@ impl<const V: i32> Encode for Disconnect<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for Disconnect<V> {

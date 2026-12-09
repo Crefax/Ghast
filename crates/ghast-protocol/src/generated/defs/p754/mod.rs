@@ -9,20 +9,23 @@
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 pub mod login;
 #[cfg(any(
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 pub mod play;
 #[cfg(any(
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 pub mod types;

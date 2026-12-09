@@ -25,7 +25,7 @@ use crate::testgen::{Gen, Generate};
 use crate::types::{BlockPos, ByteString, Holder, HolderSet, LpVec3, PositionLayout, Uuid};
 use bytes::{BufMut, Bytes, BytesMut};
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// `teleport_confirm` (serverbound play).
 #[derive(Debug, Clone, PartialEq)]
 pub struct TeleportConfirm<const V: i32> {
@@ -42,7 +42,7 @@ pub struct TeleportConfirm<const V: i32> {
     /// `pitch`
     pub pitch: f32,
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Decode for TeleportConfirm<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -63,7 +63,7 @@ impl<const V: i32> Decode for TeleportConfirm<V> {
         })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Encode for TeleportConfirm<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_varint((*self).teleport_id);
@@ -75,7 +75,7 @@ impl<const V: i32> Encode for TeleportConfirm<V> {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for TeleportConfirm<V> {
     fn generate(g: &mut Gen) -> Self {
@@ -251,23 +251,23 @@ impl<const V: i32> Generate for WindowClick<V> {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// `punch` (serverbound play).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Punch<const V: i32> {}
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Decode for Punch<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({ Self {} })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Encode for Punch<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for Punch<V> {
     fn generate(g: &mut Gen) -> Self {
@@ -314,12 +314,12 @@ impl<const V: i32> Generate for SetCreativeSlot<V> {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Mapped `i32` value; unknown values are kept as-is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[non_exhaustive]
 pub struct UpdateSignSide(pub i32);
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl UpdateSignSide {
     /// The value with wire number `v`.
     pub const fn new(v: i32) -> Self {
@@ -338,7 +338,7 @@ impl UpdateSignSide {
         }
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl std::fmt::Debug for UpdateSignSide {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.name() {
@@ -348,7 +348,7 @@ impl std::fmt::Debug for UpdateSignSide {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// `update_sign` (serverbound play).
 #[derive(Debug, Clone, PartialEq)]
 pub struct UpdateSign<const V: i32> {
@@ -365,7 +365,7 @@ pub struct UpdateSign<const V: i32> {
     /// `side`
     pub side: crate::defs::p777::play::serverbound::UpdateSignSide,
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Decode for UpdateSign<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -386,7 +386,7 @@ impl<const V: i32> Decode for UpdateSign<V> {
         })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Encode for UpdateSign<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         (*self).location.write(w, PositionLayout::Xzy)?;
@@ -398,7 +398,7 @@ impl<const V: i32> Encode for UpdateSign<V> {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for UpdateSign<V> {
     fn generate(g: &mut Gen) -> Self {

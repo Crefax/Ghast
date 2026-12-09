@@ -153,7 +153,8 @@ pub struct EntityMetadataEntry {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
@@ -184,7 +185,8 @@ pub struct CommandNodeFlags {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
@@ -429,7 +431,8 @@ pub struct CommandNodeExtraNodeDataCase2PropertiesRange {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
@@ -442,7 +445,8 @@ pub struct CommandNodeExtraNodeDataCase2PropertiesResourceOrTag {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]

@@ -419,7 +419,7 @@ impl std::fmt::Debug for SlotComponentType {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Named type `ArmorTrimMaterial`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ArmorTrimMaterial {
@@ -428,7 +428,7 @@ pub struct ArmorTrimMaterial {
     /// `description`
     pub description: AnonNbt,
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Decode for ArmorTrimMaterial {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -441,7 +441,7 @@ impl Decode for ArmorTrimMaterial {
         })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Encode for ArmorTrimMaterial {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_string(&(*self).palette_id)?;
@@ -449,7 +449,7 @@ impl Encode for ArmorTrimMaterial {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl Generate for ArmorTrimMaterial {
     fn generate(g: &mut Gen) -> Self {
@@ -1761,7 +1761,7 @@ impl Generate for HashedSlot {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Named type `InstrumentData`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct InstrumentData {
@@ -1776,7 +1776,7 @@ pub struct InstrumentData {
     /// `description`
     pub description: AnonNbt,
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Decode for InstrumentData {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -1802,7 +1802,7 @@ impl Decode for InstrumentData {
         })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Encode for InstrumentData {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         match &(*self).sound_event {
@@ -1824,7 +1824,7 @@ impl Encode for InstrumentData {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl Generate for InstrumentData {
     fn generate(g: &mut Gen) -> Self {
@@ -1963,7 +1963,7 @@ impl Generate for ItemBlockPredicate {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemConsumeEffectBodyTeleportRandomly {
@@ -1973,7 +1973,7 @@ pub struct ItemConsumeEffectBodyTeleportRandomly {
     pub directional_particles: bool,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Switch on `type`.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -1992,7 +1992,7 @@ pub enum ItemConsumeEffectBody {
     Other,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Named type `ItemConsumeEffect`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ItemConsumeEffect {
@@ -2001,7 +2001,7 @@ pub struct ItemConsumeEffect {
     /// Anonymous switch
     pub body: crate::defs::p777::types::ItemConsumeEffectBody,
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Decode for ItemConsumeEffect {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -2067,7 +2067,7 @@ impl Decode for ItemConsumeEffect {
         })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Encode for ItemConsumeEffect {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_varint((*self).r#type.0);
@@ -2131,7 +2131,7 @@ impl Encode for ItemConsumeEffect {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl Generate for ItemConsumeEffect {
     fn generate(g: &mut Gen) -> Self {
@@ -3572,7 +3572,7 @@ impl Generate for PathDebugData {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Switch on `isConstant`.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -3585,7 +3585,7 @@ pub enum ResolvableFloatValue {
     Other,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Named type `ResolvableFloat`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvableFloat {
@@ -3594,7 +3594,7 @@ pub struct ResolvableFloat {
     /// `value`
     pub value: crate::defs::p777::types::ResolvableFloatValue,
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Decode for ResolvableFloat {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -3613,7 +3613,7 @@ impl Decode for ResolvableFloat {
         })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Encode for ResolvableFloat {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_bool((*self).is_constant);
@@ -3639,7 +3639,7 @@ impl Encode for ResolvableFloat {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl Generate for ResolvableFloat {
     fn generate(g: &mut Gen) -> Self {
@@ -3660,7 +3660,7 @@ impl Generate for ResolvableFloat {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Switch on `isConstant`.
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
@@ -3673,7 +3673,7 @@ pub enum ResolvableIntValue {
     Other,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Named type `ResolvableInt`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ResolvableInt {
@@ -3682,7 +3682,7 @@ pub struct ResolvableInt {
     /// `value`
     pub value: crate::defs::p777::types::ResolvableIntValue,
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Decode for ResolvableInt {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -3701,7 +3701,7 @@ impl Decode for ResolvableInt {
         })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Encode for ResolvableInt {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_bool((*self).is_constant);
@@ -3727,7 +3727,7 @@ impl Encode for ResolvableInt {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl Generate for ResolvableInt {
     fn generate(g: &mut Gen) -> Self {
@@ -3750,7 +3750,7 @@ impl Generate for ResolvableInt {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignTextMessages {
@@ -3764,7 +3764,7 @@ pub struct SignTextMessages {
     pub line4: AnonNbt,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignTextFilteredMessages {
@@ -3778,7 +3778,7 @@ pub struct SignTextFilteredMessages {
     pub line4: AnonNbt,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Named type `SignText`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SignText {
@@ -3791,7 +3791,7 @@ pub struct SignText {
     /// `hasGlowingText`
     pub has_glowing_text: bool,
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Decode for SignText {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -3834,7 +3834,7 @@ impl Decode for SignText {
         })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl Encode for SignText {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         (*self).messages.line1.write(w);
@@ -3856,7 +3856,7 @@ impl Encode for SignText {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl Generate for SignText {
     fn generate(g: &mut Gen) -> Self {
@@ -4166,7 +4166,7 @@ pub struct SlotComponentDataConsumable {
     pub effects: Vec<crate::defs::p777::types::ItemConsumeEffect>,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotComponentDataDeathProtection {
@@ -4190,7 +4190,7 @@ pub struct SlotComponentDataBundleContents {
     pub contents: Vec<crate::defs::p777::types::ItemStackTemplate>,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotComponentDataTrim {
@@ -4222,12 +4222,12 @@ pub struct SlotComponentDataContainer {
     pub contents: Vec<Option<crate::defs::p777::types::ItemStackTemplate>>,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Mapped `i32` value; unknown values are kept as-is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[non_exhaustive]
 pub struct SlotComponentDataAttackAnimationType(pub i32);
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl SlotComponentDataAttackAnimationType {
     /// The value with wire number `v`.
     pub const fn new(v: i32) -> Self {
@@ -4249,7 +4249,7 @@ impl SlotComponentDataAttackAnimationType {
         }
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl std::fmt::Debug for SlotComponentDataAttackAnimationType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.name() {
@@ -4259,7 +4259,7 @@ impl std::fmt::Debug for SlotComponentDataAttackAnimationType {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotComponentDataAttackAnimation {
@@ -4269,12 +4269,12 @@ pub struct SlotComponentDataAttackAnimation {
     pub duration: i32,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Mapped `i32` value; unknown values are kept as-is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[non_exhaustive]
 pub struct SlotComponentDataInteractAnimationType(pub i32);
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl SlotComponentDataInteractAnimationType {
     /// The value with wire number `v`.
     pub const fn new(v: i32) -> Self {
@@ -4296,7 +4296,7 @@ impl SlotComponentDataInteractAnimationType {
         }
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl std::fmt::Debug for SlotComponentDataInteractAnimationType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.name() {
@@ -4306,7 +4306,7 @@ impl std::fmt::Debug for SlotComponentDataInteractAnimationType {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotComponentDataInteractAnimation {
@@ -4316,7 +4316,7 @@ pub struct SlotComponentDataInteractAnimation {
     pub duration: i32,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotComponentDataCookingFuel {
@@ -4326,7 +4326,7 @@ pub struct SlotComponentDataCookingFuel {
     pub speed_multiplier: crate::defs::p777::types::ResolvableFloat,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotComponentDataBrewingFuel {
@@ -4336,7 +4336,7 @@ pub struct SlotComponentDataBrewingFuel {
     pub speed_multiplier: crate::defs::p777::types::ResolvableFloat,
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct SlotComponentDataMobVisibility {
@@ -11139,12 +11139,12 @@ impl Generate for CommandNode {
     }
 }
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// Mapped `i32` value; unknown values are kept as-is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[non_exhaustive]
 pub struct EntityMetadataEntryType(pub i32);
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl EntityMetadataEntryType {
     /// The value with wire number `v`.
     pub const fn new(v: i32) -> Self {
@@ -11289,7 +11289,7 @@ impl EntityMetadataEntryType {
         }
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl std::fmt::Debug for EntityMetadataEntryType {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.name() {

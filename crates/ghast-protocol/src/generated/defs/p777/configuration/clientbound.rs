@@ -25,14 +25,14 @@ use crate::testgen::{Gen, Generate};
 use crate::types::{BlockPos, ByteString, Holder, HolderSet, LpVec3, PositionLayout, Uuid};
 use bytes::{BufMut, Bytes, BytesMut};
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 /// `post_effects` (clientbound configuration).
 #[derive(Debug, Clone, PartialEq)]
 pub struct PostEffects<const V: i32> {
     /// `effects`
     pub effects: Vec<ByteString>,
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Decode for PostEffects<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -51,7 +51,7 @@ impl<const V: i32> Decode for PostEffects<V> {
         })
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Encode for PostEffects<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_len_varint((*self).effects.len())?;
@@ -61,7 +61,7 @@ impl<const V: i32> Encode for PostEffects<V> {
         Ok(())
     }
 }
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for PostEffects<V> {
     fn generate(g: &mut Gen) -> Self {

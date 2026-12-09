@@ -1,14 +1,15 @@
-//! Packet ids of protocols 775, 776 and 777 against the vanilla server's own report.
+//! Packet ids of protocols 775, 776, 777 and 778 against the vanilla server's own report.
 //!
 //! `tests/data/packets_<N>.tsv` pairs every (state, direction, id) of the server's
-//! `--reports` `packets.json` (26.1.2 for 775, 26.2 for 776, 26.3 for 777) with the name used by the
-//! generated code (see `codegen/protocol/src/report.rs`). These tests check the generated
-//! packet sets against that table: same ids, same names, nothing missing on either side.
+//! `--reports` `packets.json` (26.1.2 for 775, 26.2 for 776, 26.3 for 777, 26.4 for 778) with the
+//! name used by the generated code (see `codegen/protocol/src/report.rs`). These tests check the
+//! generated packet sets against that table: same ids, same names, nothing missing on either side.
 //!
 //! When the report itself is in the git-ignored cache
 //! (`.cache/mojang/26.1.2/reports/reports/packets.json`,
 //! `.cache/mojang/26.2/generated/reports/packets.json`,
-//! `.cache/mojang/26.3/generated/reports/packets.json`, made by
+//! `.cache/mojang/26.3/generated/reports/packets.json`,
+//! `.cache/mojang/26.4/generated/reports/packets.json`, made by
 //! `java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports`), the table
 //! is also checked against it.
 
@@ -218,4 +219,10 @@ version!(
     v26_3,
     "data/packets_777.tsv",
     "/../../.cache/mojang/26.3/generated/reports/packets.json"
+);
+version!(
+    "v26_4",
+    v26_4,
+    "data/packets_778.tsv",
+    "/../../.cache/mojang/26.4/generated/reports/packets.json"
 );

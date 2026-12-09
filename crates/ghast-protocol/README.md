@@ -12,6 +12,8 @@ types per protocol version, framing, compression, encryption, NBT. No game logic
 | `v26_1` (feature `v26_1`) | Protocol 775 (26.1 – 26.1.2), with the configuration state |
 | `v26_2` (feature `v26_2`) | Protocol 776 (26.2) |
 | `v26_3` (feature `v26_3`) | Protocol 777 (26.3) |
+| `v26_4` (feature `v26_4`, not in the default set yet) | Protocol 778 (26.4) |
+| `login` | the 26.4 login: where encryption and compression switch on (`apply_options` / `options_applied`, `login_finished` / `login_acknowledged`), handshake host properties (`HostProperties`) |
 | `defs` | every generated definition once, shared by the versions whose code for it is identical (see below) |
 | `versions` | the protocol table: number → module, feature, game versions, layout, configuration state |
 | `codec` | `Reader` (bounds-checked, zero-copy over `Bytes`), `McWrite`, VarInt/VarLong, `Decode`/`Encode` |
@@ -19,7 +21,7 @@ types per protocol version, framing, compression, encryption, NBT. No game logic
 | `nbt` | `RawNbt` (named root, up to 1.20.1) and `AnonNbt` (unnamed root, 1.20.2+): validated raw bytes, lazily parsed; `NamedTag`/`Tag` tree, Modified UTF-8 |
 | `chat` | JSON chat stays a raw string (`to_plain_text`/`parse` with feature `chat-json`); NBT chat (1.20.3+) is `AnonNbt` (`nbt_to_plain_text`) |
 | `frame` | `FrameDecoder`/`FrameEncoder`: length prefix, zlib, CFB8 hook, `PacketFilter` |
-| `crypto` | AES-128-CFB8 (`Cfb8Encryptor`, batched `Cfb8Decryptor`) |
+| `crypto` | AES-128-CFB8 (`Cfb8Encryptor`, batched `Cfb8Decryptor`); key = IV up to 26.3, separate key and IV per direction from 26.4 (`with_iv`) |
 | `io` (feature `tokio`) | `FramedReader`/`FramedWriter` over `AsyncRead`/`AsyncWrite` halves |
 | feature `libdeflate` (default) | whole-packet inflate/deflate with libdeflate; off = pure Rust (flate2 + zlib-rs) |
 | feature `testgen` | random value generators for every type (test support) |
@@ -166,7 +168,7 @@ changed upstream), so a stale one cannot survive:
   (vanilla `ClientboundSectionBlocksUpdatePacket`; minecraft-data has had `varint` since
   1.20.2).
 
-Packet ids of 26.1, 26.2 and 26.3 are cross-checked against the vanilla server's own report:
+Packet ids of 26.1, 26.2, 26.3 and 26.4 are cross-checked against the vanilla server's own report:
 `java -DbundlerMainClass=net.minecraft.data.Main -jar server.jar --reports` writes
 `packets.json` (never committed); `cargo run -p ghast-codegen-protocol -- packets-report
 26.1 <packets.json> tests/data/packets_775.tsv` pairs it by id with the minecraft-data names
@@ -199,8 +201,13 @@ cargo bench -p ghast-protocol
   the 261 packet types are seen in the capture, all decode strictly and re-encode
   byte-identically; the test also checks each item of the 776 → 777 delta
   (`codegen/protocol/delta/777.json`) against the real bytes.
-- `tests/packets_report.rs`: 26.1, 26.2 and 26.3 packet ids/names against the vanilla report
-  tables (`tests/data/packets_775.tsv`, `_776`, `_777`; 26.3: 0 mismatches).
+- `tests/capture_26_4.rs`: the same for a vanilla 26.4 server (`examples/login_26_4.rs`,
+  2026-12-09): an offline capture (79 of the 243 clientbound play / login / configuration and
+  serverbound play types) and an online-mode login against the lab's account stand-in (the
+  X25519 key exchange, `apply_options` / `options_applied`, then play over the encrypted
+  connection); the 777 → 778 delta (`codegen/protocol/delta/778.json`) is checked item by item.
+- `tests/packets_report.rs`: 26.1, 26.2, 26.3 and 26.4 packet ids/names against the vanilla
+  report tables (`tests/data/packets_775.tsv` … `_778`; 26.4: 0 mismatches).
 - `examples/login_26_1.rs`: handshake → status → login → configuration → play against a
   live 26.1.x server, answering keep-alives, pings, teleports and chunk batches, using only
   this crate.

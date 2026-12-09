@@ -2248,7 +2248,7 @@ impl<const V: i32> Generate for SetPlayerInventory<V> {
     }
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct TeamsBodyAdd {
@@ -2268,7 +2268,7 @@ pub struct TeamsBodyAdd {
     pub flags: crate::defs::p775::play::clientbound::TeamsBodyAddFlags,
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// `teams` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
 pub struct Teams<const V: i32> {
@@ -2281,7 +2281,7 @@ pub struct Teams<const V: i32> {
     /// `players`
     pub players: Option<Vec<ByteString>>,
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Decode for Teams<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -2341,7 +2341,7 @@ impl<const V: i32> Decode for Teams<V> {
         })
     }
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Encode for Teams<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_string(&(*self).team)?;
@@ -2388,7 +2388,7 @@ impl<const V: i32> Encode for Teams<V> {
         Ok(())
     }
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for Teams<V> {
     fn generate(g: &mut Gen) -> Self {
@@ -2715,12 +2715,12 @@ impl<const V: i32> Generate for Advancements<V> {
     }
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// Mapped `i32` value; unknown values are kept as-is.
 #[derive(Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Default)]
 #[non_exhaustive]
 pub struct EntityUpdateAttributesPropertiesKey(pub i32);
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 impl EntityUpdateAttributesPropertiesKey {
     /// The value with wire number `v`.
     pub const fn new(v: i32) -> Self {
@@ -2853,7 +2853,7 @@ impl EntityUpdateAttributesPropertiesKey {
         }
     }
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 impl std::fmt::Debug for EntityUpdateAttributesPropertiesKey {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self.name() {
@@ -2863,7 +2863,7 @@ impl std::fmt::Debug for EntityUpdateAttributesPropertiesKey {
     }
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityUpdateAttributesProperties {
@@ -2876,7 +2876,7 @@ pub struct EntityUpdateAttributesProperties {
         Vec<crate::defs::p775::play::clientbound::EntityUpdateAttributesPropertiesModifiers>,
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// `entity_update_attributes` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
 pub struct EntityUpdateAttributes<const V: i32> {
@@ -2885,7 +2885,7 @@ pub struct EntityUpdateAttributes<const V: i32> {
     /// `properties`
     pub properties: Vec<crate::defs::p776::play::clientbound::EntityUpdateAttributesProperties>,
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Decode for EntityUpdateAttributes<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -2908,7 +2908,7 @@ impl<const V: i32> Decode for EntityUpdateAttributes<V> {
         })
     }
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Encode for EntityUpdateAttributes<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_varint((*self).entity_id);
@@ -2926,7 +2926,7 @@ impl<const V: i32> Encode for EntityUpdateAttributes<V> {
         Ok(())
     }
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for EntityUpdateAttributes<V> {
     fn generate(g: &mut Gen) -> Self {

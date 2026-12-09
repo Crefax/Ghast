@@ -167,7 +167,18 @@ impl FrameDecoder {
     /// decrypted too, since the server encrypts everything after its encryption request
     /// was answered.
     pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
-        let mut d = Cfb8Decryptor::new(secret);
+        self.enable_decryptor(Cfb8Decryptor::new(secret));
+    }
+
+    /// Turns on decryption with its own key and IV (protocol 778+: the server → client key
+    /// and IV of the key exchange). Call it right after decoding the packet that switches it
+    /// on (`apply_options` with the encryption flag); bytes already buffered behind that packet
+    /// are decrypted too.
+    pub fn enable_encryption_with_iv(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
+        self.enable_decryptor(Cfb8Decryptor::with_iv(key, iv));
+    }
+
+    fn enable_decryptor(&mut self, mut d: Cfb8Decryptor) {
         d.decrypt(&mut self.buf);
         self.decryptor = Some(d);
     }
@@ -508,6 +519,13 @@ impl FrameEncoder {
     /// Turns on encryption for everything written from now on.
     pub fn enable_encryption(&mut self, secret: &[u8; 16]) {
         self.encryptor = Some(Cfb8Encryptor::new(secret));
+    }
+
+    /// Turns on encryption with its own key and IV for everything written from now on
+    /// (protocol 778+: the client → server key and IV of the key exchange). Bytes already
+    /// written but not yet taken stay plain: the `options_applied` answer goes out unencrypted.
+    pub fn enable_encryption_with_iv(&mut self, key: &[u8; 16], iv: &[u8; 16]) {
+        self.encryptor = Some(Cfb8Encryptor::with_iv(key, iv));
     }
 
     /// Encodes and frames a typed packet.

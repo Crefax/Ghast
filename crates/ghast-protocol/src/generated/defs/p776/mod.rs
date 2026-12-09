@@ -10,7 +10,7 @@
 
 #[cfg(any(feature = "v26_2", feature = "v26_3"))]
 pub mod login;
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 pub mod play;
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 pub mod types;

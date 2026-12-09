@@ -12,6 +12,9 @@ takes over a socket:
   local addresses").
 - **Login encryption**: shared secret, RSA PKCS#1 v1.5 with the server's key, the
   session-server hash.
+- **26.4 key exchange** (`key_exchange`, protocol 778+): X25519 agreement, per-direction
+  AES keys and IVs, the integrity signature and the session-server join digest, as the vanilla
+  26.4 client derives them.
 - **Microsoft accounts** (feature `microsoft`, off by default): OAuth device-code flow, Xbox
   Live, XSTS, Minecraft services, a token cache, and the session-server `join` call.
 

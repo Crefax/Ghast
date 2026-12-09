@@ -217,14 +217,14 @@ impl<const V: i32> Generate for SetCreativeSlot<V> {
     }
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// `spectator_action` (serverbound play).
 #[derive(Debug, Clone, PartialEq)]
 pub struct SpectatorAction<const V: i32> {
     /// `spectateEntityId`
     pub spectate_entity_id: i32,
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Decode for SpectatorAction<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -235,14 +235,14 @@ impl<const V: i32> Decode for SpectatorAction<V> {
         })
     }
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 impl<const V: i32> Encode for SpectatorAction<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_varint((*self).spectate_entity_id);
         Ok(())
     }
 }
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for SpectatorAction<V> {
     fn generate(g: &mut Gen) -> Self {

@@ -31,7 +31,8 @@ use bytes::{BufMut, Bytes, BytesMut};
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `set_protocol` (serverbound handshaking).
 #[derive(Debug, Clone, PartialEq)]
@@ -51,7 +52,8 @@ pub struct SetProtocol<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for SetProtocol<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -75,7 +77,8 @@ impl<const V: i32> Decode for SetProtocol<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for SetProtocol<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -92,7 +95,8 @@ impl<const V: i32> Encode for SetProtocol<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for SetProtocol<V> {
@@ -118,7 +122,8 @@ impl<const V: i32> Generate for SetProtocol<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `legacy_server_list_ping` (serverbound handshaking).
 #[derive(Debug, Clone, PartialEq)]
@@ -132,7 +137,8 @@ pub struct LegacyServerListPing<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for LegacyServerListPing<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -148,7 +154,8 @@ impl<const V: i32> Decode for LegacyServerListPing<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for LegacyServerListPing<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -162,7 +169,8 @@ impl<const V: i32> Encode for LegacyServerListPing<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for LegacyServerListPing<V> {

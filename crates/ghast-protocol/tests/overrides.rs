@@ -136,7 +136,7 @@ fn v1_16_5_spawn_entity_velocity_always_present() {
 }
 
 /// 26.1 / 26.2 path debug data: vanilla writes the targets before the open and closed sets
-/// (minecraft-data lists them last); 26.3 moved them last.
+/// (minecraft-data lists them last); 26.3 moved them last (26.4 keeps that order: p777's type).
 #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
 #[test]
 fn path_debug_data_target_order() {
@@ -200,7 +200,12 @@ fn path_debug_data_target_order() {
 /// real 26.1 client's codec wrote in the oracle dump (`tests/golden/26.1/entity_boxes.jsonl.gz`:
 /// entity 100, entry 9, serializer 34, holder 0): 13 × 2 blocks, asset id
 /// `minecraft:oracle_2`, no title, no author.
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 #[test]
 fn painting_variant_size_is_varint() {
     use ghast_protocol::defs::p775::types::EntityMetadataPaintingVariant;

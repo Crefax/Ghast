@@ -377,7 +377,8 @@ impl<const V: i32> Generate for NamedEntitySpawn<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
@@ -394,7 +395,8 @@ pub struct StatisticsEntries {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `statistics` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
@@ -406,7 +408,8 @@ pub struct Statistics<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for Statistics<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -439,7 +442,8 @@ impl<const V: i32> Decode for Statistics<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for Statistics<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -456,7 +460,8 @@ impl<const V: i32> Encode for Statistics<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for Statistics<V> {
@@ -547,7 +552,8 @@ impl<const V: i32> Generate for AcknowledgePlayerDigging<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `block_break_animation` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
@@ -563,7 +569,8 @@ pub struct BlockBreakAnimation<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for BlockBreakAnimation<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -583,7 +590,8 @@ impl<const V: i32> Decode for BlockBreakAnimation<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for BlockBreakAnimation<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -597,7 +605,8 @@ impl<const V: i32> Encode for BlockBreakAnimation<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for BlockBreakAnimation<V> {
@@ -671,7 +680,8 @@ impl<const V: i32> Generate for TileEntityData<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `block_action` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
@@ -689,7 +699,8 @@ pub struct BlockAction<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for BlockAction<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -711,7 +722,8 @@ impl<const V: i32> Decode for BlockAction<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for BlockAction<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -726,7 +738,8 @@ impl<const V: i32> Encode for BlockAction<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for BlockAction<V> {
@@ -750,7 +763,8 @@ impl<const V: i32> Generate for BlockAction<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `block_change` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
@@ -764,7 +778,8 @@ pub struct BlockChange<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for BlockChange<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -782,7 +797,8 @@ impl<const V: i32> Decode for BlockChange<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for BlockChange<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -795,7 +811,8 @@ impl<const V: i32> Encode for BlockChange<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for BlockChange<V> {
@@ -1520,7 +1537,8 @@ impl<const V: i32> Generate for MapChunk<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `world_event` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
@@ -1538,7 +1556,8 @@ pub struct WorldEvent<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for WorldEvent<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -1560,7 +1579,8 @@ impl<const V: i32> Decode for WorldEvent<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for WorldEvent<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -1575,7 +1595,8 @@ impl<const V: i32> Encode for WorldEvent<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for WorldEvent<V> {
@@ -3117,7 +3138,8 @@ impl<const V: i32> Generate for MultiBlockChange<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `update_view_position` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
@@ -3131,7 +3153,8 @@ pub struct UpdateViewPosition<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for UpdateViewPosition<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -3149,7 +3172,8 @@ impl<const V: i32> Decode for UpdateViewPosition<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for UpdateViewPosition<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -3162,7 +3186,8 @@ impl<const V: i32> Encode for UpdateViewPosition<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for UpdateViewPosition<V> {
@@ -3182,7 +3207,8 @@ impl<const V: i32> Generate for UpdateViewPosition<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `update_view_distance` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
@@ -3194,7 +3220,8 @@ pub struct UpdateViewDistance<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for UpdateViewDistance<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -3208,7 +3235,8 @@ impl<const V: i32> Decode for UpdateViewDistance<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for UpdateViewDistance<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -3220,7 +3248,8 @@ impl<const V: i32> Encode for UpdateViewDistance<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for UpdateViewDistance<V> {
@@ -4530,7 +4559,8 @@ impl<const V: i32> Generate for EntitySoundEffect<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 /// `stop_sound` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
@@ -4546,7 +4576,8 @@ pub struct StopSound<const V: i32> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Decode for StopSound<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
@@ -4574,7 +4605,8 @@ impl<const V: i32> Decode for StopSound<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 impl<const V: i32> Encode for StopSound<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
@@ -4611,7 +4643,8 @@ impl<const V: i32> Encode for StopSound<V> {
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for StopSound<V> {

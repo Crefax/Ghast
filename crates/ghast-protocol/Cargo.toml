@@ -21,6 +21,8 @@ v1_16_5 = []
 v26_1 = []
 v26_2 = []
 v26_3 = []
+# Not in the default set yet (the client layers above do not know 26.4 yet).
+v26_4 = []
 # Inflate/deflate whole packets with libdeflate (C, ~2.4x faster inflate than zlib-rs in
 # the `inflate_chunk` bench). Without it everything uses flate2 + zlib-rs (pure Rust).
 # Packet-id peeking for the filter always uses flate2's streaming inflater.
@@ -47,6 +49,9 @@ serde_json = { workspace = true, optional = true }
 
 [dev-dependencies]
 ghast-protocol = { path = ".", default-features = false, features = ["testgen", "chat-json"] }
+# The 26.4 login example answers the X25519 key exchange (`ghast-auth` does not depend on this
+# crate, so there is no cycle).
+ghast-auth = { path = "../ghast-auth" }
 proptest = { workspace = true }
 criterion = { workspace = true }
 tokio = { workspace = true, features = ["io-util", "rt", "macros", "net"] }
@@ -68,6 +73,10 @@ required-features = ["v26_2"]
 [[example]]
 name = "login_26_3"
 required-features = ["v26_3"]
+
+[[example]]
+name = "login_26_4"
+required-features = ["v26_4"]
 
 [[bench]]
 name = "packets"

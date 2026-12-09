@@ -174,8 +174,14 @@ pub mod modern {
 /// so iteration skips with the right one. Type ids in a
 /// patch are always the ids of that protocol.
 ///
-/// 26.3 (protocol 777) keeps the slot format too (122 component types; `*_777` readers).
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+/// 26.3 (protocol 777) keeps the slot format too (122 component types; `*_777` readers), and
+/// so does 26.4 (protocol 778: 123 component types; `*_778` readers).
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub mod v775 {
     use bytes::{BufMut, Bytes, BytesMut};
 
@@ -194,6 +200,8 @@ pub mod v775 {
         P776,
         /// Protocol 777 (26.3).
         P777,
+        /// Protocol 778 (26.4).
+        P778,
     }
 
     /// `Codec::P775` / `Codec::P776` as const parameters: each reader is its own instance with
@@ -201,6 +209,7 @@ pub mod v775 {
     const C775: u8 = 0;
     const C776: u8 = 1;
     const C777: u8 = 2;
+    const C778: u8 = 3;
 
     /// The codec of a const parameter.
     #[inline(always)]
@@ -208,6 +217,7 @@ pub mod v775 {
         match C {
             C776 => Codec::P776,
             C777 => Codec::P777,
+            C778 => Codec::P778,
             _ => Codec::P775,
         }
     }
@@ -222,6 +232,8 @@ pub mod v775 {
             Codec::P776 => crate::defs::p776::types::SlotComponent::skip(r),
             #[cfg(feature = "v26_3")]
             Codec::P777 => crate::defs::p777::types::SlotComponent::skip(r),
+            #[cfg(feature = "v26_4")]
+            Codec::P778 => crate::defs::p778::types::SlotComponent::skip(r),
             #[allow(unreachable_patterns)]
             _ => Err(DecodeError::Invalid(
                 "component codec of a disabled protocol",
@@ -236,6 +248,7 @@ pub mod v775 {
             Codec::P775 => skip_one::<C775>(r),
             Codec::P776 => skip_one::<C776>(r),
             Codec::P777 => skip_one::<C777>(r),
+            Codec::P778 => skip_one::<C778>(r),
         }
     }
 
@@ -330,14 +343,21 @@ pub mod v775 {
             Self::read_with::<C777>(r, added, removed)
         }
 
-        /// The protocol number whose component registry the type ids belong to (775, 776 or
-        /// 777).
+        /// [`read`](Self::read) for protocol 778 (26.4).
+        #[cfg(feature = "v26_4")]
+        pub fn read_778(r: &mut Reader<'_>, added: i32, removed: i32) -> DecodeResult<Self> {
+            Self::read_with::<C778>(r, added, removed)
+        }
+
+        /// The protocol number whose component registry the type ids belong to (775, 776, 777
+        /// or 778).
         #[must_use]
         pub fn protocol(&self) -> i32 {
             match self.codec {
                 Codec::P775 => 775,
                 Codec::P776 => 776,
                 Codec::P777 => 777,
+                Codec::P778 => 778,
             }
         }
 
@@ -565,6 +585,38 @@ pub mod v775 {
                 .collect()
         }
 
+        /// [`decode`](Self::decode) for a patch of protocol 778 (26.4).
+        #[cfg(feature = "v26_4")]
+        #[must_use]
+        pub fn decode_778(
+            &self,
+            ty: i32,
+        ) -> Option<DecodeResult<crate::defs::p778::types::SlotComponent>> {
+            if self.codec != Codec::P778 {
+                return Some(Err(DecodeError::Invalid("patch of another protocol")));
+            }
+            Some(self.last_of(ty)?.and_then(|start| self.decode_at(start)))
+        }
+
+        /// [`decode_all`](Self::decode_all) for a patch of protocol 778 (26.4).
+        ///
+        /// # Errors
+        /// A malformed component, or a patch of another protocol.
+        #[cfg(feature = "v26_4")]
+        pub fn decode_all_778(&self) -> DecodeResult<Vec<crate::defs::p778::types::SlotComponent>> {
+            if self.codec != Codec::P778 {
+                return Err(DecodeError::Invalid("patch of another protocol"));
+            }
+            let mut r = Reader::new(&self.bytes);
+            (0..self.added)
+                .map(|_| {
+                    <crate::defs::p778::types::SlotComponent as crate::codec::Decode>::decode(
+                        &mut r,
+                    )
+                })
+                .collect()
+        }
+
         /// Vanilla's patch equality (`DataComponentPatch.equals`: a map from type to value):
         /// the same removed types and the same added `(type, value bytes)` set, in any order.
         /// Values compare by bytes (values that differ only in NBT compound key order compare
@@ -614,6 +666,12 @@ pub mod v775 {
         #[must_use]
         pub fn from_parts_777(added: &[(i32, &[u8])], removed: &[i32]) -> ComponentPatch {
             Self::from_parts_with(Codec::P777, added, removed)
+        }
+
+        /// [`from_parts`](Self::from_parts) with type ids of protocol 778 (26.4).
+        #[must_use]
+        pub fn from_parts_778(added: &[(i32, &[u8])], removed: &[i32]) -> ComponentPatch {
+            Self::from_parts_with(Codec::P778, added, removed)
         }
 
         fn from_parts_with(
@@ -700,6 +758,12 @@ pub mod v775 {
         #[cfg(feature = "v26_3")]
         pub fn read_777(r: &mut Reader<'_>) -> DecodeResult<Option<ItemStack>> {
             Self::read_with::<C777>(r)
+        }
+
+        /// [`read`](Self::read) for protocol 778 (26.4).
+        #[cfg(feature = "v26_4")]
+        pub fn read_778(r: &mut Reader<'_>) -> DecodeResult<Option<ItemStack>> {
+            Self::read_with::<C778>(r)
         }
 
         #[inline]

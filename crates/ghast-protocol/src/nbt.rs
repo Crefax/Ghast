@@ -227,7 +227,12 @@ impl AnonNbt {
     /// `optionalTagCodec(..).apply(lengthPrefixed(65536))`, e.g. the 26.x
     /// `custom_click_action` payload). Like vanilla, bytes after the tag inside the length
     /// are skipped.
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) fn read_length_prefixed_optional(r: &mut Reader<'_>) -> DecodeResult<Option<Self>> {
         let len = r.read_len_varint(Self::LENGTH_PREFIXED_MAX)?;
         let body = r.read_bytes(len)?;
@@ -235,7 +240,12 @@ impl AnonNbt {
     }
 
     /// Writes the format of [`read_length_prefixed_optional`](Self::read_length_prefixed_optional).
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) fn write_length_prefixed_optional(
         v: &Option<Self>,
         w: &mut BytesMut,
@@ -254,7 +264,12 @@ impl AnonNbt {
     }
 
     /// Largest byte length of a length-prefixed tag (vanilla `lengthPrefixed(65536)`).
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) const LENGTH_PREFIXED_MAX: usize = 65536;
 
     /// Parses the tree. Returns `None` for TAG_End.

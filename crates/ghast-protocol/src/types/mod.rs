@@ -10,7 +10,7 @@ pub mod slot;
 pub use bytestring::ByteString;
 pub use holder::{Holder, HolderSet};
 pub use lpvec3::LpVec3;
-pub use move_delta::{EntityMoveDelta, MovePath, MoveStep};
+pub use move_delta::{EntityMoveDelta, EntityMoveDelta778, MovePath, MoveStep};
 pub use position::{BlockPos, PositionLayout};
 pub use uuid::Uuid;
 

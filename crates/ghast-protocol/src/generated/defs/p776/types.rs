@@ -1301,7 +1301,7 @@ impl std::fmt::Debug for ParticleType {
     }
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParticleDataGeyser {
@@ -1309,7 +1309,7 @@ pub struct ParticleDataGeyser {
     pub water_blocks: i32,
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParticleDataGeyserPlume {
@@ -1317,7 +1317,7 @@ pub struct ParticleDataGeyserPlume {
     pub water_blocks: i32,
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParticleDataGeyserBase {
@@ -1327,7 +1327,7 @@ pub struct ParticleDataGeyserBase {
     pub burst_impulse_base: f32,
 }
 
-#[cfg(any(feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ParticleDataGeyserPoof {

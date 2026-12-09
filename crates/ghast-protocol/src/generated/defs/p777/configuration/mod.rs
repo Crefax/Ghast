@@ -5,5 +5,5 @@
 
 //! Definitions of the configuration state.
 
-#[cfg(feature = "v26_3")]
+#[cfg(any(feature = "v26_3", feature = "v26_4"))]
 pub mod clientbound;
