@@ -27,6 +27,9 @@ sha1 = { workspace = true }
 rsa = { workspace = true }
 rand_core = { workspace = true }
 sha2 = { workspace = true }
+x25519-dalek = { workspace = true }
+hkdf = { workspace = true }
+hmac = { workspace = true }
 
 reqwest = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }

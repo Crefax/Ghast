@@ -49,6 +49,10 @@ md-5 = "0.10.6"
 sha1 = "0.10.6"
 rsa = "0.9.10"
 rand_core = { version = "0.6.4", features = ["getrandom"] }
+# Protocol 778+ (26.4) login key exchange: X25519, HKDF-SHA256, HMAC-SHA256.
+x25519-dalek = { version = "2.0.1", default-features = false, features = ["static_secrets", "zeroize"] }
+hkdf = "0.13"
+hmac = "0.13"
 reqwest = { version = "0.12.28", default-features = false, features = ["json", "rustls-tls"] }
 serde = { version = "1.0.228", features = ["derive"] }
 wiremock = "0.6.5"

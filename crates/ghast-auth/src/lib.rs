@@ -9,6 +9,9 @@
 //!   directly or through a proxy, under a configurable [`connect::ProxyPolicy`].
 //! * [`crypto`]: the client side of the login Encryption Request: a fresh shared secret, RSA
 //!   PKCS#1 v1.5 encryption with the server's key and the session-server hash.
+//! * [`key_exchange`]: the X25519 login key exchange that replaced it in protocol 778
+//!   (Minecraft 26.4): per-direction AES keys and IVs, the integrity signature and the join
+//!   digest, bit-identical to the vanilla client.
 //! * [`chat`]: signed chat: the profile key pair and the message signature chain of a chat
 //!   session (SHA256withRSA, bit-identical to the vanilla client).
 //! * `microsoft` (cargo feature `microsoft`, off by default): Microsoft account login through the
@@ -46,6 +49,7 @@
 pub mod chat;
 pub mod connect;
 pub mod crypto;
+pub mod key_exchange;
 pub mod offline;
 pub mod socks5;
 
