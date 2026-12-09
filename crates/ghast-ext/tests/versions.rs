@@ -8,7 +8,8 @@
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 
 mod fake;
@@ -28,8 +29,8 @@ fn ok(ext: &Ext) {
 
 /// A 26.x version.
 fn modern<P: Proto>() -> bool {
-    use ghast_client::GameVersion::{V26_1, V26_2, V26_3};
-    matches!(P::GAME, V26_1 | V26_2 | V26_3)
+    use ghast_client::GameVersion::{V26_1, V26_2, V26_3, V26_4};
+    matches!(P::GAME, V26_1 | V26_2 | V26_3 | V26_4)
 }
 
 fn is_move(name: &str) -> bool {
@@ -1447,3 +1448,4 @@ version!(v1_16_5, "v1_16_5", crate::fake::legacy::P116);
 version!(v26_1, "v26_1", crate::fake::modern::P261);
 version!(v26_2, "v26_2", crate::fake::modern::P262);
 version!(v26_3, "v26_3", crate::fake::modern::P263);
+version!(v26_4, "v26_4", crate::fake::modern::P264);

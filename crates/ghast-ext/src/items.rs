@@ -711,6 +711,29 @@ mod tests {
     }
 }
 
+#[cfg(all(test, feature = "v26_4"))]
+mod tests_26_4 {
+    use super::*;
+
+    /// 26.4 renumbered items and blocks: the helpers read 26.4's own tables.
+    #[test]
+    fn new_items_and_blocks_resolve() {
+        let v = GameVersion::V26_4;
+        for name in ["packed_ice_bricks", "icicle", "diamond_pickaxe", "stone"] {
+            let id = item_id(v, name).unwrap_or_else(|| panic!("{name}: no 26.4 item"));
+            assert_eq!(item_name(v, id), name);
+            assert_eq!(
+                id,
+                i32::from(ghast_data::v26_4::Item::from_name(name).unwrap().id())
+            );
+        }
+        for spec in ["packed_ice_bricks", "calcite_slab", "poplar_door", "stone"] {
+            let s = ghast_data::v26_4::BlockState::parse(spec).expect(spec);
+            assert_eq!(crate::Block::new(v, u32::from(s.id())).name(), spec);
+        }
+    }
+}
+
 #[cfg(all(test, feature = "v26_3"))]
 mod tests_26_3 {
     use super::*;
@@ -736,6 +759,17 @@ mod tests_26_3 {
             let s = ghast_data::v26_3::BlockState::parse(spec).expect(spec);
             assert_eq!(crate::Block::new(v, u32::from(s.id())).name(), spec);
         }
+    }
+
+    #[cfg(feature = "v26_4")]
+    #[test]
+    fn ids_differ_from_26_4() {
+        // 26.4 added items before diamond_pickaxe: 26.4's own table, not 26.3's.
+        let a = item_id(GameVersion::V26_3, "diamond_pickaxe");
+        let b = item_id(GameVersion::V26_4, "diamond_pickaxe");
+        assert!(a.is_some() && b.is_some());
+        assert_ne!(a, b);
+        assert_eq!(item_id(GameVersion::V26_3, "packed_ice_bricks"), None);
     }
 
     #[cfg(feature = "v26_2")]

@@ -82,6 +82,58 @@ pub async fn login(c: &mut Conn, recs: &[Record], finish_cb: i32, finish_sb: i32
     name
 }
 
+/// The 26.4 login (protocol 778) as a vanilla server runs it: `setup_compression` only
+/// announces the threshold, `login_finished` carries the compression option and the server
+/// compresses from then on; the client's `login_acknowledged` comes uncompressed, everything
+/// after it compressed, starting with the brand, the empty `minecraft:mod_list` and the client
+/// information. Then the capture's configuration and the end of it. The player's name.
+#[cfg(feature = "v26_4")]
+pub async fn login_778(c: &mut Conn, recs: &[Record], finish_cb: i32, finish_sb: i32) -> String {
+    use ghast_protocol::v26_4::{configuration, login};
+    c.recv().await.unwrap();
+    let start = c.recv().await.unwrap();
+    let name = Reader::new(&start.body).read_string().unwrap().to_string();
+    let mut threshold = None;
+    for r in recs.iter().filter(|r| r.state == 2 && r.dir == 0) {
+        c.send(&r.raw).await;
+        match r.raw.id {
+            login::clientbound::id::SETUP_COMPRESSION => {
+                threshold = Some(Reader::new(&r.raw.body).read_varint().unwrap());
+            }
+            login::clientbound::id::SUCCESS => {
+                c.enc
+                    .set_compression(threshold.expect("setup_compression first"));
+            }
+            _ => {}
+        }
+    }
+    let ack = c.recv().await.unwrap();
+    assert_eq!(ack.id, login::serverbound::id::LOGIN_ACKNOWLEDGED);
+    c.dec.set_compression(threshold.unwrap());
+    let brand = c.recv().await.unwrap();
+    assert_eq!(brand.id, configuration::serverbound::id::CUSTOM_PAYLOAD);
+    assert!(brand.body.starts_with(b"\x0fminecraft:brand"), "{brand:?}");
+    let mods = c.recv().await.unwrap();
+    assert_eq!(mods.id, configuration::serverbound::id::CUSTOM_PAYLOAD);
+    assert_eq!(&mods.body[..], b"\x12minecraft:mod_list\x00");
+    // the configuration without its end, keep-alives and pings (the client information and
+    // the rest of the client's answers are read while waiting for its end)
+    for r in recs.iter().filter(|r| r.state == 3 && r.dir == 0) {
+        if r.raw.id != finish_cb && r.raw.id != 0x04 && r.raw.id != 0x05 {
+            c.queue(&r.raw);
+        }
+    }
+    c.queue(&RawPacket::new(finish_cb, Bytes::new()));
+    c.flush().await;
+    loop {
+        let p = c.recv().await.expect("client closed in the configuration");
+        if p.id == finish_sb {
+            break;
+        }
+    }
+    name
+}
+
 macro_rules! modern {
     (
         $ty:ident,
@@ -89,6 +141,7 @@ macro_rules! modern {
         $proto:ident,
         $game:expr,
         $fixture:literal,
+        $login:ident,
         $dig:expr,
         $open_sign:expr
     ) => {
@@ -139,7 +192,7 @@ macro_rules! modern {
                 let recs = Self::records();
                 assert_eq!(clientbound::id::KEEP_ALIVE, 0x04);
                 assert_eq!(clientbound::id::PING, 0x05);
-                login(
+                $login(
                     c,
                     &recs,
                     clientbound::id::FINISH_CONFIGURATION,
@@ -559,6 +612,7 @@ modern!(
     v26_1,
     ghast_client::GameVersion::V26_1,
     "capture_26_1_2.bin.zz",
+    login,
     std::convert::identity::<i32>,
     |location| RawPacket::from_packet(&ghast_protocol::v26_1::play::clientbound::OpenSignEntity {
         location,
@@ -572,6 +626,7 @@ modern!(
     v26_2,
     ghast_client::GameVersion::V26_2,
     "capture_26_2.bin.zz",
+    login,
     std::convert::identity::<i32>,
     |location| RawPacket::from_packet(&ghast_protocol::v26_2::play::clientbound::OpenSignEntity {
         location,
@@ -585,9 +640,27 @@ modern!(
     v26_3,
     ghast_client::GameVersion::V26_3,
     "capture_26_3.bin.zz",
+    login,
     dig_26_3,
     |location| {
         use ghast_protocol::v26_3::play::clientbound as cb;
+        RawPacket::from_packet(&cb::OpenSignEntity {
+            location,
+            side: cb::OpenSignEntitySide::FRONT,
+        })
+        .unwrap()
+    }
+);
+modern!(
+    P264,
+    "v26_4",
+    v26_4,
+    ghast_client::GameVersion::V26_4,
+    "capture_26_4.bin.zz",
+    login_778,
+    dig_26_3,
+    |location| {
+        use ghast_protocol::v26_4::play::clientbound as cb;
         RawPacket::from_packet(&cb::OpenSignEntity {
             location,
             side: cb::OpenSignEntitySide::FRONT,

@@ -106,6 +106,11 @@ versions are listed under Fixed.
   and an icicle is avoided like pointed dripstone. Every pathfinder test that runs on 26.3
   runs on 26.4, and the ignored random-terrain fuzz test now draws from every enabled version
   (it covered only 1.8.9 – 26.1 before, so 26.2 – 26.4 were never fuzzed).
+- `ghast-ext` helper tests on 26.4: the fake server of `tests/versions.rs` speaks the 26.4
+  login (compression switched around `login_acknowledged`, the brand and the empty mod list)
+  and replays a captured vanilla 26.4 configuration, so every helper scenario (34) runs on
+  26.4 too (238 version tests on 7 versions); the item and block lookups read 26.4's own
+  tables.
 - A vanilla 26.4 lab (`lab/start.sh 26.4`): Mojang's 26.4 server, sha256-pinned, on
   `127.0.0.1:25638` with the usual pad, without plugins or anticheat; the lab scripts take
   `26.4` (or `LAB_VER=26.4`) except the Paper-only proxy and online-mode sets, and
