@@ -27,6 +27,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   encryption and compression, and the handshake host properties); `Cfb8Encryptor::with_iv`,
   `Cfb8Decryptor::with_iv`, `FrameDecoder::enable_encryption_with_iv` and
   `FrameEncoder::enable_encryption_with_iv`.
+- `ghast_protocol::types::chunk::v778`: 26.4 chunk sections, whose biome containers hold one
+  biome per block (16³ entries, indirect palettes up to 8 bits stored with exactly that many
+  bits); `BiomeContainer` also reads the sections of 26.4's `chunks_biomes`.
 - The oracle runs Minecraft 26.4 (`MC=26.4 oracle/run.sh`), and `tests/golden/26.4/` holds the
   full 26.3 set made on the 26.4 jar, the X25519 login vectors, and new 26.4 cases: brittle ice,
   ice bricks, icicles and ice crystals, the Freezing effect, mixed water and lava currents, the

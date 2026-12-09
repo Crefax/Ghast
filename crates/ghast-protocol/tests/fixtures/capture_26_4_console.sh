@@ -21,6 +21,9 @@ c "gamerule spawn_mobs false"
 c "tp $P 0.5 -60 0.5 0 0"
 # An operator gets the whole command tree (every argument type the commands use).
 c "op $P"
+# One biome per block since 26.4: a patch that cuts through 4x4x4 cells (chunks_biomes now,
+# map_chunk again after the respawn below).
+c "fillbiome 1 -64 1 2 -58 6 minecraft:desert"
 c "fill -3 -61 -3 22 -61 8 stone"
 c "item replace entity $P weapon.mainhand with air"
 c "setblock 1 -60 0 oak_sign[rotation=4]"

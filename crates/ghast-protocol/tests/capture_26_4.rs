@@ -27,7 +27,8 @@ use std::io::Read;
 use bytes::Bytes;
 use ghast_protocol::codec::Reader;
 use ghast_protocol::login::ConnectionOptions;
-use ghast_protocol::types::chunk::{Palette, Sections};
+use ghast_protocol::types::chunk::Palette;
+use ghast_protocol::types::chunk::v778::{BiomeContainer, Sections};
 use ghast_protocol::v26_4::{configuration, handshaking, login, play, status};
 use ghast_protocol::{PacketSet, RawPacket};
 
@@ -124,7 +125,7 @@ fn decode_all(fixture: &[u8], delta: &mut Delta) -> Counts {
             (4, 0) => {
                 let (n, p) = check::<play::clientbound::ClientboundPlayPacket>(&rec.raw);
                 delta.see(&p);
-                if let play::clientbound::ClientboundPlayPacket::MapChunk(c) = p {
+                if let play::clientbound::ClientboundPlayPacket::MapChunk(c) = &p {
                     chunks += 1;
                     let mut nonempty = 0;
                     for s in Sections::new(&c.chunk_data) {
@@ -136,9 +137,26 @@ fn decode_all(fixture: &[u8], delta: &mut Delta) -> Counts {
                         }
                         for i in [0, 4095] {
                             assert!(s.blocks.get(i).is_some());
+                            assert!(s.biomes.get(i).is_some());
                         }
+                        delta.biomes(&s.biomes);
                     }
                     assert!(nonempty >= 1, "flat chunk without blocks");
+                }
+                // `fillbiome` sends the changed sections' biomes: one container per section,
+                // and nothing after the last one.
+                if let play::clientbound::ClientboundPlayPacket::ChunkBiomes(b) = &p {
+                    for c in &b.biomes {
+                        let mut r = Reader::new(&c.data);
+                        let mut n = 0;
+                        while r.remaining() > 0 {
+                            let bc = BiomeContainer::read(&mut r).unwrap();
+                            delta.biomes(&bc);
+                            n += 1;
+                        }
+                        assert!(n >= 16, "{n} biome sections");
+                        delta.chunk_biomes = true;
+                    }
                 }
                 n
             }
@@ -318,6 +336,10 @@ struct Delta {
     consumable_no_sound: bool,
     consumable_sound: bool,
     dispense_behavior: bool,
+    /// One biome per block (16³ containers): a `chunks_biomes` after `fillbiome`, and a
+    /// section whose biomes change inside a 4³ cell (impossible with the old 4³ layout).
+    chunk_biomes: bool,
+    biomes_per_block: bool,
 }
 
 /// Delta items the captures do not exercise (checked by the round-trip tests and the per-op
@@ -416,6 +438,14 @@ impl Delta {
             self.mod_list |=
                 c.channel.as_ref() as &str == "minecraft:mod_list" && c.data[..] == [0];
         }
+    }
+
+    fn biomes(&mut self, b: &BiomeContainer) {
+        if matches!(b.palette, Palette::Single(_)) {
+            return;
+        }
+        // Two neighbouring blocks of one 4x4x4 cell with different biomes.
+        self.biomes_per_block |= (0..4096).any(|i| i % 4 != 3 && b.get(i) != b.get(i + 1));
     }
 
     fn slot(&mut self, s: &ghast_protocol::defs::p778::types::Slot) {
