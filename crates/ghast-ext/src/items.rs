@@ -9,7 +9,8 @@ use ghast_client::inventory::{Click, ClickError, ClickOutcome, Stack, WindowKind
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 use ghast_client::version::DataSet;
 use ghast_client::{BlockPos, ClickRefused, GameVersion, TickContext};
@@ -101,6 +102,8 @@ pub fn item_id(version: GameVersion, name: &str) -> Option<i32> {
         DataSet::V26_2 => ghast_data::v26_2::Item::from_name(n).map(|i| i32::from(i.id())),
         #[cfg(feature = "v26_3")]
         DataSet::V26_3 => ghast_data::v26_3::Item::from_name(n).map(|i| i32::from(i.id())),
+        #[cfg(feature = "v26_4")]
+        DataSet::V26_4 => ghast_data::v26_4::Item::from_name(n).map(|i| i32::from(i.id())),
         _ => None,
     }
 }
@@ -130,6 +133,8 @@ pub fn item_name(version: GameVersion, id: i32) -> &'static str {
         DataSet::V26_2 => ghast_data::v26_2::Item::from_id(id).map_or("", |i| i.name()),
         #[cfg(feature = "v26_3")]
         DataSet::V26_3 => ghast_data::v26_3::Item::from_id(id).map_or("", |i| i.name()),
+        #[cfg(feature = "v26_4")]
+        DataSet::V26_4 => ghast_data::v26_4::Item::from_id(id).map_or("", |i| i.name()),
         _ => "",
     }
 }

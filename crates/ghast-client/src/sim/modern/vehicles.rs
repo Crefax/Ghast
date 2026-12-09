@@ -142,7 +142,7 @@ impl ModernSim {
                     mount.server_teleport(delta, t.on_ground);
                     if far(mount.pos(), to) {
                         mount.server_snap(to, t.yaw, t.pitch);
-                        mount.position_passenger(p);
+                        mount.position_passenger_in::<Rules>(p);
                     }
                 } else {
                     mount.server_on_ground(on_ground);
@@ -156,7 +156,7 @@ impl ModernSim {
                     boat.server_teleport(delta, t.on_ground);
                     if far(boat.pos(), to) {
                         boat.server_snap(to, t.yaw, t.pitch);
-                        boat.position_passenger(p);
+                        boat.position_passenger_in::<Rules>(p);
                     }
                 } else {
                     boat.server_on_ground(on_ground);
@@ -277,7 +277,7 @@ impl ModernSim {
                             if let Some(b) = f.boost.filter(|_| fresh) {
                                 // Boosted before the boarding: the boost has not ticked yet
                                 // (a boost that ticked on a mount forgotten since starts over).
-                                m.set_boost_time(b);
+                                m.set_boost_time_in::<Rules>(b);
                             }
                             m.set_saddled(f.saddled);
                             m.set_horse_flags(f.flags);
@@ -412,6 +412,30 @@ impl ModernSim {
         match &mut self.riding {
             Some(Riding::Mount { id, mount, .. }) if *id == p.entity_id => mount.server_motion(v),
             Some(Riding::Boat { id, boat }) if *id == p.entity_id => boat.server_motion(v),
+            _ => {}
+        }
+        Ok(())
+    }
+
+    /// 26.4 `add_entity_motion` of the vehicle the player rides (`handleAddEntityMotion`:
+    /// `lerpMotion(getDeltaMovement().add(impulse))`; an explosion pushes the vehicle the player
+    /// controls this way).
+    #[cold]
+    #[inline(never)]
+    pub(super) fn vehicle_add_motion(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        let mut r = ghast_protocol::Reader::new(&raw.body);
+        let entity_id = r.read_varint()?;
+        let [x, y, z] = ghast_protocol::types::LpVec3::read(&mut r)?.to_vec3();
+        let add = |v: [f64; 3]| [v[0] + x, v[1] + y, v[2] + z];
+        match &mut self.riding {
+            Some(Riding::Mount { id, mount, .. }) if *id == entity_id => {
+                let v = add(mount.vel());
+                mount.server_motion(v);
+            }
+            Some(Riding::Boat { id, boat }) if *id == entity_id => {
+                let v = add(boat.vel());
+                boat.server_motion(v);
+            }
             _ => {}
         }
         Ok(())

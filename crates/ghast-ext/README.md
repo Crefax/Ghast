@@ -5,9 +5,10 @@ state machine (`Behavior::tick`): exact and cheap, but every multi-step job beco
 explicit state enum. ghast-ext lets you write the same job as straight-line async code
 without giving up the tick model.
 
-Versions: one cargo feature each, `v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3` (default: all,
-plus `pathfinder`), forwarded to ghast-client, ghast-data and the path finder. `goto` works on
-every version (1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3). Item and block names and ids follow the
+Versions: one cargo feature each, `v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3`, `v26_4`
+(default: all, plus `pathfinder`), forwarded to ghast-client, ghast-data and the path finder.
+`goto` works on 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3 (the path finder does not plan on
+26.4 yet). Item and block names and ids follow the
 connection's version, 26.x included.
 
 ```rust,no_run

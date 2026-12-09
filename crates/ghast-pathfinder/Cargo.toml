@@ -13,7 +13,7 @@ documentation = "https://docs.rs/ghast-pathfinder"
 readme = "README.md"
 
 [features]
-default = ["client", "v1_8", "v1_12_2", "v1_16_5", "v26_1", "v26_2", "v26_3"]
+default = ["client", "v1_8", "v1_12_2", "v1_16_5", "v26_1", "v26_2", "v26_3", "v26_4"]
 # `Follower`: drives a path from a `ghast_client::Behavior` through `TickContext`.
 client = ["dep:ghast-client", "dep:log"]
 # One feature per supported game version (forwarded to ghast-data, ghast-physics and, with
@@ -24,6 +24,9 @@ v1_16_5 = ["ghast-data/v1_16_5", "ghast-physics/v1_16_5", "ghast-client?/v1_16_5
 v26_1 = ["ghast-data/v26_1", "ghast-physics/v26_1", "ghast-client?/v26_1"]
 v26_2 = ["ghast-data/v26_2", "ghast-physics/v26_2", "ghast-client?/v26_2"]
 v26_3 = ["ghast-data/v26_3", "ghast-physics/v26_3", "ghast-client?/v26_3"]
+# 26.4 clients build with the path finder on, but it does not plan on 26.4 yet
+# (`Version::from_game` answers `None`: no 26.4 jump table and move costs).
+v26_4 = ["ghast-client?/v26_4"]
 
 [dependencies]
 ghast-data = { path = "../ghast-data", version = "0.5.11", default-features = false }

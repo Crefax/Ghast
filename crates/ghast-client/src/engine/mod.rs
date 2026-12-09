@@ -707,6 +707,10 @@ macro_rules! modern_cb_id {
             crate::version::GameVersion::V26_3 => {
                 ghast_protocol::v26_3::play::clientbound::id::$name
             }
+            #[cfg(feature = "v26_4")]
+            crate::version::GameVersion::V26_4 => {
+                ghast_protocol::v26_4::play::clientbound::id::$name
+            }
             _ => ghast_protocol::v26_2::play::clientbound::id::$name,
         }
     };
@@ -724,6 +728,10 @@ macro_rules! modern_entity_type {
             #[cfg(feature = "v26_3")]
             crate::version::GameVersion::V26_3 => {
                 ghast_data::v26_3::entity_by_name($name).unwrap().id
+            }
+            #[cfg(feature = "v26_4")]
+            crate::version::GameVersion::V26_4 => {
+                ghast_data::v26_4::entity_by_name($name).unwrap().id
             }
             _ => ghast_data::v26_2::entity_by_name($name).unwrap().id,
         }
@@ -764,6 +772,18 @@ mod tests_26_2;
 ))]
 #[path = "tests/v26_3.rs"]
 mod tests_26_3;
+
+/// The 26.4 engine replays (`tests/v26_4.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_4"
+))]
+#[path = "tests/v26_4.rs"]
+mod tests_26_4;
 
 /// Resource packs and the drop / swap actions on 1.8 – 1.16 (`tests/actions.rs`).
 #[cfg(all(

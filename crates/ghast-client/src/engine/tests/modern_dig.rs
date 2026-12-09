@@ -107,18 +107,23 @@ fn spectate_name(id: i32) -> Option<&'static str> {
         GameVersion::V26_3 => (id
             == ghast_protocol::v26_3::play::serverbound::id::SPECTATOR_ACTION)
             .then_some("spectator_action"),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => (id
+            == ghast_protocol::v26_4::play::serverbound::id::SPECTATOR_ACTION)
+            .then_some("spectator_action"),
         _ => None,
     }
 }
 
-#[cfg(feature = "v26_3")]
+/// The payload-less `punch` (26.3+).
 fn punch_id() -> Option<i32> {
-    Some(ghast_protocol::v26_3::play::serverbound::id::PUNCH)
-}
-
-#[cfg(not(feature = "v26_3"))]
-fn punch_id() -> Option<i32> {
-    None
+    match GAME {
+        #[cfg(feature = "v26_3")]
+        GameVersion::V26_3 => Some(ghast_protocol::v26_3::play::serverbound::id::PUNCH),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => Some(ghast_protocol::v26_4::play::serverbound::id::PUNCH),
+        _ => None,
+    }
 }
 
 /// The behaviour of a replay tick: the mouse buttons and this tick's keys, in vanilla's

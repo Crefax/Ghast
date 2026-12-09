@@ -33,19 +33,19 @@ fn vectors() -> Vec<Value> {
         .collect()
 }
 
-fn hex(s: &str) -> Vec<u8> {
+pub(crate) fn hex(s: &str) -> Vec<u8> {
     (0..s.len())
         .step_by(2)
         .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("hex"))
         .collect()
 }
 
-fn b64(v: &Value) -> Vec<u8> {
+pub(crate) fn b64(v: &Value) -> Vec<u8> {
     base64_decode(v.as_str().expect("string")).expect("base64")
 }
 
 /// Splits the frames the encoder wrote (no compression) into (id, body).
-fn frames(enc: &mut FrameEncoder) -> Vec<(i32, Vec<u8>)> {
+pub(crate) fn frames(enc: &mut FrameEncoder) -> Vec<(i32, Vec<u8>)> {
     let out = enc.out_mut().split().freeze();
     let mut r = &out[..];
     let mut v = Vec::new();
@@ -191,15 +191,10 @@ fn signed_chat_matches_the_real_client() {
 }
 
 /// Login encryption against the real classes: `tests/golden/<version>/net_crypto.jsonl.gz`
-/// (oracle `net-crypto`): the session hash, the `hello` packet (with `shouldAuthenticate`),
-/// the key packet layout (both ways: the real client's packet decrypts to its secret and
-/// challenge, ours to ours) and the AES/CFB8 streams of both directions.
+/// (oracle `net-crypto`), one case at a time through the version's login delta
+/// (`delta::login_crypto_case`: 26.1 – 26.3 the RSA key packet, 26.4 the X25519 exchange).
 #[test]
 fn login_encryption_matches_the_real_client() {
-    use ghast_protocol::crypto::{Cfb8Decryptor, Cfb8Encryptor};
-    use rsa::pkcs8::DecodePrivateKey;
-    use rsa::{Pkcs1v15Encrypt, RsaPrivateKey};
-
     let path = format!(
         "{}/../../tests/golden/{}/net_crypto.jsonl.gz",
         env!("CARGO_MANIFEST_DIR"),
@@ -213,96 +208,7 @@ fn login_encryption_matches_the_real_client() {
     for line in text.lines() {
         let c: Value = serde_json::from_str(line).unwrap();
         let at = format!("case {}", c["index"]);
-        let der = b64(&c["server_public_der"]);
-        let private = RsaPrivateKey::from_pkcs8_der(&b64(&c["server_private_pkcs8"])).unwrap();
-        let secret: [u8; 16] = hex(c["shared_secret"].as_str().unwrap())
-            .try_into()
-            .unwrap();
-        let challenge = hex(c["challenge"].as_str().unwrap());
-        let server_id = c["server_id"].as_str().unwrap();
-        assert_eq!(
-            ghast_auth::crypto::server_hash(server_id, &secret, &der),
-            c["server_hash"].as_str().unwrap(),
-            "{at}"
-        );
-        // The hello packet as the client decodes it.
-        let raw = RawPacket::new(
-            login::clientbound::id::ENCRYPTION_BEGIN,
-            Bytes::from(hex(c["hello_body"].as_str().unwrap())),
-        );
-        let (id, key, token) = match Marker::decode_login(&raw).unwrap().unwrap() {
-            LoginInbound::EncryptionRequest {
-                server_id,
-                public_key,
-                verify_token,
-            } => {
-                assert!(c["should_authenticate"].as_bool().unwrap(), "{at}");
-                (server_id, public_key, verify_token)
-            }
-            LoginInbound::EncryptionRequestUnauthenticated {
-                server_id,
-                public_key,
-                verify_token,
-            } => {
-                assert!(!c["should_authenticate"].as_bool().unwrap(), "{at}");
-                (server_id, public_key, verify_token)
-            }
-            other => panic!("{at}: {other:?}"),
-        };
-        assert_eq!(
-            (&*id, &key[..], &token[..]),
-            (server_id, &der[..], &challenge[..]),
-            "{at}"
-        );
-        // The real client's key packet: RSA PKCS#1 v1.5 of the secret and the challenge.
-        let real: login::serverbound::EncryptionBegin = RawPacket::new(
-            login::serverbound::id::ENCRYPTION_BEGIN,
-            Bytes::from(hex(c["key_body"].as_str().unwrap())),
-        )
-        .decode_as()
-        .unwrap();
-        let dec = |b: &[u8]| private.decrypt(Pkcs1v15Encrypt, b).unwrap();
-        assert_eq!(dec(&real.shared_secret), secret, "{at}");
-        assert_eq!(dec(&real.verify_token), challenge, "{at}");
-        // Ours, written by the client's login path, decrypts with the server key the same way.
-        let ours = ghast_auth::crypto::respond_with_rng(
-            &mut rand_core::OsRng,
-            server_id,
-            &der,
-            &challenge,
-        )
-        .unwrap();
-        let mut enc = FrameEncoder::new();
-        Marker::write_encryption_response(
-            &mut enc,
-            &ours.encrypted_shared_secret,
-            &ours.encrypted_verify_token,
-        )
-        .unwrap();
-        let f = frames(&mut enc);
-        let back: login::serverbound::EncryptionBegin =
-            RawPacket::new(f[0].0, Bytes::from(f[0].1.clone()))
-                .decode_as()
-                .unwrap();
-        assert_eq!(
-            dec(&back.shared_secret),
-            ours.shared_secret.as_bytes(),
-            "{at}"
-        );
-        assert_eq!(dec(&back.verify_token), challenge, "{at}");
-        // AES/CFB8, one stream per direction.
-        let mut e = Cfb8Encryptor::new(&secret);
-        for pair in c["encrypt"].as_array().unwrap() {
-            let mut buf = hex(pair[0].as_str().unwrap());
-            e.encrypt(&mut buf);
-            assert_eq!(buf, hex(pair[1].as_str().unwrap()), "{at} encrypt");
-        }
-        let mut d = Cfb8Decryptor::new(&secret);
-        for pair in c["decrypt"].as_array().unwrap() {
-            let mut buf = hex(pair[0].as_str().unwrap());
-            d.decrypt(&mut buf);
-            assert_eq!(buf, hex(pair[1].as_str().unwrap()), "{at} decrypt");
-        }
+        super::super::delta::login_crypto_case(&c, &at);
         n += 1;
     }
     assert!(n >= 12, "{n} cases");

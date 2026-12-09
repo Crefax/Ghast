@@ -223,7 +223,7 @@ impl Recorder {
 
     /// Takes the 26.x setup at the first movement step. `version` is the row's name (`26.1`,
     /// `26.2`), `state_name` names the version's state ids for the header.
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(ghast_modern)]
     pub(crate) fn start_modern(
         &mut self,
         p: &ghast_physics::modern::PlayerState,
@@ -835,7 +835,7 @@ pub(crate) fn state_1_12(p: &ghast_physics::v1_12::PlayerState) -> String {
 }
 
 /// The 26.x state fields the oracle writes (subset).
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(ghast_modern)]
 pub(crate) fn state_modern(p: &ghast_physics::modern::PlayerState) -> String {
     format!(
         r#"{{"pos":{},"bb":{},"vel":{},"yaw":{},"pitch":{},"on_ground":{},"horizontal_collision":{},"vertical_collision":{},"fall_distance":{},"pose":"{}","sprinting":{},"swimming":{},"touching_water":{}}}"#,

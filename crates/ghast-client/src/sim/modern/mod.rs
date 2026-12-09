@@ -18,7 +18,7 @@ use crate::sim::*;
 // The topic files below are children of this module, so they are mounted once per modern
 // version with it; their `super::<row item>` paths reach the row through these imports.
 use super::{
-    GAME, SLEEP_ON_BED_ONLY, TEAM_LAYOUT, data, effects, entity, exact_dig, inv,
+    ADD_ENTITY_MOTION, GAME, SLEEP_ON_BED_ONLY, TEAM_LAYOUT, data, effects, entity, exact_dig, inv,
     inv_trident_strength, pick, pistons, proto,
 };
 

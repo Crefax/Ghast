@@ -566,6 +566,57 @@ pub enum LoginInbound {
     },
     /// The server asks for a cookie (1.20.5+): answered with none.
     CookieRequest(ByteString),
+    /// 26.4+ `key`: the server starts the X25519 key exchange (online-mode servers; offline ones
+    /// skip it). The client answers with its own key and the integrity signature, after posting
+    /// the join digest to the session server when `should_authenticate`.
+    KeyExchange {
+        /// The exchange's salt.
+        salt: i64,
+        /// The server's name in the exchange (`"server"` on vanilla).
+        server_id: ByteString,
+        /// The server's X25519 public key (X.509).
+        server_key: Bytes,
+        /// The client must post the join digest to the session server.
+        should_authenticate: bool,
+    },
+    /// 26.4+ `setup_compression`: the threshold a later compression switch uses (nothing
+    /// changes yet).
+    SetupCompression(i32),
+    /// 26.4+ `apply_options`: switches the connection's framing on: inbound at once, then the
+    /// `options_applied` answer in the old framing, then outbound.
+    ApplyOptions(ConnectionSwitch),
+    /// 26.4+ `login_finished` with its connection options, switched like
+    /// [`LoginInbound::ApplyOptions`] around the `login_acknowledged` answer; the configuration
+    /// state starts.
+    Finished {
+        /// The player's UUID as the server assigned it.
+        uuid: Uuid,
+        /// The player's name.
+        username: ByteString,
+        /// What the acknowledgement switches on.
+        switch: ConnectionSwitch,
+    },
+}
+
+/// What a 26.4+ `apply_options` / `login_finished` switches on (`ConnectionOptionsPacket` flags).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub struct ConnectionSwitch {
+    /// Encryption with the keys of the key exchange.
+    pub encryption: bool,
+    /// Compression with the threshold of the last `setup_compression` (0 without one).
+    pub compression: bool,
+}
+
+impl ConnectionSwitch {
+    /// The flags `encryption` and `compression`.
+    #[must_use]
+    pub const fn new(encryption: bool, compression: bool) -> Self {
+        Self {
+            encryption,
+            compression,
+        }
+    }
 }
 
 /// A data pack the server offers as known (configuration `select_known_packs`).
@@ -737,6 +788,14 @@ pub enum Inbound {
     },
     /// The player motion an explosion adds.
     ExplosionPush(Vec3),
+    /// 26.4+ `add_entity_motion`: an impulse added to an entity's motion (explosions push the
+    /// player and the vehicle it controls with it).
+    AddVelocity {
+        /// The entity.
+        entity_id: i32,
+        /// The impulse (blocks per tick).
+        impulse: Vec3,
+    },
     /// Movement speed attribute of an entity (entity properties packet).
     MovementSpeed {
         /// The entity.
@@ -1174,7 +1233,7 @@ pub enum DigStatus {
     /// 26.3 `CHANGE_DESTROY_DIRECTION` (1 on the 26.3 wire, which shifts the later ids by
     /// one): the crosshair moved to another face of the block being dug.
     ChangeDirection,
-    /// 26.x `STAB` (7; 26.3: 8): a left click with a piercing weapon (a spear); the server
+    /// 26.x `STAB` (7; 26.3: 8; 26.4: 9): a left click with a piercing weapon (a spear); the server
     /// finds the entities along the look.
     Stab,
 }
@@ -1199,7 +1258,7 @@ impl DigStatus {
 
     /// The 26.3 wire value: `CHANGE_DESTROY_DIRECTION` took 1 and every later action moved
     /// up by one (abort 2, stop 3, drop all 4, drop 5, release 6, swap 7).
-    #[cfg_attr(not(feature = "v26_3"), allow(dead_code))]
+    #[cfg_attr(not(any(feature = "v26_3", feature = "v26_4")), allow(dead_code))]
     pub(crate) const fn id_777(self) -> i32 {
         match self {
             DigStatus::Start => 0,
@@ -1211,6 +1270,17 @@ impl DigStatus {
             DigStatus::ReleaseUseItem => 6,
             DigStatus::SwapHands => 7,
             DigStatus::Stab => 8,
+        }
+    }
+
+    /// The 26.4 wire value: the 26.3 numbering with `CANCEL_USE_ITEM` (a server-side action
+    /// the client never sends) inserted at 7, so swap is 8 and stab 9.
+    #[cfg_attr(not(feature = "v26_4"), allow(dead_code))]
+    pub(crate) const fn id_778(self) -> i32 {
+        match self {
+            DigStatus::SwapHands => 8,
+            DigStatus::Stab => 9,
+            s => s.id_777(),
         }
     }
 }
@@ -1699,7 +1769,8 @@ pub struct Knockback {
     /// The motion per tick: the velocity the client takes over (a velocity packet) or the one
     /// it adds to its own (an explosion).
     pub motion: Vec3,
-    /// An explosion's push (added), not a velocity packet (set).
+    /// An explosion's push (added; 26.4+: any `add_entity_motion`, which is how explosions push
+    /// there), not a velocity packet (set).
     pub explosion: bool,
 }
 

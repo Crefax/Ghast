@@ -1,6 +1,6 @@
 # ghast
 
-A headless Minecraft Java Edition client / bot library in Rust (1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3), built for
+A headless Minecraft Java Edition client / bot library in Rust (1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4), built for
 running many light bots: packets nobody needs are dropped before they are decoded, the tick
 loop mirrors vanilla's order exactly, and movement is checked against the real game.
 

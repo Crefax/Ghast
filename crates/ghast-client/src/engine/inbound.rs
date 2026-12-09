@@ -596,6 +596,14 @@ impl<S: Sim> Engine<S> {
                 sim.velocity(motion, true);
                 knockback(c, motion, true);
             }
+            // 26.4 handleAddEntityMotion: `lerpMotion(getDeltaMovement().add(impulse))` (the
+            // vehicle the player rides gets it in the sim's world packet hook).
+            Inbound::AddVelocity { entity_id, impulse } => {
+                if entity_id == c.entity_id {
+                    sim.velocity(impulse, true);
+                    knockback(c, impulse, true);
+                }
+            }
             Inbound::MovementSpeed {
                 entity_id,
                 base,

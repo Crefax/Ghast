@@ -21,6 +21,9 @@
 //!   fishing rod (success), knowledge books (one used up outside creative; no recipes: fail);
 //! - goat horns (`InstrumentItem.use`): an instrument (the stack's, else the item's default)
 //!   starts using (`CONSUME`; the horn's own cooldown is the engine's), none fails;
+//! - the eye of ender (`EnderEyeItem.use`, ray without fluids): an end portal frame passes,
+//!   anything else ends the turn without a client swing (`SUCCESS_SERVER`); the brush has no
+//!   `use` (pass);
 //! - bows and crossbows (`BowItem.use` / `CrossbowItem.use`): with ammunition (an arrow in a hand
 //!   or the inventory, a crossbow also a firework in a hand) or in creative: start using
 //!   (`CONSUME`), else fail.
@@ -123,6 +126,28 @@ impl ModernSim {
                 Some(_) => known(AirResult::Consume, true, HandChange::Keep),
                 None => known(AirResult::Pass, false, HandChange::Keep),
             },
+            // BrushItem has no `use` of its own (it brushes through `useOn`): `Item.use` passes,
+            // whatever its use duration says.
+            "brush" => PASS,
+            // EnderEyeItem.use: an end portal frame on the ray (no fluids) passes; anything else
+            // is `SUCCESS_SERVER` (no client swing; the server throws the eye or keeps it).
+            "ender_eye" => {
+                let Some(hit) = self.item_ray(q, Fluids::None) else {
+                    return AirAnswer::Unknown;
+                };
+                let frame = hit.is_block() && {
+                    let [x, y, z] = hit.pos;
+                    ghast_physics::BlockView::block(&self.world, x, y, z)
+                        .block()
+                        .name()
+                        == "end_portal_frame"
+                };
+                if frame {
+                    PASS
+                } else {
+                    known(AirResult::Consume, false, HandChange::Keep)
+                }
+            }
             "bow" => {
                 let ammo = creative || ammunition(q.inv, false);
                 ammo_use(ammo)

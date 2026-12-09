@@ -214,7 +214,12 @@ impl BotView for View<'_, '_> {
     fn build_height(&self) -> Option<(i32, i32)> {
         self.0.world().build_height()
     }
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     fn enchantment_name(&self, id: i32) -> Option<&str> {
         self.0.inventory().enchantment_name_modern(id)
     }

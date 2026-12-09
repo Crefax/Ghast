@@ -88,6 +88,10 @@ pub enum ClientError {
     /// The version's cargo feature is off in this build of the library.
     #[error("Minecraft {0} is not compiled in (enable the ghast feature for it)")]
     VersionNotEnabled(crate::GameVersion),
+    /// The server broke the login protocol (26.4+: encryption switched on before a key
+    /// exchange).
+    #[error("protocol error: {0}")]
+    Protocol(&'static str),
 }
 
 impl From<FrameError> for ClientError {

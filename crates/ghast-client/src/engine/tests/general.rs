@@ -34,6 +34,8 @@ pub(super) fn opts(version: GameVersion) -> CoreOptions {
             GameVersion::V26_2 => ghast_inventory::Version::V26_2,
             #[cfg(feature = "v26_3")]
             GameVersion::V26_3 => ghast_inventory::Version::V26_3,
+            #[cfg(feature = "v26_4")]
+            GameVersion::V26_4 => ghast_inventory::Version::V26_4,
             _ => ghast_inventory::Version::V1_16_5,
         },
     }
@@ -49,6 +51,8 @@ pub(super) fn engine(version: GameVersion) -> Engine<Box<dyn Sim>> {
         GameVersion::V26_2 => Box::new(crate::sim::Sim262::test_overworld()),
         #[cfg(feature = "v26_3")]
         GameVersion::V26_3 => Box::new(crate::sim::Sim263::test_overworld()),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => Box::new(crate::sim::Sim264::test_overworld()),
         _ => Box::new(crate::sim::Sim16::new()),
     };
     Engine::new(opts(version), sim)
@@ -64,6 +68,8 @@ pub(super) fn load(e: &mut Engine<Box<dyn Sim>>, x: i32, z: i32) {
         GameVersion::V26_2 => crate::sim::test_chunks::v26_2(x, z),
         #[cfg(feature = "v26_3")]
         GameVersion::V26_3 => crate::sim::test_chunks::v26_3(x, z),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => crate::sim::test_chunks::v26_4(x, z),
         _ => crate::sim::test_chunks::v1_16_5(x, z),
     };
     e.sim.world_packet(&raw).unwrap();
@@ -598,6 +604,8 @@ fn joining_dead_respawns_like_vanilla() {
     versions.push((GameVersion::V26_2, true));
     #[cfg(feature = "v26_3")]
     versions.push((GameVersion::V26_3, true));
+    #[cfg(feature = "v26_4")]
+    versions.push((GameVersion::V26_4, true));
     for (v, rule) in versions {
         for immediate in [false, true] {
             let mut e = engine(v);
@@ -979,6 +987,28 @@ fn block_updates_per_version() {
             #[cfg(feature = "v26_3")]
             GameVersion::V26_3 => {
                 use ghast_protocol::v26_3::play::clientbound as cb;
+                // Section y = -1 (20-bit two's complement), local x 5 z 6 y 14.
+                let local = (5 << 8 | 6 << 4 | 14) as i64;
+                vec![
+                    RawPacket::from_packet(&cb::BlockChange {
+                        location: BlockPos::new(3, 63, 4),
+                        r#type: 1,
+                    })
+                    .unwrap(),
+                    RawPacket::from_packet(&cb::MultiBlockChange {
+                        chunk_coordinates: cb::MultiBlockChangeChunkCoordinates {
+                            x: 0,
+                            z: 0,
+                            y: -1,
+                        },
+                        records: vec![9 << 12 | local],
+                    })
+                    .unwrap(),
+                ]
+            }
+            #[cfg(feature = "v26_4")]
+            GameVersion::V26_4 => {
+                use ghast_protocol::v26_4::play::clientbound as cb;
                 // Section y = -1 (20-bit two's complement), local x 5 z 6 y 14.
                 let local = (5 << 8 | 6 << 4 | 14) as i64;
                 vec![

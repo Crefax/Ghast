@@ -1,4 +1,4 @@
-//! Server dialogs (26.1, 26.2, 26.3) through the whole client against a fake server that replays a
+//! Server dialogs (26.1 – 26.4) through the whole client against a fake server that replays a
 //! real vanilla server session (the captures of `ghast-protocol/tests/fixtures`) and adds
 //! `show_dialog` packets: a dialog in the configuration state answered by
 //! `Behavior::configuration_dialog` (the login then goes on into play), then dialogs in the
@@ -8,7 +8,12 @@
 //! `oracle/dialogs/`; the dialog classes of 26.1 are the same as 26.2's, and 26.3's vectors equal
 //! 26.2's).
 
-#![cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#![cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 
 use std::io::Read;
 use std::sync::{Arc, Mutex};
@@ -149,6 +154,45 @@ impl Conn {
     }
 }
 
+/// The offline 26.4 login as a vanilla server runs it (`ServerLoginPacketListenerImpl`):
+/// `setup_compression` only announces the threshold, `login_finished` carries the compression
+/// option and the server compresses from then on; the client's `login_acknowledged` comes
+/// uncompressed, everything after it compressed, starting with the brand, the empty
+/// `minecraft:mod_list` and the client information (`handleLoginFinished`).
+#[cfg(feature = "v26_4")]
+async fn login_778(c: &mut Conn, recs: &[Record]) {
+    use ghast_protocol::v26_4::{configuration, login};
+    let mut threshold = None;
+    for r in recs.iter().filter(|r| r.state == 2 && r.dir == 0) {
+        c.send(&r.raw).await;
+        match r.raw.id {
+            login::clientbound::id::SETUP_COMPRESSION => {
+                threshold = Some(Reader::new(&r.raw.body).read_varint().unwrap());
+            }
+            login::clientbound::id::SUCCESS => {
+                c.enc
+                    .set_compression(threshold.expect("setup_compression first"));
+            }
+            _ => {}
+        }
+    }
+    let ack = c.recv().await;
+    assert_eq!(ack.id, login::serverbound::id::LOGIN_ACKNOWLEDGED);
+    c.dec.set_compression(threshold.unwrap());
+    let brand = c.recv().await;
+    assert_eq!(brand.id, configuration::serverbound::id::CUSTOM_PAYLOAD);
+    assert!(brand.body.starts_with(b"\x0fminecraft:brand"), "{brand:?}");
+    let mods = c.recv().await;
+    assert_eq!(mods.id, configuration::serverbound::id::CUSTOM_PAYLOAD);
+    assert_eq!(&mods.body[..], b"\x12minecraft:mod_list\x00");
+    assert_eq!(c.recv().await.id, configuration::serverbound::id::SETTINGS);
+}
+
+#[cfg(not(feature = "v26_4"))]
+async fn login_778(_: &mut Conn, _: &[Record]) {
+    unreachable!()
+}
+
 /// What the behaviour saw and did in the play state.
 #[derive(Default)]
 struct Log {
@@ -263,17 +307,21 @@ macro_rules! dialog_session {
             // Handshake, login start.
             c.recv().await;
             c.recv().await;
-            for r in recs.iter().filter(|r| r.state == 2 && r.dir == 0) {
-                c.send(&r.raw).await;
-                if r.raw.id == 0x03 {
-                    // set_compression
-                    let t = Reader::new(&r.raw.body).read_varint().unwrap();
-                    c.enc.set_compression(t);
-                    c.dec.set_compression(t);
+            if $game.protocol() >= 778 {
+                login_778(&mut c, &recs).await;
+            } else {
+                for r in recs.iter().filter(|r| r.state == 2 && r.dir == 0) {
+                    c.send(&r.raw).await;
+                    if r.raw.id == 0x03 {
+                        // set_compression
+                        let t = Reader::new(&r.raw.body).read_varint().unwrap();
+                        c.enc.set_compression(t);
+                        c.dec.set_compression(t);
+                    }
                 }
+                // login_acknowledged
+                assert_eq!(c.recv().await.id, 0x03);
             }
-            // login_acknowledged
-            assert_eq!(c.recv().await.id, 0x03);
             // The configuration as the server sent it, a dialog before its end.
             let cs = configuration::clientbound::id::FINISH_CONFIGURATION;
             for r in recs.iter().filter(|r| r.state == 3 && r.dir == 0 && r.raw.id != cs) {
@@ -423,4 +471,14 @@ dialog_session!(
     "capture_26_3.bin.zz",
     GameVersion::V26_3,
     "26.3"
+);
+// 26.4: the new login (compression switched around login_acknowledged, the mod list) and
+// 26.4's own vectors.
+#[cfg(feature = "v26_4")]
+dialog_session!(
+    v26_4,
+    v26_4,
+    "capture_26_4.bin.zz",
+    GameVersion::V26_4,
+    "26.4"
 );

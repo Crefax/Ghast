@@ -129,6 +129,8 @@ pub(crate) fn held_item_facts(data: DataSet, id: u16, count: u8, efficiency: u8)
         DataSet::V26_2 => v26_2::held_item_facts(id, count, efficiency),
         #[cfg(feature = "v26_3")]
         DataSet::V26_3 => v26_3::held_item_facts(id, count, efficiency),
+        #[cfg(feature = "v26_4")]
+        DataSet::V26_4 => v26_4::held_item_facts(id, count, efficiency),
         // A data set this build does not include: an item without known facts.
         #[allow(unreachable_patterns)]
         _ => HeldItem {

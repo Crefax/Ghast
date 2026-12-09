@@ -89,6 +89,11 @@ impl Block {
                 .ok()
                 .and_then(ghast_data::v26_3::BlockState::from_id)
                 .map_or("", |s| s.block().name()),
+            #[cfg(feature = "v26_4")]
+            DataSet::V26_4 => u16::try_from(self.raw)
+                .ok()
+                .and_then(ghast_data::v26_4::BlockState::from_id)
+                .map_or("", |s| s.block().name()),
             _ => "",
         }
     }
@@ -334,6 +339,8 @@ fn entity_name(version: GameVersion, ty: EntityType) -> &'static str {
         (EntityType::Registry(_), DataSet::V26_2) => ghast_client::entity::v26_2::info(ty),
         #[cfg(feature = "v26_3")]
         (EntityType::Registry(_), DataSet::V26_3) => ghast_client::entity::v26_3::info(ty),
+        #[cfg(feature = "v26_4")]
+        (EntityType::Registry(_), DataSet::V26_4) => ghast_client::entity::v26_4::info(ty),
         #[cfg(feature = "v1_16_5")]
         (EntityType::Registry(_), _) => ghast_client::entity::v1_16_5::info(ty),
         #[cfg(feature = "v1_12_2")]
@@ -367,7 +374,12 @@ fn item_of(version: GameVersion, e: &ghast_client::entity::Entity) -> Option<(i3
         return Some((i.id, i32::from(i.count)));
     }
     // Only 26.x builds have component stacks; without a 26.x version there is nothing to ask.
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     {
         let stack = match version.caps().data {
             #[cfg(feature = "v26_1")]
@@ -376,11 +388,18 @@ fn item_of(version: GameVersion, e: &ghast_client::entity::Entity) -> Option<(i3
             DataSet::V26_2 => ghast_client::entity::v26_2::item_stack(e),
             #[cfg(feature = "v26_3")]
             DataSet::V26_3 => ghast_client::entity::v26_3::item_stack(e),
+            #[cfg(feature = "v26_4")]
+            DataSet::V26_4 => ghast_client::entity::v26_4::item_stack(e),
             _ => None,
         };
         stack.map(|s| (s.id, s.count))
     }
-    #[cfg(not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+    #[cfg(not(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    )))]
     {
         let _ = version;
         None

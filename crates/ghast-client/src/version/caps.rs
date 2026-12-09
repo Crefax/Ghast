@@ -24,6 +24,9 @@ pub enum PhysicsRules {
     /// `ghast_physics::modern` with the `V26_3` rules (26.3: movement packets after the
     /// level's entities and block entities ticked, the teleport answer with the pose).
     Modern26_3,
+    /// `ghast_physics::modern` with the `V26_4` rules (26.4: the rounded sine table, the
+    /// summed fluid currents, the new fall distance flow).
+    Modern26_4,
 }
 
 /// When a change of the stack in the used hand ends an item use.
@@ -99,6 +102,8 @@ pub enum DataSet {
     V26_2,
     /// `ghast_data::v26_3`: flattened block states and item ids.
     V26_3,
+    /// `ghast_data::v26_4`: flattened block states and item ids.
+    V26_4,
 }
 
 /// How item stacks carry their extra data on the wire.
@@ -263,6 +268,12 @@ pub struct Capabilities {
     pub book: crate::book::BookRules,
     /// 1.13+ `LivingEntity.tick`: a sleeping player's pitch is set to 0 every tick.
     pub sleep_levels_pitch: bool,
+    /// 26.4 `Player.interactOn`: a right click on an entity with a hand whose stack cools down
+    /// passes at once (the entity is not asked, the item does nothing to it).
+    pub entity_use_cooldown_gate: bool,
+    /// 26.4 `ServerConnectionDetails`: the handshake host may carry properties
+    /// (`host?key=value&…`; [`crate::Client::host_properties`], a transfer's properties).
+    pub handshake_host_properties: bool,
 }
 
 const fn f(v: f32) -> f64 {
@@ -342,6 +353,8 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     sign_editor: crate::sign::SignRules::Legacy { json: true },
     book: crate::book::BookRules::Legacy18,
     sleep_levels_pitch: false,
+    entity_use_cooldown_gate: false,
+    handshake_host_properties: false,
 };
 
 /// 1.12.2 (protocol 340).
@@ -449,4 +462,17 @@ pub(crate) const V26_3: Capabilities = Capabilities {
     creative_attack_dig_delay: true,
     sends_punch: true,
     ..V26_2
+};
+
+/// 26.4 (protocol 778): the 26.3 row with its own physics rules and data. The new login
+/// (explicit encryption and compression switches, the X25519 key exchange) and the explosion
+/// knockback through `add_entity_motion` follow from the packets themselves.
+pub(crate) const V26_4: Capabilities = Capabilities {
+    version: GameVersion::V26_4,
+    protocol: 778,
+    physics: PhysicsRules::Modern26_4,
+    data: DataSet::V26_4,
+    entity_use_cooldown_gate: true,
+    handshake_host_properties: true,
+    ..V26_3
 };

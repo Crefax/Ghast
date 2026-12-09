@@ -1,6 +1,6 @@
 [package]
 name = "ghast"
-description = "Headless Minecraft Java Edition client / bot library (1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3) with vanilla-exact behaviour: facade crate re-exporting the ghast-* crates"
+description = "Headless Minecraft Java Edition client / bot library (1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4) with vanilla-exact behaviour: facade crate re-exporting the ghast-* crates"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -13,7 +13,7 @@ readme = "README.md"
 documentation = "https://docs.rs/ghast"
 
 [features]
-default = ["v1_8", "v1_12_2", "v1_16_5", "v26_1", "v26_2", "v26_3", "libdeflate", "display-names"]
+default = ["v1_8", "v1_12_2", "v1_16_5", "v26_1", "v26_2", "v26_3", "v26_4", "libdeflate", "display-names"]
 # Game versions. Each one builds alone; drop the ones you never connect with to cut compile
 # time and binary size (`cargo add ghast --no-default-features --features v1_8,libdeflate`).
 v1_8 = ["ghast-client/v1_8", "ghast-protocol/v1_8", "ghast-data/v1_8", "ghast-ext?/v1_8", "ghast-pathfinder?/v1_8"]
@@ -23,6 +23,8 @@ v26_1 = ["ghast-client/v26_1", "ghast-protocol/v26_1", "ghast-data/v26_1", "ghas
 v26_2 = ["ghast-client/v26_2", "ghast-protocol/v26_2", "ghast-data/v26_2", "ghast-ext?/v26_2", "ghast-pathfinder?/v26_2", "ghast-viewer?/v26_2"]
 # 26.3 (protocol 777).
 v26_3 = ["ghast-client/v26_3", "ghast-protocol/v26_3", "ghast-data/v26_3", "ghast-ext?/v26_3", "ghast-pathfinder?/v26_3", "ghast-viewer?/v26_3"]
+# 26.4 (protocol 778).
+v26_4 = ["ghast-client/v26_4", "ghast-protocol/v26_4", "ghast-data/v26_4", "ghast-ext?/v26_4", "ghast-pathfinder?/v26_4", "ghast-viewer?/v26_4"]
 # English display names in ghast-data (`display_name` fields); registry names are always there.
 display-names = ["ghast-client/display-names", "ghast-data/display-names"]
 # Packet compression with libdeflate (C, faster); without it pure Rust (flate2 + zlib-rs).

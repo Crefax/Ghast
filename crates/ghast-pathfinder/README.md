@@ -27,7 +27,9 @@ From a bot, use `Follower` (feature `client`, on by default) in `Behavior::tick`
 `ghast-ext`'s `Bot::goto`.
 
 Versions: one cargo feature each, `v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3` (default: all; they
-forward to ghast-data, ghast-physics and, with `client`, ghast-client).
+forward to ghast-data, ghast-physics and, with `client`, ghast-client). `v26_4` (default too)
+only forwards to ghast-client: the planner does not plan on 26.4 yet (`Version::from_game`
+answers `None`; no 26.4 jump table and move costs).
 
 26.1 (`Version::V26_1`) runs on the modern physics core (`ghast_physics::modern`, rule set
 `V26_1`) and the 26.1 block tables; 26.2 (`Version::V26_2`) is the same with the `V26_2` rule set

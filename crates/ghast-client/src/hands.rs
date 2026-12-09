@@ -80,6 +80,9 @@ pub(crate) enum ExactDig {
     /// `ghast_data::v26_3::dig` with the player's mining attributes.
     #[cfg(feature = "v26_3")]
     V26_3(ModernDig),
+    /// `ghast_data::v26_4::dig` with the player's mining attributes.
+    #[cfg(feature = "v26_4")]
+    V26_4(ModernDig),
 }
 
 /// The facts of the modern destroy-progress formula (attributes replace enchantment levels).
@@ -395,6 +398,8 @@ fn exact_progress(b: &BlockQuery, e: ExactDig, held: Option<&HeldItem>, f: DigFa
         ExactDig::V26_2(m) => crate::sim::v26_2::dig_progress(&m, held, f),
         #[cfg(feature = "v26_3")]
         ExactDig::V26_3(m) => crate::sim::v26_3::dig_progress(&m, held, f),
+        #[cfg(feature = "v26_4")]
+        ExactDig::V26_4(m) => crate::sim::v26_4::dig_progress(&m, held, f),
     }
 }
 
@@ -717,11 +722,18 @@ pub(crate) enum InteractEffect {
     IntoMilk,
     /// 26.x: the last item becomes this item (raw id: a filled bucket, a stew); a stack of more
     /// loses one.
-    #[cfg_attr(
-        not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")),
-        allow(dead_code)
-    )]
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
     Into(u16),
+    /// 26.x: the empty hand takes the entity's own item (an allay hands over what it holds,
+    /// `Allay.mobInteract`): raw item id and count, without its components (the server's slot
+    /// update follows).
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
+    Receive {
+        /// Raw item id.
+        item: i32,
+        /// Count.
+        count: i32,
+    },
 }
 
 /// The client-side result of a right click on an entity (1.8 `doUse`): which interact

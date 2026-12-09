@@ -101,6 +101,10 @@ fn state_name(v: GameVersion, raw: Option<u32>) -> String {
         GameVersion::V26_3 => {
             data::v26_3::BlockState::from_id(s).map_or(format!("id {raw}"), |b| b.to_string())
         }
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => {
+            data::v26_4::BlockState::from_id(s).map_or(format!("id {raw}"), |b| b.to_string())
+        }
         _ => data::v26_1::BlockState::from_id(s).map_or(format!("id {raw}"), |b| b.to_string()),
     }
 }

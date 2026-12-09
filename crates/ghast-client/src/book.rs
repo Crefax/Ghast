@@ -262,8 +262,13 @@ pub(crate) fn nbt_stack(
 pub(crate) fn modern_stack(held: &Stack, pages: &[String], protocol: i32) -> Option<Stack> {
     use bytes::BufMut;
     use ghast_protocol::types::slot::v775::ComponentPatch;
-    // the component type's id per protocol (26.3 inserted two types before it)
-    let ty = if protocol >= 777 { 56 } else { 54 };
+    // the component type's id per protocol (26.3 inserted two types before it, 26.4
+    // `dispense_behavior`)
+    let ty = match protocol {
+        ..=776 => 54,
+        777 => 56,
+        _ => 57,
+    };
     let mut v = bytes::BytesMut::new();
     let varint = |v: &mut bytes::BytesMut, mut n: u32| loop {
         if n < 0x80 {
@@ -291,7 +296,8 @@ pub(crate) fn modern_stack(held: &Stack, pages: &[String], protocol: i32) -> Opt
     let patch = match protocol {
         775 => ComponentPatch::from_parts(&parts, &removed),
         776 => ComponentPatch::from_parts_776(&parts, &removed),
-        _ => ComponentPatch::from_parts_777(&parts, &removed),
+        777 => ComponentPatch::from_parts_777(&parts, &removed),
+        _ => ComponentPatch::from_parts_778(&parts, &removed),
     };
     Some(
         held.clone()
@@ -326,6 +332,8 @@ pub(crate) fn book_items(data: crate::version::DataSet) -> Option<(i32, i32)> {
         DataSet::V26_2 => by_name!(ghast_data::v26_2),
         #[cfg(feature = "v26_3")]
         DataSet::V26_3 => by_name!(ghast_data::v26_3),
+        #[cfg(feature = "v26_4")]
+        DataSet::V26_4 => by_name!(ghast_data::v26_4),
         #[allow(unreachable_patterns)]
         _ => None,
     }

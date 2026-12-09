@@ -13,23 +13,16 @@ use ghast_protocol::nbt::{AnonNbt, Tag};
 use ghast_protocol::types::ByteString;
 
 /// Every version the client engine runs.
-#[cfg(not(feature = "v26_3"))]
-const VERSIONS: [GameVersion; 5] = [
+const VERSIONS: &[GameVersion] = &[
     GameVersion::V1_8_9,
     GameVersion::V1_12_2,
     GameVersion::V1_16_5,
     GameVersion::V26_1,
     GameVersion::V26_2,
-];
-/// With 26.3.
-#[cfg(feature = "v26_3")]
-const VERSIONS: [GameVersion; 6] = [
-    GameVersion::V1_8_9,
-    GameVersion::V1_12_2,
-    GameVersion::V1_16_5,
-    GameVersion::V26_1,
-    GameVersion::V26_2,
+    #[cfg(feature = "v26_3")]
     GameVersion::V26_3,
+    #[cfg(feature = "v26_4")]
+    GameVersion::V26_4,
 ];
 
 fn modern(v: GameVersion) -> bool {
@@ -271,6 +264,8 @@ fn packet(v: GameVersion, w: &W) -> Option<RawPacket> {
         GameVersion::V26_1 => modern_packet!(v26_1, w),
         #[cfg(feature = "v26_3")]
         GameVersion::V26_3 => modern_packet!(v26_3, w),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => modern_packet!(v26_4, w),
         _ => modern_packet!(v26_2, w),
     }
 }
@@ -284,6 +279,8 @@ fn passes(v: GameVersion, raw: &RawPacket, interests: Interests) -> bool {
         GameVersion::V26_1 => crate::version::V26_1::play_filter(interests),
         #[cfg(feature = "v26_3")]
         GameVersion::V26_3 => crate::version::V26_3::play_filter(interests),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => crate::version::V26_4::play_filter(interests),
         _ => crate::version::V26_2::play_filter(interests),
     };
     f.contains(raw.id)
@@ -304,6 +301,10 @@ fn feed_raw(e: &mut Engine<Box<dyn Sim>>, raw: &RawPacket) {
         #[cfg(feature = "v26_3")]
         GameVersion::V26_3 => {
             crate::version::V26_3::decode_play(raw, &mut crate::version::Wire26_3::default())
+        }
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => {
+            crate::version::V26_4::decode_play(raw, &mut crate::version::Wire26_4::default())
         }
         _ => crate::version::V26_2::decode_play(raw, &mut crate::version::Wire26_2::default()),
     }
@@ -365,7 +366,7 @@ fn text(x: Option<&Text>) -> Option<String> {
 /// HUD ticks after the packets), times restart a title that shows.
 #[test]
 fn title_countdown_on_every_version() {
-    for v in VERSIONS {
+    for &v in VERSIONS {
         let mut e = hud_engine(v);
         feed(&mut e, W::Subtitle("small"));
         let (ev, _, _, h) = tick(&mut e);
@@ -418,7 +419,7 @@ fn title_countdown_on_every_version() {
 /// `clear` and `reset` per version.
 #[test]
 fn clear_and_reset_per_version() {
-    for v in VERSIONS {
+    for &v in VERSIONS {
         let mut e = hud_engine(v);
         feed(&mut e, W::Times(2, 3, 4));
         feed(&mut e, W::Subtitle("s"));
@@ -485,7 +486,7 @@ fn clear_and_reset_per_version() {
 /// as chat without `Interests::CHAT`, and only the action bar position goes to the HUD.
 #[test]
 fn action_bar_on_every_version() {
-    for v in VERSIONS {
+    for &v in VERSIONS {
         let mut e = hud_engine(v);
         if v != GameVersion::V1_8_9 {
             feed(&mut e, W::ActionBar("via title"));
@@ -518,7 +519,7 @@ fn action_bar_on_every_version() {
 /// `hud.jsonl.gz` has the real clients doing so).
 #[test]
 fn tab_list_header_footer() {
-    for v in VERSIONS {
+    for &v in VERSIONS {
         let mut e = hud_engine(v);
         feed(&mut e, W::Header("Welcome", ""));
         let (ev, _, _, h) = tick(&mut e);
@@ -532,7 +533,7 @@ fn tab_list_header_footer() {
 /// Boss bars (1.9+): add, every update, the fog flag rules, remove; 1.8 has none.
 #[test]
 fn boss_bars_per_version() {
-    for v in VERSIONS {
+    for &v in VERSIONS {
         assert_eq!(v.caps().boss_bars, v != GameVersion::V1_8_9, "{v:?}");
         if v == GameVersion::V1_8_9 {
             assert!(packet(v, &W::BossRemove(1)).is_none());
@@ -598,7 +599,7 @@ fn boss_bars_per_version() {
 /// tab-completion answer always passes.
 #[test]
 fn hud_only_with_interest() {
-    for v in VERSIONS {
+    for &v in VERSIONS {
         for w in [W::Title("a"), W::Header("h", "f"), W::Times(1, 1, 1)] {
             let raw = packet(v, &w).unwrap();
             assert!(!passes(v, &raw, Interests::NONE), "{v:?} {w:?}");
@@ -626,7 +627,7 @@ fn hud_only_with_interest() {
 /// matched to it (1.13+ by id, 1.8 / 1.12 in order with the last word as the range).
 #[test]
 fn tab_complete_on_every_version() {
-    for v in VERSIONS {
+    for &v in VERSIONS {
         let mut e = engine(v);
         join(&mut e);
         let mut asked = (0, 0);
@@ -726,12 +727,20 @@ fn tab_complete_wire() {
             ghast_protocol::v26_3::play::serverbound::id::TAB_COMPLETE
         );
     }
+    #[cfg(feature = "v26_4")]
+    {
+        let p = bodies::<crate::version::V26_4>(&o);
+        assert_eq!(
+            p.id,
+            ghast_protocol::v26_4::play::serverbound::id::TAB_COMPLETE
+        );
+    }
 }
 
 /// 26.x: the start of a reconfiguration resets the HUD but keeps the action bar.
 #[test]
 fn reconfiguration_resets_the_hud() {
-    for v in VERSIONS.into_iter().filter(|v| modern(*v)) {
+    for v in VERSIONS.iter().copied().filter(|v| modern(*v)) {
         let mut e = hud_engine(v);
         feed(&mut e, W::BossAdd(1, "b", 1.0, 0, 0, 0));
         feed(&mut e, W::Header("h", "f"));
@@ -796,6 +805,8 @@ fn golden_packet_id(v: GameVersion, kind: &str) -> i32 {
         GameVersion::V26_1 => modern!(v26_1),
         #[cfg(feature = "v26_3")]
         GameVersion::V26_3 => modern!(v26_3),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => modern!(v26_4),
         _ => modern!(v26_2),
     }
 }
@@ -958,6 +969,13 @@ fn hud_matches_the_oracle_26_2() {
 #[test]
 fn hud_matches_the_oracle_26_3() {
     check_hud_golden(GameVersion::V26_3);
+}
+
+/// The HUD golden of the real 26.4 client: 0 diffs.
+#[cfg(feature = "v26_4")]
+#[test]
+fn hud_matches_the_oracle_26_4() {
+    check_hud_golden(GameVersion::V26_4);
 }
 
 /// 1.8: command feedback as a 1.8 server sends it (`CommandHandler` failure: a red

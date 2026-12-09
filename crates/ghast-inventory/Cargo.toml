@@ -13,7 +13,7 @@ readme = "README.md"
 documentation = "https://docs.rs/ghast-inventory"
 
 [features]
-default = ["v1_8", "v1_12", "v1_16_5", "v26_1", "v26_2", "v26_3"]
+default = ["v1_8", "v1_12", "v1_16_5", "v26_1", "v26_2", "v26_3", "v26_4"]
 # Per-version item rules, packets and recipes.
 v1_8 = ["ghast-protocol/v1_8", "ghast-data/v1_8"]
 v1_12 = ["ghast-protocol/v1_12_2", "ghast-data/v1_12"]
@@ -74,6 +74,10 @@ required-features = ["v26_2"]
 [[example]]
 name = "live_clicks_26_3"
 required-features = ["v26_3"]
+
+[[example]]
+name = "live_clicks_26_4"
+required-features = ["v26_4"]
 
 [[example]]
 name = "slot_debug_26_1"

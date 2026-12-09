@@ -30,6 +30,8 @@ pub(crate) mod v26_1;
 pub(crate) mod v26_2;
 #[cfg(feature = "v26_3")]
 pub(crate) mod v26_3;
+#[cfg(feature = "v26_4")]
+pub(crate) mod v26_4;
 
 pub use caps::{
     Capabilities, CooldownReset, DataSet, InvulnerableEating, ItemCooldownRules, ItemModel,
@@ -47,6 +49,8 @@ pub use ghast_protocol::v26_1::V26_1;
 pub use ghast_protocol::v26_2::V26_2;
 #[cfg(feature = "v26_3")]
 pub use ghast_protocol::v26_3::V26_3;
+#[cfg(feature = "v26_4")]
+pub use ghast_protocol::v26_4::V26_4;
 #[cfg(feature = "v1_12_2")]
 pub use v1_12_2::Wire as Wire1_12;
 #[cfg(feature = "v26_1")]
@@ -55,6 +59,8 @@ pub use v26_1::Wire as Wire26_1;
 pub use v26_2::Wire as Wire26_2;
 #[cfg(feature = "v26_3")]
 pub use v26_3::Wire as Wire26_3;
+#[cfg(feature = "v26_4")]
+pub use v26_4::Wire as Wire26_4;
 
 /// A protocol version the client supports, chosen at run time.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -80,6 +86,8 @@ pub enum GameVersion {
     V1_16_3,
     /// 26.3 (protocol 777).
     V26_3,
+    /// 26.4 (protocol 778).
+    V26_4,
 }
 
 impl GameVersion {
@@ -95,6 +103,7 @@ impl GameVersion {
         GameVersion::V26_1,
         GameVersion::V26_2,
         GameVersion::V26_3,
+        GameVersion::V26_4,
     ];
 
     /// What this version can do (the row the client core reads instead of comparing
@@ -108,6 +117,7 @@ impl GameVersion {
             Self::V26_1 => &caps::V26_1,
             Self::V26_2 => &caps::V26_2,
             Self::V26_3 => &caps::V26_3,
+            Self::V26_4 => &caps::V26_4,
             Self::V1_12_1 => &caps::V1_12_1,
             Self::V1_16_2 => &caps::V1_16_2,
             Self::V1_16_3 => &caps::V1_16_3,
@@ -136,6 +146,7 @@ impl GameVersion {
             Self::V26_1 => cfg!(feature = "v26_1"),
             Self::V26_2 => cfg!(feature = "v26_2"),
             Self::V26_3 => cfg!(feature = "v26_3"),
+            Self::V26_4 => cfg!(feature = "v26_4"),
             Self::V1_12_1 => cfg!(feature = "v1_12_2"),
             Self::V1_16_2 | Self::V1_16_3 => cfg!(feature = "v1_16_5"),
         }
@@ -166,6 +177,7 @@ impl GameVersion {
             Self::V26_1 => "26.1",
             Self::V26_2 => "26.2",
             Self::V26_3 => "26.3",
+            Self::V26_4 => "26.4",
             Self::V1_12_1 => "1.12.1",
             Self::V1_16_2 => "1.16.2",
             Self::V1_16_3 => "1.16.3",
@@ -202,7 +214,7 @@ impl fmt::Display for GameVersion {
 /// Error parsing a [`GameVersion`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "unsupported Minecraft version `{0}` (supported: 1.8 - 1.8.9, 1.12.1, 1.12.2, 1.16.2 - 1.16.5, 26.1 - 26.1.2, 26.2, 26.3)"
+    "unsupported Minecraft version `{0}` (supported: 1.8 - 1.8.9, 1.12.1, 1.12.2, 1.16.2 - 1.16.5, 26.1 - 26.1.2, 26.2, 26.3, 26.4)"
 )]
 pub struct UnknownVersion(pub String);
 
@@ -211,7 +223,7 @@ impl FromStr for GameVersion {
 
     /// Accepts `1.8`, `1.8.x`, `47`, `1.12.1`, `338`, `1.12.2`, `340`, `1.16.2`, `751`,
     /// `1.16.3`, `753`, `1.16.4`, `1.16.5`, `754`, `26.1`, `26.1.1`, `26.1.2`, `775`, `26.2`,
-    /// `776`, `26.3` and `777`.
+    /// `776`, `26.3`, `777`, `26.4` and `778`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim() {
             "1.8" | "1.8.0" | "1.8.1" | "1.8.2" | "1.8.3" | "1.8.4" | "1.8.5" | "1.8.6"
@@ -224,6 +236,7 @@ impl FromStr for GameVersion {
             "26.1" | "26.1.0" | "26.1.1" | "26.1.2" | "775" => Ok(Self::V26_1),
             "26.2" | "26.2.0" | "776" => Ok(Self::V26_2),
             "26.3" | "26.3.0" | "777" => Ok(Self::V26_3),
+            "26.4" | "26.4.0" | "778" => Ok(Self::V26_4),
             other => Err(UnknownVersion(other.to_owned())),
         }
     }
@@ -277,6 +290,28 @@ pub trait ClientVersion: Version + sealed::Sealed {
         shared_secret: &[u8],
         verify_token: &[u8],
     ) -> Result<(), EncodeError>;
+    /// Queues the 26.4+ X25519 `key` answer (the client's public key and the integrity
+    /// signature); never called for older versions.
+    fn write_key_response(
+        enc: &mut FrameEncoder,
+        client_key: &[u8],
+        signature: &[u8],
+    ) -> Result<(), EncodeError> {
+        let _ = (enc, client_key, signature);
+        Ok(())
+    }
+    /// Queues the 26.4+ `options_applied` answer to `apply_options`; never called for older
+    /// versions.
+    fn write_options_applied(enc: &mut FrameEncoder) -> Result<(), EncodeError> {
+        let _ = enc;
+        Ok(())
+    }
+    /// Queues what the client sends after its brand when the configuration starts (26.4+: an
+    /// empty `minecraft:mod_list`); nothing on older versions.
+    fn write_mod_list(enc: &mut FrameEncoder) -> Result<(), EncodeError> {
+        let _ = enc;
+        Ok(())
+    }
     /// Queues a "not understood" answer to a login plugin request.
     fn write_plugin_response(enc: &mut FrameEncoder, message_id: i32) -> Result<(), EncodeError>;
     /// Decodes a login-state packet; `Ok(None)` for packets the client ignores.
@@ -296,6 +331,13 @@ pub trait ClientVersion: Version + sealed::Sealed {
     ) -> Vec<(ghast_protocol::types::ByteString, bytes::Bytes)> {
         let _ = wire;
         Vec::new()
+    }
+    /// The properties of the last `transfer` (26.4+), for the next handshake's host.
+    fn take_transfer_properties(
+        wire: &mut Self::Wire,
+    ) -> Option<ghast_protocol::login::HostProperties> {
+        let _ = wire;
+        None
     }
     /// Restores carried cookies into a new connection's wire state.
     fn put_cookies(
@@ -502,6 +544,8 @@ mod sealed {
     impl Sealed for super::V26_2 {}
     #[cfg(feature = "v26_3")]
     impl Sealed for super::V26_3 {}
+    #[cfg(feature = "v26_4")]
+    impl Sealed for super::V26_4 {}
 }
 
 /// 1.8 / 1.12 `animation`: the entity id when the animation is the wake-up (2; the client's

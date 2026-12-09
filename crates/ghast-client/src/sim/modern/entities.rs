@@ -91,11 +91,11 @@ impl ModernSim {
                             if let Some(Riding::Mount { id: rid, mount, .. }) = &mut self.riding
                                 && *rid == id
                             {
-                                mount.set_boost_time(*t);
+                                mount.set_boost_time_in::<Rules>(*t);
                             } else if self.parked.is_some_and(|p| p.id == id && p.living)
                                 && let Some(m) = &mut self.left_mount
                             {
-                                m.set_boost_time(*t);
+                                m.set_boost_time_in::<Rules>(*t);
                             }
                         }
                         (V::Pose(_) | V::Long(_) | V::Boolean(_), _)

@@ -13,7 +13,7 @@ readme = "README.md"
 documentation = "https://docs.rs/ghast-entity"
 
 [features]
-default = ["v1_8", "v1_12", "v1_16_5", "v26_1", "v26_2", "v26_3"]
+default = ["v1_8", "v1_12", "v1_16_5", "v26_1", "v26_2", "v26_3", "v26_4"]
 # One tracker per version (with its protocol and data tables); any subset builds.
 v1_8 = ["ghast-protocol/v1_8", "ghast-data/v1_8"]
 v1_12 = ["ghast-protocol/v1_12_2", "ghast-data/v1_12"]
@@ -21,7 +21,7 @@ v1_16_5 = ["ghast-protocol/v1_16_5", "ghast-data/v1_16_5"]
 v26_1 = ["ghast-protocol/v26_1", "ghast-data/v26_1"]
 v26_2 = ["ghast-protocol/v26_2", "ghast-data/v26_2"]
 v26_3 = ["ghast-protocol/v26_3", "ghast-data/v26_3"]
-# 26.4: not in the defaults yet.
+# 26.4.
 v26_4 = ["ghast-protocol/v26_4", "ghast-data/v26_4"]
 
 [dependencies]

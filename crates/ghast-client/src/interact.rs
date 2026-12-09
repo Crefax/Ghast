@@ -4,7 +4,7 @@
 //! table ([`modern`]).
 
 use crate::hands::{Interact, InteractEffect as Fx};
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(ghast_modern)]
 pub(crate) mod modern;
 use ghast_entity::Entities;
 #[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
@@ -13,9 +13,9 @@ use ghast_entity::{Entity, EntityType};
 /// The entity types whose equipment or effects the version's click answers read (26.x; the
 /// tracker keeps them even with equipment and effects decoding off). Empty elsewhere.
 pub(crate) fn kept_types(protocol: i32) -> &'static [u16] {
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(ghast_modern)]
     return modern::kept_types(protocol);
-    #[cfg(not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+    #[cfg(not(ghast_modern))]
     {
         let _ = protocol;
         &[]
@@ -45,7 +45,7 @@ pub(crate) fn outcome(
     let Some(e) = ents.get(id) else {
         return [(Interact::NotHandled, Fx::None); 2];
     };
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(ghast_modern)]
     if let Some(t) = modern::table(protocol) {
         let held = |k: usize| {
             items[k].map(|(id, _)| modern::Held {

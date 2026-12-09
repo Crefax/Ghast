@@ -3,9 +3,9 @@
 Headless Minecraft Java Edition client for the ghast library: connection, login, the fixed
 50 ms tick loop and a version-agnostic bot API. Supports **1.8.9** (protocol 47),
 **1.12.2** (protocol 340), **1.16.5** (protocol 754), **26.1 – 26.1.2** (protocol 775), **26.2**
-(protocol 776) and **26.3** (protocol 777), plus the sub-versions 1.12.1 (338), 1.16.2 (751) and 1.16.3 (753), which run
+(protocol 776), **26.3** (protocol 777) and **26.4** (protocol 778), plus the sub-versions 1.12.1 (338), 1.16.2 (751) and 1.16.3 (753), which run
 the 1.12.2 / 1.16.5 code with their own protocol number (and 1.12.1's VarInt keep-alive ids).
-Each version is a cargo feature (`v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3`; default: all;
+Each version is a cargo feature (`v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3`, `v26_4`; default: all;
 a sub-version comes with its row's feature) and builds alone; what a version can do is its `version::Capabilities` row (`GameVersion::caps()`), which
 the core reads instead of comparing version numbers.
 
@@ -131,6 +131,21 @@ no run-time version branches. Ids that versions renumber (entity types, attribut
 command parsers) are resolved by name. The engine replays of the oracle goldens
 (`src/engine/tests/modern.rs`) run for every modern version. Adding a version: see
 CONTRIBUTING.md ("Adding a modern version").
+
+## 26.4 (protocol 778)
+
+26.4 is the 26.3 row with its own modules and the `V26_4` physics rules. Client-visible deltas:
+the login (an X25519 key exchange instead of the RSA encryption request; the server switches
+encryption with `apply_options` and compression with `login_finished`, and the client answers
+each switch in the old framing before its own direction switches; an empty `minecraft:mod_list`
+after the brand); the handshake host may carry properties (`Client::host_properties`; a
+followed transfer carries the transfer packet's); explosions push through `add_entity_motion`
+(the player and the vehicle it rides); the player-action ids after `RELEASE_USE_ITEM` move up
+by one (`CANCEL_USE_ITEM`, sent only by a paused vanilla client); the command argument types
+are a registry of their own; a right click on an entity with a cooling item passes; the
+rounded sine table turns teleport deltas, mount boosts, passenger positions and throw
+predictions; an orb in lava jumps with its synchronized random. The 26.4 tick and packet order
+(`Minecraft.tick`, `LocalPlayer`) is 26.3's.
 
 ## 26.3 (protocol 777)
 

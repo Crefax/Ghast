@@ -16,6 +16,8 @@ fn sim_with(v: GameVersion, o: &SimOptions) -> Box<dyn Sim> {
         GameVersion::V26_2 => Box::new(crate::sim::Sim262::test_overworld_with(o)),
         #[cfg(feature = "v26_3")]
         GameVersion::V26_3 => Box::new(crate::sim::Sim263::test_overworld_with(o)),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => Box::new(crate::sim::Sim264::test_overworld_with(o)),
         _ => Box::new(crate::sim::Sim16::with(o)),
     }
 }
@@ -28,6 +30,7 @@ fn row(v: GameVersion) -> &'static str {
         GameVersion::V1_16_5 => "1.16.5",
         GameVersion::V26_2 => "26.2",
         GameVersion::V26_3 => "26.3",
+        GameVersion::V26_4 => "26.4",
         _ => "26.1",
     }
 }

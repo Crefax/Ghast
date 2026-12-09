@@ -22,6 +22,8 @@ pub(crate) const TEAM_LAYOUT: super::teams::TeamLayout = super::teams::TeamLayou
 /// `LivingEntity.setPosToBed`: only on a bed, at its sleep height + 0.125 (oracle
 /// `sleep_no_bed`: without a bed the player is not moved).
 pub(crate) const SLEEP_ON_BED_ONLY: bool = true;
+/// The `add_entity_motion` packet id (26.4+; none here).
+pub(crate) const ADD_ENTITY_MOTION: Option<i32> = None;
 
 /// Entity data indices (`SynchedEntityData` ids, read from the 26.3 classes, unchanged from 26.1).
 pub(crate) mod meta {

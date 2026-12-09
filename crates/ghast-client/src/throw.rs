@@ -90,7 +90,8 @@ pub(crate) struct Shooter {
             feature = "v1_16_5",
             feature = "v26_1",
             feature = "v26_2",
-            feature = "v26_3"
+            feature = "v26_3",
+            feature = "v26_4"
         )),
         allow(dead_code)
     )]
@@ -101,7 +102,8 @@ pub(crate) struct Shooter {
             feature = "v1_16_5",
             feature = "v26_1",
             feature = "v26_2",
-            feature = "v26_3"
+            feature = "v26_3",
+            feature = "v26_4"
         )),
         allow(dead_code)
     )]
@@ -209,6 +211,13 @@ pub(crate) fn predict(
                     .unwrap_or(ghast_data::v26_3::Block::VOID_AIR.default_state())
             })
         }
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => {
+            modern::<ghast_physics::modern::V26_4>(world, throw, shooter, max_ticks, |r| {
+                r.and_then(|id| ghast_data::v26_4::BlockState::from_id(id as u16))
+                    .unwrap_or(ghast_data::v26_4::Block::VOID_AIR.default_state())
+            })
+        }
         _ => {
             let _ = (world, throw, shooter, max_ticks);
             None
@@ -216,7 +225,7 @@ pub(crate) fn predict(
     }
 }
 
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(ghast_modern)]
 fn modern<R: ghast_physics::modern::Rules>(
     world: &dyn WorldView,
     throw: Throw,
@@ -246,7 +255,8 @@ fn modern<R: ghast_physics::modern::Rules>(
         eye_y - f64::from(0.1f32)
     };
     let start = [s.pos.x, y, s.pos.z];
-    let l = launch::shoot(
+    // The version's sine table (26.4 rounds the index).
+    let l = launch::shoot_in::<R>(
         s.yaw,
         s.pitch,
         &spec,
@@ -593,6 +603,38 @@ mod tests {
         .unwrap();
         use ghast_physics::modern::launch::{self, LaunchSpec, Noise};
         let l = launch::shoot(
+            10.0,
+            -5.0,
+            &LaunchSpec::TRIDENT,
+            Noise::NONE,
+            [0.0; 3],
+            true,
+        );
+        assert_eq!(s.velocity, v3(l.vel));
+    }
+
+    #[cfg(feature = "v26_4")]
+    #[test]
+    fn throws_on_26_4() {
+        check(
+            crate::sim::Sim264::test_overworld(),
+            GameVersion::V26_4,
+            Some(crate::sim::test_chunks::v26_4),
+        );
+        // The launch is the physics' own with 26.4's rounded sine table.
+        let mut sim = crate::sim::Sim264::test_overworld();
+        sim.world_packet(&crate::sim::test_chunks::v26_4(0, 0))
+            .unwrap();
+        let s = predict(
+            &sim,
+            GameVersion::V26_4,
+            Throw::Trident,
+            &shooter(10.0, -5.0),
+            60,
+        )
+        .unwrap();
+        use ghast_physics::modern::launch::{self, LaunchSpec, Noise};
+        let l = launch::shoot_in::<ghast_physics::modern::V26_4>(
             10.0,
             -5.0,
             &LaunchSpec::TRIDENT,

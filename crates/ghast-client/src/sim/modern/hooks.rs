@@ -184,6 +184,9 @@ impl Sim for ModernSim {
         if raw.id == cb::id::ENTITY_VELOCITY && self.riding.is_some() {
             self.vehicle_motion(raw)?;
         }
+        if Some(raw.id) == super::ADD_ENTITY_MOTION && self.riding.is_some() {
+            self.vehicle_add_motion(raw)?;
+        }
         if (self.own.dash_watch || self.riding.is_some())
             && matches!(
                 raw.id,
@@ -514,7 +517,8 @@ impl Sim for ModernSim {
         // handleMovePlayer: the old position follows the teleport (relative axes keep their
         // offset from it).
         let before = self.player.pos;
-        let _reply = self.player.apply_teleport(
+        // The rule set's sine table turns a rotated delta (26.4 rounds the index).
+        let _reply = self.player.apply_teleport_in::<Rules>(
             [t.x, t.y, t.z],
             [t.delta.x, t.delta.y, t.delta.z],
             t.yaw,
@@ -564,7 +568,9 @@ impl Sim for ModernSim {
         }
         let p = &mut self.player;
         if add {
-            p.apply_velocity([p.vel[0] + v.x, p.vel[1] + v.y, p.vel[2] + v.z]);
+            // An explosion's push (26.1 – 26.3 handleExplode, 26.4 handleAddEntityMotion): the
+            // motion plus the impulse, without the finite check of a set motion.
+            p.add_entity_motion([v.x, v.y, v.z]);
         } else {
             p.apply_velocity([v.x, v.y, v.z]);
         }

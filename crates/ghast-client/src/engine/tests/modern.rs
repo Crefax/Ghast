@@ -2085,6 +2085,16 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                                 motion: Vec3::new(x, y, z),
                             });
                         }
+                        "explosion" if GAME.protocol() >= 778 => {
+                            // 26.4: add_entity_motion to the player (the LpVec3 codec), then
+                            // the explosion packet without a knockback.
+                            let k = &ev["knockback"];
+                            let [x, y, z] = golden::lpvec3([f64v(&k[0]), f64v(&k[1]), f64v(&k[2])]);
+                            e.handle(Inbound::AddVelocity {
+                                entity_id: 7,
+                                impulse: Vec3::new(x, y, z),
+                            });
+                        }
                         "explosion" => {
                             // The explosion packet's player knockback (plain doubles).
                             let k = &ev["knockback"];

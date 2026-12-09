@@ -32,6 +32,9 @@ pub(super) mod v26_2;
 #[cfg(feature = "v26_3")]
 #[rustfmt::skip]
 pub(super) mod v26_3;
+#[cfg(feature = "v26_4")]
+#[rustfmt::skip]
+pub(super) mod v26_4;
 
 /// One state dimension of a type and how it is read from the tracked entity.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -56,9 +59,9 @@ pub(crate) enum Dim {
     SameColorInt { idx: u8, def: u8 },
     /// Health: 0 full, 1 below the type's maximum, 2 dead (0 or less).
     Health(u8),
-    /// An int entry of 0 or more (a sulfur cube's fuse: primed). Only the 26.2 / 26.3 tables
+    /// An int entry of 0 or more (a sulfur cube's fuse: primed). Only the 26.2 – 26.4 tables
     /// have the type that reads it.
-    #[cfg(any(feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
     NonNegative(u8),
     /// An equipment slot (26.x `EquipmentSlot` ordinal) holds something.
     Equip(u8),
@@ -150,6 +153,8 @@ pub(crate) fn table(protocol: i32) -> Option<&'static Table> {
         776 => Some(&v26_2::TABLE),
         #[cfg(feature = "v26_3")]
         777 => Some(&v26_3::TABLE),
+        #[cfg(feature = "v26_4")]
+        778 => Some(&v26_4::TABLE),
         _ => None,
     }
 }
@@ -176,6 +181,11 @@ pub(crate) fn kept_types(protocol: i32) -> &'static [u16] {
         777 => {
             static K: OnceLock<Box<[u16]>> = OnceLock::new();
             of(&v26_3::TABLE, &K)
+        }
+        #[cfg(feature = "v26_4")]
+        778 => {
+            static K: OnceLock<Box<[u16]>> = OnceLock::new();
+            of(&v26_4::TABLE, &K)
         }
         _ => &[],
     }
@@ -320,7 +330,7 @@ fn read(
             Some(MetaValue::Float(h)) if *h < max_health => 1,
             _ => 0,
         },
-        #[cfg(any(feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(feature = "v26_2", feature = "v26_3", feature = "v26_4"))]
         Dim::NonNegative(idx) => usize::from(int(idx).is_some_and(|v| v >= 0)),
         Dim::Equip(slot) => usize::from(e.equipment(usize::from(slot)).is_some()),
         Dim::Passengers => e.passengers().len(),
@@ -638,5 +648,11 @@ mod generate {
     #[test]
     fn table_26_3_is_current() {
         check("26.3", "v26_3.rs");
+    }
+
+    #[cfg(feature = "v26_4")]
+    #[test]
+    fn table_26_4_is_current() {
+        check("26.4", "v26_4.rs");
     }
 }

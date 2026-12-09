@@ -30,6 +30,8 @@ use crate::version::V26_1;
 use crate::version::V26_2;
 #[cfg(feature = "v26_3")]
 use crate::version::V26_3;
+#[cfg(feature = "v26_4")]
+use crate::version::V26_4;
 use crate::version::{ClientVersion, GameVersion, HasSim};
 
 /// Length of one client tick.
@@ -120,6 +122,8 @@ pub struct Client {
     accept_required_packs: bool,
     signed_chat: bool,
     follow_transfers: bool,
+    /// 26.4+: properties appended to the first connection's handshake host.
+    host_properties: Option<ghast_protocol::login::HostProperties>,
     /// Profile keys for signed chat, shared by this client's sessions (fetched once, then
     /// reused until they are due for a refresh).
     profile_keys: Arc<std::sync::Mutex<Option<Arc<ProfileKeys>>>>,
@@ -158,8 +162,22 @@ impl Client {
             accept_required_packs: true,
             signed_chat: true,
             follow_transfers: false,
+            host_properties: None,
             profile_keys: Arc::default(),
         }
+    }
+
+    /// 26.4+: properties the handshake carries after the host (`host?key=value&…`, vanilla
+    /// `ServerConnectionDetails`), for example the connection id
+    /// ([`ghast_protocol::login::KEY_ID`]) that vanilla takes from an `id@host` address and a
+    /// server with `allowed-connection-ids` checks. Keys starting with `_` are reserved for such
+    /// uses. Older versions send the plain host. A followed transfer
+    /// ([`Client::follow_transfers`]) carries the transfer packet's properties instead, like
+    /// vanilla.
+    #[must_use]
+    pub fn host_properties(mut self, properties: ghast_protocol::login::HostProperties) -> Self {
+        self.host_properties = (!properties.is_empty()).then_some(properties);
+        self
     }
 
     /// Signed chat on encrypted (online-mode) connections, 1.19.3+ (default on, like vanilla):
@@ -462,6 +480,8 @@ impl Client {
             GameVersion::V26_2 => sessions::<V26_2, B, S>(self, behavior, shutdown).await,
             #[cfg(feature = "v26_3")]
             GameVersion::V26_3 => sessions::<V26_3, B, S>(self, behavior, shutdown).await,
+            #[cfg(feature = "v26_4")]
+            GameVersion::V26_4 => sessions::<V26_4, B, S>(self, behavior, shutdown).await,
             #[allow(unreachable_patterns)]
             _ => {
                 let _ = (behavior, shutdown);
@@ -492,10 +512,27 @@ async fn flush<W: AsyncWrite + Unpin>(wr: &mut W, enc: &mut FrameEncoder) -> std
     Ok(())
 }
 
-/// A connection that follows a server transfer: the target and the carried cookies.
+/// A connection that follows a server transfer: the target and what the transfer carries.
 struct Hop {
     address: TargetAddr,
+    carried: Carried,
+}
+
+/// What a transfer carries to the next connection: the cookies (vanilla `TransferState`) and,
+/// 26.4+, the transfer packet's properties for the next handshake's host.
+#[derive(Default)]
+struct Carried {
     cookies: Vec<(ghast_protocol::types::ByteString, bytes::Bytes)>,
+    properties: Option<ghast_protocol::login::HostProperties>,
+}
+
+impl Carried {
+    fn take<V: ClientVersion>(wire: &mut V::Wire) -> Self {
+        Carried {
+            cookies: V::take_cookies(wire),
+            properties: V::take_transfer_properties(wire),
+        }
+    }
 }
 
 /// Most transfers followed in a row.
@@ -514,7 +551,7 @@ where
 {
     let mut hop = None;
     for n in 0.. {
-        let (end, cookies) =
+        let (end, carried) =
             session::<V, B, S>(client, behavior, shutdown.as_mut(), hop.take()).await?;
         match end {
             SessionEnd::Transferred { host, port }
@@ -526,7 +563,7 @@ where
                             "[{}] following the transfer to {host}:{port}",
                             client.account.name()
                         );
-                        hop = Some(Hop { address, cookies });
+                        hop = Some(Hop { address, carried });
                     }
                     Err(e) => {
                         log::warn!(
@@ -548,13 +585,7 @@ async fn session<V, B, S>(
     behavior: &mut B,
     mut shutdown: Pin<&mut S>,
     hop: Option<Hop>,
-) -> Result<
-    (
-        SessionEnd,
-        Vec<(ghast_protocol::types::ByteString, bytes::Bytes)>,
-    ),
-    ClientError,
->
+) -> Result<(SessionEnd, Carried), ClientError>
 where
     V: ClientVersion + HasSim,
     B: Behavior,
@@ -568,12 +599,17 @@ where
     let mut enc = FrameEncoder::new();
     let mut wire = V::wire_for(client.version);
     let transfer = hop.is_some();
-    let address = match hop {
+    let (address, properties) = match hop {
         Some(h) => {
-            V::put_cookies(&mut wire, h.cookies);
-            h.address
+            V::put_cookies(&mut wire, h.carried.cookies);
+            (h.address, h.carried.properties)
         }
-        None => client.address.clone(),
+        None => (client.address.clone(), client.host_properties.clone()),
+    };
+    // 26.4+ ServerConnectionDetails.hostForIntentPacket: `host?properties`.
+    let host = match properties.filter(|_| client.version.caps().handshake_host_properties) {
+        Some(p) => p.host_for_intention(&address.host()),
+        None => address.host(),
     };
     // Configuration-state registries, applied to the world once it exists.
     let mut registries = Vec::new();
@@ -593,7 +629,7 @@ where
             &mut enc,
             &mut wire,
             &mut encrypted,
-            (&address, transfer),
+            (&host, address.port(), transfer),
         )
         .await
         .map(|end| (rd, wr, end))
@@ -605,7 +641,7 @@ where
             Ok(r) => r?,
             Err(_) => return Err(ClientError::Timeout("connect and login")),
         },
-        () = shutdown.as_mut() => return Ok((SessionEnd::Shutdown, Vec::new())),
+        () = shutdown.as_mut() => return Ok((SessionEnd::Shutdown, Carried::default())),
     };
     let end = match end {
         LoginEnd::Play => ConfigEnd::Play,
@@ -622,7 +658,7 @@ where
             ));
             tokio::select! {
                 r = config => r?,
-                () = shutdown.as_mut() => return Ok((SessionEnd::Shutdown, Vec::new())),
+                () = shutdown.as_mut() => return Ok((SessionEnd::Shutdown, Carried::default())),
             }
         }
     };
@@ -631,7 +667,7 @@ where
         drop((rd, wr));
         return Ok((
             SessionEnd::Transferred { host, port },
-            V::take_cookies(&mut wire),
+            Carried::take::<V>(&mut wire),
         ));
     }
     log::info!("[{name}] logged in to {address} ({})", client.version);
@@ -713,8 +749,8 @@ where
     if matches!(result, Ok(SessionEnd::Transferred { .. })) {
         play.close().await;
     }
-    let cookies = V::take_cookies(&mut play.wire);
-    result.map(|end| (end, cookies))
+    let carried = Carried::take::<V>(&mut play.wire);
+    result.map(|end| (end, carried))
 }
 
 /// How a configuration phase ended.
@@ -749,7 +785,7 @@ async fn login<V, R, W>(
     enc: &mut FrameEncoder,
     wire: &mut V::Wire,
     encrypted: &mut bool,
-    (address, transfer): (&TargetAddr, bool),
+    (host, port, transfer): (&str, u16, bool),
 ) -> Result<LoginEnd, ClientError>
 where
     V: ClientVersion,
@@ -757,12 +793,14 @@ where
     W: AsyncWrite + Unpin,
 {
     if transfer {
-        V::write_transfer_handshake(enc, &address.host(), address.port())?;
+        V::write_transfer_handshake(enc, host, port)?;
     } else {
-        V::write_handshake_for(enc, client.version, &address.host(), address.port())?;
+        V::write_handshake_for(enc, client.version, host, port)?;
     }
     V::write_login_start(enc, client.account.name(), client.account.uuid())?;
     flush(wr, enc).await?;
+    // 26.4: the keys and the compression threshold waiting for the server's switch.
+    let mut pending = PendingSwitch::default();
     loop {
         while let Some(raw) = dec.next_packet()? {
             let p = V::decode_login(&raw).map_err(|source| ClientError::Decode {
@@ -824,6 +862,50 @@ where
                 Some(LoginInbound::CookieRequest(key)) => {
                     V::write_login_cookie_response_from(enc, &key, wire)?;
                     flush(wr, enc).await?;
+                }
+                Some(LoginInbound::KeyExchange {
+                    salt,
+                    server_id,
+                    server_key,
+                    should_authenticate,
+                }) => {
+                    let server = ghast_auth::key_exchange::ServerKey {
+                        salt,
+                        server_id: &server_id,
+                        server_key: &server_key,
+                        should_authenticate,
+                    };
+                    let keys = key_exchange(client, &server).await?;
+                    V::write_key_response(enc, keys.client_key(), keys.signature())?;
+                    flush(wr, enc).await?;
+                    pending.keys = Some(keys);
+                }
+                Some(LoginInbound::SetupCompression(threshold)) => pending.threshold = threshold,
+                Some(LoginInbound::ApplyOptions(switch)) => {
+                    pending.apply(dec, enc, switch, V::write_options_applied)?;
+                    *encrypted |= switch.encryption;
+                    flush(wr, enc).await?;
+                }
+                Some(LoginInbound::Finished {
+                    uuid,
+                    username,
+                    switch,
+                }) => {
+                    log::debug!("login finished: {username} {uuid:?}");
+                    // ClientHandshakePacketListenerImpl.handleLoginFinished: the options switch
+                    // around the acknowledgement, then the brand, the mod list and the client
+                    // information.
+                    pending.apply(dec, enc, switch, V::write_login_acknowledged)?;
+                    *encrypted |= switch.encryption;
+                    if let Some(brand) = &client.brand {
+                        let b = ConfigOutbound::Brand(brand.clone());
+                        V::write_configuration(enc, &b, wire)?;
+                    }
+                    V::write_mod_list(enc)?;
+                    let settings = ConfigOutbound::Settings(client.settings.clone());
+                    V::write_configuration(enc, &settings, wire)?;
+                    flush(wr, enc).await?;
+                    return Ok(LoginEnd::Configure);
                 }
                 Some(LoginInbound::Success { uuid, username }) => {
                     log::debug!("login success: {username} {uuid:?}");
@@ -1026,6 +1108,80 @@ fn configuration_dialog<B: Behavior>(
         }
     }
     out
+}
+
+/// What a 26.4+ login keeps until the server switches it on (vanilla
+/// `ClientHandshakePacketListenerImpl.pendingSessionKeys` / `pendingCompressionThreshold`).
+#[derive(Default)]
+struct PendingSwitch {
+    /// The key exchange's stream keys.
+    keys: Option<ghast_auth::key_exchange::KeyResponse>,
+    /// The last `setup_compression` threshold (0 before one).
+    threshold: i32,
+}
+
+impl PendingSwitch {
+    /// `applyConnectionOptions`: the inbound direction switches at once, the answer goes out
+    /// in the old framing (the encoder frames a packet when it is written), then the outbound
+    /// direction switches.
+    fn apply(
+        &mut self,
+        dec: &mut FrameDecoder,
+        enc: &mut FrameEncoder,
+        switch: crate::common::ConnectionSwitch,
+        answer: impl FnOnce(&mut FrameEncoder) -> Result<(), ghast_protocol::EncodeError>,
+    ) -> Result<(), ClientError> {
+        if switch.encryption && self.keys.is_none() {
+            return Err(ClientError::Protocol(
+                "the server switched encryption on before the key exchange",
+            ));
+        }
+        if let Some(k) = self.keys.as_ref().filter(|_| switch.encryption) {
+            dec.enable_encryption_with_iv(&k.inbound().key, &k.inbound().iv);
+        }
+        if switch.compression {
+            dec.set_compression(self.threshold);
+        }
+        answer(enc)?;
+        if switch.encryption
+            && let Some(k) = self.keys.take()
+        {
+            enc.enable_encryption_with_iv(&k.outbound().key, &k.outbound().iv);
+        }
+        if switch.compression {
+            enc.set_compression(self.threshold);
+        }
+        Ok(())
+    }
+}
+
+/// Answers a 26.4+ `key` packet: the client's key pair and signature, after the session-server
+/// join when the server authenticates (`handleKey` → `authenticateServer` with the keys'
+/// authentication digest).
+async fn key_exchange(
+    client: &Client,
+    server: &ghast_auth::key_exchange::ServerKey<'_>,
+) -> Result<ghast_auth::key_exchange::KeyResponse, ClientError> {
+    let keys = ghast_auth::key_exchange::respond_to_key_packet(
+        server,
+        client.account.name(),
+        client.version.protocol(),
+    )?;
+    if server.should_authenticate {
+        match &client.account {
+            Account::Offline(_) => return Err(ClientError::OnlineModeRequired),
+            #[cfg(feature = "microsoft")]
+            Account::Microsoft { session, auth } => {
+                auth.join_server(
+                    &session.access_token,
+                    session.profile.id,
+                    keys.join_digest(),
+                )
+                .await?;
+            }
+        }
+    }
+    Ok(keys)
 }
 
 /// Answers an encryption request; returns the shared secret to enable.
@@ -1806,6 +1962,12 @@ mod tests {
             crate::sim::Sim263::test_overworld(),
             GameVersion::V26_3,
             ghast_entity::v26_3::PLAYER_LIST_IDS,
+        );
+        #[cfg(feature = "v26_4")]
+        check(
+            crate::sim::Sim264::test_overworld(),
+            GameVersion::V26_4,
+            ghast_entity::v26_4::PLAYER_LIST_IDS,
         );
     }
 }

@@ -74,6 +74,8 @@ pub struct Wire {
     online_mode: Option<bool>,
     /// The `minecraft:dialog` registry of the last configuration (play `show_dialog` by id).
     dialogs: Option<std::sync::Arc<crate::dialog::DialogRegistry>>,
+    /// 26.4: the last `transfer`'s properties (the next handshake's host carries them).
+    transfer_properties: Option<ghast_protocol::login::HostProperties>,
 }
 
 /// `LocalChatSession` + its message encoder.
@@ -469,10 +471,23 @@ impl ClientVersion for Marker {
         shared_secret: &[u8],
         verify_token: &[u8],
     ) -> Result<(), EncodeError> {
-        enc.write_packet(&login::serverbound::EncryptionBegin {
-            shared_secret: Bytes::copy_from_slice(shared_secret),
-            verify_token: Bytes::copy_from_slice(verify_token),
-        })
+        super::delta::write_encryption_response(enc, shared_secret, verify_token)
+    }
+
+    fn write_key_response(
+        enc: &mut FrameEncoder,
+        client_key: &[u8],
+        signature: &[u8],
+    ) -> Result<(), EncodeError> {
+        super::delta::write_key_response(enc, client_key, signature)
+    }
+
+    fn write_options_applied(enc: &mut FrameEncoder) -> Result<(), EncodeError> {
+        super::delta::write_options_applied(enc)
+    }
+
+    fn write_mod_list(enc: &mut FrameEncoder) -> Result<(), EncodeError> {
+        super::delta::write_mod_list(enc)
     }
 
     fn write_plugin_response(enc: &mut FrameEncoder, message_id: i32) -> Result<(), EncodeError> {
@@ -483,48 +498,7 @@ impl ClientVersion for Marker {
     }
 
     fn decode_login(raw: &RawPacket) -> Result<Option<LoginInbound>, DecodeError> {
-        use login::clientbound as lc;
-        Ok(Some(match raw.id {
-            lc::id::DISCONNECT => {
-                // The login disconnect is still a JSON string.
-                LoginInbound::Disconnect(raw.decode_as::<lc::Disconnect>()?.reason)
-            }
-            lc::id::ENCRYPTION_BEGIN => {
-                let p: lc::EncryptionBegin = raw.decode_as()?;
-                if p.should_authenticate {
-                    LoginInbound::EncryptionRequest {
-                        server_id: p.server_id,
-                        public_key: p.public_key,
-                        verify_token: p.verify_token,
-                    }
-                } else {
-                    LoginInbound::EncryptionRequestUnauthenticated {
-                        server_id: p.server_id,
-                        public_key: p.public_key,
-                        verify_token: p.verify_token,
-                    }
-                }
-            }
-            lc::id::SUCCESS => {
-                let p: lc::Success = raw.decode_as()?;
-                LoginInbound::Success {
-                    uuid: Some(p.uuid),
-                    username: p.username,
-                }
-            }
-            lc::id::COMPRESS => LoginInbound::Compress(raw.decode_as::<lc::Compress>()?.threshold),
-            lc::id::LOGIN_PLUGIN_REQUEST => {
-                let p: lc::LoginPluginRequest = raw.decode_as()?;
-                LoginInbound::PluginRequest {
-                    message_id: p.message_id,
-                    channel: p.channel,
-                }
-            }
-            lc::id::COOKIE_REQUEST => {
-                LoginInbound::CookieRequest(raw.decode_as::<lc::CookieRequest>()?.cookie)
-            }
-            _ => return Ok(None),
-        }))
+        super::delta::decode_login(raw)
     }
 
     fn prepare_play(out: &[Outbound], wire: &mut Wire) {
@@ -551,6 +525,10 @@ impl ClientVersion for Marker {
 
     fn take_cookies(wire: &mut Wire) -> Vec<(ByteString, Bytes)> {
         std::mem::take(&mut wire.cookies).into_iter().collect()
+    }
+
+    fn take_transfer_properties(wire: &mut Wire) -> Option<ghast_protocol::login::HostProperties> {
+        wire.transfer_properties.take()
     }
 
     fn put_cookies(wire: &mut Wire, cookies: Vec<(ByteString, Bytes)>) {
@@ -633,6 +611,7 @@ impl ClientVersion for Marker {
             }
             cc::id::TRANSFER => {
                 let p: cc::Transfer = raw.decode_as()?;
+                wire.transfer_properties = super::delta::config_transfer_properties(&p);
                 ConfigInbound::Transfer(format!("{}:{}", p.host, p.port))
             }
             // The configuration codec sends the dialog inline.
@@ -641,6 +620,13 @@ impl ClientVersion for Marker {
                 wire.dialogs.as_ref(),
             ))),
             cc::id::CLEAR_DIALOG => ConfigInbound::ClearDialog,
+            // 26.4: the command tree may come in the configuration state too (kept raw, like in
+            // play; the play state goes on with it).
+            id if Some(id) == super::delta::CONFIG_DECLARE_COMMANDS => {
+                wire.commands_raw = Some(ghast_protocol::intern::bytes(&deflate(raw)));
+                wire.commands = None;
+                return Ok(None);
+            }
             id => {
                 use ghast_protocol::PacketSet;
                 log::debug!(
@@ -868,6 +854,10 @@ impl ClientVersion for Marker {
             // The command tree decides which commands are signed (kept raw until used).
             .with(cb::id::DECLARE_COMMANDS)
             .with(cb::id::TRANSFER);
+        // 26.4: explosions push the player with add_entity_motion.
+        if let Some(id) = super::delta::ADD_ENTITY_MOTION {
+            f.insert(id);
+        }
         for &id in super::world::PACKET_IDS {
             f.insert(id);
         }
@@ -1089,10 +1079,10 @@ impl ClientVersion for Marker {
             }
             cb::id::EXPLOSION => {
                 let p: cb::Explosion = raw.decode_as()?;
-                let Some(k) = p.player_knockback else {
+                let Some(k) = super::delta::explosion_knockback(&p) else {
                     return Ok(None);
                 };
-                Inbound::ExplosionPush(Vec3::new(k.x, k.y, k.z))
+                Inbound::ExplosionPush(k)
             }
             cb::id::ENTITY_UPDATE_ATTRIBUTES => {
                 let p: cb::EntityUpdateAttributes = raw.decode_as()?;
@@ -1208,6 +1198,7 @@ impl ClientVersion for Marker {
             }
             cb::id::TRANSFER => {
                 let p: cb::Transfer = raw.decode_as()?;
+                wire.transfer_properties = super::delta::play_transfer_properties(&p);
                 Inbound::Transfer {
                     host: p.host.to_string(),
                     port: u16::try_from(p.port).unwrap_or(25565),
@@ -1326,6 +1317,11 @@ impl ClientVersion for Marker {
                 raw.body.clone(),
                 super::TEAMS_LAYOUT,
             )),
+            // 26.4 add_entity_motion: an impulse on the entity's motion.
+            id if Some(id) == super::delta::ADD_ENTITY_MOTION => {
+                let (entity_id, impulse) = super::delta::decode_add_motion(raw)?;
+                Inbound::AddVelocity { entity_id, impulse }
+            }
             _ => return Ok(None),
         }))
     }
@@ -1738,7 +1734,7 @@ impl crate::version::HasSim for Marker {
 
 #[cfg(test)]
 #[path = "modern_chat_golden.rs"]
-mod chat_golden;
+pub(super) mod chat_golden;
 
 /// The version-free command tree from this protocol's `declare_commands` packet.
 fn command_tree(p: &cb::DeclareCommands) -> Option<crate::version::commands::CommandTree> {
@@ -1750,7 +1746,7 @@ fn command_tree(p: &cb::DeclareCommands) -> Option<crate::version::commands::Com
     for node in &p.nodes {
         let (name, reader): (Box<str>, Reader) = match &node.extra_node_data {
             CommandNodeExtraNodeData::Case1(l) => ((&*l.name).into(), Reader::Balanced),
-            CommandNodeExtraNodeData::Case2(a) => ((&*a.name).into(), reader_for(a)),
+            CommandNodeExtraNodeData::Case2(a) => ((&*a.name).into(), super::delta::reader_for(a)),
             _ => ("".into(), Reader::Balanced),
         };
         nodes.push(Node {
@@ -1764,44 +1760,6 @@ fn command_tree(p: &cb::DeclareCommands) -> Option<crate::version::commands::Com
         });
     }
     Some(CommandTree::new(nodes, index(p.root_index)?))
-}
-
-/// How an argument node's text is read, by its parser (`ArgumentTypeInfos` registry).
-fn reader_for(
-    a: &super::proto::types::CommandNodeExtraNodeDataCase2,
-) -> crate::version::commands::Reader {
-    use super::proto::types::CommandNodeExtraNodeDataCase2Parser as P;
-    use super::proto::types::CommandNodeExtraNodeDataCase2Properties as Props;
-    use crate::version::commands::Reader;
-    match a.parser {
-        P::BRIGADIER_BOOL => Reader::StringToken,
-        P::BRIGADIER_FLOAT | P::BRIGADIER_DOUBLE | P::BRIGADIER_INTEGER | P::BRIGADIER_LONG => {
-            Reader::Number
-        }
-        P::BRIGADIER_STRING => match &a.properties {
-            Props::BrigadierString(s) if s.0 == 0 => Reader::Word,
-            Props::BrigadierString(s) if s.0 == 2 => Reader::Greedy,
-            _ => Reader::StringToken,
-        },
-        P::MINECRAFT_ENTITY => match &a.properties {
-            Props::Entity(f) => Reader::Entity {
-                single: f.only_allow_entities == 1,
-                players: f.only_allow_players == 1,
-            },
-            _ => Reader::Entity {
-                single: false,
-                players: false,
-            },
-        },
-        P::MINECRAFT_GAME_PROFILE => Reader::GameProfile,
-        P::MINECRAFT_SCORE_HOLDER => Reader::ScoreHolder,
-        P::MINECRAFT_MESSAGE => Reader::Message,
-        P::MINECRAFT_VEC3 | P::MINECRAFT_BLOCK_POS => Reader::Coords(3),
-        P::MINECRAFT_VEC2 | P::MINECRAFT_COLUMN_POS | P::MINECRAFT_ROTATION => Reader::Coords(2),
-        P::MINECRAFT_ANGLE => Reader::Coords(1),
-        P::MINECRAFT_TIME => Reader::Time,
-        _ => Reader::Balanced,
-    }
 }
 
 /// A packet kept for later as one compressed frame (the protocol's own deflate).

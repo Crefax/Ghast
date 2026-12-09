@@ -29,8 +29,8 @@
 //! # }
 //! ```
 //!
-//! Wire protocol: `docs/protocol.md`. 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2 and 26.3 (features
-//! `v26_1`, `v26_2`, `v26_3`) sessions are drawn; the versions after 1.8.9 are mapped onto the
+//! Wire protocol: `docs/protocol.md`. 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4 (features
+//! `v26_1`, `v26_2`, `v26_3`, `v26_4`) sessions are drawn; the versions after 1.8.9 are mapped onto the
 //! 1.8.9 assets (see [`v1_12`], [`v1_16_5`] and `v26_1`).
 
 #![forbid(unsafe_code)]
@@ -58,12 +58,19 @@ pub mod v26_1;
 pub mod v26_2;
 #[cfg(feature = "v26_3")]
 pub mod v26_3;
+#[cfg(feature = "v26_4")]
+pub mod v26_4;
 mod watch;
 mod window;
 
 /// The version hooks of the shared modern mapping (`modern_map.rs`) for a 26.x module (`d26`,
 /// `ent` in scope): the 26.x data API.
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 macro_rules! hooks_26 {
     () => {
         /// The fluid of a state: 0 none, 1 water, 2 lava.
@@ -96,7 +103,12 @@ macro_rules! hooks_26 {
         use crate::run_tests as modern_tests;
     };
 }
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 pub(crate) use hooks_26;
 
 /// Keeps the tests of the shared modern mapping (they read 26.x data).
@@ -165,6 +177,8 @@ pub(crate) fn modern_map(v: ghast_client::GameVersion) -> Option<&'static Modern
         ghast_client::GameVersion::V26_2 => Some(&v26_2::MAP),
         #[cfg(feature = "v26_3")]
         ghast_client::GameVersion::V26_3 => Some(&v26_3::MAP),
+        #[cfg(feature = "v26_4")]
+        ghast_client::GameVersion::V26_4 => Some(&v26_4::MAP),
         _ => None,
     }
 }

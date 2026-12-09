@@ -319,8 +319,9 @@ impl ModernSim {
                     t.client_simulated(id, pos, vel, rot, g);
                 }
             }
-            cb::id::ENTITY_VELOCITY => {
-                // AbstractArrow.lerpMotion: a non-zero motion frees a stuck arrow.
+            id if id == cb::id::ENTITY_VELOCITY || Some(id) == super::ADD_ENTITY_MOTION => {
+                // AbstractArrow.lerpMotion: a non-zero motion frees a stuck arrow (26.4
+                // add_entity_motion lerps to the sum, read after the tracker added it).
                 let id = r.read_varint()?;
                 let Some(en) = n.map.get_mut(&id).filter(|en| en.kind.arrow()) else {
                     return Ok(());
@@ -572,6 +573,9 @@ impl ModernSim {
                     if let Some((pos, r)) = en.pre.take() {
                         d.set_interpolation_start(pos, r[0], r[1]);
                     }
+                    // 26.4: an orb in lava jumps with a random seeded from its UUID and the
+                    // game time (`setSynchronizedRandomSeed`; unused before).
+                    d.set_game_time(game_time);
                     seen.clear();
                     if d.kind() == DropKind::ExperienceOrb {
                         // A player that ticks before the orb has moved already.
@@ -636,7 +640,9 @@ fn build(kind: Kind, e: &ghast_entity::Entity) -> State {
             Drop::new(k, pos, vel)
                 .with_id(e.id())
                 .with_on_ground(e.on_ground())
-                .with_random_seed(seed),
+                .with_random_seed(seed)
+                // 26.4: an orb's synchronized random (its jump in lava)
+                .with_uuid_lsb(e.uuid().as_u64_pair().1 as i64),
         ),
     }
 }

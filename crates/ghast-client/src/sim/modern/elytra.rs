@@ -172,7 +172,11 @@ mod tests {
         b.put_u8(0);
         b.put_varint(0);
         b.put_string("minecraft:overworld").unwrap();
-        b.put_i64(0);
+        // 26.4 dropped the hashed seed and the debug flag.
+        let old_spawn_info = game.protocol() < 778;
+        if old_spawn_info {
+            b.put_i64(0);
+        }
         if game == crate::GameVersion::V26_1 || game == crate::GameVersion::V26_2 {
             b.put_i8(0);
             b.put_u8(0xFF);
@@ -180,7 +184,9 @@ mod tests {
             b.put_varint(0);
             b.put_varint(-1);
         }
-        b.put_u8(0);
+        if old_spawn_info {
+            b.put_u8(0);
+        }
         b.put_u8(0);
         b.put_u8(0);
         b.put_varint(0);

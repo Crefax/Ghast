@@ -505,7 +505,7 @@ pub(super) fn entity_click(
     let inv_v = c.opts.inventory;
     let named =
         |s: Option<&ghast_inventory::Stack>| s.is_some_and(|s| s.custom_name(inv_v).is_some());
-    crate::interact::outcome(
+    let mut out = crate::interact::outcome(
         ents,
         c.opts.caps.protocol,
         id,
@@ -515,7 +515,32 @@ pub(super) fn entity_click(
         c.game_mode == GameMode::Creative,
         [item(c.inv.held()), item(c.inv.offhand())],
         [named(c.inv.held()), named(c.inv.offhand())],
-    )
+    );
+    // 26.x: a stack change "into" an item for an empty hand is the entity handing over its own
+    // item (the table names the oracle's stand-in item): the hand takes the entity's main hand
+    // item as the tracker knows it.
+    let hands = [c.inv.held().is_none(), c.inv.offhand().is_none()];
+    for (o, empty) in out.iter_mut().zip(hands) {
+        if empty && matches!(o.1, hands::InteractEffect::Into(_)) {
+            o.1 = match ents.get(id).and_then(|e| e.equipment(0)) {
+                Some(it) => hands::InteractEffect::Receive {
+                    item: it.id,
+                    count: i32::from(it.count),
+                },
+                None => hands::InteractEffect::None,
+            };
+        }
+    }
+    // 26.4 Player.interactOn: a hand whose stack cools down passes before the entity is asked.
+    if c.opts.caps.entity_use_cooldown_gate && !c.cooldowns.is_empty() {
+        let cooling = super::cooldowns::cooling_hands(c);
+        for (o, cool) in out.iter_mut().zip(cooling) {
+            if cool {
+                *o = (hands::Interact::NotHandled, hands::InteractEffect::None);
+            }
+        }
+    }
+    out
 }
 
 /// An entity click's change of the clicking hand's stack (no packet).
@@ -542,6 +567,10 @@ pub(super) fn interact_effect(c: &mut Core, off_hand: bool, fx: hands::InteractE
         }
         Fx::Into(item) => {
             c.inv.finish_into(off_hand, i32::from(item));
+        }
+        Fx::Receive { item, count } => {
+            c.inv
+                .set_hand(off_hand, Some(ghast_inventory::Stack::new(item, count, 0)));
         }
     }
 }
@@ -595,7 +624,7 @@ pub(super) fn thrown(data: crate::version::DataSet, s: &ghast_inventory::Stack) 
 
 /// 26.x: the thrown items whose `use` takes one on the client (`itemStack.consume(1, player)`:
 /// snowballs, eggs, ender pearls, bottles o' enchanting, splash / lingering potions, wind
-/// charges); `false` on the legacy versions.
+/// charges, 26.4's ice balls); `false` on the legacy versions.
 pub(super) fn thrown_modern(inv: ghast_inventory::Version, s: &ghast_inventory::Stack) -> bool {
     matches!(
         crate::cooldown::modern_item_name(inv, s.id()),
@@ -609,6 +638,7 @@ pub(super) fn thrown_modern(inv: ghast_inventory::Version, s: &ghast_inventory::
                 | "splash_potion"
                 | "lingering_potion"
                 | "wind_charge"
+                | "ice_ball"
         )
     )
 }

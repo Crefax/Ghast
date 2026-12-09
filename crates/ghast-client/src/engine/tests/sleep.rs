@@ -748,6 +748,15 @@ modern_fixture!(
     v26_3,
     v26_3
 );
+#[cfg(feature = "v26_4")]
+modern_fixture!(
+    F264,
+    crate::version::V26_4,
+    crate::sim::Sim264,
+    v26_4,
+    v26_4,
+    v26_4
+);
 
 /// 26.1: the legacy cases plus a sleeping position without a bed (26.1 / 26.2 put the player
 /// at the block's centre + 0.6875 anyway).
@@ -766,6 +775,13 @@ fn sleep_matches_the_oracle_26_2() {
 #[test]
 fn sleep_matches_the_oracle_26_3() {
     check::<F263>("26.3");
+}
+
+/// 26.4: as 26.3.
+#[cfg(feature = "v26_4")]
+#[test]
+fn sleep_matches_the_oracle_26_4() {
+    check::<F264>("26.4");
 }
 
 /// 1.8.9: asleep in a bed facing each way (with and without walls at head height), keys held,

@@ -37,6 +37,10 @@ pub(crate) type Sim = crate::sim::Sim263;
 #[allow(clippy::duplicate_mod)]
 #[path = "modern.rs"]
 mod imp;
+// The wire of 26.1 – 26.3 that 26.4 changed (the RSA login, the command argument types).
+#[allow(clippy::duplicate_mod)]
+#[path = "modern_775.rs"]
+mod delta;
 
 pub use imp::Wire;
 

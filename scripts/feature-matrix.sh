@@ -8,8 +8,8 @@
 #   PACKAGES="ghast-ext" scripts/feature-matrix.sh   # only these crates
 #
 # Version features per crate (lower crates name 1.12 `v1_12`, as ghast-data does; ghast-auth has
-# no version features; ghast-viewer draws 1.8.9 always, 26.1 with `v26_1`, 26.2 with `v26_2` and
-# 26.3 with `v26_3`).
+# no version features; ghast-viewer draws 1.8.9 always, 26.1 with `v26_1`, 26.2 with `v26_2`,
+# 26.3 with `v26_3` and 26.4 with `v26_4`).
 set -euo pipefail
 cd "$(dirname "$0")/.."
 status=0
@@ -30,11 +30,11 @@ crates=(
   "ghast-entity:v1_8 v1_12 v1_16_5 v26_1 v26_2 v26_3 v26_4::all"
   "ghast-inventory:v1_8 v1_12 v1_16_5 v26_1 v26_2 v26_3 v26_4::all"
   "ghast-auth:::"
-  "ghast-client:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3::all"
-  "ghast-pathfinder:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3:client:all"
-  "ghast-ext:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3:pathfinder:all"
-  "ghast-viewer:v26_1 v26_2 v26_3:download:all"
-  "ghast:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3::all"
+  "ghast-client:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3 v26_4::all"
+  "ghast-pathfinder:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3 v26_4:client:all"
+  "ghast-ext:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3 v26_4:pathfinder:all"
+  "ghast-viewer:v26_1 v26_2 v26_3 v26_4:download:all"
+  "ghast:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3 v26_4::all"
 )
 want() { [ -z "${PACKAGES:-}" ] || [[ " $PACKAGES " == *" $1 "* ]]; }
 
@@ -54,15 +54,15 @@ done
 if [ -z "${PACKAGES:-}" ]; then
   # Lean builds: no display names (all versions); no version at all (connects fail with
   # VersionNotEnabled; lookups answer "unknown").
-  check "ghast --features v1_8,v1_12_2,v1_16_5,v26_1,v26_2,v26_3 (no display-names)" \
-    -p ghast --no-default-features --features v1_8,v1_12_2,v1_16_5,v26_1,v26_2,v26_3
+  check "ghast --features v1_8,v1_12_2,v1_16_5,v26_1,v26_2,v26_3,v26_4 (no display-names)" \
+    -p ghast --no-default-features --features v1_8,v1_12_2,v1_16_5,v26_1,v26_2,v26_3,v26_4
   check "ghast-client, ghast --no-default-features (no version)" \
     -p ghast-client -p ghast --no-default-features
   check "ghast-ext --no-default-features (no version)" -p ghast-ext --no-default-features
   check "ghast-pathfinder --features client (no version)" \
     -p ghast-pathfinder --no-default-features --features client
   # The facade's optional crates with one version each.
-  for v in v1_8 v26_1 v26_2 v26_3; do
+  for v in v1_8 v26_1 v26_2 v26_3 v26_4; do
     check "ghast --features $v,ext,pathfinder,viewer" \
       -p ghast --no-default-features --features "$v,ext,pathfinder,viewer"
   done

@@ -14,8 +14,9 @@ dash cam and replays on the same page.
 - **No game assets in the crate.** Textures and block models are built at run time from the
   vanilla client jar, downloaded from Mojang's servers into a local `.cache/ghast-viewer`
   (feature `download`, on by default), or read from a local copy (`ViewerConfig::client_jar`).
-- 1.8.9, 1.12.2 (and 1.12.1), 1.16.5 (and 1.16.2 / 1.16.3), 26.1, 26.2 and 26.3 sessions are
-  drawn (26.1 / 26.2 / 26.3 with the `v26_1` / `v26_2` / `v26_3` features, on by default).
+- 1.8.9, 1.12.2 (and 1.12.1), 1.16.5 (and 1.16.2 / 1.16.3), 26.1, 26.2, 26.3 and 26.4 sessions
+  are drawn (26.1 / 26.2 / 26.3 / 26.4 with the `v26_1` / `v26_2` / `v26_3` / `v26_4` features, on
+  by default; 26.4's new blocks and items take the shared modern look-alikes).
   1.12.2 and 1.16.5 are mapped onto the 1.8.9 assets like 26.x (below): 1.12.2 keeps every
   block, item and mob 1.8 has and turns what 1.9 – 1.12 added into look-alikes (purpur →
   quartz, concrete → stained clay, shulker boxes → wool, strays → skeletons …, see

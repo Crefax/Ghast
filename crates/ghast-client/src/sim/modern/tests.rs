@@ -313,7 +313,7 @@ fn teleport_matches_the_proven_physics_call() {
             ),
         };
         sim.teleport(&mut pose, &t);
-        let _ = direct.apply_teleport(
+        let _ = direct.apply_teleport_in::<super::super::Rules>(
             [t.x, t.y, t.z],
             [t.delta.x, t.delta.y, t.delta.z],
             t.yaw,

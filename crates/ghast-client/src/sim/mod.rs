@@ -51,6 +51,8 @@ pub(crate) mod v26_1;
 pub(crate) mod v26_2;
 #[cfg(feature = "v26_3")]
 pub(crate) mod v26_3;
+#[cfg(feature = "v26_4")]
+pub(crate) mod v26_4;
 
 #[cfg(feature = "v1_8")]
 pub(crate) use v1_8::Sim18;
@@ -64,6 +66,8 @@ pub(crate) use v26_1::Sim26;
 pub(crate) use v26_2::Sim262;
 #[cfg(feature = "v26_3")]
 pub(crate) use v26_3::Sim263;
+#[cfg(feature = "v26_4")]
+pub(crate) use v26_4::Sim264;
 
 #[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
 use items::ACTIVATED_1_8;

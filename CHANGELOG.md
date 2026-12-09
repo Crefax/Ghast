@@ -10,11 +10,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Added
 
-- `ghast_data::v26_4` (feature `v26_4`, not default yet): the Minecraft 26.4 data set (1,311
+- `ghast_data::v26_4` (feature `v26_4`): the Minecraft 26.4 data set (1,311
   blocks, 37,840 states, 1,686 items, 163 entities), generated from the 26.4 jar's oracle dumps
   like 26.3; the 25 new blocks, 3 non-block items and 2 entities take reviewed display fields
   (`codegen/data/src/v26_4.rs`, checked against the jar).
-- `ghast_protocol::v26_4` (feature `v26_4`, not default yet): protocol 778 (Minecraft 26.4),
+- `ghast_protocol::v26_4` (feature `v26_4`): protocol 778 (Minecraft 26.4),
   generated from the reviewed delta `codegen/protocol/delta/778.json` over 26.3 (new login
   packets, commands as a common packet with registry-based argument types, `add_entity_motion`,
   changed spawn info, explosion, position sync, stepped moves, transfer properties, particle
@@ -30,14 +30,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - `ghast_protocol::types::chunk::v778`: 26.4 chunk sections, whose biome containers hold one
   biome per block (16³ entries, indirect palettes up to 8 bits stored with exactly that many
   bits); `BiomeContainer` also reads the sections of 26.4's `chunks_biomes`.
-- `ghast_world::v26_4` (feature `v26_4`, not default yet): the 26.1 world source over the 26.4
+- `ghast_world::v26_4` (feature `v26_4`): the 26.1 world source over the 26.4
   data and packets. Sections keep one biome per block (`BLOCK_BIOMES`, `BIOME_CELLS`; chosen
   per version at compile time) and `biome_at` reads the block's own entry, since 26.4 resolves
   the biome zoom on the server and sends no hashed seed. Checked on two captures of a vanilla
   26.4 server: 9,226 block and 4,024 biome positions confirmed by the live server.
 - The biome climate table has 26.4's `ice_caves`; `tests/golden/26.4/biome_climate.jsonl.gz`
   replays.
-- `ghast_entity::v26_4` (feature `v26_4`, not default yet): the modern tracker on 26.4 —
+- `ghast_entity::v26_4` (feature `v26_4`): the modern tracker on 26.4 —
   frostbite and ice ball, the weighted stepped interpolation, `startImmediately`, the position
   sync's head rotation, `add_entity_motion`, 26.4's rounded `Mth.sin` / `Mth.cos` for shulker
   boxes and seats, armor stand spawn rotation, item frame codec base. The 26.4 entity tracking
@@ -62,12 +62,33 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `Mount::position_passenger_in`, `Mount::set_boost_time_in`, `launch::shoot_in`,
   `launch::drop_velocity_in`, `launch::drop_velocity_random_in`). Every committed 26.4 golden
   the physics replays is 0 diffs; the 26.1 – 26.3 and older replays are unchanged.
-- `ghast-inventory` 26.4 (feature `v26_4`, not default yet; `Version::V26_4`): the 26.4 item
+- `ghast-inventory` 26.4 (feature `v26_4`; `Version::V26_4`): the 26.4 item
   and menu tables, the `dispense_behavior` component, the optional consumable / equippable
   sounds and `tooltip_display.split_lines` in the click hashes, and the new `jukebox` menu (a
   3-row chest menu; modern menus are now recognised by registry name, since 26.4 moved every
   menu id after 7). The 26.4 click goldens (25,853 clicks, 1,000 creative cases) replay
   byte-identically and all 4,000 hashed stacks are exact.
+- Minecraft 26.4 in the client: `GameVersion::V26_4` (protocol 778, feature `v26_4` through
+  `ghast-client`, the `ghast` facade, `ghast-ext`, `ghast-viewer` and `ghast-pathfinder`'s
+  client; `"26.4"` / `"778"` parse). `v26_4` is now in the default features of every crate
+  that has `v26_3` there. The 26.4 login as the vanilla client runs it: the X25519 key
+  exchange (with the session-server join in online mode), `apply_options` / `login_finished`
+  switching encryption and compression around `options_applied` / `login_acknowledged`, and
+  the empty `minecraft:mod_list` after the brand (new `LoginInbound` variants `KeyExchange`,
+  `SetupCompression`, `ApplyOptions`, `Finished`, `ConnectionSwitch`, `ClientError::Protocol`).
+  `Client::host_properties` puts properties into the handshake host (`host?_id=…`), and a
+  followed transfer carries the transfer packet's properties to the next handshake. Explosions
+  push through `add_entity_motion` (`Inbound::AddVelocity`, also the ridden vehicle's motion),
+  the player-action ids follow 26.4's `CANCEL_USE_ITEM` shift, the 26.4 command argument types
+  are read for signing, a right click on an entity with a cooling item passes
+  (`Capabilities::entity_use_cooldown_gate`), and the 26.4 sine table is used for teleport
+  deltas, mount boosts, passenger positions and throw predictions. An orb in lava jumps with
+  26.4's synchronized random. The 26.4 engine replays (joins, teleports, held digs, cooldowns,
+  attacks, entity clicks, places, HUD, sleep, pistons, boats, minecarts, mounts, elytra,
+  riptide, entities, explosions, the dialog session) run against the 26.4 goldens at 0 diffs.
+  Also on every 26.x version: an allay handing its item to an empty hand is predicted, the eye
+  of ender's and the brush's uses in the air follow vanilla, and an explosion's push skips the
+  finite check of a set motion as vanilla does.
 
 ## 0.5.11 — 2026-12-09
 

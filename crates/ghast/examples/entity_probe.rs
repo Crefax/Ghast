@@ -597,6 +597,8 @@ fn type_name(ctx: &TickContext<'_>, e: &ghast::entity::Entity) -> Option<&'stati
         ghast::GameVersion::V26_2 => ghast::entity::v26_2::entity_type(e).map(|t| t.name),
         #[cfg(feature = "v26_3")]
         ghast::GameVersion::V26_3 => ghast::entity::v26_3::entity_type(e).map(|t| t.name),
+        #[cfg(feature = "v26_4")]
+        ghast::GameVersion::V26_4 => ghast::entity::v26_4::entity_type(e).map(|t| t.name),
         // 1.8.9 / 1.12.2 (boat mode): object type 1 is the boat.
         #[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
         ghast::GameVersion::V1_8_9 | ghast::GameVersion::V1_12_2 => match e.entity_type() {

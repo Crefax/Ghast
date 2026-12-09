@@ -13,7 +13,7 @@ readme = "README.md"
 documentation = "https://docs.rs/ghast-ext"
 
 [features]
-default = ["pathfinder", "v1_8", "v1_12_2", "v1_16_5", "v26_1", "v26_2", "v26_3"]
+default = ["pathfinder", "v1_8", "v1_12_2", "v1_16_5", "v26_1", "v26_2", "v26_3", "v26_4"]
 # `Bot::goto`: physics-validated path finding and following (ghast-pathfinder; 1.8.9, 1.12.2,
 # 1.16.5, 26.1, 26.2 and 26.3).
 pathfinder = ["dep:ghast-pathfinder"]
@@ -24,6 +24,7 @@ v1_16_5 = ["ghast-client/v1_16_5", "ghast-data/v1_16_5", "ghast-pathfinder?/v1_1
 v26_1 = ["ghast-client/v26_1", "ghast-data/v26_1", "ghast-pathfinder?/v26_1"]
 v26_2 = ["ghast-client/v26_2", "ghast-data/v26_2", "ghast-pathfinder?/v26_2"]
 v26_3 = ["ghast-client/v26_3", "ghast-data/v26_3", "ghast-pathfinder?/v26_3"]
+v26_4 = ["ghast-client/v26_4", "ghast-data/v26_4", "ghast-pathfinder?/v26_4"]
 
 [dependencies]
 # Versions come from this crate's version features (default: all).

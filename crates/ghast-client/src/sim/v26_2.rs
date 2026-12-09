@@ -22,6 +22,8 @@ pub(crate) const TEAM_LAYOUT: super::teams::TeamLayout = super::teams::TeamLayou
 /// `LivingEntity.setPosToBed`: the block's centre + 0.6875 wherever the sleeping position is
 /// (as 26.1; oracle `sleep_no_bed`).
 pub(crate) const SLEEP_ON_BED_ONLY: bool = false;
+/// The `add_entity_motion` packet id (26.4+; none here).
+pub(crate) const ADD_ENTITY_MOTION: Option<i32> = None;
 
 /// Entity data indices (`SynchedEntityData` ids, read from the 26.2 classes, unchanged from 26.1).
 pub(crate) mod meta {
