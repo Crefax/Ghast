@@ -53,7 +53,10 @@ versions are listed under Fixed.
 - The oracle runs Minecraft 26.4 (`MC=26.4 oracle/run.sh`), and `tests/golden/26.4/` holds the
   full 26.3 set made on the 26.4 jar, the X25519 login vectors, and new 26.4 cases: brittle ice,
   ice bricks, icicles and ice crystals, the Freezing effect, mixed water and lava currents, the
-  jump out of a liquid, fall distance in liquids and berry bushes, and ice balls.
+  jump out of a liquid, fall distance in liquids and berry bushes, and ice balls. The window
+  click vectors open the 26.4 jukebox menu (a case's `menu` is now the `minecraft:menu`
+  registry id on every 26.x version), and the cooldown vectors right-click an entity with a
+  stack on cooldown (the 26.4 `MultiPlayerGameMode.interact` gate).
 - `ghast_physics::modern::V26_4` (feature `v26_4`, on by default): the 26.3 rules over the
   26.4 tables plus the 26.4 changes: the rounded, odd / even `Mth.sin` / `Mth.cos` with its own
   table (`Rules::sin`, `Rules::cos`), liquid trackers with summed currents and one minimum
