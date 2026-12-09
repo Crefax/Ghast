@@ -23,6 +23,7 @@ const PROTOCOL: i32 = 776;
 const VILLAGER: i32 = 140;
 
 include!("common/live_clicks_modern.rs");
+include!("common/login_775.rs");
 
 /// The arm swing the 26.1 / 26.2 client sends with a block use and before a click that drops.
 fn swing(c: &mut Conn) {

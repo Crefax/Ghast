@@ -23,6 +23,7 @@ const PROTOCOL: i32 = 777;
 const VILLAGER: i32 = 143;
 
 include!("common/live_clicks_modern.rs");
+include!("common/login_775.rs");
 
 /// 26.3 has no serverbound swing packet (the arm swing is not sent).
 fn swing(_: &mut Conn) {}

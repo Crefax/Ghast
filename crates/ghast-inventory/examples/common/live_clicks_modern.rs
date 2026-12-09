@@ -1211,32 +1211,24 @@ fn main() {
     let mut config: Vec<(bool, bytes::Bytes)> = Vec::new();
     // login + configuration
     let mut state = 2;
+    // the version's login: the compression threshold it keeps until the switch (26.4)
+    let mut pending_threshold = 0;
     while state != 4 {
         let Some(raw) = c.recv() else { continue };
         if state == 2 {
-            use login::clientbound::ClientboundLoginPacket as L;
-            match L::decode_raw(&raw).expect("login") {
-                L::Compress(t) => {
-                    c.dec.set_compression(t.threshold);
-                    c.enc.set_compression(t.threshold);
-                }
-                L::Success(_) => {
-                    c.send(&login::serverbound::LoginAcknowledged {});
-                    state = 3;
-                    c.send(&configuration::serverbound::Settings {
-                        locale: "en_us".into(),
-                        view_distance: 2,
-                        chat_flags: 0,
-                        chat_colors: true,
-                        skin_parts: 0x7f,
-                        main_hand: 1,
-                        enable_text_filtering: false,
-                        enable_server_listing: true,
-                        particle_status: configuration::serverbound::SettingsParticleStatus(0),
-                    });
-                }
-                L::Disconnect(d) => panic!("login disconnect: {}", d.reason),
-                _ => {}
+            if login_packet(&mut c, &raw, &mut pending_threshold) {
+                state = 3;
+                c.send(&configuration::serverbound::Settings {
+                    locale: "en_us".into(),
+                    view_distance: 2,
+                    chat_flags: 0,
+                    chat_colors: true,
+                    skin_parts: 0x7f,
+                    main_hand: 1,
+                    enable_text_filtering: false,
+                    enable_server_listing: true,
+                    particle_status: configuration::serverbound::SettingsParticleStatus(0),
+                });
             }
         } else {
             use configuration::clientbound::ClientboundConfigurationPacket as C;
