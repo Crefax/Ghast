@@ -156,6 +156,8 @@ impl Jumps {
                 Version::V26_2 => jump_table::V26_2,
                 #[cfg(feature = "v26_3")]
                 Version::V26_3 => jump_table::V26_3,
+                #[cfg(feature = "v26_4")]
+                Version::V26_4 => jump_table::V26_4,
             },
         }
     }
@@ -412,6 +414,8 @@ pub(crate) mod measure {
     use super::*;
     #[cfg(feature = "v26_3")]
     use crate::physics::P263;
+    #[cfg(feature = "v26_4")]
+    use crate::physics::P264;
     use crate::physics::{P12, P16, P18, P26, P262};
 
     /// Stone blocks at the given positions, air elsewhere.
@@ -445,6 +449,8 @@ pub(crate) mod measure {
             Version::V26_2 => u32::from(ghast_data::v26_2::Block::STONE.default_state().id()),
             #[cfg(feature = "v26_3")]
             Version::V26_3 => u32::from(ghast_data::v26_3::Block::STONE.default_state().id()),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => u32::from(ghast_data::v26_4::Block::STONE.default_state().id()),
         }
     }
 
@@ -556,6 +562,8 @@ pub(crate) mod measure {
             Version::V26_2 => measure::<P262>(dense),
             #[cfg(feature = "v26_3")]
             Version::V26_3 => measure::<P263>(dense),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => measure::<P264>(dense),
         }
     }
 
@@ -699,6 +707,8 @@ mod tests {
     use super::*;
     #[cfg(feature = "v26_3")]
     use crate::physics::P263;
+    #[cfg(feature = "v26_4")]
+    use crate::physics::P264;
     use crate::physics::{P12, P16, P18, P26, P262};
 
     /// The committed table is the dense measurement of the current physics and policy.
@@ -714,20 +724,23 @@ mod tests {
         let t262 = table(Version::V26_2, true);
         #[cfg(feature = "v26_3")]
         let t263 = table(Version::V26_3, true);
+        #[cfg(feature = "v26_4")]
+        let t264 = table(Version::V26_4, true);
         if std::env::var_os("GHAST_UPDATE_JUMPS").is_some() {
             // The file holds every version's table: regenerating without one would drop it.
-            #[cfg(not(feature = "v26_3"))]
+            #[cfg(not(all(feature = "v26_3", feature = "v26_4")))]
             panic!("regenerate with --all-features (every version's table is rewritten)");
-            #[cfg(feature = "v26_3")]
+            #[cfg(all(feature = "v26_3", feature = "v26_4"))]
             {
                 let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/jump_table.rs");
-                let tables: [(&str, &str, &[Measured]); 6] = [
+                let tables: [(&str, &str, &[Measured]); 7] = [
                     ("V1_8", "v1_8", &t18),
                     ("V1_12", "v1_12_2", &t12),
                     ("V1_16_5", "v1_16_5", &t16),
                     ("V26_1", "v26_1", &t26),
                     ("V26_2", "v26_2", &t262),
                     ("V26_3", "v26_3", &t263),
+                    ("V26_4", "v26_4", &t264),
                 ];
                 std::fs::write(path, source(&tables)).expect("write jump_table.rs");
                 return;
@@ -740,6 +753,8 @@ mod tests {
         assert_eq!(t262, committed(Version::V26_2), "26.2 table out of date");
         #[cfg(feature = "v26_3")]
         assert_eq!(t263, committed(Version::V26_3), "26.3 table out of date");
+        #[cfg(feature = "v26_4")]
+        assert_eq!(t264, committed(Version::V26_4), "26.4 table out of date");
     }
 
     /// Every committed jump still lands from the centre and the corners of the envelope, at
@@ -763,6 +778,8 @@ mod tests {
                         Version::V26_2 => canonical::<P262>(m.gap, m.dy, m.mode, st),
                         #[cfg(feature = "v26_3")]
                         Version::V26_3 => canonical::<P263>(m.gap, m.dy, m.mode, st),
+                        #[cfg(feature = "v26_4")]
+                        Version::V26_4 => canonical::<P264>(m.gap, m.dy, m.mode, st),
                     };
                     let r = r.unwrap_or_else(|| panic!("{v:?} {m:?} from {st:?} does not land"));
                     if st == (0.0, 0.0, 0.0) {

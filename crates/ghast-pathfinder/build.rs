@@ -7,6 +7,7 @@ fn main() {
         "CARGO_FEATURE_V26_1",
         "CARGO_FEATURE_V26_2",
         "CARGO_FEATURE_V26_3",
+        "CARGO_FEATURE_V26_4",
     ];
     if MODERN.iter().any(|f| std::env::var_os(f).is_some()) {
         println!("cargo::rustc-cfg=ghast_modern");

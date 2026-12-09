@@ -130,7 +130,8 @@ pub(crate) fn class_at<S: BlockSource + ?Sized>(version: Version, src: &S, p: [i
     feature = "v1_16_5",
     feature = "v26_1",
     feature = "v26_2",
-    feature = "v26_3"
+    feature = "v26_3",
+    feature = "v26_4"
 ))]
 macro_rules! toggle_modern {
     ($state:ident, $prop:ident, $src:expr, $p:expr, $raw:expr) => {{
@@ -208,6 +209,11 @@ pub(crate) fn toggle<S: BlockSource + ?Sized>(
         #[cfg(feature = "v26_3")]
         Version::V26_3 => {
             use ghast_data::v26_3::{BlockState, Property};
+            toggle_modern!(BlockState, Property, src, p, raw)
+        }
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => {
+            use ghast_data::v26_4::{BlockState, Property};
             toggle_modern!(BlockState, Property, src, p, raw)
         }
     }

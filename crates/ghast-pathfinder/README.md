@@ -1,7 +1,7 @@
 # ghast-pathfinder
 
 Path planning and path following for the ghast Minecraft Java Edition bot library, 1.8.9,
-1.12.2, 1.16.5, 26.1, 26.2 and 26.3. The planner is an A* over feet blocks; the follower drives the vanilla-exact
+1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4. The planner is an A* over feet blocks; the follower drives the vanilla-exact
 `ghast-physics` player. Every move type is checked by running it in that physics, both in
 the tests and (by default) before the bot moves.
 
@@ -26,17 +26,20 @@ runs it with `simulate` and draws the route back onto the map. No client, no ser
 From a bot, use `Follower` (feature `client`, on by default) in `Behavior::tick`, or
 `ghast-ext`'s `Bot::goto`.
 
-Versions: one cargo feature each, `v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3` (default: all; they
-forward to ghast-data, ghast-physics and, with `client`, ghast-client). `v26_4` (default too)
-only forwards to ghast-client: the planner does not plan on 26.4 yet (`Version::from_game`
-answers `None`; no 26.4 jump table and move costs).
+Versions: one cargo feature each, `v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3`,
+`v26_4` (default: all; they forward to ghast-data, ghast-physics and, with `client`,
+ghast-client).
 
 26.1 (`Version::V26_1`) runs on the modern physics core (`ghast_physics::modern`, rule set
 `V26_1`) and the 26.1 block tables; 26.2 (`Version::V26_2`) is the same with the `V26_2` rule set
 (collision restitution) and the 26.2 tables, and 26.3 (`Version::V26_3`) with the `V26_3`
 rule set and the 26.3 tables (its jump table and move costs equal 26.2's; the new 26.3 doors,
 gates, trapdoors, slabs and stairs are classed like their oak analogues, the shelf mushroom is
-an obstacle):
+an obstacle), and 26.4 (`Version::V26_4`) with the `V26_4` rule set and the 26.4 tables (its
+jump table and move costs are measured on the 26.4 rules: rounded sine table, new fall
+distance flow; every 26.3 block keeps its class, brittle ice is never a floor since it breaks
+under a player, an icicle is avoided like pointed dripstone, packed ice bricks are not
+slippery):
 
 - **Live player.** 26.1 servers send movement as attributes (movement speed, step height, jump
   strength, gravity, scale, ...). The controller's look-ahead, the pre-jump check and the

@@ -40,7 +40,8 @@
         feature = "v1_16_5",
         feature = "v26_1",
         feature = "v26_2",
-        feature = "v26_3"
+        feature = "v26_3",
+        feature = "v26_4"
     )),
     allow(
         dead_code,
@@ -104,6 +105,11 @@ pub enum Version {
     /// blocking flow), live player state as for 26.1.
     #[cfg(feature = "v26_3")]
     V26_3,
+    /// 26.4 (protocol 778): the modern core with the `V26_4` rule set (26.3 plus the 26.4 rule
+    /// items: rounded sin / cos table, one current per liquid, the new fall-distance flow),
+    /// live player state as for 26.1.
+    #[cfg(feature = "v26_4")]
+    V26_4,
 }
 
 impl Version {
@@ -127,6 +133,8 @@ impl Version {
             R::Modern26_2 => Some(Version::V26_2),
             #[cfg(feature = "v26_3")]
             R::Modern26_3 => Some(Version::V26_3),
+            #[cfg(feature = "v26_4")]
+            R::Modern26_4 => Some(Version::V26_4),
             _ => None,
         }
     }
@@ -151,6 +159,8 @@ mod tests_util {
             Version::V26_2,
             #[cfg(feature = "v26_3")]
             Version::V26_3,
+            #[cfg(feature = "v26_4")]
+            Version::V26_4,
         ]
     }
 }

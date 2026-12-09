@@ -77,6 +77,8 @@ fn plan_sliced(
             World::V262(m) => search.step(m, Budget::nodes(nodes)),
             #[cfg(feature = "v26_3")]
             World::V263(m) => search.step(m, Budget::nodes(nodes)),
+            #[cfg(feature = "v26_4")]
+            World::V264(m) => search.step(m, Budget::nodes(nodes)),
         };
         assert!(search.expanded() - before <= nodes);
         if let Some(r) = r {
@@ -224,6 +226,8 @@ fn modern(v: Version) -> bool {
         Version::V26_1 | Version::V26_2 => true,
         #[cfg(feature = "v26_3")]
         Version::V26_3 => true,
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => true,
         _ => false,
     }
 }

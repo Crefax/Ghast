@@ -18,6 +18,8 @@ use crate::physics::P26;
 use crate::physics::P262;
 #[cfg(feature = "v26_3")]
 use crate::physics::P263;
+#[cfg(feature = "v26_4")]
+use crate::physics::P264;
 use crate::physics::{Physics, SourceView};
 
 /// Measured movement facts of one version (ticks and blocks per tick).
@@ -61,6 +63,8 @@ impl Costs {
         static C262: OnceLock<Costs> = OnceLock::new();
         #[cfg(feature = "v26_3")]
         static C263: OnceLock<Costs> = OnceLock::new();
+        #[cfg(feature = "v26_4")]
+        static C264: OnceLock<Costs> = OnceLock::new();
         match version {
             #[cfg(feature = "v1_8")]
             Version::V1_8 => C18.get_or_init(measure::<P18>),
@@ -74,6 +78,8 @@ impl Costs {
             Version::V26_2 => C262.get_or_init(measure::<P262>),
             #[cfg(feature = "v26_3")]
             Version::V26_3 => C263.get_or_init(measure::<P263>),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => C264.get_or_init(measure::<P264>),
         }
     }
 
@@ -129,6 +135,12 @@ fn raws(version: Version) -> (u32, u32, u32) {
         #[cfg(feature = "v26_3")]
         Version::V26_3 => {
             use ghast_data::v26_3::BlockState;
+            let id = |s: &str| BlockState::parse(s).map_or(0, |s| u32::from(s.id()));
+            (id("stone"), id("ladder[facing=north]"), id("water"))
+        }
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => {
+            use ghast_data::v26_4::BlockState;
             let id = |s: &str| BlockState::parse(s).map_or(0, |s| u32::from(s.id()));
             (id("stone"), id("ladder[facing=north]"), id("water"))
         }
@@ -375,6 +387,19 @@ mod tests {
         assert_eq!(a.sprint_speed, b.sprint_speed);
         assert_eq!(a.jump_up, b.jump_up);
         assert_eq!(a.jump_air, b.jump_air);
+        assert_eq!(a.fall, b.fall);
+        assert_eq!(a.climb_up_speed, b.climb_up_speed);
+        assert_eq!(a.climb_down_speed, b.climb_down_speed);
+    }
+
+    /// 26.4 rounds the sin / cos table index, so the horizontal rows may move in the last
+    /// bits; the vertical ones (jump, fall, ladder) use no sine and stay equal to 26.3.
+    #[cfg(all(feature = "v26_3", feature = "v26_4"))]
+    #[test]
+    fn costs_26_4_vertical_rows_match_26_3() {
+        let (a, b) = (Costs::of(Version::V26_3), Costs::of(Version::V26_4));
+        eprintln!("26.3: {a:?}\n26.4: {b:?}");
+        assert_eq!(a.jump_up, b.jump_up);
         assert_eq!(a.fall, b.fall);
         assert_eq!(a.climb_up_speed, b.climb_up_speed);
         assert_eq!(a.climb_down_speed, b.climb_down_speed);

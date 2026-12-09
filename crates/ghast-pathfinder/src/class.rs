@@ -161,6 +161,8 @@ pub(crate) fn table(version: Version) -> &'static Table {
     static T262: OnceLock<Table> = OnceLock::new();
     #[cfg(feature = "v26_3")]
     static T263: OnceLock<Table> = OnceLock::new();
+    #[cfg(feature = "v26_4")]
+    static T264: OnceLock<Table> = OnceLock::new();
     match version {
         #[cfg(feature = "v1_8")]
         Version::V1_8 => T18.get_or_init(build_1_8),
@@ -174,6 +176,8 @@ pub(crate) fn table(version: Version) -> &'static Table {
         Version::V26_2 => T262.get_or_init(m26_2::build),
         #[cfg(feature = "v26_3")]
         Version::V26_3 => T263.get_or_init(m26_3::build),
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => T264.get_or_init(m26_4::build),
     }
 }
 
@@ -305,8 +309,11 @@ fn classify(f: &Facts<'_>) -> Class {
         // 1.17+: pointed dripstone hurts on landing (and has an offset shape anyway), a lava
         // cauldron burns, a big dripleaf tilts away under the player, sculk sensors and
         // shriekers react to steps (a shrieker can summon a warden).
-        "pointed_dripstone" | "lava_cauldron" => flags |= AVOID_FLOOR | AVOID,
-        "big_dripleaf" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker" => {
+        // 26.4: an icicle hurts on landing like pointed dripstone; brittle ice cracks under a
+        // standing player and breaks (the server sends the block change).
+        "pointed_dripstone" | "lava_cauldron" | "icicle" => flags |= AVOID_FLOOR | AVOID,
+        "big_dripleaf" | "sculk_sensor" | "calibrated_sculk_sensor" | "sculk_shrieker"
+        | "brittle_ice" => {
             flags |= AVOID_FLOOR;
         }
         "farmland" | "turtle_egg" => flags |= FRAGILE,
@@ -560,6 +567,8 @@ modern_classes!(m26_1, ghast_data::v26_1);
 modern_classes!(m26_2, ghast_data::v26_2);
 #[cfg(feature = "v26_3")]
 modern_classes!(m26_3, ghast_data::v26_3);
+#[cfg(feature = "v26_4")]
+modern_classes!(m26_4, ghast_data::v26_4);
 
 #[cfg(all(test, feature = "v26_1"))]
 mod tests_26_1 {
@@ -819,5 +828,77 @@ mod tests_26_3 {
         assert!(foot.has(flag::SUPPORT), "{foot:?}");
         assert!((foot.top - 0.25).abs() < 1e-6, "{foot:?}");
         assert!(c("red_shrub").has(flag::REPLACEABLE));
+    }
+}
+
+#[cfg(all(test, feature = "v26_4"))]
+mod tests_26_4 {
+    use super::*;
+    use ghast_data::v26_4::{BlockState, STATE_COUNT};
+
+    fn class_of(s: BlockState) -> Class {
+        let t = table(Version::V26_4);
+        t.classes[t.index(u32::from(s.id())) as usize]
+    }
+
+    fn c(spec: &str) -> Class {
+        class_of(BlockState::parse(spec).unwrap_or_else(|| panic!("{spec}")))
+    }
+
+    fn states() -> impl Iterator<Item = BlockState> {
+        (0..STATE_COUNT).filter_map(|id| BlockState::from_id(id as u16))
+    }
+
+    /// No 26.4 state falls into the planner's fallback class, and every state 26.3 has is
+    /// classified the same in 26.4 (the state ids shift, the classes do not).
+    #[test]
+    fn nothing_unknown_and_old_states_unchanged() {
+        for s in states() {
+            assert_ne!(class_of(s), Class::UNKNOWN, "{s}");
+        }
+        #[cfg(feature = "v26_3")]
+        {
+            let t3 = table(Version::V26_3);
+            let mut diffs = Vec::new();
+            let mut new = std::collections::BTreeSet::new();
+            for id in 0..ghast_data::v26_3::STATE_COUNT {
+                let Some(s3) = ghast_data::v26_3::BlockState::from_id(id as u16) else {
+                    continue;
+                };
+                let s4 = BlockState::parse(&s3.to_string()).unwrap_or_else(|| panic!("{s3}"));
+                let c3 = t3.classes[t3.index(u32::from(s3.id())) as usize];
+                if c3 != class_of(s4) {
+                    diffs.push(format!("{s3}: {c3:?} -> {:?}", class_of(s4)));
+                }
+            }
+            for s in states() {
+                if ghast_data::v26_3::BlockState::parse(&s.to_string()).is_none() {
+                    new.insert(s.block().name());
+                }
+            }
+            eprintln!("blocks new in 26.4: {new:?}");
+            eprintln!("26.3 -> 26.4 class differences: {}", diffs.len());
+            for d in diffs.iter().take(20) {
+                eprintln!("  {d}");
+            }
+            assert!(diffs.is_empty(), "{diffs:?}");
+        }
+    }
+
+    /// The new ice blocks: brittle ice is slippery and breaks under a player (never a floor),
+    /// an icicle hurts like pointed dripstone, packed ice bricks are not slippery.
+    #[test]
+    fn new_ice_blocks() {
+        let brittle = c("brittle_ice");
+        assert!(brittle.has(flag::SLIPPERY), "{brittle:?}");
+        assert!(brittle.has(flag::AVOID_FLOOR), "{brittle:?}");
+        for s in states().filter(|s| s.block().name() == "icicle") {
+            assert!(class_of(s).has(flag::AVOID_FLOOR | flag::AVOID), "{s}");
+        }
+        let bricks = c("packed_ice_bricks");
+        assert!(bricks.has(flag::SUPPORT), "{bricks:?}");
+        assert!(!bricks.has(flag::SLIPPERY), "{bricks:?}");
+        assert!(c("packed_ice").has(flag::SLIPPERY));
+        assert!(c("snow_bricks").has(flag::SUPPORT));
     }
 }

@@ -34,6 +34,8 @@ use crate::physics::P26;
 use crate::physics::P262;
 #[cfg(feature = "v26_3")]
 use crate::physics::P263;
+#[cfg(feature = "v26_4")]
+use crate::physics::P264;
 use crate::physics::{Live, Observation, Physics, SourceView};
 use crate::plan::{Path, Pathfinder, Place, Step};
 use crate::world::BlockSource;
@@ -370,6 +372,8 @@ impl Controller {
             Version::V26_2 => self.steer_as::<P262, S>(obs, planned, look, world),
             #[cfg(feature = "v26_3")]
             Version::V26_3 => self.steer_as::<P263, S>(obs, planned, look, world),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => self.steer_as::<P264, S>(obs, planned, look, world),
         }
     }
 
@@ -602,6 +606,8 @@ impl Controller {
                             Version::V26_2 => self.place_keys::<P262, S>(obs, look, world, p),
                             #[cfg(feature = "v26_3")]
                             Version::V26_3 => self.place_keys::<P263, S>(obs, look, world, p),
+                            #[cfg(feature = "v26_4")]
+                            Version::V26_4 => self.place_keys::<P264, S>(obs, look, world, p),
                         };
                         c.keys = keys;
                         if ready {
@@ -629,6 +635,8 @@ impl Controller {
             Version::V26_2 => self.move_keys::<P262, S>(obs, look, world),
             #[cfg(feature = "v26_3")]
             Version::V26_3 => self.move_keys::<P263, S>(obs, look, world),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => self.move_keys::<P264, S>(obs, look, world),
         };
         Command {
             keys,
@@ -1511,6 +1519,8 @@ fn exact_look_ahead(version: Version) -> bool {
         Version::V26_2 => true,
         #[cfg(feature = "v26_3")]
         Version::V26_3 => true,
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => true,
         #[allow(unreachable_patterns)]
         _ => false,
     }

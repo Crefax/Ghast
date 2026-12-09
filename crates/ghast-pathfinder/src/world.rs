@@ -64,6 +64,8 @@ pub(crate) fn y_range<S: BlockSource + ?Sized>(version: Version, src: &S) -> (i3
         Version::V26_2 => modern_range(src),
         #[cfg(feature = "v26_3")]
         Version::V26_3 => modern_range(src),
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => modern_range(src),
         #[allow(unreachable_patterns)]
         _ => {
             let _ = src;
@@ -116,6 +118,27 @@ impl BlockSource for ghast_physics::modern::MemoryWorld262 {
 
 #[cfg(feature = "v26_3")]
 impl BlockSource for ghast_physics::modern::MemoryWorld263 {
+    #[inline]
+    fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
+        use ghast_physics::BlockView;
+        let lo = self.min_y();
+        if y < lo || y >= lo + self.height() || !self.is_chunk_loaded(x >> 4, z >> 4) {
+            return None;
+        }
+        Some(u32::from(self.block(x, y, z).id()))
+    }
+
+    fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        ghast_physics::BlockView::is_chunk_loaded(self, chunk_x, chunk_z)
+    }
+
+    fn build_height(&self) -> Option<(i32, i32)> {
+        Some((self.min_y(), self.height()))
+    }
+}
+
+#[cfg(feature = "v26_4")]
+impl BlockSource for ghast_physics::modern::MemoryWorld264 {
     #[inline]
     fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
         use ghast_physics::BlockView;
@@ -289,6 +312,27 @@ mod client_impls {
 
         fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
             ghast_client::world::v26_3::World::is_column_loaded(self, chunk_x, chunk_z)
+        }
+
+        fn build_height(&self) -> Option<(i32, i32)> {
+            self.dimension().map(|d| (d.kind.min_y, d.kind.height))
+        }
+    }
+
+    #[cfg(feature = "v26_4")]
+    impl BlockSource for ghast_client::world::v26_4::World {
+        #[inline]
+        fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
+            if let Some((lo, h)) = self.build_height()
+                && (y < lo || y >= lo + h)
+            {
+                return None;
+            }
+            self.block_state(x, y, z).map(|s| u32::from(s.id()))
+        }
+
+        fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
+            ghast_client::world::v26_4::World::is_column_loaded(self, chunk_x, chunk_z)
         }
 
         fn build_height(&self) -> Option<(i32, i32)> {

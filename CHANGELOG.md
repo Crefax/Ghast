@@ -89,6 +89,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   Also on every 26.x version: an allay handing its item to an empty hand is predicted, the eye
   of ender's and the brush's uses in the air follow vanilla, and an explosion's push skips the
   finite check of a set motion as vanilla does.
+- `ghast-pathfinder` plans and follows on 26.4 (`Version::V26_4`, feature `v26_4` now also
+  forwards to ghast-data and ghast-physics; `Version::from_game` maps `GameVersion::V26_4`):
+  the gap-jump table and the move costs are measured on the `V26_4` rules (the jump table
+  differs from 26.3's only in the last bit of three fall distances; the 26.1–26.3 tables are
+  unchanged), every 26.3 block state keeps its class, brittle ice is never planned as a floor
+  and an icicle is avoided like pointed dripstone. Every pathfinder test that runs on 26.3
+  runs on 26.4.
 
 ## 0.5.11 — 2026-12-09
 

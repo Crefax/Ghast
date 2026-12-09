@@ -2119,6 +2119,8 @@ fn climbs_without_wall(version: Version) -> bool {
         Version::V26_2 => true,
         #[cfg(feature = "v26_3")]
         Version::V26_3 => true,
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => true,
         #[allow(unreachable_patterns)]
         _ => false,
     }
