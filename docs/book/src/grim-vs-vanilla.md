@@ -5,7 +5,8 @@ vanilla client's movement and compares it with the packets a player sends. ghast
 vanilla client, not an anticheat: where the two disagree, **the library keeps the vanilla
 behaviour by default** and documents the case. ghast's lab sessions (local Paper servers with
 Grim; `lab/README.md`) run at 0 flags per version; the cases below are the situations found where
-Grim flags the *vanilla* client too.
+Grim flags the *vanilla* client too. No Grim build supports 26.4 yet, so none of these cases
+has been checked on 26.4.
 
 ## How a case is established
 

@@ -13,7 +13,7 @@ recordings; textures are fetched from Mojang's client jar at run time), `microso
 
 ```sh
 cargo run -p ghast --release --example afk -- --host localhost --port 25565 --username AfkBot --version 1.8.9
-cargo run -p ghast --example chat -- --host localhost --port 25565 --username ChatBot --version 26.3
+cargo run -p ghast --example chat -- --host localhost --port 25565 --username ChatBot --version 26.4
 ```
 
 Example options: `--proxy socks5h://user:pass@host:1080`, `--policy except-local|require|prefer|direct`

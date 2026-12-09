@@ -4,8 +4,7 @@ Inventory and container windows for the ghast client library: the player invento
 open window as the vanilla client holds them, **vanilla's client-side click prediction** and the
 window confirm protocol, for **1.8.9** (protocol 47), **1.12.2** (protocol 340; the click rules
 hold for 1.12 – 1.12.2), **1.16.5** (protocol 754), **26.1** (protocol 775), **26.2**
-(protocol 776), **26.3** (protocol 777) and **26.4** (protocol 778; feature `v26_4`, not a
-default feature yet). Pure and sync: packets in, packets out; no I/O, no clock.
+(protocol 776), **26.3** (protocol 777) and **26.4** (protocol 778; feature `v26_4`). Pure and sync: packets in, packets out; no I/O, no clock.
 
 ```rust
 use ghast_inventory::{Click, Inventory, Outgoing, Version};

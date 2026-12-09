@@ -69,7 +69,7 @@ cargo run -p ghast --release --example afk -- \
     --host localhost --port 25565 --username AfkBot --version 1.8.9
 # options: --proxy socks5h://user:pass@host:1080  --policy except-local|require|prefer|direct
 #          --minutes N  --reconnect  -v
-cargo run -p ghast --example chat -- --host localhost --port 25565 --username ChatBot --version 26.3
+cargo run -p ghast --example chat -- --host localhost --port 25565 --username ChatBot --version 26.4
 ```
 
 Others in `crates/ghast/examples/`: `dig_place`, `use_item`, `attack`, `inventory_probe`,

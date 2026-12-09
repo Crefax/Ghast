@@ -12,7 +12,7 @@ types per protocol version, framing, compression, encryption, NBT. No game logic
 | `v26_1` (feature `v26_1`) | Protocol 775 (26.1 – 26.1.2), with the configuration state |
 | `v26_2` (feature `v26_2`) | Protocol 776 (26.2) |
 | `v26_3` (feature `v26_3`) | Protocol 777 (26.3) |
-| `v26_4` (feature `v26_4`, not in the default set yet) | Protocol 778 (26.4) |
+| `v26_4` (feature `v26_4`) | Protocol 778 (26.4) |
 | `login` | the 26.4 login: where encryption and compression switch on (`apply_options` / `options_applied`, `login_finished` / `login_acknowledged`), handshake host properties (`HostProperties`) |
 | `defs` | every generated definition once, shared by the versions whose code for it is identical (see below) |
 | `versions` | the protocol table: number → module, feature, game versions, layout, configuration state |

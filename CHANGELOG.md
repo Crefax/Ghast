@@ -8,12 +8,16 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
-### Added
+Minecraft 26.4 (protocol 778) in every layer, from the packets to the path finder, verified
+against the 26.4 client jar like 26.3 and on by default (feature `v26_4` in every crate that
+has `v26_3`). The physics replays 21.2 M fuzzed ticks of the 26.4 client at 0 diffs, the click
+and engine replays run against the 26.4 goldens at 0 diffs, and the lab runs were on the
+vanilla 26.4 server (no anticheat build supports 26.4 yet). Every 1.8.9 – 26.3 golden and
+fuzz replay still passes unchanged; the few fixes found on the way that also apply to older
+versions are listed under Fixed.
 
-- `ghast_data::v26_4` (feature `v26_4`): the Minecraft 26.4 data set (1,311
-  blocks, 37,840 states, 1,686 items, 163 entities), generated from the 26.4 jar's oracle dumps
-  like 26.3; the 25 new blocks, 3 non-block items and 2 entities take reviewed display fields
-  (`codegen/data/src/v26_4.rs`, checked against the jar).
+### Added: Minecraft 26.4
+
 - `ghast_protocol::v26_4` (feature `v26_4`): protocol 778 (Minecraft 26.4),
   generated from the reviewed delta `codegen/protocol/delta/778.json` over 26.3 (new login
   packets, commands as a common packet with registry-based argument types, `add_entity_motion`,
@@ -30,6 +34,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - `ghast_protocol::types::chunk::v778`: 26.4 chunk sections, whose biome containers hold one
   biome per block (16³ entries, indirect palettes up to 8 bits stored with exactly that many
   bits); `BiomeContainer` also reads the sections of 26.4's `chunks_biomes`.
+- `ghast_data::v26_4` (feature `v26_4`): the Minecraft 26.4 data set (1,311
+  blocks, 37,840 states, 1,686 items, 163 entities), generated from the 26.4 jar's oracle dumps
+  like 26.3; the 25 new blocks, 3 non-block items and 2 entities take reviewed display fields
+  (`codegen/data/src/v26_4.rs`, checked against the jar).
 - `ghast_world::v26_4` (feature `v26_4`): the 26.1 world source over the 26.4
   data and packets. Sections keep one biome per block (`BLOCK_BIOMES`, `BIOME_CELLS`; chosen
   per version at compile time) and `biome_at` reads the block's own entry, since 26.4 resolves
@@ -41,9 +49,7 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   frostbite and ice ball, the weighted stepped interpolation, `startImmediately`, the position
   sync's head rotation, `add_entity_motion`, 26.4's rounded `Mth.sin` / `Mth.cos` for shulker
   boxes and seats, armor stand spawn rotation, item frame codec base. The 26.4 entity tracking
-  and entity box goldens replay at 0 diffs. Fixed on every modern tracker: an empty item entity
-  riding a vehicle is discarded in its ride tick, a cube mob's baby flag refreshes its
-  dimensions, and `Mth.floor` of a position below `i32::MIN` no longer panics in debug builds.
+  and entity box goldens replay at 0 diffs.
 - The oracle runs Minecraft 26.4 (`MC=26.4 oracle/run.sh`), and `tests/golden/26.4/` holds the
   full 26.3 set made on the 26.4 jar, the X25519 login vectors, and new 26.4 cases: brittle ice,
   ice bricks, icicles and ice crystals, the Freezing effect, mixed water and lava currents, the
@@ -89,16 +95,30 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   26.4's synchronized random. The 26.4 engine replays (joins, teleports, held digs, cooldowns,
   attacks, entity clicks, places, HUD, sleep, pistons, boats, minecarts, mounts, elytra,
   riptide, entities, explosions, the dialog session) run against the 26.4 goldens at 0 diffs.
-  Also on every 26.x version: an allay handing its item to an empty hand is predicted, the eye
-  of ender's and the brush's uses in the air follow vanilla, and an explosion's push skips the
-  finite check of a set motion as vanilla does.
 - `ghast-pathfinder` plans and follows on 26.4 (`Version::V26_4`, feature `v26_4` now also
   forwards to ghast-data and ghast-physics; `Version::from_game` maps `GameVersion::V26_4`):
   the gap-jump table and the move costs are measured on the `V26_4` rules (the jump table
   differs from 26.3's only in the last bit of three fall distances; the 26.1–26.3 tables are
   unchanged), every 26.3 block state keeps its class, brittle ice is never planned as a floor
   and an icicle is avoided like pointed dripstone. Every pathfinder test that runs on 26.3
-  runs on 26.4.
+  runs on 26.4, and the ignored random-terrain fuzz test now draws from every enabled version
+  (it covered only 1.8.9 – 26.1 before, so 26.2 – 26.4 were never fuzzed).
+- A vanilla 26.4 lab (`lab/start.sh 26.4`): Mojang's 26.4 server, sha256-pinned, on
+  `127.0.0.1:25638` with the usual pad, without plugins or anticheat; the lab scripts take
+  `26.4` (or `LAB_VER=26.4`) except the Paper-only proxy and online-mode sets, and
+  `alerts.sh --count` counts the vanilla server's "moved wrongly / too quickly" lines there.
+  Checked on it: the movement course (final pose equal to the server's bit for bit) and the
+  path finding course (0 failed legs, 0 setbacks), 0 movement complaints.
+- README, mdBook and crate READMEs list 26.4 (oracle-verified, lab-tested on vanilla).
+
+### Fixed
+
+- Every modern entity tracker (26.1 – 26.4): an empty item entity riding a vehicle is
+  discarded in its ride tick, a cube mob's baby flag refreshes its dimensions, and `Mth.floor`
+  of a position below `i32::MIN` no longer panics in debug builds.
+- The client on every 26.x version: an allay handing its item to an empty hand is predicted,
+  the eye of ender's and the brush's uses in the air follow vanilla, and an explosion's push
+  skips the finite check of a set motion as vanilla does.
 
 ## 0.5.11 — 2026-12-09
 

@@ -8,7 +8,7 @@ version-agnostic bot API on top. It has no window and draws nothing (the optiona
 What sets it apart:
 
 - **Old and popular versions first, current ones too.** 1.8.9, 1.12.2, 1.16.5, 26.1 – 26.1.2,
-  26.2 and 26.3 (plus the sub-versions that share their code), in one workspace. A bot written
+  26.2, 26.3 and 26.4 (plus the sub-versions that share their code), in one workspace. A bot written
   once runs on all of them.
 - **Vanilla-exact behaviour, proven.** Player movement, collisions, the crosshair, block
   breaking and window clicks are compared bit for bit with the real vanilla client code, run

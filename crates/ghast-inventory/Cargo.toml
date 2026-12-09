@@ -24,7 +24,7 @@ v26_1 = ["ghast-protocol/v26_1", "ghast-data/v26_1"]
 v26_2 = ["ghast-protocol/v26_2", "ghast-data/v26_2"]
 # 26.3: the same modern inventory over the 26.3 tables (component fuel / brewing rules).
 v26_3 = ["ghast-protocol/v26_3", "ghast-data/v26_3"]
-# 26.4: the same modern inventory over the 26.4 tables (not a default feature yet).
+# 26.4: the same modern inventory over the 26.4 tables.
 v26_4 = ["ghast-protocol/v26_4", "ghast-data/v26_4"]
 
 [dependencies]

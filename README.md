@@ -3,7 +3,8 @@
 A headless Minecraft: Java Edition client / bot library in Rust.
 
 - **Old and popular versions first, current ones too:** 1.8.9 (protocol 47), 1.12.2 (protocol
-  340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776) and 26.3 (protocol 777), in one
+  340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776), 26.3 (protocol 777) and
+  26.4 (protocol 778), in one
   workspace with a version-agnostic bot API on top. A bot written once runs on all of them.
 - **Vanilla-exact physics, proven:** player movement is compared bit for bit with the real
   vanilla client code, run headless as an *oracle*. Not "close enough".
@@ -24,9 +25,10 @@ renders it). The API reference is the rustdoc of each crate.
 | Player physics vs the vanilla 26.1 client (randomized fuzz incl. edges, attributes, item use, teleports, elytra, riptide, entity pushes, nether, world border, boats, minecarts) | **0 diffs** over 12.20 million ticks | 26.1.1 and 26.1.2 give identical records |
 | Player physics vs the vanilla 26.2 client (the same mechanics plus collision restitution: slime, beds, `bounciness`, friction and air-drag attributes) | **0 diffs** over 16.20 million ticks | |
 | Player physics vs the vanilla 26.3 client (the 26.2 mechanics with the 26.3 rule changes, plus pistons) | **0 diffs** over 17.2 million ticks | 182,000 randomized cases |
-| Window clicks vs vanilla's client-side prediction | **0 diffs** over ~154,000 random clicks per version (1.8.9 – 1.16.5) and 237,292 each on 26.1 and 26.2, 493,900 on 26.3 (every menu, byte-identical packets) | incl. crafting results |
+| Player physics vs the vanilla 26.4 client (the 26.3 mechanics with the 26.4 rule changes: the rounded sine table, one current per liquid, the new fall-distance flow, liquid jumps, explosion knockback, mounts, experience orbs) | **0 diffs** over 21.2 million ticks | 189,000 randomized cases plus 14,000 projectile cases |
+| Window clicks vs vanilla's client-side prediction | **0 diffs** over ~154,000 random clicks per version (1.8.9 – 1.16.5) and 237,292 each on 26.1 and 26.2, 493,900 on 26.3, 25,853 clicks in 3,300 cases plus 1,000 creative-screen cases on 26.4 (every menu, byte-identical packets) | incl. crafting results |
 | Protocol codecs | byte-exact against node-minecraft-protocol | both directions, every packet of every version round-trips |
-| Lab sessions against Paper + [Grim](https://github.com/GrimAnticheat/Grim) anticheat (30 min mixed walk / sprint / jump / dig / place / clicks, per version) | **0 Grim flags** | see `crates/ghast-client/README.md` for the documented Grim-vs-vanilla cases, in each of which the real client sends the same packets (one of them: a 26.2 idle fall onto slime whose landing moves less than the position threshold, Simulation ≈ 0.0417; it reproduces on 26.3 as on 26.2) |
+| Lab sessions against Paper + [Grim](https://github.com/GrimAnticheat/Grim) anticheat (30 min mixed walk / sprint / jump / dig / place / clicks, per version) | **0 Grim flags** | see `crates/ghast-client/README.md` for the documented Grim-vs-vanilla cases, in each of which the real client sends the same packets (one of them: a 26.2 idle fall onto slime whose landing moves less than the position threshold, Simulation ≈ 0.0417; it reproduces on 26.3 as on 26.2); 26.4 has no anticheat build yet, so its lab runs are on the vanilla server (0 movement complaints) |
 
 All measurements are dated and described with their method in the crate READMEs and
 `lab/README.md`.
@@ -160,18 +162,19 @@ option).
 | 26.1, 26.1.1, 26.1.2 | 775 | oracle-verified (physics, crosshair, block breaking), lab-tested (Paper 26.1.2 + Grim 2.3.74) |
 | 26.2 | 776 | oracle-verified (physics incl. collision restitution, crosshair, block breaking, clicks), lab-tested (Paper 26.2 + Grim 2.3.74) |
 | 26.3 | 777 | oracle-verified (physics, crosshair, block breaking, clicks), lab-tested (Paper 26.3 + Grim 2.3.74) |
+| 26.4 | 778 | oracle-verified (physics, crosshair, block breaking, clicks), lab-tested on the vanilla 26.4 server (no anticheat run yet: no Grim build supports 26.4) |
 
 *Oracle-verified*: the behaviour is replayed against the real client code of that version
 (26.1, 26.1.1 and 26.1.2 share one protocol number and give identical oracle records, so they
 are one row; 1.8.2 – 1.8.8, 1.12.1 and 1.16.2 – 1.16.4 give the records of their row on their
 own jars, so they run its code). *Lab-tested*: sessions on a local Paper server with the Grim
-anticheat, 0 flags. Name the exact version you connect with (`GameVersion`, `"26.1.2".parse()`); versions sharing a
+anticheat, 0 flags (26.4: on Mojang's own server, which only checks movement itself, 0 complaints). Name the exact version you connect with (`GameVersion`, `"26.1.2".parse()`); versions sharing a
 protocol are served by the same code, and 1.12.1 / 1.16.2 / 1.16.3 by their row's code with
 their own protocol number (the "1.12.2" and "1.16.5" columns below apply to them).
 
 ## Features per version
 
-| | 1.8.9 | 1.12.2 | 1.16.5 | 26.1, 26.2 and 26.3 |
+| | 1.8.9 | 1.12.2 | 1.16.5 | 26.1, 26.2, 26.3 and 26.4 (see below) |
 |---|---|---|---|---|
 | login: offline, online (Microsoft, feature `microsoft`), compression, encryption, SOCKS5 | yes | yes | yes | offline and compression lab-tested; online mode lab-tested against a local stand-in of the account services (not with a real account) |
 | configuration state (known packs, registries, resource packs, cookies, reconfiguration) | – | – | – | yes (reconfiguration lab-tested through a Velocity proxy) |
@@ -191,6 +194,12 @@ their own protocol number (the "1.12.2" and "1.16.5" columns below apply to them
 | movement recording / trace replay (`Client::record`) | yes | yes | yes | yes |
 | HUD (`Interests::HUD`: boss bars, titles with the vanilla countdown, action bar, tab list header / footer) and tab completion | lab-tested (titles, tab completion; 1.8 has no boss bars and no action bar command) | lab-tested (titles, action bar, tab completion) | lab-tested (boss bars, titles, action bar, tab completion) | lab-tested on 26.3 (boss bars, titles, action bar, tab completion) |
 
+26.4 has everything in the 26.x column, oracle-verified the same way. Its lab runs are on the
+vanilla 26.4 server, not under Grim: the movement course (final pose equal to the server's bit
+for bit), dig / place, chat with a server transfer, menu clicks, online mode against the local
+stand-in of the account services, and the path finding course (0 failed legs, 0 setbacks). The
+riding helpers and the HUD have not been run live on 26.4 yet.
+
 Planned: more versions from 1.8 up, family by family, each verified the same way. Not
 planned for now: a game client with its own window (`ghast-viewer` only draws the bot's view
 in a browser page, read-only).
@@ -203,7 +212,7 @@ each one builds alone, so a bot that only ever joins one server version can drop
 
 | feature | |
 |---|---|
-| `v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3` | the game versions (default: all) |
+| `v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3`, `v26_4` | the game versions (default: all) |
 | `libdeflate` | packet compression with libdeflate (C, faster; default). Without it: pure Rust (flate2 + zlib-rs) |
 | `display-names` | English display names of blocks, items, entities, … in `ghast::data` (default). Registry names are always there; off saves ~120–200 KB |
 | `microsoft` | online-mode servers (Microsoft accounts) |

@@ -1,7 +1,7 @@
 # ghast-entity
 
 Entity tracking for the ghast Minecraft Java Edition client library, 1.8.9 (protocol 47),
-1.12.2 (protocol 340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776), 26.3 (protocol 777) and 26.4 (protocol 778, feature `v26_4`, not default yet). It keeps what the vanilla client knows about every entity the server
+1.12.2 (protocol 340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776), 26.3 (protocol 777) and 26.4 (protocol 778, feature `v26_4`). It keeps what the vanilla client knows about every entity the server
 announced, parsed by hand straight from the packet bodies.
 
 ```rust

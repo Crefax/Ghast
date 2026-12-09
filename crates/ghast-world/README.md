@@ -13,7 +13,7 @@ loaded and unloaded columns explicitly apart.
 | `v26_1` | `v26_1` | `level_chunk_with_light` paletted block + biome containers, dimension height from the configuration registries (sections in `paletted`) |
 | `v26_2` | `v26_2` | the `v26_1` world over the 26.2 block-state ids and packets |
 | `v26_3` | `v26_3` | the `v26_1` world over the 26.3 block-state ids and packets |
-| `v26_4` | `v26_4` (not default yet) | the `v26_1` world over the 26.4 block-state ids and packets; one biome per block (16×16×16 biome containers, no client-side biome zoom) |
+| `v26_4` | `v26_4` | the `v26_1` world over the 26.4 block-state ids and packets; one biome per block (16×16×16 biome containers, no client-side biome zoom) |
 | — | `physics` (default) | `ghast_physics::BlockView` for every world |
 
 All features are on by default; any subset builds. The 26.x worlds store sections in the compact

@@ -1374,6 +1374,19 @@ cargo test -p ghast-client
   `/proc/thread-self/stat`. WSL2 desktop, 2026-11-03: 50 ms CPU in 20 s = **0.25 % of one
   core** at ~900 inbound packets/s.
 
+## Live results: 26.4 (vanilla 26.4 server, local WSL, 2026-12-09/10)
+
+No Grim build supports 26.4 yet (Paper 26.4 is alpha), so 26.4 ran on Mojang's own server
+(`lab/start.sh 26.4`), whose movement check ("moved wrongly / too quickly") is the only judge:
+a 2.5-minute movement course ending at the server's `data get entity` position bit for bit, 0
+complaints; again through the lab scripts (2 minutes, seed 7): bit for bit, 0 complaints; dig /
+place 21 broken and 21 placed; chat and `/say`, then a `/transfer` the bot followed and logged
+in again; a menu session of 36 clicks, 35 without a server correction (the one correction is
+the step the tool itself marks as unpredicted); online mode against the local stand-in of the
+account services (X25519 key exchange, session join, `hasJoined`) with signed chat, `/say`,
+`/me` and `/msg`; the pathfinder course (`lab/pathfinder-course.sh 26.4`): 0 failed legs, 0
+setbacks. The Grim-vs-vanilla cases below are not checked on 26.4.
+
 ## Live results: 26.3 (local WSL labs, 2026-11-27)
 
 On a vanilla 26.3 server: 5.5 min AFK without a kick; a 3-minute movement course ending at

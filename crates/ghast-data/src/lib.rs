@@ -10,7 +10,7 @@
 //! | [`v26_1`] | `v26_1` | 26.1 (protocol 775) | global palette with properties; movement facts from the jar |
 //! | [`v26_2`] | `v26_2` | 26.2 (protocol 776) | global palette with properties; movement facts from the jar |
 //! | [`v26_3`] | `v26_3` | 26.3 (protocol 777) | global palette with properties; movement facts from the jar |
-//! | `v26_4` | `v26_4` (not default) | 26.4 (protocol 778) | global palette with properties; movement facts from the jar |
+//! | `v26_4` | `v26_4` | 26.4 (protocol 778) | global palette with properties; movement facts from the jar |
 //!
 //! All tables are generated (`codegen/data`) from PrismarineJS minecraft-data 3.119.0 plus a small
 //! hand-maintained file of physics facts, and live in `static` memory: no runtime parsing, no lazy

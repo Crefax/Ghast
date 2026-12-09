@@ -14,9 +14,12 @@
 | 26.1 – 26.1.2 | 775 | oracle-verified, lab-tested |
 | 26.2 | 776 | oracle-verified, lab-tested |
 | 26.3 | 777 | oracle-verified, lab-tested |
+| 26.4 | 778 | oracle-verified, lab-tested on the vanilla server (no anticheat run yet) |
 
 *Oracle-verified*: the behaviour is replayed against the real client code of that version.
-*Lab-tested*: sessions on a local Paper server with the Grim anticheat, 0 flags. The root
+*Lab-tested*: sessions on a local Paper server with the Grim anticheat, 0 flags. No Grim build
+supports 26.4 yet, so 26.4 was lab-tested on Mojang's own server, whose movement check
+complained 0 times. The root
 README's "Features per version" table says, mechanic by mechanic, which of the two applies.
 
 ## A version is a row
@@ -33,7 +36,7 @@ Rows are grouped by layer, not globally:
   version whose layout is identical.
 - **Physics**: the three legacy rule sets (`v1_8`, `v1_12`, `v1_16_5`) are separate modules;
   the modern versions share one core generic over a rules type (`modern::V26_1`, `V26_2`,
-  `V26_3`), monomorphised, with no run-time version branch.
+  `V26_3`, `V26_4`), monomorphised, with no run-time version branch.
 - **Client**: the modern client is written once and compiled per version (a small row module
   per version mounts the shared bodies; `CONTRIBUTING.md`, "Adding a modern version").
 
@@ -49,7 +52,7 @@ time, a smaller binary):
 
 | feature | |
 |---|---|
-| `v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3` | the game versions (default: all) |
+| `v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3`, `v26_4` | the game versions (default: all) |
 | `libdeflate` | packet compression with libdeflate (C, faster; default); without it pure Rust |
 | `display-names` | English display names in `ghast::data` (default); registry names are always there |
 | `microsoft` | online-mode servers (Microsoft accounts) |

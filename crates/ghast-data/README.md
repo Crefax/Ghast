@@ -148,7 +148,7 @@ ids match Mojang's block report. 26.3 is the first version whose global block pa
 
 ## 26.4 (2026-12-09)
 
-`v26_4` (feature `v26_4`, not on by default yet): 1,311 blocks, 37,840 block states, 1,686
+`v26_4` (feature `v26_4`): 1,311 blocks, 37,840 block states, 1,686
 items, 163 entities, from the vanilla 26.4 jar through the oracle like 26.3; all 37,840 state ids
 match Mojang's block report. The fluid registry lost `flowing_water` / `flowing_lava` (a fluid
 state is now water or lava with a `source` flag and an amount); the per-state fluid record is
