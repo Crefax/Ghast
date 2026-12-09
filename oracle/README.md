@@ -3228,7 +3228,7 @@ client: `MultiPlayerGameMode.handleContainerInput` → the menu's `clicked` (`do
 recorded (a drop also sends `swing`).
 
 Real, per case: the menu, built as `MenuScreens.create` builds it (`MenuType.create(id,
-inventory)` for all 25 `minecraft:menu` types, or window 0's `InventoryMenu`), or in 6 % a mount
+inventory)` for all 25 `minecraft:menu` types, 26 on 26.4 with `jukebox`, or window 0's `InventoryMenu`), or in 6 % a mount
 screen as `handleMountScreenOpen` builds it (a client entity of a random mount type added to the
 level — horse, donkey, mule, llama, trader llama, camel, skeleton / zombie horse, nautilus,
 zombie nautilus; baby or not, tamed or not, a chest and llama strength at random — and its
@@ -3267,7 +3267,8 @@ registry the client holds, ids in order); `{"type":"item","id","name","fuel",
 "brewing_ingredient","brewing_fuel","beacon_payment","loom_dye_tag","loom_pattern_tag","banner",
 "fits_container","has_dye","has_patterns","remainder"}` (26.3 adds `"brewing_potion_input"`; the facts the slot rules read, after
 the configuration phase; `remainder` = `defaultCraftingReminder` of the item alone, stack hex);
-`{"type":"case","case","menu"` (registry id, -1 = window 0)`,"window"` (container id)`,
+`{"type":"case","case","menu"` (`minecraft:menu` registry id, -1 = window 0, 1000 = mount screen; 26.4 shifted
+every id from 8 up by one)`,"window"` (container id)`,
 "creative","xp","selected","data"`(crafter: 10 values, anvil / loom / stonecutter: 1)`,"offers"`
 (merchant: the packet hex)`,"mount"`(`{"type","type_id","columns","saddle","body"}`: entity type,
 chest columns, `canUseSlot(SADDLE / BODY)`)`` + state `,"clicks":[{"slot","button","mode"`

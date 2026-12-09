@@ -94,19 +94,36 @@ final class ClickDump {
 
     private ClickDump() {}
 
-    /** Menus by registry id (index = id); -1 is window 0. */
+    /**
+     * The menus a case picks from; -1 is window 0. A case's index into this list (the constants
+     * below: 7 crafter, 8 anvil, 18 loom, 19 merchant, 24 stonecutter...) is fixed across versions
+     * so the random stream of the older versions stays the same; the golden's {@code "menu"} is the
+     * {@code minecraft:menu} registry id ({@link #menuJson}). Up to 26.3 both are equal; 26.4 inserted
+     * {@code jukebox} at registry id 8, and appends it here at the end.
+     */
     private static List<MenuType<?>> MENUS;
 
     private static List<MenuType<?>> menus() {
         if (MENUS == null) {
-            MENUS = List.of(MenuType.GENERIC_9x1, MenuType.GENERIC_9x2, MenuType.GENERIC_9x3,
+            List<MenuType<?>> m = new ArrayList<>(List.of(MenuType.GENERIC_9x1, MenuType.GENERIC_9x2, MenuType.GENERIC_9x3,
             MenuType.GENERIC_9x4, MenuType.GENERIC_9x5, MenuType.GENERIC_9x6, MenuType.GENERIC_3x3, MenuType.CRAFTER_3x3,
             MenuType.ANVIL, MenuType.BEACON, MenuType.BLAST_FURNACE, MenuType.BREWING_STAND, MenuType.CRAFTING,
             MenuType.ENCHANTMENT, MenuType.FURNACE, MenuType.GRINDSTONE, MenuType.HOPPER, MenuType.LECTERN, MenuType.LOOM,
             MenuType.MERCHANT, MenuType.SHULKER_BOX, MenuType.SMITHING, MenuType.SMOKER, MenuType.CARTOGRAPHY_TABLE,
-            MenuType.STONECUTTER);
+            MenuType.STONECUTTER));
+            // 26.4: JukeboxMenu (a 3-row ChestMenu over a client-side SimpleContainer, 1 data slot)
+            BuiltInRegistries.MENU.getOptional(net.minecraft.resources.Identifier.withDefaultNamespace("jukebox")).ifPresent(m::add);
+            MENUS = List.copyOf(m);
         }
         return MENUS;
+    }
+
+    /** Index into {@link #menus()} of the 26.4 jukebox (absent before 26.4). */
+    private static final int JUKEBOX = 25;
+
+    /** A case's {@code "menu"}: the {@code minecraft:menu} registry id of menu {@code menuId}; -1 and {@link #MOUNT} kept. */
+    private static int menuJson(int menuId) {
+        return menuId < 0 || menuId == MOUNT ? menuId : BuiltInRegistries.MENU.getId(menus().get(menuId));
     }
 
     /** Items whose rules differ (stack sizes, armor, menus' slot rules, remainders, bundles, shulker boxes). */
@@ -610,7 +627,7 @@ final class ClickDump {
         }
 
         StringBuilder b = new StringBuilder(8192);
-        b.append("{\"type\":\"case\",\"case\":\"").append(name).append("\",\"menu\":").append(menuId).append(",\"window\":").append(containerId)
+        b.append("{\"type\":\"case\",\"case\":\"").append(name).append("\",\"menu\":").append(menuJson(menuId)).append(",\"window\":").append(containerId)
                 .append(",\"creative\":").append(gm == GameType.CREATIVE).append(",\"xp\":").append(xp)
                 .append(",\"selected\":").append(player.getInventory().getSelectedSlot());
         if (menuId == 19) {
@@ -730,6 +747,7 @@ final class ClickDump {
             };
             case 19 -> new String[] {"emerald", "paper", "book"};
             case 17 -> new String[] {"book", "enchanted_book"};
+            case JUKEBOX -> new String[] {"music_disc_cat", "music_disc_13", "music_disc_pigstep", "stone"};
             case MOUNT -> switch (k) {
                 case 0 -> new String[] {"saddle", "saddle", "stick"};
                 case 1 -> new String[] {"diamond_horse_armor", "leather_horse_armor", "white_carpet", "red_carpet", "iron_nautilus_armor", "wolf_armor"};

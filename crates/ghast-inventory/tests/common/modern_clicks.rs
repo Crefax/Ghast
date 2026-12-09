@@ -121,49 +121,6 @@ struct Stats {
 /// The `menu` of a mount screen case (`horse_screen_open`).
 const MOUNT: i32 = 1000;
 
-/// The menus of `ClickDump`'s fixed list: a case's `menu` is an index into it, which equals the
-/// `minecraft:menu` registry id up to 26.3 (26.4 inserted `jukebox` at 8).
-const ORACLE_MENUS: [&str; 25] = [
-    "generic_9x1",
-    "generic_9x2",
-    "generic_9x3",
-    "generic_9x4",
-    "generic_9x5",
-    "generic_9x6",
-    "generic_3x3",
-    "crafter_3x3",
-    "anvil",
-    "beacon",
-    "blast_furnace",
-    "brewing_stand",
-    "crafting",
-    "enchantment",
-    "furnace",
-    "grindstone",
-    "hopper",
-    "lectern",
-    "loom",
-    "merchant",
-    "shulker_box",
-    "smithing",
-    "smoker",
-    "cartography_table",
-    "stonecutter",
-];
-
-/// The registry id of a case's `menu` (an index into [`ORACLE_MENUS`]; -1 and [`MOUNT`] kept).
-fn menu_id(oracle: i32) -> i32 {
-    let Some(name) = usize::try_from(oracle)
-        .ok()
-        .and_then(|i| ORACLE_MENUS.get(i))
-    else {
-        return oracle;
-    };
-    (0..64)
-        .find(|&i| modern::menu_name(V, i) == Some(*name))
-        .unwrap_or_else(|| panic!("menu {name} not in the registry"))
-}
-
 fn load(inv: &mut Inventory, c: &Value, window: i32, menu: i32, stage: &Value) {
     let carried = stack(&stage["carried"]);
     let state = stage["state_id"].as_i64().unwrap() as i32;
@@ -276,7 +233,8 @@ fn case(c: &Value, reg: &HashRegistries, recipes: &Bytes, sync: &[(bool, Bytes)]
     inv.set_creative_modern(c["creative"].as_bool().unwrap());
     inv.set_experience_level_modern(c["xp"].as_i64().unwrap() as i32);
     inv.on_held_slot(c["selected"].as_i64().unwrap() as i8);
-    let menu = menu_id(c["menu"].as_i64().unwrap() as i32);
+    // the `minecraft:menu` registry id (-1 = window 0, MOUNT = a mount screen)
+    let menu = c["menu"].as_i64().unwrap() as i32;
     let window = c["window"].as_i64().unwrap() as i32;
     let name = if menu < 0 {
         "player".to_string()
