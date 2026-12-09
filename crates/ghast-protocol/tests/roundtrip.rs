@@ -2,6 +2,19 @@
 //! generate a random (always encodable) packet, encode it, decode it, and check that the
 //! value and the bytes survive unchanged. Also checks that decoding never panics on
 //! arbitrary or corrupted input.
+// A build without any version feature has no packet sets to test.
+#![cfg_attr(
+    not(any(
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    )),
+    allow(dead_code, unused_imports, unused_macros)
+)]
 
 use bytes::{Bytes, BytesMut};
 use ghast_protocol::testgen::Gen;

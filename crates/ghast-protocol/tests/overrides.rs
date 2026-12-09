@@ -1,14 +1,26 @@
 //! Places where the generated code follows vanilla instead of minecraft-data
 //! (configured in `codegen/protocol/src/main.rs`, `VersionSpec::presence`).
+// Every test needs a version feature (and 1.16.5's alone uses no `Bytes`).
+#![cfg_attr(
+    not(any(
+        feature = "v1_8",
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    )),
+    allow(unused_imports)
+)]
 
 use bytes::{Bytes, BytesMut};
+use ghast_protocol::Encode;
 use ghast_protocol::codec::decode_exact;
-use ghast_protocol::{Encode, EncodeError};
 
 /// 1.8.9 spawn object: the velocity follows iff `objectData > 0`.
 #[cfg(feature = "v1_8")]
 #[test]
 fn v1_8_spawn_entity_velocity_iff_data_positive() {
+    use ghast_protocol::EncodeError;
     use ghast_protocol::v1_8::play::clientbound::{ClientboundPlayPacket, SpawnEntity, id};
     use ghast_protocol::v1_8::types::Vec3i16;
     use ghast_protocol::{DecodeError, PacketSet, RawPacket};

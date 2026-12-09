@@ -10,6 +10,11 @@
 //! Skipped (with a message) when `node` or `tests/node/node_modules` is missing, unless
 //! `GHAST_REQUIRE_NODE=1` is set (CI), which makes that a failure; see
 //! `tests/node/README.md`. Packets per id: `GHAST_DIFF_N` (default 100).
+// The node schemas cover 1.8.9, 1.12.2 and 1.16.5; a build with none of them has no tests here.
+#![cfg_attr(
+    not(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")),
+    allow(dead_code, unused_imports, unused_macros)
+)]
 
 use std::fmt::Write as _;
 use std::path::PathBuf;
@@ -342,6 +347,7 @@ fn v1_16_5_node_to_rust() {
 
 /// `expected` must be contained in `actual` (objects: every expected key matches;
 /// arrays: same length, element-wise; numbers compared as f64).
+#[cfg_attr(not(any(feature = "v1_8", feature = "v1_16_5")), allow(dead_code))]
 fn contains(actual: &Value, expected: &Value) -> bool {
     match (actual, expected) {
         (Value::Object(a), Value::Object(e)) => e
@@ -358,6 +364,7 @@ fn contains(actual: &Value, expected: &Value) -> bool {
 /// Value-level checks for the hand-written and packed types (positions in both layouts,
 /// bit fields, UUIDs, 64-bit integers, mapped enums, slots with NBT, entity metadata):
 /// node must decode ghast's bytes to the expected field values.
+#[cfg_attr(not(any(feature = "v1_8", feature = "v1_16_5")), allow(dead_code))]
 fn semantic(version: &str, cases: Vec<(&'static str, Vec<u8>, Value)>) {
     if !node_available() {
         return;
