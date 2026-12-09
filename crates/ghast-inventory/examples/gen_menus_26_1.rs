@@ -142,12 +142,15 @@ fn main() {
     );
 }
 
-/// `26_2` / `26_3` for an input under `tests/golden/26.2/` / `26.3/`, else `26_1` (the output file's suffix).
+/// `26_2` / `26_3` / `26_4` for an input under `tests/golden/26.2/` / `26.3/` / `26.4/`, else
+/// `26_1` (the output file's suffix).
 fn ver_of(path: &str) -> &'static str {
     if path.contains("26.2") {
         "26_2"
     } else if path.contains("26.3") {
         "26_3"
+    } else if path.contains("26.4") {
+        "26_4"
     } else {
         "26_1"
     }
