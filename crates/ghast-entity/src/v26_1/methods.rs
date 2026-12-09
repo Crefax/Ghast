@@ -590,6 +590,7 @@ impl Tracker {
     ) {
         let mut stack: Vec<(i32, usize, u8)> = vec![(v, 0, 0)];
         let me = self.store.self_id;
+        let mut discard: Vec<i32> = Vec::new();
         while let Some(top) = stack.last_mut() {
             let (v, i, depth) = *top;
             top.1 += 1;
@@ -605,6 +606,11 @@ impl Tracker {
                 continue;
             };
             if e.vehicle() != Some(v) || !(ticks || e.is_player()) {
+                continue;
+            }
+            if e.ty == EntityType::Registry(data::ITEM) && e.m.item_count <= 0 {
+                // ItemEntity.tick (through rideTick): an empty stack discards the entity.
+                discard.push(p);
                 continue;
             }
             if e.is_player() {
@@ -637,6 +643,9 @@ impl Tracker {
             if depth < 16 {
                 stack.push((p, 0, depth + 1));
             }
+        }
+        for id in discard {
+            self.store.remove(id);
         }
     }
 
@@ -1018,6 +1027,27 @@ impl Tracker {
                             // lerpMotion -> setDeltaMovement.
                             e.m.set_flag(st::SETTLED, false);
                             s.set_motion(eid, ty, v);
+                        }
+                        s.event(Event::Velocity(eid));
+                        true
+                    }
+                    None => false,
+                }
+            }
+            // 26.4 `handleAddEntityMotion`: `lerpMotion(getDeltaMovement() + impulse)` (the server
+            // sends it before an explosion, whose packet no longer carries the knockback).
+            p if WEIGHTS && p == ADD_ENTITY_MOTION => {
+                let eid = r.read_varint()?;
+                let d = LpVec3::read(r)?.to_vec3();
+                match s.map.get_mut(&eid) {
+                    Some(e) => {
+                        let ty = e.ty;
+                        let v = e.velocity;
+                        e.velocity = [v[0] + d[0], v[1] + d[1], v[2] + d[2]];
+                        if !s.config.motion_types.is_empty() {
+                            e.m.set_flag(st::SETTLED, false);
+                            let m = s.motions.get(&eid).copied().unwrap_or([0.0; 3]);
+                            s.set_motion(eid, ty, [m[0] + d[0], m[1] + d[1], m[2] + d[2]]);
                         }
                         s.event(Event::Velocity(eid));
                         true

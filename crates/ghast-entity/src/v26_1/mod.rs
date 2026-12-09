@@ -61,7 +61,11 @@ use spawn::*;
 
 // Row items (the per-version module this source is compiled in) the topic files name as
 // `super::...`.
-use super::{ERA, PATHS, proto};
+use super::{ADD_ENTITY_MOTION, ERA, PATHS, WEIGHTS, proto};
+
+/// `ItemFrame.recalculateBoundingBox` re-syncs the position codec to the frame's box centre
+/// before 26.4; 26.4 dropped that override, so a frame's codec keeps the packet's position.
+const FRAME_CODEC_SYNC: bool = !WEIGHTS;
 
 use std::ops::Deref;
 
@@ -89,6 +93,7 @@ pub const CORE_IDS: &[i32] = &[
     id::RESPAWN,
     id::SPAWN_ENTITY,
     id::ENTITY_VELOCITY,
+    ADD_ENTITY_MOTION,
     id::ENTITY_DESTROY,
     id::REL_ENTITY_MOVE,
     id::ENTITY_LOOK,

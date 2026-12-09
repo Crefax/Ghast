@@ -55,6 +55,11 @@ pub(super) fn spawn(
         set_xrot(&mut e, pitch.clamp(-90.0, 90.0) % 360.0);
         e.head_yaw = head;
         e.m.body_yaw = if td.name == "shulker" { 0.0 } else { head };
+        // 26.4 `ArmorStand.recreateFromPacket`: head and body snap to yRot.
+        if WEIGHTS && td.flags_meta.is_some() {
+            e.head_yaw = e.yaw;
+            e.m.body_yaw = e.yaw;
+        }
         if td.name == "warden" && data == 1 {
             e.m.pose = 13; // emerging
         }
@@ -67,6 +72,7 @@ pub(super) fn spawn(
     // Hanging entities, shulkers, interactions, wind charges: their own box and placement.
     if let Some(k) = crate::modern_boxes::kind(Some(td))
         && let Some(b) = crate::modern_boxes::spawned(&mut e, k, data)
+        && FRAME_CODEC_SYNC
     {
         set_base(&mut e, b);
     }
@@ -110,21 +116,23 @@ pub(super) fn spawn(
 
 /// 26.3 `VecDelta.read` after the packed properties VarInt: three shorts (`steps == 0`) or
 /// `steps` chained deltas, each a VarInt tick count and three shorts relative to the previous
-/// step (the first to `base`). Returns the end position; the steps land in `path` only when
-/// `keep` (a stepped interpolation needs them).
+/// step (the first to `base`); 26.4 puts the `startImmediately` flag before the steps. Returns
+/// the end position and the flag; the steps land in `path` only when `keep` (a stepped
+/// interpolation needs them).
 fn read_vec_delta(
     r: &mut Reader<'_>,
     steps: u32,
     base: [f64; 3],
     keep: bool,
     path: &mut Vec<PathStep>,
-) -> R<[f64; 3]> {
+) -> R<([f64; 3], bool)> {
     if steps == 0 {
-        return Ok(decode_delta(
-            base,
-            [r.read_i16()?, r.read_i16()?, r.read_i16()?],
+        return Ok((
+            decode_delta(base, [r.read_i16()?, r.read_i16()?, r.read_i16()?]),
+            false,
         ));
     }
+    let now = WEIGHTS && r.read_bool()?;
     if steps as usize > r.remaining() / 7 {
         return Err(DecodeError::Invalid("entity move: more steps than bytes"));
     }
@@ -136,7 +144,7 @@ fn read_vec_delta(
             path.push((p, ticks));
         }
     }
-    Ok(p)
+    Ok((p, now))
 }
 
 #[inline]
@@ -162,7 +170,7 @@ pub(super) fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bo
         _ => ([0; 3], None),
     };
     let me = s.self_id;
-    let end = match stepped {
+    let (end, at_once) = match stepped {
         Some(n) => {
             let target = s.map.get(&eid).filter(|_| Some(eid) != me);
             let (b, keep) = target.map_or(([0.0; 3], false), |e| {
@@ -171,9 +179,10 @@ pub(super) fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bo
                     stepped_type(e.m.td) && !controlled(me, s.steered, e),
                 )
             });
-            Some(read_vec_delta(r, n, b, keep, &mut path)?)
+            let (end, now) = read_vec_delta(r, n, b, keep, &mut path)?;
+            (Some(end), now)
         }
-        None => None,
+        None => (None, false),
     };
     let rot = if look {
         Some((angle(r.read_i8()?), angle(r.read_i8()?)))
@@ -209,12 +218,12 @@ pub(super) fn relative(s: &mut Entities, r: &mut Reader<'_>, pos: bool, look: bo
             e,
             &mut s.stepped,
             Some(p),
-            &path,
+            (&path, at_once),
             rot.map(|r| r.0),
             rot.map(|r| r.1),
         );
     } else if let Some((y, x)) = rot {
-        move_or_interpolate(e, &mut s.stepped, None, &[], Some(y), Some(x));
+        move_or_interpolate(e, &mut s.stepped, None, (&[], false), Some(y), Some(x));
     }
     e.on_ground = on_ground;
     stamp_move(e, now);
@@ -244,6 +253,7 @@ pub(super) fn sync(
 ) -> R<bool> {
     let eid = r.read_varint()?;
     let mut path: Vec<PathStep> = Vec::new();
+    let mut at_once = false;
     let (p, y, x) = if super::PATHS {
         // 26.3: a `PositionPath` (no velocity): type 1 = stepped, any other id = linear.
         let p = if r.read_varint()? == 1 {
@@ -258,6 +268,8 @@ pub(super) fn sync(
                 end = [r.read_f64()?, r.read_f64()?, r.read_f64()?];
                 path.push((end, r.read_varint()?));
             }
+            // 26.4: `startImmediately` after the steps.
+            at_once = WEIGHTS && r.read_bool()?;
             end
         } else {
             [r.read_f64()?, r.read_f64()?, r.read_f64()?]
@@ -267,6 +279,8 @@ pub(super) fn sync(
         let (p, _, y, x) = pmr(r)?;
         (p, y, x)
     };
+    // 26.4: the head rotation (`yHeadRot`, a full float).
+    let head = if WEIGHTS { Some(r.read_f32()?) } else { None };
     let on_ground = r.read_bool()?;
     let me = s.self_id;
     if Some(eid) == me {
@@ -280,11 +294,26 @@ pub(super) fn sync(
     set_base(e, p);
     e.m.set_flag(st::SETTLED, false);
     if !ctl {
+        // 26.4: `lerpHeadTo(yHeadRot)` first (living entities turn their head over 3 ticks;
+        // `Entity.lerpHeadTo` is a no-op for the others).
+        if let Some(h) = head
+            && living(e)
+        {
+            e.m.head_target = h;
+            e.m.head_steps = 3;
+        }
         let far = dist_sqr(e.pos, p) > 4096.0;
         let ticking =
             e.is_player() || chunks.contains_key(&chunk_of(e.pos)) || ghosts.contains_key(&eid);
         if ticking && !far {
-            move_or_interpolate(e, &mut s.stepped, Some(p), &path, Some(y), Some(x));
+            move_or_interpolate(
+                e,
+                &mut s.stepped,
+                Some(p),
+                (&path, at_once),
+                Some(y),
+                Some(x),
+            );
         } else {
             let rot = (e.yaw, e.pitch);
             snap_to(e, p, y, x);
@@ -356,7 +385,7 @@ pub(super) fn teleport(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
         set_yrot(e, y);
         set_xrot(e, x);
     } else {
-        move_or_interpolate(e, &mut s.stepped, Some(p), &[], Some(y), Some(x));
+        move_or_interpolate(e, &mut s.stepped, Some(p), (&[], false), Some(y), Some(x));
     }
     e.velocity = v;
     e.on_ground = on_ground;

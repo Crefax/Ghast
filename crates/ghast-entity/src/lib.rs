@@ -33,7 +33,8 @@
         feature = "v1_16_5",
         feature = "v26_1",
         feature = "v26_2",
-        feature = "v26_3"
+        feature = "v26_3",
+        feature = "v26_4"
     )),
     allow(dead_code)
 )]
@@ -45,7 +46,8 @@
         feature = "v1_16_5",
         feature = "v26_1",
         feature = "v26_2",
-        feature = "v26_3"
+        feature = "v26_3",
+        feature = "v26_4"
     )),
     allow(unused_imports, unused_variables)
 )]
@@ -57,9 +59,19 @@ mod drawn;
 mod entity;
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 mod hanging;
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 mod modern_boxes;
-#[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
 mod modern_state;
 mod store;
 #[cfg(feature = "v1_12")]
@@ -84,6 +96,11 @@ mod modern_775 {
     pub(crate) const SCALE_ATTRIBUTE_ID: i32 = 25;
     /// 26.3's movement model (see `modern_777`): off.
     pub(crate) const PATHS: bool = false;
+    /// 26.4's movement model (see `modern_778`): off.
+    pub(crate) const WEIGHTS: bool = false;
+    /// `add_entity_motion` (26.4): no such packet; `entity_velocity`'s id, whose match arm
+    /// comes first.
+    pub(crate) const ADD_ENTITY_MOTION: i32 = proto::play::clientbound::id::ENTITY_VELOCITY;
 
     /// A slot with 26.1's component codec.
     #[inline]
@@ -115,6 +132,11 @@ mod modern_776 {
     pub(crate) const SCALE_ATTRIBUTE_ID: i32 = 30;
     /// 26.3's movement model (see `modern_777`): off.
     pub(crate) const PATHS: bool = false;
+    /// 26.4's movement model (see `modern_778`): off.
+    pub(crate) const WEIGHTS: bool = false;
+    /// `add_entity_motion` (26.4): no such packet; `entity_velocity`'s id, whose match arm
+    /// comes first.
+    pub(crate) const ADD_ENTITY_MOTION: i32 = proto::play::clientbound::id::ENTITY_VELOCITY;
 
     /// A slot with 26.2's component codec.
     #[inline]
@@ -151,6 +173,11 @@ mod modern_777 {
     /// 26.3's movement model: `VecDelta` / `PositionPath` packets, `SteppedInterpolationHandler`
     /// for living entities, `LinearInterpolationHandler` for the rest, `dye_color` metadata.
     pub(crate) const PATHS: bool = true;
+    /// 26.4's movement model (see `modern_778`): off.
+    pub(crate) const WEIGHTS: bool = false;
+    /// `add_entity_motion` (26.4): no such packet; `entity_velocity`'s id, whose match arm
+    /// comes first.
+    pub(crate) const ADD_ENTITY_MOTION: i32 = proto::play::clientbound::id::ENTITY_VELOCITY;
 
     /// A slot with 26.3's component codec.
     #[inline]
@@ -167,6 +194,48 @@ mod modern_777 {
 #[cfg(feature = "v26_3")]
 #[doc(inline)]
 pub use modern_777::tracker as v26_3;
+
+/// The same tracker source for protocol 778 (26.4): 26.3's movement model plus 26.4's
+/// ([`WEIGHTS`](modern_778::WEIGHTS)): stepped paths carry `start_immediately` (which cancels
+/// the interpolation in progress), position syncs carry the head rotation, the stepped
+/// interpolation spreads each tick over the queued steps by weight, and `add_entity_motion`
+/// adds to an entity's motion. New entity types: frostbite, ice ball.
+#[cfg(feature = "v26_4")]
+#[path = "."]
+mod modern_778 {
+    pub(crate) use ghast_data::v26_4 as data;
+    use ghast_protocol::types::slot::v775::ItemStack;
+    pub(crate) use ghast_protocol::v26_4 as proto;
+
+    /// The entity era this instance stamps.
+    pub(crate) const ERA: crate::entity::Era = crate::entity::Era::V26_4;
+    /// Registry id of `minecraft:scale` in 26.4.
+    pub(crate) const SCALE_ATTRIBUTE_ID: i32 = 30;
+    /// 26.3's movement model: on (see `modern_777`).
+    pub(crate) const PATHS: bool = true;
+    /// 26.4's movement model: `PositionPath.Stepped.startImmediately`, the position sync's
+    /// `yHeadRot` (`lerpHeadTo`), the weighted `SteppedInterpolationHandler` (each step weighs
+    /// its tick count, a linear one the type's update interval; `remainingTicks` restarts at
+    /// the handler's steps on every packet), and `add_entity_motion`.
+    pub(crate) const WEIGHTS: bool = true;
+    /// `add_entity_motion` (`ClientPacketListener.handleAddEntityMotion`).
+    pub(crate) const ADD_ENTITY_MOTION: i32 = proto::play::clientbound::id::ADD_ENTITY_MOTION;
+
+    /// A slot with 26.4's component codec.
+    #[inline]
+    pub(crate) fn read_stack(
+        r: &mut ghast_protocol::Reader<'_>,
+    ) -> crate::common::R<Option<ItemStack>> {
+        ItemStack::read_778(r)
+    }
+
+    #[allow(clippy::duplicate_mod)]
+    #[path = "v26_1/mod.rs"]
+    pub mod tracker;
+}
+#[cfg(feature = "v26_4")]
+#[doc(inline)]
+pub use modern_778::tracker as v26_4;
 
 pub use entity::{
     EQUIPMENT_SLOTS, Effect, Entity, EntityClass, EntityType, Item, MetaValue, Metadata,

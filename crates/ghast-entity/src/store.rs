@@ -464,15 +464,30 @@ pub struct Entities {
     /// Scratch for the entities that changed sections in a tick.
     pub(crate) order_scratch: Vec<(u32, i32, [i32; 3])>,
     /// 26.3: the stepped interpolations of living entities, by id (empty for other versions).
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) stepped: Fast<i32, crate::modern_state::Stepped>,
     /// 26.3: the sleeping positions of living entities, by id (only kept until the entity's
     /// first tick checks its bed; empty for other versions).
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) sleeping: Fast<i32, [i32; 3]>,
     /// The client copies' own motion of the [`Config::motion_types`] entities, by id (only
     /// non-zero ones are kept).
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) motions: Fast<i32, [f64; 3]>,
 }
 
@@ -578,7 +593,12 @@ impl Entities {
         if !self.config.motion_types.contains(&t) {
             return None;
         }
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if let Some(v) = self.motions.get(&id) {
             return Some(*v);
         }
@@ -588,7 +608,12 @@ impl Entities {
     /// The local player pushed entity `id`: `delta` (x, z) is added to its client motion, for
     /// a [`Config::motion_types`] entity (others: nothing).
     pub(crate) fn push_motion(&mut self, id: i32, delta: [f64; 2]) {
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if self.client_motion(id).is_some() {
             let v = self.motions.entry(id).or_insert([0.0; 3]);
             let n = [v[0] + delta[0], v[1], v[2] + delta[1]];
@@ -599,12 +624,22 @@ impl Entities {
                 e.m.set_flag(crate::modern_state::st::SETTLED, false);
             }
         }
-        #[cfg(not(any(feature = "v26_1", feature = "v26_2", feature = "v26_3")))]
+        #[cfg(not(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        )))]
         let _ = (id, delta);
     }
 
     /// Sets the client motion of a [`Config::motion_types`] entity (`setDeltaMovement`).
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) fn set_motion(&mut self, id: i32, ty: EntityType, v: [f64; 3]) {
         let EntityType::Registry(t) = ty else {
             return;
@@ -758,7 +793,12 @@ impl Entities {
         }
         let me = self.self_id.and_then(|id| self.map.remove(&id));
         self.map.clear();
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         {
             self.stepped.clear();
             shrink_map(&mut self.stepped);
@@ -852,6 +892,8 @@ impl Entities {
             Era::V26_2 => crate::v26_2::vanilla_size(e),
             #[cfg(feature = "v26_3")]
             Era::V26_3 => crate::v26_3::vanilla_size(e),
+            #[cfg(feature = "v26_4")]
+            Era::V26_4 => crate::v26_4::vanilla_size(e),
             #[allow(unreachable_patterns)]
             _ => None,
         };
@@ -1092,15 +1134,30 @@ impl Entities {
         if self.map.contains_key(&id) {
             self.unlink(id);
         }
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if !self.stepped.is_empty() {
             self.stepped.remove(&id);
         }
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if !self.sleeping.is_empty() {
             self.sleeping.remove(&id);
         }
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if !self.motions.is_empty() {
             self.motions.remove(&id);
         }
@@ -1117,15 +1174,30 @@ impl Entities {
             return false;
         }
         self.unlink(id);
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if !self.stepped.is_empty() {
             self.stepped.remove(&id);
         }
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if !self.sleeping.is_empty() {
             self.sleeping.remove(&id);
         }
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if !self.motions.is_empty() {
             self.motions.remove(&id);
         }
@@ -1337,9 +1409,19 @@ mod tests {
         // 0.3.0 – 0.4.3: 232 bytes. Riding, leash and effects sit behind one pointer, the
         // metadata is an exact-size block (pointer + length); the 26.x state is boxed.
         // 0.4.8: + 8 bytes, the pointer to the client view's drawn state and clocks.
-        let modern = cfg!(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"));
+        let modern = cfg!(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ));
         assert!(n <= if modern { 176 } else { 168 }, "{n}");
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         {
             let b = std::mem::size_of::<crate::modern_state::State>();
             eprintln!("size_of::<modern_state::State>() = {b} (heap, 26.x entities only)");

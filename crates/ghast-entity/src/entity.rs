@@ -126,7 +126,12 @@ pub enum MetaValue {
     /// 26.1 optional text component (raw network NBT).
     OptComponent(Option<Bytes>),
     /// 26.1 item stack (`None` = empty; component patch copied out of the packet).
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     Stack(Option<ghast_protocol::types::slot::v775::ItemStack>),
     /// 26.1 registry or enum value: `(serializer id, value)` (cat / cow / wolf / frog / pig /
     /// chicken / zombie nautilus variants and sound variants, sniffer / armadillo / copper golem
@@ -322,6 +327,8 @@ pub(crate) enum Era {
     V26_2,
     /// 26.3 (the same modern state, with 26.3's ids, sizes and movement model).
     V26_3,
+    /// 26.4 (the same modern state, with 26.4's ids, sizes and movement model).
+    V26_4,
 }
 
 /// 1.16 registry ids used by [`Entity::class`].
@@ -371,7 +378,12 @@ pub struct Entity {
     pub(crate) client: Option<Box<crate::drawn::Client>>,
     /// 26.1 client state (codec base, interpolation, size keys), boxed: one pointer for the
     /// other versions.
-    #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
     pub(crate) m: crate::modern_state::Ext,
 }
 
@@ -398,7 +410,12 @@ impl Entity {
             client: None,
             vehicle_id: 0,
             bits: 0,
-            #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+            #[cfg(any(
+                feature = "v26_1",
+                feature = "v26_2",
+                feature = "v26_3",
+                feature = "v26_4"
+            ))]
             m: crate::modern_state::Ext::default(),
         }
     }
@@ -532,7 +549,12 @@ impl Entity {
                 + l.passengers.capacity() * 4
                 + l.effects.capacity() * std::mem::size_of::<Effect>();
         }
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if self.m.0.is_some() {
             n += std::mem::size_of::<crate::modern_state::State>();
         }
@@ -581,6 +603,8 @@ impl Entity {
             Era::V26_2 => return crate::v26_2::alive(self),
             #[cfg(feature = "v26_3")]
             Era::V26_3 => return crate::v26_3::alive(self),
+            #[cfg(feature = "v26_4")]
+            Era::V26_4 => return crate::v26_4::alive(self),
             #[cfg(feature = "v1_8")]
             Era::V1_8 => crate::v1_8::health(self),
             #[cfg(feature = "v1_12")]
@@ -610,6 +634,10 @@ impl Entity {
         if self.era == Era::V26_3 {
             return crate::v26_3::class(self);
         }
+        #[cfg(feature = "v26_4")]
+        if self.era == Era::V26_4 {
+            return crate::v26_4::class(self);
+        }
         match self.ty {
             EntityType::Player => EntityClass::Player,
             EntityType::LegacyObject(2) | EntityType::Registry(ITEM_1_16) => EntityClass::Item,
@@ -627,7 +655,7 @@ impl Entity {
     /// whose stacks carry data components: see `v26_1::item_stack` / `v26_1::item_count`.
     #[must_use]
     pub fn item(&self) -> Option<&Item> {
-        if matches!(self.era, Era::V26 | Era::V26_2 | Era::V26_3) {
+        if matches!(self.era, Era::V26 | Era::V26_2 | Era::V26_3 | Era::V26_4) {
             return None;
         }
         let index = match self.ty {
@@ -670,6 +698,11 @@ impl Entity {
             Era::V26_3 => {
                 let _ = vs;
                 crate::v26_3::dimensions(self)
+            }
+            #[cfg(feature = "v26_4")]
+            Era::V26_4 => {
+                let _ = vs;
+                crate::v26_4::dimensions(self)
             }
             // A tracker only stamps eras of versions compiled in.
             #[allow(unreachable_patterns)]
@@ -797,7 +830,12 @@ impl Entity {
     /// entities and wind charges (`crate::modern_boxes`, at the entity's own position).
     #[inline]
     fn hanging_box(&self, p: [f64; 3]) -> Option<[f64; 6]> {
-        #[cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
         if let Some(k) = crate::modern_boxes::kind(self.m.td) {
             return crate::modern_boxes::bounding_box(self, k);
         }

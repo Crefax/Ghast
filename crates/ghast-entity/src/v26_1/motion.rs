@@ -9,10 +9,20 @@ pub(super) fn chunk_key(x: i32, z: i32) -> u64 {
 }
 
 /// `Mth.floor(double)`: `(int) v`, minus one when that is above `v` (no libm `floor` call).
+/// Below `i32::MIN` the Java `int` subtraction wraps before 26.4; 26.4's `(int) Math.floor(v)`
+/// saturates.
 #[inline]
 pub(super) fn mth_floor(v: f64) -> i32 {
     let i = v as i32;
-    if v < f64::from(i) { i - 1 } else { i }
+    if v < f64::from(i) {
+        if WEIGHTS {
+            i.saturating_sub(1)
+        } else {
+            i.wrapping_sub(1)
+        }
+    } else {
+        i
+    }
 }
 
 /// `Mth.floor` of a coordinate, then the chunk.
@@ -120,6 +130,7 @@ pub(super) fn snap_to(e: &mut Entity, p: [f64; 3], y: f32, x: f32) {
 pub(super) fn special_set_pos(e: &mut Entity, old: Option<[f64; 3]>) {
     if let Some(k) = crate::modern_boxes::kind(e.m.td)
         && let Some(b) = crate::modern_boxes::set_pos(e, k, old)
+        && FRAME_CODEC_SYNC
     {
         set_base(e, b);
     }
@@ -133,7 +144,9 @@ pub(super) fn special_snapped(e: &mut Entity, rot: (f32, f32)) {
         if k == crate::modern_boxes::Kind::Painting {
             (e.yaw, e.pitch) = rot;
         }
-        if let Some(b) = crate::modern_boxes::set_pos(e, k, None) {
+        if let Some(b) = crate::modern_boxes::set_pos(e, k, None)
+            && FRAME_CODEC_SYNC
+        {
             set_base(e, b);
         }
     }
@@ -172,18 +185,21 @@ pub(super) fn stepped_type(td: Option<&EntityTypeData>) -> bool {
 }
 
 /// `Entity.moveOrInterpolateTo(position?, yRot?, xRot?)`. `path`: the steps of a 26.3 stepped
-/// position path ending at `p` (empty: a linear one).
+/// position path ending at `p` (empty: a linear one) and its 26.4 `startImmediately` flag.
 #[inline]
 pub(super) fn move_or_interpolate(
     e: &mut Entity,
     table: &mut SteppedTable,
     p: Option<[f64; 3]>,
-    path: &[PathStep],
+    path: (&[PathStep], bool),
     y: Option<f32>,
     x: Option<f32>,
 ) {
     if stepped_type(e.m.td) {
-        return stepped_interpolate_to(e, table, p, path, y, x);
+        if WEIGHTS {
+            return weighted_interpolate_to(e, table, p, path, y, x);
+        }
+        return stepped_interpolate_to(e, table, p, path.0, y, x);
     }
     let _ = (table, path);
     // One borrow of the boxed state for the whole update.
@@ -268,8 +284,11 @@ fn stepped_interpolate_to(
         q.current = 1.0;
     }
     let mut add = |pos: [f64; 3], rot: [f32; 2], ticks: i32| {
-        q.queue
-            .push_back(crate::modern_state::Step { pos, rot, ticks });
+        q.queue.push_back(crate::modern_state::Step {
+            pos,
+            rot,
+            weight: ticks as f32,
+        });
         q.remaining += ticks as f32;
     };
     let same_end = (0..3).all(|i| same_f64(m.target[i], end[i]));
@@ -319,49 +338,13 @@ fn stepped_tick(
         return;
     }
     let n = e.m.td.and_then(|t| t.interpolation).unwrap_or(1);
-    // adjustInterpolationTargetFromDeltas.
-    let d = [
-        e.pos[0] - e.m.prev[0],
-        e.pos[1] - e.m.prev[1],
-        e.pos[2] - e.m.prev[2],
-    ];
-    if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > f64::from(1.0e-5_f32) {
-        let t = e.m.target;
-        let moved = [t[0] + d[0], t[1] + d[1], t[2] + d[2]];
-        let bb = dimensions(e).map(|dm| {
-            let b = dm.bounding_box(moved[0], moved[1], moved[2]);
-            [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z]
-        });
-        if bb.is_none_or(|bb| no_collision(&*e, bb)) {
-            let add = |p: &mut [f64; 3]| {
-                for i in 0..3 {
-                    p[i] += d[i];
-                }
-            };
-            add(&mut e.m.target);
-            for s in &mut q.queue {
-                add(&mut s.pos);
-            }
-            add(&mut q.last);
-        }
-    }
-    let dy = e.yaw - e.m.prev_rot[1];
-    let dx = e.pitch - e.m.prev_rot[0];
-    let turn = |r: &mut [f32; 2]| {
-        r[0] += dy;
-        r[1] += dx;
-    };
-    turn(&mut e.m.target_rot);
-    for s in &mut q.queue {
-        turn(&mut s.rot);
-    }
-    turn(&mut q.last_rot);
+    adjust_from_deltas(e, q, no_collision);
     // doInterpolate: getNewPositionAndRotation.
     let (pos, rot) = loop {
         let Some(s) = q.queue.front().copied() else {
             break (e.m.target, e.m.target_rot);
         };
-        let offset = s.ticks as f32;
+        let offset = s.weight;
         if q.current < offset {
             let a = q.current / offset;
             let lerp = |from: f64, to: f64| from + f64::from(a) * (to - from);
@@ -404,11 +387,220 @@ fn stepped_tick(
     e.m.set_flag(st::HAS_PREV, true);
 }
 
+/// `AbstractInterpolationHandler.adjustInterpolationTargetFromDeltas` of a stepped handler:
+/// a move or turn of the entity since the last interpolation step (a push, a vehicle) shifts
+/// the target, every queued step and the current step's start alike (the move only when the
+/// entity's box fits at the shifted target).
+fn adjust_from_deltas(
+    e: &mut Entity,
+    q: &mut crate::modern_state::Stepped,
+    no_collision: &mut impl FnMut(&Entity, [f64; 6]) -> bool,
+) {
+    let d = [
+        e.pos[0] - e.m.prev[0],
+        e.pos[1] - e.m.prev[1],
+        e.pos[2] - e.m.prev[2],
+    ];
+    if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > f64::from(1.0e-5_f32) {
+        let t = e.m.target;
+        let moved = [t[0] + d[0], t[1] + d[1], t[2] + d[2]];
+        let bb = dimensions(e).map(|dm| {
+            let b = dm.bounding_box(moved[0], moved[1], moved[2]);
+            [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z]
+        });
+        if bb.is_none_or(|bb| no_collision(&*e, bb)) {
+            let add = |p: &mut [f64; 3]| {
+                for i in 0..3 {
+                    p[i] += d[i];
+                }
+            };
+            add(&mut e.m.target);
+            for s in &mut q.queue {
+                add(&mut s.pos);
+            }
+            add(&mut q.last);
+        }
+    }
+    let dy = e.yaw - e.m.prev_rot[1];
+    let dx = e.pitch - e.m.prev_rot[0];
+    let turn = |r: &mut [f32; 2]| {
+        r[0] += dy;
+        r[1] += dx;
+    };
+    turn(&mut e.m.target_rot);
+    for s in &mut q.queue {
+        turn(&mut s.rot);
+    }
+    turn(&mut q.last_rot);
+}
+
+/// The update interval of a player (`EntityType.PLAYER`'s `updateInterval(2)`): the weight of a
+/// linear step of a 26.4 player, whose handler interpolates over 3 steps
+/// (`Player.createInterpolationHandler`: `SteppedInterpolationHandler.create(this, 3)`). Every
+/// other living type's handler takes its update interval for both.
+const PLAYER_UPDATE_INTERVAL: u8 = 2;
+
+/// 26.4 `AbstractInterpolationHandler.interpolateTo` with `SteppedInterpolationHandler`'s
+/// `startInterpolating`: a stepped path with `startImmediately` cancels the interpolation in
+/// progress; the path's steps join the queue, each weighing its tick count (a linear path or an
+/// unchanged end: one step weighing the type's update interval; a turn is spread over a stepped
+/// path by its tick counts); `remainingTicks` restarts at the handler's steps. Out of line:
+/// only 26.4 living entities get here.
+#[inline(never)]
+fn weighted_interpolate_to(
+    e: &mut Entity,
+    table: &mut SteppedTable,
+    p: Option<[f64; 3]>,
+    (path, now): (&[PathStep], bool),
+    y: Option<f32>,
+    x: Option<f32>,
+) {
+    let n = e.m.td.and_then(|t| t.interpolation).unwrap_or(0);
+    let weight = f32::from(if e.is_player() {
+        PLAYER_UPDATE_INTERVAL
+    } else {
+        n
+    });
+    let m = &mut *e.m;
+    let active = m.steps > 0;
+    let end = p.unwrap_or(if active { m.target } else { e.pos });
+    let y = y.unwrap_or(if active { m.target_rot[0] } else { e.yaw });
+    let x = x.unwrap_or(if active { m.target_rot[1] } else { e.pitch });
+    if active
+        && same_rot(m.target_rot[0], y)
+        && same_rot(m.target_rot[1], x)
+        && (0..3).all(|i| same_f64(m.target[i], end[i]))
+    {
+        return;
+    }
+    let q = table.entry(e.id).or_default();
+    if now {
+        // cancel.
+        q.queue.clear();
+        q.remaining = 0.0;
+        q.total = 0.0;
+    }
+    if q.remaining <= 0.0 {
+        // setStartingPoint (`hasActiveInterpolation`: `remainingTicks > 0`).
+        q.last = e.pos;
+        q.last_rot = [e.yaw, e.pitch];
+    }
+    let mut add = |pos: [f64; 3], rot: [f32; 2], weight: f32| {
+        q.queue
+            .push_back(crate::modern_state::Step { pos, rot, weight });
+        q.total += weight;
+    };
+    let same_end = (0..3).all(|i| same_f64(m.target[i], end[i]));
+    if same_end || path.is_empty() {
+        add(end, [y, x], weight);
+    } else if m.target_rot[0] == y && m.target_rot[1] == x {
+        for &(pos, ticks) in path {
+            add(pos, [y, x], ticks as f32);
+        }
+    } else {
+        let total = path.iter().fold(0i32, |t, s| t.wrapping_add(s.1));
+        let mut offset = 0i32;
+        let from = m.target_rot;
+        for &(pos, ticks) in path {
+            offset = offset.wrapping_add(ticks);
+            let a = offset as f32 / total as f32;
+            let ry = rot_lerp_f32(a, from[0], y);
+            let rx = from[1] + a * (x - from[1]);
+            add(pos, [ry, rx], ticks as f32);
+        }
+    }
+    m.target = end;
+    m.target_rot = [y, x];
+    q.remaining = f32::from(n);
+    m.steps = u8::from(q.remaining > 0.0);
+    // setLastPositionAndRotation.
+    m.prev = e.pos;
+    m.prev_rot = [e.pitch, e.yaw];
+    m.set_flag(st::HAS_PREV, true);
+}
+
+/// One 26.4 `SteppedInterpolationHandler` tick (`AbstractInterpolationHandler.interpolate`):
+/// without ticks left the entry goes (`cancel`); otherwise the queue follows moves made since
+/// the last step, then `advance(1)` moves the current point by `totalWeight / remainingTicks`
+/// worth of weight along the queue (whole steps it passes are dropped; a step it stops in
+/// keeps the rest of its weight) and the entity takes that point. A queue that runs out resets
+/// the handler.
+#[inline(never)]
+fn weighted_tick(
+    e: &mut Entity,
+    table: &mut SteppedTable,
+    no_collision: &mut impl FnMut(&Entity, [f64; 6]) -> bool,
+) {
+    let Some(q) = table.get_mut(&e.id) else {
+        return;
+    };
+    if q.remaining <= 0.0 {
+        table.remove(&e.id);
+        e.m.steps = 0;
+        return;
+    }
+    adjust_from_deltas(e, q, no_collision);
+    // advance(getRelativeTickSpeed() = 1 at 20 ticks per second).
+    let ticks = 1.0_f32;
+    let mut by = ticks * q.total / q.remaining;
+    q.total -= by;
+    q.remaining -= ticks;
+    let mut inside = false;
+    while let Some(s) = q.queue.front_mut() {
+        let w = s.weight;
+        if by < w {
+            let a = by / w;
+            if a > 0.0 {
+                let a64 = f64::from(a);
+                for i in 0..3 {
+                    q.last[i] += a64 * (s.pos[i] - q.last[i]);
+                }
+                q.last_rot = [
+                    rot_lerp_f32(a, q.last_rot[0], s.rot[0]),
+                    q.last_rot[1] + a * (s.rot[1] - q.last_rot[1]),
+                ];
+            }
+            s.weight -= by;
+            inside = true;
+            break;
+        }
+        by -= w;
+        q.last = s.pos;
+        q.last_rot = s.rot;
+        q.queue.pop_front();
+    }
+    if !inside {
+        // reset.
+        q.queue.clear();
+        q.remaining = 0.0;
+        q.total = 0.0;
+    }
+    // doInterpolate: setPos / setRot of the current point.
+    e.pos = q.last;
+    set_yrot(e, q.last_rot[0] % 360.0);
+    set_xrot(e, q.last_rot[1] % 360.0);
+    e.m.steps = u8::from(q.remaining > 0.0);
+    e.m.prev = e.pos;
+    e.m.prev_rot = [e.pitch, e.yaw];
+    e.m.set_flag(st::HAS_PREV, true);
+}
+
 /// `EntityAttachments.transformPoint`: `point.yRot(-yRot * DEG_TO_RAD)` with the `Mth` table.
 fn turn(p: [f64; 3], yaw: f32) -> [f64; 3] {
     let a = f64::from(-yaw * (std::f64::consts::PI / 180.0) as f32);
-    let c = f64::from(crate::modern_boxes::mth_cos(a));
-    let s = f64::from(crate::modern_boxes::mth_sin(a));
+    // 26.4 rounds the table index (`Mth.sin` / `Mth.cos`).
+    let (c, s) = if WEIGHTS {
+        (
+            crate::modern_boxes::mth_cos_264(a),
+            crate::modern_boxes::mth_sin_264(a),
+        )
+    } else {
+        (
+            crate::modern_boxes::mth_cos(a),
+            crate::modern_boxes::mth_sin(a),
+        )
+    };
+    let (c, s) = (f64::from(c), f64::from(s));
     [p[0] * c + p[2] * s, p[1], p[2] * c - p[0] * s]
 }
 
@@ -520,7 +712,11 @@ pub(super) fn tick_entity(
     // 26.3 living entities: an entry outlives its queue by one tick (vanilla's `cancel`).
     let queued = super::PATHS && !table.is_empty() && table.contains_key(&e.id);
     if queued {
-        stepped_tick(e, table, no_collision);
+        if WEIGHTS {
+            weighted_tick(e, table, no_collision);
+        } else {
+            stepped_tick(e, table, no_collision);
+        }
     } else if e.m.steps > 0 {
         step(e, no_collision);
     }

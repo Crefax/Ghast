@@ -176,7 +176,12 @@ fn relative(p: [f64; 3], d: usize, len: f64) -> [f64; 3] {
 /// `Mth.floor(double)`.
 fn floor(v: f64) -> i32 {
     let i = v as i32;
-    if v < f64::from(i) { i - 1 } else { i }
+    // Java's int subtraction wraps below i32::MIN (no panic on a far-off server position).
+    if v < f64::from(i) {
+        i.wrapping_sub(1)
+    } else {
+        i
+    }
 }
 
 /// `Mth.sin(double)` (26.x: the 65536-entry table, indexed through a `long`). One entry is
@@ -190,6 +195,32 @@ pub(crate) fn mth_sin(v: f64) -> f32 {
 pub(crate) fn mth_cos(v: f64) -> f32 {
     let i = (v * 10_430.378_350_470_453 + 16_384.0) as i64 & 0xFFFF;
     (i as f64 * std::f64::consts::PI * 2.0 / 65536.0).sin() as f32
+}
+
+/// One entry of 26.4's `Mth.SIN` table: `(float) Math.sin(i / 10430.378350470453)`, with the
+/// quarter turns forced to 0, 1, 0, -1.
+fn sin_entry_264(i: i64) -> f32 {
+    match i {
+        0 | 32_768 => 0.0,
+        16_384 => 1.0,
+        49_152 => -1.0,
+        _ => (i as f64 / 10_430.378_350_470_453).sin() as f32,
+    }
+}
+
+/// 26.4 `Mth.sin(double)`: the index is rounded (`+ 0.5`) and taken from `|v|`; odd.
+pub(crate) fn mth_sin_264(v: f64) -> f32 {
+    if v >= 0.0 {
+        sin_entry_264((v * 10_430.378_350_470_453 + 0.5) as i64 & 0xFFFF)
+    } else {
+        -sin_entry_264((-v * 10_430.378_350_470_453 + 0.5) as i64 & 0xFFFF)
+    }
+}
+
+/// 26.4 `Mth.cos(double)`: rounded index of `|v|` a quarter turn on; even.
+pub(crate) fn mth_cos_264(v: f64) -> f32 {
+    let a = if v >= 0.0 { v } else { -v };
+    sin_entry_264((a * 10_430.378_350_470_453 + 16_384.0 + 0.5) as i64 & 0xFFFF)
 }
 
 /// The box of a hanging entity on its block (`HangingEntity.calculateBoundingBox`).
@@ -253,7 +284,13 @@ pub(crate) fn shulker_box(e: &Entity, peek: f32) -> [f64; 6] {
     let [x, y, z] = e.pos;
     let m = &*e.m;
     let size = m.target[0] as f32;
-    let phys = 0.5_f32 - mth_sin(f64::from((0.5_f32 + peek) * std::f32::consts::PI)) * 0.5;
+    let a = f64::from((0.5_f32 + peek) * std::f32::consts::PI);
+    let sin = if e.era == crate::entity::Era::V26_4 {
+        mth_sin_264(a)
+    } else {
+        mth_sin(a)
+    };
+    let phys = 0.5_f32 - sin * 0.5;
     let d = STEP[opposite(m.slime_size as usize % 6)];
     let s = f64::from(size);
     // getProgressDeltaAabb(size, direction, -1, phys, position).
@@ -547,7 +584,14 @@ pub(crate) fn shulker_tick(e: &mut Entity) -> bool {
     if current == target {
         return false;
     }
-    let next = if current > target {
+    let next = if e.era == crate::entity::Era::V26_4 {
+        // 26.4: Mth.approach(current, target, 0.05) with `Math.clamp`.
+        if current < target {
+            java_clamp(current + 0.05, current, target)
+        } else {
+            java_clamp(current - 0.05, target, current)
+        }
+    } else if current > target {
         clamp_f(current - 0.05, target, 1.0)
     } else {
         clamp_f(current + 0.05, 0.0, target)
@@ -565,6 +609,35 @@ pub(crate) fn shulker_opening(e: &Entity) -> (u8, f32, f32) {
         e.m.target[1] as f32,
         f32::from_bits(e.m.item_count as u32),
     )
+}
+
+/// `Math.clamp(float, float, float)`: `Math.min(max, Math.max(value, min))` (NaN stays NaN;
+/// `-0.0` below `0.0`).
+fn java_clamp(v: f32, lo: f32, hi: f32) -> f32 {
+    let jmax = |a: f32, b: f32| {
+        if a.is_nan() {
+            a
+        } else if a == b {
+            // Equal (incl. -0.0 vs 0.0): the positive one.
+            if a.is_sign_negative() { b } else { a }
+        } else if a > b {
+            a
+        } else {
+            b
+        }
+    };
+    let jmin = |a: f32, b: f32| {
+        if a.is_nan() {
+            a
+        } else if a == b {
+            if a.is_sign_negative() { a } else { b }
+        } else if a < b {
+            a
+        } else {
+            b
+        }
+    };
+    jmin(hi, jmax(v, lo))
 }
 
 /// `Mth.clamp(float, float, float)`: `value < min ? min : Math.min(value, max)`.

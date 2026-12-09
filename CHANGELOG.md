@@ -37,6 +37,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   26.4 server: 9,226 block and 4,024 biome positions confirmed by the live server.
 - The biome climate table has 26.4's `ice_caves`; `tests/golden/26.4/biome_climate.jsonl.gz`
   replays.
+- `ghast_entity::v26_4` (feature `v26_4`, not default yet): the modern tracker on 26.4 —
+  frostbite and ice ball, the weighted stepped interpolation, `startImmediately`, the position
+  sync's head rotation, `add_entity_motion`, 26.4's rounded `Mth.sin` / `Mth.cos` for shulker
+  boxes and seats, armor stand spawn rotation, item frame codec base. The 26.4 entity tracking
+  and entity box goldens replay at 0 diffs. Fixed on every modern tracker: an empty item entity
+  riding a vehicle is discarded in its ride tick, a cube mob's baby flag refreshes its
+  dimensions, and `Mth.floor` of a position below `i32::MIN` no longer panics in debug builds.
 - The oracle runs Minecraft 26.4 (`MC=26.4 oracle/run.sh`), and `tests/golden/26.4/` holds the
   full 26.3 set made on the 26.4 jar, the X25519 login vectors, and new 26.4 cases: brittle ice,
   ice bricks, icicles and ice crystals, the Freezing effect, mixed water and lava currents, the

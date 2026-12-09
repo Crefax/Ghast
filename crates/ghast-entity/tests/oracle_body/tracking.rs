@@ -161,10 +161,13 @@ fn check(t: &Tracker, tick: &Value, label: &str) -> usize {
             && d.split(':').nth(1) == Some(&e.id().to_string())
         {
             eprintln!(
-                "{l}: ours yaw {} head {} body {} pass {:?} | {:?}",
+                "{l}: ours pos {:?} yaw {} head {} body {} scale {} box {:?} pass {:?} | {:?}",
+                e.position(),
                 e.yaw(),
                 e.head_yaw(),
                 ver::body_yaw(e),
+                ver::scale(e),
+                e.bounding_box(),
                 e.passengers(),
                 w.get("body").map(|b| f32::from_bits(h32(b)))
             );

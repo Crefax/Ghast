@@ -1,7 +1,7 @@
 # ghast-entity
 
 Entity tracking for the ghast Minecraft Java Edition client library, 1.8.9 (protocol 47),
-1.12.2 (protocol 340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776) and 26.3 (protocol 777). It keeps what the vanilla client knows about every entity the server
+1.12.2 (protocol 340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776), 26.3 (protocol 777) and 26.4 (protocol 778, feature `v26_4`, not default yet). It keeps what the vanilla client knows about every entity the server
 announced, parsed by hand straight from the packet bodies.
 
 ```rust
@@ -19,8 +19,8 @@ for e in entities.within([0.5, 64.0, 0.5], 6.0) {
 ## API
 
 - `v1_8::Tracker`, `v1_12::Tracker`, `v1_16_5::Tracker`, `v26_1::Tracker`, `v26_2::Tracker`,
-  `v26_3::Tracker` (`v26_2` / `v26_3` are the `v26_1` source compiled over the 26.2 / 26.3
-  protocol and data modules: same API):
+  `v26_3::Tracker`, `v26_4::Tracker` (`v26_2` / `v26_3` / `v26_4` are the `v26_1` source
+  compiled over the 26.2 / 26.3 / 26.4 protocol and data modules: same API):
   - setup and packets: `new(Config)`, `apply(&RawPacket)` / `apply_body(id, &Bytes)` returning
     `Result<Applied, DecodeError>`;
   - packet filter: `wants(id)`, `packet_ids()`;
@@ -223,6 +223,18 @@ ticks) with metadata tracking on and off at 0 diffs; a 500 x 100-tick run
 moves and position syncs carry stepped position paths, and living entities interpolate in steps.
 `tests/v26_3.rs` holds the known-answer tests for the 26.3 deltas and runs the vanilla 26.3
 capture through the tracker.
+
+26.4 (2026-12-09): `tests/oracle_26_4.rs` replays `tests/golden/26.4/entity_tracking.jsonl.gz`
+and `entity_boxes.jsonl.gz` at 0 diffs. What 26.4 changed: the stepped interpolation spreads
+each tick over the queued steps by weight (a step weighs its tick count, a linear one the
+type's update interval; players interpolate over 3 steps), stepped paths carry
+`startImmediately` (it drops the queued steps), the position sync carries the head rotation,
+`add_entity_motion` adds to an entity's motion, `Mth.sin` / `Mth.cos` round their table index
+(shulker boxes, seats), armor stands snap head and body to yRot at spawn, item frames keep the
+spawn packet's position as their codec base, and shulkers open with `Mth.approach`. Two shared
+fixes came with it: an empty item entity riding a vehicle is discarded in its ride tick, and a
+cube mob's (never set) baby flag refreshes its dimensions like vanilla's `AgeableMob`.
+`tests/v26_4.rs` holds the known-answer tests and runs the vanilla 26.4 capture.
 
 Not modelled on 26.1: client-side physics of non-interpolated entities between packets (items,
 projectiles and experience orbs move on their own), the seats of vehicle types with their own

@@ -15,10 +15,18 @@ struct Keys {
     count: Option<i32>,
     stack: Option<Option<ItemStack>>,
     health: Option<f32>,
+    /// An entry that refreshes the dimensions without changing a size key (a cube mob's
+    /// `AgeableMob.DATA_BABY_ID`).
+    refresh: bool,
     /// The entries of the types with their own box (`NO_BOX`: hanging entities, shulkers,
     /// interactions).
     special: crate::modern_boxes::Keys,
 }
+
+/// `AgeableMob.DATA_BABY_ID` (26.2 on). Slimes and magma cubes are ageable mobs that are never
+/// babies (`canBeABaby` is false, so ghast-data lists no baby flag for them), yet the flag's
+/// `onSyncedDataUpdated` still runs `refreshDimensions`, which picks up a new scale at once.
+const AGEABLE_BABY: u8 = 16;
 
 /// Entity data indices the types with their own box read (`HangingEntity.DATA_DIRECTION`, then
 /// `ItemFrame.DATA_ITEM` / `Painting.DATA_PAINTING_VARIANT_ID`; `Interaction.DATA_WIDTH_ID` /
@@ -178,6 +186,12 @@ fn read_value(
             let b = r.read_bool()?;
             if td.baby_meta == Some(index) {
                 keys.baby = Some(b);
+            } else if index == AGEABLE_BABY
+                && td.baby_meta.is_none()
+                && td.size_meta == Some(AGEABLE_BABY + 2)
+            {
+                // A cube mob (size after the baby and age-lock flags).
+                keys.refresh = true;
             }
             MetaValue::Bool(b)
         }
@@ -311,6 +325,7 @@ pub(super) fn metadata(
         count: None,
         stack: None,
         health: None,
+        refresh: false,
         special: crate::modern_boxes::Keys::default(),
     };
     let mut scratch = std::mem::take(&mut s.scratch);
@@ -335,7 +350,8 @@ pub(super) fn metadata(
         let resize = keys.pose.is_some()
             || keys.baby.is_some()
             || keys.stand.is_some()
-            || keys.slime.is_some();
+            || keys.slime.is_some()
+            || keys.refresh;
         if let Some(p) = keys.pose {
             e.m.pose = p;
         }
@@ -363,6 +379,7 @@ pub(super) fn metadata(
         if (resize || keys.special.any())
             && let Some(k) = special(td)
             && let Some(b) = crate::modern_boxes::metadata(e, k, &keys.special, resize)
+            && FRAME_CODEC_SYNC
         {
             set_base(e, b);
         }

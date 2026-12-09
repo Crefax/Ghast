@@ -147,13 +147,14 @@ impl std::ops::DerefMut for Ext {
     }
 }
 
-/// One queued step of a 26.3 `SteppedInterpolationHandler`: where the entity is after
-/// `ticks` more ticks, and its rotation there `(yRot, xRot)`.
+/// One queued step of a 26.3 / 26.4 `SteppedInterpolationHandler`: where the entity is after
+/// the step and its rotation there `(yRot, xRot)`; `weight`: the step's tick count (26.3
+/// `tickOffset`, exact in an `f32`), or what is left of its weight (26.4).
 #[derive(Clone, Copy, Debug)]
 pub(crate) struct Step {
     pub(crate) pos: [f64; 3],
     pub(crate) rot: [f32; 2],
-    pub(crate) ticks: i32,
+    pub(crate) weight: f32,
 }
 
 /// The 26.3 stepped interpolation of a living entity (`SteppedInterpolationHandler`'s queue,
@@ -168,8 +169,11 @@ pub(crate) struct Stepped {
     /// `lastStepPosRot`.
     pub(crate) last: [f64; 3],
     pub(crate) last_rot: [f32; 2],
-    /// `currentStepTicks`, `remainingTicks`, `interpolationSpeed`.
+    /// `currentStepTicks`, `remainingTicks`, `interpolationSpeed` (26.3); 26.4 uses
+    /// `remaining` and [`Stepped::total`] (`last` is its `currentStepPosRot`).
     pub(crate) current: f32,
     pub(crate) remaining: f32,
     pub(crate) speed: f32,
+    /// 26.4 `totalWeight`: the weight still queued.
+    pub(crate) total: f32,
 }
