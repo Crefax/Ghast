@@ -150,6 +150,7 @@ public final class Main {
                 }
             }
             case "selftest" -> selftest();
+            case "selftest-rerun" -> selftestRerun(a.path("--golden", golden));
             case "compare" -> System.exit(Io.compare(Path.of(args[1]), Path.of(args[2])) ? 0 : 1);
             default -> {
                 if (!ExtCases.command(args[0], a, golden) && !Mounts.command(args[0], a, golden)
@@ -204,6 +205,7 @@ public final class Main {
                   entity-clicks [--per-type N] [--table FILE] [--out FILE]  right clicks on entities: the client's answer table + packet cases
                   entity-clicks-probe                  synched data outside the click table's dims that changes an answer
                   list | selftest | compare DIR_A DIR_B
+                  selftest-rerun --golden DIR          selftest's reverse-order reruns and replays of a golden set DIR
                 """.formatted(VERSION));
     }
 
@@ -264,8 +266,13 @@ public final class Main {
         Io.write(dir.resolve("items.jsonl.gz"), ItemDump::lines);
         Io.write(dir.resolve("item_attacks.jsonl.gz"), ItemAttackDump::lines);
         Io.write(dir.resolve("hashed_stacks.jsonl.gz"), HashDump::lines);
-        Io.write(dir.resolve("net_crypto.jsonl.gz"), NetCryptoDump::lines);
-        Io.write(dir.resolve("chat_signing.jsonl.gz"), ChatSigningDump::lines);
+        // The login and chat dumps live per version range (26.4 replaced the key exchange and the command tree).
+        if (Compat.ported("net-crypto")) {
+            Io.write(dir.resolve("net_crypto.jsonl.gz"), NetCryptoDump::lines);
+        }
+        if (Compat.ported("chat-signing")) {
+            Io.write(dir.resolve("chat_signing.jsonl.gz"), ChatSigningDump::lines);
+        }
         Io.write(dir.resolve("biome_climate.jsonl.gz"), BiomeClimateDump::lines);
         // Tools a version's shim has not ported yet are left out of its set (Compat.ported).
         if (Compat.ported("clicks")) {
@@ -360,6 +367,34 @@ public final class Main {
         writeGolden(a);
         writeGolden(b);
         boolean ok = Io.compare(a, b);
+        ok &= rerun(a, base);
+        Io.deleteTree(base);
+        if (!ok) {
+            System.out.println("[oracle] selftest FAILED: output is not deterministic");
+            System.exit(1);
+        }
+        System.out.println("[oracle] selftest passed");
+    }
+
+    /**
+     * The second half of {@code selftest} on its own ({@code selftest-rerun --golden DIR}, DIR written by
+     * {@code golden --out DIR}): the reverse-order reruns and the replays, for versions whose full selftest
+     * runs too long for one command (the first half is then two separate {@code golden} runs compared).
+     */
+    static void selftestRerun(Path golden) throws Exception {
+        Path base = Files.createTempDirectory("ghast-oracle-selftest");
+        boolean ok = rerun(golden, base);
+        Io.deleteTree(base);
+        if (!ok) {
+            System.out.println("[oracle] selftest-rerun FAILED: output is not deterministic");
+            System.exit(1);
+        }
+        System.out.println("[oracle] selftest-rerun passed");
+    }
+
+    /** Reverse-order reruns of the golden cases and replays of golden set {@code a} (replays written under {@code base}). */
+    private static boolean rerun(Path a, Path base) throws Exception {
+        boolean ok = true;
         List<Scenario> all = new ArrayList<>(Scenarios.all());
         all.addAll(Fuzz.cases(GOLDEN_FUZZ_SEED, GOLDEN_FUZZ_COUNT, GOLDEN_FUZZ_TICKS));
         for (int i = 0; i < GOLDEN_FUZZ_COUNT; i++) {
@@ -420,11 +455,6 @@ public final class Main {
             System.out.println((same ? "same " : "DIFF ") + "replay of " + f);
             ok &= same;
         }
-        Io.deleteTree(base);
-        if (!ok) {
-            System.out.println("[oracle] selftest FAILED: output is not deterministic");
-            System.exit(1);
-        }
-        System.out.println("[oracle] selftest passed");
+        return ok;
     }
 }

@@ -585,7 +585,7 @@ final class Pistons {
                     JsonObject m = e.getAsJsonObject();
                     JsonArray pos = m.getAsJsonArray("pos");
                     st.pistons.chunkMoving.add(new ChunkMoving(pos.get(0).getAsInt(), pos.get(1).getAsInt(), pos.get(2).getAsInt(),
-                            m.get("pushed").getAsInt(), m.get("facing").getAsInt(), m.get("progress").getAsFloat(),
+                            m.get("pushed").getAsInt(), m.get("facing").getAsInt(), ScenarioReader.f32(m.get("progress")),
                             m.get("extending").getAsBoolean(), m.get("source").getAsBoolean()));
                 }
             }

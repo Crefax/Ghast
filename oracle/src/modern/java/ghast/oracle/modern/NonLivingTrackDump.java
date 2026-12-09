@@ -416,7 +416,7 @@ final class NonLivingTrackDump {
         }
         if (r.chance(0.5)) {
             sendPacket(c, "entity_position_sync", ClientboundEntityPositionSyncPacket.STREAM_CODEC,
-                    Compat.positionSyncPacket(id, to, Vec3.ZERO, angle(r), 0, to.y == 64));
+                    Compat.positionSyncPacket(id, to, Vec3.ZERO, angle(r), 0, 0, to.y == 64));
         } else {
             PositionMoveRotation v = new PositionMoveRotation(to, Vec3.ZERO, angle(r), 0);
             sendPacket(c, "teleport_entity", ClientboundTeleportEntityPacket.STREAM_CODEC,
@@ -857,7 +857,8 @@ final class NonLivingTrackDump {
     private static void sync(Case c, Entity e) {
         Rng r = c.rng;
         sendPacket(c, "entity_position_sync", ClientboundEntityPositionSyncPacket.STREAM_CODEC,
-                Compat.positionSyncPacket(e.getId(), target(c, e), Vec3.ZERO, angle(r), angle(r), r.chance(0.3)));
+                // A non-living entity's head rotation is 0 (Entity.getYHeadRot), which a server sends since 26.4.
+                Compat.positionSyncPacket(e.getId(), target(c, e), Vec3.ZERO, angle(r), angle(r), 0.0F, r.chance(0.3)));
     }
 
     private static void teleport(Case c, Entity e) {

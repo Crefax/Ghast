@@ -61,8 +61,10 @@ sourceSets {
     setup
     common
     create(harnessSetName) {
+        // A comma-separated list: the shared tree first, then trees a range of versions shares
+        // (e.g. modern_pre_26_4: the dumps written against the API 26.4 removed).
         if (harnessShared != null) {
-            java.srcDir("src/${harnessShared}/java")
+            harnessShared.split(',').each { java.srcDir("src/${it.trim()}/java") }
         }
         compileClasspath += sourceSets.common.output + vanillaFiles
         runtimeClasspath += sourceSets.common.output + vanillaFiles

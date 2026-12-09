@@ -118,7 +118,7 @@ final class MountsWander {
 
     static EntityPacket sync(int id, Vec3 pos, Vec3 motion, float yaw, boolean ground) {
         return encoded("entity_position_sync", ClientboundEntityPositionSyncPacket.STREAM_CODEC,
-                Compat.positionSyncPacket(id, pos, motion, yaw, 0.0F, ground));
+                Compat.positionSyncPacket(id, pos, motion, yaw, 0.0F, yaw, ground));
     }
 
     static EntityPacket teleport(int id, Vec3 pos, Vec3 delta, float yaw, boolean ground) {

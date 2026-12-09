@@ -181,8 +181,8 @@ final class Compat {
      * {@code on_ground | steps << 1}, then per step varint ticks and three short deltas
      * ({@code VecDelta.write}); each {@code steps[i]} is {ticks, xa, ya, za}.
      */
-    static void writeSteppedMove(net.minecraft.network.FriendlyByteBuf b, int id, int[][] steps, boolean rot, byte yRot, byte xRot,
-            boolean ground) {
+    static void writeSteppedMove(net.minecraft.network.FriendlyByteBuf b, int id, int[][] steps, boolean startImmediately, boolean rot,
+            byte yRot, byte xRot, boolean ground) {
         b.writeVarInt(id);
         b.writeVarInt((ground ? 1 : 0) | steps.length << 1);
         for (int[] s : steps) {
@@ -199,7 +199,8 @@ final class Compat {
 
     /** 26.3 position sync whose path is stepped (absolute step positions, ticks since the previous step). */
     static net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket steppedPositionSyncPacket(int id,
-            java.util.List<net.minecraft.world.phys.Vec3> positions, int[] ticks, float yRot, float xRot, boolean onGround) {
+            java.util.List<net.minecraft.world.phys.Vec3> positions, int[] ticks, boolean startImmediately, float yRot, float xRot,
+            float yHeadRot, boolean onGround) {
         java.util.List<net.minecraft.world.entity.PositionStep> steps = new java.util.ArrayList<>(positions.size());
         for (int i = 0; i < positions.size(); i++) {
             steps.add(new net.minecraft.world.entity.PositionStep(positions.get(i), ticks[i]));
@@ -235,12 +236,70 @@ final class Compat {
         return count / 10;
     }
 
-    /** The explosion packet: 26.3 added the play-sound flag (a vanilla explosion sets it). */
-    static net.minecraft.network.protocol.game.ClientboundExplodePacket explodePacket(net.minecraft.world.phys.Vec3 center,
+    /**
+     * An explosion near the player: one explosion packet carrying the player's knockback (26.3 added
+     * the play-sound flag; a vanilla explosion sets it).
+     */
+    static void explode(ClientPacketListener listener, int playerId, net.minecraft.world.phys.Vec3 center,
             float radius, net.minecraft.world.phys.Vec3 knockback, net.minecraft.core.particles.ParticleOptions particle,
             net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound) {
-        return new net.minecraft.network.protocol.game.ClientboundExplodePacket(center, radius, 0,
-                java.util.Optional.of(knockback), particle, sound, net.minecraft.util.random.WeightedList.of(), true);
+        listener.handleExplosion(Harness.roundTrip(net.minecraft.network.protocol.game.ClientboundExplodePacket.STREAM_CODEC,
+                new net.minecraft.network.protocol.game.ClientboundExplodePacket(center, radius, 0,
+                        java.util.Optional.of(knockback), particle, sound, net.minecraft.util.random.WeightedList.of(), true)));
+    }
+
+    // ---- seams 26.4 reshaped (old shapes) ----
+
+    static net.minecraft.client.multiplayer.CommonListenerCookie cookie(LevelLoadTracker tracker,
+            com.mojang.authlib.GameProfile profile, net.minecraft.core.RegistryAccess.Frozen registries) {
+        return new net.minecraft.client.multiplayer.CommonListenerCookie(tracker, profile, null, registries,
+                net.minecraft.world.flag.FeatureFlags.DEFAULT_FLAGS, "vanilla", null, null, java.util.Map.of(), null,
+                java.util.Map.of(), null, java.util.Map.of(), false);
+    }
+
+    /** The registries a registry-aware buffer was made with. */
+    static net.minecraft.core.RegistryAccess access(net.minecraft.network.RegistryFriendlyByteBuf buf) {
+        return buf.registryAccess();
+    }
+
+    /** The creative screen's destroy-item slot. */
+    static net.minecraft.world.inventory.Slot destroyItemSlot(net.minecraft.world.Container container, int index, int x, int y) {
+        return new net.minecraft.world.inventory.Slot(container, index, x, y);
+    }
+
+    /** The fluid's {@code falling} property (flowing fluids only). */
+    static boolean falling(net.minecraft.world.level.material.FluidState fluid) {
+        return fluid.hasProperty(net.minecraft.world.level.material.FlowingFluid.FALLING)
+                && fluid.getValue(net.minecraft.world.level.material.FlowingFluid.FALLING);
+    }
+
+    /** The head rotation a position sync carries: none before 26.4 (no random draw). */
+    static float syncHeadRot(ghast.oracle.Rng r, float yRot) {
+        return yRot;
+    }
+
+    /** A stepped path's start-immediately flag: none before 26.4 (no random draw). */
+    static boolean startImmediately(ghast.oracle.Rng r) {
+        return false;
+    }
+
+    /** Whether an experience orb in lava jumps with a UUID / game-time seeded random: not before 26.4 (its own random). */
+    static boolean syncedOrbRandom() {
+        return false;
+    }
+
+    /** The creative screen (allocated) without item-slot mouse actions (bundles are not modelled). */
+    static void noItemSlotMouseActions(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen<?> screen) {
+        Reflect.set(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class, screen, "itemSlotMouseActions",
+                new java.util.ArrayList<>());
+    }
+
+    /** {@code CreativeModeInventoryScreen.slotClicked} with the clicked slot (null: outside). */
+    static void creativeSlotClicked(net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen screen,
+            net.minecraft.world.inventory.Slot slot, int slotId, int button, net.minecraft.world.inventory.ContainerInput input) {
+        ClickDump.call(net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen.class, screen, "slotClicked",
+                new Class<?>[] {net.minecraft.world.inventory.Slot.class, int.class, int.class, net.minecraft.world.inventory.ContainerInput.class},
+                slot, slotId, button, input);
     }
 
     /** Each piston case starts with an empty probe (no record shows the previous case's last tick). */
@@ -308,7 +367,7 @@ final class Compat {
 
     /** 26.3: the sync carries a position path and no velocity ({@code dm} is not sent). */
     static net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket positionSyncPacket(int id,
-            net.minecraft.world.phys.Vec3 pos, net.minecraft.world.phys.Vec3 dm, float yRot, float xRot, boolean onGround) {
+            net.minecraft.world.phys.Vec3 pos, net.minecraft.world.phys.Vec3 dm, float yRot, float xRot, float yHeadRot, boolean onGround) {
         return new net.minecraft.network.protocol.game.ClientboundEntityPositionSyncPacket(id,
                 net.minecraft.world.entity.PositionPath.of(pos), yRot, xRot, onGround);
     }

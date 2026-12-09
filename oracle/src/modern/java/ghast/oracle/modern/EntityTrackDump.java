@@ -428,12 +428,13 @@ final class EntityTrackDump {
             steps[i] = new int[] {stepTicks(r), stepDelta(r), stepDelta(r), stepDelta(r)};
         }
         boolean rot = r.chance(0.6);
+        boolean now = Compat.startImmediately(r);
         if (rot) {
             send(c, "move_entity_pos_rot", ClientboundMoveEntityPacket.PosRot.STREAM_CODEC,
-                    b -> Compat.writeSteppedMove(b, id, steps, true, yRot, xRot, ground));
+                    b -> Compat.writeSteppedMove(b, id, steps, now, true, yRot, xRot, ground));
         } else {
             send(c, "move_entity_pos", ClientboundMoveEntityPacket.Pos.STREAM_CODEC,
-                    b -> Compat.writeSteppedMove(b, id, steps, false, yRot, xRot, ground));
+                    b -> Compat.writeSteppedMove(b, id, steps, now, false, yRot, xRot, ground));
         }
     }
 
@@ -454,8 +455,10 @@ final class EntityTrackDump {
         }
         float yRot = angle(r);
         float xRot = angle(r);
+        float head = Compat.syncHeadRot(r, yRot);
+        boolean now = Compat.startImmediately(r);
         sendPacket(c, "entity_position_sync", ClientboundEntityPositionSyncPacket.STREAM_CODEC,
-                Compat.steppedPositionSyncPacket(id, positions, ticks, yRot, xRot, r.chance(0.5)));
+                Compat.steppedPositionSyncPacket(id, positions, ticks, now, yRot, xRot, head, r.chance(0.5)));
     }
 
     private static Vec3 target(Case c, int id, boolean far) {
@@ -481,8 +484,9 @@ final class EntityTrackDump {
         Vec3 dm = r.chance(0.5) ? Vec3.ZERO : randomVelocity(r);
         float yRot = angle(r);
         float xRot = angle(r);
+        float head = Compat.syncHeadRot(r, yRot);
         sendPacket(c, "entity_position_sync", ClientboundEntityPositionSyncPacket.STREAM_CODEC,
-                Compat.positionSyncPacket(id, pos, dm, yRot, xRot, r.chance(0.5)));
+                Compat.positionSyncPacket(id, pos, dm, yRot, xRot, head, r.chance(0.5)));
     }
 
     static void teleport(Case c) {

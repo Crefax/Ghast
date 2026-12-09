@@ -165,6 +165,8 @@ final class Projectiles {
             c.borderSize = borderSize;
             c.borderX = borderX;
             c.borderZ = borderZ;
+            c.uuidLsb = uuidLsb;
+            c.gameTime0 = gameTime0;
             return c;
         }
 
@@ -178,7 +180,7 @@ final class Projectiles {
     // ------------------------------------------------------------------------------------------
     // Kinds
 
-    static final String[] THROWN = {"snowball", "egg", "ender_pearl", "experience_bottle", "splash_potion", "lingering_potion"};
+    static final String[] THROWN = {"snowball", "egg", "ender_pearl", "experience_bottle", "splash_potion", "lingering_potion", "ice_ball"};
     static final String[] ARROWS = {"arrow", "spectral_arrow", "trident"};
     static final String[] HURTING = {"small_fireball", "fireball", "dragon_fireball", "wither_skull", "wind_charge"};
 
@@ -614,6 +616,12 @@ final class Projectiles {
         Case orbLava = pool("orb_lava", "experience_orb", "lava").at(0.5, 66, 0.5).vel(0.0, 0.0, 0.0).ticks(30)
                 .desc("an orb in lava jumps randomly (client only: a server burns it)");
         orbLava.seed = 7;
+        if (Compat.syncedOrbRandom()) {
+            // 26.4: the jump draws from a random seeded by the UUID and the game time (Entity.setSynchronizedRandomSeed),
+            // so the case fixes both (as the fishing cases do) and records them.
+            orbLava.uuidLsb = 0x0B1A7A5L;
+            orbLava.gameTime0 = 4242;
+        }
         l.add(orbLava);
         l.add(flat("orb_in_block", "experience_orb").at(2.5, 64.0, 0.5).vel(0.0, 0.0, 0.0).ticks(30).fill(1, 64, -1, 3, 65, 1, "stone")
                 .desc("an orb inside stone"));
@@ -628,6 +636,12 @@ final class Projectiles {
                 .desc("falling gravel into water (client)");
         gravel.block = "gravel";
         l.add(gravel);
+        // --- 26.4: the ice ball (a thrown ball like the snowball) --- (last: earlier cases keep their seeds)
+        if (net.minecraft.core.registries.BuiltInRegistries.ENTITY_TYPE.containsKey(
+                net.minecraft.resources.Identifier.withDefaultNamespace("ice_ball"))) {
+            l.add(flat("ice_ball_arc", "ice_ball").at(0.5, 66, 0.5).vel(0.7, 0.4, -0.2).ticks(60).desc("an ice ball arc onto the stone floor"));
+            l.add(pool("ice_ball_water", "ice_ball", "water").at(0.5, 67, 0.5).vel(0.3, -0.3, 0.1).ticks(50).desc("an ice ball into a water pool"));
+        }
         List<Case> out = new ArrayList<>();
         long seed = 1;
         for (Case c : l) {

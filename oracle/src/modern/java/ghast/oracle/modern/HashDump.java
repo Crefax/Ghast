@@ -433,7 +433,7 @@ final class HashDump {
                     List<it.unimi.dsi.fastutil.objects.Object2IntMap.Entry<Holder<net.minecraft.world.item.enchantment.Enchantment>>> es =
                             new ArrayList<>(ench.entrySet());
                     Registry<net.minecraft.world.item.enchantment.Enchantment> reg =
-                            buf.registryAccess().lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT);
+                            Compat.access(buf).lookupOrThrow(net.minecraft.core.registries.Registries.ENCHANTMENT);
                     es.sort(java.util.Comparator.comparingInt(x -> reg.getId(x.getKey().value())));
                     buf.writeVarInt(es.size());
                     for (var x : es) {

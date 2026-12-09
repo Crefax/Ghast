@@ -1087,7 +1087,7 @@ final class ClickDump {
                 net.minecraft.core.component.DataComponentType.STREAM_CODEC.encode(buf, e.getKey());
                 if (untrusted) {
                     // the value as a length-prefixed byte array of its trusted encoding
-                    RegistryFriendlyByteBuf value = new RegistryFriendlyByteBuf(Unpooled.buffer(), buf.registryAccess());
+                    RegistryFriendlyByteBuf value = new RegistryFriendlyByteBuf(Unpooled.buffer(), Compat.access(buf));
                     writeValue(value, e.getKey(), e.getValue().get());
                     byte[] bytes = new byte[value.readableBytes()];
                     value.readBytes(bytes);
@@ -1108,7 +1108,7 @@ final class ClickDump {
     private static void writeValue(RegistryFriendlyByteBuf buf, DataComponentType<?> type, Object v) {
         if (v instanceof net.minecraft.world.item.enchantment.ItemEnchantments ench) {
             var es = new ArrayList<>(ench.entrySet());
-            var reg = buf.registryAccess().lookupOrThrow(Registries.ENCHANTMENT);
+            var reg = Compat.access(buf).lookupOrThrow(Registries.ENCHANTMENT);
             es.sort(Comparator.comparingInt(x -> reg.getId(x.getKey().value())));
             buf.writeVarInt(es.size());
             for (var x : es) {
@@ -1143,7 +1143,7 @@ final class ClickDump {
             }
             HashedStack.STREAM_CODEC.encode(buf, canonical(p.carriedItem()));
             // the same bytes decode to the client's packet
-            RegistryFriendlyByteBuf in = new RegistryFriendlyByteBuf(buf.copy(), buf.registryAccess());
+            RegistryFriendlyByteBuf in = new RegistryFriendlyByteBuf(buf.copy(), Compat.access(buf));
             in.readVarInt();
             ServerboundContainerClickPacket back = ServerboundContainerClickPacket.STREAM_CODEC.decode(in);
             RegistryFriendlyByteBuf vanilla = Harness.buf();
@@ -1157,7 +1157,7 @@ final class ClickDump {
             buf.writeVarInt(1);
             buf.writeShort(p.slotNum());
             canonicalWire(buf, p.itemStack(), true);
-            RegistryFriendlyByteBuf in = new RegistryFriendlyByteBuf(buf.copy(), buf.registryAccess());
+            RegistryFriendlyByteBuf in = new RegistryFriendlyByteBuf(buf.copy(), Compat.access(buf));
             in.readVarInt();
             ServerboundSetCreativeModeSlotPacket back = ServerboundSetCreativeModeSlotPacket.STREAM_CODEC.decode(in);
             if (in.readableBytes() != 0 || back.slotNum() != p.slotNum() || !ItemStack.matches(back.itemStack(), p.itemStack())) {
@@ -1309,7 +1309,7 @@ final class ClickDump {
         Reflect.set(net.minecraft.client.gui.screens.Screen.class, screen, "minecraft", Harness.client);
         var picker = new net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen.ItemPickerMenu(player);
         Reflect.set(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class, screen, "menu", picker);
-        Reflect.set(net.minecraft.client.gui.screens.inventory.AbstractContainerScreen.class, screen, "itemSlotMouseActions", new ArrayList<>());
+        Compat.noItemSlotMouseActions(screen);
         net.minecraft.world.item.CreativeModeTab inventoryTab = null;
         for (net.minecraft.world.item.CreativeModeTab t : BuiltInRegistries.CREATIVE_MODE_TAB) {
             if (t.getType() == net.minecraft.world.item.CreativeModeTab.Type.INVENTORY) {
@@ -1333,7 +1333,7 @@ final class ClickDump {
         }
         Object container = Reflect.get(net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen.class, null, "CONTAINER");
         Reflect.set(net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen.class, screen, "destroyItemSlot",
-                new net.minecraft.world.inventory.Slot((net.minecraft.world.Container) container, 0, 173, 112));
+                Compat.destroyItemSlot((net.minecraft.world.Container) container, 0, 173, 112));
         Compat.setScreen(Harness.client, screen);
         var listener = new net.minecraft.client.gui.screens.inventory.CreativeInventoryListener(Harness.client);
         Harness.connection.sent.clear();
@@ -1366,9 +1366,7 @@ final class ClickDump {
                 int slotId = g[0] >= 0 && g[0] < 5 ? 5 + r.nextInt(41) : g[0];
                 var slot = slotId >= 0 ? wrappers.get(slotId) : null;
                 Harness.connection.sent.clear();
-                call(net.minecraft.client.gui.screens.inventory.CreativeModeInventoryScreen.class, screen, "slotClicked",
-                        new Class<?>[] {net.minecraft.world.inventory.Slot.class, int.class, int.class, ContainerInput.class},
-                        slot, slotId, g[1], ContainerInput.values()[g[2]]);
+                Compat.creativeSlotClicked(screen, slot, slotId, g[1], ContainerInput.values()[g[2]]);
                 b.append(written++ > 0 ? "," : "").append("{\"slot\":").append(slotId).append(",\"button\":").append(g[1])
                         .append(",\"mode\":").append(g[2]).append(",\"packets\":[");
                 packets(b);

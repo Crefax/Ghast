@@ -240,6 +240,8 @@ final class Scenarios {
         Scenarios26.add(l);
         ScenariosRestitution.add(l);
         ghast.oracle.ExplosionCases.add(l, s("stone"), 0, s("water"), 0);
+        // Last, so the earlier cases keep their order: only versions with the 26.4 blocks add these.
+        Scenarios264.add(l);
         if (air != 0) {
             throw new IllegalStateException("air is not state 0");
         }

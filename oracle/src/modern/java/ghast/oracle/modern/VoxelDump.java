@@ -11,7 +11,6 @@ import net.minecraft.tags.FluidTags;
 import net.minecraft.world.level.block.Block;
 import net.minecraft.world.level.block.state.BlockBehaviour;
 import net.minecraft.world.level.block.state.BlockState;
-import net.minecraft.world.level.material.FlowingFluid;
 import net.minecraft.world.level.material.FluidState;
 import net.minecraft.world.phys.AABB;
 import net.minecraft.world.phys.shapes.CollisionContext;
@@ -182,7 +181,7 @@ final class VoxelDump {
                 j.key("fluid").beginObject();
                 j.field("kind", fluid.is(FluidTags.WATER) ? "water" : fluid.is(FluidTags.LAVA) ? "lava" : "other");
                 j.field("level", fluid.getAmount());
-                j.field("falling", fluid.hasProperty(FlowingFluid.FALLING) && fluid.getValue(FlowingFluid.FALLING));
+                j.field("falling", Compat.falling(fluid));
                 j.field("still", fluid.isSource());
                 j.fieldF32("height", fluid.getHeight(run.level, pos));
                 // The same fluid above makes the height 1.0.

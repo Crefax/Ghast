@@ -94,7 +94,7 @@ The version is a parameter (`MC=1.16.5 oracle/run.sh …` → `-Pmc=1.16.5`): `S
 version-agnostic, a version needs `versions/<mc>.properties` + `versions/<mc>.coverage` and its own
 harness source set (`src/mc_x_y_z`) compiled against that version's named jar. Implemented: 1.8.9,
 1.16.5 (see "1.16.5" below), 1.12.2 (see "1.12.2" below), 26.1 (see "26.1" below), 26.2 (see
-"26.2" below) and 26.3 (see "26.3" below). The modern versions share one harness tree instead of one copy each (next section).
+"26.2" below), 26.3 (see "26.3" below) and 26.4 (see "26.4" below). The modern versions share one harness tree instead of one copy each (next section).
 
 ## Modern versions: one shared harness
 
@@ -108,6 +108,11 @@ client systems). Constant holders that move between versions are avoided altoget
 looks entity types and items up by id (`Reg`), which reaches the same objects in every version.
 `harness.label` lets a patch release run against an existing row (26.1.1 and 26.1.2 write `26.1`
 headers and `verify` compares them with `tests/golden/26.1/`).
+
+`harness.shared` is a comma-separated list: after the shared tree come trees that a range of versions
+shares. `src/modern_pre_26_4/` holds the two dumps written against API that 26.4 removed (`NetCryptoDump`:
+the RSA login; `ChatSigningDump`: the old command tree); 26.1 - 26.3 list it
+(`harness.shared=modern,modern_pre_26_4`), and 26.4 has its own versions of both in its shim set.
 
 The restructuring was checked by regenerating every 26.1 golden file: all 28 are content-identical
 to the ones the per-version 26.1 harness wrote, and `selftest` passes.
@@ -424,7 +429,10 @@ cases (strength 0.01 – 4 blocks per tick in any direction while random keys ar
 harnesses run the body of `ClientPlayNetworkHandler.onExplosion` (1.8.9 / 1.12.2: `Explosion
 .affectWorld(true)` then the three float components added to the velocity) or the handler itself
 (1.16.5, the packet through its wire form); 26.x runs `ClientPacketListener.handleExplosion` with the
-packet round-tripped through its codec (26.1 / 26.2 `addDeltaMovement`, 26.3 `pushFromExplosion`).
+packet round-tripped through its codec (26.1 / 26.2 `addDeltaMovement`, 26.3 `pushFromExplosion`);
+26.4 moved the knockback out of the explosion packet: `Compat.explode` sends an `add_entity_motion`
+(`handleAddEntityMotion`: `lerpMotion(motion + impulse)`) first and then the explosion packet, in the
+order `ServerExplosion` / `ServerLevel.explode` send them.
 The Rust replays add the knockback as ghast-client's sim does; the 26.x engine replay
 (`explosions_match_the_oracle`) feeds it as `Inbound::ExplosionPush`.
 
@@ -523,11 +531,15 @@ piglins, … via `setBaby`), `size_1..4` (slime, magma cube), armor stand `small
   a session (replay cases, big fuzz runs) under `oracle/cache/…`, not in a temporary directory.
 - `selftest`: the golden set generated twice in one JVM; every hand-written and golden-fuzz case rerun
   in reverse order after the collision dump has disturbed block state; and the written files read back
-  with `replay` — all must reproduce identical content. Last result: pass.
+  with `replay` — all must reproduce identical content. Last result: pass. The full set now takes about
+  6 minutes per generation on 26.x, so a whole `selftest` runs longer than one command should: the same
+  check in two parts is two separate `golden --out` runs compared file by file, then
+  `selftest-rerun --golden DIR` (the reverse-order reruns and the replays, about 1.5 minutes) on one of
+  them.
 - `verify`: a fresh JVM regenerates the golden set and compares it with `tests/golden/1.8.9/`.
 - Compare *decompressed* content across machines: gzip bytes may differ between zlib builds.
-- Hand-kept: `tests/golden/26.2/dialog_answers.txt` and `tests/golden/26.3/dialog_answers.txt`
-  are not part of the golden set, so `golden` does not write them and `verify` does not compare
+- Hand-kept: `tests/golden/26.2/dialog_answers.txt`, `tests/golden/26.3/dialog_answers.txt` and
+  `tests/golden/26.4/dialog_answers.txt` are not part of the golden set, so `golden` does not write them and `verify` does not compare
   them. They come from `oracle/dialogs/DialogVectors.java` over `oracle/dialogs/cases.txt`, a
   standalone program outside the Gradle harness (no `Harness.Run`: it only needs the version's
   jar on the classpath and reads the cases from stdin; how to run it is in its header). It
@@ -1462,6 +1474,27 @@ key), and `encrypt` / `decrypt`: `[input hex, output hex]` chunks through one `C
 stream per direction (AES/CFB8). Deterministic (seeded `SHA1PRNG`s, `Rng` for the rest).
 Read by `crates/ghast-client/src/version/modern_chat_golden.rs`.
 
+### net_crypto.jsonl.gz (26.4)
+
+26.4 replaced the RSA login with an X25519 key exchange (`src/mc_26_4/…/NetCryptoDump.java`, the real
+`SessionKeyExchange`, `SessionKeys`, `StreamCryptoUtils` and key packet codecs on both sides, checked to
+agree). The server (side A; a vanilla server names itself `"server"`) sends `ClientboundKeyPacket` (salt,
+server name, X.509 X25519 key, should-authenticate); the client (side B, named by the player's name)
+derives the keys from the shared secret with HKDF-SHA256 (salt = the packet's salt, then a fixed 24-byte
+salt; info `a_to_b;…`, `b_to_a;…` (16-byte AES keys), `authenticate;…`, `verify;…` (32-byte HMAC keys)),
+answers with `ServerboundKeyPacket` (its X.509 key and the integrity digest), and both seed the IVs from
+that digest. One line per case (`type: "case"`, 12 cases): `protocol` (778), `salt`, `server_name`,
+`client_name`, `should_authenticate`, both key pairs (`server_public_x509`, `server_private_pkcs8`,
+`client_public_x509`, `client_private_pkcs8`, base64), `x25519_shared`, the four derived keys
+(`key_a_to_b`, `key_b_to_a`, `key_authenticate`, `key_verify`, hex), `integrity_digest`
+(`computeIntegrityDigest`), `session_digest` (`computeKeysAuthenticationDigest`, the server id the client
+passes to the session server), `iv_server_to_client` / `iv_client_to_server` (`IVGenerator`: a
+`java.util.Random` seeded with `Arrays.hashCode(integrity_digest)`, 16 bytes each in that order),
+`clientbound_key_body` / `serverbound_key_body` (packet bodies, hex), and `encrypt` (the client's outbound
+stream: `key_b_to_a`, client-to-server IV) / `decrypt` (inbound: `key_a_to_b`, server-to-client IV) as
+`[input hex, output hex]` chunks through one AES/CFB8 cipher each. Deterministic (seeded `SHA1PRNG` key
+pairs, `Rng` for the rest).
+
 ### chat_signing.jsonl.gz (26.1)
 
 `MC=26.1 oracle/run.sh chat-signing` (`ChatSigningDump`): signed chat with the real client
@@ -2303,6 +2336,48 @@ for s in 12 13 14 15 16 17 18; do MC=26.3 oracle/run.sh fuzz --seed $s --count 5
 MC=26.3 oracle/run.sh ext-fuzz --mechanic elytra-lava --seed 63 --count 5000 --ticks 100 --out "$PWD/oracle/cache/26.3/fuzz-elytra/elytra_lava_s63.jsonl.gz"
 MC=26.3 oracle/run.sh ext-fuzz --mechanic boats-bubble --seed 113 --count 5000 --ticks 100 --out "$PWD/oracle/cache/26.3/fuzz-boats/boats_bubble_s113.jsonl.gz"
 ```
+
+## 26.4 (seventh version, protocol 778)
+
+Run with `MC=26.4` (`versions/26.4.properties`: the unobfuscated 26.4 client jar, Java 25). Output:
+`tests/golden/26.4/`, the same files as 26.3 (63 + `dialog_answers.txt`). The 26.4 shim
+(`src/mc_26_4/`, started from the 26.3 one) carries the seams 26.4 reshaped; the 26.1 - 26.3 shims got
+the same methods with the old shapes, and their goldens are unchanged:
+
+- `ClientLevel` lost the debug-world flag and the seed; the listener cookie carries a `SuggestionBox`;
+  `RegistryFriendlyByteBuf` holds a holder provider and an id provider instead of a `RegistryAccess`
+  (`Compat.access`); menu slots name their `Slot.Section`; `AttributeModifier.Operation.BY_ID` is gone
+  (`Harness.operation`); the creative screen clicks `SlotWidget`s, each with its own item mouse action
+  (`Compat.creativeSlotClicked`, none: bundles are not modelled, as before);
+- fluids: one type per liquid (`water`, `lava`) with `source` and `level` (1-8) properties instead of a
+  source and a flowing type with `falling`; falling = not a source at level 8 (`Compat.falling`; the
+  block-state to fluid mapping is the same as before);
+- the login (RSA → X25519, see "net_crypto.jsonl.gz (26.4)") and the command tree (`Commands` builds a
+  `SuggestionBox` / `ParseBox`; the client parses with `SuggestionBox.parse(…).signables()`) are new: 26.4
+  has its own `NetCryptoDump` and `ChatSigningDump` in the shim set (the chat chains equal 26.3's).
+
+What 26.4 changed in the game that the harness follows:
+
+- **Explosions**: the knockback is an `add_entity_motion` sent before the explosion packet (see
+  "Explosion cases").
+- **Entity packets**: `entity_position_sync` carries the head rotation (`Compat.syncHeadRot`: half the
+  living-entity syncs turn the head up to 60 degrees off the body; non-living entities send 0, their
+  `getYHeadRot`); a stepped path (move or sync) carries a `start_immediately` flag after the step count
+  (`Compat.startImmediately`, 30 %; a server sets it when the entity's velocity was pushed, and the client
+  then drops the interpolation in progress). The stepped interpolation now spreads each step by its weight.
+- **Experience orbs in lava** jump with a random seeded from the UUID's low bits xor the game time
+  (`Entity.setSynchronizedRandomSeed`), so the `orb_lava` projectile case fixes and records both
+  (`uuid_lsb`, `game_time`, as the fishing cases do).
+- **New cases** (only where the 26.4 blocks exist, appended after the older ones, so the earlier cases
+  and the older versions' files are unchanged): `Scenarios264` in `scenarios.jsonl.gz` (brittle ice of
+  every age and breaking under the player as block updates, packed ice bricks / snow bricks / chiseled
+  packed ice floors and shapes, icicles, ice crystals, the Freezing effect as the server's
+  `powder_snow` speed modifier, water and lava currents together, the thinnest flowing water, walking
+  into a wall in water / lava without jumping, falls into water, lava and falling water, a fall through
+  and a fall past a berry bush), two ice ball projectile cases.
+
+`selftest`: two separate `golden` runs identical (63 of 63), `selftest-rerun` passes (1878 scenarios,
+500 click and 300 creative click cases rerun in reverse order; 18 files replayed).
 
 ## Crosshair pick (1.16.5 and 26.1)
 

@@ -1,8 +1,8 @@
-// Dialog answer vectors (tests/golden/<mc>/dialog_answers.txt, 26.2 and 26.3) from the vanilla
+// Dialog answer vectors (tests/golden/<mc>/dialog_answers.txt, 26.2 - 26.4) from the vanilla
 // client classes.
 //
 // Needs the version's jar and libraries the oracle setup downloads (`MC=26.2 oracle/run.sh` once)
-// and a JDK 25. From the repository root (26.3: replace 26.2 in the paths):
+// and a JDK 25. From the repository root (26.3 / 26.4: replace 26.2 in the paths):
 //
 //   CP=oracle/cache/26.2/client-official.jar:$(paste -sd: oracle/cache/26.2/classpath.txt)
 //   javac -cp "$CP" -d /tmp/dlg oracle/dialogs/DialogVectors.java
@@ -142,7 +142,7 @@ public class DialogVectors {
                 float v = value.asFloat().orElseThrow();
                 var r = n.rangeInfo();
                 float s = r.start() == r.end() ? 0.5F : Mth.inverseLerp(v, r.start(), r.end());
-                slider = Mth.clamp(s, 0.0F, 1.0F);
+                slider = clamp01(s);
             }
             String text = (String) sliderString.invoke(null, n, slider);
             float scaled = (Float) sliderScaled.invoke(null, n, slider);
@@ -152,5 +152,19 @@ public class DialogVectors {
             };
         }
         throw new IllegalArgumentException("input " + input);
+    }
+
+    /**
+     * The slider's clamp to 0..1 as the version's widget does it: {@code Mth.clamp} up to 26.3; 26.4 dropped
+     * it for {@code Math.clamp} (which turns -0.0 into 0.0).
+     */
+    static float clamp01(float s) throws Exception {
+        Method m;
+        try {
+            m = Mth.class.getMethod("clamp", float.class, float.class, float.class);
+        } catch (NoSuchMethodException e) {
+            return Math.clamp(s, 0.0F, 1.0F);
+        }
+        return (Float) m.invoke(null, s, 0.0F, 1.0F);
     }
 }

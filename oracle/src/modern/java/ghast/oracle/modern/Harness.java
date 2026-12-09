@@ -56,7 +56,6 @@ import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
 import net.minecraft.world.entity.player.Abilities;
-import net.minecraft.world.flag.FeatureFlags;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
 import net.minecraft.world.item.enchantment.EnchantmentHelper;
@@ -173,8 +172,7 @@ final class Harness {
 
     /** A fresh packet listener per run, as after a fresh login. */
     private static ClientPacketListener newListener() {
-        CommonListenerCookie cookie = new CommonListenerCookie(new LevelLoadTracker(), new GameProfile(PLAYER_UUID, PLAYER_NAME),
-                null, registries, FeatureFlags.DEFAULT_FLAGS, "vanilla", null, null, Map.of(), null, Map.of(), null, Map.of(), false);
+        CommonListenerCookie cookie = Compat.cookie(new LevelLoadTracker(), new GameProfile(PLAYER_UUID, PLAYER_NAME), registries);
         return new ClientPacketListener(client, connection, cookie);
     }
 
@@ -262,7 +260,7 @@ final class Harness {
             for (int i = 0; i < sc.speedModifiers.size(); i++) {
                 double[] m = sc.speedModifiers.get(i);
                 speed.addPermanentModifier(new AttributeModifier(Identifier.fromNamespaceAndPath("oracle", "speed_" + i), m[0],
-                        AttributeModifier.Operation.BY_ID.apply((int) m[1])));
+                        operation((int) m[1])));
             }
             attrs.add(speed);
             Map<Holder<Attribute>, AttributeInstance> extra = new LinkedHashMap<>();
@@ -273,7 +271,7 @@ final class Harness {
             for (Scenario.AttributeModifierSpec m : sc.attributeModifiers) {
                 Holder<Attribute> a = attribute(m.attribute());
                 extra.computeIfAbsent(a, h -> copyBase(h)).addPermanentModifier(new AttributeModifier(Identifier.parse(m.id()),
-                        m.amount(), AttributeModifier.Operation.BY_ID.apply(m.operation())));
+                        m.amount(), operation(m.operation())));
             }
             attrs.addAll(extra.values());
             listener.handleUpdateAttributes(roundTrip(ClientboundUpdateAttributesPacket.STREAM_CODEC,
@@ -595,8 +593,7 @@ final class Harness {
                 listener.handleSetEntityMotion(roundTrip(ClientboundSetEntityMotionPacket.STREAM_CODEC,
                         new ClientboundSetEntityMotionPacket(PLAYER_ENTITY_ID, new Vec3(v.x() / 8000.0, v.y() / 8000.0, v.z() / 8000.0))));
             } else if (e instanceof Scenario.Explosion x) {
-                listener.handleExplosion(roundTrip(net.minecraft.network.protocol.game.ClientboundExplodePacket.STREAM_CODEC,
-                        explodePacket(x)));
+                explode(x);
             } else if (e instanceof Scenario.Teleport tp) {
                 teleport(tp.x(), tp.y(), tp.z(), new Vec3(tp.dx(), tp.dy(), tp.dz()), tp.yaw(), tp.pitch(), tp.flags());
             } else if (e instanceof Scenario.SpeedAttribute sa) {
@@ -604,7 +601,7 @@ final class Harness {
                 speed.setBaseValue(sa.base());
                 for (Scenario.Modifier m : sa.modifiers()) {
                     speed.addPermanentModifier(new AttributeModifier(modifierId(m.uuid()), m.amount(),
-                            AttributeModifier.Operation.BY_ID.apply(m.operation())));
+                            operation(m.operation())));
                 }
                 listener.handleUpdateAttributes(roundTrip(ClientboundUpdateAttributesPacket.STREAM_CODEC,
                         new ClientboundUpdateAttributesPacket(PLAYER_ENTITY_ID, List.of(speed))));
@@ -628,7 +625,7 @@ final class Harness {
                 inst.setBaseValue(at.base());
                 for (Scenario.AttributeModifierSpec m : at.modifiers()) {
                     inst.addPermanentModifier(new AttributeModifier(Identifier.parse(m.id()), m.amount(),
-                            AttributeModifier.Operation.BY_ID.apply(m.operation())));
+                            operation(m.operation())));
                 }
                 listener.handleUpdateAttributes(roundTrip(ClientboundUpdateAttributesPacket.STREAM_CODEC,
                         new ClientboundUpdateAttributesPacket(PLAYER_ENTITY_ID, List.of(inst))));
@@ -674,6 +671,16 @@ final class Harness {
         return Identifier.fromNamespaceAndPath("oracle", uuid.toString());
     }
 
+    /** The modifier operation with wire id {@code id} (26.4 dropped {@code Operation.BY_ID}; the ids are the declaration order). */
+    static AttributeModifier.Operation operation(int id) {
+        for (AttributeModifier.Operation op : AttributeModifier.Operation.values()) {
+            if (op.id() == id) {
+                return op;
+            }
+        }
+        throw new IllegalArgumentException("unknown modifier operation " + id);
+    }
+
     static Holder<Attribute> attribute(String name) {
         return BuiltInRegistries.ATTRIBUTE.get(Identifier.parse(name))
                 .orElseThrow(() -> new IllegalArgumentException("unknown attribute " + name));
@@ -683,19 +690,22 @@ final class Harness {
         return new RegistryFriendlyByteBuf(Unpooled.buffer(), registries);
     }
 
-    /** Encodes a packet with its stream codec into registry-aware bytes and decodes it again. */
     /**
-     * The explosion packet a vanilla server sends for {@code x}: no block count, the knockback present, the
-     * default explosion particle and sound (looked up by id; their constant holders differ between versions).
+     * The packets a vanilla server sends the player for explosion {@code x} (Compat: up to 26.3 one explosion packet
+     * carrying the knockback; 26.4 an {@code add_entity_motion} first, then the explosion packet without it): no
+     * block count, the default explosion particle and sound (looked up by id; their constant holders differ
+     * between versions).
      */
-    static net.minecraft.network.protocol.game.ClientboundExplodePacket explodePacket(Scenario.Explosion x) {
+    static void explode(Scenario.Explosion x) {
         net.minecraft.core.particles.ParticleOptions particle = (net.minecraft.core.particles.ParticleOptions)
                 BuiltInRegistries.PARTICLE_TYPE.getValue(Identifier.withDefaultNamespace("explosion"));
         net.minecraft.core.Holder<net.minecraft.sounds.SoundEvent> sound = BuiltInRegistries.SOUND_EVENT
                 .get(Identifier.withDefaultNamespace("entity.generic.explode")).orElseThrow();
-        return Compat.explodePacket(new Vec3(x.x(), x.y(), x.z()), x.radius(), new Vec3(x.kx(), x.ky(), x.kz()), particle, sound);
+        Compat.explode(listener, PLAYER_ENTITY_ID, new Vec3(x.x(), x.y(), x.z()), x.radius(), new Vec3(x.kx(), x.ky(), x.kz()),
+                particle, sound);
     }
 
+    /** Encodes a packet with its stream codec into registry-aware bytes and decodes it again. */
     static <B extends io.netty.buffer.ByteBuf, P> P roundTrip(StreamCodec<? super RegistryFriendlyByteBuf, P> codec, P packet) {
         RegistryFriendlyByteBuf b = buf();
         codec.encode(b, packet);
