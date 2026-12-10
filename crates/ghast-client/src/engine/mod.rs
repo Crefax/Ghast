@@ -295,6 +295,9 @@ pub(crate) struct Core {
     /// [`Capabilities::pick_head_yaw`]); `None` before the first step.
     head_yaw: Option<f32>,
     attack_speed: f64,
+    /// 26.x: our `attack_knockback` attribute as the server synced it is above 0 (an attack
+    /// that lands then slows the player without a sprint; vanilla servers never sync it).
+    attack_knockback: bool,
 }
 
 /// Behaviour bookkeeping of the engine.
@@ -381,6 +384,7 @@ impl Core {
             use_mark: None,
             head_yaw: None,
             attack_speed: 4.0,
+            attack_knockback: false,
             aqua_affinity: false,
             broken_now: Vec::new(),
             pick: PickList::default(),

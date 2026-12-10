@@ -687,6 +687,12 @@ impl<S: Sim> Engine<S> {
                         c.attack_speed = modern_attribute_value(a);
                         c.hands.attack_speed = c.attack_speed;
                     }
+                    // 26.x Player.attack: knockback = (float) attack_knockback / 2 (+ 0.5 for a
+                    // sprint hit); the attribute's range is 0 … 5, so only a positive value
+                    // counts.
+                    if let Some(a) = attributes.iter().find(|a| a.name == "attack_knockback") {
+                        c.attack_knockback = modern_attribute_value(a) as f32 / 2.0 > 0.0;
+                    }
                     sim.attributes(&attributes);
                 } else {
                     sim.entity_attributes(entity_id, &attributes);

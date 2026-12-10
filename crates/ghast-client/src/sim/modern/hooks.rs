@@ -611,8 +611,8 @@ impl Sim for ModernSim {
 
     fn attributes(&mut self, attributes: &[AttributeUpdate]) {
         for a in attributes {
-            // The engine's (the attack strength), not movement.
-            if a.name == "attack_speed" {
+            // The engine's (the attack strength and knockback), not movement.
+            if matches!(a.name, "attack_speed" | "attack_knockback") {
                 continue;
             }
             if let Some(r) = &mut self.rec {

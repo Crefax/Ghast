@@ -227,8 +227,9 @@ impl TickContext<'_> {
     /// counts as landed — another player, a boat, a minecart, an end crystal (never a mob) —
     /// with knockback slows the bot before this tick's movement: velocity x / z × 0.6 and the
     /// sprint ends (it starts again in the same step while the sprint key is held, without a
-    /// packet). Knockback is the held item's Knockback level (1.8 – 1.16.5; the 26.x client
-    /// has none) plus one for a sprint attack, which 1.9+ grants only at an attack strength
+    /// packet). Knockback is the held item's Knockback level (1.8 – 1.16.5; on 26.x the
+    /// player's `attack_knockback` attribute as the server synced it, 0 from vanilla servers)
+    /// plus one for a sprint attack, which 1.9+ grants only at an attack strength
     /// above 0.9. Grim predicts the same slow-down.
     ///
     /// 26.x: the main-hand stack's rules of vanilla's attack key come first

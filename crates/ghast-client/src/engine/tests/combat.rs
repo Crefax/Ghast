@@ -1180,6 +1180,56 @@ fn passenger_picks_with_the_last_head_yaw_1_16_5() {
     assert_eq!(run(false), ["swing"], "on foot: this tick's yaw");
 }
 
+/// 26.x: the client's knockback is its `attack_knockback` attribute (`LivingEntity.getKnockback`
+/// on a client level: the attribute / 2, no enchantment): a walking (not sprinting) hit on a
+/// player slows the bot once the server synced a positive value, and not without it.
+#[test]
+fn attack_knockback_attribute_slows_without_sprint_26() {
+    let t0 = Instant::now();
+    for v in modern_versions() {
+        let run = |kb: Option<f64>, attack: bool| {
+            let mut e = setup(v);
+            if let Some(base) = kb {
+                e.handle(Inbound::Attributes {
+                    entity_id: 7,
+                    attributes: vec![crate::common::AttributeUpdate {
+                        name: "attack_knockback",
+                        base,
+                        modifiers: Vec::new(),
+                    }],
+                });
+            }
+            for _ in 0..8 {
+                tick(&mut e, t0, |ctx| ctx.set_controls(WALK));
+            }
+            assert!(!e.core.pose.sprinting, "{v}");
+            let s = e.core.sent.pos;
+            put(&mut e, 50, Kind::Player, Vec3::new(s.x - 1.5, s.y, s.z));
+            let mut slows = false;
+            e.note_inbound(t0);
+            let mut b = Script(|ctx: &mut TickContext<'_>| {
+                ctx.set_controls(WALK);
+                slows = ctx.attack_slows(50);
+                if attack {
+                    assert!(ctx.attack(50));
+                }
+            });
+            e.tick(&mut b, t0);
+            (slows, e.core.pose.motion)
+        };
+        let (_, plain) = run(Some(1.0), false);
+        let (slows, slowed) = run(Some(1.0), true);
+        assert!(slows, "{v}");
+        assert_ne!(slowed, plain, "{v}: slowed");
+        let (slows, no_kb) = run(None, true);
+        assert!(!slows, "{v}");
+        let (_, walk) = run(None, false);
+        assert_eq!(no_kb, walk, "{v}: no attribute, no slow-down");
+        let (slows, zero) = run(Some(0.0), true);
+        assert!(!slows && zero == walk, "{v}: a zero attribute");
+    }
+}
+
 /// The modern versions this build has.
 fn modern_versions() -> Vec<GameVersion> {
     let mut v = vec![GameVersion::V26_1, GameVersion::V26_2];

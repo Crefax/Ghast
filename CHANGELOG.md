@@ -22,6 +22,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - 1.16.5: a passenger of a living mount or a minecart picks its crosshair with the head yaw
   the last tick left (`ClientPlayerEntity.getYaw` of a passenger), not with this tick's turn;
   in a boat every turn sets the head yaw, so nothing changes there.
+- 26.x: an `attack_knockback` attribute the server syncs for the player now counts as the
+  client's knockback (the attack's slow-down, `attack_slows`), as in `LivingEntity.getKnockback`
+  on the client; vanilla servers never sync it, so nothing changes against them.
 - 1.12.2 / 1.16.5: a dig the attack button stops (released, or turned off the block) now resets
   the attack strength ticker like vanilla's `cancelBlockBreaking`, so a hit right after it is
   weak. New oracle cases `digstop_*` in the 1.12.2 / 1.16.5 `attacks` goldens.

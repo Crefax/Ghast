@@ -413,6 +413,9 @@ const MOVEMENT_ATTRIBUTES: &[&str] = &[
     "movement_speed",
     // The attack strength (1.9+ cooldown) of the client's attack.
     "attack_speed",
+    // The client's attack knockback (`LivingEntity.getKnockback`; not synced by vanilla
+    // servers: their players keep 0).
+    "attack_knockback",
     "safe_fall_distance",
     "scale",
     "sneaking_speed",

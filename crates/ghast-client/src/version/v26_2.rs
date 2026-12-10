@@ -260,6 +260,7 @@ mod tests {
         assert_eq!(name(9), Some("bounciness"));
         assert_eq!(name(17), Some("friction_modifier"));
         assert_eq!(name(5), Some("attack_speed"));
-        assert_eq!((0..64).filter(|&i| name(i).is_some()).count(), 18);
+        assert_eq!(name(4), Some("attack_knockback"));
+        assert_eq!((0..64).filter(|&i| name(i).is_some()).count(), 19);
     }
 }

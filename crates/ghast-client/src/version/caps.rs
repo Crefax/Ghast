@@ -196,8 +196,9 @@ pub struct Capabilities {
     /// The client's attack reads the held item's knockback enchantment level
     /// (`EnchantmentHelper.getKnockback`, 1.8 – 1.16.5): with knockback the attacker slows down
     /// on the client too. 26.1 / 26.2 `LivingEntity.getKnockback` runs the data-driven
-    /// enchantment effects only on a `ServerLevel`: the client's knockback is the attribute
-    /// alone (a sprint attack at full strength still slows).
+    /// enchantment effects only on a `ServerLevel`: the client's knockback is the
+    /// `attack_knockback` attribute alone (0 unless the server syncs it, which vanilla servers
+    /// never do; a sprint attack at full strength still slows).
     pub attack_knockback_enchantment: bool,
     /// Putting armor on with a right click swings the arm: 1.16.5 `ArmorItem.use` answers
     /// `success(…, isClient)` (SUCCESS swings) and 26.x `Equippable.swapWithEquipmentSlot`

@@ -234,11 +234,13 @@ pub(crate) fn inv_select_trade(
 #[cfg(test)]
 mod tests {
     /// The registry-name attribute table gives exactly the 26.1 ids movement read before (the
-    /// numeric table it replaced, checked against the 26.1.2 registries report).
+    /// numeric table it replaced, checked against the 26.1.2 registries report), and the attack
+    /// knockback.
     #[test]
     fn attribute_ids_by_name() {
         use super::proto::play::clientbound::EntityUpdateAttributesPropertiesKey as K;
         let old = [
+            (3, "attack_knockback"),
             (4, "attack_speed"),
             (5, "block_break_speed"),
             (6, "block_interaction_range"),

@@ -270,7 +270,8 @@ fn air_used_one(
 /// `PlayerEntity.attack` on the client for this tick's attacks, in order: a hit the client
 /// counts as landed ([`Sim::attack_hurts`]) with knockback slows the player
 /// ([`Sim::attack_slow`]). The knockback is the held item's enchantment level (up to 1.16.5;
-/// the client's is 0 on 26.x, see [`Capabilities::attack_knockback_enchantment`]) plus one
+/// on 26.x the synced `attack_knockback` attribute, see
+/// [`Capabilities::attack_knockback_enchantment`]) plus one
 /// for a sprint attack, which 1.9+ grants only at full strength (cooldown above 0.9).
 #[cold]
 #[inline(never)]
@@ -298,12 +299,14 @@ pub(super) fn attack_effects(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
 }
 
 /// The knockback level the client's `PlayerEntity.attack` reads from the held stack (its
-/// Knockback enchantment up to 1.16.5; 0 on 26.x).
+/// Knockback enchantment up to 1.16.5); on 26.x 1 while the server synced a positive
+/// `attack_knockback` attribute, else 0.
 pub(super) fn attack_knockback(c: &Core) -> i32 {
     if c.opts.caps.attack_knockback_enchantment {
         c.inv.held().map_or(0, |s| i32::from(knockback(s)))
     } else {
-        0
+        // 26.x: the client's attack_knockback attribute (the enchantment is the server's).
+        i32::from(c.attack_knockback)
     }
 }
 

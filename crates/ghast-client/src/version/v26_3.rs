@@ -267,6 +267,7 @@ mod tests {
         let name = |id| super::imp::attribute_name_of(K::new(id));
         assert_eq!(name(26), Some("movement_speed"));
         assert_eq!(name(18), Some("gravity"));
-        assert_eq!((0..64).filter(|&i| name(i).is_some()).count(), 18);
+        assert_eq!(name(4), Some("attack_knockback"));
+        assert_eq!((0..64).filter(|&i| name(i).is_some()).count(), 19);
     }
 }
