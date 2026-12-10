@@ -385,6 +385,13 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
         None
     }
+    /// The key handling's crosshair turns with the head yaw of the last movement step while
+    /// riding (1.16.5 `ClientPlayerEntity.getYaw(1.0F)` of a passenger is the head yaw, which
+    /// the last tick's `tickNewAi` set; a boat sets it to every turn, so not in a boat).
+    #[inline(always)]
+    fn pick_with_head_yaw(&self) -> bool {
+        false
+    }
     /// The jump bar while riding a living mount, when the version models riding.
     #[inline(always)]
     fn mount_jump(&self) -> Option<crate::common::MountJump> {

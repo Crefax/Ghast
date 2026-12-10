@@ -19,6 +19,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - 26.x movement recordings (`Client::record`) now carry the teleport replies the client sent
   (`ghast_reply`: 26.1 / 26.2 the accept and the position, 26.3+ the accept with the pose), so
   a replay comparison no longer shows vanilla's reply as an extra packet.
+- 1.16.5: a passenger of a living mount or a minecart picks its crosshair with the head yaw
+  the last tick left (`ClientPlayerEntity.getYaw` of a passenger), not with this tick's turn;
+  in a boat every turn sets the head yaw, so nothing changes there.
 - 1.12.2 / 1.16.5: a dig the attack button stops (released, or turned off the block) now resets
   the attack strength ticker like vanilla's `cancelBlockBreaking`, so a hit right after it is
   weak. New oracle cases `digstop_*` in the 1.12.2 / 1.16.5 `attacks` goldens.

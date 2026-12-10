@@ -1127,6 +1127,59 @@ fn queued_presses_dropped_behind_a_screen() {
     }
 }
 
+/// 1.16.5: a passenger's crosshair turns with the head yaw the last tick left
+/// (`ClientPlayerEntity.getYaw(1.0F)` → `LivingEntity.getYaw`: `headYaw`, set by `tickNewAi`),
+/// not with this tick's turn: in a minecart, a press right after turning away from a player
+/// still attacks it; on foot (`this.yaw`) the same press misses.
+#[test]
+fn passenger_picks_with_the_last_head_yaw_1_16_5() {
+    use ghast_protocol::v1_16_5::play::clientbound as cb;
+    let t0 = Instant::now();
+    let v = GameVersion::V1_16_5;
+    let run = |ride: bool| {
+        let mut e = facing(v, (90.0, 0.0), t0);
+        if ride {
+            let s = e.core.pose.pos;
+            let cart = ghast_data::v1_16_5::entities()
+                .iter()
+                .find(|e| e.name == "minecart")
+                .map(|e| i32::from(e.id))
+                .unwrap();
+            let spawn = RawPacket::from_packet(&cb::SpawnEntity {
+                entity_id: 60,
+                object_uuid: uuid(60),
+                r#type: cart,
+                x: s.x,
+                y: s.y,
+                z: s.z,
+                pitch: 0,
+                yaw: 0,
+                object_data: 0,
+                velocity: ghast_protocol::defs::p47::types::Vec3i16 { x: 0, y: 0, z: 0 },
+            })
+            .unwrap();
+            e.sim.world_packet(&spawn).unwrap();
+            let board = RawPacket::from_packet(&cb::SetPassengers {
+                entity_id: 60,
+                passengers: vec![7],
+            })
+            .unwrap();
+            e.sim.world_packet(&board).unwrap();
+            assert!(e.sim.vehicle().is_some(), "riding the minecart");
+            // Settle the seat (the head yaw follows the 90° look).
+            for _ in 0..3 {
+                tick(&mut e, t0, |_| {});
+            }
+        }
+        e.outbound().clear();
+        // This tick turns away to the north, then presses.
+        e.core.force_look((180.0, 0.0));
+        hand_order(&press_tick(&mut e, t0, 1, |_| {}))
+    };
+    assert_eq!(run(true), ["attack", "swing"], "riding: the old head yaw");
+    assert_eq!(run(false), ["swing"], "on foot: this tick's yaw");
+}
+
 /// The modern versions this build has.
 fn modern_versions() -> Vec<GameVersion> {
     let mut v = vec![GameVersion::V26_1, GameVersion::V26_2];

@@ -282,12 +282,13 @@ fn held_look_ok(
         })
 }
 
-/// The rotation of the key handling's crosshair pick: this tick's look, on 1.8 with the head
-/// yaw of the last movement step ([`Capabilities::pick_head_yaw`]).
+/// The rotation of the key handling's crosshair pick: this tick's look, on 1.8 (and for a
+/// 1.16.5 passenger, [`Sim::pick_with_head_yaw`]) with the head yaw of the last movement step
+/// ([`Capabilities::pick_head_yaw`]).
 #[inline]
-pub(super) fn pick_rotation(c: &Core) -> (f32, f32) {
+pub(super) fn pick_rotation(c: &Core, sim: &(impl Sim + ?Sized)) -> (f32, f32) {
     match c.head_yaw {
-        Some(y) if c.opts.caps.pick_head_yaw => (y, c.pose.pitch),
+        Some(y) if c.opts.caps.pick_head_yaw || sim.pick_with_head_yaw() => (y, c.pose.pitch),
         _ => (c.pose.yaw, c.pose.pitch),
     }
 }

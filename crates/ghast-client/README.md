@@ -771,7 +771,8 @@ and dimension (it replays the session's join / respawn packets); switching off d
   `ctx.attack_strength(attack_speed)` (1.16 cooldown, 1.0 on 1.8).
 - `ctx.press(Button::Left)` queues one vanilla click for this tick's key handling (N calls, N
   clicks): the turn comes first (as on every tick), the key handling picks once
-  (1.8 with the head yaw) and every click acts on that pick — attack with the swing in the
+  (1.8, and a 1.16.5 passenger outside a boat, with the last tick's head yaw) and every click
+  acts on that pick — attack with the swing in the
   version's order and its slow-down, 1.9+ cooldown reset per click, a miss's 10-tick delay that
   holds back the rest of the tick (released, it ends with the tick). The movement packet then
   carries the pick's look. Oracle-proven on 1.8.9, 1.12.2 and 1.16.5 (`attacks.jsonl.gz`, cases

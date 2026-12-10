@@ -814,6 +814,14 @@ impl Sim for Sim16 {
         }
     }
 
+    fn pick_with_head_yaw(&self) -> bool {
+        // BoatEntity.onPassengerLookAround → copyEntityData sets the head yaw to every turn.
+        matches!(
+            self.ride.as_deref(),
+            Some(Ride16::Mount(_) | Ride16::Cart(_))
+        )
+    }
+
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
         if let Some(Ride16::Mount(r)) = self.ride.as_deref() {
             let m = &r.mount;

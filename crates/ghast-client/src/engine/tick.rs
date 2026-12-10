@@ -318,7 +318,7 @@ impl<S: Sim> Engine<S> {
             // when a button is down — here, at the vanilla pick point, from this state.
             let (target, entity) = if left || right || clicks != 0 {
                 // (Only the pick reads these: the plain tick does not compute them.)
-                let pick_rot = pick_rotation(c);
+                let pick_rot = pick_rotation(c, sim);
                 let look = hands::look_vector(pick_rot.0, pick_rot.1);
                 let held_id = c.inv.held().and_then(|s| u16::try_from(s.id()).ok());
                 c.pick.fill(sim, c.opts.caps, eyes);
@@ -511,10 +511,8 @@ impl<S: Sim> Engine<S> {
         self.sim.hand_items(&mut c.inv);
         self.sim
             .step(&mut c.pose, controls, using, c.entity_id, &mut c.out);
-        if c.opts.caps.pick_head_yaw {
-            // PlayerEntity.tickNewAi: the head turns to the yaw.
-            c.head_yaw = Some(c.pose.yaw);
-        }
+        // PlayerEntity.tickNewAi: the head turns to the yaw (1.8's pick, a 1.16.5 passenger's).
+        c.head_yaw = Some(c.pose.yaw);
         // ClientLevel.tickEntities: after this tick's pick and key handling, and after the
         // player (the first entity in the client's tick list): the other entities' ticks see
         // the moved player and push it (1.12.2, 26.1+).

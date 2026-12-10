@@ -172,7 +172,7 @@ impl TickContext<'_> {
         let mut list = PickList::default();
         list.fill(self.world, caps, eyes);
         let (mut yaw, pitch) = self.planned_look();
-        if c.opts.caps.pick_head_yaw
+        if (c.opts.caps.pick_head_yaw || self.world.pick_with_head_yaw())
             && let Some(y) = c.head_yaw
         {
             yaw = y;
