@@ -1364,7 +1364,44 @@ final class Combat {
             out.add(attackFuzz(1, i, 60));
         }
         out.addAll(aimCases());
+        out.addAll(digStopCases());
         return out;
+    }
+
+    /**
+     * A dig the button stops ({@code cancelBlockBreaking}: the abort, and the attack strength
+     * ticker back to 0), then a sprint hit on a player a few ticks later: below full strength it has
+     * no sprint knockback and no slow-down, so the velocity shows the ticker. Stopped by the
+     * released button on the block, or by the held button turned to the sky.
+     */
+    static List<Scenario> digStopCases() {
+        List<Scenario> out = new ArrayList<>();
+        out.add(digStopCase("digstop_released_then_hit", false, 3, "released on the floor block, a sprint hit 3 ticks later"));
+        out.add(digStopCase("digstop_sky_then_hit", true, 3, "held and turned to the sky, a sprint hit 3 ticks later"));
+        out.add(digStopCase("digstop_released_late_hit", false, 7, "released on the floor block, a sprint hit 7 ticks later"));
+        return out;
+    }
+
+    private static Scenario digStopCase(String name, boolean sky, int hitAfter, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        Setup s = setupOf(sc, "attack");
+        s.setup.addAll(spawn("player", 100, 0.5, 64, 3.3, 180.0F));
+        hold(s, null, null);
+        for (int i = 0; i < 26; i++) {
+            int keys = 0;
+            float pitch = 90.0F;
+            if (i >= 2 && i < 12) {
+                keys = ATTACK;
+            } else if (i == 12 && sky) {
+                keys = ATTACK;
+                pitch = -60.0F;
+            } else if (i >= 12) {
+                keys = FORWARD | SPRINT | (i == 12 + hitAfter ? ATTACK : 0);
+                pitch = 25.0F;
+            }
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, pitch, List.of()));
+        }
+        return sc;
     }
 
     /**

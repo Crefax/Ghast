@@ -254,7 +254,7 @@ final class Attacks {
         out.add(rush("player_sprint_axe", "player", "iron_axe", GameType.SURVIVAL, sprint, 21, 30, 5.6));
         out.add(rush("player_walk_stick", "player", "stick", GameType.SURVIVAL, FWD, 5, 16, 3.0));
         out.add(rush("player_sprint_creative", "player", "diamond_sword", GameType.CREATIVE, sprint, 7, 16, 4.0));
-        // (Stops before the spectator flies deep into the target: not an attack question.)
+        // (Flying on into and through the target: `player_spectator_through` in lateCases.)
         out.add(rush("player_spectator", "player", null, GameType.SPECTATOR, sprint, 5, 8, 3.0));
         out.add(new C("spectator_miss", null, null, null).mode(GameType.SPECTATOR).run(2, 0, SKY).clicks(1).run(1, 0, SKY)
                 .run(2, ATTACK, SKY).sc());
@@ -379,6 +379,14 @@ final class Attacks {
         return "\"atk\":[" + ticker + "," + miss + "],\"hit\":\"" + hit + "\"";
     }
 
+    /** Cases added after the fuzz (so the earlier records stay as they were). */
+    static List<Scenario> lateCases() {
+        List<Scenario> out = new ArrayList<>();
+        // A spectator sprint-flying on into and through the target player.
+        out.add(rush("player_spectator_through", "player", null, GameType.SPECTATOR, FWD | SPRINT, 5, 24, 3.0));
+        return out;
+    }
+
     static void lines(Consumer<String> sink) {
         HeldDig.prepare();
         HeldDig.extraRecord = Attacks::state;
@@ -391,6 +399,7 @@ final class Attacks {
             for (int k = 0; k < FUZZ_CASES; k++) {
                 all.add(fuzz(1, k, FUZZ_TICKS));
             }
+            all.addAll(lateCases());
             for (Scenario sc : all) {
                 HeldDig.run(sc, sink);
             }

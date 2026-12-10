@@ -13,6 +13,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - 26.x: `TickContext::attack` with a spear (any `piercing_weapon` / `minimum_attack_charge`
   stack) in the main hand sent an attack packet; it now does what the attack key does: nothing
   below the charge, else the `STAB` action. `attack_slows` / `press_slows` say no for it.
+- 1.12.2 / 1.16.5: a dig the attack button stops (released, or turned off the block) now resets
+  the attack strength ticker like vanilla's `cancelBlockBreaking`, so a hit right after it is
+  weak. New oracle cases `digstop_*` in the 1.12.2 / 1.16.5 `attacks` goldens.
 
 ## 0.6.0 — 2026-12-10
 
