@@ -868,7 +868,9 @@ pub fn tick_in<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), input, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
-    x.fluid_touched = g.touched;
+    if R::FLUID_TRACKERS {
+        x.fluid_touched = g.touched;
+    }
     x.tick_rockets::<R>(p, |cx, cz| world.is_chunk_loaded(cx, cz));
 }
 
@@ -899,7 +901,9 @@ pub(crate) fn tick_among_moving<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Moving<'_>>(p, &mut g, pending, ext, input, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
-    x.fluid_touched = g.touched;
+    if R::FLUID_TRACKERS {
+        x.fluid_touched = g.touched;
+    }
     x.tick_rockets::<R>(p, |cx, cz| world.is_chunk_loaded(cx, cz));
 }
 
@@ -970,7 +974,9 @@ pub(crate) fn move_player_by_piston<R: Rules, W: BlockView<State = R::State>>(
         using_item: false,
     };
     t.move_by_piston(V3::new(delta[0], delta[1], delta[2]));
-    x.fluid_touched = t.x.touched;
+    if R::FLUID_TRACKERS {
+        x.fluid_touched = t.x.touched;
+    }
 }
 
 /// A shulker box lid or an opening shulker moves the player (`Entity.move` with the shulker box
@@ -1065,27 +1071,32 @@ pub(crate) fn collide_other<R: Rules, W: BlockView<State = R::State>>(
 
 /// The part of [`PlayerExt`] the player's own tick reads and writes (kept small so a plain
 /// [`tick`] does not build the rocket list).
+///
+/// `repr(C)` keeps the fields that start at zero in one run (`last_yd` to `touched`), so the
+/// plain tick's [`Glide::default`] is written with as few stores as before 26.4 added
+/// `touched` (the two float modifiers, 1 by default, come last).
 #[derive(Clone, Copy)]
+#[repr(C)]
 pub(super) struct Glide {
-    pub(super) fall_flying: bool,
-    pub(super) glider: bool,
-    pub(super) spin_attack: bool,
-    pub(super) auto_spin_ticks: i32,
-    /// [`PlayerExt::sleeping`].
-    pub(super) sleeping: bool,
     /// The player rides a boat (its tick as a passenger, see `boat.rs`).
     pub(super) riding: Option<Ride>,
     /// A boat's `lastYd` (its fall check), boat ticks only.
     pub(super) last_yd: f64,
     /// 26.2 `bounciness` attribute value (see [`Rules::RESTITUTION`]).
     pub(super) bounciness: f64,
+    pub(super) auto_spin_ticks: i32,
+    pub(super) fall_flying: bool,
+    pub(super) glider: bool,
+    pub(super) spin_attack: bool,
+    /// [`PlayerExt::sleeping`].
+    pub(super) sleeping: bool,
+    /// 26.4 `Tracker.touchedWhileMoving` since the last fluid update (bit 0 water, bit 1 lava;
+    /// see [`Rules::FALL_IN_BLOCK_EFFECTS`]).
+    pub(super) touched: u8,
     /// 26.2 `air_drag_modifier` attribute value, as the float `LivingEntity` reads.
     pub(super) air_drag_modifier: f32,
     /// 26.2 `friction_modifier` attribute value, as the float `LivingEntity` reads.
     pub(super) friction_modifier: f32,
-    /// 26.4 `Tracker.touchedWhileMoving` since the last fluid update (bit 0 water, bit 1 lava;
-    /// see [`Rules::FALL_IN_BLOCK_EFFECTS`]).
-    pub(super) touched: u8,
 }
 
 impl Default for Glide {

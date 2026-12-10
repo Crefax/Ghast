@@ -786,7 +786,9 @@ pub fn tick_mount<R: Rules, W: BlockView<State = R::State>>(
     tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), &keep, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
-    x.fluid_touched = g.touched;
+    if R::FLUID_TRACKERS {
+        x.fluid_touched = g.touched;
+    }
     if let Some(r) = g.riding {
         x.jump_riding_ticks = r.jump_ticks;
         x.jump_riding_scale = r.jump_scale;
