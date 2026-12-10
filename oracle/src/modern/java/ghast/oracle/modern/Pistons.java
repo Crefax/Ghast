@@ -824,7 +824,45 @@ final class Pistons {
         selfColliding(l);
         neighbourShapeCases(l);
         riding(l);
+        slowingBlocks(l);
         return l;
+    }
+
+    /**
+     * Other entities pushed by pistons into cobwebs and sweet berry bushes, and an unridden boat
+     * standing in a cobweb (appended cases): on 26.x a piston move clears the stuck multiplier
+     * without being scaled by it, and the boat's own tick applies its block effects
+     * ({@code AbstractBoat.tick}: {@code applyEffectsFromBlocks}).
+     */
+    private static void slowingBlocks(List<Scenario> l) {
+        int stone = s("stone");
+        for (String slow : new String[] {"cobweb", "sweet_berry_bush[age=3]"}) {
+            String what = slow.equals("cobweb") ? "web" : "berry";
+            int id = s(slow);
+            for (String mob : new String[] {"zombie", "cow", "oak_boat"}) {
+                Scenario up = pistonAt(base("piston_" + what + "_up_" + mob), 0, 63, 0, false, UP).block(0, 65, 0, id, 0)
+                        .block(0, 66, 0, id, 0).desc("a " + mob + " on a piston is pushed up into " + what + " blocks")
+                        .spawn(3.5, 64, 3.5, 0, 0).run(30, 0);
+                Ext.setup(up).entities = new ArrayList<>(List.of(new Ext.Spawn(300, mob, 0.5, 64, 0.5, 0.0F)));
+                extend(up, 3, 0, 63, 0, UP, false);
+                retract(up, 15, 0, 63, 0, UP, false);
+                extend(up, 20, 0, 63, 0, UP, false);
+                l.add(up);
+                Scenario side = pistonAt(base("piston_" + what + "_side_" + mob), -1, 64, 0, false, EAST).block(0, 64, 0, stone, 0)
+                        .block(2, 64, 0, id, 0).block(2, 65, 0, id, 0).block(3, 64, 0, id, 0)
+                        .desc("a block pushed east shoves a " + mob + " into " + what + " blocks").spawn(3.5, 64, 3.5, 0, 0).run(30, 0);
+                Ext.setup(side).entities = new ArrayList<>(List.of(new Ext.Spawn(300, mob, 1.5, 64, 0.5, 0.0F)));
+                extend(side, 3, -1, 64, 0, EAST, false);
+                retract(side, 15, -1, 64, 0, EAST, false);
+                l.add(side);
+            }
+        }
+        Scenario parked = pistonAt(base("piston_web_parked_oak_boat"), -1, 64, 0, false, EAST).block(0, 64, 0, s("cobweb"), 0)
+                .block(1, 64, 0, s("cobweb"), 0).desc("an unridden boat standing in cobwebs, pushed east by a piston head")
+                .spawn(3.5, 64, 3.5, 0, 0).run(20, 0);
+        Ext.setup(parked).entities = new ArrayList<>(List.of(new Ext.Spawn(300, "oak_boat", 0.5, 64, 0.5, 0.0F)));
+        extend(parked, 3, -1, 64, 0, EAST, false);
+        l.add(parked);
     }
 
     /**

@@ -1141,6 +1141,16 @@ final class Projectiles {
             c.blockAtStart = true;
             l.add(c);
         }
+        // Items through a layer of fire blocks right on the water: a fire block costs one health a
+        // tick (lava burns an item up), and an item's own water check does not put it out, so the
+        // server's item reaches the water burning and its move puts it out.
+        String[] fireSpeeds = {"-0.3", "-0.5", "-0.8", "-1.1", "-1.7"};
+        for (String v : fireSpeeds) {
+            Case c = item(pool("burning_item_fire_" + v.substring(1).replace('.', '_'), "item", WATER).at(0.5, 66.5, 0.5)
+                    .vel(0.02, Double.parseDouble(v), 0.01).fill(-4, 64, -4, 4, 64, 4, FIRE).ticks(30)
+                    .desc("an item of stone falls through fire lying on water"), "stone");
+            l.add(c);
+        }
         List<Case> out = new ArrayList<>();
         long seed = 1101;
         for (Case c : l) {
