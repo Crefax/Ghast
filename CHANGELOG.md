@@ -28,6 +28,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - 1.12.2 / 1.16.5: a dig the attack button stops (released, or turned off the block) now resets
   the attack strength ticker like vanilla's `cancelBlockBreaking`, so a hit right after it is
   weak. New oracle cases `digstop_*` in the 1.12.2 / 1.16.5 `attacks` goldens.
+- 26.x: moving blocks next to chorus plants update their connections like vanilla (end stone
+  pushed under a plant connects it), and moves next to chests no longer count as unmodelled
+  (`piston_uncertain`); new oracle cases `shape_update_chest_neighbours` / `shape_update_chorus`.
 
 ## 0.6.0 — 2026-12-10
 

@@ -1786,7 +1786,13 @@ through their stream codecs and the real `ClientPacketListener`; the client runs
   `shape_update_coral_supports` (dead coral wall fans and dead corals whose support moves away
   or is a pushed slab) and `piston_ride_*` (the player boarding an oak boat, a minecart or a pig
   in the first tick while pistons push a zombie beside it, a block at its head height, the
-  vehicle and a block into the vehicle; the physics replay leaves them to the engine's).
+  vehicle and a block into the vehicle; the physics replay leaves them to the engine's), then
+  `piston_web_*` / `piston_berry_*` (a zombie, a cow and an oak boat pushed up or sideways into
+  cobwebs and ripe sweet berry bushes), `piston_web_parked_oak_boat` (an unridden boat standing in
+  cobwebs, pushed: a piston move is not scaled by the stuck multiplier on 26.x),
+  `shape_update_chest_neighbours` (cells beside a double, a single and a trapped chest change)
+  and `shape_update_chorus` (end stone pushed under a chorus plant held by its neighbour and
+  pulled away, a plant destroyed by a push, a plant whose end stone is pushed away).
 - After the fuzz cases, 7 `chunk_moving_*` cases: moving pistons that arrive in chunk data (the
   player joins next to a piston in motion). Header `setup.ext.pistons.chunk_moving` lists them
   (`pos`, `pushed` state id, `facing`, `progress`, `extending`, `source`); the harness puts a real

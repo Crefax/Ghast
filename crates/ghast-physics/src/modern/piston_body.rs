@@ -111,8 +111,15 @@ enum Kind {
     DeadWallFan,
     /// `HugeMushroomBlock`: the face towards a block of its own kind turns off.
     Mushroom,
-    /// Changes the client's world in a way not modelled (doors, beds, chests, redstone wire,
-    /// vines, fire, note blocks, ...).
+    /// `ChestBlock` (chests and trapped chests; copper chests have their own rule, `Other`): a
+    /// double chest whose other half's cell changed becomes single, a single one joins a double
+    /// chest's half next to it.
+    Chest,
+    /// `ChorusPlantBlock`: connections to chorus plants and flowers (and end stone below) while
+    /// it can stay (else only a tick is scheduled).
+    ChorusPlant,
+    /// Changes the client's world in a way not modelled (doors, beds, copper chests, redstone
+    /// wire, vines, fire, note blocks, ...).
     Other,
 }
 
@@ -128,6 +135,8 @@ fn kind(b: Block) -> Kind {
         "BaseCoralPlantTypeBlock" => Kind::DeadCoral,
         "BaseCoralWallFanBlock" => Kind::DeadWallFan,
         "HugeMushroomBlock" => Kind::Mushroom,
+        "ChestBlock" => Kind::Chest,
+        "ChorusPlantBlock" => Kind::ChorusPlant,
         // The state stays, becomes air or only ticks are scheduled (read on the 26.1 classes).
         "BlockBehaviour"
         | "AmethystClusterBlock"
@@ -222,6 +231,47 @@ fn is_stairs(s: BlockState) -> bool {
 }
 
 /// The side property of a horizontal direction.
+/// The connection property of a face (`PipeBlock.PROPERTY_BY_DIRECTION`).
+fn face_property(d: Facing) -> Property {
+    match d {
+        0 => Property::Down,
+        1 => Property::Up,
+        _ => side_property(d),
+    }
+}
+
+/// `ChestBlock.getConnectedDirection`: the direction of a double chest's other half (a single
+/// chest's counter-clockwise side).
+fn chest_partner(s: BlockState) -> Option<Facing> {
+    let f = facing_of(s)?;
+    Some(if s.get(Property::Type) == Some("left") {
+        clockwise(f)
+    } else {
+        counter_clockwise(f)
+    })
+}
+
+/// `ChestBlock.updateShape` (`n`: the neighbour in direction `dir`; `chestCanConnectTo` is
+/// the same block).
+fn chest_update(s: BlockState, dir: Facing, n: BlockState) -> BlockState {
+    if n.block() == s.block() && dir >= 2 {
+        let t = n.get(Property::Type);
+        if s.get(Property::Type) == Some("single")
+            && t != Some("single")
+            && facing_of(s) == facing_of(n)
+            && chest_partner(n) == Some(opposite(dir))
+        {
+            let other = if t == Some("left") { "right" } else { "left" };
+            return with(s, Property::Type, other);
+        }
+        s
+    } else if chest_partner(s) == Some(dir) {
+        with(s, Property::Type, "single")
+    } else {
+        s
+    }
+}
+
 fn side_property(d: Facing) -> Property {
     match d {
         2 => Property::North,
@@ -985,8 +1035,7 @@ impl<W: BlockView<State = BlockState>> Overlay<'_, W> {
         let horizontal = dir >= 2;
         match kind(s.block()) {
             Kind::Inert => Ok(s),
-            Kind::Other => Err(s),
-            Kind::Fence if horizontal => {
+            Kind::Other => Err(s),            Kind::Fence if horizontal => {
                 let solid = self.side_solid(npos, n, opposite(dir));
                 let c = fence_connects(s.block(), n, solid, opposite(dir));
                 Ok(with(s, side_property(dir), bool_str(c)))
@@ -1040,6 +1089,18 @@ impl<W: BlockView<State = BlockState>> Overlay<'_, W> {
             } else {
                 s
             }),
+            Kind::Chest => Ok(chest_update(s, dir, n)),
+            Kind::ChorusPlant => {
+                if !self.chorus_can_stay(pos) {
+                    // Only a scheduled tick (nothing on the client).
+                    return Ok(s);
+                }
+                let b = n.block();
+                let c = b == Block::CHORUS_PLANT
+                    || b == Block::CHORUS_FLOWER
+                    || (dir == 0 && b == Block::END_STONE);
+                Ok(with(s, face_property(dir), bool_str(c)))
+            }
             Kind::Wall if dir != 0 => {
                 let mut c = [false; 4];
                 for (k, p) in WALL_SIDES.iter().enumerate() {
@@ -1061,6 +1122,27 @@ impl<W: BlockView<State = BlockState>> Overlay<'_, W> {
             }
             _ => Ok(s),
         }
+    }
+
+    /// `ChorusPlantBlock.canSurvive` at `pos` (`SUPPORTS_CHORUS_PLANT` is end stone alone on
+    /// 26.1 – 26.4).
+    fn chorus_can_stay(&self, pos: [i32; 3]) -> bool {
+        let below = self.get(step(pos, 0, 1));
+        let vertical = !self.get(step(pos, 1, 1)).is_air() && !below.is_air();
+        for d in [2, 3, 4, 5] {
+            let q = step(pos, d, 1);
+            if self.get(q).block() == Block::CHORUS_PLANT {
+                if vertical {
+                    return false;
+                }
+                let b = self.get(step(q, 0, 1)).block();
+                if b == Block::CHORUS_PLANT || b == Block::END_STONE {
+                    return true;
+                }
+            }
+        }
+        let b = below.block();
+        b == Block::CHORUS_PLANT || b == Block::END_STONE
     }
 
     /// The collision shape of the moving block at `p` (none without a live block entity).

@@ -825,7 +825,57 @@ final class Pistons {
         neighbourShapeCases(l);
         riding(l);
         slowingBlocks(l);
+        chestChorusCases(l);
         return l;
+    }
+
+    /**
+     * Shape updates of chests and chorus plants next to moving blocks (appended cases): pistons
+     * change the cells beside a double chest and a single chest (a chest only pairs with a chest
+     * half, so the halves stay as they are), push end stone under a chorus plant held by its
+     * neighbour (it connects down) and pull it away again, and push a block into a chorus plant
+     * (destroyed: its neighbour loses the connection, or only schedules a tick when it can no
+     * longer stay).
+     */
+    private static void chestChorusCases(List<Scenario> l) {
+        int stone = s("stone"), endStone = s("end_stone"), air = s("air");
+        Scenario chests = base("shape_update_chest_neighbours");
+        chests.block(0, 64, -4, s("chest[facing=north,type=left]"), 0).block(1, 64, -4, s("chest[facing=north,type=right]"), 0)
+                .block(3, 64, -4, s("chest[facing=north,type=single]"), 0).block(5, 64, -4, s("trapped_chest[facing=east,type=single]"), 0);
+        pistonAt(chests, -3, 64, -4, true, EAST).block(-2, 64, -4, stone, 0).block(-1, 64, -4, air, 0);
+        pistonAt(chests, 2, 63, -4, true, UP).block(2, 64, -4, stone, 0).block(2, 65, -4, air, 0);
+        pistonAt(chests, 4, 63, -4, true, UP).block(4, 64, -4, stone, 0).block(4, 65, -4, air, 0);
+        pistonAt(chests, 5, 64, -7, true, SOUTH).block(5, 64, -6, stone, 0).block(5, 64, -5, air, 0);
+        chests.desc("pistons change the cells beside a double chest, a single chest and a single trapped chest")
+                .spawn(3.5, 64, 3.5, 0, 0).run(3, 0).run(30, 0);
+        extend(chests, 3, -3, 64, -4, EAST, true);
+        extend(chests, 4, 2, 63, -4, UP, true);
+        extend(chests, 5, 4, 63, -4, UP, true);
+        extend(chests, 6, 5, 64, -7, SOUTH, true);
+        retract(chests, 15, -3, 64, -4, EAST, true);
+        retract(chests, 16, 2, 63, -4, UP, true);
+        retract(chests, 17, 4, 63, -4, UP, true);
+        retract(chests, 18, 5, 64, -7, SOUTH, true);
+        l.add(chests);
+        Scenario chorus = base("shape_update_chorus");
+        // A held by B on end stone; end stone pushed under A and pulled back.
+        chorus.block(0, 65, 2, s("chorus_plant[east=true]"), 0).block(1, 65, 2, s("chorus_plant[west=true,down=true]"), 0)
+                .block(1, 64, 2, endStone, 0).block(0, 64, 2, air, 0);
+        pistonAt(chorus, -2, 64, 2, true, EAST).block(-1, 64, 2, endStone, 0);
+        // C on end stone with D beside it (held by C); a block pushed into C destroys it.
+        chorus.block(4, 65, -2, s("chorus_plant[down=true,east=true]"), 0).block(5, 65, -2, s("chorus_plant[west=true]"), 0)
+                .block(4, 64, -2, endStone, 0).block(5, 64, -2, air, 0);
+        pistonAt(chorus, 2, 65, -2, false, EAST).block(3, 65, -2, stone, 0);
+        // E standing on end stone that a piston pushes away (E can no longer stay).
+        chorus.block(-4, 65, -2, s("chorus_plant[down=true]"), 0).block(-4, 64, -2, endStone, 0).block(-5, 64, -2, air, 0);
+        pistonAt(chorus, -3, 64, -2, false, WEST);
+        chorus.desc("chorus plants next to moving blocks: end stone pushed under and pulled away, a plant destroyed by a push")
+                .spawn(3.5, 64, 3.5, 0, 0).run(3, 0).run(30, 0);
+        extend(chorus, 3, -2, 64, 2, EAST, true);
+        extend(chorus, 4, 2, 65, -2, EAST, false);
+        retract(chorus, 15, -2, 64, 2, EAST, true);
+        extend(chorus, 16, -3, 64, -2, WEST, false);
+        l.add(chorus);
     }
 
     /**
