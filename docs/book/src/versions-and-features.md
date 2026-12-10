@@ -19,8 +19,8 @@
 *Oracle-verified*: the behaviour is replayed against the real client code of that version.
 *Lab-tested*: sessions on a local Paper server with the Grim anticheat, 0 flags. No Grim build
 supports 26.4 yet, so 26.4 was lab-tested on Mojang's own server, whose movement check
-complained 0 times. The root
-README's "Features per version" table says, mechanic by mechanic, which of the two applies.
+complained 0 times. The root README's "Features per version" table says, mechanic by mechanic,
+which of the two applies.
 
 ## A version is a row
 

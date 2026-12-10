@@ -31,6 +31,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - 26.x: moving blocks next to chorus plants update their connections like vanilla (end stone
   pushed under a plant connects it), and moves next to chests no longer count as unmodelled
   (`piston_uncertain`); new oracle cases `shape_update_chest_neighbours` / `shape_update_chorus`.
+- Cargo.lock: off the yanked serde 1.0.229 and pin-project-lite 0.2.17 (now 1.0.230 / 0.2.19;
+  MSRV 1.89 unchanged).
+
+### Added
+
+- Lab: more live runs on the vanilla 26.4 server (dimension tour, a SOCKS5 join, `/transfer`,
+  the riding helpers, the HUD; all pass, 0 movement complaints) and `lab/socks5-proxy.py`, a
+  minimal local SOCKS5 proxy with username / password for proxy joins.
 
 ## 0.6.0 — 2026-12-10
 

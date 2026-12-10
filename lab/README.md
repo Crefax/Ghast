@@ -100,7 +100,20 @@ the other 26.x labs, except `proxy-switch.sh` and `online-26.1.sh` (Paper only).
 of Grim flags, so a script's "0 flags" is the vanilla movement check, not an anticheat run.
 Checked on it: `movement_course` (2 min, seed 7: final pose equal to the server's `data get entity`
 bit for bit, 0 complaints) and the pathfinder course (`pathfinder-course.sh 26.4` + `lab_course`:
-0 failed legs, 0 setbacks, 0 complaints).
+0 failed legs, 0 setbacks, 0 complaints), `dimension_tour` (5 stops OK), a SOCKS5 join,
+`transfer.sh` (2 transfers followed), `hud.sh` and `mounts.sh` (every 26.x scene and `regress`;
+`regress` also needs the `entity_probe` example): all PASS, 0 setbacks, 0 complaints.
+
+SOCKS5 join (any lab): `socks5-proxy.py` is a minimal local proxy with username / password that
+logs each CONNECT. The examples connect to local targets directly by default (`--policy
+except-local`), so pass `--policy require`:
+
+```
+python3 socks5-proxy.py 25691 labuser labpass &
+../target/release/examples/afk --host localhost --port 25638 --username GhastBot3 --version 26.4 \
+  --policy require --proxy socks5h://labuser:labpass@127.0.0.1:25691 --minutes 1
+# the proxy logs "auth user=labuser ok=True" and "CONNECT cmd=1 domain localhost:25638"
+```
 
 Known Paper 26.3 log noise: a join more than 10 blocks from x/y/z 0 logs "moved too quickly!" with
 the absolute position (a few times, then normal). 26.3's `accept_teleportation` runs the movement

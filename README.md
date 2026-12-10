@@ -190,15 +190,20 @@ their own protocol number (the "1.12.2" and "1.16.5" columns below apply to them
 | mouse rotation in whole mouse counts (sensitivity GCD) | yes | yes | yes | yes |
 | path finding and following (`ghast-pathfinder`) | lab-tested, 0 Grim flags | lab-tested, 0 Grim flags | lab-tested, 0 Grim flags | lab-tested, 0 Grim flags |
 | bot screen in the browser, recordings and replays (`ghast-viewer`) | yes | yes (1.8.9 assets, look-alikes for newer blocks, items and mobs; tested headless) | yes (1.8.9 assets, look-alikes for newer blocks, items and mobs; tested headless) | live view (1.8.9 assets, look-alikes for newer blocks); recordings and replays (tested headless: recorded through the recording API, played back through the replay stream) |
-| riding helpers (`ghast-ext`: `mount`, `dismount`, `ride_jump` / `dash`, `boost`; `lab/mounts.sh`) | horse, pig, boat lab-tested: 0 setbacks; one Grim Simulation flag (0.0046) after each dismount that puts the player above the ground (the real client sends the same packets: Grim-vs-vanilla case (8) in `crates/ghast-client/README.md`) | horse, pig, boat lab-tested, 0 flags | horse, pig, strider, boat lab-tested, 0 flags | horse, pig, camel, happy ghast, nautilus, boat lab-tested, 0 flags; strider: Grim Simulation flags stepping from lava onto land and after the dismount (the real client sends the same packets: Grim-vs-vanilla cases (5), (6)) |
+| riding helpers (`ghast-ext`: `mount`, `dismount`, `ride_jump` / `dash`, `boost`; `lab/mounts.sh`) | horse, pig, boat lab-tested: 0 setbacks; one Grim Simulation flag (0.0046) after each dismount that puts the player above the ground (the real client sends the same packets: Grim-vs-vanilla case (8) in `crates/ghast-client/README.md`) | horse, pig, boat lab-tested, 0 flags | horse, pig, strider, boat lab-tested, 0 flags | horse, pig, camel, happy ghast, nautilus, boat lab-tested, 0 flags; strider: Grim Simulation flags stepping from lava onto land and after the dismount (the real client sends the same packets: Grim-vs-vanilla cases (5), (6)); 26.4 on the vanilla server: every scene incl. the strider, 0 setbacks, 0 movement complaints |
 | movement recording / trace replay (`Client::record`) | yes | yes | yes | yes |
-| HUD (`Interests::HUD`: boss bars, titles with the vanilla countdown, action bar, tab list header / footer) and tab completion | lab-tested (titles, tab completion; 1.8 has no boss bars and no action bar command) | lab-tested (titles, action bar, tab completion) | lab-tested (boss bars, titles, action bar, tab completion) | lab-tested on 26.3 (boss bars, titles, action bar, tab completion) |
+| HUD (`Interests::HUD`: boss bars, titles with the vanilla countdown, action bar, tab list header / footer) and tab completion | lab-tested (titles, tab completion; 1.8 has no boss bars and no action bar command) | lab-tested (titles, action bar, tab completion) | lab-tested (boss bars, titles, action bar, tab completion) | lab-tested on 26.3 and on the vanilla 26.4 server (boss bars, titles, action bar, tab completion) |
 
 26.4 has everything in the 26.x column, oracle-verified the same way. Its lab runs are on the
 vanilla 26.4 server, not under Grim: the movement course (final pose equal to the server's bit
 for bit), dig / place, chat with a server transfer, menu clicks, online mode against the local
-stand-in of the account services, and the path finding course (0 failed legs, 0 setbacks). The
-riding helpers and the HUD have not been run live on 26.4 yet.
+stand-in of the account services, the path finding course (0 failed legs, 0 setbacks), the
+dimension tour (nether, end, a death in the nether: every stop equal to the server's position
+and dimension), a join through a SOCKS5 proxy (username / password, host name resolved by the
+proxy), two followed `/transfer`s, the riding helpers (`lab/mounts.sh 26.4`: horse, pig,
+strider, camel, happy ghast, nautilus and boat courses, the boat and minecart regressions; 0
+setbacks, 0 vehicle corrections) and the HUD (`lab/hud.sh 26.4`: boss bars, titles with the
+29-tick countdown, action bar, tab completion). Every run: 0 movement complaints.
 
 Planned: more versions from 1.8 up, family by family, each verified the same way. Not
 planned for now: a game client with its own window (`ghast-viewer` only draws the bot's view
