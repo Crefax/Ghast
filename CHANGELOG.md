@@ -78,8 +78,9 @@ versions are listed under Fixed.
   and menu tables, the `dispense_behavior` component, the optional consumable / equippable
   sounds and `tooltip_display.split_lines` in the click hashes, and the new `jukebox` menu (a
   3-row chest menu; modern menus are now recognised by registry name, since 26.4 moved every
-  menu id after 7). The 26.4 click goldens (25,853 clicks, 1,000 creative cases) replay
-  byte-identically and all 4,000 hashed stacks are exact.
+  menu id after 7). The 26.4 click goldens (26,053 clicks with the jukebox, 1,000 creative
+  cases; two 33,000-case cache runs: 512,168 more clicks) replay byte-identically and all 4,000
+  hashed stacks are exact.
 - Minecraft 26.4 in the client: `GameVersion::V26_4` (protocol 778, feature `v26_4` through
   `ghast-client`, the `ghast` facade, `ghast-ext`, `ghast-viewer` and `ghast-pathfinder`'s
   client; `"26.4"` / `"778"` parse). `v26_4` is now in the default features of every crate
