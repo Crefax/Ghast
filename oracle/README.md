@@ -1831,7 +1831,11 @@ cobwebs and ripe sweet berry bushes: the slowed next piston move; an unridden bo
 tick checks its block contacts too, so a boat standing in a cobweb is slowed from the first push).
 `piston_entities` (1.8.9, 1.12.2) appends `piston_ride_*`: the local player seated on a boat, a
 minecart or a saddled pig (attach / set-passengers packet) while pistons push a zombie beside it,
-a block at the rider's head height, the vehicle itself and a block into the vehicle.
+a block at the rider's head height, the vehicle itself and a block into the vehicle. 1.12.2 then
+appends `piston_entity_web_parked_zombie` (a zombie standing in cobwebs, pushed);
+`MC=1.12.2 oracle/run.sh piston-entities-open --out F` writes the two boat cases the engine does
+not pass yet (a boat standing in a cobweb is in the web from its own tick: `BoatEntity.tick` calls
+`checkBlockCollision`).
 
 ### 26.x pigs, striders and camels (`mounts_steer.jsonl.gz`, `mounts_camel.jsonl.gz`)
 
@@ -2150,7 +2154,9 @@ gets there), both sides. Then, on 1.12.2 and 1.16.5, `burning_*` (arrows, a spec
 on 1.16.5, a trident through a one-block lava layer into a water pool, both sides: the server's
 copy catches fire in the lava and the water puts it out), then items falling at five speeds
 through lava lying on a water pool (1.16.5: stone and a fire-resistant netherite ingot; 1.12.2:
-stone, which burns up there, and falling gravel).
+stone, which burns up there, and falling gravel), then on 1.12.2 `burning_item_fire_*`: a stone
+item falling at five speeds through a layer of fire blocks lying on water (a fire block costs one
+health a tick, so the server's item reaches the water burning and its move puts it out).
 
 Cases: per version 59-74 hand cases on both sides (1.8.9: 117 runs, 1.12.2: 128, 1.16.5: 148)
 and 40 seeded random cases × 40 ticks of seed 1 (the 26.x generator with the version's blocks:
@@ -2653,6 +2659,8 @@ that change an attack. 30 hand-written cases and 160 random ones (seed 1, 40 tic
   before the attack charge is full (nothing), the stab (`player_action` `STAB`, 26.1 / 26.2 with
   the swing), the held key (no dig), the crosshair along the attack range (2 – 4.5 blocks, the
   margin, creative reach, the velocity along the look), a held use, a switch to a sword.
+- after the random cases: `player_spectator_through` (a spectator sprint-flying into and through
+  the target player for 24 ticks).
 
 The random cases draw the target (player, zombie, pig, boat, minecart, end crystal, armor stand)
 1.6 – 6.1 blocks ahead, items for three hotbar slots (hand, swords, an axe, a stick, dirt, spears,
@@ -2923,7 +2931,10 @@ use every 5, each press after a one-tick turn to a random point in the box's pla
 extents from its centre (30 % within 2 % of an edge): hits, edge hits, the 1.8 margin of 0.1 and
 misses onto the floor or the sky. Two more use cases (`aim_use_frame*_bare`) right-click an empty
 frame and one with an item with an empty hand. Replayed by `combat_legacy.rs` like every attack
-case.
+case. After them, 1.12.2 and 1.16.5 append `digstop_*` (`Combat.digStopCases`): the attack button
+stops a dig on the floor (released, or held and turned to the sky), then a sprint hit on a player
+3 or 7 ticks later; `cancelBlockBreaking` resets the attack strength ticker, so the early hit is
+weak (no sprint knockback, no slow-down).
 
 ## `biome_climate.jsonl.gz` (26.1): biome precipitation, temperature and zoom
 
