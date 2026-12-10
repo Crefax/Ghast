@@ -1386,7 +1386,13 @@ in again; a menu session of 36 clicks, 35 without a server correction (the one c
 the step the tool itself marks as unpredicted); online mode against the local stand-in of the
 account services (X25519 key exchange, session join, `hasJoined`) with signed chat, `/say`,
 `/me` and `/msg`; the pathfinder course (`lab/pathfinder-course.sh 26.4`): 0 failed legs, 0
-setbacks. The Grim-vs-vanilla cases below are not checked on 26.4.
+setbacks. On 2026-12-10 also: the `dimension_tour` example (nether, overworld, end, nether
+again, respawn in the overworld: 5 checks, 0 mismatches), a join through a local SOCKS5 proxy
+with username / password and the name resolved by the proxy (`--policy require`), two
+transfers followed (`lab/transfer.sh`), the HUD script (tab completion, boss bars, titles,
+action bar) and every riding scene of `lab/mounts.sh 26.4` (horse, pig, strider, camel, happy
+ghast, nautilus, boat, minecart; 0 setbacks, 0 vehicle corrections); 0 complaints in all of
+them. The Grim-vs-vanilla cases below are not checked on 26.4.
 
 ## Live results: 26.3 (local WSL labs, 2026-11-27)
 
