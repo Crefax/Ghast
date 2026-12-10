@@ -40,6 +40,8 @@ import java.util.function.Supplier;
  */
 final class InterpDump {
     static final int CASES = 40, VEHICLE_CASES = 40, TICKS = 60;
+    /** Cases with mob vehicles (after the vehicle ones; their own random streams). */
+    static final int MOB_VEHICLE_CASES = 30;
 
     private InterpDump() {}
 
@@ -49,6 +51,174 @@ final class InterpDump {
         for (int c = 0; c < CASES + VEHICLE_CASES; c++) {
             sink.accept(one(seed, c, c >= CASES));
         }
+        for (int c = CASES + VEHICLE_CASES; c < CASES + VEHICLE_CASES + MOB_VEHICLE_CASES; c++) {
+            sink.accept(mobVehicles(seed, c));
+        }
+    }
+
+    /**
+     * Mobs as vehicles: pigs, cows (some babies), hoglins, spiders, cave spiders, slimes of
+     * sizes 1 to 3, horses (not rearing), skeleton horses, donkeys and ravagers carrying players,
+     * zombies (some babies), skeletons, silverfish, chickens and piglins, which carry each other
+     * too (chains), all moved by random packets; set-passengers packets seat and unseat them ({@code updatePassengerPosition}:
+     * {@code getMountedHeightOffset} of the vehicle plus {@code getHeightOffset} of the passenger).
+     * Chickens, llamas and striders are left out as vehicles (their seat follows the body yaw or
+     * the walk animation, which the view does not model).
+     */
+    private static String mobVehicles(long seed, int c) {
+        Rng rng = new Rng(seed * 1_000_003L + c ^ 0x6d6f62766568L);
+        Scenario sc = new Scenario("interp").spawn(0.5, 65, 0.5, 0, 0);
+        Harness.Run run = new Harness.Run(sc);
+        Json j = new Json().beginObject().field("type", "interp_case").field("case", c);
+        j.key("loaded_chunks").beginArray();
+        for (int[] r : run.loadedRects) {
+            j.beginArray().value(r[0]).value(r[1]).value(r[2]).value(r[3]).endArray();
+        }
+        j.endArray();
+        j.key("ticks").beginArray();
+        List<Integer> riders = new ArrayList<>(), carriers = new ArrayList<>(), ids = new ArrayList<>();
+        Map<Integer, Integer> seat = new HashMap<>();
+        for (int t = 0; t < TICKS; t++) {
+            List<Sent> packets = new ArrayList<>();
+            if (t == 0) {
+                int n = 0;
+                int pid = 100 + n++;
+                UUID uuid = new UUID(0x696e74L, pid);
+                PacketByteBuf l = Harness.buf();
+                l.writeEnumConstant(PlayerListS2CPacket.Action.ADD_PLAYER);
+                l.writeVarInt(1);
+                l.writeUuid(uuid);
+                l.writeString("P" + pid);
+                l.writeVarInt(0);
+                l.writeVarInt(0);
+                l.writeVarInt(0);
+                l.writeBoolean(false);
+                packets.add(sent(new PlayerListS2CPacket(), l, PlayerListS2CPacket::new));
+                PacketByteBuf pb = Harness.buf();
+                pb.writeVarInt(pid);
+                pb.writeUuid(uuid);
+                pos(pb, rng);
+                pb.writeByte(rng.range(-128, 127));
+                pb.writeByte(0);
+                packets.add(sent(new PlayerSpawnS2CPacket(), pb, PlayerSpawnS2CPacket::new));
+                ids.add(pid);
+                riders.add(pid);
+                // The baby flag: index 15 (zombies, animals), 16 (piglins); a slime's size: 15.
+                List<EntityType<?>> riderTypes = List.of(EntityType.ZOMBIE, EntityType.ZOMBIE, EntityType.SKELETON,
+                        EntityType.SILVERFISH, EntityType.CHICKEN, EntityType.PIGLIN);
+                for (int k = 0; k < riderTypes.size(); k++) {
+                    int id = 100 + n++;
+                    packets.add(mob(id, riderTypes.get(k), rng));
+                    if (k == 1) {
+                        packets.add(data(id, 15, 7, 1));
+                    } else if (k == 5 && rng.chance(0.5)) {
+                        packets.add(data(id, 16, 7, 1));
+                    }
+                    ids.add(id);
+                    riders.add(id);
+                }
+                List<EntityType<?>> vehicleTypes = List.of(EntityType.PIG, EntityType.COW, EntityType.SPIDER,
+                        EntityType.CAVE_SPIDER, EntityType.SLIME, EntityType.HORSE, EntityType.SKELETON_HORSE,
+                        EntityType.DONKEY, EntityType.HOGLIN, EntityType.RAVAGER);
+                for (EntityType<?> vt : vehicleTypes) {
+                    int id = 100 + n++;
+                    packets.add(mob(id, vt, rng));
+                    if (vt == EntityType.SLIME) {
+                        packets.add(data(id, 15, 1, rng.range(1, 3)));
+                    } else if (vt == EntityType.COW && rng.chance(0.5)) {
+                        packets.add(data(id, 15, 7, 1));
+                    }
+                    ids.add(id);
+                    carriers.add(id);
+                }
+            } else {
+                for (int id : carriers) {
+                    int events = rng.chance(0.1) ? 2 : rng.chance(0.4) ? 1 : 0;
+                    for (int k = 0; k < events; k++) {
+                        packets.add(event(run, rng, id));
+                    }
+                }
+                for (int id : riders) {
+                    Integer v = seat.get(id);
+                    if (v == null && rng.chance(0.1)) {
+                        List<Integer> free = new ArrayList<>();
+                        for (int vid : carriers) {
+                            if (!seat.containsValue(vid)) {
+                                free.add(vid);
+                            }
+                        }
+                        // Chains: a seated rider without a passenger (not the chicken, id 105)
+                        // takes one that carries nobody (no loop can form).
+                        if (!seat.containsValue(id)) {
+                            for (int other : riders) {
+                                if (other != id && other != 105 && seat.containsKey(other) && !seat.containsValue(other)) {
+                                    free.add(other);
+                                }
+                            }
+                        }
+                        if (!free.isEmpty()) {
+                            int vid = free.get(rng.nextInt(free.size()));
+                            seat.put(id, vid);
+                            packets.add(passengers(vid, List.of(id)));
+                        }
+                    } else if (v != null && rng.chance(0.04)) {
+                        seat.remove(id);
+                        packets.add(passengers(v, List.of()));
+                    } else if (rng.chance(0.2)) {
+                        packets.add(event(run, rng, id));
+                    }
+                }
+            }
+            j.beginObject();
+            j.key("packets").beginArray();
+            for (Sent s : packets) {
+                j.beginArray().value(s.id()).value(Combat.hex(s.body())).endArray();
+                handle(s);
+            }
+            j.endArray();
+            run.world.tickEntities();
+            j.key("entities").beginArray();
+            for (int id : ids) {
+                Entity e = run.world.getEntityById(id);
+                j.beginArray().value(id).f64(e.getX()).f64(e.getY()).f64(e.getZ()).f32(e.yaw).f32(e.pitch).endArray();
+            }
+            j.endArray().endObject();
+        }
+        j.endArray();
+        return j.endObject().toString();
+    }
+
+    /** A mob spawn packet of {@code type} near the player, its head turned like its body. */
+    private static Sent mob(int id, EntityType<?> type, Rng rng) {
+        PacketByteBuf b = Harness.buf();
+        b.writeVarInt(id);
+        b.writeUuid(new UUID(0x6d6f62L, id));
+        b.writeVarInt(typeId(type));
+        pos(b, rng);
+        int yaw = rng.range(-128, 127);
+        b.writeByte(yaw);
+        b.writeByte(0);
+        b.writeByte(yaw);
+        b.writeShort(0);
+        b.writeShort(0);
+        b.writeShort(0);
+        return sent(new MobSpawnS2CPacket(), b, MobSpawnS2CPacket::new);
+    }
+
+    /** An entity-data packet with one entry: {@code index} of serializer {@code ser} (1 varint, 7 boolean). */
+    private static Sent data(int id, int index, int ser, int value) {
+        PacketByteBuf b = Harness.buf();
+        b.writeVarInt(id);
+        b.writeByte(index);
+        b.writeVarInt(ser);
+        if (ser == 1) {
+            b.writeVarInt(value);
+        } else {
+            b.writeBoolean(value != 0);
+        }
+        b.writeByte(0xff);
+        return sent(new net.minecraft.network.packet.s2c.play.EntityTrackerUpdateS2CPacket(), b,
+                net.minecraft.network.packet.s2c.play.EntityTrackerUpdateS2CPacket::new);
     }
 
     private static Sent sent(Packet<?> type, PacketByteBuf b, Supplier<Packet<?>> make) {

@@ -40,6 +40,10 @@ final class InterpDump {
     static final int CASES = 40, TICKS = 60;
     /** Cases with boats, minecarts and their passengers (after the plain ones, own random streams). */
     static final int VEHICLE_CASES = 40;
+    /** Cases with mob vehicles (after the vehicle ones; their own random streams). */
+    static final int MOB_VEHICLE_CASES = 30;
+    /** The chicken among the riders of the mob vehicle cases (it carries nobody). */
+    private static final int CHICKEN_RIDER = 105;
 
     private InterpDump() {}
 
@@ -53,6 +57,7 @@ final class InterpDump {
         try {
             run(seed, cases, sink);
             vehicles(seed, cases, VEHICLE_CASES, sink);
+            mobVehicles(seed, cases + VEHICLE_CASES, MOB_VEHICLE_CASES, sink);
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
@@ -266,6 +271,160 @@ final class InterpDump {
             j.endArray();
             sink.accept(j.endObject().toString());
         }
+    }
+
+    /**
+     * Mobs as vehicles: pigs, cows (some babies), spiders, cave spiders, slimes of sizes 1 to 3,
+     * horses (not rearing), skeleton horses and donkeys carrying players, zombies (some babies),
+     * skeletons, silverfish and chickens, which carry each other too (chains), all moved by random
+     * packets; set-passengers packets seat
+     * and unseat them ({@code updatePassengerPosition}: {@code getMountedHeightOffset} of the
+     * vehicle plus {@code getHeightOffset} of the passenger). Chickens and llamas are left out as
+     * vehicles (their seat follows the body yaw, which the view does not model).
+     */
+    private static void mobVehicles(long seed, int first, int cases, Consumer<String> sink) throws Exception {
+        for (int c = first; c < first + cases; c++) {
+            Rng rng = new Rng(seed * 1_000_003L + c ^ 0x6d6f62766568L);
+            Scenario sc = new Scenario("interp").spawn(0.5, 65, 0.5, 0, 0);
+            Harness.Run run = new Harness.Run(sc);
+            run.player.setEntityId(1);
+            client().interactionManager.setGameMode(GameMode.SURVIVAL);
+            @SuppressWarnings("unchecked")
+            Map<UUID, PlayerListEntry> tab =
+                    (Map<UUID, PlayerListEntry>) Reflect.get(ClientPlayNetworkHandler.class, run.net, "playerListEntries");
+            Json j = new Json().beginObject().field("type", "interp_case").field("case", c);
+            j.key("ticks").beginArray();
+            List<Integer> riders = new ArrayList<>(), vehicles = new ArrayList<>(), ids = new ArrayList<>();
+            Map<Integer, Integer> seat = new java.util.HashMap<>();
+            for (int t = 0; t < TICKS; t++) {
+                List<Sent> packets = new ArrayList<>();
+                if (t == 0) {
+                    int n = 0;
+                    int pid = 100 + n++;
+                    UUID uuid = new UUID(0x696e74L, pid);
+                    PlayerListS2CPacket list = new PlayerListS2CPacket();
+                    tab.put(uuid, new PlayerListEntry(list.new Entry(new GameProfile(uuid, "P" + pid), 0,
+                            GameMode.SURVIVAL, null)));
+                    PacketByteBuf pb = buf();
+                    pb.writeVarInt(pid);
+                    pb.writeUuid(uuid);
+                    pos(pb, rng);
+                    pb.writeByte(rng.range(-128, 127)).writeByte(0);
+                    pb.writeByte(0).writeByte(0).writeByte(0).writeByte(0xff);
+                    packets.add(new Sent(SPAWN_PLAYER, bytes(pb), PlayerSpawnS2CPacket::new));
+                    riders.add(pid);
+                    // Zombie, baby zombie (boolean 12), skeleton, silverfish, chicken.
+                    int[][] riderTypes = {{54, -1}, {54, 12}, {51, -1}, {60, -1}, {93, -1}};
+                    for (int[] rt : riderTypes) {
+                        int id = 100 + n++;
+                        packets.add(mob(id, rt[0], rng, rt[1], 6, 1));
+                        riders.add(id);
+                    }
+                    // Pig, cow (baby by chance), spider, cave spider, slime (size 1-3), horse,
+                    // skeleton horse, donkey.
+                    int[] vehicleTypes = {90, 92, 52, 59, 55, 100, 28, 31};
+                    for (int vt : vehicleTypes) {
+                        int id = 100 + n++;
+                        Sent s;
+                        if (vt == 92 && rng.chance(0.5)) {
+                            s = mob(id, vt, rng, 12, 6, 1); // baby flag
+                        } else if (vt == 55) {
+                            s = mob(id, vt, rng, 12, 1, rng.range(1, 3)); // size varint
+                        } else {
+                            s = mob(id, vt, rng, -1, 0, 0);
+                        }
+                        packets.add(s);
+                        vehicles.add(id);
+                    }
+                    ids.addAll(riders);
+                    ids.addAll(vehicles);
+                } else {
+                    for (int id : vehicles) {
+                        int events = rng.chance(0.1) ? 2 : rng.chance(0.4) ? 1 : 0;
+                        for (int k = 0; k < events; k++) {
+                            packets.add(event(run, rng, id));
+                        }
+                    }
+                    for (int id : riders) {
+                        Integer v = seat.get(id);
+                        if (v == null && rng.chance(0.1)) {
+                            List<Integer> free = new ArrayList<>();
+                            for (int vid : vehicles) {
+                                if (!seat.containsValue(vid)) {
+                                    free.add(vid);
+                                }
+                            }
+                            // Chains: a seated rider without a passenger (not the chicken) takes
+                            // one that carries nobody (no loop can form).
+                            if (!seat.containsValue(id)) {
+                                for (int other : riders) {
+                                    if (other != id && other != CHICKEN_RIDER && seat.containsKey(other)
+                                            && !seat.containsValue(other)) {
+                                        free.add(other);
+                                    }
+                                }
+                            }
+                            if (!free.isEmpty()) {
+                                int vid = free.get(rng.nextInt(free.size()));
+                                seat.put(id, vid);
+                                packets.add(passengers(vid, List.of(id)));
+                            }
+                        } else if (v != null && rng.chance(0.04)) {
+                            seat.remove(id);
+                            packets.add(passengers(v, List.of()));
+                        } else if (rng.chance(0.2)) {
+                            packets.add(event(run, rng, id));
+                        }
+                    }
+                }
+                j.beginObject();
+                j.key("packets").beginArray();
+                for (Sent s : packets) {
+                    j.beginArray().value(s.id()).value(hex(s.body())).endArray();
+                    PacketByteBuf b = new PacketByteBuf(Unpooled.wrappedBuffer(s.body()));
+                    handle(run, s.packet().get(), b);
+                }
+                j.endArray();
+                run.world.tickEntities();
+                j.key("entities").beginArray();
+                for (int id : ids) {
+                    Entity e = run.world.getEntityById(id);
+                    j.beginArray().value(id).f64(e.x).f64(e.y).f64(e.z).f32(e.yaw).f32(e.pitch).endArray();
+                }
+                j.endArray().endObject();
+            }
+            j.endArray();
+            sink.accept(j.endObject().toString());
+        }
+    }
+
+    /**
+     * A mob spawn packet of {@code type} near the player, with the flags entry and, when
+     * {@code index >= 0}, one entry {@code index} of serializer {@code ser} (0 byte, 1 varint,
+     * 6 boolean) = {@code value}.
+     */
+    private static Sent mob(int id, int type, Rng rng, int index, int ser, int value) {
+        PacketByteBuf b = buf();
+        b.writeVarInt(id);
+        b.writeUuid(new UUID(0x6d6f62L, id));
+        b.writeVarInt(type);
+        pos(b, rng);
+        int yaw = rng.range(-128, 127);
+        b.writeByte(yaw).writeByte(0).writeByte(yaw);
+        b.writeShort(0).writeShort(0).writeShort(0);
+        b.writeByte(0).writeByte(0).writeByte(0);
+        if (index >= 0) {
+            b.writeByte(index).writeByte(ser);
+            if (ser == 1) {
+                b.writeVarInt(value);
+            } else if (ser == 6) {
+                b.writeBoolean(value != 0);
+            } else {
+                b.writeByte(value);
+            }
+        }
+        b.writeByte(0xff);
+        return new Sent(SPAWN_MOB, bytes(b), MobSpawnS2CPacket::new);
     }
 
     /** A set-passengers packet: the vehicle and its passengers in order. */
