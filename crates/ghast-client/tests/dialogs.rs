@@ -15,7 +15,6 @@
     feature = "v26_4"
 ))]
 
-use std::io::Read;
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -96,34 +95,9 @@ fn answer(case: &Case, d: &Dialog, confirm: bool) -> DialogAnswer {
     a.confirm_commands(confirm)
 }
 
-struct Record {
-    state: u8,
-    dir: u8,
-    raw: RawPacket,
-}
-
-fn records(fixture: &[u8]) -> Vec<Record> {
-    let mut data = Vec::new();
-    flate2::read::ZlibDecoder::new(fixture)
-        .read_to_end(&mut data)
-        .unwrap();
-    let data = Bytes::from(data);
-    let mut r = Reader::new(&data);
-    let mut out = Vec::new();
-    while r.remaining() > 0 {
-        let state = r.read_u8().unwrap();
-        let dir = r.read_u8().unwrap();
-        let id = r.read_varint().unwrap();
-        let len = r.read_varint().unwrap() as usize;
-        let body = r.read_bytes(len).unwrap();
-        out.push(Record {
-            state,
-            dir,
-            raw: RawPacket::new(id, body),
-        });
-    }
-    out
-}
+#[path = "support/capture.rs"]
+mod capture;
+use capture::records;
 
 struct Conn {
     stream: TcpStream,
@@ -154,42 +128,31 @@ impl Conn {
     }
 }
 
-/// The offline 26.4 login as a vanilla server runs it (`ServerLoginPacketListenerImpl`):
-/// `setup_compression` only announces the threshold, `login_finished` carries the compression
-/// option and the server compresses from then on; the client's `login_acknowledged` comes
-/// uncompressed, everything after it compressed, starting with the brand, the empty
-/// `minecraft:mod_list` and the client information (`handleLoginFinished`).
-#[cfg(feature = "v26_4")]
-async fn login_778(c: &mut Conn, recs: &[Record]) {
-    use ghast_protocol::v26_4::{configuration, login};
-    let mut threshold = None;
-    for r in recs.iter().filter(|r| r.state == 2 && r.dir == 0) {
-        c.send(&r.raw).await;
-        match r.raw.id {
-            login::clientbound::id::SETUP_COMPRESSION => {
-                threshold = Some(Reader::new(&r.raw.body).read_varint().unwrap());
-            }
-            login::clientbound::id::SUCCESS => {
-                c.enc
-                    .set_compression(threshold.expect("setup_compression first"));
-            }
-            _ => {}
-        }
+impl capture::Wire for Conn {
+    async fn recv_packet(&mut self) -> RawPacket {
+        self.recv().await
     }
-    let ack = c.recv().await;
-    assert_eq!(ack.id, login::serverbound::id::LOGIN_ACKNOWLEDGED);
-    c.dec.set_compression(threshold.unwrap());
-    let brand = c.recv().await;
-    assert_eq!(brand.id, configuration::serverbound::id::CUSTOM_PAYLOAD);
-    assert!(brand.body.starts_with(b"\x0fminecraft:brand"), "{brand:?}");
-    let mods = c.recv().await;
-    assert_eq!(mods.id, configuration::serverbound::id::CUSTOM_PAYLOAD);
-    assert_eq!(&mods.body[..], b"\x12minecraft:mod_list\x00");
+    async fn send_packet(&mut self, p: &RawPacket) {
+        self.send(p).await;
+    }
+    fn compress_out(&mut self, threshold: i32) {
+        self.enc.set_compression(threshold);
+    }
+    fn compress_in(&mut self, threshold: i32) {
+        self.dec.set_compression(threshold);
+    }
+}
+
+/// The offline 26.4 login ([`capture::login_778`]), then the client information.
+#[cfg(feature = "v26_4")]
+async fn login_778(c: &mut Conn, recs: &[capture::Record]) {
+    use ghast_protocol::v26_4::configuration;
+    capture::login_778(c, recs).await;
     assert_eq!(c.recv().await.id, configuration::serverbound::id::SETTINGS);
 }
 
 #[cfg(not(feature = "v26_4"))]
-async fn login_778(_: &mut Conn, _: &[Record]) {
+async fn login_778(_: &mut Conn, _: &[capture::Record]) {
     unreachable!()
 }
 

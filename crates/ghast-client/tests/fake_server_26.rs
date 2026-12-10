@@ -10,7 +10,6 @@
 
 #![cfg(any(feature = "v26_1", feature = "v26_2", feature = "v26_3"))]
 
-use std::io::Read;
 use std::time::Duration;
 
 use bytes::{BufMut, Bytes, BytesMut};
@@ -66,34 +65,9 @@ macro_rules! ids {
     }};
 }
 
-struct Record {
-    state: u8,
-    dir: u8,
-    raw: RawPacket,
-}
-
-fn records(fixture: &[u8]) -> Vec<Record> {
-    let mut data = Vec::new();
-    flate2::read::ZlibDecoder::new(fixture)
-        .read_to_end(&mut data)
-        .unwrap();
-    let data = Bytes::from(data);
-    let mut r = Reader::new(&data);
-    let mut out = Vec::new();
-    while r.remaining() > 0 {
-        let state = r.read_u8().unwrap();
-        let dir = r.read_u8().unwrap();
-        let id = r.read_varint().unwrap();
-        let len = r.read_varint().unwrap() as usize;
-        let body = r.read_bytes(len).unwrap();
-        out.push(Record {
-            state,
-            dir,
-            raw: RawPacket::new(id, body),
-        });
-    }
-    out
-}
+#[path = "support/capture.rs"]
+mod capture;
+use capture::{Record, records};
 
 fn long(id: i64) -> Bytes {
     let mut b = BytesMut::new();

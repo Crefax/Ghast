@@ -3,42 +3,30 @@
 //! the captures of `ghast-protocol/tests/fixtures`; its join game is replayed with our
 //! player's entity id and survival mode. Everything after it is built here.
 
-use std::io::Read;
-
 use bytes::{BufMut, Bytes, BytesMut};
 use ghast_protocol::codec::Reader;
 use ghast_protocol::{McWrite, RawPacket};
 
 use super::Conn;
 
-/// One captured packet: (state, direction, packet).
-pub struct Record {
-    pub state: u8,
-    pub dir: u8,
-    pub raw: RawPacket,
-}
+// The capture reader and the 26.4 login, shared with the fake servers of ghast-client.
+#[path = "../../../ghast-client/tests/support/capture.rs"]
+mod capture;
+pub use capture::{Record, records};
 
-pub fn records(fixture: &[u8]) -> Vec<Record> {
-    let mut data = Vec::new();
-    flate2::read::ZlibDecoder::new(fixture)
-        .read_to_end(&mut data)
-        .unwrap();
-    let data = Bytes::from(data);
-    let mut r = Reader::new(&data);
-    let mut out = Vec::new();
-    while r.remaining() > 0 {
-        let state = r.read_u8().unwrap();
-        let dir = r.read_u8().unwrap();
-        let id = r.read_varint().unwrap();
-        let len = r.read_varint().unwrap() as usize;
-        let body = r.read_bytes(len).unwrap();
-        out.push(Record {
-            state,
-            dir,
-            raw: RawPacket::new(id, body),
-        });
+impl capture::Wire for Conn {
+    async fn recv_packet(&mut self) -> RawPacket {
+        self.recv().await.expect("client closed in the login")
     }
-    out
+    async fn send_packet(&mut self, p: &RawPacket) {
+        self.send(p).await;
+    }
+    fn compress_out(&mut self, threshold: i32) {
+        self.enc.set_compression(threshold);
+    }
+    fn compress_in(&mut self, threshold: i32) {
+        self.dec.set_compression(threshold);
+    }
 }
 
 /// A text component as network NBT (a bare string tag).
@@ -82,42 +70,17 @@ pub async fn login(c: &mut Conn, recs: &[Record], finish_cb: i32, finish_sb: i32
     name
 }
 
-/// The 26.4 login (protocol 778) as a vanilla server runs it: `setup_compression` only
-/// announces the threshold, `login_finished` carries the compression option and the server
-/// compresses from then on; the client's `login_acknowledged` comes uncompressed, everything
-/// after it compressed, starting with the brand, the empty `minecraft:mod_list` and the client
-/// information. Then the capture's configuration and the end of it. The player's name.
+/// The 26.4 login (protocol 778) as a vanilla server runs it ([`capture::login_778`]: the
+/// compression switch of 26.4, the client's brand and `minecraft:mod_list`), then the
+/// capture's configuration and the end of it (the client information and the rest of the
+/// client's answers are read while waiting for its end). The player's name.
 #[cfg(feature = "v26_4")]
 pub async fn login_778(c: &mut Conn, recs: &[Record], finish_cb: i32, finish_sb: i32) -> String {
-    use ghast_protocol::v26_4::{configuration, login};
     c.recv().await.unwrap();
     let start = c.recv().await.unwrap();
     let name = Reader::new(&start.body).read_string().unwrap().to_string();
-    let mut threshold = None;
-    for r in recs.iter().filter(|r| r.state == 2 && r.dir == 0) {
-        c.send(&r.raw).await;
-        match r.raw.id {
-            login::clientbound::id::SETUP_COMPRESSION => {
-                threshold = Some(Reader::new(&r.raw.body).read_varint().unwrap());
-            }
-            login::clientbound::id::SUCCESS => {
-                c.enc
-                    .set_compression(threshold.expect("setup_compression first"));
-            }
-            _ => {}
-        }
-    }
-    let ack = c.recv().await.unwrap();
-    assert_eq!(ack.id, login::serverbound::id::LOGIN_ACKNOWLEDGED);
-    c.dec.set_compression(threshold.unwrap());
-    let brand = c.recv().await.unwrap();
-    assert_eq!(brand.id, configuration::serverbound::id::CUSTOM_PAYLOAD);
-    assert!(brand.body.starts_with(b"\x0fminecraft:brand"), "{brand:?}");
-    let mods = c.recv().await.unwrap();
-    assert_eq!(mods.id, configuration::serverbound::id::CUSTOM_PAYLOAD);
-    assert_eq!(&mods.body[..], b"\x12minecraft:mod_list\x00");
-    // the configuration without its end, keep-alives and pings (the client information and
-    // the rest of the client's answers are read while waiting for its end)
+    capture::login_778(c, recs).await;
+    // the configuration without its end, keep-alives and pings
     for r in recs.iter().filter(|r| r.state == 3 && r.dir == 0) {
         if r.raw.id != finish_cb && r.raw.id != 0x04 && r.raw.id != 0x05 {
             c.queue(&r.raw);
