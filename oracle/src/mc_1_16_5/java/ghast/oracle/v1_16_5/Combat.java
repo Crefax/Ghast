@@ -109,6 +109,20 @@ final class Combat {
      */
     record Clicks(int n) implements Scenario.VersionEvent {}
 
+    /**
+     * The player boards {@code vehicle} (recorded as its set-passengers packet; applied as
+     * {@code onEntityPassengersSet} without its overlay message, which needs the sneak key's
+     * name, like {@link Ext.Ride}).
+     */
+    record Ride(int vehicle) implements Scenario.VersionEvent {
+        Wire wire() {
+            PacketByteBuf b = Harness.buf();
+            b.writeVarInt(vehicle);
+            b.writeIntArray(new int[] {Harness.PLAYER_ENTITY_ID});
+            return Combat.wire(new net.minecraft.network.packet.s2c.play.EntityPassengersSetS2CPacket(), b);
+        }
+    }
+
     static final class Lazy implements Scenario.VersionEvent {
         final java.util.function.Function<Harness.Run, Wire> make;
         Wire wire;
@@ -235,6 +249,12 @@ final class Combat {
                 l.wire = l.make.apply(run);
             }
             handle(l.wire);
+            return true;
+        }
+        if (e instanceof Ride r) {
+            Entity v = run.world.getEntityById(r.vehicle());
+            v.removeAllPassengers();
+            run.player.startRiding(v, true);
             return true;
         }
         return false;
@@ -379,6 +399,9 @@ final class Combat {
             j.field("type", "wire").field("id", w.id()).field("hex", hex(w.body()));
         } else if (e instanceof Lazy l) {
             j.field("type", "wire").field("id", l.wire.id()).field("hex", hex(l.wire.body()));
+        } else if (e instanceof Ride r) {
+            Wire w = r.wire();
+            j.field("type", "wire").field("id", w.id()).field("hex", hex(w.body()));
         } else if (e instanceof Clicks k) {
             j.field("type", "clicks").field("n", k.n());
         } else if (e instanceof Hotbar h) {
@@ -1480,7 +1503,30 @@ final class Combat {
         }
         out.addAll(aimCases());
         out.addAll(digStopCases());
+        out.add(rideTurnCase());
         return out;
+    }
+
+    /**
+     * The player rides a minecart and turns and clicks in the same tick (appended case): a
+     * passenger's crosshair looks along {@code getYaw(1.0F)}, its head yaw, which its last tick
+     * set. Turned away from a player in front of it, the click still hits; turned back, it
+     * misses.
+     */
+    private static Scenario rideTurnCase() {
+        Scenario sc = flat("ride_minecart_turn_click", 0.0F)
+                .desc("riding a minecart: a turn and a click in the same tick pick with the last tick's head yaw");
+        Setup s = setupOf(sc, "attack");
+        spawnAtSetup(sc, "minecart", 100, 0.5, 64.0, 0.5, 0.0F);
+        spawnAtSetup(sc, "player", 101, 0.5, 64.0, 3.0, 180.0F);
+        hold(s, null, null);
+        for (int i = 0; i < 24; i++) {
+            float yaw = i >= 10 && i < 16 ? 90.0F : 0.0F;
+            int keys = i == 10 || i == 16 ? ATTACK : 0;
+            List<Scenario.Event> ev = i == 0 ? List.of(new Ride(100)) : List.of();
+            sc.ticks.add(new Scenario.Tick(keys, yaw, 10.0F, ev));
+        }
+        return sc;
     }
 
     /**

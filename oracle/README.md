@@ -2934,7 +2934,10 @@ frame and one with an item with an empty hand. Replayed by `combat_legacy.rs` li
 case. After them, 1.12.2 and 1.16.5 append `digstop_*` (`Combat.digStopCases`): the attack button
 stops a dig on the floor (released, or held and turned to the sky), then a sprint hit on a player
 3 or 7 ticks later; `cancelBlockBreaking` resets the attack strength ticker, so the early hit is
-weak (no sprint knockback, no slow-down).
+weak (no sprint knockback, no slow-down). 1.16.5 then appends `ride_minecart_turn_click`: the
+player rides a minecart (`Combat.Ride`, recorded as the set-passengers packet) and turns and
+clicks in the same tick, away from a player in front (the click still hits) and back (it
+misses): a passenger's crosshair looks along its head yaw, which its last tick set.
 
 ## `biome_climate.jsonl.gz` (26.1): biome precipitation, temperature and zoom
 
