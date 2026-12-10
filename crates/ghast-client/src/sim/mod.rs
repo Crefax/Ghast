@@ -562,6 +562,13 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     #[cfg(test)]
     #[allow(dead_code)] // used by the legacy combat replays
     fn test_tracker_from_join(&mut self) {}
+    /// Test hook: entity `id` loses its place in the 1.16.5 client view's section lists (no
+    /// packet does that: the guards for it).
+    #[cfg(test)]
+    #[allow(dead_code)] // used by the 1.16.5 piston guard test
+    fn test_drop_search_order(&mut self, id: i32) {
+        let _ = id;
+    }
     /// Test hook: moves the sim's player (as a fall between a prediction and its answer would).
     #[cfg(test)]
     #[allow(dead_code)] // used by the all-version prediction tests

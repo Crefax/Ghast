@@ -348,6 +348,16 @@ impl Tracker {
         self.client.as_ref()?.search_order(id)
     }
 
+    /// Test hook, not part of the API: entity `id` loses its place in the client view's
+    /// section lists ([`Tracker::search_order`] gives `None`), a state no packet produces, for
+    /// the users' guards against it.
+    #[doc(hidden)]
+    pub fn test_drop_search_order(&mut self, id: i32) {
+        if let Some(c) = &mut self.client {
+            c.order.remove(&id);
+        }
+    }
+
     /// `getStandingEyeHeight()` of the vanilla client's copy of entity `id`: the eye height of
     /// the pose its entity data set (a player: crouching 1.27, swimming / gliding 0.4, ...; see
     /// [`Tracker::client_position`]).

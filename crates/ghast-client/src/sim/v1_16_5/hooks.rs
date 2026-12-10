@@ -996,6 +996,13 @@ impl Sim for Sim16 {
     }
 
     #[cfg(test)]
+    fn test_drop_search_order(&mut self, id: i32) {
+        if let Some(t) = &mut self.entities {
+            t.test_drop_search_order(id);
+        }
+    }
+
+    #[cfg(test)]
     fn set_player_pos(&mut self, p: Vec3) {
         self.player.set_position(p.x, p.y, p.z);
         if let Some(n) = &mut self.nonliving {

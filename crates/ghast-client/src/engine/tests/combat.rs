@@ -1230,6 +1230,52 @@ fn attack_knockback_attribute_slows_without_sprint_26() {
     }
 }
 
+/// 1.16.5: a moving piston head that touches an entity the client view holds no section place
+/// for (no packet path makes one; the tracker's test hook does) cannot move that entity's copy:
+/// the tick is flagged `piston_uncertain`. The same push with the entity filed is modelled and
+/// not flagged.
+#[test]
+fn piston_flags_an_entity_without_a_search_order_1_16_5() {
+    let t0 = Instant::now();
+    let v = GameVersion::V1_16_5;
+    let block = |e: &mut Engine<Box<dyn Sim>>, id: i32, p: [i64; 3], tail: &[u8]| {
+        let pos = ((p[0] & 0x3ff_ffff) << 38) | ((p[2] & 0x3ff_ffff) << 12) | (p[1] & 0xfff);
+        let mut b = bytes::BytesMut::new();
+        b.put_i64(pos);
+        b.put_slice(tail);
+        e.sim.world_packet(&RawPacket::new(id, b.freeze())).unwrap();
+    };
+    let run = |drop: bool| {
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let mut e = setup(v);
+        tick(&mut e, t0, |_| {});
+        let s = e.core.pose.pos;
+        let p = [s.x.floor() as i64 - 6, 64, s.z.floor() as i64];
+        // `piston[extended=false,facing=east]`, then its push (block 100, east = 5): the
+        // head moves into the next cell east, where the zombie stands.
+        block(&mut e, cb::id::BLOCK_CHANGE, p, &[0xcb, 0x0a]); // state 1355
+        put(
+            &mut e,
+            50,
+            Kind::Zombie,
+            Vec3::new(p[0] as f64 + 1.5, 64.0, p[2] as f64 + 0.5),
+        );
+        tick(&mut e, t0, |_| {});
+        if drop {
+            e.sim.test_drop_search_order(50);
+        }
+        block(&mut e, cb::id::BLOCK_ACTION, p, &[0, 5, 100]);
+        let mut flagged = false;
+        for _ in 0..3 {
+            tick(&mut e, t0, |_| {});
+            flagged |= e.sim.piston_uncertain();
+        }
+        flagged
+    };
+    assert!(!run(false), "a filed zombie: modelled");
+    assert!(run(true), "a zombie without a section place: flagged");
+}
+
 /// The modern versions this build has.
 fn modern_versions() -> Vec<GameVersion> {
     let mut v = vec![GameVersion::V26_1, GameVersion::V26_2];

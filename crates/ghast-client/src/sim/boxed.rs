@@ -130,6 +130,9 @@ impl Sim for Box<dyn Sim> {
     fn set_player_pos(&mut self, p: Vec3) {
         (**self).set_player_pos(p);
     }
+    fn test_drop_search_order(&mut self, id: i32) {
+        (**self).test_drop_search_order(id);
+    }
     fn teleport_sequence(&mut self, sequence: Option<i32>) {
         (**self).teleport_sequence(sequence);
     }
