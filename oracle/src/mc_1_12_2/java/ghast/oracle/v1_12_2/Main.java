@@ -103,9 +103,6 @@ public final class Main {
             case "shulker-mobs" -> write(a.path("--out", golden.resolve("shulker_mobs.jsonl.gz")), sink -> runAll(ShulkerBoxes.mobs(), sink));
             case "piston-entities" -> write(a.path("--out", golden.resolve("piston_entities.jsonl.gz")),
                     sink -> runAll(PistonEntities.golden(), sink));
-            // Piston-entity cases the engine does not pass yet (not part of the golden set).
-            case "piston-entities-open" -> write(a.path("--out", Path.of("piston_entities_open.jsonl.gz")),
-                    sink -> runAll(PistonEntities.webBoatsOpen(), sink));
             case "piston-facts" -> write(a.path("--out", golden.resolve("piston_facts.jsonl.gz")), Pistons::facts);
             case "entities" -> {
                 Path out = a.path("--out", golden.resolve("entities.jsonl.gz"));

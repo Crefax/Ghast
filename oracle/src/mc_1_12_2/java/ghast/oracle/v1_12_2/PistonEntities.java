@@ -137,34 +137,14 @@ final class PistonEntities {
     }
 
     /**
-     * Cobwebs and parked entities (appended): a zombie standing in a cobweb, pushed. The boat
-     * cases ({@link #webBoatsOpen}) are not in the golden: a boat's own client tick checks its
-     * block contacts ({@code BoatEntity.tick} calls {@code checkBlockCollision}), so a boat in a
-     * cobweb is slowed from the first piston push, which the client sim does not model yet.
+     * Cobwebs and parked entities (appended): a zombie standing in a cobweb, pushed; then two
+     * unridden boats: one standing in a cobweb and pushed, one pushed into a cobweb and then
+     * lifted. A boat's own client tick checks its block contacts ({@code BoatEntity.tick} calls
+     * {@code checkBlockCollision}), so a boat in a cobweb is slowed from the first piston push.
      */
     static List<Scenario> webBoats() {
         Harness.init();
-        return new ArrayList<>(List.of(webParked("zombie")));
-    }
-
-    private static Scenario webParked(String kind) {
-        Scenario parked = base("piston_entity_web_parked_" + kind).block(-1, 64, 0, Blocks.PISTON, EAST).block(0, 64, 0, Blocks.WEB, 0)
-                .block(1, 64, 0, Blocks.WEB, 0)
-                .desc("a " + kind + " standing in a cobweb, pushed east by a piston head").spawn(0.5, 64, 3.5, 180, 0);
-        combat(parked).setup.addAll(Combat.spawn(kind, 100, 0.5, 64, 0.5, 0));
-        run(parked, 20, 0, new float[] {180, 0});
-        Pistons.extend(parked, 3, -1, 64, 0, EAST, false);
-        return parked;
-    }
-
-    /**
-     * The unridden boats in cobwebs the engine does not pass yet (command
-     * {@code piston-entities-open}): one standing in a cobweb and pushed, one pushed into a
-     * cobweb and then lifted.
-     */
-    static List<Scenario> webBoatsOpen() {
-        Harness.init();
-        List<Scenario> l = new ArrayList<>();
+        List<Scenario> l = new ArrayList<>(List.of(webParked("zombie")));
         int pi = Blocks.PISTON;
         l.add(webParked("boat"));
         Scenario into = base("piston_entity_web_boat").block(-1, 64, 0, pi, EAST).block(1, 64, 0, Blocks.WEB, 0)
@@ -176,6 +156,16 @@ final class PistonEntities {
         Pistons.extend(into, 12, 1, 63, 0, UP, false);
         l.add(into);
         return l;
+    }
+
+    private static Scenario webParked(String kind) {
+        Scenario parked = base("piston_entity_web_parked_" + kind).block(-1, 64, 0, Blocks.PISTON, EAST).block(0, 64, 0, Blocks.WEB, 0)
+                .block(1, 64, 0, Blocks.WEB, 0)
+                .desc("a " + kind + " standing in a cobweb, pushed east by a piston head").spawn(0.5, 64, 3.5, 180, 0);
+        combat(parked).setup.addAll(Combat.spawn(kind, 100, 0.5, 64, 0.5, 0));
+        run(parked, 20, 0, new float[] {180, 0});
+        Pistons.extend(parked, 3, -1, 64, 0, EAST, false);
+        return parked;
     }
 
     /**

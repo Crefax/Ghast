@@ -1102,6 +1102,17 @@ impl Entities {
         true
     }
 
+    /// The client's own tick of entity `id` put it in a cobweb (`isInWeb` of its client copy).
+    pub(crate) fn legacy_in_web(&mut self, id: i32) -> bool {
+        match self.map.get_mut(&id).and_then(|e| e.client.as_deref_mut()) {
+            Some(c) if c.lerp != crate::drawn::Lerp::External => {
+                c.in_web = true;
+                true
+            }
+            _ => false,
+        }
+    }
+
     /// The client's own hit on entity `id` pushed it (`Entity.addVelocity` after an attack the
     /// client counts as landed): a 1.8 boat drifts by it in the client view.
     pub(crate) fn knock(&mut self, id: i32, d: [f64; 3]) {

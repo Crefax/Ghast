@@ -1057,7 +1057,9 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
                             bb,
                             pos,
                             on_ground: carry.0,
-                            in_web: carry.1,
+                            // A boat's own tick: its cobweb contacts.
+                            in_web: carry.1
+                                || (name == "boat" && v1_12::boat_tick_in_web(&world, &bb)),
                             step_height: v1_12::step_height(name, living),
                             moved: m["piston"] == 0,
                             collidable: v1_12::collides(name) && (name == "boat" || alive),

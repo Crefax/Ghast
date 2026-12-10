@@ -184,6 +184,37 @@ pub fn lily_pads_broken_by_boat<W: BlockView<State = BlockState>>(
 /// The lily pad block id.
 const LILY_PAD: u8 = 111;
 
+/// `true` when a boat's own client tick puts it in a cobweb: `BoatEntity.tick` ends with
+/// `Entity.checkBlockCollision` also when the client does not move the boat, and a cobweb in
+/// the blocks its box `bb` (shrunk by 0.001) overlaps sets `isInWeb`, which slows its next
+/// move (a piston's push). Call it with the boat's box after its tick, before the tick's
+/// piston moves, and OR the result into [`PistonEntity::in_web`](super::PistonEntity::in_web).
+#[must_use]
+pub fn boat_tick_in_web<W: BlockView<State = BlockState>>(world: &W, bb: &Aabb) -> bool {
+    use crate::math::floor;
+    let (x0, y0, z0) = (
+        floor(bb.min_x + 0.001),
+        floor(bb.min_y + 0.001),
+        floor(bb.min_z + 0.001),
+    );
+    let (x1, y1, z1) = (
+        floor(bb.max_x - 0.001),
+        floor(bb.max_y - 0.001),
+        floor(bb.max_z - 0.001),
+    );
+    // `World.isAreaLoaded` of the scanned blocks.
+    if !(y1 >= 0 && y0 < 256) {
+        return false;
+    }
+    (x0..=x1).any(|x| {
+        (y0..=y1).any(|y| {
+            (z0..=z1).any(|z| {
+                super::blocks::state_at(world, x, y, z).block().id() == super::blocks::id::WEB
+            })
+        })
+    })
+}
+
 /// The push of one entity's client tick on the player (`Entity.pushAwayFrom` through the
 /// entity's push rule). Returns `true` when the player's velocity changed. The player is pushed
 /// when it is not a spectator (`EXCEPT_SPECTATOR`, `noClip`) and not on a ladder or vine

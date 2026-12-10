@@ -203,6 +203,14 @@ impl Tracker {
         self.store.step_drawn();
     }
 
+    /// The client's own tick of entity `id` put it in a cobweb: a boat's tick checks its block
+    /// contacts (`BoatEntity.tick` calls `checkBlockCollision`). [`Entity::drawn_in_web`] is
+    /// then set until a piston's move ([`Tracker::client_pushed`]) consumes it. `false` when
+    /// the client view ([`Tracker::track_client_motion`]) does not keep it.
+    pub fn client_in_web(&mut self, id: i32) -> bool {
+        self.store.legacy_in_web(id)
+    }
+
     /// A moving piston moved entity `id` on the client itself (`Entity.move`): its new
     /// position, box `[min_x, min_y, min_z, max_x, max_y, max_z]`, ground and web state. The
     /// client view draws (and picks) it there until its next interpolation step moves it on

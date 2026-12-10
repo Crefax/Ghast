@@ -453,6 +453,9 @@ pub(crate) struct Near12 {
     /// in `pushers`, box after the tick, attached face, opening after and before the tick).
     pub(super) opens: Vec<(u64, ghast_physics::math::Aabb, u8, f32, f32)>,
     pub(super) lily_pads: Vec<[i32; 3]>,
+    /// The boats whose tick put them in a cobweb (`isInWeb`), for the tracker's client view;
+    /// drained by `tick_entities`.
+    pub(super) webbed: Vec<i32>,
     /// Bumped by every block packet (lily pads may have appeared).
     pub(in crate::sim) world_version: u32,
     /// The teams' collision rules (`teams` packets).
@@ -870,6 +873,11 @@ impl Near12 {
                 && Self::present(t, world, c)
             {
                 ghast_physics::v1_12::lily_pads_broken_by_boat(world, &c.bb, &mut self.lily_pads);
+                // The same contacts put it in a cobweb (kept until a move consumes it).
+                if !c.in_web && ghast_physics::v1_12::boat_tick_in_web(world, &c.bb) {
+                    c.in_web = true;
+                    self.webbed.push(c.id);
+                }
                 c.scanned = Some((c.bb, version));
             }
             // Boats reach 0.2 farther; nothing else can touch the player.

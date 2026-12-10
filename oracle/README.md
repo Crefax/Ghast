@@ -1832,10 +1832,10 @@ tick checks its block contacts too, so a boat standing in a cobweb is slowed fro
 `piston_entities` (1.8.9, 1.12.2) appends `piston_ride_*`: the local player seated on a boat, a
 minecart or a saddled pig (attach / set-passengers packet) while pistons push a zombie beside it,
 a block at the rider's head height, the vehicle itself and a block into the vehicle. 1.12.2 then
-appends `piston_entity_web_parked_zombie` (a zombie standing in cobwebs, pushed);
-`MC=1.12.2 oracle/run.sh piston-entities-open --out F` writes the two boat cases the engine does
-not pass yet (a boat standing in a cobweb is in the web from its own tick: `BoatEntity.tick` calls
-`checkBlockCollision`).
+appends `piston_entity_web_parked_zombie` (a zombie standing in cobwebs, pushed), then
+`piston_entity_web_parked_boat` and `piston_entity_web_boat` (a boat standing in a cobweb is in
+the web from its own tick: `BoatEntity.tick` calls `checkBlockCollision`, so the first push is
+slowed).
 
 ### 26.x pigs, striders and camels (`mounts_steer.jsonl.gz`, `mounts_camel.jsonl.gz`)
 

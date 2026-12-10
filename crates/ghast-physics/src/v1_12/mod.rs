@@ -26,7 +26,7 @@ pub use crate::nonliving::Side;
 
 pub use boat::{BOAT_HEIGHT, BOAT_WIDTH, Boat, BoatLocation, BoatSeat, boat_item_fits, tick_boat};
 pub use entity::{
-    PushKind, Pusher, blocks_boat, collides, entity_climbing, hits_pushable,
+    PushKind, Pusher, blocks_boat, boat_tick_in_web, collides, entity_climbing, hits_pushable,
     lily_pads_broken_by_boat, push_by, push_by_with, push_kind, step_height,
 };
 pub use ext::PlayerExt;

@@ -106,7 +106,9 @@ impl Sim12 {
                     bb: c.bb,
                     pos: c.at,
                     on_ground: c.on_ground,
-                    in_web: c.in_web,
+                    // A boat's own tick checks its block contacts: a cobweb slows the push.
+                    in_web: c.in_web
+                        || (c.class == Class12::Boat && phys::boat_tick_in_web(&self.world, &c.bb)),
                     step_height: phys::step_height(name, living),
                     moved: !spectator,
                     collidable: matches!(c.class, Class12::Boat)
