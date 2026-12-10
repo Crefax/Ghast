@@ -654,12 +654,94 @@ fn fall_limit_regression_terrain() {
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
 
+/// The big deterministic sweep (terrain indices `GHAST_SWEEP_FROM..GHAST_SWEEP_TO`, default
+/// `0..30000`, on the version named by `GHAST_SWEEP_VERSION` (`1.8.9`, `1.12.2`, `1.16.5`,
+/// `26.1`, ...; default all enabled ones)). Run one version per command:
+/// `GHAST_SWEEP_VERSION=26.1 cargo test --release -p ghast-pathfinder --test validation --
+/// --ignored sweep_random_terrain`.
+#[test]
+#[ignore = "long sweep; run on demand, one version per command"]
+fn sweep_random_terrain() {
+    let env = |k: &str, d: u64| std::env::var(k).ok().map_or(d, |s| s.parse().unwrap());
+    let (from, to) = (env("GHAST_SWEEP_FROM", 0), env("GHAST_SWEEP_TO", 30_000));
+    let only = std::env::var("GHAST_SWEEP_VERSION").ok();
+    let versions: Vec<Version> = VERSIONS
+        .iter()
+        .copied()
+        .filter(|v| only.as_deref().is_none_or(|o| version_name(*v) == o))
+        .collect();
+    assert!(!versions.is_empty(), "no enabled version {only:?}");
+    let mut fails = Vec::new();
+    for i in from..to {
+        let seed = i.wrapping_mul(0x9e37_79b9_7f4a_7c15) ^ 0x5eed;
+        for &v in &versions {
+            if let Err(e) = run_terrain(seed, v) {
+                eprintln!("FAIL index {i} {e}");
+                fails.push(e);
+            }
+        }
+    }
+    assert!(
+        fails.is_empty(),
+        "{} of {} failed",
+        fails.len(),
+        (to - from) as usize * versions.len()
+    );
+}
+
+/// Terrains of the big sweep where the follower ended `Stuck` / `OffPath` before 0.6.1, one or
+/// two per cause: a straight-run aim across two half drops (block, slab, block), dropping back
+/// off a step reached at its edge, overshooting a half drop onto a slab, walking on while
+/// turning or off the axis onto a higher neighbour, a walking jump run that a double tap of
+/// forward turned into a sprint, a jump the pre-jump check refused from one start, sliding
+/// back onto the previous step, circling while lining up for a drop, and lining up from a
+/// neighbour's corner above the step's slab.
+#[test]
+fn follower_regression_terrain() {
+    let seeds = [
+        11_820_424_569_060_457_629,
+        4_951_426_755_323_139_323,
+        10_277_579_223_226_612_159,
+        14_199_031_039_776_068_090,
+        10_986_924_444_020_408_392,
+        11_512_853_058_147_093_690,
+        5_543_755_904_502_880_262,
+        879_525_703_841_211_714,
+        7_330_786_892_652_719_690,
+        5_620_953_646_780_556_248,
+        11_163_955_884_669_523_163,
+        8_122_961_355_128_464_007,
+    ];
+    let fails: Vec<_> = seeds
+        .iter()
+        .flat_map(|&s| VERSIONS.iter().map(move |&v| (s, v)))
+        .filter_map(|(s, v)| run_terrain(s, v).err())
+        .collect();
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
+
+fn version_name(v: Version) -> &'static str {
+    match v {
+        Version::V1_8 => "1.8.9",
+        Version::V1_12 => "1.12.2",
+        Version::V1_16_5 => "1.16.5",
+        Version::V26_1 => "26.1",
+        Version::V26_2 => "26.2",
+        #[cfg(feature = "v26_3")]
+        Version::V26_3 => "26.3",
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => "26.4",
+        _ => "?",
+    }
+}
+
 proptest! {
     // 64 cases per enabled version on average (the version is drawn per case).
     #![proptest_config(ProptestConfig { cases: 64 * N_VERSIONS as u32, ..ProptestConfig::default() })]
 
     /// Fuzzing over every enabled version: `cargo test --release -p ghast-pathfinder --
-    /// --ignored`. About 1 random terrain in 1000 still fails (see the crate README).
+    /// --ignored fuzz_random_terrain`. The big deterministic sample is `sweep_random_terrain`
+    /// (see the crate README).
     #[test]
     #[ignore = "fuzzing; run on demand"]
     fn fuzz_random_terrain(seed in any::<u64>(), vi in 0usize..N_VERSIONS) {

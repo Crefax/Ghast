@@ -250,6 +250,12 @@ pub struct Controller {
     recover: bool,
     /// This tick walks toward the last step's centre to line up for the move.
     aligning: bool,
+    /// Times the player went back to an earlier step ([`MAX_REWINDS`] at most).
+    rewinds: u32,
+    /// Ticks since the keys last held forward.
+    forward_ago: u32,
+    /// Gap jumps the pre-jump check refused from this take-off so far.
+    leap_tries: u32,
     /// The live player beyond the observation (26.1 attributes, effects, level).
     live: Live,
 }
@@ -277,6 +283,9 @@ impl Controller {
             leap: None,
             recover: false,
             aligning: false,
+            rewinds: 0,
+            forward_ago: u32::MAX,
+            leap_tries: 0,
             live: Live::default(),
         }
     }
@@ -578,6 +587,21 @@ impl Controller {
         look: (f32, f32),
         world: &S,
     ) -> Command {
+        let c = self.keys_now(obs, look, world);
+        self.forward_ago = if c.keys.forward {
+            0
+        } else {
+            self.forward_ago.saturating_add(1)
+        };
+        c
+    }
+
+    fn keys_now<S: BlockSource + ?Sized>(
+        &mut self,
+        obs: &Observation,
+        look: (f32, f32),
+        world: &S,
+    ) -> Command {
         let (yaw, pitch) = self.want;
         match self.progress {
             Progress::Arrived | Progress::Stuck | Progress::OffPath => {
@@ -720,6 +744,7 @@ impl Controller {
         if self.progress == Progress::Working {
             return;
         }
+        self.rewind(obs);
         let t = self.path.steps[self.reached + 1].target();
         let d = hdist(obs.pos, t) + (obs.pos[1] - t[1]).abs();
         if d < self.best - 0.05 {
@@ -739,6 +764,33 @@ impl Controller {
             }
         } else {
             self.off = 0;
+        }
+    }
+
+    /// Back to an earlier step the player stands on again (slid or dropped back off the
+    /// floor it had reached, e.g. off the edge of a block it stepped up onto): its move is
+    /// tried again from there instead of pushing on toward a step out of reach. Only over
+    /// plain walks, steps up and down, and a few times per path.
+    fn rewind(&mut self, obs: &Observation) {
+        if self.rewinds >= MAX_REWINDS || !obs.on_ground || self.at(self.reached, obs) {
+            return;
+        }
+        let fb = Pathfinder::start_block(obs.pos);
+        for k in (self.reached.saturating_sub(2)..self.reached).rev() {
+            let s = &self.path.steps[k];
+            let ok = fb[0] == s.pos[0]
+                && fb[2] == s.pos[2]
+                && (obs.pos[1] - s.feet_y).abs() < 0.02
+                && self.can_rewind_to(k);
+            if ok {
+                self.reached = k;
+                self.rewinds += 1;
+                self.best = f64::INFINITY;
+                self.off = 0;
+                self.leap = None;
+                self.recover = false;
+                return;
+            }
         }
     }
 
@@ -815,13 +867,22 @@ impl Controller {
         }
         // Look ahead along a straight run of plain walks on one level.
         let mut k = self.reached + 1;
-        if matches!(t.kind, MoveKind::Walk | MoveKind::Diagonal) && plain(t) {
+        // Well off the axis of a straight run (landed off-centre after a drop), a far aim point
+        // lines up too slowly: the box would ride along a neighbouring column (and step up onto
+        // it). Aim at the next step first.
+        let off_axis =
+            (dx == 0) != (dz == 0) && lateral(obs.pos, t.target(), dx, dz) > LOOK_AHEAD_LATERAL;
+        if matches!(t.kind, MoveKind::Walk | MoveKind::Diagonal) && plain(t) && !off_axis {
             for j in self.reached + 2..=(self.reached + 4).min(last) {
                 let s = &steps[j];
                 let p = &steps[j - 1];
+                // One level means one floor height, not one block row: a walk down from a
+                // block onto a slab and on off its other side is two half drops, and aiming
+                // past the slab carries the player beyond the next column.
                 if matches!(s.kind, MoveKind::Walk | MoveKind::Diagonal)
                     && plain(s)
                     && s.pos[1] == t.pos[1]
+                    && (s.feet_y - t.feet_y).abs() < 0.02
                     && (s.pos[0] - p.pos[0], s.pos[2] - p.pos[2]) == (dx, dz)
                 {
                     k = j;
@@ -892,6 +953,17 @@ impl Controller {
         };
         let (dx, dz) = (t.pos[0] - f.pos[0], t.pos[2] - f.pos[2]);
         match t.kind {
+            MoveKind::Walk | MoveKind::Diagonal
+                if !obs.on_ground
+                    && t.node == NodeKind::Ground
+                    && f.node == NodeKind::Ground
+                    && t.feet_y < f.feet_y - 0.02
+                    && obs.pos[1] > t.feet_y + 0.02 =>
+            {
+                // Dropping down a half step (off a block onto a slab, ...): land in the
+                // step's column like a drop does, not beyond it.
+                self.steer::<P, S>(&view, obs, look, t, fwd)
+            }
             MoveKind::Start | MoveKind::Walk | MoveKind::Diagonal | MoveKind::Door { .. } => {
                 let mut k = Keys {
                     forward: err < 35.0,
@@ -920,6 +992,16 @@ impl Controller {
                         return Keys::NONE;
                     }
                     k.sprint = k.sprint && hdist(obs.pos, t.target()) > 3.0;
+                }
+                if k.forward
+                    && obs.on_ground
+                    && err > CLIMB_TURN_DEG
+                    && self.idle < WEDGED_TICKS
+                    && self.climbs::<P, S>(&view, obs, Keys { sprint: false, ..k }, look)
+                {
+                    // Walking on while still turning drifts sideways, here onto a higher
+                    // neighbour beside the path: finish the turn first.
+                    return Keys::NONE;
                 }
                 if k.forward && obs.on_ground {
                     // Never step off the floor where the path does not go: this tick's keys,
@@ -984,6 +1066,10 @@ impl Controller {
             }
             MoveKind::Descend => {
                 if err > 35.0 && obs.on_ground {
+                    return Keys::NONE;
+                }
+                if self.aligning && err > ALIGN_TURN_DEG {
+                    // The centre is close: walking while still turning circles around it.
                     return Keys::NONE;
                 }
                 if self.aligning {
@@ -1080,7 +1166,10 @@ impl Controller {
                     self.class(world, q)
                 });
                 match spec {
-                    Some(spec) => Leap::Settle(spec.mode, 0),
+                    Some(spec) => {
+                        self.leap_tries = 0;
+                        Leap::Settle(spec.mode, 0)
+                    }
                     None => {
                         // The world changed since planning: plan again.
                         self.progress = Progress::Stuck;
@@ -1107,11 +1196,45 @@ impl Controller {
                     && along.abs() <= jump::ALONG - 0.01
                     && side.abs() <= jump::LATERAL - 0.01
                     && (obs.pos[1] - f.feet_y).abs() < 1e-6
-                    && quiet >= 2;
+                    && quiet >= 2
+                    // Pressing forward again soon after a tap (the settling above) is a
+                    // double tap, and the client starts sprinting: a walking run would
+                    // sprint and overshoot. Sprinting runs sprint anyway.
+                    && (mode.sprint() || self.forward_ago >= SPRINT_TAP_TICKS);
                 if ready {
                     // The last word: the jump from exactly here, in the physics.
                     let start = P::from_observation(obs, &self.live);
-                    let Some(run) = jump::attempt::<P, S>(view, start, mode, look.0, t.pos) else {
+                    let mut found = jump::attempt::<P, S>(view, start, mode, look.0, t.pos)
+                        .map(|run| (mode, run));
+                    if found.is_none() {
+                        // The table's modes land from a dense sample of the start envelope,
+                        // not from every start: from here, another mode the cells allow may.
+                        let dy = (t.feet_y - f.feet_y).round() as i8;
+                        let sprint = self.cfg.sprint && obs.food > 6;
+                        let walk_ok = self.forward_ago >= SPRINT_TAP_TICKS;
+                        found = Jumps::of(self.path.version)
+                            .get(gap, dy)
+                            .filter(|s| s.mode != mode && (s.mode.sprint() || walk_ok))
+                            .filter(|s| {
+                                jump::usable(s, f.pos, dir, sprint, |q| self.class(world, q))
+                            })
+                            .find_map(|s| {
+                                jump::attempt::<P, S>(view, start, s.mode, look.0, t.pos)
+                                    .map(|run| (s.mode, run))
+                            });
+                    }
+                    let Some((mode, run)) = found else {
+                        if self.leap_tries < LEAP_TRIES {
+                            // Settle again from a slightly different spot: whether a run
+                            // lands can change from one start to the next.
+                            self.leap_tries += 1;
+                            self.leap = Some(Leap::Settle(mode, 0));
+                            return Keys {
+                                back: true,
+                                sneak: true,
+                                ..Keys::NONE
+                            };
+                        }
                         self.progress = Progress::Stuck;
                         return Keys::NONE;
                     };
@@ -1485,7 +1608,53 @@ impl Controller {
         if col(f.pos) || col(t.pos) {
             return true;
         }
-        steps.get(self.reached + 2).is_some_and(|n| col(n.pos))
+        if steps.get(self.reached + 2).is_some_and(|n| col(n.pos)) {
+            return true;
+        }
+        // Back down onto the step before: the controller goes back to it.
+        self.reached > 0 && col(steps[self.reached - 1].pos) && self.can_rewind_to(self.reached - 1)
+    }
+
+    /// Whether [`Controller::rewind`] may go back to step `k`.
+    fn can_rewind_to(&self, k: usize) -> bool {
+        let steps = &self.path.steps;
+        self.rewinds < MAX_REWINDS
+            && steps[k].node == NodeKind::Ground
+            && steps[k + 1..=self.reached].iter().all(|n| {
+                plain(n)
+                    && matches!(
+                        n.kind,
+                        MoveKind::Walk | MoveKind::Diagonal | MoveKind::Ascend | MoveKind::Descend
+                    )
+            })
+    }
+
+    /// Whether holding `keys` for a few ticks steps the player up above every floor of the
+    /// move and the next one (onto a neighbour the path does not go over).
+    fn climbs<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        obs: &Observation,
+        keys: Keys,
+        look: (f32, f32),
+    ) -> bool {
+        let steps = &self.path.steps;
+        let top = steps[self.reached..=(self.reached + 2).min(steps.len() - 1)]
+            .iter()
+            .fold(f64::NEG_INFINITY, |m, s| m.max(s.feet_y))
+            + 0.02;
+        let mut s = P::from_observation(obs, &self.live);
+        for _ in 0..CLIMB_TICKS {
+            P::tick(&mut s, keys, look.0, look.1, view);
+            let o = P::observe(&s);
+            if !o.on_ground {
+                return false;
+            }
+            if o.pos[1] > top && o.pos[1] > obs.pos[1] + 0.02 {
+                return true;
+            }
+        }
+        false
     }
 
     /// `keys` this tick, then braking until at rest (at most 12 ticks): (never leaves the
@@ -1499,24 +1668,68 @@ impl Controller {
     ) -> (bool, bool) {
         let mut s = P::from_observation(obs, &self.live);
         let mut clear = true;
+        // In the air with the centre outside the move's columns: fine only if the box lands
+        // on the floor of one of them (off a neighbour's corner onto the step's slab).
+        let mut astray = false;
         for i in 0..12 {
             let k = if i == 0 { keys } else { Keys::NONE };
             P::tick(&mut s, k, look.0, look.1, view);
             let o = P::observe(&s);
             clear &= !P::horizontal_collision(&s);
-            if !o.on_ground && !self.allowed_column(o.pos) {
-                return (false, clear);
+            if !o.on_ground {
+                astray |= !self.allowed_column(o.pos);
+            } else if astray {
+                if !self.allowed_column(o.pos) && !self.on_step_floor(o.pos) {
+                    return (false, clear);
+                }
+                astray = false;
             }
             if i > 0 && o.on_ground && o.vel[0].hypot(o.vel[2]) < 0.003 {
                 break;
             }
         }
-        (true, clear)
+        (!astray, clear)
+    }
+
+    /// Whether feet at `pos` stand on the floor of the move's or the next step, the box over
+    /// its column.
+    fn on_step_floor(&self, pos: [f64; 3]) -> bool {
+        let steps = &self.path.steps;
+        steps[self.reached..=(self.reached + 2).min(steps.len() - 1)]
+            .iter()
+            .any(|s| {
+                s.node == NodeKind::Ground
+                    && (pos[1] - s.feet_y).abs() < 0.02
+                    && over(pos, s.pos, 0.3)
+            })
     }
 }
 
 /// Ticks the movement-only steering looks ahead per key direction.
 const STEER_TICKS: u32 = 3;
+
+/// Off the axis of a straight walk by more than this, the walk aims at the next step only.
+const LOOK_AHEAD_LATERAL: f64 = 0.2;
+
+/// Turn left (degrees) above which a walk that would step up onto a neighbour waits.
+const CLIMB_TURN_DEG: f32 = 3.0;
+
+/// Ticks [`Controller::climbs`] looks ahead.
+const CLIMB_TICKS: u32 = 6;
+
+/// Ticks after a forward press within which pressing forward again starts sprinting (the
+/// client's double-tap window: a press starts a 7-tick timer, counted down before the next
+/// press is checked).
+const SPRINT_TAP_TICKS: u32 = 7;
+
+/// Turn left (degrees) above which lining up for a drop turns in place.
+const ALIGN_TURN_DEG: f32 = 10.0;
+
+/// Times a gap jump's take-off is settled again after the pre-jump check refused it.
+const LEAP_TRIES: u32 = 4;
+
+/// Times per path the controller goes back to an earlier step ([`Controller::rewind`]).
+const MAX_REWINDS: u32 = 4;
 
 /// Ticks without progress after which the walk accepts grazing a wall instead of braking.
 const WEDGED_TICKS: u32 = 10;

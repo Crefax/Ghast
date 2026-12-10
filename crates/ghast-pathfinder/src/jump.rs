@@ -224,17 +224,29 @@ pub(crate) fn select(
     sprint: bool,
     mut class: impl FnMut([i32; 3]) -> Class,
 ) -> Option<&'static Spec> {
-    jumps.get(gap, dy).find(|spec| {
-        (sprint || !spec.mode.sprint())
-            && spec.cells.iter().all(|c| {
-                let k = class(at(p, dir, c.along, c.side, c.up));
-                if c.speed {
-                    !k.has(flag::SLOW)
-                } else {
-                    cell_free(k, c.lo, c.hi)
-                }
-            })
-    })
+    jumps
+        .get(gap, dy)
+        .find(|spec| usable(spec, p, dir, sprint, &mut class))
+}
+
+/// Whether `spec` may run from take-off feet block `p` toward `dir`: sprinting only if
+/// `sprint`, every cell free.
+pub(crate) fn usable(
+    spec: &Spec,
+    p: [i32; 3],
+    dir: (i32, i32),
+    sprint: bool,
+    mut class: impl FnMut([i32; 3]) -> Class,
+) -> bool {
+    (sprint || !spec.mode.sprint())
+        && spec.cells.iter().all(|c| {
+            let k = class(at(p, dir, c.along, c.side, c.up));
+            if c.speed {
+                !k.has(flag::SLOW)
+            } else {
+                cell_free(k, c.lo, c.hi)
+            }
+        })
 }
 
 /// A run of the policy that landed.

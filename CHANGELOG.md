@@ -10,6 +10,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- Pathfinder follower: the runs that ended `Stuck` / `OffPath` on rough terrain (247 of
+  210,000 in a 30,000-terrain sweep on all seven versions) now arrive. The straight-run aim no
+  longer spans two half drops or starts far off the axis, a half drop onto a slab is steered
+  to land in its column, a walk does not drift onto a higher neighbour while turning, the
+  controller goes back to a step it slid back onto, a walking gap-jump run no longer starts
+  inside the double-tap window (it sprinted and overshot), a refused jump tries the other
+  modes and a resettled start, and lining up for a drop turns before it walks. New ignored
+  test `sweep_random_terrain`; `follower_regression_terrain` keeps one seed per cause.
 - 26.x: `TickContext::attack` with a spear (any `piercing_weapon` / `minimum_attack_charge`
   stack) in the main hand sent an attack packet; it now does what the attack key does: nothing
   below the charge, else the `STAB` action. `attack_slows` / `press_slows` say no for it.
