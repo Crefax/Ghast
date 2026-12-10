@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.6.0 — 2026-12-10
+
 Minecraft 26.4 (protocol 778) in every layer, from the packets to the path finder, verified
 against the 26.4 client jar like 26.3 and on by default (feature `v26_4` in every crate that
 has `v26_3`). The physics replays 21.2 M fuzzed ticks of the 26.4 client at 0 diffs, the click

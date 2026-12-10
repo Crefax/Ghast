@@ -219,7 +219,7 @@ each one builds alone, so a bot that only ever joins one server version can drop
 | `ext`, `pathfinder`, `viewer` | the optional crates (see above) |
 
 ```toml
-ghast = { version = "0.5", default-features = false, features = ["v1_8", "libdeflate"] }  # no display names
+ghast = { version = "0.6", default-features = false, features = ["v1_8", "libdeflate"] }  # no display names
 ```
 
 A `GameVersion` whose feature is off still exists; running it returns

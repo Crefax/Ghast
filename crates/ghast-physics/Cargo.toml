@@ -31,7 +31,7 @@ v26_4 = ["ghast-data/v26_4"]
 oracle-cache = []
 
 [dependencies]
-ghast-data = { path = "../ghast-data", version = "0.5.11", default-features = false }
+ghast-data = { path = "../ghast-data", version = "0.6.0", default-features = false }
 
 [dev-dependencies]
 ghast-data = { path = "../ghast-data", default-features = false }

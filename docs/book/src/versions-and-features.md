@@ -59,7 +59,7 @@ time, a smaller binary):
 | `ext`, `pathfinder`, `viewer` | the optional crates |
 
 ```toml
-ghast = { version = "0.5", default-features = false, features = ["v1_8", "libdeflate"] }
+ghast = { version = "0.6", default-features = false, features = ["v1_8", "libdeflate"] }
 ```
 
 A `GameVersion` whose feature is off still exists; running it returns
