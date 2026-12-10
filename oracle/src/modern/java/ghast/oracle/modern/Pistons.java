@@ -826,7 +826,49 @@ final class Pistons {
         riding(l);
         slowingBlocks(l);
         chestChorusCases(l);
+        ridingLids(l);
         return l;
+    }
+
+    /**
+     * Shulker box lids around the riding player (appended; named {@code piston_ride_*} so the
+     * physics replay leaves them to the engine's): a box beside the vehicle opens towards it (the
+     * lid pushes the vehicle), and one opens next to it without reaching it. The pushed boat
+     * (the vehicle the client moves itself) is left out of the golden: the engine does not move
+     * it yet ({@link #ridingLidBoatPushed}, written by the {@code pistons-open} command).
+     */
+    private static void ridingLids(List<Scenario> l) {
+        for (String kind : new String[] {"oak_boat", "minecart", "pig"}) {
+            for (String part : new String[] {"lid_near", "lid_pushed"}) {
+                if (kind.equals("oak_boat") && part.equals("lid_pushed")) {
+                    continue;
+                }
+                l.add(ridingLid(kind, part));
+            }
+        }
+    }
+
+    /** The riding case the engine does not pass yet (not in the golden). */
+    static Scenario ridingLidBoatPushed() {
+        Harness.init();
+        return ridingLid("oak_boat", "lid_pushed");
+    }
+
+    private static Scenario ridingLid(String kind, String part) {
+        int east = s("shulker_box[facing=east]"), up = s("shulker_box[facing=up]");
+        int block = BuiltInRegistries.BLOCK.getId(States.byId(east).getBlock());
+        boolean pushed = part.equals("lid_pushed");
+        Scenario sc = base("piston_ride_" + kind + "_" + part)
+                .desc("the player rides a " + kind + "; a shulker box lid opens " + (pushed ? "into it" : "beside it"))
+                .spawn(0.5, 64, 0.5, 0, 0);
+        int[] at = pushed ? new int[] {-1, 64, 0} : new int[] {-2, 64, 2};
+        sc.block(at[0], at[1], at[2], pushed ? east : up, 0).run(30, 0);
+        of(sc).lids = true;
+        Ext.setup(sc).entities = new ArrayList<>(List.of(new Ext.Spawn(100, kind, 0.5, 64, 0.5, 0.0F)));
+        addEvent(sc, 0, new Ext.Ride(100, new int[] {Harness.PLAYER_ENTITY_ID}));
+        addEvent(sc, 4, new BlockAction(at[0], at[1], at[2], 1, 1, block));
+        addEvent(sc, 20, new BlockAction(at[0], at[1], at[2], 1, 0, block));
+        return sc;
     }
 
     /**

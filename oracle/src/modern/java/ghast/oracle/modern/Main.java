@@ -127,6 +127,9 @@ public final class Main {
                     sink -> NonLivingTrackDump.lines(a.lng("--seed", 1), (int) a.lng("--cases", NonLivingTrackDump.CASES),
                             (int) a.lng("--ticks", NonLivingTrackDump.TICKS), sink));
             case "pistons" -> Io.write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
+            // Piston-format cases the engine does not pass yet (not part of the golden set).
+            case "pistons-open" -> Io.write(a.path("--out", Path.of("pistons_open.jsonl.gz")),
+                    sink -> runAll(List.of(Pistons.ridingLidBoatPushed()), sink));
             case "shulker-boxes" -> Io.write(a.path("--out", golden.resolve("shulker_boxes.jsonl.gz")), sink -> runAll(ShulkerBoxes.golden(), sink));
             case "shulker-mobs" -> Io.write(a.path("--out", golden.resolve("shulker_mobs.jsonl.gz")), sink -> runAll(ShulkerBoxes.mobs(), sink));
             case "piston-facts" -> Io.write(a.path("--out", golden.resolve("piston_facts.jsonl.gz")), Pistons::facts);
