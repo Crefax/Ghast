@@ -559,6 +559,24 @@ impl Pistons {
         })
     }
 
+    /// `true` when a shulker box lid's next block-entity tick (this tick's, not run yet) opens
+    /// it over `bb`: its `moveCollidedEntities` area meets `bb`, so the lid moves what is in
+    /// `bb` (`Entity.move(SHULKER_BOX, ..)`).
+    #[must_use]
+    pub fn lid_reaches<W: BlockView<State = BlockState>>(&self, world: &W, bb: &Aabb) -> bool {
+        self.lids.iter().any(|l| {
+            let s = world.block(l.pos[0], l.pos[1], l.pos[2]);
+            let mut a = l.anim;
+            s.block() == l.block
+                && a.tick_modern()
+                && facing_of(s).is_some_and(|f| {
+                    shulker_lid::lid_push(f, a.last, a.progress, l.pos)
+                        .0
+                        .intersects(bb)
+                })
+        })
+    }
+
     /// The live moving block at a position.
     #[must_use]
     pub fn at(&self, pos: [i32; 3]) -> Option<&MovingBlock> {
@@ -1035,7 +1053,8 @@ impl<W: BlockView<State = BlockState>> Overlay<'_, W> {
         let horizontal = dir >= 2;
         match kind(s.block()) {
             Kind::Inert => Ok(s),
-            Kind::Other => Err(s),            Kind::Fence if horizontal => {
+            Kind::Other => Err(s),
+            Kind::Fence if horizontal => {
                 let solid = self.side_solid(npos, n, opposite(dir));
                 let c = fence_connects(s.block(), n, solid, opposite(dir));
                 Ok(with(s, side_property(dir), bool_str(c)))

@@ -827,6 +827,7 @@ final class Pistons {
         slowingBlocks(l);
         chestChorusCases(l);
         ridingLids(l);
+        l.add(ridingLid("oak_boat", "lid_pushed"));
         return l;
     }
 
@@ -834,8 +835,8 @@ final class Pistons {
      * Shulker box lids around the riding player (appended; named {@code piston_ride_*} so the
      * physics replay leaves them to the engine's): a box beside the vehicle opens towards it (the
      * lid pushes the vehicle), and one opens next to it without reaching it. The pushed boat
-     * (the vehicle the client moves itself) is left out of the golden: the engine does not move
-     * it yet ({@link #ridingLidBoatPushed}, written by the {@code pistons-open} command).
+     * (the vehicle the client moves itself) is appended last, after these: the engine flags
+     * that tick as uncertain instead of moving the boat.
      */
     private static void ridingLids(List<Scenario> l) {
         for (String kind : new String[] {"oak_boat", "minecart", "pig"}) {
@@ -846,12 +847,6 @@ final class Pistons {
                 l.add(ridingLid(kind, part));
             }
         }
-    }
-
-    /** The riding case the engine does not pass yet (not in the golden). */
-    static Scenario ridingLidBoatPushed() {
-        Harness.init();
-        return ridingLid("oak_boat", "lid_pushed");
     }
 
     private static Scenario ridingLid(String kind, String part) {

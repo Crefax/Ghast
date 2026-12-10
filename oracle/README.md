@@ -1796,9 +1796,9 @@ through their stream codecs and the real `ClientPacketListener`; the client runs
   `double_extender` (a sticky piston pushes a retracted sticky piston and its stone: a moving
   piston that is not a source, the player walking along), then `piston_ride_<kind>_lid_near` /
   `_lid_pushed` (the player rides an oak boat, a minecart or a pig while a shulker box lid opens
-  beside the vehicle or into it; the header has `lids`). `piston_ride_oak_boat_lid_pushed` is
-  not in the golden: the engine does not move the boat it controls when a lid pushes it yet;
-  `MC=26.1 oracle/run.sh pistons-open --out F` writes it.
+  beside the vehicle or into it; the header has `lids`), and last
+  `piston_ride_oak_boat_lid_pushed` (the lid pushes the boat the client moves itself: the engine
+  flags that tick as uncertain instead of moving the boat).
 - After the fuzz cases, 7 `chunk_moving_*` cases: moving pistons that arrive in chunk data (the
   player joins next to a piston in motion). Header `setup.ext.pistons.chunk_moving` lists them
   (`pos`, `pushed` state id, `facing`, `progress`, `extending`, `source`); the harness puts a real

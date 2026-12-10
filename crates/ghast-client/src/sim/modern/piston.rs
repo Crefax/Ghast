@@ -43,10 +43,14 @@ impl ModernSim {
     pub(super) fn tick_piston_phase(&mut self, pose: &mut Pose) {
         use super::pistons as pm;
         let riding = self.riding.is_some();
+        // A shulker box lid that opens into the vehicle the client moves itself moves it
+        // (`moveCollidedEntities`): not modelled (a vehicle the server moves is the tracker's
+        // client copy, moved below).
+        let lid_moves_ours = riding && self.lid_reaches_own_vehicle();
         if riding && self.entities.is_none() {
             // The vehicle and the player on it are pushed too: not modelled here.
             let p = self.player.bb;
-            if self.pistons.touches(&p) {
+            if lid_moves_ours || self.pistons.touches(&p) {
                 self.piston_uncertain_at = Some(self.player.age);
             }
             self.piston_edits.clear();
@@ -66,7 +70,7 @@ impl ModernSim {
         // (search order: section, then entry; id, the entity)
         type Key = ((i32, u64), (u64, u64));
         let mut others: Vec<(Key, i32, pm::PistonEntity)> = Vec::new();
-        let mut unmodelled = false;
+        let mut unmodelled = lid_moves_ours;
         // The boat we left: its client copy is ours (with or without the tracker: the player
         // collides with it and it pushes the player either way), not moved here.
         if let Some(k) = self.parked.as_ref() {
@@ -284,6 +288,21 @@ impl ModernSim {
             }
             _ => {}
         }
+    }
+
+    /// `true` when a shulker box lid opens into the vehicle the client moves itself this tick
+    /// (a boat or a mount the player controls).
+    fn lid_reaches_own_vehicle(&self) -> bool {
+        let bb = match self.riding.as_ref() {
+            Some(Riding::Boat { boat, .. }) if boat.controlled() => boat.bounding_box(),
+            Some(Riding::Mount { mount, .. }) if mount.controlled() => mount.bounding_box(),
+            _ => return false,
+        };
+        let view = self.world.view(
+            self.player.pos[0].floor() as i32,
+            self.player.pos[2].floor() as i32,
+        );
+        self.pistons.lid_reaches(&view, &bb)
     }
 
     /// The game time of this tick's block-entity phase (after the player's tick).
