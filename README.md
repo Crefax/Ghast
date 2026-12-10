@@ -2,6 +2,8 @@
 
 A headless Minecraft: Java Edition client / bot library in Rust.
 
+Website: [ghast.rs](https://ghast.rs)
+
 - **Old and popular versions first, current ones too:** 1.8.9 (protocol 47), 1.12.2 (protocol
   340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776), 26.3 (protocol
   777) and 26.4 (protocol 778), in one workspace with a version-agnostic bot API on top. A bot
@@ -11,7 +13,7 @@ A headless Minecraft: Java Edition client / bot library in Rust.
 - **Light:** packets a bot does not ask for are dropped before they are decoded; one bot is one
   thread and a few MB of memory.
 
-Status: early (0.5, on crates.io). APIs will still change; see CONTRIBUTING.md for the versioning policy.
+Status: early (0.6, on crates.io). APIs will still change; see CONTRIBUTING.md for the versioning policy.
 
 Guide: [`docs/book/`](docs/book/src/SUMMARY.md) (an mdBook: getting started, the tick model,
 versions and features, interests, the Grim-vs-vanilla cases, the oracle; `mdbook build docs/book`

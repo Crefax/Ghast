@@ -4,6 +4,8 @@ A headless Minecraft Java Edition client / bot library in Rust (1.8.9, 1.12.2, 1
 running many light bots: packets nobody needs are dropped before they are decoded, the tick
 loop mirrors vanilla's order exactly, and movement is checked against the real game.
 
+Website: [ghast.rs](https://ghast.rs)
+
 This crate re-exports the bot API of `ghast-client` at the top level and the lower layers as
 `ghast::protocol`, `ghast::auth` and `ghast::data`. Optional features: `ext` (`ghast::ext`,
 sequential async helpers), `pathfinder` (`ghast::pathfinder`, physics-validated path finding;
