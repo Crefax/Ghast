@@ -666,7 +666,14 @@ impl Client16 {
         let Some(vm) = self.motion.get(&v) else {
             return;
         };
-        let vehicle = (ve.ty, ve.sizer.map(|s| s.name), vm.pos, vm.rot[0]);
+        let vehicle = Vehicle {
+            ty: ve.ty,
+            name: ve.sizer.map(|s| s.name),
+            pos: vm.pos,
+            yaw: vm.rot[0],
+            height: vm.dims.1,
+            baby: vm.baby,
+        };
         let n = ve.passengers().len();
         for i in 0..n {
             let Some(&pid) = store.map.get(&v).and_then(|e| e.passengers().get(i)) else {
@@ -725,10 +732,18 @@ impl Client16 {
         vm.rot[0] = yaw;
         // A boat the client moves drops its interpolation every tick (`method_7555`).
         vm.steps = 0;
+        let (height, baby) = (vm.dims.1, vm.baby);
         let Some(ve) = store.map.get(&v) else {
             return true;
         };
-        let vehicle = (ve.ty, ve.sizer.map(|s| s.name), pos, yaw);
+        let vehicle = Vehicle {
+            ty: ve.ty,
+            name: ve.sizer.map(|s| s.name),
+            pos,
+            yaw,
+            height,
+            baby,
+        };
         let n = ve.passengers().len();
         for i in 0..n {
             let Some(&pid) = store.map.get(&v).and_then(|e| e.passengers().get(i)) else {
@@ -948,15 +963,32 @@ fn is_animal(name: &str) -> bool {
     )
 }
 
+/// What a vehicle's `updatePassengerPosition` reads of it.
+#[derive(Clone, Copy)]
+struct Vehicle {
+    ty: EntityType,
+    name: Option<&'static str>,
+    pos: [f64; 3],
+    yaw: f32,
+    /// `getHeight()` (`this.dimensions`).
+    height: f32,
+    baby: bool,
+}
+
 /// The vehicle's `updatePassengerPosition` for passenger `i` of `n`: the seat and, on a boat,
-/// the passenger's yaw (`copyEntityData`). `None`: a vehicle with its own seats (not modelled).
-fn seat(
-    (ty, name, pos, yaw): (EntityType, Option<&'static str>, [f64; 3], f32),
-    i: usize,
-    n: usize,
-    e: &Entity,
-    m: &Motion,
-) -> Option<([f64; 3], Option<f32>)> {
+/// the passenger's yaw (`copyEntityData`). Mob vehicles: `getY() + getMountedHeightOffset() +
+/// getHeightOffset()` over the vehicle's centre. Not modelled: what follows the vehicle's body
+/// yaw or walk (a chicken's or llama's passenger sits a little ahead along the body yaw, a
+/// rearing horse's moves forward and up, a walking strider bobs).
+fn seat(v: Vehicle, i: usize, n: usize, e: &Entity, m: &Motion) -> Option<([f64; 3], Option<f32>)> {
+    let Vehicle {
+        ty,
+        name,
+        pos,
+        yaw,
+        height,
+        baby,
+    } = v;
     let (offset, animal) = height_offset(e, m);
     let [x, y, z] = pos;
     if ty == EntityType::Registry(ty::BOAT) {
@@ -977,10 +1009,28 @@ fn seat(
         let k = d.clamp(-105.0, 105.0);
         return Some(([x + dx, y + f64::from(g), z + dz], Some(m.rot[0] + (k - d))));
     }
-    if name.is_some_and(|n| n.ends_with("minecart")) {
+    let name = name?;
+    if name.ends_with("minecart") {
         return Some(([x, y + offset, z], None));
     }
-    None
+    let h = f64::from(height);
+    let mounted = match name {
+        // ChickenEntity: `getBodyY(0.5)`.
+        "chicken" => {
+            return Some(([x, y + h * 0.5 + offset + 0.0, z], None));
+        }
+        "spider" | "cave_spider" => f64::from(height * 0.5),
+        "donkey" | "mule" => h * 0.75 - 0.25,
+        "skeleton_horse" => h * 0.75 - 0.1875,
+        "llama" | "trader_llama" => h * 0.67,
+        "hoglin" | "zoglin" => h - if baby { 0.2 } else { 0.15 },
+        "ravager" => 2.1,
+        "piglin" => h * 0.92,
+        // StriderEntity: `getHeight() - 0.19` plus a walk bob (0 while it stands).
+        "strider" => h - 0.19,
+        _ => h * 0.75,
+    };
+    Some(([x, y + mounted + offset, z], None))
 }
 
 #[cfg(test)]

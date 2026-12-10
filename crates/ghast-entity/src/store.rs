@@ -965,6 +965,11 @@ impl Entities {
         }
         let mut ended = 0;
         let mut moved = std::mem::take(&mut self.order_scratch);
+        let pig_riders = if self.riders != 0 {
+            self.pig_riders()
+        } else {
+            Vec::new()
+        };
         for e in self.map.values_mut() {
             let on_ground = e.on_ground;
             if let Some(c) = e.client.as_deref_mut()
@@ -979,11 +984,17 @@ impl Entities {
             }
         }
         self.lerping -= ended;
-        if matches!(
-            self.era,
-            crate::entity::Era::V1_8 | crate::entity::Era::V1_12
-        ) && self.map.values().any(Entity::rides)
+        if self.riders != 0
+            && matches!(
+                self.era,
+                crate::entity::Era::V1_8 | crate::entity::Era::V1_12
+            )
         {
+            for (id, rot) in pig_riders {
+                if let Some(c) = self.map.get_mut(&id).and_then(|e| e.client.as_deref_mut()) {
+                    c.rot = rot;
+                }
+            }
             self.seat_riders(&mut moved);
         }
         if !moved.is_empty() {
@@ -992,17 +1003,54 @@ impl Entities {
         self.order_scratch = moved;
     }
 
+    /// 1.8 / 1.12 `PlayerEntity.tickRiding`: a player riding a pig keeps the rotation it had
+    /// before its tick. The players on pigs and their drawn rotations before this tick.
+    #[cold]
+    #[inline(never)]
+    fn pig_riders(&self) -> Vec<(i32, [f32; 2])> {
+        if !matches!(
+            self.era,
+            crate::entity::Era::V1_8 | crate::entity::Era::V1_12
+        ) {
+            return Vec::new();
+        }
+        self.map
+            .values()
+            .filter(|e| {
+                e.is_player()
+                    && e.vehicle()
+                        .and_then(|v| self.map.get(&v))
+                        .is_some_and(|v| v.ty == EntityType::LegacyMob(90))
+            })
+            .filter_map(|e| e.client.as_deref().map(|c| (e.id, c.rot)))
+            .collect()
+    }
+
     /// 1.8 `tickRiding`: after its vehicle's tick a rider sits where the vehicle's
     /// `updatePassengerPosition` puts it, then its own chunk check follows its vehicle's.
     #[cold]
     #[inline(never)]
     fn seat_riders(&mut self, moved: &mut Vec<(u32, i32, [i32; 3])>) {
-        let riders: Vec<(i32, i32)> = self
+        // A vehicle is seated before its riders (`tickRiding` runs down the chain from the
+        // root): by depth below the root.
+        let mut riders: Vec<(u8, i32, i32)> = self
             .map
             .values()
-            .filter_map(|e| e.vehicle().map(|v| (e.id, v)))
+            .filter_map(|e| {
+                let v = e.vehicle()?;
+                let mut depth = 0u8;
+                let mut up = self.map.get(&v).and_then(Entity::vehicle);
+                while let Some(u) = up
+                    && depth < 16
+                {
+                    depth += 1;
+                    up = self.map.get(&u).and_then(Entity::vehicle);
+                }
+                Some((depth, e.id, v))
+            })
             .collect();
-        for (rid, vid) in riders {
+        riders.sort_unstable_by_key(|r| r.0);
+        for (_, rid, vid) in riders {
             let Some(v) = self.map.get(&vid) else {
                 continue;
             };

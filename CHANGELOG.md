@@ -17,6 +17,17 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   horse-family vehicle turns a new passenger to its view (`AbstractHorse.addPassenger`). Rider
   entity-ticks that differ from the real client: 26.1 718 -> 224, 26.2 608 -> 268, 26.3 926 ->
   330, 26.4 636 -> 30; what is left is camel seats (pose animation) and their passengers.
+- 1.8.9 / 1.12.2 / 1.16.5 client view (`with_client_motion`): riders of mob vehicles are seated
+  (`updatePassengerPosition`: the vehicle's `getMountedHeightOffset` from its current height,
+  per type: spiders, chickens, llamas, horses, donkeys, mules, skeleton horses, hoglins,
+  ravagers, piglins, striders; the passenger's `getHeightOffset`, now also 1.12.2 skeletons and
+  animals); 1.16.5 left them unseated, 1.8.9 / 1.12.2 used the type's registered height (none
+  for mobs) and skipped horses. A chain of riders is seated from the root down (1.8.9 / 1.12.2
+  went in hash order), and a 1.8.9 / 1.12.2 player riding a pig keeps its rotation through its
+  tick (`PlayerEntity.tickRiding`). The 1.8.9 / 1.12.2 seat pass is gated on the riders count
+  instead of a scan of every entity each tick. New oracle cases: 30 mob vehicle cases appended to
+  each legacy `interp` golden, 0 diffs. Not modelled: a chicken's or llama's rider sits a little
+  ahead along its body yaw, a rearing horse's moves, a walking strider's bobs.
 - Pathfinder follower: the runs that ended `Stuck` / `OffPath` on rough terrain (247 of
   210,000 in a 30,000-terrain sweep on all seven versions) now arrive. The straight-run aim no
   longer spans two half drops or starts far off the axis, a half drop onto a slab is steered

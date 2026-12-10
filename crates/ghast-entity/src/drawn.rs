@@ -517,15 +517,19 @@ impl Client {
 }
 
 /// 1.8 `updatePassengerPosition` of vehicle `v` (drawn state `vc`) for rider `r`: the seat
-/// (`None`: a vehicle whose seat is not modelled, a horse).
+/// (`None`: a vehicle without dimensions).
 pub(crate) fn seat_1_8(v: &Entity, vc: &Client, r: &Entity) -> Option<[f64; 3]> {
-    let height = || v.sizer.and_then(|s| s.registered).map(|(_, h)| h);
+    // The vehicle's `height` field (its current dimensions: baby, slime size).
+    let height = || v.dimensions().map(|d| d.height);
     let mounted = match v.ty {
         // BoatEntity -0.3, AbstractMinecartEntity 0.
         EntityType::LegacyObject(1) => -0.3,
         EntityType::LegacyObject(10) => 0.0,
-        // HorseBaseEntity places its rider with its own rotation: not modelled.
-        EntityType::LegacyMob(100) => return None,
+        // ChickenEntity: `height * 0.5F`; it also seats its rider 0.1 ahead along its body yaw,
+        // which the view does not model (the rider sits over its centre).
+        EntityType::LegacyMob(93) => f64::from(height()? * 0.5),
+        // HorseBaseEntity: the plain seat; a rearing horse (`lastAngryAnimationProgress > 0`)
+        // moves its rider forward and up, which is not modelled.
         // SpiderEntity / CaveSpiderEntity: `height * 0.5F`.
         EntityType::LegacyMob(52 | 59) => f64::from(height()? * 0.5),
         // Entity: `height * 0.75`.
@@ -551,10 +555,13 @@ pub(crate) fn seat_1_8(v: &Entity, vc: &Client, r: &Entity) -> Option<[f64; 3]> 
 }
 
 /// 1.12 `updatePassengerPosition` of vehicle `v` for rider `r`: the seat and, on a boat, the
-/// rider's yaw kept within 105° of the boat's (`copyEntityData`). `None`: not modelled (horses
-/// and other vehicles with their own seats).
+/// rider's yaw kept within 105° of the boat's (`copyEntityData`). `None`: a vehicle without
+/// dimensions. Not modelled: what follows the vehicle's body yaw (a chicken's or llama's
+/// rider sits a little ahead along it; a rearing horse's rider moves forward and up; an animal
+/// sharing a boat turns sideways from its body yaw).
 pub(crate) fn seat_1_12(v: &Entity, vc: &Client, r: &Entity) -> Option<([f64; 3], Option<f32>)> {
     let baby = || matches!(r.meta.get(12), Some(crate::entity::MetaValue::Bool(true)));
+    let animal = is_animal_1_12(r.ty);
     let offset = match r.ty {
         EntityType::Player => -0.35,
         // ZombieEntity and its kinds (zombie pigman, husk, zombie villager): adults -0.45.
@@ -562,6 +569,10 @@ pub(crate) fn seat_1_12(v: &Entity, vc: &Client, r: &Entity) -> Option<([f64; 3]
         EntityType::LegacyMob(54 | 57 | 23 | 27) => -0.45,
         // SilverfishEntity, EndermiteEntity.
         EntityType::LegacyMob(60 | 67) => 0.1,
+        // The skeletons (skeleton, wither skeleton, stray; `class_3146`).
+        EntityType::LegacyMob(51 | 5 | 6) => -0.6,
+        // AnimalEntity.
+        _ if animal => 0.14,
         _ => 0.0,
     };
     let [x, y, z] = vc.pos;
@@ -572,7 +583,12 @@ pub(crate) fn seat_1_12(v: &Entity, vc: &Client, r: &Entity) -> Option<([f64; 3]
             let g = (-0.1 + offset) as f32;
             let ps = v.passengers();
             let f: f32 = if ps.len() > 1 {
-                if ps.first() == Some(&r.id) { 0.2 } else { -0.6 }
+                let f: f32 = if ps.first() == Some(&r.id) { 0.2 } else { -0.6 };
+                if animal {
+                    (f64::from(f) + 0.2) as f32
+                } else {
+                    f
+                }
             } else {
                 0.0
             };
@@ -592,12 +608,35 @@ pub(crate) fn seat_1_12(v: &Entity, vc: &Client, r: &Entity) -> Option<([f64; 3]
             Some(([x + dx, y + f64::from(g), z + dz], Some(ry + (k - d))))
         }
         EntityType::LegacyObject(10) => Some(([x, y + offset, z], None)),
-        EntityType::LegacyMob(100) => None,
         _ => {
-            let h = v.sizer.and_then(|s| s.registered).map(|(_, h)| h)?;
-            Some(([x, y + f64::from(h) * 0.75 + offset, z], None))
+            // The vehicle's `height` field (its current dimensions: baby, slime size).
+            let h = v.dimensions()?.height;
+            let mounted = match v.ty {
+                // SpiderEntity / CaveSpiderEntity, ChickenEntity: `height * 0.5F`.
+                EntityType::LegacyMob(52 | 59 | 93) => f64::from(h * 0.5),
+                // LlamaEntity: `height * 0.67`.
+                EntityType::LegacyMob(103) => f64::from(h) * 0.67,
+                // SkeletonHorseEntity: `super - 0.1875`; the chested horses (donkey, mule):
+                // `super - 0.25`.
+                EntityType::LegacyMob(28) => f64::from(h) * 0.75 - 0.1875,
+                EntityType::LegacyMob(31 | 32) => f64::from(h) * 0.75 - 0.25,
+                // Entity: `height * 0.75`.
+                _ => f64::from(h) * 0.75,
+            };
+            Some(([x, y + mounted + offset, z], None))
         }
     }
+}
+
+/// `instanceof AnimalEntity` in 1.12.2 (pig, sheep, cow, chicken, wolf, mooshroom, ocelot,
+/// horses, rabbit, polar bear, llama, parrot).
+fn is_animal_1_12(t: EntityType) -> bool {
+    matches!(
+        t,
+        EntityType::LegacyMob(
+            90 | 91 | 92 | 93 | 95 | 96 | 98 | 100 | 101 | 102 | 103 | 105 | 28 | 29 | 31 | 32
+        )
+    )
 }
 
 /// MathHelper's table `(cos, sin)` of a float angle.
