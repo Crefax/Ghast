@@ -235,7 +235,8 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   (position/look, on-ground false, no mouse turn on that tick) and `tick_end`. Opening the gate
   earlier (on the player's own column) drew Grim Simulation + GroundSpoof flags when the saved
   position floated above the ground (`lab/airborne-join.sh`). A respawn starts over (with the
-  respawn packet's kept data: attributes, last input and sprint state).
+  respawn packet's kept data: attributes, last input and sprint state; without the attribute
+  flag the attributes keep their base values and lose their modifiers, `assignBaseValues`).
 - **Wire layer** (`Wire26_1`, per connection): block action sequence numbers (start and finish
   digging, `use_item_on`, `use_item` take a new one; abort and release send 0; reset per level),
   `use_item` with the current look, chat with the last-seen acknowledgement state (offset,
@@ -780,8 +781,9 @@ and dimension (it replays the session's join / respawn packets); switching off d
   button is not queued.
 - 26.x left clicks (`Minecraft.startAttack`, oracle `attacks.jsonl.gz`: packets, attack
   strength ticker, miss delay and crosshair per tick on 26.1 / 26.2 / 26.3): spectators send
-  `spectate_entity` / `spectator_action` (`Outbound::Spectate`); a main-hand stack with a
-  `minimum_attack_charge` does nothing until the attack strength reaches it; a piercing weapon
+  `spectate_entity` / `spectator_action` (`Outbound::Spectate`; `TickContext::attack` too); a
+  main-hand stack with a `minimum_attack_charge` does nothing until the attack strength reaches
+  it; a piercing weapon
   (the spears) sends the `STAB` player action (`DigStatus::Stab`; 26.1 / 26.2 with the swing,
   26.3 without a punch) whatever the crosshair is on, and the held key neither digs nor stops a
   dig with it. The attack strength ticker resets in the player tick when the held item becomes

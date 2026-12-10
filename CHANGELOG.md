@@ -41,6 +41,17 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   (`piston_uncertain`); new oracle cases `shape_update_chest_neighbours` / `shape_update_chorus`.
 - 26.x: a shulker whose scale attribute changed pushes the entities around it with its box of the
   old scale in that tick (vanilla rebuilds the box only at the end of the shulker's tick).
+- 1.12.2: a boat standing in a cobweb is in the web from its own tick, so the first piston push
+  is slowed (`BoatEntity.tick` checks its block contacts); new oracle cases
+  `piston_entity_web_parked_boat` / `piston_entity_web_boat`.
+- 26.x: a shulker box lid that opens into the boat (or controlled mount) the player drives now
+  flags the tick `piston_uncertain` instead of leaving the vehicle unmoved without a flag.
+- Respawn: on 26.x a respawn without the keep-attributes flag keeps the attributes' base values
+  and drops their modifiers (the attack speed and knockback were kept whole, the movement,
+  mining and reach attributes reset to the defaults); 1.16.5 keeps them all with the packet's
+  `copyMetadata`, else the attack speed starts from the default like on 1.12.2.
+- Spectators: on 26.x `TickContext::attack` now spectates the entity like the attack key; on
+  1.12.2 / 1.16.5 a spectator's attack no longer resets the attack strength ticker.
 - Cargo.lock: off the yanked serde 1.0.229 and pin-project-lite 0.2.17 (now 1.0.230 / 0.2.19;
   MSRV 1.89 unchanged).
 
@@ -49,6 +60,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - Lab: more live runs on the vanilla 26.4 server (dimension tour, a SOCKS5 join, `/transfer`,
   the riding helpers, the HUD; all pass, 0 movement complaints) and `lab/socks5-proxy.py`, a
   minimal local SOCKS5 proxy with username / password for proxy joins.
+- `ghast_physics::v1_12::boat_tick_in_web`, `ghast_physics::modern::Pistons::lid_reaches`,
+  `ghast_entity::v1_12::Tracker::client_in_web` and the capability
+  `Capabilities::respawn_keeps_attribute_bases`.
+- Oracle: 1.16.5 case `ride_minecart_turn_click` (a passenger turns and clicks in one tick:
+  the crosshair uses the last tick's head yaw).
 
 ## 0.6.0 — 2026-12-10
 
