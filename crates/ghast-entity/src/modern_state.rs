@@ -45,6 +45,9 @@ pub(crate) struct State {
     pub(crate) head_target: f32,
     /// `yBodyRot`, and the mob `BodyRotationControl` state.
     pub(crate) body_yaw: f32,
+    /// `BodyRotationControl.lastStableYHeadRot`, read only for types with
+    /// `type_flags::DEFAULT_BODY`. Shulkers (no `DEFAULT_BODY` in 26.1 – 26.4) reuse it for the
+    /// box scale before their last tick (`modern_boxes::shulker_note_box_scale`).
     pub(crate) last_stable_head: f32,
     /// `getScale()` (sanitized `minecraft:scale` attribute).
     pub(crate) scale: f32,

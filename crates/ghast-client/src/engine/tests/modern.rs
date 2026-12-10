@@ -1105,17 +1105,9 @@ fn shulker_mobs_match_the_oracle() {
         .filter(|v| v["type"] == "scenario")
         .map(|v| v["name"].as_str().unwrap().to_owned())
         .collect();
-    // Known gap: a scale change in the same tick as the shulker's crowding push. Vanilla
-    // pushes with the box of the old scale (the dimensions refresh at the end of its tick); the
-    // tracker keeps only the rebuilt box (the physics replay, which reads the box before the
-    // tick from the record, has this case at 0 differences).
-    let hand: Vec<&str> = names
-        .iter()
-        .map(String::as_str)
-        .filter(|n| *n != "shulker_mob_scale_0_5_side")
-        .collect();
+    let hand: Vec<&str> = names.iter().map(String::as_str).collect();
     let (cases, _) = ext_replay_with("shulker_mobs.jsonl.gz", &hand, true);
-    assert!(cases >= 44, "{cases} cases");
+    assert!(cases >= 45, "{cases} cases");
 }
 
 /// [`entities_match_the_oracle`] as `Interests::ENTITY_TRACKING` alone sets the tracker up
