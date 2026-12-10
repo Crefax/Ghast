@@ -1346,7 +1346,8 @@ fn respawn_keeps_what_the_new_player_keeps() {
                 entity_id: 7,
                 attributes: list,
             });
-            assert_eq!((e.core.attack_speed, e.core.attack_knockback), (2.0, false), "{v}");
+            let before = (e.core.attack_speed, e.core.attack_knockback);
+            assert_eq!(before, (2.0, false), "{v}");
             respawn(&mut e, keep);
             let attack = (e.core.attack_speed, e.core.attack_knockback);
             for _ in 0..12 {
