@@ -522,10 +522,14 @@ pub(super) fn entity_click(
     let hands = [c.inv.held().is_none(), c.inv.offhand().is_none()];
     for (o, empty) in out.iter_mut().zip(hands) {
         if empty && matches!(o.1, hands::InteractEffect::Into(_)) {
+            // (Item ids fit in 16 bits; an id that does not is no item the hand could take.)
             o.1 = match ents.get(id).and_then(|e| e.equipment(0)) {
-                Some(it) => hands::InteractEffect::Receive {
-                    item: it.id,
-                    count: i32::from(it.count),
+                Some(it) => match u16::try_from(it.id) {
+                    Ok(item) => hands::InteractEffect::Receive {
+                        item,
+                        count: it.count,
+                    },
+                    Err(_) => hands::InteractEffect::None,
                 },
                 None => hands::InteractEffect::None,
             };
@@ -569,8 +573,14 @@ pub(super) fn interact_effect(c: &mut Core, off_hand: bool, fx: hands::InteractE
             c.inv.finish_into(off_hand, i32::from(item));
         }
         Fx::Receive { item, count } => {
-            c.inv
-                .set_hand(off_hand, Some(ghast_inventory::Stack::new(item, count, 0)));
+            c.inv.set_hand(
+                off_hand,
+                Some(ghast_inventory::Stack::new(
+                    i32::from(item),
+                    i32::from(count),
+                    0,
+                )),
+            );
         }
     }
 }

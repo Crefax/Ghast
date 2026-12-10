@@ -132,6 +132,19 @@ versions are listed under Fixed.
   damage the plan did not drop into; about 1 rough terrain in 1,700 fell 3.35 blocks before
   (12 of 21,000 fuzz runs on 1.8.9, 1.12.2 and 26.1 – 26.4, now 0).
 
+### Performance
+
+- `ghast-physics`: the 65536-entry sine table (and 26.4's) is built by the compiler instead of
+  lazily on the heap: a sine or cosine is a plain load without the one-time-init check, the
+  table no longer costs 65536 `sin` calls and 256 KiB of heap per process, and its read-only
+  pages are shared between bot processes (the executable grows by 256 KiB per table). The
+  entries are bit-identical (the JDK table hash test). The plain engine tick runs 19 – 33
+  instructions less on every version.
+- Adding 26.4 no longer costs the older versions anything on the plain tick: the 26.x
+  entity-click effect that hands over an item stays 4 bytes (it is copied twice per tick in the
+  crosshair's entity hit), the player's liquid-touch flag is written back only by 26.4, and its
+  per-tick default costs no extra store.
+
 ## 0.5.11 — 2026-12-09
 
 ### Added

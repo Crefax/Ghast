@@ -726,13 +726,14 @@ pub(crate) enum InteractEffect {
     Into(u16),
     /// 26.x: the empty hand takes the entity's own item (an allay hands over what it holds,
     /// `Allay.mobInteract`): raw item id and count, without its components (the server's slot
-    /// update follows).
+    /// update follows). Narrow fields keep the effect at 4 bytes: it sits twice in every
+    /// [`EntityHit`], which the plain tick copies.
     #[cfg_attr(not(ghast_modern), allow(dead_code))]
     Receive {
         /// Raw item id.
-        item: i32,
-        /// Count.
-        count: i32,
+        item: u16,
+        /// Count (the entity's equipment count).
+        count: i8,
     },
 }
 
