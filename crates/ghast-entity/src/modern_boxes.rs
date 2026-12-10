@@ -281,9 +281,13 @@ pub(crate) fn bounding_box(e: &Entity, k: Kind) -> Option<[f64; 6]> {
 
 /// A shulker's box with the peek amount `peek` (`Shulker.makeBoundingBox`).
 pub(crate) fn shulker_box(e: &Entity, peek: f32) -> [f64; 6] {
+    shulker_box_scaled(e, peek, e.m.target[0] as f32)
+}
+
+/// A shulker's box with the peek amount `peek` and the scale `size`.
+pub(crate) fn shulker_box_scaled(e: &Entity, peek: f32, size: f32) -> [f64; 6] {
     let [x, y, z] = e.pos;
     let m = &*e.m;
-    let size = m.target[0] as f32;
     let a = f64::from((0.5_f32 + peek) * std::f32::consts::PI);
     let sin = if e.era == crate::entity::Era::V26_4 {
         mth_sin_264(a)
@@ -599,6 +603,30 @@ pub(crate) fn shulker_tick(e: &mut Entity) -> bool {
     e.m.target[1] = f64::from(next);
     shulker_set_pos(e, None);
     true
+}
+
+/// Before a shulker's client tick: the scale its box was built with, kept until the next tick
+/// (a scale attribute rebuilds the box only in `refreshDirtyAttributes` at the end of
+/// `LivingEntity.tick`, after the crowding push used the old box). Shulkers have no default
+/// body rotation control, so `last_stable_head` is free for it.
+pub(crate) fn shulker_note_box_scale(e: &mut Entity) {
+    e.m.last_stable_head = e.m.target[0] as f32;
+}
+
+/// A shulker's box before its last client tick: the peek amount and the scale it had then.
+pub(crate) fn shulker_box_before(e: &Entity) -> Option<[f64; 6]> {
+    let m = &*e.m;
+    let (open, before) = (m.target[1] as f32, f32::from_bits(m.item_count as u32));
+    let scale = if m.flag(st::TICKED) {
+        m.last_stable_head
+    } else {
+        m.target[0] as f32
+    };
+    if open == before && scale.to_bits() == (m.target[0] as f32).to_bits() {
+        e.bounding_box()
+    } else {
+        Some(shulker_box_scaled(e, before, scale))
+    }
 }
 
 /// A shulker's attach face (3-D id) and its peek amount after and before its last client tick

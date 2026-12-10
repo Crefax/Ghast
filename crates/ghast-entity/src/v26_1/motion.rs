@@ -823,8 +823,13 @@ pub(super) fn tick_entity(
     if t.flags & type_flags::NO_BOX != 0
         && let Some(k) = crate::modern_boxes::kind(Some(t))
     {
+        if k == crate::modern_boxes::Kind::Shulker {
+            crate::modern_boxes::shulker_note_box_scale(e);
+        }
         if rescaled {
             crate::modern_boxes::rescaled(e, k);
+            // One more tick, so the next one notes the new box scale.
+            settled = false;
         }
         if k == crate::modern_boxes::Kind::Shulker && crate::modern_boxes::shulker_tick(e) {
             settled = false;

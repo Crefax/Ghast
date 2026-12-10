@@ -31,6 +31,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - 26.x: moving blocks next to chorus plants update their connections like vanilla (end stone
   pushed under a plant connects it), and moves next to chests no longer count as unmodelled
   (`piston_uncertain`); new oracle cases `shape_update_chest_neighbours` / `shape_update_chorus`.
+- 26.x: a shulker whose scale attribute changed pushes the entities around it with its box of the
+  old scale in that tick (vanilla rebuilds the box only at the end of the shulker's tick).
 - Cargo.lock: off the yanked serde 1.0.229 and pin-project-lite 0.2.17 (now 1.0.230 / 0.2.19;
   MSRV 1.89 unchanged).
 

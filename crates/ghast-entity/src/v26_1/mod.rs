@@ -261,16 +261,13 @@ pub fn shulker_opening(e: &Entity) -> Option<(u8, f32, f32)> {
         .then(|| crate::modern_boxes::shulker_opening(e))
 }
 
-/// A shulker's box before its last client tick changed its opening (its crowding push in that
-/// tick used this box: `pushEntities` comes before the box grows). `None` for other entities.
+/// A shulker's box before its last client tick changed its opening or its scale (its crowding
+/// push in that tick used this box: `pushEntities` comes before the box grows, and a new scale
+/// attribute rebuilds the box only at the end of the tick). `None` for other entities.
 #[must_use]
 pub fn shulker_box_before_tick(e: &Entity) -> Option<[f64; 6]> {
-    let (_, open, before) = shulker_opening(e)?;
-    Some(if open == before {
-        e.bounding_box()?
-    } else {
-        crate::modern_boxes::shulker_box(e, before)
-    })
+    shulker_opening(e)?;
+    crate::modern_boxes::shulker_box_before(e)
 }
 
 /// `true` for a shulker whose shell opens further in its next client tick (its peek entity
