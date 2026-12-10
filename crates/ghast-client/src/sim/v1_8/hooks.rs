@@ -270,6 +270,14 @@ impl Sim for Sim18 {
         }
     }
 
+    /// 1.8 picks with the head yaw ([`Capabilities::pick_head_yaw`]): keep it without a check.
+    ///
+    /// [`Capabilities::pick_head_yaw`]: crate::version::Capabilities::pick_head_yaw
+    #[inline(always)]
+    fn keeps_head_yaw(&self) -> bool {
+        true
+    }
+
     fn vehicle(&self) -> Option<crate::common::Vehicle> {
         let r = self.ride.as_deref()?;
         let b = match &r.seat {

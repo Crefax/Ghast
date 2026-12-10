@@ -392,6 +392,13 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn pick_with_head_yaw(&self) -> bool {
         false
     }
+    /// The engine keeps the head yaw of the last movement step for the pick: `true` when
+    /// [`Sim::pick_with_head_yaw`] can ever be `true` (a constant per version, so the other
+    /// versions skip the store and the pick's check).
+    #[inline(always)]
+    fn keeps_head_yaw(&self) -> bool {
+        false
+    }
     /// The jump bar while riding a living mount, when the version models riding.
     #[inline(always)]
     fn mount_jump(&self) -> Option<crate::common::MountJump> {

@@ -84,6 +84,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - Oracle: 1.16.5 case `ride_minecart_turn_click` (a passenger turns and clicks in one tick:
   the crosshair uses the last tick's head yaw).
 
+### Performance
+
+- The plain engine tick keeps the cost of this release's fixes off its path: the 1.12.2 boat
+  cobweb hand-off runs out of line, and the head yaw for the pick is kept only on the versions
+  that pick with it (1.8, 1.16.5 passengers). 1.8.9, 1.12.2 and 26.x are at or below 0.6.0;
+  1.16.5 pays the passenger check on ticks with a button down.
+
 ## 0.6.0 — 2026-12-10
 
 Minecraft 26.4 (protocol 778) in every layer, from the packets to the path finder, verified

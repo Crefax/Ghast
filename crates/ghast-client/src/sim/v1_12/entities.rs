@@ -29,6 +29,18 @@ impl Sim12 {
         );
     }
 
+    /// Hands the boats whose tick put them in a cobweb to the tracker's client view. Out of
+    /// line so the plain tick (no nearby entities) keeps its small frame.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn drain_webbed(&mut self) {
+        if let (Some(n), Some(t)) = (self.near.as_deref_mut(), self.entities.as_mut()) {
+            for id in n.webbed.drain(..) {
+                t.client_in_web(id);
+            }
+        }
+    }
+
     /// `World.tickEntities` after the player: the entities interpolate, the boats break lily
     /// pads, then they push the player. In a boat we control, only the entities after the boat
     /// in the entity list (the ones before it ticked before it, [`Sim12::step_ride`]).

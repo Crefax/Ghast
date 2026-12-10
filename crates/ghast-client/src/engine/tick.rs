@@ -512,7 +512,11 @@ impl<S: Sim> Engine<S> {
         self.sim
             .step(&mut c.pose, controls, using, c.entity_id, &mut c.out);
         // PlayerEntity.tickNewAi: the head turns to the yaw (1.8's pick, a 1.16.5 passenger's).
-        c.head_yaw = Some(c.pose.yaw);
+        // Kept only where a pick can read it: elsewhere it stays `None` and the pick skips the
+        // check.
+        if self.sim.keeps_head_yaw() || c.opts.caps.pick_head_yaw {
+            c.head_yaw = Some(c.pose.yaw);
+        }
         // ClientLevel.tickEntities: after this tick's pick and key handling, and after the
         // player (the first entity in the client's tick list): the other entities' ticks see
         // the moved player and push it (1.12.2, 26.1+).

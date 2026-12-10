@@ -814,6 +814,11 @@ impl Sim for Sim16 {
         }
     }
 
+    #[inline(always)]
+    fn keeps_head_yaw(&self) -> bool {
+        true
+    }
+
     fn pick_with_head_yaw(&self) -> bool {
         // BoatEntity.onPassengerLookAround → copyEntityData sets the head yaw to every turn.
         matches!(

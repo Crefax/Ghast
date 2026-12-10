@@ -214,6 +214,9 @@ impl Sim for Box<dyn Sim> {
     fn pick_with_head_yaw(&self) -> bool {
         (**self).pick_with_head_yaw()
     }
+    fn keeps_head_yaw(&self) -> bool {
+        (**self).keeps_head_yaw()
+    }
     fn mount_jump(&self) -> Option<crate::common::MountJump> {
         (**self).mount_jump()
     }

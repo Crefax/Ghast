@@ -287,6 +287,7 @@ fn held_look_ok(
 /// ([`Capabilities::pick_head_yaw`]).
 #[inline]
 pub(super) fn pick_rotation(c: &Core, sim: &(impl Sim + ?Sized)) -> (f32, f32) {
+    // `None` unless the version can pick with it ([`Sim::keeps_head_yaw`]).
     match c.head_yaw {
         Some(y) if c.opts.caps.pick_head_yaw || sim.pick_with_head_yaw() => (y, c.pose.pitch),
         _ => (c.pose.yaw, c.pose.pitch),

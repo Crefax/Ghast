@@ -730,11 +730,7 @@ impl Sim for Sim12 {
     fn tick_entities(&mut self, pose: &mut Pose) {
         if self.near.is_some() {
             self.tick_near(pose);
-            if let (Some(n), Some(t)) = (self.near.as_deref_mut(), self.entities.as_mut()) {
-                for id in n.webbed.drain(..) {
-                    t.client_in_web(id);
-                }
-            }
+            self.drain_webbed();
         }
         if self.glide_on && !self.glide.rockets.is_empty() {
             self.tick_rockets(pose);

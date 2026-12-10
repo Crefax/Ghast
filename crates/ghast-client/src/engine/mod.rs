@@ -291,8 +291,9 @@ pub(crate) struct Core {
     /// 1.9+ item cooldowns ([`crate::cooldown`]).
     pub(crate) cooldowns: crate::cooldown::ItemCooldowns,
     use_mark: Option<(u32, u8, u16)>,
-    /// 1.8: the head yaw the last movement step left (the key handling's pick turns with it,
-    /// [`Capabilities::pick_head_yaw`]); `None` before the first step.
+    /// The head yaw the last movement step left (the key handling's pick turns with it on 1.8,
+    /// [`Capabilities::pick_head_yaw`], and for a 1.16.5 passenger); `None` before the first
+    /// step and on the versions that never pick with it ([`Sim::keeps_head_yaw`]).
     head_yaw: Option<f32>,
     attack_speed: f64,
     /// 26.x: our `attack_knockback` attribute as the server synced it is above 0 (an attack
