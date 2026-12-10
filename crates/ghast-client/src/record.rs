@@ -321,7 +321,9 @@ impl Recorder {
     }
 
     /// A 26.x server teleport (`player_position`): raw values with the velocity delta and the
-    /// relative-flag set, and the resolved pose the client then had.
+    /// relative-flag set, and the replies the client sent with the pose it then had
+    /// (`ghast_reply`: 26.1 / 26.2 the accept and a `PositionLook` off the ground, 26.3+ one
+    /// accept that carries the pose).
     #[allow(clippy::too_many_arguments)]
     pub(crate) fn teleport_modern(
         &mut self,
@@ -330,17 +332,34 @@ impl Recorder {
         raw_yaw: f32,
         raw_pitch: f32,
         relative: i32,
-        teleport_id: i32,
+        teleport_id: Option<i32>,
+        reply: ([f64; 3], f32, f32),
+        confirm_pose: bool,
     ) {
-        if self.started() {
-            self.events.push(format!(
-                r#"{{"type":"teleport","pos":{},"delta":{},"yaw":{},"pitch":{},"flags":{relative},"ghast_teleport_id":{teleport_id}}}"#,
-                f64x3(raw_pos),
-                f64x3(delta),
-                f32p(raw_yaw),
-                f32p(raw_pitch),
-            ));
+        if !self.started() {
+            return;
         }
+        let ([x, y, z], yaw, pitch) = reply;
+        let id = teleport_id.unwrap_or(0);
+        let reply = if confirm_pose {
+            format!(
+                r#""TeleportConfirmPose {{ id: {id}, x: {x:?}, y: {y:?}, z: {z:?}, yaw: {yaw:?}, pitch: {pitch:?} }}""#
+            )
+        } else {
+            let confirm = teleport_id
+                .map(|id| format!(r#""TeleportConfirm({id})","#))
+                .unwrap_or_default();
+            format!(
+                r#"{confirm}"PositionLook {{ x: {x:?}, y: {y:?}, z: {z:?}, yaw: {yaw:?}, pitch: {pitch:?}, on_ground: false }}""#
+            )
+        };
+        self.events.push(format!(
+            r#"{{"type":"teleport","pos":{},"delta":{},"yaw":{},"pitch":{},"flags":{relative},"ghast_teleport_id":{id},"ghast_reply":[{reply}]}}"#,
+            f64x3(raw_pos),
+            f64x3(delta),
+            f32p(raw_yaw),
+            f32p(raw_pitch),
+        ));
     }
 
     /// Like [`Recorder::note`], once per session.

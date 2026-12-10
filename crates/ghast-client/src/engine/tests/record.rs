@@ -187,6 +187,30 @@ fn every_version_records_a_session() {
         for want in ["effects", "teleport"] {
             assert!(events.contains(&want), "{v}: {events:?}");
         }
+        // The teleport carries the replies the client sent (the oracle replay compares them
+        // with vanilla's): the accept with its id and the pose taken.
+        let reply: Vec<&str> = ticks
+            .iter()
+            .filter_map(|t| t["input"]["events"].as_array())
+            .flatten()
+            .find(|e| e["type"] == "teleport")
+            .and_then(|e| e["ghast_reply"].as_array())
+            .unwrap_or_else(|| panic!("{v}: no ghast_reply"))
+            .iter()
+            .map(|r| r.as_str().unwrap())
+            .collect();
+        let want: Vec<String> = match v {
+            _ if v.caps().teleport_confirm_pose => vec![
+                "TeleportConfirmPose { id: 5, x: 9.5, y: 64.0, z: 8.5, yaw: 120.0, pitch: 5.0 }"
+                    .into(),
+            ],
+            _ => vec![
+                "TeleportConfirm(5)".into(),
+                "PositionLook { x: 9.5, y: 64.0, z: 8.5, yaw: 120.0, pitch: 5.0, on_ground: false }"
+                    .into(),
+            ],
+        };
+        assert_eq!(reply, want, "{v}");
         assert!(
             events.contains(&"velocity") || events.contains(&"motion"),
             "{v}: {events:?}"

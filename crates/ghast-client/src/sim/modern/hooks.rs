@@ -526,13 +526,17 @@ impl Sim for ModernSim {
             t.relative,
         );
         if let Some(r) = &mut self.rec {
+            // The engine answers with the pose the player took (`sync_pose_26` below).
+            let p = &self.player;
             r.teleport_modern(
                 [t.x, t.y, t.z],
                 [t.delta.x, t.delta.y, t.delta.z],
                 t.yaw,
                 t.pitch,
                 t.relative as i32,
-                t.teleport_id.unwrap_or(0),
+                t.teleport_id,
+                (p.pos, p.yaw, p.pitch),
+                GAME.caps().teleport_confirm_pose,
             );
         }
         let now = self.player.pos;
