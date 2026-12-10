@@ -1194,10 +1194,12 @@ impl Hands {
             off_hand: false,
             sneaking: io.sneaking,
         });
+        // `attackEntity`: a spectator's attack packet only (no `attack`, no attack strength
+        // reset).
         if !io.spectator {
             self.attacks.push((id, self.ticks_since_swing));
+            self.ticks_since_swing = 0;
         }
-        self.ticks_since_swing = 0;
         if io.caps.creative_attack_dig_delay && io.creative {
             self.hit_delay = 5;
         }

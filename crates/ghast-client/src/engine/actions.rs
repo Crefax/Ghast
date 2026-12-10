@@ -237,9 +237,20 @@ impl TickContext<'_> {
     /// (`false`); a `piercing_weapon` (the spears) sends the `STAB` player action instead of the
     /// attack (26.1 / 26.2 with the swing) and resets the attack strength ticker, which counts
     /// up to this call from the last swing (the key handling's own tick is not counted yet).
+    /// A 26.x spectator spectates the entity instead (26.1 `spectate_entity`, 26.2+
+    /// `spectator_action`; no swing); before 26.x a spectator sends the attack packet and the
+    /// swing, without the attack's effects or the attack strength reset.
     pub fn attack(&mut self, entity: i32) -> bool {
         if self.core.dead || self.target_entity().is_none_or(|e| e.id != entity) {
             return false;
+        }
+        if self.core.opts.caps.item_model == crate::version::ItemModel::Components
+            && self.core.game_mode == GameMode::Spectator
+        {
+            // 26.x `Minecraft.startAttack` in spectator mode: `MultiPlayerGameMode.spectate`
+            // (no attack, no swing).
+            self.core.out.push(Outbound::Spectate(Some(entity)));
+            return true;
         }
         if self.core.opts.caps.item_model == crate::version::ItemModel::Components
             && self.core.inv.held().is_some()

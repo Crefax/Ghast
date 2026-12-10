@@ -351,6 +351,19 @@ impl<S: Sim> Engine<S> {
                 }
                 c.game_mode = game_mode;
                 c.pending.respawned = true;
+                // The new client player's attack attributes: all of the old ones with
+                // KEEP_ATTRIBUTE_MODIFIERS (1.16.5: `copyMetadata`), 26.x else their base values
+                // (`assignBaseValues`), before 26.x the defaults.
+                if keep & 1 == 0 {
+                    if c.opts.caps.respawn_keeps_attribute_bases {
+                        c.attack_speed = c.attack_bases.0.clamp(0.0, 1024.0);
+                        c.attack_knockback = c.attack_bases.1;
+                    } else {
+                        c.attack_speed = 4.0;
+                        c.attack_knockback = false;
+                        c.attack_bases = (4.0, false);
+                    }
+                }
                 c.reset_player("respawn");
                 sim.respawn_player(keep);
                 sim.spectator(c.game_mode == GameMode::Spectator);
@@ -686,12 +699,14 @@ impl<S: Sim> Engine<S> {
                     if let Some(a) = attributes.iter().find(|a| a.name == "attack_speed") {
                         c.attack_speed = modern_attribute_value(a);
                         c.hands.attack_speed = c.attack_speed;
+                        c.attack_bases.0 = a.base;
                     }
                     // 26.x Player.attack: knockback = (float) attack_knockback / 2 (+ 0.5 for a
                     // sprint hit); the attribute's range is 0 … 5, so only a positive value
                     // counts.
                     if let Some(a) = attributes.iter().find(|a| a.name == "attack_knockback") {
                         c.attack_knockback = modern_attribute_value(a) as f32 / 2.0 > 0.0;
+                        c.attack_bases.1 = a.base.clamp(0.0, 5.0) as f32 / 2.0 > 0.0;
                     }
                     sim.attributes(&attributes);
                 } else {

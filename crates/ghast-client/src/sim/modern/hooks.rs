@@ -496,6 +496,42 @@ impl Sim for ModernSim {
             self.ext_active |= self.movement_attributes;
             self.mining = old_mining;
             self.ranges = old_ranges;
+        } else {
+            // Without it `AttributeMap.assignBaseValues`: the base values stay, the modifiers
+            // go (`setBaseValue` of every instance the old player had).
+            use modern::AttributeKind as K;
+            let mut old_attributes = old.attributes;
+            for k in [
+                K::MovementSpeed,
+                K::StepHeight,
+                K::Gravity,
+                K::JumpStrength,
+                K::SneakingSpeed,
+                K::MovementEfficiency,
+                K::WaterMovementEfficiency,
+                K::Scale,
+                K::SafeFallDistance,
+            ] {
+                let base = old_attributes.get_mut(k).base();
+                if base.to_bits() != self.player.attributes.get_mut(k).base().to_bits() {
+                    self.player.apply_attribute(k, base, &[]);
+                }
+            }
+            let (mut old_ext, _) = old_moves;
+            for name in ["friction_modifier", "air_drag_modifier", "bounciness"] {
+                if let (Some(a), Some(o)) =
+                    (self.ext.attributes.get_mut(name), old_ext.get_mut(name))
+                {
+                    a.set_base(o.base());
+                }
+            }
+            self.refresh_movement_attributes();
+            for (a, o) in self.mining.iter_mut().zip(&old_mining) {
+                a.set_base(o.base());
+            }
+            for (a, o) in self.ranges.iter_mut().zip(&old_ranges) {
+                a.set_base(o.base());
+            }
         }
         if keep & 2 != 0 {
             self.player.sent.input = old.sent.input;
@@ -641,13 +677,7 @@ impl Sim for ModernSim {
             };
             if let Some(m) = self.ext.attributes.get_mut(a.name) {
                 m.apply_packet(a.base, &mods);
-                let d = modern::MovementAttributes::default();
-                let x = &self.ext.attributes;
-                self.movement_attributes = x.friction_modifier.value()
-                    != d.friction_modifier.value()
-                    || x.air_drag_modifier.value() != d.air_drag_modifier.value()
-                    || x.bounciness.value() != d.bounciness.value();
-                self.ext_active |= self.movement_attributes;
+                self.refresh_movement_attributes();
             } else if let Some(i) = mining {
                 self.mining[i].apply_packet(a.base, &mods);
             } else if let Some(i) = range {
@@ -1532,6 +1562,17 @@ impl Sim for ModernSim {
 }
 
 impl ModernSim {
+    /// `movement_attributes` after `ext`'s attributes changed (the extended tick runs while
+    /// one is not at its default).
+    fn refresh_movement_attributes(&mut self) {
+        let d = modern::MovementAttributes::default();
+        let x = &self.ext.attributes;
+        self.movement_attributes = x.friction_modifier.value() != d.friction_modifier.value()
+            || x.air_drag_modifier.value() != d.air_drag_modifier.value()
+            || x.bounciness.value() != d.bounciness.value();
+        self.ext_active |= self.movement_attributes;
+    }
+
     /// [`Sim::step`]'s movement with entities to collide with (`self.around.boxes`, not
     /// empty): the extended tick with them (tick_in). Out of line: the plain tick's step stays
     /// small.

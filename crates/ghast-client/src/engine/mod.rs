@@ -298,6 +298,10 @@ pub(crate) struct Core {
     /// 26.x: our `attack_knockback` attribute as the server synced it is above 0 (an attack
     /// that lands then slows the player without a sprint; vanilla servers never sync it).
     attack_knockback: bool,
+    /// The base values of `attack_speed` and `attack_knockback` (above 0) as last synced: a
+    /// 26.x respawn without `KEEP_ATTRIBUTE_MODIFIERS` keeps only these
+    /// ([`Capabilities::respawn_keeps_attribute_bases`]).
+    attack_bases: (f64, bool),
 }
 
 /// Behaviour bookkeeping of the engine.
@@ -385,6 +389,7 @@ impl Core {
             head_yaw: None,
             attack_speed: 4.0,
             attack_knockback: false,
+            attack_bases: (4.0, false),
             aqua_affinity: false,
             broken_now: Vec::new(),
             pick: PickList::default(),

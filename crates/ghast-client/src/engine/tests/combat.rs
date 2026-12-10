@@ -1276,6 +1276,140 @@ fn piston_flags_an_entity_without_a_search_order_1_16_5() {
     assert!(run(true), "a zombie without a section place: flagged");
 }
 
+/// A respawn's new client player and its attributes. 26.x `ClientPacketListener.handleRespawn`:
+/// `KEEP_ATTRIBUTE_MODIFIERS` keeps them all (`assignAllValues`), else only the base values
+/// (`assignBaseValues`: the modifiers go). 1.16.5 copies them all with `copyMetadata`, else the
+/// new player has the defaults, like every 1.12.2 respawn. Checked on the attack speed and
+/// knockback the engine keeps and on the walking speed of the sim's player.
+#[test]
+fn respawn_keeps_what_the_new_player_keeps() {
+    let t0 = Instant::now();
+    let m = uuid::Uuid::from_u128(0x1234);
+    let respawn = |e: &mut Engine<Box<dyn Sim>>, keep: u8| {
+        e.handle(Inbound::Respawn {
+            dimension: "0".into(),
+            game_mode: GameMode::Survival,
+            keep,
+        });
+        e.handle(Inbound::Teleport(crate::common::Teleport {
+            x: 8.5,
+            y: 64.0,
+            z: 8.5,
+            teleport_id: Some(2),
+            ..Default::default()
+        }));
+        e.handle(Inbound::GameState {
+            reason: 13,
+            value: 0.0,
+        });
+    };
+    // Legacy: attack speed base 1.6 plus 0.4.
+    for (v, keep, want) in [
+        (GameVersion::V1_12_2, 0, 4.0),
+        (GameVersion::V1_16_5, 0, 4.0),
+        (GameVersion::V1_16_5, 1, 2.0),
+    ] {
+        let mut e = setup(v);
+        e.handle(Inbound::LegacyAttributes {
+            entity_id: 7,
+            movement_speed: None,
+            attack_speed: Some((1.6, vec![(m, 0.4, 0)])),
+        });
+        assert_eq!(e.core.attack_speed, 2.0, "{v}");
+        respawn(&mut e, keep);
+        assert_eq!(e.core.attack_speed, want, "{v} keep {keep}");
+        assert_eq!(e.core.hands.attack_speed, want, "{v} keep {keep}");
+    }
+    let attr = |name, base, modifiers| crate::common::AttributeUpdate {
+        name,
+        base,
+        modifiers,
+    };
+    let id = || ghast_protocol::types::ByteString::from_static("minecraft:test");
+    for v in modern_versions() {
+        // Walks 12 ticks after a respawn; `speed`: the movement speed attribute before it.
+        let walk = |speed: Option<(f64, bool)>, keep: u8| {
+            let mut e = setup(v);
+            let mut list = vec![
+                attr("attack_speed", 1.6, vec![(id(), 0.4, 0)]),
+                attr("attack_knockback", 1.0, vec![(id(), -1.0, 0)]),
+            ];
+            if let Some((base, modified)) = speed {
+                let mods = if modified {
+                    vec![(id(), 1.0, 1)]
+                } else {
+                    Vec::new()
+                };
+                list.push(attr("movement_speed", base, mods));
+            }
+            e.handle(Inbound::Attributes {
+                entity_id: 7,
+                attributes: list,
+            });
+            assert_eq!((e.core.attack_speed, e.core.attack_knockback), (2.0, false), "{v}");
+            respawn(&mut e, keep);
+            let attack = (e.core.attack_speed, e.core.attack_knockback);
+            for _ in 0..12 {
+                tick(&mut e, t0, |ctx| ctx.set_controls(WALK));
+            }
+            (attack, e.core.pose.pos)
+        };
+        let (attack, modified) = walk(Some((0.2, true)), 0);
+        assert_eq!(attack, (1.6, true), "{v}: the base values");
+        let (_, base_only) = walk(Some((0.2, false)), 0);
+        assert_eq!(modified, base_only, "{v}: the speed modifier is gone");
+        let (_, default) = walk(None, 0);
+        assert_ne!(base_only, default, "{v}: the speed base stays");
+        let (attack, kept) = walk(Some((0.2, true)), 1);
+        assert_eq!(attack, (2.0, false), "{v}: all kept");
+        assert_ne!(kept, base_only, "{v}: the speed modifier is kept");
+    }
+}
+
+/// `TickContext::attack` of a spectator does what its attack key does. 26.x
+/// `Minecraft.startAttack`: `MultiPlayerGameMode.spectate` (26.1 `spectate_entity`, 26.2+
+/// `spectator_action`), no attack packet, no swing. 1.12.2 / 1.16.5
+/// `ClientPlayerInteractionManager.attackEntity`: the attack packet (the server spectates
+/// with it) and the swing, but no `attack` and no attack strength reset.
+#[test]
+fn spectator_attack_spectates() {
+    let t0 = Instant::now();
+    let mut versions = vec![GameVersion::V1_12_2, GameVersion::V1_16_5];
+    versions.extend(modern_versions());
+    for v in versions {
+        let mut e = sprinting_at(v, Kind::Player, t0);
+        e.handle(Inbound::GameState {
+            reason: 3,
+            value: 3.0,
+        });
+        tick(&mut e, t0, |_| {});
+        e.core.hands.ticks_since_swing = 7;
+        let mut hit = false;
+        let names = tick(&mut e, t0, |ctx| hit = ctx.attack(50));
+        let count = |n: &str| names.iter().filter(|x| **x == n).count();
+        assert!(hit, "{v}");
+        if v.caps().item_model == crate::version::ItemModel::Components {
+            assert_eq!(
+                (count("spectate"), count("use_entity"), count("swing")),
+                (1, 0, 0),
+                "{v}: {names:?}"
+            );
+        } else {
+            assert_eq!(
+                (count("spectate"), count("use_entity"), count("swing")),
+                (0, 1, 1),
+                "{v}: {names:?}"
+            );
+        }
+        assert!(e.core.hands.attacks.is_empty(), "{v}: no attack");
+        assert!(
+            e.core.hands.ticks_since_swing >= 7,
+            "{v}: no attack strength reset ({})",
+            e.core.hands.ticks_since_swing
+        );
+    }
+}
+
 /// The modern versions this build has.
 fn modern_versions() -> Vec<GameVersion> {
     let mut v = vec![GameVersion::V26_1, GameVersion::V26_2];

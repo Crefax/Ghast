@@ -214,8 +214,8 @@ impl ClientVersion for V1_16_5 {
                 Inbound::Respawn {
                     dimension: p.world_name.to_string(),
                     game_mode: GameMode::from_wire(p.gamemode),
-
-                    keep: 0,
+                    // `copyMetadata`: the new player takes all the old one's attributes.
+                    keep: u8::from(p.copy_metadata),
                 }
             }
             cb::id::POSITION => {
