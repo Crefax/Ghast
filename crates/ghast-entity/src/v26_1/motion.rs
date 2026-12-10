@@ -607,20 +607,70 @@ fn turn(p: [f64; 3], yaw: f32) -> [f64; 3] {
 /// `Entity.positionRider`: where vehicle `v` puts its passenger `p` (index `i` in its list):
 /// `getPassengerRidingPosition(p) - p.getVehicleAttachmentPoint(v)`, with the attachment points
 /// of the jar ([`Attach`]; an entity without them: the vehicle's height and the passenger's
-/// feet, the fallbacks). Types that override `getPassengerAttachmentPoint` or `positionRider`
-/// are not modelled yet.
+/// feet, the fallbacks). Cube mobs (slime, magma cube, sulfur cube) override the vehicle's point
+/// (`getPassengerAttachmentPoint`: `height - 0.015625 * size * scale`, not turned). Camels and
+/// horses (stand animation), llamas and striders override it too and are not modelled yet.
 pub(super) fn seat(v: &Entity, i: usize, p: &Entity) -> [f64; 3] {
-    let a = Attach::of(v).map_or_else(
-        || [0.0, dimensions(v).map_or(0.0, |d| f64::from(d.height)), 0.0],
-        |a| a.passenger(i),
-    );
-    let a = turn(a, v.yaw);
+    let a = match v.m.td {
+        Some(t) if t.size_meta.is_some() => cube_seat(v),
+        _ => turn(
+            Attach::of(v).map_or_else(
+                || [0.0, dimensions(v).map_or(0.0, |d| f64::from(d.height)), 0.0],
+                |a| a.passenger(i),
+            ),
+            v.yaw,
+        ),
+    };
     let o = turn(Attach::of(p).map_or([0.0; 3], |a| a.vehicle()), p.yaw);
     [
         v.pos[0] + a[0] - o[0],
         v.pos[1] + a[1] - o[1],
         v.pos[2] + a[2] - o[2],
     ]
+}
+
+/// The passenger point of a cube mob vehicle (`AbstractCubeMob` / 26.1 `Slime`
+/// `.getPassengerAttachmentPoint`): `(0, height - 0.015625 * size * scale, 0)` with the
+/// dimensions of its pose (`getDimensions(getPose())`) and the scale attribute (no age scale).
+fn cube_seat(v: &Entity) -> [f64; 3] {
+    let h = compute_dims(v).map_or(0.0, |d| f64::from(d.height));
+    let size = f64::from(v.m.slime_size);
+    [0.0, h - 0.015625 * size * f64::from(v.m.scale), 0.0]
+}
+
+/// `Chicken.positionRider` / `AbstractHorse.positionRider` (camels and llamas too): a living
+/// passenger's body turns with the vehicle's (`yBodyRot` copied after the seat).
+pub(super) fn copies_body(v: &Entity) -> bool {
+    v.m.td.is_some_and(|t| t.name == "chicken") || horse(v)
+}
+
+/// `instanceof AbstractHorse` (horses, donkeys, mules, llamas, camels).
+pub(super) fn horse(v: &Entity) -> bool {
+    v.m.td.is_some_and(|t| {
+        matches!(
+            t.name,
+            "horse"
+                | "donkey"
+                | "mule"
+                | "skeleton_horse"
+                | "zombie_horse"
+                | "llama"
+                | "trader_llama"
+                | "camel"
+                | "camel_husk"
+        )
+    })
+}
+
+/// `AbstractHorse.addPassenger`: the new passenger `p` snaps to the vehicle's view rotation of
+/// the frame start (`absSnapRotationTo(getViewYRot(0), getViewXRot(0))`: its head yaw and pitch
+/// at the start of its last tick; the current ones stand in for them, exact unless the vehicle
+/// turned its head or pitch in its last tick).
+#[cold]
+#[inline(never)]
+pub(super) fn snap_to_vehicle(p: &mut Entity, head: f32, pitch: f32) {
+    set_yrot(p, head % 360.0);
+    set_xrot(p, jclamp(pitch, -90.0, 90.0) % 360.0);
 }
 
 /// `true` when the bot (`me`) steers `e` (a boat whose first passenger is the bot, or the mount
@@ -836,6 +886,23 @@ pub(super) fn tick_entity(
         }
     }
     e.m.set_flag(st::SETTLED, settled);
+}
+
+/// `Entity.startRiding` on the client: `setPose(STANDING)`, and through the synched-data
+/// callback the dimensions of the new pose. Types with their own box (`NO_BOX`: hanging
+/// entities, shulkers, interactions, wind charges) keep theirs.
+#[cold]
+#[inline(never)]
+pub(super) fn stand_up(e: &mut Entity) {
+    if e.m.td.is_some_and(|t| t.flags & type_flags::NO_BOX != 0) {
+        return;
+    }
+    e.m.pose = 0;
+    if !e.meta.is_empty() {
+        e.meta.set(meta::POSE, MetaValue::Pose(0));
+    }
+    let d = compute_dims(e);
+    e.m.set_dims(d);
 }
 
 /// One tick of a motion-type entity's client motion (`LivingEntity.aiStep` of a copy the

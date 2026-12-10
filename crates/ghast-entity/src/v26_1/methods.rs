@@ -656,10 +656,14 @@ impl Tracker {
             return;
         };
         let s = seat(ve, i, pe);
+        let body = (pe.living && copies_body(ve)).then_some(ve.m.body_yaw);
         let Some(e) = self.store.map.get_mut(&p) else {
             return;
         };
         e.pos = s;
+        if let Some(b) = body {
+            e.m.body_yaw = b;
+        }
         // A rider moves with its vehicle: never settled.
         e.m.set_flag(st::SETTLED, false);
         let c = chunk_of(s);
@@ -1157,6 +1161,24 @@ impl Tracker {
                 let n = again.read_varint()?.max(0);
                 let ids = (0..n).map_while(|_| again.read_varint().ok());
                 let r = s.set_passengers(vehicle, ids);
+                // startRiding: setPose(STANDING) of every passenger mounted (its dimensions
+                // follow at once); a horse-family vehicle turns it to its view
+                // (`AbstractHorse.addPassenger`).
+                if let Some(v) = s.map.get(&vehicle)
+                    && !v.passengers().is_empty()
+                {
+                    let snap = horse(v).then_some((v.head_yaw, v.pitch));
+                    for p in v.passengers().to_vec() {
+                        if let Some(e) = s.map.get_mut(&p) {
+                            if e.m.pose != 0 {
+                                stand_up(e);
+                            }
+                            if let Some((head, pitch)) = snap {
+                                snap_to_vehicle(e, head, pitch);
+                            }
+                        }
+                    }
+                }
                 // Riding changes the body turn of mob vehicles: let every entity tick again.
                 for e in s.map.values_mut() {
                     e.m.set_flag(st::SETTLED, false);

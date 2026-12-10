@@ -10,6 +10,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- 26.x entity tracker, riders: a living passenger of a chicken or a horse-family mob (horses,
+  donkeys, mules, llamas, camels) turns its body with the vehicle (`positionRider`); slimes,
+  magma cubes and sulfur cubes seat their passengers at `height - 0.015625 * size * scale`;
+  every passenger a `set_passengers` mounts stands up (`setPose(STANDING)`, new dimensions); a
+  horse-family vehicle turns a new passenger to its view (`AbstractHorse.addPassenger`). Rider
+  entity-ticks that differ from the real client: 26.1 718 -> 224, 26.2 608 -> 268, 26.3 926 ->
+  330, 26.4 636 -> 30; what is left is camel seats (pose animation) and their passengers.
 - Pathfinder follower: the runs that ended `Stuck` / `OffPath` on rough terrain (247 of
   210,000 in a 30,000-terrain sweep on all seven versions) now arrive. The straight-run aim no
   longer spans two half drops or starts far off the axis, a half drop onto a slab is steered
