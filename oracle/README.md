@@ -1792,7 +1792,9 @@ through their stream codecs and the real `ClientPacketListener`; the client runs
   cobwebs, pushed: a piston move is not scaled by the stuck multiplier on 26.x),
   `shape_update_chest_neighbours` (cells beside a double, a single and a trapped chest change)
   and `shape_update_chorus` (end stone pushed under a chorus plant held by its neighbour and
-  pulled away, a plant destroyed by a push, a plant whose end stone is pushed away).
+  pulled away, a plant destroyed by a push, a plant whose end stone is pushed away) and
+  `double_extender` (a sticky piston pushes a retracted sticky piston and its stone: a moving
+  piston that is not a source, the player walking along).
 - After the fuzz cases, 7 `chunk_moving_*` cases: moving pistons that arrive in chunk data (the
   player joins next to a piston in motion). Header `setup.ext.pistons.chunk_moving` lists them
   (`pos`, `pushed` state id, `facing`, `progress`, `extending`, `source`); the harness puts a real

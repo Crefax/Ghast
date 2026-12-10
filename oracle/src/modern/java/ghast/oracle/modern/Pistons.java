@@ -876,6 +876,19 @@ final class Pistons {
         retract(chorus, 15, -2, 64, 2, EAST, true);
         extend(chorus, 16, -3, 64, -2, WEST, false);
         l.add(chorus);
+        // A double extender: a piston pushes a retracted piston and the stone in front of it
+        // (a moving piston that is not a source), the pushed piston extends, both retract, next
+        // to the player walking along.
+        Scenario dbl = base("double_extender");
+        pistonAt(dbl, -4, 64, 1, true, EAST);
+        pistonAt(dbl, -3, 64, 1, true, EAST).block(-2, 64, 1, stone, 0).block(-1, 64, 1, air, 0).block(0, 64, 1, air, 0);
+        dbl.desc("a sticky piston pushes a sticky piston and its stone; the pushed piston extends; both pull back")
+                .spawn(-3.5, 64, 2.3, -90, 0).run(3, 0).run(30, FORWARD);
+        extend(dbl, 3, -4, 64, 1, EAST, true);
+        extend(dbl, 7, -2, 64, 1, EAST, true);
+        retract(dbl, 13, -2, 64, 1, EAST, true);
+        retract(dbl, 18, -4, 64, 1, EAST, true);
+        l.add(dbl);
     }
 
     /**
