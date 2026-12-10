@@ -383,3 +383,46 @@ fn spectators_and_markers_do_not_block_placing() {
     assert!(!blocked("armor_stand", None, Some(0x10)), "marker");
     assert!(!blocked("armor_stand", None, Some(0x11)), "small marker");
 }
+
+/// A boat the client has ticked before the player boards it (`AbstractBoat.tick` took its
+/// status) starts the ride with that status as its watched one (`Boat::set_watched_status`, the
+/// rule the 26.x physics replays of the oracle's `board_boat_*` cases use: boarded after the
+/// spawn's tick); one spawned in the boarding's own tick has none. With and without entity
+/// tracking.
+#[test]
+fn boarding_a_ticked_boat_keeps_its_watched_status() {
+    use super::super::proto::play::clientbound as cb;
+    use ghast_protocol::codec::McWrite;
+    let board = |tracking: bool, ticks: i32| {
+        let mut s = ModernSim::test_overworld();
+        s.own.id = 7;
+        if tracking {
+            s.set_entities(Some(ghast_entity::Config::default()));
+        }
+        s.world_packet(&spawn_raw(9, 9, "oak_boat", [0.5, 70.0, 0.5]))
+            .unwrap();
+        s.player.age += ticks;
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(9);
+        b.put_varint(1);
+        b.put_varint(7);
+        s.world_packet(&RawPacket::new(cb::id::SET_PASSENGERS, b.freeze()))
+            .unwrap();
+        match &s.riding {
+            Some(Riding::Boat { id: 9, boat }) => boat.status(),
+            other => panic!("not riding the boat: {other:?}"),
+        }
+    };
+    for tracking in [false, true] {
+        assert_eq!(
+            board(tracking, 0),
+            None,
+            "spawned in this tick ({tracking})"
+        );
+        assert_eq!(
+            board(tracking, 1),
+            Some(modern::BoatStatus::InAir),
+            "ticked once ({tracking})"
+        );
+    }
+}

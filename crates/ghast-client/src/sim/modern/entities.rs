@@ -203,6 +203,9 @@ impl ModernSim {
                 let id = r.read_varint()?;
                 r.skip(16)?; // uuid
                 let ty = r.read_varint()?;
+                if EntityIds::is_boat(ty) {
+                    self.own.boat_spawned(id, self.player.age);
+                }
                 // Vehicles the player may ride (the full tracker knows them when it runs).
                 let ids = EntityIds::get();
                 if self.entities.is_none()

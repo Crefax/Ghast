@@ -512,6 +512,35 @@ struct OwnEntity {
     hands: [Option<i32>; 2],
     /// Some mount has a dash clock running (its position packets are looked at).
     dash_watch: bool,
+    /// The boats spawned at the player's age `.0` (at most [`MAX_FRESH_BOATS`]): the client has
+    /// not ticked them yet, so a boarding in that tick has no watched status
+    /// ([`modern::Boat::set_watched_status`]).
+    fresh_boats: (i32, Vec<i32>),
+}
+
+/// The most boats one tick's spawns remember as not yet ticked.
+const MAX_FRESH_BOATS: usize = 16;
+
+impl OwnEntity {
+    /// A boat `id` spawned at the player's age `now`.
+    #[cold]
+    #[inline(never)]
+    fn boat_spawned(&mut self, id: i32, now: i32) {
+        let f = &mut self.fresh_boats;
+        if f.0 != now {
+            f.0 = now;
+            f.1.clear();
+        }
+        if f.1.len() < MAX_FRESH_BOATS {
+            f.1.push(id);
+        }
+    }
+
+    /// Whether the client has ticked boat `id` since its spawn (its spawn came before the
+    /// player's age `now`).
+    fn boat_ticked(&self, id: i32, now: i32) -> bool {
+        self.fresh_boats.0 != now || !self.fresh_boats.1.contains(&id)
+    }
 }
 
 /// A mount entity's screen facts, and what its ride reads off it.
@@ -654,6 +683,21 @@ impl EntityIds {
             || self.nautili.contains(&ty)
             || self.steered.contains(&ty)
             || ty == self.happy_ghast
+    }
+
+    /// Whether `ty` is a boat or raft type.
+    fn is_boat(ty: i32) -> bool {
+        static TYPES: std::sync::OnceLock<Box<[i32]>> = std::sync::OnceLock::new();
+        let types = TYPES.get_or_init(|| {
+            let mut v: Vec<i32> = (0..=u16::MAX)
+                .map_while(super::data::entity_type)
+                .filter(|t| matches!(vehicle_kind(t.name), Some(VehicleKind::Boat(_))))
+                .map(|t| i32::from(t.id))
+                .collect();
+            v.sort_unstable();
+            v.into_boxed_slice()
+        });
+        types.binary_search(&ty).is_ok()
     }
 
     /// The mount and boat types as the entity trackers' motion types (`Config::motion_types`):

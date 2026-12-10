@@ -235,6 +235,13 @@ impl ModernSim {
                             t.client_motion(vehicle).unwrap_or([0.0; 3]),
                             e.on_ground(),
                         );
+                        // The client ticked it since its spawn (`AbstractBoat.tick` took its
+                        // status): the first ridden tick reads that as its old status.
+                        if self.own.boat_ticked(vehicle, self.player.age) {
+                            let [x, _, z] = e.position();
+                            let view = self.world.view(x.floor() as i32, z.floor() as i32);
+                            b.set_watched_status::<Rules, _>(&view);
+                        }
                         Riding::Boat {
                             id: vehicle,
                             boat: Box::new(b),

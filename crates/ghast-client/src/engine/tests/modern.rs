@@ -1204,14 +1204,20 @@ fn boats_match_the_oracle() {
         "boat_hits_boat",
         "boat_server_correction",
         "boat_dismount",
+        // Boarded after the boat's first client tick (its watched status).
+        "board_boat_crouching",
+        "board_boat_swimming",
+        "board_boat_gliding",
+        "board_boat_crawling",
     ];
     let (cases, fuzz) = ext_replay_with("boats.jsonl.gz", &hand, true);
     assert!(cases >= 12 && fuzz >= 5, "{cases} {fuzz}");
-    // Without the tracker: only the cases without other entities near the boat.
+    // Without the tracker: only the cases without other entities near the boat (the crouching
+    // player stands against the boat's box before boarding).
     let alone: Vec<&str> = hand
         .iter()
         .copied()
-        .filter(|n| *n != "boat_hits_boat")
+        .filter(|n| !matches!(*n, "boat_hits_boat" | "board_boat_crouching"))
         .collect();
     let (cases, fuzz) = ext_replay_with("boats.jsonl.gz", &alone, false);
     assert!(cases >= 11 && fuzz >= 5, "{cases} {fuzz}");
@@ -1708,6 +1714,7 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                 match action {
                     EntityAction::StartSprinting => "start_sprinting",
                     EntityAction::StopSprinting => "stop_sprinting",
+                    EntityAction::StartFallFlying => "start_fall_flying",
                     _ => "other",
                 }
             ]),
@@ -1928,6 +1935,14 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                     .with_effects(false)
                     .with_events(false)
             }));
+            if setup["ext"]["chest"] == "elytra" {
+                let elytra = inv::item_id("elytra").unwrap();
+                e.inventory_mut().on_set_slot(
+                    0,
+                    6,
+                    Some(ghast_inventory::Stack::new(elytra, 1, 0)),
+                );
+            }
             // The chunk window around the spawn (far cases).
             let (cx, cz) = (
                 (f64v(&setup["pos"][0]).floor() as i32) >> 4,
