@@ -132,12 +132,17 @@ impl TickContext<'_> {
     /// sprint attack, which 1.9+ grants only above 0.9 attack strength). Such a hit multiplies
     /// the velocity x / z by 0.6 and ends the sprint before this tick's movement. This tick's
     /// earlier attacks count: one that already ended the sprint leaves no sprint bonus.
+    /// 26.x: never while the main-hand stack takes the click over (a spear stabs, below its
+    /// `minimum_attack_charge` nothing is sent).
     #[must_use]
     pub fn attack_slows(&self, entity: i32) -> bool {
-        use super::items::{attack_hurts, attack_knockback, sprint_bonus};
+        use super::items::{attack_hurts, attack_knockback, sprint_bonus, weapon_takes_click};
         use crate::sim::attack_knockback_applies as applies;
         let c = &*self.core;
-        if c.game_mode == GameMode::Spectator || !attack_hurts(self.world, entity) {
+        if c.game_mode == GameMode::Spectator
+            || !attack_hurts(self.world, entity)
+            || weapon_takes_click(c, c.hands.ticks_since_swing)
+        {
             return false;
         }
         let knockback = attack_knockback(c);
@@ -164,7 +169,7 @@ impl TickContext<'_> {
     /// drops the press (a use in progress, the miss delay, an open screen or death).
     #[must_use]
     pub fn press_slows(&self, entity: i32) -> bool {
-        use super::items::{attack_hurts, attack_knockback, sprint_bonus};
+        use super::items::{attack_hurts, attack_knockback, sprint_bonus, weapon_takes_click};
         use crate::sim::attack_knockback_applies as applies;
         let c = &*self.core;
         let taken = c.inv.gui_open() || c.dead || c.sign.is_some() || c.sleeping.is_some();
@@ -187,6 +192,10 @@ impl TickContext<'_> {
                 sprinting = false;
             }
             ticks = 0;
+        }
+        // 26.x: a spear stabs (or, below its charge, sends nothing): no attack.
+        if weapon_takes_click(c, ticks) {
+            return false;
         }
         applies(knockback, sprinting, sprint_bonus(c, ticks))
     }

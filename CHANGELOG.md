@@ -8,6 +8,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Fixed
+
+- 26.x: `TickContext::attack` with a spear (any `piercing_weapon` / `minimum_attack_charge`
+  stack) in the main hand sent an attack packet; it now does what the attack key does: nothing
+  below the charge, else the `STAB` action. `attack_slows` / `press_slows` say no for it.
+
 ## 0.6.0 — 2026-12-10
 
 Minecraft 26.4 (protocol 778) in every layer, from the packets to the path finder, verified

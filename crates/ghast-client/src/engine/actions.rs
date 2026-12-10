@@ -230,9 +230,25 @@ impl TickContext<'_> {
     /// packet). Knockback is the held item's Knockback level (1.8 – 1.16.5; the 26.x client
     /// has none) plus one for a sprint attack, which 1.9+ grants only at an attack strength
     /// above 0.9. Grim predicts the same slow-down.
+    ///
+    /// 26.x: the main-hand stack's rules of vanilla's attack key come first
+    /// (`Minecraft.startAttack`): below its `minimum_attack_charge` (the spears) nothing is sent
+    /// (`false`); a `piercing_weapon` (the spears) sends the `STAB` player action instead of the
+    /// attack (26.1 / 26.2 with the swing) and resets the attack strength ticker, which counts
+    /// up to this call from the last swing (the key handling's own tick is not counted yet).
     pub fn attack(&mut self, entity: i32) -> bool {
         if self.core.dead || self.target_entity().is_none_or(|e| e.id != entity) {
             return false;
+        }
+        if self.core.opts.caps.item_model == crate::version::ItemModel::Components
+            && self.core.inv.held().is_some()
+        {
+            let held = self.core.inv.held().cloned();
+            if let Some(sent) = self.with_hands(held, DigFactors::default(), |hands, io| {
+                hands.weapon_click(io)
+            }) {
+                return sent;
+            }
         }
         let modern = self.core.opts.caps.combat_1_9;
         self.with_hands(None, DigFactors::default(), |hands, io| {

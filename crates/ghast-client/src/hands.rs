@@ -108,6 +108,14 @@ pub(crate) fn attack_strength_at(ticks: u32, attack_speed: f64) -> f32 {
     ((ticks as f32 + 0.5) / period).clamp(0.0, 1.0)
 }
 
+/// 26.x `Player.cannotAttackWithItem`: the attack strength ticker `ticks` over the attack
+/// strength delay is below the stack's `minimum_attack_charge` (`charge`; 0: none).
+#[cfg_attr(not(ghast_modern), allow(dead_code))]
+pub(crate) fn charge_missing(ticks: u32, attack_speed: f64, charge: f32) -> bool {
+    let delay = (1.0 / attack_speed * 20.0) as f32;
+    charge > 0.0 && (ticks as f32 / delay) < charge
+}
+
 /// The held stack as far as digging and using need it.
 #[derive(Debug, Clone, Copy, Default)]
 #[non_exhaustive]
@@ -1382,16 +1390,26 @@ impl Hands {
             io.out.push(Outbound::Spectate(entity));
             return true;
         }
+        self.weapon_click(io).is_some()
+    }
+
+    /// The main-hand stack's part of 26.x `Minecraft.startAttack` (also the behaviour's
+    /// `TickContext::attack`): `Some(false)` when its `minimum_attack_charge` is not reached
+    /// (nothing is sent), `Some(true)` when it is a `piercing_weapon` (the stab went out),
+    /// `None` when the click goes on to the crosshair's target.
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn weapon_click(&mut self, io: &mut HandsIo<'_>) -> Option<bool> {
         #[cfg(ghast_modern)]
         if let Some(st) = io.held_stack.as_ref() {
             use ghast_inventory::modern::{minimum_attack_charge, piercing_weapon};
             let v = io.inv_version;
-            let charge = minimum_attack_charge(v, st);
-            if charge > 0.0 {
-                let delay = (1.0 / self.attack_speed * 20.0) as f32;
-                if self.ticks_since_swing as f32 / delay < charge {
-                    return true;
-                }
+            if charge_missing(
+                self.ticks_since_swing,
+                self.attack_speed,
+                minimum_attack_charge(v, st),
+            ) {
+                return Some(false);
             }
             if piercing_weapon(v, st) {
                 io.out.push(Outbound::Dig {
@@ -1403,10 +1421,11 @@ impl Hands {
                 if !io.caps.sends_punch {
                     io.out.push(Outbound::Swing);
                 }
-                return true;
+                return Some(true);
             }
         }
-        false
+        let _ = io;
+        None
     }
 
     /// 26.x `continueAttack`: a main-hand piercing weapon neither digs nor stops a dig.
@@ -1664,8 +1683,9 @@ impl Hands {
         }
         self.hitting = false;
         self.damage = 0.0;
-        // 26.x `stopDestroyBlock` resets the attack strength ticker.
-        if io.caps.item_model == crate::version::ItemModel::Components {
+        // 1.12.2 / 1.16.5 `cancelBlockBreaking` and 26.x `stopDestroyBlock` reset the attack
+        // strength ticker (1.8.9 has none).
+        if io.caps.combat_1_9 {
             self.ticks_since_swing = 0;
         }
     }

@@ -790,8 +790,8 @@ and dimension (it replays the session's join / respawn packets); switching off d
   creative, the hitbox margin, the velocity along the look, no entity range check); a right
   click passes an entity beyond the entity interaction range to the item's use. Holding the
   right button with a spear is a plain item use on the client (`use_item`, then the release):
-  the kinetic hits are the server's. `ctx.attack(id)` stays a direct attack packet (vanilla
-  never sends one with a spear: use `ctx.press`).
+  the kinetic hits are the server's. `ctx.attack(id)` follows the same main-hand rules: with a
+  spear it sends nothing below the charge and the stab at full charge, never an attack packet.
 - `ctx.sprinting()` is the client's sprint flag now (after this tick's entity data, before the
   attacks); `ctx.attack_slows(id)` says whether an attack issued now slows the bot (a landed hit
   with knockback: x / z × 0.6, the sprint ends), `ctx.press_slows(id)` the same for one more

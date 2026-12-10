@@ -307,6 +307,25 @@ pub(super) fn attack_knockback(c: &Core) -> i32 {
     }
 }
 
+/// 26.x: whether the main-hand stack takes a left click over before any attack
+/// ([`crate::hands::Hands::weapon_click`]) when the attack strength ticker reads `ticks`: its
+/// `minimum_attack_charge` is not reached, or it is a `piercing_weapon` (the stab).
+#[cold]
+#[inline(never)]
+pub(super) fn weapon_takes_click(c: &Core, ticks: u32) -> bool {
+    #[cfg(ghast_modern)]
+    if c.opts.caps.item_model == crate::version::ItemModel::Components
+        && let Some(st) = c.inv.held()
+    {
+        use ghast_inventory::modern::{minimum_attack_charge, piercing_weapon};
+        let v = c.inv.version();
+        return hands::charge_missing(ticks, c.attack_speed, minimum_attack_charge(v, st))
+            || piercing_weapon(v, st);
+    }
+    let _ = (c, ticks);
+    false
+}
+
 /// Whether the client counts an attack on `id` as landed ([`Sim::attack_hurts`]; an unknown
 /// entity does not).
 pub(super) fn attack_hurts(sim: &(impl Sim + ?Sized), id: i32) -> bool {

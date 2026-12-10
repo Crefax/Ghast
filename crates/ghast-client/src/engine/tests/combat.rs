@@ -1126,3 +1126,90 @@ fn queued_presses_dropped_behind_a_screen() {
         assert_eq!(hand_order(&out), [] as [&str; 0], "{v}");
     }
 }
+
+/// The modern versions this build has.
+fn modern_versions() -> Vec<GameVersion> {
+    let mut v = vec![GameVersion::V26_1, GameVersion::V26_2];
+    #[cfg(feature = "v26_3")]
+    v.push(GameVersion::V26_3);
+    #[cfg(feature = "v26_4")]
+    v.push(GameVersion::V26_4);
+    v
+}
+
+/// A modern version's item id by name.
+fn modern_item(v: GameVersion, name: &str) -> i32 {
+    let id = match v {
+        GameVersion::V26_1 => ghast_data::v26_1::Item::from_name(name).map(|i| i.id()),
+        #[cfg(feature = "v26_3")]
+        GameVersion::V26_3 => ghast_data::v26_3::Item::from_name(name).map(|i| i.id()),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => ghast_data::v26_4::Item::from_name(name).map(|i| i.id()),
+        _ => ghast_data::v26_2::Item::from_name(name).map(|i| i.id()),
+    };
+    i32::from(id.unwrap())
+}
+
+/// 26.x `ctx.attack` with a spear in the main hand does what vanilla's attack key does with it
+/// (`Minecraft.startAttack`, oracle `attacks.jsonl.gz`: the spear cases send no attack): below
+/// the spear's `minimum_attack_charge` nothing at all, at full charge the `STAB` player action
+/// (26.1 / 26.2 with the swing) and the attack strength ticker resets; never a `use_entity`
+/// attack, and `attack_slows` / `press_slows` say no (a sprinting bot keeps its sprint). A
+/// sword still attacks.
+#[test]
+fn spear_attack_stabs_like_the_attack_key() {
+    let t0 = Instant::now();
+    for v in modern_versions() {
+        let run = |item: &str, since: u32| {
+            let mut e = sprinting_at(v, Kind::Player, t0);
+            e.inventory_mut().on_set_slot(
+                0,
+                36,
+                Some(ghast_inventory::Stack::new(modern_item(v, item), 1, 0)),
+            );
+            e.core.hands.ticks_since_swing = since;
+            let mut seen = (false, false, false);
+            let mut b = Script(|ctx: &mut TickContext<'_>| {
+                ctx.set_controls(WALK);
+                let slows = (ctx.attack_slows(50), ctx.press_slows(50));
+                seen = (slows.0, slows.1, ctx.attack(50));
+            });
+            e.note_inbound(t0);
+            e.tick(&mut b, t0);
+            let reset = e.core.hands.ticks_since_swing;
+            let out = e.outbound();
+            let stabs = out
+                .iter()
+                .filter(|o| {
+                    matches!(
+                        o,
+                        Outbound::Dig {
+                            status: crate::common::DigStatus::Stab,
+                            ..
+                        }
+                    )
+                })
+                .count();
+            let names = names(out);
+            let attacks = names.iter().filter(|n| **n == "use_entity").count();
+            let swings = names.iter().filter(|n| **n == "swing").count();
+            (seen, stabs, attacks, swings, e.core.pose.sprinting, reset)
+        };
+        let swing = usize::from(!v.caps().sends_punch);
+        // Full charge (1.0 at 20 / 4 = 5 ticks with the default attack speed 4.0).
+        let (seen, stabs, attacks, swings, sprinting, reset) = run("iron_spear", 100);
+        assert_eq!(seen, (false, false, true), "{v}: full charge");
+        assert_eq!((stabs, attacks, swings), (1, 0, swing), "{v}: full charge");
+        assert!(sprinting, "{v}: a stab keeps the sprint");
+        assert!(reset <= 1, "{v}: the ticker reset ({reset})");
+        // Below the charge: nothing.
+        let (seen, stabs, attacks, swings, _, _) = run("iron_spear", 1);
+        assert_eq!(seen, (false, false, false), "{v}: below the charge");
+        assert_eq!((stabs, attacks, swings), (0, 0, 0), "{v}: below the charge");
+        // A sword attacks and slows as before.
+        let (seen, stabs, attacks, _, sprinting, _) = run("iron_sword", 100);
+        assert_eq!(seen, (true, true, true), "{v}: sword");
+        assert_eq!((stabs, attacks), (0, 1), "{v}: sword");
+        assert!(!sprinting, "{v}: the sword hit ended the sprint");
+    }
+}
