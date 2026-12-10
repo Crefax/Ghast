@@ -3,9 +3,9 @@
 A headless Minecraft: Java Edition client / bot library in Rust.
 
 - **Old and popular versions first, current ones too:** 1.8.9 (protocol 47), 1.12.2 (protocol
-  340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776), 26.3 (protocol 777) and
-  26.4 (protocol 778), in one
-  workspace with a version-agnostic bot API on top. A bot written once runs on all of them.
+  340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776), 26.3 (protocol
+  777) and 26.4 (protocol 778), in one workspace with a version-agnostic bot API on top. A bot
+  written once runs on all of them.
 - **Vanilla-exact physics, proven:** player movement is compared bit for bit with the real
   vanilla client code, run headless as an *oracle*. Not "close enough".
 - **Light:** packets a bot does not ask for are dropped before they are decoded; one bot is one
