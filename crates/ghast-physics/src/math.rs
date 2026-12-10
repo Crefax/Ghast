@@ -6,8 +6,6 @@
 //! float → int saturate and map NaN to 0 exactly like Java's `(int)` cast. What remains to get
 //! right is *where* vanilla rounds, which the call sites in the rule modules spell out.
 
-use std::sync::LazyLock;
-
 pub use ghast_data::Aabb;
 
 /// Number of entries in the vanilla sine table.
@@ -16,15 +14,93 @@ const SIN_TABLE_LEN: usize = 65536;
 /// The 65536-entry sine table vanilla's `MathHelper` uses for every `sin`/`cos` in movement:
 /// entry `i` is `(float) Math.sin(i * PI * 2 / 65536)`.
 ///
-/// Computed once from `f64::sin`; `tests` pins its bit-exact hash against the table a JDK builds
-/// (glibc / fdlibm results agree for all 65536 entries after rounding to `f32`).
-static SIN_TABLE: LazyLock<Box<[f32; SIN_TABLE_LEN]>> = LazyLock::new(|| {
-    let mut t = Box::new([0.0f32; SIN_TABLE_LEN]);
-    for (i, v) in t.iter_mut().enumerate() {
-        *v = (i as f64 * std::f64::consts::PI * 2.0 / SIN_TABLE_LEN as f64).sin() as f32;
+/// Evaluated by the compiler ([`const_sin`]), so a lookup is a plain load: no lazy-init check
+/// on the hot path, no heap copy, and the read-only pages are shared between processes. `tests`
+/// pins its bit-exact hash against the table a JDK builds.
+pub(crate) static SIN_TABLE: [f32; SIN_TABLE_LEN] = {
+    let mut t = [0.0f32; SIN_TABLE_LEN];
+    let mut i = 0;
+    while i < SIN_TABLE_LEN {
+        t[i] = const_sin(i as f64 * std::f64::consts::PI * 2.0 / SIN_TABLE_LEN as f64) as f32;
+        i += 1;
     }
     t
-});
+};
+
+/// `sin(x)` for `0 <= x <= 2 PI` as a `const fn`: the argument is reduced by the nearest
+/// multiple of `PI / 2` (carried in two or three parts so no bits are lost), then a minimax
+/// polynomial on `[-PI / 4, PI / 4]` gives the sine or cosine of the remainder. The polynomial
+/// coefficients are the classic fdlibm ones (also in musl and the `libm` crate); the result is
+/// within an ulp of the true sine, and every entry of the table rounds to the same `f32` as
+/// `Math.sin` (pinned by `tests::sin_table_matches_java`). The constants keep fdlibm's published
+/// digits (hence `excessive_precision`).
+#[allow(clippy::excessive_precision)]
+const fn const_sin(x: f64) -> f64 {
+    // `PI / 2` in parts: the first 33 bits, the next 33, the rest.
+    const PIO2_1: f64 = 1.570_796_326_734_125_614_17;
+    const PIO2_1T: f64 = 6.077_100_506_506_192_249_32e-11;
+    const PIO2_2: f64 = 6.077_100_506_303_965_976_60e-11;
+    const PIO2_2T: f64 = 2.022_266_248_795_950_631_54e-21;
+    if x < std::f64::consts::FRAC_PI_4 {
+        return poly_sin(x, 0.0);
+    }
+    let n = (x * std::f64::consts::FRAC_2_PI + 0.5) as i64;
+    let nf = n as f64;
+    let mut r = x - nf * PIO2_1;
+    let mut w = nf * PIO2_1T;
+    let mut hi = r - w;
+    // Many leading bits cancelled: subtract the next part of PI / 2 as well.
+    if biased_exponent(x) - biased_exponent(hi) > 16 {
+        let t = r;
+        w = nf * PIO2_2;
+        r = t - w;
+        w = nf * PIO2_2T - ((t - r) - w);
+        hi = r - w;
+    }
+    let lo = (r - hi) - w;
+    match n & 3 {
+        0 => poly_sin(hi, lo),
+        1 => poly_cos(hi, lo),
+        2 => -poly_sin(hi, lo),
+        _ => -poly_cos(hi, lo),
+    }
+}
+
+/// The biased exponent bits of a double.
+const fn biased_exponent(v: f64) -> i64 {
+    ((v.to_bits() >> 52) & 0x7ff) as i64
+}
+
+/// The sine of `x + y` for `|x| <= PI / 4`, `y` a tail far below an ulp of `x`.
+#[allow(clippy::excessive_precision)]
+const fn poly_sin(x: f64, y: f64) -> f64 {
+    const S1: f64 = -1.666_666_666_666_663_243_48e-1;
+    const S2: f64 = 8.333_333_333_322_489_461_24e-3;
+    const S3: f64 = -1.984_126_982_985_794_931_34e-4;
+    const S4: f64 = 2.755_731_370_707_006_767_89e-6;
+    const S5: f64 = -2.505_076_025_340_686_341_95e-8;
+    const S6: f64 = 1.589_690_995_211_550_102_21e-10;
+    let z = x * x;
+    let v = z * x;
+    let r = S2 + z * (S3 + z * (S4 + z * (S5 + z * S6)));
+    x - ((z * (0.5 * y - v * r) - y) - v * S1)
+}
+
+/// The cosine of `x + y` for `|x| <= PI / 4`, `y` a tail far below an ulp of `x`.
+#[allow(clippy::excessive_precision)]
+const fn poly_cos(x: f64, y: f64) -> f64 {
+    const C1: f64 = 4.166_666_666_666_660_190_37e-2;
+    const C2: f64 = -1.388_888_888_887_410_957_49e-3;
+    const C3: f64 = 2.480_158_728_947_672_941_78e-5;
+    const C4: f64 = -2.755_731_435_139_066_330_35e-7;
+    const C5: f64 = 2.087_572_321_298_174_827_90e-9;
+    const C6: f64 = -1.135_964_755_778_819_482_65e-11;
+    let z = x * x;
+    let r = z * (C1 + z * (C2 + z * (C3 + z * (C4 + z * (C5 + z * C6)))));
+    let hz = 0.5 * z;
+    let w = 1.0 - hz;
+    w + (((1.0 - w) - hz) + (z * r - x * y))
+}
 
 /// The shared sine table (also the 26.x table: a JDK builds identical entries from
 /// `i / 10430.378350470453`).

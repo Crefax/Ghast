@@ -55,17 +55,17 @@ impl Trig {
 
 /// 26.4's sine table: the shared one with the four quarter points forced to `0, 1, 0, -1`
 /// (only entry `32768` differs: `(float) Math.sin(PI)` is not zero). Its own table, so a 26.4
-/// client never touches the older one and the older versions' lookups stay as they were.
+/// client never touches the older one and the older versions' lookups stay as they were. Built
+/// at compile time like the shared one (a lookup is a plain load).
 #[cfg(feature = "v26_4")]
-static SIN_TABLE_26_4: std::sync::LazyLock<Box<[f32; 65536]>> = std::sync::LazyLock::new(|| {
-    // Built on the heap (a 256 KiB array value would pass through the stack).
-    let mut t = crate::math::sin_table().to_vec();
+static SIN_TABLE_26_4: [f32; 65536] = {
+    let mut t = crate::math::SIN_TABLE;
     t[0] = 0.0;
     t[16384] = 1.0;
     t[32768] = 0.0;
     t[49152] = -1.0;
-    t.into_boxed_slice().try_into().expect("65536 entries")
-});
+    t
+};
 
 /// 26.4's `Mth.sin(double)`: the index is rounded (`(long) (|v| * scale + 0.5)`), and the sine is
 /// odd (a negative angle reads the table at `-v` and negates).

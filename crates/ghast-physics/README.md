@@ -3,7 +3,7 @@
 Vanilla-exact player movement for the ghast Minecraft Java Edition client library. A **pure,
 deterministic function**: `(player state, tick input, world view) -> new state + the movement
 packets of the tick`. No IO, no async, no clock, no mutable global state (the only static is
-vanilla's constant 65536-entry sine table, built once).
+vanilla's constant 65536-entry sine table, which the compiler builds: a lookup is a plain load).
 
 | module | version | verification |
 |---|---|---|
