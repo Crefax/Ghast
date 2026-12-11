@@ -664,7 +664,7 @@ pub(crate) fn table_sin(a: f32) -> f32 {
 }
 
 /// MathHelper's table cosine (a quarter turn into the sine table).
-fn table_cos(a: f32) -> f32 {
+pub(crate) fn table_cos(a: f32) -> f32 {
     SIN_TABLE[((a * 10430.378 + 16384.0) as i32 & 0xFFFF) as usize]
 }
 

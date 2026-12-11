@@ -277,6 +277,7 @@ pub(crate) mod ty {
     pub(crate) const PIGLIN: u16 = 60;
     pub(crate) const SHULKER: u16 = 70;
     pub(crate) const SLIME: u16 = 75;
+    pub(crate) const STRIDER: u16 = 83;
 }
 
 fn box_at(dims: (f32, f32), p: [f64; 3]) -> [f64; 6] {
@@ -393,6 +394,9 @@ pub(crate) struct Client16 {
     moved_now: Vec<i32>,
     /// Ticked vehicles whose passengers tick next (reused).
     carriers: Vec<i32>,
+    /// Striders: `(limbAngle, limbDistance)`, the walk animation their seat bobs with
+    /// ([`strider_limbs`]).
+    limbs: Fast<i32, (f32, f32)>,
 }
 
 impl Client16 {
@@ -403,6 +407,8 @@ impl Client16 {
         crate::store::shrink_map(&mut self.motion);
         self.order.clear();
         crate::store::shrink_map(&mut self.order);
+        self.limbs.clear();
+        crate::store::shrink_map(&mut self.limbs);
         self.moved_now.clear();
         if let Some(id) = self_id {
             self.map.insert(id);
@@ -434,6 +440,9 @@ impl Client16 {
         self.map.remove(id);
         self.map.insert(id);
         self.motion.remove(&id);
+        if !self.limbs.is_empty() {
+            self.limbs.remove(&id);
+        }
     }
 
     /// `removeEntity`.
@@ -444,6 +453,9 @@ impl Client16 {
         }
         if self.order.remove(&id).is_some() {
             crate::store::shrink_map(&mut self.order);
+        }
+        if !self.limbs.is_empty() && self.limbs.remove(&id).is_some() {
+            crate::store::shrink_map(&mut self.limbs);
         }
     }
 
@@ -625,7 +637,11 @@ impl Client16 {
                 carriers.push(*id);
             }
             let steps = m.steps > 0 || m.attached.is_some();
+            let before = m.pos;
             m.tick_one();
+            if e.ty == EntityType::Registry(ty::STRIDER) {
+                strider_limbs(&mut self.limbs, *id, before, m.pos);
+            }
             if let Some(c) = e.client.as_deref_mut() {
                 c.pos = m.pos;
                 c.rot = m.rot;
@@ -673,6 +689,11 @@ impl Client16 {
             yaw: vm.rot[0],
             height: vm.dims.1,
             baby: vm.baby,
+            limbs: if ve.ty == EntityType::Registry(ty::STRIDER) {
+                self.limbs.get(&v).copied().unwrap_or_default()
+            } else {
+                (0.0, 0.0)
+            },
         };
         let n = ve.passengers().len();
         for i in 0..n {
@@ -691,7 +712,12 @@ impl Client16 {
             if !(e.is_player() || ticks(e, m.pos)) {
                 continue;
             }
+            let before = m.pos;
             m.tick_one();
+            if e.ty == EntityType::Registry(ty::STRIDER) {
+                // Its own walk before its seat (passengers bob only on a strider's own move).
+                strider_limbs(&mut self.limbs, pid, before, m.pos);
+            }
             if let Some((p, yaw)) = seat(vehicle, i, n, e, m) {
                 m.set_position(p);
                 if let Some(y) = yaw {
@@ -727,6 +753,7 @@ impl Client16 {
         let Some(vm) = self.motion.get_mut(&v) else {
             return false;
         };
+        let before = vm.pos;
         vm.pos = pos;
         vm.bb = bb;
         vm.rot[0] = yaw;
@@ -736,6 +763,11 @@ impl Client16 {
         let Some(ve) = store.map.get(&v) else {
             return true;
         };
+        let strider = ve.ty == EntityType::Registry(ty::STRIDER);
+        if strider {
+            // The driven strider's own travel (not oracle-checked with other passengers).
+            strider_limbs(&mut self.limbs, v, before, pos);
+        }
         let vehicle = Vehicle {
             ty: ve.ty,
             name: ve.sizer.map(|s| s.name),
@@ -743,6 +775,11 @@ impl Client16 {
             yaw,
             height,
             baby,
+            limbs: if strider {
+                self.limbs.get(&v).copied().unwrap_or_default()
+            } else {
+                (0.0, 0.0)
+            },
         };
         let n = ve.passengers().len();
         for i in 0..n {
@@ -973,13 +1010,30 @@ struct Vehicle {
     /// `getHeight()` (`this.dimensions`).
     height: f32,
     baby: bool,
+    /// Striders: `(limbAngle, limbDistance)` after its tick.
+    limbs: (f32, f32),
+}
+
+/// A strider's tick ends its `travel` with `LivingEntity`'s limb animation step (not a
+/// `Flutterer`: only the horizontal move counts): the distance moves 0.4 of the way to four
+/// times the tick's move (at most 1), the angle adds the distance. Kept for striders only: their
+/// seat bobs with it (`getMountedHeightOffset`).
+#[cold]
+#[inline(never)]
+fn strider_limbs(limbs: &mut Fast<i32, (f32, f32)>, id: i32, before: [f64; 3], after: [f64; 3]) {
+    let (dx, dz) = (after[0] - before[0], after[2] - before[2]);
+    // MathHelper.sqrt(double): the root in double, then float.
+    let g = ((dx * dx + dz * dz).sqrt() as f32 * 4.0).min(1.0);
+    let (angle, distance) = limbs.entry(id).or_default();
+    *distance += (g - *distance) * 0.4;
+    *angle += *distance;
 }
 
 /// The vehicle's `updatePassengerPosition` for passenger `i` of `n`: the seat and, on a boat,
 /// the passenger's yaw (`copyEntityData`). Mob vehicles: `getY() + getMountedHeightOffset() +
-/// getHeightOffset()` over the vehicle's centre. Not modelled: what follows the vehicle's body
-/// yaw or walk (a chicken's or llama's passenger sits a little ahead along the body yaw, a
-/// rearing horse's moves forward and up, a walking strider bobs).
+/// getHeightOffset()` over the vehicle's centre; a walking strider's seat bobs with its limb
+/// animation. Not modelled: what follows the vehicle's body yaw (a chicken's or llama's
+/// passenger sits a little ahead along the body yaw, a rearing horse's moves forward and up).
 fn seat(v: Vehicle, i: usize, n: usize, e: &Entity, m: &Motion) -> Option<([f64; 3], Option<f32>)> {
     let Vehicle {
         ty,
@@ -988,6 +1042,7 @@ fn seat(v: Vehicle, i: usize, n: usize, e: &Entity, m: &Motion) -> Option<([f64;
         yaw,
         height,
         baby,
+        limbs,
     } = v;
     let (offset, animal) = height_offset(e, m);
     let [x, y, z] = pos;
@@ -1026,8 +1081,13 @@ fn seat(v: Vehicle, i: usize, n: usize, e: &Entity, m: &Motion) -> Option<([f64;
         "hoglin" | "zoglin" => h - if baby { 0.2 } else { 0.15 },
         "ravager" => 2.1,
         "piglin" => h * 0.92,
-        // StriderEntity: `getHeight() - 0.19` plus a walk bob (0 while it stands).
-        "strider" => h - 0.19,
+        // StriderEntity: `getHeight() - 0.19` plus a walk bob (0 while it stands), the bob in
+        // float.
+        "strider" => {
+            let (angle, distance) = limbs;
+            let bob = 0.12_f32 * crate::drawn::table_cos(angle * 1.5) * 2.0 * distance.min(0.25);
+            h - 0.19 + f64::from(bob)
+        }
         _ => h * 0.75,
     };
     Some(([x, y + mounted + offset, z], None))
