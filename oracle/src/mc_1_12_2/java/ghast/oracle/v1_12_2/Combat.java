@@ -1422,7 +1422,108 @@ final class Combat {
         out.addAll(digStopCases());
         out.addAll(respawnCases());
         out.addAll(horseCases());
+        out.addAll(cakeCases());
+        out.addAll(horseItemCases());
         return out;
+    }
+
+    /**
+     * Items on the horse family (appended cases): {@code MobEntity.interact}'s leash checks, then the
+     * kind's {@code interactMob}: horses, donkeys, mules, llamas, zombie and skeleton horses with spawn
+     * eggs, foods (a baby, a hurt one, an untamed one with anything but hay; llamas wheat and hay),
+     * armour, chests, saddles, leads, name tags with and without a custom name, an empty hand.
+     */
+    static List<Scenario> horseItemCases() {
+        List<Scenario> out = new ArrayList<>();
+        ItemStack wheat = stack(296, 1, 0), hay = stack(170, 1, 0), golden = stack(396, 1, 0), sugar = stack(353, 1, 0);
+        ItemStack armour = stack(417, 1, 0), saddle = stack(329, 1, 0), chest = stack(54, 1, 0);
+        ItemStack lead = stack(420, 1, 0), egg = stack(383, 1, 0), plainTag = stack(421, 1, 0);
+        ItemStack namedTag = stack(421, 1, 0).setCustomName("Ghast");
+        Object[][] cases = {
+            {"horse", "", wheat, "wheat on an untamed horse: fed"},
+            {"horse", "", hay, "hay on an untamed full horse: the angry sound"},
+            {"horse", "hurt", hay, "hay on a hurt horse: fed"},
+            {"horse", "tame", golden, "a golden carrot on a tamed adult (age 1 on the client): on its back"},
+            {"horse", "baby", hay, "hay on a baby: fed"},
+            {"horse", "tame,baby", armour, "armour on a tamed baby: handled"},
+            {"horse", "tame", saddle, "a saddle on a tamed adult: handled"},
+            {"horse", "tame,saddled", saddle, "a saddled horse: on its back"},
+            {"horse", "", lead, "a lead: leashed, one less"},
+            {"horse", "", egg, "a spawn egg: handled"},
+            {"horse", "tame", namedTag, "a named name tag: used"},
+            {"horse", "tame", plainTag, "a name tag without a name: on its back"},
+            {"donkey", "", null, "an untamed donkey: on its back"},
+            {"donkey", "", sugar, "sugar on an untamed donkey: fed"},
+            {"donkey", "", armour, "armour on an untamed donkey: the angry sound"},
+            {"donkey", "tame", chest, "a chest on a tamed donkey: on, one less"},
+            {"donkey", "tame,chest", chest, "a donkey with a chest: on its back"},
+            {"donkey", "baby", chest, "a chest on an untamed baby donkey: the angry sound"},
+            {"mule", "tame", hay, "hay on a tamed full mule: on its back"},
+            {"mule", "tame", saddle, "a saddle on a tamed mule: handled"},
+            {"llama", "", hay, "hay on an untamed llama: fed"},
+            {"llama", "tame", wheat, "wheat on a tamed full llama: on its back"},
+            {"llama", "", sugar, "sugar on an untamed llama: the angry sound"},
+            {"llama", "baby", null, "a baby llama: not handled"},
+            {"llama", "tame", chest, "a chest on a tamed llama: on, one less"},
+            {"zombie_horse", "", null, "an untamed zombie horse: not handled"},
+            {"zombie_horse", "", namedTag, "a named name tag on an untamed zombie horse: used"},
+            {"zombie_horse", "tame", null, "a tamed zombie horse: on its back"},
+            {"skeleton_horse", "tame", saddle, "a saddle on a tamed skeleton horse: handled"},
+            {"skeleton_horse", "tame", lead, "a lead on a skeleton horse: not leashable, on its back"},
+            {"skeleton_horse", "tame,baby", null, "a tamed baby skeleton horse: not handled"},
+        };
+        int n = 0;
+        for (Object[] c : cases) {
+            String kind = (String) c[0], state = (String) c[1];
+            Scenario sc = flat("mob_horse_" + kind + "_" + (n++), 0.0F).desc((String) c[3]);
+            Setup s = setupOf(sc, "attack");
+            s.setup.add(horseOf(100, kind, state, 0.5, 64, 2.0, 135.0F, 22.5F));
+            hold(s, (ItemStack) c[2], null);
+            s.setup.add(health(20.0F, 10, 0.0F));
+            for (int i = 0; i < 16; i++) {
+                sc.ticks.add(new Scenario.Tick(i >= 5 && i < 8 ? USE : 0, 0.0F, 30.0F, List.of()));
+            }
+            out.add(sc);
+        }
+        Scenario leashed = flat("mob_horse_leashed_mine", 0.0F).desc("our own leash: it comes off, handled");
+        Setup s = setupOf(leashed, "attack");
+        s.setup.add(horseOf(100, "horse", "", 0.5, 64, 2.0, 135.0F, 22.5F));
+        PacketByteBuf b = buf();
+        b.writeInt(100).writeInt(ME);
+        s.setup.add(wire(new net.minecraft.network.packet.s2c.play.EntityAttachS2CPacket(), b));
+        hold(s, null, null);
+        s.setup.add(health(20.0F, 10, 0.0F));
+        for (int i = 0; i < 16; i++) {
+            leashed.ticks.add(new Scenario.Tick(i >= 5 && i < 8 ? USE : 0, 0.0F, 30.0F, List.of()));
+        }
+        out.add(leashed);
+        return out;
+    }
+
+    /**
+     * A cake bite (appended cases): {@code CakeBlock.onUse} eats on the client too when the player can
+     * eat ({@code HungerManager.add(2, 0.1)} and the next bite), before the server's health update. Food
+     * 5 is too little to sprint; the bite in the click tick makes it 7, so the held sprint key starts
+     * the sprint in that same tick. A cake 3 blocks ahead, one click at tick 2.
+     */
+    static List<Scenario> cakeCases() {
+        List<Scenario> out = new ArrayList<>();
+        out.add(cakeCase("cake_bite_sprints", null, "an empty hand bites: food 7, the sprint starts in the click tick"));
+        out.add(cakeCase("cake_bite_stick_sprints", stack(280, 1, 0), "a stick in the hand bites too"));
+        return out;
+    }
+
+    private static Scenario cakeCase(String name, ItemStack held, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        sc.block(0, 64, 3, 92, 0);
+        Setup s = setupOf(sc, "attack");
+        hold(s, held, null);
+        s.setup.add(health(20.0F, 5, 0.0F));
+        for (int i = 0; i < 20; i++) {
+            int keys = FORWARD | SPRINT | (i == 2 ? USE : 0);
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, 23.0F, List.of()));
+        }
+        return sc;
     }
 
     /**
@@ -1475,17 +1576,35 @@ final class Combat {
      * tame), 12 the baby flag. {@code state}: "", "tame", "baby".
      */
     static Wire horse(int id, String state, double x, double y, double z, float yaw, float pitch) {
+        return horseOf(id, "horse", state, x, y, z, yaw, pitch);
+    }
+
+    /**
+     * A horse-family mob of registry name {@code kind} with its entity data: 13 the flags ("tame" 2,
+     * "saddled" 4), 12 the baby flag ("baby"), 15 the chest of donkeys, mules and llamas ("chest"), 7 a
+     * health of 1 ("hurt").
+     */
+    static Wire horseOf(int id, String kind, String state, double x, double y, double z, float yaw, float pitch) {
         PacketByteBuf b = buf();
         b.writeVarInt(id).writeUuid(uuid(id, false));
-        b.writeVarInt(EntityType.REGISTRY.getRawId(EntityType.REGISTRY.get(new Identifier("horse"))));
+        b.writeVarInt(EntityType.REGISTRY.getRawId(EntityType.REGISTRY.get(new Identifier(kind))));
         b.writeDouble(x).writeDouble(y).writeDouble(z);
         b.writeByte(angle(yaw)).writeByte(angle(pitch)).writeByte(angle(yaw));
         b.writeShort(0).writeShort(0).writeShort(0);
-        if (state.equals("tame")) {
-            meta(b, 13, 0, 2);
+        int flags = (state.contains("tame") ? 2 : 0) | (state.contains("saddled") ? 4 : 0);
+        if (flags != 0) {
+            meta(b, 13, 0, flags);
         }
-        if (state.equals("baby")) {
+        if (state.contains("baby")) {
             meta(b, 12, 6, 1);
+        }
+        if (state.contains("chest")) {
+            meta(b, 15, 6, 1);
+        }
+        if (state.contains("hurt")) {
+            b.writeByte(7);
+            b.writeVarInt(2);
+            b.writeFloat(1.0F);
         }
         b.writeByte(0xff);
         return wire(new net.minecraft.network.packet.s2c.play.MobSpawnS2CPacket(), b);

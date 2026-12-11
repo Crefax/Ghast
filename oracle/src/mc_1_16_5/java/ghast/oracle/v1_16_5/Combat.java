@@ -1566,7 +1566,34 @@ final class Combat {
         out.addAll(digStopCases());
         out.add(rideTurnCase());
         out.addAll(respawnCases());
+        out.addAll(cakeCases());
         return out;
+    }
+
+    /**
+     * A cake bite (appended cases): {@code CakeBlock.onUse} eats on the client too when the player can
+     * eat ({@code tryEat}: {@code HungerManager.add(2, 0.1)} and the next bite), before the server's
+     * health update. Food 5 is too little to sprint; the bite in the click tick makes it 7, so the held
+     * sprint key starts the sprint in that same tick. A cake 3 blocks ahead, one click at tick 2.
+     */
+    static List<Scenario> cakeCases() {
+        List<Scenario> out = new ArrayList<>();
+        out.add(cakeCase("cake_bite_sprints", null, "an empty hand bites: food 7, the sprint starts in the click tick"));
+        out.add(cakeCase("cake_bite_stick_sprints", stack("stick", 1), "a stick in the hand bites too"));
+        return out;
+    }
+
+    private static Scenario cakeCase(String name, ItemStack held, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        sc.block(0, 64, 3, States.id("cake"), 0);
+        Setup s = setupOf(sc, "attack");
+        hold(s, held, null);
+        s.setup.add(health(20.0F, 5, 0.0F));
+        for (int i = 0; i < 20; i++) {
+            int keys = FORWARD | SPRINT | (i == 2 ? USE : 0);
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, 23.0F, List.of()));
+        }
+        return sc;
     }
 
     /**

@@ -1361,7 +1361,76 @@ final class Combat {
         out.addAll(ageCases());
         out.addAll(respawnCases());
         out.addAll(horseCases());
+        out.addAll(cakeCases());
+        out.addAll(horseItemCases());
         return out;
+    }
+
+    /**
+     * Items on a horse (appended cases): {@code MobEntity.interact}'s leash checks, then {@code
+     * HorseBaseEntity.interact}: spawn eggs, foods (a baby, a hurt horse, an untamed one with anything
+     * but hay, golden foods on a tamed one at age 0), armour on a horse, chests on a tamed donkey,
+     * saddles, leads, name tags with and without a custom name.
+     */
+    static List<Scenario> horseItemCases() {
+        List<Scenario> out = new ArrayList<>();
+        ItemStack wheat = stack(296, 1, 0), hay = stack(170, 1, 0), golden = stack(396, 1, 0);
+        ItemStack armour = stack(417, 1, 0), saddle = stack(329, 1, 0), chest = stack(54, 1, 0);
+        ItemStack lead = stack(420, 1, 0), egg = stack(383, 1, 100), plainTag = stack(421, 1, 0);
+        ItemStack namedTag = stack(421, 1, 0).setCustomName("Ghast");
+        out.add(horseCase("mob_horse_wheat", "", wheat, false, false, "wheat on an untamed horse: fed, one less"));
+        out.add(horseCase("mob_horse_hay", "", hay, false, false, "hay on an untamed full horse: the angry sound"));
+        out.add(horseCase("mob_horse_hay_hurt", "hurt", hay, false, false, "hay on a hurt horse: fed"));
+        out.add(horseCase("mob_horse_tame_wheat", "tame", wheat, false, false, "wheat on a tamed full adult: on its back"));
+        out.add(horseCase("mob_horse_tame_golden", "tame", golden, false, false, "a golden carrot on a tamed adult at age 0: fed"));
+        out.add(horseCase("mob_horse_tame_golden_age1", "tame,age1", golden, false, false, "a golden carrot at age 1: on its back"));
+        out.add(horseCase("mob_horse_baby_hay", "baby", hay, false, false, "hay on a baby: fed"));
+        out.add(horseCase("mob_horse_armour", "", armour, false, false, "horse armour on an untamed horse: handled"));
+        out.add(horseCase("mob_horse_donkey_armour", "donkey", armour, false, false, "horse armour on a donkey: the angry sound"));
+        out.add(horseCase("mob_horse_tame_donkey_chest", "tame,donkey", chest, false, false, "a chest on a tamed donkey: on, one less"));
+        out.add(horseCase("mob_horse_tame_donkey_has_chest", "tame,donkey,chest", chest, false, false, "a donkey with a chest: on its back"));
+        out.add(horseCase("mob_horse_tame_saddle", "tame", saddle, false, false, "a saddle on a tamed adult: handled"));
+        out.add(horseCase("mob_horse_tame_saddled_saddle", "tame,saddled", saddle, false, false, "a saddled horse: on its back"));
+        out.add(horseCase("mob_horse_saddle", "", saddle, false, false, "a saddle on an untamed horse: the angry sound"));
+        out.add(horseCase("mob_horse_lead", "", lead, false, false, "a lead: leashed, one less"));
+        out.add(horseCase("mob_horse_zombie_lead", "zombie", lead, false, false, "a lead on an untamed zombie horse: refused"));
+        out.add(horseCase("mob_horse_spawn_egg", "", egg, false, false, "a spawn egg: handled, nothing on the client"));
+        out.add(horseCase("mob_horse_tame_named_tag", "tame", namedTag, false, false, "a named name tag on a tamed adult: used"));
+        out.add(horseCase("mob_horse_tame_plain_tag", "tame", plainTag, false, false, "a name tag without a name: on its back"));
+        out.add(horseCase("mob_horse_baby_named_tag", "baby", namedTag, false, false, "a named name tag on a baby: used"));
+        out.add(horseCase("mob_horse_zombie_named_tag", "zombie", namedTag, false, false, "a named name tag on an untamed zombie horse: used"));
+        Scenario leashed = horseCase("mob_horse_leashed_mine", "", null, false, false, "our own leash: it comes off, handled");
+        PacketByteBuf b = buf();
+        b.writeInt(100).writeInt(ME).writeByte(1);
+        ((Setup) leashed.versionSetup).setup.add(new Wire(0x1B, bytes(b)));
+        out.add(leashed);
+        return out;
+    }
+
+    /**
+     * A cake bite (appended cases): {@code CakeBlock.onUse} eats on the client too when the player can
+     * eat ({@code HungerManager.add(2, 0.1)} and the next bite), before the server's health update. Food
+     * 5 is too little to sprint; the bite in the click tick makes it 7, so the held sprint key starts
+     * the sprint in that same tick. A cake 3 blocks ahead, one click at tick 2.
+     */
+    static List<Scenario> cakeCases() {
+        List<Scenario> out = new ArrayList<>();
+        out.add(cakeCase("cake_bite_sprints", null, "an empty hand bites: food 7, the sprint starts in the click tick"));
+        out.add(cakeCase("cake_bite_stick_sprints", stack(280, 1, 0), "a stick in the hand bites too"));
+        return out;
+    }
+
+    private static Scenario cakeCase(String name, ItemStack held, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        sc.block(0, 64, 3, 92, 0);
+        Setup s = setupOf(sc, "attack");
+        s.setup.add(slot(36, held));
+        s.setup.add(health(20.0F, 5, 0.0F));
+        for (int i = 0; i < 20; i++) {
+            int keys = FORWARD | SPRINT | (i == 2 ? USE : 0);
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, 23.0F, List.of()));
+        }
+        return sc;
     }
 
     /**
@@ -1422,14 +1491,24 @@ final class Combat {
         b.writeByte(angle(yaw)).writeByte(angle(pitch)).writeByte(angle(yaw));
         b.writeShort(0).writeShort(0).writeShort(0);
         b.writeByte(0).writeByte(0);
-        if (state.contains("tame")) {
-            b.writeByte(2 << 5 | 16).writeInt(2);
+        int flags = (state.contains("tame") ? 2 : 0) | (state.contains("saddled") ? 4 : 0) | (state.contains("chest") ? 8 : 0);
+        if (flags != 0) {
+            b.writeByte(2 << 5 | 16).writeInt(flags);
         }
         if (state.contains("zombie")) {
             b.writeByte(19).writeByte(3);
         }
-        if (state.equals("baby")) {
+        if (state.contains("donkey")) {
+            b.writeByte(19).writeByte(1);
+        }
+        if (state.contains("baby")) {
             b.writeByte(12).writeByte(-1);
+        }
+        if (state.contains("age1")) {
+            b.writeByte(12).writeByte(1);
+        }
+        if (state.contains("hurt")) {
+            b.writeByte(3 << 5 | 6).writeFloat(1.0F);
         }
         b.writeByte(0x7f);
         return new Wire(0x0F, bytes(b));
