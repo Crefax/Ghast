@@ -835,9 +835,14 @@ impl Sim for Sim12 {
         // 1.12.2: the oracle-proven rules (`ghast_data::v1_12::place`), for the hand that
         // placed; what they do not decide is the server's block update
         let player = self.player.bb;
-        let used = crate::sim::place112::sent(&mut self.world, &player, p);
+        let used =
+            crate::sim::place112::sent(&mut self.world, &player, p, &mut self.player.food_level);
         log::debug!("place at {:?}: item used {used}", p.pos);
         used
+    }
+
+    fn food_level(&self) -> Option<i32> {
+        Some(self.player.food_level)
     }
 
     fn place_suppressed(&self, pos: BlockPos, face: crate::common::Face, held: u16) -> bool {

@@ -1879,12 +1879,11 @@ impl Hands {
                             self.start_using(off_hand, h.id);
                             return;
                         }
-                        if held.is_some() {
-                            if !off_hand {
-                                *io.placed = true;
-                            }
-                            self.placing.push(io.out.len() as u32 - 1);
+                        if held.is_some() && !off_hand {
+                            *io.placed = true;
                         }
+                        // an empty hand too: what the click sets on the client (a cake bite)
+                        self.placing.push(io.out.len() as u32 - 1);
                         if !rules.no_swing {
                             io.use_swing(off_hand);
                         }
@@ -2047,8 +2046,11 @@ impl Hands {
         }
         if let Some(used) = rules.used {
             // the rules also predict what the item sets on the client (`Sim::place_sent`)
-            if used && io.held.is_some() {
-                *io.placed = true;
+            if used {
+                if io.held.is_some() {
+                    *io.placed = true;
+                }
+                // an empty hand too: what the click sets on the client (a cake bite)
                 self.placing.push(io.out.len() as u32 - 1);
             }
             return used;

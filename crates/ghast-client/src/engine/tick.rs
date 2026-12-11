@@ -893,22 +893,35 @@ fn sent_predictions<S: Sim>(c: &mut Core, sim: &mut S) {
             } => {
                 sequence = sequence.wrapping_add(1);
                 while placing.next_if(|&p| (p as usize) < i).is_some() {}
-                if placing.next_if_eq(&(i as u32)).is_some()
-                    && sim.place_sent(&crate::sim::predict::PlaceSent {
-                        pos,
-                        face,
-                        held: held.as_ref(),
-                        sneaking: c.pose.sneaking,
-                        any_item,
-                        game_mode: c.game_mode,
-                        sequence,
-                        player,
-                        cursor: [cursor.x as f32, cursor.y as f32, cursor.z as f32],
-                        yaw: c.pose.yaw,
-                    })
-                    && crate::sim::predict::placing_uses_item(c.game_mode)
+                if placing.next_if_eq(&(i as u32)).is_none() {
+                    continue;
+                }
+                let food_before = sim.food_level();
+                if sim.place_sent(&crate::sim::predict::PlaceSent {
+                    pos,
+                    face,
+                    held: held.as_ref(),
+                    sneaking: c.pose.sneaking,
+                    any_item,
+                    game_mode: c.game_mode,
+                    sequence,
+                    player,
+                    cursor: [cursor.x as f32, cursor.y as f32, cursor.z as f32],
+                    yaw: c.pose.yaw,
+                    food: use_food_level_of(
+                        &c.abilities,
+                        c.opts.caps.invulnerable_eating,
+                        c.health.food,
+                    ),
+                }) && crate::sim::predict::placing_uses_item(c.game_mode)
                 {
                     used[usize::from(off_hand)] = used[usize::from(off_hand)].saturating_add(1);
+                }
+                // a legacy cake bite: the client's hunger rose at once (`HungerManager.add`)
+                if let (Some(a), Some(b)) = (food_before, sim.food_level())
+                    && b != a
+                {
+                    c.health.food = (c.health.food + b - a).clamp(0, 20);
                 }
             }
             Outbound::UseItem { .. } => {

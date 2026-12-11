@@ -194,6 +194,7 @@ impl ModernSim {
             player: Vec3::new(0.0, 0.0, 0.0),
             cursor: q.cursor,
             yaw: q.yaw,
+            food: q.food,
         };
         match self.plain_target(&p) {
             Some((_, _, true)) => crate::sim::predict::PlaceRules {

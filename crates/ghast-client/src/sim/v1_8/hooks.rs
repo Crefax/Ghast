@@ -665,9 +665,14 @@ impl Sim for Sim18 {
         // 1.8.9: the oracle-proven rules (`ghast_data::v1_8::place`); what they do not decide
         // is the server's block update
         let player = self.player.bb;
-        let used = crate::sim::place18::sent(&mut self.world, &player, p);
+        let used =
+            crate::sim::place18::sent(&mut self.world, &player, p, &mut self.player.food_level);
         log::debug!("place at {:?}: item used {used}", p.pos);
         used
+    }
+
+    fn food_level(&self) -> Option<i32> {
+        Some(self.player.food_level)
     }
 
     fn place_rules(

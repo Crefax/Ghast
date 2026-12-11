@@ -113,7 +113,11 @@ pub(crate) fn sent(
     world: &mut ghast_world::v1_12::World,
     player: &ghast_physics::math::Aabb,
     p: &PlaceSent<'_>,
+    food: &mut i32,
 ) -> bool {
+    let cake = world
+        .block_state(p.pos.x, p.pos.y, p.pos.z)
+        .is_some_and(|s| s.raw() >> 4 == 92);
     let o = outcome(
         world,
         player,
@@ -125,12 +129,16 @@ pub(crate) fn sent(
         p.any_item,
         p.game_mode,
         p.yaw,
-        // the hunger is not known here: a cake bite is left to the server's block update
-        None,
+        Some(p.food),
     );
     let Some(placed) = o.placed else {
         return false;
     };
+    // `CakeBlock.eatCake` on the client: a bite (the rules set its block) adds 2 food at once
+    // (`HungerManager.add`), before the server's health update
+    if cake && !placed.is_empty() {
+        *food = (*food + 2).min(20);
+    }
     for ([x, y, z], raw) in placed {
         world.set_block_state(x, y, z, BlockState::from_raw_vanilla(raw));
     }

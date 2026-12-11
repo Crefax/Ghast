@@ -59,6 +59,14 @@ pub(crate) struct PlaceSent<'a> {
     /// The player's yaw (the facing of placed stairs, furnaces, doors, ...).
     #[allow(dead_code)]
     pub yaw: f32,
+    /// The food level as the hands read it (see [`PlaceQuery::food`]): a legacy cake bite on the
+    /// client adds 2 to the sim's hunger at once (`HungerManager.add`), before the server's
+    /// health update.
+    #[cfg_attr(
+        not(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")),
+        allow(dead_code)
+    )]
+    pub food: i32,
 }
 
 /// A right click on a block before it is sent ([`super::Sim::place_rules`]).

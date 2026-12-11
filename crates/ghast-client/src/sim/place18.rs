@@ -104,7 +104,15 @@ pub(crate) fn sent(
     world: &mut ghast_world::v1_8::World,
     player: &ghast_physics::math::Aabb,
     p: &PlaceSent<'_>,
+    food: &mut i32,
 ) -> bool {
+    // `CakeBlock.onUse` takes every click it gets; `eatCake` bites on the client too when the
+    // player can eat (`canEat(false)`: hungry and not invulnerable): 2 food at once and the
+    // next bite (the last one removes the cake), before the server's updates
+    let cake = world
+        .block_state(p.pos.x, p.pos.y, p.pos.z)
+        .map(BlockState::raw)
+        .filter(|raw| raw >> 4 == 92);
     let o = outcome(
         world,
         player,
@@ -116,6 +124,21 @@ pub(crate) fn sent(
         p.game_mode,
         p.yaw,
     );
+    if let Some(raw) = cake
+        && o.used == Some(true)
+        && p.game_mode != GameMode::Spectator
+        && (0..20).contains(&p.food)
+    {
+        *food = (*food + 2).min(20);
+        let bites = raw & 7;
+        let to = if bites >= 6 {
+            BlockState::AIR
+        } else {
+            BlockState::from_raw_vanilla(raw + 1)
+        };
+        world.set_block_state(p.pos.x, p.pos.y, p.pos.z, to);
+        return false;
+    }
     let Some(placed) = o.placed else {
         return false;
     };

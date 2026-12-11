@@ -1022,7 +1022,9 @@ impl Sim for Sim16 {
         // interactBlock → useOnBlock on the client world: the oracle-proven rules
         // (`ghast_data::v1_16_5::place`); the server's block updates settle the rest
         let player = self.player.bb;
-        if let Some(used) = crate::sim::place116::sent(&mut self.world, &player, p) {
+        if let Some(used) =
+            crate::sim::place116::sent(&mut self.world, &player, p, &mut self.player.food_level)
+        {
             log::debug!("place at {:?}: item used {used}", p.pos);
             return used;
         }
@@ -1033,6 +1035,10 @@ impl Sim for Sim16 {
         log::debug!("predicted {} at {at:?}", state.block().name());
         self.world.set_block_state(at.x, at.y, at.z, state);
         true
+    }
+
+    fn food_level(&self) -> Option<i32> {
+        Some(self.player.food_level)
     }
 
     #[cfg(test)]

@@ -577,6 +577,13 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
         let _ = p;
         false
     }
+    /// The player's food level as the sim holds it (1.8.9 – 1.16.5: a cake bite in
+    /// [`Sim::place_sent`] raises it on the client); `None` where the sim does not change it
+    /// itself.
+    #[inline]
+    fn food_level(&self) -> Option<i32> {
+        None
+    }
     /// 1.8.9 / 1.12.2: the vanilla client writes no `block_place` for a right click with block
     /// item `held` on `face` of `pos` (`BlockItem.canPlaceItemBlock` fails; see
     /// [`predict::legacy_place_suppressed`]). Always `false` from 1.13 on (no such check).

@@ -136,7 +136,11 @@ pub(crate) fn sent(
     world: &mut ghast_world::v1_16_5::World,
     player: &ghast_physics::math::Aabb,
     p: &PlaceSent<'_>,
+    food: &mut i32,
 ) -> Option<bool> {
+    let cake = world
+        .block_state(p.pos.x, p.pos.y, p.pos.z)
+        .is_some_and(|s| s.block().name() == "cake");
     let o = outcome(
         world,
         player,
@@ -147,10 +151,15 @@ pub(crate) fn sent(
         p.sneaking,
         p.any_item,
         p.game_mode,
-        // the hunger is not known here: a cake bite is left to the server's block update
-        None,
+        Some(p.food),
         p.yaw,
     )?;
+    // `CakeBlock.tryEat` on the client: a bite (SUCCESS) adds 2 food at once
+    // (`HungerManager.add`), before the server's health update; its block is set below when no
+    // neighbour reacts to it
+    if cake && o.result == Some(Use::Success) {
+        *food = (*food + 2).min(20);
+    }
     let placed = o.placed?;
     for ([x, y, z], id) in placed {
         if let Some(s) = BlockState::from_id(id) {

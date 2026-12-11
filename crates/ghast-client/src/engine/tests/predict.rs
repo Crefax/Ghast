@@ -982,6 +982,7 @@ fn legacy_logs_take_the_face_axis_and_variant() {
                 player: e.core.pose.pos,
                 cursor: [0.5, 1.0, 0.5],
                 yaw: 0.0,
+                food: 20,
             });
             assert_eq!(placed, want.is_some(), "{v:?} {item}:{damage} {face:?}");
             assert_eq!(
@@ -1297,6 +1298,7 @@ mod place_golden {
                 player,
                 cursor: [0.5, 1.0, 0.5],
                 yaw: 0.0,
+                food: 20,
             });
             let ours = block(&e, target).unwrap();
             let changed: Vec<(BlockPos, u32)> = c["changed"]
@@ -1474,6 +1476,7 @@ mod placement_rollback {
             player: FEET,
             cursor: [0.5, 1.0, 0.5],
             yaw: 0.0,
+            food: 20,
         }));
         Face::Up.offset(clicked)
     }

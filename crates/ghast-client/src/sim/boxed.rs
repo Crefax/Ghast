@@ -133,6 +133,9 @@ impl Sim for Box<dyn Sim> {
     fn place_sent(&mut self, p: &predict::PlaceSent<'_>) -> bool {
         (**self).place_sent(p)
     }
+    fn food_level(&self) -> Option<i32> {
+        (**self).food_level()
+    }
     fn place_suppressed(&self, pos: BlockPos, face: crate::common::Face, held: u16) -> bool {
         (**self).place_suppressed(pos, face, held)
     }
