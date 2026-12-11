@@ -776,6 +776,7 @@ impl Follower {
             // The keys for the wanted look, pressed relative to the behaviour's look.
             let mut cmd = ctrl.keys(&obs, (yaw, look.1), &world_of(ctx));
             cmd.keys = ctrl.steer_keys(&obs, cmd.keys, look, &world_of(ctx));
+            ctrl.pressed(&obs, look, cmd.keys, &world_of(ctx));
             cmd
         } else {
             ctrl.keys(&obs, look, &world_of(ctx))

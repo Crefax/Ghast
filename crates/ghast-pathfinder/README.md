@@ -110,6 +110,10 @@ A jump is offered only where the vanilla-exact physics lands it, checked twice:
   the physics from its actual state in the actual world and jumps only if that lands;
   otherwise it reports `Stuck` and the follower plans around the jump. It then replays
   exactly the keys of that run (ground ticks, jump tick, air ticks with the keys held).
+  The player it starts from is the observation plus what the client carries from the last
+  tick: on 26.x the live player state; on 1.8 – 1.16 the sprint double-tap timer and the last
+  movement input, which the controller tracks by running its own keys once per tick in the
+  physics (a second press of forward within 7 ticks sprints there too).
 
 Jumps in the table (all three versions; some need sprinting, some jump at once from the
 centre):

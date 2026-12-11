@@ -921,6 +921,60 @@ mod tests {
         assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
+    /// 1.8 – 1.16: a player rebuilt each tick from the observation and what the controller
+    /// carries (the sprint double-tap timer, the last movement input) runs every tick like the
+    /// client, double taps of forward included; rebuilt without it, it misses the sprint.
+    #[test]
+    fn rebuilt_player_carries_the_double_tap() {
+        fn run<P: Physics>(carry: bool) -> Result<(), usize> {
+            let world = Pillars {
+                blocks: (-2..40).map(|z| [0, 63, z]).collect(),
+                stone: stone(P::VERSION),
+            };
+            let view = SourceView::<P, Pillars>::new(&world);
+            let mut real = P::new_state([0.5, 64.0, 0.5], 0.0, 0.0);
+            for _ in 0..3 {
+                P::tick(&mut real, Keys::NONE, 0.0, 0.0, &view);
+            }
+            let mut live = crate::physics::Live::default();
+            // A tap, a second press within 7 ticks (sprints), release, presses later on.
+            let presses = [
+                1, 0, 0, 1, 1, 1, 0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 0, 1, 1, 1, 0, 1,
+            ];
+            let mut sprinted = false;
+            for (i, &f) in presses.iter().enumerate() {
+                let keys = Keys {
+                    forward: f == 1,
+                    ..Keys::NONE
+                };
+                let mut rebuilt = P::from_observation(&P::observe(&real), &live);
+                P::tick(&mut rebuilt, keys, 0.0, 0.0, &view);
+                P::tick(&mut real, keys, 0.0, 0.0, &view);
+                if P::observe(&rebuilt) != P::observe(&real) {
+                    return Err(i);
+                }
+                sprinted |= P::observe(&real).sprinting;
+                if carry {
+                    P::carry(&mut live, &rebuilt);
+                }
+            }
+            assert!(sprinted, "{:?}: the double tap did not sprint", P::VERSION);
+            Ok(())
+        }
+        for (v, with, without) in [
+            (Version::V1_8, run::<P18>(true), run::<P18>(false)),
+            (Version::V1_12, run::<P12>(true), run::<P12>(false)),
+            (Version::V1_16_5, run::<P16>(true), run::<P16>(false)),
+        ] {
+            assert_eq!(
+                with,
+                Ok(()),
+                "{v:?}: the rebuilt player differs at that press"
+            );
+            assert!(without.is_err(), "{v:?}: without carrying");
+        }
+    }
+
     #[test]
     fn relative_cells() {
         // Toward +x the right-hand side is +z; toward +z it is -x.

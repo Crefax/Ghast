@@ -36,7 +36,7 @@ use crate::physics::P262;
 use crate::physics::P263;
 #[cfg(feature = "v26_4")]
 use crate::physics::P264;
-use crate::physics::{Live, Observation, Physics, SourceView};
+use crate::physics::{Carried, Live, Observation, Physics, SourceView};
 use crate::plan::{Path, Pathfinder, Place, Step};
 use crate::world::BlockSource;
 
@@ -258,6 +258,8 @@ pub struct Controller {
     leap_tries: u32,
     /// Gap jumps whose planned mode the pre-jump check refused (whole path).
     jump_refusals: u32,
+    /// [`Live::carried`] before this tick's [`Controller::keys`] tracked it.
+    carried_before: Carried,
     /// The live player beyond the observation (26.1 attributes, effects, level).
     live: Live,
 }
@@ -289,6 +291,7 @@ impl Controller {
             forward_ago: u32::MAX,
             leap_tries: 0,
             jump_refusals: 0,
+            carried_before: Carried::None,
             live: Live::default(),
         }
     }
@@ -601,7 +604,57 @@ impl Controller {
         } else {
             self.forward_ago.saturating_add(1)
         };
+        self.carried_before = self.live.carried;
+        self.track(obs, look, c.keys, world);
         c
+    }
+
+    /// The keys and look actually pressed this tick when they differ from what
+    /// [`Controller::keys`] returned (the follower's movement-only steering).
+    pub(crate) fn pressed<S: BlockSource + ?Sized>(
+        &mut self,
+        obs: &Observation,
+        look: (f32, f32),
+        keys: Keys,
+        world: &S,
+    ) {
+        self.live.carried = self.carried_before;
+        self.track(obs, look, keys, world);
+    }
+
+    /// 1.8 – 1.16: what the client carries into the next tick (the sprint double-tap timer,
+    /// this tick's movement input), from this tick's keys run once in the physics: the
+    /// look-ahead and the pre-jump check rebuild the player with it.
+    fn track<S: BlockSource + ?Sized>(
+        &mut self,
+        obs: &Observation,
+        look: (f32, f32),
+        keys: Keys,
+        world: &S,
+    ) {
+        match self.path.version {
+            #[cfg(feature = "v1_8")]
+            Version::V1_8 => self.track_as::<P18, S>(obs, look, keys, world),
+            #[cfg(feature = "v1_12_2")]
+            Version::V1_12 => self.track_as::<P12, S>(obs, look, keys, world),
+            #[cfg(feature = "v1_16_5")]
+            Version::V1_16_5 => self.track_as::<P16, S>(obs, look, keys, world),
+            #[allow(unreachable_patterns)]
+            _ => {}
+        }
+    }
+
+    fn track_as<P: Physics, S: BlockSource + ?Sized>(
+        &mut self,
+        obs: &Observation,
+        look: (f32, f32),
+        keys: Keys,
+        world: &S,
+    ) {
+        let view = SourceView::<P, S>::new(world);
+        let mut s = P::from_observation(obs, &self.live);
+        P::tick(&mut s, keys, look.0, look.1, &view);
+        P::carry(&mut self.live, &s);
     }
 
     fn keys_now<S: BlockSource + ?Sized>(
@@ -1207,7 +1260,8 @@ impl Controller {
                     && quiet >= 2
                     // Pressing forward again soon after a tap (the settling above) is a
                     // double tap, and the client starts sprinting: a walking run would
-                    // sprint and overshoot. Sprinting runs sprint anyway.
+                    // sprint and overshoot (the check below sees it, the timer is carried,
+                    // and would refuse the run). Sprinting runs sprint anyway.
                     && (mode.sprint() || self.forward_ago >= SPRINT_TAP_TICKS);
                 if ready {
                     // The last word: the jump from exactly here, in the physics.

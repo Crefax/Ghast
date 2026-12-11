@@ -33,6 +33,24 @@ pub(crate) struct Live {
     /// 26.1: the client player's state.
     #[cfg(ghast_modern)]
     pub(crate) modern: Option<Box<ghast_physics::modern::PlayerState>>,
+    /// 1.8 – 1.16: what the client keeps from the last tick and the observation lacks (the
+    /// sprint double-tap timer, the movement input the next tick's toggles compare against),
+    /// tracked by the controller from the keys it pressed ([`Physics::carry`]).
+    pub(crate) carried: Carried,
+}
+
+/// The legacy client state carried from one tick to the next (see [`Live::carried`]).
+#[derive(Clone, Copy, Debug, Default)]
+pub(crate) enum Carried {
+    /// Nothing known yet: a rebuilt state starts with no timer and no input.
+    #[default]
+    None,
+    #[cfg(feature = "v1_8")]
+    V18(i32, ghast_physics::v1_8::MovementInput),
+    #[cfg(feature = "v1_12_2")]
+    V12(i32, ghast_physics::v1_12::MovementInput),
+    #[cfg(feature = "v1_16_5")]
+    V16(i32, ghast_physics::v1_16_5::MovementInput),
 }
 
 impl Live {
@@ -64,6 +82,11 @@ pub(crate) trait Physics: 'static {
     /// A state rebuilt from what the client exposes (approximate where `live` has nothing:
     /// timers are not known).
     fn from_observation(o: &Observation, live: &Live) -> Self::State;
+    /// 1.8 – 1.16: stores what [`Physics::from_observation`] needs from the tick `s` just ran
+    /// (the controller runs each tick's keys once from the rebuilt state).
+    fn carry(live: &mut Live, s: &Self::State) {
+        let _ = (live, s);
+    }
     /// Records a simulated state as the live player (26.1), so a controller driven by a
     /// simulation sees what a client would expose.
     fn feed(live: &mut Live, s: &Self::State) {
@@ -130,7 +153,7 @@ impl Physics for P18 {
         s
     }
 
-    fn from_observation(o: &Observation, _live: &Live) -> Self::State {
+    fn from_observation(o: &Observation, live: &Live) -> Self::State {
         let mut s = Self::new_state(o.pos, o.yaw, o.pitch);
         s.vel = o.vel;
         s.on_ground = o.on_ground;
@@ -138,7 +161,15 @@ impl Physics for P18 {
         s.set_sprinting(o.sprinting);
         s.sent.sprinting = o.sprinting;
         s.food_level = o.food;
+        if let Carried::V18(timer, input) = live.carried {
+            s.sprint_toggle_timer = timer;
+            s.input = input;
+        }
         s
+    }
+
+    fn carry(live: &mut Live, s: &Self::State) {
+        live.carried = Carried::V18(s.sprint_toggle_timer, s.input);
     }
 
     fn observe(s: &Self::State) -> Observation {
@@ -203,7 +234,7 @@ impl Physics for P12 {
         s
     }
 
-    fn from_observation(o: &Observation, _live: &Live) -> Self::State {
+    fn from_observation(o: &Observation, live: &Live) -> Self::State {
         let mut s = Self::new_state(o.pos, o.yaw, o.pitch);
         s.vel = o.vel;
         s.on_ground = o.on_ground;
@@ -211,7 +242,15 @@ impl Physics for P12 {
         s.set_sprinting(o.sprinting);
         s.sent.sprinting = o.sprinting;
         s.food_level = o.food;
+        if let Carried::V12(timer, input) = live.carried {
+            s.sprint_toggle_timer = timer;
+            s.input = input;
+        }
         s
+    }
+
+    fn carry(live: &mut Live, s: &Self::State) {
+        live.carried = Carried::V12(s.sprint_toggle_timer, s.input);
     }
 
     fn observe(s: &Self::State) -> Observation {
@@ -278,7 +317,7 @@ impl Physics for P16 {
         s
     }
 
-    fn from_observation(o: &Observation, _live: &Live) -> Self::State {
+    fn from_observation(o: &Observation, live: &Live) -> Self::State {
         let mut s = Self::new_state(o.pos, o.yaw, o.pitch);
         s.vel = o.vel;
         s.on_ground = o.on_ground;
@@ -286,7 +325,15 @@ impl Physics for P16 {
         s.set_sprinting(o.sprinting);
         s.sent.sprinting = o.sprinting;
         s.food_level = o.food;
+        if let Carried::V16(timer, input) = live.carried {
+            s.sprint_toggle_timer = timer;
+            s.input = input;
+        }
         s
+    }
+
+    fn carry(live: &mut Live, s: &Self::State) {
+        live.carried = Carried::V16(s.sprint_toggle_timer, s.input);
     }
 
     fn observe(s: &Self::State) -> Observation {
