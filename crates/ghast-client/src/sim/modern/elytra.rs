@@ -172,11 +172,26 @@ impl ModernSim {
             self.player.pitch = pitch;
             return false;
         }
+        // The ground launch's move up collides with the entities over the player (boats,
+        // rafts, shulkers) as they are before the tick (with entity tracking).
+        let mut launch = Vec::new();
+        if self.player.on_ground && (self.entities.is_some() || self.parked.is_some()) {
+            collect_colliders(
+                self.entities.as_ref(),
+                self.parked.as_ref(),
+                &self.player,
+                None,
+                &mut launch,
+                &mut Vec::new(),
+                &self.own.mounts,
+            );
+        }
         let p = &mut self.player;
         let view = self
             .world
             .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
-        modern::riptide::<Rules, _>(p, &mut self.ext, &view, strength);
+        let around = modern::Surroundings::new().with_entities(&launch);
+        modern::riptide_in::<Rules, _>(p, &mut self.ext, &around, &view, strength);
         self.ext_active = true;
         true
     }
