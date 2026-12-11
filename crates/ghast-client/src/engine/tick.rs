@@ -160,6 +160,9 @@ impl<S: Sim> Engine<S> {
         // by itself.
         // Sleeping: the sim's news (1.16.5+ entity data) and `sleepTimer`.
         let slept = self.sim.take_sleep(&mut c.pose);
+        // 26.x boarding of a horse-family mount: its view, before the behaviour and the turn
+        // (vanilla snaps while handling the packet, the frame turns from there).
+        self.sim.take_look_snap(&mut c.pose);
         debug_assert_eq!(c.rare, c.sign.is_some() || c.sleeping.is_some() || c.dead);
         if c.rare || slept.is_some() {
             rare_screens_tick(c, &self.sim, slept);

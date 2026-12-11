@@ -684,7 +684,6 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// (`AbstractHorse.addPassenger` turns it to the mount's view): `pose` takes that look,
     /// before the tick's turn. `false` when nothing was boarded.
     #[inline(always)]
-    #[allow(dead_code)] // the engine's tick calls it (next commit)
     fn take_look_snap(&mut self, pose: &mut Pose) -> bool {
         let _ = pose;
         false

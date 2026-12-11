@@ -1256,6 +1256,12 @@ fn mounts_match_the_oracle() {
         "horse_server_correction",
         "horse_rearing",
         "horse_attributes",
+        // The boarding snaps the look to the mount's view (no mouse turn for 8 ticks).
+        "board_snap_horse",
+        "board_snap_horse_unsaddled",
+        "board_snap_donkey",
+        "board_snap_camel",
+        "board_snap_skeleton_horse",
     ];
     let (cases, fuzz) = ext_replay_with("mounts.jsonl.gz", &hand, true);
     assert!(fuzz > 0, "{cases} cases, {fuzz} fuzz");
