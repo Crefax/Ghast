@@ -64,27 +64,27 @@ pub(crate) fn outcome(
             [held(0), held(1)],
         );
     }
-    let _ = (name, named);
-    let one = |held: Option<(u16, i16)>| {
+    let _ = name;
+    let one = |held: Option<(u16, i16)>, named: bool| {
         let item = held.map(|h| h.0);
         let (kind, fx) = match protocol {
             #[cfg(feature = "v1_8")]
-            47 => mob_1_8(e, spectator, sneaking, held)
+            47 => mob_1_8(ents, e, spectator, sneaking, held, named)
                 .unwrap_or((legacy_1_8(ents, e, spectator), Fx::None)),
             #[cfg(feature = "v1_12_2")]
-            335..=340 => mob_1_12(e, spectator, sneaking, held)
+            335..=340 => mob_1_12(ents, e, spectator, sneaking, held, named)
                 .unwrap_or((legacy_1_12(e, spectator, sneaking, item), Fx::None)),
             #[cfg(feature = "v1_16_5")]
             735..=754 => mob_1_16(e, spectator, item)
                 .unwrap_or((v1_16_5(e, spectator, sneaking, item), Fx::None)),
             _ => {
-                let _ = (e, spectator, sneaking, item, held);
+                let _ = (e, spectator, sneaking, item, held, named);
                 (Interact::NotHandled, Fx::None)
             }
         };
         (kind, if creative { Fx::None } else { fx })
     };
-    [one(items[0]), one(items[1])]
+    [one(items[0], named[0]), one(items[1], named[1])]
 }
 
 /// 1.8 / 1.12 raw ids of the mobs and items the mob table knows.
@@ -93,6 +93,11 @@ pub(crate) fn outcome(
 #[allow(dead_code)]
 mod legacy_ids {
     pub(super) const HORSE: u8 = 100;
+    pub(super) const SKELETON_HORSE: u8 = 28;
+    pub(super) const ZOMBIE_HORSE: u8 = 29;
+    pub(super) const DONKEY: u8 = 31;
+    pub(super) const MULE: u8 = 32;
+    pub(super) const LLAMA: u8 = 103;
     pub(super) const PIG: u8 = 90;
     pub(super) const SHEEP: u8 = 91;
     pub(super) const COW: u8 = 92;
@@ -155,10 +160,12 @@ fn mob_state(e: &Entity, baby: u8, baby_is_age: bool, mob: u8) -> MobState {
 /// client (oracle `mob_*` cases, fresh and not); `None`: not a case of the table.
 #[cfg(feature = "v1_8")]
 fn mob_1_8(
+    ents: &Entities,
     e: &Entity,
     spectator: bool,
     sneaking: bool,
     held: Option<(u16, i16)>,
+    named: bool,
 ) -> Option<(Interact, Fx)> {
     use legacy_ids::*;
     let EntityType::LegacyMob(m) = e.entity_type() else {
@@ -168,7 +175,7 @@ fn mob_1_8(
         return None;
     }
     if m == HORSE {
-        return horse_1_8(e, sneaking, held.map(|h| h.0));
+        return horse_1_8(ents, e, sneaking, held.map(|h| h.0), named);
     }
     // Age byte 12, the mob's byte 16.
     let st = mob_state(e, 12, true, 16);
@@ -201,10 +208,12 @@ fn mob_1_8(
 /// age reads 1), a baby takes it.
 #[cfg(feature = "v1_12_2")]
 fn mob_1_12(
+    ents: &Entities,
     e: &Entity,
     spectator: bool,
     sneaking: bool,
     held: Option<(u16, i16)>,
+    named: bool,
 ) -> Option<(Interact, Fx)> {
     use legacy_ids::*;
     let EntityType::LegacyMob(m) = e.entity_type() else {
@@ -213,8 +222,15 @@ fn mob_1_12(
     if spectator {
         return None;
     }
-    if m == HORSE {
-        return horse_1_12(e, sneaking, held.map(|h| h.0));
+    let kind = match m {
+        HORSE => Some(Kind12::Horse),
+        DONKEY | MULE => Some(Kind12::Chested { llama: false }),
+        LLAMA => Some(Kind12::Chested { llama: true }),
+        ZOMBIE_HORSE | SKELETON_HORSE => Some(Kind12::Undead),
+        _ => None,
+    };
+    if let Some(kind) = kind {
+        return horse_1_12(ents, e, kind, sneaking, held.map(|h| h.0), named);
     }
     // Baby boolean 12, the mob's byte / boolean 13.
     let st = mob_state(e, 12, false, 13);
@@ -238,73 +254,251 @@ fn mob_1_12(
     })
 }
 
-/// 1.8 / 1.12 items a horse's click reads (spawn egg, its foods, horse armour, saddle, chest,
-/// name tag, lead): outside the horse rows, which cover an empty hand and any other item.
+/// 1.8 / 1.12 horse foods: wheat, sugar, a hay bale, an apple, a golden carrot, a golden apple.
 #[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
-fn horse_item(item: u16) -> bool {
-    matches!(
-        item,
-        383 | 296 | 353 | 170 | 260 | 396 | 322 | 417..=419 | 329 | 54 | 421 | 420
-    )
+const HORSE_FOODS: [u16; 6] = [296, 353, 170, 260, 396, 322];
+/// 1.8 / 1.12 hay bale and chest item ids.
+#[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
+const HAY: u16 = 170;
+#[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
+const CHEST: u16 = 54;
+
+/// The checks `MobEntity.interact` makes before the horse's own (1.8 / 1.12): the player's own
+/// leash comes off (handled), a lead takes a mob that can be leashed (not undead, not leashed
+/// already: handled, one lead less).
+#[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
+fn leash_first(
+    ents: &Entities,
+    e: &Entity,
+    item: Option<u16>,
+    undead: bool,
+) -> Option<(Interact, Fx)> {
+    let holder = e.leash_holder();
+    if holder.is_some() && holder == ents.self_id() {
+        return Some((Interact::Handled, Fx::None));
+    }
+    if item == Some(legacy_ids::LEAD) && !undead && holder.is_none() {
+        return Some((Interact::Handled, Fx::Take));
+    }
+    None
 }
 
-/// 1.8.9 `HorseBaseEntity.interact` with an empty hand or an item it does not read: an
-/// untamed undead horse refuses, a tamed adult opens its inventory to a sneaking player, an
-/// untamed horse answers an item with its angry sound, and an adult without a rider takes the
-/// player (`putPlayerOnBack`: the look snaps to the horse's on the client, the server seats
-/// it). Entity data: 12 the age, 16 the horse flags (2 tame), 19 the type (3, 4 undead).
+/// A horse's health below its maximum (`getHealth() < getMaxHealth()`, the feeding test). The
+/// maximum comes with the server's attributes, which the tracker does not keep: every horse
+/// family maximum is 15 – 30 (llamas 15 – 30 too), so a health below 15 is hurt; above that
+/// the horse is taken as full (where it is not, the client feeds and ghast does not).
+#[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
+fn hurt_horse(health: f32) -> bool {
+    health < 15.0
+}
+
+/// A horse's click that falls back to the item's own use on the entity: only a name tag with a
+/// custom name takes it (`NameTagItem`), else not handled.
+#[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
+fn tag_or_pass(item: Option<u16>, named: bool) -> (Interact, Fx) {
+    if item == Some(legacy_ids::NAME_TAG) && named {
+        (Interact::Handled, Fx::Take)
+    } else {
+        (Interact::NotHandled, Fx::None)
+    }
+}
+
+/// 1.8.9 `HorseBaseEntity.interact` after `MobEntity`'s leash checks. A spawn egg is handled
+/// (nothing on the client); an untamed undead horse refuses; a tamed adult opens its inventory
+/// to a sneaking player; with an item: horse armour on a horse (any age) is handled, a food
+/// feeds when the horse is a baby, hurt, untamed (not hay) or tamed with a golden food and age
+/// 0 (one item less), a chest goes on a tamed donkey or mule without one (one less), an
+/// untamed horse answers anything else with its angry sound, a saddle goes on a tamed adult
+/// (handled, the server takes it); else an adult without a rider takes the player
+/// (`putPlayerOnBack`: the look snaps to the horse's on the client, the server seats it).
+/// Entity data: 6 the health ([`hurt_horse`]), 12 the age, 16 the horse flags (2 tame, 4
+/// saddled, 8 chest), 19 the type (1 donkey, 2 mule, 3, 4 undead).
 #[cfg(feature = "v1_8")]
-fn horse_1_8(e: &Entity, sneaking: bool, item: Option<u16>) -> Option<(Interact, Fx)> {
+fn horse_1_8(
+    ents: &Entities,
+    e: &Entity,
+    sneaking: bool,
+    item: Option<u16>,
+    named: bool,
+) -> Option<(Interact, Fx)> {
     use ghast_entity::MetaValue;
-    if item.is_some_and(horse_item) {
-        return None;
-    }
+    use legacy_ids::*;
     let m = e.metadata();
-    let tame = matches!(m.get(16), Some(MetaValue::Int(f)) if f & 2 != 0);
-    let undead = matches!(m.byte(19), Some(3 | 4));
-    let adult = !m.byte(12).is_some_and(|a| a < 0);
+    let flags = match m.get(16) {
+        Some(MetaValue::Int(f)) => *f,
+        _ => 0,
+    };
+    let (tame, saddled, chest) = (flags & 2 != 0, flags & 4 != 0, flags & 8 != 0);
+    let ty = m.byte(19).unwrap_or(0);
+    let undead = matches!(ty, 3 | 4);
+    let age = m.byte(12).unwrap_or(0);
+    let adult = age >= 0;
     let ridden = !e.passengers().is_empty();
-    Some(if !tame && undead {
-        (Interact::NotHandled, Fx::None)
-    } else if tame && adult && sneaking {
-        (Interact::Handled, Fx::None)
-    } else if item.is_some() && !tame {
-        if adult && ridden {
-            (Interact::NotHandled, Fx::None)
-        } else {
-            (Interact::Handled, Fx::None)
+    let hurt = m.float(6).is_some_and(hurt_horse);
+    if let Some(r) = leash_first(ents, e, item, undead) {
+        return Some(r);
+    }
+    if item == Some(SPAWN_EGG) {
+        return Some((Interact::Handled, Fx::None));
+    }
+    if !tame && undead {
+        return Some(tag_or_pass(item, named));
+    }
+    if tame && adult && sneaking {
+        return Some((Interact::Handled, Fx::None));
+    }
+    if adult && ridden {
+        return Some(tag_or_pass(item, named));
+    }
+    if let Some(i) = item {
+        if ty == 0 && (417..=419).contains(&i) {
+            return Some((Interact::Handled, Fx::None));
         }
-    } else if !adult || ridden {
-        (Interact::NotHandled, Fx::None)
-    } else {
-        (Interact::Handled, Fx::Mount)
-    })
+        let mut fed = false;
+        if !undead && HORSE_FOODS.contains(&i) {
+            let golden = matches!(i, 396 | 322);
+            fed = !adult || (golden && tame && age == 0) || (i != HAY && !tame) || hurt;
+        }
+        if !tame && !fed {
+            return Some(if i == NAME_TAG && named {
+                (Interact::Handled, Fx::Take)
+            } else {
+                (Interact::Handled, Fx::None)
+            });
+        }
+        if !fed && matches!(ty, 1 | 2) && !chest && i == CHEST {
+            fed = true;
+        }
+        if !fed && adult && !saddled && i == SADDLE {
+            return Some((Interact::Handled, Fx::None));
+        }
+        if fed {
+            return Some((Interact::Handled, Fx::Take));
+        }
+    }
+    if !adult || ridden {
+        return Some(tag_or_pass(item, named));
+    }
+    if item == Some(NAME_TAG) && named {
+        return Some((Interact::Handled, Fx::Take));
+    }
+    Some((Interact::Handled, Fx::Mount))
 }
 
-/// 1.12.2 `HorseBaseEntity.interactMob` (the horse only; donkeys, mules, llamas and the undead
-/// horses have their own) with an empty hand or an item it does not read: as 1.8, without the
-/// undead rule. Entity data: 12 baby, 13 the horse flags (2 tame).
+/// The 1.12 horse family by its `interactMob`.
 #[cfg(feature = "v1_12_2")]
-fn horse_1_12(e: &Entity, sneaking: bool, item: Option<u16>) -> Option<(Interact, Fx)> {
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Kind12 {
+    /// `HorseBaseEntity`.
+    Horse,
+    /// Donkeys, mules (horse foods) and llamas (wheat and hay only): `AbstractDonkeyEntity`.
+    Chested { llama: bool },
+    /// Zombie and skeleton horses: no food, armour or chest.
+    Undead,
+}
+
+/// 1.12.2 `interactMob` of the horse family after `MobEntity`'s leash checks. A spawn egg is
+/// handled (nothing on the client). Undead horses: an untamed one or a baby refuses, a sneaking
+/// player opens the inventory, a ridden one refuses, a saddle goes on (handled). The others: a
+/// tamed adult opens its inventory to a sneaking player, a ridden adult refuses; with an item a
+/// food feeds a baby, a hurt or an untamed one (horse foods but hay; a llama both of its foods)
+/// (one item less; the love branches never run on the client, whose ages read -1 / 1), an
+/// untamed one answers anything else with its angry sound, horse armour (a horse) or a saddle
+/// (an adult without one) is handled, a chest goes on a donkey, mule or llama without one (one
+/// less); else a baby refuses and an adult takes the player (`mountTo`: the look snaps to the
+/// mount's on the client). Entity data: 7 the health ([`hurt_horse`]), 12 baby, 13 the flags
+/// (2 tame, 4 saddled), 15 the chest (donkeys, mules, llamas).
+#[cfg(feature = "v1_12_2")]
+fn horse_1_12(
+    ents: &Entities,
+    e: &Entity,
+    kind: Kind12,
+    sneaking: bool,
+    item: Option<u16>,
+    named: bool,
+) -> Option<(Interact, Fx)> {
     use ghast_entity::MetaValue;
-    if item.is_some_and(horse_item) {
-        return None;
-    }
+    use legacy_ids::*;
     let m = e.metadata();
-    let tame = m.byte(13).is_some_and(|f| f & 2 != 0);
+    let flags = m.byte(13).unwrap_or(0);
+    let (tame, saddled) = (flags & 2 != 0, flags & 4 != 0);
     let baby = matches!(m.get(12), Some(MetaValue::Bool(true)));
+    let chest = matches!(m.get(15), Some(MetaValue::Bool(true)));
     let ridden = !e.passengers().is_empty();
-    Some(if !baby && tame && sneaking {
-        (Interact::Handled, Fx::None)
-    } else if !baby && ridden {
-        (Interact::NotHandled, Fx::None)
-    } else if item.is_some() && !tame {
-        (Interact::Handled, Fx::None)
-    } else if baby {
-        (Interact::NotHandled, Fx::None)
-    } else {
-        (Interact::Handled, Fx::Mount)
-    })
+    let hurt = m.float(7).is_some_and(hurt_horse);
+    if let Some(r) = leash_first(ents, e, item, kind == Kind12::Undead) {
+        return Some(r);
+    }
+    if item == Some(SPAWN_EGG) {
+        return Some((Interact::Handled, Fx::None));
+    }
+    if kind == Kind12::Undead {
+        return Some(if !tame || baby {
+            tag_or_pass(item, named)
+        } else if sneaking {
+            (Interact::Handled, Fx::None)
+        } else if ridden {
+            tag_or_pass(item, named)
+        } else if item == Some(SADDLE) && !saddled {
+            (Interact::Handled, Fx::None)
+        } else if item == Some(NAME_TAG) && named {
+            (Interact::Handled, Fx::Take)
+        } else {
+            (Interact::Handled, Fx::Mount)
+        });
+    }
+    if !baby {
+        if tame && sneaking {
+            return Some((Interact::Handled, Fx::None));
+        }
+        if ridden {
+            return Some(tag_or_pass(item, named));
+        }
+    }
+    if let Some(i) = item {
+        let llama = kind == (Kind12::Chested { llama: true });
+        let food = if llama {
+            matches!(i, 296 | HAY)
+        } else {
+            HORSE_FOODS.contains(&i)
+        };
+        let mut fed = false;
+        if food {
+            fed = baby || (!tame && (llama || i != HAY)) || hurt;
+        }
+        if kind == Kind12::Horse {
+            if fed || (i == NAME_TAG && named) {
+                return Some((Interact::Handled, Fx::Take));
+            }
+            if !tame || (417..=419).contains(&i) || (!baby && !saddled && i == SADDLE) {
+                return Some((Interact::Handled, Fx::None));
+            }
+        } else {
+            if !fed && !tame {
+                return Some(if i == NAME_TAG && named {
+                    (Interact::Handled, Fx::Take)
+                } else {
+                    (Interact::Handled, Fx::None)
+                });
+            }
+            if !fed && !chest && i == CHEST {
+                fed = true;
+            }
+            if !fed && !baby && !saddled && i == SADDLE {
+                return Some((Interact::Handled, Fx::None));
+            }
+            if fed {
+                return Some((Interact::Handled, Fx::Take));
+            }
+        }
+    }
+    if baby {
+        return Some(tag_or_pass(item, named));
+    }
+    if item == Some(NAME_TAG) && named {
+        return Some((Interact::Handled, Fx::Take));
+    }
+    Some((Interact::Handled, Fx::Mount))
 }
 
 /// 1.16.5 (ActionResult: SUCCESS swings, CONSUME does not; the server does most stack
