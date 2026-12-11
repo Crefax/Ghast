@@ -13,6 +13,10 @@ use crate::common::{
     LoginInbound, MovePacket, Outbound, Pose, SpawnPoint, StatusEffect, Teleport, Vec3,
 };
 use crate::interest::Interests;
+use crate::scoreboard as score;
+
+/// The scoreboard packets' layout (1.8's).
+const SCORE: score::Layout = score::Layout::V1_8;
 
 use play::clientbound as cb;
 use play::serverbound as sb;
@@ -154,6 +158,11 @@ impl ClientVersion for V1_12_2 {
         if interests.contains(Interests::TEAMS) {
             f.insert(cb::id::TEAMS);
         }
+        if interests.contains(Interests::SCOREBOARD) {
+            f.insert(cb::id::SCOREBOARD_OBJECTIVE);
+            f.insert(cb::id::SCOREBOARD_SCORE);
+            f.insert(cb::id::SCOREBOARD_DISPLAY_OBJECTIVE);
+        }
         if interests.contains(Interests::CHAT) {
             f.insert(cb::id::CHAT);
         }
@@ -199,6 +208,7 @@ impl ClientVersion for V1_12_2 {
                 let p: cb::Chat = raw.decode_as()?;
                 Inbound::Chat(ChatMessage {
                     rendered: None,
+                    component: None,
                     json: p.message,
                     position: ChatPosition::from_wire(p.position),
                     sender: None,
@@ -436,6 +446,11 @@ impl ClientVersion for V1_12_2 {
                 raw.body.clone(),
                 crate::teams::Layout::V1_12,
             )),
+            cb::id::SCOREBOARD_OBJECTIVE => score::inbound(raw, score::Kind::Objective, SCORE),
+            cb::id::SCOREBOARD_SCORE => score::inbound(raw, score::Kind::Score, SCORE),
+            cb::id::SCOREBOARD_DISPLAY_OBJECTIVE => {
+                score::inbound(raw, score::Kind::Display, SCORE)
+            }
             _ => return Ok(None),
         }))
     }

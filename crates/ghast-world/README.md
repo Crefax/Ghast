@@ -47,6 +47,9 @@ raw fields for callers that do not build packet structs.
 - `Column`: `raw(x, y, z) -> u16` (column-local x/z low bits, world y; no hashing),
   `set_raw`, `section(i)`, `biomes()`, `block_light` / `sky_light` (1.8, when kept),
   `section_count()`, `heap_bytes()`.
+- Modern worlds (`v26_1` … `v26_4`): `biome_at(x, y, z)` (registry id, the client's zoom
+  before 26.4), `biome_name(id)` (the registry key, e.g. `minecraft:plains`; worlds in one
+  process that receive the same keys share one list), `biome_climate(id)`, `registries()`.
 - `ColumnMap`: version-independent map of loaded columns (`get`, `raw`, `contains`, `iter`, ...).
 - `Section` (`Uniform` / indexed / direct, see below), `block_index(x, y, z)`.
 - `Border`: centre, `size()` (interpolated), `target_size()`, warning fields.

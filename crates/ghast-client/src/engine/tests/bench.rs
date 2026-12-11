@@ -329,6 +329,7 @@ fn run<S: Sim>(
     let _ = bench_entities;
     let chat = ChatMessage {
         rendered: None,
+        component: None,
         json: ghast_protocol::types::ByteString::from_static(r#"{"text":"hello"}"#),
         position: ChatPosition::Chat,
         sender: None,

@@ -624,6 +624,7 @@ fn chat_events_reach_the_behaviour_once() {
     join(&mut e);
     e.handle(Inbound::Chat(ChatMessage {
         rendered: None,
+        component: None,
         json: r#"{"text":"hi"}"#.into(),
         position: ChatPosition::System,
         sender: None,

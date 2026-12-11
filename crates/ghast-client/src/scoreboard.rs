@@ -1,0 +1,556 @@
+//! The client scoreboard's objectives, scores and display slots on every version
+//! (`Interests::SCOREBOARD`), as the vanilla client keeps them from the scoreboard packets
+//! (`scoreboard_objective`, `scoreboard_score`, `display_scoreboard` / 26.x
+//! `set_display_objective`, and 26.x `reset_score`). The teams are in [`crate::teams`].
+//!
+//! ```
+//! let board = ghast_client::scoreboard::Scoreboard::default();
+//! assert!(board.sidebar(None).is_none());
+//! ```
+
+use std::collections::HashMap;
+
+use bytes::Bytes;
+use ghast_protocol::codec::Reader;
+use ghast_protocol::nbt::AnonNbt;
+
+/// The field formats of a version's scoreboard packets.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // one variant per version row; single-version builds use one
+pub(crate) enum Layout {
+    /// 1.8 – 1.12.2: display names and the render type as strings, display slot as a byte.
+    V1_8,
+    /// 1.13 – 1.16.5: display names as chat JSON, the render type as a VarInt.
+    V1_16,
+    /// 26.x: display names as NBT components, number formats, `reset_score`, the display slot
+    /// as a VarInt.
+    V26,
+}
+
+/// Which scoreboard packet a [`ScoreboardPacket`] holds.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Kind {
+    /// `scoreboard_objective`: add, remove or update an objective.
+    Objective,
+    /// `scoreboard_score`: set (legacy: also remove) a score.
+    Score,
+    /// 26.x `reset_score`.
+    Reset,
+    /// `display_scoreboard` / `set_display_objective`.
+    Display,
+}
+
+/// The body of one scoreboard packet ([`crate::common::Inbound::Scoreboard`]): parsed by the
+/// engine only when the behaviour asks for [`crate::Interests::SCOREBOARD`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ScoreboardPacket {
+    body: Bytes,
+    kind: Kind,
+    layout: Layout,
+}
+
+impl ScoreboardPacket {
+    pub(crate) fn new(body: Bytes, kind: Kind, layout: Layout) -> Self {
+        ScoreboardPacket { body, kind, layout }
+    }
+
+    /// The raw packet body.
+    #[must_use]
+    pub fn body(&self) -> &Bytes {
+        &self.body
+    }
+}
+
+/// The decoders' constructor: the packet's body (a cheap `Bytes` clone), parsed later.
+#[allow(dead_code)] // the no-version build decodes nothing
+pub(crate) fn inbound(
+    raw: &ghast_protocol::RawPacket,
+    kind: Kind,
+    layout: Layout,
+) -> crate::common::Inbound {
+    crate::common::Inbound::Scoreboard(ScoreboardPacket::new(raw.body.clone(), kind, layout))
+}
+
+/// The display slot of the tab list.
+pub const LIST: u8 = 0;
+/// The display slot of the sidebar (for players without a team colour or without an objective
+/// in their colour's slot).
+pub const SIDEBAR: u8 = 1;
+/// The display slot below the name tags.
+pub const BELOW_NAME: u8 = 2;
+/// The first of the 16 team-colour sidebar slots: `SIDEBAR_TEAM + colour` (0 black … 15
+/// white, the colour of [`crate::teams::Team::color`]).
+pub const SIDEBAR_TEAM: u8 = 3;
+/// Number of display slots.
+const SLOTS: usize = 19;
+
+/// How a number is drawn (26.x `NumberFormat`; `#[non_exhaustive]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum NumberFormat {
+    /// Not drawn.
+    Blank,
+    /// The number in a style (colour, bold …; the style itself is not kept).
+    Styled,
+    /// This text instead of the number (plain text).
+    Fixed(String),
+}
+
+/// One scoreboard objective with its scores (`#[non_exhaustive]`: read-only, fields may be
+/// added).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Objective {
+    /// The objective's name (its key).
+    pub name: Box<str>,
+    /// Display name as plain text (1.8 / 1.12 the string as sent, with any `§` codes).
+    pub display_name: String,
+    /// Drawn as hearts instead of numbers (render type `hearts`).
+    pub hearts: bool,
+    /// 26.x: how its numbers are drawn (`None`: as numbers, or a score's own format).
+    pub number_format: Option<NumberFormat>,
+    scores: HashMap<Box<str>, Score>,
+}
+
+impl Objective {
+    fn new(name: Box<str>) -> Self {
+        Objective {
+            name,
+            display_name: String::new(),
+            hearts: false,
+            number_format: None,
+            scores: HashMap::new(),
+        }
+    }
+
+    /// The score of an owner (a player's name, an entity's UUID string or any fake name).
+    #[must_use]
+    pub fn score(&self, owner: &str) -> Option<&Score> {
+        self.scores.get(owner)
+    }
+
+    /// Every score as `(owner, score)`, in no particular order.
+    pub fn scores(&self) -> impl Iterator<Item = (&str, &Score)> {
+        self.scores.iter().map(|(k, v)| (&**k, v))
+    }
+}
+
+/// One score (`#[non_exhaustive]`).
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
+pub struct Score {
+    /// The value.
+    pub value: i32,
+    /// 26.x: the text shown instead of the owner's name (plain text).
+    pub display_name: Option<String>,
+    /// 26.x: this score's number format (over the objective's).
+    pub number_format: Option<NumberFormat>,
+}
+
+/// The client scoreboard: objectives with their scores, and the display slots.
+#[derive(Debug, Clone, Default)]
+pub struct Scoreboard {
+    objectives: HashMap<Box<str>, Objective>,
+    display: [Option<Box<str>>; SLOTS],
+}
+
+impl Scoreboard {
+    /// The objective with this name.
+    #[must_use]
+    pub fn objective(&self, name: &str) -> Option<&Objective> {
+        self.objectives.get(name)
+    }
+
+    /// Every objective, in no particular order.
+    pub fn objectives(&self) -> impl Iterator<Item = &Objective> {
+        self.objectives.values()
+    }
+
+    /// The objective shown in a display slot ([`LIST`], [`SIDEBAR`], [`BELOW_NAME`],
+    /// [`SIDEBAR_TEAM`]` + colour`), if any.
+    #[must_use]
+    pub fn displayed(&self, slot: u8) -> Option<&Objective> {
+        self.objectives
+            .get(self.display.get(usize::from(slot))?.as_deref()?)
+    }
+
+    /// The score of `owner` in `objective`.
+    #[must_use]
+    pub fn score(&self, owner: &str, objective: &str) -> Option<&Score> {
+        self.objectives.get(objective)?.scores.get(owner)
+    }
+
+    /// The sidebar as the vanilla client draws it for a player whose team has `team_color`
+    /// ([`crate::teams::Team::color`]; `None` without a team or colour): the objective of the
+    /// colour's slot, else of [`SIDEBAR`], with at most 15 lines in the order of the 26.x
+    /// client (value descending, then owner ascending ignoring case), owners starting with `#`
+    /// hidden. `None` when no objective is shown.
+    #[must_use]
+    pub fn sidebar(&self, team_color: Option<u8>) -> Option<(&Objective, Vec<(&str, &Score)>)> {
+        let team = team_color
+            .filter(|&c| c < 16)
+            .and_then(|c| self.displayed(SIDEBAR_TEAM + c));
+        let o = team.or_else(|| self.displayed(SIDEBAR))?;
+        let mut lines: Vec<(&str, &Score)> = o.scores().filter(|(k, _)| !k.starts_with('#')).collect();
+        lines.sort_by(|a, b| {
+            b.1.value
+                .cmp(&a.1.value)
+                .then_with(|| case_insensitive(a.0, b.0))
+        });
+        lines.truncate(15);
+        Some((o, lines))
+    }
+
+    /// Applies one scoreboard packet; `false` for a body that does not parse (nothing is
+    /// changed then) or one that names an unknown objective (vanilla ignores it).
+    pub(crate) fn apply(&mut self, p: &ScoreboardPacket) -> bool {
+        let mut r = Reader::new(&p.body);
+        match p.kind {
+            Kind::Objective => self.objective_packet(&mut r, p.layout),
+            Kind::Score => self.score_packet(&mut r, p.layout),
+            Kind::Reset => self.reset_packet(&mut r),
+            Kind::Display => self.display_packet(&mut r, p.layout),
+        }
+        .is_some()
+    }
+
+    fn objective_packet(&mut self, r: &mut Reader<'_>, layout: Layout) -> Option<()> {
+        let name: Box<str> = (&*r.read_string().ok()?).into();
+        let action = r.read_i8().ok()?;
+        // ADD / UPDATE: display name, render type (and the 26.x number format).
+        let info = if action == 0 || action == 2 {
+            Some(match layout {
+                Layout::V1_8 => {
+                    let display = r.read_string().ok()?.to_string();
+                    let hearts = &*r.read_string().ok()? == "hearts";
+                    (display, hearts, None)
+                }
+                Layout::V1_16 => {
+                    let display = crate::common::chat_to_plain(&r.read_string().ok()?);
+                    (display, r.read_varint().ok()? == 1, None)
+                }
+                Layout::V26 => {
+                    let display = text_nbt(r)?;
+                    let hearts = r.read_varint().ok()? == 1;
+                    (display, hearts, optional_format(r)?)
+                }
+            })
+        } else {
+            None
+        };
+        match action {
+            // addObjective: only when it does not exist yet.
+            0 => {
+                let (display_name, hearts, number_format) = info?;
+                self.objectives
+                    .entry(name.clone())
+                    .or_insert_with(|| Objective {
+                        display_name,
+                        hearts,
+                        number_format,
+                        ..Objective::new(name)
+                    });
+            }
+            // removeObjective: its scores go, and so do the display slots showing it.
+            1 => {
+                self.objectives.remove(&name)?;
+                for s in &mut self.display {
+                    if s.as_deref() == Some(&*name) {
+                        *s = None;
+                    }
+                }
+            }
+            2 => {
+                let (display_name, hearts, number_format) = info?;
+                let o = self.objectives.get_mut(&name)?;
+                o.display_name = display_name;
+                o.hearts = hearts;
+                o.number_format = number_format;
+            }
+            _ => return None,
+        }
+        Some(())
+    }
+
+    fn score_packet(&mut self, r: &mut Reader<'_>, layout: Layout) -> Option<()> {
+        let owner: Box<str> = (&*r.read_string().ok()?).into();
+        if layout == Layout::V26 {
+            let objective = r.read_string().ok()?;
+            let value = r.read_varint().ok()?;
+            let display_name = if r.read_bool().ok()? {
+                Some(text_nbt(r)?)
+            } else {
+                None
+            };
+            let number_format = optional_format(r)?;
+            let o = self.objectives.get_mut(&*objective)?;
+            o.scores.insert(
+                owner,
+                Score {
+                    value,
+                    display_name,
+                    number_format,
+                },
+            );
+            return Some(());
+        }
+        let action = r.read_varint().ok()?;
+        let objective = r.read_string().ok()?;
+        if action == 1 {
+            // REMOVE: from every objective when none is named.
+            self.reset(&owner, (!objective.is_empty()).then_some(&*objective));
+            return Some(());
+        }
+        let value = r.read_varint().ok()?;
+        let o = self.objectives.get_mut(&*objective)?;
+        o.scores
+            .entry(owner)
+            .and_modify(|s| s.value = value)
+            .or_insert(Score {
+                value,
+                display_name: None,
+                number_format: None,
+            });
+        Some(())
+    }
+
+    fn reset_packet(&mut self, r: &mut Reader<'_>) -> Option<()> {
+        let owner = r.read_string().ok()?;
+        let objective = if r.read_bool().ok()? {
+            Some(r.read_string().ok()?)
+        } else {
+            None
+        };
+        self.reset(&owner, objective.as_deref());
+        Some(())
+    }
+
+    /// `resetSinglePlayerScore` / `resetPlayerScore`: one objective, or every one with `None`.
+    fn reset(&mut self, owner: &str, objective: Option<&str>) {
+        match objective {
+            Some(name) => {
+                if let Some(o) = self.objectives.get_mut(name) {
+                    o.scores.remove(owner);
+                }
+            }
+            None => {
+                for o in self.objectives.values_mut() {
+                    o.scores.remove(owner);
+                }
+            }
+        }
+    }
+
+    fn display_packet(&mut self, r: &mut Reader<'_>, layout: Layout) -> Option<()> {
+        let slot = if layout == Layout::V26 {
+            r.read_varint().ok()?
+        } else {
+            i32::from(r.read_i8().ok()?)
+        };
+        let name = r.read_string().ok()?;
+        let slot = self.display.get_mut(usize::try_from(slot).ok()?)?;
+        // An unknown (or empty) name clears the slot.
+        *slot = self
+            .objectives
+            .contains_key(&*name)
+            .then(|| (&*name).into());
+        Some(())
+    }
+}
+
+/// Java's `String.CASE_INSENSITIVE_ORDER` (per character: upper case, then lower case).
+fn case_insensitive(a: &str, b: &str) -> std::cmp::Ordering {
+    let fold = |c: char| {
+        let u = c.to_uppercase().next().unwrap_or(c);
+        u.to_lowercase().next().unwrap_or(u)
+    };
+    a.chars().map(fold).cmp(b.chars().map(fold))
+}
+
+fn text_nbt(r: &mut Reader<'_>) -> Option<String> {
+    Some(ghast_protocol::chat::nbt_to_plain_text(
+        &AnonNbt::read(r).ok()?,
+    ))
+}
+
+/// A 26.x `Optional<NumberFormat>`: `Some(None)` when absent, `None` when it does not parse.
+fn optional_format(r: &mut Reader<'_>) -> Option<Option<NumberFormat>> {
+    if !r.read_bool().ok()? {
+        return Some(None);
+    }
+    Some(Some(match r.read_varint().ok()? {
+        0 => NumberFormat::Blank,
+        1 => {
+            AnonNbt::read(r).ok()?;
+            NumberFormat::Styled
+        }
+        2 => NumberFormat::Fixed(text_nbt(r)?),
+        _ => return None,
+    }))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytes::{BufMut, BytesMut};
+    use ghast_protocol::McWrite;
+
+    fn nbt_text(b: &mut BytesMut, s: &str) {
+        let tag = ghast_protocol::nbt::Tag::String(s.into());
+        b.put_slice(ghast_protocol::nbt::AnonNbt::from_tag(&tag).unwrap().as_bytes());
+    }
+
+    /// An objective packet (add / update with a display name, or remove).
+    fn objective(layout: Layout, name: &str, action: i8, display: &str, hearts: bool) -> ScoreboardPacket {
+        let mut b = BytesMut::new();
+        b.put_string(name).unwrap();
+        b.put_i8(action);
+        if action != 1 {
+            match layout {
+                Layout::V1_8 => {
+                    b.put_string(display).unwrap();
+                    b.put_string(if hearts { "hearts" } else { "integer" }).unwrap();
+                }
+                Layout::V1_16 => {
+                    b.put_string(&format!("{{\"text\":\"{display}\"}}")).unwrap();
+                    b.put_varint(i32::from(hearts));
+                }
+                Layout::V26 => {
+                    nbt_text(&mut b, display);
+                    b.put_varint(i32::from(hearts));
+                    b.put_bool(false);
+                }
+            }
+        }
+        ScoreboardPacket::new(b.freeze(), Kind::Objective, layout)
+    }
+
+    fn score(layout: Layout, owner: &str, objective: &str, value: i32) -> ScoreboardPacket {
+        let mut b = BytesMut::new();
+        b.put_string(owner).unwrap();
+        if layout == Layout::V26 {
+            b.put_string(objective).unwrap();
+            b.put_varint(value);
+            b.put_bool(false);
+            b.put_bool(false);
+        } else {
+            b.put_varint(0);
+            b.put_string(objective).unwrap();
+            b.put_varint(value);
+        }
+        ScoreboardPacket::new(b.freeze(), Kind::Score, layout)
+    }
+
+    /// Legacy `scoreboard_score` REMOVE or 26.x `reset_score`.
+    fn reset(layout: Layout, owner: &str, objective: Option<&str>) -> ScoreboardPacket {
+        let mut b = BytesMut::new();
+        b.put_string(owner).unwrap();
+        if layout == Layout::V26 {
+            b.put_bool(objective.is_some());
+            if let Some(o) = objective {
+                b.put_string(o).unwrap();
+            }
+            return ScoreboardPacket::new(b.freeze(), Kind::Reset, layout);
+        }
+        b.put_varint(1);
+        b.put_string(objective.unwrap_or("")).unwrap();
+        ScoreboardPacket::new(b.freeze(), Kind::Score, layout)
+    }
+
+    fn display(layout: Layout, slot: u8, name: &str) -> ScoreboardPacket {
+        let mut b = BytesMut::new();
+        if layout == Layout::V26 {
+            b.put_varint(i32::from(slot));
+        } else {
+            b.put_u8(slot);
+        }
+        b.put_string(name).unwrap();
+        ScoreboardPacket::new(b.freeze(), Kind::Display, layout)
+    }
+
+    /// Objectives, scores, display slots, resets and removal on every layout.
+    #[test]
+    fn scoreboard_follows_the_packets() {
+        for layout in [Layout::V1_8, Layout::V1_16, Layout::V26] {
+            let mut s = Scoreboard::default();
+            assert!(s.apply(&objective(layout, "kills", 0, "Kills", false)));
+            assert!(s.apply(&objective(layout, "hp", 0, "HP", true)));
+            // A second add keeps the first.
+            assert!(s.apply(&objective(layout, "kills", 0, "Other", true)));
+            let k = s.objective("kills").unwrap();
+            assert_eq!((k.display_name.as_str(), k.hearts), ("Kills", false), "{layout:?}");
+            assert!(s.objective("hp").unwrap().hearts);
+            for (owner, v) in [("bob", 3), ("Alice", 7), ("al", 3), ("#hidden", 99), ("zed", 1)] {
+                assert!(s.apply(&score(layout, owner, "kills", v)));
+                assert!(s.apply(&score(layout, owner, "hp", 20)));
+            }
+            // Unknown objective: ignored.
+            assert!(!s.apply(&score(layout, "bob", "nope", 1)));
+            assert!(s.apply(&score(layout, "zed", "kills", 2)));
+            assert_eq!(s.score("zed", "kills").unwrap().value, 2);
+            assert!(s.sidebar(None).is_none());
+            assert!(s.apply(&display(layout, SIDEBAR, "kills")));
+            assert!(s.apply(&display(layout, SIDEBAR_TEAM + 12, "hp")));
+            assert!(s.apply(&display(layout, BELOW_NAME, "missing")));
+            assert!(s.displayed(BELOW_NAME).is_none());
+            let (o, lines) = s.sidebar(None).unwrap();
+            assert_eq!(&*o.name, "kills");
+            let order: Vec<(&str, i32)> = lines.iter().map(|(n, s)| (*n, s.value)).collect();
+            assert_eq!(order, [("Alice", 7), ("al", 3), ("bob", 3), ("zed", 2)], "{layout:?}");
+            assert_eq!(&*s.sidebar(Some(12)).unwrap().0.name, "hp");
+            assert_eq!(&*s.sidebar(Some(4)).unwrap().0.name, "kills");
+            // Update, then resets: one objective, then every one.
+            assert!(s.apply(&objective(layout, "kills", 2, "Frags", false)));
+            assert_eq!(s.objective("kills").unwrap().display_name, "Frags");
+            assert!(s.apply(&reset(layout, "bob", Some("kills"))));
+            assert!(s.score("bob", "kills").is_none());
+            assert!(s.score("bob", "hp").is_some());
+            assert!(s.apply(&reset(layout, "al", None)));
+            assert!(s.score("al", "kills").is_none() && s.score("al", "hp").is_none());
+            // Removing an objective clears its slot; a malformed body changes nothing.
+            assert!(s.apply(&objective(layout, "hp", 1, "", false)));
+            assert!(s.objective("hp").is_none());
+            assert!(s.displayed(SIDEBAR_TEAM + 12).is_none());
+            assert_eq!(&*s.sidebar(Some(12)).unwrap().0.name, "kills");
+            let p = score(layout, "new", "kills", 5);
+            let cut = ScoreboardPacket::new(p.body.slice(..p.body.len() - 1), Kind::Score, layout);
+            assert!(!s.apply(&cut));
+            assert!(s.score("new", "kills").is_none());
+            // An empty name clears a slot.
+            assert!(s.apply(&display(layout, SIDEBAR, "")));
+            assert!(s.sidebar(None).is_none());
+        }
+    }
+
+    /// 26.x number formats and score display names.
+    #[test]
+    fn modern_number_formats() {
+        let mut s = Scoreboard::default();
+        let mut b = BytesMut::new();
+        b.put_string("o").unwrap();
+        b.put_i8(0);
+        nbt_text(&mut b, "O");
+        b.put_varint(0);
+        b.put_bool(true);
+        b.put_varint(2);
+        nbt_text(&mut b, "-");
+        assert!(s.apply(&ScoreboardPacket::new(b.freeze(), Kind::Objective, Layout::V26)));
+        assert_eq!(
+            s.objective("o").unwrap().number_format,
+            Some(NumberFormat::Fixed("-".into()))
+        );
+        let mut b = BytesMut::new();
+        b.put_string("p").unwrap();
+        b.put_string("o").unwrap();
+        b.put_varint(4);
+        b.put_bool(true);
+        nbt_text(&mut b, "Player");
+        b.put_bool(true);
+        b.put_varint(0);
+        assert!(s.apply(&ScoreboardPacket::new(b.freeze(), Kind::Score, Layout::V26)));
+        let sc = s.score("p", "o").unwrap();
+        assert_eq!(sc.display_name.as_deref(), Some("Player"));
+        assert_eq!(sc.number_format, Some(NumberFormat::Blank));
+        assert_eq!(sc.value, 4);
+    }
+}

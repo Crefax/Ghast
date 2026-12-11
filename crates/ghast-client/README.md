@@ -341,6 +341,12 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   in `pistons.jsonl.gz`).
 - **Chat** arrives as NBT components: system chat, player chat (rendered with the vanilla
   pattern of its chat type: `<name> message`, whispers, `/say`, `/me`) and disguised chat.
+  System messages keep their component: `ChatMessage::translation()` gives the `translate` key
+  and its arguments (language independent), `ChatMessage::plain_with(&table)` renders it as
+  the vanilla client does (`%s`, `%n$s`, `%%`, `fallback`). The language table is yours to
+  load (`ghast_client::lang::parse_language_json` on the client's `en_us.json`, or
+  `parse_lang` on a 1.8 – 1.12 `.lang` file; the same calls work on 1.8.9 – 1.16.5 JSON
+  chat): game assets are not shipped.
 - **Proven against the real 26.1 client** (oracle vectors, `cargo test`):
   `tests/golden/26.1/chat_signing.jsonl.gz` — `chat_session_update`, signed and unsigned
   `chat_message`, `chat_command` / `chat_command_signed` (which arguments are signed, the
@@ -348,14 +354,15 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   hash, the `hello` packet, the key packet both ways, AES/CFB8 both directions.
 - **Not yet on 26.x**: incoming signed messages are not verified (a message vanilla would
   reject as invalid still enters the last-seen list),
-  `WorldView::column` (the 26.1 column type differs). Not verifiable without a real account:
+  `WorldView::column` (the 26.1 column type differs; the typed reads `biome_at`, `biome_name`,
+  `block_entity_at` and `border` work). Not verifiable without a real account:
   the real services' responses (`player/certificates` format and key sizes as documented,
   `join` errors) — the lab uses a local stand-in that follows authlib's parsing.
 
 ## Packet filter
 
 The play-state filter is built per version from the core's needs plus the behaviour's
-`Interests` (re-read every tick). Everything else — tab list, teams, scoreboards, particles,
+`Interests` (re-read every tick). Everything else — tab list, teams, scoreboard, particles,
 sounds, entities, time, recipes, tags, commands — is dropped by the frame decoder before it is
 decoded (after inflating only the id when compressed).
 
@@ -364,7 +371,8 @@ game_state_change, open/close window, transaction, abilities, kick_disconnect, t
 (`ghast_world::v1_*::PACKET_IDS`: chunks, block changes, explosion, world border; 1.8
 map_chunk_bulk; 1.16 unload_chunk, update_view_position / distance), entity_velocity (1.8 knockback),
 set_compression (1.8 play), combat_event (1.16 immediate respawn), experience (the anvil's
-level check), the tab-completion answer (it only follows a request). `Interests::CHAT` adds chat;
+level check), the tab-completion answer (it only follows a request). `Interests::SCOREBOARD`
+adds the objective, score, display slot (and 26.x `reset_score`) packets. `Interests::CHAT` adds chat;
 `Interests::HUD` adds the boss bar, title (26.x: the title, subtitle, times, clear and action
 bar packets), tab list header / footer and the chat that carries action bar messages. Villager offers (1.8 / 1.12 `custom_payload`, of
 which only `MC|TrList` is decoded — the channel name is checked first; 1.16.5 `trade_list`) pass
@@ -609,6 +617,15 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
   armor for horses, carpets for llamas and trader llamas. Unknown entity or missing data: no
   rules (as before). `TickContext::set_mount_rules` still replaces them.
 - `ctx.world()` (`WorldView`): loaded columns and raw block states; `None` = not loaded.
+  Typed reads on every version: `border()` (centre, interpolated size, warnings),
+  `biome_at(x, y, z)` and `biome_name(id)` (26.x registry ids after the client's zoom,
+  1.8.9 / 1.12.2 column biomes; 1.16.5 names only, its seeded zoom is not implemented),
+  `block_entity_at(x, y, z)`, `block_light` / `sky_light` (1.8.9 / 1.12.2). Biomes, block
+  entities and light are kept only when `Client::world_config` asks for them.
+- `ctx.scoreboard()` (`Interests::SCOREBOARD`, every version): objectives, scores and display
+  slots; `sidebar(team_color)` gives the sidebar as the client draws it (value descending,
+  then name ignoring case; `#` names hidden; 15 lines). Teams: `ctx.teams()`
+  (`Interests::TEAMS`).
 
 ## What the physics is fed
 
@@ -1367,7 +1384,8 @@ All read-only and free unless used:
 - `Client::world_config(WorldConfig::default().with_light(true)…)`: what the world keeps
   besides block states (light, biomes, block entities; default: nothing extra).
 - `ctx.world().column(cx, cz)` / `view.world().column(..)`: the stored `ghast::world::Column`
-  (sections, light, biomes) for bulk reads, instead of one `raw_block` call per block.
+  (sections, light, biomes) for bulk reads, instead of one `raw_block` call per block
+  (1.8.9 – 1.16.5; on 26.x use the typed reads `biome_at`, `block_entity_at`, `border`).
 - `ctx.swings()`: arm swings written so far (behaviour, actions and held buttons).
 - `Behavior::after_tick(&TickView)`: called after every movement step (also while on hold or
   after the behaviour finished) with the sent pose, world, entities, inventory and events.

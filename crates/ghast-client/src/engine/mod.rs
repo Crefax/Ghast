@@ -206,6 +206,8 @@ pub(crate) struct Core {
     last_hurt: Option<u64>,
     /// The scoreboard teams (with [`Interests::TEAMS`]).
     teams: Option<Box<crate::teams::Teams>>,
+    /// The scoreboard's objectives and scores (with [`Interests::SCOREBOARD`]).
+    scoreboard: Option<Box<crate::scoreboard::Scoreboard>>,
     /// The HUD (with [`Interests::HUD`]).
     hud: Option<Box<crate::hud::Hud>>,
     /// Chat messages are reported ([`Interests::CHAT`]; read only while the HUD is on, which
@@ -408,6 +410,7 @@ impl Core {
             spawn_point: None,
             last_hurt: None,
             teams: None,
+            scoreboard: None,
             hud: None,
             chat_events: true,
             tabs: crate::hud::TabCompleter::default(),
@@ -628,6 +631,14 @@ impl<S: Sim> Engine<S> {
     pub(crate) fn track_teams(&mut self, on: bool) {
         if on != self.core.teams.is_some() {
             self.core.teams = on.then(Box::default);
+        }
+    }
+
+    /// Keeps the scoreboard's objectives and scores from now on ([`Interests::SCOREBOARD`];
+    /// off frees them).
+    pub(crate) fn track_scoreboard(&mut self, on: bool) {
+        if on != self.core.scoreboard.is_some() {
+            self.core.scoreboard = on.then(Box::default);
         }
     }
 

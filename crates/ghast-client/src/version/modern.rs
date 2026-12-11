@@ -21,6 +21,9 @@ use crate::common::{
     Outbound, Pose, Teleport, Vec3,
 };
 use crate::interest::Interests;
+
+/// The scoreboard packets' layout (every 26.x version).
+const SCORE: crate::scoreboard::Layout = crate::scoreboard::Layout::V26;
 use crate::version::{ClientVersion, GameVersion, teleport_target, truncate_utf16};
 
 use play::clientbound as cb;
@@ -872,6 +875,12 @@ impl ClientVersion for Marker {
         if interests.contains(Interests::TEAMS) {
             f.insert(cb::id::TEAMS);
         }
+        if interests.contains(Interests::SCOREBOARD) {
+            f.insert(cb::id::SCOREBOARD_OBJECTIVE);
+            f.insert(cb::id::SCOREBOARD_SCORE);
+            f.insert(cb::id::RESET_SCORE);
+            f.insert(cb::id::SCOREBOARD_DISPLAY_OBJECTIVE);
+        }
         if interests.contains(Interests::CHAT) {
             f.insert(cb::id::SYSTEM_CHAT);
             f.insert(cb::id::PROFILELESS_CHAT);
@@ -939,8 +948,8 @@ impl ClientVersion for Marker {
             }
             cb::id::SYSTEM_CHAT => {
                 let p: cb::SystemChat = raw.decode_as()?;
-                Inbound::Chat(ChatMessage::from_text(
-                    plain(&p.content),
+                Inbound::Chat(ChatMessage::from_component(
+                    &p.content,
                     if p.is_action_bar {
                         ChatPosition::ActionBar
                     } else {
@@ -1320,6 +1329,18 @@ impl ClientVersion for Marker {
                 raw.body.clone(),
                 super::TEAMS_LAYOUT,
             )),
+            cb::id::SCOREBOARD_OBJECTIVE => {
+                crate::scoreboard::inbound(raw, crate::scoreboard::Kind::Objective, SCORE)
+            }
+            cb::id::SCOREBOARD_SCORE => {
+                crate::scoreboard::inbound(raw, crate::scoreboard::Kind::Score, SCORE)
+            }
+            cb::id::RESET_SCORE => {
+                crate::scoreboard::inbound(raw, crate::scoreboard::Kind::Reset, SCORE)
+            }
+            cb::id::SCOREBOARD_DISPLAY_OBJECTIVE => {
+                crate::scoreboard::inbound(raw, crate::scoreboard::Kind::Display, SCORE)
+            }
             // 26.4 add_entity_motion: an impulse on the entity's motion.
             id if Some(id) == super::delta::ADD_ENTITY_MOTION => {
                 let (entity_id, impulse) = super::delta::decode_add_motion(raw)?;

@@ -290,6 +290,7 @@ impl TickContext<'_> {
         effects,
         spawn_position,
         teams,
+        scoreboard,
         hud,
         last_hurt_tick,
         world_time

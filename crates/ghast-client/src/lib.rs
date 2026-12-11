@@ -113,6 +113,12 @@ pub mod rotation;
 pub mod sign;
 mod sim;
 pub mod swarm;
+pub mod scoreboard;
+/// Language tables for [`ChatMessage::plain_with`] (from `ghast-protocol`; the game's language
+/// files are not shipped, load your own).
+pub mod lang {
+    pub use ghast_protocol::chat::{Translate, Translation, parse_lang, parse_language_json};
+}
 pub mod teams;
 #[cfg_attr(
     not(any(

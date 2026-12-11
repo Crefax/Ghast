@@ -332,6 +332,9 @@ impl<S: Sim> Engine<S> {
                 if let Some(t) = &mut c.teams {
                     **t = crate::teams::Teams::default();
                 }
+                if let Some(s) = &mut c.scoreboard {
+                    **s = crate::scoreboard::Scoreboard::default();
+                }
                 c.pending.joined = true;
                 // The level's loading screen replaces any dialog.
                 c.dialog = None;
@@ -554,6 +557,13 @@ impl<S: Sim> Engine<S> {
                     && !t.apply(&p)
                 {
                     log::debug!("[{}] t{} team packet not applied", c.opts.name, c.tick);
+                }
+            }
+            Inbound::Scoreboard(p) => {
+                if let Some(s) = &mut c.scoreboard
+                    && !s.apply(&p)
+                {
+                    log::debug!("[{}] t{} scoreboard packet not applied", c.opts.name, c.tick);
                 }
             }
             Inbound::Damage(h) => {

@@ -1037,3 +1037,243 @@ fn legacy_command_feedback_reaches_chat() {
         }
     }
 }
+
+/// A scoreboard packet to build.
+#[derive(Debug, Clone, Copy)]
+enum S {
+    /// Add (0), remove (1) or update (2) an objective with a display name and hearts.
+    Objective(&'static str, i8, &'static str, bool),
+    /// owner, objective, value.
+    Score(&'static str, &'static str, i32),
+    /// owner, objective (`None`: every one): legacy score REMOVE, 26.x `reset_score`.
+    Reset(&'static str, Option<&'static str>),
+    /// slot, objective.
+    Display(u8, &'static str),
+}
+
+/// 1.8 / 1.12.2 / 1.16.5 bodies (the score and display packets share 1.8's layout).
+macro_rules! legacy_score_packet {
+    ($v:ident, $s:expr, $display:expr, $kind:expr) => {{
+        use ghast_protocol::$v::play::clientbound as cb;
+        match *$s {
+            S::Objective(n, action, d, hearts) => raw(&cb::ScoreboardObjective {
+                name: ByteString::from(n),
+                action,
+                display_text: (action != 1).then(|| $display(d)),
+                r#type: (action != 1).then(|| $kind(hearts)),
+            }),
+            S::Score(owner, o, value) => raw(&cb::ScoreboardScore {
+                item_name: ByteString::from(owner),
+                action: 0,
+                score_name: ByteString::from(o),
+                value: Some(value),
+            }),
+            S::Reset(owner, o) => raw(&cb::ScoreboardScore {
+                item_name: ByteString::from(owner),
+                action: 1,
+                score_name: ByteString::from(o.unwrap_or("")),
+                value: None,
+            }),
+            S::Display(slot, n) => raw(&cb::ScoreboardDisplayObjective {
+                position: slot as i8,
+                name: ByteString::from(n),
+            }),
+        }
+    }};
+}
+
+macro_rules! modern_score_packet {
+    ($v:ident, $s:expr) => {{
+        use ghast_protocol::$v::play::clientbound as cb;
+        match *$s {
+            S::Objective(n, action, d, hearts) => raw(&cb::ScoreboardObjective {
+                name: ByteString::from(n),
+                action,
+                display_text: (action != 1).then(|| nbt(d)),
+                r#type: (action != 1).then_some(i32::from(hearts)),
+                number_format: (action != 1).then_some(None),
+                styling: (action != 1).then_some(None),
+            }),
+            S::Score(owner, o, value) => raw(&cb::ScoreboardScore {
+                item_name: ByteString::from(owner),
+                score_name: ByteString::from(o),
+                value,
+                display_name: None,
+                number_format: None,
+                styling: None,
+            }),
+            S::Reset(owner, o) => raw(&cb::ResetScore {
+                entity_name: ByteString::from(owner),
+                objective_name: o.map(ByteString::from),
+            }),
+            S::Display(slot, n) => raw(&cb::ScoreboardDisplayObjective {
+                position: i32::from(slot),
+                name: ByteString::from(n),
+            }),
+        }
+    }};
+}
+
+fn score_packet(v: GameVersion, s: &S) -> RawPacket {
+    let s8 = |d: &str| ByteString::from(d);
+    let kind8 = |h: bool| ByteString::from(if h { "hearts" } else { "integer" });
+    match v {
+        GameVersion::V1_8_9 => legacy_score_packet!(v1_8, s, s8, kind8),
+        GameVersion::V1_12_2 => legacy_score_packet!(v1_12_2, s, s8, kind8),
+        GameVersion::V1_16_5 => legacy_score_packet!(v1_16_5, s, json, i32::from),
+        GameVersion::V26_1 => modern_score_packet!(v26_1, s),
+        #[cfg(feature = "v26_3")]
+        GameVersion::V26_3 => modern_score_packet!(v26_3, s),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => modern_score_packet!(v26_4, s),
+        _ => modern_score_packet!(v26_2, s),
+    }
+    .unwrap()
+}
+
+/// The scoreboard (`Interests::SCOREBOARD`) from real packet bodies on every version: the
+/// filter, the decoders, the engine's store, the sidebar order, resets, removal and a join.
+#[test]
+fn scoreboard_on_every_version() {
+    use crate::scoreboard::{SIDEBAR, SIDEBAR_TEAM};
+    for &v in VERSIONS {
+        let script = [
+            S::Objective("kills", 0, "Kills", false),
+            S::Objective("hp", 0, "HP", true),
+            S::Score("Alice", "kills", 5),
+            S::Score("Bob", "kills", 7),
+            S::Score("#fake", "kills", 9),
+            S::Score("Bob", "hp", 20),
+            S::Display(SIDEBAR, "kills"),
+            S::Display(SIDEBAR_TEAM + 4, "hp"),
+        ];
+        let mut e = engine(v);
+        join(&mut e);
+        e.note_inbound(Instant::now());
+        for s in &script {
+            let raw = score_packet(v, s);
+            assert!(!passes(v, &raw, Interests::NONE), "{v:?} {s:?}");
+            assert!(passes(v, &raw, Interests::SCOREBOARD), "{v:?} {s:?}");
+            // without the store a decoded packet is ignored
+            feed_raw(&mut e, &raw);
+        }
+        assert!(e.core.scoreboard.is_none());
+        e.track_scoreboard(true);
+        for s in &script {
+            feed_raw(&mut e, &score_packet(v, s));
+        }
+        let read = |e: &mut Engine<Box<dyn Sim>>, color: Option<u8>| {
+            let mut out = None;
+            e.note_inbound(Instant::now());
+            e.tick(
+                &mut Script(|ctx: &mut TickContext<'_>| {
+                    out = ctx.scoreboard().map(|b| {
+                        b.sidebar(color).map(|(o, lines)| {
+                            let lines: Vec<(String, i32)> =
+                                lines.iter().map(|(n, s)| ((*n).to_owned(), s.value)).collect();
+                            (o.display_name.clone(), o.hearts, lines)
+                        })
+                    });
+                }),
+                Instant::now(),
+            );
+            out.expect("tracked")
+        };
+        let (name, hearts, lines) = read(&mut e, None).expect("shown");
+        assert_eq!((name.as_str(), hearts), ("Kills", false), "{v:?}");
+        assert_eq!(lines, [(t("Bob"), 7), (t("Alice"), 5)], "{v:?}");
+        let (name, hearts, _) = read(&mut e, Some(4)).unwrap();
+        assert_eq!((name.as_str(), hearts), ("HP", true), "{v:?}");
+        // A reset of one objective, then of every one; then the objective goes.
+        feed_raw(&mut e, &score_packet(v, &S::Reset("Bob", Some("kills"))));
+        let b = e.core.scoreboard.as_deref().unwrap();
+        assert!(b.score("Bob", "kills").is_none() && b.score("Bob", "hp").is_some());
+        feed_raw(&mut e, &score_packet(v, &S::Reset("Bob", None)));
+        assert!(e.core.scoreboard.as_deref().unwrap().score("Bob", "hp").is_none());
+        feed_raw(&mut e, &score_packet(v, &S::Objective("hp", 1, "", false)));
+        assert_eq!(read(&mut e, Some(4)).unwrap().0, "Kills", "{v:?}");
+        // A new level has an empty scoreboard.
+        join(&mut e);
+        assert!(read(&mut e, None).is_none(), "{v:?}");
+        e.track_scoreboard(false);
+        assert!(e.core.scoreboard.is_none());
+    }
+}
+
+/// A system message made of one `translate` component, on every version: `plain` writes the
+/// key and arguments, `plain_with` renders a caller's table, `translation` gives key and args.
+#[test]
+fn system_messages_translate_through_a_table() {
+    use ghast_protocol::nbt::{Compound, List, tag};
+    let json = r#"{"translate":"commands.list.players","with":["2","20",{"text":"A, B"}],"extra":["."]}"#;
+    let s = |v: &str| Tag::String(v.into());
+    let component = AnonNbt::from_tag(&Tag::Compound(Compound(vec![
+        ("translate".into(), s("commands.list.players")),
+        (
+            "with".into(),
+            Tag::List(List {
+                elem_type: tag::STRING,
+                items: vec![s("2"), s("20"), s("A, B")],
+            }),
+        ),
+        (
+            "extra".into(),
+            Tag::List(List {
+                elem_type: tag::STRING,
+                items: vec![s(".")],
+            }),
+        ),
+    ])))
+    .unwrap();
+    let table: std::collections::HashMap<&str, &str> = [(
+        "commands.list.players",
+        "There are %s of a max of %s players online: %s",
+    )]
+    .into_iter()
+    .collect();
+    for &v in VERSIONS {
+        let raw = match v {
+            GameVersion::V1_8_9 => raw(&ghast_protocol::v1_8::play::clientbound::Chat {
+                message: ByteString::from(json),
+                position: 1,
+            }),
+            GameVersion::V1_12_2 => raw(&ghast_protocol::v1_12_2::play::clientbound::Chat {
+                message: ByteString::from(json),
+                position: 1,
+            }),
+            GameVersion::V1_16_5 => raw(&ghast_protocol::v1_16_5::play::clientbound::Chat {
+                message: ByteString::from(json),
+                position: 1,
+                sender: uuid::Uuid::nil(),
+            }),
+            _ => packet(v, &W::ChatSystem("x")).map(|r| {
+                // The same packet with the translate component as its content.
+                let mut b = bytes::BytesMut::new();
+                b.extend_from_slice(component.as_bytes());
+                b.extend_from_slice(&[0]);
+                RawPacket::new(r.id, b.freeze())
+            }),
+        }
+        .unwrap();
+        let mut e = engine(v);
+        join(&mut e);
+        feed_raw(&mut e, &raw);
+        let mut msgs = Vec::new();
+        e.note_inbound(Instant::now());
+        e.tick(
+            &mut Script(|ctx: &mut TickContext<'_>| msgs = ctx.events().chat.clone()),
+            Instant::now(),
+        );
+        assert_eq!(msgs.len(), 1, "{v:?}");
+        let m = &msgs[0];
+        assert_eq!(m.plain(), "commands.list.players 2 20 A, B.", "{v:?}");
+        assert_eq!(
+            m.plain_with(&table),
+            "There are 2 of a max of 20 players online: A, B.",
+            "{v:?}"
+        );
+        let t = m.translation().expect("a translate component");
+        assert_eq!(t.key, "commands.list.players", "{v:?}");
+        assert_eq!(t.args, ["2", "20", "A, B"], "{v:?}");
+    }
+}

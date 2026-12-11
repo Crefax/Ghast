@@ -178,7 +178,7 @@ pub trait WorldView {
     /// `minecraft:worldgen/biome` registry id (before 26.4 after vanilla's seeded zoom, from
     /// 26.4 on the block's own entry), 1.8.9 / 1.12.2 the column's per-(x, z) biome id.
     /// Name it with [`WorldView::biome_name`]. `None` when the column is not loaded, biomes
-    /// are not kept ([`crate::Client::world_config`]; on by default), and always on 1.16.5,
+    /// are not kept (turn them on with [`crate::Client::world_config`]), and always on 1.16.5,
     /// whose seeded zoom is not implemented ([`WorldView::column`] gives its raw 4×4×4 cells).
     fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         let _ = (x, y, z);
@@ -196,7 +196,7 @@ pub trait WorldView {
 
     /// The block entity at a block position as the server sent it (raw NBT; 1.8.9 sign lines).
     /// `None` when there is none, the column is not loaded, or block entities are not kept
-    /// ([`crate::Client::world_config`]; off by default).
+    /// (turn them on with [`crate::Client::world_config`]).
     fn block_entity_at(&self, x: i32, y: i32, z: i32) -> Option<&ghast_world::BlockEntity> {
         let _ = (x, y, z);
         None
@@ -204,7 +204,7 @@ pub trait WorldView {
 
     /// The block light (0–15) the server sent for a block position, never recomputed after
     /// block changes. Only 1.8.9 and 1.12.2 keep light, and only when configured
-    /// ([`crate::Client::world_config`]; off by default); `None` otherwise.
+    /// ([`crate::Client::world_config`]); `None` otherwise.
     fn block_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
         let _ = (x, y, z);
         None

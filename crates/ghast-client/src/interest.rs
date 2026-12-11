@@ -76,6 +76,10 @@ impl Interests {
     /// Off by default; a bot without it pays nothing for it. Every version (1.8.9, 1.12.2,
     /// 1.16.5, 26.x). See the crate README for what is not simulated.
     pub const ENTITY_PHYSICS: Interests = Interests(1 << 11);
+    /// The scoreboard's objectives, scores and display slots ([`crate::TickContext::scoreboard`]:
+    /// the sidebar as vanilla draws it, any score) on every version. Off by default: without
+    /// it the packets are dropped before decoding.
+    pub const SCOREBOARD: Interests = Interests(1 << 14);
 
     /// Whether every group in `other` is in `self`.
     #[must_use]

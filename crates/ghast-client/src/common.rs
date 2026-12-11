@@ -132,6 +132,9 @@ pub struct ChatMessage {
     pub sender: Option<Uuid>,
     /// 1.20.3+: the text already rendered from the NBT component (`json` is empty then).
     pub(crate) rendered: Option<String>,
+    /// 26.x system messages: the NBT component (a private copy), for
+    /// [`ChatMessage::plain_with`] and [`ChatMessage::translation`].
+    pub(crate) component: Option<ghast_protocol::nbt::AnonNbt>,
 }
 
 impl ChatMessage {
@@ -143,6 +146,7 @@ impl ChatMessage {
             position,
             sender,
             rendered: None,
+            component: None,
         }
     }
 
@@ -154,6 +158,79 @@ impl ChatMessage {
             position,
             sender,
             rendered: Some(text),
+            component: None,
+        }
+    }
+
+    /// A 26.x message from its NBT component: rendered now, the component kept (copied out
+    /// of the receive buffer).
+    pub(crate) fn from_component(
+        nbt: &ghast_protocol::nbt::AnonNbt,
+        position: ChatPosition,
+        sender: Option<Uuid>,
+    ) -> Self {
+        let own = ghast_protocol::nbt::AnonNbt::from_bytes(bytes::Bytes::copy_from_slice(
+            nbt.as_bytes(),
+        ))
+        .ok();
+        ChatMessage {
+            component: own,
+            ..Self::from_text(
+                ghast_protocol::chat::nbt_to_plain_text(nbt),
+                position,
+                sender,
+            )
+        }
+    }
+
+    /// The message as plain text without `§` codes, with `translate` components rendered
+    /// through a language table as the vanilla client shows them (`%s` / `%n$s` arguments,
+    /// `fallback`, the key when the table lacks it); [`ChatMessage::plain`] instead writes
+    /// each key followed by its arguments. 26.x player chat is already rendered through the
+    /// server's chat types and is returned as [`ChatMessage::plain`] gives it.
+    ///
+    /// The game's language file is a game asset that ghast does not ship: load your own (the
+    /// client's `en_us.json`, or a 1.8 – 1.12 `.lang` file), e.g.
+    ///
+    /// ```no_run
+    /// # fn f(msg: &ghast_client::ChatMessage) -> std::io::Result<()> {
+    /// let json = std::fs::read_to_string("en_us.json")?;
+    /// let lang = ghast_client::lang::parse_language_json(&json)?;
+    /// println!("{}", msg.plain_with(&lang));
+    /// # Ok(()) }
+    /// ```
+    #[must_use]
+    pub fn plain_with(&self, tr: &(impl crate::lang::Translate + ?Sized)) -> String {
+        let text = match (&self.component, &self.rendered) {
+            (Some(c), _) => ghast_protocol::chat::nbt_to_plain_text_with(c, tr),
+            (None, Some(t)) => t.clone(),
+            (None, None) => ghast_protocol::chat::to_plain_text_with(&self.json, tr),
+        };
+        ghast_protocol::chat::strip_formatting(&text)
+    }
+
+    /// The message's translation key and its arguments as plain text, when the whole message
+    /// is one `translate` component (most command feedback and server messages): language
+    /// independent, no table needed. An argument that is itself a translation shows its key
+    /// (render it with [`ChatMessage::plain_with`]).
+    ///
+    /// ```
+    /// # fn f(msg: &ghast_client::ChatMessage) {
+    /// if let Some(t) = msg.translation()
+    ///     && t.key == "commands.list.players"
+    /// {
+    ///     let online = &t.args[2];
+    ///     # let _ = online;
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn translation(&self) -> Option<ghast_protocol::chat::Translation> {
+        let none = std::collections::HashMap::<String, String>::new();
+        match (&self.component, &self.rendered) {
+            (Some(c), _) => ghast_protocol::chat::nbt_translation(c, &none),
+            (None, Some(_)) => None,
+            (None, None) => ghast_protocol::chat::json_translation(&self.json, &none),
         }
     }
 
@@ -845,6 +922,10 @@ pub enum Inbound {
     /// A scoreboard team packet (decoded with [`crate::Interests::TEAMS`]; parsed by the engine
     /// into [`crate::teams::Teams`]).
     Teams(crate::teams::TeamsPacket),
+    /// A scoreboard objective, score or display slot packet (decoded with
+    /// [`crate::Interests::SCOREBOARD`]; parsed by the engine into
+    /// [`crate::scoreboard::Scoreboard`]).
+    Scoreboard(crate::scoreboard::ScoreboardPacket),
     /// A status effect ended.
     EffectRemoved {
         /// The entity.

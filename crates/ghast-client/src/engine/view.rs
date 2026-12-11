@@ -79,6 +79,15 @@ macro_rules! shared_getters {
             self.core.teams.as_deref()
         }
     };
+    (@ scoreboard) => {
+        /// The scoreboard's objectives, scores and display slots (only with
+        /// [`Interests::SCOREBOARD`]; `None` without it). The sidebar:
+        /// [`crate::scoreboard::Scoreboard::sidebar`].
+        #[must_use]
+        pub fn scoreboard(&self) -> Option<&crate::scoreboard::Scoreboard> {
+            self.core.scoreboard.as_deref()
+        }
+    };
     (@ hud) => {
         /// What the HUD shows now: boss bars, title, subtitle, action bar, the tab list's header
         /// and footer (only with [`Interests::HUD`]; `None` without it). See [`crate::hud`].
@@ -245,6 +254,7 @@ impl TickView<'_> {
         effects,
         spawn_position,
         teams,
+        scoreboard,
         hud,
         last_hurt_tick,
         world_time,
