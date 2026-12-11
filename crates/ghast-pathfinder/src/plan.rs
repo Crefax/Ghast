@@ -1012,6 +1012,24 @@ impl SearchState {
     }
 }
 
+/// Whether the planner, with `cfg`, still makes the move from step `a` into step `b` (same
+/// target block and kind) in `world` as it is now.
+pub(crate) fn move_holds<S: BlockSource + ?Sized>(
+    cfg: &Config,
+    version: Version,
+    world: &S,
+    a: &Step,
+    b: &Step,
+) -> bool {
+    let mut g = Grid::new(world, version);
+    let Ok(from) = start_spot(&mut g, a.pos) else {
+        return false;
+    };
+    let mut out = Vec::with_capacity(32);
+    successors(&mut g, cfg, version, Costs::of(version), a.pos, &from, &mut out);
+    out.iter().any(|e| e.to == b.pos && e.kind == b.kind)
+}
+
 fn start_spot<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
     p: [i32; 3],

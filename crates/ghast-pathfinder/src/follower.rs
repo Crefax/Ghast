@@ -7,10 +7,12 @@ use ghast_client::{BlockPos, Buttons, Controls, Face, TickContext};
 use ghast_physics::Keys;
 
 use crate::Version;
+use crate::class::{Table, table};
 use crate::control::{Controller, ControllerConfig, Progress};
 use crate::goal::Goal;
+use crate::moves::MoveKind;
 use crate::physics::Observation;
-use crate::plan::{Budget, Path, Pathfinder, PlanError, Search};
+use crate::plan::{Budget, Path, Pathfinder, PlanError, Search, move_holds};
 use crate::sim::{SimOutcome, Simulation};
 use crate::world::BlockSource;
 
@@ -390,6 +392,11 @@ pub struct Follower {
     goal_loaded: Option<bool>,
     /// The last tick set the aim.
     aimed: bool,
+    /// Class indices of the floor, feet and head blocks of each step of the path being
+    /// followed, as last seen (three per step; [`NO_BLOCK`] when unloaded).
+    watch: Vec<u16>,
+    /// Replans because a block on the path changed, for the current goal.
+    world_replans: u32,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -433,6 +440,36 @@ fn new_sim<I: Io + ?Sized>(ctx: &I, path: &Path, cfg: &ControllerConfig) -> Simu
     Simulation::new(path, cfg)
 }
 
+/// Steps ahead of the player whose blocks the follower watches for changes.
+const WATCH_STEPS: usize = 12;
+/// Replans after a block on the path changed, per goal; beyond them the follower stops
+/// watching (a block that keeps changing) and relies on noticing it is stuck.
+const MAX_WORLD_REPLANS: u32 = 32;
+/// [`Follower::watch`] entry of an unloaded block.
+const NO_BLOCK: u16 = u16::MAX;
+
+/// The floor, feet and head blocks of a step.
+fn watched(s: &crate::Step) -> [[i32; 3]; 3] {
+    let [x, y, z] = s.pos;
+    [[x, y - 1, z], [x, y, z], [x, y + 1, z]]
+}
+
+/// The class index of the block at `p` ([`NO_BLOCK`] when unloaded).
+fn index_at<W: BlockSource + ?Sized>(t: &Table, w: &W, p: [i32; 3]) -> u16 {
+    w.raw_block(p[0], p[1], p[2])
+        .map_or(NO_BLOCK, |raw| t.index(raw))
+}
+
+/// [`Follower::watch`] for the path of `c` in `w`.
+fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u16> {
+    let t = table(c.path().version);
+    c.path()
+        .steps
+        .iter()
+        .flat_map(|s| watched(s).map(|p| index_at(t, w, p)))
+        .collect()
+}
+
 /// Plans per goal and replan: the first one and two repairs after failed simulations.
 const VERIFY_ATTEMPTS: u32 = 3;
 
@@ -467,6 +504,8 @@ impl Follower {
             plan_ticks: 0,
             goal_loaded: None,
             aimed: false,
+            watch: Vec::new(),
+            world_replans: 0,
         }
     }
 
@@ -480,6 +519,7 @@ impl Follower {
         self.banned.clear();
         self.partial_best = f64::INFINITY;
         self.unreachable = false;
+        self.world_replans = 0;
     }
 
     /// Drops the goal and releases the keys and buttons (in this tick).
@@ -696,6 +736,71 @@ impl Follower {
         }
     }
 
+    /// Whether a block of the next [`WATCH_STEPS`] steps changed since the path was planned
+    /// so that the planner no longer makes a move into or out of its step (a wall filled into
+    /// the way, a gate shut, a floor dug away). Reads three blocks per watched step; the moves
+    /// are checked again only when one of them changed. Moves the follower changes blocks for
+    /// itself (digs, places, doors) are left to the controller.
+    fn path_broken<I: Io + ?Sized>(&mut self, ctx: &I) -> bool {
+        let Some(ctrl) = &self.ctrl else {
+            return false;
+        };
+        let steps = &ctrl.path().steps;
+        if self.world_replans >= MAX_WORLD_REPLANS || self.watch.len() != steps.len() * 3 {
+            return false;
+        }
+        let version = ctrl.path().version;
+        let t = table(version);
+        let world = world_of(ctx);
+        let (first, last) = (
+            ctrl.reached(),
+            (ctrl.reached() + 1 + WATCH_STEPS).min(steps.len()),
+        );
+        let mut changed = [usize::MAX; 4];
+        let mut n = 0;
+        for k in first..last {
+            let mut moved = false;
+            for (i, p) in watched(&steps[k]).into_iter().enumerate() {
+                let now = index_at(t, &world, p);
+                if now != self.watch[3 * k + i] {
+                    self.watch[3 * k + i] = now;
+                    moved = true;
+                }
+            }
+            if moved && n < changed.len() {
+                changed[n] = k;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return false;
+        }
+        #[allow(unused_mut)]
+        let mut cfg = self.pf.config().clone();
+        #[cfg(ghast_modern)]
+        if let Some(p) = ctx.modern_player() {
+            cfg.limits = crate::plan::Limits::of(p);
+        }
+        let holds = |b: usize| {
+            let Some(s) = steps.get(b) else {
+                return true;
+            };
+            b <= first
+                || !s.dig.is_empty()
+                || s.place.is_some()
+                || matches!(
+                    s.kind,
+                    MoveKind::Door { .. } | MoveKind::DigDown | MoveKind::Pillar
+                )
+                || move_holds(&cfg, version, &world, &steps[b - 1], s)
+        };
+        let broken = changed[..n].iter().any(|&k| !holds(k) || !holds(k + 1));
+        if broken {
+            log::debug!("pathfinder: a block on the path ahead changed, replanning");
+        }
+        broken
+    }
+
     fn ready(&mut self, path: Path, exhausted: bool) -> Controller {
         // An exhausted search knows every block reachable through the loaded terrain: if the
         // goal lies in loaded terrain too, its partial path is as close as one gets.
@@ -746,7 +851,10 @@ impl Follower {
                 self.start_plan(ctx, version);
             }
             match self.work(ctx) {
-                Ok(Some(c)) => self.ctrl = Some(c),
+                Ok(Some(c)) => {
+                    self.watch = snapshot(&c, &world_of(ctx));
+                    self.ctrl = Some(c);
+                }
                 Ok(None) => {
                     // Still planning: stand still; the movement packet goes out as usual.
                     self.release(ctx);
@@ -756,6 +864,13 @@ impl Follower {
             }
         }
         let obs = ctx.observation();
+        if obs.on_ground && self.path_broken(ctx) {
+            // A block on the way ahead changed: plan again from here before running into it.
+            self.world_replans += 1;
+            self.ctrl = None;
+            self.release(ctx);
+            return self.status;
+        }
         let ctrl = self.ctrl.as_mut().expect("planned above");
         #[cfg(ghast_modern)]
         if let Some(p) = ctx.modern_player() {
@@ -1465,6 +1580,132 @@ pub(crate) mod tests {
                 assert_eq!(d.status, FollowStatus::Arrived, "26.1 wall {wall} {goal:?}: {d:?}");
             }
         }
+    }
+
+    /// Drives `follower` to `goal` from `feet`; at tick `at` the blocks of `change` are set
+    /// (raw states, as a server's block updates would). Returns the status, the plans and
+    /// the smallest distance from the player's centre to `near` after the change.
+    fn drive_changing<P: Physics, W: BlockSource>(
+        world: &W,
+        feet: [f64; 3],
+        goal: Goal,
+        at: u32,
+        change: &[([i32; 3], u32)],
+        near: [f64; 2],
+    ) -> (FollowStatus, u64, u32, f64) {
+        let mut io = SimIo::<P, W>::new(world, feet);
+        let mut f = follower();
+        f.goto(goal);
+        let mut status = FollowStatus::Moving;
+        let mut closest = f64::INFINITY;
+        let mut plans_near = 0;
+        for t in 0..3000 {
+            if t == at {
+                for &(p, raw) in change {
+                    io.world.set.insert(p, raw);
+                }
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            if t >= at {
+                let p = io.feet();
+                let d = (p[0] - near[0]).hypot(p[2] - near[1]);
+                if d < 1.2 && closest >= 1.2 {
+                    plans_near = f.plans();
+                }
+                closest = closest.min(d);
+            }
+        }
+        // The plans made before the player first came near the changed blocks.
+        assert!(closest >= 1.2 || plans_near >= 2, "no replan before reaching the change");
+        (status, f.plans(), io.clicks, closest)
+    }
+
+    /// A wall filled across the way and a gate shut on it while the player walks: the follower
+    /// sees the changed blocks ahead and plans again before it runs into them (one replan, no
+    /// stuck detection), through the gap or the gate.
+    #[test]
+    fn replans_when_the_path_ahead_changes() {
+        let gate18 = |open: bool| (107 << 4 | 3 | if open { 4 } else { 0 }) as u32;
+        let gate26 = |open: bool| {
+            u32::from(id26(&format!("oak_fence_gate[facing=east,open={open}]")))
+        };
+        let stone26 = u32::from(id26("stone"));
+        // A wall at x = 15 (z -8..=8, two high) appears at tick 10, with the way open
+        // around its ends.
+        let wall = |stone: u32| -> Vec<([i32; 3], u32)> {
+            (-8..=8)
+                .flat_map(|z| [([15, 64, z], stone), ([15, 65, z], stone)])
+                .collect()
+        };
+        let w = flat(4);
+        let (s, plans, _, closest) = drive_changing::<P18, _>(
+            &w,
+            [0.5, 64.0, 0.5],
+            Goal::Block([30, 64, 0]),
+            10,
+            &wall(u32::from(STONE18)),
+            [15.5, 0.5],
+        );
+        assert_eq!(s, FollowStatus::Arrived);
+        assert_eq!(plans, 2, "1.8 wall");
+        assert!(closest > 1.5, "1.8: ran into the wall ({closest})");
+        let mut m = ghast_physics::modern::memory_world_26_1();
+        m.load_chunks(-4, -4, 4, 4);
+        m.fill_raw([-64, 63, -64], [63, 63, 63], stone26 as u16);
+        let (s, plans, _, closest) = drive_changing::<P26, _>(
+            &m,
+            [0.5, 64.0, 0.5],
+            Goal::Block([30, 64, 0]),
+            10,
+            &wall(stone26),
+            [15.5, 0.5],
+        );
+        assert_eq!(s, FollowStatus::Arrived);
+        assert_eq!(plans, 2, "26.1 wall");
+        assert!(closest > 1.5, "26.1: ran into the wall ({closest})");
+        // A long wall at x = 15 with an open gate at z = 0; the gate shuts at tick 10.
+        let mut w = flat(4);
+        w.fill_raw([15, 64, -64], [15, 65, 63], STONE18);
+        w.set_raw(15, 64, 0, gate18(true) as u16);
+        w.set_raw(15, 65, 0, 0);
+        let (s, plans, clicks, _) = drive_changing::<P18, _>(
+            &w,
+            [0.5, 64.0, 0.5],
+            Goal::Block([30, 64, 0]),
+            10,
+            &[([15, 64, 0], gate18(false))],
+            [15.5, 0.5],
+        );
+        assert_eq!(s, FollowStatus::Arrived);
+        assert_eq!((plans, clicks), (2, 1), "1.8 gate");
+        m.fill_raw([15, 64, -64], [15, 65, 63], stone26 as u16);
+        m.set_raw(15, 64, 0, gate26(true) as u16);
+        m.set_raw(15, 65, 0, 0);
+        let (s, plans, clicks, _) = drive_changing::<P26, _>(
+            &m,
+            [0.5, 64.0, 0.5],
+            Goal::Block([30, 64, 0]),
+            10,
+            &[([15, 64, 0], gate26(false))],
+            [15.5, 0.5],
+        );
+        assert_eq!(s, FollowStatus::Arrived);
+        assert_eq!((plans, clicks), (2, 1), "26.1 gate");
+        // Blocks changing beside the way (not on it) cost no replan.
+        let w = flat(4);
+        let (s, plans, _, _) = drive_changing::<P18, _>(
+            &w,
+            [0.5, 64.0, 0.5],
+            Goal::Block([30, 64, 0]),
+            10,
+            &[([15, 64, 3], u32::from(STONE18)), ([20, 64, -3], u32::from(STONE18))],
+            [15.5, 3.5],
+        );
+        assert_eq!((s, plans), (FollowStatus::Arrived, 1));
     }
 
     /// The per-tick work stays in the budget on the biggest maze. The wall-clock check runs
