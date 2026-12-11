@@ -1730,9 +1730,11 @@ fn inside_block_is_the_pick_flag_not_the_hit_distance() {
                     });
                 });
                 e.tick(&mut b, t0);
-                if let Some(o) = e.outbound().iter().find(|o| {
-                    matches!(o, Outbound::Place { .. } | Outbound::PlaceInside { .. })
-                }) {
+                if let Some(o) = e
+                    .outbound()
+                    .iter()
+                    .find(|o| matches!(o, Outbound::Place { .. } | Outbound::PlaceInside { .. }))
+                {
                     found = Some(o.clone());
                     break;
                 }
