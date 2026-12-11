@@ -257,6 +257,10 @@ impl<S: Sim> Engine<S> {
         }
 
         let c = &mut self.core;
+        // The opt-in silent move budget (off: this one branch).
+        if let Some(budget_sq) = c.opts.silent_budget_sq {
+            silent_budget(c, silent_for, budget_sq);
+        }
         // The turn: vanilla turns the player at frame time (1.8 / 1.12 `GameRenderer.render`
         // calling `Entity.increaseTransforms`, 1.16.5 `Mouse.updateMouse`, 26.x
         // `MouseHandler.handleAccumulatedMovement`, each after the frame's ticks), so the
@@ -598,6 +602,49 @@ pub(super) fn count_swings(out: &[Outbound]) -> u64 {
     out.iter()
         .filter(|o| matches!(o, Outbound::Swing | Outbound::SwingOffHand))
         .count() as u64
+}
+
+/// Silence shorter than this counts as the server answering for
+/// [`crate::Client::silent_budget`] (the anchor follows the player).
+const SILENT_BUDGET_GRACE: Duration = Duration::from_millis(100);
+
+/// [`crate::Client::silent_budget`], after the behaviour's tick: while the server answers the
+/// anchor follows the player; once it is silent and the player moved `budget_sq.sqrt()`
+/// blocks from the anchor, the movement keys stay released (the sneak stays: no fall off an
+/// edge) until the server answers again.
+#[inline(never)]
+fn silent_budget(c: &mut Core, silent_for: Option<Duration>, budget_sq: f64) {
+    if silent_for.is_none_or(|d| d <= SILENT_BUDGET_GRACE) {
+        c.silent_anchor = c.pose.pos;
+        if c.silent_spent {
+            c.silent_spent = false;
+            log::info!(
+                "[{}] t{} server answering again: movement keys back",
+                c.opts.name,
+                c.tick
+            );
+        }
+        return;
+    }
+    if !c.silent_spent {
+        let (a, p) = (c.silent_anchor, c.pose.pos);
+        let d2 = (p.x - a.x).powi(2) + (p.y - a.y).powi(2) + (p.z - a.z).powi(2);
+        if d2 < budget_sq {
+            return;
+        }
+        c.silent_spent = true;
+        log::warn!(
+            "[{}] t{} server silent for {} ms after {:.1} blocks: movement keys released",
+            c.opts.name,
+            c.tick,
+            silent_for.unwrap_or_default().as_millis(),
+            d2.sqrt()
+        );
+    }
+    c.controls = Controls {
+        sneak: c.controls.sneak,
+        ..Controls::default()
+    };
 }
 
 /// The movement keys of this tick's step: [`Controls::NONE`] while dead (`isMovementBlocked`

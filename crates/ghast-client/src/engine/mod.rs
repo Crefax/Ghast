@@ -84,6 +84,8 @@ pub(crate) struct CoreOptions {
     pub brand: Option<String>,
     pub sensitivity: f32,
     pub silent_hold: Duration,
+    /// [`crate::Client::silent_budget`], squared (`None`: off).
+    pub silent_budget_sq: Option<f64>,
     /// [`crate::Client::click_settle_ticks`] (`None`: the inventory's default).
     pub click_settle_ticks: Option<u32>,
     pub inventory: ghast_inventory::Version,
@@ -171,6 +173,10 @@ pub(crate) struct Core {
     out: Vec<Outbound>,
     last_inbound: Option<Instant>,
     silent: bool,
+    /// [`crate::Client::silent_budget`]: the position when the server last answered, and
+    /// whether the budget is spent (the movement keys held released).
+    silent_anchor: Vec3,
+    silent_spent: bool,
     quit: Option<String>,
     status: String,
     hands: Hands,
@@ -377,6 +383,8 @@ impl Core {
             out: Vec::with_capacity(16),
             last_inbound: None,
             silent: false,
+            silent_anchor: Vec3::default(),
+            silent_spent: false,
             quit: None,
             status: String::new(),
             hands: Hands::default(),

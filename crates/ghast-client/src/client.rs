@@ -110,6 +110,8 @@ pub struct Client {
     silent_hold: Duration,
     /// [`Client::click_settle_ticks`] (`None`: the inventory's default).
     click_settle_ticks: Option<u32>,
+    /// [`Client::silent_budget`] in blocks (`None`: off).
+    silent_budget: Option<f64>,
     read_timeout: Duration,
     login_timeout: Duration,
     record: Option<std::path::PathBuf>,
@@ -148,6 +150,7 @@ impl Client {
             sensitivity: 0.5,
             silent_hold: Duration::from_millis(1500),
             click_settle_ticks: None,
+            silent_budget: None,
             read_timeout: Duration::from_secs(30),
             login_timeout: Duration::from_secs(30),
             record: None,
@@ -277,10 +280,35 @@ impl Client {
         self
     }
 
-    /// The behaviour is frozen after this long without data from the server (default 1.5 s).
+    /// The behaviour is frozen after this long without data from the server (default 1.5 s):
+    /// the movement keys are released, the aim is dropped and the behaviour is not called;
+    /// only the vanilla movement packet goes out. Vanilla clients have no such guard.
+    ///
+    /// The trade-off under lag: the server's movement check measures from the position at
+    /// its last tick and allows only about 10 blocks for all the movement packets that queue
+    /// up during a stall, so a bot that keeps running through a stall is set back. Shorter
+    /// holds protect sooner but also freeze on a healthy quiet server (the time update comes
+    /// once a second; 1 s would freeze on jitter alone). Sprinting covers about 9 blocks in
+    /// 1.5 s plus the latency, sprint-jumping more; [`Client::silent_budget`] adds a distance
+    /// limit on top. Nothing protects elytra flight (about 30 blocks a second).
     #[must_use]
     pub fn silent_hold(mut self, d: Duration) -> Self {
         self.silent_hold = d;
+        self
+    }
+
+    /// Opt-in (default off): once the server has been silent for more than 100 ms and the
+    /// player has moved `blocks` (3D distance) from where it was when the server last
+    /// answered, the movement keys are released every tick (the sneak stays held) until the
+    /// server answers again; the behaviour keeps running, and as with the hold, keys it set
+    /// only once must be set again afterwards. Releasing keys is an input a player can
+    /// make. Keep `blocks` + the latency's worth of movement + about 0.4 blocks of momentum
+    /// under the server's 10-block allowance for a stall: about 6 is a good value. See
+    /// [`Client::silent_hold`] for the full freeze. Values that are not finite and positive
+    /// keep it off.
+    #[must_use]
+    pub fn silent_budget(mut self, blocks: f64) -> Self {
+        self.silent_budget = (blocks.is_finite() && blocks > 0.0).then_some(blocks);
         self
     }
 
@@ -702,6 +730,7 @@ where
         sensitivity: client.sensitivity,
         silent_hold: client.silent_hold,
         click_settle_ticks: client.click_settle_ticks,
+        silent_budget_sq: client.silent_budget.map(|b| b * b),
         inventory: V::INVENTORY,
         hold_turn_on_action: client.hold_turn_on_action,
         accept_required_packs: client.accept_required_packs,

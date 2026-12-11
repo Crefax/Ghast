@@ -18,6 +18,7 @@ pub(super) fn opts(version: GameVersion) -> CoreOptions {
         sensitivity: 0.5,
         silent_hold: Duration::from_millis(1500),
         click_settle_ticks: None,
+        silent_budget_sq: None,
         hold_turn_on_action: true,
         accept_required_packs: true,
         entity_push: true,
@@ -451,6 +452,54 @@ fn silent_server_freezes_behaviour() {
     e.tick(&mut b, t0 + Duration::from_millis(1700));
     let _ = b;
     assert_eq!(ticks, 2);
+}
+
+/// `Client::silent_budget`: once the server is silent and the player moved the budget, the
+/// movement keys stay released (the behaviour still runs) until the server answers again;
+/// off, the player runs on until the full hold.
+#[test]
+fn silent_budget_releases_the_movement_keys() {
+    let run = |budget: Option<f64>| -> (f64, bool, bool, u32) {
+        let mut o = opts(GameVersion::V1_8_9);
+        o.silent_budget_sq = budget.map(|b| b * b);
+        let mut e = Engine::new(o, Box::new(crate::sim::Sim18::new()) as Box<dyn Sim>);
+        join(&mut e);
+        let t0 = Instant::now();
+        let at = |i: u64| t0 + Duration::from_millis(50 * i);
+        let mut ticks = 0;
+        let mut b = Script(|ctx: &mut TickContext<'_>| {
+            ticks += 1;
+            ctx.set_controls(Controls {
+                forward: true,
+                sprint: true,
+                ..Controls::default()
+            });
+        });
+        for i in 0..10 {
+            e.note_inbound(at(i));
+            e.tick(&mut b, at(i));
+        }
+        let anchor = e.core.pose.pos;
+        // 1 s of silence: below the 1.5 s hold
+        for i in 10..30 {
+            e.tick(&mut b, at(i));
+        }
+        let p = e.core.pose.pos;
+        let moved = ((p.x - anchor.x).powi(2) + (p.z - anchor.z).powi(2)).sqrt();
+        let held = e.core.controls.forward;
+        e.note_inbound(at(30));
+        e.tick(&mut b, at(30));
+        let back = e.core.controls.forward;
+        let _ = b;
+        (moved, held, back, ticks)
+    };
+    let (moved, held, back, ticks) = run(Some(1.0));
+    assert!(moved < 1.0 + 1.2, "{moved}");
+    assert!(!held && back);
+    // the behaviour ran on every tick
+    assert_eq!(ticks, 31);
+    let (moved, held, ..) = run(None);
+    assert!(moved > 3.0 && held, "{moved}");
 }
 
 #[test]

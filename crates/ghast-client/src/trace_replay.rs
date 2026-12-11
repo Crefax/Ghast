@@ -1134,6 +1134,7 @@ fn opts(sensitivity: f32) -> CoreOptions {
         sensitivity,
         silent_hold: Duration::from_secs(3600),
         click_settle_ticks: None,
+        silent_budget_sq: None,
         inventory: ghast_inventory::Version::V1_8,
         hold_turn_on_action: true,
         accept_required_packs: true,

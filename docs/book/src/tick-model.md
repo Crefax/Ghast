@@ -67,7 +67,10 @@ the first position, except 1.8.9's terrain-screen keep-alive (see
 **Silent-server guard:** after 1.5 s without inbound bytes (`Client::silent_hold`) the behaviour
 is frozen — keys released, events kept — while the vanilla movement packet continues; it
 resumes when data arrives. A dead proxy would otherwise turn unanswered digs into reverts.
-After the read timeout (30 s, vanilla's) the session ends with `ClientError::Timeout`.
+The server's movement check allows only about 10 blocks for everything a stalled client sends,
+so a sprinting bot can still be set back within the 1.5 s: the opt-in `Client::silent_budget`
+(about 6 blocks) releases the movement keys earlier, once the bot has moved that far since the
+server's last packet, and lets the behaviour run on. After the read timeout (30 s, vanilla's) the session ends with `ClientError::Timeout`.
 
 ## Testing a behaviour against the order
 
