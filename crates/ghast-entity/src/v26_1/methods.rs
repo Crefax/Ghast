@@ -318,7 +318,9 @@ impl Tracker {
     /// One client tick of the tracked entities (`ClientLevel.tickEntities`): every entity in a
     /// loaded chunk takes one interpolation step and one head-rotation step; passengers tick
     /// right after their vehicle (when they are in the tick list or players) and are then put on
-    /// their seat (`rideTick`: no client motion, the tick, `positionRider`). Call it once per
+    /// their seat (`rideTick`: no client motion, the tick, `positionRider`). Then the level's
+    /// game time goes one up (`ClientLevel.tickTime`; the tracker does not see a frozen tick
+    /// rate, which stops it). Call it once per
     /// client tick, **after** the tick's crosshair pick (see the module docs). Assumes the
     /// moved interpolation target never collides; use [`Tracker::tick_with`] for vanilla's check.
     pub fn tick(&mut self) {
@@ -352,6 +354,7 @@ impl Tracker {
             // The closures move (by value): taking their address here would keep the caller's
             // captures in memory on the plain path too.
             self.tick_riding(no_collision, sleep_height);
+            self.game_time = self.game_time.wrapping_add(1);
             return;
         }
         let early = std::mem::take(&mut self.early);
@@ -404,6 +407,8 @@ impl Tracker {
         if !moved.is_empty() {
             self.refresh_order();
         }
+        // ClientLevel.tick (after tickEntities): tickTime.
+        self.game_time = self.game_time.wrapping_add(1);
     }
 
     /// `ClientLevel.tickEntities` over the entities that are not passengers while some entity
