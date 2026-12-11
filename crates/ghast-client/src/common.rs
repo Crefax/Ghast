@@ -164,6 +164,7 @@ impl ChatMessage {
 
     /// A 26.x message from its NBT component: rendered now, the component kept (copied out
     /// of the receive buffer).
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
     pub(crate) fn from_component(
         nbt: &ghast_protocol::nbt::AnonNbt,
         position: ChatPosition,
@@ -1003,6 +1004,17 @@ pub enum Inbound {
         relative_yaw: bool,
         /// Pitch is relative.
         relative_pitch: bool,
+    },
+    /// The server turns the player to face a point (1.13+ `face_player` / `player_look_at`,
+    /// `tp … facing`): applied like a mouse-free turn, answered by the next movement packet.
+    FaceAt {
+        /// Look from the eyes (`true`) or the feet.
+        from_eyes: bool,
+        /// The target point the server sent.
+        target: [f64; 3],
+        /// The entity to face instead, with its anchor (`true` = eyes), when it is known to
+        /// the client (else `target`).
+        entity: Option<(i32, bool)>,
     },
     /// The server shows a dialog (26.1+ `show_dialog`, only with
     /// [`crate::Interests::DIALOGS`]).

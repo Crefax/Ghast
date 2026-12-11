@@ -815,6 +815,43 @@ impl<S: Sim> Engine<S> {
                 c.sent.yaw = c.pose.yaw;
                 c.sent.pitch = c.pose.pitch;
             }
+            Inbound::FaceAt {
+                from_eyes,
+                target,
+                entity,
+            } => {
+                // ClientPacketListener.handleLookAt: the entity's anchor when the client knows
+                // the entity, else the packet's point; then LocalPlayer.lookAt. No answer: the
+                // next movement packet carries the turn (`sent` stays).
+                let [tx, ty, tz] = entity
+                    .and_then(|(id, eyes)| {
+                        let e = sim.entities()?.get(id)?;
+                        let [x, y, z] = e.drawn_position();
+                        let lift = if eyes {
+                            e.dimensions().map_or(0.0, |d| f64::from(d.eye_height))
+                        } else {
+                            0.0
+                        };
+                        Some([x, y + lift, z])
+                    })
+                    .unwrap_or(target);
+                let mut from_y = c.pose.pos.y;
+                if from_eyes {
+                    from_y += pick_eye_height(sim, c.opts.caps, c.pose.sneaking);
+                }
+                let (yaw, pitch) = ghast_physics::rotation::look_at(
+                    tx - c.pose.pos.x,
+                    ty - from_y,
+                    tz - c.pose.pos.z,
+                    c.opts.caps.look_at_float_horizontal,
+                );
+                c.pose.yaw = yaw;
+                c.pose.pitch = pitch;
+                if c.head_yaw.is_some() {
+                    c.head_yaw = Some(yaw);
+                }
+                c.rotation.reset(yaw, pitch);
+            }
             Inbound::ShowDialog(d) => {
                 log::debug!("[{}] t{} dialog \"{}\"", c.opts.name, c.tick, d.title);
                 c.dialog = Some(d.clone());

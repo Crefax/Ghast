@@ -123,6 +123,7 @@ impl ClientVersion for V1_16_5 {
             .with(cb::id::UPDATE_TIME)
             .with(cb::id::RESPAWN)
             .with(cb::id::POSITION)
+            .with(cb::id::FACE_PLAYER)
             .with(cb::id::HELD_ITEM_SLOT)
             .with(cb::id::GAME_STATE_CHANGE)
             .with(cb::id::OPEN_WINDOW)
@@ -226,6 +227,23 @@ impl ClientVersion for V1_16_5 {
                     game_mode: GameMode::from_wire(p.gamemode),
                     // `copyMetadata`: the new player takes all the old one's attributes.
                     keep: u8::from(p.copy_metadata),
+                }
+            }
+            cb::id::FACE_PLAYER => {
+                // Read by hand: the generated layout follows minecraft-data, which has the
+                // target anchor as a string; `LookAtS2CPacket.read` reads an enum (varint).
+                let mut r = ghast_protocol::Reader::new(&raw.body);
+                let from_eyes = r.read_varint()? == 1;
+                let target = [r.read_f64()?, r.read_f64()?, r.read_f64()?];
+                let entity = if r.read_bool()? {
+                    Some((r.read_varint()?, r.read_varint()? == 1))
+                } else {
+                    None
+                };
+                Inbound::FaceAt {
+                    from_eyes,
+                    target,
+                    entity,
                 }
             }
             cb::id::POSITION => {

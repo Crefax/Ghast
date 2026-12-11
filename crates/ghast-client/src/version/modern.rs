@@ -828,6 +828,7 @@ impl ClientVersion for Marker {
             .with(cb::id::RESPAWN)
             .with(cb::id::POSITION)
             .with(cb::id::PLAYER_ROTATION)
+            .with(cb::id::FACE_PLAYER)
             .with(cb::id::HELD_ITEM_SLOT)
             .with(cb::id::GAME_STATE_CHANGE)
             .with(cb::id::OPEN_WINDOW)
@@ -1049,6 +1050,17 @@ impl ClientVersion for Marker {
                     pitch: p.pitch,
                     relative_yaw: p.relative_yaw,
                     relative_pitch: p.relative_pitch,
+                }
+            }
+            cb::id::FACE_PLAYER => {
+                let p: cb::FacePlayer = raw.decode_as()?;
+                Inbound::FaceAt {
+                    from_eyes: p.feet_eyes == 1,
+                    target: [p.x, p.y, p.z],
+                    entity: p
+                        .entity_id
+                        .filter(|_| p.is_entity)
+                        .map(|id| (id, p.entity_feet_eyes == Some(1))),
                 }
             }
             cb::id::UPDATE_TIME => {

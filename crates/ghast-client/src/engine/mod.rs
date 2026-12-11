@@ -1118,6 +1118,17 @@ mod tests_1_16_5;
 #[path = "tests/predict.rs"]
 mod tests_predict;
 
+/// The server's look-at turn on 1.16.5 and 26.x (`tests/face.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "tests/face.rs"]
+mod tests_face;
+
 /// The engine's own tests and the shared test helpers (`tests/general.rs`).
 #[cfg(all(
     test,

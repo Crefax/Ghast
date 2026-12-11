@@ -280,6 +280,9 @@ pub struct Capabilities {
     /// 26.4 `ServerConnectionDetails`: the handshake host may carry properties
     /// (`host?key=value&…`; [`crate::Client::host_properties`], a transfer's properties).
     pub handshake_host_properties: bool,
+    /// 1.13 – 1.16 `Entity.lookAt` (the server's look-at turn) takes the horizontal length as
+    /// a `float` square root; 1.17+ keep it in `double` (`ghast_physics::rotation::look_at`).
+    pub look_at_float_horizontal: bool,
 }
 
 const fn f(v: f32) -> f64 {
@@ -362,6 +365,7 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     sleep_levels_pitch: false,
     entity_use_cooldown_gate: false,
     handshake_host_properties: false,
+    look_at_float_horizontal: false,
 };
 
 /// 1.12.2 (protocol 340).
@@ -407,6 +411,7 @@ pub(crate) const V1_16_5: Capabilities = Capabilities {
     sign_editor: crate::sign::SignRules::FirstTickCheck,
     book: crate::book::BookRules::Stack116,
     sleep_levels_pitch: true,
+    look_at_float_horizontal: true,
     ..V1_12_2
 };
 
@@ -445,6 +450,7 @@ pub(crate) const V26_1: Capabilities = Capabilities {
     legacy_pick_block: false,
     sign_editor: crate::sign::SignRules::Sided,
     book: crate::book::BookRules::Pages,
+    look_at_float_horizontal: false,
     ..V1_16_5
 };
 
