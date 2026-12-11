@@ -133,8 +133,9 @@ pub struct ChatMessage {
     /// 1.20.3+: the text already rendered from the NBT component (`json` is empty then).
     pub(crate) rendered: Option<String>,
     /// 26.x system messages: the NBT component (a private copy), for
-    /// [`ChatMessage::plain_with`] and [`ChatMessage::translation`].
-    pub(crate) component: Option<ghast_protocol::nbt::AnonNbt>,
+    /// [`ChatMessage::plain_with`] and [`ChatMessage::translation`]. Boxed: `Inbound` stays
+    /// within its size budget.
+    pub(crate) component: Option<Box<ghast_protocol::nbt::AnonNbt>>,
 }
 
 impl ChatMessage {
@@ -172,7 +173,8 @@ impl ChatMessage {
     ) -> Self {
         let own =
             ghast_protocol::nbt::AnonNbt::from_bytes(bytes::Bytes::copy_from_slice(nbt.as_bytes()))
-                .ok();
+                .ok()
+                .map(Box::new);
         ChatMessage {
             component: own,
             ..Self::from_text(
