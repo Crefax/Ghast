@@ -1360,7 +1360,79 @@ final class Combat {
         out.addAll(aimCases());
         out.addAll(ageCases());
         out.addAll(respawnCases());
+        out.addAll(horseCases());
         return out;
+    }
+
+    /**
+     * Right clicks on a horse (appended cases): {@code HorseBaseEntity.interact} on the client. With
+     * an empty hand or an item it does not read, an adult without a rider takes the player
+     * ({@code putPlayerOnBack} sets the player's yaw and pitch to the horse's before the tick's
+     * movement packet; the server seats it), an untamed one answers an item with its angry sound, a
+     * tamed adult opens its inventory to a sneaking player, an untamed undead horse and a baby refuse.
+     * The horse stands 1.5 blocks ahead, turned to 135 degrees with a pitch of 22.5.
+     */
+    static List<Scenario> horseCases() {
+        List<Scenario> out = new ArrayList<>();
+        ItemStack stick = stack(280, 1, 0);
+        out.add(horseCase("mob_horse_empty", "", null, false, false, "an untamed adult: the player is put on its back"));
+        out.add(horseCase("mob_horse_tame_empty", "tame", null, false, false, "a tamed adult: on its back"));
+        out.add(horseCase("mob_horse_tame_sneak", "tame", null, true, false, "a tamed adult, sneaking: its inventory, no snap"));
+        out.add(horseCase("mob_horse_untamed_sneak", "", null, true, false, "an untamed adult, sneaking: on its back"));
+        out.add(horseCase("mob_horse_baby_empty", "baby", null, false, false, "a baby: not handled"));
+        out.add(horseCase("mob_horse_zombie_empty", "zombie", null, false, false, "an untamed zombie horse: refused"));
+        out.add(horseCase("mob_horse_tame_zombie_empty", "tame_zombie", null, false, false, "a tamed zombie horse: on its back"));
+        out.add(horseCase("mob_horse_stick", "", stick, false, false, "a stick on an untamed horse: the angry sound, no snap"));
+        out.add(horseCase("mob_horse_tame_stick", "tame", stick, false, false, "a stick on a tamed horse: on its back"));
+        out.add(horseCase("mob_horse_baby_stick", "baby", stick, false, false, "a stick on an untamed baby: the angry sound"));
+        out.add(horseCase("mob_horse_ridden", "", null, false, true, "a horse another mob rides: not handled"));
+        out.add(horseCase("mob_horse_ridden_stick", "", stick, false, true, "a stick on a ridden horse: not handled"));
+        return out;
+    }
+
+    private static Scenario horseCase(String name, String state, ItemStack held, boolean sneak, boolean ridden, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        Setup s = setupOf(sc, "attack");
+        s.setup.add(horse(100, state, 0.5, 64, 2.0, 135.0F, 22.5F));
+        if (ridden) {
+            s.setup.add(spawn("zombie", 101, 0.5, 64, 2.0, 0.0F));
+            PacketByteBuf b = buf();
+            b.writeInt(101).writeInt(100).writeByte(0);
+            s.setup.add(new Wire(0x1B, bytes(b)));
+        }
+        s.setup.add(slot(36, held));
+        s.setup.add(health(20.0F, 10, 0.0F));
+        for (int i = 0; i < 16; i++) {
+            int keys = (i >= 5 && i < 8 ? USE : 0) | (sneak ? SNEAK : 0);
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, 30.0F, List.of()));
+        }
+        return sc;
+    }
+
+    /**
+     * A horse the server spawns (mob type 100) with its entity data: 16 the horse flags (2 tame), 19
+     * the type (3 a zombie horse), 12 the age (-1 a baby). {@code state}: "", "tame", "baby", "zombie",
+     * "tame_zombie".
+     */
+    static Wire horse(int id, String state, double x, double y, double z, float yaw, float pitch) {
+        PacketByteBuf b = buf();
+        b.writeVarInt(id);
+        b.writeByte(100);
+        b.writeInt(fixed(x)).writeInt(fixed(y)).writeInt(fixed(z));
+        b.writeByte(angle(yaw)).writeByte(angle(pitch)).writeByte(angle(yaw));
+        b.writeShort(0).writeShort(0).writeShort(0);
+        b.writeByte(0).writeByte(0);
+        if (state.contains("tame")) {
+            b.writeByte(2 << 5 | 16).writeInt(2);
+        }
+        if (state.contains("zombie")) {
+            b.writeByte(19).writeByte(3);
+        }
+        if (state.equals("baby")) {
+            b.writeByte(12).writeByte(-1);
+        }
+        b.writeByte(0x7f);
+        return new Wire(0x0F, bytes(b));
     }
 
     /**
