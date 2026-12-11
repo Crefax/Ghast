@@ -70,6 +70,7 @@ fn opts(caps_version: GameVersion) -> CoreOptions {
         brand: Some("vanilla".into()),
         sensitivity: 0.5,
         silent_hold: Duration::from_secs(3600),
+        click_settle_ticks: None,
         hold_turn_on_action: true,
         accept_required_packs: true,
         entity_push: true,

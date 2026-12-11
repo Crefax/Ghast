@@ -108,6 +108,8 @@ pub struct Client {
     brand: Option<String>,
     sensitivity: f32,
     silent_hold: Duration,
+    /// [`Client::click_settle_ticks`] (`None`: the inventory's default).
+    click_settle_ticks: Option<u32>,
     read_timeout: Duration,
     login_timeout: Duration,
     record: Option<std::path::PathBuf>,
@@ -145,6 +147,7 @@ impl Client {
             brand: Some("vanilla".to_owned()),
             sensitivity: 0.5,
             silent_hold: Duration::from_millis(1500),
+            click_settle_ticks: None,
             read_timeout: Duration::from_secs(30),
             login_timeout: Duration::from_secs(30),
             record: None,
@@ -278,6 +281,22 @@ impl Client {
     #[must_use]
     pub fn silent_hold(mut self, d: Duration) -> Self {
         self.silent_hold = d;
+        self
+    }
+
+    /// 26.x: ticks without a contradicting slot update after which a window click counts as
+    /// accepted (default
+    /// [`DEFAULT_CLICK_SETTLE_TICKS`](crate::inventory::DEFAULT_CLICK_SETTLE_TICKS), 4; at
+    /// least 1). 26.x has no click confirm: the server answers only a click it disagrees with,
+    /// so the wait must cover the round trip (`ceil(rtt / 50 ms) + 1`). One click is in flight
+    /// at a time, so this sets the click rate: about 20 / `ticks` clicks a second. Lower it on
+    /// a fast link (1–2 on a LAN); too low and a late correction is blamed on the next click
+    /// (the inventory still follows the server's slots). See
+    /// [`Inventory::set_click_settle_ticks`](crate::inventory::Inventory::set_click_settle_ticks).
+    /// Older versions wait for the server's confirm and ignore this.
+    #[must_use]
+    pub fn click_settle_ticks(mut self, ticks: u32) -> Self {
+        self.click_settle_ticks = Some(ticks);
         self
     }
 
@@ -682,6 +701,7 @@ where
         brand: client.brand.clone(),
         sensitivity: client.sensitivity,
         silent_hold: client.silent_hold,
+        click_settle_ticks: client.click_settle_ticks,
         inventory: V::INVENTORY,
         hold_turn_on_action: client.hold_turn_on_action,
         accept_required_packs: client.accept_required_packs,

@@ -84,6 +84,8 @@ pub(crate) struct CoreOptions {
     pub brand: Option<String>,
     pub sensitivity: f32,
     pub silent_hold: Duration,
+    /// [`crate::Client::click_settle_ticks`] (`None`: the inventory's default).
+    pub click_settle_ticks: Option<u32>,
     pub inventory: ghast_inventory::Version,
     /// Keep the look still on a tick that dug / placed when the turn would take the
     /// crosshair off the clicked block (Grim RotationPlace re-checks with the next look).
@@ -336,8 +338,11 @@ impl Core {
         let rotation =
             Rotation::new(opts.sensitivity).with_turn_rate(opts.turn_rate.0, opts.turn_rate.1);
         // a version module exists only with its feature, which enables its inventory
-        let inv = ghast_inventory::Inventory::new(opts.inventory)
+        let mut inv = ghast_inventory::Inventory::new(opts.inventory)
             .expect("the version's feature enables its ghast-inventory feature");
+        if let Some(t) = opts.click_settle_ticks {
+            inv.set_click_settle_ticks(t);
+        }
         let entity_push = opts.entity_push;
         let gate = opts.caps.player_loaded_gate;
         Core {
