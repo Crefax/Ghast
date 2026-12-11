@@ -560,6 +560,40 @@ fn respawn_keeps_the_flags_byte_before_26() {
     }
 }
 
+/// A respawn's new player starts with a full food level on every version (a fresh
+/// `HungerManager` / `FoodData`, nothing of it copied): too hungry to sprint before, it sprints
+/// at once after, until the server's health update (legacy oracle `respawn_hungry_sprinting`).
+#[test]
+fn respawn_starts_with_full_food() {
+    let t0 = Instant::now();
+    for v in VERSIONS {
+        let mut e = setup(v);
+        e.handle(Inbound::Health(Health {
+            health: 20.0,
+            food: 6,
+            saturation: 0.0,
+            ..Health::default()
+        }));
+        for _ in 0..4 {
+            tick(&mut e, t0, |ctx| ctx.set_controls(RUN));
+        }
+        assert!(!e.core.pose.sprinting, "{v}: food 6 does not sprint");
+        e.sim.respawn_player(0);
+        e.handle(Inbound::Teleport(crate::common::Teleport {
+            x: 8.5,
+            y: 64.0,
+            z: 8.5,
+            yaw: 90.0,
+            pitch: 0.0,
+            ..crate::common::Teleport::default()
+        }));
+        for _ in 0..4 {
+            tick(&mut e, t0, |ctx| ctx.set_controls(RUN));
+        }
+        assert!(e.core.pose.sprinting, "{v}: the new player sprints");
+    }
+}
+
 /// A dead player's keys do nothing (`isMovementBlocked`); after the respawn they apply again.
 #[test]
 fn dead_player_does_not_walk() {

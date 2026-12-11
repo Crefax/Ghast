@@ -506,6 +506,10 @@ impl Sim for ModernSim {
         let old_moves = (self.ext.attributes, self.movement_attributes);
         let old_flags = (self.server_flags, self.absorption);
         self.reset_player();
+        // The new LocalPlayer's FoodData starts full (20) whatever is kept; the server's health
+        // update brings the real level (as on the legacy versions, oracle
+        // `respawn_hungry_sprinting`).
+        self.player.food_level = 20;
         if keep & 1 != 0 {
             self.player.attributes = old.attributes;
             (self.ext.attributes, self.movement_attributes) = old_moves;
