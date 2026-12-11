@@ -394,6 +394,7 @@ impl Tracker {
                 &mut self.store.stepped,
                 &mut self.store.sleeping,
                 &mut self.store.motions,
+                (&self.store.camel_pose, self.game_time),
             );
             tick_entity(e, side, &mut sleep_height, false, &mut no_collision);
             if chunk_of(e.pos) != before {
@@ -470,6 +471,7 @@ impl Tracker {
                 &mut self.store.stepped,
                 &mut self.store.sleeping,
                 &mut self.store.motions,
+                (&self.store.camel_pose, self.game_time),
             );
             tick_entity(e, side, sleep_height, c, no_collision);
             if chunk_of(e.pos) != before {
@@ -636,6 +638,7 @@ impl Tracker {
                 &mut self.store.stepped,
                 &mut self.store.sleeping,
                 &mut self.store.motions,
+                (&self.store.camel_pose, self.game_time),
             );
             let c = !ride.carrying.is_empty() && ride.carrying.contains(&p);
             tick_entity(e, side, sleep_height, c, no_collision);
@@ -705,6 +708,7 @@ impl Tracker {
                 &mut self.store.stepped,
                 &mut self.store.sleeping,
                 &mut self.store.motions,
+                (&self.store.camel_pose, self.game_time),
             );
             tick_entity(e, side, &mut |_| None, false, &mut no_collision);
         }
@@ -733,6 +737,7 @@ impl Tracker {
                 &mut self.store.stepped,
                 &mut self.store.sleeping,
                 &mut self.store.motions,
+                (&self.store.camel_pose, self.game_time),
             );
             tick_entity(e, side, &mut |_| None, false, no_collision);
         }

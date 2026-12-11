@@ -767,6 +767,55 @@ fn camel_seat(v: &Entity, i: usize, p: &Entity, clock: PoseClock) -> [f64; 3] {
     turn([0.0, f64::from(y as f32), f64::from(offset * scale)], v.yaw)
 }
 
+/// `Camel.refuseToMove`: sitting, or in a pose change (`getPoseTime` below 40 ticks after sitting
+/// down, 52 after standing up).
+fn camel_refuses(clock: PoseClock) -> bool {
+    let sitting = clock.last_change < 0;
+    let pose_time = clock
+        .game_time
+        .wrapping_sub(clock.last_change.wrapping_abs());
+    sitting || pose_time < 52
+}
+
+/// A camel's turn in its client tick: `Mob.tickHeadTurn` through `CamelBodyRotationControl`
+/// (the default `BodyRotationControl.clientTick` unless the camel refuses to move), then in
+/// `Camel.tick` `clampHeadRotationToBody` while it refuses to move (the head at most
+/// `getMaxHeadYRot` = 30 degrees from the body).
+#[cold]
+#[inline(never)]
+fn camel_turn(e: &mut Entity, old: [f64; 3], carrying_mob: bool, clock: PoseClock) {
+    let max = 30.0_f32;
+    let m = &mut e.m;
+    if camel_refuses(clock) {
+        // Mob.clampHeadRotationToBody.
+        let head = e.head_yaw;
+        let delta = wrap_f32(m.body_yaw - head);
+        let target = jclamp(wrap_f32(m.body_yaw - head), -max, max);
+        e.head_yaw = head + delta - target;
+        return;
+    }
+    let (xd, zd) = (e.pos[0] - old[0], e.pos[2] - old[2]);
+    if xd * xd + zd * zd > f64::from(2.500_000_3e-7_f32) {
+        m.body_yaw = e.yaw;
+        e.head_yaw = rotate_if_necessary(e.head_yaw, m.body_yaw, max);
+        m.last_stable_head = e.head_yaw;
+        m.head_stable_time = 0;
+    } else if !carrying_mob {
+        if (e.head_yaw - m.last_stable_head).abs() > 15.0 {
+            m.head_stable_time = 0;
+            m.last_stable_head = e.head_yaw;
+            m.body_yaw = rotate_if_necessary(m.body_yaw, e.head_yaw, max);
+        } else {
+            m.head_stable_time = m.head_stable_time.saturating_add(1).min(30);
+            if m.head_stable_time > 10 {
+                let since = m.head_stable_time - 10;
+                let frac = (since as f32 / 10.0).clamp(0.0, 1.0);
+                m.body_yaw = rotate_if_necessary(m.body_yaw, e.head_yaw, max * (1.0 - frac));
+            }
+        }
+    }
+}
+
 /// `Chicken.positionRider` / `AbstractHorse.positionRider` (camels and llamas too): a living
 /// passenger's body turns with the vehicle's (`yBodyRot` copied after the seat).
 pub(super) fn copies_body(v: &Entity) -> bool {
@@ -873,15 +922,17 @@ fn rotate_if_necessary(base: f32, target: f32, max: f32) -> f32 {
 /// dirty attributes (`baseTick`), the interpolation and head-rotation steps (`aiStep`), the mob
 /// body / head turn (`tickHeadTurn`: `BodyRotationControl.clientTick`).
 /// The store's side tables a tick reads: stepped paths, sleeping positions, client motions.
+/// The camels' pose-change ticks and the game time (camels' turn while sitting or changing pose).
 type TickSide<'a> = (
     &'a mut SteppedTable,
     &'a mut Fast<i32, [i32; 3]>,
     &'a mut Fast<i32, [f64; 3]>,
+    (&'a Fast<i32, i64>, i64),
 );
 
 pub(super) fn tick_entity(
     e: &mut Entity,
-    (table, sleeping, motions): TickSide<'_>,
+    (table, sleeping, motions, camels): TickSide<'_>,
     sleep_height: &mut dyn FnMut([i32; 3]) -> Option<f64>,
     carrying_mob: bool,
     no_collision: &mut impl FnMut(&Entity, [f64; 6]) -> bool,
@@ -980,6 +1031,14 @@ pub(super) fn tick_entity(
     } else if t.flags_meta.is_some() {
         // ArmorStand.tickHeadTurn: the body follows yRot.
         e.m.body_yaw = e.yaw;
+    } else if t.flags & type_flags::MOB != 0 && is_camel(t) {
+        let clock = PoseClock {
+            game_time: camels.1,
+            last_change: camels.0.get(&e.id).copied().unwrap_or(0),
+        };
+        camel_turn(e, old, carrying_mob, clock);
+        // The pose animation runs on the game time: keep ticking.
+        settled = false;
     }
     let sleeping = if t.name == "fox" {
         e.m.fox_flags & 0x20 != 0

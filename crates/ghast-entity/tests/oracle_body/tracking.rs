@@ -76,10 +76,11 @@ fn compare(t: &Tracker, e: &Entity, w: &Value, l: &str) -> Result<usize, String>
     same!(e.yaw().to_bits(), h32(&rot[0]), "{l}: yaw {}", e.yaw());
     same!(e.pitch().to_bits(), h32(&rot[1]), "{l}: pitch {}", e.pitch());
     // Head and body turn: exact for living entities except mobs with their own body control
-    // (camels here) and players' body (turned from movement).
+    // (camels are modelled) and players' body (turned from movement).
     let td = ver::entity_type(e).unwrap();
     use data_v::entities::type_flags as tf;
-    let custom_body = td.flags & tf::MOB != 0 && td.flags & tf::DEFAULT_BODY == 0;
+    let camel = matches!(td.name, "camel" | "camel_husk");
+    let custom_body = td.flags & tf::MOB != 0 && td.flags & tf::DEFAULT_BODY == 0 && !camel;
     if let Some(h) = w.get("head").filter(|_| !custom_body) {
         same!(e.head_yaw().to_bits(), h32(h), "{l}: head {}", e.head_yaw());
         let body_known = td.flags & tf::MOB != 0 || td.flags_meta.is_some();
