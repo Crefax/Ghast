@@ -121,7 +121,8 @@ final class Harness {
     static final class Run {
         final Scenario sc;
         final ClientWorld world;
-        final ClientPlayerEntity player;
+        /** The client player; a respawn ({@code Combat.Respawn}) replaces it with the new one. */
+        ClientPlayerEntity player;
         final CapturingNetworkHandler net;
         final List<int[]> loadedRects = new ArrayList<>();
         int tick;
