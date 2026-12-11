@@ -211,6 +211,13 @@ impl TickEvents {
         &self.more.cooldowns
     }
 
+    /// The server changed its tick rate, froze or unfroze the game, or started a step since
+    /// the last behaviour tick ([`TickContext::tick_rate`] holds the state now).
+    #[must_use]
+    pub fn tick_rate_changed(&self) -> bool {
+        self.more.tick_rate
+    }
+
     /// HUD changes in arrival order (only with [`Interests::HUD`]): boss bars, titles, the
     /// action bar, the tab list's header and footer, and the countdowns running out (see
     /// [`crate::hud`]). Kept while the behaviour is on hold, at most 256.
@@ -274,4 +281,5 @@ pub(super) struct MoreEvents {
     pub(super) signs: Vec<crate::sign::SignEvent>,
     pub(super) sleep: Vec<crate::common::SleepEvent>,
     pub(super) fishing: Vec<crate::fishing::FishingEvent>,
+    pub(super) tick_rate: bool,
 }

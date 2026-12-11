@@ -122,6 +122,16 @@ macro_rules! shared_getters {
         pub fn server_game_time(&self) -> Option<i64> {
             self.core.clocks.server_age()
         }
+
+        /// The server's tick rate and freeze state (`/tick rate`, `/tick freeze`, `/tick step`;
+        /// 1.20.3+, the default 20 / not frozen elsewhere). While it is frozen with no steps
+        /// left, [`WorldTime::age`](crate::WorldTime::age) stands still as in the vanilla
+        /// client; the player itself still moves. ghast keeps its 50 ms tick at any rate.
+        /// Changes show in [`TickEvents::tick_rate_changed`](crate::TickEvents::tick_rate_changed).
+        #[must_use]
+        pub fn tick_rate(&self) -> crate::common::TickRate {
+            self.core.tick_rate
+        }
     };
     (@ game_mode) => {
         /// Game mode.

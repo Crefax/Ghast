@@ -44,8 +44,11 @@ impl<S: Sim> Engine<S> {
     ) {
         let c = &mut self.core;
         c.tick += 1;
-        // `ClientLevel.tickTime`: the game time and the clocks move on between updates.
-        c.clocks.tick();
+        // `TickRateManager.tick`, then `ClientLevel.tickTime`: the game time and the clocks move
+        // on between updates, unless the server froze the game (`/tick freeze`, no steps left).
+        if c.tick_rate.tick() {
+            c.clocks.tick();
+        }
         // `Gui.tick` (every client tick, after the packets): the title and action bar count
         // down.
         if let Some(h) = &mut c.hud

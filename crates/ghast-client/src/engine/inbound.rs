@@ -328,6 +328,9 @@ impl<S: Sim> Engine<S> {
                 // the world packet routing).
                 c.dimension = j.dimension;
                 c.joined = true;
+                // A new client level has a new TickRateManager (the server sends its state
+                // with the level info).
+                c.tick_rate = crate::common::TickRate::default();
                 // A new client level has an empty scoreboard.
                 if let Some(t) = &mut c.teams {
                     **t = crate::teams::Teams::default();
@@ -851,6 +854,17 @@ impl<S: Sim> Engine<S> {
                     c.head_yaw = Some(yaw);
                 }
                 c.rotation.reset(yaw, pitch);
+            }
+            Inbound::TickingState { rate, frozen } => {
+                // ClientPacketListener.handleTickingState (TickRateManager.setTickRate: at
+                // least 1).
+                c.tick_rate.rate = rate.max(1.0);
+                c.tick_rate.frozen = frozen;
+                c.pending.more().tick_rate = true;
+            }
+            Inbound::TickingStep(steps) => {
+                c.tick_rate.frozen_steps = steps;
+                c.pending.more().tick_rate = true;
             }
             Inbound::ShowDialog(d) => {
                 log::debug!("[{}] t{} dialog \"{}\"", c.opts.name, c.tick, d.title);

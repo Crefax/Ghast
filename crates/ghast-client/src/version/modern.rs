@@ -829,6 +829,8 @@ impl ClientVersion for Marker {
             .with(cb::id::POSITION)
             .with(cb::id::PLAYER_ROTATION)
             .with(cb::id::FACE_PLAYER)
+            .with(cb::id::SET_TICKING_STATE)
+            .with(cb::id::STEP_TICK)
             .with(cb::id::HELD_ITEM_SLOT)
             .with(cb::id::GAME_STATE_CHANGE)
             .with(cb::id::OPEN_WINDOW)
@@ -1063,6 +1065,14 @@ impl ClientVersion for Marker {
                         .map(|id| (id, p.entity_feet_eyes == Some(1))),
                 }
             }
+            cb::id::SET_TICKING_STATE => {
+                let p: cb::SetTickingState = raw.decode_as()?;
+                Inbound::TickingState {
+                    rate: p.tick_rate,
+                    frozen: p.is_frozen,
+                }
+            }
+            cb::id::STEP_TICK => Inbound::TickingStep(raw.decode_as::<cb::StepTick>()?.tick_steps),
             cb::id::UPDATE_TIME => {
                 Inbound::Time(crate::common::TimeUpdate::decode_modern(&raw.body)?)
             }

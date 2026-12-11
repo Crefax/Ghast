@@ -160,6 +160,8 @@ pub(crate) struct Core {
     /// The world's clocks (`update_time`) and the network id of the dimension's day clock.
     clocks: crate::common::Clocks,
     day_clock: Option<i32>,
+    /// The server's tick rate and freeze state (`ticking_state` / `ticking_step`).
+    tick_rate: crate::common::TickRate,
     dead: bool,
     abilities: Abilities,
     game_mode: GameMode,
@@ -379,6 +381,7 @@ impl Core {
             health: Health::default(),
             clocks: crate::common::Clocks::default(),
             day_clock: None,
+            tick_rate: crate::common::TickRate::default(),
             dead: false,
             abilities: Abilities::default(),
             game_mode: GameMode::default(),
@@ -1128,6 +1131,17 @@ mod tests_predict;
 ))]
 #[path = "tests/face.rs"]
 mod tests_face;
+
+/// The server's tick rate and freeze state on 26.x (`tests/ticking.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "tests/ticking.rs"]
+mod tests_ticking;
 
 /// The engine's own tests and the shared test helpers (`tests/general.rs`).
 #[cfg(all(

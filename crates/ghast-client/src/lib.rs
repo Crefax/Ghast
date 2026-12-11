@@ -141,8 +141,8 @@ pub mod version;
 pub use bytes;
 pub use client::{Account, Client, TICK};
 pub use common::{
-    ChatMessage, ClientSettings, Controls, Face, GameMode, Health, MountJump, Pose, Vec3, Vehicle,
-    WorldTime,
+    ChatMessage, ClientSettings, Controls, Face, GameMode, Health, MountJump, Pose, TickRate, Vec3,
+    Vehicle, WorldTime,
 };
 pub use engine::{
     Behavior, ClickRefused, ClickTicket, Idle, RawInbound, TeleportEvent, TeleportKind,
