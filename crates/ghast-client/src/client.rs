@@ -1961,7 +1961,11 @@ mod tests {
         assert!(!c.reads_tab_list());
         // Other entities' equipment and effects only with ENTITY_EQUIPMENT, on top of either
         // tracking flag.
-        for v in [GameVersion::V1_8_9, GameVersion::V1_16_5, GameVersion::V26_2] {
+        for v in [
+            GameVersion::V1_8_9,
+            GameVersion::V1_16_5,
+            GameVersion::V26_2,
+        ] {
             let caps = v.caps();
             let c = entity_config(Interests::ENTITIES, caps).unwrap();
             assert!(!c.equipment && !c.effects, "{v:?}");
@@ -1984,7 +1988,10 @@ mod tests {
                 (Interests::ENTITIES, kept_without),
                 (Interests::ENTITY_TRACKING, kept_without),
                 (Interests::ENTITIES | Interests::ENTITY_EQUIPMENT, true),
-                (Interests::ENTITY_TRACKING | Interests::ENTITY_EQUIPMENT, true),
+                (
+                    Interests::ENTITY_TRACKING | Interests::ENTITY_EQUIPMENT,
+                    true,
+                ),
             ] {
                 sim.set_entities(entity_config(interests, caps));
                 let passed = sim.entity_packet_ids();
@@ -1997,35 +2004,50 @@ mod tests {
         check(
             crate::sim::Sim18::new(),
             GameVersion::V1_8_9,
-            &[ghast_entity::v1_8::EQUIPMENT_IDS, ghast_entity::v1_8::EFFECT_IDS],
+            &[
+                ghast_entity::v1_8::EQUIPMENT_IDS,
+                ghast_entity::v1_8::EFFECT_IDS,
+            ],
             false,
         );
         #[cfg(feature = "v1_12_2")]
         check(
             crate::sim::Sim12::new(),
             GameVersion::V1_12_2,
-            &[ghast_entity::v1_12::EQUIPMENT_IDS, ghast_entity::v1_12::EFFECT_IDS],
+            &[
+                ghast_entity::v1_12::EQUIPMENT_IDS,
+                ghast_entity::v1_12::EFFECT_IDS,
+            ],
             false,
         );
         #[cfg(feature = "v1_16_5")]
         check(
             crate::sim::Sim16::new(),
             GameVersion::V1_16_5,
-            &[ghast_entity::v1_16_5::EQUIPMENT_IDS, ghast_entity::v1_16_5::EFFECT_IDS],
+            &[
+                ghast_entity::v1_16_5::EQUIPMENT_IDS,
+                ghast_entity::v1_16_5::EFFECT_IDS,
+            ],
             false,
         );
         #[cfg(feature = "v26_1")]
         check(
             crate::sim::Sim26::test_overworld(),
             GameVersion::V26_1,
-            &[ghast_entity::v26_1::EQUIPMENT_IDS, ghast_entity::v26_1::EFFECT_IDS],
+            &[
+                ghast_entity::v26_1::EQUIPMENT_IDS,
+                ghast_entity::v26_1::EFFECT_IDS,
+            ],
             true,
         );
         #[cfg(feature = "v26_4")]
         check(
             crate::sim::Sim264::test_overworld(),
             GameVersion::V26_4,
-            &[ghast_entity::v26_4::EQUIPMENT_IDS, ghast_entity::v26_4::EFFECT_IDS],
+            &[
+                ghast_entity::v26_4::EQUIPMENT_IDS,
+                ghast_entity::v26_4::EFFECT_IDS,
+            ],
             true,
         );
     }
