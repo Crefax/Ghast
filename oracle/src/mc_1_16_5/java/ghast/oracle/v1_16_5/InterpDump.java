@@ -42,6 +42,8 @@ final class InterpDump {
     static final int CASES = 40, VEHICLE_CASES = 40, TICKS = 60;
     /** Cases with mob vehicles (after the vehicle ones; their own random streams). */
     static final int MOB_VEHICLE_CASES = 30;
+    /** Cases with striders as the vehicles (after the mob vehicle ones; their own random streams). */
+    static final int STRIDER_CASES = 15;
 
     private InterpDump() {}
 
@@ -52,7 +54,13 @@ final class InterpDump {
             sink.accept(one(seed, c, c >= CASES));
         }
         for (int c = CASES + VEHICLE_CASES; c < CASES + VEHICLE_CASES + MOB_VEHICLE_CASES; c++) {
-            sink.accept(mobVehicles(seed, c));
+            sink.accept(mobVehicles(seed, c, 0x6d6f62766568L, List.of(EntityType.PIG, EntityType.COW, EntityType.SPIDER,
+                    EntityType.CAVE_SPIDER, EntityType.SLIME, EntityType.HORSE, EntityType.SKELETON_HORSE,
+                    EntityType.DONKEY, EntityType.HOGLIN, EntityType.RAVAGER)));
+        }
+        int first = CASES + VEHICLE_CASES + MOB_VEHICLE_CASES;
+        for (int c = first; c < first + STRIDER_CASES; c++) {
+            sink.accept(mobVehicles(seed, c, 0x737472696465L, List.of(EntityType.STRIDER, EntityType.STRIDER, EntityType.STRIDER)));
         }
     }
 
@@ -62,11 +70,13 @@ final class InterpDump {
      * zombies (some babies), skeletons, silverfish, chickens and piglins, which carry each other
      * too (chains), all moved by random packets; set-passengers packets seat and unseat them ({@code updatePassengerPosition}:
      * {@code getMountedHeightOffset} of the vehicle plus {@code getHeightOffset} of the passenger).
-     * Chickens, llamas and striders are left out as vehicles (their seat follows the body yaw or
-     * the walk animation, which the view does not model).
+     * Chickens and llamas are left out as vehicles (their seat follows the body yaw, which the
+     * view does not model). Appended after them: the same with three striders as the vehicles,
+     * whose seat bobs with their walk ({@code getMountedHeightOffset} reads the limb animation
+     * that {@code LivingEntity.travel} advances by the tick's move).
      */
-    private static String mobVehicles(long seed, int c) {
-        Rng rng = new Rng(seed * 1_000_003L + c ^ 0x6d6f62766568L);
+    private static String mobVehicles(long seed, int c, long salt, List<EntityType<?>> vehicleTypes) {
+        Rng rng = new Rng(seed * 1_000_003L + c ^ salt);
         Scenario sc = new Scenario("interp").spawn(0.5, 65, 0.5, 0, 0);
         Harness.Run run = new Harness.Run(sc);
         Json j = new Json().beginObject().field("type", "interp_case").field("case", c);
@@ -117,9 +127,6 @@ final class InterpDump {
                     ids.add(id);
                     riders.add(id);
                 }
-                List<EntityType<?>> vehicleTypes = List.of(EntityType.PIG, EntityType.COW, EntityType.SPIDER,
-                        EntityType.CAVE_SPIDER, EntityType.SLIME, EntityType.HORSE, EntityType.SKELETON_HORSE,
-                        EntityType.DONKEY, EntityType.HOGLIN, EntityType.RAVAGER);
                 for (EntityType<?> vt : vehicleTypes) {
                     int id = 100 + n++;
                     packets.add(mob(id, vt, rng));
