@@ -50,8 +50,8 @@ pub enum TeleportKind {
     /// off. Heuristic: a server that sends the passenger update before the position makes a
     /// dismount read as [`TeleportKind::Other`].
     Dismount,
-    /// A correction (setback): every position axis absolute and the target exactly a
-    /// position this client sent, where the server's movement checks (vanilla's "moved
+    /// A correction (setback): every position axis absolute and the target exactly one of
+    /// the last 16 positions this client sent, where the server's movement checks (vanilla's "moved
     /// wrongly / too quickly", an anticheat) put a player back. Heuristic: a plugin's teleport
     /// to exactly such a position counts too, and a setback to a position from before the
     /// ones the client remembers counts as [`TeleportKind::Other`].

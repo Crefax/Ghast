@@ -1660,6 +1660,12 @@ async fn teleport_kinds<P: Proto>() {
         bot.wait_ticks(5).await;
         bot.chat("/setback");
         assert_eq!(next(&mut events).await, TeleportKind::Correction);
+        // a setback to an older position (a lagging movement check)
+        bot.walk_straight_to(ghast_client::Vec3::new(14.5, 64.0, 8.5), 0.3)
+            .await?;
+        bot.wait_ticks(3).await;
+        bot.chat("/setback old");
+        assert_eq!(next(&mut events).await, TeleportKind::Correction);
         bot.wait_ticks(5).await;
         bot.mount(77).await?;
         bot.chat("/tp");
@@ -1675,7 +1681,7 @@ async fn teleport_kinds<P: Proto>() {
     })
     .interests(Interests::ENTITIES)
     .interrupt_on_teleport(false);
-    let setup = Setup::flat().mob(77, "pig", [11.5, 64.0, 10.0], 10);
+    let setup = Setup::flat().mob(77, "pig", [13.5, 64.0, 10.5], 10);
     fake::run::<P>(setup, &mut ext, 30).await;
     ok(&ext);
 }

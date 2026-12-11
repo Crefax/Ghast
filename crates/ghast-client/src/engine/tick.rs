@@ -555,6 +555,9 @@ impl<S: Sim> Engine<S> {
                 MovePacket::Position { .. } | MovePacket::PositionLook { .. }
             ) {
                 c.sent.motion = c.pose.motion;
+                // The last sent positions, for [`TeleportKind::Correction`].
+                c.sent_ring[usize::from(c.sent_ring_at % SENT_RING)] = c.sent.pos;
+                c.sent_ring_at = c.sent_ring_at.wrapping_add(1);
             }
         }
         c.sent.on_ground = c.pose.on_ground;

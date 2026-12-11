@@ -294,13 +294,14 @@ fn teleport_kind(c: &Core, sim: &(impl Sim + ?Sized), t: &crate::common::Telepor
         return TeleportKind::Dismount;
     }
     // x, y, z absolute and exactly a position we sent: where a movement check puts a player
-    // back (the server's last accepted position is one the client sent).
-    let sent = c.sent.pos;
-    if t.relative & 0b111 == 0
-        && t.x.to_bits() == sent.x.to_bits()
-        && t.y.to_bits() == sent.y.to_bits()
-        && t.z.to_bits() == sent.z.to_bits()
-    {
+    // back (the server's last accepted position is one the client sent, maybe several
+    // packets ago under lag).
+    let same = |p: Vec3| {
+        t.x.to_bits() == p.x.to_bits()
+            && t.y.to_bits() == p.y.to_bits()
+            && t.z.to_bits() == p.z.to_bits()
+    };
+    if t.relative & 0b111 == 0 && (same(c.sent.pos) || c.sent_ring.iter().any(|p| same(*p))) {
         return TeleportKind::Correction;
     }
     TeleportKind::Other
@@ -460,6 +461,8 @@ impl<S: Sim> Engine<S> {
                     on_ground: false,
                     ..c.pose
                 };
+                c.sent_ring[usize::from(c.sent_ring_at % SENT_RING)] = c.pose.pos;
+                c.sent_ring_at = c.sent_ring_at.wrapping_add(1);
                 if !c.teleported_once {
                     log::debug!(
                         "[{}] t{} spawn position {:.3} {:.3} {:.3}",

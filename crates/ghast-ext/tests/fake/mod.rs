@@ -393,6 +393,8 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
     // the fate of the bobber that is out, and when
     let mut fate: Option<(tokio::time::Instant, Catch)> = None;
     let mut bitten = false;
+    // every position the client sent
+    let mut sent: Vec<[f64; 3]> = vec![setup.spawn];
     loop {
         let eat_end = eaten.unwrap_or_else(tokio::time::Instant::now);
         let fate_at = fate.map_or_else(tokio::time::Instant::now, |f| f.0);
@@ -479,6 +481,12 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                         // back to the last position the client sent, like a movement check
                         teleport += 1;
                         c.queue(&P::position(log.pos, 0.0, teleport));
+                    }
+                    "/setback old" => {
+                        // back to a position sent 6 packets ago (a lagging movement check)
+                        teleport += 1;
+                        let k = sent.len().saturating_sub(6);
+                        c.queue(&P::position(sent[k], 0.0, teleport));
                     }
                     "/pickup" => {
                         for &(id, _) in &setup.orbs {
@@ -662,6 +670,7 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             In::Move { pos, look } => {
                 if let Some(p) = pos {
                     log.pos = p;
+                    sent.push(p);
                 }
                 if let Some(l) = look {
                     log.look = l;

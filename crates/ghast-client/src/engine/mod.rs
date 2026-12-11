@@ -74,6 +74,10 @@ use self::tick::*;
 /// behaviour is not ticking.
 const MAX_PENDING_CHAT: usize = 512;
 
+/// Sent positions kept for [`TeleportKind::Correction`] (a setback goes back to the server's
+/// last accepted position, which may be several packets old under lag).
+const SENT_RING: u8 = 16;
+
 /// Tunables of the core.
 #[derive(Debug, Clone)]
 pub(crate) struct CoreOptions {
@@ -177,6 +181,10 @@ pub(crate) struct Core {
     /// whether the budget is spent (the movement keys held released).
     silent_anchor: Vec3,
     silent_spent: bool,
+    /// The last [`SENT_RING`] positions sent (movement packets and teleport answers), and
+    /// the count written (the next slot is `sent_ring_at % SENT_RING`).
+    sent_ring: [Vec3; SENT_RING as usize],
+    sent_ring_at: u8,
     quit: Option<String>,
     status: String,
     hands: Hands,
@@ -385,6 +393,9 @@ impl Core {
             silent: false,
             silent_anchor: Vec3::default(),
             silent_spent: false,
+            // NaN: matches no teleport target before it is written
+            sent_ring: [Vec3::new(f64::NAN, f64::NAN, f64::NAN); SENT_RING as usize],
+            sent_ring_at: 0,
             quit: None,
             status: String::new(),
             hands: Hands::default(),
