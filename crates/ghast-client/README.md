@@ -267,7 +267,8 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   tick, the server's `move_vehicle` answered at once; its `update_attributes` (speed, jump strength, step height, gravity) apply.
   Unsaddled the server moves it. No entity tracking needed. Every passenger list that names the
   player on a horse-family mount (camels too) turns the player's look to the mount's view
-  (`AbstractHorse.addPassenger`) in the next riding step; an aim set in that tick is replaced.
+  (`AbstractHorse.addPassenger`) at the start of the next tick; the tick's turn (an aim) starts
+  from there.
   On 1.8.9 / 1.12.2 a right click on a horse that takes the player snaps the look on the client
   already (`putPlayerOnBack`).
 - **Pigs, striders and camels** (26.x): a saddled pig or strider is steered while either hand
