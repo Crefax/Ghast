@@ -133,6 +133,24 @@ impl Kind {
         }
     }
 
+    /// Whether the server's menu changes screen slot `i` by itself, apart from clicks: result
+    /// slots (crafting, smithing, anvil, …, filled when the inputs change), the furnace's fuel
+    /// (burnt, a bucket left behind) and output, the brewing stand's bottles, the hopper's
+    /// slots (items flow in and out).
+    pub(crate) fn menu_slot(self, i: usize) -> bool {
+        match self {
+            Kind::Player | Kind::Crafting => i == 0,
+            Kind::Crafter => i == 45,
+            Kind::Furnace(_) => i == 1 || i == 2,
+            Kind::Brewing => i < 3,
+            Kind::Anvil | Kind::Grindstone | Kind::Cartography | Kind::Merchant => i == 2,
+            Kind::Smithing | Kind::Loom => i == 3,
+            Kind::Stonecutter => i == 1,
+            Kind::Hopper => i < 5,
+            _ => false,
+        }
+    }
+
     /// Screen slots.
     pub(crate) fn len(self) -> usize {
         match self {

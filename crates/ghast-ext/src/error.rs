@@ -66,7 +66,10 @@ pub enum Error {
     /// The inventory refused the click for good (not a retryable refusal).
     #[error("click refused: {0}")]
     Click(ClickError),
-    /// The server rejected the click (the inventory resyncs).
+    /// The server rejected the click: on 1.8 – 1.16.5 its confirm said so (the inventory
+    /// resyncs); on 26.x (no confirm) one of its slot or cursor updates contradicted the
+    /// click's prediction (already applied). A menu's own updates (a new crafting result, a
+    /// furnace burning its fuel) are not rejections.
     #[error("the server rejected the click")]
     ClickRejected,
     /// No confirm arrived for the click.

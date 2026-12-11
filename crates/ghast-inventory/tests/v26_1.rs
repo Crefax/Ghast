@@ -235,12 +235,13 @@ fn replayed_session_sends_the_same_click_bytes() {
     // the bundle click sent unpredicted then is predicted now (and the server's corrections in
     // the capture confirm the prediction)
     assert_eq!(unpredicted, 0);
-    // every click resolves once: the 2 corrected bundle clicks as rejected, the rest accepted
+    // every click resolves once, all accepted: the corrections of the 2 bundle clicks (sent
+    // unpredicted then) agree with the prediction made now, so they contradict nothing
     use ghast_inventory::ClickOutcome as O;
     assert_eq!(outcomes.len(), 36, "{outcomes:?}");
     assert_eq!(
         outcomes.iter().filter(|o| **o == O::Rejected).count(),
-        2,
+        0,
         "{outcomes:?}"
     );
 }
@@ -258,6 +259,7 @@ fn component_hashes_session_replays() {
     use ghast_inventory::ClickOutcome as O;
     let rejected = outcomes.iter().filter(|o| **o == O::Rejected).count();
     // only the batch ends: the driver's `/clear` lands before the batch's last click settles
+    // and empties the predicted cursor (an outside change the client cannot tell apart)
     eprintln!("hash session: {clicks} clicks, {rejected} rejected");
     assert!(rejected <= 5, "{rejected}: {outcomes:?}");
 }
@@ -280,13 +282,12 @@ fn menus_session_replays() {
     assert_eq!(unpredicted, 0);
     use ghast_inventory::ClickOutcome as O;
     let rejected = outcomes.iter().filter(|o| **o == O::Rejected).count();
-    // "rejected" counts any container packet that arrives while a click settles: the crafting
-    // table's new result after grid changes and the window resends around opening and closing
-    // GUIs (the real client receives all of them too; the live run compared every slot after
-    // each click and found no misprediction). The anvil, grindstone and trade clicks all settle
-    // as accepted.
+    // The live run compared every slot after each click and found no misprediction, so no click
+    // is rejected. The session's container packets while clicks settle are the menus' own work
+    // (e.g. the crafting table's new result after grid changes) and the window resends around opening and closing GUIs: none contradicts a
+    // prediction (until 0.6.1 every one of them counted as a rejection: 11 here).
     eprintln!("menus session: {clicks} clicks, {rejected} rejected");
-    assert_eq!(rejected, 11, "{outcomes:?}");
+    assert_eq!(rejected, 0, "{outcomes:?}");
 }
 
 #[test]

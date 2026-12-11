@@ -294,12 +294,43 @@ impl Inventory {
         }
     }
 
-    /// 26.1: a container packet arrived while a click waits to settle: the server disagreed.
-    pub(super) fn correction_modern(&mut self, window_id: Option<i32>) {
-        if let Some(p) = self.pending
-            && window_id.is_none_or(|w| w == p.window_id || w == 0)
-        {
-            self.pending = None;
+    /// 26.x: the settling click a container packet for `window_id` (`None`: the cursor or a
+    /// player inventory index) can contradict.
+    ///
+    /// 26.x has no confirm. The server applies the click, takes the client's changed slots and
+    /// cursor as what the client holds, and sends `container_set_slot` / `set_cursor_item` only
+    /// where its own result differs (`container_set_content` instead when the click's state id
+    /// was stale; the click is applied all the same). The menu's own work arrives the same way a
+    /// tick later: a crafting or smithing result, fuel burning in a furnace. So only an update
+    /// that contradicts the prediction rejects the click (see [`Inventory::reject_if_modern`]).
+    #[inline]
+    pub(super) fn watching_modern(&self, window_id: Option<i32>) -> Option<PendingClick> {
+        self.pending.filter(|p| {
+            p.predicted
+                && self.version.is_modern()
+                && window_id.is_none_or(|w| w == p.window_id || w == 0)
+        })
+    }
+
+    /// 26.x: rejects the settling click `p` when the server's stack `now` at `l` contradicts
+    /// what the slot held (`was`: the prediction, or an earlier correction of it).
+    #[inline]
+    pub(super) fn reject_if_modern(
+        &mut self,
+        p: PendingClick,
+        l: Loc,
+        was: &Option<Stack>,
+        now: &Option<Stack>,
+    ) {
+        let watched = watch_bit(l).is_some_and(|b| p.watch >> b & 1 == 1);
+        if watched && contradicts(was, now) {
+            self.reject_pending_modern();
+        }
+    }
+
+    /// 26.x: the settling click is resolved as rejected.
+    pub(super) fn reject_pending_modern(&mut self) {
+        if let Some(p) = self.pending.take() {
             self.events.clicks.push(ClickResult {
                 window_id: p.window_id,
                 action: p.action,
@@ -322,10 +353,29 @@ impl Inventory {
         if window_id != 0 && !current {
             return;
         }
-        self.correction_modern(Some(window_id));
+        // the watched slots before the packet (a handful: what the settling click changed)
+        let watched = self.watching_modern(Some(window_id)).map(|p| {
+            let mut was = Vec::new();
+            let mut bits = p.watch;
+            while bits != 0 {
+                let l = watch_loc(bits.trailing_zeros());
+                bits &= bits - 1;
+                was.push((l, self.m.at(l).clone()));
+            }
+            (p, was)
+        });
         #[cfg(modern)]
         let old = (window_id != 0 && self.hooks_modern()).then(|| self.m.container.clone());
         self.on_window_items(window_id, items);
+        if let Some((p, was)) = watched {
+            for (l, was) in was {
+                if self.pending.is_none() {
+                    break;
+                }
+                let now = self.m.at(l).clone();
+                self.reject_if_modern(p, l, &was, &now);
+            }
+        }
         if window_id == 0 {
             self.state_player = state_id;
         } else {
@@ -363,10 +413,12 @@ impl Inventory {
         } else {
             self.state_window = state_id;
         }
-        self.correction_modern(Some(window_id));
         let Some(l) = usize::try_from(slot).ok().and_then(|i| lay.loc(i)) else {
             return;
         };
+        let watched = self
+            .watching_modern(Some(window_id))
+            .map(|p| (p, self.m.at(l).clone()));
         let mut item = item;
         if lay.clamps_26(l) {
             crate::sim::clamp_v(self.version, &mut item);
@@ -381,6 +433,9 @@ impl Inventory {
         #[cfg(modern)]
         let old = (matches!(l, Loc::Container(_)) && self.hooks_modern())
             .then(|| self.m.container.clone());
+        if let Some((p, was)) = watched {
+            self.reject_if_modern(p, l, &was, &item);
+        }
         let s = self.m.at_mut(l);
         if *s != item {
             *s = item;
@@ -406,15 +461,18 @@ impl Inventory {
 
     /// 26.1 `set_cursor_item`: the open menu's carried stack.
     pub fn on_set_cursor(&mut self, item: Option<Stack>) {
+        let item = self.normalize(item);
         if self.version.is_modern() {
-            self.correction_modern(None);
+            // any other cursor than the predicted one: the server's click did something else
+            if self.watching_modern(None).is_some() && self.m.cursor != item {
+                self.reject_pending_modern();
+            }
             // the creative screen keeps its own cursor
             #[cfg(modern)]
             if self.creative_screen {
                 return;
             }
         }
-        let item = self.normalize(item);
         if self.m.cursor != item {
             self.m.cursor = item;
             self.events.cursor_changed = true;
@@ -424,11 +482,14 @@ impl Inventory {
     /// 26.1 `set_player_inventory`: a `PlayerInventory` index (0..=40; the body armor and saddle
     /// slots 41 and 42 are not kept).
     pub fn on_set_player_inventory(&mut self, slot: i32, item: Option<Stack>) {
-        self.correction_modern(None);
         let item = self.normalize(item);
         let Some(k) = usize::try_from(slot).ok().filter(|&k| k < 41) else {
             return;
         };
+        if let Some(p) = self.watching_modern(None) {
+            let was = self.m.player[k].clone();
+            self.reject_if_modern(p, Loc::Player(k), &was, &item);
+        }
         if self.m.player[k] != item {
             self.m.player[k] = item;
             self.events.player_changed = true;

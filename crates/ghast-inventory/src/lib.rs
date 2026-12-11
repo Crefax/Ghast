@@ -20,7 +20,9 @@
 //!   `window_items` is applied without parsing any NBT. Stack comparisons compare the bytes
 //!   and only parse when they differ (vanilla compares trees).
 //! - **26.x** have no confirms: the server applies every click and answers only the slots
-//!   whose hash (vanilla `HashedStack`) differs from its own result. A modern click is never refused:
+//!   whose hash (vanilla `HashedStack`) differs from its own result; a click settles as
+//!   rejected only when such an answer contradicts its prediction, not for the menu's own
+//!   updates ([`Inventory::set_click_settle_ticks`]). A modern click is never refused:
 //!   one ghast cannot predict is sent unpredicted ([`ContainerClick::predicted`]) and the
 //!   server's corrections bring the result. Data components stay raw too
 //!   ([`ItemData::Components`]); `window_items` is applied with a structural skip

@@ -429,7 +429,9 @@ pub struct ContainerClick {
 pub enum ClickOutcome {
     /// The server agreed with the prediction.
     Accepted,
-    /// The server disagreed; it resends the window (the inventory waits for it).
+    /// The server disagreed. Legacy versions: it resends the window (the inventory waits for
+    /// it). 26.x: one of its updates contradicted the prediction (already applied; see
+    /// [`Inventory::set_click_settle_ticks`]).
     Rejected,
     /// No confirm within the timeout (the server may not have had that window open).
     TimedOut,
@@ -538,6 +540,49 @@ struct PendingClick {
     window_id: i32,
     action: i16,
     age: u32,
+    /// 26.x: the slots whose server updates can contradict the click's prediction (bits of
+    /// [`watch_bit`]: the slots the click changed and the clicked slot, without the slots the
+    /// menu itself changes); 0 for legacy and unpredicted clicks.
+    watch: u128,
+    /// 26.x: the click was predicted (its cursor can be contradicted too).
+    predicted: bool,
+}
+
+/// The bit of a slot location in [`PendingClick::watch`] (`None`: not representable).
+#[inline]
+fn watch_bit(l: Loc) -> Option<u32> {
+    match l {
+        Loc::Player(k) if k < 41 => Some(k as u32),
+        Loc::Craft(k) if k < 4 => Some(41 + k as u32),
+        Loc::CraftResult => Some(45),
+        Loc::Container(k) if k < 82 => Some(46 + k as u32),
+        _ => None,
+    }
+}
+
+/// The slot location of a [`PendingClick::watch`] bit.
+#[inline]
+fn watch_loc(b: u32) -> Loc {
+    let b = b as usize;
+    match b {
+        0..41 => Loc::Player(b),
+        41..45 => Loc::Craft(b - 41),
+        45 => Loc::CraftResult,
+        _ => Loc::Container(b - 46),
+    }
+}
+
+/// 26.x: whether the server's stack `now` in a watched slot contradicts the predicted `was`.
+/// Fewer of the same item (or nothing) does not: the menu's own work consumes stacks (fuel
+/// burning, an ingredient used up) and a rejected click always shows elsewhere too (the
+/// cursor, or the other slot of the move gets its stack back).
+#[inline]
+fn contradicts(was: &Option<Stack>, now: &Option<Stack>) -> bool {
+    match (was, now) {
+        (_, None) => false,
+        (None, Some(_)) => true,
+        (Some(a), Some(b)) => !(a.id == b.id && b.count <= a.count && a.data_eq(b)),
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default)]
@@ -691,8 +736,13 @@ impl Inventory {
     /// `container_set_content` / `set_cursor_item` only for slots its result disagrees with, and
     /// with nothing when the client predicted right. So silence is the acceptance; set this to
     /// cover the round trip (`ceil(rtt / 50 ms) + 1`; default
-    /// [`DEFAULT_CLICK_SETTLE_TICKS`]). A correction before that makes the click
-    /// [`ClickOutcome::Rejected`] (already applied: no resync wait).
+    /// [`DEFAULT_CLICK_SETTLE_TICKS`]). A correction before that which contradicts the
+    /// prediction makes the click [`ClickOutcome::Rejected`] (already applied: no resync wait):
+    /// another cursor stack, or a slot the click changed (or the clicked slot) holding another
+    /// item or more of it than predicted. The menu's own updates do not: a new crafting,
+    /// smithing or anvil result, a furnace burning its fuel, a hopper's flow, fewer of a
+    /// predicted stack. An unpredicted click ([`ContainerClick::predicted`] `false`) is never
+    /// rejected (the server's updates are its result).
     pub fn set_click_settle_ticks(&mut self, ticks: u32) {
         self.settle = ticks.max(1);
     }

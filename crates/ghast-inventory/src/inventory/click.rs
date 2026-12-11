@@ -93,6 +93,8 @@ impl Inventory {
             window_id,
             action,
             age: 0,
+            watch: 0,
+            predicted: false,
         });
         self.flags.clicked = true;
         Ok(Outgoing::Click(ClickPacket {
@@ -200,7 +202,20 @@ impl Inventory {
         let predicted = result.is_ok();
         let mut changed = Vec::new();
         let mut swings_out = 0;
+        let mut watch = 0u128;
+        let mut watch_slot = |i: usize| {
+            if let Some(b) = kind
+                .loc(i)
+                .filter(|_| !kind.menu_slot(i))
+                .and_then(watch_bit)
+            {
+                watch |= 1 << b;
+            }
+        };
         if predicted {
+            if let Ok(i) = usize::try_from(slot) {
+                watch_slot(i);
+            }
             let mut idx = Vec::new();
             for i in 0..kind.len() {
                 let Some(l) = kind.loc(i) else { break };
@@ -212,6 +227,7 @@ impl Inventory {
                 };
                 if !same {
                     idx.push(i as i32);
+                    watch_slot(i);
                 }
             }
             for i in crate::sim26::fastutil_order(&idx) {
@@ -248,6 +264,8 @@ impl Inventory {
             window_id,
             action,
             age: 0,
+            watch,
+            predicted,
         });
         self.flags.clicked = true;
         Outgoing::ContainerClick(ContainerClick {
