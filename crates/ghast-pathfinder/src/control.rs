@@ -639,11 +639,18 @@ impl Controller {
             Version::V1_12 => self.track_as::<P12, S>(obs, look, keys, world),
             #[cfg(feature = "v1_16_5")]
             Version::V1_16_5 => self.track_as::<P16, S>(obs, look, keys, world),
+            // 26.x: the client's live player state carries it.
             #[allow(unreachable_patterns)]
-            _ => {}
+            _ => {
+                let _ = (obs, look, keys, world);
+            }
         }
     }
 
+    #[cfg_attr(
+        not(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")),
+        allow(dead_code)
+    )]
     fn track_as<P: Physics, S: BlockSource + ?Sized>(
         &mut self,
         obs: &Observation,

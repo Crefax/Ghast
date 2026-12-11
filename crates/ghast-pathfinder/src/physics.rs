@@ -84,6 +84,10 @@ pub(crate) trait Physics: 'static {
     fn from_observation(o: &Observation, live: &Live) -> Self::State;
     /// 1.8 – 1.16: stores what [`Physics::from_observation`] needs from the tick `s` just ran
     /// (the controller runs each tick's keys once from the rebuilt state).
+    #[cfg_attr(
+        not(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")),
+        allow(dead_code)
+    )]
     fn carry(live: &mut Live, s: &Self::State) {
         let _ = (live, s);
     }

@@ -31,6 +31,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- Pathfinder: gap jumps are measured from a grid of 7,245 starts with the swept body widened
+  by 1/64 along the axis and in height, so the pre-jump check no longer refuses a jump the
+  planner offered (a slide after the landing could touch the block behind it). New
+  `SimReport::jump_refusals`. Over the 30,000-terrain sweep: 0 refusals on all seven versions.
+- Pathfinder 1.8 – 1.16: the look-ahead and the pre-jump check carry the client's sprint
+  double-tap timer and last movement input (tracked from the controller's own keys).
+
 - Respawns on 1.8.9 / 1.12.2 keep what vanilla's new client player copies (the entity data: the
   sprint flag without its speed modifier, sent again; a glide; the absorption), and the new
   player's hunger is the default 20 until the server's health update (also 1.16.5, which now
