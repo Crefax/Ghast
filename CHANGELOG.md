@@ -10,6 +10,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- 26.x entity tracker: camels and camel husks seat their passengers at their body anchor, which
+  follows the sit / stand animation (`Camel.getPassengerAttachmentPoint`); the tracker reads the
+  game time from `set_time` (one up per tick) and the camels' `LAST_POSE_CHANGE_TICK`, also with
+  metadata tracking off. Camels' head and body turn (`CamelBodyRotationControl`,
+  `clampHeadRotationToBody`) and a horse-family vehicle's boarding snap (`yHeadRotO` / `xRotO`)
+  are modelled. Oracle: 8 new `entity_tracking` cases per 26.x version with a running game time;
+  riders now match the real client in every entity-tick on 26.1 – 26.4.
 - 26.x: a shulker box lid opening into the boat or mount the player controls moves it
   (`Entity.move(SHULKER_BOX, ..)`: collisions, flags, the move kept for its next tick's block
   effects; the rider follows at the vehicle's next tick) instead of ending the tick as
