@@ -29,6 +29,7 @@ pub(crate) enum Layout {
 
 /// Which scoreboard packet a [`ScoreboardPacket`] holds.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)] // `Reset` exists on 26.x only
 pub(crate) enum Kind {
     /// `scoreboard_objective`: add, remove or update an objective.
     Objective,

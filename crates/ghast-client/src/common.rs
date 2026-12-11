@@ -397,6 +397,53 @@ impl WorldTime {
     }
 }
 
+/// The server's tick rate (1.20.3+ `ticking_state` / `ticking_step`, the `/tick` command) as
+/// the vanilla client's `TickRateManager` holds it. While the game is frozen and no steps are
+/// left, the vanilla client stops its world's game time and other entities (the player still
+/// moves); see [`crate::TickContext::tick_rate`].
+#[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
+pub struct TickRate {
+    /// Ticks per second the server runs at (20 normally; at least 1).
+    pub rate: f32,
+    /// `/tick freeze` is on.
+    pub frozen: bool,
+    /// Frozen ticks still to run (`/tick step`), counted down once per client tick.
+    pub frozen_steps: i32,
+}
+
+impl Default for TickRate {
+    fn default() -> Self {
+        TickRate {
+            rate: 20.0,
+            frozen: false,
+            frozen_steps: 0,
+        }
+    }
+}
+
+impl TickRate {
+    /// `TickRateManager.tick`: whether this client tick runs the game elements (not frozen,
+    /// or a step left), counting a step down.
+    #[inline]
+    pub(crate) fn tick(&mut self) -> bool {
+        let steps = self.frozen_steps > 0;
+        if steps {
+            self.frozen_steps -= 1;
+        }
+        !self.frozen || steps
+    }
+
+    /// The client's tick length while the game runs normally
+    /// (`TickRateManager.millisecondsPerTick`, never below 50 ms in the vanilla client's
+    /// timer). ghast keeps its own 50 ms tick.
+    #[must_use]
+    pub fn millis_per_tick(&self) -> f32 {
+        let nanos = (1_000_000_000.0_f64 / f64::from(self.rate.max(1.0))) as i64;
+        nanos as f32 / 1_000_000.0
+    }
+}
+
 /// One clock of a [`TimeUpdate`]: a 26.x world clock (its `minecraft:world_clock` network id)
 /// or, on 1.8 – 1.16.5, the world's single day ([`ClockUpdate::LEGACY_DAY`]).
 #[derive(Debug, Clone, Copy, PartialEq, Default)]
@@ -1016,6 +1063,15 @@ pub enum Inbound {
         /// the client (else `target`).
         entity: Option<(i32, bool)>,
     },
+    /// The server's tick rate and freeze state (1.20.3+ `ticking_state`).
+    TickingState {
+        /// Ticks per second.
+        rate: f32,
+        /// Frozen.
+        frozen: bool,
+    },
+    /// Frozen ticks to run (1.20.3+ `ticking_step`, `/tick step`; 0 stops a step).
+    TickingStep(i32),
     /// The server shows a dialog (26.1+ `show_dialog`, only with
     /// [`crate::Interests::DIALOGS`]).
     ShowDialog(std::sync::Arc<crate::dialog::Dialog>),
