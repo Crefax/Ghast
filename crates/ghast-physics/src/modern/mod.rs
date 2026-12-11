@@ -74,8 +74,8 @@ pub use mount::{Mount, MountKind, happy_ghast_collides, tick_mount};
 pub use player::{
     AttributeKind, Attributes, ClientInput, ClientOptions, CollisionContext, Dimensions, Effects,
     LevelInfo, PlayerState, Pose, SentState, UseEffects, in_water_or_rain, no_block_collision,
-    on_climbable, on_climbable_ext, riptide, send_after_entities, state_collides, tick, tick_ext,
-    tick_in, tick_in_deferred,
+    on_climbable, on_climbable_ext, riptide, riptide_in, send_after_entities, state_collides, tick,
+    tick_ext, tick_in, tick_in_deferred,
 };
 pub use rules::Rules;
 #[cfg(feature = "v26_1")]

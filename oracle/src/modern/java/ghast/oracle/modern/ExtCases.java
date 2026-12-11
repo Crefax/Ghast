@@ -90,6 +90,28 @@ final class ExtCases {
             for (int i = 0; i < RIPTIDE_TOUCH_FUZZ; i++) {
                 l.add(riptideTouchFuzz(Main.GOLDEN_FUZZ_SEED, i, Main.GOLDEN_FUZZ_TICKS));
             }
+            l.addAll(riptideLaunchUnder());
+        }
+        return l;
+    }
+
+    /**
+     * The ground launch's move 1.2 blocks up ({@code TridentItem.releaseUsing}: {@code move(SELF, (0, 1.2,
+     * 0))}) under a collidable entity: the move collides with it like any other ({@code
+     * Entity.collide} with the level's entity collisions), so the player rises only to the entity's
+     * box. Appended at the end of the riptide golden file.
+     */
+    static List<Scenario> riptideLaunchUnder() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        String[][] over = {{"oak_boat", "66.3"}, {"shulker", "66.0"}, {"oak_boat", "67.5"}};
+        for (String[] o : over) {
+            String name = "riptide_rain_under_" + o[0] + "_" + o[1].replace('.', '_');
+            Scenario sc = with(trident(flat(name), 2), sp(100, o[0], 0.5, Double.parseDouble(o[1]), 0.5))
+                    .desc("in the rain on open ground under a " + o[0] + " at y " + o[1] + ": the 1.2 move up stops at its box")
+                    .spawn(0.5, 64, 0.5, 45, -20);
+            Ext.setup(sc).raining = true;
+            l.add(sc.run(3, 0).run(12, USE).run(20, 0));
         }
         return l;
     }

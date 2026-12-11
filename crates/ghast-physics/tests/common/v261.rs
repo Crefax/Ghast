@@ -1289,7 +1289,23 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
             && held >= 10
             && wet
         {
-            modern::riptide::<R, _>(&mut p, &mut x, &world, strength);
+            // At the key handling, before any entity ticks: the collidable entities' boxes from
+            // before the tick stop the ground launch's move up.
+            let launch: Vec<ghast_physics::math::Aabb> = rec
+                .get("entities")
+                .and_then(Value::as_array)
+                .into_iter()
+                .flatten()
+                .filter(|e| {
+                    e.get("player").is_none()
+                        && e["id"].as_i64() != riding.as_ref().map(|r| r.0).or(mounted).or(seat)
+                        && e["type"].as_str().is_some_and(modern::collides_26_1)
+                        && b(&e["alive"])
+                })
+                .filter_map(|e| e.get("pre").map(aabb_of))
+                .collect();
+            let around = modern::Surroundings::new().with_entities(&launch);
+            modern::riptide_in::<R, _>(&mut p, &mut x, &around, &world, strength);
         }
         if riptide > 0 && !gate.is_loaded() {
             p.yaw = old_yaw;

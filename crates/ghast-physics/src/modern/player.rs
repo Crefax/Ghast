@@ -1258,6 +1258,20 @@ pub fn riptide<R: Rules, W: BlockView<State = R::State>>(
     world: &W,
     strength: f32,
 ) {
+    riptide_in::<R, W>(p, x, &super::Surroundings::default(), world, strength);
+}
+
+/// [`riptide`] with the boxes of the entities the player collides with
+/// ([`Surroundings::entities`](super::Surroundings), as they are at the key handling, before
+/// the tick): the ground launch's move up stops at a boat, raft or shulker over the player like
+/// at a block (`Entity.collide` reads the level's entity collisions).
+pub fn riptide_in<R: Rules, W: BlockView<State = R::State>>(
+    p: &mut PlayerState,
+    x: &mut PlayerExt,
+    around: &super::Surroundings<'_>,
+    world: &W,
+    strength: f32,
+) {
     let d = DEG_TO_RAD;
     let (yaw, pitch) = (p.yaw, p.pitch);
     let mut xd = -R::sin(f64::from(yaw * d)) * R::cos(f64::from(pitch * d));
@@ -1284,7 +1298,7 @@ pub fn riptide<R: Rules, W: BlockView<State = R::State>>(
             border: &border,
             min_y: p.level.min_y,
             max_y: p.level.min_y + p.level.height - 1,
-            ext: Ents(&[], &[]),
+            ext: Ents(around.entities, &[]),
             _r: core::marker::PhantomData,
         };
         let mut t = Ctx {
