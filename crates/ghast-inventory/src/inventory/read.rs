@@ -13,7 +13,8 @@ impl Inventory {
     }
 
     /// `PlayerInventory` slot by vanilla index: 0..=8 hotbar, 9..=35 main, 36..=39 armor
-    /// (feet, legs, chest, head), 40 offhand (1.12 / 1.16.5).
+    /// (feet, legs, chest, head: the reverse of [`armor`](Inventory::armor)'s order), 40
+    /// offhand (1.12 / 1.16.5).
     #[must_use]
     pub fn player(&self, index: usize) -> Option<&Stack> {
         self.m.player.get(index)?.as_ref()
@@ -75,7 +76,9 @@ impl Inventory {
         self.player(usize::from(self.m.selected))
     }
 
-    /// Armor piece: 0 head, 1 chest, 2 legs, 3 feet.
+    /// Armor piece: 0 head, 1 chest, 2 legs, 3 feet (the screen's order, window 0 slots 5–8).
+    /// The storage index runs the other way: `armor(a)` is [`player`](Inventory::player)`(39 - a)`
+    /// (`player(36)` feet … `player(39)` head).
     #[must_use]
     pub fn armor(&self, a: usize) -> Option<&Stack> {
         if a < 4 { self.player(39 - a) } else { None }

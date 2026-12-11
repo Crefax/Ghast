@@ -541,6 +541,9 @@ impl Bot {
     }
 
     /// Right-clicks the container at `pos` (chest, furnace, ...) and waits for its window.
+    /// While the client still has air there it waits up to 20 ticks for the block (one
+    /// placed a moment ago may not have arrived yet), then fails with [`Error::NoBlock`];
+    /// [`Error::NotLoaded`] when its chunk is not loaded.
     ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
@@ -555,6 +558,28 @@ impl Bot {
         let mark = self.mark();
         if self.with(|ctx| ctx.inventory().gui_open()).await? {
             self.close_window().await?;
+        }
+        // A block placed a moment ago (a lagging server) may not have reached us yet: wait
+        // for it a little instead of failing to aim at air.
+        let mut waited = 0;
+        loop {
+            let air = self
+                .with(move |ctx| {
+                    ctx.world()
+                        .block_query(pos.x, pos.y, pos.z)
+                        .map(|b| b.air)
+                        .ok_or(Error::NotLoaded(pos))
+                })
+                .await??;
+            if !air {
+                break;
+            }
+            if waited == 20 {
+                return Err(Error::NoBlock(pos));
+            }
+            waited += 1;
+            self.next_tick().await;
+            self.check(mark)?;
         }
         self.activate_block(pos).await?;
         for _ in 0..40 {

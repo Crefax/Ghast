@@ -34,8 +34,9 @@ const MOUNT_TRIES: u32 = 3;
 /// Ticks [`Bot::mount`] waits for the server to seat the player after a click.
 const SEAT_TICKS: u32 = 20;
 
-/// Ticks [`Bot::dismount`] holds sneak before it gives up.
-const DISMOUNT_TICKS: u32 = 60;
+/// Ticks [`Bot::dismount`] holds sneak before it gives up (10 s: a lagging server takes the
+/// sneak late; 3 s were too short under load).
+const DISMOUNT_TICKS: u32 = 200;
 
 /// What the bot rides ([`Bot::vehicle`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -305,7 +306,8 @@ impl Bot {
     /// 1.16.5 the client also gets off one tick after the sneak). The server's placement of
     /// the player next to the vehicle (a teleport on most versions) does not interrupt it.
     /// Returns at once when not riding. Fails with [`Error::Timeout`] when the server keeps
-    /// the player seated for 3 s (a plugin).
+    /// the player seated for 10 s (a plugin, or a server lagging that long; the sneak may
+    /// still take the player off later).
     ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {

@@ -228,6 +228,9 @@ async fn containers<P: Proto>() {
         assert_eq!(bot.count("cobblestone").await?, 0);
         bot.close_window().await?;
         assert_eq!(bot.container_items().await, Err(Error::NoWindow));
+        // air (a block that never arrives): not "out of reach"
+        let air = BlockPos::new(10, 65, 8);
+        assert_eq!(bot.open_container(air).await, Err(Error::NoBlock(air)));
         Ok(())
     });
     let mut setup = Setup::flat()
@@ -1027,7 +1030,9 @@ async fn consume<P: Proto>() {
         bot.equip("bread").await?;
         bot.look(0.0, -90.0).await?;
         bot.chat("/full");
-        assert_eq!(bot.consume().await, Err(Error::CannotUse));
+        bot.timeout(40, bot.wait_until(|ctx| ctx.health().food == 20))
+            .await??;
+        assert_eq!(bot.consume().await, Err(Error::NotHungry));
         bot.chat("/hungry");
         bot.timeout(40, bot.wait_until(|ctx| ctx.health().food < 20))
             .await??;

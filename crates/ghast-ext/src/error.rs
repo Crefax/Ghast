@@ -123,4 +123,10 @@ pub enum Error {
     /// A fishing bobber is out already (reel it in first).
     #[error("a fishing bobber is out already")]
     AlreadyCast,
+    /// The held food needs a food bar below full, and it is full (survival / adventure).
+    #[error("not hungry")]
+    NotHungry,
+    /// There is no block at the position (air): it may not have reached the client yet.
+    #[error("no block at {0:?}")]
+    NoBlock(BlockPos),
 }

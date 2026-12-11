@@ -27,7 +27,9 @@ match inv.click(Click::QuickMove { slot: 36, right: false }) {
 
 - `Inventory` mirrors vanilla's data: `PlayerInventory` (0–8 hotbar, 9–35 main, 36–39 armor
   feet→head, 40 offhand), the 2×2 crafting grid and result, the cursor, and the open window's own
-  slots. Screen slot numbers are vanilla's (`window0_slot`, `slot`, `slot_of_player`).
+  slots. Screen slot numbers are vanilla's (`window0_slot`, `slot`, `slot_of_player`). Note the
+  two armor orders: `player(36..=39)` is feet → head (the storage index), `armor(0..=3)` is head
+  → feet (`armor(0)` = `player(39)`, like window 0's screen slots 5–8).
 - Inbound handling follows `ClientPlayNetworkHandler`: `window_items` for window 0 or the open
   window; `set_slot` -1 = cursor, 1.12 / 1.16.5 -2 = `PlayerInventory` index, window 0 slots 36–44
   always reach window 0, other slots only the current screen (window 0 slot 10 while a chest is

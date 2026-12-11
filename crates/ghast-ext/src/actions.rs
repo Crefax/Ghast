@@ -369,7 +369,10 @@ impl Bot {
 
     /// Uses the held item until it is done: eats / drinks (food needs a non-full food bar;
     /// golden apples always), with the right button held until the server ends the use.
-    /// Fails with [`Error::CannotUse`] when the use does not start. Look away from
+    /// Fails with [`Error::NotHungry`] for food at a full food bar in survival / adventure
+    /// (checked before the click), [`Error::CannotUse`] when the use does not start (an item
+    /// that is not used by holding the button, or the use refused), [`Error::Timeout`] when
+    /// it does not end within 100 ticks (a shield, a bow: not consumed). Look away from
     /// containers / doors first (the right click would use them; checked:
     /// [`Error::WouldActivate`]).
     ///
@@ -385,8 +388,15 @@ impl Bot {
         let mark = self.mark();
         self.with(|ctx| -> Result<(), Error> {
             let held = ctx.inventory().held().ok_or(Error::NothingHeld)?;
-            if !ctx.item_facts(held).is_some_and(|f| f.usable) {
+            let Some(facts) = ctx.item_facts(held).filter(|f| f.usable) else {
                 return Err(Error::CannotUse);
+            };
+            if facts.food
+                && !facts.always_edible
+                && ctx.health().food >= 20
+                && matches!(ctx.game_mode(), GameMode::Survival | GameMode::Adventure)
+            {
+                return Err(Error::NotHungry);
             }
             if let Some(t) = ctx.target()
                 && ctx
