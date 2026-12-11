@@ -36,12 +36,17 @@ impl World {
             }
             "minecraft:worldgen/biome" => {
                 self.registries.biome_count = entries.len();
+                let mut names = Vec::with_capacity(entries.len());
                 self.registries.biome_climates = entries
-                    .map(|(k, v)| match v {
-                        Some(nbt) => climate_from_nbt(nbt),
-                        None => crate::climate::Climate::vanilla(k),
+                    .map(|(k, v)| {
+                        names.push(k);
+                        match v {
+                            Some(nbt) => climate_from_nbt(nbt),
+                            None => crate::climate::Climate::vanilla(k),
+                        }
                     })
                     .collect();
+                self.registries.biome_names = crate::climate::shared_biome_names(&names);
                 Applied::Changed
             }
             _ => Applied::NotWorldPacket,

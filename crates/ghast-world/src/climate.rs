@@ -191,6 +191,28 @@ pub fn zoom_cell(seed: i64, x: i32, y: i32, z: i32) -> [i32; 3] {
 
 /// `LinearCongruentialGenerator.next`.
 #[inline]
+/// The biome registry keys as one shared list: worlds in one process that receive the same
+/// keys (every bot on one server) hold the same allocation; the list is freed with its last
+/// world.
+pub(crate) fn shared_biome_names(keys: &[&str]) -> std::sync::Arc<[Box<str>]> {
+    use std::sync::{Arc, Mutex, Weak};
+    // The lists still alive somewhere (usually one: every connection talks to one server).
+    static LIVE: Mutex<Vec<Weak<[Box<str>]>>> = Mutex::new(Vec::new());
+    let mut live = LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    live.retain(|w| w.strong_count() > 0);
+    for w in live.iter() {
+        if let Some(names) = w.upgrade()
+            && names.len() == keys.len()
+            && names.iter().zip(keys).all(|(a, b)| &**a == *b)
+        {
+            return names;
+        }
+    }
+    let names: Arc<[Box<str>]> = keys.iter().map(|k| Box::<str>::from(*k)).collect();
+    live.push(Arc::downgrade(&names));
+    names
+}
+
 fn lcg(r: i64, c: i64) -> i64 {
     r.wrapping_mul(
         r.wrapping_mul(6_364_136_223_846_793_005)

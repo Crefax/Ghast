@@ -426,6 +426,17 @@ fn biomes_and_their_climate_come_from_the_registry() {
     let climates = &w.registries().biome_climates;
     assert_eq!(climates.len(), w.registries().biome_count);
     assert!(climates.iter().all(Option::is_some));
+    // Every id has its registry key; a second world with the same keys shares the list.
+    let names = &w.registries().biome_names;
+    assert_eq!(names.len(), w.registries().biome_count);
+    assert_eq!(w.biome_name(0), Some(&*names[0]));
+    assert!(names.iter().any(|n| &**n == "minecraft:plains"));
+    assert_eq!(w.biome_name(u16::try_from(names.len()).unwrap()), None);
+    let again = replay(FIXTURE, &HashMap::new());
+    assert!(std::sync::Arc::ptr_eq(
+        names,
+        &again.raw.registries().biome_names
+    ));
     let mut checked = 0;
     for (p, _) in w.columns().iter() {
         for i in 0..64 {

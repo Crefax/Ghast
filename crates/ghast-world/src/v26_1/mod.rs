@@ -269,6 +269,10 @@ pub struct Registries {
     /// The climate of each `minecraft:worldgen/biome` entry in registry order (from its data,
     /// or vanilla's for an entry sent without data; `None` when neither is known).
     pub biome_climates: Vec<Option<crate::climate::Climate>>,
+    /// The key of each `minecraft:worldgen/biome` entry in registry order (a biome's network
+    /// id is its index), e.g. `minecraft:plains`. Worlds in one process that receive the same
+    /// keys share one list.
+    pub biome_names: std::sync::Arc<[Box<str>]>,
     /// `minecraft:world_clock` entry keys in registry order (a clock's network id is its
     /// index).
     pub world_clocks: Vec<String>,

@@ -224,6 +224,16 @@ impl World {
         Some(section.get((((qy & 3) << 4) | ((qz & 3) << 2) | (qx & 3)) as usize))
     }
 
+    /// The registry key of biome id `id` (e.g. `minecraft:plains`, as [`World::biome_at`]
+    /// returns ids), `None` before the registry arrived or for an id outside it.
+    #[must_use]
+    pub fn biome_name(&self, id: u16) -> Option<&str> {
+        self.registries
+            .biome_names
+            .get(usize::from(id))
+            .map(|n| &**n)
+    }
+
     /// The climate of biome registry id `id` (from the synced registry; vanilla's for entries
     /// sent without data).
     #[must_use]
