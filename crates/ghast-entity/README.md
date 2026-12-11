@@ -173,12 +173,15 @@ riders no positions). The seat comes from the attachment points the oracle measu
 (`EntityTypeData::seat_points`, per variant and pose, times the slime size and the scale
 attribute): the vehicle's passenger point at the passenger's index, turned by the vehicle's yaw,
 minus the passenger's vehicle point turned by its own yaw. Cube mobs (slimes, magma cubes,
-sulfur cubes) seat at `height - 0.015625 * size * scale`; a chicken or horse-family vehicle turns
+sulfur cubes) seat at `height - 0.015625 * size * scale`. Camels and camel husks seat at their
+body anchor (`Camel.getPassengerAttachmentPoint`), which follows the sit-down / stand-up
+animation by `gameTime - |LAST_POSE_CHANGE_TICK|`: the tracker reads the game time from
+`set_time` (0 in a new level, one up after each tick) and keeps the camels' pose-change tick
+with metadata tracking off too. A chicken or horse-family vehicle turns
 a living passenger's body with its own (`positionRider`); every passenger a `set_passengers`
 mounts stands up (`setPose(STANDING)`), and a horse-family vehicle turns it to its view
 (`AbstractHorse.addPassenger`, with the vehicle's current head yaw and pitch standing in for those
-of the frame start). Not modelled: the camel's seats (they follow its sit / stand animation,
-which needs the game time and the pose-change tick), a rearing horse's, the llama's and the
+of the frame start). Not modelled: a rearing horse's, the llama's and the
 strider's own offsets, boats and minecarts. Tick list membership follows the passenger's own position, updated at
 each move in vanilla's order. `client_moved` seats the other passengers of the vehicle the bot
 steers, `tick_early` ticks and seats them with the vehicle. A dismounted entity stays where it
@@ -241,8 +244,8 @@ cube mob's (never set) baby flag refreshes its dimensions like vanilla's `Ageabl
 `tests/v26_4.rs` holds the known-answer tests and runs the vanilla 26.4 capture.
 
 Not modelled on 26.1: client-side physics of non-interpolated entities between packets (items,
-projectiles and experience orbs move on their own), the seats listed above (camels, ...),
-controlled vehicles other than boats, body / head turning of camels, creakings,
+projectiles and experience orbs move on their own), the seats listed above (rearing horses, ...),
+controlled vehicles other than boats, body / head turning of creakings,
 happy ghasts, phantoms, shulkers, armadillos (own body controls) and players' body yaw,
 velocity decay (`velocity()` is the last value sent), phantom size, pufferfish puff state,
 display interpolation durations, a riding shulker's attach face (vanilla turns it down at
