@@ -471,9 +471,14 @@ final class Harness {
             setKeys(t.keys());
             // While the level-loading screen is open the mouse is not grabbed: no turning until the
             // tick after the gate (the screen closes during the gate tick).
+            // A tick marked "no turn" ({@code Mounts.NoTurn}) keeps the look its packets left (a
+            // boarding's snap to the mount's view) instead of the tick's yaw and pitch: a frame
+            // without mouse movement, which still tells the vehicle (Entity.turn by zero).
             if (!sc.delayedLoad || listener.hasClientLoaded()) {
-                player.setYRot(t.yaw());
-                player.setXRot(t.pitch());
+                if (t.events().stream().noneMatch(e -> e instanceof Mounts.NoTurn)) {
+                    player.setYRot(t.yaw());
+                    player.setXRot(t.pitch());
+                }
                 Ext.afterTurn(this);
             }
             level.tickRateManager().tick();

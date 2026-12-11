@@ -895,9 +895,12 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         // Entities the server moved this tick (teleport-entity events).
         let mut moved: Vec<i64> = Vec::new();
         let mut sent: Vec<Value> = Vec::new();
+        // A tick without mouse turn: the look stays where the packets left it.
+        let mut no_turn = false;
         if let Some(events) = input.get("events").and_then(Value::as_array) {
             for e in events {
                 match e["type"].as_str().unwrap() {
+                    "no_turn" => no_turn = true,
                     "velocity" => {
                         let v = [
                             f64::from(i(&e["x"])) / 8000.0,
@@ -1172,6 +1175,23 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                             if on && mounted != Some(vehicle) {
                                 mt.board(&mut p);
                                 mounted = Some(vehicle);
+                                // AbstractHorse.addPassenger: the view of a horse-family mount
+                                // the client has not turned since its spawn (yHeadRotO = the
+                                // spawn's head yaw, xRotO = 0).
+                                use modern::MountKind as K;
+                                if matches!(
+                                    mt.kind(),
+                                    K::Horse
+                                        | K::Donkey
+                                        | K::Mule
+                                        | K::SkeletonHorse
+                                        | K::ZombieHorse
+                                        | K::Camel
+                                        | K::CamelHusk
+                                ) {
+                                    p.yaw = angle_byte(spawned[&vehicle].2) % 360.0;
+                                    p.pitch = 0.0;
+                                }
                             } else if !on && mounted == Some(vehicle) {
                                 modern::Mount::dismount(&mut x);
                                 mounted = None;
@@ -1252,7 +1272,11 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         }
         let (keys, use_down) = keys_of(input["keys"].as_str().unwrap());
         // Mouse turning happens before the key handling: a release launches along the new look.
-        let (yaw, pitch) = (f32_of(&input["yaw"]), f32_of(&input["pitch"]));
+        let (yaw, pitch) = if no_turn {
+            (p.yaw, p.pitch)
+        } else {
+            (f32_of(&input["yaw"]), f32_of(&input["pitch"]))
+        };
         let (old_yaw, old_pitch) = (p.yaw, p.pitch);
         if riptide > 0 {
             p.yaw = yaw;
@@ -1273,8 +1297,8 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         }
         let ti = TickInput {
             keys,
-            yaw: f32_of(&input["yaw"]),
-            pitch: f32_of(&input["pitch"]),
+            yaw,
+            pitch,
             using_item: use_key.using,
         };
         // Other entities in the client's tick order: those before the player push it first (with

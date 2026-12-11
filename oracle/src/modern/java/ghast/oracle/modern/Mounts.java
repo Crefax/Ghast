@@ -69,6 +69,13 @@ final class Mounts {
     /** The player's main hand item (selected hotbar slot), null for empty. */
     record Hand(String item) implements Scenario.VersionEvent {}
 
+    /**
+     * No mouse turn this tick: {@link Harness.Run#step} leaves the look the tick's packets gave the
+     * player (a boarding's {@code AbstractHorse.addPassenger} snap) instead of setting the tick's yaw
+     * and pitch.
+     */
+    record NoTurn() implements Scenario.VersionEvent {}
+
     // ---- events ------------------------------------------------------------------------------------
 
     static boolean apply(Harness.Run run, Scenario.VersionEvent e) {
@@ -97,6 +104,10 @@ final class Mounts {
             run.player.getInventory().setItem(run.player.getInventory().getSelectedSlot(), stack);
             return true;
         }
+        if (e instanceof NoTurn) {
+            // Read by the step itself.
+            return true;
+        }
         return MountsSteer.apply(run, e);
     }
 
@@ -109,6 +120,8 @@ final class Mounts {
             j.field("type", "entity_attribute").field("id", a.id()).field("attribute", a.attribute()).fieldF64("base", a.base());
         } else if (e instanceof Hand h) {
             j.field("type", "hand").field("item", h.item());
+        } else if (e instanceof NoTurn) {
+            j.field("type", "no_turn");
         } else {
             return MountsSteer.event(j, e);
         }
@@ -123,6 +136,7 @@ final class Mounts {
             case "entity_attribute" -> new Attribute(ev.get("id").getAsInt(), ev.get("attribute").getAsString(),
                     ScenarioReader.f64(ev.get("base")));
             case "hand" -> new Hand(ev.get("item").isJsonNull() ? null : ev.get("item").getAsString());
+            case "no_turn" -> new NoTurn();
             default -> MountsSteer.read(ev);
         };
     }
@@ -421,7 +435,47 @@ final class Mounts {
             l.add(fuzz(GOLDEN_SEED, i, GOLDEN_TICKS));
         }
         l.addAll(ExtBoard.mounts());
+        l.addAll(snapCases());
         return l;
+    }
+
+    /**
+     * Boarding snaps the look (appended cases): {@code AbstractHorse.addPassenger} turns the new
+     * passenger to the mount's view of the frame start ({@code absSnapRotationTo(getViewYRot(0),
+     * getViewXRot(0))}: its {@code yHeadRotO} and {@code xRotO}, here the spawn's 135 and 0). The
+     * player looks at 0 / 20 and walks for 3 ticks; the set-passengers packet comes in tick 3, whose
+     * tick and the next 7 have no mouse turn ({@link NoTurn}), so the ride starts along the mount's
+     * view; then the mouse turns back to 0 / 20.
+     */
+    static List<Scenario> snapCases() {
+        List<Scenario> l = new ArrayList<>();
+        l.add(snapCase("board_snap_horse", "horse", true));
+        l.add(snapCase("board_snap_horse_unsaddled", "horse", false));
+        l.add(snapCase("board_snap_donkey", "donkey", false));
+        l.add(snapCase("board_snap_camel", "camel", true));
+        l.add(snapCase("board_snap_skeleton_horse", "skeleton_horse", true));
+        return l;
+    }
+
+    private static Scenario snapCase(String name, String type, boolean saddled) {
+        Scenario sc = flat(name).desc("board a " + type + (saddled ? "" : " (no saddle)") + " turned to 135 degrees: the look snaps to it")
+                .spawn(0.5, 64, 2.5, 0, 20).run(3, FORWARD, 0, 20).run(8, FORWARD, 0, 20).run(12, FORWARD, 0, 20);
+        Ext.Setup st = Ext.setup(sc);
+        if (st.entities == null) {
+            st.entities = new ArrayList<>();
+        }
+        st.entities.add(new Ext.Spawn(MOUNT, type, 0.5, 64, 4.5, 135.0F));
+        if (saddled) {
+            addEvent(sc, 0, new Equip(MOUNT, "saddle", "saddle"));
+            if (type.equals("donkey") || type.equals("mule")) {
+                addEvent(sc, 0, new HorseFlags(MOUNT, TAME));
+            }
+        }
+        addEvent(sc, 3, new Ext.Ride(MOUNT, new int[] {Harness.PLAYER_ENTITY_ID}));
+        for (int i = 3; i < 11; i++) {
+            addEvent(sc, i, new NoTurn());
+        }
+        return sc;
     }
 
     static void writeGolden(Path dir) throws IOException {
