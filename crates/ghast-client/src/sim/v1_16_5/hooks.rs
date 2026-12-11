@@ -362,6 +362,29 @@ impl Sim for Sim16 {
         self.update_slow();
     }
 
+    fn respawn_player(&mut self, keep: u8) {
+        // ClientPlayNetworkHandler.onPlayerRespawn: the new player is made with the old one's
+        // sneak and sprint states as already sent (`createPlayer(.., isSneaking(),
+        // isSprinting())`) and gets all of its entity data (`writeUpdatedEntries`): the sprint
+        // flag and the pose come along on every respawn. `copyMetadata` (keep bit 1) adds
+        // `AttributeContainer.setFrom`: the speed base and modifiers, the sprint modifier
+        // included; without it the speed attribute starts from its default, so a player sprinting
+        // through such a respawn keeps the flag without the modifier (oracle
+        // `respawn_reset_sprinting`).
+        let old = &self.player;
+        let (sprinting, sneaking, pose) = (old.sprinting, old.input.sneaking, old.pose);
+        let speed = (old.movement_speed_base, old.speed_modifiers);
+        self.reset_player();
+        let p = &mut self.player;
+        p.sprinting = sprinting;
+        p.sent.sprinting = sprinting;
+        p.sent.sneaking = sneaking;
+        p.set_pose(pose);
+        if keep & 1 != 0 {
+            (p.movement_speed_base, p.speed_modifiers) = speed;
+        }
+    }
+
     fn teleport(&mut self, pose: &mut Pose, t: &Teleport) {
         if self.ride.is_some() && self.player.age > 0 {
             self.teleport_off();
