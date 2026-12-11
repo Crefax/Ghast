@@ -367,6 +367,20 @@ final class ShulkerBoxes {
             viewers(sc, 3, at, null, 1);
             l.add(sc);
         }
+        // Appended: walls directly below boxes facing down while their lids open and close (the
+        // client's neighbour shape updates when a lid starts and stops moving; a wall's post reads
+        // the face above it): a straight wall and a lone wall.
+        Scenario walls = base("shulker_box_lid_walls")
+                .block(0, 66, 0, box(null, DOWN), 0).block(0, 65, 0, States.id("cobblestone_wall[east=tall,west=tall,up=false]"), 0)
+                .block(-1, 65, 0, States.id("cobblestone_wall[east=tall]"), 0).block(1, 65, 0, States.id("cobblestone_wall[west=tall]"), 0)
+                .block(3, 66, 0, box(null, DOWN), 0).block(3, 65, 0, States.id("cobblestone_wall"), 0)
+                .desc("walls below shulker boxes facing down while their lids open and close")
+                .spawn(3.5, 64, 4.5, 0, 0).run(3, 0).run(40, 0);
+        for (int x : new int[] {0, 3}) {
+            viewers(walls, 3, new int[] {x, 66, 0}, null, 1);
+            viewers(walls, 22, new int[] {x, 66, 0}, null, 0);
+        }
+        l.add(walls);
         return l;
     }
 }

@@ -829,7 +829,32 @@ final class Pistons {
         ridingLids(l);
         l.add(ridingLid("oak_boat", "lid_pushed"));
         ridingLidsOwn(l);
+        l.add(lidWalls());
         return l;
+    }
+
+    /**
+     * Walls directly below shulker boxes facing down whose lids open and close (appended): the
+     * client's {@code ShulkerBoxBlockEntity.doNeighborUpdates} when a lid starts and stops moving
+     * runs the walls' {@code updateShape} against the box's shape (a wall's post reads the face
+     * above it).
+     */
+    private static Scenario lidWalls() {
+        int down = s("shulker_box[facing=down]");
+        int block = BuiltInRegistries.BLOCK.getId(States.byId(down).getBlock());
+        Scenario sc = base("shape_update_lid_walls")
+                .desc("walls below shulker boxes facing down while their lids open and close");
+        // A straight wall (its post depends on the face above) and a lone wall (a post).
+        sc.block(0, 66, 0, down, 0).block(0, 65, 0, s("cobblestone_wall[east=tall,west=tall,up=false]"), 0)
+                .block(-1, 65, 0, s("cobblestone_wall[east=tall]"), 0).block(1, 65, 0, s("cobblestone_wall[west=tall]"), 0)
+                .block(3, 66, 0, down, 0).block(3, 65, 0, s("cobblestone_wall"), 0)
+                .spawn(3.5, 64, 4.5, 0, 0).run(3, 0).run(40, 0);
+        of(sc).lids = true;
+        for (int x : new int[] {0, 3}) {
+            addEvent(sc, 3, new BlockAction(x, 66, 0, 1, 1, block));
+            addEvent(sc, 22, new BlockAction(x, 66, 0, 1, 0, block));
+        }
+        return sc;
     }
 
     /**

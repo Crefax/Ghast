@@ -565,7 +565,8 @@ impl Pistons {
     /// A shulker box at `pos` takes action 1 (its viewer count `data`): 1 starts its lid
     /// opening, 0 closing (`ShulkerBoxBlockEntity.onSyncedBlockEvent`). The lid's neighbour
     /// shape updates at the start and end of a move are not run (no block's state depends on
-    /// a shulker box's lid).
+    /// a shulker box's lid: its faces are full whether the lid is in or out; oracle case
+    /// `shulker_box_lid_walls`).
     pub fn block_event<W: BlockView<State = BlockState>>(
         &mut self,
         world: &W,

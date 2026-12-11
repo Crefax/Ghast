@@ -754,7 +754,10 @@ impl Pistons {
     ///
     /// A shulker box at `pos` takes action 1 (its viewer count `data`): 1 starts its lid
     /// opening, 0 closing (`ShulkerBoxBlockEntity.triggerEvent`). The lid's neighbour shape
-    /// updates at the start and end of a move are not run.
+    /// updates at the start and end of a move (`doNeighborUpdates`) are not run: the box's
+    /// faces are full whether its lid is in or out, so they leave every neighbour the server
+    /// keeps consistent as it is (oracle case `shape_update_lid_walls`); only a neighbour whose
+    /// state the server sent inconsistent would be corrected.
     pub fn block_event<W: BlockView<State = BlockState>>(
         &mut self,
         world: &W,
