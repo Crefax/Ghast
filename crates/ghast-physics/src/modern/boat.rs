@@ -540,7 +540,15 @@ pub fn tick_boat<R: Rules, W: BlockView<State = R::State>>(
         pitch: f32::NAN,
         ..*input
     };
-    tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), &keep, world, out);
+    tick_core::<R, W, Ents<'_>>(
+        p,
+        &mut g,
+        pending,
+        Ents(around.entities, &[]),
+        &keep,
+        world,
+        out,
+    );
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
     if R::FLUID_TRACKERS {
@@ -631,7 +639,15 @@ pub fn tick_passenger<R: Rules, W: BlockView<State = R::State>>(
         pitch: f32::NAN,
         ..*input
     };
-    tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), &keep, world, out);
+    tick_core::<R, W, Ents<'_>>(
+        p,
+        &mut g,
+        pending,
+        Ents(around.entities, &[]),
+        &keep,
+        world,
+        out,
+    );
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
     if R::FLUID_TRACKERS {

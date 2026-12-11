@@ -9,6 +9,7 @@ use super::rules::shared::{BlockKind, StatePhys, VoxelClass, VoxelShapeRef, stat
 
 use super::moving::{Grid, MovingShapes, Part};
 
+use super::entity::OtherEntity;
 use super::math::{V3, bx, expand_towards, floor, hi, intersects, java_max, java_min, lo, mv};
 use super::rules::Rules;
 use crate::math::Aabb;
@@ -679,6 +680,11 @@ pub(crate) trait Extra: Copy {
         Self: 'q;
     /// Boxes of the entities the player collides with (`canBeCollidedWith`).
     fn entities(&self) -> &[Aabb];
+    /// The riptide spin's contacts ([`OtherEntity`]; read only while the spin counter runs).
+    #[inline(always)]
+    fn others(&self) -> &[OtherEntity] {
+        &[]
+    }
     /// Calls `f` with the moving shapes at block `pos` (corner `o`) in order; `false` when `f`
     /// stopped ([`Extra::MOVING`] only).
     #[inline(always)]
@@ -714,9 +720,9 @@ impl Extra for Plain {
     }
 }
 
-/// The extended tick with the entity boxes it collides with.
+/// The extended tick with the entity boxes it collides with and the riptide spin's contacts.
 #[derive(Clone, Copy)]
-pub(crate) struct Ents<'a>(pub &'a [Aabb]);
+pub(crate) struct Ents<'a>(pub &'a [Aabb], pub &'a [OtherEntity]);
 
 impl Extra for Ents<'_> {
     type M<'q>
@@ -727,6 +733,10 @@ impl Extra for Ents<'_> {
     #[inline(always)]
     fn entities(&self) -> &[Aabb] {
         self.0
+    }
+    #[inline(always)]
+    fn others(&self) -> &[OtherEntity] {
+        self.1
     }
 }
 
@@ -803,6 +813,8 @@ impl Extra for Vehicle<'_> {
 pub(crate) struct Moving<'a> {
     pub ents: &'a [Aabb],
     pub shapes: &'a MovingShapes,
+    /// The riptide spin's contacts (the player's own tick only).
+    pub others: &'a [OtherEntity],
 }
 
 impl Extra for Moving<'_> {
@@ -815,6 +827,10 @@ impl Extra for Moving<'_> {
     #[inline(always)]
     fn entities(&self) -> &[Aabb] {
         self.ents
+    }
+    #[inline(always)]
+    fn others(&self) -> &[OtherEntity] {
+        self.others
     }
     fn moving<'q>(
         &'q self,

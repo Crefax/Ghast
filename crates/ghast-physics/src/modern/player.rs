@@ -865,7 +865,8 @@ pub fn tick_in<R: Rules, W: BlockView<State = R::State>>(
         ..Glide::with_attributes(x)
     };
     let pending = x.pending_move.take();
-    tick_core::<R, W, Ents<'_>>(p, &mut g, pending, Ents(around.entities), input, world, out);
+    let ext = Ents(around.entities, around.others);
+    tick_core::<R, W, Ents<'_>>(p, &mut g, pending, ext, input, world, out);
     x.fall_flying = g.fall_flying;
     x.auto_spin_ticks = g.auto_spin_ticks;
     if R::FLUID_TRACKERS {
@@ -897,6 +898,7 @@ pub(crate) fn tick_among_moving<R: Rules, W: BlockView<State = R::State>>(
     let ext = Moving {
         ents: around.entities,
         shapes,
+        others: around.others,
     };
     tick_core::<R, W, Moving<'_>>(p, &mut g, pending, ext, input, world, out);
     x.fall_flying = g.fall_flying;
@@ -954,7 +956,11 @@ pub(crate) fn move_player_by_piston<R: Rules, W: BlockView<State = R::State>>(
         border: &border,
         min_y: p.level.min_y,
         max_y: p.level.min_y + p.level.height - 1,
-        ext: Moving { ents, shapes },
+        ext: Moving {
+            ents,
+            shapes,
+            others: &[],
+        },
         _r: core::marker::PhantomData,
     };
     let mut t = Ctx {
@@ -1001,7 +1007,11 @@ pub(crate) fn move_player_by_shulker<R: Rules, W: BlockView<State = R::State>>(
         border: &border,
         min_y: p.level.min_y,
         max_y: p.level.min_y + p.level.height - 1,
-        ext: Moving { ents, shapes },
+        ext: Moving {
+            ents,
+            shapes,
+            others: &[],
+        },
         _r: core::marker::PhantomData,
     };
     let mut t = Ctx {
@@ -1047,7 +1057,11 @@ pub(crate) fn collide_other<R: Rules, W: BlockView<State = R::State>>(
         border: &border,
         min_y: level.min_y,
         max_y: level.min_y + level.height - 1,
-        ext: Moving { ents, shapes },
+        ext: Moving {
+            ents,
+            shapes,
+            others: &[],
+        },
         _r: core::marker::PhantomData,
     };
     // The entity's collision context (no fall distance, not descending: a mob's client copy).
@@ -1270,7 +1284,7 @@ pub fn riptide<R: Rules, W: BlockView<State = R::State>>(
             border: &border,
             min_y: p.level.min_y,
             max_y: p.level.min_y + p.level.height - 1,
-            ext: Ents(&[]),
+            ext: Ents(&[], &[]),
             _r: core::marker::PhantomData,
         };
         let mut t = Ctx {
@@ -1914,14 +1928,60 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         if p.effects.slow_falling || p.effects.levitation.is_some() {
             p.fall_distance = 0.0;
         }
+        // The box before the travel (`beforeTravelBox`), kept only while the spin counter runs
+        // and other entities are around (the extended tick only).
+        let spin_from = if E::ON && self.x.auto_spin_ticks > 0 && !self.w.ext.others().is_empty() {
+            Some(p.bb)
+        } else {
+            None
+        };
         self.player_travel(input);
         self.apply_effects_from_blocks();
-        // checkAutoSpinAttack (no other entities: a horizontal collision ends the spin counter).
+        // checkAutoSpinAttack: without other entities a horizontal collision ends the counter.
         if E::ON && self.x.auto_spin_ticks > 0 {
             self.x.auto_spin_ticks -= 1;
-            if self.p.horizontal_collision {
+            if let Some(before) = spin_from {
+                self.spin_touch(&before);
+            } else if self.p.horizontal_collision {
                 self.x.auto_spin_ticks = 0;
             }
+        }
+    }
+
+    /// `LivingEntity.checkAutoSpinAttack` with other entities around: those in the box the
+    /// travel swept (`before` united with the box now). A living one is attacked: the counter
+    /// ends and the motion is scaled by -0.2. Others there end nothing and keep a horizontal
+    /// collision from ending the counter.
+    #[cold]
+    #[inline(never)]
+    fn spin_touch(&mut self, before: &Aabb) {
+        let b = self.p.bb;
+        let (x0, y0, z0) = (
+            java_min(before.min_x, b.min_x),
+            java_min(before.min_y, b.min_y),
+            java_min(before.min_z, b.min_z),
+        );
+        let (x1, y1, z1) = (
+            java_max(before.max_x, b.max_x),
+            java_max(before.max_y, b.max_y),
+            java_max(before.max_z, b.max_z),
+        );
+        let mut any = false;
+        for o in self.w.ext.others() {
+            if intersects(&o.bb, x0, y0, z0, x1, y1, z1) {
+                any = true;
+                if o.living {
+                    // Player.attack: the target's hurtClient refuses, the player's motion is
+                    // untouched by the attack itself.
+                    self.x.auto_spin_ticks = 0;
+                    let v = &mut self.p.vel;
+                    *v = [v[0] * -0.2, v[1] * -0.2, v[2] * -0.2];
+                    return;
+                }
+            }
+        }
+        if !any && self.p.horizontal_collision {
+            self.x.auto_spin_ticks = 0;
         }
     }
 

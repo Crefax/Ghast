@@ -165,7 +165,10 @@ generated from the JVM; another JVM platform, e.g. aarch64, may differ in the la
 modelled there: a rocket that hits a big dripleaf tilts it on the client before the server does.
 
 Riptide: `modern::riptide` (the client's launch on releasing the trident), `in_water_or_rain`,
-the spin counter and pose in `PlayerExt`; touching other entities while spinning is not modelled.
+the spin counter and pose in `PlayerExt`; the entities the spin touches come in
+`Surroundings::others` (`OtherEntity`: box and whether it is living), read only while the counter
+runs (`LivingEntity.checkAutoSpinAttack`: a living one ends the counter and scales the motion by
+-0.2; others there keep a horizontal collision from ending it).
 
 Other entities: `Surroundings` + `tick_in` (boxes of boats, rafts, shulkers the player collides
 with, in the level's `getEntities` order), `push_by` after each entity's client tick

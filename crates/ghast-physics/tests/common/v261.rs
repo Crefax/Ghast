@@ -1285,6 +1285,7 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         let mut after: Vec<AfterTick> = Vec::new();
         let vehicle_id = riding.as_ref().map(|r| r.0).or(mounted).or(seat);
         let mut boat_colliders: Vec<(i64, ghast_physics::math::Aabb)> = Vec::new();
+        let mut others: Vec<modern::OtherEntity> = Vec::new();
         if let Some(ents) = ents {
             let mut before_player = true;
             for e in ents {
@@ -1310,6 +1311,10 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
                     .get("query_order")
                     .and_then(Value::as_i64)
                     .unwrap_or(i64::MAX);
+                // The riptide spin's contacts: every entity still in the level.
+                if let Some(bb) = at_tick {
+                    others.push(modern::OtherEntity::new(bb, living));
+                }
                 if modern::collides_26_1(name)
                     && b(&e["alive"])
                     && let Some(bb) = at_tick
@@ -1395,7 +1400,9 @@ pub fn replay_with<R: Row>(case: &Case) -> Result<usize, Mismatch> {
         colliders.sort_by_key(|c| c.0);
         let colliders: Vec<ghast_physics::math::Aabb> =
             colliders.into_iter().map(|c| c.1).collect();
-        let around = modern::Surroundings::new().with_entities(&colliders);
+        let around = modern::Surroundings::new()
+            .with_entities(&colliders)
+            .with_others(&others);
         // A ridden vehicle nobody on this client steers: where the tracker has it after this tick's
         // interpolation step (the record), and whether it interpolates (an active interpolation
         // last tick, or a teleport now). A steered one that still interpolates is not modelled.

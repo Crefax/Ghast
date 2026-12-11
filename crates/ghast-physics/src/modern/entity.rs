@@ -35,6 +35,35 @@ use crate::world::BlockView;
 pub struct Surroundings<'a> {
     /// Boxes of the entities the player collides with, as they are when the player ticks.
     pub entities: &'a [Aabb],
+    /// Every other entity near the player (any type, not spectators), as it is when the player
+    /// ticks: the riptide spin's contacts ([`OtherEntity`]). Read only while the spin counter
+    /// ([`PlayerExt::auto_spin_ticks`]) runs; leave it empty otherwise.
+    pub others: &'a [OtherEntity],
+}
+
+/// An entity the riptide spin can touch (`LivingEntity.checkAutoSpinAttack`): after its travel
+/// the spinning player looks at the entities (`Level.getEntities`, spectators left out) in the
+/// box it swept (its box before the travel united with its box after). A living one there is
+/// attacked: the counter ends and the motion is scaled by -0.2 (the attack itself does not move
+/// the player on the client, the target's `hurtClient` refuses). Entities there that are not
+/// living end nothing, but while any entity is there a horizontal collision does not end the
+/// counter either.
+#[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
+pub struct OtherEntity {
+    /// Its box when the player ticks (after its own tick for the ones that tick before the
+    /// player, before it for the others).
+    pub bb: Aabb,
+    /// `instanceof LivingEntity` (mobs, armor stands, other players): the spin hits it.
+    pub living: bool,
+}
+
+impl OtherEntity {
+    /// An entity with this box.
+    #[must_use]
+    pub fn new(bb: Aabb, living: bool) -> OtherEntity {
+        OtherEntity { bb, living }
+    }
 }
 
 impl<'a> Surroundings<'a> {
@@ -48,6 +77,13 @@ impl<'a> Surroundings<'a> {
     #[must_use]
     pub fn with_entities(mut self, entities: &'a [Aabb]) -> Surroundings<'a> {
         self.entities = entities;
+        self
+    }
+
+    /// With these other entities (the riptide spin's contacts, see [`OtherEntity`]).
+    #[must_use]
+    pub fn with_others(mut self, others: &'a [OtherEntity]) -> Surroundings<'a> {
+        self.others = others;
         self
     }
 }

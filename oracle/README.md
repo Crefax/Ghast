@@ -1563,7 +1563,7 @@ jump presses, pitch changes, flag events, rockets and chest swaps. Quirks seen i
   runs client-side); the elytra fuzz removes big dripleaf from its terrain because the physics
   does not model that block change.
 
-**`riptide`** (12 cases + 100 fuzz; 26.x): a trident with riptide I-III in the hand (`setup.ext.hand`
+**`riptide`** (12 cases + 100 fuzz, then 9 cases + 10 fuzz with other entities; 26.x): a trident with riptide I-III in the hand (`setup.ext.hand`
 `trident`, `riptide`), the use key held 6-12 ticks and released (`block_dig`
 `release_use_item`): in water, too short, on dry land (the use itself fails), in the rain on open
 ground (`setup.ext.raining`: the server's start-raining and rain-level game events) and under a
@@ -1574,6 +1574,13 @@ living entity flags (index 8) — the client's byte with the item use bits (1, 2
 sees them (a server that cleared bit 1 would stop the client's use), then the masks (4: spin
 attack). Fuzz (`ExtCases.riptideFuzz`, cases `…_x_rt`): the `withExtras` case, often a pool at
 the spawn and rain, use spans of 3-25 ticks, pitch changes, spin flag events, sometimes an elytra.
+Appended after the fuzz cases (`ExtCases.riptideTouch`): the spin running into a zombie, an armor
+stand and a cow, through a minecart, a boat with a zombie behind it, a zombie beside the path,
+and a launch at an angle into a wall that slides into a zombie, with and without a minecart
+where it meets the wall (`checkAutoSpinAttack`: any entity in the swept box keeps the wall from
+ending the counter, so only the minecart case hits the zombie); then 10 fuzz cases
+(`ExtCases.riptideTouchFuzz`, cases `…_x_rte`): the riptide fuzz with 1-8 entities of a mixed pool
+within about six blocks, some moved by teleports.
 Quirk: the launch reads the rotation the tick's mouse turning set (key handling runs after it).
 
 **`entities`** (19 cases + 100 fuzz): other entities through real `add_entity` (event / setup

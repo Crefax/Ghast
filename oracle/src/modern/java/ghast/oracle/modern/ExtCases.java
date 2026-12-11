@@ -85,6 +85,12 @@ final class ExtCases {
             l.add(fuzz(mechanic, Main.GOLDEN_FUZZ_SEED, i, Main.GOLDEN_FUZZ_TICKS));
         }
         l.addAll(ExtBoard.extra(mechanic));
+        if (mechanic.equals("riptide")) {
+            l.addAll(riptideTouch());
+            for (int i = 0; i < RIPTIDE_TOUCH_FUZZ; i++) {
+                l.add(riptideTouchFuzz(Main.GOLDEN_FUZZ_SEED, i, Main.GOLDEN_FUZZ_TICKS));
+            }
+        }
         return l;
     }
 
@@ -525,6 +531,102 @@ final class ExtCases {
             }
         }
         sc.description += ", riptide";
+        return sc;
+    }
+
+    /** Randomized riptide cases with other entities at the end of the riptide golden file. */
+    static final int RIPTIDE_TOUCH_FUZZ = 10;
+
+    /** A riptide III launch towards +z from the pool, with {@code spawns} around; the spin flag set and cleared. */
+    private static Scenario spinInto(String name, String desc, float pitch, Ext.Spawn... spawns) {
+        Scenario sc = with(trident(pool(name), 3), spawns).desc(desc).spawn(0.5, 62, 0.5, 0, pitch);
+        sc.run(3, 0).run(11, USE).run(25, 0);
+        addEvent(sc, 15, new Ext.LivingFlags(4, 0));
+        addEvent(sc, 30, new Ext.LivingFlags(0, 4));
+        return sc;
+    }
+
+    /**
+     * The spin touching other entities ({@code LivingEntity.checkAutoSpinAttack} over the box swept by
+     * the travel): a living one is attacked (the counter ends, the motion is scaled by -0.2); other
+     * entities there end nothing and keep a horizontal collision from ending the counter. Appended after
+     * the fuzz cases of the riptide golden file (older lines stay where they are).
+     */
+    static List<Scenario> riptideTouch() {
+        Harness.init();
+        List<Scenario> l = new ArrayList<>();
+        l.add(spinInto("riptide_hit_zombie", "the spin runs into a zombie: counter ends, motion x -0.2", -5,
+                sp(100, "zombie", 0.5, 62, 5.0)));
+        l.add(spinInto("riptide_hit_armor_stand", "an armor stand is living: the spin hits it", -5,
+                sp(100, "armor_stand", 0.6, 62, 4.0)));
+        l.add(spinInto("riptide_hit_cow_late", "a cow on the shore a few ticks away, launched upwards", -15,
+                sp(100, "cow", 0.5, 64, 12.0)));
+        l.add(spinInto("riptide_pass_minecart", "a minecart is not living: the spin goes on through it", -5,
+                sp(100, "minecart", 0.5, 62, 4.0)));
+        Scenario wall = with(trident(pool("riptide_minecart_wall").fill(-7, 61, 6, 7, 75, 6, s("stone"), 0), 3),
+                sp(100, "minecart", 0.5, 62, 5.0))
+                .desc("a minecart in front of a wall: the collision does not end the spin while it is touched")
+                .spawn(0.5, 62, 0.5, 0, -10);
+        wall.run(3, 0).run(11, USE).run(25, 0);
+        addEvent(wall, 15, new Ext.LivingFlags(4, 0));
+        addEvent(wall, 30, new Ext.LivingFlags(0, 4));
+        l.add(wall);
+        l.add(spinInto("riptide_boat_then_zombie", "a boat (collides, not living) and a zombie behind it", -5,
+                sp(100, "oak_boat", 0.5, 62.5, 3.0), sp(101, "zombie", 1.5, 62, 6.0)));
+        l.add(spinInto("riptide_miss_zombie", "a zombie just beside the path", -5,
+                sp(100, "zombie", 1.62, 62, 5.0)));
+        // Launched at an angle into the wall, the player slides along it into a zombie: hit only
+        // while the counter runs.
+        for (boolean cart : new boolean[] {false, true}) {
+            String name = cart ? "riptide_minecart_wall_zombie" : "riptide_wall_zombie";
+            Scenario sc = trident(pool(name).fill(-7, 61, 6, 7, 75, 6, s("stone"), 0), 3)
+                    .desc(cart ? "a minecart where the spin meets the wall keeps the counter; sliding along it into a zombie hits it"
+                            : "the wall ends the counter; sliding along it into a zombie hits nothing")
+                    .spawn(0.5, 62, 0.5, -20, -10);
+            if (cart) {
+                with(sc, sp(100, "minecart", 2.6, 62, 5.2), sp(101, "zombie", 3.9, 62, 5.5));
+            } else {
+                with(sc, sp(101, "zombie", 3.9, 62, 5.5));
+            }
+            sc.run(3, 0).run(11, USE).run(25, 0);
+            addEvent(sc, 15, new Ext.LivingFlags(4, 0));
+            addEvent(sc, 30, new Ext.LivingFlags(0, 4));
+            l.add(sc);
+        }
+        return l;
+    }
+
+    private static final String[] SPIN_POOL = {"zombie", "armor_stand", "cow", "villager", "oak_boat", "minecart", "item_frame",
+            "bat", "shulker", "slime", "chicken", "bamboo_raft"};
+
+    /**
+     * The riptide fuzz with 1-8 entities of a mixed pool (living or not) within about six blocks of the
+     * spawn, some moved by teleport packets. Cases get an {@code _rte} suffix.
+     */
+    static Scenario riptideTouchFuzz(long seed, int index, int ticks) {
+        Scenario base = riptideFuzz(seed, 1000 + index, ticks);
+        Scenario sc = new Scenario(base.name + "e");
+        copy(base, sc);
+        Rng x = new Rng(seed * 0x9E3779B97F4A7C15L + index ^ 0x7370696e74L);
+        with(sc);
+        int n = x.range(1, 8);
+        List<double[]> live = new ArrayList<>();
+        for (int i = 0; i < n; i++) {
+            double ex = sc.x + (x.nextDouble() - 0.5) * 12, ey = sc.y + (x.nextDouble() - 0.3) * 5, ez = sc.z + (x.nextDouble() - 0.5) * 12;
+            Ext.setup(sc).entities.add(new Ext.Spawn(300 + i, x.pick(SPIN_POOL), ex, ey, ez, (float) (x.nextDouble() * 360)));
+            live.add(new double[] {300 + i, ex, ey, ez});
+        }
+        for (int t = 0; t < sc.ticks.size(); t++) {
+            for (double[] e : live) {
+                if (x.chance(0.05)) {
+                    e[1] += (x.nextDouble() - 0.5) * 2;
+                    e[2] += (x.nextDouble() - 0.5) * 2;
+                    e[3] += (x.nextDouble() - 0.5) * 2;
+                    addEvent(sc, t, new Ext.Move((int) e[0], e[1], e[2], e[3], (float) (x.nextDouble() * 360), x.chance(0.5)));
+                }
+            }
+        }
+        sc.description += ", entities";
         return sc;
     }
 
