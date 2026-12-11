@@ -38,6 +38,7 @@ fn check<V: ClientVersion>(v: GameVersion, packet: impl Fn(i64, i64) -> RawPacke
     let mut e = engine(v);
     join(&mut e);
     assert_eq!(e.core.clocks.world_time(e.core.day_clock), None, "{v:?}");
+    assert_eq!(e.core.clocks.server_age(), None, "{v:?}");
     // The cycle runs: both clocks count on.
     let t = after::<V>(&mut e, &packet(1000, 30_100), 0).unwrap();
     assert_eq!(
@@ -49,6 +50,8 @@ fn check<V: ClientVersion>(v: GameVersion, packet: impl Fn(i64, i64) -> RawPacke
     let t = after::<V>(&mut e, &packet(1000, 30_100), 5).unwrap();
     // the behaviour of the 5th tick sees 5 ticks passed
     assert_eq!((t.age, t.day_time), (1005, Some(30_105)), "{v:?}");
+    // the server's own clock stays at its update
+    assert_eq!(e.core.clocks.server_age(), Some(1000), "{v:?}");
     // doDaylightCycle off: the server sends the day negated; only the game time moves.
     let t = after::<V>(&mut e, &packet(2000, -18_000), 3).unwrap();
     assert_eq!((t.age, t.day_time), (2003, Some(18_000)), "{v:?}");

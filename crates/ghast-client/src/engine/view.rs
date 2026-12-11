@@ -102,6 +102,17 @@ macro_rules! shared_getters {
         pub fn world_time(&self) -> Option<crate::common::WorldTime> {
             self.core.clocks.world_time(self.core.day_clock)
         }
+
+        /// The game time of the server's last `update_time` as it sent it, not counted on
+        /// between updates (`None` before the first one). A clock of the server's own ticks:
+        /// it stands still while the server lags or is silent, where
+        /// [`WorldTime::age`](crate::WorldTime::age) keeps counting with the client's ticks.
+        /// Vanilla servers send it once a second (every 20 of their ticks), so it moves in
+        /// steps of about 20.
+        #[must_use]
+        pub fn server_game_time(&self) -> Option<i64> {
+            self.core.clocks.server_age()
+        }
     };
     (@ game_mode) => {
         /// Game mode.

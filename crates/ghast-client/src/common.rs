@@ -418,11 +418,18 @@ pub(crate) struct Clocks {
     known: bool,
     age: i64,
     last: i64,
+    /// The game time of the server's last update, as sent (not counted on).
+    server_age: i64,
     len: u8,
     c: [ClockUpdate; Clocks::CAP],
 }
 
 impl Clocks {
+    /// The game time of the server's last `update_time` (`None` before the first one).
+    pub(crate) fn server_age(&self) -> Option<i64> {
+        self.known.then_some(self.server_age)
+    }
+
     const CAP: usize = 4;
 
     /// One client tick (`ClientLevel.tickTime`): game time + 1, the clocks follow.
@@ -455,6 +462,7 @@ impl Clocks {
             self.last = u.age;
         }
         self.age = u.age;
+        self.server_age = u.age;
         self.advance();
         for s in u.clocks() {
             let n = usize::from(self.len);
