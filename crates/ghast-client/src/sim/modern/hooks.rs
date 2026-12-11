@@ -1278,7 +1278,7 @@ impl Sim for ModernSim {
         entity_id: i32,
         out: &mut Vec<Outbound>,
     ) {
-        let input = ghast_physics::TickInput {
+        let mut input = ghast_physics::TickInput {
             keys: keys(controls),
             yaw: pose.yaw,
             pitch: pose.pitch,
@@ -1346,7 +1346,16 @@ impl Sim for ModernSim {
             // The vehicle is not known any more: walk on as before.
             self.riding = None;
         }
-        if let Some(Riding::Mount { id, mount, tracked }) = &mut self.riding {
+        if let Some(Riding::Mount {
+            id,
+            mount,
+            tracked,
+            snap,
+        }) = &mut self.riding
+        {
+            if let Some(look) = snap.take() {
+                boarding_snap(pose, &mut input, look);
+            }
             // The mount ticks with its passenger (tickNonPassenger -> tickPassenger).
             let id = *id;
             // The client's copy after its tick: the server's moves of it (its interpolation)

@@ -426,3 +426,62 @@ fn boarding_a_ticked_boat_keeps_its_watched_status() {
         );
     }
 }
+
+/// Boarding a horse-family mount turns the player to the mount's view
+/// (`AbstractHorse.addPassenger`: its `yHeadRotO` / `xRotO`, here the spawn's 135 / 0): the
+/// first step after the passenger list takes that look instead of the pose's, once; a boat
+/// leaves the look alone. With and without entity tracking.
+#[test]
+fn boarding_a_horse_snaps_the_look() {
+    use super::super::proto::play::clientbound as cb;
+    use ghast_protocol::codec::McWrite;
+    let run = |tracking: bool, ty: &str| {
+        let mut s = ModernSim::test_overworld();
+        s.own.id = 7;
+        if tracking {
+            s.set_entities(Some(ghast_entity::Config::default()));
+        }
+        let spawn = spawn_raw(9, 9, ty, [0.5, 70.0, 0.5]);
+        // yRot and yHeadRot bytes: 96 = 135 degrees (after the velocity byte and xRot).
+        let mut body = bytes::BytesMut::from(&spawn.body[..]);
+        let n = body.len();
+        body[n - 3] = 96;
+        body[n - 2] = 96;
+        s.world_packet(&RawPacket::new(spawn.id, body.freeze()))
+            .unwrap();
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(9);
+        b.put_varint(1);
+        b.put_varint(7);
+        s.world_packet(&RawPacket::new(cb::id::SET_PASSENGERS, b.freeze()))
+            .unwrap();
+        let mut out = Vec::new();
+        let mut pose = Pose {
+            yaw: 10.0,
+            pitch: 20.0,
+            ..Pose::default()
+        };
+        Sim::step(&mut s, &mut pose, Controls::default(), false, 7, &mut out);
+        let first = (pose.yaw, pose.pitch);
+        (pose.yaw, pose.pitch) = (30.0, 40.0);
+        Sim::step(&mut s, &mut pose, Controls::default(), false, 7, &mut out);
+        (first, (pose.yaw, pose.pitch))
+    };
+    for tracking in [false, true] {
+        // (Llamas are no modelled mount: the ride itself is not simulated.)
+        for ty in ["horse", "camel", "donkey"] {
+            assert_eq!(
+                run(tracking, ty),
+                ((135.0, 0.0), (30.0, 40.0)),
+                "{ty} ({tracking})"
+            );
+        }
+        // A boat clamps the passenger's yaw to 105 degrees around its own (10 -> 30 here) but
+        // gives it no view: the pitch stays.
+        assert_eq!(
+            run(tracking, "oak_boat"),
+            ((30.0, 20.0), (30.0, 40.0)),
+            "boat ({tracking})"
+        );
+    }
+}

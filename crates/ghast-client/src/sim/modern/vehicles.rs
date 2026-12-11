@@ -309,6 +309,7 @@ impl ModernSim {
                             id: vehicle,
                             mount: Box::new(m),
                             tracked: Some(e.position()),
+                            snap: super::entity::boarding_look(e),
                         }
                     }
                     VehicleKind::Cart => Riding::Seat { id: vehicle },
@@ -354,10 +355,17 @@ impl ModernSim {
             // Still on it: the passenger list changed (the player's seat, who steers).
             let front_not_player = self.front_not_player(&p.passengers);
             let k = p.passengers.iter().position(|&x| x == self.own.id);
+            // handleSetEntityPassengersPacket ejects and seats every listed passenger again: a
+            // horse-family mount turns the player to its view once more.
+            let look = self
+                .vehicle_tracker()
+                .and_then(|t| t.get(vehicle))
+                .and_then(super::entity::boarding_look);
             match (&mut self.riding, k) {
-                (Some(Riding::Mount { mount, .. }), Some(k)) => {
+                (Some(Riding::Mount { mount, snap, .. }), Some(k)) => {
                     mount.set_seat(k);
                     mount.set_passenger_count(p.passengers.len());
+                    *snap = look.or(*snap);
                 }
                 (Some(Riding::Boat { boat, .. }), Some(k)) => {
                     boat.set_passengers(k, p.passengers.len());
