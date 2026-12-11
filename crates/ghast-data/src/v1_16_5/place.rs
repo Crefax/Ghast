@@ -15,6 +15,9 @@ use super::{BlockState, Item};
 /// The game mode of the clicking player.
 pub use crate::place::Mode;
 
+/// What the rules read besides the click.
+pub use crate::place::Extra;
+
 /// A stack in the clicking hand.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Held {
@@ -87,8 +90,349 @@ fn name(s: BlockState) -> &'static str {
     s.block().name()
 }
 
-/// The clicked block's client-side `onUse` with the hand's stack (`None`: not modelled).
-fn on_use(s: BlockState, held: Option<Held>, mode: Mode) -> Option<Use> {
+/// The items `ComposterBlock` takes (`registerDefaultCompostableItems`).
+const COMPOSTABLE: &[&str] = &[
+    "jungle_leaves",
+    "oak_leaves",
+    "spruce_leaves",
+    "dark_oak_leaves",
+    "acacia_leaves",
+    "birch_leaves",
+    "oak_sapling",
+    "spruce_sapling",
+    "birch_sapling",
+    "jungle_sapling",
+    "acacia_sapling",
+    "dark_oak_sapling",
+    "beetroot_seeds",
+    "dried_kelp",
+    "grass",
+    "kelp",
+    "melon_seeds",
+    "pumpkin_seeds",
+    "seagrass",
+    "sweet_berries",
+    "wheat_seeds",
+    "dried_kelp_block",
+    "tall_grass",
+    "cactus",
+    "sugar_cane",
+    "vine",
+    "nether_sprouts",
+    "weeping_vines",
+    "twisting_vines",
+    "melon_slice",
+    "sea_pickle",
+    "lily_pad",
+    "pumpkin",
+    "carved_pumpkin",
+    "melon",
+    "apple",
+    "beetroot",
+    "carrot",
+    "cocoa_beans",
+    "potato",
+    "wheat",
+    "brown_mushroom",
+    "red_mushroom",
+    "mushroom_stem",
+    "crimson_fungus",
+    "warped_fungus",
+    "nether_wart",
+    "crimson_roots",
+    "warped_roots",
+    "shroomlight",
+    "dandelion",
+    "poppy",
+    "blue_orchid",
+    "allium",
+    "azure_bluet",
+    "red_tulip",
+    "orange_tulip",
+    "white_tulip",
+    "pink_tulip",
+    "oxeye_daisy",
+    "cornflower",
+    "lily_of_the_valley",
+    "wither_rose",
+    "fern",
+    "sunflower",
+    "lilac",
+    "rose_bush",
+    "peony",
+    "large_fern",
+    "hay_block",
+    "brown_mushroom_block",
+    "red_mushroom_block",
+    "nether_wart_block",
+    "warped_wart_block",
+    "bread",
+    "baked_potato",
+    "cookie",
+    "cake",
+    "pumpkin_pie",
+];
+
+/// Item `item` is a `BlockItem` (of any class).
+fn is_block_item(item: u16) -> bool {
+    BLOCK_ITEMS.binary_search_by_key(&item, |&(i, _)| i).is_ok()
+}
+
+/// The potted block for a flower pot's content item (`FlowerPotBlock.CONTENT_TO_POTTED`; the
+/// bamboo item's block is the bamboo sapling, which no pot takes).
+fn potted(item: &str) -> Option<BlockState> {
+    if item == "bamboo" {
+        return None;
+    }
+    let mut n = String::with_capacity(7 + item.len());
+    n.push_str("potted_");
+    n.push_str(item);
+    super::Block::from_name(&n).map(super::Block::default_state)
+}
+
+/// The clicked block's client-side `onUse` with the hand's stack, with what the client sets
+/// itself where modelled (`None`: not modelled).
+fn on_use(s: BlockState, c: &Click, extra: Extra, at: &dyn Fn([i32; 3]) -> u16) -> Option<Outcome> {
+    let known = |r: Use, placed: Vec<([i32; 3], u16)>, count: Option<i32>| Outcome {
+        result: Some(r),
+        placed: Some(placed),
+        count_after: count,
+    };
+    let held = c.held;
+    let keep = held.map(|h| h.count);
+    let spend = held.map(|h| {
+        if c.mode == Mode::Creative {
+            h.count
+        } else {
+            h.count - 1
+        }
+    });
+    let item = held
+        .and_then(|h| Item::from_id(h.id))
+        .map(|i| i.info().name);
+    let int = |p: &str| {
+        super::Property::from_name(p)
+            .and_then(|p| s.get(p))
+            .and_then(|v| v.parse::<u16>().ok())
+    };
+    // a state change of the clicked block alone, known when no neighbour reacts to it
+    let quiet = (0..6).all(|d| BlockState::from_id(at(offset(c.pos, d))).is_some_and(inert));
+    let set = |to: BlockState| {
+        if quiet {
+            Some(vec![(c.pos, to.id())])
+        } else {
+            None
+        }
+    };
+    let with = |p: &str, v: &str| super::Property::from_name(p).and_then(|p| s.with(p, v));
+    Some(match name(s) {
+        // `CakeBlock.onUse`: a bite when the player may eat (`canConsume(false)`: invulnerable or
+        // hungry), else an empty hand consumes the click and any other passes
+        "cake" => {
+            let eats = if c.mode == Mode::Creative {
+                Some(true)
+            } else {
+                extra.can_eat()
+            };
+            match eats {
+                Some(true) => {
+                    let bites = int("bites")?;
+                    let to = if bites < 6 {
+                        with("bites", &(bites + 1).to_string())?
+                    } else {
+                        BlockState::from_id(0)?
+                    };
+                    Outcome {
+                        result: Some(Use::Success),
+                        placed: set(to),
+                        count_after: keep,
+                    }
+                }
+                Some(false) if held.is_none() => known(Use::Consume, Vec::new(), keep),
+                Some(false) => known(Use::Pass, Vec::new(), keep),
+                None => return None,
+            }
+        }
+        // `CauldronBlock.onUse`: the client only answers; buckets and bottles succeed, a banner
+        // while there is water, any other block item while there is water consumes
+        "cauldron" => {
+            let level = int("level")?;
+            let r = match item {
+                None => Use::Pass,
+                Some("water_bucket" | "bucket" | "glass_bottle") => Use::Success,
+                // a water potion succeeds (its NBT: not modelled), one without NBT passes on
+                Some("potion") if held.is_some_and(|h| h.nbt) => return None,
+                Some(i) if level > 0 && i.ends_with("_banner") => Use::Success,
+                Some(_) if level > 0 && held.is_some_and(|h| is_block_item(h.id)) => Use::Consume,
+                Some(_) => Use::Pass,
+            };
+            known(r, Vec::new(), keep)
+        }
+        // `BellBlock.onUse`: a side click below 0.8124 on the bell's body rings it (the hit
+        // height as the click carries it, a float)
+        "bell" => {
+            let side = c.face;
+            let y = f64::from(c.cursor[1]);
+            let facing = super::Property::from_name("facing").and_then(|p| s.get(p))?;
+            let attachment = super::Property::from_name("attachment").and_then(|p| s.get(p))?;
+            let facing_x = matches!(facing, "east" | "west");
+            let side_x = matches!(side, 4 | 5);
+            let on = side >= 2
+                && y <= f64::from(0.8124f32)
+                && match attachment {
+                    "floor" => facing_x == side_x,
+                    "single_wall" | "double_wall" => facing_x != side_x,
+                    "ceiling" => true,
+                    _ => false,
+                };
+            known(if on { Use::Success } else { Use::Pass }, Vec::new(), keep)
+        }
+        // `SweetBerryBushBlock.onUse`: a ripe bush is picked (back to age 1), bone meal on an
+        // unripe one passes
+        "sweet_berry_bush" => {
+            let age = int("age")?;
+            if age != 3 && item == Some("bone_meal") {
+                known(Use::Pass, Vec::new(), keep)
+            } else if age > 1 {
+                Outcome {
+                    result: Some(Use::Success),
+                    placed: set(with("age", "1")?),
+                    count_after: keep,
+                }
+            } else {
+                known(Use::Pass, Vec::new(), keep)
+            }
+        }
+        // `FlowerPotBlock.onUse`: a plant into an empty pot, any other stack takes the plant out
+        // (into the hand or the inventory: not modelled); else the click is consumed
+        n if n == "flower_pot" || n.starts_with("potted_") => {
+            let plant = item.and_then(potted);
+            match (n == "flower_pot", plant) {
+                (true, Some(to)) => Outcome {
+                    result: Some(Use::Success),
+                    placed: set(to),
+                    count_after: spend,
+                },
+                (false, None) => Outcome {
+                    result: Some(Use::Success),
+                    placed: set(super::Block::FLOWER_POT.default_state()),
+                    count_after: None,
+                },
+                _ => known(Use::Consume, Vec::new(), keep),
+            }
+        }
+        // `RedstoneOreBlock.onUse`: a block item that could be placed beside it passes, else the
+        // click succeeds (the ore lights up on the server only)
+        "redstone_ore" => {
+            let Some(h) = held.filter(|h| is_block_item(h.id)) else {
+                return Some(known(Use::Success, Vec::new(), keep));
+            };
+            let iname = item?;
+            let t = BlockState::from_id(at(offset(c.pos, c.face)))?;
+            let fits = can_replace_any(t, h.id, iname)?;
+            known(
+                if fits { Use::Pass } else { Use::Success },
+                Vec::new(),
+                keep,
+            )
+        }
+        // `BeehiveBlock.onUse`: shears or a bottle at honey level 5 take the honey (the stack
+        // changes on the client: not modelled); else the click passes
+        "beehive" | "bee_nest" => {
+            if int("honey_level")? >= 5 && matches!(item, Some("shears" | "glass_bottle")) {
+                Outcome {
+                    result: Some(Use::Success),
+                    ..Outcome::default()
+                }
+            } else {
+                known(Use::Pass, Vec::new(), keep)
+            }
+        }
+        // `LecternBlock.onUse`: with a book the screen (on the server); without one a stack
+        // that is no lectern book (the vanilla `lectern_books` tag) consumes
+        "lectern" => {
+            let r = if super::Property::from_name("has_book").and_then(|p| s.get(p))? == "true" {
+                Use::Success
+            } else if item.is_some_and(|i| !matches!(i, "writable_book" | "written_book")) {
+                Use::Consume
+            } else {
+                Use::Pass
+            };
+            known(r, Vec::new(), keep)
+        }
+        // `RespawnAnchorBlock.onUse`: glowstone charges it; an empty anchor passes; a charged
+        // one reads the off hand and the dimension (not modelled)
+        "respawn_anchor" => {
+            let charges = int("charges")?;
+            if item == Some("glowstone") && charges < 4 {
+                Outcome {
+                    result: Some(Use::Success),
+                    placed: set(with("charges", &(charges + 1).to_string())?),
+                    count_after: spend,
+                }
+            } else if charges == 0 {
+                known(Use::Pass, Vec::new(), keep)
+            } else {
+                return None;
+            }
+        }
+        // `ComposterBlock.onUse`: a compostable item while not full, or a full one emptied, both
+        // succeed (the client changes nothing for an item; emptying: not modelled)
+        "composter" => {
+            let level = int("level")?;
+            if level < 8 && item.is_some_and(|i| COMPOSTABLE.contains(&i)) {
+                known(Use::Success, Vec::new(), keep)
+            } else if level == 8 {
+                Outcome {
+                    result: Some(Use::Success),
+                    ..Outcome::default()
+                }
+            } else {
+                known(Use::Pass, Vec::new(), keep)
+            }
+        }
+        // `PumpkinBlock.onUse`: shears carve it (on the server)
+        "pumpkin" if item == Some("shears") => known(Use::Success, Vec::new(), keep),
+        // `TntBlock.onUse`: flint and steel or a fire charge light it (the client removes it)
+        "tnt" if matches!(item, Some("flint_and_steel" | "fire_charge")) => Outcome {
+            result: Some(Use::Success),
+            ..Outcome::default()
+        },
+        // redstone wire toggles its dot only for a player who may modify the world
+        "redstone_wire" if c.mode == Mode::Adventure => known(Use::Pass, Vec::new(), keep),
+        _ => {
+            let r = on_use_result(s, held, c.mode)?;
+            return Some(Outcome {
+                result: Some(r),
+                ..Outcome::default()
+            });
+        }
+    })
+}
+
+/// `canReplace(state, context)` of the block `t` beside a clicked block for a stack of block item
+/// `id` (`iname`), `None` where the block or the item has its own merge rules.
+fn can_replace_any(t: BlockState, id: u16, iname: &str) -> Option<bool> {
+    let n = name(t);
+    let merges = n.ends_with("_slab")
+        || matches!(
+            n,
+            "snow" | "sea_pickle" | "turtle_egg" | "scaffolding" | "vine"
+        )
+        || iname.ends_with("_slab")
+        || matches!(
+            iname,
+            "snow" | "sea_pickle" | "turtle_egg" | "scaffolding" | "vine"
+        )
+        || block_item(id) & PLAIN_ITEM == 0;
+    if merges {
+        return None;
+    }
+    can_replace(t, iname)
+}
+
+/// The clicked block's `onUse` answer for the blocks without client-side changes modelled.
+fn on_use_result(s: BlockState, held: Option<Held>, mode: Mode) -> Option<Use> {
     let n = name(s);
     let modify = matches!(mode, Mode::Survival | Mode::Creative);
     let item = held
@@ -148,14 +492,9 @@ fn on_use(s: BlockState, held: Option<Held>, mode: Mode) -> Option<Use> {
                 Use::Pass
             }
         }
-        // cauldrons pass an empty hand; cake: a creative player eats, an empty hand consumes,
-        // else the hunger decides (not modelled)
-        "cauldron" if held.is_none() => Use::Pass,
-        "cake" if mode == Mode::Creative => Use::Success,
-        "cake" | "cauldron" | "redstone_wire" | "redstone_ore" | "campfire" | "soul_campfire"
-        | "composter" | "beehive" | "bee_nest" | "respawn_anchor" | "lectern" | "bell"
-        | "sweet_berry_bush" | "flower_pot" => return None,
-        n if n.starts_with("potted_") => return None,
+        // redstone wire: the new connections read the neighbours (not modelled); campfires: the
+        // cooking recipes the server sent (not modelled)
+        "redstone_wire" | "campfire" | "soul_campfire" => return None,
         // command, structure and jigsaw blocks: a creative op (not modelled); else they pass
         "command_block"
         | "chain_command_block"
@@ -167,10 +506,6 @@ fn on_use(s: BlockState, held: Option<Held>, mode: Mode) -> Option<Use> {
             }
             Use::Pass
         }
-        // TNT lit by flint and steel or a fire charge (the stack changes before the packet?);
-        // pumpkins carved by shears
-        "tnt" if matches!(item, Some("flint_and_steel" | "fire_charge")) => return None,
-        "pumpkin" if item == Some("shears") => return None,
         _ => Use::Pass,
     })
 }
@@ -311,6 +646,12 @@ fn plain(block: super::Block) -> bool {
 /// What the 1.16.5 client does with one hand's click `c`.
 #[must_use]
 pub fn right_click(c: &Click, at: &dyn Fn([i32; 3]) -> u16) -> Outcome {
+    right_click_with(c, Extra::default(), at)
+}
+
+/// [`right_click`] with what the rules read besides the click (`extra`: the hunger for cake).
+#[must_use]
+pub fn right_click_with(c: &Click, extra: Extra, at: &dyn Fn([i32; 3]) -> u16) -> Outcome {
     let state = |p: [i32; 3]| BlockState::from_id(at(p));
     let mut out = Outcome::default();
     if c.mode == Mode::Spectator {
@@ -323,13 +664,10 @@ pub fn right_click(c: &Click, at: &dyn Fn([i32; 3]) -> u16) -> Outcome {
         return out;
     };
     if !(c.sneaking && c.any_item) {
-        match on_use(clicked, c.held, c.mode) {
+        match on_use(clicked, c, extra, at) {
             None => return out,
-            Some(Use::Pass) => {}
-            Some(r) => {
-                out.result = Some(r);
-                return out;
-            }
+            Some(o) if o.result == Some(Use::Pass) => {}
+            Some(o) => return o,
         }
     }
     let Some(h) = c.held else {

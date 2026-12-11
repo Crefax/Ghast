@@ -9,7 +9,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 
-use ghast_data::v1_12::place::{Click, Held, Mode, right_click};
+use ghast_data::v1_12::place::{Click, Extra, Held, Mode, right_click_with};
 use serde_json::Value;
 
 fn f64v(v: &Value) -> f64 {
@@ -113,7 +113,14 @@ fn replay(path: &std::path::Path) -> Stats {
             }
         };
         let off_empty = held(c["offhand"].as_str().unwrap()).is_none();
-        let o = right_click(&click, off_empty, &lookup);
+        // the hunger the hands read: an invulnerable player never eats on 1.12 (focused cases
+        // carry a food level, the others a full bar)
+        let food = if matches!(mode, Mode::Creative | Mode::Spectator) {
+            -1
+        } else {
+            c.get("food").map_or(20, |f| f.as_i64().unwrap() as i32)
+        };
+        let o = right_click_with(&click, off_empty, Extra::default().with_food(food), &lookup);
         let packets: Vec<&str> = c["packets"]
             .as_array()
             .unwrap()

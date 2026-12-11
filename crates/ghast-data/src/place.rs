@@ -15,6 +15,34 @@ pub enum Mode {
     Spectator,
 }
 
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+/// What a click's rules read besides the click itself (`v1_12::place::right_click_with`,
+/// `v1_16_5::place::right_click_with`). `Default`: nothing more is known; the rules that read it
+/// stay undecided.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct Extra {
+    /// The food level as the client's eating test reads it: the player can eat (cake) when it is
+    /// in `0..20`. An invulnerable player passes -1 on 1.12.2 (it never eats) and 0 on 1.16.5 (it
+    /// always does).
+    pub food: Option<i32>,
+}
+
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+impl Extra {
+    /// With the food level `food` (see [`Extra::food`]).
+    #[must_use]
+    pub fn with_food(mut self, food: i32) -> Self {
+        self.food = Some(food);
+        self
+    }
+
+    /// `canConsume(false)`, when known.
+    pub(crate) fn can_eat(self) -> Option<bool> {
+        self.food.map(|f| (0..20).contains(&f))
+    }
+}
+
 #[cfg(any(feature = "v1_8", feature = "v1_12"))]
 /// The held stack.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]

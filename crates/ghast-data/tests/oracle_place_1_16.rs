@@ -8,7 +8,7 @@
 use std::collections::HashMap;
 use std::io::{BufRead, BufReader};
 
-use ghast_data::v1_16_5::place::{Click, Held, Mode, Use, right_click};
+use ghast_data::v1_16_5::place::{Click, Extra, Held, Mode, Use, right_click_with};
 use serde_json::Value;
 
 fn f64v(v: &Value) -> f64 {
@@ -168,7 +168,14 @@ fn replay(path: &std::path::Path) -> Stats {
                 0
             }
         };
-        let o = right_click(&click, &lookup);
+        // the hunger the hands read: an invulnerable player always eats on 1.16.5 (focused cases
+        // carry a food level, the others a full bar)
+        let food = if matches!(mode, Mode::Creative | Mode::Spectator) {
+            0
+        } else {
+            c.get("food").map_or(20, |f| f.as_i64().unwrap() as i32)
+        };
+        let o = right_click_with(&click, Extra::default().with_food(food), &lookup);
         if std::env::var("GHAST_PLACE_CASE")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())

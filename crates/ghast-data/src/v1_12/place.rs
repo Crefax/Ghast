@@ -10,7 +10,7 @@
 
 use super::{BlockState, Face, FaceShape, StateFlags};
 
-pub use crate::place::{Click, Held, Mode, Outcome};
+pub use crate::place::{Click, Extra, Held, Mode, Outcome};
 
 fn offset(p: [i32; 3], face: u8) -> [i32; 3] {
     let [x, y, z] = p;
@@ -171,8 +171,9 @@ fn clicked_replaceable(w: &View<'_>, p: [i32; 3]) -> Option<bool> {
 }
 
 /// The clicked block's client-side `use` with the hand's stack `held` (`Some(true)`: it takes
-/// the click), `None` where it reads what is not modelled (hunger, block entities, op rights).
-fn activated(id: u16, meta: u16, held: Option<Held>, mode: Mode) -> Option<bool> {
+/// the click), `None` where it reads what is not modelled (an unknown hunger, block entities, op
+/// rights).
+fn activated(id: u16, meta: u16, held: Option<Held>, mode: Mode, extra: Extra) -> Option<bool> {
     let modify = matches!(mode, Mode::Survival | Mode::Creative);
     Some(match id {
         // screens, containers, beds, signs, note blocks, the dragon egg, beacons, buttons,
@@ -212,10 +213,26 @@ fn activated(id: u16, meta: u16, held: Option<Held>, mode: Mode) -> Option<bool>
         85 | 113 | 188..=192 => held.is_none_or(|h| h.id == 420),
         // a jukebox with a record ejects it
         84 => meta & 1 != 0,
-        // cake: an empty hand (else the hunger decides, not modelled); cauldrons: an empty hand
-        92 | 118 if held.is_none() => true,
-        92 if matches!(mode, Mode::Creative) => false,
-        92 | 118 => return None,
+        // cake: a bite when the player may eat (`canConsume(false)`), else an empty hand takes it
+        // too; unknown hunger: only an empty hand or creative (never eats) are decided
+        92 => match extra.can_eat() {
+            Some(eats) => eats || held.is_none(),
+            None if held.is_none() => true,
+            None if matches!(mode, Mode::Creative) => false,
+            None => return None,
+        },
+        // cauldrons (`CauldronBlock.use`): an empty hand, buckets and bottles, a water potion, a
+        // banner while there is water; anything else falls through
+        118 => match held {
+            None => true,
+            Some(h) => match h.id {
+                325 | 326 | 374 => true,
+                // a potion without NBT is no water potion
+                373 if h.nbt => return None,
+                425 => meta & 3 > 0,
+                _ => false,
+            },
+        },
         // TNT lit by flint and steel or a fire charge changes the stack before the packet
         46 if held.is_some_and(|h| h.id == 259 || h.id == 385) => return None,
         // flower pots read their block entity; command and structure blocks the op rights
@@ -472,6 +489,17 @@ fn placed_state(w: &View<'_>, c: &Click, block: u16, meta: u16) -> Option<u16> {
 /// `off_hand_empty` with `c.held` empty: both hands are empty, for the sneaking rule).
 #[must_use]
 pub fn right_click(c: &Click, off_hand_empty: bool, at: &dyn Fn([i32; 3]) -> u16) -> Outcome {
+    right_click_with(c, off_hand_empty, Extra::default(), at)
+}
+
+/// [`right_click`] with what the rules read besides the click (`extra`: the hunger for cake).
+#[must_use]
+pub fn right_click_with(
+    c: &Click,
+    off_hand_empty: bool,
+    extra: Extra,
+    at: &dyn Fn([i32; 3]) -> u16,
+) -> Outcome {
     let w = View { at };
     let mut out = Outcome::default();
     if c.mode == Mode::Spectator {
@@ -483,10 +511,28 @@ pub fn right_click(c: &Click, off_hand_empty: bool, at: &dyn Fn([i32; 3]) -> u16
     }
     let clicked = w.id(c.pos);
     if !c.sneaking || (c.held.is_none() && off_hand_empty) {
-        match activated(clicked, w.meta(c.pos), c.held, c.mode) {
+        match activated(clicked, w.meta(c.pos), c.held, c.mode, extra) {
             Some(true) => {
                 out.block_packet = Some(true);
                 out.used = Some(true);
+                // what the client itself changes: a cake bite (the last one removes it); a
+                // cauldron changes nothing on the client
+                let placed = match clicked {
+                    92 => extra.can_eat().map(|eats| {
+                        let bites = w.meta(c.pos) & 7;
+                        match (eats, bites) {
+                            (false, _) => Vec::new(),
+                            (true, 6..) => vec![(c.pos, 0)],
+                            (true, b) => vec![(c.pos, 92 << 4 | (b + 1))],
+                        }
+                    }),
+                    118 => Some(Vec::new()),
+                    _ => None,
+                };
+                if placed.is_some() {
+                    out.placed = placed;
+                    out.count_after = c.held.map(|h| h.count);
+                }
                 return out;
             }
             Some(false) => {}
