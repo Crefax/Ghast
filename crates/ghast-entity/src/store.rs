@@ -463,6 +463,9 @@ pub struct Entities {
     pub(crate) order_seq: u32,
     /// Scratch for the entities that changed sections in a tick.
     pub(crate) order_scratch: Vec<(u32, i32, [i32; 3])>,
+    /// 1.8 with the client view: ageable mobs whose new age the next client tick scales them to
+    /// (`v1_8::age_changed`).
+    pub(crate) resize_pending: Vec<i32>,
     /// 26.3: the stepped interpolations of living entities, by id (empty for other versions).
     #[cfg(any(
         feature = "v26_1",
@@ -958,6 +961,11 @@ impl Entities {
         }
         self.client_motion = on;
         self.lerping = 0;
+        // Off: nothing ticks the pending resizes any more.
+        #[cfg(feature = "v1_8")]
+        if !self.resize_pending.is_empty() {
+            crate::v1_8::apply_resizes(self);
+        }
         let mut map = std::mem::take(&mut self.map);
         for e in map.values_mut() {
             if on && Some(e.id) != self.self_id {
@@ -971,6 +979,10 @@ impl Entities {
 
     /// One client tick of the legacy (1.8 / 1.12) drawn positions.
     pub(crate) fn step_drawn(&mut self) {
+        #[cfg(feature = "v1_8")]
+        if !self.resize_pending.is_empty() {
+            crate::v1_8::apply_resizes(self);
+        }
         if self.lerping == 0 {
             return;
         }

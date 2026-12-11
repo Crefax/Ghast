@@ -426,6 +426,10 @@ impl Entity {
     /// client's position, the tracked (packet) position is kept in `traced` as `f64` bits.
     #[cfg_attr(not(feature = "v1_16_5"), allow(dead_code))]
     pub(crate) const SIMULATED: u8 = 4;
+    /// 1.8 ageable mobs: the scale the client applied in the entity's last tick is the baby's
+    /// (`PassiveEntity.tickMovement` sets it from the age then, see `v1_8::age_changed`).
+    #[cfg_attr(not(feature = "v1_8"), allow(dead_code))]
+    pub(crate) const BABY_SIZE: u8 = 8;
 
     /// Whether it rides a vehicle.
     #[inline]
@@ -672,8 +676,9 @@ impl Entity {
     /// skeleton, elder guardian, small / marker armor stand, 1.16 player pose). `None` for
     /// hanging entities (paintings, item frames, leash knots), whose box comes from facing.
     ///
-    /// Variants vanilla applies on the entity's next client tick are applied immediately, and
-    /// the old-min-corner quirk after a resize is not modelled.
+    /// Variants vanilla applies on the entity's next client tick are applied immediately (except
+    /// a 1.8 ageable mob's age with the client view on: its scale follows in the next client
+    /// tick), and the old-min-corner quirk after a resize is not modelled.
     #[must_use]
     pub fn dimensions(&self) -> Option<ghast_data::EntityDimensions> {
         let vs = self.sizer?;

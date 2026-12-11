@@ -123,8 +123,9 @@ variants come from metadata:
 - 1.16: slime / magma cube size, baby flag (piglin index 16, else 15), armor stand flags, and
   the player pose table.
 
-Variants vanilla applies on the next client tick are applied immediately, and the old-min-corner
-quirk after a resize is not modelled. Hanging entities (paintings, item frames, leash knots) have
+Variants vanilla applies on the next client tick are applied immediately (except the 1.8 baby
+ageable mobs with the client view on: their scale follows the age in the next `tick_client`, as
+vanilla's world tick does), and the old-min-corner quirk after a resize is not modelled. Hanging entities (paintings, item frames, leash knots) have
 no dimensions: their box comes from the block they hang on, the facing and the motive (below).
 Variants need `Config::metadata`.
 

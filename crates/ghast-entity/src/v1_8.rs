@@ -386,10 +386,15 @@ impl Tracker {
                     && let Some(e) = s.map.get_mut(&eid)
                 {
                     // Updates mostly overwrite: `set` keeps that path tight.
+                    let mut age = false;
                     for (i, v) in scratch.drain(..) {
+                        age |= i == 12;
                         e.meta.set(i, v);
                     }
                     s.event(Event::Metadata(eid));
+                    if age {
+                        age_changed(s, eid);
+                    }
                 }
                 s.scratch = scratch;
                 res?;
@@ -683,7 +688,53 @@ fn spawn_mob(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     e.head_yaw = angle(head);
     // Mob spawn divides in float: (double)((float) v / 8000.0F).
     e.velocity = v.map(|c| f64::from(f32::from(c) / 8000.0));
-    spawn_with_metadata(s, r, e, read_metadata)
+    let spawned = spawn_with_metadata(s, r, e, read_metadata)?;
+    if spawned {
+        age_changed(s, eid);
+    }
+    Ok(spawned)
+}
+
+/// An ageable mob's age byte (12) arrived (spawn or entity data). Vanilla's client sizes a
+/// new mob as an adult and sets its scale from `isBaby()` in `PassiveEntity.tickMovement`, in
+/// the world tick: the crosshair of the tick the age changes in still sees the old box. With
+/// the client view on (which the client ticks, [`Tracker::tick_client`]) the new scale waits
+/// for that tick; without it, it applies at once. Zombies (54, 57) keep their own rule.
+fn age_changed(s: &mut Entities, eid: i32) {
+    let client_motion = s.client_motion;
+    let Some(e) = s.map.get_mut(&eid) else {
+        return;
+    };
+    if !matches!(e.ty, EntityType::LegacyMob(t) if t != 54 && t != 57) {
+        return;
+    }
+    let baby = e.meta.byte(12).is_some_and(|a| a < 0);
+    if baby == (e.bits & Entity::BABY_SIZE != 0) {
+        return;
+    }
+    if client_motion {
+        s.resize_pending.push(eid);
+    } else {
+        e.bits ^= Entity::BABY_SIZE;
+    }
+}
+
+/// The client's tick of the mobs whose age changed ([`age_changed`]): their scale follows it.
+#[cold]
+#[inline(never)]
+pub(crate) fn apply_resizes(s: &mut Entities) {
+    let pending = std::mem::take(&mut s.resize_pending);
+    for &id in &pending {
+        if let Some(e) = s.map.get_mut(&id) {
+            if e.meta.byte(12).is_some_and(|a| a < 0) {
+                e.bits |= Entity::BABY_SIZE;
+            } else {
+                e.bits &= !Entity::BABY_SIZE;
+            }
+        }
+    }
+    s.resize_pending = pending;
+    s.resize_pending.clear();
 }
 
 /// 1.8 metadata: `type << 5 | index` header bytes, `0x7F` terminator.
@@ -755,8 +806,9 @@ pub(crate) fn dimensions(
         },
         // Zombie / zombie pigman child byte at 12 (1 = baby; the client keeps the adult box).
         EntityType::LegacyMob(54 | 57) if m.byte(12) == Some(1) => Some(vs.baby().unwrap_or(base)),
-        // Ageable mobs: age byte at 12, negative = baby.
-        EntityType::LegacyMob(_) if m.byte(12).is_some_and(|a| a < 0) => {
+        // Ageable mobs: the scale of the age byte at 12 (negative = baby) as the client's tick
+        // applied it ([`age_changed`]).
+        EntityType::LegacyMob(_) if e.bits & Entity::BABY_SIZE != 0 => {
             Some(vs.baby().unwrap_or(base))
         }
         // Armor stand flags byte at 10: 0x01 small, 0x10 marker.
