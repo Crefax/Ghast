@@ -429,7 +429,7 @@ fn boarding_a_ticked_boat_keeps_its_watched_status() {
 
 /// Boarding a horse-family mount turns the player to the mount's view
 /// (`AbstractHorse.addPassenger`: its `yHeadRotO` / `xRotO`, here the spawn's 135 / 0): the
-/// first step after the passenger list takes that look instead of the pose's, once; a boat
+/// engine takes that look once before its next turn, and the step rides along it; a boat
 /// leaves the look alone. With and without entity tracking.
 #[test]
 fn boarding_a_horse_snaps_the_look() {
@@ -461,9 +461,12 @@ fn boarding_a_horse_snaps_the_look() {
             pitch: 20.0,
             ..Pose::default()
         };
+        // The engine's tick: the snap, then the step.
+        s.take_look_snap(&mut pose);
         Sim::step(&mut s, &mut pose, Controls::default(), false, 7, &mut out);
         let first = (pose.yaw, pose.pitch);
         (pose.yaw, pose.pitch) = (30.0, 40.0);
+        assert!(!s.take_look_snap(&mut pose), "taken once");
         Sim::step(&mut s, &mut pose, Controls::default(), false, 7, &mut out);
         (first, (pose.yaw, pose.pitch))
     };

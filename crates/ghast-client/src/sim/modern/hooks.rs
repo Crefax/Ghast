@@ -818,6 +818,18 @@ impl Sim for ModernSim {
         Some(s)
     }
 
+    #[inline(always)]
+    fn take_look_snap(&mut self, pose: &mut Pose) -> bool {
+        // Tested before taking: no store on the plain tick.
+        let Some((yaw, pitch)) = self.look_snap else {
+            return false;
+        };
+        self.look_snap = None;
+        pose.yaw = yaw;
+        pose.pitch = pitch;
+        true
+    }
+
     fn fishing(&self) -> Option<&crate::fishing::Bobber> {
         self.fishing.bobber()
     }
@@ -1278,7 +1290,7 @@ impl Sim for ModernSim {
         entity_id: i32,
         out: &mut Vec<Outbound>,
     ) {
-        let mut input = ghast_physics::TickInput {
+        let input = ghast_physics::TickInput {
             keys: keys(controls),
             yaw: pose.yaw,
             pitch: pose.pitch,
@@ -1346,16 +1358,7 @@ impl Sim for ModernSim {
             // The vehicle is not known any more: walk on as before.
             self.riding = None;
         }
-        if let Some(Riding::Mount {
-            id,
-            mount,
-            tracked,
-            snap,
-        }) = &mut self.riding
-        {
-            if let Some(look) = snap.take() {
-                boarding_snap(pose, &mut input, look);
-            }
+        if let Some(Riding::Mount { id, mount, tracked }) = &mut self.riding {
             // The mount ticks with its passenger (tickNonPassenger -> tickPassenger).
             let id = *id;
             // The client's copy after its tick: the server's moves of it (its interpolation)

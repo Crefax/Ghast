@@ -309,7 +309,6 @@ impl ModernSim {
                             id: vehicle,
                             mount: Box::new(m),
                             tracked: Some(e.position()),
-                            snap: super::entity::boarding_look(e),
                         }
                     }
                     VehicleKind::Cart => Riding::Seat { id: vehicle },
@@ -349,6 +348,13 @@ impl ModernSim {
                         v.set_steered(Some(vehicle));
                     }
                 }
+                if matches!(ride, Riding::Mount { .. }) {
+                    // AbstractHorse.addPassenger: the look the engine takes before its turn.
+                    self.look_snap = self
+                        .vehicle_tracker()
+                        .and_then(|t| t.get(vehicle))
+                        .and_then(super::entity::boarding_look);
+                }
                 self.riding = Some(ride);
             }
         } else if on {
@@ -362,10 +368,12 @@ impl ModernSim {
                 .and_then(|t| t.get(vehicle))
                 .and_then(super::entity::boarding_look);
             match (&mut self.riding, k) {
-                (Some(Riding::Mount { mount, snap, .. }), Some(k)) => {
+                (Some(Riding::Mount { mount, .. }), Some(k)) => {
                     mount.set_seat(k);
                     mount.set_passenger_count(p.passengers.len());
-                    *snap = look.or(*snap);
+                    if look.is_some() {
+                        self.look_snap = look;
+                    }
                 }
                 (Some(Riding::Boat { boat, .. }), Some(k)) => {
                     boat.set_passengers(k, p.passengers.len());

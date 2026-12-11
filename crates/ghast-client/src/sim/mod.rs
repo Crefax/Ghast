@@ -680,6 +680,15 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
         let _ = pose;
         None
     }
+    /// 26.x: a passenger list put the player on a horse-family mount since the last tick
+    /// (`AbstractHorse.addPassenger` turns it to the mount's view): `pose` takes that look,
+    /// before the tick's turn. `false` when nothing was boarded.
+    #[inline(always)]
+    #[allow(dead_code)] // the engine's tick calls it (next commit)
+    fn take_look_snap(&mut self, pose: &mut Pose) -> bool {
+        let _ = pose;
+        false
+    }
     /// The bot's own fishing bobber (with entity tracking; see [`crate::fishing`]).
     #[inline(always)]
     fn fishing(&self) -> Option<&crate::fishing::Bobber> {

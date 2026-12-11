@@ -287,6 +287,9 @@ impl Sim for Box<dyn Sim> {
     fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
         (**self).take_sleep(pose)
     }
+    fn take_look_snap(&mut self, pose: &mut Pose) -> bool {
+        (**self).take_look_snap(pose)
+    }
     fn fishing(&self) -> Option<&crate::fishing::Bobber> {
         (**self).fishing()
     }

@@ -128,6 +128,9 @@ pub(crate) struct ModernSim {
     absorption_dirty: bool,
     /// Our sleeping position changed in the entity data (`take_sleep`).
     sleep: Option<Option<ghast_protocol::BlockPos>>,
+    /// The look a horse-family mount gave the player when a passenger list named it
+    /// (`AbstractHorse.addPassenger`), taken by the engine before its turn (`take_look_snap`).
+    look_snap: Option<(f32, f32)>,
     /// Blocks pistons move (the client runs the piston itself on a block-event packet).
     pistons: super::pistons::Pistons,
     /// World changes of the pistons, applied right away (kept to reuse the allocation).
@@ -176,9 +179,6 @@ enum Riding {
         mount: Box<modern::Mount>,
         /// The tracker's position of it last tick: a change is a server move.
         tracked: Option<[f64; 3]>,
-        /// The look a horse-family mount gave the player when a passenger list named it
-        /// (`AbstractHorse.addPassenger`), taken by the next step.
-        snap: Option<(f32, f32)>,
     },
 }
 
@@ -769,17 +769,6 @@ fn level_time(clock: (i64, i32), age: i32) -> i64 {
     clock.0.wrapping_add(i64::from(age.wrapping_sub(clock.1)))
 }
 
-/// The look a horse-family mount gave the player at a passenger list naming it
-/// (`AbstractHorse.addPassenger` → `absSnapRotationTo`), in the first step after it: the step's
-/// look and the engine's pose take it. Vanilla snaps while it handles the packet and the frame
-/// turns from there; here the engine's turn of that tick (an aim) is replaced.
-#[cold]
-#[inline(never)]
-fn boarding_snap(pose: &mut Pose, input: &mut ghast_physics::TickInput, look: (f32, f32)) {
-    (pose.yaw, pose.pitch) = look;
-    (input.yaw, input.pitch) = look;
-}
-
 /// Mounts remembered at most (nearest first is not known: the oldest are dropped).
 const MAX_MOUNTS: usize = 128;
 
@@ -922,6 +911,7 @@ impl ModernSim {
             absorption: 0.0,
             absorption_dirty: false,
             sleep: None,
+            look_snap: None,
             pistons: super::pistons::Pistons::new(),
             piston_edits: super::pistons::Edits::new(),
             piston_uncertain_at: None,

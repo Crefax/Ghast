@@ -1818,6 +1818,7 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
         let ty = data::entity_by_name(name).unwrap().id;
         let [x, y, z] = v3(&ev["pos"]);
         let id = ev["id"].as_i64().unwrap() as i32;
+        let yaw = (f32v(&ev["yaw"]) * 256.0 / 360.0).floor() as i32 as i8;
         let raw = RawPacket {
             id: cb::id::SPAWN_ENTITY,
             body: body(&cb::SpawnEntity {
@@ -1830,8 +1831,9 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                 z,
                 velocity: ghast_protocol::types::LpVec3::ZERO,
                 pitch: 0,
-                yaw: (f32v(&ev["yaw"]) * 256.0 / 360.0).floor() as i32 as i8,
-                head_pitch: 0,
+                yaw,
+                // (the head yaw: `Ext.spawn` sends the yaw, which a boarding snap reads)
+                head_pitch: yaw,
                 object_data: 0,
             }),
         };
@@ -2050,6 +2052,7 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
             let mut teleports = 0i32;
             for (k, rec) in ticks.iter().enumerate().skip(1) {
                 let input = &rec["input"];
+                let mut no_turn = false;
                 for ev in input["events"].as_array().into_iter().flatten() {
                     match ev["type"].as_str().unwrap() {
                         "spawn" => spawn(&mut e, ev),
@@ -2430,6 +2433,8 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                             };
                             e.sim.world_packet(&raw).unwrap();
                         }
+                        // No mouse turn this tick: the look the packets left (a boarding snap).
+                        "no_turn" => no_turn = true,
                         other => panic!("{name}: event {other}"),
                     }
                 }
@@ -2444,8 +2449,10 @@ fn ext_replay_cfg(file: &str, hand: &[&str], tracking: bool, metadata: bool) -> 
                     sneak: has("sneak"),
                     sprint: has("sprint"),
                 });
-                e.core
-                    .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
+                if !no_turn {
+                    e.core
+                        .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
+                }
                 e.note_inbound(t0);
                 e.tick(&mut b, t0);
                 let out = std::mem::take(e.outbound());
