@@ -88,8 +88,8 @@ pub(crate) struct PlaceQuery<'a> {
     #[cfg_attr(not(any(feature = "v1_8", feature = "v1_12_2")), allow(dead_code))]
     pub yaw: f32,
     /// The food level as the hands read it (-1: nothing can be eaten; 0 while invulnerable on
-    /// 1.9+): 1.16.5 food block items eat when their placement fails.
-    #[cfg_attr(not(feature = "v1_16_5"), allow(dead_code))]
+    /// 1.9+): 1.16.5 food block items eat when their placement fails; 1.12.2 / 1.16.5 cake.
+    #[cfg_attr(not(any(feature = "v1_12_2", feature = "v1_16_5")), allow(dead_code))]
     pub food: i32,
 }
 

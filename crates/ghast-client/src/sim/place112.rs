@@ -2,7 +2,7 @@
 //! the rules before the packet ([`rules`]) and the blocks the client sets after it ([`sent`]).
 
 use ghast_data::v1_12::BlockState;
-use ghast_data::v1_12::place::{Click, Held, Mode, Outcome, right_click};
+use ghast_data::v1_12::place::{Click, Extra, Held, Mode, Outcome, right_click_with};
 
 use super::predict::{PlaceQuery, PlaceRules, PlaceSent};
 use crate::common::GameMode;
@@ -38,6 +38,7 @@ fn outcome(
     any_item: bool,
     game_mode: GameMode,
     yaw: f32,
+    food: Option<i32>,
 ) -> Outcome {
     // `onRightClick` first: a block outside the world border is not clicked (the item's use
     // in the air follows)
@@ -69,7 +70,8 @@ fn outcome(
     // an unloaded position reads as air, as an empty client chunk does
     // the sneaking rule reads both hands: with the main hand empty, `any_item` is the off hand
     let off_hand_empty = !any_item;
-    right_click(&click, off_hand_empty, &|[x, y, z]| {
+    let extra = food.map_or_else(Extra::default, |f| Extra::default().with_food(f));
+    right_click_with(&click, off_hand_empty, extra, &|[x, y, z]| {
         world.block_state(x, y, z).map_or(0, BlockState::raw)
     })
 }
@@ -91,6 +93,7 @@ pub(crate) fn rules(
         q.any_item,
         q.game_mode,
         q.yaw,
+        Some(q.food),
     );
     PlaceRules {
         block_packet: o.block_packet,
@@ -122,6 +125,8 @@ pub(crate) fn sent(
         p.any_item,
         p.game_mode,
         p.yaw,
+        // the hunger is not known here: a cake bite is left to the server's block update
+        None,
     );
     let Some(placed) = o.placed else {
         return false;
