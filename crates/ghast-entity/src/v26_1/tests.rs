@@ -152,10 +152,10 @@ fn bytes_per_tracked_entity() {
         z.heap_bytes()
     );
     // 0.4.3: slot 240 B, metadata block 448 B (four-entry capacity), state 120 B: 808 B.
-    // 0.4.8: + 8 B (the client view's pointer).
+    // 0.4.8: + 8 B (the client view's pointer). 0.6.2: state + 8 B (`yHeadRotO` / `xRotO`).
     assert!(slot <= 184, "{slot}");
-    assert!(pb <= 528, "player {pb}");
-    assert!(zb <= 416, "zombie {zb}");
+    assert!(pb <= 536, "player {pb}");
+    assert!(zb <= 424, "zombie {zb}");
     // Without the metadata store (`Config::metadata` off): slot and state only.
     let mut t = Tracker::new(
         Config::default()
@@ -167,7 +167,7 @@ fn bytes_per_tracked_entity() {
     assert!(p.metadata().is_empty());
     let lean = slot + p.heap_bytes();
     eprintln!("without the metadata store: player {lean} B");
-    assert!(lean <= 304, "player {lean}");
+    assert!(lean <= 312, "player {lean}");
 }
 
 fn destroy(t: &mut Tracker, ids: &[i32]) {

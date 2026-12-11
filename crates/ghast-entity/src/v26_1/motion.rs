@@ -121,6 +121,8 @@ pub(super) fn snap_to(e: &mut Entity, p: [f64; 3], y: f32, x: f32) {
     e.pos = p;
     set_yrot(e, y);
     set_xrot(e, x);
+    // setOldPosAndRot: xRotO = xRot.
+    e.m.pitch_o = e.pitch;
 }
 
 /// `setPos` of the types with their own box and placement (hanging entities, shulkers), after
@@ -781,18 +783,15 @@ fn camel_refuses(clock: PoseClock) -> bool {
 /// (the default `BodyRotationControl.clientTick` unless the camel refuses to move), then in
 /// `Camel.tick` `clampHeadRotationToBody` while it refuses to move (the head at most
 /// `getMaxHeadYRot` = 30 degrees from the body).
+/// Returns `true` when the camel refuses to move: its head is clamped after the living tick
+/// ([`camel_clamp_head`]).
 #[cold]
 #[inline(never)]
-fn camel_turn(e: &mut Entity, old: [f64; 3], carrying_mob: bool, clock: PoseClock) {
+fn camel_turn(e: &mut Entity, old: [f64; 3], carrying_mob: bool, clock: PoseClock) -> bool {
     let max = 30.0_f32;
     let m = &mut e.m;
     if camel_refuses(clock) {
-        // Mob.clampHeadRotationToBody.
-        let head = e.head_yaw;
-        let delta = wrap_f32(m.body_yaw - head);
-        let target = jclamp(wrap_f32(m.body_yaw - head), -max, max);
-        e.head_yaw = head + delta - target;
-        return;
+        return true;
     }
     let (xd, zd) = (e.pos[0] - old[0], e.pos[2] - old[2]);
     if xd * xd + zd * zd > f64::from(2.500_000_3e-7_f32) {
@@ -814,6 +813,34 @@ fn camel_turn(e: &mut Entity, old: [f64; 3], carrying_mob: bool, clock: PoseCloc
             }
         }
     }
+    false
+}
+
+/// `Mob.clampHeadRotationToBody` with a camel's `getMaxHeadYRot` (30).
+#[cold]
+#[inline(never)]
+fn camel_clamp_head(e: &mut Entity) {
+    let max = 30.0_f32;
+    let head = e.head_yaw;
+    let delta = wrap_f32(e.m.body_yaw - head);
+    let target = jclamp(wrap_f32(e.m.body_yaw - head), -max, max);
+    e.head_yaw = head + delta - target;
+}
+
+/// One side of `LivingEntity.tick`'s range checks: `o` moved by whole turns to within
+/// `[-180, 180)` degrees below `now` (bounded: vanilla's loops never end on huge angles).
+#[inline]
+fn near(now: f32, mut o: f32) -> f32 {
+    let mut n = 0;
+    while now - o < -180.0 && n < 64 {
+        o -= 360.0;
+        n += 1;
+    }
+    while now - o >= 180.0 && n < 64 {
+        o += 360.0;
+        n += 1;
+    }
+    o
 }
 
 /// `Chicken.positionRider` / `AbstractHorse.positionRider` (camels and llamas too): a living
@@ -840,15 +867,26 @@ pub(super) fn horse(v: &Entity) -> bool {
     })
 }
 
+/// The view rotation of `v` at the frame start (`LivingEntity.getViewYRot(0)` =
+/// `Mth.rotLerp(0, yHeadRotO, yHeadRot)`, `getViewXRot(0)` = `Mth.lerp(0, xRotO, xRot)`).
+pub(super) fn view_at_frame_start(v: &Entity) -> (f32, f32) {
+    let (ho, po) = (v.m.head_o, v.m.pitch_o);
+    (
+        ho + 0.0 * wrap_f32(v.head_yaw - ho),
+        po + 0.0 * (v.pitch - po),
+    )
+}
+
 /// `AbstractHorse.addPassenger`: the new passenger `p` snaps to the vehicle's view rotation of
 /// the frame start (`absSnapRotationTo(getViewYRot(0), getViewXRot(0))`: its head yaw and pitch
-/// at the start of its last tick; the current ones stand in for them, exact unless the vehicle
-/// turned its head or pitch in its last tick).
+/// at the start of its last tick, see [`view_at_frame_start`]).
 #[cold]
 #[inline(never)]
 pub(super) fn snap_to_vehicle(p: &mut Entity, head: f32, pitch: f32) {
     set_yrot(p, head % 360.0);
     set_xrot(p, jclamp(pitch, -90.0, 90.0) % 360.0);
+    // xRotO = xRot.
+    p.m.pitch_o = p.pitch;
 }
 
 /// `true` when the bot (`me`) steers `e` (a boat whose first passenger is the bot, or the mount
@@ -938,6 +976,9 @@ pub(super) fn tick_entity(
     no_collision: &mut impl FnMut(&Entity, [f64; 6]) -> bool,
 ) {
     let old = e.pos;
+    // LivingEntity.baseTick: yHeadRotO = yHeadRot, xRotO = xRot.
+    e.m.head_o = e.head_yaw;
+    e.m.pitch_o = e.pitch;
     let was_interpolating = e.m.steps > 0;
     // 26.3 living entities: an entry outlives its queue by one tick (vanilla's `cancel`).
     let queued = super::PATHS && !table.is_empty() && table.contains_key(&e.id);
@@ -996,6 +1037,7 @@ pub(super) fn tick_entity(
         && e.m.head_steps == 0
         && !(t.id == data::ITEM && e.m.item_count <= 0)
         && !(queued && table.contains_key(&e.id));
+    let mut clamp_camel = false;
     if t.flags & (type_flags::MOB | type_flags::DEFAULT_BODY)
         == (type_flags::MOB | type_flags::DEFAULT_BODY)
     {
@@ -1036,9 +1078,14 @@ pub(super) fn tick_entity(
             game_time: camels.1,
             last_change: camels.0.get(&e.id).copied().unwrap_or(0),
         };
-        camel_turn(e, old, carrying_mob, clock);
+        clamp_camel = camel_turn(e, old, carrying_mob, clock);
         // The pose animation runs on the game time: keep ticking.
         settled = false;
+    }
+    // LivingEntity.tick's range checks: yHeadRotO / xRotO within 180 degrees of the values now.
+    if e.living {
+        e.m.head_o = near(e.head_yaw, e.m.head_o);
+        e.m.pitch_o = near(e.pitch, e.m.pitch_o);
     }
     let sleeping = if t.name == "fox" {
         e.m.fox_flags & 0x20 != 0
@@ -1047,6 +1094,10 @@ pub(super) fn tick_entity(
     };
     if sleeping {
         set_xrot(e, 0.0);
+    }
+    if clamp_camel {
+        // Camel.tick, after LivingEntity.tick: the head stays near the body.
+        camel_clamp_head(e);
     }
     // refreshDirtyAttributes, at the end of LivingEntity.tick.
     let rescaled = e.m.flag(st::SCALE_DIRTY);
@@ -1072,6 +1123,11 @@ pub(super) fn tick_entity(
         if k == crate::modern_boxes::Kind::Shulker && crate::modern_boxes::shulker_tick(e) {
             settled = false;
         }
+    }
+    if settled {
+        // The ticks it now skips would each start with yHeadRotO / xRotO = the current values.
+        e.m.head_o = e.head_yaw;
+        e.m.pitch_o = e.pitch;
     }
     e.m.set_flag(st::SETTLED, settled);
 }

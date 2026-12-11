@@ -51,6 +51,10 @@ pub(crate) struct State {
     pub(crate) last_stable_head: f32,
     /// `getScale()` (sanitized `minecraft:scale` attribute).
     pub(crate) scale: f32,
+    /// `yHeadRotO` / `xRotO`: the head yaw and pitch at the start of the entity's last tick
+    /// (what a horse-family vehicle turns a new passenger to, `AbstractHorse.addPassenger`).
+    pub(crate) head_o: f32,
+    pub(crate) pitch_o: f32,
     pub(crate) slime_size: i32,
     /// Item entities: the stack size (0 = empty / unknown).
     pub(crate) item_count: i32,
@@ -87,6 +91,8 @@ impl State {
         body_yaw: 0.0,
         last_stable_head: 0.0,
         scale: 1.0,
+        head_o: 0.0,
+        pitch_o: 0.0,
         slime_size: 1,
         item_count: 0,
         info_gen: 0,

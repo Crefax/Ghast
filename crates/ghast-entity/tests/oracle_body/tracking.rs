@@ -437,9 +437,7 @@ fn entity_tracking_matches_the_real_client() {
          {rriding} of them while riding)",
         rseen - rmiss
     );
-    // Known gap (a ratchet, the exact count): the view rotation a horse-family vehicle gives a
-    // new passenger when the vehicle turned in its last tick (`yHeadRotO` / `xRotO` are not
-    // kept).
+    // A ratchet (the exact count; none left): entity-ticks of riders that differ.
     assert_eq!(
         rmiss, RIDER_POS_RATCHET,
         "riders: {rmiss} entity-ticks differ (ratchet {RIDER_POS_RATCHET}: lower it when it falls)"

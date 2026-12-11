@@ -1513,7 +1513,8 @@ mod tests {
         {
             let b = std::mem::size_of::<crate::modern_state::State>();
             eprintln!("size_of::<modern_state::State>() = {b} (heap, 26.x entities only)");
-            assert!(b <= 120, "{b}");
+            // 0.6.2: + 8 bytes, `yHeadRotO` / `xRotO` (horse-family boarding snap).
+            assert!(b <= 128, "{b}");
         }
     }
 

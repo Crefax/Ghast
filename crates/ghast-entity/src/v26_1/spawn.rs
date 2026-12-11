@@ -63,6 +63,9 @@ pub(super) fn spawn(
         if td.name == "warden" && data == 1 {
             e.m.pose = 13; // emerging
         }
+        // yHeadRotO = yHeadRot; absSnapTo: xRotO = xRot.
+        e.m.head_o = e.head_yaw;
+        e.m.pitch_o = e.pitch;
     } else {
         snap_to(&mut e, pos, yaw, pitch);
         e.head_yaw = e.yaw;
@@ -384,6 +387,8 @@ pub(super) fn teleport(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
         special_set_pos(e, Some(old));
         set_yrot(e, y);
         set_xrot(e, x);
+        // setOldPosAndRot: xRotO from the old one through the same relative set.
+        e.m.pitch_o = (if has(4) { e.m.pitch_o } else { 0.0 } + cx).clamp(-90.0, 90.0);
     } else {
         move_or_interpolate(e, &mut s.stepped, Some(p), (&[], false), Some(y), Some(x));
     }

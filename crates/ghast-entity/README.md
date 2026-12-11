@@ -180,8 +180,8 @@ animation by `gameTime - |LAST_POSE_CHANGE_TICK|`: the tracker reads the game ti
 with metadata tracking off too. A chicken or horse-family vehicle turns
 a living passenger's body with its own (`positionRider`); every passenger a `set_passengers`
 mounts stands up (`setPose(STANDING)`), and a horse-family vehicle turns it to its view
-(`AbstractHorse.addPassenger`, with the vehicle's current head yaw and pitch standing in for those
-of the frame start). Not modelled: a rearing horse's, the llama's and the
+(`AbstractHorse.addPassenger`: the vehicle's head yaw and pitch at the start of its last tick,
+`yHeadRotO` / `xRotO`, kept per entity). Not modelled: a rearing horse's, the llama's and the
 strider's own offsets, boats and minecarts. Tick list membership follows the passenger's own position, updated at
 each move in vanilla's order. `client_moved` seats the other passengers of the vehicle the bot
 steers, `tick_early` ticks and seats them with the vehicle. A dismounted entity stays where it

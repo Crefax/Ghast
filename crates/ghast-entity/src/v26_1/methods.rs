@@ -1187,7 +1187,7 @@ impl Tracker {
                 if let Some(v) = s.map.get(&vehicle)
                     && !v.passengers().is_empty()
                 {
-                    let snap = horse(v).then_some((v.head_yaw, v.pitch));
+                    let snap = horse(v).then(|| view_at_frame_start(v));
                     for p in v.passengers().to_vec() {
                         if let Some(e) = s.map.get_mut(&p) {
                             if e.m.pose != 0 {
