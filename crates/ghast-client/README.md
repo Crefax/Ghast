@@ -330,8 +330,10 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   through the engine at 0 differences; left out: a scale change in the same tick as the
   crowding push, which vanilla does with the old box). Shulker box lids follow the server's
   block actions: while a lid is out its block collides as the stretched box and an opening lid
-  pushes the player; the tick takes the piston path only while some lid is out
-  (`shulker_boxes.jsonl.gz`, 94 cases through the engine, 0 differences).
+  pushes the player, or the boat or mount the player controls (the rider follows at the
+  vehicle's next tick); the tick takes the piston path only while some lid is out
+  (`shulker_boxes.jsonl.gz`, 94 cases through the engine, 0 differences; the riding cases are
+  in `pistons.jsonl.gz`).
 - **Chat** arrives as NBT components: system chat, player chat (rendered with the vanilla
   pattern of its chat type: `<name> message`, whispers, `/say`, `/me`) and disguised chat.
 - **Proven against the real 26.1 client** (oracle vectors, `cargo test`):

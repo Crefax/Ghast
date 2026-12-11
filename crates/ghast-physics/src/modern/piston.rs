@@ -195,6 +195,26 @@ fn search_finds(pos: [f64; 3], q: &Aabb) -> bool {
     super::section_query_reaches(q, pos)
 }
 
+/// The vehicle the client moves itself (a boat or a mount the player controls), for the lid
+/// pushes of `Pistons::push_own_vehicle`.
+#[derive(Debug)]
+#[non_exhaustive]
+pub enum OwnVehicle<'a> {
+    /// A boat or raft the player steers.
+    Boat(&'a mut super::Boat),
+    /// A living mount the player controls.
+    Mount(&'a mut super::Mount),
+}
+
+impl OwnVehicle<'_> {
+    fn pos_box(&self) -> ([f64; 3], Aabb) {
+        match self {
+            OwnVehicle::Boat(b) => (b.pos(), b.bounding_box()),
+            OwnVehicle::Mount(m) => (m.pos(), m.bounding_box()),
+        }
+    }
+}
+
 /// 26.1.
 #[cfg(feature = "v26_1")]
 pub mod v26_1 {

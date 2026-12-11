@@ -44,13 +44,17 @@ impl ModernSim {
         use super::pistons as pm;
         let riding = self.riding.is_some();
         // A shulker box lid that opens into the vehicle the client moves itself moves it
-        // (`moveCollidedEntities`): not modelled (a vehicle the server moves is the tracker's
-        // client copy, moved below).
-        let lid_moves_ours = riding && self.lid_reaches_own_vehicle();
+        // (`moveCollidedEntities`; lids tick before the moving blocks). A vehicle the server
+        // moves is the tracker's client copy, moved below.
+        let own = if riding {
+            self.lid_push_own_vehicle()
+        } else {
+            None
+        };
         if riding && self.entities.is_none() {
-            // The vehicle and the player on it are pushed too: not modelled here.
+            // The vehicle and the player on it are pushed by moving blocks: not modelled here.
             let p = self.player.bb;
-            if lid_moves_ours || self.pistons.touches(&p) {
+            if self.pistons.touches(&p) {
                 self.piston_uncertain_at = Some(self.player.age);
             }
             self.piston_edits.clear();
@@ -70,7 +74,7 @@ impl ModernSim {
         // (search order: section, then entry; id, the entity)
         type Key = ((i32, u64), (u64, u64));
         let mut others: Vec<(Key, i32, pm::PistonEntity)> = Vec::new();
-        let mut unmodelled = lid_moves_ours;
+        let mut unmodelled = false;
         // The boat we left: its client copy is ours (with or without the tracker: the player
         // collides with it and it pushes the player either way), not moved here.
         if let Some(k) = self.parked.as_ref() {
@@ -156,7 +160,8 @@ impl ModernSim {
                     on_ground: e.on_ground(),
                     supported_by: None,
                     step_height: f.step_height,
-                    moved: !spectator && !f.ignored && !marker && !f.attached,
+                    // The vehicle the client moves itself: its lid pushes are done (above).
+                    moved: !spectator && !f.ignored && !marker && !f.attached && own != Some(id),
                     normal: !f.ignored && !marker,
                     collidable: alive && f.collidable,
                     pushable: f.pushable && alive && !spectator && !climbing,
@@ -290,19 +295,65 @@ impl ModernSim {
         }
     }
 
-    /// `true` when a shulker box lid opens into the vehicle the client moves itself this tick
-    /// (a boat or a mount the player controls).
-    fn lid_reaches_own_vehicle(&self) -> bool {
-        let bb = match self.riding.as_ref() {
-            Some(Riding::Boat { boat, .. }) if boat.controlled() => boat.bounding_box(),
-            Some(Riding::Mount { mount, .. }) if mount.controlled() => mount.bounding_box(),
-            _ => return false,
+    /// The shulker box lids of this tick that open into the vehicle the client moves itself (a
+    /// boat or a mount the player controls) move it (`Entity.move(SHULKER_BOX, ..)`); the
+    /// tracker's copy follows. The rider follows at the vehicle's next tick. Returns the
+    /// vehicle's id when the client moves it (`None`: no such vehicle).
+    #[cold]
+    #[inline(never)]
+    fn lid_push_own_vehicle(&mut self) -> Option<i32> {
+        let id = match self.riding.as_ref() {
+            Some(Riding::Boat { id, boat }) if boat.controlled() => *id,
+            Some(Riding::Mount { id, mount, .. }) if mount.controlled() => *id,
+            _ => return None,
         };
+        if self.pistons.lids().next().is_none() {
+            return Some(id);
+        }
+        // A boat collides with other boats, shulkers and pushable entities; a living mount
+        // with what the player collides with.
+        let mut boat_boxes = Vec::new();
+        if self.entities.is_some() {
+            collect_colliders(
+                self.entities.as_ref(),
+                None,
+                &self.player,
+                Some(id),
+                &mut self.around.boxes,
+                &mut boat_boxes,
+                &self.own.mounts,
+            );
+        } else {
+            self.around.boxes.clear();
+        }
         let view = self.world.view(
             self.player.pos[0].floor() as i32,
             self.player.pos[2].floor() as i32,
         );
-        self.pistons.lid_reaches(&view, &bb)
+        let level = self.player.level;
+        use modern::piston::OwnVehicle;
+        let moved = match self.riding.as_mut() {
+            Some(Riding::Boat { boat, .. }) => self
+                .pistons
+                .push_own_vehicle(&view, &level, OwnVehicle::Boat(boat), &boat_boxes)
+                .then(|| (boat.pos(), boat.yaw(), boat.pitch(), boat.on_ground())),
+            Some(Riding::Mount { mount, .. }) => self
+                .pistons
+                .push_own_vehicle(&view, &level, OwnVehicle::Mount(mount), &self.around.boxes)
+                .then(|| (mount.pos(), mount.yaw(), mount.pitch(), mount.on_ground())),
+            _ => None,
+        };
+        if let Some((pos, yaw, pitch, on_ground)) = moved {
+            let t = match (&mut self.entities, &mut self.vehicles) {
+                (Some(t), _) => Some(t),
+                (None, Some(v)) => Some(&mut **v),
+                _ => None,
+            };
+            if let Some(t) = t {
+                t.client_moved(id, pos, yaw, pitch, on_ground);
+            }
+        }
+        Some(id)
     }
 
     /// The game time of this tick's block-entity phase (after the player's tick).

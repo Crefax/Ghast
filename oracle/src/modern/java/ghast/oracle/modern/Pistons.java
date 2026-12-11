@@ -828,15 +828,59 @@ final class Pistons {
         chestChorusCases(l);
         ridingLids(l);
         l.add(ridingLid("oak_boat", "lid_pushed"));
+        ridingLidsOwn(l);
         return l;
+    }
+
+    /**
+     * Shulker box lids opening into the vehicle the client moves itself (appended after
+     * {@link #ridingLid}): a saddled horse the player controls pushed in the open, and a boat and a
+     * horse pushed against a two-block wall (the move collides: collision flags and the motion cut;
+     * the horse may not step up).
+     */
+    private static void ridingLidsOwn(List<Scenario> l) {
+        l.add(ridingLidMount("lid_pushed", false));
+        l.add(ridingLidMount("lid_pushed_wall", true));
+        int east = s("shulker_box[facing=east]");
+        int block = BuiltInRegistries.BLOCK.getId(States.byId(east).getBlock());
+        Scenario boat = base("piston_ride_oak_boat_lid_pushed_wall")
+                .desc("the player rides a oak_boat; a shulker box lid opens into it and pushes it against a wall")
+                .spawn(0.5, 64, 0.5, 0, 0);
+        boat.block(-1, 64, 0, east, 0).fill(2, 64, -1, 2, 65, 1, s("stone"), 0).run(30, 0);
+        of(boat).lids = true;
+        Ext.setup(boat).entities = new ArrayList<>(List.of(new Ext.Spawn(100, "oak_boat", 0.5, 64, 0.5, 0.0F)));
+        addEvent(boat, 0, new Ext.Ride(100, new int[] {Harness.PLAYER_ENTITY_ID}));
+        addEvent(boat, 4, new BlockAction(-1, 64, 0, 1, 1, block));
+        addEvent(boat, 20, new BlockAction(-1, 64, 0, 1, 0, block));
+        l.add(boat);
+    }
+
+    /** {@link #ridingLid} with a saddled horse the player controls. */
+    private static Scenario ridingLidMount(String part, boolean wall) {
+        int east = s("shulker_box[facing=east]");
+        int block = BuiltInRegistries.BLOCK.getId(States.byId(east).getBlock());
+        Scenario sc = base("piston_ride_horse_" + part)
+                .desc("the player rides a saddled horse it controls; a shulker box lid opens into it"
+                        + (wall ? " and pushes it against a wall" : ""))
+                .spawn(0.5, 64, 0.5, 0, 0);
+        sc.block(-1, 64, 0, east, 0);
+        if (wall) {
+            sc.fill(2, 64, -1, 2, 65, 1, s("stone"), 0);
+        }
+        sc.run(30, 0);
+        of(sc).lids = true;
+        Mounts.mount(sc, "horse", 0.5, 64, 0.5, 0.0F, true);
+        addEvent(sc, 4, new BlockAction(-1, 64, 0, 1, 1, block));
+        addEvent(sc, 20, new BlockAction(-1, 64, 0, 1, 0, block));
+        return sc;
     }
 
     /**
      * Shulker box lids around the riding player (appended; named {@code piston_ride_*} so the
      * physics replay leaves them to the engine's): a box beside the vehicle opens towards it (the
      * lid pushes the vehicle), and one opens next to it without reaching it. The pushed boat
-     * (the vehicle the client moves itself) is appended last, after these: the engine flags
-     * that tick as uncertain instead of moving the boat.
+     * (the vehicle the client moves itself) is appended last, after these, then
+     * {@link #ridingLidsOwn}.
      */
     private static void ridingLids(List<Scenario> l) {
         for (String kind : new String[] {"oak_boat", "minecart", "pig"}) {

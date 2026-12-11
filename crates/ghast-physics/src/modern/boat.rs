@@ -24,7 +24,7 @@
 //! which also gives the packet the client answers with). Sneaking does not dismount on the client:
 //! the shift key goes to the server in `player_input`.
 
-use super::collide::{Border, Ents, Vehicle, World};
+use super::collide::{AmongMoving, Border, Ents, Vehicle, World};
 use super::ext::PlayerExt;
 use super::fluid::{amount, kind};
 use super::math::{self as m, DEG_TO_RAD, V3, ceil, floor};
@@ -142,6 +142,9 @@ struct BoatState {
     follow: Option<([f64; 3], f32, f32)>,
     /// The interpolation target while a steered boat still interpolates (the `vehicle_move`).
     send_target: Option<([f64; 3], f32, f32)>,
+    /// The move a shulker box lid gave it after its last tick (`movementThisTick`: its next
+    /// tick's block effects sweep it too).
+    pending: Option<super::inside::Movement>,
 }
 
 impl Boat {
@@ -716,6 +719,53 @@ fn position_rider_with(boat: &Boat, p: &mut PlayerState, t: m::Trig) {
     clamp_rotation(p, boat.e.yaw);
 }
 
+/// `Entity.move(SHULKER_BOX, delta)` of the boat the player steers, outside its tick (a shulker
+/// box lid opening into it, `ShulkerBoxBlockEntity.moveCollidedEntities`): block, moving-shape and
+/// entity collisions (`colliders`), the collision and ground flags, the boat's fall check, the
+/// motion cut on a collision. The move is kept for the block effects of the boat's next tick; the
+/// rider follows at its next `positionRider`.
+#[cold]
+#[inline(never)]
+pub(crate) fn move_boat_by_shulker<R: Rules, W: BlockView<State = R::State>>(
+    boat: &mut Boat,
+    colliders: &[Aabb],
+    world: &W,
+    shapes: &super::moving::MovingShapes,
+    delta: [f64; 3],
+) {
+    let (e, b) = (&mut boat.e, &mut boat.s);
+    let cache = TickCache::new(world, floor(e.pos[0]), floor(e.pos[1]), floor(e.pos[2]));
+    let border = Border::new(&world.world_border());
+    let w = World::<R, TickCache<'_, W>, AmongMoving<'_, Vehicle<'_>>> {
+        w: &cache,
+        border: &border,
+        min_y: e.level.min_y,
+        max_y: e.level.min_y + e.level.height - 1,
+        ext: AmongMoving {
+            inner: Vehicle(colliders),
+            shapes,
+        },
+        _r: core::marker::PhantomData,
+    };
+    let here = V3::of(e.pos);
+    let mut t = Ctx {
+        p: e,
+        x: Glide {
+            last_yd: b.last_yd,
+            ..Glide::default()
+        },
+        w: &w,
+        old_pos: here,
+        moves: [None; 4],
+        using_item: false,
+    };
+    t.vehicle_move_by_shulker(V3::new(delta[0], delta[1], delta[2]));
+    b.last_yd = t.x.last_yd;
+    if b.pending.is_none() {
+        b.pending = t.moves[0];
+    }
+}
+
 /// `AbstractBoat.tick` of the controlled boat (`isLocalInstanceAuthoritative`, client side).
 fn boat_tick<R: Rules, W: BlockView<State = R::State>>(
     b: &mut Boat,
@@ -763,7 +813,8 @@ fn boat_tick<R: Rules, W: BlockView<State = R::State>>(
         },
         w: &w,
         old_pos,
-        moves: [None; 4],
+        // A shulker box lid's move since the last tick (`movementThisTick`).
+        moves: [b.pending.take(), None, None, None],
         using_item: false,
     };
     // Entity.baseTick
@@ -861,7 +912,8 @@ fn boat_tick_moved<R: Rules, W: BlockView<State = R::State>>(
         },
         w: &w,
         old_pos,
-        moves: [None; 4],
+        // A shulker box lid's move since the last tick (`movementThisTick`).
+        moves: [b.pending.take(), None, None, None],
         using_item: false,
     };
     t.p.was_in_powder_snow = t.p.in_powder_snow;

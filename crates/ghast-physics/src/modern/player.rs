@@ -2403,6 +2403,15 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         self.moves.iter().rev().flatten().next().copied()
     }
 
+    /// `Entity.move(SHULKER_BOX, delta)` of a vehicle or mount the client moves itself (a shulker
+    /// box lid opening into it): the entity move without the edge back-off (no auto-jump, that is
+    /// the local player's). The move stays recorded in `moves`.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn vehicle_move_by_shulker(&mut self, delta: V3) {
+        self.entity_move_as::<false, true>(delta);
+    }
+
     /// `LocalPlayer.move(PISTON, delta)` with `delta` within the piston budget of the world tick
     /// (`limitPistonMovement`, the caller's): the entity move without the stuck multiplier and the
     /// edge back-off, auto-jump, then, as `PistonMovingBlockEntity.moveEntityByPiston` does, the

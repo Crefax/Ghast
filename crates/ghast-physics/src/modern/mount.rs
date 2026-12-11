@@ -36,7 +36,7 @@
 
 use super::attr::ModifierId;
 use super::collide::Ents;
-use super::collide::{Border, MountExt, MountFacts, World};
+use super::collide::{AmongMoving, Border, MountExt, MountFacts, World};
 use super::ext::{MovementAttributes, PlayerExt};
 use super::math::{self as m, DEG_TO_RAD, V3, floor};
 use super::player::{
@@ -293,6 +293,9 @@ struct MountState {
     /// The interpolation target (position, yaw, pitch) while a steered mount still interpolates
     /// after this tick's step: the `vehicle_move` carries it (`ServerboundMoveVehiclePacket.fromEntity`).
     send_target: Option<([f64; 3], f32, f32)>,
+    /// The move a shulker box lid gave it after its last tick (`movementThisTick`: its next
+    /// tick's block effects sweep it too).
+    pending_move: Option<super::inside::Movement>,
 }
 
 impl Mount {
@@ -843,6 +846,70 @@ fn position_rider(mount: &Mount, p: &mut PlayerState, t: m::Trig) {
     p.set_pos(pos.x, pos.y - attach, pos.z);
 }
 
+/// What the mount's moves read of its kind.
+fn ext_facts(kind: MountKind) -> MountFacts {
+    MountFacts {
+        water_slow_down: kind.facts().water_slow_down,
+        climbs: false,
+        lava_walker: kind == MountKind::Strider,
+        no_fall_check: kind == MountKind::HappyGhast,
+        not_pushed_by_fluid: swim::is_nautilus(kind),
+    }
+}
+
+/// `Entity.move(SHULKER_BOX, delta)` of the mount the player controls, outside its tick (a
+/// shulker box lid opening into it, `ShulkerBoxBlockEntity.moveCollidedEntities`): block,
+/// moving-shape and entity collisions (`colliders`), the mount's step height, the collision and
+/// ground flags, its fall check, the motion cut on a collision. The move is kept for the block
+/// effects of the mount's next tick; the rider follows at its next `positionRider`.
+#[cold]
+#[inline(never)]
+pub(crate) fn move_mount_by_shulker<R: Rules, W: BlockView<State = R::State>>(
+    mount: &mut Mount,
+    colliders: &[Aabb],
+    world: &W,
+    shapes: &super::moving::MovingShapes,
+    delta: [f64; 3],
+) {
+    let kind = mount.kind;
+    let (e, s) = (&mut mount.e, &mut mount.s);
+    let cache = TickCache::new(world, floor(e.pos[0]), floor(e.pos[1]), floor(e.pos[2]));
+    let border = Border::new(&world.world_border());
+    let w = World::<R, TickCache<'_, W>, AmongMoving<'_, MountExt<'_>>> {
+        w: &cache,
+        border: &border,
+        min_y: e.level.min_y,
+        max_y: e.level.min_y + e.level.height - 1,
+        ext: AmongMoving {
+            inner: MountExt {
+                colliders,
+                facts: ext_facts(kind),
+            },
+            shapes,
+        },
+        _r: core::marker::PhantomData,
+    };
+    let here = V3::of(e.pos);
+    let a = &mount.attrs;
+    let mut t = Ctx {
+        p: e,
+        x: Glide {
+            bounciness: a.bounciness.value(),
+            air_drag_modifier: a.air_drag_modifier.value() as f32,
+            friction_modifier: a.friction_modifier.value() as f32,
+            ..Glide::default()
+        },
+        w: &w,
+        old_pos: here,
+        moves: [None; 4],
+        using_item: false,
+    };
+    t.vehicle_move_by_shulker(V3::new(delta[0], delta[1], delta[2]));
+    if s.pending_move.is_none() {
+        s.pending_move = t.moves[0];
+    }
+}
+
 /// The mount's client tick (`ClientLevel.tickNonPassenger` -> `AbstractHorse.tick`).
 fn mount_tick<R: Rules, W: BlockView<State = R::State>>(
     mount: &mut Mount,
@@ -867,13 +934,7 @@ fn mount_tick<R: Rules, W: BlockView<State = R::State>>(
         max_y: e.level.min_y + e.level.height - 1,
         ext: MountExt {
             colliders,
-            facts: MountFacts {
-                water_slow_down: f.water_slow_down,
-                climbs: false,
-                lava_walker: kind == MountKind::Strider,
-                no_fall_check: kind == MountKind::HappyGhast,
-                not_pushed_by_fluid: swim::is_nautilus(kind),
-            },
+            facts: ext_facts(kind),
         },
         _r: core::marker::PhantomData,
     };
@@ -926,7 +987,8 @@ fn mount_tick<R: Rules, W: BlockView<State = R::State>>(
         },
         w: &w,
         old_pos,
-        moves: [None; 4],
+        // A shulker box lid's move since the last tick (`movementThisTick`).
+        moves: [s.pending_move.take(), None, None, None],
         using_item: false,
     };
     // Entity.baseTick

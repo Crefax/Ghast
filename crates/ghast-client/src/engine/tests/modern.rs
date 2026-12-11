@@ -3540,6 +3540,26 @@ pub(super) fn pistons_replay(path: &std::path::Path, tracking: bool) -> (usize, 
                         };
                         e.sim.world_packet(&raw).unwrap();
                     }
+                    "entity_equipment" => {
+                        // A saddle (slot 7): entity id, slot, count 1, item, no component changes.
+                        assert_eq!(ev["slot"].as_str(), Some("saddle"), "{name}");
+                        let id = ev["id"].as_i64().unwrap() as u8;
+                        let item = inv::item_id(ev["item"].as_str().unwrap()).unwrap();
+                        assert!(id < 0x80 && item < 0x4000);
+                        let mut b = vec![id, 7, 1];
+                        if item < 0x80 {
+                            b.push(item as u8);
+                        } else {
+                            b.extend([(item & 0x7f) as u8 | 0x80, (item >> 7) as u8]);
+                        }
+                        b.extend([0, 0]);
+                        e.sim
+                            .world_packet(&RawPacket {
+                                id: cb::id::ENTITY_EQUIPMENT,
+                                body: bytes::Bytes::from(b),
+                            })
+                            .unwrap();
+                    }
                     other => panic!("{name}: event {other}"),
                 }
             }
@@ -3573,6 +3593,17 @@ pub(super) fn pistons_replay(path: &std::path::Path, tracking: bool) -> (usize, 
             if got != want {
                 failed.push(format!("{name} tick {k}: got {got:?} want {want:?}"));
                 break;
+            }
+            // The vehicle the client moves itself (a lid's push included).
+            if let (Some(v), Some(want)) = (e.sim.vehicle(), rec.get("vehicle"))
+                && v.controlled
+            {
+                let got = bits([v.pos.x, v.pos.y, v.pos.z]);
+                let want = bits(v3(&want["pos"]));
+                if got != want {
+                    failed.push(format!("{name} tick {k}: vehicle at {got:?} want {want:?}"));
+                    break;
+                }
             }
             // The watched blocks the tick changed.
             let now = snap(&e);

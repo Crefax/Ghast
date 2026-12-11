@@ -846,6 +846,62 @@ impl Extra for Moving<'_> {
     }
 }
 
+/// A vehicle's or a mount's ([`Vehicle`], [`MountExt`]) move among moving piston blocks and
+/// open shulker box lids: what `E` knows plus the moving shapes (a lid's push of the vehicle the
+/// client moves itself; cold).
+#[derive(Clone, Copy)]
+pub(crate) struct AmongMoving<'a, E> {
+    pub inner: E,
+    pub shapes: &'a MovingShapes,
+}
+
+impl<E: Extra> Extra for AmongMoving<'_, E> {
+    type M<'q>
+        = &'q Grid
+    where
+        Self: 'q;
+    const ON: bool = true;
+    const VEHICLE: bool = E::VEHICLE;
+    const MOUNT: bool = E::MOUNT;
+    const MOVING: bool = true;
+    #[inline(always)]
+    fn mount(&self) -> MountFacts {
+        self.inner.mount()
+    }
+    #[inline(always)]
+    fn entities(&self) -> &[Aabb] {
+        self.inner.entities()
+    }
+    fn moving<'q>(
+        &'q self,
+        pos: [i32; 3],
+        o: [f64; 3],
+        f: &mut impl FnMut(Placed<&'q Grid>) -> bool,
+    ) -> bool {
+        for part in self.shapes.at(pos) {
+            let shape = match part {
+                Part::Cube => Placed::Cube(o),
+                Part::Table(r) => Placed::Shape(r, None, o),
+                Part::Grid(g) => Placed::Moving(g, o),
+            };
+            if !f(shape) {
+                return false;
+            }
+        }
+        true
+    }
+    #[inline]
+    fn lid(&self, pos: [i32; 3], o: [f64; 3]) -> Option<(Placed<&Grid>, bool)> {
+        let (part, suffocates) = self.shapes.lid_at(pos)?;
+        let shape = match part {
+            Part::Cube => Placed::Cube(o),
+            Part::Table(r) => Placed::Shape(r, None, o),
+            Part::Grid(g) => Placed::Moving(g, o),
+        };
+        Some((shape, suffocates))
+    }
+}
+
 /// The block collision queries of one player for one tick.
 pub(crate) struct World<'a, R: Rules, W, E: Extra = Plain> {
     pub w: &'a W,

@@ -1,7 +1,9 @@
 // The body of one modern rule set's piston module (included by `piston.rs` with `ver` = the
 // version's data module, `R` = its rule set, `FACTS` / `UPDATE` = its per-block tables).
 
+use super::super::boat::move_boat_by_shulker;
 use super::super::collide::model_offset;
+use super::super::mount::move_mount_by_shulker;
 use super::super::moving::{MovingShapes, Part, union as union_shape};
 use super::super::piston_facts::UPDATE_CLASSES;
 use super::super::piston_shapes::SOURCE_SHAPES;
@@ -575,6 +577,72 @@ impl Pistons {
                         .intersects(bb)
                 })
         })
+    }
+
+    /// This tick's shulker box lid pushes of the vehicle the client moves itself (a boat or a
+    /// mount the player controls), run before this tick's [`Pistons::tick_blocks`] /
+    /// [`Pistons::tick_blocks_among`] (which step the lids for real): in the lids' order, each lid
+    /// whose step's swept area meets the vehicle's box (`moveCollidedEntities`) moves it by the
+    /// area's size plus 0.01 with `Entity.move(SHULKER_BOX, ..)`: block collisions with the
+    /// moving blocks and the lids as far as they have stepped, the entity boxes `colliders`, its
+    /// flags, fall check and motion cut. The rider follows at the vehicle's next tick
+    /// (`positionRider`). Returns `true` when a lid moved it.
+    ///
+    /// Vanilla moves the entities one lid finds in `Level.getEntities` order; this moves the
+    /// vehicle before the other entities of the same lid (it matters only when they collide with
+    /// each other in that move).
+    #[cold]
+    #[inline(never)]
+    pub fn push_own_vehicle<W: BlockView<State = BlockState>>(
+        &self,
+        world: &W,
+        level: &LevelInfo,
+        mut vehicle: super::OwnVehicle<'_>,
+        colliders: &[Aabb],
+    ) -> bool {
+        if self.lids.is_empty() {
+            return false;
+        }
+        let border = world.world_border();
+        // The lids as they step during this tick's `tickBlockEntities` (their shapes follow).
+        let mut c = self.clone();
+        let mut moved = false;
+        for i in 0..c.lids.len() {
+            let l = c.lids[i];
+            let s = world.block(l.pos[0], l.pos[1], l.pos[2]);
+            if s.block() != l.block {
+                c.lids[i].anim = Anim::CLOSED;
+                continue;
+            }
+            if !border.contains_block(l.pos[0], l.pos[2])
+                || l.pos[1] < level.min_y
+                || l.pos[1] >= level.min_y + level.height
+            {
+                continue;
+            }
+            let mut a = l.anim;
+            let push = a.tick_modern();
+            c.lids[i].anim = a;
+            let Some(facing) = facing_of(s).filter(|_| push) else {
+                continue;
+            };
+            let (b, d) = shulker_lid::lid_push(facing, a.last, a.progress, l.pos);
+            let (pos, bb) = vehicle.pos_box();
+            if !(search_finds(pos, &b) && bb.intersects(&b)) {
+                continue;
+            }
+            let shapes = c.shapes(world, None);
+            match &mut vehicle {
+                super::OwnVehicle::Boat(v) => {
+                    move_boat_by_shulker::<R, W>(v, colliders, world, &shapes, d);
+                }
+                super::OwnVehicle::Mount(v) => {
+                    move_mount_by_shulker::<R, W>(v, colliders, world, &shapes, d);
+                }
+            }
+            moved = true;
+        }
+        moved
     }
 
     /// The live moving block at a position.

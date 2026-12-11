@@ -8,6 +8,15 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Fixed
+
+- 26.x: a shulker box lid opening into the boat or mount the player controls moves it
+  (`Entity.move(SHULKER_BOX, ..)`: collisions, flags, the move kept for its next tick's block
+  effects; the rider follows at the vehicle's next tick) instead of ending the tick as
+  `piston_uncertain`. New `ghast_physics::modern::piston::OwnVehicle` and
+  `Pistons::push_own_vehicle`. Oracle cases: a controlled horse pushed in the open and against a
+  wall, a boat against a wall (`pistons.jsonl.gz`, 26.1 – 26.4, 0 differences).
+
 ## 0.6.1 — 2026-12-11
 
 ### Fixed
