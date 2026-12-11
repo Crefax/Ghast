@@ -53,18 +53,25 @@ look and the movement keys at a time.
   `interrupt_on_teleport`, `bot`, `result`; `Bot::with`, `act`, `wait_ticks`, `next_tick`,
   `sleep`, `timeout`, `wait_until`, `spawn` (`JoinHandle`: await, `abort`, `is_finished`),
   `require`; snapshot reads `tick`, `version`, `pose`, `sent`, `eyes`, `health`, `is_dead`,
-  `game_mode`, `held_slot`, `open_window`, `entity_id`, `dimension`.
+  `game_mode`, `held_slot`, `open_window`, `entity_id`, `dimension`; the server's own clock
+  `server_time` (stands still while the server lags), `wait_server_ticks` (waits for the
+  server's ticks, in steps of its once-a-second time update), `server_silent_for`. While the
+  player is dead every helper fails with `Error::Died` (also after a login while dead).
 - Looking: `look`, `look_at`, `look_at_block`, `yaw_pitch`; `predict_throw` (where a throw or
   bow shot from the current pose would fly and land, every version).
-- Hands: `dig`, `dig_with(DigOptions)`, `place`, `activate_block`, `consume`,
+- Hands: `dig`, `dig_with(DigOptions)` (`from_inventory`: bring a faster tool from the main
+  inventory first), `place`, `activate_block`, `consume`, `right_click` (one click, returns
+  what it acted on), `fill_bucket` (aim at a liquid, click, wait for the filled bucket),
   `activate_item`, `deactivate_item` (mouse clicks: the right button changes once per tick,
   later calls follow in the next ticks), `swing`, `attack`, `interact` (one right click on an
   entity: an item frame takes the held item or turns its item, `attack` knocks it out),
   `left_click` (a vanilla click in the key handling, several per tick).
 - Items: `count`, `find_item`, `held_item`, `select_slot`, `equip`, `equip_for_block`,
-  `swap_to_hotbar`, `drop_slot`, `toss`, `click`, `close_window`, `open_container`,
-  `container_items`, `deposit`, `withdraw`; `ItemMatch` (name, id or predicate), `item_id`,
-  `item_name`.
+  `swap_to_hotbar`, `drop_slot`, `drop_held` (the drop key, one or the whole stack), `toss`,
+  `click`, `close_window`, `open_container`, `container_items`, `deposit`, `withdraw`,
+  `move_items` (exactly N items from one window slot to another), `put_item` (N matching
+  items into a menu slot: fuel, anvil input, a grid cell); `ItemMatch` (name, id or
+  predicate), `item_id`, `item_name`.
 - World: `block_at`, `find_blocks`, `find_block` (`BlockMatch`: name, names or predicate;
   `Block` names raw states), `find_entities`, `nearest_entity`, `entity`, `player`.
 - Chat and events: `chat`, `command`, `wait_for_chat`, `wait_for`, `events` (`Event`
@@ -88,8 +95,8 @@ look and the movement keys at a time.
   `dash` (the jump bar: horse family jump, camel and nautilus dash), `boost` (carrot / warped
   fungus on a stick). Every version; lab-checked under Grim with `lab/mounts.sh`.
 - Moving: `walk_straight_to`, `follow_straight` (straight line; the old name `follow` is
-  deprecated), `set_controls`; `goto` / `goto_with`,
-  `follow_path` / `follow_path_with` (feature
+  deprecated), `set_controls`; `goto` / `goto_with`, `goto_follower` (hands the follower
+  back: why it failed, `Follower::stats`), `follow_path` / `follow_path_with` (feature
   `pathfinder`, on by default: ghast-pathfinder's planner and follower, re-exported as
   `ghast_ext::pathfinder`).
 
@@ -128,6 +135,10 @@ server ends the use), the sign editor (`sign_editor`, `wait_sign_editor`, `write
 (`sleep_in`, `sleeping`, `leave_bed`), bites (`wait_for_bite`, `fish` with a bobber lost
 without a bite and a timeout; the splash sound on 1.8.9 / 1.12.2, the biting flag after),
 `dash` on a saddled horse (26.x: camel, with its cooldown) and following a mob the server
-walks away (`follow_straight`, `follow`, `follow_path` around a wall, `goto_with`).
+walks away (`follow_straight`, `follow`, `follow_path` around a wall, `goto_with`), the
+drop key and single right clicks (`drop_held`, `right_click`: into the air and on a block),
+`fill_bucket`, `move_items` / `put_item` (the exact click lists and the refusals), dig with a
+tool from the main inventory, a login while dead (`Died` at once), the server's clock
+(`server_time`, `wait_server_ticks`), `Client::click_settle_ticks` and the teleport kinds.
 
 Licensed under MIT OR Apache-2.0.

@@ -106,7 +106,10 @@ let client = Client::new("mc.example.net:25565".parse()?, GameVersion::V1_8_9, A
 Writing everything as a per-tick state machine is exact but verbose. `ghast-ext` (facade feature
 `ext`) runs an `async` function on the same tick model: each helper (`goto`, `dig`, `place`,
 `equip`, container and chat helpers) issues its actions on the right ticks and awaits their
-outcome. See the `ghast-ext` README for its example.
+outcome. See the `ghast-ext` README for its example and the full list of helpers. Two rules of
+the model carry over: the aim turns at most 14° a tick, so look (`look`, `look_at`) before
+driving in a new direction; and a task must never block (it runs inside the tick: a blocked
+task freezes the whole session), so blocking work goes to another thread.
 
 ## Many bots
 
