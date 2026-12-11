@@ -175,7 +175,12 @@ fn replay(path: &std::path::Path) -> Stats {
         } else {
             c.get("food").map_or(20, |f| f.as_i64().unwrap() as i32)
         };
-        let o = right_click_with(&click, Extra::default().with_food(food), &lookup);
+        let yaw = f32::from_bits(u32::from_str_radix(c["yaw"][1].as_str().unwrap(), 16).unwrap());
+        let o = right_click_with(
+            &click,
+            Extra::default().with_food(food).with_yaw(yaw),
+            &lookup,
+        );
         if std::env::var("GHAST_PLACE_CASE")
             .ok()
             .and_then(|v| v.parse::<u64>().ok())

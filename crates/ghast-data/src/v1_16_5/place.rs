@@ -706,6 +706,7 @@ pub fn right_click_with(c: &Click, extra: Extra, at: &dyn Fn([i32; 3]) -> u16) -
         "pumpkin_seeds" => Some("pumpkin_stem"),
         "nether_wart" => Some("nether_wart"),
         "sweet_berries" => Some("sweet_berry_bush"),
+        "redstone" => Some("redstone_wire"),
         _ => None,
     };
     let Some(block) = aliased
@@ -729,6 +730,11 @@ pub fn right_click_with(c: &Click, extra: Extra, at: &dyn Fn([i32; 3]) -> u16) -
             out.count_after = Some(h.count);
         }
         return out;
+    }
+    // the block items with their own placement rules modelled for the result (doors, beds,
+    // rails, trapdoors, gates, wall-mounted blocks...)
+    if let Some(f) = Family::of(iname) {
+        return family_place(c, extra, f, block, h, &state);
     }
     // the plain full cubes, else a block item whose block keeps the default `canPlaceAt` and
     // always has a placement state, with one collision shape for all its states
@@ -1002,6 +1008,8 @@ pub fn own_use(item: u16) -> bool {
 }
 
 include!("place_own_use.rs");
+
+include!("place_families.rs");
 
 /// A plain `BlockItem` (no subclass).
 const PLAIN_ITEM: u8 = 1;

@@ -19,13 +19,16 @@ pub enum Mode {
 /// What a click's rules read besides the click itself (`v1_12::place::right_click_with`,
 /// `v1_16_5::place::right_click_with`). `Default`: nothing more is known; the rules that read it
 /// stay undecided.
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
 #[non_exhaustive]
 pub struct Extra {
     /// The food level as the client's eating test reads it: the player can eat (cake) when it is
     /// in `0..20`. An invulnerable player passes -1 on 1.12.2 (it never eats) and 0 on 1.16.5 (it
     /// always does).
     pub food: Option<i32>,
+    /// The player's yaw (1.16.5: `getPlayerFacing`, the facing of placed doors, beds, gates,
+    /// rails, trapdoors).
+    pub yaw: Option<f32>,
 }
 
 #[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
@@ -34,6 +37,13 @@ impl Extra {
     #[must_use]
     pub fn with_food(mut self, food: i32) -> Self {
         self.food = Some(food);
+        self
+    }
+
+    /// With the player's yaw `yaw` (see [`Extra::yaw`]).
+    #[must_use]
+    pub fn with_yaw(mut self, yaw: f32) -> Self {
+        self.yaw = Some(yaw);
         self
     }
 
