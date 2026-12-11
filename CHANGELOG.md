@@ -20,6 +20,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   back before the next tick (vanilla makes a new, closed block entity); the check runs only
   while something moves (`Pistons::drop_replaced_lids`). Oracle cases `lid_replaced_restored`,
   `lid_replaced_recoloured`.
+- 26.x pistons: a huge mushroom block moved next to one of its kind above or below it now hides
+  that face (`up` / `down`); the client model changed the `east` side instead. Oracle case
+  `shape_update_mushroom`.
 
 ## 0.6.1 — 2026-12-11
 

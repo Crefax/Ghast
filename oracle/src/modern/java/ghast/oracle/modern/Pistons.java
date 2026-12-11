@@ -831,7 +831,27 @@ final class Pistons {
         ridingLidsOwn(l);
         l.add(lidWalls());
         lidReplaced(l);
+        l.add(mushroomCase());
         return l;
+    }
+
+    /**
+     * Huge mushroom blocks moved next to blocks of the same kind and of another kind (appended):
+     * {@code HugeMushroomBlock.updateShape} hides the face towards the same kind only.
+     */
+    private static Scenario mushroomCase() {
+        int brown = s("brown_mushroom_block"), red = s("red_mushroom_block"), air = s("air");
+        Scenario sc = base("shape_update_mushroom");
+        pistonAt(sc, -3, 64, 0, false, EAST).block(-2, 64, 0, brown, 0).block(-1, 64, 0, air, 0)
+                .block(0, 64, 0, brown, 0).block(-1, 65, 0, brown, 0).block(-1, 64, 1, red, 0);
+        pistonAt(sc, 2, 63, -3, true, UP).block(2, 64, -3, red, 0).block(2, 65, -3, air, 0)
+                .block(2, 66, -3, red, 0).block(3, 65, -3, brown, 0);
+        sc.desc("huge mushroom blocks pushed next to the same kind and another kind, one pulled back")
+                .spawn(3.5, 64, 3.5, 0, 0).run(3, 0).run(30, 0);
+        extend(sc, 3, -3, 64, 0, EAST, false);
+        extend(sc, 4, 2, 63, -3, UP, true);
+        retract(sc, 15, 2, 63, -3, UP, true);
+        return sc;
     }
 
     /**

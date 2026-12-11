@@ -1190,7 +1190,8 @@ impl<W: BlockView<State = BlockState>> Overlay<'_, W> {
                 })
             }
             Kind::Mushroom => Ok(if n.block() == s.block() {
-                with(s, side_property(dir), "false")
+                // `HugeMushroomBlock.PROPERTY_BY_DIRECTION`: all six faces (up and down too).
+                with(s, face_property(dir), "false")
             } else {
                 s
             }),
