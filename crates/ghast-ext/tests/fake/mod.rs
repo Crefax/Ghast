@@ -464,6 +464,7 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                             c.queue(&P::destroy(id));
                         }
                     }
+                    "/spawn" => c.queue(&P::spawn_mob(88, "pig", [9.5, 64.0, 9.5])),
                     "/swing" => {
                         for &(id, ..) in &setup.mobs {
                             c.queue(&P::swing(id));

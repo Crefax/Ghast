@@ -275,6 +275,34 @@ async fn pickup_event<P: Proto>() {
     ok(&ext);
 }
 
+/// A fresh `events()` subscription (no other subscriber) sees an entity that spawns in its
+/// first published tick: the subscription starts from the entities that existed when it was
+/// made, not from the ones of its first tick.
+async fn spawn_event_right_after_subscribing<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        let mut events = bot.events();
+        bot.chat("/spawn");
+        bot.wait_ticks(10).await;
+        assert!(bot.entity(88).await?.is_some());
+        let mut spawned = 0;
+        while let Some(e) = events.try_next() {
+            match e {
+                Event::EntitySpawned(info) if info.id == 88 => spawned += 1,
+                Event::EntitySpawned(info) => panic!("old entity {info:?} reported"),
+                _ => {}
+            }
+        }
+        assert_eq!(spawned, 1);
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let mut setup = Setup::flat();
+    setup.orbs.push((77, [10.5, 64.0, 8.5]));
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
 async fn attack_until_dead<P: Proto>() {
     let mut ext = Ext::new(|bot| async move {
         bot.wait_ticks(5).await;
@@ -1330,6 +1358,10 @@ macro_rules! version {
             #[tokio::test]
             async fn pickup_event() {
                 super::pickup_event::<P>().await;
+            }
+            #[tokio::test]
+            async fn spawn_event_right_after_subscribing() {
+                super::spawn_event_right_after_subscribing::<P>().await;
             }
             #[tokio::test]
             async fn attack_until_dead() {

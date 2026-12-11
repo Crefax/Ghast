@@ -116,6 +116,18 @@ pub(crate) struct Shared {
     right: RightButton,
 }
 
+/// The ids of the tracked entities other than our own (`None`: entity tracking is off).
+fn entity_id_set(ctx: &TickContext<'_>) -> Option<HashSet<i32>> {
+    let es = ctx.entities()?;
+    let me = es.self_id();
+    Some(
+        es.iter()
+            .map(|e| e.id())
+            .filter(|id| Some(*id) != me)
+            .collect(),
+    )
+}
+
 /// The right button of [`Bot::activate_item`] / [`Bot::deactivate_item`]. Vanilla counts a
 /// key's presses between two ticks; the client only sees the buttons' state at its tick, so
 /// a press and a release in one tick (or a release and a new press) would be lost: the
@@ -201,6 +213,15 @@ impl Shared {
         }
     }
 
+    /// After the tasks ran: a subscription made in this tick (with no subscriber before) gets
+    /// the entities that exist now as its baseline, so an entity arriving before the next
+    /// tick is reported as spawned (not taken into the baseline of its first published tick).
+    fn entity_baseline(&mut self, ctx: &TickContext<'_>) {
+        if self.entity_ids.is_none() && !self.subs.is_empty() {
+            self.entity_ids = entity_id_set(ctx);
+        }
+    }
+
     /// Turns this tick's events into [`Event`]s for the subscribers.
     fn publish(&mut self, ctx: &TickContext<'_>) {
         self.subs.retain(|s| s.strong_count() > 0);
@@ -269,13 +290,7 @@ impl Shared {
                 out.push(Event::PickedUp(*p));
             }
         }
-        if let Some(es) = ctx.entities() {
-            let me = es.self_id();
-            let now: HashSet<i32> = es
-                .iter()
-                .map(|e| e.id())
-                .filter(|id| Some(*id) != me)
-                .collect();
+        if let Some(now) = entity_id_set(ctx) {
             if let Some(before) = &self.entity_ids {
                 for id in now.difference(before) {
                     if let Some(e) = crate::find::entity_info(ctx, *id) {
@@ -1406,6 +1421,7 @@ impl Behavior for Ext {
             ctx.respawn();
         }
         self.run(ctx);
+        self.bot.lock().entity_baseline(ctx);
         // The main task finished?
         if self.result.is_none()
             && let Some(h) = &self.main

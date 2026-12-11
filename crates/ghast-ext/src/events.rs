@@ -160,6 +160,9 @@ impl Future for NextEvent<'_> {
 
 impl Bot {
     /// Subscribes to the bot's events from the next tick on (buffered until read).
+    /// [`Event::EntitySpawned`] / [`Event::EntityGone`] compare with the entities that existed
+    /// when the subscription was made (from a task; made outside the ticks, with the ones of
+    /// its first tick).
     ///
     /// ```no_run
     /// use ghast_ext::Event;
