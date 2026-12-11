@@ -31,6 +31,7 @@ import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityLinkPacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityMotionPacket;
 import net.minecraft.network.protocol.game.ClientboundSetPassengersPacket;
+import net.minecraft.network.protocol.game.ClientboundSetTimePacket;
 import net.minecraft.network.protocol.game.ClientboundTakeItemEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundTeleportEntityPacket;
 import net.minecraft.network.protocol.game.ClientboundUpdateAttributesPacket;
@@ -48,6 +49,7 @@ import net.minecraft.world.entity.ai.attributes.Attribute;
 import net.minecraft.world.entity.ai.attributes.AttributeInstance;
 import net.minecraft.world.entity.ai.attributes.AttributeModifier;
 import net.minecraft.world.entity.ai.attributes.Attributes;
+import net.minecraft.world.entity.animal.camel.Camel;
 import net.minecraft.world.entity.item.ItemEntity;
 import net.minecraft.world.item.ItemStack;
 import net.minecraft.world.item.Items;
@@ -125,6 +127,10 @@ final class EntityTrackDump {
         for (int c = 0; c < total; c++) {
             one(seed, c, ticks, sink, c >= cases);
         }
+        // Cases whose level ticks its game time (added for ghast 0.6.2), appended after the others.
+        for (int c = 0; c < TIMED_CASES; c++) {
+            timed(seed, total + c, ticks, sink);
+        }
     }
 
     static final class Case {
@@ -196,6 +202,189 @@ final class EntityTrackDump {
             run.step(sc.ticks.get(t));
         }
         Harness.releaseKeys();
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // timed cases: camels and their passengers while the game time runs
+    //
+    // A camel's passenger point follows its sit-down / stand-up animation (Camel.getPassengerAttachmentPoint
+    // -> getBodyAnchorAnimationYOffset), which reads gameTime - |LAST_POSE_CHANGE_TICK|. These cases start
+    // with the server's set-time packet and tick the level's time once per client tick after the entities
+    // (ClientLevel.tick's tickTime, which Harness does not run otherwise), with camels carrying one to three
+    // passengers and pose changes near the current game time. Faked: the set-time packet goes to
+    // ClientLevel.setTimeFromServer directly (the game time part of handleSetTime; its telemetry and world
+    // clock parts are not set up headless), as in MountsCamel.
+
+    static final int TIMED_CASES = 8;
+
+    static void timed(long seed, int index, int ticks, Consumer<String> sink) {
+        Rng rng = new Rng(seed * 0x9E3779B97F4A7C15L + index * 7919L + 17);
+        Scenario sc = new Scenario("entity_tracking_" + index).spawn(0.5, 61, 0.5, 0, 0);
+        int stone = Block.getId(Blocks.STONE.defaultBlockState());
+        sc.fill(-3, 60, -3, 3, 60, 3, stone, 0);
+        for (int t = 0; t < ticks; t++) {
+            sc.ticks.add(new Scenario.Tick(0, 0, 0, List.of()));
+        }
+        Harness.Run run = new Harness.Run(sc);
+        Case c = new Case(rng, run, false);
+        Json h = new Json().beginObject().field("type", "case").field("case", index).field("seed", seed).field("game_time", true)
+                .field("player_id", Harness.PLAYER_ENTITY_ID)
+                .field("scale_attribute", BuiltInRegistries.ATTRIBUTE.getId(Attributes.SCALE.value()));
+        h.key("loaded").beginArray();
+        for (int[] r : run.loadedRects) {
+            h.beginArray().value(r[0]).value(r[1]).value(r[2]).value(r[3]).endArray();
+        }
+        h.endArray();
+        sink.accept(h.endObject().toString());
+        Rng r = rng;
+        for (int t = 0; t < ticks; t++) {
+            c.packets.clear();
+            if (t == 0) {
+                for (int k = 0; k < 3; k++) {
+                    playerInfo(c);
+                }
+                setTime(c, startTime(r));
+                for (int k = 0; k < 3; k++) {
+                    spawn(c, r.chance(0.7) ? Reg.entity("camel") : Reg.entity("camel_husk"));
+                }
+                for (int k = 0; k < 5; k++) {
+                    spawn(c);
+                }
+                for (Entity e : entities(c)) {
+                    if (e instanceof Camel camel && r.chance(0.7)) {
+                        camelPose(c, camel);
+                    }
+                }
+                for (int k = 0; k < 3; k++) {
+                    camelRiders(c);
+                }
+            } else {
+                for (int a = r.range(0, 3); a > 0; a--) {
+                    double w = r.nextDouble() * 100;
+                    Camel camel = anyCamel(c);
+                    if (w < 25 && camel != null) {
+                        camelPose(c, camel);
+                    } else if (w < 37) {
+                        camelRiders(c);
+                    } else if (w < 42) {
+                        long now = run.level.getGameTime();
+                        setTime(c, r.chance(0.6) ? now + r.range(-60, 60) : startTime(r));
+                    } else if (w < 48 && camel != null) {
+                        camelScale(c, camel);
+                    } else {
+                        action(c, false);
+                    }
+                }
+            }
+            sink.accept(record(c, index, t));
+            run.step(sc.ticks.get(t));
+            Harness.invoke(net.minecraft.client.multiplayer.ClientLevel.class, run.level, "tickTime");
+        }
+        Harness.releaseKeys();
+    }
+
+    /** A server's game time: small, large, or (rarely) negative. */
+    private static long startTime(Rng r) {
+        return switch (r.nextInt(5)) {
+            case 0 -> r.range(0, 100);
+            case 1 -> r.range(0, 1_000_000) * 37L;
+            case 2 -> -r.range(1, 5000);
+            default -> r.range(0, 24000);
+        };
+    }
+
+    private static void setTime(Case c, long time) {
+        RegistryFriendlyByteBuf b = Harness.buf();
+        ClientboundSetTimePacket.STREAM_CODEC.encode(b, new ClientboundSetTimePacket(time, java.util.Map.of()));
+        byte[] bytes = new byte[b.readableBytes()];
+        b.getBytes(b.readerIndex(), bytes);
+        ClientboundSetTimePacket p = ClientboundSetTimePacket.STREAM_CODEC.decode(b);
+        c.packets.add(new String[] {"set_time", ByteBufUtil.hexDump(bytes)});
+        // handleSetTime's game time part (its telemetry and world clock parts are not set up headless).
+        c.run.level.setTimeFromServer(p.gameTime());
+    }
+
+    private static Camel anyCamel(Case c) {
+        List<Camel> camels = new ArrayList<>();
+        for (Entity e : entities(c)) {
+            if (e instanceof Camel camel) {
+                camels.add(camel);
+            }
+        }
+        return camels.isEmpty() ? null : camels.get(c.rng.nextInt(camels.size()));
+    }
+
+    /**
+     * A pose change: the pose and LAST_POSE_CHANGE_TICK, mostly as a server sends them (sitting: the
+     * negative game time of the change, a few ticks ago so the animation runs), sometimes unrelated
+     * values; sometimes the baby flag too.
+     */
+    @SuppressWarnings("unchecked")
+    private static void camelPose(Case c, Camel camel) {
+        Rng r = c.rng;
+        long now = c.run.level.getGameTime();
+        boolean sitting = r.chance(0.5);
+        long ago = r.chance(0.8) ? r.range(0, 60) : r.range(0, 400);
+        long tick = switch (r.nextInt(10)) {
+            case 0 -> 0L;
+            case 1 -> r.nextLong();
+            case 2 -> Math.max(0L, now - 52 - 1); // resetLastPoseChangeTickToFullStand
+            default -> sitting ? -(now - ago) : now - ago;
+        };
+        boolean posed = r.chance(0.8) ? tick < 0 : sitting;
+        List<SynchedEntityData.DataValue<?>> values = new ArrayList<>();
+        net.minecraft.network.syncher.EntityDataAccessor<Pose> pose =
+                (net.minecraft.network.syncher.EntityDataAccessor<Pose>) Reflect.get(Entity.class, null, "DATA_POSE");
+        values.add(SynchedEntityData.DataValue.create(pose, posed ? Pose.SITTING : Pose.STANDING));
+        values.add(SynchedEntityData.DataValue.create(Camel.LAST_POSE_CHANGE_TICK, tick));
+        if (r.chance(0.2)) {
+            net.minecraft.network.syncher.EntityDataAccessor<Boolean> baby = (net.minecraft.network.syncher.EntityDataAccessor<Boolean>)
+                    Reflect.get(net.minecraft.world.entity.AgeableMob.class, null, "DATA_BABY_ID");
+            values.add(SynchedEntityData.DataValue.create(baby, r.chance(0.5)));
+        }
+        sendPacket(c, "set_entity_data", ClientboundSetEntityDataPacket.STREAM_CODEC, new ClientboundSetEntityDataPacket(camel.getId(), values));
+    }
+
+    /** A camel's scale attribute. */
+    private static void camelScale(Case c, Camel camel) {
+        Rng r = c.rng;
+        AttributeInstance inst = new AttributeInstance(Attributes.SCALE, i -> {});
+        inst.setBaseValue(pickD(r, new double[] {1.0, 0.5, 0.25 + r.nextDouble() * 3, 0.0625}));
+        sendPacket(c, "update_attributes", ClientboundUpdateAttributesPacket.STREAM_CODEC,
+                new ClientboundUpdateAttributesPacket(camel.getId(), List.of(inst)));
+    }
+
+    /** One to three passengers (animals and others) for a camel. */
+    private static void camelRiders(Case c) {
+        Rng r = c.rng;
+        Camel camel = anyCamel(c);
+        if (camel == null) {
+            return;
+        }
+        Set<Integer> above = new HashSet<>();
+        for (Entity v = camel; v != null; v = v.getVehicle()) {
+            above.add(v.getId());
+        }
+        List<Entity> pool = new ArrayList<>();
+        for (Entity e : entities(c)) {
+            if (!above.contains(e.getId())) {
+                pool.add(e);
+            }
+        }
+        List<Integer> riders = new ArrayList<>();
+        for (int i = r.range(1, 3); i > 0 && !pool.isEmpty(); i--) {
+            riders.add(pool.remove(r.nextInt(pool.size())).getId());
+        }
+        for (int p : riders) {
+            c.rode.add(p);
+        }
+        send(c, "set_passengers", ClientboundSetPassengersPacket.STREAM_CODEC, b -> {
+            b.writeVarInt(camel.getId());
+            b.writeVarInt(riders.size());
+            for (int p : riders) {
+                b.writeVarInt(p);
+            }
+        });
     }
 
     // ---------------------------------------------------------------------------------------------
@@ -296,9 +485,14 @@ final class EntityTrackDump {
     }
 
     private static void spawn(Case c) {
+        spawn(c, null);
+    }
+
+    /** A spawn of {@code forced} (null: a type of the pool). */
+    private static void spawn(Case c, EntityType<?> forced) {
         Rng r = c.rng;
         int id = ID_BASE + r.nextInt(ID_COUNT);
-        EntityType<?> type = r.pick(POOL);
+        EntityType<?> type = forced != null ? forced : r.pick(POOL);
         UUID uuid = type == Reg.entity("player") ? playerUuid(r.nextInt(PLAYERS)) : new UUID(r.nextLong(), r.nextLong());
         double x = near(r, 0.5, 24), y = 61 + r.nextDouble() * 6, z = near(r, 0.5, 24);
         if (r.chance(0.1)) {

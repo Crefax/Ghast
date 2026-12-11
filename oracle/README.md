@@ -2869,6 +2869,16 @@ real `ClientPacketListener`; then `Harness.Run.step` ticks the level (`ClientLev
   (item entities), and `tab` = `[profile k, name, game mode id (-1 none), latency, has display name]`.
 - Items get no-gravity metadata at spawn and never a velocity, so the client's own item physics leaves
   them where the packets put them. No collidable entities (boats, minecarts, shulkers) are spawned.
+- Timed cases (added for ghast 0.6.2; the last 8 cases, `"game_time": true` in the `case` line): the
+  level's game time runs. The first tick sends `set_time` (body: the game time as a big-endian long and
+  an empty clock map) and spawns 3 camels / camel husks plus 5 pool entities with one to three
+  passengers per camel; later ticks mix pose changes (`set_entity_data` with the pose and
+  `Camel.LAST_POSE_CHANGE_TICK`, mostly a few ticks before the current game time, sometimes the baby
+  flag), new camel passengers, camel scale attributes, further `set_time` packets and the usual random
+  actions. After each tick the level's time goes one up (`ClientLevel.tickTime`, private, run by
+  reflection; `Harness` does not tick the level otherwise). Faked: `set_time` goes to
+  `ClientLevel.setTimeFromServer` directly (its telemetry and world clock parts are not set up
+  headless), as in `MountsCamel`. In the older cases the game time stays 0.
 
 ## `entity_boxes.jsonl.gz` (26.1, 26.2, 26.3): the types with their own box
 

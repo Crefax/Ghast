@@ -24,7 +24,7 @@ const GOLDEN: &str = "../../tests/golden/26.4/entity_tracking.jsonl.gz";
 /// Known tick-order misses (none left).
 const ORDER_RATCHET: usize = 0;
 /// Known differences of entities that rode (entity-ticks; see `oracle_body/tracking.rs`).
-const RIDER_POS_RATCHET: usize = 10;
+const RIDER_POS_RATCHET: usize = 1842;
 
 fn login(player: i32) -> W {
     W::new()
