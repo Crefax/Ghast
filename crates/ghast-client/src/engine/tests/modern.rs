@@ -709,7 +709,18 @@ fn riptide_matches_the_oracle() {
         "riptide_spin_pose",
         "riptide_then_glide",
         "riptide_rain_minecart",
+        "riptide_hit_zombie",
+        "riptide_hit_armor_stand",
+        "riptide_hit_cow_late",
+        "riptide_pass_minecart",
+        "riptide_minecart_wall",
+        "riptide_boat_then_zombie",
+        "riptide_miss_zombie",
+        "riptide_wall_zombie",
+        "riptide_minecart_wall_zombie",
     ];
+    // The spin touching other entities: with entity tracking.
+    let tracked = |n: &str| wanted[12..].contains(&n);
     let (mut cases, mut ticks_done, mut packets, mut uses) = (0, 0, 0, 0);
     let mut i = 0;
     while i < lines.len() {
@@ -747,6 +758,15 @@ fn riptide_matches_the_oracle() {
         }));
         // Our entity id for the own-entity packets (the login packet's).
         e.sim.test_set_own_id(7);
+        if tracked(&name) {
+            e.sim.set_entities(Some(
+                ghast_entity::Config::default()
+                    .with_metadata(false)
+                    .with_equipment(false)
+                    .with_effects(false)
+                    .with_events(false),
+            ));
+        }
         for r in sc["loaded_chunks"].as_array().unwrap() {
             let r: Vec<i32> = (0..4).map(|k| r[k].as_i64().unwrap() as i32).collect();
             for x in r[0]..=r[2] {

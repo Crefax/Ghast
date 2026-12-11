@@ -307,7 +307,11 @@ impl ModernSim {
             {
                 continue;
             }
-            if entity_bits(e) & (COLLIDES | PUSH_LIVING | PUSH_BOAT) == 0 && self.riding.is_none() {
+            // While the riptide spin counter runs every entity is a possible contact.
+            if entity_bits(e) & (COLLIDES | PUSH_LIVING | PUSH_BOAT) == 0
+                && self.riding.is_none()
+                && self.ext.auto_spin_ticks <= 0
+            {
                 continue;
             }
             let Some(seq) = t.tick_seq(e.id()).filter(|&q| q < me_seq) else {

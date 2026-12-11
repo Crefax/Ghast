@@ -55,6 +55,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   tick still sees the old box. Oracle cases `age_resize_cow`, `age_resize_pig`.
 - 1.16.5 entity tracker: a walking strider's passengers bob with its walk (the limb animation
   in `getMountedHeightOffset`). Oracle: 15 new 1.16.5 `interp` cases with striders.
+- 26.x riptide: the spin touching other entities follows the real client
+  (`LivingEntity.checkAutoSpinAttack`): a living entity in the swept box ends the spin counter
+  and scales the motion by -0.2; while any entity is there a wall no longer ends the counter.
+  New `ghast_physics::modern::OtherEntity` and `Surroundings::others` / `with_others`; with
+  entity tracking the 26.x client collects them only while the counter runs. Oracle: 9 cases and
+  10 fuzz cases with entities appended to `riptide.jsonl.gz` (26.1 – 26.4, 0 differences, also
+  through the engine).
 
 ## 0.6.1 — 2026-12-11
 

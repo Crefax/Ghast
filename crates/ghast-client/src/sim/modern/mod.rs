@@ -244,6 +244,9 @@ struct Around {
     /// The entities near the player that tick before it in the client's tick list (ticked
     /// early: their boxes are post-tick, their pushes come before the player's tick).
     pre: Vec<i32>,
+    /// The riptide spin's contacts of this tick (`ModernSim::spin_contacts`; empty unless the
+    /// spin counter runs).
+    others: Vec<modern::OtherEntity>,
 }
 
 /// Per entity type: the player collides with it (the version's `collides`).

@@ -1518,6 +1518,8 @@ impl Sim for ModernSim {
             self.step_among_pistons(pose, &input, entity_id, out);
             return;
         }
+        // The riptide spin's contacts (with entity tracking, while the spin counter runs).
+        let mut spin = false;
         if self.entities.is_some() || self.parked.is_some() {
             collect_colliders(
                 self.entities.as_ref(),
@@ -1528,12 +1530,16 @@ impl Sim for ModernSim {
                 &mut Vec::new(),
                 &self.own.mounts,
             );
+            spin = self.ext.auto_spin_ticks > 0 && self.entities.is_some();
+            if spin {
+                self.spin_contacts();
+            }
         } else {
             self.around.boxes.clear();
         }
         self.around.player_ticked = true;
-        if !self.around.boxes.is_empty() {
-            self.step_among_entities(&input);
+        if spin || !self.around.boxes.is_empty() {
+            self.step_among_entities(&input, spin);
         } else {
             let p = &mut self.player;
             let view = self
@@ -1573,17 +1579,20 @@ impl ModernSim {
         self.ext_active |= self.movement_attributes;
     }
 
-    /// [`Sim::step`]'s movement with entities to collide with (`self.around.boxes`, not
-    /// empty): the extended tick with them (tick_in). Out of line: the plain tick's step stays
-    /// small.
+    /// [`Sim::step`]'s movement with entities to collide with (`self.around.boxes`) or, with
+    /// `spin`, the riptide spin's contacts (`self.around.others`): the extended tick with them
+    /// (tick_in). Out of line: the plain tick's step stays small.
     #[cold]
     #[inline(never)]
-    fn step_among_entities(&mut self, input: &ghast_physics::TickInput) {
+    fn step_among_entities(&mut self, input: &ghast_physics::TickInput, spin: bool) {
         let p = &mut self.player;
         let view = self
             .world
             .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
-        let around = modern::Surroundings::new().with_entities(&self.around.boxes);
+        let others: &[modern::OtherEntity] = if spin { &self.around.others } else { &[] };
+        let around = modern::Surroundings::new()
+            .with_entities(&self.around.boxes)
+            .with_others(others);
         if <Rules as modern::Rules>::SEND_AFTER_ENTITIES
             && super::entities::shulker_opens_near(self.entities.as_ref(), p)
         {

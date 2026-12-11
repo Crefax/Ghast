@@ -406,12 +406,19 @@ impl ModernSim {
         } else {
             self.around.boxes.clear();
         }
+        if self.ext.auto_spin_ticks > 0 {
+            self.spin_contacts();
+        } else {
+            self.around.others.clear();
+        }
         let p = &mut self.player;
         let view = self
             .world
             .view(p.pos[0].floor() as i32, p.pos[2].floor() as i32);
         self.around.player_ticked = true;
-        let around = modern::Surroundings::new().with_entities(&self.around.boxes);
+        let around = modern::Surroundings::new()
+            .with_entities(&self.around.boxes)
+            .with_others(&self.around.others);
         super::pistons::tick_player_among_pistons(
             p,
             &mut self.ext,

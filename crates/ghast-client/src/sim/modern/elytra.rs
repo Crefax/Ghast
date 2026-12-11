@@ -4,6 +4,48 @@
 use super::*;
 
 impl ModernSim {
+    /// The other entities the riptide spin can touch this tick (`LivingEntity.checkAutoSpinAttack`
+    /// through `Level.getEntities`: every entity of a loaded column but spectators), each with
+    /// its box when the player ticks, near enough for any move of this tick. Only while the
+    /// spin counter runs and with entity tracking.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn spin_contacts(&mut self) {
+        let others = &mut self.around.others;
+        others.clear();
+        let Some(t) = self.entities.as_ref() else {
+            return;
+        };
+        let p = &self.player;
+        // Farther than the travel of one tick can reach (the physics tests the swept box).
+        let reach = |v: f64| v.abs() + 3.0;
+        let (rx, ry, rz) = (reach(p.vel[0]), reach(p.vel[1]), reach(p.vel[2]));
+        let parked = self.parked.as_ref();
+        let own = self.own.id;
+        for e in t.iter() {
+            if e.id() == own {
+                continue;
+            }
+            let Some((_, b)) = Parked::of(parked, e).or_else(|| entity_box(e)) else {
+                continue;
+            };
+            if b[3] < p.bb.min_x - rx
+                || b[0] > p.bb.max_x + rx
+                || b[4] < p.bb.min_y - ry
+                || b[1] > p.bb.max_y + ry
+                || b[5] < p.bb.min_z - rz
+                || b[2] > p.bb.max_z + rz
+            {
+                continue;
+            }
+            if !t.is_ticking(e) || t.is_spectator(e) {
+                continue;
+            }
+            let living = super::entity::entity_type(e).is_some_and(|t| t.is_living());
+            others.push(modern::OtherEntity::new(aabb(b), living));
+        }
+    }
+
     /// The `use_effects` of the stack in use (`LivingEntity.getUseItem`), set by the engine
     /// each tick from `super::inv::item_use`; the component default without one.
     pub(super) fn use_effects(&self) -> modern::UseEffects {
