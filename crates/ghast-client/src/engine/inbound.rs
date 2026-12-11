@@ -281,6 +281,31 @@ pub(super) fn hud_countdown(h: &mut crate::hud::Hud, ev: &mut TickEvents) {
     h.tick(|e| push_hud(ev, e));
 }
 
+/// What a teleport most likely was ([`TeleportKind`]), from what the client knows before
+/// applying it.
+fn teleport_kind(c: &Core, sim: &(impl Sim + ?Sized), t: &crate::common::Teleport) -> TeleportKind {
+    if c.respawned_unplaced {
+        return TeleportKind::Respawn;
+    }
+    if !c.teleported_once {
+        return TeleportKind::Spawn;
+    }
+    if sim.vehicle().is_some() {
+        return TeleportKind::Dismount;
+    }
+    // x, y, z absolute and exactly a position we sent: where a movement check puts a player
+    // back (the server's last accepted position is one the client sent).
+    let sent = c.sent.pos;
+    if t.relative & 0b111 == 0
+        && t.x.to_bits() == sent.x.to_bits()
+        && t.y.to_bits() == sent.y.to_bits()
+        && t.z.to_bits() == sent.z.to_bits()
+    {
+        return TeleportKind::Correction;
+    }
+    TeleportKind::Other
+}
+
 impl<S: Sim> Engine<S> {
     /// Applies one inbound packet (except disconnect and compression, which the connection
     /// handles).
@@ -365,6 +390,7 @@ impl<S: Sim> Engine<S> {
                     }
                 }
                 c.reset_player("respawn");
+                c.respawned_unplaced = true;
                 sim.respawn_player(keep);
                 sim.spectator(c.game_mode == GameMode::Spectator);
                 // A new client player: fresh abilities, then the game mode's.
@@ -393,6 +419,8 @@ impl<S: Sim> Engine<S> {
                     );
                 }
                 let (sent_before, pose_before) = (c.sent, c.pose);
+                let kind = teleport_kind(c, &*sim, &t);
+                c.respawned_unplaced = false;
                 sim.teleport(&mut c.pose, &t);
                 sim.teleport_sequence(c.sequence);
                 if c.pending.teleports.len() < MAX_PENDING_TELEPORTS {
@@ -401,6 +429,7 @@ impl<S: Sim> Engine<S> {
                         sent_before,
                         pose_before,
                         after: c.pose,
+                        kind,
                     });
                 }
                 if c.opts.caps.teleport_confirm_pose {

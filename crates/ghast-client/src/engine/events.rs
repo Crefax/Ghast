@@ -30,6 +30,34 @@ pub struct TeleportEvent {
     pub pose_before: Pose,
     /// The pose after applying it (relative fields resolved).
     pub after: Pose,
+    /// Why the server moved the player, as far as the client can tell (a heuristic for some
+    /// kinds: see [`TeleportKind`]).
+    pub kind: TeleportKind,
+}
+
+/// What a server teleport ([`TeleportEvent`]) most likely was. The packet carries no reason:
+/// the client tells the kinds apart from what it knows when the packet arrives.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum TeleportKind {
+    /// The first position after the join.
+    Spawn,
+    /// The first position after a respawn packet (a respawn after death, or a change of
+    /// dimension or world).
+    Respawn,
+    /// The client still had the player on a vehicle when the position came: the server
+    /// placing the player next to the vehicle it got off, or a command teleport that takes it
+    /// off. Heuristic: a server that sends the passenger update before the position makes a
+    /// dismount read as [`TeleportKind::Other`].
+    Dismount,
+    /// A correction (setback): every position axis absolute and the target exactly a
+    /// position this client sent, where the server's movement checks (vanilla's "moved
+    /// wrongly / too quickly", an anticheat) put a player back. Heuristic: a plugin's teleport
+    /// to exactly such a position counts too, and a setback to a position from before the
+    /// ones the client remembers counts as [`TeleportKind::Other`].
+    Correction,
+    /// Anything else: commands, plugins, portals, other server logic.
+    Other,
 }
 
 /// Most teleports kept between two behaviour ticks.

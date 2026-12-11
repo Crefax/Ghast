@@ -475,6 +475,11 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                         teleport += 1;
                         c.queue(&P::position([sx + 3.0, sy, sz], 90.0, teleport));
                     }
+                    "/setback" => {
+                        // back to the last position the client sent, like a movement check
+                        teleport += 1;
+                        c.queue(&P::position(log.pos, 0.0, teleport));
+                    }
                     "/pickup" => {
                         for &(id, _) in &setup.orbs {
                             c.queue(&P::collect(id, PLAYER));

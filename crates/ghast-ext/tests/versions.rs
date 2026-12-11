@@ -1635,6 +1635,51 @@ async fn click_settle_ticks<P: Proto>() {
     assert_eq!(log.clicks.len(), 4);
 }
 
+/// `TeleportEvent::kind`: the spawn, a plain teleport, a setback to the last sent position,
+/// one while riding, and the position after a respawn.
+async fn teleport_kinds<P: Proto>() {
+    use ghast_client::TeleportKind;
+    let mut ext = Ext::new(|bot| async move {
+        let first: Vec<TeleportKind> = bot
+            .with(|ctx| ctx.events().teleports.iter().map(|t| t.kind).collect())
+            .await?;
+        assert_eq!(first, [TeleportKind::Spawn]);
+        let mut events = bot.events();
+        async fn next(events: &mut ghast_ext::Events) -> TeleportKind {
+            loop {
+                match events.recv().await {
+                    Some(Event::Teleport(t)) => return t.kind,
+                    Some(_) => {}
+                    None => panic!("session ended"),
+                }
+            }
+        }
+        bot.wait_ticks(3).await;
+        bot.chat("/tp");
+        assert_eq!(next(&mut events).await, TeleportKind::Other);
+        bot.wait_ticks(5).await;
+        bot.chat("/setback");
+        assert_eq!(next(&mut events).await, TeleportKind::Correction);
+        bot.wait_ticks(5).await;
+        bot.mount(77).await?;
+        bot.chat("/tp");
+        assert_eq!(next(&mut events).await, TeleportKind::Dismount);
+        bot.dismount().await?;
+        bot.wait_ticks(3).await;
+        bot.chat("/die");
+        bot.timeout(40, bot.wait_until(|ctx| ctx.is_dead()))
+            .await??;
+        bot.respawn();
+        assert_eq!(next(&mut events).await, TeleportKind::Respawn);
+        Ok(())
+    })
+    .interests(Interests::ENTITIES)
+    .interrupt_on_teleport(false);
+    let setup = Setup::flat().mob(77, "pig", [11.5, 64.0, 10.0], 10);
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -1806,6 +1851,10 @@ macro_rules! version {
             #[tokio::test]
             async fn server_time() {
                 super::server_time::<P>().await;
+            }
+            #[tokio::test]
+            async fn teleport_kinds() {
+                super::teleport_kinds::<P>().await;
             }
             #[tokio::test]
             async fn click_settle_ticks() {

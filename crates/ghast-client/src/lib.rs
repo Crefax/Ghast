@@ -139,8 +139,8 @@ pub use common::{
     WorldTime,
 };
 pub use engine::{
-    Behavior, ClickRefused, ClickTicket, Idle, RawInbound, TeleportEvent, TickContext, TickEvents,
-    TickView,
+    Behavior, ClickRefused, ClickTicket, Idle, RawInbound, TeleportEvent, TeleportKind,
+    TickContext, TickEvents, TickView,
 };
 pub use error::{ClientError, SessionEnd};
 pub use ghast_auth::chat::ProfileKeys;

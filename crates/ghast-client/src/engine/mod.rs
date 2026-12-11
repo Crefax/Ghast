@@ -59,7 +59,7 @@ mod windows;
 
 pub use self::behavior::{Behavior, ClickRefused, ClickTicket, Idle};
 pub use self::context::TickContext;
-pub use self::events::{RawInbound, TeleportEvent, TickEvents};
+pub use self::events::{RawInbound, TeleportEvent, TeleportKind, TickEvents};
 pub(crate) use self::pick::legacy_pick_margin;
 pub use self::view::TickView;
 // The topic files share one namespace: each starts with `use super::*`.
@@ -142,6 +142,8 @@ pub(crate) struct Core {
     entity_id: i32,
     joined: bool,
     teleported_once: bool,
+    /// A respawn packet came and no position since ([`TeleportKind::Respawn`]).
+    respawned_unplaced: bool,
     ready: bool,
     pose: Pose,
     sent: Pose,
@@ -351,6 +353,7 @@ impl Core {
             entity_id: 0,
             joined: false,
             teleported_once: false,
+            respawned_unplaced: false,
             ready: false,
             pose: Pose::default(),
             sent: Pose::default(),
