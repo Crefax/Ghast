@@ -154,7 +154,12 @@ fn format_template(template: &str, args: &[String]) -> Option<String> {
 
 /// A translated component: its key's template (or `fallback`, or the key itself) formatted
 /// with the arguments; the template unformatted when the client would reject it.
-fn translated(key: &str, fallback: Option<&str>, args: &[String], tr: &(impl Translate + ?Sized)) -> String {
+fn translated(
+    key: &str,
+    fallback: Option<&str>,
+    args: &[String],
+    tr: &(impl Translate + ?Sized),
+) -> String {
     let template = tr.translate(key).or(fallback).unwrap_or(key);
     format_template(template, args).unwrap_or_else(|| template.to_owned())
 }
@@ -445,7 +450,10 @@ mod tests {
         let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         let t = table();
         let f = |k: &str, args: &[&str]| translated(k, None, &a(args), &t);
-        assert_eq!(f("list", &["3", "20", "A, B, C"]), "There are 3 of 20 online: A, B, C");
+        assert_eq!(
+            f("list", &["3", "20", "A, B, C"]),
+            "There are 3 of 20 online: A, B, C"
+        );
         assert_eq!(f("swap", &["one", "two"]), "two before one");
         assert_eq!(f("pct", &["yes"]), "100% sure, yes");
         // Rejected templates show themselves.
@@ -454,7 +462,10 @@ mod tests {
         assert_eq!(f("short", &["x"]), "%s and %s");
         assert_eq!(f("end", &[]), "trailing %");
         // A missing key: the fallback, else the key (itself a template).
-        assert_eq!(translated("nope", Some("got %s"), &a(&["it"]), &t), "got it");
+        assert_eq!(
+            translated("nope", Some("got %s"), &a(&["it"]), &t),
+            "got it"
+        );
         assert_eq!(f("nope.key", &["x"]), "nope.key");
         assert_eq!(java_float(2.0), "2.0");
         assert_eq!(java_float(2.5), "2.5");
@@ -500,7 +511,10 @@ mod tests {
         assert_eq!(tr.args, ["3", "20", "b before a"]);
         let empty = std::collections::HashMap::<String, String>::new();
         assert_eq!(nbt_to_plain_text_with(&nbt, &empty), "list!");
-        assert_eq!(nbt_translation(&AnonNbt::from_tag(&s("x")).unwrap(), &empty), None);
+        assert_eq!(
+            nbt_translation(&AnonNbt::from_tag(&s("x")).unwrap(), &empty),
+            None
+        );
     }
 
     #[cfg(feature = "chat-json")]
@@ -514,7 +528,10 @@ mod tests {
         let tr = json_translation(json, &table()).unwrap();
         assert_eq!((tr.key.as_str(), tr.args.len()), ("list", 3));
         let lang = parse_language_json(r#"{"list":"%s here"}"#).unwrap();
-        assert_eq!(to_plain_text_with(r#"{"translate":"list","with":["x"]}"#, &lang), "x here");
+        assert_eq!(
+            to_plain_text_with(r#"{"translate":"list","with":["x"]}"#, &lang),
+            "x here"
+        );
         assert!(parse_language_json("[1]").is_err());
     }
 

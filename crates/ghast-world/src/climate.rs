@@ -198,7 +198,9 @@ pub(crate) fn shared_biome_names(keys: &[&str]) -> std::sync::Arc<[Box<str>]> {
     use std::sync::{Arc, Mutex, Weak};
     // The lists still alive somewhere (usually one: every connection talks to one server).
     static LIVE: Mutex<Vec<Weak<[Box<str>]>>> = Mutex::new(Vec::new());
-    let mut live = LIVE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let mut live = LIVE
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
     live.retain(|w| w.strong_count() > 0);
     for w in live.iter() {
         if let Some(names) = w.upgrade()

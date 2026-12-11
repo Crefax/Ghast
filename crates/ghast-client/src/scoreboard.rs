@@ -192,7 +192,8 @@ impl Scoreboard {
             .filter(|&c| c < 16)
             .and_then(|c| self.displayed(SIDEBAR_TEAM + c));
         let o = team.or_else(|| self.displayed(SIDEBAR))?;
-        let mut lines: Vec<(&str, &Score)> = o.scores().filter(|(k, _)| !k.starts_with('#')).collect();
+        let mut lines: Vec<(&str, &Score)> =
+            o.scores().filter(|(k, _)| !k.starts_with('#')).collect();
         lines.sort_by(|a, b| {
             b.1.value
                 .cmp(&a.1.value)
@@ -398,11 +399,21 @@ mod tests {
 
     fn nbt_text(b: &mut BytesMut, s: &str) {
         let tag = ghast_protocol::nbt::Tag::String(s.into());
-        b.put_slice(ghast_protocol::nbt::AnonNbt::from_tag(&tag).unwrap().as_bytes());
+        b.put_slice(
+            ghast_protocol::nbt::AnonNbt::from_tag(&tag)
+                .unwrap()
+                .as_bytes(),
+        );
     }
 
     /// An objective packet (add / update with a display name, or remove).
-    fn objective(layout: Layout, name: &str, action: i8, display: &str, hearts: bool) -> ScoreboardPacket {
+    fn objective(
+        layout: Layout,
+        name: &str,
+        action: i8,
+        display: &str,
+        hearts: bool,
+    ) -> ScoreboardPacket {
         let mut b = BytesMut::new();
         b.put_string(name).unwrap();
         b.put_i8(action);
@@ -410,10 +421,12 @@ mod tests {
             match layout {
                 Layout::V1_8 => {
                     b.put_string(display).unwrap();
-                    b.put_string(if hearts { "hearts" } else { "integer" }).unwrap();
+                    b.put_string(if hearts { "hearts" } else { "integer" })
+                        .unwrap();
                 }
                 Layout::V1_16 => {
-                    b.put_string(&format!("{{\"text\":\"{display}\"}}")).unwrap();
+                    b.put_string(&format!("{{\"text\":\"{display}\"}}"))
+                        .unwrap();
                     b.put_varint(i32::from(hearts));
                 }
                 Layout::V26 => {
@@ -479,9 +492,19 @@ mod tests {
             // A second add keeps the first.
             assert!(s.apply(&objective(layout, "kills", 0, "Other", true)));
             let k = s.objective("kills").unwrap();
-            assert_eq!((k.display_name.as_str(), k.hearts), ("Kills", false), "{layout:?}");
+            assert_eq!(
+                (k.display_name.as_str(), k.hearts),
+                ("Kills", false),
+                "{layout:?}"
+            );
             assert!(s.objective("hp").unwrap().hearts);
-            for (owner, v) in [("bob", 3), ("Alice", 7), ("al", 3), ("#hidden", 99), ("zed", 1)] {
+            for (owner, v) in [
+                ("bob", 3),
+                ("Alice", 7),
+                ("al", 3),
+                ("#hidden", 99),
+                ("zed", 1),
+            ] {
                 assert!(s.apply(&score(layout, owner, "kills", v)));
                 assert!(s.apply(&score(layout, owner, "hp", 20)));
             }
@@ -497,7 +520,11 @@ mod tests {
             let (o, lines) = s.sidebar(None).unwrap();
             assert_eq!(&*o.name, "kills");
             let order: Vec<(&str, i32)> = lines.iter().map(|(n, s)| (*n, s.value)).collect();
-            assert_eq!(order, [("Alice", 7), ("al", 3), ("bob", 3), ("zed", 2)], "{layout:?}");
+            assert_eq!(
+                order,
+                [("Alice", 7), ("al", 3), ("bob", 3), ("zed", 2)],
+                "{layout:?}"
+            );
             assert_eq!(&*s.sidebar(Some(12)).unwrap().0.name, "hp");
             assert_eq!(&*s.sidebar(Some(4)).unwrap().0.name, "kills");
             // Update, then resets: one objective, then every one.
@@ -535,7 +562,11 @@ mod tests {
         b.put_bool(true);
         b.put_varint(2);
         nbt_text(&mut b, "-");
-        assert!(s.apply(&ScoreboardPacket::new(b.freeze(), Kind::Objective, Layout::V26)));
+        assert!(s.apply(&ScoreboardPacket::new(
+            b.freeze(),
+            Kind::Objective,
+            Layout::V26
+        )));
         assert_eq!(
             s.objective("o").unwrap().number_format,
             Some(NumberFormat::Fixed("-".into()))

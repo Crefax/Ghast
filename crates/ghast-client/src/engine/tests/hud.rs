@@ -1169,8 +1169,10 @@ fn scoreboard_on_every_version() {
                 &mut Script(|ctx: &mut TickContext<'_>| {
                     out = ctx.scoreboard().map(|b| {
                         b.sidebar(color).map(|(o, lines)| {
-                            let lines: Vec<(String, i32)> =
-                                lines.iter().map(|(n, s)| ((*n).to_owned(), s.value)).collect();
+                            let lines: Vec<(String, i32)> = lines
+                                .iter()
+                                .map(|(n, s)| ((*n).to_owned(), s.value))
+                                .collect();
                             (o.display_name.clone(), o.hearts, lines)
                         })
                     });
@@ -1189,7 +1191,14 @@ fn scoreboard_on_every_version() {
         let b = e.core.scoreboard.as_deref().unwrap();
         assert!(b.score("Bob", "kills").is_none() && b.score("Bob", "hp").is_some());
         feed_raw(&mut e, &score_packet(v, &S::Reset("Bob", None)));
-        assert!(e.core.scoreboard.as_deref().unwrap().score("Bob", "hp").is_none());
+        assert!(
+            e.core
+                .scoreboard
+                .as_deref()
+                .unwrap()
+                .score("Bob", "hp")
+                .is_none()
+        );
         feed_raw(&mut e, &score_packet(v, &S::Objective("hp", 1, "", false)));
         assert_eq!(read(&mut e, Some(4)).unwrap().0, "Kills", "{v:?}");
         // A new level has an empty scoreboard.
@@ -1205,7 +1214,8 @@ fn scoreboard_on_every_version() {
 #[test]
 fn system_messages_translate_through_a_table() {
     use ghast_protocol::nbt::{Compound, List, tag};
-    let json = r#"{"translate":"commands.list.players","with":["2","20",{"text":"A, B"}],"extra":["."]}"#;
+    let json =
+        r#"{"translate":"commands.list.players","with":["2","20",{"text":"A, B"}],"extra":["."]}"#;
     let s = |v: &str| Tag::String(v.into());
     let component = AnonNbt::from_tag(&Tag::Compound(Compound(vec![
         ("translate".into(), s("commands.list.players")),

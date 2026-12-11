@@ -170,10 +170,9 @@ impl ChatMessage {
         position: ChatPosition,
         sender: Option<Uuid>,
     ) -> Self {
-        let own = ghast_protocol::nbt::AnonNbt::from_bytes(bytes::Bytes::copy_from_slice(
-            nbt.as_bytes(),
-        ))
-        .ok();
+        let own =
+            ghast_protocol::nbt::AnonNbt::from_bytes(bytes::Bytes::copy_from_slice(nbt.as_bytes()))
+                .ok();
         ChatMessage {
             component: own,
             ..Self::from_text(
