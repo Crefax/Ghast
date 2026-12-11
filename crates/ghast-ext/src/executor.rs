@@ -42,6 +42,8 @@ pub(crate) struct Snapshot {
     pub(crate) eyes: Vec3,
     pub(crate) health: Health,
     pub(crate) world_time: Option<ghast_client::WorldTime>,
+    pub(crate) server_time: Option<i64>,
+    pub(crate) last_inbound: Option<std::time::Instant>,
     pub(crate) dead: bool,
     pub(crate) game_mode: GameMode,
     pub(crate) held_slot: u8,
@@ -61,6 +63,8 @@ impl Snapshot {
             eyes: Vec3::default(),
             health: Health::default(),
             world_time: None,
+            server_time: None,
+            last_inbound: None,
             dead: false,
             game_mode: GameMode::Survival,
             held_slot: 0,
@@ -79,6 +83,8 @@ impl Snapshot {
         self.eyes = ctx.eyes(ctx.pose());
         self.health = ctx.health();
         self.world_time = ctx.world_time();
+        self.server_time = ctx.server_game_time();
+        self.last_inbound = ctx.last_inbound();
         self.dead = ctx.is_dead();
         self.game_mode = ctx.game_mode();
         self.held_slot = ctx.held_slot();
@@ -462,6 +468,72 @@ impl Bot {
         self.lock().snap.world_time
     }
 
+    /// The server's game time as it last sent it (`None` before its first `update_time`): a
+    /// clock of the server's own ticks that stands still while the server lags, unlike
+    /// [`Bot::world_time`]'s age and [`Bot::tick`], which count the client's ticks. Vanilla
+    /// servers send it once a second, so it moves in steps of about 20 ticks. See
+    /// [`TickContext::server_game_time`](ghast_client::TickContext::server_game_time).
+    ///
+    /// ```no_run
+    /// # fn f(bot: ghast_ext::Bot) {
+    /// if let Some(t) = bot.server_time() {
+    ///     println!("the server is at tick {t}");
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn server_time(&self) -> Option<i64> {
+        self.lock().snap.server_time
+    }
+
+    /// Waits until the server's game time ([`Bot::server_time`]) has moved on by at least `n`
+    /// ticks: `n` ticks of the server, however slowly it runs. The server reports its time
+    /// about once a second, so the wait ends up to ~20 ticks late (use it for waits of a
+    /// second or more: a crop's growth, a furnace, a respawn timer). Waits for the first
+    /// update when none arrived yet. Fails with [`Error::Disconnected`] when the session ends.
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// bot.wait_server_ticks(200).await?; // 10 s of the server's time, lag or not
+    /// # Ok(()) }
+    /// ```
+    pub async fn wait_server_ticks(&self, n: u64) -> Result<(), Error> {
+        let n = i64::try_from(n).unwrap_or(i64::MAX);
+        let start = loop {
+            if let Some(t) = self.with(|ctx| ctx.server_game_time()).await? {
+                break t;
+            }
+            self.next_tick().await;
+        };
+        loop {
+            let now = self.with(|ctx| ctx.server_game_time()).await?;
+            if now.is_some_and(|t| t.saturating_sub(start) >= n) {
+                return Ok(());
+            }
+            self.next_tick().await;
+        }
+    }
+
+    /// How long ago the last bytes from the server arrived that the client had read by this
+    /// tick (zero before the first packet). The behaviour is on hold past [`ghast_client::Client::silent_hold`] (1.5 s by
+    /// default), so a task sees at most about that much.
+    ///
+    /// ```no_run
+    /// # fn f(bot: ghast_ext::Bot) {
+    /// if bot.server_silent_for() > std::time::Duration::from_millis(500) {
+    ///     // lagging: don't start a long sprint now
+    /// }
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn server_silent_for(&self) -> std::time::Duration {
+        self.lock()
+            .snap
+            .last_inbound
+            .map(|t| t.elapsed())
+            .unwrap_or_default()
+    }
+
     /// The player is dead (see [`Bot::respawn`]).
     ///
     /// ```no_run
@@ -798,13 +870,14 @@ impl Bot {
     }
 
     /// Fails when the player was teleported (if [`Ext::interrupt_on_teleport`]) or died
-    /// since `m`.
+    /// since `m`, or is dead now (a death before `m`, e.g. a login while dead: nothing a
+    /// helper does works then, and it would wait forever).
     pub(crate) fn check(&self, m: Mark) -> Result<(), Error> {
         let s = self.lock();
         if s.closed.is_some() {
             return Err(Error::Disconnected);
         }
-        if s.deaths != m.deaths {
+        if s.deaths != m.deaths || s.snap.dead {
             return Err(Error::Died);
         }
         if s.interrupt_on_teleport && s.teleports != m.teleports {
@@ -820,7 +893,7 @@ impl Bot {
         if s.closed.is_some() {
             return Err(Error::Disconnected);
         }
-        if s.deaths != m.deaths {
+        if s.deaths != m.deaths || s.snap.dead {
             return Err(Error::Died);
         }
         Ok(())
@@ -1132,7 +1205,12 @@ pub struct Ext {
     result: Option<Result<(), Error>>,
     finished: bool,
     started: bool,
+    /// Behaviour ticks the player has been dead (for the warning without auto-respawn).
+    dead_ticks: u32,
 }
+
+/// Behaviour ticks of death (5 s) before the warning that nobody respawns.
+const DEAD_WARN_TICKS: u32 = 100;
 
 impl std::fmt::Debug for Ext {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1173,6 +1251,7 @@ impl Ext {
             result: None,
             finished: false,
             started: false,
+            dead_ticks: 0,
         }
     }
 
@@ -1245,7 +1324,9 @@ impl Ext {
     }
 
     /// Respawn at once after a death (default off: helpers fail with [`Error::Died`] and the
-    /// task decides).
+    /// task decides). While the player is dead (also when it joins dead) every helper fails
+    /// with [`Error::Died`] at once; without auto-respawn a warning is logged once per death
+    /// after 5 s of it, in case no task calls [`Bot::respawn`].
     ///
     /// ```no_run
     /// # let ext = ghast_ext::Ext::new(|_bot| async { Ok(()) });
@@ -1301,6 +1382,7 @@ impl Ext {
         lock(&self.ready).clear();
         self.result = None;
         self.finished = false;
+        self.dead_ticks = 0;
         {
             let mut s = self.bot.lock();
             s.session += 1;
@@ -1462,8 +1544,20 @@ impl Behavior for Ext {
             s.wake_ticks();
             s.next_right(ctx);
         }
-        if self.auto_respawn && ctx.is_dead() {
+        if !ctx.is_dead() {
+            self.dead_ticks = 0;
+        } else if self.auto_respawn {
             ctx.respawn();
+        } else {
+            self.dead_ticks = self.dead_ticks.saturating_add(1);
+            if self.dead_ticks == DEAD_WARN_TICKS {
+                log::warn!(
+                    "[{}] t{} the player has been dead for 5 s: helpers fail with Died until \
+                     it respawns; call bot.respawn() or set Ext::auto_respawn(true)",
+                    self.name,
+                    ctx.tick()
+                );
+            }
         }
         self.run(ctx);
         self.bot.lock().entity_baseline(ctx);

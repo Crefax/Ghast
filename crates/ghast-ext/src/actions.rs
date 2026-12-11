@@ -1,6 +1,6 @@
 //! Hands: dig, place, activate blocks, use items.
 
-use ghast_client::hands::BlockHit;
+use ghast_client::hands::{BlockHit, Button, PressOutcome};
 use ghast_client::{BlockPos, Buttons, Face, GameMode, TickContext};
 
 use crate::{Bot, Error};
@@ -37,6 +37,10 @@ pub struct DigOptions {
     pub face: Option<Face>,
     /// Give up after this many ticks (default: twice the vanilla dig time + 2 s).
     pub timeout: Option<u64>,
+    /// First bring a faster tool from the main inventory into the hotbar, as
+    /// [`Bot::equip_for_block`] does (default off: one number-key click in the inventory
+    /// screen when a faster tool is there; skipped in creative).
+    pub from_inventory: bool,
 }
 
 impl Default for DigOptions {
@@ -45,11 +49,24 @@ impl Default for DigOptions {
             best_tool: true,
             face: None,
             timeout: None,
+            from_inventory: false,
         }
     }
 }
 
 impl DigOptions {
+    /// Whether to bring a faster tool from the main inventory first
+    /// ([`DigOptions::from_inventory`](DigOptions#structfield.from_inventory)).
+    ///
+    /// ```
+    /// let o = ghast_ext::DigOptions::default().from_inventory(true);
+    /// ```
+    #[must_use]
+    pub const fn from_inventory(mut self, on: bool) -> Self {
+        self.from_inventory = on;
+        self
+    }
+
     /// Whether to select the fastest hotbar tool first.
     ///
     /// ```
@@ -147,6 +164,10 @@ impl Bot {
     /// ```
     pub async fn dig_with(&self, pos: BlockPos, opts: DigOptions) -> Result<(), Error> {
         let mark = self.mark();
+        if opts.from_inventory && self.game_mode() != GameMode::Creative {
+            // Errors (not loaded) are the same as the checks below give.
+            self.equip_for_block(pos).await?;
+        }
         // Check and pick the tool.
         let (original, ticks) = self
             .with(move |ctx| -> Result<(u32, u64), Error> {
@@ -301,7 +322,7 @@ impl Bot {
             })
             .await??;
         let hit = self.look_at_block(against, Some(face)).await?;
-        self.right_click(against, face, hit, mark).await?;
+        self.click_face(against, face, hit, mark).await?;
         // Wait for the server's block change (in the target, or in `against` when the
         // placement merged into it).
         for _ in 0..20 {
@@ -336,11 +357,11 @@ impl Bot {
     pub async fn activate_block(&self, pos: BlockPos) -> Result<(), Error> {
         let mark = self.mark();
         let hit = self.look_at_block(pos, None).await?;
-        self.right_click(pos, hit.face, hit, mark).await
+        self.click_face(pos, hit.face, hit, mark).await
     }
 
     /// Sends `place` once the sent crosshair is on (`pos`, `face`), retrying a few ticks.
-    async fn right_click(
+    async fn click_face(
         &self,
         pos: BlockPos,
         face: Face,
@@ -466,6 +487,126 @@ impl Bot {
     pub fn deactivate_item(&self) {
         let bot = self.clone();
         self.act(move |ctx| bot.lock().set_right(ctx, false));
+    }
+
+    /// Clicks the right button once (down for this tick's key handling, up in the next tick),
+    /// like one vanilla mouse click, and returns what the press acted on
+    /// ([`TickContext::press_preview`] with this tick's look): an entity is interacted with, a
+    /// block is clicked (activated, or the held item goes on it; an item use may follow), or
+    /// the held item is used into the air (throw a snowball, fill a bucket, cast a rod). Aim
+    /// first ([`Bot::look`] / [`Bot::look_at`]): the server judges the click with the sent
+    /// look. Returns in the tick after the click, once its packets went out; what the server
+    /// makes of it is not waited for.
+    ///
+    /// A right button held by [`Bot::activate_item`] is released by it (no new click then).
+    /// Fails with [`Error::Died`] while dead and [`Error::Click`]
+    /// ([`ClickError::WindowOpen`](ghast_client::inventory::ClickError::WindowOpen)) while a
+    /// screen takes the keys (a window, the inventory, a sign editor, a dialog).
+    ///
+    /// ```no_run
+    /// use ghast_client::hands::PressOutcome;
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// bot.equip("snowball").await?;
+    /// bot.look(0.0, -30.0).await?;
+    /// let o = bot.right_click().await?;
+    /// assert!(matches!(o, PressOutcome::Item));
+    /// # Ok(()) }
+    /// ```
+    pub async fn right_click(&self) -> Result<PressOutcome, Error> {
+        let bot = self.clone();
+        let outcome = self
+            .with(move |ctx| -> Result<PressOutcome, Error> {
+                if ctx.is_dead() {
+                    return Err(Error::Died);
+                }
+                if ctx.inventory().gui_open()
+                    || ctx.sign_editor().is_some()
+                    || ctx.dialog().is_some()
+                {
+                    return Err(Error::Click(
+                        ghast_client::inventory::ClickError::WindowOpen,
+                    ));
+                }
+                let o = ctx.press_preview(Button::Right);
+                let mut s = bot.lock();
+                s.set_right(ctx, true);
+                s.set_right(ctx, false);
+                Ok(o)
+            })
+            .await??;
+        self.next_tick().await;
+        Ok(outcome)
+    }
+
+    /// Fills the held empty bucket from the liquid at `pos` (a source block of water or lava):
+    /// turns to the middle of the block, right-clicks once ([`Bot::right_click`]) and waits
+    /// up to 20 ticks for the held stack to change (the filled bucket, or one bucket less of
+    /// a stack). The server traces the liquid itself from the sent look, as vanilla does; a
+    /// flowing (non-source) block or one out of reach leaves the bucket empty:
+    /// [`Error::CannotUse`].
+    ///
+    /// Also fails with [`Error::NotLoaded`], [`Error::NoBlock`] (no liquid there),
+    /// [`Error::NothingHeld`] / [`Error::NoSuchItem`] (no empty bucket held: `equip` one
+    /// first), [`Error::WouldActivate`] (the crosshair passes through the liquid onto a chest,
+    /// a door, ...: the click would use it) and the usual interrupts.
+    ///
+    /// ```no_run
+    /// use ghast_client::BlockPos;
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// bot.equip("bucket").await?;
+    /// bot.fill_bucket(BlockPos::new(3, 62, 1)).await?;
+    /// # Ok(()) }
+    /// ```
+    pub async fn fill_bucket(&self, pos: BlockPos) -> Result<(), Error> {
+        let mark = self.mark();
+        let before = self
+            .with(move |ctx| -> Result<(i32, i32), Error> {
+                let raw = ctx
+                    .world()
+                    .raw_block(pos.x, pos.y, pos.z)
+                    .ok_or(Error::NotLoaded(pos))?;
+                if !crate::Block::new(ctx.version(), raw).is_liquid() {
+                    return Err(Error::NoBlock(pos));
+                }
+                let held = ctx.inventory().held().ok_or(Error::NothingHeld)?;
+                if crate::items::item_name(ctx.version(), held.id()) != "bucket" {
+                    return Err(Error::NoSuchItem("bucket".to_owned()));
+                }
+                Ok((held.id(), held.count()))
+            })
+            .await??;
+        let center = ghast_client::Vec3::new(
+            f64::from(pos.x) + 0.5,
+            f64::from(pos.y) + 0.5,
+            f64::from(pos.z) + 0.5,
+        );
+        self.look_at(center).await?;
+        // The pick skips liquids: it may land on a block behind the liquid.
+        self.with(|ctx| match ctx.press_preview(Button::Right) {
+            PressOutcome::Block(h)
+                if ctx
+                    .world()
+                    .block_query(h.pos.x, h.pos.y, h.pos.z)
+                    .is_some_and(|b| b.activates)
+                    && !ctx.pose().sneaking =>
+            {
+                Err(Error::WouldActivate(h.pos))
+            }
+            _ => Ok(()),
+        })
+        .await??;
+        self.right_click().await?;
+        for _ in 0..20 {
+            self.check(mark)?;
+            let now = self
+                .with(|ctx| ctx.inventory().held().map(|s| (s.id(), s.count())))
+                .await?;
+            if now != Some(before) {
+                return Ok(());
+            }
+            self.next_tick().await;
+        }
+        Err(Error::CannotUse)
     }
 
     /// Swings the arm.

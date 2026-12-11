@@ -129,4 +129,18 @@ pub enum Error {
     /// There is no block at the position (air): it may not have reached the client yet.
     #[error("no block at {0:?}")]
     NoBlock(BlockPos),
+    /// Fewer items than asked for are there.
+    #[error("not enough items: {have} of {want}")]
+    NotEnough {
+        /// How many there are.
+        have: i32,
+        /// How many were asked for.
+        want: i32,
+    },
+    /// The window slot holds something else, or not enough room for the items.
+    #[error("window slot {0} is taken")]
+    SlotTaken(i16),
+    /// The cursor holds a stack: put it down first.
+    #[error("the cursor holds a stack")]
+    CursorHeld,
 }

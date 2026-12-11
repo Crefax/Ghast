@@ -57,6 +57,11 @@ pub struct Setup {
     /// A mob that walks on `/go`: (entity id, the positions it is teleported to, one every
     /// 50 ms of wall time).
     pub route: Option<(i32, Vec<[f64; 3]>)>,
+    /// The player joins dead (health 0 right after the world).
+    pub dead: bool,
+    /// Game time of the `update_time` the server sends with every keep-alive beat (+5 per
+    /// beat, as if the server ran 20 ticks a second); `None`: no time updates.
+    pub time: Option<i64>,
 }
 
 /// The fate of a cast bobber, after the given milliseconds of wall time.
@@ -89,6 +94,8 @@ impl Setup {
             mobs: Vec::new(),
             catches: Vec::new(),
             route: None,
+            dead: false,
+            time: None,
         }
     }
 
@@ -254,6 +261,8 @@ pub trait Proto {
     fn cooldown(item: &str, ticks: i32) -> Option<RawPacket>;
     /// `update_health`.
     fn health(hp: f32, food: i32) -> RawPacket;
+    /// `update_time` with game time `age` (the day clock at noon, standing still).
+    fn time(age: i64) -> RawPacket;
     /// A respawn into the same world (the client waits for chunks and a position again).
     fn respawn() -> RawPacket;
     /// The answer to a tab completion of `/ti`: `/time` and `/title` (1.13+: `time` and
@@ -351,6 +360,10 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
         inv[s] = Some((n, k));
     }
     queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, 1);
+    if setup.dead {
+        c.queue(&P::health(0.0, 20));
+    }
+    let mut game_time = setup.time;
     let [sx, sy, sz] = setup.spawn;
     for &(id, p) in &setup.orbs {
         c.queue(&P::spawn_orb(id, p));
@@ -420,6 +433,10 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             }
             _ = beat.tick() => {
                 keep_alive += 1;
+                if let Some(t) = &mut game_time {
+                    *t += 5;
+                    c.queue(&P::time(*t));
+                }
                 c.send(&P::keep_alive(keep_alive)).await;
                 // a killed mob's body goes one second after its death event
                 let mut gone = Vec::new();
@@ -557,6 +574,11 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             In::UseItem { seq } => {
                 log.uses += 1;
                 seq_ack(seq, &mut c, &mut log);
+                if inv[36 + held as usize].is_some_and(|(n, _)| n == "bucket") {
+                    // vanilla's bucket traces the liquid from the look; here: always water
+                    inv[36 + held as usize] = Some(("water_bucket", 1));
+                    c.queue(&P::items(0, &inv));
+                }
                 if inv[36 + held as usize].is_some_and(|(n, _)| n == "fishing_rod") {
                     // a cast throws the bobber, the next use reels it in
                     if bobber {
@@ -703,11 +725,23 @@ fn instant(_blocks: &HashMap<[i32; 3], &'static str>, _pos: BlockPos) -> bool {
 /// Runs `ext` on version `P` against a fake server built from `setup` until the session ends
 /// (the main task returns, by default). Panics after `secs` seconds.
 pub async fn run<P: Proto>(setup: Setup, ext: &mut Ext, secs: u64) -> (SessionEnd, Log) {
+    run_with::<P>(setup, ext, secs, |c| c).await
+}
+
+/// [`run`] with the client's options changed by `options`.
+pub async fn run_with<P: Proto>(
+    setup: Setup,
+    ext: &mut Ext,
+    secs: u64,
+    options: impl FnOnce(Client) -> Client,
+) -> (SessionEnd, Log) {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = TargetAddr::from(l.local_addr().unwrap());
-    let client = Client::new(addr, P::GAME, Account::offline("Helper").unwrap())
-        .read_timeout(Duration::from_secs(5))
-        .login_timeout(Duration::from_secs(5));
+    let client = options(
+        Client::new(addr, P::GAME, Account::offline("Helper").unwrap())
+            .read_timeout(Duration::from_secs(5))
+            .login_timeout(Duration::from_secs(5)),
+    );
     let session = async {
         tokio::time::timeout(Duration::from_secs(secs), client.run(ext))
             .await

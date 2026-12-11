@@ -372,6 +372,15 @@ macro_rules! modern {
                 ))
             }
 
+            fn time(age: i64) -> RawPacket {
+                // no clock updates: only the game time
+                RawPacket::from_packet(&ghast_protocol::$proto::play::clientbound::UpdateTime {
+                    age,
+                    clock_updates: Vec::new(),
+                })
+                .unwrap()
+            }
+
             fn health(health: f32, food: i32) -> RawPacket {
                 RawPacket::from_packet(&ghast_protocol::$proto::play::clientbound::UpdateHealth {
                     health,

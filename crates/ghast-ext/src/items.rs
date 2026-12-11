@@ -389,6 +389,215 @@ impl Bot {
         r
     }
 
+    /// Drops one item of the held stack (`whole_stack`: all of it) with the drop key, outside
+    /// any screen, like vanilla's Q (Ctrl+Q); see
+    /// [`TickContext::drop_held`](ghast_client::TickContext::drop_held). Returns in the tick
+    /// after the drop, once its packet went out (1.8.9 / 1.12.2 change the held slot when the
+    /// server's update arrives; 1.16.5 and 26.x predict it at once).
+    ///
+    /// Fails with [`Error::NothingHeld`] (an empty hand, or spectator mode), [`Error::Died`]
+    /// and [`Error::Click`] ([`ClickError::WindowOpen`]: a screen takes the keys; close it
+    /// first, or use [`Bot::drop_slot`] inside the screen).
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// bot.equip("rotten_flesh").await?;
+    /// bot.drop_held(true).await?;
+    /// # Ok(()) }
+    /// ```
+    pub async fn drop_held(&self, whole_stack: bool) -> Result<(), Error> {
+        self.with(move |ctx| -> Result<(), Error> {
+            if ctx.is_dead() {
+                return Err(Error::Died);
+            }
+            if ctx.inventory().gui_open() || ctx.sign_editor().is_some() || ctx.dialog().is_some() {
+                return Err(Error::Click(ClickError::WindowOpen));
+            }
+            if ctx.game_mode() == ghast_client::GameMode::Spectator
+                || ctx.inventory().held().is_none()
+            {
+                return Err(Error::NothingHeld);
+            }
+            if ctx.drop_held(whole_stack) {
+                Ok(())
+            } else {
+                Err(Error::NothingHeld)
+            }
+        })
+        .await??;
+        self.next_tick().await;
+        Ok(())
+    }
+
+    /// Moves exactly `count` items from window slot `from` to window slot `to` of the open
+    /// screen (a container window, or the inventory screen: window slots, not
+    /// `PlayerInventory` indices): the whole stack with two left clicks, or the stack picked
+    /// up, `count` right clicks into `to` (one item each) and the rest put back. Each click
+    /// waits for its result ([`Bot::click`]), so a large `count` that is not the whole stack
+    /// takes a click per item.
+    ///
+    /// Fails with [`Error::Click`] ([`ClickError::NoScreen`]: no screen open),
+    /// [`Error::CursorHeld`] (the cursor holds a stack), [`Error::NotEnough`] (`from` holds
+    /// fewer), [`Error::SlotTaken`] (`to` holds another item, or no room for `count` more) and
+    /// the click errors.
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// // a furnace is open: 8 coal from the player's first hotbar slot (window slot 30) into
+    /// // its fuel slot (1)
+    /// bot.move_items(30, 1, 8).await?;
+    /// # Ok(()) }
+    /// ```
+    pub async fn move_items(&self, from: i16, to: i16, count: i32) -> Result<(), Error> {
+        if count <= 0 {
+            return Ok(());
+        }
+        let whole = self
+            .with(move |ctx| -> Result<bool, Error> {
+                let inv = ctx.inventory();
+                if !inv.gui_open() {
+                    return Err(Error::Click(ClickError::NoScreen));
+                }
+                if inv.cursor().is_some() {
+                    return Err(Error::CursorHeld);
+                }
+                let slot = |s: i16| {
+                    usize::try_from(s)
+                        .ok()
+                        .filter(|&i| i < inv.slot_count())
+                        .ok_or(Error::Click(ClickError::InvalidSlot))
+                };
+                let (fi, ti) = (slot(from)?, slot(to)?);
+                if fi == ti {
+                    return Err(Error::SlotTaken(to));
+                }
+                let Some(src) = inv.slot(fi) else {
+                    return Err(Error::NotEnough {
+                        have: 0,
+                        want: count,
+                    });
+                };
+                if src.count() < count {
+                    return Err(Error::NotEnough {
+                        have: src.count(),
+                        want: count,
+                    });
+                }
+                if let Some(dst) = inv.slot(ti)
+                    && (!dst.same_item(src)
+                        || dst.count() + count > src.max_stack_size(inv.version()))
+                {
+                    return Err(Error::SlotTaken(to));
+                }
+                Ok(src.count() == count)
+            })
+            .await??;
+        self.click(Click::Pickup {
+            slot: from,
+            right: false,
+        })
+        .await?;
+        if whole {
+            return self
+                .click(Click::Pickup {
+                    slot: to,
+                    right: false,
+                })
+                .await;
+        }
+        let mut r = Ok(());
+        for _ in 0..count {
+            r = self
+                .click(Click::Pickup {
+                    slot: to,
+                    right: true,
+                })
+                .await;
+            if r.is_err() {
+                break;
+            }
+        }
+        // The rest goes back (also after a failed click: never leave a stack on the cursor).
+        let held = self.with(|ctx| ctx.inventory().cursor().is_some()).await?;
+        if held {
+            self.click(Click::Pickup {
+                slot: from,
+                right: false,
+            })
+            .await?;
+        }
+        r
+    }
+
+    /// Puts exactly `count` matching items from the player part of the open screen into its
+    /// window slot `to` (a furnace's fuel, an anvil's input, a crafting grid cell, a chest
+    /// slot), taking them from as many stacks as needed, with [`Bot::move_items`].
+    ///
+    /// Fails with [`Error::NoSuchItem`] (none there), [`Error::NotEnough`] (fewer than
+    /// `count` in total; nothing is moved then) and the errors of [`Bot::move_items`].
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// let furnace = bot.open_container(ghast_client::BlockPos::new(4, 64, 2)).await?;
+    /// bot.put_item("coal", 1, 8).await?; // fuel
+    /// bot.put_item("iron_ore", 0, 8).await?; // input
+    /// # Ok(()) }
+    /// ```
+    pub async fn put_item(
+        &self,
+        item: impl Into<ItemMatch>,
+        to: i16,
+        count: i32,
+    ) -> Result<(), Error> {
+        let item = item.into();
+        let label = item.to_string();
+        let m = self
+            .with(move |ctx| -> Result<Matcher, Error> {
+                let m = Matcher::resolve(&item, ctx.version())?;
+                let inv = ctx.inventory();
+                if !inv.gui_open() {
+                    return Err(Error::Click(ClickError::NoScreen));
+                }
+                let have: i32 = (inv.container_len()..inv.slot_count())
+                    .filter_map(|i| inv.slot(i).filter(|s| m.matches(s)).map(Stack::count))
+                    .sum();
+                if have == 0 {
+                    return Err(Error::NoSuchItem(label));
+                }
+                if have < count {
+                    return Err(Error::NotEnough { have, want: count });
+                }
+                Ok(m)
+            })
+            .await??;
+        let mut left = count;
+        while left > 0 {
+            let m2 = m.clone();
+            let next = self
+                .with(move |ctx| {
+                    let inv = ctx.inventory();
+                    (inv.container_len()..inv.slot_count())
+                        .filter(|&i| i != usize::try_from(to).unwrap_or(usize::MAX))
+                        .find_map(|i| {
+                            inv.slot(i)
+                                .filter(|s| m2.matches(s))
+                                .map(|s| (i as i16, s.count()))
+                        })
+                })
+                .await?;
+            let Some((from, n)) = next else {
+                return Err(Error::NotEnough {
+                    have: count - left,
+                    want: count,
+                });
+            };
+            let k = n.min(left);
+            self.move_items(from, to, k).await?;
+            left -= k;
+        }
+        Ok(())
+    }
+
     /// Drops every matching stack from the hotbar and main inventory; returns how many items
     /// were dropped.
     ///

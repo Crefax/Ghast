@@ -1380,6 +1380,261 @@ async fn follow_path_around_a_wall<P: Proto>() {
     ok(&ext);
 }
 
+/// `drop_held` (one, then the rest: the drop key's two statuses) and `right_click` (one use
+/// into the air; one click on a block).
+async fn drop_held_and_right_click<P: Proto>() {
+    use ghast_client::hands::PressOutcome;
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.drop_held(false).await?;
+        bot.drop_held(true).await?;
+        // a screen takes the drop key
+        bot.with(|ctx| ctx.open_inventory()).await?.expect("screen");
+        bot.next_tick().await;
+        assert_eq!(
+            bot.drop_held(true).await,
+            Err(Error::Click(
+                ghast_client::inventory::ClickError::WindowOpen
+            ))
+        );
+        assert_eq!(
+            bot.right_click().await,
+            Err(Error::Click(
+                ghast_client::inventory::ClickError::WindowOpen
+            ))
+        );
+        bot.close_window().await?;
+        bot.select_slot(1);
+        bot.next_tick().await;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/mark air");
+        assert!(matches!(bot.right_click().await?, PressOutcome::Item));
+        bot.wait_ticks(6).await;
+        bot.look_at_block(BlockPos::new(8, 64, 10), None).await?;
+        bot.chat("/mark block");
+        let o = bot.right_click().await?;
+        assert!(
+            matches!(o, PressOutcome::Block(h) if h.pos == BlockPos::new(8, 64, 10)),
+            "{o:?}"
+        );
+        bot.wait_ticks(6).await;
+        let buttons = bot.with(|ctx| ctx.buttons()).await?;
+        assert_eq!(buttons, ghast_client::Buttons::default());
+        bot.chat("/mark end");
+        Ok(())
+    });
+    let setup = Setup::flat()
+        .block([8, 64, 10], "dirt")
+        .item(36, "dirt", 64)
+        .item(37, "stick", 1);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let drops: Vec<i32> = log.digs.iter().map(|d| d.0).collect();
+    assert_eq!(drops, [4, 3], "{:?}", log.digs);
+    let air = after_mark(&log, "/mark air");
+    assert_eq!(uses(&air), 1, "{air:?}");
+    assert!(
+        log.places
+            .iter()
+            .any(|(p, _)| *p == BlockPos::new(8, 64, 10)),
+        "{:?}",
+        log.places
+    );
+}
+
+/// `fill_bucket`: the server fills the held bucket; then no empty bucket, and no liquid.
+async fn fill_bucket<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        let water = BlockPos::new(8, 63, 10);
+        bot.fill_bucket(water).await?;
+        let held = bot.held_item().await?.expect("held");
+        assert_eq!(
+            ghast_ext::item_name(bot.version(), held.id()),
+            "water_bucket"
+        );
+        // (1.8.9 – 1.16.5 predict the drained block, like vanilla's client-side use: the
+        // second water block)
+        assert_eq!(
+            bot.fill_bucket(BlockPos::new(7, 63, 10)).await,
+            Err(Error::NoSuchItem("bucket".into()))
+        );
+        let stone = BlockPos::new(9, 63, 10);
+        assert_eq!(bot.fill_bucket(stone).await, Err(Error::NoBlock(stone)));
+        Ok(())
+    });
+    let setup = Setup::flat()
+        .block([8, 63, 10], "water")
+        .block([7, 63, 10], "water")
+        .item(36, "bucket", 1);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.uses, 1, "{:?}", log.packets);
+}
+
+/// `move_items` (exactly 5 of 64 by right clicks, a whole stack by two left clicks) in the
+/// inventory screen, then `put_item` into a chest slot, with the refusals.
+async fn move_and_put_items<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.with(|ctx| ctx.open_inventory()).await?.expect("screen");
+        bot.next_tick().await;
+        bot.move_items(9, 10, 5).await?;
+        let counts = bot
+            .with(|ctx| {
+                let inv = ctx.inventory();
+                (
+                    inv.slot(9).map(|s| s.count()),
+                    inv.slot(10).map(|s| s.count()),
+                )
+            })
+            .await?;
+        assert_eq!(counts, (Some(59), Some(5)));
+        assert_eq!(
+            bot.move_items(10, 11, 6).await,
+            Err(Error::NotEnough { have: 5, want: 6 })
+        );
+        // bread does not go onto dirt
+        assert_eq!(bot.move_items(40, 10, 1).await, Err(Error::SlotTaken(10)));
+        bot.move_items(10, 12, 5).await?;
+        bot.close_window().await?;
+        assert_eq!(
+            bot.move_items(9, 10, 1).await,
+            Err(Error::Click(ghast_client::inventory::ClickError::NoScreen))
+        );
+        let pos = BlockPos::new(10, 64, 8);
+        bot.open_container(pos).await?;
+        assert_eq!(
+            bot.put_item("cobblestone", 5, 100).await,
+            Err(Error::NotEnough {
+                have: 64,
+                want: 100
+            })
+        );
+        assert_eq!(
+            bot.put_item("diamond", 5, 1).await,
+            Err(Error::NoSuchItem("diamond".into()))
+        );
+        bot.put_item("cobblestone", 5, 3).await?;
+        let c5 = bot
+            .with(|ctx| ctx.inventory().slot(5).map(|s| s.count()))
+            .await?;
+        assert_eq!(c5, Some(3));
+        bot.close_window().await?;
+        Ok(())
+    });
+    let mut setup = Setup::flat()
+        .block([10, 64, 8], "chest")
+        .item(9, "dirt", 64)
+        .item(36, "cobblestone", 64)
+        .item(40, "bread", 5);
+    setup.chest = Some(([10, 64, 8], vec![(0, "bread", 10)]));
+    let (_, log) = fake::run::<P>(setup, &mut ext, 40).await;
+    ok(&ext);
+    let mut want = vec![(0, 9, 0, 0)];
+    want.extend([(0, 10, 1, 0); 5]);
+    want.extend([(0, 9, 0, 0), (0, 10, 0, 0), (0, 12, 0, 0)]);
+    // the chest: the hotbar's cobblestone is window slot 54
+    want.push((1, 54, 0, 0));
+    want.extend([(1, 5, 1, 0); 3]);
+    want.push((1, 54, 0, 0));
+    assert_eq!(log.clicks, want);
+}
+
+/// `DigOptions::from_inventory` brings the pickaxe from the main inventory before digging.
+async fn dig_from_inventory<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        let pos = BlockPos::new(8, 64, 10);
+        let opts = ghast_ext::DigOptions::default().from_inventory(true);
+        bot.dig_with(pos, opts).await?;
+        let held = bot.held_item().await?.expect("held");
+        assert_eq!(
+            ghast_ext::item_name(bot.version(), held.id()),
+            "diamond_pickaxe"
+        );
+        Ok(())
+    });
+    let setup = Setup::flat()
+        .block([8, 64, 10], "stone")
+        .item(20, "diamond_pickaxe", 1);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.clicks, vec![(0, 20, 0, 2)]);
+    assert_eq!(log.blocks[&[8, 64, 10]], "air");
+}
+
+/// A player that joins dead: helpers fail with `Died` at once instead of waiting forever.
+async fn dead_at_login<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.timeout(40, bot.wait_until(|ctx| ctx.is_dead()))
+            .await??;
+        assert_eq!(bot.look(90.0, 30.0).await, Err(Error::Died));
+        assert_eq!(bot.dig(BlockPos::new(8, 63, 9)).await, Err(Error::Died));
+        assert_eq!(bot.right_click().await, Err(Error::Died));
+        bot.respawn();
+        bot.timeout(40, bot.wait_until(|ctx| !ctx.is_dead()))
+            .await??;
+        bot.look(90.0, 30.0).await?;
+        Ok(())
+    });
+    let mut setup = Setup::flat();
+    setup.dead = true;
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.respawns, 1);
+}
+
+/// The server's clock: `server_time` follows the updates only; `wait_server_ticks` waits for
+/// the server's ticks, not the client's.
+async fn server_time<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.timeout(40, bot.wait_until(|ctx| ctx.server_game_time().is_some()))
+            .await??;
+        let t0 = bot.server_time().expect("time");
+        assert!(t0 >= 1005, "{t0}");
+        assert!(bot.server_silent_for() < std::time::Duration::from_secs(1));
+        // the fake moves its time 5 per 250 ms (5 client ticks): 10 server ticks take about
+        // 10 client ticks
+        let start = bot.tick();
+        bot.timeout(100, bot.wait_server_ticks(10)).await??;
+        assert!(bot.server_time().expect("time") >= t0 + 10);
+        assert!(bot.tick() - start >= 5, "{}", bot.tick() - start);
+        Ok(())
+    });
+    let mut setup = Setup::flat();
+    setup.time = Some(1000);
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
+/// `Client::click_settle_ticks`: 26.x clicks resolve after the given ticks (1 here, 4 by
+/// default); older versions wait for the confirm either way.
+async fn click_settle_ticks<P: Proto>() {
+    use ghast_client::inventory::Click;
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.with(|ctx| ctx.open_inventory()).await?.expect("screen");
+        bot.next_tick().await;
+        let pickup = Click::Pickup {
+            slot: 40,
+            right: false,
+        };
+        let start = bot.tick();
+        for _ in 0..4 {
+            bot.click(pickup).await?;
+        }
+        let per_click = (bot.tick() - start) as f64 / 4.0;
+        assert!(per_click <= 3.0, "{per_click} ticks per click");
+        bot.close_window().await?;
+        Ok(())
+    });
+    let setup = Setup::flat().item(40, "bread", 5);
+    let (_, log) = fake::run_with::<P>(setup, &mut ext, 30, |c| c.click_settle_ticks(1)).await;
+    ok(&ext);
+    assert_eq!(log.clicks.len(), 4);
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -1527,6 +1782,34 @@ macro_rules! version {
             #[tokio::test]
             async fn dash() {
                 super::dash::<P>().await;
+            }
+            #[tokio::test]
+            async fn drop_held_and_right_click() {
+                super::drop_held_and_right_click::<P>().await;
+            }
+            #[tokio::test]
+            async fn fill_bucket() {
+                super::fill_bucket::<P>().await;
+            }
+            #[tokio::test]
+            async fn move_and_put_items() {
+                super::move_and_put_items::<P>().await;
+            }
+            #[tokio::test]
+            async fn dig_from_inventory() {
+                super::dig_from_inventory::<P>().await;
+            }
+            #[tokio::test]
+            async fn dead_at_login() {
+                super::dead_at_login::<P>().await;
+            }
+            #[tokio::test]
+            async fn server_time() {
+                super::server_time::<P>().await;
+            }
+            #[tokio::test]
+            async fn click_settle_ticks() {
+                super::click_settle_ticks::<P>().await;
             }
             #[tokio::test]
             async fn follow_straight_a_walking_mob() {

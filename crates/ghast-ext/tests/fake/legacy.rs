@@ -311,6 +311,11 @@ impl Proto for P18 {
         })
     }
 
+    fn time(age: i64) -> RawPacket {
+        // a negative day time: the day clock stands still
+        raw(&ghast_protocol::v1_8::play::clientbound::UpdateTime { age, time: -6000 })
+    }
+
     fn respawn() -> RawPacket {
         raw(&ghast_protocol::v1_8::play::clientbound::Respawn {
             dimension: 0,
@@ -805,6 +810,10 @@ impl Proto for P112 {
         health!(v1_12_2, health, food)
     }
 
+    fn time(age: i64) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::UpdateTime { age, time: -6000 })
+    }
+
     fn respawn() -> RawPacket {
         raw(&ghast_protocol::v1_12_2::play::clientbound::Respawn {
             dimension: 0,
@@ -1120,6 +1129,10 @@ impl Proto for P116 {
 
     fn health(health: f32, food: i32) -> RawPacket {
         health!(v1_16_5, health, food)
+    }
+
+    fn time(age: i64) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::UpdateTime { age, time: -6000 })
     }
 
     fn respawn() -> RawPacket {
