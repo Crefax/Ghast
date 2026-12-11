@@ -20,8 +20,26 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `right_click_with` in `ghast_data::v1_12::place` / `v1_16_5::place`. The 1.12.2 / 1.16.5
   place goldens gain 1,000 focused cases each (random food level). What stays with the server
   is listed in the ghast-client README.
+- 1.8.9 / 1.12.2 right clicks on horses are decided on the client: with an empty hand or an
+  item the horse does not read, an adult without a rider takes the player and the look snaps to
+  the horse's (`putPlayerOnBack`), an untamed horse answers an item with its angry sound, a tamed
+  adult opens its inventory to a sneaking player (oracle: 12 / 10 new `mob_horse_*` cases).
+- 26.x: boarding a horse, donkey, mule, skeleton / zombie horse or camel snaps the player's look
+  to the mount's view (`AbstractHorse.addPassenger`), also on later passenger lists that name the
+  player. New `boarding_look` in `ghast_entity::v26_x`, new field `BlockHit::inside`. Oracle: 5
+  new `board_snap_*` mount cases per 26.x version.
 
 ### Fixed
+
+- Respawns on 1.8.9 / 1.12.2 keep what vanilla's new client player copies (the entity data: the
+  sprint flag without its speed modifier, sent again; a glide; the absorption), and the new
+  player's hunger is the default 20 until the server's health update (also 1.16.5, which now
+  keeps swimming, the glide and the absorption too). A 1.12.2 respawn ticks in its own tick when
+  the column at (8, 8) is loaded (the new player is spawned at the client's default spawn).
+  Oracle: 6 / 7 / 2 new respawn cases in the 1.8.9 / 1.12.2 / 1.16.5 attack golden.
+- 1.16.5 / 26.x right clicks write `insideBlock` from the pick's own flag (the ray's first test
+  point inside the outline) instead of guessing it from the hit distance, which marked hits
+  0.0046 – 0.0051 blocks ahead of the eyes as inside.
 
 - 26.x entity tracker: camels and camel husks seat their passengers at their body anchor, which
   follows the sit / stand animation (`Camel.getPassengerAttachmentPoint`); the tracker reads the
