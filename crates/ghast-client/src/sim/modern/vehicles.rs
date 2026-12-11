@@ -356,6 +356,15 @@ impl ModernSim {
                         .and_then(super::entity::boarding_look);
                 }
                 self.riding = Some(ride);
+            } else if let Some(look) = self
+                .vehicle_tracker()
+                .and_then(|t| t.get(vehicle))
+                .and_then(super::entity::boarding_look)
+            {
+                // A horse-family vehicle without modelled physics (llamas, trader llamas):
+                // AbstractHorse.addPassenger turns the passenger to its view all the same, on
+                // every passenger list that names it.
+                self.look_snap = Some(look);
             }
         } else if on {
             // Still on it: the passenger list changed (the player's seat, who steers).

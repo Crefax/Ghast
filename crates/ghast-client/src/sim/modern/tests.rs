@@ -552,3 +552,46 @@ fn boarding_a_horse_snaps_the_look() {
         );
     }
 }
+
+/// Llamas are no modelled mount (the ride is not simulated), but `AbstractHorse.addPassenger`
+/// (no override in `Llama`) turns their passenger to their view all the same, on every
+/// passenger list that names it (the oracle's 26.1 boarding of a llama and a trader llama
+/// turned at 135 degrees: the look goes from 0 / 20 to 135 / 0 in the boarding tick). With
+/// entity tracking (the client knows no llama without it).
+#[test]
+fn boarding_a_llama_snaps_the_look() {
+    use super::super::proto::play::clientbound as cb;
+    use ghast_protocol::codec::McWrite;
+    for ty in ["llama", "trader_llama"] {
+        let mut s = ModernSim::test_overworld();
+        s.own.id = 7;
+        s.set_entities(Some(ghast_entity::Config::default()));
+        let spawn = spawn_raw(9, 9, ty, [0.5, 70.0, 0.5]);
+        let mut body = bytes::BytesMut::from(&spawn.body[..]);
+        let n = body.len();
+        body[n - 3] = 96;
+        body[n - 2] = 96;
+        s.world_packet(&RawPacket::new(spawn.id, body.freeze()))
+            .unwrap();
+        let passengers = || {
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(9);
+            b.put_varint(1);
+            b.put_varint(7);
+            RawPacket::new(cb::id::SET_PASSENGERS, b.freeze())
+        };
+        s.world_packet(&passengers()).unwrap();
+        let mut pose = Pose {
+            yaw: 10.0,
+            pitch: 20.0,
+            ..Pose::default()
+        };
+        assert!(s.take_look_snap(&mut pose), "{ty}");
+        assert_eq!((pose.yaw, pose.pitch), (135.0, 0.0), "{ty}");
+        // Seated again by a later list: turned again.
+        (pose.yaw, pose.pitch) = (30.0, 40.0);
+        s.world_packet(&passengers()).unwrap();
+        assert!(s.take_look_snap(&mut pose), "{ty} again");
+        assert_eq!((pose.yaw, pose.pitch), (135.0, 0.0), "{ty} again");
+    }
+}
