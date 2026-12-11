@@ -8,6 +8,19 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- Legacy right clicks on everyday blocks follow the real client (oracle-proven, 0 differences):
+  1.12.2 cake (the hunger decides) and cauldrons (the held item); 1.16.5 cake, cauldrons, bells,
+  sweet berry bushes, flower pots, redstone ore, beehives, lecterns, respawn anchors,
+  composters, pumpkins with shears and lit TNT; the 1.16.5 placement result of doors, beds,
+  rails, trapdoors, fence gates, torches, signs, banners, skulls, levers, buttons, tripwire
+  hooks, ladders, repeaters, comparators, pressure plates and redstone; 1.16.5 wooden doors,
+  trapdoors and fence gates toggle at once. New `place::Extra` (the food level, the yaw) and
+  `right_click_with` in `ghast_data::v1_12::place` / `v1_16_5::place`. The 1.12.2 / 1.16.5
+  place goldens gain 1,000 focused cases each (random food level). What stays with the server
+  is listed in the ghast-client README.
+
 ### Fixed
 
 - 26.x entity tracker: camels and camel husks seat their passengers at their body anchor, which

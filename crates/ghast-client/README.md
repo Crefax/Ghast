@@ -688,6 +688,32 @@ own digs and places come after the turn and pick with its look, so they never ho
   waterlogging, concrete powder), replaceable clicked blocks (grass, snow), multi-block
   items (doors, beds), neighbour shape updates (fences, panes, stairs, note block
   instruments), other entities in the way.
+- 1.8.9 / 1.12.2 / 1.16.5 right clicks on blocks follow oracle-proven rules per hand
+  (`ghast_data::v1_*::place`, fed the hands' food level and the yaw): the block packet, the
+  swing, the item use after a click that is not taken and, where the client sets them, the
+  blocks and the stack's count. Besides the plain placements above they decide 1.12.2 cake
+  (the hunger) and cauldrons (the held item); 1.16.5 cake, cauldrons, bells (side and hit
+  height), sweet berry bushes, flower pots, redstone ore, beehives, lecterns, respawn anchors
+  (glowstone; an empty one), composters, pumpkins with shears, TNT being lit, and the result of
+  placing doors, beds, rails, trapdoors, fence gates, torches, signs, banners, skulls, levers,
+  buttons, tripwire hooks, ladders, repeaters, comparators, pressure plates and redstone;
+  1.16.5 wooden doors (both halves), trapdoors and fence gates toggle at once. Left to the
+  server (the packets are the engine's best guess, the blocks wait for the server's update):
+  1.8.9 stairs, fences, walls, panes, bars, ladders, anvils and chests near the player (1.8's
+  shared block bounds), mushrooms (light), TNT lit by flint and steel or a fire charge, flower
+  pots and command blocks as the clicked block; 1.12.2 the same neighbour-shaped boxes and
+  shulker boxes near the player, slabs, snow layers, chorus plants, mushrooms, banners,
+  paintings, item frames, string, bone meal, cocoa, potions with NBT on a cauldron, flower pots,
+  command and structure blocks in creative; 1.16.5 doors, trapdoors, gates, ladders and skulls
+  whose candidate states disagree about the player's box (power, hinge, the look order),
+  charged respawn anchors (off hand, dimension), campfires (the server's recipes), redstone
+  wire dots, crops (light), mushrooms, bone meal, cocoa, kelp, seagrass, vines, sugar cane,
+  cactus, scaffolding, sea pickles, double plants, snow layers, lanterns, bells, chorus flowers,
+  slabs and stairs near the player, end crystals, armor stands, paintings, item frames, maps,
+  leads, string, flint and steel, fire charges, command and structure blocks in creative. The
+  click decided, its blocks from the server: a placed door on 1.12.2; placed doors, beds, rails
+  and wall-mounted blocks on 1.16.5; a cake bite on 1.12.2 / 1.16.5 (the food level is not
+  read after the packet).
 - `ctx.drop_held(whole_stack)` / `ctx.swap_hands()`: the drop and swap-hands keys outside a
   screen (`MinecraftClient.handleInputEvents`), a `block_dig` drop item (4) / drop stack (3) /
   swap (6, 1.9+) at the origin facing down, written now in call order. 1.16.5 and 26.x

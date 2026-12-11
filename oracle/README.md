@@ -2768,6 +2768,18 @@ boats...). The `use` facts read the 1.12 `Item.use(player, world, pos, hand, fac
 In 1.12 `HandSwingC2SPacket` is the arm swing and `SwingHandC2SPacket` the use of an item in
 the air. Both versions clear the area's block entities per case.
 
+Focused cases (1.12.2 and 1.16.5): after the `count` random cases come `count / 4` more (golden
+4000 + 1000; the earlier lines stay byte-identical), each with a random food level (`"food"`,
+0..20) and, in 60 % of the cases each, the clicked block and the held item from a focus palette:
+1.12.2 cake (0, 3, 6 bites) and cauldrons (levels 0-3) with buckets, bottles, potions, banners,
+leather armor and food; 1.16.5 cake, cauldrons, bells (every attachment), sweet berry bushes,
+flower pots (empty and potted), redstone ore, beehives and bee nests, lecterns, respawn anchors
+and composters at several levels, held with the items they read and the place-rule gap items
+(doors, beds, rails, trapdoors, gates, torches, signs, skulls, levers, buttons, ladders, tripwire
+hooks). The 1.12.2 dump clears the armor slots per case (focused cases equip armor).
+`crates/ghast-data/tests/oracle_place_1_12.rs` / `_1_16.rs` read the food level as the hands do
+(an invulnerable player: 1.12.2 never eats, 1.16.5 always may).
+
 ### 1.16.5: `place.jsonl.gz`
 
 `MC=1.16.5 oracle/run.sh place` (4000 golden cases, a cached 30000 at `cache/1.16.5/place/`):
