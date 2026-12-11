@@ -304,6 +304,28 @@ impl Sim for Sim12 {
         self.absorption = 0.0;
     }
 
+    fn respawn_player(&mut self, _keep: u8) {
+        // MinecraftClient.setDimensionAndSpawn: the new player gets all of the old one's entity
+        // data (`writeUpdatedEntries`: the flags byte with the sprint and fall-flying bits, the
+        // absorption) and nothing else. Its last sent sneak / sprint states start false, so a
+        // held sneak or a kept sprint flag is sent again; the flag comes without the sprint
+        // modifier (oracle `respawn_sprinting`), a glide goes on until the server's next flags
+        // byte (`respawn_gliding`), and its hunger starts at the default 20 until the server's
+        // health update (`respawn_hungry_sprinting`). It is made at the client world's default
+        // spawn (8, 64, 8) (`World.setDefaultSpawnClient`) and spawned there: when that column
+        // is loaded it is in a chunk at once and ticks in the respawn's own tick, else only
+        // once the column under it loads (as at the join).
+        let (sprinting, gliding) = (self.player.sprinting, self.ext.fall_flying);
+        let kept = (self.server_flags, self.absorption, self.absorption_dirty);
+        self.reset_player();
+        self.player.sprinting = sprinting;
+        self.ext.fall_flying = gliding;
+        self.update_glide();
+        self.player.food_level = 20;
+        self.player.added_to_chunk = self.world.is_column_loaded(0, 0);
+        (self.server_flags, self.absorption, self.absorption_dirty) = kept;
+    }
+
     fn teleport(&mut self, pose: &mut Pose, t: &Teleport) {
         // The engine keeps the look (its rotation may have moved it since the last tick).
         self.player.yaw = pose.yaw;

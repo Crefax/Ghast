@@ -539,6 +539,27 @@ fn own_flags_byte_sets_the_sprint_flag() {
     }
 }
 
+/// A respawn's new player: before 26.x it always gets the old one's entity data
+/// (`writeUpdatedEntries`), the flags byte included; 26.x only with KEEP_ENTITY_DATA.
+#[test]
+fn respawn_keeps_the_flags_byte_before_26() {
+    let t0 = Instant::now();
+    for v in VERSIONS {
+        let mut e = setup(v);
+        tick(&mut e, t0, |_| {});
+        e.sim.world_packet(&own_flags(v, 0x08)).unwrap();
+        e.sim.respawn_player(0);
+        let mut seen = None;
+        tick(&mut e, t0, |ctx| seen = Some(ctx.server_flags()));
+        let legacy = matches!(
+            v.instance(),
+            GameVersion::V1_8_9 | GameVersion::V1_12_2 | GameVersion::V1_16_5
+        );
+        let want = if legacy { Some(0x08) } else { None };
+        assert_eq!(seen, Some(want), "{v}");
+    }
+}
+
 /// A dead player's keys do nothing (`isMovementBlocked`); after the respawn they apply again.
 #[test]
 fn dead_player_does_not_walk() {

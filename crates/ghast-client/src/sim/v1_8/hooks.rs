@@ -240,6 +240,21 @@ impl Sim for Sim18 {
         self.asleep = false;
     }
 
+    fn respawn_player(&mut self, _keep: u8) {
+        // MinecraftClient.setDimensionAndSpawn: the new player gets all of the old one's entity
+        // data (`writeUpdatedEntries`: the flags byte with the sprint bit, the absorption) and
+        // nothing else. Its last sent sneak / sprint states start false, so a held sneak or a
+        // kept sprint flag is sent again; the flag comes without the sprint modifier (oracle
+        // `respawn_sprinting`), and its hunger starts at the default 20 until the server's
+        // health update (`respawn_hungry_sprinting`).
+        let sprinting = self.player.sprinting;
+        let kept = (self.server_flags, self.absorption, self.absorption_dirty);
+        self.reset_player();
+        self.player.sprinting = sprinting;
+        self.player.food_level = 20;
+        (self.server_flags, self.absorption, self.absorption_dirty) = kept;
+    }
+
     fn mount_rules(&self, entity_id: i32) -> Option<ghast_inventory::MountRules> {
         // HorseScreenHandler: the saddle slot always takes a saddle; the armor slot horse armor
         // when the horse type (entity data 19) is 0.

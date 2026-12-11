@@ -370,19 +370,30 @@ impl Sim for Sim16 {
         // `AttributeContainer.setFrom`: the speed base and modifiers, the sprint modifier
         // included; without it the speed attribute starts from its default, so a player sprinting
         // through such a respawn keeps the flag without the modifier (oracle
-        // `respawn_reset_sprinting`).
+        // `respawn_reset_sprinting`). The rest of the flags byte comes along too (swimming,
+        // fall flying: only the server's next flags byte ends a glide), and the absorption; the
+        // hunger starts at the default 20 until the server's health update
+        // (`respawn_reset_hungry_sprinting`).
         let old = &self.player;
         let (sprinting, sneaking, pose) = (old.sprinting, old.input.sneaking, old.pose);
+        let swimming = old.swimming;
         let speed = (old.movement_speed_base, old.speed_modifiers);
+        let glide = (self.ext.fall_flying, self.ext.glide_pose);
+        let kept = (self.server_flags, self.absorption, self.absorption_dirty);
         self.reset_player();
         let p = &mut self.player;
         p.sprinting = sprinting;
+        p.swimming = swimming;
         p.sent.sprinting = sprinting;
         p.sent.sneaking = sneaking;
         p.set_pose(pose);
+        p.food_level = 20;
         if keep & 1 != 0 {
             (p.movement_speed_base, p.speed_modifiers) = speed;
         }
+        (self.ext.fall_flying, self.ext.glide_pose) = glide;
+        (self.server_flags, self.absorption, self.absorption_dirty) = kept;
+        self.update_slow();
     }
 
     fn teleport(&mut self, pose: &mut Pose, t: &Teleport) {
