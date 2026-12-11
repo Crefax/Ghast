@@ -697,7 +697,8 @@ fn sweep_random_terrain() {
 /// turning or off the axis onto a higher neighbour, a walking jump run that a double tap of
 /// forward turned into a sprint, a jump the pre-jump check refused from one start, sliding
 /// back onto the previous step, circling while lining up for a drop, and lining up from a
-/// neighbour's corner above the step's slab.
+/// neighbour's corner above the step's slab; and (0.6.2, on 1.16.5 and 26.x) a half step
+/// counted as reached with only a sliver of the box over it.
 #[test]
 fn follower_regression_terrain() {
     let seeds = [
@@ -713,6 +714,11 @@ fn follower_regression_terrain() {
         5_620_953_646_780_556_248,
         11_163_955_884_669_523_163,
         8_122_961_355_128_464_007,
+        // A step onto a half block counted as reached with a sliver of the box on it: the
+        // turn to the next step carried the box back off, down beside a one-block wall.
+        12_387_966_720_781_690_370,
+        5_886_555_786_992_713_516,
+        7_126_063_746_566_513_552,
     ];
     let fails: Vec<_> = seeds
         .iter()

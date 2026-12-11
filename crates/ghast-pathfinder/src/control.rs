@@ -756,12 +756,14 @@ impl Controller {
                 }
                 // Standing on this step's floor with the centre still over the previous step
                 // (at another height) or already over the next one: the box is 0.6 wide.
+                // Over the previous step, a sliver of the box on this step's floor is not
+                // enough: the next move may turn and carry the box back off it.
                 let col = |n: &Step| n.pos[0] == fb[0] && n.pos[2] == fb[2];
-                over(obs.pos, s.pos, 0.3)
-                    && (steps.get(k + 1).is_some_and(col)
-                        || (k > 0
-                            && col(&steps[k - 1])
-                            && (steps[k - 1].feet_y - s.feet_y).abs() > 0.02))
+                (over(obs.pos, s.pos, 0.3) && steps.get(k + 1).is_some_and(col))
+                    || (k > 0
+                        && col(&steps[k - 1])
+                        && (steps[k - 1].feet_y - s.feet_y).abs() > 0.02
+                        && over(obs.pos, s.pos, 0.3 - MIN_STEP_OVERLAP))
             }
             // In the water column: from two blocks under the cell (sinking after a fall) up
             // to floating with the feet just under its top.
@@ -1774,6 +1776,10 @@ impl Controller {
             })
     }
 }
+
+/// Width of the box (blocks) that must stand over a step's column for the step to count as
+/// reached while the centre is still over the previous step at another height.
+const MIN_STEP_OVERLAP: f64 = 0.1;
 
 /// Ticks the movement-only steering looks ahead per key direction.
 const STEER_TICKS: u32 = 3;
