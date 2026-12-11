@@ -1689,3 +1689,65 @@ fn place_from_inside_a_block_writes_inside_block() {
         assert_eq!(body[1 + 8 + 1 + 12], 1, "{v:?}: insideBlock");
     }
 }
+
+/// `insideBlock` is the pick's own flag: the ray's first test point lies `0.001` of the reach
+/// ahead (4.5 blocks in survival: 0.0045), so a face 0.0048 ahead of the eyes is a plain hit on
+/// it, and one 0.0040 ahead puts that point inside (1.16.5 place oracle, case 30140 of a
+/// focused run: the eyes 0.004 east of a grass block's outline, looking west).
+#[test]
+fn inside_block_is_the_pick_flag_not_the_hit_distance() {
+    for v in modern_versions() {
+        for (gap, inside) in [(0.0048, false), (0.0040, true)] {
+            let mut e = modern(v);
+            let grass = BlockPos::new(8, 65, 8);
+            e.sim
+                .world_packet(&block_update(v, grass, state(v, "short_grass")))
+                .unwrap();
+            // The grass outline is 2..14 / 16 wide: its east face is at x = 8.875.
+            e.handle(Inbound::Teleport(Teleport {
+                x: 8.875 + gap,
+                y: 64.0,
+                z: 8.5,
+                yaw: 90.0,
+                pitch: 0.0,
+                flags: 0,
+                teleport_id: Some(2),
+                ..Default::default()
+            }));
+            let stone = modern_item(v, "stone");
+            e.inventory_mut()
+                .on_set_slot(0, 36, Some(ghast_inventory::Stack::new(stone, 16, 0)));
+            e.outbound().clear();
+            let t0 = Instant::now();
+            e.note_inbound(t0);
+            let mut found = None;
+            for _ in 0..10 {
+                let mut b = Script(|ctx: &mut TickContext<'_>| {
+                    ctx.set_aim(90.0, 0.0);
+                    ctx.set_buttons(Buttons {
+                        left: false,
+                        right: true,
+                    });
+                });
+                e.tick(&mut b, t0);
+                if let Some(o) = e.outbound().iter().find(|o| {
+                    matches!(o, Outbound::Place { .. } | Outbound::PlaceInside { .. })
+                }) {
+                    found = Some(o.clone());
+                    break;
+                }
+                e.outbound().clear();
+            }
+            let o = found.unwrap_or_else(|| panic!("no placement: {v:?} {gap}"));
+            assert_eq!(
+                matches!(o, Outbound::PlaceInside { pos, .. } if pos == grass),
+                inside,
+                "{v:?} {gap}: {o:?}"
+            );
+            assert!(
+                matches!(o, Outbound::Place { pos, .. } | Outbound::PlaceInside { pos, .. } if pos == grass),
+                "{v:?} {gap}: {o:?}"
+            );
+        }
+    }
+}

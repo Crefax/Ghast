@@ -483,12 +483,11 @@ pub struct BlockHit {
     pub hit: Vec3,
     /// Distance from the eyes.
     pub distance: f64,
+    /// The ray started inside the block's outline (1.14+ `BlockHitResult.isInsideBlock`: the
+    /// hit is the ray's first test point, `0.001` of the reach ahead); always `false` before
+    /// 1.14.
+    pub inside: bool,
 }
-
-/// The farthest a block hit lies from the eyes when the ray started inside the block's outline
-/// (1.14+ `insideBlock`): vanilla then hits at the ray's first test point, `0.001` of the reach
-/// ahead (4.5 or creative 5 blocks); any nearer face puts that point inside the block too.
-const INSIDE_HIT: f64 = 0.0051;
 
 /// Floor of a coordinate as vanilla's `MathHelper.floor`.
 fn floor(v: f64) -> i32 {
@@ -607,6 +606,7 @@ pub fn ray_trace(
             face,
             hit,
             distance: dist(hit, eyes),
+            inside: false,
         })
     };
     let first = BlockPos::new(x, y, z);
@@ -1838,7 +1838,7 @@ impl Hands {
                     hit.hit.y - f64::from(hit.pos.y),
                     hit.hit.z - f64::from(hit.pos.z),
                 );
-                io.out.push(if hit.distance <= INSIDE_HIT {
+                io.out.push(if hit.inside {
                     // the ray started inside the block (1.14+ wire)
                     Outbound::PlaceInside {
                         pos: hit.pos,
@@ -2175,6 +2175,7 @@ mod tests {
             face: Face::Up,
             hit: Vec3::new(0.5, 1.0, 0.5),
             distance: 1.6,
+            inside: false,
         });
         for modern in [false, true] {
             for creative in [false, true] {
@@ -2227,6 +2228,7 @@ mod tests {
             face: Face::Up,
             hit: Vec3::new(0.5, 1.0, 0.5),
             distance: 1.6,
+            inside: false,
         });
         let run = |held: Option<HeldItem>| {
             let mut h = Hands::default();
@@ -2283,6 +2285,7 @@ mod tests {
             face: Face::Up,
             hit: Vec3::new(0.5, 1.0, 0.5),
             distance: 1.6,
+            inside: false,
         });
         let dirt = HeldItem {
             id: 3,
@@ -2337,6 +2340,7 @@ mod tests {
             face: Face::Up,
             hit: Vec3::new(0.5, 1.0, 0.5),
             distance: 1.6,
+            inside: false,
         });
         let dirt = HeldItem {
             id: 3,
@@ -2408,6 +2412,7 @@ mod tests {
             face: Face::Up,
             hit: Vec3::new(0.5, 1.0, 0.5),
             distance: 1.6,
+            inside: false,
         });
         for modern in [false, true] {
             for pre_broken in [false, true] {
@@ -2471,6 +2476,7 @@ mod tests {
             face: Face::Up,
             hit: Vec3::new(0.5, 1.0, 0.5),
             distance: 1.6,
+            inside: false,
         });
         for (modern, want) in [(true, ["dig", "swing"]), (false, ["swing", "dig"])] {
             let mut h = Hands::default();
@@ -2523,6 +2529,7 @@ mod tests {
             face: Face::Up,
             hit: Vec3::new(0.5, 1.0, 0.5),
             distance: 1.6,
+            inside: false,
         });
         let mut h = Hands::default();
         let mut out = Vec::new();

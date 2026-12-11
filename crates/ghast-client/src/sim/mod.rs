@@ -1079,6 +1079,7 @@ pub(super) fn block_hit(
         face,
         hit: Vec3::new(lx, ly, lz),
         distance,
+        inside: hit.inside,
     })
 }
 
