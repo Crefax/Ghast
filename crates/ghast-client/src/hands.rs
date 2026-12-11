@@ -726,6 +726,10 @@ pub(crate) enum InteractEffect {
     Take,
     /// One point of damage (shears on a sheep).
     Damage,
+    /// No stack change; the player's look snaps to the clicked entity's yaw and pitch (1.8 /
+    /// 1.12 horses: `putPlayerOnBack` on the client, before the tick's movement packet).
+    #[cfg_attr(not(any(feature = "v1_8", feature = "v1_12_2")), allow(dead_code))]
+    Mount,
     /// The last item becomes a milk bucket (a bucket on a cow); a stack of more loses one.
     IntoMilk,
     /// 26.x: the last item becomes this item (raw id: a filled bucket, a stew); a stack of more

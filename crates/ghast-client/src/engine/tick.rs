@@ -435,7 +435,7 @@ impl<S: Sim> Engine<S> {
             // all).
             if c.out.len() != first {
                 predict_planting(c, sim, first);
-                click_stack_effects(c, first, entity);
+                click_stack_effects(c, first, entity, sim.entities());
                 // this tick's item uses in the air that the version's rules decided (each wrote
                 // its packet): their blocks and the hands' stacks on the client
                 if !c.hands.air_used.is_empty() {

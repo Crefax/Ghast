@@ -441,10 +441,16 @@ pub(super) fn finish_consumes(c: &mut Core) {
 }
 
 /// The client's own stack changes of the key handling's clicks this tick (packets from
-/// `first` on): item uses and releases, and an entity click's effect on its hand.
+/// `first` on): item uses and releases, and an entity click's effect on its hand (or on the
+/// look: [`hands::InteractEffect::Mount`], read from the tracker `ents`).
 #[cold]
 #[inline(never)]
-pub(super) fn click_stack_effects(c: &mut Core, first: usize, entity: Option<hands::EntityHit>) {
+pub(super) fn click_stack_effects(
+    c: &mut Core,
+    first: usize,
+    entity: Option<hands::EntityHit>,
+    ents: Option<&ghast_entity::Entities>,
+) {
     predict_use_effects(c, first);
     let Some(e) = entity else { return };
     // Each hand whose interact packet went out (1.9+ tries the off hand after a main hand
@@ -464,7 +470,16 @@ pub(super) fn click_stack_effects(c: &mut Core, first: usize, entity: Option<han
     }
     for (k, off_hand) in [(0, false), (1, true)] {
         let fx = e.interact[k].1;
-        if clicked[k] && fx != hands::InteractEffect::None {
+        if clicked[k] && fx == hands::InteractEffect::Mount {
+            // putPlayerOnBack: the player takes the mount's yaw and pitch at once (the tick's
+            // movement packet carries them), like a server look: the turn starts from there.
+            if let Some(m) = ents.and_then(|t| t.get(e.id)) {
+                let (yaw, pitch) = m.drawn_rotation();
+                c.pose.yaw = yaw;
+                c.pose.pitch = pitch;
+                c.rotation.reset(yaw, pitch);
+            }
+        } else if clicked[k] && fx != hands::InteractEffect::None {
             interact_effect(c, off_hand, fx);
         }
     }
@@ -575,7 +590,8 @@ pub(super) fn entity_click(
 pub(super) fn interact_effect(c: &mut Core, off_hand: bool, fx: hands::InteractEffect) {
     use hands::InteractEffect as Fx;
     match fx {
-        Fx::None => {}
+        // Mount changes the look only (`click_stack_effects`).
+        Fx::None | Fx::Mount => {}
         Fx::Take if off_hand => {
             c.inv.consume_offhand(1);
         }
