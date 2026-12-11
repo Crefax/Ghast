@@ -830,7 +830,34 @@ final class Pistons {
         l.add(ridingLid("oak_boat", "lid_pushed"));
         ridingLidsOwn(l);
         l.add(lidWalls());
+        lidReplaced(l);
         return l;
+    }
+
+    /**
+     * A box facing up under the player whose lid opens; while it opens the server replaces the box
+     * with stone and puts it back in the same tick, or swaps it for a box of another colour
+     * (appended). Either way the block entity is new and closed, so the lid stops pushing.
+     */
+    private static void lidReplaced(List<Scenario> l) {
+        int up = s("shulker_box[facing=up]");
+        int block = BuiltInRegistries.BLOCK.getId(States.byId(up).getBlock());
+        for (String part : new String[] {"restored", "recoloured"}) {
+            Scenario sc = base("lid_replaced_" + part)
+                    .desc("a box opening under the player is replaced and " + (part.equals("restored") ? "put back" : "swapped for a red box")
+                            + " by the server in one tick")
+                    .spawn(0.5, 64, 0.5, 0, 0);
+            sc.block(0, 63, 0, up, 0).run(3, 0).run(30, 0);
+            of(sc).lids = true;
+            addEvent(sc, 3, new BlockAction(0, 63, 0, 1, 1, block));
+            if (part.equals("restored")) {
+                addEvent(sc, 7, new BlockChange(0, 63, 0, s("stone")));
+                addEvent(sc, 7, new BlockChange(0, 63, 0, up));
+            } else {
+                addEvent(sc, 7, new BlockChange(0, 63, 0, s("red_shulker_box[facing=up]")));
+            }
+            l.add(sc);
+        }
     }
 
     /**

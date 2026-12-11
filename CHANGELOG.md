@@ -16,6 +16,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `piston_uncertain`. New `ghast_physics::modern::piston::OwnVehicle` and
   `Pistons::push_own_vehicle`. Oracle cases: a controlled horse pushed in the open and against a
   wall, a boat against a wall (`pistons.jsonl.gz`, 26.1 – 26.4, 0 differences).
+- 26.x: a shulker box the server replaces while its lid moves loses its lid even when it is put
+  back before the next tick (vanilla makes a new, closed block entity); the check runs only
+  while something moves (`Pistons::drop_replaced_lids`). Oracle cases `lid_replaced_restored`,
+  `lid_replaced_recoloured`.
 
 ## 0.6.1 — 2026-12-11
 

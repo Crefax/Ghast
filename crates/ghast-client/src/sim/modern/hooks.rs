@@ -214,7 +214,7 @@ impl Sim for ModernSim {
             // state until the ack.
             cb::id::BLOCK_CHANGE | cb::id::MULTI_BLOCK_CHANGE if !self.predictions.is_empty() => {
                 let r = self.verified_block_updates(raw);
-                self.prune_pistons();
+                self.prune_block_entities();
                 return r;
             }
             cb::id::ACKNOWLEDGE_PLAYER_DIGGING => {
@@ -226,7 +226,7 @@ impl Sim for ModernSim {
                 let p: cb::BlockChange = raw.decode_as()?;
                 self.updates.push(p.location, p.r#type as u32);
                 self.world.apply_block_change(&p);
-                self.prune_pistons();
+                self.prune_block_entities();
                 return Ok(());
             }
             cb::id::MULTI_BLOCK_CHANGE if self.updates.on => {
@@ -243,7 +243,7 @@ impl Sim for ModernSim {
                     self.updates.push(pos, ((r as u64) >> 12) as u32);
                 }
                 self.world.apply_multi_block_change(&p);
-                self.prune_pistons();
+                self.prune_block_entities();
                 return Ok(());
             }
             _ => {}
@@ -296,7 +296,7 @@ impl Sim for ModernSim {
             }
         }
         if matches!(raw.id, cb::id::BLOCK_CHANGE | cb::id::MULTI_BLOCK_CHANGE) {
-            self.prune_pistons();
+            self.prune_block_entities();
         }
         applied?;
         Ok(())

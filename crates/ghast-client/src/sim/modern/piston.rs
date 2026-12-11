@@ -356,6 +356,26 @@ impl ModernSim {
         Some(id)
     }
 
+    /// After a block-update packet: the moving blocks and the shulker box lids whose block the
+    /// server replaced lose their block entities (a box put back is a new, closed one).
+    #[inline]
+    pub(super) fn prune_block_entities(&mut self) {
+        if !self.pistons.is_empty() {
+            self.prune_block_entities_slow();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn prune_block_entities_slow(&mut self) {
+        self.prune_pistons();
+        let view = self.world.view(
+            self.player.pos[0].floor() as i32,
+            self.player.pos[2].floor() as i32,
+        );
+        self.pistons.drop_replaced_lids(&view);
+    }
+
     /// The game time of this tick's block-entity phase (after the player's tick).
     pub(super) fn game_time(&self) -> i64 {
         let (t, age) = self.piston_clock;
