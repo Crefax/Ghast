@@ -43,6 +43,8 @@ final class InterpDump {
     static final int VEHICLE_CASES = 40;
     /** Cases with mob vehicles (after the vehicle ones; their own random streams). */
     static final int MOB_VEHICLE_CASES = 30;
+    /** Cases with end crystals riding mobs (after the mob vehicle ones; their own random streams). */
+    static final int OBJECT_RIDER_CASES = 20;
 
     private InterpDump() {}
 
@@ -57,6 +59,7 @@ final class InterpDump {
             run(seed, cases, sink);
             vehicles(seed, cases, VEHICLE_CASES, sink);
             mobVehicles(seed, cases + VEHICLE_CASES, MOB_VEHICLE_CASES, sink);
+            objectRiders(seed, cases + VEHICLE_CASES + MOB_VEHICLE_CASES, OBJECT_RIDER_CASES, sink);
         } catch (Exception e) {
             throw new IllegalStateException(e);
         }
@@ -282,6 +285,98 @@ final class InterpDump {
                             seat.remove(id);
                             packets.add(attach(id, -1));
                         } else if (rng.chance(0.2)) {
+                            packets.add(event(run, rng, id));
+                        }
+                    }
+                }
+                j.beginObject();
+                j.key("packets").beginArray();
+                for (Sent s : packets) {
+                    j.beginArray().value(s.id()).value(hex(s.body())).endArray();
+                    PacketByteBuf b = new PacketByteBuf(Unpooled.wrappedBuffer(s.body()));
+                    handle(run, s.packet().get(), b);
+                }
+                j.endArray();
+                run.world.tickEntities();
+                j.key("entities").beginArray();
+                for (int id : ids) {
+                    Entity e = run.world.getEntityById(id);
+                    j.beginArray().value(id).f64(e.x).f64(e.y).f64(e.z).f32(e.yaw).f32(e.pitch).endArray();
+                }
+                j.endArray().endObject();
+            }
+            j.endArray();
+            sink.accept(j.endObject().toString());
+        }
+    }
+
+    /**
+     * Riders that are not living entities (appended cases): end crystals, and an armor stand to
+     * compare, riding pigs, cows (some babies) and horses, moved by random packets; attach packets
+     * seat and unseat them. Getting off, {@code Entity.startRiding(null)} puts a rider on top of its
+     * old vehicle ({@code refreshPositionAndAngles} at the vehicle's box bottom plus its current
+     * height); {@code LivingEntity.startRiding(null)} leaves a living rider where it is on the client.
+     */
+    private static void objectRiders(long seed, int first, int cases, Consumer<String> sink) throws Exception {
+        for (int c = first; c < first + cases; c++) {
+            Rng rng = new Rng(seed * 1_000_003L + c ^ 0x6f626a726964L);
+            Scenario sc = new Scenario("interp").spawn(0.5, 65, 0.5, 0, 0);
+            Harness.Run run = new Harness.Run(sc);
+            run.player.setEntityId(1);
+            client().interactionManager.setGameMode(LevelInfo.GameMode.SURVIVAL);
+            Json j = new Json().beginObject().field("type", "interp_case").field("case", c);
+            j.key("ticks").beginArray();
+            List<Integer> riders = new ArrayList<>(), vehicles = new ArrayList<>(), ids = new ArrayList<>();
+            Map<Integer, Integer> seat = new java.util.HashMap<>();
+            for (int t = 0; t < TICKS; t++) {
+                List<Sent> packets = new ArrayList<>();
+                if (t == 0) {
+                    int n = 0;
+                    // Two end crystals, an armor stand.
+                    for (int type : new int[] {51, 51, 78}) {
+                        int id = 100 + n++;
+                        PacketByteBuf b = buf();
+                        b.writeVarInt(id);
+                        b.writeByte(type);
+                        fixed(b, rng);
+                        b.writeByte(0).writeByte(rng.range(-128, 127));
+                        b.writeInt(0);
+                        packets.add(new Sent(SPAWN_OBJECT, bytes(b), EntitySpawnS2CPacket::new));
+                        riders.add(id);
+                    }
+                    // Pig, cow (baby by chance), horse.
+                    for (int vt : new int[] {90, 92, 100}) {
+                        int id = 100 + n++;
+                        packets.add(vt == 92 && rng.chance(0.5) ? mob(id, vt, rng, 12, -1) : mob(id, vt, rng, -1, 0));
+                        vehicles.add(id);
+                    }
+                    ids.addAll(riders);
+                    ids.addAll(vehicles);
+                } else {
+                    for (int id : vehicles) {
+                        int events = rng.chance(0.1) ? 2 : rng.chance(0.4) ? 1 : 0;
+                        for (int k = 0; k < events; k++) {
+                            packets.add(event(run, rng, id));
+                        }
+                    }
+                    for (int id : riders) {
+                        Integer v = seat.get(id);
+                        if (v == null && rng.chance(0.12)) {
+                            List<Integer> free = new ArrayList<>();
+                            for (int vid : vehicles) {
+                                if (!seat.containsValue(vid)) {
+                                    free.add(vid);
+                                }
+                            }
+                            if (!free.isEmpty()) {
+                                int vid = free.get(rng.nextInt(free.size()));
+                                seat.put(id, vid);
+                                packets.add(attach(id, vid));
+                            }
+                        } else if (v != null && rng.chance(0.1)) {
+                            seat.remove(id);
+                            packets.add(attach(id, -1));
+                        } else if (v == null && rng.chance(0.1)) {
                             packets.add(event(run, rng, id));
                         }
                     }
