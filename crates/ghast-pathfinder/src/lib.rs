@@ -69,7 +69,7 @@ mod world;
 pub use control::{Command, Controller, ControllerConfig, Progress};
 pub use cost::Costs;
 #[cfg(feature = "client")]
-pub use follower::{FollowConfig, FollowError, FollowStatus, Follower};
+pub use follower::{FollowConfig, FollowError, FollowStats, FollowStatus, Follower};
 pub use goal::Goal;
 pub use moves::{MoveKind, NodeKind};
 pub use physics::Observation;

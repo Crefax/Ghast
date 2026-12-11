@@ -275,7 +275,10 @@ pub struct Path {
     pub cost: f64,
     /// The goal was not reached (node budget, unknown terrain, or unreachable): the path ends
     /// at the node closest to the goal (or, when the node budget ran out with no node closer
-    /// than the start, at the most promising node not expanded yet). Replan from there.
+    /// than the start, at the most promising node not expanded yet). A goal in unloaded
+    /// terrain ends the search at the first node it expands at the edge of the loaded terrain
+    /// (the cheapest way out toward the goal) instead of searching all the loaded terrain.
+    /// Replan from there.
     pub partial: bool,
     /// Nodes expanded.
     pub expanded: usize,
@@ -517,6 +520,7 @@ impl Pathfinder {
             state: None,
             result: None,
             exhausted: false,
+            outside: false,
         }
     }
 
@@ -697,6 +701,34 @@ pub struct Search {
     result: Option<Result<Path, PlanError>>,
     /// The open set ran out (every reachable node was expanded).
     exhausted: bool,
+    /// The goal lies in unloaded terrain (known once the search started): the search ends
+    /// at the first node it expands at the edge of the loaded terrain.
+    outside: bool,
+}
+
+/// Whether every place of `goal` lies in unloaded terrain (goals without a place: no).
+pub(crate) fn goal_outside<W: BlockSource + ?Sized>(goal: &Goal, world: &W) -> bool {
+    match goal {
+        Goal::Block(p) | Goal::Near { pos: p, .. } => !world.is_column_loaded(p[0] >> 4, p[2] >> 4),
+        Goal::Xz { x, z } => !world.is_column_loaded(x >> 4, z >> 4),
+        Goal::Y(_) => false,
+        Goal::AnyOf(gs) => !gs.is_empty() && gs.iter().all(|g| goal_outside(g, world)),
+    }
+}
+
+/// Whether feet block `p` borders an unloaded chunk column (across a chunk edge).
+#[inline]
+fn at_frontier<W: BlockSource + ?Sized>(world: &W, p: [i32; 3]) -> bool {
+    let (x, z) = (p[0] & 15, p[2] & 15);
+    if x != 0 && x != 15 && z != 0 && z != 15 {
+        return false;
+    }
+    let (cx, cz) = (p[0] >> 4, p[2] >> 4);
+    let dx = if x == 0 { -1 } else if x == 15 { 1 } else { 0 };
+    let dz = if z == 0 { -1 } else if z == 15 { 1 } else { 0 };
+    (dx != 0 && !world.is_column_loaded(cx + dx, cz))
+        || (dz != 0 && !world.is_column_loaded(cx, cz + dz))
+        || (dx != 0 && dz != 0 && !world.is_column_loaded(cx + dx, cz + dz))
 }
 
 impl std::fmt::Debug for Search {
@@ -782,6 +814,7 @@ impl Search {
                     return self.result.clone();
                 }
             };
+            self.outside = goal_outside(&self.goal, world);
             let h0 = self.goal.estimate(self.from, &self.heur);
             let mut st = SearchState {
                 cache: Sections::default(),
@@ -842,6 +875,14 @@ impl Search {
             let (pos, sp, gcost) = (r.pos, r.spot, r.g);
             if self.goal.is_reached(pos) {
                 end = Some(Some(idx));
+                break;
+            }
+            if self.outside && idx != 0 && at_frontier(world, pos) {
+                // The goal lies beyond the loaded terrain and this is the cheapest way out of
+                // it found so far (the lowest estimate of a whole path through here): a
+                // partial path to it, planned on once more terrain is loaded.
+                st.best = idx;
+                end = Some(None);
                 break;
             }
             st.expanded += 1;
@@ -927,7 +968,15 @@ impl Search {
                         });
                         st.index.insert(key, i);
                         let b = &st.recs[st.best as usize];
-                        if h < b.h || (h == b.h && ng < b.g) {
+                        // Equal estimates (a goal far above: the climb bounds them all): the
+                        // node fewer blocks from the goal, then the cheaper one.
+                        let better = h < b.h
+                            || (h == b.h && {
+                                let (d, bd) =
+                                    (self.goal.blocks_left(e.to), self.goal.blocks_left(b.pos));
+                                d < bd || (d == bd && ng < b.g)
+                            });
+                        if better {
                             st.best = i;
                         }
                         st.open.push(Open {

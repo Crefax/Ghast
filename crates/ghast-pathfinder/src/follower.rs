@@ -321,6 +321,27 @@ impl std::fmt::Display for FollowError {
 
 impl std::error::Error for FollowError {}
 
+/// What the [`Follower`] did for its current (or last) goal: [`Follower::stats`].
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub struct FollowStats {
+    /// Plans made (1: the first plan held to the end).
+    pub plans: u32,
+    /// Plans after a stuck or off-path move or the end of a partial path that came no closer
+    /// (counted against [`FollowConfig::max_replans`]).
+    pub replans: u32,
+    /// Plans because a block on the path ahead changed.
+    pub world_replans: u32,
+    /// Partial paths followed (the goal beyond the loaded terrain, or unreachable).
+    pub partial_paths: u32,
+    /// Nodes the searches expanded, verification repairs included.
+    pub expanded: u64,
+    /// Ticks spent planning and verifying (standing still).
+    pub planning_ticks: u32,
+    /// Steps of the paths followed (each path's start included).
+    pub steps: u32,
+}
+
 /// What the [`Follower`] is doing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
@@ -397,6 +418,8 @@ pub struct Follower {
     watch: Vec<u16>,
     /// Replans because a block on the path changed, for the current goal.
     world_replans: u32,
+    /// Work for the current goal.
+    stats: FollowStats,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -506,6 +529,7 @@ impl Follower {
             aimed: false,
             watch: Vec::new(),
             world_replans: 0,
+            stats: FollowStats::default(),
         }
     }
 
@@ -520,6 +544,19 @@ impl Follower {
         self.partial_best = f64::INFINITY;
         self.unreachable = false;
         self.world_replans = 0;
+        self.stats = FollowStats::default();
+    }
+
+    /// Plans, replans, nodes expanded, planning ticks and path steps for the current (or
+    /// last) goal, reset by [`Follower::goto`]. The failure reason is in
+    /// [`Follower::status`].
+    #[must_use]
+    pub fn stats(&self) -> FollowStats {
+        FollowStats {
+            replans: self.replans,
+            world_replans: self.world_replans,
+            ..self.stats
+        }
     }
 
     /// Drops the goal and releases the keys and buttons (in this tick).
@@ -616,6 +653,7 @@ impl Follower {
         let goal = self.goal.clone().expect("planning without a goal");
         let start = Pathfinder::start_block_in(version, &world_of(ctx), ctx.observation().pos);
         self.plans += 1;
+        self.stats.plans += 1;
         self.plan_ticks = 0;
         self.planning = Some(Planning::Search {
             search: Box::new(with_player(
@@ -631,6 +669,7 @@ impl Follower {
     /// This tick's share of the plan in progress: the controller once the path is ready.
     fn work<I: Io + ?Sized>(&mut self, ctx: &I) -> Result<Option<Controller>, PlanError> {
         self.plan_ticks += 1;
+        self.stats.planning_ticks += 1;
         let t0 = Instant::now();
         let left = |budget: Option<Duration>| budget.map(|b| b.saturating_sub(t0.elapsed()));
         loop {
@@ -653,7 +692,11 @@ impl Follower {
                         nodes: self.cfg.budget.nodes,
                         time: left(self.cfg.budget.time),
                     };
-                    match search.step(&world_of(ctx), budget) {
+                    let result = search.step(&world_of(ctx), budget);
+                    if result.is_some() {
+                        self.stats.expanded += search.expanded() as u64;
+                    }
+                    match result {
                         None => {
                             self.planning = Some(Planning::Search {
                                 search,
@@ -805,6 +848,8 @@ impl Follower {
         // An exhausted search knows every block reachable through the loaded terrain: if the
         // goal lies in loaded terrain too, its partial path is as close as one gets.
         self.unreachable = path.partial && exhausted && self.goal_loaded.unwrap_or(false);
+        self.stats.steps += path.steps.len() as u32;
+        self.stats.partial_paths += u32::from(path.partial);
         log::debug!(
             "pathfinder: {} steps, cost {:.0} ticks, {} nodes{}, planned in {} ticks",
             path.steps.len(),
@@ -1519,6 +1564,69 @@ pub(crate) mod tests {
         assert_eq!(d.plans, 1, "{d:?}");
     }
 
+    /// A `Goal::Block` far up in the air (the climb dominates every estimate, so they tie): the
+    /// bot walks under it, then fails with `NoPath` after one search.
+    #[test]
+    fn block_goal_in_the_air_walks_under_it() {
+        let w = flat(4);
+        let d = drive::<P18, _>(
+            &w,
+            [0.5, 64.0, 0.5],
+            follower(),
+            Goal::Block([10, 74, 0]),
+            3000,
+        );
+        assert_eq!(
+            d.status,
+            FollowStatus::Failed(FollowError::Plan(PlanError::NoPath)),
+            "{d:?}"
+        );
+        assert_eq!(d.plans, 1, "{d:?}");
+        assert_eq!(Pathfinder::start_block(d.end), [10, 64, 0], "{d:?}");
+    }
+
+    /// A goal beyond the loaded terrain: the search ends at the edge of the loaded terrain on
+    /// the way to it, without expanding all the loaded terrain (view distance 10 here, some
+    /// 110 000 nodes). A goal in loaded terrain behind a wall still searches it all.
+    #[test]
+    fn partial_plans_toward_unloaded_goals_stay_small() {
+        let mut w = flat(10);
+        let pf = Pathfinder::new(Config::default());
+        let p = pf
+            .plan(Version::V1_8, &w, [0, 64, 0], &Goal::Block([400, 64, 30]))
+            .unwrap();
+        assert!(p.partial);
+        let end = p.steps.last().unwrap().pos;
+        assert!(end[0] == 175 || end[2] == 175, "{end:?}");
+        assert!(p.expanded < 3000, "{} nodes", p.expanded);
+        let open = p.expanded;
+        // A wall across the way, open at one end: the way out goes round it.
+        w.fill_raw([20, 64, -160], [20, 65, 150], STONE18);
+        let p = pf
+            .plan(Version::V1_8, &w, [0, 64, 0], &Goal::Block([400, 64, 0]))
+            .unwrap();
+        assert!(p.partial);
+        assert!(p.steps.iter().any(|s| s.pos[0] == 20 && s.pos[2] > 150));
+        // Goal loaded but sealed off: exhausted, as before.
+        w.fill_raw([100, 64, -1], [102, 65, 1], STONE18);
+        w.set_raw(101, 64, 0, 0);
+        w.set_raw(101, 65, 0, 0);
+        let mut s = pf.search(
+            Version::V1_8,
+            [0, 64, 0],
+            Goal::Block([101, 64, 0]),
+            std::collections::HashSet::new(),
+        );
+        let r = s.step(&w, crate::Budget::UNLIMITED).unwrap();
+        assert!(r.is_err() || r.unwrap().partial);
+        assert!(s.exhausted());
+        eprintln!(
+            "edge of the loaded terrain: {open} nodes, round a wall {} nodes; all of it: {} nodes",
+            p.expanded,
+            s.expanded()
+        );
+    }
+
     /// A node budget far below what the maze needs: partial paths into dead ends must not make
     /// the bot wander (and search) forever.
     #[test]
@@ -1621,6 +1729,10 @@ pub(crate) mod tests {
         }
         // The plans made before the player first came near the changed blocks.
         assert!(closest >= 1.2 || plans_near >= 2, "no replan before reaching the change");
+        let st = f.stats();
+        assert_eq!(u64::from(st.plans), f.plans());
+        assert_eq!((st.replans, st.world_replans), (0, st.plans - 1), "{st:?}");
+        assert!(st.expanded > 0 && st.planning_ticks >= st.plans && st.steps > 0);
         (status, f.plans(), io.clicks, closest)
     }
 
