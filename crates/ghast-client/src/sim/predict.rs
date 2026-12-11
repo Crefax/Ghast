@@ -84,8 +84,12 @@ pub(crate) struct PlaceQuery<'a> {
     pub any_item: bool,
     /// The local game mode.
     pub game_mode: crate::common::GameMode,
-    /// The player's yaw (1.8.9, 1.12.2: the facing of placed blocks).
-    #[cfg_attr(not(any(feature = "v1_8", feature = "v1_12_2")), allow(dead_code))]
+    /// The player's yaw (1.8.9, 1.12.2: the facing of placed blocks; 1.16.5: the facing that
+    /// decides doors, beds, gates and trapdoors against the player's box).
+    #[cfg_attr(
+        not(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")),
+        allow(dead_code)
+    )]
     pub yaw: f32,
     /// The food level as the hands read it (-1: nothing can be eaten; 0 while invulnerable on
     /// 1.9+): 1.16.5 food block items eat when their placement fails; 1.12.2 / 1.16.5 cake.
