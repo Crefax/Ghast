@@ -82,6 +82,8 @@ LAB_PROPS="key=value ..." ./start.sh 26.1   # server.properties overrides for on
 #                              at every stop the final pose == the server's `data get entity` Pos / Dimension
 #   step_edge [--grim-compat]  bunny hops over the soul sand strip into the grass edge (force_step_position case)
 #   soak                       ends standing still and compares its final pose with the server's Pos
+#   click_probe (ghast-ext)    crafting clicks, furnace and smithing deposits (no false rejections), a
+#                              spectator click (rejected), a slab and a candle merged in place; PASS = 0 failed
 ```
 
 **26.x labs**: `26.1` is Paper 26.1.2 build 74 on `127.0.0.1:25626`, `26.2` is Paper 26.2 build 135
