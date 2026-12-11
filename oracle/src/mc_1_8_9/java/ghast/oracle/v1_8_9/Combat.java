@@ -1305,6 +1305,42 @@ final class Combat {
             out.add(attackFuzz(1, i, 60));
         }
         out.addAll(aimCases());
+        out.addAll(ageCases());
+        return out;
+    }
+
+    /** Entity data of entity {@code id}: one byte entry {@code index} = {@code value}. */
+    static Wire entityByte(int id, int index, int value) {
+        PacketByteBuf b = buf();
+        b.writeVarInt(id);
+        b.writeByte(index).writeByte(value).writeByte(0x7f);
+        return new Wire(0x1C, bytes(b));
+    }
+
+    /**
+     * An ageable mob's size follows its age a tick late (appended cases): the client's
+     * {@code PassiveEntity.tickMovement} sets the scale from {@code isBaby()} in the world tick, so the
+     * crosshair of the tick whose packets change the age byte (12) still sees the old box. A cow (or
+     * pig) 1.5 blocks ahead, the crosshair through the upper half of the adult box and above the
+     * baby's: clicks in the tick the server makes it a baby and later, then in the tick it grows up
+     * and later (a miss holds the button back for 10 ticks).
+     */
+    static List<Scenario> ageCases() {
+        List<Scenario> out = new ArrayList<>();
+        for (String kind : new String[] {"cow", "pig"}) {
+            Scenario sc = flat("age_resize_" + kind, 0.0F)
+                    .desc("a " + kind + " made a baby and grown up again: the box changes in the world tick after the packet");
+            Setup s = setupOf(sc, "attack");
+            s.setup.add(spawn(kind, 100, 0.5, 64, 2.0, 180.0F));
+            for (int i = 0; i < 34; i++) {
+                int keys = i == 3 || i == 6 || i == 18 || i == 30 ? ATTACK : 0;
+                List<Scenario.Event> ev = i == 3 ? List.of(entityByte(100, 12, -1))
+                        : i == 18 ? List.of(entityByte(100, 12, 0)) : List.of();
+                // Through the adult's upper half, above the baby (with the 0.1 pick margin).
+                sc.ticks.add(new Scenario.Tick(keys, 0.0F, kind.equals("cow") ? 15.0F : 24.0F, ev));
+            }
+            out.add(sc);
+        }
         return out;
     }
 

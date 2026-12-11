@@ -292,7 +292,9 @@ where
             // A shulker's attached block.
             || name.contains("_shulker_")
             // A bobber's hooked entity (the pull of entity status 31 reads it).
-            || name.starts_with("pull_");
+            || name.starts_with("pull_")
+            // An age change resizes the mob.
+            || name.starts_with("age_");
         let filter = filter_of::<V, S>(&mut e, state);
         let mode = game_mode(&sc["setup"]);
         if mode != GameMode::Survival {
