@@ -219,6 +219,19 @@ pub fn interpolation_target(e: &Entity) -> Option<([f64; 3], [f32; 2])> {
     (e.m.steps > 0).then_some((e.m.target, e.m.target_rot))
 }
 
+/// The look a horse-family vehicle (horses, donkeys, mules, llamas, camels) gives a passenger
+/// that boards it, `None` for other entities: `AbstractHorse.addPassenger` snaps the passenger
+/// to the vehicle's view at the frame start (`absSnapRotationTo(getViewYRot(0),
+/// getViewXRot(0))`: its `yHeadRotO` and `xRotO`, the yaw taken `% 360`, the pitch clamped to
+/// ±90 first). Vanilla runs it on every passenger list that names the passenger.
+#[must_use]
+pub fn boarding_look(vehicle: &Entity) -> Option<(f32, f32)> {
+    horse(vehicle).then(|| {
+        let (head, pitch) = view_at_frame_start(vehicle);
+        (head % 360.0, jclamp(pitch, -90.0, 90.0) % 360.0)
+    })
+}
+
 /// The type facts from ghast-data.
 #[must_use]
 pub fn entity_type(e: &Entity) -> Option<&'static EntityTypeData> {

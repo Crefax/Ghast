@@ -932,7 +932,7 @@ fn wrap_f32(a: f32) -> f32 {
 
 /// `Mth.clamp(float)`: `v < min ? min : Math.min(v, max)`.
 #[inline]
-fn jclamp(v: f32, min: f32, max: f32) -> f32 {
+pub(super) fn jclamp(v: f32, min: f32, max: f32) -> f32 {
     if v < min {
         min
     } else if v.is_nan() {
