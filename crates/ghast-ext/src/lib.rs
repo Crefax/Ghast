@@ -43,6 +43,15 @@
 //!   retry), rotation is whole mouse counts;
 //! - nothing runs between ticks, and while the server is silent the behaviour (and with it
 //!   every task) is on hold;
+//! - the aim turns at most 14° yaw / 10.5° pitch per tick
+//!   ([`ghast_client::Client::turn_rate`]): call [`Bot::look`] / [`Bot::look_at`] before
+//!   driving or acting in a new direction (they return once the server has the look; the
+//!   action helpers aim by themselves);
+//! - never block inside a task (a blocking read, `std::thread::sleep`, a long computation):
+//!   the tasks run inside the tick, so a blocked task freezes the whole session (no packets,
+//!   no keep-alive answers, no ticks). Run such work on another thread
+//!   (`std::thread::spawn`, `tokio::task::spawn_blocking`) and await its answer (a oneshot
+//!   channel): a waker from another executor resumes the task at the next tick;
 //! - no `unsafe`: the context never leaves the tick.
 //!
 //! Helpers fail with [`Error`] when the world changes under them: a teleport / setback or a

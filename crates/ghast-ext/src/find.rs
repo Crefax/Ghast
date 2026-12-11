@@ -476,9 +476,13 @@ impl Bot {
     /// first. Needs [`ghast_client::Interests::ENTITIES`] ([`crate::Ext::interests`]);
     /// empty without it.
     ///
+    /// A killed mob stays in the list until the server removes it: its body lies there for
+    /// the 20-tick death animation (longer on a lagging server), as in vanilla, with
+    /// [`EntityInfo::alive`] `false`. Filter on it when looking for something to fight.
+    ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
-    /// let zombies = bot.find_entities(|e| e.name == "zombie", 16.0).await?;
+    /// let zombies = bot.find_entities(|e| e.name == "zombie" && e.alive, 16.0).await?;
     /// # Ok(()) }
     /// ```
     pub async fn find_entities<F>(&self, pred: F, radius: f64) -> Result<Vec<EntityInfo>, Error>
@@ -514,11 +518,13 @@ impl Bot {
     }
 
     /// The nearest tracked entity within `radius` matching `pred` (see
-    /// [`Bot::find_entities`]).
+    /// [`Bot::find_entities`]; dying bodies included unless `pred` checks
+    /// [`EntityInfo::alive`]).
     ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
     /// let player = bot.nearest_entity(|e| e.name == "player", 32.0).await?;
+    /// let target = bot.nearest_entity(|e| e.name == "zombie" && e.alive, 4.0).await?;
     /// # Ok(()) }
     /// ```
     pub async fn nearest_entity<F>(&self, pred: F, radius: f64) -> Result<Option<EntityInfo>, Error>

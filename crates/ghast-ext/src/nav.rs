@@ -63,7 +63,9 @@ impl Bot {
     /// Walks in a straight line until within `range` blocks (horizontally) of `goal`:
     /// turns toward it (whole mouse counts), holds forward (sprinting while more than 3
     /// blocks away), and jumps when blocked. No path planning: for open ground. Fails with
-    /// [`Error::Stuck`] after 3 s without progress, or when teleported / dead.
+    /// [`Error::Stuck`] after 3 s without progress, or when teleported / dead. The aim turns
+    /// at most 14° a tick: a goal behind the bot is walked toward in an arc (call
+    /// [`Bot::look_at`] first for a straight start).
     ///
     /// ```no_run
     /// use ghast_client::Vec3;
