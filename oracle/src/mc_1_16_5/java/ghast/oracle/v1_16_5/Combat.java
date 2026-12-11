@@ -1596,7 +1596,36 @@ final class Combat {
                 "sneaking through a respawn: the crouching pose comes with the entity data"));
         out.add(respawnCase("respawn_reset_sneak_released", false, false, FORWARD | SNEAK, FORWARD,
                 "sneaking before a respawn, released in its tick"));
+        // The new player's hunger is the default 20 until the server's health update.
+        Scenario hungry = respawnCase("respawn_reset_hungry_sprinting", false, false, sprint, sprint,
+                "too hungry to sprint before a respawn: the new player's food is 20 until the server's update");
+        Setup hs = of(hungry);
+        hs.setup.add(health(20.0F, 6, 0.0F));
+        hungry.ticks.set(12, new Scenario.Tick(sprint, 0.0F, 10.0F, List.of(health(20.0F, 6, 0.0F))));
+        out.add(hungry);
+        out.add(respawnGlideCase());
         return out;
+    }
+
+    /**
+     * Gliding through a respawn: the fall-flying bit comes with the entity data, and only the server's
+     * next flags byte clears it (the client never does), so the new player glides on, on the ground too.
+     */
+    private static Scenario respawnGlideCase() {
+        Scenario sc = new Scenario("respawn_reset_gliding").spawn(0.5, 80, 0.5, 0.0F, 20.0F)
+                .desc("gliding through a respawn: the fall-flying flag stays until the server's flags byte");
+        sc.fill(-24, 63, -24, 24, 63, 24, 1, 0);
+        Setup s = setupOf(sc, "attack");
+        hold(s, null, null);
+        s.setup.add(slot(6, stack("elytra", 1)));
+        s.setup.add(selfByte(0, 0x80));
+        for (int i = 0; i < 40; i++) {
+            List<Scenario.Event> ev = i == 8
+                    ? List.of(new Respawn(false), new Lazy(run -> position(run, 0.5, 70.0, -6.5, 0.0F, 0.0F)))
+                    : i == 34 ? List.of(selfByte(0, 0)) : List.of();
+            sc.ticks.add(new Scenario.Tick(FORWARD, 0.0F, 20.0F, ev));
+        }
+        return sc;
     }
 
     private static Scenario respawnCase(String name, boolean keep, boolean speed, int before, int after, String desc) {

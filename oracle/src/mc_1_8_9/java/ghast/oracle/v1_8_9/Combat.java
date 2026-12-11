@@ -116,6 +116,13 @@ final class Combat {
      */
     record Clicks(int n) implements Scenario.VersionEvent {}
 
+    /**
+     * The server's respawn packet into the player's own dimension ({@code PlayerRespawnS2CPacket}): the
+     * real {@code onPlayerRespawn} / {@code MinecraftClient.setDimensionAndSpawn} make the new client
+     * player, which the run then ticks. Recorded as its wire packet.
+     */
+    record Respawn(Wire wire) implements Scenario.VersionEvent {}
+
     static Setup of(Scenario sc) {
         return sc.versionSetup instanceof Setup s ? s : null;
     }
@@ -197,6 +204,15 @@ final class Combat {
             pendingClicks = k.n();
             return true;
         }
+        if (e instanceof Respawn r) {
+            handle(run, r.wire());
+            run.player = client().player;
+            // As the run's own player at the join: a seeded random, and the head yaw a new entity
+            // draws at random set to its yaw (the crosshair reads it).
+            Reflect.set(Entity.class, run.player, "random", new java.util.Random(0L));
+            run.player.headYaw = run.player.yaw;
+            return true;
+        }
         if (e instanceof Live.Pending p) {
             p.resolve(run);
             handle(run, p.wire);
@@ -231,6 +247,41 @@ final class Combat {
                 run.player.startRiding(v);
                 return;
             }
+        }
+        if (w.id() == 0x08) {
+            // ClientPlayNetworkHandler.onPlayerPositionLook, whose answer goes to the connection
+            // itself (cut off here): the same steps, the answer captured. The join's position set
+            // positionLookSetup already (a same-dimension respawn keeps it).
+            PacketByteBuf b = new PacketByteBuf(Unpooled.wrappedBuffer(w.body()));
+            double x = b.readDouble(), y = b.readDouble(), z = b.readDouble();
+            float yaw = b.readFloat(), pitch = b.readFloat();
+            int f = b.readUnsignedByte();
+            PlayerEntity pl = run.player;
+            if ((f & 1) != 0) {
+                x += pl.x;
+            } else {
+                pl.velocityX = 0.0;
+            }
+            if ((f & 2) != 0) {
+                y += pl.y;
+            } else {
+                pl.velocityY = 0.0;
+            }
+            if ((f & 4) != 0) {
+                z += pl.z;
+            } else {
+                pl.velocityZ = 0.0;
+            }
+            if ((f & 16) != 0) {
+                pitch += pl.pitch;
+            }
+            if ((f & 8) != 0) {
+                yaw += pl.yaw;
+            }
+            pl.updatePositionAndAngles(x, y, z, yaw, pitch);
+            run.net.sent.add(new net.minecraft.network.packet.c2s.play.PlayerMoveC2SPacket.Both(
+                    pl.x, pl.getBoundingBox().minY, pl.z, pl.yaw, pl.pitch, false));
+            return;
         }
         Packet<ClientPlayPacketListener> p;
         try {
@@ -410,6 +461,8 @@ final class Combat {
             j.field("type", "wire").field("id", p.wire.id()).field("hex", hex(p.wire.body()));
         } else if (e instanceof HealthEcho h) {
             j.field("type", "wire").field("id", h.wire.id()).field("hex", hex(h.wire.body()));
+        } else if (e instanceof Respawn r) {
+            j.field("type", "wire").field("id", r.wire().id()).field("hex", hex(r.wire().body()));
         } else if (e instanceof Clicks k) {
             j.field("type", "clicks").field("n", k.n());
         } else if (e instanceof Hotbar h) {
@@ -1306,7 +1359,92 @@ final class Combat {
         }
         out.addAll(aimCases());
         out.addAll(ageCases());
+        out.addAll(respawnCases());
         return out;
+    }
+
+    /**
+     * A respawn of the living player into its own dimension (appended cases), followed by the server's
+     * position in the same tick. {@code setDimensionAndSpawn} gives the new player all of the old
+     * player's entity data ({@code writeUpdatedEntries}: the flags byte with the sprint bit) but nothing
+     * else: its last sent sneak / sprint states start false, its attributes and food level are the
+     * defaults (no sprint modifier, food 20 until the server's health update). Keys: {@code before} for
+     * 8 ticks, then {@code after}, a pause of 3 ticks at tick 16, then {@code after} again.
+     */
+    static List<Scenario> respawnCases() {
+        List<Scenario> out = new ArrayList<>();
+        int sprint = FORWARD | SPRINT;
+        out.add(respawnCase("respawn_sprinting", false, 20, sprint, sprint,
+                "sprinting through a respawn: the sprint flag stays without its modifier and is sent again"));
+        out.add(respawnCase("respawn_sprint_then_walk", false, 20, sprint, FORWARD,
+                "sprinting before a respawn, walking after it: the flag alone keeps the sprint"));
+        out.add(respawnCase("respawn_speed_sprinting", true, 20, sprint, sprint,
+                "sprinting with a server speed attribute: the new player starts from the default attribute"));
+        out.add(respawnCase("respawn_hungry_sprinting", false, 6, sprint, sprint,
+                "too hungry to sprint before a respawn: the new player's food is 20 until the server's update"));
+        out.add(respawnCase("respawn_sneaking", false, 20, FORWARD | SNEAK, FORWARD | SNEAK,
+                "sneaking through a respawn: the sneak state is sent again"));
+        out.add(respawnCase("respawn_sneak_released", false, 20, FORWARD | SNEAK, FORWARD,
+                "sneaking before a respawn, released in its tick"));
+        return out;
+    }
+
+    private static Scenario respawnCase(String name, boolean speed, int food, int before, int after, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        Setup s = setupOf(sc, "attack");
+        if (speed) {
+            s.setup.add(movementSpeed(0.13, 0.4));
+        }
+        if (food != 20) {
+            s.setup.add(health(20.0F, food, 0.0F));
+        }
+        for (int i = 0; i < 26; i++) {
+            int keys = i < 8 ? before : i >= 16 && i < 19 ? 0 : after;
+            List<Scenario.Event> ev = i == 8 ? List.of(new Respawn(respawn()), position(0.5, 64.0, -6.5, 0.0F, 0.0F))
+                    // The server's health update a few ticks after the respawn.
+                    : i == 12 && food != 20 ? List.of(health(20.0F, food, 0.0F))
+                    : List.of();
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, 10.0F, ev));
+        }
+        return sc;
+    }
+
+    /** The server's respawn packet into the overworld, survival, as the join set it up. */
+    static Wire respawn() {
+        PacketByteBuf b = buf();
+        b.writeInt(0);
+        b.writeByte(2);
+        b.writeByte(0);
+        b.writeString("flat");
+        return new Wire(0x07, bytes(b));
+    }
+
+    /** The server's absolute position for us (no relative flags). */
+    static Wire position(double x, double y, double z, float yaw, float pitch) {
+        PacketByteBuf b = buf();
+        b.writeDouble(x);
+        b.writeDouble(y);
+        b.writeDouble(z);
+        b.writeFloat(yaw);
+        b.writeFloat(pitch);
+        b.writeByte(0);
+        return new Wire(0x08, bytes(b));
+    }
+
+    /** The server's movement speed attribute for us: a base and one multiplying modifier (a potion's). */
+    static Wire movementSpeed(double base, double multiply) {
+        PacketByteBuf b = buf();
+        b.writeVarInt(ME);
+        b.writeInt(1);
+        b.writeString("generic.movementSpeed");
+        b.writeDouble(base);
+        b.writeVarInt(1);
+        UUID id = UUID.fromString("91aeaa56-376b-4498-935b-2f7f68070635");
+        b.writeLong(id.getMostSignificantBits());
+        b.writeLong(id.getLeastSignificantBits());
+        b.writeDouble(multiply);
+        b.writeByte(2);
+        return new Wire(0x20, bytes(b));
     }
 
     /** Entity data of entity {@code id}: one byte entry {@code index} = {@code value}. */
