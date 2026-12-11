@@ -30,6 +30,18 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - 26.x pistons: a huge mushroom block moved next to one of its kind above or below it now hides
   that face (`up` / `down`); the client model changed the `east` side instead. Oracle case
   `shape_update_mushroom`.
+- 1.16.5 respawn: the new client player keeps the old one's sprint flag, pose and sent sneak /
+  sprint states (`onPlayerRespawn` copies the entity data), and with `copyMetadata` its speed
+  attribute, modifiers included. A respawn while sprinting or sneaking no longer sends a second
+  `start_sprinting` / `start_sneaking`. Oracle: 7 `respawn_*` cases in `attacks.jsonl.gz`.
+- 1.8 entity tracker: a dismount puts only riders that are not living (end crystals, boats,
+  minecarts) on top of the vehicle, at its current height; living riders stay where they are,
+  as on the vanilla client. Before, no rider was ever moved. Oracle: 20 new 1.8.9 `interp` cases.
+- 1.8 entity tracker: with the client view on, an ageable mob takes its baby or adult size in
+  the client tick after its age changes (`PassiveEntity.tickMovement`), so the crosshair of that
+  tick still sees the old box. Oracle cases `age_resize_cow`, `age_resize_pig`.
+- 1.16.5 entity tracker: a walking strider's passengers bob with its walk (the limb animation
+  in `getMountedHeightOffset`). Oracle: 15 new 1.16.5 `interp` cases with striders.
 
 ## 0.6.1 — 2026-12-11
 
