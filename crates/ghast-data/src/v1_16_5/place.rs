@@ -398,6 +398,46 @@ fn on_use(s: BlockState, c: &Click, extra: Extra, at: &dyn Fn([i32; 3]) -> u16) 
             result: Some(Use::Success),
             ..Outcome::default()
         },
+        // wooden trapdoors and fence gates toggle on the client too (a gate opening away from
+        // the player turns to face its way)
+        n if n.ends_with("_trapdoor") && n != "iron_trapdoor" => {
+            let open = with_open(s, false)?;
+            let to = if open == s { with_open(s, true)? } else { open };
+            Outcome {
+                result: Some(Use::Success),
+                placed: set(to),
+                count_after: keep,
+            }
+        }
+        n if n.ends_with("_fence_gate") => {
+            let closed = with_open(s, false)?;
+            let to = if closed != s {
+                Some(closed)
+            } else {
+                extra.yaw.and_then(|yaw| {
+                    let d = player_facing(yaw);
+                    let toward = super::Property::from_name("facing")?;
+                    let s = if s.get(toward) == Some(facing_name(d ^ 1)) {
+                        s.with(toward, facing_name(d))?
+                    } else {
+                        s
+                    };
+                    with_open(s, true)
+                })
+            };
+            Outcome {
+                result: Some(Use::Success),
+                placed: to.and_then(set),
+                count_after: keep,
+            }
+        }
+        // wooden doors toggle; the other half copies the clicked one's facing, open, hinge and
+        // power through its neighbour update
+        n if n.ends_with("_door") && n != "iron_door" => Outcome {
+            result: Some(Use::Success),
+            placed: door_toggle(s, c.pos, at),
+            count_after: keep,
+        },
         // redstone wire toggles its dot only for a player who may modify the world
         "redstone_wire" if c.mode == Mode::Adventure => known(Use::Pass, Vec::new(), keep),
         _ => {
@@ -408,6 +448,50 @@ fn on_use(s: BlockState, c: &Click, extra: Extra, at: &dyn Fn([i32; 3]) -> u16) 
             });
         }
     })
+}
+
+/// `s` with `open` set to `open`.
+fn with_open(s: BlockState, open: bool) -> Option<BlockState> {
+    s.with(
+        super::Property::from_name("open")?,
+        if open { "true" } else { "false" },
+    )
+}
+
+/// The blocks a wooden door's toggle sets on the client (`DoorBlock.onUse`, then the other
+/// half's `getStateForNeighborUpdate`), when every other neighbour of both halves is [`inert`].
+fn door_toggle(
+    s: BlockState,
+    pos: [i32; 3],
+    at: &dyn Fn([i32; 3]) -> u16,
+) -> Option<Vec<([i32; 3], u16)>> {
+    let state = |p: [i32; 3]| BlockState::from_id(at(p));
+    let prop = |s: BlockState, p: &str| super::Property::from_name(p).and_then(|p| s.get(p));
+    let open = prop(s, "open")? == "true";
+    let to = with_open(s, !open)?;
+    let lower = prop(s, "half")? == "lower";
+    let other_pos = offset(pos, if lower { 1 } else { 0 });
+    let other = state(other_pos)?;
+    let pair = other.block() == s.block() && prop(other, "half") != prop(s, "half");
+    let quiet_around = |p: [i32; 3], skip: Option<[i32; 3]>| {
+        (0..6).all(|d| {
+            let q = offset(p, d);
+            Some(q) == skip || state(q).is_some_and(inert)
+        })
+    };
+    if !pair {
+        // the block on the other side gets the update: only an inert one ignores it
+        return quiet_around(pos, None).then(|| vec![(pos, to.id())]);
+    }
+    if !quiet_around(pos, Some(other_pos)) || !quiet_around(other_pos, Some(pos)) {
+        return None;
+    }
+    let mut o = other;
+    for p in ["facing", "open", "hinge", "powered"] {
+        let k = super::Property::from_name(p)?;
+        o = o.with(k, to.get(k)?)?;
+    }
+    Some(vec![(pos, to.id()), (other_pos, o.id())])
 }
 
 /// `canReplace(state, context)` of the block `t` beside a clicked block for a stack of block item
