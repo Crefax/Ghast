@@ -69,7 +69,8 @@ look and the movement keys at a time.
   `Block` names raw states), `find_entities`, `nearest_entity`, `entity`, `player`.
 - Chat and events: `chat`, `command`, `wait_for_chat`, `wait_for`, `events` (`Event`
   stream, with `Event::Hud`, `Event::TabComplete` and `Event::PickedUp`: an item, orb or
-  arrow picked up by us or another player, with `Interests::ENTITY_EVENTS`), `respawn`, `disconnect`;
+  arrow picked up by us or another player, with `Interests::ENTITY_EVENTS`; `Event::Raw`: the
+  packets of `Ext::raw_packet_ids`, undecoded), `respawn`, `disconnect`;
   `tab_complete` (sends a completion request and waits for its answer), `hud` (what the HUD
   shows, with `Interests::HUD`).
 - Screens: `sign_editor`, `wait_sign_editor` (after placing a sign), `write_sign` /

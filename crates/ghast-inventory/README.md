@@ -317,6 +317,13 @@ functions fix the version to 26.1.
   (`set_registries_modern`). A component ghast cannot hash (an unsent registry, an inline holder
   other than a sound event, a block predicate with an `nbt` test) gets a hash the server
   corrects.
+- Outcome: a click is `Accepted` after `set_click_settle_ticks` (default 4) ticks unless a
+  server update contradicts its prediction first (`Rejected`): another cursor stack, or a slot
+  the click changed (or the clicked slot) holding another item or more of it. The menu's own
+  updates are not rejections: result slots, a furnace's fuel and output, brewing bottles,
+  hopper slots, and fewer of a predicted stack (consumed). A full `container_set_content`
+  (sent after a stale state id; the click is applied anyway) is judged slot by slot.
+  Unpredicted clicks are never rejected.
 - Prediction: vanilla 26.1's own click handling (`src/sim26/`: `AbstractContainerMenu.doClick`
   with every click mode, each menu's slot rules and quick move, the client-side result updates)
   for window 0, all 25 menus a server opens with `open_screen` and the mount screens of
