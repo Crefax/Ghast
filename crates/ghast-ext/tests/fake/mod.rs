@@ -538,6 +538,14 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                     w[27..63].copy_from_slice(&inv[9..45]);
                     c.queue(&P::items(1, &w));
                 } else if let Some((item, _)) = inv[36 + held as usize]
+                    && item.ends_with("_slab")
+                    && blocks.get(&[pos.x, pos.y, pos.z]) == Some(&item)
+                {
+                    // a slab clicked with its own kind merges in place (a double slab; a
+                    // stand-in block here)
+                    blocks.insert([pos.x, pos.y, pos.z], "stone");
+                    c.queue(&P::block_change(pos, P::state("stone")));
+                } else if let Some((item, _)) = inv[36 + held as usize]
                     && block_item(item)
                 {
                     let t = offset(pos, face);

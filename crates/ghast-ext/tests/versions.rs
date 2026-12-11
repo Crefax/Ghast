@@ -163,6 +163,34 @@ async fn place_and_equip<P: Proto>() {
     assert!(log.bad_sequences.is_empty(), "{:?}", log.bad_sequences);
 }
 
+/// A slab placed on a slab of its kind merges into the clicked block (the target above stays
+/// air): `place` reports it as placed.
+async fn place_merging_in_place<P: Proto>() {
+    use ghast_client::GameVersion::{V1_8_9, V1_12_2};
+    let slab = if matches!(P::GAME, V1_8_9 | V1_12_2) {
+        "wooden_slab"
+    } else {
+        "oak_slab"
+    };
+    let mut ext = Ext::new(move |bot| async move {
+        bot.equip(slab).await?;
+        bot.place(BlockPos::new(9, 64, 10), Face::Up).await?;
+        let b = bot.block_at(BlockPos::new(9, 64, 10)).await?.unwrap();
+        assert_eq!(b.name(), "stone");
+        assert!(
+            bot.block_at(BlockPos::new(9, 65, 10))
+                .await?
+                .unwrap()
+                .is_air()
+        );
+        Ok(())
+    });
+    let setup = Setup::flat().block([9, 64, 10], slab).item(38, slab, 64);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.places, vec![(BlockPos::new(9, 64, 10), 1)]);
+}
+
 async fn inventory_swap_and_toss<P: Proto>() {
     let mut ext = Ext::new(|bot| async move {
         assert_eq!(bot.count("bread").await?, 5);
@@ -1342,6 +1370,10 @@ macro_rules! version {
             #[tokio::test]
             async fn place_and_equip() {
                 super::place_and_equip::<P>().await;
+            }
+            #[tokio::test]
+            async fn place_merging_in_place() {
+                super::place_merging_in_place::<P>().await;
             }
             #[tokio::test]
             async fn inventory_swap_and_toss() {

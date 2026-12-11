@@ -227,7 +227,10 @@ impl Bot {
 
     /// Places the held block against `against`'s `face` (the new block goes to
     /// `face.offset(against)`): turns until the server has the crosshair on that face, sends
-    /// the right click at the crosshair's hit point, and waits until the block appears.
+    /// the right click at the crosshair's hit point, and waits until the block appears. A
+    /// block that takes more of itself in place (a slab on a slab of its kind, candles, sea
+    /// pickles, snow layers, turtle eggs) may merge into `against` instead, as in vanilla: a
+    /// change there counts as placed too (and an occupied target is no error then).
     ///
     /// Fails with [`Error::NoSupport`] (air), [`Error::Occupied`] (the target is not air /
     /// liquid, or the player stands in it), [`Error::WouldActivate`] (a chest, door, ... :
@@ -244,8 +247,8 @@ impl Bot {
     pub async fn place(&self, against: BlockPos, face: Face) -> Result<(), Error> {
         let mark = self.mark();
         let target = face.offset(against);
-        let before = self
-            .with(move |ctx| -> Result<Option<u32>, Error> {
+        let (before, before_against) = self
+            .with(move |ctx| -> Result<(Option<u32>, Option<u32>), Error> {
                 let w = ctx.world();
                 let s = w
                     .block_query(against.x, against.y, against.z)
@@ -256,16 +259,26 @@ impl Bot {
                 if s.activates && !ctx.pose().sneaking {
                     return Err(Error::WouldActivate(against));
                 }
+                let Some(held) = ctx.inventory().held() else {
+                    return Err(Error::NothingHeld);
+                };
+                let raw_against = w.raw_block(against.x, against.y, against.z);
+                // A block that takes more of itself in place (a slab on a slab, candles, sea
+                // pickles, snow layers, turtle eggs): the click may change `against` instead.
+                let item = crate::items::item_name(ctx.version(), held.id());
+                let merges = raw_against.is_some_and(|r| {
+                    !item.is_empty() && crate::Block::new(ctx.version(), r).name() == item
+                });
                 let t = w
                     .block_query(target.x, target.y, target.z)
                     .ok_or(Error::NotLoaded(target))?;
                 let raw = w.raw_block(target.x, target.y, target.z);
                 let liquid = raw.is_some_and(|r| crate::Block::new(ctx.version(), r).is_liquid());
                 if !t.air && !liquid {
+                    if merges {
+                        return Ok((raw, raw_against));
+                    }
                     return Err(Error::Occupied(target));
-                }
-                if ctx.inventory().held().is_none() {
-                    return Err(Error::NothingHeld);
                 }
                 // The player's box (0.6 x 1.8) must not overlap the new block.
                 let p = ctx.pose().pos;
@@ -280,22 +293,30 @@ impl Bot {
                     && p.y < ty + 1.0
                     && p.z + 0.3 > tz
                     && p.z - 0.3 < tz + 1.0
+                    && !merges
                 {
                     return Err(Error::Occupied(target));
                 }
-                Ok(raw)
+                Ok((raw, raw_against))
             })
             .await??;
         let hit = self.look_at_block(against, Some(face)).await?;
         self.right_click(against, face, hit, mark).await?;
-        // Wait for the server's block change.
+        // Wait for the server's block change (in the target, or in `against` when the
+        // placement merged into it).
         for _ in 0..20 {
             self.next_tick().await;
             self.check(mark)?;
             let now = self
-                .with(move |ctx| ctx.world().raw_block(target.x, target.y, target.z))
+                .with(move |ctx| {
+                    let w = ctx.world();
+                    (
+                        w.raw_block(target.x, target.y, target.z),
+                        w.raw_block(against.x, against.y, against.z),
+                    )
+                })
                 .await?;
-            if now != before {
+            if now.0 != before || now.1 != before_against {
                 return Ok(());
             }
         }
