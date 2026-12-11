@@ -62,6 +62,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   entity tracking the 26.x client collects them only while the counter runs. Oracle: 9 cases and
   10 fuzz cases with entities appended to `riptide.jsonl.gz` (26.1 – 26.4, 0 differences, also
   through the engine).
+- 1.12.2 and 1.16.5: a shulker box the server replaces while its lid moves loses its lid even
+  when it is put back before the next tick, as on 26.x (new `Pistons::drop_replaced_lids` in
+  `ghast_physics::v1_12` / `v1_16_5`, run after block updates only while something moves). Oracle
+  cases `shulker_box_replaced_restored`, `shulker_box_open_replaced_restored`.
 
 ## 0.6.1 — 2026-12-11
 

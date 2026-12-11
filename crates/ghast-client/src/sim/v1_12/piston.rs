@@ -3,6 +3,22 @@
 use super::*;
 
 impl Sim12 {
+    /// After a block-update packet: the moving blocks and the shulker box lids whose block the
+    /// server replaced lose their block entities (a box put back is a new, closed one).
+    #[inline]
+    pub(super) fn prune_block_entities(&mut self) {
+        if !self.pistons.is_empty() {
+            self.prune_block_entities_slow();
+        }
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn prune_block_entities_slow(&mut self) {
+        self.prune_pistons();
+        self.pistons.drop_replaced_lids(&self.world);
+    }
+
     /// `block_action`: a piston's extend / retract runs the client's piston (the 1.12 client
     /// lets the block at the position handle it).
     pub(super) fn block_action(&mut self, raw: &RawPacket) -> Result<(), SimError> {

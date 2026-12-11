@@ -381,6 +381,26 @@ final class ShulkerBoxes {
             viewers(walls, 22, new int[] {x, 66, 0}, null, 0);
         }
         l.add(walls);
+        // Appended: an opening box replaced with stone and put back by the server in one tick (a
+        // new, closed block entity), and an open one replaced with air and put back in one tick.
+        {
+            int[] at = {0, 64, 0};
+            Scenario sc = base("shulker_box_replaced_restored").block(0, 64, 0, box(null, EAST), 0)
+                    .desc("an opening box is replaced with stone and put back in one tick (a new, closed block entity)")
+                    .spawn(1.6, 64, 0.5, 0, 0).run(3, 0).run(30, FORWARD, 90, 0);
+            viewers(sc, 3, at, null, 1);
+            change(sc, 7, at, States.id("stone"));
+            change(sc, 7, at, box(null, EAST));
+            l.add(sc);
+            sc = base("shulker_box_open_replaced_restored").block(0, 64, 0, box(null, EAST), 0)
+                    .desc("an open box is replaced with air and put back in one tick, then opens again")
+                    .spawn(1.6, 64, 0.5, 0, 0).run(3, 0).run(35, FORWARD, 90, 0);
+            viewers(sc, 3, at, null, 1);
+            change(sc, 16, at, States.id("air"));
+            change(sc, 16, at, box(null, EAST));
+            viewers(sc, 22, at, null, 1);
+            l.add(sc);
+        }
         return l;
     }
 }

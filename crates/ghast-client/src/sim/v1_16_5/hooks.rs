@@ -298,7 +298,7 @@ impl Sim for Sim16 {
                 let p: cb::BlockChange = raw.decode_as()?;
                 self.updates.push(p.location, p.r#type as u32);
                 w.apply_block_change(&p);
-                self.prune_pistons();
+                self.prune_block_entities();
             }
             cb::id::BLOCK_ACTION => return self.block_action(raw),
             cb::id::MULTI_BLOCK_CHANGE => {
@@ -315,11 +315,11 @@ impl Sim for Sim16 {
                     self.updates.push(pos, ((r as u64) >> 12) as u32);
                 }
                 w.apply_multi_block_change(&p);
-                self.prune_pistons();
+                self.prune_block_entities();
             }
             cb::id::EXPLOSION => {
                 w.apply_explosion(&raw.decode_as()?);
-                self.prune_pistons();
+                self.prune_block_entities();
             }
             cb::id::ACKNOWLEDGE_PLAYER_DIGGING => {
                 self.action_answer(&raw.decode_as()?);

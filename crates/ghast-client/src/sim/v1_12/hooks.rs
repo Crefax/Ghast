@@ -254,7 +254,7 @@ impl Sim for Sim12 {
                 let p: cb::BlockChange = raw.decode_as()?;
                 self.updates.push(p.location, p.r#type as u32);
                 w.apply_block_change(&p);
-                self.prune_pistons();
+                self.prune_block_entities();
             }
             cb::id::BLOCK_ACTION => return self.block_action(raw),
             cb::id::MULTI_BLOCK_CHANGE => {
@@ -266,11 +266,11 @@ impl Sim for Sim12 {
                         .push(BlockPos::new(x, i32::from(r.y), z), r.block_id as u32);
                 }
                 w.apply_multi_block_change(&p);
-                self.prune_pistons();
+                self.prune_block_entities();
             }
             cb::id::EXPLOSION => {
                 w.apply_explosion(&raw.decode_as()?);
-                self.prune_pistons();
+                self.prune_block_entities();
             }
             cb::id::WORLD_BORDER => {
                 w.apply_world_border(&raw.decode_as()?);

@@ -505,6 +505,21 @@ impl Pistons {
         self.sync();
     }
 
+    /// Server block updates (applied to `world`) replaced shulker boxes whose lid is not at rest:
+    /// their block entities are gone, so a box put back later is a new, closed one. Call it after
+    /// each block-update packet while [`Pistons::is_empty`] is `false` (the old states are not
+    /// needed: a lid remembers its box).
+    #[cold]
+    #[inline(never)]
+    pub fn drop_replaced_lids<W: BlockView<State = BlockState>>(&mut self, world: &W) {
+        if self.lids.is_empty() {
+            return;
+        }
+        self.lids
+            .retain(|l| world.block(l.pos[0], l.pos[1], l.pos[2]).block() == l.block);
+        self.sync();
+    }
+
     /// The moving blocks and lids inside chunk column `(cx, cz)` are gone.
     pub fn chunk_replaced(&mut self, cx: i32, cz: i32) {
         self.blocks
