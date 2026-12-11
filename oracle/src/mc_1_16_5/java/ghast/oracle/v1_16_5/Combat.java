@@ -132,6 +132,21 @@ final class Combat {
         }
     }
 
+    /**
+     * The server's respawn packet into the player's own world ({@code PlayerRespawnS2CPacket},
+     * survival), with or without {@code keepPlayerAttributes} (what a dimension change sends): the
+     * real {@code onPlayerRespawn} makes the new client player, which the run then ticks. Recorded as
+     * its wire packet.
+     */
+    static final class Respawn implements Scenario.VersionEvent {
+        final boolean keep;
+        Wire wire;
+
+        Respawn(boolean keep) {
+            this.keep = keep;
+        }
+    }
+
     static Setup of(Scenario sc) {
         return sc.versionSetup instanceof Setup s ? s : null;
     }
@@ -255,6 +270,23 @@ final class Combat {
             Entity v = run.world.getEntityById(r.vehicle());
             v.removeAllPassengers();
             run.player.startRiding(v, true);
+            return true;
+        }
+        if (e instanceof Respawn r) {
+            if (r.wire == null) {
+                r.wire = wire(new net.minecraft.network.packet.s2c.play.PlayerRespawnS2CPacket(run.world.getDimension(),
+                        run.world.getRegistryKey(), 0L, net.minecraft.world.GameMode.SURVIVAL,
+                        net.minecraft.world.GameMode.NOT_SET, false, false, r.keep));
+            }
+            handle(r.wire);
+            // The respawn clears positionLookSetup; the next position packet would then only close
+            // the terrain screen (no screens here, no sound system): kept set, as at the join.
+            Reflect.set(net.minecraft.client.network.ClientPlayNetworkHandler.class, Harness.net, "positionLookSetup", true);
+            run.player = client().player;
+            // As the run's own player at the join: a seeded random, and the head yaw a new
+            // entity draws at random set to its yaw (the pick of a passenger reads it).
+            Reflect.set(Entity.class, run.player, "random", new java.util.Random(0L));
+            run.player.headYaw = run.player.yaw;
             return true;
         }
         return false;
@@ -399,6 +431,8 @@ final class Combat {
             j.field("type", "wire").field("id", w.id()).field("hex", hex(w.body()));
         } else if (e instanceof Lazy l) {
             j.field("type", "wire").field("id", l.wire.id()).field("hex", hex(l.wire.body()));
+        } else if (e instanceof Respawn r) {
+            j.field("type", "wire").field("id", r.wire.id()).field("hex", hex(r.wire.body()));
         } else if (e instanceof Ride r) {
             Wire w = r.wire();
             j.field("type", "wire").field("id", w.id()).field("hex", hex(w.body()));
@@ -724,6 +758,33 @@ final class Combat {
             b.writeByte(m.getOperation().getId());
         }
         return wire(new net.minecraft.network.packet.s2c.play.EntityAttributesS2CPacket(), b);
+    }
+
+    /** The server's movement speed attribute for us: a base and one multiplying modifier (a potion's). */
+    static Wire movementSpeed(double base, double multiply) {
+        PacketByteBuf b = Harness.buf();
+        b.writeVarInt(ME);
+        b.writeInt(1);
+        b.writeIdentifier(Registry.ATTRIBUTE.getId(EntityAttributes.GENERIC_MOVEMENT_SPEED));
+        b.writeDouble(base);
+        b.writeVarInt(1);
+        b.writeUuid(UUID.fromString("91aeaa56-376b-4498-935b-2f7f68070635"));
+        b.writeDouble(multiply);
+        b.writeByte(EntityAttributeModifier.Operation.MULTIPLY_TOTAL.getId());
+        return wire(new net.minecraft.network.packet.s2c.play.EntityAttributesS2CPacket(), b);
+    }
+
+    /** The server's absolute position for us ({@code PlayerPositionLookS2CPacket}, no relative flags). */
+    static Wire position(Harness.Run run, double x, double y, double z, float yaw, float pitch) {
+        PacketByteBuf b = Harness.buf();
+        b.writeDouble(x);
+        b.writeDouble(y);
+        b.writeDouble(z);
+        b.writeFloat(yaw);
+        b.writeFloat(pitch);
+        b.writeByte(0);
+        b.writeVarInt(run.teleportId++);
+        return wire(new net.minecraft.network.packet.s2c.play.PlayerPositionLookS2CPacket(), b);
     }
 
     /** A stack by item name, with enchantments as (name, level) pairs. */
@@ -1504,7 +1565,55 @@ final class Combat {
         out.addAll(aimCases());
         out.addAll(digStopCases());
         out.add(rideTurnCase());
+        out.addAll(respawnCases());
         return out;
+    }
+
+    /**
+     * A respawn of the living player into its own world (appended cases), with and without
+     * {@code keepPlayerAttributes}, followed by the server's position in the same tick.
+     * {@code onPlayerRespawn} gives the new player all of the old player's entity data (the flags:
+     * sprinting, sneaking; the pose) and the old sneak / sprint states as already sent; with the keep
+     * flag {@code AttributeContainer.setFrom} also copies the attributes, modifiers included (the
+     * client's own sprint modifier, the server's base and modifiers). Without it the new player
+     * starts from the default attributes. Keys: {@code before} for 8 ticks, then {@code after}, a
+     * pause of 3 ticks at tick 16, then {@code after} again.
+     */
+    static List<Scenario> respawnCases() {
+        List<Scenario> out = new ArrayList<>();
+        int sprint = FORWARD | SPRINT;
+        out.add(respawnCase("respawn_keep_sprinting", true, false, sprint, sprint,
+                "sprinting through a respawn that keeps the attributes: the sprint modifier comes along"));
+        out.add(respawnCase("respawn_reset_sprinting", false, false, sprint, sprint,
+                "sprinting through a respawn that drops the attributes: the sprint flag stays, its modifier does not"));
+        out.add(respawnCase("respawn_keep_speed_walk", true, true, FORWARD, FORWARD,
+                "walking with a server speed base and modifier, kept by the respawn"));
+        out.add(respawnCase("respawn_reset_speed_walk", false, true, FORWARD, FORWARD,
+                "walking with a server speed base and modifier, dropped by the respawn"));
+        out.add(respawnCase("respawn_keep_speed_sprint", true, true, sprint, FORWARD,
+                "sprinting with a server speed attribute, then walking after a respawn that keeps it"));
+        out.add(respawnCase("respawn_reset_sneaking", false, false, FORWARD | SNEAK, FORWARD | SNEAK,
+                "sneaking through a respawn: the crouching pose comes with the entity data"));
+        out.add(respawnCase("respawn_reset_sneak_released", false, false, FORWARD | SNEAK, FORWARD,
+                "sneaking before a respawn, released in its tick"));
+        return out;
+    }
+
+    private static Scenario respawnCase(String name, boolean keep, boolean speed, int before, int after, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        Setup s = setupOf(sc, "attack");
+        hold(s, null, null);
+        if (speed) {
+            s.setup.add(movementSpeed(0.13, 0.4));
+        }
+        for (int i = 0; i < 26; i++) {
+            int keys = i < 8 ? before : i >= 16 && i < 19 ? 0 : after;
+            List<Scenario.Event> ev = i == 8
+                    ? List.of(new Respawn(keep), new Lazy(run -> position(run, 0.5, 64.0, -6.5, 0.0F, 0.0F)))
+                    : List.of();
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, 10.0F, ev));
+        }
+        return sc;
     }
 
     /**
