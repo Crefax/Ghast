@@ -1306,8 +1306,9 @@ struct Play<'c, V: ClientVersion + HasSim, R, W> {
 type KeysTask<'c> = Pin<Box<dyn Future<Output = Result<ProfileKeys, String>> + Send + 'c>>;
 
 /// The entity tracking the interests ask for: positions and metadata (item stacks, sneak /
-/// pose flags); equipment and other entities' effects are not decoded (cheaper), except for
-/// the entity types whose click answers read them.
+/// pose flags); equipment and other entities' effects only with
+/// [`Interests::ENTITY_EQUIPMENT`] (else not decoded, cheaper), except for the entity types
+/// whose click answers read them.
 pub(crate) fn entity_config(
     interests: Interests,
     caps: &crate::version::Capabilities,
@@ -1315,10 +1316,11 @@ pub(crate) fn entity_config(
     let metadata = interests.contains(Interests::ENTITIES);
     (metadata || interests.contains(Interests::ENTITY_TRACKING)).then(|| {
         let list = interests.contains(Interests::PLAYER_LIST);
+        let equipment = interests.contains(Interests::ENTITY_EQUIPMENT);
         ghast_entity::Config::default()
             .with_metadata(metadata)
-            .with_equipment(false)
-            .with_effects(false)
+            .with_equipment(equipment)
+            .with_effects(equipment)
             // Except what a right click on an entity reads (26.x: a saddle, horse armor, an
             // allay's item, a zombie villager's weakness): those types' equipment and effects.
             .with_kept_types(crate::interact::kept_types(caps.protocol))
@@ -1957,6 +1959,75 @@ mod tests {
         let old = GameVersion::V1_8_9.caps();
         let c = entity_config(Interests::ENTITIES, old).unwrap();
         assert!(!c.reads_tab_list());
+        // Other entities' equipment and effects only with ENTITY_EQUIPMENT, on top of either
+        // tracking flag.
+        for v in [GameVersion::V1_8_9, GameVersion::V1_16_5, GameVersion::V26_2] {
+            let caps = v.caps();
+            let c = entity_config(Interests::ENTITIES, caps).unwrap();
+            assert!(!c.equipment && !c.effects, "{v:?}");
+            for base in [Interests::ENTITIES, Interests::ENTITY_TRACKING] {
+                let c = entity_config(base | Interests::ENTITY_EQUIPMENT, caps).unwrap();
+                assert!(c.equipment && c.effects, "{v:?}");
+            }
+        }
+        assert_eq!(entity_config(Interests::ENTITY_EQUIPMENT, caps), None);
+    }
+
+    /// The equipment and effect packets of other entities pass the filter only with
+    /// `Interests::ENTITY_EQUIPMENT` (26.x: also without it, for the types a click reads).
+    #[test]
+    fn equipment_packets_follow_the_interest() {
+        use crate::sim::Sim;
+        fn check(mut sim: impl Sim, v: GameVersion, ids: &[&[i32]], kept_without: bool) {
+            let caps = v.caps();
+            for (interests, want) in [
+                (Interests::ENTITIES, kept_without),
+                (Interests::ENTITY_TRACKING, kept_without),
+                (Interests::ENTITIES | Interests::ENTITY_EQUIPMENT, true),
+                (Interests::ENTITY_TRACKING | Interests::ENTITY_EQUIPMENT, true),
+            ] {
+                sim.set_entities(entity_config(interests, caps));
+                let passed = sim.entity_packet_ids();
+                for id in ids.iter().copied().flatten() {
+                    assert_eq!(passed.contains(id), want, "{v:?} {interests:?} 0x{id:02x}");
+                }
+            }
+        }
+        #[cfg(feature = "v1_8")]
+        check(
+            crate::sim::Sim18::new(),
+            GameVersion::V1_8_9,
+            &[ghast_entity::v1_8::EQUIPMENT_IDS, ghast_entity::v1_8::EFFECT_IDS],
+            false,
+        );
+        #[cfg(feature = "v1_12_2")]
+        check(
+            crate::sim::Sim12::new(),
+            GameVersion::V1_12_2,
+            &[ghast_entity::v1_12::EQUIPMENT_IDS, ghast_entity::v1_12::EFFECT_IDS],
+            false,
+        );
+        #[cfg(feature = "v1_16_5")]
+        check(
+            crate::sim::Sim16::new(),
+            GameVersion::V1_16_5,
+            &[ghast_entity::v1_16_5::EQUIPMENT_IDS, ghast_entity::v1_16_5::EFFECT_IDS],
+            false,
+        );
+        #[cfg(feature = "v26_1")]
+        check(
+            crate::sim::Sim26::test_overworld(),
+            GameVersion::V26_1,
+            &[ghast_entity::v26_1::EQUIPMENT_IDS, ghast_entity::v26_1::EFFECT_IDS],
+            true,
+        );
+        #[cfg(feature = "v26_4")]
+        check(
+            crate::sim::Sim264::test_overworld(),
+            GameVersion::V26_4,
+            &[ghast_entity::v26_4::EQUIPMENT_IDS, ghast_entity::v26_4::EFFECT_IDS],
+            true,
+        );
     }
 
     /// The tab-list packets pass the filter with `Interests::ENTITIES` alone only where the

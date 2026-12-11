@@ -601,6 +601,34 @@ fn kept_types_keep_equipment_and_effects() {
     assert!(!plain.wants(id::ENTITY_EQUIPMENT));
 }
 
+/// Equipment and effects on, next to kept types (the ghast client's configuration with
+/// `Interests::ENTITY_EQUIPMENT`): every type keeps them, e.g. an armor stand's helmet.
+#[test]
+fn equipment_on_keeps_every_type() {
+    static KEPT: &[u16] = &[PIG as u16];
+    let mut t = tracker(
+        Config::default()
+            .with_equipment(true)
+            .with_effects(true)
+            .with_kept_types(KEPT),
+    );
+    spawn(&mut t, 12, ARMOR_STAND, [0.5, 64.0, 0.5], [0, 0, 0]);
+    // Head slot 5: item 7, count 1, no components.
+    let equip = W::new().varint(12).u8(5).varint(1).varint(7).u8(0).u8(0);
+    assert_eq!(
+        t.apply(&equip.raw(id::ENTITY_EQUIPMENT)),
+        Ok(Applied::Changed)
+    );
+    let head = t.get(12).unwrap().equipment(5).expect("helmet kept");
+    assert_eq!((head.id, head.count), (7, 1));
+    let effect = W::new().varint(12).varint(13).varint(1).varint(200).u8(0);
+    assert_eq!(
+        t.apply(&effect.raw(id::ENTITY_EFFECT)),
+        Ok(Applied::Changed)
+    );
+    assert!(t.get(12).unwrap().effect(13).is_some());
+}
+
 /// `Config::motion_types`: the client copy's own motion (`LivingEntity.aiStep` of a copy the
 /// client does not simulate): set by `set_entity_motion` and teleports, x 0.98 on a tick without
 /// an interpolation, cut under 0.003 per axis, pushed by the player; other types keep none.

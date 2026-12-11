@@ -17,8 +17,10 @@ impl Interests {
     pub const NONE: Interests = Interests(0);
     /// Chat messages ([`crate::TickEvents::chat`]).
     pub const CHAT: Interests = Interests(1 << 0);
-    /// Entities (spawns, moves, metadata, equipment, effects): [`crate::TickContext::entities`]
-    /// and the entity crosshair / attack / interact. Can be switched at run time: tracking then
+    /// Entities (spawns, moves, metadata): [`crate::TickContext::entities`] and the entity
+    /// crosshair / attack / interact. Other entities' equipment and status effects are not
+    /// decoded (except for the types a right click reads) unless
+    /// [`Interests::ENTITY_EQUIPMENT`] is set too. Can be switched at run time: tracking then
     /// starts empty (entities already spawned stay unknown until the server sends them again)
     /// and switching off frees the store.
     pub const ENTITIES: Interests = Interests(1 << 1);
@@ -76,6 +78,13 @@ impl Interests {
     /// Off by default; a bot without it pays nothing for it. Every version (1.8.9, 1.12.2,
     /// 1.16.5, 26.x). See the crate README for what is not simulated.
     pub const ENTITY_PHYSICS: Interests = Interests(1 << 11);
+    /// Other entities' equipment (armor, held items: `ghast_entity::Entity::equipment`) and
+    /// status effects (`ghast_entity::Entity::effects`), on top of [`Interests::ENTITIES`] or
+    /// [`Interests::ENTITY_TRACKING`], on every version, as the vanilla client always keeps
+    /// them. Off by default: without it the packets are dropped before decoding (except for
+    /// the types a right click reads). 26.x keeps each stack's item and count, not its
+    /// components. Switching it restarts the tracker empty.
+    pub const ENTITY_EQUIPMENT: Interests = Interests(1 << 12);
     /// The scoreboard's objectives, scores and display slots ([`crate::TickContext::scoreboard`]:
     /// the sidebar as vanilla draws it, any score) on every version. Off by default: without
     /// it the packets are dropped before decoding.
