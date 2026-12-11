@@ -304,6 +304,123 @@ fn creative_screen_swings_and_pick_on_1_16_5() {
     );
 }
 
+/// 26.x through the engine: the creative slot setter writes `set_creative_mode_slot` and
+/// keeps the bot's own slot equal to the server's, the creative item menu works with the
+/// creative screen open, and an enchanting table option is written as
+/// `container_button_click` only when the client's check passes.
+fn modern_creative_and_buttons<V: ClientVersion>(game: GameVersion, set_slot: i32, button: i32)
+where
+    V::Wire: Default,
+{
+    let t0 = Instant::now();
+    let mut e = engine(game);
+    join(&mut e);
+    e.outbound().clear();
+    let v = e.core.inv.version();
+    let id = |n: &str| ghast_inventory::modern::item_id(v, n).unwrap();
+    let carrot = Stack::new(id("golden_carrot"), 17, 0);
+    let w = |e: &mut Engine<Box<dyn Sim>>| {
+        let got = wire_v::<V>(e.outbound(), &[set_slot, button]);
+        e.outbound().clear();
+        got
+    };
+    e.inventory_mut().set_creative(false);
+    tick(&mut e, t0, |ctx| {
+        assert_eq!(
+            ctx.creative_set_slot(36, Some(carrot.clone())),
+            Err(ClickRefused::Inventory(
+                ghast_inventory::ClickError::NotCreative
+            ))
+        );
+    });
+    assert_eq!(w(&mut e), vec![]);
+    e.inventory_mut().set_creative(true);
+    tick(&mut e, t0, |ctx| {
+        ctx.creative_set_slot(36, Some(carrot.clone())).unwrap()
+    });
+    let got = w(&mut e);
+    assert_eq!(got.len(), 1, "{game:?} {got:?}");
+    assert_eq!(got[0].0, set_slot);
+    assert_eq!(got[0].1[..2], 36i16.to_be_bytes());
+    assert_eq!(e.core.inv.window0_slot(36), Some(&carrot), "{game:?}");
+    // the item menu of the open creative screen: a number key puts a full stack there
+    tick(&mut e, t0, |ctx| ctx.open_inventory().unwrap());
+    e.outbound().clear();
+    tick(&mut e, t0, |ctx| {
+        ctx.creative_menu_click(
+            Some(Stack::new(id("stone"), 1, 0)),
+            Click::Swap { slot: 0, hotbar: 1 },
+        )
+        .unwrap()
+    });
+    let got = w(&mut e);
+    assert_eq!(got.len(), 1, "{game:?} {got:?}");
+    assert_eq!(got[0].1[..2], 37i16.to_be_bytes());
+    assert_eq!(
+        e.core.inv.window0_slot(37),
+        Some(&Stack::new(id("stone"), 64, 0))
+    );
+    tick(&mut e, t0, |ctx| ctx.close_window().unwrap());
+    e.outbound().clear();
+    // an enchanting table: option 0 costs 1 level and 1 lapis
+    let menu = (0..256)
+        .find(|&m| ghast_inventory::modern::menu_name(v, m) == Some("enchantment"))
+        .unwrap();
+    e.inventory_mut().set_creative(false);
+    e.inventory_mut().set_experience_level(0);
+    e.inventory_mut()
+        .on_open_screen_modern(2, menu, "{}".into());
+    let mut items = vec![
+        Some(Stack::new(id("iron_pickaxe"), 1, 0)),
+        Some(Stack::new(id("lapis_lazuli"), 1, 0)),
+    ];
+    items.extend(std::iter::repeat_n(None, 36));
+    e.inventory_mut().on_window_items_modern(2, 1, items, None);
+    e.inventory_mut().on_window_property(2, 0, 1);
+    tick(&mut e, t0, |ctx| assert_eq!(ctx.click_button(0), Ok(())));
+    assert_eq!(w(&mut e), vec![], "{game:?}: no levels");
+    e.inventory_mut().set_experience_level(1);
+    tick(&mut e, t0, |ctx| assert_eq!(ctx.click_button(0), Ok(())));
+    assert_eq!(w(&mut e), vec![(button, vec![2, 0])], "{game:?}");
+}
+
+#[test]
+fn modern_creative_and_buttons_all() {
+    use ghast_protocol::v26_1::play::serverbound::id;
+    modern_creative_and_buttons::<crate::version::V26_1>(
+        GameVersion::V26_1,
+        id::SET_CREATIVE_SLOT,
+        id::ENCHANT_ITEM,
+    );
+    #[cfg(feature = "v26_2")]
+    {
+        use ghast_protocol::v26_2::play::serverbound::id;
+        modern_creative_and_buttons::<crate::version::V26_2>(
+            GameVersion::V26_2,
+            id::SET_CREATIVE_SLOT,
+            id::ENCHANT_ITEM,
+        );
+    }
+    #[cfg(feature = "v26_3")]
+    {
+        use ghast_protocol::v26_3::play::serverbound::id;
+        modern_creative_and_buttons::<crate::version::V26_3>(
+            GameVersion::V26_3,
+            id::SET_CREATIVE_SLOT,
+            id::ENCHANT_ITEM,
+        );
+    }
+    #[cfg(feature = "v26_4")]
+    {
+        use ghast_protocol::v26_4::play::serverbound::id;
+        modern_creative_and_buttons::<crate::version::V26_4>(
+            GameVersion::V26_4,
+            id::SET_CREATIVE_SLOT,
+            id::ENCHANT_ITEM,
+        );
+    }
+}
+
 /// The legacy right clicks on blocks through the engine (`place_legacy.rs`).
 #[path = "place_legacy.rs"]
 mod place_legacy;

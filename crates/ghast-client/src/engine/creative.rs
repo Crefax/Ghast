@@ -1,7 +1,8 @@
-//! Creative mode inventory actions of the behaviour API on the legacy versions: the creative
-//! inventory screen's tabs and item menu, and the pick block key (see
-//! `ghast_inventory::Inventory::creative_menu_click` / `pick_block_legacy`; window 0 clicks
-//! in the creative screen go through [`TickContext::click`]).
+//! Creative mode inventory actions of the behaviour API: the creative inventory screen's tabs
+//! (legacy versions) and item menu, setting a window 0 slot (26.x), and the pick block key
+//! (see `ghast_inventory::Inventory::creative_menu_click` / `creative_set_slot_modern` /
+//! `pick_block_legacy`; window 0 clicks in the creative screen go through
+//! [`TickContext::click`]).
 
 use super::{ClickRefused, Outbound, TickContext};
 use ghast_inventory::{Click, ClickError, CreativeTab, Stack};
@@ -22,6 +23,9 @@ impl TickContext<'_> {
     /// into the hotbar with a number key ([`Click::Swap`]: window 0 then sends its changed
     /// slots), clone it ([`Click::Clone`]) or drop a copy ([`Click::Drop`]). Refused like
     /// [`TickContext::click`] while dead or turning, or when no creative item tab is open.
+    /// 26.x: the tab is not modelled (it never reaches the server); the menu is clicked
+    /// whenever the creative inventory screen is open ([`TickContext::open_inventory`] in
+    /// creative mode).
     pub fn creative_menu_click(
         &mut self,
         menu: Option<Stack>,
@@ -35,6 +39,39 @@ impl TickContext<'_> {
             .map_err(ClickRefused::Inventory)?;
         self.core.out.push(Outbound::Inventory(o));
         Ok(())
+    }
+
+    /// 26.x creative mode: puts `item` into window 0 slot `slot` (1 … 45; hotbar 36 … 44, off
+    /// hand 45) with `set_creative_mode_slot`, written now, and sets the slot in the bot's own
+    /// inventory too (the server does not send it back). Works with or without a screen open,
+    /// like the client's pick block key. Refused while dead, outside creative mode
+    /// ([`ClickError::NotCreative`]), for a slot or stack the server would ignore, while a
+    /// click waits for its outcome, and on the legacy versions
+    /// ([`ClickError::Unpredictable`]). See
+    /// [`ghast_inventory::Inventory::creative_set_slot_modern`].
+    pub fn creative_set_slot(
+        &mut self,
+        slot: i16,
+        item: Option<Stack>,
+    ) -> Result<(), ClickRefused> {
+        if self.core.dead {
+            return Err(ClickRefused::Dead);
+        }
+        #[cfg(ghast_modern)]
+        {
+            let o = self
+                .core
+                .inv
+                .creative_set_slot_modern(slot, item)
+                .map_err(ClickRefused::Inventory)?;
+            self.core.out.push(Outbound::Inventory(o));
+            Ok(())
+        }
+        #[cfg(not(ghast_modern))]
+        {
+            let _ = (slot, item);
+            Err(ClickRefused::Inventory(ClickError::Unpredictable))
+        }
     }
 
     /// The pick block key, aimed at something whose pick stack is `pick` (1.8: its item and

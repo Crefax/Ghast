@@ -109,9 +109,13 @@ impl TickContext<'_> {
         self.core.inv.set_mount_rules(rules);
     }
 
-    /// 1.16.5: presses a menu button the way its screen does (stonecutter recipe, loom pattern,
-    /// lectern page / take book; `enchant_item` written now when the menu takes it). The
-    /// stonecutter and the loom update their result like the client.
+    /// Presses a menu button the way its screen does (`enchant_item` / 26.x
+    /// `container_button_click`, written now when the menu takes it; nothing is sent when the
+    /// client's own check refuses it): an enchanting table option (every version; refused
+    /// without its cost, item, lapis or levels, as the real client does), a stonecutter recipe,
+    /// a loom pattern, a lectern page / take book (1.16.5 and 26.x). The stonecutter and the
+    /// loom update their result like the client. See
+    /// [`ghast_inventory::Inventory::click_button`].
     pub fn click_button(&mut self, index: i32) -> Result<(), ClickRefused> {
         if let Some(o) = self
             .core
