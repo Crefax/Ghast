@@ -292,6 +292,9 @@ pub enum ClickError {
     /// The result depends on data ghast does not model (recipes, fuel, brewing, trading,
     /// enchanting, an unknown crafting result); sending it would desynchronise the inventory.
     Unpredictable,
+    /// A creative mode action outside creative mode (the client sends it only with infinite
+    /// materials, and the server ignores it otherwise).
+    NotCreative,
 }
 
 impl std::fmt::Display for ClickError {
@@ -305,6 +308,7 @@ impl std::fmt::Display for ClickError {
             ClickError::InvalidSlot => "invalid slot",
             ClickError::InvalidButton => "invalid button",
             ClickError::Unpredictable => "click outcome cannot be predicted",
+            ClickError::NotCreative => "not in creative mode",
         })
     }
 }
@@ -360,7 +364,8 @@ pub enum Outgoing {
     Creative(Vec<CreativePacket>),
     /// 26.1 `rename_item`: the anvil's name field ([`Inventory::anvil_rename_modern`]).
     RenameItem(String),
-    /// 26.1 `container_button_click` (a loom pattern: [`Inventory::select_loom_pattern_modern`]).
+    /// A menu button: 26.x `container_button_click`, 1.8 – 1.16.5 `enchant_item`
+    /// ([`Inventory::click_button`], [`Inventory::select_loom_pattern_modern`]).
     ButtonClick {
         /// Container id.
         window_id: i32,

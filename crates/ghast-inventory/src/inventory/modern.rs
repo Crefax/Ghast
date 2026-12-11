@@ -105,6 +105,8 @@ impl Inventory {
             && crate::sim26::Kind::from_menu(self.mv(), w.menu)
                 == Some(crate::sim26::Kind::Merchant)
         {
+            let mv = self.mv();
+            self.s26[1].offers_pub = offers.iter().map(|o| o.public(mv)).collect();
             self.s26[1].offers = offers;
         }
     }
@@ -303,6 +305,166 @@ impl Inventory {
         }
     }
 
+    /// 26.x creative item menu ([`Inventory::creative_menu_click`]): the item tab branch of
+    /// `CreativeModeInventoryScreen.slotClicked` for a catalogue slot showing `menu`.
+    #[cfg(modern)]
+    pub(super) fn creative_menu_click_modern(
+        &mut self,
+        menu: Option<Stack>,
+        click: Click,
+    ) -> Result<Outgoing, ClickError> {
+        if !self.creative_screen {
+            return Err(ClickError::NoScreen);
+        }
+        let (_, button, mode) = click.wire();
+        if mode == 5 {
+            return Err(ClickError::InvalidSlot);
+        }
+        if mode == 2 && button >= 9 && button != 40 {
+            return Err(ClickError::InvalidButton);
+        }
+        let mv = self.mv();
+        let max = |s: &Stack| crate::item26::max_stack_size(mv, s);
+        let mut out = Vec::new();
+        self.flags.clicked = true;
+        // a throw while `canDropItems()` is false is ignored; a locked catalogue stack
+        // (`mayPickup`: `creative_slot_lock`) cannot be taken
+        let locked = menu.as_ref().is_some_and(|s| {
+            matches!(
+                crate::item26::patched(mv, s, crate::tables::kind::CREATIVE_SLOT_LOCK),
+                Some(Some(_))
+            )
+        });
+        if locked || (mode == 4 && self.drop_throttle >= 1280) {
+            return Ok(Outgoing::Creative(out));
+        }
+        match mode {
+            // the hotbar keys: a full stack into that hotbar slot (40: the off hand), which
+            // window 0's creative listener sends
+            2 => {
+                if let Some(s) = &menu {
+                    self.m.player[usize::from(button)] = Some(s.with_count(max(s)));
+                    self.events.player_changed = true;
+                    self.creative_broadcast(&mut out);
+                }
+            }
+            // middle click: a full stack onto an empty cursor
+            3 => {
+                if self.m.cursor.is_none()
+                    && let Some(s) = &menu
+                {
+                    self.m.cursor = Some(s.with_count(max(s)));
+                    self.events.cursor_changed = true;
+                }
+            }
+            // the drop key: a copy of one (or a full stack) is dropped
+            4 => {
+                if let Some(s) = &menu {
+                    let n = if button == 0 { 1 } else { max(s) };
+                    self.drop_throttle += 20;
+                    if mv.swing_packet() {
+                        out.push(CreativePacket::Swing);
+                    }
+                    out.push(CreativePacket::SetSlot {
+                        slot: -1,
+                        item: Some(s.with_count(n)),
+                    });
+                }
+            }
+            // pick up (shift: a full stack); the same item and components grows the cursor
+            // by one (shift: to a full stack), the right button takes one off
+            _ => {
+                let quick = mode == 1;
+                let cursor = self.m.cursor.take();
+                let new = match (cursor, &menu) {
+                    (Some(mut c), Some(s)) if c.id == s.id && c.data_eq(s) => {
+                        if button == 0 {
+                            let m = max(&c);
+                            if quick {
+                                c.count = m;
+                            } else if c.count < m {
+                                c.count += 1;
+                            }
+                            Some(c)
+                        } else {
+                            c.count -= 1;
+                            (c.count > 0).then_some(c)
+                        }
+                    }
+                    (None, Some(s)) => Some(s.with_count(if quick { max(s) } else { s.count })),
+                    (_, _) if button == 0 => None,
+                    (Some(mut c), _) => {
+                        c.count -= 1;
+                        (c.count > 0).then_some(c)
+                    }
+                    (None, None) => None,
+                };
+                if new != self.m.cursor {
+                    self.events.cursor_changed = true;
+                }
+                self.m.cursor = new;
+            }
+        }
+        Ok(Outgoing::Creative(out))
+    }
+
+    /// 26.x creative mode: puts `item` into window 0 slot `slot` (1 … 45: crafting grid,
+    /// armor, inventory, hotbar 36 … 44, off hand 45) the way the client's own creative
+    /// actions do (`MultiPlayerGameMode.handleCreativeModeItemAdd`, as the pick block key and
+    /// the saved toolbars use it), with or without a screen open. The slot is set here too:
+    /// the server takes the stack without sending it back, so a raw
+    /// `set_creative_mode_slot` would leave this mirror behind. Returns the packet to send.
+    ///
+    /// # Errors
+    /// [`ClickError::NotCreative`] outside creative mode; [`ClickError::InvalidSlot`] for a
+    /// slot outside 1 … 45 or a stack the server would ignore (a count below 1 or above the
+    /// item's stack size); [`ClickError::Pending`] while a click waits for its outcome;
+    /// [`ClickError::Unpredictable`] on a version before 26.1.
+    #[cfg(modern)]
+    pub fn creative_set_slot_modern(
+        &mut self,
+        slot: i16,
+        item: Option<Stack>,
+    ) -> Result<Outgoing, ClickError> {
+        if !self.version.is_modern() {
+            return Err(ClickError::Unpredictable);
+        }
+        if !self.w26.creative {
+            return Err(ClickError::NotCreative);
+        }
+        if self.pending.is_some() {
+            return Err(ClickError::Pending);
+        }
+        let lay = Layout::new(self.version, Screen::Player);
+        let Some(l) = usize::try_from(slot)
+            .ok()
+            .filter(|i| (1..=45).contains(i))
+            .and_then(|i| lay.loc(i))
+        else {
+            return Err(ClickError::InvalidSlot);
+        };
+        if item
+            .as_ref()
+            .is_some_and(|s| s.count < 1 || s.count > crate::item26::max_stack_size(self.mv(), s))
+        {
+            return Err(ClickError::InvalidSlot);
+        }
+        if *self.m.at(l) != item {
+            *self.m.at_mut(l) = item.clone();
+            self.events.player_changed = true;
+            if matches!(l, Loc::Craft(_)) {
+                // the server computes the new crafting result and sends it
+                self.m.craft_result_known = false;
+            }
+        }
+        // like vanilla, window 0's `lastSlots` stay as they were: the creative screen's next
+        // broadcast sends the slot once more (the same stack)
+        Ok(Outgoing::Creative(vec![CreativePacket::SetSlot {
+            slot,
+            item,
+        }]))
+    }
+
     /// A click in the creative inventory screen (`CreativeModeInventoryScreen.slotClicked`,
     /// inventory tab): Q / drops are the screen's own; everything else runs window 0's click
     /// and broadcasts. Refused as unpredictable when ghast cannot simulate it (the stacks it
@@ -473,6 +635,65 @@ impl Inventory {
             v.dedup();
             v
         });
+        // the per-recipe inputs come with the packet ([`Inventory::set_cutter_recipes_modern`])
+        w.cutter_recipes = None;
+    }
+
+    /// 26.x `update_recipes`: each stonecutter recipe's input items in the server's order
+    /// (`None` when one names a tag).
+    #[cfg(modern)]
+    pub(crate) fn set_cutter_recipes_modern(&mut self, recipes: Option<Vec<Box<[i32]>>>) {
+        self.w26.cutter_recipes = recipes;
+    }
+
+    /// 26.x menu buttons ([`Inventory::click_button`]): the enchanting table, the stonecutter,
+    /// the lectern and the loom, each the way its screen and the client's
+    /// `clickMenuButton` decide whether to send `container_button_click`.
+    #[cfg(modern)]
+    pub(super) fn click_button_modern(
+        &mut self,
+        index: i32,
+    ) -> Result<Option<Outgoing>, ClickError> {
+        use crate::sim26::Kind;
+        let send = Outgoing::ButtonClick {
+            window_id: self.open_id(),
+            button: index,
+        };
+        match self.kind_26() {
+            Kind::Enchanting => {
+                let xp = self.w26.xp_level;
+                let ok = self.enchant_button_ok(index, self.w26.creative, |need| {
+                    xp.is_none_or(|l| l >= need)
+                });
+                Ok(ok.then_some(send))
+            }
+            Kind::Stonecutter => {
+                // the screen shows recipe buttons only while the input has recipes
+                if index < 0 || self.m.container.first().is_none_or(Option::is_none) {
+                    return Ok(None);
+                }
+                self.ensure_recipes_modern();
+                let input = self.m.container[0].as_ref().map_or(0, |s| s.id);
+                let count = self
+                    .w26
+                    .cutter_recipes
+                    .as_ref()
+                    .map(|r| r.iter().filter(|ids| ids.contains(&input)).count());
+                if count == Some(0) || count.is_some_and(|n| index as usize >= n) {
+                    // not a button the screen shows for this input
+                    return Ok(None);
+                }
+                let ok = self
+                    .screen_action_modern(|sim| sim.cutter_button(index))
+                    .map_err(|_| ClickError::Unpredictable)?;
+                Ok(ok.then_some(send))
+            }
+            // the screen sends its buttons as they are (page back 1, forward 2, take book 3,
+            // page 100 + n); the server answers
+            Kind::Lectern => Ok(matches!(index, 1..=3 | 100..).then_some(send)),
+            Kind::Loom => self.select_loom_pattern_modern(index),
+            _ => Err(ClickError::NoScreen),
+        }
     }
 
     /// Modern `open_screen`: the menu registry id (`minecraft:menu`) and the title. Menus the

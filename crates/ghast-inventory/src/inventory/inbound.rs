@@ -558,6 +558,10 @@ impl Inventory {
                 Some(crate::sim26::Kind::Loom) if property == 0 => {
                     self.s26[1].loom_selected = i32::from(value)
                 }
+                // stonecutter: the selected recipe
+                Some(crate::sim26::Kind::Stonecutter) if property == 0 => {
+                    self.s26[1].cutter_selected = (value >= 0).then_some(i32::from(value))
+                }
                 // crafter: slot locks
                 Some(crate::sim26::Kind::Crafter) if (0..9).contains(&property) => {
                     let bit = 1u16 << property;

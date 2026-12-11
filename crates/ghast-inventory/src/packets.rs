@@ -113,10 +113,14 @@ impl Outgoing {
                     data: mc_string(n),
                 })
             }
-            Outgoing::ContainerClick(_)
-            | Outgoing::Creative(_)
-            | Outgoing::ButtonClick { .. }
-            | Outgoing::Swing => {
+            // the enchanting table's option buttons
+            Outgoing::ButtonClick { window_id, button } => {
+                sb8::ServerboundPlayPacket::EnchantItem(sb8::EnchantItem {
+                    window_id: *window_id as i8,
+                    enchantment: *button as i8,
+                })
+            }
+            Outgoing::ContainerClick(_) | Outgoing::Creative(_) | Outgoing::Swing => {
                 return None;
             }
         })
@@ -152,10 +156,16 @@ impl Outgoing {
                     data: mc_string(n),
                 })
             }
+            // the enchanting table's option buttons
+            Outgoing::ButtonClick { window_id, button } => {
+                sb12::ServerboundPlayPacket::EnchantItem(sb12::EnchantItem {
+                    window_id: *window_id as i8,
+                    enchantment: *button as i8,
+                })
+            }
             Outgoing::OpenInventory
             | Outgoing::ContainerClick(_)
             | Outgoing::Creative(_)
-            | Outgoing::ButtonClick { .. }
             | Outgoing::Swing => {
                 return None;
             }
@@ -589,16 +599,24 @@ macro_rules! modern_packets {
             fn declare_recipes(inv: &mut Inventory, d: &cb::DeclareRecipes) {
                 use ghast_protocol::types::holder::HolderSet;
                 let mut inputs = Some(Vec::new());
+                let mut each = Some(Vec::with_capacity(d.stone_cutter_recipes.len()));
                 for r in &d.stone_cutter_recipes {
-                    match (&r.input, &mut inputs) {
-                        (HolderSet::Ids(ids), Some(v)) => v.extend_from_slice(ids),
-                        _ => inputs = None,
+                    match (&r.input, &mut inputs, &mut each) {
+                        (HolderSet::Ids(ids), Some(v), Some(e)) => {
+                            v.extend_from_slice(ids);
+                            e.push(Box::<[i32]>::from(&ids[..]));
+                        }
+                        _ => {
+                            inputs = None;
+                            each = None;
+                        }
                     }
                 }
                 inv.on_recipes_modern(
                     d.recipes.iter().map(|r| (&*r.name, r.items.as_slice())),
                     inputs,
                 );
+                inv.set_cutter_recipes_modern(each);
             }
 
             /// Applies a window packet from its raw body ([`PACKET_IDS`]).

@@ -14,7 +14,7 @@ use crate::stack::{ItemData, Stack, last, number, tag_eq};
 use ghast_protocol::nbt::{Compound, RawNbt, Tag};
 
 /// One villager offer as the client holds it (1.8 / 1.12 `TradeOffer` from `MC|TrList`,
-/// 1.16.5 from `trade_list`).
+/// 1.16.5 from `trade_list`, 26.x `MerchantOffer` from `merchant_offers`).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
 pub struct TradeOffer {
@@ -29,13 +29,14 @@ pub struct TradeOffer {
     pub uses: i32,
     /// Uses before the offer is disabled.
     pub max_uses: i32,
-    /// 1.16.5: the villager experience the trade gives.
+    /// 1.16.5 and 26.x: the villager experience the trade gives.
     pub xp: i32,
-    /// 1.16.5: the price change from reputation and effects (added to the first payment).
+    /// 1.16.5 and 26.x: the price change from reputation and effects (added to the first
+    /// payment).
     pub special_price: i32,
-    /// 1.16.5: how strongly demand raises the first payment.
+    /// 1.16.5 and 26.x: how strongly demand raises the first payment.
     pub price_multiplier: f32,
-    /// 1.16.5: the demand bonus.
+    /// 1.16.5 and 26.x: the demand bonus.
     pub demand: i32,
 }
 

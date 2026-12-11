@@ -394,6 +394,10 @@ pub(crate) struct World26 {
     pub brewing_input: Vec<i32>,
     /// Stonecutter recipe inputs (sorted item ids); `None` when one names a tag.
     pub cutter_inputs: Option<Vec<i32>>,
+    /// Each stonecutter recipe's input item ids, in the server's order (the recipe buttons
+    /// of an input are the recipes whose input holds it); `None` when unknown (one names a
+    /// tag, or the item sets came without them).
+    pub cutter_recipes: Option<Vec<Box<[i32]>>>,
     /// `hasInfiniteMaterials()` (abilities: instant build) and `isCreative()`.
     pub creative: bool,
     /// `experienceLevel`, if the server sent it.
@@ -416,6 +420,7 @@ impl Default for World26 {
             brewing_reagent: Vec::new(),
             brewing_input: Vec::new(),
             cutter_inputs: Some(Vec::new()),
+            cutter_recipes: Some(Vec::new()),
             creative: false,
             xp_level: None,
             binding_curse: None,
@@ -429,12 +434,14 @@ fn has(set: &[i32], id: i32) -> bool {
 }
 
 /// Per-screen state the client keeps between clicks.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq)]
 pub(crate) struct Screen26 {
     /// Drag in progress.
     pub drag: Drag,
     /// Stonecutter: the item of `StonecutterMenu.input` (0 = empty).
     pub cutter_input: i32,
+    /// Stonecutter: `selectedRecipeIndex` (`None`: -1, nothing selected).
+    pub cutter_selected: Option<i32>,
     /// Anvil: the client's `cost` data slot (set by the server, and by `createResult`).
     pub anvil_cost: i32,
     /// Crafter: locked slots (data slots 0..9 = 1).
@@ -449,6 +456,9 @@ pub(crate) struct Screen26 {
     pub loom_selected: i32,
     /// Merchant: the offers of `merchant_offers`, `selectionHint`, `activeOffer`.
     pub offers: Vec<Offer>,
+    /// Merchant: the same offers in the public form ([`crate::Inventory::trade_offers`]),
+    /// kept in step with `offers` (uses counted on the client).
+    pub offers_pub: Vec<crate::merchant::TradeOffer>,
     pub trade_hint: i32,
     pub trade_active: Option<usize>,
     /// Mount: entity type registry id and `canUseSlot(SADDLE)` / `canUseSlot(BODY)`.
@@ -474,9 +484,45 @@ pub(crate) struct Offer {
     pub result: Option<Stack>,
     pub uses: i32,
     pub max_uses: i32,
+    /// The villager experience the trade gives.
+    pub xp: i32,
     pub special: i32,
     pub multiplier_bits: u32,
     pub demand: i32,
+}
+
+impl Cost {
+    /// `ItemCost.itemStack()`: the item with the predicate's components as its patch.
+    fn stack(&self, mv: Mv) -> Stack {
+        let mut st = Stack::new(self.item, self.count, 0);
+        if !self.components.is_empty() {
+            let parts: Vec<(i32, &[u8])> = self
+                .components
+                .iter()
+                .map(|(t, b)| (*t, b.as_ref()))
+                .collect();
+            st.data = ItemData::Components(Box::new(mv.patch_from_parts(&parts, &[])));
+        }
+        st
+    }
+}
+
+impl Offer {
+    /// The public form of the offer: the payments are the base costs (before demand and the
+    /// special price), carrying the components their predicate requires.
+    pub(crate) fn public(&self, mv: Mv) -> crate::merchant::TradeOffer {
+        crate::merchant::TradeOffer {
+            first: Some(self.cost_a.stack(mv)),
+            second: self.cost_b.as_ref().map(|c| c.stack(mv)),
+            result: self.result.clone(),
+            uses: self.uses,
+            max_uses: self.max_uses,
+            xp: self.xp,
+            special_price: self.special,
+            price_multiplier: f32::from_bits(self.multiplier_bits),
+            demand: self.demand,
+        }
+    }
 }
 
 /// Parses a `merchant_offers` body: the container id and its offers.
@@ -514,7 +560,7 @@ pub(crate) fn parse_offers(mv: Mv, body: &Bytes) -> Option<(i32, Vec<Offer>)> {
         let out_of_stock = r.read_bool().ok()?;
         let uses = r.read_i32().ok()?;
         let max_uses = r.read_i32().ok()?;
-        let _xp = r.read_i32().ok()?;
+        let xp = r.read_i32().ok()?;
         let special = r.read_i32().ok()?;
         let multiplier_bits = r.read_f32().ok()?.to_bits();
         let demand = r.read_i32().ok()?;
@@ -525,6 +571,7 @@ pub(crate) fn parse_offers(mv: Mv, body: &Bytes) -> Option<(i32, Vec<Offer>)> {
             // `setToOutOfStock`: uses = maxUses
             uses: if out_of_stock { max_uses } else { uses },
             max_uses,
+            xp,
             special,
             multiplier_bits,
             demand,

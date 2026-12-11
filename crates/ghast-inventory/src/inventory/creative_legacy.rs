@@ -507,16 +507,26 @@ impl Inventory {
     /// up / shift / double click set the cursor (no packet), the number keys put a full stack
     /// into the hotbar (window 0 broadcasts), middle click clones, the drop key drops a copy.
     ///
+    /// 26.x: the same, whenever the creative inventory screen is open
+    /// ([`Inventory::creative_screen_modern`]): the tab is the client's own state and never
+    /// reaches the server, so ghast does not model it. The hotbar keys also take the off hand
+    /// (40). The cursor is shared with window 0, so a picked-up stack is put into the
+    /// inventory with an ordinary [`Inventory::click`].
+    ///
     /// # Errors
-    /// [`ClickError::NoScreen`] when no legacy creative item tab is open;
-    /// [`ClickError::InvalidSlot`] for a drag; [`ClickError::SameTick`] for a second action in
-    /// a tick.
+    /// [`ClickError::NoScreen`] when no creative item tab (26.x: no creative inventory screen)
+    /// is open; [`ClickError::InvalidSlot`] for a drag; [`ClickError::SameTick`] for a second
+    /// action in a tick.
     pub fn creative_menu_click(
         &mut self,
         menu: Option<Stack>,
         click: super::Click,
     ) -> Result<Outgoing, ClickError> {
         self.can_click()?;
+        #[cfg(modern)]
+        if self.version.is_modern() {
+            return self.creative_menu_click_modern(menu, click);
+        }
         if self.creative_screen_legacy() != Some(CreativeTab::Items) {
             return Err(ClickError::NoScreen);
         }

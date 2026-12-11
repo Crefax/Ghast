@@ -348,10 +348,25 @@ impl Sim26<'_> {
     pub(super) fn cutter_changed(&mut self) -> R<()> {
         let id = self.c(0).map_or(0, |s| s.id);
         if id != self.s.cutter_input {
+            // `setupRecipeList`: no recipe selected, no result
             self.s.cutter_input = id;
+            self.s.cutter_selected = None;
             self.c_set_raw(1, None);
         }
         Ok(())
+    }
+
+    /// Stonecutter `clickMenuButton(index)` on the client for a recipe of the input's list.
+    /// Selecting the recipe that is already selected does nothing (`false`: nothing is sent);
+    /// otherwise it is selected and its result set up, which the client cannot do (its
+    /// recipes carry no result), so the result slot empties until the server sends it.
+    pub(crate) fn cutter_button(&mut self, index: i32) -> R<bool> {
+        if self.s.cutter_selected.unwrap_or(-1) == index {
+            return Ok(false);
+        }
+        self.s.cutter_selected = Some(index);
+        self.c_set_raw(1, None);
+        Ok(true)
     }
 
     /// Loom `slotsChanged`.
@@ -574,6 +589,9 @@ impl Sim26<'_> {
         if took {
             // ClientSideMerchant.notifyTrade
             self.s.offers[i].uses += 1;
+            if let Some(p) = self.s.offers_pub.get_mut(i) {
+                p.uses += 1;
+            }
             self.c_set(0, a)?;
             self.c_set(1, b)?;
         }

@@ -128,9 +128,16 @@ impl Inventory {
         }
     }
 
-    /// The 1.16.5 anvil's level cost as the client holds it (`None`: no 1.16.5 anvil open).
+    /// The open anvil's level cost as the client holds it (the server's cost data slot, and
+    /// from 1.16.5 on what the client's own result update computed; 26.x shows "Too
+    /// Expensive!" from 40 on outside creative mode). `None`: no anvil open, or a 1.8.9 /
+    /// 1.12.2 anvil (their cost is not modelled here).
     #[must_use]
     pub fn anvil_cost(&self) -> Option<i32> {
+        #[cfg(modern)]
+        if self.version.is_modern() {
+            return (self.kind_26() == crate::sim26::Kind::Anvil).then_some(self.s26[1].anvil_cost);
+        }
         match self.m.station.as_deref() {
             Some(crate::station::Station::Anvil(a)) => Some(a.cost),
             _ => None,
@@ -200,16 +207,40 @@ impl Inventory {
         Ok(out.into_iter().last())
     }
 
-    /// 1.16.5 menu buttons the client acts on itself (stonecutter recipe `index`, like its
-    /// screen; [`Outgoing::ButtonClick`] is the packet to send). `Ok(None)`: the menu does not
-    /// take that button (nothing to send).
+    /// Presses a menu button the way its screen does ([`Outgoing::ButtonClick`] is the packet
+    /// to send; `Ok(None)`: the menu does not take that button, nothing to send):
+    ///
+    /// - the enchanting table (every version): option `index` 0 … 2, sent only when the
+    ///   client's own check passes: the option has a cost (window properties 0 … 2), an item
+    ///   is in the table, and outside creative mode at least `index + 1` lapis and an
+    ///   experience level of at least `index + 1` and the cost (an unknown 26.x level is not
+    ///   checked). The client changes nothing; the server enchants and sends the slots.
+    /// - the stonecutter (1.16.5, 26.x): recipe `index` of the input's list, not the one
+    ///   already selected; the result is set up like the client (1.16.5: computed; 26.x: empty
+    ///   until the server sends it, the client has no recipe results).
+    /// - the loom (1.16.5, 26.x): pattern `index`, as [`Inventory::select_loom_pattern_modern`]
+    ///   on 26.x.
+    /// - the lectern (1.16.5, 26.x): page back 1, forward 2, take book 3, page 100 + n.
     ///
     /// # Errors
-    /// [`ClickError::NoScreen`] when no such menu is open.
+    /// [`ClickError::NoScreen`] when no such menu is open; 26.x
+    /// [`ClickError::Unpredictable`] when a loom's patterns are not known.
     pub fn click_button(&mut self, index: i32) -> Result<Option<Outgoing>, ClickError> {
+        #[cfg(modern)]
+        if self.version.is_modern() {
+            return self.click_button_modern(index);
+        }
         use crate::station::Station;
         let id = self.open_id();
         let lay = self.layout();
+        if matches!(&self.screen, ScreenState::Window(w) if w.kind == WindowKind::Enchanting) {
+            let level = self.m.xp_level;
+            let ok = self.enchant_button_ok(index, self.m.creative, |need| level >= need);
+            return Ok(ok.then_some(Outgoing::ButtonClick {
+                window_id: id,
+                button: index,
+            }));
+        }
         // the lectern screen only sends its buttons (page back 1, forward 2, take book 3,
         // page 100 + n); the server answers
         if matches!(&self.screen, ScreenState::Window(w) if w.kind == WindowKind::Lectern)
@@ -270,6 +301,32 @@ impl Inventory {
         }))
     }
 
+    /// The enchanting table's client-side check of option `index` (the same on every
+    /// version): a cost in data slot `index`, an item in slot 0, and without infinite
+    /// materials `index + 1` lapis in slot 1 and a level (`level_ok`) of at least `index + 1`
+    /// and the cost.
+    pub(super) fn enchant_button_ok(
+        &self,
+        index: i32,
+        creative: bool,
+        level_ok: impl Fn(i32) -> bool,
+    ) -> bool {
+        if !(0..3).contains(&index) {
+            return false;
+        }
+        let need = index + 1;
+        let lapis = self.m.container.get(1).and_then(Option::as_ref);
+        if !creative && lapis.is_none_or(|s| s.count < need) {
+            return false;
+        }
+        let cost = self
+            .window()
+            .and_then(|w| w.property(index as i16))
+            .map_or(0, i32::from);
+        let item = self.m.container.first().and_then(Option::as_ref);
+        cost > 0 && item.is_some() && (creative || (level_ok(need) && level_ok(cost)))
+    }
+
     /// 1.8 – 1.16.5 mount screen (a `Horse` window): what its saddle and armor slots take, read
     /// off the entity like vanilla's screen does (`None`: unknown, the default after the window
     /// opens; clicks that would need them are refused). Vanilla: 1.8 `open_window`
@@ -321,9 +378,19 @@ impl Inventory {
     }
 
     /// The open villager screen's offers as the client holds them (uses counted on the client),
-    /// `None` when no villager screen is open or the server has not sent them (1.8 – 1.16.5).
+    /// `None` when no villager screen is open or the server has not sent them.
+    ///
+    /// 26.x: the payments are the base costs the server sent (before demand and the special
+    /// price, as on 1.16.5), each carrying the components its exact-component predicate
+    /// requires as a component patch.
     #[must_use]
     pub fn trade_offers(&self) -> Option<&[crate::merchant::TradeOffer]> {
+        #[cfg(modern)]
+        if self.version.is_modern() {
+            let s = &self.s26[1];
+            return (self.kind_26() == crate::sim26::Kind::Merchant && !s.offers_pub.is_empty())
+                .then_some(&s.offers_pub[..]);
+        }
         self.m.merchant.as_ref()?.offers.as_deref()
     }
 
