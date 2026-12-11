@@ -26,8 +26,8 @@ v26_3 = ["ghast-protocol/v26_3", "ghast-data/v26_3"]
 v26_4 = ["ghast-protocol/v26_4", "ghast-data/v26_4"]
 
 [dependencies]
-ghast-protocol = { path = "../ghast-protocol", version = "0.6.0", default-features = false }
-ghast-data = { path = "../ghast-data", version = "0.6.0", default-features = false }
+ghast-protocol = { path = "../ghast-protocol", version = "0.6.1", default-features = false }
+ghast-data = { path = "../ghast-data", version = "0.6.1", default-features = false }
 bytes = { workspace = true }
 uuid = { workspace = true }
 

@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.6.1 — 2026-12-11
+
 ### Fixed
 
 - 26.x entity tracker, riders: a living passenger of a chicken or a horse-family mob (horses,

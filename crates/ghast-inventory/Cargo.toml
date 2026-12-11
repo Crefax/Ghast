@@ -29,8 +29,8 @@ v26_3 = ["ghast-protocol/v26_3", "ghast-data/v26_3"]
 v26_4 = ["ghast-protocol/v26_4", "ghast-data/v26_4"]
 
 [dependencies]
-ghast-protocol = { path = "../ghast-protocol", version = "0.6.0", default-features = false }
-ghast-data = { path = "../ghast-data", version = "0.6.0", default-features = false }
+ghast-protocol = { path = "../ghast-protocol", version = "0.6.1", default-features = false }
+ghast-data = { path = "../ghast-data", version = "0.6.1", default-features = false }
 bytes = { workspace = true }
 bytestring = { workspace = true }
 
@@ -41,7 +41,7 @@ criterion = { workspace = true }
 serde_json = { workspace = true }
 flate2 = { workspace = true }
 # examples/live_clicks.rs (lab test tool)
-ghast-protocol = { path = "../ghast-protocol", version = "0.6.0", default-features = false, features = ["tokio"] }
+ghast-protocol = { path = "../ghast-protocol", version = "0.6.1", default-features = false, features = ["tokio"] }
 tokio = { workspace = true, features = ["net", "io-util", "time", "macros", "rt"] }
 
 [[bench]]
