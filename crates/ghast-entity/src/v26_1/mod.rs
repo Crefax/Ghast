@@ -32,9 +32,10 @@
 //! Not modelled here: the client-side physics of projectiles, items, orbs, TNT and falling
 //! blocks between packets (they move on their own in vanilla; a caller that runs it writes the
 //! result back with [`Tracker::client_simulated`], as ghast-client does with
-//! `Interests::ENTITY_PHYSICS`), the seats of vehicle types that override their attachment
-//! points or `positionRider` (passengers tick after their vehicle and sit on the seat its
-//! attachment points give, see [`Tracker::tick_in`]),
+//! `Interests::ENTITY_PHYSICS`), the seats of horses, llamas and striders, which override their
+//! attachment points (passengers tick after their vehicle and sit on the seat its attachment
+//! points give; cube mobs, camels, boats, rafts and minecarts have their own seats and boats
+//! turn their passengers, see [`Tracker::tick_in`]),
 //! vehicles the bot controls other than boats (they ignore
 //! position packets in vanilla), and the client-side decay of velocities: [`Entity::velocity`] is
 //! the last velocity the server sent (a relative teleport adds to it without `ROTATE_DELTA`).
@@ -70,6 +71,15 @@ const FRAME_CODEC_SYNC: bool = !WEIGHTS;
 /// `Camel.getBodyAnchorAnimationYOffset` starts from `height - 0.375 * scale` in 26.1; from
 /// 26.2 on from `height - 0.375` (a baby: `- 0.09375`), in `double`.
 const CAMEL_AGE_SIT_OFFSET: bool = !matches!(super::ERA, crate::entity::Era::V26);
+
+/// `AbstractBoat.clampRotation` faces a passenger's body to the boat and, from 26.3 on, turns a
+/// mob passenger with it (yaw and head clamp); before 26.3 it clamps the yaw to the boat's and
+/// puts the head on it (see `motion::boat_turn`).
+const BOAT_CLAMP_TO_BODY: bool = PATHS;
+
+/// From 26.4 on an armor stand's `setYBodyRot` / `setYHeadRot` snap its body as well as its head
+/// (`ArmorStand.snapToYRot`); before, they set the head only.
+const ARMOR_STAND_SNAP: bool = WEIGHTS;
 
 use std::ops::Deref;
 

@@ -611,12 +611,23 @@ fn turn(p: [f64; 3], yaw: f32) -> [f64; 3] {
 /// of the jar ([`Attach`]; an entity without them: the vehicle's height and the passenger's
 /// feet, the fallbacks). Cube mobs (slime, magma cube, sulfur cube) override the vehicle's point
 /// (`getPassengerAttachmentPoint`: `height - 0.015625 * size * scale`, not turned), and so do
-/// camels (`clock`: their sit / stand animation, see [`camel_seat`]). Horses (stand animation),
-/// llamas and striders override it too and are not modelled yet.
+/// camels (`clock`: their sit / stand animation, see [`camel_seat`]), boats and rafts (see
+/// [`boat_seat`]) and minecarts (villagers and wandering traders sit on the minecart's origin).
+/// Horses (stand animation), llamas and striders override it too and are not modelled yet.
 pub(super) fn seat(v: &Entity, i: usize, p: &Entity, clock: PoseClock) -> [f64; 3] {
     let a = match v.m.td {
         Some(t) if t.size_meta.is_some() => cube_seat(v),
         Some(t) if is_camel(t) => camel_seat(v, i, p, clock),
+        Some(t) if boat_kind(t).is_some() => boat_seat(v, i, p),
+        // AbstractMinecart.getPassengerAttachmentPoint: LOWERED_PASSENGER_ATTACHMENT.
+        Some(t)
+            if t.name.ends_with("minecart")
+                && p.m
+                    .td
+                    .is_some_and(|q| matches!(q.name, "villager" | "wandering_trader")) =>
+        {
+            [0.0; 3]
+        }
         _ => turn(
             Attach::of(v).map_or_else(
                 || [0.0, dimensions(v).map_or(0.0, |d| f64::from(d.height)), 0.0],
@@ -640,6 +651,158 @@ fn cube_seat(v: &Entity) -> [f64; 3] {
     let h = compute_dims(v).map_or(0.0, |d| f64::from(d.height));
     let size = f64::from(v.m.slime_size);
     [0.0, h - 0.015625 * size * f64::from(v.m.scale), 0.0]
+}
+
+/// A boat or raft type (`AbstractBoat`): whether it is a raft (`Raft` / `ChestRaft` ride at
+/// `height * 0.8888889`, `Boat` / `ChestBoat` at `height / 3`) and whether it has a chest
+/// (`AbstractChestBoat`: a single passenger sits 0.15 ahead, one passenger at most).
+#[inline]
+pub(super) fn boat_kind(t: &EntityTypeData) -> Option<(bool, bool)> {
+    let n = t.name;
+    if n.ends_with("_chest_raft") {
+        Some((true, true))
+    } else if n.ends_with("_raft") {
+        Some((true, false))
+    } else if n.ends_with("_chest_boat") {
+        Some((false, true))
+    } else if n.ends_with("_boat") {
+        Some((false, false))
+    } else {
+        None
+    }
+}
+
+/// The passenger point of a boat or raft (`AbstractBoat.getPassengerAttachmentPoint`):
+/// `(0, rideHeight, offset)` turned by the boat's yaw. The offset is the single passenger's (0,
+/// 0.15 with a chest); with more than one passenger the first sits 0.2 ahead and the others 0.6
+/// behind, an animal 0.2 further ahead.
+#[cold]
+#[inline(never)]
+fn boat_seat(v: &Entity, i: usize, p: &Entity) -> [f64; 3] {
+    let (raft, chest) = v.m.td.and_then(boat_kind).unwrap_or_default();
+    let h = compute_dims(v).map_or(0.0, |d| d.height);
+    let ride = f64::from(if raft { h * 0.888_888_9_f32 } else { h / 3.0 });
+    let mut offset = if chest { 0.15_f32 } else { 0.0 };
+    if v.passengers().len() > 1 {
+        offset = if i == 0 { 0.2 } else { -0.6 };
+        if p.m.td.is_some_and(is_animal) {
+            offset += 0.2;
+        }
+    }
+    turn([0.0, ride, f64::from(offset)], v.yaw)
+}
+
+/// The turn a boat or raft gives its passenger `p` after seating it (`AbstractBoat.positionRider`
+/// for a passenger the client does not move itself and not of `#can_turn_in_boats`). An animal
+/// in a full boat sits sideways (+90 degrees for an even id, +270 for an odd one).
+/// - 26.3 on (`clampRotation` after the boat's `deltaRotation` turn, which only the moving
+///   client applies): the body faces the boat (or sideways); a mob also faces that way and its
+///   head stays within its `getMaxHeadYRot` (`Mob.clampHeadRotationToBody`), any other entity
+///   keeps its yaw within 105 degrees of the body.
+/// - 26.1 / 26.2: yaw and head turn by the boat's `deltaRotation` (0 on a copy the client does
+///   not steer, but still added); `clampRotation` faces the body to the boat, keeps the yaw
+///   within 105 degrees of the boat's and the head on the yaw; then the sideways animal turns
+///   body and head.
+///
+/// `boat`: the vehicle's type, yaw and passenger count.
+#[cold]
+#[inline(never)]
+pub(super) fn boat_turn(boat: (&EntityTypeData, f32, usize), p: &mut Entity) {
+    let (vt, yaw, riders) = boat;
+    let Some(pt) = p.m.td else {
+        return;
+    };
+    let Some((_, chest)) = boat_kind(vt) else {
+        return;
+    };
+    if pt.name == "breeze" {
+        return;
+    }
+    let max_passengers = if chest { 1 } else { 2 };
+    let sideways = (is_animal(pt) && riders == max_passengers).then_some(if p.id % 2 == 0 {
+        90.0_f32
+    } else {
+        270.0
+    });
+    if !BOAT_CLAMP_TO_BODY {
+        // deltaRotation: 0 here, but the addition turns -0.0 into 0.0.
+        let delta_rotation = 0.0_f32;
+        set_yrot(p, p.yaw + delta_rotation);
+        set_head_rot(p, p.head_yaw + delta_rotation);
+        // clampRotation.
+        set_body_rot(p, yaw);
+        let delta = wrap_f32(p.yaw - yaw);
+        let target = jclamp(delta, -105.0, 105.0);
+        set_yrot(p, p.yaw + target - delta);
+        set_head_rot(p, p.yaw);
+        if let Some(off) = sideways {
+            set_body_rot(p, p.m.body_yaw + off);
+            set_head_rot(p, p.head_yaw + off);
+        }
+        return;
+    }
+    let body = sideways.map_or(yaw, |off| yaw + off);
+    set_body_rot(p, body);
+    if pt.flags & type_flags::MOB != 0 {
+        set_yrot(p, body);
+        // Mob.clampHeadRotationToBody.
+        let max = f32::from(pt.max_head_y_rot);
+        let head = p.head_yaw;
+        let delta = wrap_f32(p.m.body_yaw - head);
+        let target = jclamp(wrap_f32(p.m.body_yaw - head), -max, max);
+        set_head_rot(p, head + delta - target);
+    } else {
+        let delta = wrap_f32(p.yaw - body);
+        let target = jclamp(delta, -105.0, 105.0);
+        set_yrot(p, p.yaw + target - delta);
+    }
+}
+
+/// `setYBodyRot` with its overrides: nothing for an entity that is not living, an armor stand
+/// snaps its head instead ([`ARMOR_STAND_SNAP`]: its body too), silverfish and endermites turn
+/// their yaw too.
+#[inline]
+pub(super) fn set_body_rot(e: &mut Entity, b: f32) {
+    if !e.living {
+        return;
+    }
+    match e.m.td.map(|t| t.name) {
+        Some("armor_stand") => armor_stand_snap(e, b),
+        Some("silverfish" | "endermite") => {
+            set_yrot(e, b);
+            e.m.body_yaw = b;
+        }
+        _ => e.m.body_yaw = b,
+    }
+}
+
+/// `setYHeadRot` with its overrides: nothing for an entity that is not living, an armor stand
+/// snaps as for [`set_body_rot`], a goat keeps its head within its `getMaxHeadYRot` of the body.
+#[inline]
+pub(super) fn set_head_rot(e: &mut Entity, h: f32) {
+    if !e.living {
+        return;
+    }
+    match e.m.td {
+        Some(t) if t.name == "armor_stand" => armor_stand_snap(e, h),
+        Some(t) if t.name == "goat" => {
+            let max = f32::from(t.max_head_y_rot);
+            // Mth.degreesDifference(yBodyRot, h).
+            let d = jclamp(wrap_f32(h - e.m.body_yaw), -max, max);
+            e.head_yaw = e.m.body_yaw + d;
+        }
+        _ => e.head_yaw = h,
+    }
+}
+
+/// An armor stand's `setYBodyRot` / `setYHeadRot`: the head (and its previous value) becomes
+/// `r`; from 26.4 on (`snapToYRot`) the body too.
+fn armor_stand_snap(e: &mut Entity, r: f32) {
+    e.head_yaw = r;
+    e.m.head_o = r;
+    if ARMOR_STAND_SNAP {
+        e.m.body_yaw = r;
+    }
 }
 
 /// What a camel's seat reads besides the entities: the level's game time and the camel's

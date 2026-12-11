@@ -131,6 +131,10 @@ final class EntityTrackDump {
         for (int c = 0; c < TIMED_CASES; c++) {
             timed(seed, total + c, ticks, sink);
         }
+        // Cases with boats, rafts and minecarts carrying passengers (added for ghast 0.6.2), appended after those.
+        for (int c = 0; c < VEHICLE_CASES; c++) {
+            vehicles(seed, total + TIMED_CASES + c, ticks, sink);
+        }
     }
 
     static final class Case {
@@ -385,6 +389,159 @@ final class EntityTrackDump {
                 b.writeVarInt(p);
             }
         });
+    }
+
+    // ---------------------------------------------------------------------------------------------
+    // vehicle cases: boats, rafts and minecarts with passengers
+    //
+    // Boats and rafts override their passenger point (AbstractBoat.getPassengerAttachmentPoint: a ride height
+    // of their own, a single passenger offset for chest boats, two seats with animals moved ahead) and turn
+    // their passengers (AbstractBoat.positionRider -> clampRotation); minecarts lower villagers and wandering
+    // traders (AbstractMinecart.getPassengerAttachmentPoint). The generic pool has none of these vehicles, so
+    // these cases spawn them with likely passengers, seat one to three of them and turn the vehicles.
+
+    static final int VEHICLE_CASES = 8;
+
+    private static final String[] VEHICLES = {
+        "oak_boat", "spruce_boat", "oak_chest_boat", "bamboo_raft", "bamboo_chest_raft", "minecart",
+    };
+
+    private static final String[] RIDERS = {
+        "cow", "pig", "chicken", "zombie", "villager", "wandering_trader", "player", "armor_stand",
+    };
+
+    private static boolean isVehicle(Entity e) {
+        String name = BuiltInRegistries.ENTITY_TYPE.getKey(e.getType()).getPath();
+        for (String v : VEHICLES) {
+            if (v.equals(name)) {
+                return true;
+            }
+        }
+        return false;
+    }
+
+    static void vehicles(long seed, int index, int ticks, Consumer<String> sink) {
+        Rng rng = new Rng(seed * 0x9E3779B97F4A7C15L + index * 7919L + 17);
+        Scenario sc = new Scenario("entity_tracking_" + index).spawn(0.5, 61, 0.5, 0, 0);
+        int stone = Block.getId(Blocks.STONE.defaultBlockState());
+        sc.fill(-3, 60, -3, 3, 60, 3, stone, 0);
+        for (int t = 0; t < ticks; t++) {
+            sc.ticks.add(new Scenario.Tick(0, 0, 0, List.of()));
+        }
+        Harness.Run run = new Harness.Run(sc);
+        Case c = new Case(rng, run, false);
+        Json h = new Json().beginObject().field("type", "case").field("case", index).field("seed", seed)
+                .field("player_id", Harness.PLAYER_ENTITY_ID)
+                .field("scale_attribute", BuiltInRegistries.ATTRIBUTE.getId(Attributes.SCALE.value()));
+        h.key("loaded").beginArray();
+        for (int[] r : run.loadedRects) {
+            h.beginArray().value(r[0]).value(r[1]).value(r[2]).value(r[3]).endArray();
+        }
+        h.endArray();
+        sink.accept(h.endObject().toString());
+        Rng r = rng;
+        for (int t = 0; t < ticks; t++) {
+            c.packets.clear();
+            if (t == 0) {
+                for (int k = 0; k < 3; k++) {
+                    playerInfo(c);
+                }
+                for (int k = 0; k < 4; k++) {
+                    spawn(c, Reg.entity(VEHICLES[r.nextInt(VEHICLES.length)]));
+                }
+                for (int k = 0; k < 7; k++) {
+                    spawn(c, Reg.entity(RIDERS[r.nextInt(RIDERS.length)]));
+                }
+                for (int k = 0; k < 4; k++) {
+                    vehicleRiders(c);
+                }
+            } else {
+                for (int a = r.range(0, 3); a > 0; a--) {
+                    double w = r.nextDouble() * 100;
+                    if (w < 14) {
+                        vehicleRiders(c);
+                    } else if (w < 34) {
+                        turnVehicle(c);
+                    } else if (w < 40) {
+                        spawn(c, Reg.entity(r.chance(0.5) ? VEHICLES[r.nextInt(VEHICLES.length)] : RIDERS[r.nextInt(RIDERS.length)]));
+                    } else {
+                        action(c, false);
+                    }
+                }
+            }
+            sink.accept(record(c, index, t));
+            run.step(sc.ticks.get(t));
+        }
+        Harness.releaseKeys();
+    }
+
+    private static Entity anyVehicle(Case c) {
+        List<Entity> vs = new ArrayList<>();
+        for (Entity e : entities(c)) {
+            if (isVehicle(e)) {
+                vs.add(e);
+            }
+        }
+        return vs.isEmpty() ? null : vs.get(c.rng.nextInt(vs.size()));
+    }
+
+    /** One or two passengers (rarely three, or none) for a boat, raft or minecart, mostly of the rider types. */
+    private static void vehicleRiders(Case c) {
+        Rng r = c.rng;
+        Entity vehicle = anyVehicle(c);
+        if (vehicle == null) {
+            return;
+        }
+        Set<Integer> above = new HashSet<>();
+        for (Entity v = vehicle; v != null; v = v.getVehicle()) {
+            above.add(v.getId());
+        }
+        List<Entity> riders = new ArrayList<>();
+        List<Entity> others = new ArrayList<>();
+        for (Entity e : entities(c)) {
+            if (!above.contains(e.getId())) {
+                (isVehicle(e) ? others : riders).add(e);
+            }
+        }
+        int n = r.chance(0.05) ? 0 : r.chance(0.08) ? 3 : r.range(1, 2);
+        List<Integer> chosen = new ArrayList<>();
+        for (int i = n; i > 0; i--) {
+            List<Entity> from = !riders.isEmpty() && (others.isEmpty() || r.chance(0.9)) ? riders : others;
+            if (from.isEmpty()) {
+                break;
+            }
+            chosen.add(from.remove(r.nextInt(from.size())).getId());
+        }
+        for (int p : chosen) {
+            c.rode.add(p);
+        }
+        send(c, "set_passengers", ClientboundSetPassengersPacket.STREAM_CODEC, b -> {
+            b.writeVarInt(vehicle.getId());
+            b.writeVarInt(chosen.size());
+            for (int p : chosen) {
+                b.writeVarInt(p);
+            }
+        });
+    }
+
+    /** A move with a new yaw (and a small position change) of a boat, raft or minecart. */
+    private static void turnVehicle(Case c) {
+        Rng r = c.rng;
+        Entity vehicle = anyVehicle(c);
+        if (vehicle == null) {
+            return;
+        }
+        int id = vehicle.getId();
+        boolean ground = r.chance(0.5);
+        byte yRot = (byte) r.nextInt(256), xRot = (byte) (r.chance(0.8) ? 0 : r.nextInt(256));
+        short xa = (short) r.range(-600, 600), ya = (short) (r.chance(0.7) ? 0 : r.range(-300, 300)), za = (short) r.range(-600, 600);
+        if (r.chance(0.4)) {
+            send(c, "move_entity_rot", ClientboundMoveEntityPacket.Rot.STREAM_CODEC,
+                    b -> Compat.writeMoveEntity(b, id, false, xa, ya, za, true, yRot, xRot, ground));
+        } else {
+            send(c, "move_entity_pos_rot", ClientboundMoveEntityPacket.PosRot.STREAM_CODEC,
+                    b -> Compat.writeMoveEntity(b, id, true, xa, ya, za, true, yRot, xRot, ground));
+        }
     }
 
     // ---------------------------------------------------------------------------------------------

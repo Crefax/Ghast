@@ -483,3 +483,94 @@ fn passengers_are_seated_and_counted() {
     // A dismounted entity stays where it was seated.
     assert_eq!(t.get(12).unwrap().position(), [5.5, 64.0 + 2.0 * h, 0.5]);
 }
+
+/// Boats and rafts seat their passengers at their own ride height (a third of a boat's
+/// height, 8/9 of a raft's), not at the jar's passenger point; chest boats 0.15 ahead, two
+/// passengers 0.2 ahead / 0.6 behind (an animal 0.2 further ahead). Minecarts seat villagers
+/// and wandering traders on their origin.
+#[test]
+fn boats_rafts_and_minecarts_seat_their_own_way() {
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite as _;
+    let mut t = Tracker::new(Config::default());
+    for x in -2..=2 {
+        for z in -2..=2 {
+            let mut b = bytes::BytesMut::new();
+            b.put_i32(x);
+            b.put_i32(z);
+            t.apply_body(id::MAP_CHUNK, &b.freeze()).unwrap();
+        }
+    }
+    let spawn = |t: &mut Tracker, eid: i32, name: &str, x: f64| {
+        let ty = data::entity_by_name(name).unwrap();
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(eid);
+        b.put_u128(0x7000 + eid as u128);
+        b.put_varint(i32::from(ty.id));
+        for v in [x, -60.0, 0.5] {
+            b.put_f64(v);
+        }
+        LpVec3::from_vec3([0.0; 3]).write(&mut b);
+        b.put_slice(&[0, 0, 0]);
+        b.put_varint(0);
+        t.apply_body(id::SPAWN_ENTITY, &b.freeze()).unwrap();
+    };
+    let ride = |t: &mut Tracker, v: i32, ids: &[i32]| {
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(v);
+        b.put_varint(ids.len() as i32);
+        for &i in ids {
+            b.put_varint(i);
+        }
+        t.apply_body(id::SET_PASSENGERS, &b.freeze()).unwrap();
+    };
+    let height = |name: &str| {
+        let ty = data::entity_by_name(name).unwrap();
+        let size = data::entity_type(ty.id).unwrap().size.unwrap();
+        size.default_dimensions().unwrap().height
+    };
+    // The riders' own vehicle points (subtracted from the seat): straight up or down.
+    let below = |name: &str| {
+        let ty = data::entity_by_name(name).unwrap();
+        let seat = data::entity_type(ty.id).unwrap().seat_points("default", 0);
+        let v = seat.map_or([0.0; 3], |s| s.vehicle);
+        assert_eq!((v[0], v[2]), (0.0, 0.0), "{name}");
+        v[1]
+    };
+    let (cow, zombie) = (below("cow"), below("zombie"));
+    let (villager, trader) = (below("villager"), below("wandering_trader"));
+    spawn(&mut t, 10, "oak_boat", 0.5);
+    spawn(&mut t, 11, "bamboo_raft", 4.5);
+    spawn(&mut t, 12, "oak_chest_boat", 8.5);
+    spawn(&mut t, 13, "minecart", -4.5);
+    spawn(&mut t, 14, "spruce_boat", -8.5);
+    spawn(&mut t, 20, "cow", 0.0);
+    spawn(&mut t, 21, "zombie", 0.0);
+    spawn(&mut t, 22, "villager", 0.0);
+    spawn(&mut t, 23, "wandering_trader", 0.0);
+    spawn(&mut t, 24, "cow", 0.0);
+    spawn(&mut t, 25, "zombie", 0.0);
+    ride(&mut t, 10, &[20]);
+    ride(&mut t, 11, &[21]);
+    ride(&mut t, 12, &[22]);
+    ride(&mut t, 13, &[23]);
+    ride(&mut t, 14, &[24, 25]);
+    t.tick();
+    let pos = |t: &Tracker, id: i32| t.get(id).unwrap().position();
+    let boat = f64::from(height("oak_boat") / 3.0);
+    // The field case: a cow in an oak boat at y -60 sits at -59.8125.
+    assert_eq!(boat, 0.1875);
+    assert_eq!(cow, 0.0);
+    assert_eq!(pos(&t, 20), [0.5, -60.0 + boat, 0.5]);
+    let raft = f64::from(height("bamboo_raft") * 0.888_888_9);
+    assert_eq!(pos(&t, 21), [4.5, -60.0 + raft - zombie, 0.5]);
+    let chest = f64::from(height("oak_chest_boat") / 3.0);
+    let ahead = 0.5 + f64::from(0.15_f32);
+    assert_eq!(pos(&t, 22), [8.5, -60.0 + chest - villager, ahead]);
+    assert_eq!(pos(&t, 23), [-4.5, -60.0 - trader, 0.5]);
+    let spruce = f64::from(height("spruce_boat") / 3.0);
+    let first = 0.5 + f64::from(0.4_f32);
+    assert_eq!(pos(&t, 24), [-8.5, -60.0 + spruce, first]);
+    let behind = 0.5 + f64::from(-0.6_f32);
+    assert_eq!(pos(&t, 25), [-8.5, -60.0 + spruce - zombie, behind]);
+}

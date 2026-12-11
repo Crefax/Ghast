@@ -23,8 +23,11 @@ use serde_json::Value;
 const GOLDEN: &str = "../../tests/golden/26.4/entity_tracking.jsonl.gz";
 /// Known tick-order misses (none left).
 const ORDER_RATCHET: usize = 0;
-/// Known differences of entities that rode (entity-ticks; see `oracle_body/tracking.rs`).
-const RIDER_POS_RATCHET: usize = 0;
+/// Known differences of entities that rode (entity-ticks; see `oracle_body/tracking.rs`): the
+/// vehicle cases (51, 55): interpolation steps after a dismount from a boat or minecart (the
+/// moved target's test against entity boxes, `Level.noCollision`'s entity part, is not
+/// modelled; case 51 is a boat that rode a minecart).
+const RIDER_POS_RATCHET: usize = 46;
 
 fn login(player: i32) -> W {
     W::new()

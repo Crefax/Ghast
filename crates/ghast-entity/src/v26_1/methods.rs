@@ -670,12 +670,20 @@ impl Tracker {
         };
         let s = seat(ve, i, pe, clock);
         let body = (pe.living && copies_body(ve)).then_some(ve.m.body_yaw);
+        let boat =
+            ve.m.td
+                .filter(|t| boat_kind(t).is_some())
+                .map(|t| (t, ve.yaw, ve.passengers().len()));
         let Some(e) = self.store.map.get_mut(&p) else {
             return;
         };
         e.pos = s;
         if let Some(b) = body {
             e.m.body_yaw = b;
+        }
+        // AbstractBoat.positionRider: the boat turns its passenger.
+        if let Some(b) = boat {
+            boat_turn(b, e);
         }
         // A rider moves with its vehicle: never settled.
         e.m.set_flag(st::SETTLED, false);

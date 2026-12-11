@@ -2887,7 +2887,8 @@ real `ClientPacketListener`; then `Harness.Run.step` ticks the level (`ClientLev
   comes from the vehicle and is not a tracker fact), `vehicle` (-1 = none), `passengers`, `count`
   (item entities), and `tab` = `[profile k, name, game mode id (-1 none), latency, has display name]`.
 - Items get no-gravity metadata at spawn and never a velocity, so the client's own item physics leaves
-  them where the packets put them. No collidable entities (boats, minecarts, shulkers) are spawned.
+  them where the packets put them. No collidable entities (boats, minecarts, shulkers) are spawned,
+  except in the vehicle cases below.
 - Timed cases (added for ghast 0.6.2; the last 8 cases, `"game_time": true` in the `case` line): the
   level's game time runs. The first tick sends `set_time` (body: the game time as a big-endian long and
   an empty clock map) and spawns 3 camels / camel husks plus 5 pool entities with one to three
@@ -2898,6 +2899,16 @@ real `ClientPacketListener`; then `Harness.Run.step` ticks the level (`ClientLev
   reflection; `Harness` does not tick the level otherwise). Faked: `set_time` goes to
   `ClientLevel.setTimeFromServer` directly (its telemetry and world clock parts are not set up
   headless), as in `MountsCamel`. In the older cases the game time stays 0.
+- Vehicle cases (added for ghast 0.6.2; the 8 cases after the timed ones, game time 0): boats, rafts
+  and minecarts with passengers (`AbstractBoat.getPassengerAttachmentPoint` / `positionRider` ->
+  `clampRotation`, `AbstractMinecart.getPassengerAttachmentPoint` for villagers and wandering
+  traders). The first tick spawns 4 vehicles (oak and spruce boats, an oak chest boat, bamboo raft
+  and chest raft, minecart) and 7 riders (cows, pigs, chickens, zombies, villagers, wandering
+  traders, players, armor stands) and seats one or two riders (rarely none or three) per vehicle;
+  later ticks mix new passenger lists, moves with a new yaw of a vehicle, vehicle / rider spawns and
+  the usual random actions. These vehicles collide with entities: a moved interpolation target that
+  would overlap one is refused by the real client (`Level.noCollision`), which the replay's world
+  stub does not model (a few rider-ticks after dismounts, counted in the replays' ratchets).
 
 ## `entity_boxes.jsonl.gz` (26.1, 26.2, 26.3): the types with their own box
 
