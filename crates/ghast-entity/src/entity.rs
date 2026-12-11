@@ -623,6 +623,59 @@ impl Entity {
         health.is_none_or(|h| h > 0.0)
     }
 
+    /// Whether the entity is a baby (an ageable mob, a zombie, ... in its baby form), on every
+    /// version. 26.x keeps the flag with and without [`crate::Config::metadata`]; the older
+    /// versions read it from the metadata store (without it: `false`). `false` for types that
+    /// have no baby form.
+    #[must_use]
+    pub fn is_baby(&self) -> bool {
+        match self.era {
+            #[cfg(feature = "v26_1")]
+            Era::V26 => crate::v26_1::is_baby(self),
+            #[cfg(feature = "v26_2")]
+            Era::V26_2 => crate::v26_2::is_baby(self),
+            #[cfg(feature = "v26_3")]
+            Era::V26_3 => crate::v26_3::is_baby(self),
+            #[cfg(feature = "v26_4")]
+            Era::V26_4 => crate::v26_4::is_baby(self),
+            #[cfg(feature = "v1_8")]
+            Era::V1_8 => crate::v1_8::is_baby(self),
+            #[cfg(feature = "v1_12")]
+            Era::V1_12 => crate::v1_12::is_baby(self),
+            #[cfg(feature = "v1_16_5")]
+            Era::V1_16 => crate::v1_16_5::is_baby(self),
+            #[allow(unreachable_patterns)]
+            _ => false,
+        }
+    }
+
+    /// The custom name as plain text, on every version (with [`crate::Config::metadata`]):
+    /// 1.8 / 1.12 the string as sent (legacy `§` formatting codes kept), 1.16.5 the chat JSON's
+    /// text, 26.x the text component's text (`ghast_protocol::chat`). `None` without a name.
+    #[must_use]
+    pub fn custom_name_text(&self) -> Option<String> {
+        match self.era {
+            #[cfg(feature = "v26_1")]
+            Era::V26 => crate::v26_1::custom_name_text(self),
+            #[cfg(feature = "v26_2")]
+            Era::V26_2 => crate::v26_2::custom_name_text(self),
+            #[cfg(feature = "v26_3")]
+            Era::V26_3 => crate::v26_3::custom_name_text(self),
+            #[cfg(feature = "v26_4")]
+            Era::V26_4 => crate::v26_4::custom_name_text(self),
+            #[cfg(feature = "v1_8")]
+            Era::V1_8 => crate::v1_8::custom_name(self).map(str::to_owned),
+            #[cfg(feature = "v1_12")]
+            Era::V1_12 => crate::v1_12::custom_name(self).map(str::to_owned),
+            #[cfg(feature = "v1_16_5")]
+            Era::V1_16 => {
+                crate::v1_16_5::custom_name(self).map(ghast_protocol::chat::to_plain_text)
+            }
+            #[allow(unreachable_patterns)]
+            _ => None,
+        }
+    }
+
     /// Version-independent class.
     #[must_use]
     pub fn class(&self) -> EntityClass {

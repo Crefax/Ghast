@@ -224,6 +224,43 @@ fn tables_follow_the_live_crowd() {
     );
 }
 
+/// Typed metadata: the baby flag (the type's own entry, kept without the store), an item
+/// frame's item (index 9) and the custom name's text component as text.
+#[test]
+fn baby_frame_item_and_name() {
+    let zombie = data::entity_type(data::entity_by_name("zombie").unwrap().id).unwrap();
+    let skeleton = data::entity_by_name("skeleton").unwrap().id;
+    let frame = data::entity_by_name("item_frame").unwrap().id;
+    let baby = zombie.baby_meta.unwrap();
+    // custom name: present, NBT string tag "Tiny".
+    let name = [2, 6, 1, 8, 0, 4, b'T', b'i', b'n', b'y'];
+    for metadata in [true, false] {
+        let mut t = Tracker::new(Config::default().with_metadata(metadata));
+        let mut entries = vec![baby, 8, 1];
+        entries.extend_from_slice(&name);
+        spawn_with(&mut t, 7, zombie.id, &entries);
+        if metadata {
+            // A skeleton has no baby entry: a boolean at that index is something else.
+            spawn_with(&mut t, 8, skeleton, &[baby, 8, 1]);
+            let s = t.get(8).unwrap();
+            assert!(!is_baby(s) && !s.is_baby());
+        }
+        let z = t.get(7).unwrap();
+        assert!(is_baby(z) && z.is_baby());
+        let text = metadata.then(|| "Tiny".to_owned());
+        assert_eq!(custom_name_text(z), text);
+        assert_eq!(z.custom_name_text(), text);
+        // An item frame holding 5 of item 1.
+        spawn_with(&mut t, 9, frame, &[meta::FRAME_ITEM, 7, 5, 1, 0, 0]);
+        let f = t.get(9).unwrap();
+        assert_eq!(
+            frame_item(f).map(|s| (s.id, s.count)),
+            metadata.then_some((1, 5))
+        );
+        assert!(frame_item(t.get(7).unwrap()).is_none());
+    }
+}
+
 /// `alive` follows the health with the metadata store off; the store stays empty.
 #[test]
 fn alive_without_metadata_store() {

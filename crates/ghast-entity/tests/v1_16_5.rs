@@ -640,3 +640,45 @@ fn client_view_drawn_position() {
     t.apply(&w.raw(id::ENTITY_STATUS)).unwrap();
     assert_eq!(t.get(7).unwrap().last_hurt_tick(), Some(9));
 }
+
+/// Typed metadata: the baby flag (the boolean at 15, 16 for piglins; other types use 15 for
+/// other things), an item frame's item (index 7, kept without metadata tracking too) and the
+/// custom name's chat JSON as text.
+#[test]
+fn baby_frame_item_and_name() {
+    for config in [Config::default(), Config::default().with_metadata(false)] {
+        let full = config.metadata;
+        let mut t = tracker(config);
+        let flag = |eid: i32, idx: u8| {
+            W::new()
+                .varint(eid)
+                .u8(idx)
+                .varint(7)
+                .bool(true)
+                .u8(meta::CUSTOM_NAME)
+                .varint(5)
+                .bool(true)
+                .str(r#"{"text":"Ti","extra":[{"text":"ny"}]}"#)
+                .u8(0xFF)
+                .raw(id::ENTITY_METADATA)
+        };
+        // A zombie (102), a piglin (60) and a guardian (31, whose boolean at 15 is "moving").
+        for (eid, ty, idx) in [(7, 102, 15), (8, 60, 16), (9, 31, 15)] {
+            spawn_living(&mut t, eid, ty, [0.0; 3], [0; 3]);
+            assert!(!t.get(eid).unwrap().is_baby());
+            t.apply(&flag(eid, idx)).unwrap();
+        }
+        for (eid, baby) in [(7, full), (8, full), (9, false)] {
+            let e = t.get(eid).unwrap();
+            assert_eq!((v1_16_5::is_baby(e), e.is_baby()), (baby, baby), "{eid}");
+        }
+        let name = t.get(7).unwrap().custom_name_text();
+        assert_eq!(name.as_deref(), full.then_some("Tiny"));
+        // An item frame (38) holding 5 of item 1.
+        spawn_object(&mut t, 12, 38, [0.5, 64.5, 0.5], 0, [0; 3]);
+        assert!(v1_16_5::frame_item(t.get(12).unwrap()).is_none());
+        t.apply(&item_meta(12, 5)).unwrap();
+        assert_eq!(v1_16_5::frame_item(t.get(12).unwrap()).unwrap().count, 5);
+        assert!(v1_16_5::frame_item(t.get(7).unwrap()).is_none());
+    }
+}

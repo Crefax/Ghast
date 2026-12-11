@@ -908,3 +908,65 @@ fn client_view_off_draws_server_position() {
     assert_eq!(e.drawn_position(), [3.0, 64.0, 0.0]);
     assert!(t.tracks_client_motion());
 }
+
+/// Typed metadata: the baby flag (zombie child byte, ageable age byte), an item frame's item
+/// (index 8) and the custom name as text, version-free and per version.
+#[test]
+fn baby_frame_item_and_name() {
+    let mut t = tracker(Config::default());
+    // A baby zombie with a name.
+    let m = W::new().u8(12).i8(1).u8((4 << 5) | 2).str("Tiny").u8(0x7F);
+    spawn_zombie(&mut t, 7, 0, 0, 0, [0; 3], m);
+    let e = t.get(7).unwrap();
+    assert!(v1_8::is_baby(e) && e.is_baby());
+    assert_eq!(e.custom_name_text().as_deref(), Some("Tiny"));
+    // Pigs (90): a negative age byte is a baby.
+    for (eid, age, baby) in [(8, -1_i8, true), (9, 0, false)] {
+        let w = W::new()
+            .varint(eid)
+            .u8(90)
+            .i32(0)
+            .i32(0)
+            .i32(0)
+            .i8(0)
+            .i8(0)
+            .i8(0)
+            .i16(0)
+            .i16(0)
+            .i16(0)
+            .u8(12)
+            .i8(age)
+            .u8(0x7F);
+        t.apply(&w.raw(id::SPAWN_ENTITY_LIVING)).unwrap();
+        let e = t.get(eid).unwrap();
+        assert_eq!((v1_8::is_baby(e), e.is_baby()), (baby, baby), "{eid}");
+        assert_eq!(e.custom_name_text(), None);
+    }
+    // An item frame (object 71) holding 5 of item 264.
+    let w = W::new()
+        .varint(12)
+        .i8(71)
+        .i32(32)
+        .i32(64 * 32)
+        .i32(32)
+        .i8(0)
+        .i8(0)
+        .i32(0);
+    t.apply(&w.raw(id::SPAWN_ENTITY)).unwrap();
+    assert!(v1_8::frame_item(t.get(12).unwrap()).is_none());
+    let w = W::new()
+        .varint(12)
+        .u8((5 << 5) | meta::FRAME_ITEM)
+        .i16(264)
+        .i8(5)
+        .i16(0)
+        .u8(0)
+        .u8(0x7F);
+    t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+    let e = t.get(12).unwrap();
+    let item = v1_8::frame_item(e).unwrap();
+    assert_eq!(item.count, 5);
+    assert!(!e.is_baby());
+    // Not an item frame: no frame item.
+    assert!(v1_8::frame_item(t.get(7).unwrap()).is_none());
+}

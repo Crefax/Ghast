@@ -41,9 +41,12 @@ for e in entities.within([0.5, 64.0, 0.5], 6.0) {
   and 1.12: mobs by entity registry id, objects by spawn-object type), `Registry(u16)` (1.16).
   Static info (name, size) via `v1_8::info` / `v1_12::info` / `v1_16_5::info` from ghast-data.
 - Version-free helpers on `Entity`: `class()` (`EntityClass::{Player, Item, ExperienceOrb, Mob,
-  Object, Painting}`), `item()` (stack of an item entity), `dimensions()` / `size()` / `bounding_box()` (vanilla, see below);
+  Object, Painting}`), `item()` (stack of an item entity), `dimensions()` / `size()` / `bounding_box()` (vanilla, see below),
+  `is_baby()`, `custom_name_text()` (plain text on every version);
   `Entities::near` is an alias of `within`.
-- Per-version helpers: `health`, `item`, `flags`, `custom_name`, `meta::*` indices.
+- Per-version helpers: `health`, `item`, `flags`, `custom_name`, `is_baby`, `frame_item` (an
+  item frame's item), `meta::*` indices (incl. `FRAME_ITEM` / `FRAME_ROTATION`); 26.x also
+  `custom_name_text`.
 - `Config` (`#[non_exhaustive]`; build it with `Config::default().with_metadata(..)` etc.):
   `metadata`, `equipment`, `effects`, `player_list`, `events`, `skins`, `player_names`.
   Everything is on by default except `events`, `skins` and `player_names`. `player_names`

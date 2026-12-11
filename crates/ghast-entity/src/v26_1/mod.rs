@@ -167,6 +167,10 @@ pub mod meta {
     pub const SLEEPING_POS: u8 = 14;
     /// Item entity: the stack.
     pub const ITEM: u8 = 8;
+    /// Item frame and glow item frame: the framed stack.
+    pub const FRAME_ITEM: u8 = 9;
+    /// Item frame and glow item frame: the rotation (VarInt, 0 – 7).
+    pub const FRAME_ROTATION: u8 = 10;
 }
 
 /// The bot's entity view on a modern (26.1 – 26.3) connection. Dereferences to the shared [`Entities`].
@@ -355,6 +359,34 @@ pub fn flags(e: &Entity) -> u8 {
 pub fn custom_name(e: &Entity) -> Option<&Bytes> {
     match e.metadata().get(meta::CUSTOM_NAME)? {
         MetaValue::OptComponent(Some(b)) => Some(b),
+        _ => None,
+    }
+}
+
+/// The custom name as plain text ([`custom_name`] through
+/// `ghast_protocol::chat::nbt_to_plain_text`; with [`Config::metadata`]).
+#[must_use]
+pub fn custom_name_text(e: &Entity) -> Option<String> {
+    let nbt = ghast_protocol::nbt::AnonNbt::from_bytes(custom_name(e)?.clone()).ok()?;
+    Some(ghast_protocol::chat::nbt_to_plain_text(&nbt))
+}
+
+/// The baby flag (`isBaby`: the type's own baby entry; `false` for types without one). Kept
+/// with and without [`Config::metadata`].
+#[must_use]
+pub fn is_baby(e: &Entity) -> bool {
+    e.m.flag(st::BABY)
+}
+
+/// The item in an item frame or glow item frame (`ItemFrame.DATA_ITEM`; with
+/// [`Config::metadata`]).
+#[must_use]
+pub fn frame_item(e: &Entity) -> Option<&ItemStack> {
+    if crate::modern_boxes::kind(e.m.td) != Some(crate::modern_boxes::Kind::Frame) {
+        return None;
+    }
+    match e.metadata().get(meta::FRAME_ITEM)? {
+        MetaValue::Stack(s) => s.as_ref(),
         _ => None,
     }
 }

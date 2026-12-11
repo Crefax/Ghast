@@ -115,6 +115,10 @@ pub mod meta {
     pub const SLIME_SIZE: u8 = 12;
     /// Armor stand flags byte (0x01 small, 0x04 arms, 0x08 no base plate, 0x10 marker).
     pub const ARMOR_STAND_FLAGS: u8 = 11;
+    /// Item frame: the framed item stack.
+    pub const FRAME_ITEM: u8 = 6;
+    /// Item frame: the rotation (VarInt, 0 – 7).
+    pub const FRAME_ROTATION: u8 = 7;
 }
 
 /// The bot's entity view on a 1.12.2 connection. Dereferences to the shared [`Entities`].
@@ -590,6 +594,24 @@ pub fn custom_name(e: &Entity) -> Option<&str> {
         MetaValue::String(s) if !s.is_empty() => Some(s),
         _ => None,
     }
+}
+
+/// 1.12.2 baby flag (with [`Config::metadata`]): the boolean at 12 of ageable mobs and
+/// zombies. `false` for types without a baby form (others keep different values there).
+#[must_use]
+pub fn is_baby(e: &Entity) -> bool {
+    matches!(e.ty, EntityType::LegacyMob(_))
+        && matches!(e.metadata().get(meta::BABY), Some(MetaValue::Bool(true)))
+        && vanilla_size(e).and_then(|v| v.baby()).is_some()
+}
+
+/// 1.12.2 item in an item frame (index 6; with [`Config::metadata`]).
+#[must_use]
+pub fn frame_item(e: &Entity) -> Option<&Item> {
+    if e.ty != EntityType::LegacyObject(71) {
+        return None;
+    }
+    e.metadata().item(meta::FRAME_ITEM).flatten()
 }
 
 /// Static type information from ghast-data (`ghast_data::v1_12`; registry paths such as

@@ -91,6 +91,10 @@ pub mod meta {
     pub const POSE: u8 = 6;
     /// Item entity: the item stack.
     pub const ITEM: u8 = 7;
+    /// Item frame: the framed item stack.
+    pub const FRAME_ITEM: u8 = 7;
+    /// Item frame: the rotation (VarInt, 0 – 7).
+    pub const FRAME_ROTATION: u8 = 8;
     /// Living: hand states.
     pub const HAND_STATES: u8 = 7;
     /// Living: health (float).
@@ -884,6 +888,30 @@ pub fn custom_name(e: &Entity) -> Option<&str> {
         MetaValue::OptChat(Some(s)) => Some(s),
         _ => None,
     }
+}
+
+/// 1.16.5 baby flag (with [`Config::metadata`]): the boolean at 15 of ageable mobs, zombies
+/// and zoglins (16 for piglins). `false` for types without a baby form (others keep different
+/// values there).
+#[must_use]
+pub fn is_baby(e: &Entity) -> bool {
+    let idx = if e.ty == EntityType::Registry(60) {
+        16
+    } else {
+        15
+    };
+    matches!(e.ty, EntityType::Registry(_))
+        && matches!(e.metadata().get(idx), Some(MetaValue::Bool(true)))
+        && vanilla_size(e).and_then(|v| v.baby()).is_some()
+}
+
+/// 1.16.5 item in an item frame (index 7; kept without [`Config::metadata`] too).
+#[must_use]
+pub fn frame_item(e: &Entity) -> Option<&Item> {
+    if e.ty != EntityType::Registry(ty::ITEM_FRAME) {
+        return None;
+    }
+    e.metadata().item(meta::FRAME_ITEM).flatten()
 }
 
 /// Static type information from ghast-data (players: `player`).

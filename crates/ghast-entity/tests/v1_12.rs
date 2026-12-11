@@ -696,3 +696,48 @@ fn client_view_interpolates_living_entities() {
         assert_eq!(t.get(7).unwrap().last_hurt_tick(), hurt, "status {status}");
     }
 }
+
+/// Typed metadata: the baby flag (the boolean at 12, which other types use for other things),
+/// an item frame's item (index 6) and the custom name as text.
+#[test]
+fn baby_frame_item_and_name() {
+    let mut t = tracker(Config::default());
+    let bool12 = |eid: i32| {
+        W::new()
+            .varint(eid)
+            .u8(meta::BABY)
+            .varint(6)
+            .bool(true)
+            .u8(meta::CUSTOM_NAME)
+            .varint(3)
+            .str("Tiny")
+            .u8(0xFF)
+            .raw(id::ENTITY_METADATA)
+    };
+    // A zombie (54) and a guardian (68, whose boolean at 12 is "moving").
+    spawn_mob(&mut t, 7, 54, [0.0; 3], [0; 3]);
+    spawn_mob(&mut t, 8, 68, [0.0; 3], [0; 3]);
+    assert!(!t.get(7).unwrap().is_baby());
+    for eid in [7, 8] {
+        t.apply(&bool12(eid)).unwrap();
+    }
+    let (z, g) = (t.get(7).unwrap(), t.get(8).unwrap());
+    assert!(v1_12::is_baby(z) && z.is_baby());
+    assert!(!v1_12::is_baby(g) && !g.is_baby());
+    assert_eq!(z.custom_name_text().as_deref(), Some("Tiny"));
+    // An item frame (object 71) holding 5 of item 264.
+    spawn_object(&mut t, 12, 71, [0.5, 64.5, 0.5], 0, [0; 3]);
+    assert!(v1_12::frame_item(t.get(12).unwrap()).is_none());
+    let w = W::new()
+        .varint(12)
+        .u8(meta::FRAME_ITEM)
+        .varint(5)
+        .i16(264)
+        .i8(5)
+        .i16(0)
+        .u8(0)
+        .u8(0xFF);
+    t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+    assert_eq!(v1_12::frame_item(t.get(12).unwrap()).unwrap().count, 5);
+    assert!(v1_12::frame_item(t.get(7).unwrap()).is_none());
+}

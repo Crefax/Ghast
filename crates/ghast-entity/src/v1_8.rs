@@ -75,6 +75,10 @@ pub mod meta {
     pub const HEALTH: u8 = 6;
     /// Item entity: the item stack.
     pub const ITEM: u8 = 10;
+    /// Item frame: the framed item stack.
+    pub const FRAME_ITEM: u8 = 8;
+    /// Item frame: the rotation byte (0 – 7).
+    pub const FRAME_ROTATION: u8 = 9;
 }
 
 /// The bot's entity view on a 1.8 connection. Dereferences to the shared [`Entities`] queries.
@@ -490,6 +494,30 @@ pub fn custom_name(e: &Entity) -> Option<&str> {
         MetaValue::String(s) if !s.is_empty() => Some(s),
         _ => None,
     }
+}
+
+/// 1.8 baby flag (with [`Config::metadata`]): a zombie or zombie pigman whose child byte (12)
+/// is 1, an ageable mob whose age byte (12) is negative. `false` for types without a baby form.
+#[must_use]
+pub fn is_baby(e: &Entity) -> bool {
+    let age = e.metadata().byte(12);
+    match e.ty {
+        // (They keep the adult box on the 1.8 client.)
+        EntityType::LegacyMob(54 | 57) => age == Some(1),
+        EntityType::LegacyMob(_) => {
+            age.is_some_and(|a| a < 0) && vanilla_size(e).and_then(|v| v.baby()).is_some()
+        }
+        _ => false,
+    }
+}
+
+/// 1.8 item in an item frame (index 8; with [`Config::metadata`]).
+#[must_use]
+pub fn frame_item(e: &Entity) -> Option<&Item> {
+    if e.ty != EntityType::LegacyObject(71) {
+        return None;
+    }
+    e.metadata().item(meta::FRAME_ITEM).flatten()
 }
 
 /// Static type information from ghast-data.
