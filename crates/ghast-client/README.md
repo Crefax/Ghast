@@ -268,9 +268,12 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   Unsaddled the server moves it. No entity tracking needed. Every passenger list that names the
   player on a horse-family mount (camels too) turns the player's look to the mount's view
   (`AbstractHorse.addPassenger`) at the start of the next tick; the tick's turn (an aim) starts
-  from there.
+  from there. Llamas and trader llamas (not simulated) turn the look too, with entity tracking.
   On 1.8.9 / 1.12.2 a right click on a horse that takes the player snaps the look on the client
-  already (`putPlayerOnBack`).
+  already (`putPlayerOnBack`); the horse family's item answers (foods, armour, saddles, chests,
+  leads, spawn eggs, named name tags; 1.12 donkeys, mules, llamas and undead horses too) are
+  decided on the client as vanilla's (a health below 15 counts as hurt: the maximum is not
+  tracked).
 - **Pigs, striders and camels** (26.x): a saddled pig or strider is steered while either hand
   holds a carrot / warped fungus on a stick (the engine's inventory, each tick); its boost comes
   from the server's boost-time entity data (send the stick's `use_item` and the server boosts
