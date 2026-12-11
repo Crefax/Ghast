@@ -67,6 +67,10 @@ use super::{ADD_ENTITY_MOTION, ERA, PATHS, WEIGHTS, proto};
 /// before 26.4; 26.4 dropped that override, so a frame's codec keeps the packet's position.
 const FRAME_CODEC_SYNC: bool = !WEIGHTS;
 
+/// `Camel.getBodyAnchorAnimationYOffset` starts from `height - 0.375 * scale` in 26.1; from
+/// 26.2 on from `height - 0.375` (a baby: `- 0.09375`), in `double`.
+const CAMEL_AGE_SIT_OFFSET: bool = !matches!(super::ERA, crate::entity::Era::V26);
+
 use std::ops::Deref;
 
 use super::data::entities::{self as data, EntityTypeData, type_flags};
@@ -87,7 +91,7 @@ use crate::store::{Config, Entities, Event, Fast, PlayerInfo};
 
 /// Spawn, movement, destroy, riding, pickup, status, metadata, attribute packets, chunk loads
 /// (only their coordinates are read: an entity in an unloaded chunk does not tick), plus `login`
-/// / `respawn`.
+/// / `respawn` and `set_time` (only the game time is read: camel seats follow it).
 pub const CORE_IDS: &[i32] = &[
     id::LOGIN,
     id::RESPAWN,
@@ -110,6 +114,7 @@ pub const CORE_IDS: &[i32] = &[
     id::ENTITY_UPDATE_ATTRIBUTES,
     id::MAP_CHUNK,
     id::UNLOAD_CHUNK,
+    id::UPDATE_TIME,
 ];
 /// `entity_metadata` (always in [`CORE_IDS`]: poses, baby flags, sizes, sleeping positions and
 /// item counts change boxes and positions).
@@ -178,6 +183,9 @@ pub struct Tracker {
     /// Tick list membership may have changed in a way only a full re-check finds (passengers
     /// changed vehicles): re-checked at the start of the next tick.
     order_dirty: bool,
+    /// The level's game time (`ClientLevel.getGameTime`): 0 in a new level (login, dimension
+    /// change), set by `set_time`, one up after each tick (camel seats read it).
+    game_time: i64,
 }
 
 /// What a passenger tick pass needs besides the tracker (`Tracker::ride_tick`).

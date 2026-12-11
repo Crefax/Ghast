@@ -489,6 +489,15 @@ pub struct Entities {
         feature = "v26_4"
     ))]
     pub(crate) motions: Fast<i32, [f64; 3]>,
+    /// Camels' `LAST_POSE_CHANGE_TICK` by id (read with metadata tracking off too; only
+    /// non-zero ones are kept).
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
+    pub(crate) camel_pose: Fast<i32, i64>,
 }
 
 impl Entities {
@@ -806,6 +815,8 @@ impl Entities {
             shrink_map(&mut self.sleeping);
             self.motions.clear();
             shrink_map(&mut self.motions);
+            self.camel_pose.clear();
+            shrink_map(&mut self.camel_pose);
         }
         self.lerping = 0;
         shrink_map(&mut self.map);
@@ -1220,6 +1231,15 @@ impl Entities {
         if !self.motions.is_empty() {
             self.motions.remove(&id);
         }
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
+        if !self.camel_pose.is_empty() {
+            self.camel_pose.remove(&id);
+        }
         let cap = self.map.capacity();
         if let Some(old) = self.map.insert(id, e) {
             self.forget_lerp(&old);
@@ -1259,6 +1279,15 @@ impl Entities {
         ))]
         if !self.motions.is_empty() {
             self.motions.remove(&id);
+        }
+        #[cfg(any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        ))]
+        if !self.camel_pose.is_empty() {
+            self.camel_pose.remove(&id);
         }
         if let Some(e) = self.map.remove(&id) {
             self.forget_lerp(&e);

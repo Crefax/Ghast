@@ -36,6 +36,7 @@ impl Tracker {
             order_cap: 0,
             early: Vec::new(),
             order_dirty: false,
+            game_time: 0,
         }
     }
 
@@ -655,7 +656,11 @@ impl Tracker {
         let (Some(ve), Some(pe)) = (self.store.map.get(&v), self.store.map.get(&p)) else {
             return;
         };
-        let s = seat(ve, i, pe);
+        let clock = PoseClock {
+            game_time: self.game_time,
+            last_change: self.store.camel_pose.get(&v).copied().unwrap_or(0),
+        };
+        let s = seat(ve, i, pe, clock);
         let body = (pe.living && copies_body(ve)).then_some(ve.m.body_yaw);
         let Some(e) = self.store.map.get_mut(&p) else {
             return;
@@ -954,6 +959,11 @@ impl Tracker {
     ) -> Result<Applied, DecodeError> {
         if !self.wants(packet_id) {
             return Ok(Applied::NotEntityPacket);
+        }
+        if packet_id == id::UPDATE_TIME {
+            // ClientLevel.setTimeFromServer: the body starts with the game time.
+            self.game_time = Reader::new(body).read_i64()?;
+            return Ok(Applied::Ignored);
         }
         // A packet that moves one entity: its tick list membership follows the move at once
         // (the entity section changes in setPos), in packet order.
@@ -1337,6 +1347,8 @@ impl Tracker {
                 self.order.clear();
                 self.start_ticking(p.entity_id);
                 self.dimension = p.world_state.name.to_string();
+                // A new level: its game time starts at 0.
+                self.game_time = 0;
                 true
             }
             id::RESPAWN => {
@@ -1357,6 +1369,8 @@ impl Tracker {
                     self.ghosts.clear();
                     self.order.clear();
                     self.dimension = p.world_state.name.to_string();
+                    // A new level: its game time starts at 0.
+                    self.game_time = 0;
                 } else if let Some(me) = me {
                     // The new player object is added after the others.
                     self.order.remove(&me);

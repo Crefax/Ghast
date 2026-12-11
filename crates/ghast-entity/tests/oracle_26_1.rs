@@ -25,7 +25,7 @@ const GOLDEN: &str = "../../tests/golden/26.1/entity_tracking.jsonl.gz";
 /// vanilla's section order).
 const ORDER_RATCHET: usize = 12;
 /// Known differences of entities that rode (entity-ticks; see `oracle_body/tracking.rs`).
-const RIDER_POS_RATCHET: usize = 224;
+const RIDER_POS_RATCHET: usize = 0;
 
 fn login(player: i32) -> W {
     W::new()

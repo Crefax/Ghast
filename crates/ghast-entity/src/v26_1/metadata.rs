@@ -15,6 +15,8 @@ struct Keys {
     count: Option<i32>,
     stack: Option<Option<ItemStack>>,
     health: Option<f32>,
+    /// A camel's `LAST_POSE_CHANGE_TICK` (its seat follows the pose animation).
+    camel_pose: Option<i64>,
     /// An entry that refreshes the dimensions without changing a size key (a cube mob's
     /// `AgeableMob.DATA_BABY_ID`).
     refresh: bool,
@@ -27,6 +29,10 @@ struct Keys {
 /// babies (`canBeABaby` is false, so ghast-data lists no baby flag for them), yet the flag's
 /// `onSyncedDataUpdated` still runs `refreshDimensions`, which picks up a new scale at once.
 const AGEABLE_BABY: u8 = 16;
+
+/// `Camel.LAST_POSE_CHANGE_TICK` (after `AbstractHorse.DATA_ID_FLAGS` and `Camel.DASH`; the same
+/// in 26.1 – 26.4).
+const CAMEL_POSE_TICK: u8 = 20;
 
 /// Entity data indices the types with their own box read (`HangingEntity.DATA_DIRECTION`, then
 /// `ItemFrame.DATA_ITEM` / `Painting.DATA_PAINTING_VARIANT_ID`; `Interaction.DATA_WIDTH_ID` /
@@ -112,7 +118,13 @@ fn read_value(
             }
             MetaValue::VarInt(n)
         }
-        2 => MetaValue::Long(r.read_varlong()?),
+        2 => {
+            let n = r.read_varlong()?;
+            if index == CAMEL_POSE_TICK && is_camel(td) {
+                keys.camel_pose = Some(n);
+            }
+            MetaValue::Long(n)
+        }
         3 => {
             let f = r.read_f32()?;
             if !keep && live && index == meta::HEALTH {
@@ -325,6 +337,7 @@ pub(super) fn metadata(
         count: None,
         stack: None,
         health: None,
+        camel_pose: None,
         refresh: false,
         special: crate::modern_boxes::Keys::default(),
     };
@@ -363,6 +376,14 @@ pub(super) fn metadata(
         }
         if let Some(f) = keys.fox {
             e.m.fox_flags = f;
+        }
+        if let Some(t) = keys.camel_pose {
+            // The default (0) is not stored.
+            if t != 0 {
+                s.camel_pose.insert(eid, t);
+            } else if !s.camel_pose.is_empty() {
+                s.camel_pose.remove(&eid);
+            }
         }
         if let Some(n) = keys.slime {
             e.m.slime_size = n;

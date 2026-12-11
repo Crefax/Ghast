@@ -198,7 +198,7 @@ fn check(t: &Tracker, tick: &Value, label: &str) -> usize {
         fields += 4;
         // Entities that rode at some point of the case (the dump's flag is sticky): compared
         // like the others, but a difference is counted (`RIDER_POS_RATCHET`), not fatal, while
-        // seats of vehicles with their own attachment points are not modelled.
+        // some boarding rotations are not modelled.
         let rode = w["rode"].as_bool().unwrap();
         match compare(t, e, w, &l) {
             Ok(n) => fields += n,
@@ -424,10 +424,9 @@ fn entity_tracking_matches_the_real_client() {
          {rriding} of them while riding)",
         rseen - rmiss
     );
-    // Known gap (a ratchet, the exact count): camel seats (their pose animation needs the game
-    // time and the pose-change tick) and everything seated on them, and the view rotation a
-    // horse-family vehicle gives a new passenger when the vehicle turned in its last tick
-    // (`yHeadRotO` / `xRotO` are not kept).
+    // Known gap (a ratchet, the exact count): the view rotation a horse-family vehicle gives a
+    // new passenger when the vehicle turned in its last tick (`yHeadRotO` / `xRotO` are not
+    // kept).
     assert_eq!(
         rmiss, RIDER_POS_RATCHET,
         "riders: {rmiss} entity-ticks differ (ratchet {RIDER_POS_RATCHET}: lower it when it falls)"

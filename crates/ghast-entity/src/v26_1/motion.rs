@@ -608,11 +608,13 @@ fn turn(p: [f64; 3], yaw: f32) -> [f64; 3] {
 /// `getPassengerRidingPosition(p) - p.getVehicleAttachmentPoint(v)`, with the attachment points
 /// of the jar ([`Attach`]; an entity without them: the vehicle's height and the passenger's
 /// feet, the fallbacks). Cube mobs (slime, magma cube, sulfur cube) override the vehicle's point
-/// (`getPassengerAttachmentPoint`: `height - 0.015625 * size * scale`, not turned). Camels and
-/// horses (stand animation), llamas and striders override it too and are not modelled yet.
-pub(super) fn seat(v: &Entity, i: usize, p: &Entity) -> [f64; 3] {
+/// (`getPassengerAttachmentPoint`: `height - 0.015625 * size * scale`, not turned), and so do
+/// camels (`clock`: their sit / stand animation, see [`camel_seat`]). Horses (stand animation),
+/// llamas and striders override it too and are not modelled yet.
+pub(super) fn seat(v: &Entity, i: usize, p: &Entity, clock: PoseClock) -> [f64; 3] {
     let a = match v.m.td {
         Some(t) if t.size_meta.is_some() => cube_seat(v),
+        Some(t) if is_camel(t) => camel_seat(v, i, p, clock),
         _ => turn(
             Attach::of(v).map_or_else(
                 || [0.0, dimensions(v).map_or(0.0, |d| f64::from(d.height)), 0.0],
@@ -636,6 +638,133 @@ fn cube_seat(v: &Entity) -> [f64; 3] {
     let h = compute_dims(v).map_or(0.0, |d| f64::from(d.height));
     let size = f64::from(v.m.slime_size);
     [0.0, h - 0.015625 * size * f64::from(v.m.scale), 0.0]
+}
+
+/// What a camel's seat reads besides the entities: the level's game time and the camel's
+/// `Camel.LAST_POSE_CHANGE_TICK` (negative: sitting; its absolute value is the game time of the
+/// last pose change).
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct PoseClock {
+    pub(super) game_time: i64,
+    pub(super) last_change: i64,
+}
+
+/// `instanceof Camel` (camels and camel husks).
+#[inline]
+pub(super) fn is_camel(t: &EntityTypeData) -> bool {
+    matches!(t.name, "camel" | "camel_husk")
+}
+
+/// `instanceof Animal` in 26.1 – 26.4 (the same 35 types in every version): a second camel
+/// passenger that is an animal sits 0.2 further ahead.
+fn is_animal(t: &EntityTypeData) -> bool {
+    matches!(
+        t.name,
+        "armadillo"
+            | "axolotl"
+            | "bee"
+            | "camel"
+            | "camel_husk"
+            | "cat"
+            | "chicken"
+            | "cow"
+            | "donkey"
+            | "fox"
+            | "frog"
+            | "goat"
+            | "happy_ghast"
+            | "hoglin"
+            | "horse"
+            | "llama"
+            | "mooshroom"
+            | "mule"
+            | "nautilus"
+            | "ocelot"
+            | "panda"
+            | "parrot"
+            | "pig"
+            | "polar_bear"
+            | "rabbit"
+            | "sheep"
+            | "skeleton_horse"
+            | "sniffer"
+            | "strider"
+            | "trader_llama"
+            | "turtle"
+            | "wolf"
+            | "zombie_horse"
+            | "zombie_nautilus"
+    )
+}
+
+/// The passenger point of a camel (`Camel.getPassengerAttachmentPoint`): the height of its body
+/// anchor (`getBodyAnchorAnimationYOffset` at partial tick 0, which follows the sit-down /
+/// stand-up animation by the time since the last pose change), 0.5 ahead along its yaw, or with
+/// more than one passenger the second one 0.7 behind (an animal 0.2 further ahead), times the
+/// scale (scale attribute × age scale: 0.6 for a baby camel, camel husks are never babies). The
+/// anchor starts at the height minus `0.375 * scale` in 26.1, minus a fixed 0.375 (a baby:
+/// 0.09375) from 26.2 on.
+#[cold]
+#[inline(never)]
+fn camel_seat(v: &Entity, i: usize, p: &Entity, clock: PoseClock) -> [f64; 3] {
+    let baby = v.m.flag(st::BABY) && v.m.td.is_some_and(|t| t.name == "camel");
+    let scale = v.m.scale * if baby { 0.6_f32 } else { 1.0 };
+    let height = compute_dims(v).map_or(0.0, |d| d.height);
+    let driver = i == 0;
+    // getBodyAnchorAnimationYOffset(driver, 0, dimensions, scale).
+    let mut y = if CAMEL_AGE_SIT_OFFSET {
+        f64::from(height) - if baby { 0.09375 } else { 0.375 }
+    } else {
+        f64::from(height - 0.375 * scale)
+    };
+    let sit_diff = scale * 1.43;
+    let drop = sit_diff - scale * 0.2;
+    let bottom = sit_diff - drop;
+    let sitting = clock.last_change < 0;
+    // getPoseTime: gameTime - |LAST_POSE_CHANGE_TICK| (Java long arithmetic).
+    let pose_time = clock
+        .game_time
+        .wrapping_sub(clock.last_change.wrapping_abs());
+    let duration: i32 = if sitting { 40 } else { 52 };
+    let moving = pose_time < i64::from(duration);
+    if moving {
+        let (half, flex_off): (i32, f32) = if sitting {
+            (28, if driver { 0.5 } else { 0.1 })
+        } else if driver {
+            (24, 0.6)
+        } else {
+            (32, 0.35)
+        };
+        let t = jclamp(pose_time as f32, 0.0, duration as f32);
+        let first = t < half as f32;
+        let part = if first {
+            t / half as f32
+        } else {
+            (t - half as f32) / (duration - half) as f32
+        };
+        let flex = sit_diff - flex_off * drop;
+        let (a, b) = match (sitting, first) {
+            (true, true) => (sit_diff, flex),
+            (true, false) => (flex, bottom),
+            (false, true) => (bottom - sit_diff, bottom - flex),
+            (false, false) => (bottom - flex, 0.0),
+        };
+        // Mth.lerp(float).
+        y += f64::from(a + part * (b - a));
+    }
+    if sitting && !moving {
+        y += f64::from(bottom);
+    }
+    let mut offset = 0.5_f32;
+    if v.passengers().len() > 1 {
+        if !driver {
+            offset = -0.7;
+        }
+        if p.m.td.is_some_and(is_animal) {
+            offset += 0.2;
+        }
+    }
+    turn([0.0, f64::from(y as f32), f64::from(offset * scale)], v.yaw)
 }
 
 /// `Chicken.positionRider` / `AbstractHorse.positionRider` (camels and llamas too): a living
