@@ -101,7 +101,9 @@ use crate::store::{Config, Entities, Event, Fast, PlayerInfo};
 
 /// Spawn, movement, destroy, riding, pickup, status, metadata, attribute packets, chunk loads
 /// (only their coordinates are read: an entity in an unloaded chunk does not tick), plus `login`
-/// / `respawn` and `set_time` (only the game time is read: camel seats follow it).
+/// / `respawn`, `set_time` (only the game time is read: camel seats follow it) and the ticking
+/// state and step packets (a frozen level ticks only players, the entities carrying one and
+/// their passengers, and keeps its game time).
 pub const CORE_IDS: &[i32] = &[
     id::LOGIN,
     id::RESPAWN,
@@ -125,6 +127,8 @@ pub const CORE_IDS: &[i32] = &[
     id::MAP_CHUNK,
     id::UNLOAD_CHUNK,
     id::UPDATE_TIME,
+    id::SET_TICKING_STATE,
+    id::STEP_TICK,
 ];
 /// `entity_metadata` (always in [`CORE_IDS`]: poses, baby flags, sizes, sleeping positions and
 /// item counts change boxes and positions).
@@ -200,6 +204,10 @@ pub struct Tracker {
     /// The level's game time (`ClientLevel.getGameTime`): 0 in a new level (login, dimension
     /// change), set by `set_time`, one up after each tick (camel seats read it).
     game_time: i64,
+    /// The level's `TickRateManager` as the ticking packets set it: frozen (`/tick freeze`)
+    /// and the frozen ticks still to run (`/tick step`). A new level starts running.
+    frozen: bool,
+    frozen_steps: i32,
 }
 
 /// What a passenger tick pass needs besides the tracker (`Tracker::ride_tick`).

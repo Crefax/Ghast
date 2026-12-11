@@ -261,6 +261,59 @@ fn baby_frame_item_and_name() {
     }
 }
 
+/// `/tick freeze`: the level's entities (not players) stop ticking and the game time stops;
+/// `/tick step 2` runs two ticks, `/tick unfreeze` all again.
+#[test]
+fn a_frozen_level_ticks_only_players() {
+    use bytes::BufMut;
+    let zombie = data::entity_by_name("zombie").unwrap().id;
+    let mut t = Tracker::new(Config::default());
+    for x in -2..=2 {
+        for z in -2..=2 {
+            let mut b = bytes::BytesMut::new();
+            b.put_i32(x);
+            b.put_i32(z);
+            t.apply_body(id::MAP_CHUNK, &b.freeze()).unwrap();
+        }
+    }
+    spawn_with(&mut t, 7, zombie, &[9, 3, 0x41, 0xA0, 0, 0]);
+    let state = |t: &mut Tracker, frozen: bool| {
+        let mut b = bytes::BytesMut::new();
+        b.put_f32(20.0);
+        b.put_u8(u8::from(frozen));
+        t.apply_body(id::SET_TICKING_STATE, &b.freeze()).unwrap();
+    };
+    let step = |t: &mut Tracker, n: i32| {
+        let mut b = Vec::new();
+        varint(&mut b, n);
+        t.apply_body(id::STEP_TICK, &Bytes::from(b)).unwrap();
+    };
+    // A head turn to 90 degrees over 3 ticks.
+    let turn = |t: &mut Tracker| {
+        let mut b = Vec::new();
+        varint(&mut b, 7);
+        b.push(64);
+        t.apply_body(id::ENTITY_HEAD_ROTATION, &Bytes::from(b))
+            .unwrap();
+    };
+    let head = |t: &Tracker| t.get(7).unwrap().head_yaw();
+    state(&mut t, true);
+    turn(&mut t);
+    let time = t.game_time;
+    t.tick();
+    assert_eq!((head(&t), t.game_time), (0.0, time), "frozen");
+    step(&mut t, 2);
+    t.tick();
+    assert_eq!((head(&t), t.game_time), (30.0, time + 1), "first step");
+    t.tick();
+    assert_eq!((head(&t), t.game_time), (60.0, time + 2), "second step");
+    t.tick();
+    assert_eq!((head(&t), t.game_time), (60.0, time + 2), "frozen again");
+    state(&mut t, false);
+    t.tick();
+    assert_eq!((head(&t), t.game_time), (90.0, time + 3), "running");
+}
+
 /// `alive` follows the health with the metadata store off; the store stays empty.
 #[test]
 fn alive_without_metadata_store() {

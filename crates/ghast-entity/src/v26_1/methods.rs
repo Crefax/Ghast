@@ -37,6 +37,8 @@ impl Tracker {
             early: Vec::new(),
             order_dirty: false,
             game_time: 0,
+            frozen: false,
+            frozen_steps: 0,
         }
     }
 
@@ -349,12 +351,15 @@ impl Tracker {
         if std::mem::take(&mut self.order_dirty) {
             self.refresh_order();
         }
+        // TickRateManager.tick (Minecraft.tick, before the level ticks): a frozen level ticks
+        // only players and the entities that carry one.
+        let runs = !(self.frozen | (self.frozen_steps > 0)) || self.tick_rate_step();
         // Some entity rides: passengers tick after their vehicle (out of line).
         if self.store.riders != 0 {
             // The closures move (by value): taking their address here would keep the caller's
             // captures in memory on the plain path too.
             self.tick_riding(no_collision, sleep_height);
-            self.game_time = self.game_time.wrapping_add(1);
+            self.game_time = self.game_time.wrapping_add(i64::from(runs));
             return;
         }
         let early = std::mem::take(&mut self.early);
@@ -408,8 +413,51 @@ impl Tracker {
         if !moved.is_empty() {
             self.refresh_order();
         }
-        // ClientLevel.tick (after tickEntities): tickTime.
-        self.game_time = self.game_time.wrapping_add(1);
+        // ClientLevel.tick (after tickEntities): tickTime, while the level runs normally.
+        self.game_time = self.game_time.wrapping_add(i64::from(runs));
+    }
+
+    /// `TickRateManager.tick` of a frozen level or one with frozen steps left: whether the
+    /// level runs this tick (`runsNormally`: not frozen, or a step left, which this tick uses).
+    /// When it does not, the entities `ClientLevel.tickEntities` skips
+    /// (`TickRateManager.isEntityFrozen`: not a player and carrying no player, passengers
+    /// excepted: their vehicle ticks them) are skipped once, as entities
+    /// [`Tracker::tick_early`] ticked are.
+    #[cold]
+    #[inline(never)]
+    fn tick_rate_step(&mut self) -> bool {
+        let runs = !self.frozen || self.frozen_steps > 0;
+        if self.frozen_steps > 0 {
+            self.frozen_steps -= 1;
+        }
+        if !runs {
+            let frozen: Vec<i32> = self
+                .store
+                .map
+                .values()
+                .filter(|e| !e.rides() && !e.is_player() && !self.carries_player(e))
+                .map(|e| e.id)
+                .collect();
+            self.early.extend(frozen);
+        }
+        runs
+    }
+
+    /// `Entity.countPlayerPassengers() > 0`: a player among `e`'s passengers, theirs, ...
+    fn carries_player(&self, e: &Entity) -> bool {
+        let mut stack: Vec<(i32, u8)> = e.passengers().iter().map(|&p| (p, 0)).collect();
+        while let Some((p, depth)) = stack.pop() {
+            let Some(q) = self.store.map.get(&p) else {
+                continue;
+            };
+            if q.is_player() {
+                return true;
+            }
+            if depth < 16 {
+                stack.extend(q.passengers().iter().map(|&r| (r, depth + 1)));
+            }
+        }
+        false
     }
 
     /// `ClientLevel.tickEntities` over the entities that are not passengers while some entity
@@ -983,6 +1031,18 @@ impl Tracker {
             self.game_time = Reader::new(body).read_i64()?;
             return Ok(Applied::Ignored);
         }
+        if packet_id == id::SET_TICKING_STATE {
+            // handleTickingState: the tick rate (not read here), then the frozen flag.
+            let mut r = Reader::new(body);
+            r.read_f32()?;
+            self.frozen = r.read_bool()?;
+            return Ok(Applied::Ignored);
+        }
+        if packet_id == id::STEP_TICK {
+            // handleTickingStep: TickRateManager.setFrozenTicksToRun.
+            self.frozen_steps = Reader::new(body).read_varint()?;
+            return Ok(Applied::Ignored);
+        }
         // A packet that moves one entity: its tick list membership follows the move at once
         // (the entity section changes in setPos), in packet order.
         let mover = matches!(
@@ -1365,8 +1425,9 @@ impl Tracker {
                 self.order.clear();
                 self.start_ticking(p.entity_id);
                 self.dimension = p.world_state.name.to_string();
-                // A new level: its game time starts at 0.
+                // A new level: its game time starts at 0, its tick rate manager runs.
                 self.game_time = 0;
+                (self.frozen, self.frozen_steps) = (false, 0);
                 true
             }
             id::RESPAWN => {
@@ -1387,8 +1448,9 @@ impl Tracker {
                     self.ghosts.clear();
                     self.order.clear();
                     self.dimension = p.world_state.name.to_string();
-                    // A new level: its game time starts at 0.
+                    // A new level: its game time starts at 0, its tick rate manager runs.
                     self.game_time = 0;
+                    (self.frozen, self.frozen_steps) = (false, 0);
                 } else if let Some(me) = me {
                     // The new player object is added after the others.
                     self.order.remove(&me);
