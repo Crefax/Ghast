@@ -5,6 +5,7 @@ use super::*;
 
 impl WorldView for Sim18 {
     world_view_forwards!(age: ticks_alive);
+    legacy_world_reads!(data: ghast_data::v1_8, column_biomes_and_light);
 
     fn column(&self, chunk_x: i32, chunk_z: i32) -> Option<&ghast_world::Column> {
         self.world.column(chunk_x, chunk_z)

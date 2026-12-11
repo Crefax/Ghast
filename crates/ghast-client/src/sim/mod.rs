@@ -168,6 +168,55 @@ pub trait WorldView {
         None
     }
 
+    /// The world border as the client sees it (centre, interpolated size, warnings); `None`
+    /// for a view without a world. Every version keeps it, without configuration.
+    fn border(&self) -> Option<&ghast_world::Border> {
+        None
+    }
+
+    /// The biome id at a block position, as the client reads it for that block: 26.x the
+    /// `minecraft:worldgen/biome` registry id (before 26.4 after vanilla's seeded zoom, from
+    /// 26.4 on the block's own entry), 1.8.9 / 1.12.2 the column's per-(x, z) biome id.
+    /// Name it with [`WorldView::biome_name`]. `None` when the column is not loaded, biomes
+    /// are not kept ([`crate::Client::world_config`]; on by default), and always on 1.16.5,
+    /// whose seeded zoom is not implemented ([`WorldView::column`] gives its raw 4×4×4 cells).
+    fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        let _ = (x, y, z);
+        None
+    }
+
+    /// The name of a biome id: 26.x the registry key the server sent (`minecraft:plains`);
+    /// 1.8.9 / 1.12.2 / 1.16.5 the vanilla table's name without namespace (`plains`, the
+    /// names of `ghast-data`; 1.16.5 does not read the server's dimension codec, so a server
+    /// with custom biomes can number them differently). `None` for an unknown id.
+    fn biome_name(&self, id: u16) -> Option<&str> {
+        let _ = id;
+        None
+    }
+
+    /// The block entity at a block position as the server sent it (raw NBT; 1.8.9 sign lines).
+    /// `None` when there is none, the column is not loaded, or block entities are not kept
+    /// ([`crate::Client::world_config`]; off by default).
+    fn block_entity_at(&self, x: i32, y: i32, z: i32) -> Option<&ghast_world::BlockEntity> {
+        let _ = (x, y, z);
+        None
+    }
+
+    /// The block light (0–15) the server sent for a block position, never recomputed after
+    /// block changes. Only 1.8.9 and 1.12.2 keep light, and only when configured
+    /// ([`crate::Client::world_config`]; off by default); `None` otherwise.
+    fn block_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        let _ = (x, y, z);
+        None
+    }
+
+    /// The sky light (0–15), as [`WorldView::block_light`]; also `None` in dimensions
+    /// without sky.
+    fn sky_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        let _ = (x, y, z);
+        None
+    }
+
     /// The player's last movement step: `(horizontalCollision, verticalCollision)` (`false`
     /// for a view without a player).
     fn collisions(&self) -> (bool, bool) {

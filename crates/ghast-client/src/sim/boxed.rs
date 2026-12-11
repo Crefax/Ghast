@@ -8,6 +8,24 @@ impl WorldView for Box<dyn Sim> {
     fn column(&self, chunk_x: i32, chunk_z: i32) -> Option<&ghast_world::Column> {
         (**self).column(chunk_x, chunk_z)
     }
+    fn border(&self) -> Option<&ghast_world::Border> {
+        (**self).border()
+    }
+    fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        (**self).biome_at(x, y, z)
+    }
+    fn biome_name(&self, id: u16) -> Option<&str> {
+        (**self).biome_name(id)
+    }
+    fn block_entity_at(&self, x: i32, y: i32, z: i32) -> Option<&ghast_world::BlockEntity> {
+        (**self).block_entity_at(x, y, z)
+    }
+    fn block_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        (**self).block_light(x, y, z)
+    }
+    fn sky_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+        (**self).sky_light(x, y, z)
+    }
     fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
         (**self).is_column_loaded(chunk_x, chunk_z)
     }

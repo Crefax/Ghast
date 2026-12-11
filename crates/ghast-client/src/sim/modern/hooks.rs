@@ -7,6 +7,22 @@ use super::*;
 impl WorldView for ModernSim {
     world_view_forwards!(age: age);
 
+    fn border(&self) -> Option<&ghast_world::Border> {
+        Some(self.world.border())
+    }
+
+    fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
+        self.world.biome_at(x, y, z)
+    }
+
+    fn biome_name(&self, id: u16) -> Option<&str> {
+        self.world.biome_name(id)
+    }
+
+    fn block_entity_at(&self, x: i32, y: i32, z: i32) -> Option<&ghast_world::BlockEntity> {
+        self.world.block_entity(x, y, z)
+    }
+
     fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
         self.state(x, y, z).map(|s| u32::from(s.id()))
     }

@@ -89,6 +89,70 @@ fn moving_pistons_in_chunk_data_stay_inert() {
     }
 }
 
+/// The typed world reads: border, biome id and name, block entities (no light on 26.x).
+#[test]
+fn world_view_typed_reads() {
+    use super::super::proto::play::clientbound as cb;
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    let mut s = ModernSim::test_overworld_with(&SimOptions {
+        world: Some(ghast_world::WorldConfig::default().with_block_entities(true)),
+        ..SimOptions::default()
+    });
+    assert_eq!(s.biome_name(0), Some("minecraft:plains"));
+    assert_eq!(s.biome_name(1), None);
+    assert_eq!(s.biome_at(1, 64, 1), None, "not loaded");
+    // 24 air sections from y -64, biome id 0 everywhere; a block entity at (1, 64, 1).
+    let mut d = bytes::BytesMut::new();
+    for _ in 0..24 {
+        d.put_i16(0);
+        d.put_i16(0);
+        d.put_u8(0);
+        d.put_varint(0);
+        d.put_u8(0);
+        d.put_varint(0);
+    }
+    let chunk = RawPacket::from_packet(&cb::MapChunk {
+        x: 0,
+        z: 0,
+        heightmaps: Vec::new(),
+        chunk_data: d.freeze(),
+        block_entities: vec![super::super::proto::types::ChunkBlockEntity {
+            x: 1,
+            z: 1,
+            y: 64,
+            r#type: 0,
+            nbt_data: Some(
+                ghast_protocol::nbt::AnonNbt::from_tag(&ghast_protocol::nbt::Tag::Compound(
+                    ghast_protocol::nbt::Compound(Vec::new()),
+                ))
+                .unwrap(),
+            ),
+        }],
+        sky_light_mask: Default::default(),
+        block_light_mask: Default::default(),
+        empty_sky_light_mask: Default::default(),
+        empty_block_light_mask: Default::default(),
+        sky_light: Vec::new(),
+        block_light: Vec::new(),
+    })
+    .unwrap();
+    s.world_packet(&chunk).unwrap();
+    assert_eq!(s.biome_at(1, 64, 1), Some(0));
+    assert_eq!(s.biome_at(15, -64, 15), Some(0));
+    assert_eq!(s.block_entity_at(1, 64, 1), s.world.block_entity(1, 64, 1));
+    assert!(s.block_entity_at(1, 64, 1).is_some());
+    assert!(s.block_entity_at(2, 64, 1).is_none());
+    assert_eq!(s.block_light(1, 64, 1), None);
+    assert_eq!(s.border().unwrap().center(), (0.0, 0.0));
+    let mut b = bytes::BytesMut::new();
+    b.put_f64(5300.5);
+    b.put_f64(0.5);
+    s.world_packet(&RawPacket::new(cb::id::WORLD_BORDER_CENTER, b.freeze()))
+        .unwrap();
+    assert_eq!(s.border().unwrap().center(), (5300.5, 0.5));
+}
+
 /// `isAlive` decides whether a shulker collides: a health that is not above 0 (NaN
 /// included) makes it dead.
 #[test]

@@ -38,6 +38,44 @@ macro_rules! world_view_forwards {
     };
 }
 
+/// The typed world reads of the 1.8.9 – 1.16.5 views over their shared column store: border,
+/// block entities, biome names from `$data` (the version's `ghast-data` module) and, with
+/// `column_biomes_and_light`, the per-(x, z) biomes and the kept light of 1.8.9 / 1.12.2.
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+macro_rules! legacy_world_reads {
+    (data: $($data:ident)::+ $(, $column_biomes_and_light:ident)?) => {
+        fn border(&self) -> Option<&ghast_world::Border> {
+            Some(self.world.border())
+        }
+
+        fn block_entity_at(&self, x: i32, y: i32, z: i32) -> Option<&ghast_world::BlockEntity> {
+            self.world.block_entity(x, y, z)
+        }
+
+        fn biome_name(&self, id: u16) -> Option<&str> {
+            $($data)::+::biome(id).map(|b| b.name)
+        }
+
+        $(legacy_world_reads!(@ $column_biomes_and_light);)?
+    };
+    (@ column_biomes_and_light) => {
+        fn biome_at(&self, x: i32, _y: i32, z: i32) -> Option<u16> {
+            match self.world.column(x >> 4, z >> 4)?.biomes() {
+                ghast_world::Biomes::Legacy(b) => Some(u16::from(b[((z & 15) << 4 | (x & 15)) as usize])),
+                _ => None,
+            }
+        }
+
+        fn block_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+            self.world.column(x >> 4, z >> 4)?.block_light(x & 15, y, z & 15)
+        }
+
+        fn sky_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {
+            self.world.column(x >> 4, z >> 4)?.sky_light(x & 15, y, z & 15)
+        }
+    };
+}
+
 /// The piston bookkeeping methods of a simulation: `prune_pistons` (a moving block whose block
 /// is no longer a moving-piston block is gone; `$moving` tells the moving-piston block's
 /// state) and, with `wire_id`, `apply_piston_edits` (the pistons' world changes into the chunk

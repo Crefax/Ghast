@@ -1575,6 +1575,20 @@ fn column_view_and_world_config() {
         assert_eq!(light.is_some(), config.is_some(), "{config:?}");
         let biomes = !matches!(col.biomes(), ghast_world::Biomes::None);
         assert_eq!(biomes, config.is_some(), "{config:?}");
+        // The typed reads agree with the column.
+        assert_eq!(w.sky_light(8, 63, 8), light);
+        assert_eq!(w.block_light(8, 63, 8), col.block_light(8, 63, 8));
+        let biome = w.biome_at(8, 63, 8);
+        assert_eq!(biome.is_some(), config.is_some());
+        if let (Some(id), ghast_world::Biomes::Legacy(b)) = (biome, col.biomes()) {
+            assert_eq!(id, u16::from(b[8 << 4 | 8]));
+        }
+        assert_eq!(w.biome_name(1), Some("plains"));
+        assert_eq!(w.biome_at(5 * 16, 63, 5 * 16), None, "not loaded");
+        assert_eq!(w.sky_light(5 * 16, 63, 5 * 16), None);
+        // Every version keeps the border.
+        let border = w.border().expect("kept");
+        assert_eq!(border.center(), (0.0, 0.0));
     }
 }
 
@@ -1654,5 +1668,6 @@ fn block_entities_follow_the_world_config() {
         let w: &dyn WorldView = &e.sim;
         let be = w.column(0, 0).unwrap().block_entity(3, 64, 4);
         assert_eq!(be.is_some(), on, "{be:?}");
+        assert_eq!(w.block_entity_at(3, 64, 4), be);
     }
 }
