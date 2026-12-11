@@ -28,8 +28,25 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   to the mount's view (`AbstractHorse.addPassenger`), also on later passenger lists that name the
   player. New `boarding_look` in `ghast_entity::v26_x`, new field `BlockHit::inside`. Oracle: 5
   new `board_snap_*` mount cases per 26.x version.
+- ghast-ext: `Ext::raw_packet_ids` (the behaviour's `raw_packets` without a wrapper); each copy
+  reaches the `events()` subscribers as the new `Event::Raw`. ghast-client re-exports `bytes`.
+- ghast-ext: new `Error::NotHungry` (`consume` of food at a full food bar, survival /
+  adventure) and `Error::NoBlock` (`open_container` on a block the client still has as air
+  after waiting 20 ticks for it). New lab tool `click_probe` (26.x clicks, deposits, in-place
+  placements).
 
 ### Fixed
+
+- 26.x clicks: a click settles as `ClickOutcome::Rejected` (ghast-ext `Error::ClickRejected`)
+  only when a server update contradicts its prediction (another cursor stack, or a slot it
+  changed or clicked holding another item or more of it), no longer for the menu's own updates
+  (a new crafting / smithing / anvil result, a furnace burning its fuel, a hopper, fewer of a
+  stack). The live 26.1 menu session: 11 rejections -> 0; vanilla 26.4 lab: crafting, furnace
+  and smithing deposits 0 rejected, a spectator's click still rejected.
+- ghast-ext: a new `events()` subscription reports entities spawning in its first tick;
+  `Bot::place` counts a block that merges into the clicked one (slab on slab, candles, sea
+  pickles, snow layers, turtle eggs) as placed; `dismount` holds sneak 10 s (was 3 s) before
+  `Timeout`; docs of `Inventory::armor` (head first) against `player(36..=39)` (feet first).
 
 - Pathfinder: gap jumps are measured from a grid of 7,245 starts with the swept body widened
   by 1/64 along the axis and in height, so the pre-jump check no longer refuses a jump the
