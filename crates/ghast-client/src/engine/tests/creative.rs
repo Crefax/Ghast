@@ -421,6 +421,55 @@ fn modern_creative_and_buttons_all() {
     }
 }
 
+/// 26.x: a recipe placed from the recipe book of the open player inventory is written as
+/// `place_recipe`; without a screen nothing is sent.
+fn modern_place_recipe<V: ClientVersion>(game: GameVersion, place: i32)
+where
+    V::Wire: Default,
+{
+    let t0 = Instant::now();
+    let mut e = engine(game);
+    join(&mut e);
+    e.inventory_mut().set_creative(false);
+    tick(&mut e, t0, |ctx| {
+        assert_eq!(
+            ctx.place_recipe(7, false),
+            Err(ClickRefused::Inventory(
+                ghast_inventory::ClickError::NoScreen
+            ))
+        );
+    });
+    tick(&mut e, t0, |ctx| ctx.open_inventory().unwrap());
+    e.outbound().clear();
+    tick(&mut e, t0, |ctx| ctx.place_recipe(7, true).unwrap());
+    assert_eq!(
+        wire_v::<V>(e.outbound(), &[place]),
+        vec![(place, vec![0, 7, 1])],
+        "{game:?}"
+    );
+}
+
+#[test]
+fn modern_place_recipe_all() {
+    use ghast_protocol::v26_1::play::serverbound::id;
+    modern_place_recipe::<crate::version::V26_1>(GameVersion::V26_1, id::CRAFT_RECIPE_REQUEST);
+    #[cfg(feature = "v26_2")]
+    {
+        use ghast_protocol::v26_2::play::serverbound::id;
+        modern_place_recipe::<crate::version::V26_2>(GameVersion::V26_2, id::CRAFT_RECIPE_REQUEST);
+    }
+    #[cfg(feature = "v26_3")]
+    {
+        use ghast_protocol::v26_3::play::serverbound::id;
+        modern_place_recipe::<crate::version::V26_3>(GameVersion::V26_3, id::CRAFT_RECIPE_REQUEST);
+    }
+    #[cfg(feature = "v26_4")]
+    {
+        use ghast_protocol::v26_4::play::serverbound::id;
+        modern_place_recipe::<crate::version::V26_4>(GameVersion::V26_4, id::CRAFT_RECIPE_REQUEST);
+    }
+}
+
 /// The legacy right clicks on blocks through the engine (`place_legacy.rs`).
 #[path = "place_legacy.rs"]
 mod place_legacy;

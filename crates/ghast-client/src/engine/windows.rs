@@ -128,6 +128,64 @@ impl TickContext<'_> {
         Ok(())
     }
 
+    /// 26.x recipe book: places recipe `display_id` (the server's id from `recipe_book_add`;
+    /// `make_all`: shift held) into the open player inventory (not the creative screen),
+    /// crafting table or furnace (`place_recipe`, written now). The server fills the grid
+    /// and sends the slots: wait for them before the next click. Refused like
+    /// [`TickContext::click`] while dead or turning, and on the legacy versions
+    /// ([`ghast_inventory::ClickError::NoScreen`]). See
+    /// [`ghast_inventory::Inventory::place_recipe_modern`].
+    pub fn place_recipe(&mut self, display_id: i32, make_all: bool) -> Result<(), ClickRefused> {
+        self.still()?;
+        #[cfg(ghast_modern)]
+        {
+            let o = self
+                .core
+                .inv
+                .place_recipe_modern(display_id, make_all)
+                .map_err(ClickRefused::Inventory)?;
+            let ghast_inventory::Outgoing::PlaceRecipe {
+                window_id,
+                display_id,
+                make_all,
+            } = o
+            else {
+                return Ok(());
+            };
+            // written as its own typed packet (the version's shared inventory encoder links
+            // only the packets the screens send every session)
+            macro_rules! place {
+                ($v:ident) => {
+                    self.send_packet(&ghast_protocol::$v::play::serverbound::CraftRecipeRequest {
+                        window_id,
+                        recipe_id: display_id,
+                        make_all,
+                    })
+                };
+            }
+            let r = match self.version() {
+                #[cfg(feature = "v26_1")]
+                GameVersion::V26_1 => place!(v26_1),
+                #[cfg(feature = "v26_2")]
+                GameVersion::V26_2 => place!(v26_2),
+                #[cfg(feature = "v26_3")]
+                GameVersion::V26_3 => place!(v26_3),
+                #[cfg(feature = "v26_4")]
+                GameVersion::V26_4 => place!(v26_4),
+                _ => Ok(()),
+            };
+            debug_assert!(r.is_ok(), "{r:?}");
+            Ok(())
+        }
+        #[cfg(not(ghast_modern))]
+        {
+            let _ = (display_id, make_all);
+            Err(ClickRefused::Inventory(
+                ghast_inventory::ClickError::NoScreen,
+            ))
+        }
+    }
+
     /// Selects a trade in the open villager screen (1.8 / 1.12 `MC|TrSel`, 1.16.5 / 26.1
     /// `select_trade`, written now; the output is looked up again for that offer and, from
     /// 1.16.5 on, the payment slots are refilled like the real screen).

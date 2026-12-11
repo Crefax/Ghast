@@ -288,6 +288,65 @@ mod modern_screens {
         }
     }
 
+    /// The recipe book: only the screens that have one take a placed recipe.
+    #[test]
+    fn place_recipe() {
+        for v in versions() {
+            let mut inv = Inventory::new(v).unwrap();
+            inv.on_window_items_modern(0, 1, vec![None; 46], None);
+            assert_eq!(
+                inv.place_recipe_modern(5, false),
+                Err(ClickError::NoScreen),
+                "{v:?}"
+            );
+            inv.open_inventory().unwrap();
+            inv.tick();
+            let o = inv.place_recipe_modern(5, true).unwrap();
+            assert_eq!(
+                o,
+                Outgoing::PlaceRecipe {
+                    window_id: 0,
+                    display_id: 5,
+                    make_all: true
+                },
+                "{v:?}"
+            );
+            assert_eq!(
+                inv.place_recipe_modern(5, true),
+                Err(ClickError::SameTick),
+                "{v:?}"
+            );
+            // window id, display id (VarInts), make all
+            let raw = inv.encode_modern(&o).unwrap();
+            assert_eq!(&raw.body[..], &[0, 5, 1], "{v:?}");
+            for (name, n) in [("crafting", 10), ("furnace", 3), ("smoker", 3)] {
+                let mut c = open(v, name, &vec![None; n]);
+                assert_eq!(
+                    c.place_recipe_modern(300, false),
+                    Ok(Outgoing::PlaceRecipe {
+                        window_id: 1,
+                        display_id: 300,
+                        make_all: false
+                    }),
+                    "{v:?} {name}"
+                );
+            }
+            let mut chest = open(v, "generic_9x3", &vec![None; 27]);
+            assert_eq!(
+                chest.place_recipe_modern(5, false),
+                Err(ClickError::NoScreen),
+                "{v:?}"
+            );
+            // the creative screen has no recipe book
+            let mut cr = creative(v);
+            assert_eq!(
+                cr.place_recipe_modern(5, false),
+                Err(ClickError::NoScreen),
+                "{v:?}"
+            );
+        }
+    }
+
     #[test]
     fn anvil_cost() {
         for v in versions() {

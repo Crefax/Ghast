@@ -120,7 +120,10 @@ impl Outgoing {
                     enchantment: *button as i8,
                 })
             }
-            Outgoing::ContainerClick(_) | Outgoing::Creative(_) | Outgoing::Swing => {
+            Outgoing::ContainerClick(_)
+            | Outgoing::Creative(_)
+            | Outgoing::Swing
+            | Outgoing::PlaceRecipe { .. } => {
                 return None;
             }
         })
@@ -166,7 +169,8 @@ impl Outgoing {
             Outgoing::OpenInventory
             | Outgoing::ContainerClick(_)
             | Outgoing::Creative(_)
-            | Outgoing::Swing => {
+            | Outgoing::Swing
+            | Outgoing::PlaceRecipe { .. } => {
                 return None;
             }
         })
@@ -206,7 +210,10 @@ impl Outgoing {
             Outgoing::Swing => {
                 sb16::ServerboundPlayPacket::ArmAnimation(sb16::ArmAnimation { hand: 0 })
             }
-            Outgoing::OpenInventory | Outgoing::ContainerClick(_) | Outgoing::Creative(_) => {
+            Outgoing::OpenInventory
+            | Outgoing::ContainerClick(_)
+            | Outgoing::Creative(_)
+            | Outgoing::PlaceRecipe { .. } => {
                 return None;
             }
         })
@@ -536,6 +543,15 @@ macro_rules! modern_packets {
                     Outgoing::SelectTrade(i) => {
                         sb::ServerboundPlayPacket::SelectTrade(sb::SelectTrade { slot: *i })
                     }
+                    Outgoing::PlaceRecipe {
+                        window_id,
+                        display_id,
+                        make_all,
+                    } => sb::ServerboundPlayPacket::CraftRecipeRequest(sb::CraftRecipeRequest {
+                        window_id: *window_id,
+                        recipe_id: *display_id,
+                        make_all: *make_all,
+                    }),
                     _ => return None,
                 })
             }

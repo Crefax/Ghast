@@ -251,6 +251,45 @@ impl Inventory {
         Ok(Outgoing::SelectTrade(index))
     }
 
+    /// 26.x recipe book: clicks recipe `display_id` (the server's id from `recipe_book_add`)
+    /// the way `RecipeBookComponent` does (`make_all`: shift held). Returns the
+    /// `place_recipe` to send. Only the screens with a recipe book take it: the player
+    /// inventory (not the creative screen), the crafting table, the furnace, blast furnace and
+    /// smoker. The client changes nothing itself: the server moves the ingredients into the
+    /// grid and sends the slots (or a ghost recipe when some are missing), so wait for those
+    /// before the next click. The vanilla screen skips re-sending the last placed recipe while
+    /// it is not craftable; ghast does not compute craftability and always sends.
+    ///
+    /// # Errors
+    /// [`ClickError::NoScreen`] without such a screen open; [`ClickError::Pending`],
+    /// [`ClickError::Resyncing`], [`ClickError::SameTick`] like a click.
+    #[cfg(modern)]
+    pub fn place_recipe_modern(
+        &mut self,
+        display_id: i32,
+        make_all: bool,
+    ) -> Result<Outgoing, ClickError> {
+        use crate::sim26::Kind;
+        self.can_click()?;
+        let ok = self.version.is_modern()
+            && match &self.screen {
+                ScreenState::Inventory => !self.creative_screen,
+                ScreenState::Window(_) => {
+                    matches!(self.kind_26(), Kind::Crafting | Kind::Furnace(_))
+                }
+                ScreenState::None => false,
+            };
+        if !ok {
+            return Err(ClickError::NoScreen);
+        }
+        self.flags.clicked = true;
+        Ok(Outgoing::PlaceRecipe {
+            window_id: self.open_id(),
+            display_id,
+            make_all,
+        })
+    }
+
     /// 26.1: keeps an `update_recipes` body for later parsing.
     #[cfg(modern)]
     pub(crate) fn set_recipes_raw_modern(&mut self, body: bytes::Bytes) {

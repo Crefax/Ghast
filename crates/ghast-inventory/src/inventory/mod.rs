@@ -374,6 +374,16 @@ pub enum Outgoing {
     },
     /// 26.1 `select_trade` ([`Inventory::select_trade_modern`]).
     SelectTrade(i32),
+    /// 26.x `place_recipe`: a recipe clicked in the recipe book
+    /// ([`Inventory::place_recipe_modern`]).
+    PlaceRecipe {
+        /// Container id (0 = player inventory).
+        window_id: i32,
+        /// The recipe's display id from the server's `recipe_book_add`.
+        display_id: i32,
+        /// Shift held: as many as the ingredients allow.
+        make_all: bool,
+    },
     /// 1.16.5 `arm_animation` (main hand) outside a click: the client dropped a carried stack
     /// (`PlayerEntity.dropItem` swings), e.g. when a server window replaced the open screen.
     Swing,
