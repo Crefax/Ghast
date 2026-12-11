@@ -131,8 +131,9 @@ over every item id and damage, checked against the oracle's dump by the unit tes
   (1.8 / 1.12: dye damage 4). Shift-click puts lapis into the lapis slot and one item of
   anything else into an empty item slot (1.8 / 1.12: a fresh stack without NBT unless the stack
   was a single item; 1.16: a copy with NBT). The offered enchantments, their costs and the seed
-  are window properties for the GUI only; the enchantment itself (`enchant_item`) is the
-  server's.
+  are window properties; `Inventory::click_button(option)` sends `enchant_item` when the
+  client's own check passes (a cost, an item, `option + 1` lapis and a level of at least
+  `option + 1` and the cost, or creative mode). The enchantment itself is the server's.
 - **1.16.5 anvil**: computed like the client (`src/anvil16.rs`): repair with materials (a
   quarter of the durability per item), combining two items (+12 %) or a book, enchantments
   (levels, max levels, compatibility, the item they fit, creative fits all), the rarity cost,
@@ -348,7 +349,19 @@ functions fix the version to 26.1.
   click vectors).
 - Screen actions that are not clicks: `anvil_rename_modern(name)` (`rename_item`, the result
   recomputed), `select_loom_pattern_modern(index)` (`container_button_click`),
-  `select_trade_modern(index)` (`select_trade`, payment moved into the slots like the screen).
+  `select_trade_modern(index)` (`select_trade`, payment moved into the slots like the screen),
+  `click_button(index)` (`container_button_click` when the client's `clickMenuButton` takes
+  it: an enchanting table option with its cost, an item, enough lapis and levels or creative
+  mode; a stonecutter recipe of the input's list other than the selected one, the result then
+  empty until the server sends it; lectern pages; loom patterns),
+  `place_recipe_modern(display_id, make_all)` (`place_recipe` from the recipe book of window 0,
+  a crafting table or a furnace; the server fills the grid). Read access: `trade_offers()` (the
+  villager's offers, uses counted on the client) and `anvil_cost()` (the cost data slot, also
+  as the client's own `createResult` sets it).
+- Creative mode: `creative_menu_click(menu, click)` clicks the item menu whenever the creative
+  inventory screen is open (the tab is client-only and not modelled), and
+  `creative_set_slot_modern(slot, stack)` sends `set_creative_mode_slot` for window 0 slot
+  1 … 45 and sets that slot locally too (the server does not send it back).
 - Item use facts for the client engine: `v26_1::item_use(&stack)` (animation, duration,
   `use_effects` speed multiplier and sprinting, consumable, food).
 - Attack facts (every modern version): `Stack::attack(v)` — the player's attack damage and
