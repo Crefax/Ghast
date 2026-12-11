@@ -1330,17 +1330,24 @@ impl Entities {
         }
     }
 
-    /// `startRiding` in the client view: a 1.8 dismount puts the rider on top of its old
-    /// vehicle (`refreshPositionAndAngles(x, minY + height, z)`); a mount seats it at the next
-    /// tick (`updatePassengerPosition`).
+    /// `startRiding` in the client view: a 1.8 dismount puts a rider that is not living on top
+    /// of its old vehicle (`Entity.startRiding(null)`: `refreshPositionAndAngles(x, minY +
+    /// height, z)` with the vehicle's current height; `LivingEntity.startRiding(null)` moves
+    /// nothing on the client); a mount seats it at the next tick (`updatePassengerPosition`).
     #[cold]
     #[inline(never)]
     fn seat_change(&mut self, rider: i32, old: Option<i32>, vehicle: Option<i32>) {
+        // 1.8 types that are not living: the objects other than the armor stand.
+        let not_living = || {
+            self.map.get(&rider).is_some_and(
+                |r| matches!(r.entity_type(), crate::EntityType::LegacyObject(t) if t != 78),
+            )
+        };
         let top = match (vehicle, old.and_then(|o| self.map.get(&o))) {
             // 1.12's client moves nothing at a dismount.
-            (None, Some(o)) if self.era == crate::entity::Era::V1_8 => {
+            (None, Some(o)) if self.era == crate::entity::Era::V1_8 && not_living() => {
                 o.client.as_deref().and_then(|c| {
-                    let h = o.sizer.and_then(|s| s.registered).map(|(_, h)| h)?;
+                    let h = o.dimensions()?.height;
                     Some([c.pos[0], c.pos[1] + f64::from(h), c.pos[2]])
                 })
             }
