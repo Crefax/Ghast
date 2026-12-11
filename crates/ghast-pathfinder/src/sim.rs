@@ -60,6 +60,9 @@ pub struct SimReport {
     pub first_collision: Option<u32>,
     /// Largest fall distance at a landing (vanilla fall damage starts above 3).
     pub max_fall: f32,
+    /// Gap jumps whose planned mode the pre-jump check refused from the actual take-off
+    /// start (the follower then tries another mode or settles again).
+    pub jump_refusals: u32,
     /// Feet position after every tick.
     pub trace: Vec<[f64; 3]>,
 }
@@ -314,6 +317,7 @@ impl Simulation {
                     collisions: 0,
                     first_collision: None,
                     max_fall: 0.0,
+                    jump_refusals: 0,
                     trace: Vec::with_capacity(max_ticks.min(4096) as usize),
                 },
                 done: false,
@@ -415,6 +419,7 @@ impl Run {
             let look = self.turner.step(obs.yaw, obs.pitch, want);
             let cmd = ctrl.keys(&obs, look, &view);
             report.reached = ctrl.reached();
+            report.jump_refusals = ctrl.jump_refusals();
             match ctrl.progress() {
                 Progress::Arrived => {
                     report.outcome = SimOutcome::Arrived;

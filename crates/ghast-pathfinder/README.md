@@ -95,10 +95,12 @@ A jump is offered only where the vanilla-exact physics lands it, checked twice:
   terrain: only the take-off and landing blocks exist, so the landing is a 1×1 pillar. Each
   run follows the controller's exact key policy (stand still on the take-off block, hold
   forward and maybe sprint along the axis with the yaw fixed, jump at the edge or at once,
-  release the keys in the air at the tick that lands closest to the centre) from 153 start
-  states (±0.2 along, ±0.15 across the axis, ±0.5° yaw). A mode is kept only if every start
-  lands on the block and comes to rest on it without touching anything else. The planner
-  then requires every cell the body swept in any of those runs to be free (no collision,
+  release the keys in the air at the tick that lands closest to the centre) from a grid of
+  7,245 start states (±0.2 along the axis every 0.0025, ±0.15 across it every 0.0375, ±0.5°
+  yaw every 0.25°). A mode is kept only if every start lands on the block and comes to rest
+  on it without touching anything else. The planner then requires every cell the body swept
+  in any of those runs, widened by 1/64 along the axis and in height (a start between grid
+  points can slide a little further after the landing), to be free (no collision,
   fluid, ladder or hazard), up to the landing nothing within 0.3 under the body (it would
   catch the player early), and no soul sand or honey half a block under the feet (1.16
   applies their velocity multiplier from there, even in the air), so along the jump the
@@ -121,7 +123,11 @@ centre):
 
 The table is regenerated (after a physics or controller change) with
 `GHAST_UPDATE_JUMPS=1 cargo test --release -p ghast-pathfinder --all-features --lib -- --ignored jump_table`;
-a normal test run re-checks every entry from the centre and two corners of the envelope.
+a normal test run re-checks every entry from the centre and two corners of the envelope, and
+the ignored `jumps_hold_on_a_denser_grid` checks the table against a grid about four times
+denser (about 29,000 starts) measured without the margin. Over the 30,000-terrain sweep the
+pre-jump check accepts every jump the table offers on all seven versions (`SimReport::jump_refusals`
+counts the refusals).
 
 ## Mazes and unreachable goals
 

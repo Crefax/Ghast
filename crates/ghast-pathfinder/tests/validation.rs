@@ -582,6 +582,8 @@ fn terrain(v: Version, seed: u64) -> World {
     w
 }
 
+/// Plans across the terrain and runs the path: it must arrive without fall damage, and the
+/// pre-jump check must accept every gap jump the table offered.
 fn run_terrain(seed: u64, v: Version) -> Result<(), String> {
     let w = terrain(v, seed);
     let pf = Pathfinder::new(Config::default());
@@ -603,10 +605,10 @@ fn run_terrain(seed: u64, v: Version) -> Result<(), String> {
         .iter()
         .map(|s| (s.pos, s.feet_y, s.kind))
         .collect();
-    if rep.outcome != SimOutcome::Arrived || rep.max_fall > 3.0 + 1e-3 {
+    if rep.outcome != SimOutcome::Arrived || rep.max_fall > 3.0 + 1e-3 || rep.jump_refusals > 0 {
         return Err(format!(
-            "{v:?} seed {seed}: {:?} at step {} end {:?} max fall {}\n{kinds:?}",
-            rep.outcome, rep.reached, rep.end, rep.max_fall
+            "{v:?} seed {seed}: {:?} at step {} end {:?} max fall {} jumps refused {}\n{kinds:?}",
+            rep.outcome, rep.reached, rep.end, rep.max_fall, rep.jump_refusals
         ));
     }
     Ok(())

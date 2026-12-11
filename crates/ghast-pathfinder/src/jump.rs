@@ -7,10 +7,12 @@
 //! 1. **Planning** uses a table ([`Jumps::of`], committed in `jump_table.rs`) measured with
 //!    `ghast-physics` on canonical terrain: only the take-off and landing blocks exist (the
 //!    landing is a 1×1 pillar in the void). Each run follows the exact key [policy](#policy)
-//!    of the [`crate::Controller`], from a dense sample of the start envelope it guarantees
-//!    (position along and across the axis, yaw error). A mode is kept only if **every** start
-//!    lands on the landing block and comes to rest on it, without touching anything else. The
-//!    cells the body sweeps in any of those runs are recorded: the planner offers the jump only
+//!    of the [`crate::Controller`], from a dense grid over the start envelope it guarantees
+//!    (about 7,000 starts: position along and across the axis, yaw error). A mode is kept only
+//!    if **every** start lands on the landing block and comes to rest on it, without touching
+//!    anything else. The cells the body sweeps in any of those runs, widened by a small margin
+//!    along the axis and in height (a start between grid points can slide a little further),
+//!    are recorded: the planner offers the jump only
 //!    where all of them are free (no collision, fluid, ladder or hazard), so along the jump the
 //!    real world is, to the physics, the canonical terrain.
 //! 2. **Before jumping**, standing still at the take-off, the controller runs the same policy
@@ -480,17 +482,28 @@ pub(crate) mod measure {
         pub(crate) cells: Vec<Cell>,
     }
 
-    /// Starts: (along, side, yaw error). `dense`: the along axis every 0.025.
-    pub(crate) fn starts(dense: bool) -> Vec<(f64, f64, f32)> {
-        let mut v = vec![(0.0, 0.0, 0.0)];
-        let alongs: Vec<f64> = if dense {
-            (-8..=8).map(|i| f64::from(i) * ALONG / 8.0).collect()
-        } else {
-            vec![-ALONG, 0.0, ALONG]
+    /// The start grid of the table: `n` steps each way from the centre of the envelope along
+    /// the axis (every 0.0025), across it (every 0.0375) and in yaw (every 0.25°).
+    pub(crate) const GRID: (i32, i32, i32) = (80, 4, 2);
+
+    /// How far (blocks) the swept body is widened along the axis and upward when its cells
+    /// are recorded. Where a run passes or stops depends continuously on the start, so a start
+    /// between two grid points can reach slightly further than both (a slide after the
+    /// landing that ends against the next block's face): the margin covers that.
+    pub(crate) const MARGIN: f64 = 1.0 / 64.0;
+
+    /// Starts: (along, side, yaw error) on a grid of `2n + 1` points per axis.
+    pub(crate) fn starts((na, ns, ny): (i32, i32, i32)) -> Vec<(f64, f64, f32)> {
+        let grid = |n: i32, max: f64| -> Vec<f64> {
+            (-n..=n)
+                .map(|i| f64::from(i) * max / f64::from(n))
+                .collect()
         };
-        for &a in &alongs {
-            for s in [-LATERAL, 0.0, LATERAL] {
-                for y in [-YAW_ERR, 0.0, YAW_ERR] {
+        let mut v = vec![(0.0, 0.0, 0.0)];
+        for &a in &grid(na, ALONG) {
+            for &s in &grid(ns, LATERAL) {
+                for &y in &grid(ny, f64::from(YAW_ERR)) {
+                    let y = y as f32;
                     if (a, s, y) != (0.0, 0.0, 0.0) {
                         v.push((a, s, y));
                     }
@@ -522,8 +535,7 @@ pub(crate) mod measure {
         attempt::<P, Pillars>(&view, s, mode, dyaw, land)
     }
 
-    fn measure<P: Physics>(dense: bool) -> Vec<Measured> {
-        let starts = starts(dense);
+    fn measure<P: Physics>(starts: &[(f64, f64, f32)], margin: f64) -> Vec<Measured> {
         let mut out = Vec::new();
         for gap in 1..=MAX_GAP {
             for dy in DYS {
@@ -554,7 +566,7 @@ pub(crate) mod measure {
                         mode,
                         cost: nominal as f32 + 4.0,
                         fall,
-                        cells: sweep(&traces, gap, dy),
+                        cells: sweep(&traces, gap, dy, margin),
                     });
                 }
                 specs.sort_by(|a, b| a.cost.total_cmp(&b.cost).then(a.mode.cmp(&b.mode)));
@@ -564,26 +576,32 @@ pub(crate) mod measure {
         out
     }
 
-    /// Measures a version's table.
-    pub(crate) fn table(version: Version, dense: bool) -> Vec<Measured> {
+    /// Measures a version's table from `starts` (the table: [`starts`]`(`[`GRID`]`)`), the
+    /// swept body widened by `margin` (the table: [`MARGIN`]).
+    pub(crate) fn table_with(
+        version: Version,
+        starts: &[(f64, f64, f32)],
+        margin: f64,
+    ) -> Vec<Measured> {
         match version {
-            Version::V1_8 => measure::<P18>(dense),
-            Version::V1_12 => measure::<P12>(dense),
-            Version::V1_16_5 => measure::<P16>(dense),
-            Version::V26_1 => measure::<P26>(dense),
-            Version::V26_2 => measure::<P262>(dense),
+            Version::V1_8 => measure::<P18>(starts, margin),
+            Version::V1_12 => measure::<P12>(starts, margin),
+            Version::V1_16_5 => measure::<P16>(starts, margin),
+            Version::V26_1 => measure::<P26>(starts, margin),
+            Version::V26_2 => measure::<P262>(starts, margin),
             #[cfg(feature = "v26_3")]
-            Version::V26_3 => measure::<P263>(dense),
+            Version::V26_3 => measure::<P263>(starts, margin),
             #[cfg(feature = "v26_4")]
-            Version::V26_4 => measure::<P264>(dense),
+            Version::V26_4 => measure::<P264>(starts, margin),
         }
     }
 
     /// The cells the body overlaps in any trace (canonical coordinates), without the floors.
     /// Up to the landing, the body is taken [`BELOW`] deeper than it is: nothing may be
     /// close enough under it to catch it before the landing block does (the canonical terrain
-    /// has nothing there).
-    fn sweep(traces: &[(Vec<[f64; 3]>, u32)], gap: u8, dy: i8) -> Vec<Cell> {
+    /// has nothing there). The body is widened by `margin` along the axis and upward (and
+    /// downward in the air); across the axis the grid's corners already bound it.
+    fn sweep(traces: &[(Vec<[f64; 3]>, u32)], gap: u8, dy: i8, margin: f64) -> Vec<Cell> {
         const E: f64 = 1e-6;
         let floors = [(0, 0, -1), (i32::from(gap) + 1, 0, i32::from(dy) - 1)];
         let mut cells: HashMap<(i32, i32, i32), (f32, f32)> = HashMap::new();
@@ -604,9 +622,10 @@ pub(crate) mod measure {
                 speed.push(key);
             }
             let (x0, x1) = (p[0] - 0.3 + E, p[0] + 0.3 - E);
-            let (z0, z1) = (p[2] - 0.3 + E, p[2] + 0.3 - E);
-            let below = if flying { BELOW } else { -E };
-            let (y0, y1) = (p[1] - below, p[1] + 1.8 - E);
+            let w = 0.3 + margin - E;
+            let (z0, z1) = (p[2] - w, p[2] + w);
+            let below = if flying { BELOW + margin } else { -E };
+            let (y0, y1) = (p[1] - below, p[1] + 1.8 + margin - E);
             for cx in x0.floor() as i32..=x1.floor() as i32 {
                 for cz in z0.floor() as i32..=z1.floor() as i32 {
                     for cy in y0.floor() as i32..=y1.floor() as i32 {
@@ -727,17 +746,40 @@ mod tests {
     /// Regenerate with `GHAST_UPDATE_JUMPS=1 cargo test --release -p ghast-pathfinder
     /// --all-features --lib -- --ignored jump_table`.
     #[test]
-    #[ignore = "measures ~150 starts per jump; run in release on demand"]
+    #[ignore = "measures ~7,000 starts per jump (one thread per version, about 1.5 min); run in release on demand"]
     fn jump_table_is_current() {
-        let t18 = table(Version::V1_8, true);
-        let t12 = table(Version::V1_12, true);
-        let t16 = table(Version::V1_16_5, true);
-        let t26 = table(Version::V26_1, true);
-        let t262 = table(Version::V26_2, true);
-        #[cfg(feature = "v26_3")]
-        let t263 = table(Version::V26_3, true);
-        #[cfg(feature = "v26_4")]
-        let t264 = table(Version::V26_4, true);
+        let starts = starts(GRID);
+        let measured = |v: Version| {
+            let starts = &starts;
+            move || table_with(v, starts, MARGIN)
+        };
+        let ([t18, t12, t16, t26, t262], t263, t264) = std::thread::scope(|sc| {
+            let hs = [
+                Version::V1_8,
+                Version::V1_12,
+                Version::V1_16_5,
+                Version::V26_1,
+                Version::V26_2,
+            ]
+            .map(|v| sc.spawn(measured(v)));
+            #[cfg(feature = "v26_3")]
+            let h263 = sc.spawn(measured(Version::V26_3));
+            #[cfg(feature = "v26_4")]
+            let h264 = sc.spawn(measured(Version::V26_4));
+            (
+                hs.map(|h| h.join().unwrap()),
+                #[cfg(feature = "v26_3")]
+                h263.join().unwrap(),
+                #[cfg(not(feature = "v26_3"))]
+                (),
+                #[cfg(feature = "v26_4")]
+                h264.join().unwrap(),
+                #[cfg(not(feature = "v26_4"))]
+                (),
+            )
+        });
+        // `()` when the version is off.
+        let _ = (&t263, &t264);
         if std::env::var_os("GHAST_UPDATE_JUMPS").is_some() {
             // The file holds every version's table: regenerating without one would drop it.
             #[cfg(not(all(feature = "v26_3", feature = "v26_4")))]
@@ -831,6 +873,52 @@ mod tests {
             }
             assert!(j.widest() <= MAX_GAP);
         }
+    }
+
+    /// The committed table also holds on a denser grid of starts (along every 0.00125, across
+    /// every 0.025, yaw every 1/6°) measured without the margin: every committed mode lands
+    /// from all of them, its cells cover theirs and its fall is not exceeded.
+    #[test]
+    #[ignore = "measures ~29,000 starts per jump (one thread per version, about 9 min on six cores); run in release on demand"]
+    fn jumps_hold_on_a_denser_grid() {
+        let dense = starts((2 * GRID.0, 6, 3));
+        let measured: Vec<_> = std::thread::scope(|sc| {
+            let hs: Vec<_> = crate::tests_util::versions()
+                .iter()
+                .map(|&v| {
+                    let dense = &dense;
+                    sc.spawn(move || (v, table_with(v, dense, 0.0)))
+                })
+                .collect();
+            hs.into_iter().map(|h| h.join().unwrap()).collect()
+        });
+        let mut bad = Vec::new();
+        for (v, dense) in measured {
+            for m in committed(v) {
+                let what = format!("{v:?} gap {} dy {} {:?}", m.gap, m.dy, m.mode);
+                let Some(d) = dense
+                    .iter()
+                    .find(|d| (d.gap, d.dy, d.mode) == (m.gap, m.dy, m.mode))
+                else {
+                    bad.push(format!("{what}: does not land from every start"));
+                    continue;
+                };
+                for c in &d.cells {
+                    let covered = m.cells.iter().any(|k| {
+                        (k.along, k.side, k.up, k.speed) == (c.along, c.side, c.up, c.speed)
+                            && k.lo <= c.lo
+                            && k.hi >= c.hi
+                    });
+                    if !covered {
+                        bad.push(format!("{what}: cell {c:?} not covered"));
+                    }
+                }
+                if d.fall > m.fall {
+                    bad.push(format!("{what}: fall {} > {}", d.fall, m.fall));
+                }
+            }
+        }
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
     }
 
     #[test]

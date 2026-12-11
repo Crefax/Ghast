@@ -256,6 +256,8 @@ pub struct Controller {
     forward_ago: u32,
     /// Gap jumps the pre-jump check refused from this take-off so far.
     leap_tries: u32,
+    /// Gap jumps whose planned mode the pre-jump check refused (whole path).
+    jump_refusals: u32,
     /// The live player beyond the observation (26.1 attributes, effects, level).
     live: Live,
 }
@@ -286,6 +288,7 @@ impl Controller {
             rewinds: 0,
             forward_ago: u32::MAX,
             leap_tries: 0,
+            jump_refusals: 0,
             live: Live::default(),
         }
     }
@@ -321,6 +324,11 @@ impl Controller {
     #[must_use]
     pub fn progress(&self) -> Progress {
         self.progress
+    }
+
+    /// Gap jumps whose planned mode the pre-jump check refused so far.
+    pub(crate) fn jump_refusals(&self) -> u32 {
+        self.jump_refusals
     }
 
     /// The configuration.
@@ -1207,8 +1215,9 @@ impl Controller {
                     let mut found = jump::attempt::<P, S>(view, start, mode, look.0, t.pos)
                         .map(|run| (mode, run));
                     if found.is_none() {
-                        // The table's modes land from a dense sample of the start envelope,
-                        // not from every start: from here, another mode the cells allow may.
+                        self.jump_refusals += 1;
+                        // The table is measured on a grid of starts in the envelope, not from
+                        // every start: from here, another mode the cells allow may land.
                         let dy = (t.feet_y - f.feet_y).round() as i8;
                         let sprint = self.cfg.sprint && obs.food > 6;
                         let walk_ok = self.forward_ago >= SPRINT_TAP_TICKS;
