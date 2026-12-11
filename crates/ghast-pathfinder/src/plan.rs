@@ -402,6 +402,45 @@ impl Pathfinder {
         ]
     }
 
+    /// The start block of a player at feet position `pos` in `world`: the block of
+    /// [`Pathfinder::start_block`] when the player can stand there, else the block (of those
+    /// the player's 0.6-wide box overlaps, the most overlapped first) it can stand in. A player
+    /// whose feet block holds a thin shape beside the box (a closed fence gate it stands next
+    /// to inside the gate's cell) starts from the neighbour its box reaches into, and the path
+    /// then leads through the gate like any other.
+    #[must_use]
+    pub fn start_block_in<S: BlockSource + ?Sized>(
+        version: Version,
+        world: &S,
+        pos: [f64; 3],
+    ) -> [i32; 3] {
+        let base = Self::start_block(pos);
+        let mut g = Grid::new(world, version);
+        if start_spot(&mut g, base) != Err(PlanError::StartBlocked) {
+            return base;
+        }
+        let half = 0.3;
+        let overlap = |c: i32, p: f64| {
+            let (lo, hi) = (f64::from(c), f64::from(c) + 1.0);
+            ((p + half).min(hi) - (p - half).max(lo)).max(0.0)
+        };
+        let mut cells: Vec<([i32; 3], f64)> = Vec::with_capacity(3);
+        for x in (pos[0] - half).floor() as i32..=(pos[0] + half).floor() as i32 {
+            for z in (pos[2] - half).floor() as i32..=(pos[2] + half).floor() as i32 {
+                let a = overlap(x, pos[0]) * overlap(z, pos[2]);
+                if (x, z) != (base[0], base[2]) && a > 1e-9 {
+                    cells.push(([x, base[1], z], a));
+                }
+            }
+        }
+        cells.sort_by(|a, b| b.1.total_cmp(&a.1));
+        cells
+            .into_iter()
+            .map(|(c, _)| c)
+            .find(|&c| start_spot(&mut g, c).is_ok())
+            .unwrap_or(base)
+    }
+
     /// Plans a path from the feet block `from` to `goal`.
     ///
     /// # Errors

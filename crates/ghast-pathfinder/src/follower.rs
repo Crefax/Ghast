@@ -574,7 +574,7 @@ impl Follower {
     /// Starts a plan from the player's feet block.
     fn start_plan<I: Io + ?Sized>(&mut self, ctx: &I, version: Version) {
         let goal = self.goal.clone().expect("planning without a goal");
-        let start = Pathfinder::start_block(ctx.observation().pos);
+        let start = Pathfinder::start_block_in(version, &world_of(ctx), ctx.observation().pos);
         self.plans += 1;
         self.plan_ticks = 0;
         self.planning = Some(Planning::Search {
@@ -1418,6 +1418,53 @@ pub(crate) mod tests {
         eprintln!("{d:?}");
         assert_ne!(d.status, FollowStatus::Moving, "still wandering: {d:?}");
         assert!(d.plans <= 20, "{d:?}");
+    }
+
+    /// A player standing inside a closed fence gate's cell beside the gate's bar (a gate shut
+    /// in front of it) starts from the neighbour its box reaches into: it plans, opens the gate
+    /// when the way leads through it, and arrives on either side.
+    #[test]
+    fn start_inside_a_closed_gate_cell() {
+        // 1.8: oak fence gate id 107, meta 3 = facing east, closed.
+        let gate18 = 107 << 4 | 3;
+        let gate26 = id26("oak_fence_gate[facing=east,open=false]");
+        let stone26 = id26("stone");
+        for wall in [false, true] {
+            let mut w = flat(4);
+            if wall {
+                w.fill_raw([3, 64, -64], [3, 65, 63], STONE18);
+            }
+            w.set_raw(3, 64, 0, gate18);
+            w.set_raw(3, 65, 0, 0);
+            let mut m = ghast_physics::modern::memory_world_26_1();
+            m.load_chunks(-4, -4, 4, 4);
+            m.fill_raw([-64, 63, -64], [63, 63, 63], stone26);
+            if wall {
+                m.fill_raw([3, 64, -64], [3, 65, 63], stone26);
+            }
+            m.set_raw(3, 64, 0, gate26);
+            m.set_raw(3, 65, 0, 0);
+            let from = [3.07, 64.0, 0.5];
+            assert_eq!(
+                Pathfinder::start_block_in(Version::V1_8, &w, from),
+                [2, 64, 0]
+            );
+            assert_eq!(
+                Pathfinder::start_block_in(Version::V26_1, &m, from),
+                [2, 64, 0]
+            );
+            // Away from the gate's cell the plain feet block stays.
+            assert_eq!(
+                Pathfinder::start_block_in(Version::V1_8, &w, [4.5, 64.0, 0.5]),
+                [4, 64, 0]
+            );
+            for goal in [[10, 64, 0], [-6, 64, 0]] {
+                let d = drive::<P18, _>(&w, from, follower(), Goal::Block(goal), 2000);
+                assert_eq!(d.status, FollowStatus::Arrived, "1.8 wall {wall} {goal:?}: {d:?}");
+                let d = drive::<P26, _>(&m, from, follower(), Goal::Block(goal), 2000);
+                assert_eq!(d.status, FollowStatus::Arrived, "26.1 wall {wall} {goal:?}: {d:?}");
+            }
+        }
     }
 
     /// The per-tick work stays in the budget on the biggest maze. The wall-clock check runs
