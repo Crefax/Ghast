@@ -81,6 +81,8 @@ pub enum Event {
     /// # Ok(()) }
     /// ```
     PickedUp(ghast_client::entity::Pickup),
+    /// A packet copied undecoded for [`crate::Ext::raw_packet_ids`], in arrival order.
+    Raw(ghast_client::RawInbound),
 }
 
 pub(crate) struct SubState {

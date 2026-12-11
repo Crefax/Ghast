@@ -131,6 +131,8 @@ pub mod throw;
 mod trace_replay;
 pub mod version;
 
+/// The `bytes` crate of [`RawInbound::body`] and the packet bodies, re-exported.
+pub use bytes;
 pub use client::{Account, Client, TICK};
 pub use common::{
     ChatMessage, ClientSettings, Controls, Face, GameMode, Health, MountJump, Pose, Vec3, Vehicle,

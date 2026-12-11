@@ -334,6 +334,32 @@ async fn spawn_event_right_after_subscribing<P: Proto>() {
     ok(&ext);
 }
 
+/// `Ext::raw_packet_ids`: the chat packet is copied raw and reaches the subscribers as
+/// `Event::Raw` (and is still decoded as chat).
+async fn raw_packets_reach_the_tasks<P: Proto>() {
+    let chat_id = P::chat("x").id;
+    let mut ext = Ext::new(move |bot| async move {
+        let mut events = bot.events();
+        bot.next_tick().await;
+        bot.chat("/ping");
+        let ev = bot
+            .wait_for(|e| matches!(e, Event::Raw(r) if r.id == chat_id))
+            .await?;
+        let Event::Raw(r) = ev else { unreachable!() };
+        assert!(!r.body.is_empty());
+        bot.next_tick().await;
+        let mut chat = false;
+        while let Some(e) = events.try_next() {
+            chat |= matches!(e, Event::Chat(m) if m.plain().contains("pong ping"));
+        }
+        assert!(chat);
+        Ok(())
+    })
+    .raw_packet_ids(move |_| vec![chat_id]);
+    fake::run::<P>(Setup::flat(), &mut ext, 30).await;
+    ok(&ext);
+}
+
 async fn attack_until_dead<P: Proto>() {
     let mut ext = Ext::new(|bot| async move {
         bot.wait_ticks(5).await;
@@ -1399,6 +1425,10 @@ macro_rules! version {
             #[tokio::test]
             async fn spawn_event_right_after_subscribing() {
                 super::spawn_event_right_after_subscribing::<P>().await;
+            }
+            #[tokio::test]
+            async fn raw_packets_reach_the_tasks() {
+                super::raw_packets_reach_the_tasks::<P>().await;
             }
             #[tokio::test]
             async fn attack_until_dead() {

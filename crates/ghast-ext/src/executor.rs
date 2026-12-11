@@ -22,6 +22,9 @@ use crate::events::{Event, SubState};
 pub(crate) type Request = Box<dyn FnOnce(&mut TickContext<'_>) + Send>;
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 type Factory = Box<dyn FnMut(Bot) -> BoxFuture<Result<(), Error>> + Send>;
+
+/// The raw packet ids of [`Ext::raw_packet_ids`] per version.
+struct RawIds(Box<dyn Fn(GameVersion) -> Vec<i32> + Send + Sync>);
 /// Gives a spawned task's handle [`Error::Panicked`].
 type PanicHook = Box<dyn FnOnce(String) + Send>;
 
@@ -289,6 +292,9 @@ impl Shared {
             if let ghast_client::entity::Event::PickedUp(p) = e {
                 out.push(Event::PickedUp(*p));
             }
+        }
+        for r in &ev.raw {
+            out.push(Event::Raw(r.clone()));
         }
         if let Some(now) = entity_id_set(ctx) {
             if let Some(before) = &self.entity_ids {
@@ -1114,6 +1120,8 @@ pub struct Ext {
     name: String,
     factory: Factory,
     interests: Interests,
+    /// [`Ext::raw_packet_ids`].
+    raw_ids: Option<RawIds>,
     when_done: WhenDone,
     auto_respawn: bool,
     interrupt_on_teleport: bool,
@@ -1154,6 +1162,7 @@ impl Ext {
             name: "ext".into(),
             factory: Box::new(move |bot| Box::pin(main(bot))),
             interests: Interests::CHAT,
+            raw_ids: None,
             when_done: WhenDone::Disconnect,
             auto_respawn: false,
             interrupt_on_teleport: true,
@@ -1191,6 +1200,35 @@ impl Ext {
     #[must_use]
     pub fn interests(mut self, interests: Interests) -> Self {
         self.interests = interests;
+        self
+    }
+
+    /// Clientbound play packet ids (of the session's version) to copy undecoded, as
+    /// [`Behavior::raw_packets`] (default none). Each copy reaches the [`Bot::events`]
+    /// subscribers as [`crate::Event::Raw`] (and `ctx.events().raw` in [`Bot::with`] during
+    /// its tick); decoding is the caller's job (`ghast_protocol::<version>::play::clientbound`,
+    /// the body is a [`ghast_client::bytes::Bytes`]).
+    ///
+    /// ```no_run
+    /// use ghast_client::GameVersion;
+    /// use ghast_ext::Event;
+    /// # const RECIPE_BOOK_ADD: i32 = 0;
+    /// // a 26.4 packet id (from `ghast_protocol::v26_4::play::clientbound::id`)
+    /// let ext = ghast_ext::Ext::new(|bot| async move {
+    ///     let raw = bot.wait_for(|e| matches!(e, Event::Raw(_))).await?;
+    ///     Ok(())
+    /// })
+    /// .raw_packet_ids(|v| match v {
+    ///     GameVersion::V26_4 => vec![RECIPE_BOOK_ADD],
+    ///     _ => Vec::new(),
+    /// });
+    /// ```
+    #[must_use]
+    pub fn raw_packet_ids(
+        mut self,
+        ids: impl Fn(GameVersion) -> Vec<i32> + Send + Sync + 'static,
+    ) -> Self {
+        self.raw_ids = Some(RawIds(Box::new(ids)));
         self
     }
 
@@ -1393,6 +1431,13 @@ impl Behavior for Ext {
 
     fn interests(&self) -> Interests {
         self.interests | self.bot.lock().extra_interests
+    }
+
+    fn raw_packets(&self, version: GameVersion) -> std::borrow::Cow<'static, [i32]> {
+        match &self.raw_ids {
+            Some(ids) => std::borrow::Cow::Owned((ids.0)(version)),
+            None => std::borrow::Cow::Borrowed(&[]),
+        }
     }
 
     fn start(&mut self, ctx: &mut TickContext<'_>) {
