@@ -51,7 +51,9 @@ import java.util.function.Consumer;
  * "pitch","selected","held":hex,"offhand":hex,"blocks":[[x,y,z,state]...],"target":{...},
  * "packets":[...],"changed":[[x,y,z,before,after]...],"slot_after":hex,"offhand_after":hex}}.
  * Packets: {@code "p"} + the {@code block_place} body, {@code "o:"} + any other packet's class,
- * {@code ':'} and its body.
+ * {@code ':'} and its body. After the {@code count} random cases come {@code count / 4} focused ones
+ * (clicked blocks and held items from {@link #FOCUS_CLICKED} / {@link #FOCUS_HELD} more often, a random
+ * food level, written as {@code "food"}).
  */
 final class PlaceDump {
     private PlaceDump() {}
@@ -130,6 +132,31 @@ final class PlaceDump {
         "diamond_sword", "bow", "shield", "elytra", "iron_chestplate", "totem_of_undying", "experience_bottle",
     };
 
+    /**
+     * The focused cases' clicked blocks (appended after the random ones): blocks whose {@code onUse}
+     * reads the hunger, the held item, its own state or the hit point.
+     */
+    static final String[] FOCUS_CLICKED = {
+        "cake", "cake[bites=3]", "cake[bites=6]", "cauldron", "cauldron[level=1]", "cauldron[level=2]",
+        "cauldron[level=3]", "bell", "bell[facing=east]", "bell[attachment=ceiling]",
+        "bell[attachment=single_wall,facing=east]", "bell[attachment=double_wall,facing=north]",
+        "sweet_berry_bush", "sweet_berry_bush[age=1]", "sweet_berry_bush[age=2]", "sweet_berry_bush[age=3]",
+        "flower_pot", "potted_poppy", "potted_cactus", "redstone_ore", "beehive", "beehive[honey_level=5]",
+        "bee_nest[honey_level=5]", "lectern", "lectern[has_book=true]", "respawn_anchor",
+        "respawn_anchor[charges=2]", "respawn_anchor[charges=4]", "composter", "composter[level=3]",
+        "composter[level=7]", "composter[level=8]",
+    };
+
+    /** The focused cases' held items: the items those blocks read, the place-rule gap families. */
+    static final String[] FOCUS_HELD = {
+        "water_bucket", "bucket", "glass_bottle", "potion", "leather_chestplate", "white_banner", "glowstone",
+        "shears", "poppy", "oak_sapling", "cactus", "bone_meal", "sweet_berries", "wheat_seeds",
+        "kelp", "apple", "oak_leaves", "white_shulker_box", "stone", "cake", "bread",
+        "oak_door", "iron_door", "red_bed", "white_bed", "rail", "powered_rail", "detector_rail", "activator_rail",
+        "oak_trapdoor", "iron_trapdoor", "oak_fence_gate", "torch", "soul_torch", "redstone_torch", "oak_sign",
+        "skeleton_skull", "player_head", "lever", "oak_button", "stone_button", "ladder", "tripwire_hook",
+    };
+
     static GameRenderer renderer;
     static Method doItemUse;
     static Method syncSelectedSlot;
@@ -143,8 +170,14 @@ final class PlaceDump {
         prepare(c);
         PlaceDump.facts(sink);
         for (int i = 0; i < count; i++) {
-            sink.accept(one(run, c, new Rng(seed * 1_000_117L + i + 11), i));
+            sink.accept(one(run, c, new Rng(seed * 1_000_117L + i + 11), i, false));
         }
+        // the focused cases, appended (the lines above stay as they were): a random food level,
+        // the gap blocks and items more often
+        for (int i = count; i < count + count / 4; i++) {
+            sink.accept(one(run, c, new Rng(seed * 1_000_117L + i + 11), i, true));
+        }
+        run.player.getHungerManager().setFoodLevel(20);
         run.player.input.sneaking = false;
         run.player.setPose(EntityPose.STANDING);
         run.player.inventory.offHand.set(0, ItemStack.EMPTY);
@@ -237,8 +270,10 @@ final class PlaceDump {
         return Registry.ITEM.get(new Identifier("minecraft", name));
     }
 
-    private static String one(Harness.Run run, MinecraftClient c, Rng r, int index) {
+    private static String one(Harness.Run run, MinecraftClient c, Rng r, int index, boolean focus) {
         ClientPlayerEntity player = run.player;
+        int food = focus ? r.nextInt(21) : 20;
+        player.getHungerManager().setFoodLevel(food);
         for (int x = -4; x <= 4; x++) {
             for (int z = -2; z <= 6; z++) {
                 for (int y = 63; y <= 69; y++) {
@@ -251,7 +286,7 @@ final class PlaceDump {
             }
         }
         BlockPos pos = r.chance(0.6) ? BASE : BASE.up();
-        String clicked = pick(r, CLICKED);
+        String clicked = focus && r.chance(0.6) ? pick(r, FOCUS_CLICKED) : pick(r, CLICKED);
         set(run, pos.getX(), pos.getY(), pos.getZ(), state(clicked));
         if (pos.getY() == 65) {
             set(run, pos.getX(), 64, pos.getZ(), r.chance(0.7) ? state("stone") : state(pick(r, AROUND)));
@@ -285,7 +320,7 @@ final class PlaceDump {
         player.setPose(sneaking && mode != GameMode.SPECTATOR ? EntityPose.CROUCHING : EntityPose.STANDING);
         ItemStack held = ItemStack.EMPTY;
         if (r.chance(0.92)) {
-            Item it = item(pick(r, HELD));
+            Item it = item(focus && r.chance(0.6) ? pick(r, FOCUS_HELD) : pick(r, HELD));
             int n = r.chance(0.3) ? 1 : r.range(1, Math.max(1, it.getMaxCount()));
             held = new ItemStack(it, n);
             if (it.isDamageable() && r.chance(0.2)) {
@@ -334,6 +369,9 @@ final class PlaceDump {
         b.append("{\"case\":").append(index).append(",\"mode\":\"").append(mode.getName()).append("\",\"sneaking\":").append(sneaking);
         b.append(",\"pos\":[").append(f64(px)).append(',').append(f64(py)).append(',').append(f64(pz)).append(']');
         b.append(",\"yaw\":").append(f32(yaw)).append(",\"pitch\":").append(f32(pitch));
+        if (focus) {
+            b.append(",\"food\":").append(food);
+        }
         b.append(",\"selected\":").append(player.inventory.selectedSlot);
         b.append(",\"held\":\"").append(ClickDump.hex(held)).append('"');
         b.append(",\"offhand\":\"").append(ClickDump.hex(player.inventory.offHand.get(0))).append('"');

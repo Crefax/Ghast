@@ -44,7 +44,9 @@ import java.util.function.Consumer;
  * "blocks":[[x,y,z,raw]...] (every non-air block of the area before), "target":{"type",
  * "pos","face","hit":[3 f64]}|null, "packets":[...], "changed":[[x,y,z,before,after]...],
  * "held_after":hex,"slot_after":hex}}}. Packets: {@code "p"} + the {@code block_place} body,
- * {@code "o:"} + any other packet's class, {@code ':'} and its body.
+ * {@code "o:"} + any other packet's class, {@code ':'} and its body. After the {@code count} random
+ * cases come {@code count / 4} focused ones (clicked blocks and held items from {@link #FOCUS_CLICKED} /
+ * {@link #FOCUS_HELD} more often, a random food level, written as {@code "food"}).
  */
 final class PlaceDump {
     private PlaceDump() {}
@@ -94,6 +96,14 @@ final class PlaceDump {
         198, 199, 200, 201, 202, 203, 205, 208, 210, 211, 213, 214, 215, 216, 218, 219, 225, 235, 240,
         251, 252, 255, 426, 435, 442, 444, 445,
     };
+
+    /** The focused cases' clicked blocks: cake (the hunger decides), cauldrons (the held item). */
+    static final int[] FOCUS_CLICKED = {
+        92 << 4, 92 << 4 | 3, 92 << 4 | 6, 118 << 4, 118 << 4 | 1, 118 << 4 | 2, 118 << 4 | 3,
+    };
+
+    /** The focused cases' held items: what cake and cauldrons read. */
+    static final int[] FOCUS_HELD = {326, 325, 374, 373, 425, 299, 354, 297, 1, 260, 35};
 
     private static GameRenderer renderer;
     private static Method doUse;
@@ -146,8 +156,13 @@ final class PlaceDump {
                     + "\",\"own\":" + own + "}");
         }
         for (int i = 0; i < count; i++) {
-            sink.accept(one(run, c, new Rng(seed * 1_000_117L + i + 11), i));
+            sink.accept(one(run, c, new Rng(seed * 1_000_117L + i + 11), i, false));
         }
+        // the focused cases, appended (the lines above stay as they were)
+        for (int i = count; i < count + count / 4; i++) {
+            sink.accept(one(run, c, new Rng(seed * 1_000_117L + i + 11), i, true));
+        }
+        run.player.getHungerManager().setFoodLevel(20);
         run.player.input.sneaking = false;
         run.player.inventory.field_15084.set(0, ItemStack.EMPTY);
         c.interactionManager.setGameMode(GameMode.SURVIVAL);
@@ -157,8 +172,10 @@ final class PlaceDump {
         return a[r.nextInt(a.length)];
     }
 
-    private static String one(Harness.Run run, MinecraftClient c, Rng r, int index) {
+    private static String one(Harness.Run run, MinecraftClient c, Rng r, int index, boolean focus) {
         ClientPlayerEntity player = run.player;
+        int food = focus ? r.nextInt(21) : 20;
+        player.getHungerManager().setFoodLevel(food);
         // the area: stone floor, the rest air
         for (int x = -4; x <= 4; x++) {
             for (int z = -2; z <= 6; z++) {
@@ -173,7 +190,7 @@ final class PlaceDump {
             }
         }
         BlockPos pos = r.chance(0.6) ? BASE : BASE.up();
-        int clicked = pick(r, CLICKED);
+        int clicked = focus && r.chance(0.6) ? pick(r, FOCUS_CLICKED) : pick(r, CLICKED);
         run.setRaw(pos.getX(), pos.getY(), pos.getZ(), clicked);
         if (pos.getY() == 65) {
             run.setRaw(pos.getX(), 64, pos.getZ(), r.chance(0.7) ? 1 << 4 : pick(r, AROUND));
@@ -199,7 +216,7 @@ final class PlaceDump {
         player.input.sneaking = sneaking;
         ItemStack held = ItemStack.EMPTY;
         if (r.chance(0.92)) {
-            Item item = Item.byRawId(pick(r, HELD));
+            Item item = Item.byRawId(focus && r.chance(0.6) ? pick(r, FOCUS_HELD) : pick(r, HELD));
             if (item != null) {
                 int n = r.chance(0.3) ? 1 : r.range(1, Math.max(1, item.getMaxCount()));
                 // items with subtypes: one of their creative-tab variants (others crash the client)
@@ -215,6 +232,10 @@ final class PlaceDump {
                 }
                 held = new ItemStack(item, n, damage);
             }
+        }
+        // no armor an earlier case equipped (the focused cases hold armor)
+        for (int k = 0; k < player.inventory.field_15083.size(); k++) {
+            player.inventory.field_15083.set(k, ItemStack.EMPTY);
         }
         player.inventory.selectedSlot = r.nextInt(9);
         player.inventory.field_15082.set(player.inventory.selectedSlot, held);
@@ -258,6 +279,9 @@ final class PlaceDump {
         b.append("{\"case\":").append(index).append(",\"mode\":\"").append(mode.getGameModeName()).append("\",\"sneaking\":").append(sneaking);
         b.append(",\"pos\":[").append(f64(px)).append(',').append(f64(py)).append(',').append(f64(pz)).append(']');
         b.append(",\"yaw\":").append(f32(yaw)).append(",\"pitch\":").append(f32(pitch));
+        if (focus) {
+            b.append(",\"food\":").append(food);
+        }
         b.append(",\"selected\":").append(player.inventory.selectedSlot);
         b.append(",\"held\":\"").append(ClickDump.hex(held)).append('"');
         b.append(",\"offhand\":\"").append(ClickDump.hex(player.inventory.field_15084.get(0))).append('"');
