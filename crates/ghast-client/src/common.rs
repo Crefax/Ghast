@@ -131,7 +131,9 @@ pub struct ChatMessage {
     /// Sender UUID (1.16+; `None` on 1.8 and for system messages with the nil UUID).
     pub sender: Option<Uuid>,
     /// 1.20.3+: the text already rendered from the NBT component (`json` is empty then).
-    pub(crate) rendered: Option<String>,
+    /// A boxed `str`, not a `String`: keeps `ChatMessage` at 80 bytes (see the
+    /// `death_keeps_inbound_byte_tag` test).
+    pub(crate) rendered: Option<Box<str>>,
     /// 26.x system messages: the NBT component (a private copy), for
     /// [`ChatMessage::plain_with`] and [`ChatMessage::translation`]. Boxed: `Inbound` stays
     /// within its size budget.
@@ -158,7 +160,7 @@ impl ChatMessage {
             json: ByteString::from_static(""),
             position,
             sender,
-            rendered: Some(text),
+            rendered: Some(text.into_boxed_str()),
             component: None,
         }
     }
@@ -205,7 +207,7 @@ impl ChatMessage {
     pub fn plain_with(&self, tr: &(impl crate::lang::Translate + ?Sized)) -> String {
         let text = match (&self.component, &self.rendered) {
             (Some(c), _) => ghast_protocol::chat::nbt_to_plain_text_with(c, tr),
-            (None, Some(t)) => t.clone(),
+            (None, Some(t)) => t.to_string(),
             (None, None) => ghast_protocol::chat::to_plain_text_with(&self.json, tr),
         };
         ghast_protocol::chat::strip_formatting(&text)
@@ -240,7 +242,7 @@ impl ChatMessage {
     #[must_use]
     pub fn text(&self) -> String {
         match &self.rendered {
-            Some(t) => t.clone(),
+            Some(t) => t.to_string(),
             None => ghast_protocol::chat::to_plain_text(&self.json),
         }
     }

@@ -26,7 +26,7 @@ fn hud_chat(c: &mut Core, m: ChatMessage) -> Option<ChatMessage> {
     if let Some(h) = &mut c.hud {
         if m.position == crate::common::ChatPosition::ActionBar {
             let t = match &m.rendered {
-                Some(r) => crate::hud::Text::from_text(r.clone()),
+                Some(r) => crate::hud::Text::from_text(&**r),
                 None => crate::hud::Text::from_json(m.json.clone()),
             };
             let ev = &mut c.pending;
