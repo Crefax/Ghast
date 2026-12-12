@@ -48,10 +48,12 @@ impl<S: Sim> Engine<S> {
         // on between updates, unless the server froze the game (`/tick freeze`, no steps left).
         // One byte decides on the plain tick ([`ClockMode`]); a freeze takes the cold path.
         debug_assert_eq!(c.clock_mode, ClockMode::of(&c.tick_rate, &c.clocks));
-        match c.clock_mode {
-            ClockMode::Idle => {}
-            ClockMode::Run => c.clocks.tick(),
-            ClockMode::Frozen => frozen_clock_tick(c),
+        if c.clock_mode != ClockMode::Idle {
+            if c.clock_mode == ClockMode::Run {
+                c.clocks.tick();
+            } else {
+                frozen_clock_tick(c);
+            }
         }
         // `Gui.tick` (every client tick, after the packets): the title and action bar count
         // down.
