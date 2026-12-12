@@ -124,8 +124,13 @@ pub(super) mod armed {
     /// `Core::held_slot` may differ from `Core::sent_slot`, or `Core::slot_from_server` may be
     /// set (the slot sync after the turn).
     pub(crate) const SLOT: u8 = 16;
-    /// The bits handled at the turn and the slot sync (`armed_turn`).
+    /// The bits handled at the turn and the slot sync (`armed_turn`), cleared there.
     pub(crate) const TURN: u8 = GATE | PUSH | FORCED | SLOT;
+    /// [`crate::Client::silent_budget`] is on (set for the engine's life): the opt-in budget
+    /// runs in `armed_turn`, so the plain tick tests no option for it.
+    pub(crate) const BUDGET: u8 = 32;
+    /// The bits that send the tick to `armed_turn`.
+    pub(crate) const TURN_TEST: u8 = TURN | BUDGET;
 }
 
 /// 1.21.4+ level loading as the tick sees it (`LevelLoadTracker`, `player_loaded`): one
@@ -367,6 +372,7 @@ impl Core {
         }
         let entity_push = opts.entity_push;
         let gate = opts.caps.player_loaded_gate;
+        let budget = opts.silent_budget_sq.is_some();
         Core {
             opts,
             tick: 0,
@@ -454,7 +460,7 @@ impl Core {
             sleeping: None,
             sleep_ticks: 0,
             rare: false,
-            armed: 0,
+            armed: if budget { armed::BUDGET } else { 0 },
             screen_keys: None,
             dialogs_pending: Vec::new(),
             dialogs: Vec::new(),

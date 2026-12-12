@@ -264,10 +264,6 @@ impl<S: Sim> Engine<S> {
         }
 
         let c = &mut self.core;
-        // The opt-in silent move budget (off: this one branch).
-        if let Some(budget_sq) = c.opts.silent_budget_sq {
-            silent_budget(c, silent_for, budget_sq);
-        }
         // The turn: vanilla turns the player at frame time (1.8 / 1.12 `GameRenderer.render`
         // calling `Entity.increaseTransforms`, 1.16.5 `Mouse.updateMouse`, 26.x
         // `MouseHandler.handleAccumulatedMovement`, each after the frame's ticks), so the
@@ -275,10 +271,10 @@ impl<S: Sim> Engine<S> {
         // the look the frames turned to, and the movement packet carries the same look.
         // Rotation runs only on ticks the behaviour aimed (budgets untouched otherwise).
         c.turned = false;
-        // The gate tick, an entity push switch and the test hook's forced look take one cold
-        // branch ([`armed_turn`]); the plain tick only turns. The turn is held when it would
-        // take the crosshair off a dig / place / attack the behaviour wrote this tick
-        // (`hold_turn_on_action`).
+        // The opt-in silent move budget, the gate tick, an entity push switch and the test
+        // hook's forced look take one cold branch ([`armed_turn`]); the plain tick only turns.
+        // The turn is held when it would take the crosshair off a dig / place / attack the
+        // behaviour wrote this tick (`hold_turn_on_action`).
         debug_assert!(!c.gate_tick || c.armed & armed::GATE != 0);
         debug_assert!(c.entity_push == c.entity_push_sim || c.armed & armed::PUSH != 0);
         #[cfg(test)]
@@ -286,8 +282,12 @@ impl<S: Sim> Engine<S> {
         debug_assert!(
             (c.held_slot == c.sent_slot && !c.slot_from_server) || c.armed & armed::SLOT != 0
         );
-        if c.armed & armed::TURN != 0 {
-            armed_turn(c, &mut self.sim);
+        debug_assert_eq!(
+            c.opts.silent_budget_sq.is_some(),
+            c.armed & armed::BUDGET != 0
+        );
+        if c.armed & armed::TURN_TEST != 0 {
+            armed_turn(c, &mut self.sim, silent_for);
         } else if c.aimed {
             turn(c, &self.sim);
         }
@@ -735,13 +735,17 @@ fn turn(c: &mut Core, sim: &(impl Sim + ?Sized)) {
     c.aimed = false;
 }
 
-/// The turn of a tick with [`armed::TURN`] work, in this order: the test hook's forced look,
+/// The turn of a tick with [`armed::TURN_TEST`] work, in this order: the opt-in silent move
+/// budget (before the turn, as on every tick it is on), the test hook's forced look,
 /// then the gate tick's held look (the loading screen held the mouse; an aim set on it turns
 /// from the next tick) or the turn, then the behaviour's entity push switch for this tick's
 /// entity ticks, then the held slot sync.
 #[cold]
 #[inline(never)]
-fn armed_turn<S: Sim>(c: &mut Core, sim: &mut S) {
+fn armed_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
+    if let Some(budget_sq) = c.opts.silent_budget_sq {
+        silent_budget(c, silent_for, budget_sq);
+    }
     c.armed &= !armed::TURN;
     #[cfg(test)]
     if let Some((yaw, pitch)) = c.forced_look.take() {
