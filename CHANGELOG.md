@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.6.2 — 2026-12-12
+
 ### Added
 
 - Legacy right clicks on everyday blocks follow the real client (oracle-proven, 0 differences):
