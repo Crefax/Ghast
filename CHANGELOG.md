@@ -44,6 +44,47 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   the cheapest way out (about 2,500 instead of 110,000 nodes at view distance 10), so long
   trips no longer stand still for seconds at every partial replan.
 
+- ghast-ext: `Bot::drop_held`, `Bot::right_click`, `Bot::fill_bucket`, `Bot::move_items` /
+  `Bot::put_item` (new errors `NotEnough`, `SlotTaken`, `CursorHeld`), `DigOptions::from_inventory`,
+  and the server's clock `Bot::server_time` / `wait_server_ticks` / `server_silent_for`.
+- ghast-client: `TickContext::server_game_time`, `Client::click_settle_ticks` (the 26.x click
+  settle, default unchanged), `TeleportEvent::kind` (`TeleportKind`: spawn, respawn, dismount,
+  correction, other; dismount and correction are documented heuristics) and the opt-in
+  `Client::silent_budget` (release the movement keys after N blocks without a word from the
+  server; the 1.5 s `silent_hold` is unchanged).
+- 26.x menus: `click_button` on the enchanting table (with the client's cost, lapis and level
+  check, now also on 1.8.9 – 1.16.5, which send `enchant_item`), the stonecutter, the lectern
+  and the loom; `trade_offers()` (with components and villager xp) and `anvil_cost()`;
+  `creative_menu_click` whenever the creative screen is open, and `creative_set_slot_modern` /
+  `TickContext::creative_set_slot`, which keep the bot's own slot equal to the server's (new
+  `ClickError::NotCreative`); `place_recipe_modern` / `TickContext::place_recipe`
+  (`Outgoing::PlaceRecipe`). New lab tool `screen_probe`.
+- `WorldView` typed reads on every version: `border`, `biome_at` / `biome_name`,
+  `block_entity_at`, `block_light` / `sky_light` (biomes, block entities and light follow
+  `Client::world_config`; 1.16.5 `biome_at` is `None`, 26.x keeps no light). ghast-world
+  `Registries::biome_names` and `World::biome_name`, shared between the worlds of a process.
+- `Interests::SCOREBOARD` and `TickContext` / `TickView::scoreboard()` (`ghast_client::scoreboard`:
+  objectives, scores, display slots, `sidebar`) on every version; without the flag the packets
+  are dropped before decoding.
+- Translatable messages: `ChatMessage::plain_with` renders through a caller's language table
+  as the vanilla client formats it, `ChatMessage::translation` gives the key and arguments;
+  `ghast_client::lang` (`Translate`, `parse_lang`, `parse_language_json`). No language file is
+  shipped.
+- 1.16.5 and 26.x: the server's look-at turn (`face_player`, `tp ... facing`) is followed as the
+  vanilla client does (the next movement packet carries the turn). New
+  `ghast_physics::rotation::look_at`, `Inbound::FaceAt`, `Capabilities::look_at_float_horizontal`.
+- `Interests::ENTITY_EQUIPMENT`: other entities' equipment and status effects on every version
+  (off by default; the `ENTITIES` doc no longer claims them).
+- 26.x: `TickContext::tick_rate` (`TickRate`) and `TickEvents::tick_rate_changed` (`/tick rate`,
+  freeze, step); the world's game time stands still while frozen, and the entity tracker ticks
+  only players and what carries them.
+- ghast-entity: `Entity::is_baby` and `Entity::custom_name_text` on every version; per-version
+  `is_baby`, `frame_item`, `meta::FRAME_ITEM` / `FRAME_ROTATION`.
+- 1.8.9 / 1.12.2 right clicks with items on the horse family (foods, armour, saddles, chests,
+  leads, spawn eggs, name tags; 1.12 donkeys, mules, llamas, undead horses) are decided on the
+  client. Oracle: 22 / 32 new cases.
+- `ghast_physics::modern::riptide_in` (the riptide launch among entities).
+
 ### Fixed
 
 - 26.x clicks: a click settles as `ClickOutcome::Rejected` (ghast-ext `Error::ClickRejected`)
@@ -122,6 +163,20 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   when it is put back before the next tick, as on 26.x (new `Pistons::drop_replaced_lids` in
   `ghast_physics::v1_12` / `v1_16_5`, run after block updates only while something moves). Oracle
   cases `shulker_box_replaced_restored`, `shulker_box_open_replaced_restored`.
+
+- 26.x entity tracker: boats and rafts seat their passengers at the boat's own ride height
+  (0.375 lower than before in a boat; chest boats 0.15 ahead; two passengers 0.2 ahead / 0.6
+  behind, an animal 0.2 further ahead) and turn them as vanilla does; minecarts seat villagers
+  and wandering traders on their origin. This also moves other players in boats. Oracle: 8 new
+  `entity_tracking` vehicle cases per 26.x version.
+- ghast-ext: helpers fail with `Error::Died` while the player is dead (after a login while dead
+  they waited forever); without `auto_respawn` a warning is logged once per death.
+- A legacy (1.8.9 / 1.12.2 / 1.16.5) cake bite raises the client's food at once, so a held
+  sprint starts in the click tick. A 26.x respawn starts the new player at food 20 until the
+  server's health update.
+- The 26.x riptide ground launch collides with entities over the player (boats, rafts,
+  shulkers). Boarding a 26.x llama or trader llama snaps the look like the other horse-family
+  mounts.
 
 ## 0.6.1 — 2026-12-11
 
