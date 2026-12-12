@@ -131,6 +131,8 @@ pub(crate) struct ModernSim {
     /// The look a horse-family mount gave the player when a passenger list named it
     /// (`AbstractHorse.addPassenger`), taken by the engine before its turn (`take_look_snap`).
     look_snap: Option<(f32, f32)>,
+    /// `sleep` or `look_snap` may be set: the engine's `take_news` tests only this.
+    news: bool,
     /// Blocks pistons move (the client runs the piston itself on a block-event packet).
     pistons: super::pistons::Pistons,
     /// World changes of the pistons, applied right away (kept to reuse the allocation).
@@ -856,6 +858,19 @@ fn new_world(c: ghast_world::WorldConfig) -> super::world::World {
 }
 
 impl ModernSim {
+    /// [`Sim::take_news`] after `news` was set: the sleep and the look snap taken.
+    #[cold]
+    #[inline(never)]
+    fn take_news_cold(
+        &mut self,
+        pose: &mut crate::common::Pose,
+    ) -> Option<Option<ghast_protocol::BlockPos>> {
+        self.news = false;
+        let slept = self.take_sleep(pose);
+        self.take_look_snap(pose);
+        slept
+    }
+
     /// Something in `ext` acts next tick (see [`ModernSim::ext_active`]).
     #[inline]
     fn ext_wanted(&self) -> bool {
@@ -912,6 +927,7 @@ impl ModernSim {
             absorption_dirty: false,
             sleep: None,
             look_snap: None,
+            news: false,
             pistons: super::pistons::Pistons::new(),
             piston_edits: super::pistons::Edits::new(),
             piston_uncertain_at: None,

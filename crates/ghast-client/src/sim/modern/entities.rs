@@ -52,6 +52,7 @@ impl ModernSim {
                             self.ext.sleeping = p.is_some();
                             self.ext_active |= self.ext.sleeping;
                             self.sleep = Some(*p);
+                            self.news = true;
                         }
                         // Entity.DATA_POSE as the server sends it with a sleep or wake-up:
                         // setPose's refreshDimensions at once. Other poses: the client's own

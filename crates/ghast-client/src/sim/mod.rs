@@ -744,6 +744,14 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
         let _ = pose;
         false
     }
+    /// The engine's per-tick call: [`Sim::take_sleep`], then [`Sim::take_look_snap`] (they
+    /// touch different parts of `pose`). A sim may answer both with one test.
+    #[inline(always)]
+    fn take_news(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
+        let slept = self.take_sleep(pose);
+        self.take_look_snap(pose);
+        slept
+    }
     /// The bot's own fishing bobber (with entity tracking; see [`crate::fishing`]).
     #[inline(always)]
     fn fishing(&self) -> Option<&crate::fishing::Bobber> {

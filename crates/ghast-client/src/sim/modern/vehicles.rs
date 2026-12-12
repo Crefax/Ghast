@@ -354,6 +354,7 @@ impl ModernSim {
                         .vehicle_tracker()
                         .and_then(|t| t.get(vehicle))
                         .and_then(super::entity::boarding_look);
+                    self.news = true;
                 }
                 self.riding = Some(ride);
             } else if let Some(look) = self
@@ -365,6 +366,7 @@ impl ModernSim {
                 // AbstractHorse.addPassenger turns the passenger to its view all the same, on
                 // every passenger list that names it.
                 self.look_snap = Some(look);
+                self.news = true;
             }
         } else if on {
             // Still on it: the passenger list changed (the player's seat, who steers).
@@ -382,6 +384,7 @@ impl ModernSim {
                     mount.set_passenger_count(p.passengers.len());
                     if look.is_some() {
                         self.look_snap = look;
+                        self.news = true;
                     }
                 }
                 (Some(Riding::Boat { boat, .. }), Some(k)) => {

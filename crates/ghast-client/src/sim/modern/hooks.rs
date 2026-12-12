@@ -839,6 +839,15 @@ impl Sim for ModernSim {
     }
 
     #[inline(always)]
+    fn take_news(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
+        // One test on the plain tick: `news` is set with `sleep` and `look_snap`.
+        if !self.news {
+            return None;
+        }
+        self.take_news_cold(pose)
+    }
+
+    #[inline(always)]
     fn take_look_snap(&mut self, pose: &mut Pose) -> bool {
         // Tested before taking: no store on the plain tick.
         let Some((yaw, pitch)) = self.look_snap else {
