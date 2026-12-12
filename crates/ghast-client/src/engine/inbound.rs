@@ -331,6 +331,7 @@ impl<S: Sim> Engine<S> {
                 // A new client level has a new TickRateManager (the server sends its state
                 // with the level info).
                 c.tick_rate = crate::common::TickRate::default();
+                c.clock_mode = super::tick::ClockMode::of(&c.tick_rate, &c.clocks);
                 // A new client level has an empty scoreboard.
                 if let Some(t) = &mut c.teams {
                     **t = crate::teams::Teams::default();
@@ -520,6 +521,7 @@ impl<S: Sim> Engine<S> {
             Inbound::UseBed { .. } | Inbound::WakeUp(_) => {}
             Inbound::Time(t) => {
                 c.clocks.apply(&t);
+                c.clock_mode = super::tick::ClockMode::of(&c.tick_rate, &c.clocks);
                 // the dimension's day clock (26.x: by its world clock registry id)
                 c.day_clock = sim.day_clock();
             }
@@ -864,10 +866,12 @@ impl<S: Sim> Engine<S> {
                 // least 1).
                 c.tick_rate.rate = rate.max(1.0);
                 c.tick_rate.frozen = frozen;
+                c.clock_mode = super::tick::ClockMode::of(&c.tick_rate, &c.clocks);
                 c.pending.more().tick_rate = true;
             }
             Inbound::TickingStep(steps) => {
                 c.tick_rate.frozen_steps = steps;
+                c.clock_mode = super::tick::ClockMode::of(&c.tick_rate, &c.clocks);
                 c.pending.more().tick_rate = true;
             }
             Inbound::ShowDialog(d) => {

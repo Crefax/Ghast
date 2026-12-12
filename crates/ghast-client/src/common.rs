@@ -560,6 +560,11 @@ impl Clocks {
 
     const CAP: usize = 4;
 
+    /// An `update_time` arrived (the clocks move on each tick from then on).
+    pub(crate) fn known(&self) -> bool {
+        self.known
+    }
+
     /// One client tick (`ClientLevel.tickTime`): game time + 1, the clocks follow.
     #[inline]
     pub(crate) fn tick(&mut self) {

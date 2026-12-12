@@ -162,6 +162,8 @@ pub(crate) struct Core {
     day_clock: Option<i32>,
     /// The server's tick rate and freeze state (`ticking_state` / `ticking_step`).
     tick_rate: crate::common::TickRate,
+    /// The clock tick `tick_rate` and `clocks` call for (`tick::ClockMode::of` of them).
+    clock_mode: tick::ClockMode,
     dead: bool,
     abilities: Abilities,
     game_mode: GameMode,
@@ -382,6 +384,7 @@ impl Core {
             clocks: crate::common::Clocks::default(),
             day_clock: None,
             tick_rate: crate::common::TickRate::default(),
+            clock_mode: tick::ClockMode::Idle,
             dead: false,
             abilities: Abilities::default(),
             game_mode: GameMode::default(),

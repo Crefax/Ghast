@@ -46,8 +46,12 @@ impl<S: Sim> Engine<S> {
         c.tick += 1;
         // `TickRateManager.tick`, then `ClientLevel.tickTime`: the game time and the clocks move
         // on between updates, unless the server froze the game (`/tick freeze`, no steps left).
-        if c.tick_rate.tick() {
-            c.clocks.tick();
+        // One byte decides on the plain tick ([`ClockMode`]); a freeze takes the cold path.
+        debug_assert_eq!(c.clock_mode, ClockMode::of(&c.tick_rate, &c.clocks));
+        match c.clock_mode {
+            ClockMode::Idle => {}
+            ClockMode::Run => c.clocks.tick(),
+            ClockMode::Frozen => frozen_clock_tick(c),
         }
         // `Gui.tick` (every client tick, after the packets): the title and action bar count
         // down.
@@ -1081,4 +1085,40 @@ pub(super) fn predict_planting(c: &mut Core, world: &dyn WorldView, first: usize
     if uses > 0 {
         c.inv.consume_held(uses);
     }
+}
+
+/// What the client tick does with the clocks, kept in one byte of the core so the plain tick
+/// tests nothing else: recomputed ([`ClockMode::of`]) wherever the tick rate or the clocks'
+/// `known` change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(super) enum ClockMode {
+    /// Running, no `update_time` yet: nothing moves.
+    Idle,
+    /// Running, the clocks known: they move on each tick.
+    Run,
+    /// Frozen or stepping (`/tick freeze`, `/tick step`): [`frozen_clock_tick`].
+    Frozen,
+}
+
+impl ClockMode {
+    pub(super) fn of(rate: &crate::common::TickRate, clocks: &crate::common::Clocks) -> Self {
+        if rate.frozen || rate.frozen_steps > 0 {
+            ClockMode::Frozen
+        } else if clocks.known() {
+            ClockMode::Run
+        } else {
+            ClockMode::Idle
+        }
+    }
+}
+
+/// The clock tick while the game is frozen or stepping: `TickRateManager.tick` (a step
+/// counted down), then the clocks when the tick runs.
+#[cold]
+#[inline(never)]
+fn frozen_clock_tick(c: &mut Core) {
+    if c.tick_rate.tick() {
+        c.clocks.tick();
+    }
+    c.clock_mode = ClockMode::of(&c.tick_rate, &c.clocks);
 }
