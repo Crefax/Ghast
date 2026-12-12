@@ -110,10 +110,10 @@ mod phys_golden;
 ))]
 mod record;
 pub mod rotation;
+pub mod scoreboard;
 pub mod sign;
 mod sim;
 pub mod swarm;
-pub mod scoreboard;
 /// Language tables for [`ChatMessage::plain_with`] (from `ghast-protocol`; the game's language
 /// files are not shipped, load your own).
 pub mod lang {

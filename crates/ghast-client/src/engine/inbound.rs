@@ -566,7 +566,11 @@ impl<S: Sim> Engine<S> {
                 if let Some(s) = &mut c.scoreboard
                     && !s.apply(&p)
                 {
-                    log::debug!("[{}] t{} scoreboard packet not applied", c.opts.name, c.tick);
+                    log::debug!(
+                        "[{}] t{} scoreboard packet not applied",
+                        c.opts.name,
+                        c.tick
+                    );
                 }
             }
             Inbound::Damage(h) => {
