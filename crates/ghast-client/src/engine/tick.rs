@@ -543,7 +543,13 @@ impl<S: Sim> Engine<S> {
         for o in &c.out[first..] {
             let Outbound::Move(m) = o else { continue };
             match *m {
-                MovePacket::Position { pos, .. } => c.sent.pos = pos,
+                MovePacket::Position { pos, .. } => sent_pos(
+                    &mut c.sent,
+                    &mut c.sent_ring,
+                    &mut c.sent_ring_at,
+                    c.pose.motion,
+                    pos,
+                ),
                 MovePacket::Look { yaw, pitch, .. } => {
                     c.sent.yaw = yaw;
                     c.sent.pitch = pitch;
@@ -551,20 +557,17 @@ impl<S: Sim> Engine<S> {
                 MovePacket::PositionLook {
                     pos, yaw, pitch, ..
                 } => {
-                    c.sent.pos = pos;
+                    sent_pos(
+                        &mut c.sent,
+                        &mut c.sent_ring,
+                        &mut c.sent_ring_at,
+                        c.pose.motion,
+                        pos,
+                    );
                     c.sent.yaw = yaw;
                     c.sent.pitch = pitch;
                 }
                 MovePacket::Flying { .. } => {}
-            }
-            if matches!(
-                m,
-                MovePacket::Position { .. } | MovePacket::PositionLook { .. }
-            ) {
-                c.sent.motion = c.pose.motion;
-                // The last sent positions, for [`TeleportKind::Correction`].
-                c.sent_ring[usize::from(c.sent_ring_at % SENT_RING)] = c.sent.pos;
-                c.sent_ring_at = c.sent_ring_at.wrapping_add(1);
             }
         }
         c.sent.on_ground = c.pose.on_ground;
@@ -1121,4 +1124,21 @@ fn frozen_clock_tick(c: &mut Core) {
         c.clocks.tick();
     }
     c.clock_mode = ClockMode::of(&c.tick_rate, &c.clocks);
+}
+
+/// A movement packet with a position was sent: the sent pose's position and motion, and the
+/// ring of the last sent positions (for [`TeleportKind::Correction`]), written from the
+/// packet's own value (the core's fields: `out` is borrowed by the caller's loop).
+#[inline(always)]
+fn sent_pos(
+    sent: &mut Pose,
+    ring: &mut [Vec3; SENT_RING as usize],
+    at: &mut u8,
+    motion: Vec3,
+    pos: Vec3,
+) {
+    sent.pos = pos;
+    sent.motion = motion;
+    ring[usize::from(*at % SENT_RING)] = pos;
+    *at = at.wrapping_add(1);
 }
