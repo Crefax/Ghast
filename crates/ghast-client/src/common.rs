@@ -130,14 +130,20 @@ pub struct ChatMessage {
     pub position: ChatPosition,
     /// Sender UUID (1.16+; `None` on 1.8 and for system messages with the nil UUID).
     pub sender: Option<Uuid>,
-    /// 1.20.3+: the text already rendered from the NBT component (`json` is empty then).
-    /// A boxed `str`, not a `String`: keeps `ChatMessage` at 80 bytes (see the
-    /// `death_keeps_inbound_byte_tag` test).
-    pub(crate) rendered: Option<Box<str>>,
+    /// 1.20.3+: the text already rendered from the NBT component (`json` is empty then), and
+    /// the component itself where it is kept. One box: a JSON message clones and drops one
+    /// `None`, and `ChatMessage` stays small (see the `death_keeps_inbound_byte_tag` test).
+    pub(crate) rendered: Option<Box<Rendered>>,
+}
+
+/// A chat message's text rendered from its NBT component (1.20.3+).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Rendered {
+    /// The plain text, with legacy `§` codes kept.
+    pub(crate) text: Box<str>,
     /// 26.x system messages: the NBT component (a private copy), for
-    /// [`ChatMessage::plain_with`] and [`ChatMessage::translation`]. Boxed: `Inbound` stays
-    /// within its size budget.
-    pub(crate) component: Option<Box<ghast_protocol::nbt::AnonNbt>>,
+    /// [`ChatMessage::plain_with`] and [`ChatMessage::translation`].
+    pub(crate) component: Option<ghast_protocol::nbt::AnonNbt>,
 }
 
 impl ChatMessage {
@@ -149,7 +155,6 @@ impl ChatMessage {
             position,
             sender,
             rendered: None,
-            component: None,
         }
     }
 
@@ -160,8 +165,10 @@ impl ChatMessage {
             json: ByteString::from_static(""),
             position,
             sender,
-            rendered: Some(text.into_boxed_str()),
-            component: None,
+            rendered: Some(Box::new(Rendered {
+                text: text.into_boxed_str(),
+                component: None,
+            })),
         }
     }
 
@@ -175,15 +182,15 @@ impl ChatMessage {
     ) -> Self {
         let own =
             ghast_protocol::nbt::AnonNbt::from_bytes(bytes::Bytes::copy_from_slice(nbt.as_bytes()))
-                .ok()
-                .map(Box::new);
+                .ok();
         ChatMessage {
-            component: own,
-            ..Self::from_text(
-                ghast_protocol::chat::nbt_to_plain_text(nbt),
-                position,
-                sender,
-            )
+            json: ByteString::from_static(""),
+            position,
+            sender,
+            rendered: Some(Box::new(Rendered {
+                text: ghast_protocol::chat::nbt_to_plain_text(nbt).into_boxed_str(),
+                component: own,
+            })),
         }
     }
 
@@ -205,10 +212,12 @@ impl ChatMessage {
     /// ```
     #[must_use]
     pub fn plain_with(&self, tr: &(impl crate::lang::Translate + ?Sized)) -> String {
-        let text = match (&self.component, &self.rendered) {
-            (Some(c), _) => ghast_protocol::chat::nbt_to_plain_text_with(c, tr),
-            (None, Some(t)) => t.to_string(),
-            (None, None) => ghast_protocol::chat::to_plain_text_with(&self.json, tr),
+        let text = match self.rendered.as_deref() {
+            Some(Rendered {
+                component: Some(c), ..
+            }) => ghast_protocol::chat::nbt_to_plain_text_with(c, tr),
+            Some(r) => r.text.to_string(),
+            None => ghast_protocol::chat::to_plain_text_with(&self.json, tr),
         };
         ghast_protocol::chat::strip_formatting(&text)
     }
@@ -231,10 +240,12 @@ impl ChatMessage {
     #[must_use]
     pub fn translation(&self) -> Option<ghast_protocol::chat::Translation> {
         let none = std::collections::HashMap::<String, String>::new();
-        match (&self.component, &self.rendered) {
-            (Some(c), _) => ghast_protocol::chat::nbt_translation(c, &none),
-            (None, Some(_)) => None,
-            (None, None) => ghast_protocol::chat::json_translation(&self.json, &none),
+        match self.rendered.as_deref() {
+            Some(Rendered {
+                component: Some(c), ..
+            }) => ghast_protocol::chat::nbt_translation(c, &none),
+            Some(_) => None,
+            None => ghast_protocol::chat::json_translation(&self.json, &none),
         }
     }
 
@@ -242,7 +253,7 @@ impl ChatMessage {
     #[must_use]
     pub fn text(&self) -> String {
         match &self.rendered {
-            Some(t) => t.to_string(),
+            Some(r) => r.text.to_string(),
             None => ghast_protocol::chat::to_plain_text(&self.json),
         }
     }

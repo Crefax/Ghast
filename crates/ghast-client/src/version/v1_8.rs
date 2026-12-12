@@ -176,7 +176,6 @@ impl ClientVersion for V1_8 {
                 let p: cb::Chat = raw.decode_as()?;
                 Inbound::Chat(ChatMessage {
                     rendered: None,
-                    component: None,
                     json: p.message,
                     position: ChatPosition::from_wire(p.position),
                     sender: None,
