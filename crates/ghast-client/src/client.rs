@@ -2040,6 +2040,26 @@ mod tests {
             ],
             true,
         );
+        #[cfg(feature = "v26_2")]
+        check(
+            crate::sim::Sim262::test_overworld(),
+            GameVersion::V26_2,
+            &[
+                ghast_entity::v26_2::EQUIPMENT_IDS,
+                ghast_entity::v26_2::EFFECT_IDS,
+            ],
+            true,
+        );
+        #[cfg(feature = "v26_3")]
+        check(
+            crate::sim::Sim263::test_overworld(),
+            GameVersion::V26_3,
+            &[
+                ghast_entity::v26_3::EQUIPMENT_IDS,
+                ghast_entity::v26_3::EFFECT_IDS,
+            ],
+            true,
+        );
         #[cfg(feature = "v26_4")]
         check(
             crate::sim::Sim264::test_overworld(),
