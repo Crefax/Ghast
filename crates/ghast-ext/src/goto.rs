@@ -52,7 +52,8 @@ impl Bot {
     /// physics, moves the simulation fails are planned around, and the follower replans when
     /// it gets stuck or leaves the path.
     ///
-    /// Fails with [`Error::NoPath`] when no path exists (or the start is not loaded),
+    /// Fails with [`Error::NoPath`] when no path exists (or the start is not loaded or no
+    /// place to stand; [`Bot::goto_follower`] tells which, and counts the planning work),
     /// [`Error::Stuck`] after too many replans, and the usual interrupts (teleport / death,
     /// see [`crate::Ext::interrupt_on_teleport`]). Unloaded terrain is never treated as air:
     /// a goal beyond it is approached through partial paths. Dropping the future releases
@@ -85,7 +86,46 @@ impl Bot {
     /// bot.goto_with(follower, Goal::Xz { x: 100, z: 40 }).await?;
     /// # Ok(()) }
     /// ```
-    pub async fn goto_with(&self, mut follower: Follower, goal: Goal) -> Result<(), Error> {
+    pub async fn goto_with(&self, follower: Follower, goal: Goal) -> Result<(), Error> {
+        let follower = self.goto_follower(follower, goal).await?;
+        match follower.status() {
+            FollowStatus::Failed(FollowError::Plan(e)) => {
+                log::debug!("goto: {e}");
+                Err(Error::NoPath)
+            }
+            FollowStatus::Failed(_) => Err(Error::Stuck),
+            _ => Ok(()),
+        }
+    }
+
+    /// [`Bot::goto_with`] that hands the [`Follower`] back once it arrived or failed: its
+    /// [`Follower::status`] tells why it failed (for example
+    /// [`ghast_pathfinder::PlanError::StartBlocked`] or
+    /// [`ghast_pathfinder::PlanError::StartUnknown`], which [`Bot::goto`] reports as
+    /// [`Error::NoPath`]), and [`Follower::stats`] counts its plans, replans, expanded nodes,
+    /// planning ticks and path steps; [`Follower::path`] is the last path followed.
+    ///
+    /// Fails only with the usual interrupts (teleport / death / disconnect); dropping the
+    /// future releases the keys.
+    ///
+    /// ```no_run
+    /// use ghast_ext::pathfinder::{
+    ///     Config, FollowConfig, FollowError, FollowStatus, Follower, Goal, Pathfinder,
+    /// };
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// let f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+    /// let f = bot.goto_follower(f, Goal::Block([20, 64, -5])).await?;
+    /// if let FollowStatus::Failed(FollowError::Plan(e)) = f.status() {
+    ///     println!("no path: {e}");
+    /// }
+    /// println!("{:?}", f.stats());
+    /// # Ok(()) }
+    /// ```
+    pub async fn goto_follower(
+        &self,
+        mut follower: Follower,
+        goal: Goal,
+    ) -> Result<Follower, Error> {
         let mark = self.mark();
         let mut release = Release(Some(self.clone()));
         follower.goto(goal);
@@ -101,13 +141,9 @@ impl Bot {
             match status {
                 FollowStatus::Arrived => {
                     release.0 = None;
-                    return Ok(());
+                    return Ok(follower);
                 }
-                FollowStatus::Failed(FollowError::Plan(e)) => {
-                    log::debug!("goto: {e}");
-                    return Err(Error::NoPath);
-                }
-                FollowStatus::Failed(_) => return Err(Error::Stuck),
+                FollowStatus::Failed(_) => return Ok(follower),
                 _ => {}
             }
             self.next_tick().await;

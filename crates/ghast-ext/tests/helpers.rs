@@ -383,8 +383,19 @@ async fn goto_walks_a_planned_path_around_a_wall() {
         bot.goto(Goal::Block([16, 64, 8])).await?;
         let p = bot.pose().pos;
         assert_eq!((p.x.floor() as i32, p.z.floor() as i32), (16, 8), "{p:?}");
-        // Unreachable: inside the wall.
+        // Unreachable: on top of the wall. The bot walks to the closest block (beside the
+        // wall), then fails.
         assert_eq!(bot.goto(Goal::Block([12, 66, 8])).await, Err(Error::NoPath));
+        let p = bot.pose().pos;
+        assert_eq!((p.x.floor() as i32, p.z.floor() as i32), (13, 8), "{p:?}");
+        // The follower handed back tells why and what it did.
+        let f = ghast_ext::pathfinder::Follower::new(
+            ghast_ext::pathfinder::Pathfinder::new(ghast_ext::pathfinder::Config::default()),
+            ghast_ext::pathfinder::FollowConfig::default(),
+        );
+        let f = bot.goto_follower(f, Goal::Block([16, 64, 8])).await?;
+        assert_eq!(f.status(), ghast_ext::pathfinder::FollowStatus::Arrived);
+        assert!(f.stats().plans >= 1 && f.stats().expanded > 0, "{:?}", f.stats());
         Ok(())
     });
     let mut setup = Setup::flat();
