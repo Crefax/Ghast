@@ -395,7 +395,11 @@ async fn goto_walks_a_planned_path_around_a_wall() {
         );
         let f = bot.goto_follower(f, Goal::Block([16, 64, 8])).await?;
         assert_eq!(f.status(), ghast_ext::pathfinder::FollowStatus::Arrived);
-        assert!(f.stats().plans >= 1 && f.stats().expanded > 0, "{:?}", f.stats());
+        assert!(
+            f.stats().plans >= 1 && f.stats().expanded > 0,
+            "{:?}",
+            f.stats()
+        );
         Ok(())
     });
     let mut setup = Setup::flat();
