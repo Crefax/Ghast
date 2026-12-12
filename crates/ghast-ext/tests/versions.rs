@@ -1635,11 +1635,12 @@ async fn click_settle_ticks<P: Proto>() {
     assert_eq!(log.clicks.len(), 4);
 }
 
-/// `TeleportEvent::kind`: the spawn, a plain teleport, a setback to the last sent position,
-/// one while riding, and the position after a respawn.
-async fn teleport_kinds<P: Proto>() {
+/// `TeleportEvent::kind`: the spawn, a plain teleport, a setback to the last sent position, a
+/// setback to an older one (a correction only with `Client::correction_history` on), one
+/// while riding, and the position after a respawn.
+async fn teleport_kinds<P: Proto>(history: bool) {
     use ghast_client::TeleportKind;
-    let mut ext = Ext::new(|bot| async move {
+    let mut ext = Ext::new(move |bot| async move {
         let first: Vec<TeleportKind> = bot
             .with(|ctx| ctx.events().teleports.iter().map(|t| t.kind).collect())
             .await?;
@@ -1665,7 +1666,12 @@ async fn teleport_kinds<P: Proto>() {
             .await?;
         bot.wait_ticks(3).await;
         bot.chat("/setback old");
-        assert_eq!(next(&mut events).await, TeleportKind::Correction);
+        let old = if history {
+            TeleportKind::Correction
+        } else {
+            TeleportKind::Other
+        };
+        assert_eq!(next(&mut events).await, old);
         bot.wait_ticks(5).await;
         bot.mount(77).await?;
         bot.chat("/tp");
@@ -1682,7 +1688,7 @@ async fn teleport_kinds<P: Proto>() {
     .interests(Interests::ENTITIES)
     .interrupt_on_teleport(false);
     let setup = Setup::flat().mob(77, "pig", [13.5, 64.0, 10.5], 10);
-    fake::run::<P>(setup, &mut ext, 30).await;
+    fake::run_with::<P>(setup, &mut ext, 30, |c| c.correction_history(history)).await;
     ok(&ext);
 }
 
@@ -1860,7 +1866,11 @@ macro_rules! version {
             }
             #[tokio::test]
             async fn teleport_kinds() {
-                super::teleport_kinds::<P>().await;
+                super::teleport_kinds::<P>(false).await;
+            }
+            #[tokio::test]
+            async fn teleport_kinds_with_history() {
+                super::teleport_kinds::<P>(true).await;
             }
             #[tokio::test]
             async fn click_settle_ticks() {

@@ -112,6 +112,8 @@ pub struct Client {
     click_settle_ticks: Option<u32>,
     /// [`Client::silent_budget`] in blocks (`None`: off).
     silent_budget: Option<f64>,
+    /// [`Client::correction_history`].
+    correction_history: bool,
     read_timeout: Duration,
     login_timeout: Duration,
     record: Option<std::path::PathBuf>,
@@ -151,6 +153,7 @@ impl Client {
             silent_hold: Duration::from_millis(1500),
             click_settle_ticks: None,
             silent_budget: None,
+            correction_history: false,
             read_timeout: Duration::from_secs(30),
             login_timeout: Duration::from_secs(30),
             record: None,
@@ -309,6 +312,19 @@ impl Client {
     #[must_use]
     pub fn silent_budget(mut self, blocks: f64) -> Self {
         self.silent_budget = (blocks.is_finite() && blocks > 0.0).then_some(blocks);
+        self
+    }
+
+    /// Opt-in (default off): [`TeleportKind::Correction`](crate::TeleportKind::Correction)
+    /// also matches the last 16 positions the client sent, not only the last one. A setback
+    /// goes back to the server's last accepted position, which under lag can be several
+    /// movement packets old; with this off such a setback reads as
+    /// [`TeleportKind::Other`](crate::TeleportKind::Other). The trade-off: on, the engine
+    /// records every sent position (a little work on each tick); off, the plain tick does
+    /// none.
+    #[must_use]
+    pub fn correction_history(mut self, on: bool) -> Self {
+        self.correction_history = on;
         self
     }
 
@@ -731,6 +747,7 @@ where
         silent_hold: client.silent_hold,
         click_settle_ticks: client.click_settle_ticks,
         silent_budget_sq: client.silent_budget.map(|b| b * b),
+        correction_history: client.correction_history,
         inventory: V::INVENTORY,
         hold_turn_on_action: client.hold_turn_on_action,
         accept_required_packs: client.accept_required_packs,

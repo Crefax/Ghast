@@ -19,6 +19,7 @@ pub(super) fn opts(version: GameVersion) -> CoreOptions {
         silent_hold: Duration::from_millis(1500),
         click_settle_ticks: None,
         silent_budget_sq: None,
+        correction_history: false,
         hold_turn_on_action: true,
         accept_required_packs: true,
         entity_push: true,

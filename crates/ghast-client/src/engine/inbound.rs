@@ -301,7 +301,11 @@ fn teleport_kind(c: &Core, sim: &(impl Sim + ?Sized), t: &crate::common::Telepor
             && t.y.to_bits() == p.y.to_bits()
             && t.z.to_bits() == p.z.to_bits()
     };
-    if t.relative & 0b111 == 0 && (same(c.sent.pos) || c.sent_ring.iter().any(|p| same(*p))) {
+    // With the history on, the ring holds the positions sent before `c.sent.pos`.
+    if t.relative & 0b111 == 0
+        && (same(c.sent.pos)
+            || (c.armed & super::armed::HISTORY != 0 && c.sent_ring.iter().any(|p| same(*p))))
+    {
         return TeleportKind::Correction;
     }
     TeleportKind::Other
@@ -463,13 +467,16 @@ impl<S: Sim> Engine<S> {
                         on_ground: false,
                     }));
                 }
-                // The server now has this pose; vanilla's lastReported* are not touched.
+                // The server now has this pose; vanilla's lastReported* are not touched. The
+                // history keeps the position sent before it.
+                if c.armed & super::armed::HISTORY != 0 {
+                    let before = c.sent.pos;
+                    c.record_sent(before);
+                }
                 c.sent = Pose {
                     on_ground: false,
                     ..c.pose
                 };
-                c.sent_ring[usize::from(c.sent_ring_at % SENT_RING)] = c.pose.pos;
-                c.sent_ring_at = c.sent_ring_at.wrapping_add(1);
                 if !c.teleported_once {
                     log::debug!(
                         "[{}] t{} spawn position {:.3} {:.3} {:.3}",

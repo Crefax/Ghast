@@ -74,9 +74,27 @@ use self::tick::*;
 /// behaviour is not ticking.
 const MAX_PENDING_CHAT: usize = 512;
 
-/// Sent positions kept for [`TeleportKind::Correction`] (a setback goes back to the server's
-/// last accepted position, which may be several packets old under lag).
+/// Sent positions kept for [`TeleportKind::Correction`] with
+/// [`crate::Client::correction_history`] on (a setback goes back to the server's last accepted
+/// position, which may be several packets old under lag).
 const SENT_RING: u8 = 16;
+
+impl Core {
+    /// [`armed::HISTORY`]: `pos` (a position the client sent) into the ring, unless it is the
+    /// last one there already (bit for bit: a player standing still is one entry).
+    #[inline]
+    fn record_sent(&mut self, pos: Vec3) {
+        let last = self.sent_ring[usize::from(self.sent_ring_at.wrapping_sub(1) % SENT_RING)];
+        if pos.x.to_bits() == last.x.to_bits()
+            && pos.y.to_bits() == last.y.to_bits()
+            && pos.z.to_bits() == last.z.to_bits()
+        {
+            return;
+        }
+        self.sent_ring[usize::from(self.sent_ring_at % SENT_RING)] = pos;
+        self.sent_ring_at = self.sent_ring_at.wrapping_add(1);
+    }
+}
 
 /// Tunables of the core.
 #[derive(Debug, Clone)]
@@ -90,6 +108,8 @@ pub(crate) struct CoreOptions {
     pub silent_hold: Duration,
     /// [`crate::Client::silent_budget`], squared (`None`: off).
     pub silent_budget_sq: Option<f64>,
+    /// [`crate::Client::correction_history`]: the sent-position ring is kept.
+    pub correction_history: bool,
     /// [`crate::Client::click_settle_ticks`] (`None`: the inventory's default).
     pub click_settle_ticks: Option<u32>,
     pub inventory: ghast_inventory::Version,
@@ -129,8 +149,11 @@ pub(super) mod armed {
     /// [`crate::Client::silent_budget`] is on (set for the engine's life): the opt-in budget
     /// runs in `armed_turn`, so the plain tick tests no option for it.
     pub(crate) const BUDGET: u8 = 32;
+    /// [`crate::Client::correction_history`] is on (set for the engine's life): `armed_turn`
+    /// records the last sent position in the ring, so the plain tick writes none.
+    pub(crate) const HISTORY: u8 = 64;
     /// The bits that send the tick to `armed_turn`.
-    pub(crate) const TURN_TEST: u8 = TURN | BUDGET;
+    pub(crate) const TURN_TEST: u8 = TURN | BUDGET | HISTORY;
 }
 
 /// 1.21.4+ level loading as the tick sees it (`LevelLoadTracker`, `player_loaded`): one
@@ -190,8 +213,9 @@ pub(crate) struct Core {
     /// whether the budget is spent (the movement keys held released).
     silent_anchor: Vec3,
     silent_spent: bool,
-    /// The last [`SENT_RING`] positions sent (movement packets and teleport answers), and
-    /// the count written (the next slot is `sent_ring_at % SENT_RING`).
+    /// With [`armed::HISTORY`]: the last [`SENT_RING`] positions sent before `sent.pos`
+    /// (movement packets and teleport answers, one per tick), and the count written (the next
+    /// slot is `sent_ring_at % SENT_RING`). Untouched (NaN) with the history off.
     sent_ring: [Vec3; SENT_RING as usize],
     sent_ring_at: u8,
     quit: Option<String>,
@@ -373,6 +397,7 @@ impl Core {
         let entity_push = opts.entity_push;
         let gate = opts.caps.player_loaded_gate;
         let budget = opts.silent_budget_sq.is_some();
+        let history = opts.correction_history;
         Core {
             opts,
             tick: 0,
@@ -460,7 +485,8 @@ impl Core {
             sleeping: None,
             sleep_ticks: 0,
             rare: false,
-            armed: if budget { armed::BUDGET } else { 0 },
+            armed: if budget { armed::BUDGET } else { 0 }
+                | if history { armed::HISTORY } else { 0 },
             screen_keys: None,
             dialogs_pending: Vec::new(),
             dialogs: Vec::new(),

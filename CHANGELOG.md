@@ -49,7 +49,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   and the server's clock `Bot::server_time` / `wait_server_ticks` / `server_silent_for`.
 - ghast-client: `TickContext::server_game_time`, `Client::click_settle_ticks` (the 26.x click
   settle, default unchanged), `TeleportEvent::kind` (`TeleportKind`: spawn, respawn, dismount,
-  correction, other; dismount and correction are documented heuristics) and the opt-in
+  correction, other; dismount and correction are documented heuristics; the opt-in
+  `Client::correction_history` also matches the last 16 sent positions) and the opt-in
   `Client::silent_budget` (release the movement keys after N blocks without a word from the
   server; the 1.5 s `silent_hold` is unchanged).
 - 26.x menus: `click_button` on the enchanting table (with the client's cost, lapis and level

@@ -549,13 +549,10 @@ impl<S: Sim> Engine<S> {
         for o in &c.out[first..] {
             let Outbound::Move(m) = o else { continue };
             match *m {
-                MovePacket::Position { pos, .. } => sent_pos(
-                    &mut c.sent,
-                    &mut c.sent_ring,
-                    &mut c.sent_ring_at,
-                    c.pose.motion,
-                    pos,
-                ),
+                MovePacket::Position { pos, .. } => {
+                    c.sent.pos = pos;
+                    c.sent.motion = c.pose.motion;
+                }
                 MovePacket::Look { yaw, pitch, .. } => {
                     c.sent.yaw = yaw;
                     c.sent.pitch = pitch;
@@ -563,13 +560,8 @@ impl<S: Sim> Engine<S> {
                 MovePacket::PositionLook {
                     pos, yaw, pitch, ..
                 } => {
-                    sent_pos(
-                        &mut c.sent,
-                        &mut c.sent_ring,
-                        &mut c.sent_ring_at,
-                        c.pose.motion,
-                        pos,
-                    );
+                    c.sent.pos = pos;
+                    c.sent.motion = c.pose.motion;
                     c.sent.yaw = yaw;
                     c.sent.pitch = pitch;
                 }
@@ -751,6 +743,12 @@ fn turn(c: &mut Core, sim: &(impl Sim + ?Sized)) {
 fn armed_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
     if let Some(budget_sq) = c.opts.silent_budget_sq {
         silent_budget(c, silent_for, budget_sq);
+    }
+    // The correction history: the position the last movement packet (or teleport answer)
+    // sent, before this tick's packet replaces it in `c.sent`.
+    if c.armed & armed::HISTORY != 0 {
+        let sent = c.sent.pos;
+        c.record_sent(sent);
     }
     c.armed &= !armed::TURN;
     #[cfg(test)]
@@ -1134,21 +1132,4 @@ fn frozen_clock_tick(c: &mut Core) {
         c.clocks.tick();
     }
     c.clock_mode = ClockMode::of(&c.tick_rate, &c.clocks);
-}
-
-/// A movement packet with a position was sent: the sent pose's position and motion, and the
-/// ring of the last sent positions (for [`TeleportKind::Correction`]), written from the
-/// packet's own value (the core's fields: `out` is borrowed by the caller's loop).
-#[inline(always)]
-fn sent_pos(
-    sent: &mut Pose,
-    ring: &mut [Vec3; SENT_RING as usize],
-    at: &mut u8,
-    motion: Vec3,
-    pos: Vec3,
-) {
-    sent.pos = pos;
-    sent.motion = motion;
-    ring[usize::from(*at % SENT_RING)] = pos;
-    *at = at.wrapping_add(1);
 }
