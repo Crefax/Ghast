@@ -87,6 +87,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- ghast-pathfinder: code that runs path simulations compiles several times faster in optimised
+  builds (the simulation no longer compiles the controller for every pair of body and path
+  version, of which only the equal pairs run).
 - 26.x clicks: a click settles as `ClickOutcome::Rejected` (ghast-ext `Error::ClickRejected`)
   only when a server update contradicts its prediction (another cursor stack, or a slot it
   changed or clicked holding another item or more of it), no longer for the menu's own updates

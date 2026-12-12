@@ -598,14 +598,45 @@ impl Controller {
         look: (f32, f32),
         world: &S,
     ) -> Command {
-        let c = self.keys_now(obs, look, world);
+        match self.path.version {
+            #[cfg(feature = "v1_8")]
+            Version::V1_8 => self.keys_as::<P18, S>(obs, look, world),
+            #[cfg(feature = "v1_12_2")]
+            Version::V1_12 => self.keys_as::<P12, S>(obs, look, world),
+            #[cfg(feature = "v1_16_5")]
+            Version::V1_16_5 => self.keys_as::<P16, S>(obs, look, world),
+            #[cfg(feature = "v26_1")]
+            Version::V26_1 => self.keys_as::<P26, S>(obs, look, world),
+            #[cfg(feature = "v26_2")]
+            Version::V26_2 => self.keys_as::<P262, S>(obs, look, world),
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => self.keys_as::<P263, S>(obs, look, world),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => self.keys_as::<P264, S>(obs, look, world),
+        }
+    }
+
+    /// [`Controller::keys`] with the path's version known at compile time (`P::VERSION` must be
+    /// the path's version). The simulation, which already runs one version's body, calls this
+    /// directly: matching on the version again would compile the controller once per pair of
+    /// body and path versions, of which only the equal pairs can run.
+    pub(crate) fn keys_as<P: Physics, S: BlockSource + ?Sized>(
+        &mut self,
+        obs: &Observation,
+        look: (f32, f32),
+        world: &S,
+    ) -> Command {
+        debug_assert_eq!(P::VERSION, self.path.version);
+        let c = self.keys_now::<P, S>(obs, look, world);
         self.forward_ago = if c.keys.forward {
             0
         } else {
             self.forward_ago.saturating_add(1)
         };
         self.carried_before = self.live.carried;
-        self.track(obs, look, c.keys, world);
+        if tracks(P::VERSION) {
+            self.track_as::<P, S>(obs, look, c.keys, world);
+        }
         c
     }
 
@@ -647,10 +678,8 @@ impl Controller {
         }
     }
 
-    #[cfg_attr(
-        not(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")),
-        allow(dead_code)
-    )]
+    // Never inlined: the legacy physics tick would otherwise be copied into every caller.
+    #[inline(never)]
     fn track_as<P: Physics, S: BlockSource + ?Sized>(
         &mut self,
         obs: &Observation,
@@ -664,7 +693,7 @@ impl Controller {
         P::carry(&mut self.live, &s);
     }
 
-    fn keys_now<S: BlockSource + ?Sized>(
+    fn keys_now<P: Physics, S: BlockSource + ?Sized>(
         &mut self,
         obs: &Observation,
         look: (f32, f32),
@@ -685,22 +714,7 @@ impl Controller {
                 match self.job(world) {
                     Some(Job::Dig(d)) => c.dig = Some(d),
                     Some(Job::Place(p)) if self.moving_place(p) => {
-                        let (keys, ready) = match self.path.version {
-                            #[cfg(feature = "v1_8")]
-                            Version::V1_8 => self.place_keys::<P18, S>(obs, look, world, p),
-                            #[cfg(feature = "v1_12_2")]
-                            Version::V1_12 => self.place_keys::<P12, S>(obs, look, world, p),
-                            #[cfg(feature = "v1_16_5")]
-                            Version::V1_16_5 => self.place_keys::<P16, S>(obs, look, world, p),
-                            #[cfg(feature = "v26_1")]
-                            Version::V26_1 => self.place_keys::<P26, S>(obs, look, world, p),
-                            #[cfg(feature = "v26_2")]
-                            Version::V26_2 => self.place_keys::<P262, S>(obs, look, world, p),
-                            #[cfg(feature = "v26_3")]
-                            Version::V26_3 => self.place_keys::<P263, S>(obs, look, world, p),
-                            #[cfg(feature = "v26_4")]
-                            Version::V26_4 => self.place_keys::<P264, S>(obs, look, world, p),
-                        };
+                        let (keys, ready) = self.place_keys::<P, S>(obs, look, world, p);
                         c.keys = keys;
                         if ready {
                             c.place = Some(p);
@@ -714,22 +728,7 @@ impl Controller {
             }
             Progress::Moving => {}
         }
-        let keys = match self.path.version {
-            #[cfg(feature = "v1_8")]
-            Version::V1_8 => self.move_keys::<P18, S>(obs, look, world),
-            #[cfg(feature = "v1_12_2")]
-            Version::V1_12 => self.move_keys::<P12, S>(obs, look, world),
-            #[cfg(feature = "v1_16_5")]
-            Version::V1_16_5 => self.move_keys::<P16, S>(obs, look, world),
-            #[cfg(feature = "v26_1")]
-            Version::V26_1 => self.move_keys::<P26, S>(obs, look, world),
-            #[cfg(feature = "v26_2")]
-            Version::V26_2 => self.move_keys::<P262, S>(obs, look, world),
-            #[cfg(feature = "v26_3")]
-            Version::V26_3 => self.move_keys::<P263, S>(obs, look, world),
-            #[cfg(feature = "v26_4")]
-            Version::V26_4 => self.move_keys::<P264, S>(obs, look, world),
-        };
+        let keys = self.move_keys::<P, S>(obs, look, world);
         Command {
             keys,
             yaw,
@@ -1821,6 +1820,21 @@ fn exact_look_ahead(version: Version) -> bool {
         Version::V26_3 => true,
         #[cfg(feature = "v26_4")]
         Version::V26_4 => true,
+        #[allow(unreachable_patterns)]
+        _ => false,
+    }
+}
+
+/// 1.8 – 1.16: the controller carries the client's state into the next tick itself
+/// ([`Controller::track`]); 26.x: the client's live player state carries it.
+const fn tracks(version: Version) -> bool {
+    match version {
+        #[cfg(feature = "v1_8")]
+        Version::V1_8 => true,
+        #[cfg(feature = "v1_12_2")]
+        Version::V1_12 => true,
+        #[cfg(feature = "v1_16_5")]
+        Version::V1_16_5 => true,
         #[allow(unreachable_patterns)]
         _ => false,
     }

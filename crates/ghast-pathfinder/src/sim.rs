@@ -417,7 +417,8 @@ impl Run {
             P::feed(ctrl.live_mut(), state);
             let want = ctrl.aim(&obs, &view);
             let look = self.turner.step(obs.yaw, obs.pitch, want);
-            let cmd = ctrl.keys(&obs, look, &view);
+            // The body's version is the path's: only this version's controller is compiled here.
+            let cmd = ctrl.keys_as::<P, _>(&obs, look, &view);
             report.reached = ctrl.reached();
             report.jump_refusals = ctrl.jump_refusals();
             match ctrl.progress() {
