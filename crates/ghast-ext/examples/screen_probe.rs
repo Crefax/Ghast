@@ -37,7 +37,7 @@ fn check(bad: &AtomicU32, what: &str, ok: bool, detail: String) {
 /// The count `/clear @s <item> 0` reports (the server's own view of the inventory).
 async fn server_count(bot: &Bot, item: &str) -> Result<Option<String>, Error> {
     let mut ev = bot.events();
-    bot.chat(&format!("/clear @s {item} 0"));
+    bot.chat(format!("/clear @s {item} 0"));
     for _ in 0..40 {
         let e = tokio::time::timeout(Duration::from_secs(2), ev.recv()).await;
         match e {
