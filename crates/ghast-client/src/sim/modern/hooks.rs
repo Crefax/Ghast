@@ -839,6 +839,11 @@ impl Sim for ModernSim {
     }
 
     #[inline(always)]
+    fn has_news(&self) -> bool {
+        self.news
+    }
+
+    #[inline(always)]
     fn take_news(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
         // One test on the plain tick: `news` is set with `sleep` and `look_snap`.
         if !self.news {

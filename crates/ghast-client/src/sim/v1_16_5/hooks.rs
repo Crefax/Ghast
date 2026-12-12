@@ -609,6 +609,11 @@ impl Sim for Sim16 {
         std::mem::take(&mut self.absorption_dirty).then_some(self.absorption)
     }
 
+    #[inline(always)]
+    fn has_news(&self) -> bool {
+        self.sleep.is_some()
+    }
+
     fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
         // Tested before taking: no store on the plain tick.
         self.sleep?;

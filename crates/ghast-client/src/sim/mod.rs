@@ -744,6 +744,13 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
         let _ = pose;
         false
     }
+    /// Whether [`Sim::take_news`] may return or change anything this tick (`true`: unknown).
+    /// The engine skips `take_news` when it is `false`, so a sim that keeps a flag for its
+    /// news costs the plain tick one test.
+    #[inline(always)]
+    fn has_news(&self) -> bool {
+        true
+    }
     /// The engine's per-tick call: [`Sim::take_sleep`], then [`Sim::take_look_snap`] (they
     /// touch different parts of `pose`). A sim may answer both with one test.
     #[inline(always)]

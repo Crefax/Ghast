@@ -311,6 +311,9 @@ impl Sim for Box<dyn Sim> {
     fn take_look_snap(&mut self, pose: &mut Pose) -> bool {
         (**self).take_look_snap(pose)
     }
+    fn has_news(&self) -> bool {
+        (**self).has_news()
+    }
     fn take_news(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
         (**self).take_news(pose)
     }

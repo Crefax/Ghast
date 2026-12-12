@@ -170,11 +170,15 @@ impl<S: Sim> Engine<S> {
         // Sleeping: the sim's news (1.16.5+ entity data) and `sleepTimer`.
         // 26.x boarding of a horse-family mount: its view, before the behaviour and the turn
         // (vanilla snaps while handling the packet, the frame turns from there). Both in one
-        // call (`Sim::take_news`).
-        let slept = self.sim.take_news(&mut c.pose);
+        // call (`Sim::take_news`), skipped while the sim has no news (`Sim::has_news`).
         debug_assert_eq!(c.rare, c.sign.is_some() || c.sleeping.is_some() || c.dead);
-        if c.rare || slept.is_some() {
-            rare_screens_tick(c, &self.sim, slept);
+        if self.sim.has_news() {
+            let slept = self.sim.take_news(&mut c.pose);
+            if c.rare || slept.is_some() {
+                rare_screens_tick(c, &self.sim, slept);
+            }
+        } else if c.rare {
+            rare_screens_tick(c, &self.sim, None);
         }
         if silent {
             // Freeze: release the keys, keep only the vanilla movement packet.
