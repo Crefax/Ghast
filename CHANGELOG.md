@@ -34,6 +34,15 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   adventure) and `Error::NoBlock` (`open_container` on a block the client still has as air
   after waiting 20 ticks for it). New lab tool `click_probe` (26.x clicks, deposits, in-place
   placements).
+- Pathfinder: the follower replans when a block on the next 12 steps changes so that a move
+  into or out of its step no longer holds (a wall filled into the way, a gate shut ahead),
+  before running into it. New `Follower::stats` (`FollowStats`: plans, replans, expanded nodes,
+  planning ticks, steps) and `Pathfinder::start_block_in`; ghast-ext `Bot::goto_follower`
+  hands the follower back (the failure reason `StartBlocked` / `StartUnknown` / `NoPath` that
+  `goto` reports as `Error::NoPath`, and the stats).
+- Pathfinder: a goal in unloaded terrain ends the search at the edge of the loaded terrain on
+  the cheapest way out (about 2,500 instead of 110,000 nodes at view distance 10), so long
+  trips no longer stand still for seconds at every partial replan.
 
 ### Fixed
 
@@ -54,6 +63,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `SimReport::jump_refusals`. Over the 30,000-terrain sweep: 0 refusals on all seven versions.
 - Pathfinder 1.8 – 1.16: the look-ahead and the pre-jump check carry the client's sprint
   double-tap timer and last movement input (tracked from the controller's own keys).
+- Pathfinder: a player inside a closed fence gate's cell beside its bar plans from the
+  neighbour its box reaches into instead of failing with `StartBlocked`; a `Goal::Block` high in
+  the air walks under it before `NoPath`, as documented; a half step counts as reached only
+  with 0.1 of the box over it (a sliver let the next turn carry the box back off, stuck beside
+  a one-block wall: all 13 failures of the long sweep on 1.16.5 / 26.1 now arrive).
 
 - Respawns on 1.8.9 / 1.12.2 keep what vanilla's new client player copies (the entity data: the
   sprint flag without its speed modifier, sent again; a glide; the absorption), and the new

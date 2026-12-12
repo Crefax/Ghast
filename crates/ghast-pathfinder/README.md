@@ -145,13 +145,32 @@ of nodes returns a partial path; the follower walks it and plans again, and give
 
 When the goal cannot be reached through the loaded terrain (a flying player, a sealed room),
 the search expands everything reachable (`Search::exhausted`): the follower walks to the
-reachable block closest to the goal and then fails with `NoPath`, after that single search.
+reachable block closest to the goal and then fails with `NoPath`, after that single search
+(for a goal high in the air: the block under it).
+
+A goal in unloaded terrain (a long trip) ends the search at the first block it expands at the
+edge of the loaded terrain, the cheapest way out toward the goal, instead of searching all the
+loaded terrain: about 2,500 nodes instead of 110,000 on a flat world at view distance 10. The
+follower walks there and plans the next leg with the terrain loaded meanwhile.
+
+## Changes on the way
+
+Each tick on the ground the follower re-reads the floor, feet and head blocks of the next 12
+steps (three block lookups per step). When one changed since the plan (a wall filled into the
+way, a gate shut, a floor dug away), it asks the planner whether the moves into and out of that
+step still hold, and if not plans again from where the player stands, before running into the
+change. Moves that change blocks themselves (digs, places, doors) are left to the controller;
+at most 32 such replans per goal. A player whose feet block cannot be stood in, but whose box
+reaches into a neighbour that can (beside the bar of a closed fence gate, inside the gate's
+cell), starts from that neighbour (`Pathfinder::start_block_in`).
 
 ## API
 
 - `Pathfinder::new(Config)`; `plan(version, &world, from, &goal)`,
   `plan_avoiding(.., &banned_moves)`, `plan_verified(.., attempts)` (plan, simulate, plan
-  around the move the simulation failed), `Pathfinder::start_block(feet_pos)`.
+  around the move the simulation failed), `Pathfinder::start_block(feet_pos)`,
+  `Pathfinder::start_block_in(version, &world, feet_pos)` (a neighbour the box reaches into when
+  the feet block cannot be stood in).
 - Incremental: `Pathfinder::search(..) -> Search` with `Search::step(&world, Budget)` (at most
   `Budget::nodes(n)` expansions, optionally `.with_time(d)`), `Search::exhausted`, and `Simulation::new(&path,
   &cfg)` with `Simulation::step(&world, ticks, time)`. Slices only pause the same algorithm:
@@ -170,9 +189,10 @@ reachable block closest to the goal and then fails with `NoPath`, after that sin
   collisions, first_collision, max_fall, trace }`. The simulator turns in whole mouse counts
   exactly like ghast-client (a test compares it with the client's rotation).
 - `Follower` (feature `client`): `goto(goal)`, `tick(&mut TickContext) -> FollowStatus`,
-  `stop`, `path`, `status`; plans (verified by default), follows, replans after teleports,
-  stuck / off-path moves (that move is avoided from then on) and at the end of partial
-  paths. Planning and verification are spread over ticks within `FollowConfig::budget`
+  `stop`, `path`, `status`, `stats` (`FollowStats`: plans, replans, expanded nodes, planning
+  ticks, steps); plans (verified by default), follows, replans after teleports, stuck /
+  off-path moves (that move is avoided from then on), block changes on the path ahead and at
+  the end of partial paths. Planning and verification are spread over ticks within `FollowConfig::budget`
   (default 2000 nodes and 5 ms per tick) and `verify_ticks` (400 simulated ticks); while a
   plan is in progress (`is_planning`) the player stands still with the keys released and no
   turn, and the client sends its normal movement packet every tick. It acts only through the `TickContext`: aim in whole mouse counts, keys, the left

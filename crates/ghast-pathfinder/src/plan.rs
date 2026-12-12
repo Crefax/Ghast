@@ -724,8 +724,20 @@ fn at_frontier<W: BlockSource + ?Sized>(world: &W, p: [i32; 3]) -> bool {
         return false;
     }
     let (cx, cz) = (p[0] >> 4, p[2] >> 4);
-    let dx = if x == 0 { -1 } else if x == 15 { 1 } else { 0 };
-    let dz = if z == 0 { -1 } else if z == 15 { 1 } else { 0 };
+    let dx = if x == 0 {
+        -1
+    } else if x == 15 {
+        1
+    } else {
+        0
+    };
+    let dz = if z == 0 {
+        -1
+    } else if z == 15 {
+        1
+    } else {
+        0
+    };
     (dx != 0 && !world.is_column_loaded(cx + dx, cz))
         || (dz != 0 && !world.is_column_loaded(cx, cz + dz))
         || (dx != 0 && dz != 0 && !world.is_column_loaded(cx + dx, cz + dz))
@@ -1075,7 +1087,15 @@ pub(crate) fn move_holds<S: BlockSource + ?Sized>(
         return false;
     };
     let mut out = Vec::with_capacity(32);
-    successors(&mut g, cfg, version, Costs::of(version), a.pos, &from, &mut out);
+    successors(
+        &mut g,
+        cfg,
+        version,
+        Costs::of(version),
+        a.pos,
+        &from,
+        &mut out,
+    );
     out.iter().any(|e| e.to == b.pos && e.kind == b.kind)
 }
 

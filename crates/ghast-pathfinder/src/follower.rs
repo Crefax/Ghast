@@ -1683,9 +1683,17 @@ pub(crate) mod tests {
             );
             for goal in [[10, 64, 0], [-6, 64, 0]] {
                 let d = drive::<P18, _>(&w, from, follower(), Goal::Block(goal), 2000);
-                assert_eq!(d.status, FollowStatus::Arrived, "1.8 wall {wall} {goal:?}: {d:?}");
+                assert_eq!(
+                    d.status,
+                    FollowStatus::Arrived,
+                    "1.8 wall {wall} {goal:?}: {d:?}"
+                );
                 let d = drive::<P26, _>(&m, from, follower(), Goal::Block(goal), 2000);
-                assert_eq!(d.status, FollowStatus::Arrived, "26.1 wall {wall} {goal:?}: {d:?}");
+                assert_eq!(
+                    d.status,
+                    FollowStatus::Arrived,
+                    "26.1 wall {wall} {goal:?}: {d:?}"
+                );
             }
         }
     }
@@ -1728,7 +1736,10 @@ pub(crate) mod tests {
             }
         }
         // The plans made before the player first came near the changed blocks.
-        assert!(closest >= 1.2 || plans_near >= 2, "no replan before reaching the change");
+        assert!(
+            closest >= 1.2 || plans_near >= 2,
+            "no replan before reaching the change"
+        );
         let st = f.stats();
         assert_eq!(u64::from(st.plans), f.plans());
         assert_eq!((st.replans, st.world_replans), (0, st.plans - 1), "{st:?}");
@@ -1742,9 +1753,8 @@ pub(crate) mod tests {
     #[test]
     fn replans_when_the_path_ahead_changes() {
         let gate18 = |open: bool| (107 << 4 | 3 | if open { 4 } else { 0 }) as u32;
-        let gate26 = |open: bool| {
-            u32::from(id26(&format!("oak_fence_gate[facing=east,open={open}]")))
-        };
+        let gate26 =
+            |open: bool| u32::from(id26(&format!("oak_fence_gate[facing=east,open={open}]")));
         let stone26 = u32::from(id26("stone"));
         // A wall at x = 15 (z -8..=8, two high) appears at tick 10, with the way open
         // around its ends.
@@ -1814,7 +1824,10 @@ pub(crate) mod tests {
             [0.5, 64.0, 0.5],
             Goal::Block([30, 64, 0]),
             10,
-            &[([15, 64, 3], u32::from(STONE18)), ([20, 64, -3], u32::from(STONE18))],
+            &[
+                ([15, 64, 3], u32::from(STONE18)),
+                ([20, 64, -3], u32::from(STONE18)),
+            ],
             [15.5, 3.5],
         );
         assert_eq!((s, plans), (FollowStatus::Arrived, 1));
