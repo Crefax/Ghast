@@ -906,13 +906,14 @@ pub(crate) struct HandsIo<'a> {
 
 /// The version's oracle-proven rules of a right click, as the hands ask for them.
 pub(crate) trait RightRules {
-    /// A hand's click on a block (pos, face, the cursor as sent, the off hand?); `None` answers
-    /// keep the hands' own logic.
+    /// A hand's click on a block (pos, face, the cursor as sent, the hit's `double` height over
+    /// `pos`, the off hand?); `None` answers keep the hands' own logic.
     fn place(
         &self,
         pos: BlockPos,
         face: Face,
         cursor: [f32; 3],
+        hit_y: f64,
         off_hand: bool,
     ) -> crate::sim::predict::PlaceRules;
     /// A hand's item use in the air (the off hand?), asked after its `use_item` packet;
@@ -930,7 +931,14 @@ pub(crate) trait RightRules {
 pub(crate) struct NoRightRules;
 
 impl RightRules for NoRightRules {
-    fn place(&self, _: BlockPos, _: Face, _: [f32; 3], _: bool) -> crate::sim::predict::PlaceRules {
+    fn place(
+        &self,
+        _: BlockPos,
+        _: Face,
+        _: [f32; 3],
+        _: f64,
+        _: bool,
+    ) -> crate::sim::predict::PlaceRules {
         crate::sim::predict::PlaceRules::default()
     }
 
@@ -1818,6 +1826,7 @@ impl Hands {
                             (hit.hit.y - f64::from(hit.pos.y)) as f32,
                             (hit.hit.z - f64::from(hit.pos.z)) as f32,
                         ],
+                        hit.hit.y - f64::from(hit.pos.y),
                         off_hand,
                     )
                 }
@@ -2016,6 +2025,7 @@ impl Hands {
             hit.pos,
             hit.face,
             [cursor.x as f32, cursor.y as f32, cursor.z as f32],
+            hit.hit.y - f64::from(hit.pos.y),
             false,
         );
         // 1.8 onRightClick: no packet when the block item cannot go there (false: the caller

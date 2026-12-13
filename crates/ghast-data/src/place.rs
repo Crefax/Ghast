@@ -29,6 +29,11 @@ pub struct Extra {
     /// The player's yaw (1.16.5: `getPlayerFacing`, the facing of placed doors, beds, gates,
     /// rails, trapdoors).
     pub yaw: Option<f32>,
+    /// The hit's height over the clicked block as the client's own hit has it, a `double`
+    /// (`hit.y - pos.y`; 1.16.5: `BellBlock.isPointOnBell` compares it with `0.8124F`). Without
+    /// it the rules read the click's `float` cursor, which rounds a hit up to one float step
+    /// above that height down onto it.
+    pub hit_y: Option<f64>,
 }
 
 #[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
@@ -44,6 +49,13 @@ impl Extra {
     #[must_use]
     pub fn with_yaw(mut self, yaw: f32) -> Self {
         self.yaw = Some(yaw);
+        self
+    }
+
+    /// With the hit's `double` height over the clicked block `hit_y` (see [`Extra::hit_y`]).
+    #[must_use]
+    pub fn with_hit_y(mut self, hit_y: f64) -> Self {
+        self.hit_y = Some(hit_y);
         self
     }
 

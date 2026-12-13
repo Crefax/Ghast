@@ -83,6 +83,10 @@ pub(crate) struct PlaceQuery<'a> {
     pub face: crate::common::Face,
     /// The hit point relative to `pos` (`(float) (hit - pos)`).
     pub cursor: [f32; 3],
+    /// The hit's height over `pos` as the client's own hit has it (`hit.y - pos.y`, a
+    /// `double`; 1.16.5: the bell's ring height).
+    #[cfg_attr(not(feature = "v1_16_5"), allow(dead_code))]
+    pub hit_y: f64,
     /// The clicking hand's stack (1.8: the main hand).
     pub held: Option<&'a ghast_inventory::Stack>,
     /// Sneaking.

@@ -177,6 +177,15 @@ final class PlaceDump {
         for (int i = count; i < count + count / 4; i++) {
             sink.accept(one(run, c, new Rng(seed * 1_000_117L + i + 11), i, true));
         }
+        // the bell's hit height, appended: BellBlock.isPointOnBell compares the double
+        // `hit.y - pos.y` with 0.8124F, so a hit up to one float step above it (which the float
+        // cursor rounds down to 0.8124F) passes; an empty hand clicks the north face of a floor
+        // bell at that height (pitch 0: the hit's y is the eyes' y)
+        int k = count + count / 4;
+        for (double eps : BELL_EPS) {
+            sink.accept(one(run, c, new Rng(seed * 1_000_117L + k + 11), k, false, eps));
+            k++;
+        }
         run.player.getHungerManager().setFoodLevel(20);
         run.player.input.sneaking = false;
         run.player.setPose(EntityPose.STANDING);
@@ -270,7 +279,15 @@ final class PlaceDump {
         return Registry.ITEM.get(new Identifier("minecraft", name));
     }
 
+    /** The bell cases' hit heights above {@code (double) 0.8124F}. */
+    static final double[] BELL_EPS = {-1e-8, 0.0, 1e-8, 2.9e-8, 4e-8};
+
     private static String one(Harness.Run run, MinecraftClient c, Rng r, int index, boolean focus) {
+        return one(run, c, r, index, focus, Double.NaN);
+    }
+
+    /** {@code bellEps} not NaN: the random case is replaced by a bell case at that height. */
+    private static String one(Harness.Run run, MinecraftClient c, Rng r, int index, boolean focus, double bellEps) {
         ClientPlayerEntity player = run.player;
         int food = focus ? r.nextInt(21) : 20;
         player.getHungerManager().setFoodLevel(food);
@@ -364,6 +381,40 @@ final class PlaceDump {
         player.prevYaw = yaw;
         player.prevPitch = pitch;
         player.headYaw = yaw;
+        if (!Double.isNaN(bellEps)) {
+            for (int x = -4; x <= 4; x++) {
+                for (int z = -2; z <= 6; z++) {
+                    for (int y = 63; y <= 69; y++) {
+                        run.world.removeBlockEntity(new BlockPos(x, y, z));
+                        set(run, x, y, z, y == 63 ? state("stone") : 0);
+                    }
+                }
+            }
+            // the bell a block up (on stone), so that the eyes at its 0.8124 keep the feet in the air
+            set(run, BASE.getX(), BASE.getY(), BASE.getZ(), state("stone"));
+            set(run, BASE.getX(), BASE.getY() + 1, BASE.getZ(), state("bell"));
+            run.world.setBlockEntity(BASE.up(), new net.minecraft.block.entity.BellBlockEntity());
+            mode = GameMode.SURVIVAL;
+            c.interactionManager.setGameMode(mode);
+            sneaking = false;
+            player.input.sneaking = false;
+            player.setPose(EntityPose.STANDING);
+            held = ItemStack.EMPTY;
+            player.inventory.main.set(player.inventory.selectedSlot, held);
+            player.inventory.offHand.set(0, ItemStack.EMPTY);
+            px = 0.5;
+            pz = 0.5;
+            py = 65.0 + (double) 0.8124F + bellEps - player.getStandingEyeHeight();
+            player.updatePosition(px, py, pz);
+            player.setOnGround(true);
+            yaw = 0.0F;
+            pitch = 0.0F;
+            player.yaw = yaw;
+            player.pitch = pitch;
+            player.prevYaw = yaw;
+            player.prevPitch = pitch;
+            player.headYaw = yaw;
+        }
 
         StringBuilder b = new StringBuilder(4096);
         b.append("{\"case\":").append(index).append(",\"mode\":\"").append(mode.getName()).append("\",\"sneaking\":").append(sneaking);

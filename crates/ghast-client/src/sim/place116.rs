@@ -39,6 +39,7 @@ fn outcome(
     game_mode: GameMode,
     food: Option<i32>,
     yaw: f32,
+    hit_y: Option<f64>,
 ) -> Option<Outcome> {
     if !super::predict::border_contains(&ghast_physics::BlockView::world_border(world), pos) {
         return None;
@@ -63,6 +64,7 @@ fn outcome(
     // an unloaded position reads as air, as an empty client chunk does
     let extra = Extra::default().with_yaw(yaw);
     let extra = food.map_or(extra, |f| extra.with_food(f));
+    let extra = hit_y.map_or(extra, |y| extra.with_hit_y(y));
     Some(right_click_with(&click, extra, &|[x, y, z]| {
         world.block_state(x, y, z).map_or(0, BlockState::id)
     }))
@@ -89,6 +91,7 @@ pub(crate) fn rules(
         q.game_mode,
         Some(q.food),
         q.yaw,
+        Some(q.hit_y),
     ) else {
         // FAIL without a packet: the click ends
         return PlaceRules {
@@ -153,6 +156,8 @@ pub(crate) fn sent(
         p.game_mode,
         Some(p.food),
         p.yaw,
+        // only the bell reads it, and a bell sets nothing
+        None,
     )?;
     // `CakeBlock.tryEat` on the client: a bite (SUCCESS) adds 2 food at once
     // (`HungerManager.add`), before the server's health update; its block is set below when no

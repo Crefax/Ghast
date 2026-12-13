@@ -1013,6 +1013,7 @@ impl<W: Sim + ?Sized> hands::RightRules for ClickRules<'_, W> {
         pos: ghast_protocol::BlockPos,
         face: crate::common::Face,
         cursor: [f32; 3],
+        hit_y: f64,
         off_hand: bool,
     ) -> crate::sim::predict::PlaceRules {
         let inv = self.inv;
@@ -1020,6 +1021,7 @@ impl<W: Sim + ?Sized> hands::RightRules for ClickRules<'_, W> {
             pos,
             face,
             cursor,
+            hit_y,
             held: if off_hand { inv.offhand() } else { inv.held() },
             sneaking: self.sneaking,
             any_item: inv.held().is_some() || inv.offhand().is_some(),

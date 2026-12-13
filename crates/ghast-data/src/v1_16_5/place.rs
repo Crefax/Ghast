@@ -268,11 +268,11 @@ fn on_use(s: BlockState, c: &Click, extra: Extra, at: &dyn Fn([i32; 3]) -> u16) 
             };
             known(r, Vec::new(), keep)
         }
-        // `BellBlock.onUse`: a side click below 0.8124 on the bell's body rings it (the hit
-        // height as the click carries it, a float)
+        // `BellBlock.onUse`: a side click up to 0.8124F high on the bell's body rings it (the
+        // client's own hit height, a double; the click's float cursor when it is not known)
         "bell" => {
             let side = c.face;
-            let y = f64::from(c.cursor[1]);
+            let y = extra.hit_y.unwrap_or(f64::from(c.cursor[1]));
             let facing = super::Property::from_name("facing").and_then(|p| s.get(p))?;
             let attachment = super::Property::from_name("attachment").and_then(|p| s.get(p))?;
             let facing_x = matches!(facing, "east" | "west");

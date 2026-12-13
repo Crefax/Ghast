@@ -230,6 +230,7 @@ pub(super) fn $name(path: &std::path::Path) -> Summary {
                     pos: p,
                     face: f,
                     cursor: std::array::from_fn(|i| (hit[i] - f64::from(base[i])) as f32),
+                    hit_y: hit[1] - f64::from(base[1]),
                     held: h,
                     sneaking: sneak,
                     any_item: held.is_some() || off.is_some(),
