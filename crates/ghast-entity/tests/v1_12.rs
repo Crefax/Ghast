@@ -741,3 +741,35 @@ fn baby_frame_item_and_name() {
     assert_eq!(v1_12::frame_item(t.get(12).unwrap()).unwrap().count, 5);
     assert!(v1_12::frame_item(t.get(7).unwrap()).is_none());
 }
+
+/// The item frame's tracked-data indices as the 1.12.2 jar registers them: `Entity` registers
+/// six entries (0 – 5: flags, air, custom name, name visible, silent, no gravity),
+/// `AbstractDecorationEntity` none, then `ItemFrameEntity` its `ITEM_STACK` (6) and `ROTATION`
+/// (7, an integer). The literal numbers pin the constants, and one packet carries both.
+#[test]
+fn frame_metadata_indices_match_the_jar() {
+    assert_eq!((meta::FRAME_ITEM, meta::FRAME_ROTATION), (6, 7));
+    let mut t = tracker(Config::default());
+    spawn_object(&mut t, 12, 71, [0.5, 64.5, 0.5], 3, [0; 3]);
+    let w = W::new()
+        .varint(12)
+        .u8(6) // item stack (serializer 5): diamond x2, damage 0, no tag
+        .varint(5)
+        .i16(264)
+        .i8(2)
+        .i16(0)
+        .u8(0)
+        .u8(7) // rotation (serializer 1, VarInt)
+        .varint(1)
+        .varint(3)
+        .u8(0xFF);
+    t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+    let e = t.get(12).unwrap();
+    let item = v1_12::frame_item(e).unwrap();
+    assert_eq!((item.id, item.count, item.damage), (264, 2, 0));
+    assert_eq!(e.metadata().get(7), Some(&MetaValue::VarInt(3)));
+    // An emptied frame (an empty stack is id -1) has no item.
+    let w = W::new().varint(12).u8(6).varint(5).i16(-1).u8(0xFF);
+    t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+    assert!(v1_12::frame_item(t.get(12).unwrap()).is_none());
+}
