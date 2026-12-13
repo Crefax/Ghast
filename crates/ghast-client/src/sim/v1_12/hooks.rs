@@ -303,6 +303,7 @@ impl Sim for Sim12 {
         self.server_flags = None;
         self.absorption_dirty |= self.absorption != 0.0;
         self.absorption = 0.0;
+        self.auto_jump = AutoJump12::Off;
     }
 
     fn respawn_player(&mut self, _keep: u8) {
@@ -325,6 +326,10 @@ impl Sim for Sim12 {
         self.player.food_level = 20;
         self.player.added_to_chunk = self.world.is_column_loaded(0, 0);
         (self.server_flags, self.absorption, self.absorption_dirty) = kept;
+        // The new player runs the auto-jump test after its first move (`respawn_step_*`). The
+        // join's new player does too in vanilla, but the oracle harness turns the test off for
+        // its join (every golden case starts there), so the join is left as the goldens have it.
+        self.auto_jump = AutoJump12::Armed;
     }
 
     fn teleport(&mut self, pose: &mut Pose, t: &Teleport) {
@@ -909,6 +914,13 @@ impl Sim for Sim12 {
         out: &mut Vec<Outbound>,
     ) {
         self.packets.clear();
+        // A new player's first ticks (out of line; the plain tick tests the state only).
+        let (controls, auto_jump_from) = if self.auto_jump == AutoJump12::Off {
+            (controls, None)
+        } else {
+            let (c, from) = self.auto_jump_before(controls);
+            (c, Some(from))
+        };
         if let Some(r) = &mut self.rec {
             // From the first tick the player really ticks: until its column is there it is not
             // added to the world (no move, no packet), which the replay's setup cannot express.
@@ -969,6 +981,9 @@ impl Sim for Sim12 {
                 using_item,
             };
             ghast_physics::v1_12::tick(&mut self.player, &input, &self.world, &mut self.packets);
+        }
+        if let Some(from) = auto_jump_from {
+            self.auto_jump_after(from);
         }
         if self.force_step_position != ForceStepPosition::Off && !riding {
             let p = &mut self.player;

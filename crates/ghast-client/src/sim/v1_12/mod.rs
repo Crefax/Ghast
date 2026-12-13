@@ -132,6 +132,32 @@ pub(crate) struct Sim12 {
     nonliving: Option<Box<nonliving::NonLiving12>>,
     /// The bot's own fishing bobber ([`crate::fishing`]).
     fishing: crate::fishing::Fishing,
+    /// The auto-jump test of a new client player's first tick (see [`AutoJump12`]).
+    auto_jump: AutoJump12,
+}
+
+/// The auto-jump test of a new 1.12 client player: `field_14951` starts `true` on every new
+/// player (the join, a respawn) and copies the (off) option only at the end of its first
+/// `sendMovementPackets`, so the first ticked move off a vehicle runs the test
+/// ([`ghast_physics::v1_12::first_tick_auto_jump`]); a pass presses jump in the next tick
+/// (`field_14952`). Oracle: `respawn_step_*` in the 1.12.2 attack goldens. Armed on a respawn
+/// only: the oracle harness turns the test off for the join every golden case starts from.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum AutoJump12 {
+    /// Nothing pending (the plain tick).
+    Off,
+    /// A new player whose first ticked move has not run yet.
+    Armed,
+    /// The test passed: jump is held in the next tick.
+    Jump,
+}
+
+/// What the first-tick auto-jump test needs from before the step.
+#[derive(Clone, Copy)]
+struct AutoJumpFrom12 {
+    pos: [f64; 3],
+    ticks_alive: i32,
+    movement_speed: f32,
 }
 
 /// The boat the player last left, as it was then: a boat the client does not move keeps its
@@ -314,7 +340,68 @@ impl Sim12 {
             piston_carry: Vec::new(),
             nonliving: None,
             fishing: crate::fishing::Fishing::default(),
+            auto_jump: AutoJump12::Off,
         }
+    }
+
+    /// Before the step of a new player's first ticks (out of line: the plain tick only tests
+    /// the state): the forced jump of a passed test, and what the test needs afterwards.
+    #[cold]
+    #[inline(never)]
+    fn auto_jump_before(&mut self, mut controls: Controls) -> (Controls, AutoJumpFrom12) {
+        if self.auto_jump == AutoJump12::Jump && self.ride.is_none() {
+            controls.jump = true;
+            // Vanilla presses jump after reading the keys and skips the flight double tap for
+            // that press: counting the previous tick's jump as held does the same here (its
+            // other reader, the glide start, needs the air, and the test passed on the ground).
+            self.player.input.jump = true;
+        }
+        let p = &self.player;
+        let from = AutoJumpFrom12 {
+            pos: p.pos,
+            ticks_alive: p.ticks_alive,
+            movement_speed: p.movement_speed,
+        };
+        (controls, from)
+    }
+
+    /// After the step of a new player's first ticks: the test after its first ticked move off a
+    /// vehicle, or the end of the forced jump.
+    #[cold]
+    #[inline(never)]
+    fn auto_jump_after(&mut self, from: AutoJumpFrom12) {
+        if self.player.ticks_alive == from.ticks_alive {
+            // Not ticked (its column is not loaded yet): everything waits.
+            return;
+        }
+        if self.auto_jump == AutoJump12::Jump {
+            self.auto_jump = AutoJump12::Off;
+            return;
+        }
+        if self.ride.is_some() {
+            // A passenger sends no movement packets: the flag stays for the first tick off it.
+            return;
+        }
+        let solids: &[ghast_physics::math::Aabb] = match self.near.as_deref() {
+            Some(n) if !n.idle() => &n.solids,
+            _ => &[],
+        };
+        let p = &mut self.player;
+        let dx = (p.pos[0] - from.pos[0]) as f32;
+        let dz = (p.pos[2] - from.pos[2]) as f32;
+        let jump = ghast_physics::v1_12::first_tick_auto_jump(
+            p,
+            &self.world,
+            solids,
+            dx,
+            dz,
+            from.movement_speed,
+        );
+        self.auto_jump = if jump {
+            AutoJump12::Jump
+        } else {
+            AutoJump12::Off
+        };
     }
 
     /// A sim with options (Grim compatibility, entities, world contents, movement recording).
