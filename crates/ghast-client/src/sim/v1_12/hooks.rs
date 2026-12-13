@@ -303,7 +303,7 @@ impl Sim for Sim12 {
         self.server_flags = None;
         self.absorption_dirty |= self.absorption != 0.0;
         self.absorption = 0.0;
-        self.auto_jump = AutoJump12::Off;
+        self.set_auto_jump(AutoJump12::Off);
     }
 
     fn respawn_player(&mut self, _keep: u8) {
@@ -329,7 +329,7 @@ impl Sim for Sim12 {
         // The new player runs the auto-jump test after its first move (`respawn_step_*`). The
         // join's new player does too in vanilla, but the oracle harness turns the test off for
         // its join (every golden case starts there), so the join is left as the goldens have it.
-        self.auto_jump = AutoJump12::Armed;
+        self.set_auto_jump(AutoJump12::Armed);
     }
 
     fn teleport(&mut self, pose: &mut Pose, t: &Teleport) {
@@ -765,7 +765,7 @@ impl Sim for Sim12 {
             self.tick_near(pose);
             self.drain_webbed();
         }
-        if self.glide_on && !self.glide.rockets.is_empty() {
+        if self.glide_on() && !self.glide.rockets.is_empty() {
             self.tick_rockets(pose);
         }
         // The other entities' interpolation steps (what the next tick's pick sees), then each
@@ -919,13 +919,7 @@ impl Sim for Sim12 {
         out: &mut Vec<Outbound>,
     ) {
         self.packets.clear();
-        // A new player's first ticks (out of line; the plain tick tests the state only).
-        let (controls, auto_jump_from) = if self.auto_jump == AutoJump12::Off {
-            (controls, None)
-        } else {
-            let (c, from) = self.auto_jump_before(controls);
-            (c, Some(from))
-        };
+        let mut controls = controls;
         if let Some(r) = &mut self.rec {
             // From the first tick the player really ticks: until its column is there it is not
             // added to the world (no move, no packet), which the replay's setup cannot express.
@@ -954,7 +948,7 @@ impl Sim for Sim12 {
                     ..
                 }) => r.note_once("riding a mount whose spawn was not recorded: not representable"),
                 Some(_) => r.note_once("riding a boat or minecart not representable"),
-                None if self.glide_on => r.note_once("gliding not representable"),
+                None if self.rare & RARE_GLIDE != 0 => r.note_once("gliding not representable"),
                 None if self
                     .near
                     .as_deref()
@@ -965,17 +959,25 @@ impl Sim for Sim12 {
                 None => {}
             }
         }
+        // A new player's auto-jump state takes the whole move out of line ([`Sim12::step_rare`]):
+        // the plain tick tests only the bytes it tested before (the glide test became the
+        // `rare` test). The piston and vehicle branches test `auto_jump` itself, not `rare`:
+        // a second read of `rare` makes it a register load ahead of the branches.
         let riding = self.ride.is_some();
         if !riding && !self.pistons.is_empty() {
-            self.step_pistons(pose, controls, using_item);
-        } else if riding {
-            match self.ride.as_deref().map(|r| &r.seat) {
-                Some(Seat12::Cart(_)) => self.step_cart(pose, controls),
-                Some(Seat12::Mount(_)) => self.step_mount(pose, controls),
-                _ => self.step_ride(pose, controls),
+            if self.auto_jump != AutoJump12::Off {
+                controls = self.step_rare(pose, controls, using_item);
+            } else {
+                self.step_pistons(pose, controls, using_item);
             }
-        } else if self.glide_on {
-            self.step_ext(pose, controls, using_item);
+        } else if riding {
+            if self.auto_jump != AutoJump12::Off {
+                controls = self.step_rare(pose, controls, using_item);
+            } else {
+                self.step_vehicle(pose, controls);
+            }
+        } else if self.rare != 0 {
+            controls = self.step_rare(pose, controls, using_item);
         } else if self.near.as_deref().is_some_and(|n| !n.idle()) {
             self.step_near(pose, controls, using_item);
         } else {
@@ -986,9 +988,6 @@ impl Sim for Sim12 {
                 using_item,
             };
             ghast_physics::v1_12::tick(&mut self.player, &input, &self.world, &mut self.packets);
-        }
-        if let Some(from) = auto_jump_from {
-            self.auto_jump_after(from);
         }
         if self.force_step_position != ForceStepPosition::Off && !riding {
             let p = &mut self.player;
@@ -1018,5 +1017,49 @@ impl Sim for Sim12 {
         sync_pose_12(pose, &self.player);
         // A moving world border advances with the client's clock.
         self.world.advance_time(50);
+    }
+}
+
+impl Sim12 {
+    /// The move on a vehicle.
+    #[inline(always)]
+    fn step_vehicle(&mut self, pose: &Pose, controls: Controls) {
+        match self.ride.as_deref().map(|r| &r.seat) {
+            Some(Seat12::Cart(_)) => self.step_cart(pose, controls),
+            Some(Seat12::Mount(_)) => self.step_mount(pose, controls),
+            _ => self.step_ride(pose, controls),
+        }
+    }
+
+    /// The move of [`Sim::step`] with a rare state ([`Sim12::rare`]: gliding, a new player's
+    /// auto-jump state), out of line: the same dispatch as the plain tick's, wrapped in the
+    /// auto-jump test of a new player's first ticks. Returns the controls the tick ran with
+    /// (a passed test holds jump).
+    #[cold]
+    #[inline(never)]
+    fn step_rare(&mut self, pose: &Pose, controls: Controls, using_item: bool) -> Controls {
+        let (controls, from) = if self.auto_jump == AutoJump12::Off {
+            (controls, None)
+        } else {
+            let (c, from) = self.auto_jump_before(controls);
+            (c, Some(from))
+        };
+        let riding = self.ride.is_some();
+        if !riding && !self.pistons.is_empty() {
+            self.step_pistons(pose, controls, using_item);
+        } else if riding {
+            self.step_vehicle(pose, controls);
+        } else if self.glide_on() || self.near.as_deref().is_none_or(|n| n.idle()) {
+            // Without gliding, the plain tick through the inert extension state (the same
+            // tick, see `PlayerExt::is_inert`): a second inlined copy of the plain tick here
+            // would change how the plain tick in `step` is inlined.
+            self.step_ext(pose, controls, using_item);
+        } else {
+            self.step_near(pose, controls, using_item);
+        }
+        if let Some(from) = from {
+            self.auto_jump_after(from);
+        }
+        controls
     }
 }

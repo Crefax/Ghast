@@ -84,9 +84,9 @@ pub(crate) struct Sim12 {
     ext: ghast_physics::v1_12::PlayerExt,
     /// Gliding: the server's flag 7 and the firework rockets attached to us.
     glide: Box<Glide12>,
-    /// The extension state can act (an elytra, gliding, rockets): the tick takes
-    /// [`Sim12::step_ext`] and the rockets tick after it.
-    glide_on: bool,
+    /// The rare tick states in one byte ([`RARE_GLIDE`], [`RARE_AUTO_JUMP`]), so the plain
+    /// tick tests them all with one compare and runs none of their code.
+    rare: u8,
     /// Movement recording ([`crate::Client::record`]).
     rec: Option<crate::record::Recorder>,
     /// The vehicle we ride (`set_passengers` naming us, with entity tracking): a boat or a
@@ -151,6 +151,12 @@ enum AutoJump12 {
     /// The test passed: jump is held in the next tick.
     Jump,
 }
+
+/// [`Sim12::rare`]: the extension state can act (an elytra, gliding, rockets): the tick takes
+/// [`Sim12::step_ext`] and the rockets tick after it.
+const RARE_GLIDE: u8 = 1;
+/// [`Sim12::rare`]: [`Sim12::auto_jump`] is not [`AutoJump12::Off`].
+const RARE_AUTO_JUMP: u8 = 2;
 
 /// What the first-tick auto-jump test needs from before the step.
 #[derive(Clone, Copy)]
@@ -320,7 +326,7 @@ impl Sim12 {
             entity_push: true,
             ext: ghast_physics::v1_12::PlayerExt::new(),
             glide: Box::default(),
-            glide_on: false,
+            rare: 0,
             rec: None,
             ride: None,
             left_boat: None,
@@ -375,7 +381,7 @@ impl Sim12 {
             return;
         }
         if self.auto_jump == AutoJump12::Jump {
-            self.auto_jump = AutoJump12::Off;
+            self.set_auto_jump(AutoJump12::Off);
             return;
         }
         if self.ride.is_some() {
@@ -397,11 +403,27 @@ impl Sim12 {
             dz,
             from.movement_speed,
         );
-        self.auto_jump = if jump {
+        self.set_auto_jump(if jump {
             AutoJump12::Jump
         } else {
             AutoJump12::Off
-        };
+        });
+    }
+
+    /// Sets [`Sim12::auto_jump`] and its [`RARE_AUTO_JUMP`] bit.
+    fn set_auto_jump(&mut self, state: AutoJump12) {
+        self.auto_jump = state;
+        if state == AutoJump12::Off {
+            self.rare &= !RARE_AUTO_JUMP;
+        } else {
+            self.rare |= RARE_AUTO_JUMP;
+        }
+    }
+
+    /// The extension state can act ([`RARE_GLIDE`]).
+    #[inline(always)]
+    pub(super) fn glide_on(&self) -> bool {
+        self.rare & RARE_GLIDE != 0
     }
 
     /// A sim with options (Grim compatibility, entities, world contents, movement recording).

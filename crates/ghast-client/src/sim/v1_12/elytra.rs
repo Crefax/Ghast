@@ -5,7 +5,8 @@ use super::*;
 impl Sim12 {
     /// Recomputes [`Sim12::glide_on`].
     pub(super) fn update_glide(&mut self) {
-        self.glide_on = !self.ext.is_inert() || !self.glide.rockets.is_empty();
+        let on = !self.ext.is_inert() || !self.glide.rockets.is_empty();
+        self.rare = (self.rare & !RARE_GLIDE) | if on { RARE_GLIDE } else { 0 };
     }
 
     /// The tick with the extension state (gliding, rockets): out of line, so the plain tick
