@@ -217,6 +217,15 @@ impl TickContext<'_> {
         self.world
     }
 
+    /// Own digs / places still wait for the server's answer: on 26.x the client's block
+    /// predictions not yet acknowledged (`block_changed_ack`), on 1.16.5 the dig actions not
+    /// yet answered (`acknowledge_player_digging`). Always `false` on 1.8.9 / 1.12.2, which
+    /// have no answer packet (only a later block change).
+    #[must_use]
+    pub fn predictions_pending(&self) -> bool {
+        self.world.predictions_pending()
+    }
+
     /// The expected flight of `throw` if the player threw or shot it now: launched from the
     /// last sent pose (where the server has the player, see [`TickContext::sent`]) with the
     /// player's motion ([`TickContext::velocity`]; 1.8 adds none) and no random spread, then

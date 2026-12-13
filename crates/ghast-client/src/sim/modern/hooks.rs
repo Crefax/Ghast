@@ -1243,6 +1243,10 @@ impl Sim for ModernSim {
         self.world.set_block_state(x, y, z, BlockState::AIR);
     }
 
+    fn predictions_pending(&self) -> bool {
+        !self.predictions.is_empty()
+    }
+
     fn dig_sent(
         &mut self,
         pos: BlockPos,

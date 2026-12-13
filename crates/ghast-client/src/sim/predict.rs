@@ -463,6 +463,11 @@ impl Unacked {
         self.entries.clear();
     }
 
+    /// No action waits for the server's answer.
+    pub(crate) fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
     #[cfg(test)]
     fn len(&self) -> usize {
         self.entries.len()

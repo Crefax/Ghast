@@ -655,6 +655,13 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn records_digs(&self) -> bool {
         false
     }
+    /// Own digs / places still wait for the server's answer: 26.x block predictions not yet
+    /// acknowledged, 1.16.5 dig actions not yet answered. 1.8.9 / 1.12.2 have no answer
+    /// packet. Read by behaviours only.
+    #[inline(always)]
+    fn predictions_pending(&self) -> bool {
+        false
+    }
     /// A server teleport arrived while `sequence` was the last prediction sequence sent
     /// (26.x `BlockStatePredictionHandler.onTeleport`).
     #[inline(always)]

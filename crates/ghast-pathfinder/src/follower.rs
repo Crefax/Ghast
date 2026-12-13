@@ -142,6 +142,10 @@ impl Io for TickContext<'_> {
         TickContext::is_dead(self)
     }
 
+    fn predictions_pending(&self) -> bool {
+        TickContext::predictions_pending(self)
+    }
+
     fn set_aim(&mut self, yaw: f32, pitch: f32) {
         TickContext::set_aim(self, yaw, pitch);
     }

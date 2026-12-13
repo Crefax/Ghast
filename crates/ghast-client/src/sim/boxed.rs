@@ -136,6 +136,9 @@ impl Sim for Box<dyn Sim> {
     fn records_digs(&self) -> bool {
         (**self).records_digs()
     }
+    fn predictions_pending(&self) -> bool {
+        (**self).predictions_pending()
+    }
     fn place_sent(&mut self, p: &predict::PlaceSent<'_>) -> bool {
         (**self).place_sent(p)
     }

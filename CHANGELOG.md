@@ -8,6 +8,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- `TickContext::predictions_pending`: own digs / places still wait for the server's answer
+  (26.x block predictions, 1.16.5 dig actions; always `false` on 1.8.9 / 1.12.2).
+- ghast-pathfinder: the follower reports Arrived only after the server answered its own digs /
+  places (26.x, 1.16.5; at most 2 s) and plans again when the server refused one (block back,
+  player moved back).
+
 ### Fixed
 
 - `Scoreboard::sidebar` on 1.8.9 / 1.12.2 / 1.16.5 cuts the lines as those clients do: with more

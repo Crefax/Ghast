@@ -195,6 +195,49 @@ const A: BlockPos = BlockPos::new(3, 63, 3);
 const B: BlockPos = BlockPos::new(5, 63, 6);
 const C: BlockPos = BlockPos::new(12, 63, 1);
 
+/// `TickContext::predictions_pending` as a behaviour reads it on the next tick.
+fn pending(e: &mut Engine<Box<dyn Sim>>) -> bool {
+    let t0 = std::time::Instant::now();
+    e.note_inbound(t0);
+    let mut seen = None;
+    let mut b = Script(|ctx: &mut TickContext<'_>| {
+        seen.get_or_insert(ctx.predictions_pending());
+    });
+    e.tick(&mut b, t0);
+    let _ = b;
+    e.outbound().clear();
+    seen.unwrap()
+}
+
+/// 26.x: a prediction is pending from the break until the ack of its sequence.
+#[test]
+fn predictions_pending_until_the_ack() {
+    for v in modern_versions() {
+        let mut e = modern(v);
+        assert!(!pending(&mut e), "{v:?}");
+        predict(&mut e, A, 1);
+        predict(&mut e, B, 2);
+        assert!(e.sim.predictions_pending(), "{v:?}");
+        assert!(pending(&mut e), "{v:?}");
+        e.sim.world_packet(&ack(v, 1)).unwrap();
+        assert!(pending(&mut e), "one left: {v:?}");
+        e.sim.world_packet(&ack(v, 2)).unwrap();
+        assert!(!pending(&mut e), "{v:?}");
+    }
+}
+
+/// 1.8.9 / 1.12.2 have no answer packet: never pending.
+#[test]
+fn predictions_never_pending_on_legacy_versions() {
+    for v in [GameVersion::V1_8_9, GameVersion::V1_12_2] {
+        let mut e = engine(v);
+        join(&mut e);
+        e.sim.dig_sent(A, DigStatus::Finish, true, 0, FEET);
+        assert!(!e.sim.predictions_pending(), "{v:?}");
+        assert!(!pending(&mut e), "{v:?}");
+    }
+}
+
 /// The server refuses the break and sends no block update: the ack alone restores it.
 #[test]
 fn ack_without_update_restores_the_block() {
@@ -531,6 +574,21 @@ mod v1_16_5 {
             set(&mut e, p, STONE);
         }
         e
+    }
+
+    /// Dig actions are pending until the server answered each of them.
+    #[test]
+    fn predictions_pending_until_the_answer() {
+        let mut e = joined();
+        assert!(!pending(&mut e));
+        e.sim.dig_sent(A, DigStatus::Start, false, 0, FEET);
+        e.sim.dig_sent(A, DigStatus::Finish, true, 0, FEET);
+        assert!(e.sim.predictions_pending());
+        assert!(pending(&mut e));
+        e.sim.world_packet(&answer(A, 0, START, true)).unwrap();
+        assert!(pending(&mut e), "the finish is still unanswered");
+        e.sim.world_packet(&answer(A, 0, FINISH, true)).unwrap();
+        assert!(!pending(&mut e));
     }
 
     /// Refused: the server's state comes back; approved with the same state: nothing to do.

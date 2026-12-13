@@ -1071,6 +1071,10 @@ impl Sim for Sim16 {
         true
     }
 
+    fn predictions_pending(&self) -> bool {
+        !self.unacked.is_empty()
+    }
+
     fn take_snap(&mut self) -> Option<Vec3> {
         if !std::mem::take(&mut self.snapped) {
             return None;
