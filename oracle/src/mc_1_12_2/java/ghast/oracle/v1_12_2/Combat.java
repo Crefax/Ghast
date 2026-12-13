@@ -1424,6 +1424,7 @@ final class Combat {
         out.addAll(horseCases());
         out.addAll(cakeCases());
         out.addAll(horseItemCases());
+        out.addAll(respawnStepCases());
         return out;
     }
 
@@ -1675,6 +1676,57 @@ final class Combat {
                     ? List.of(new Respawn(respawn()), new Lazy(run -> position(run, 0.5, 70.0, -6.5, 0.0F, 0.0F)))
                     : i == 34 ? List.of(selfByte(0, 0)) : List.of();
             sc.ticks.add(new Scenario.Tick(FORWARD, 0.0F, 20.0F, ev));
+        }
+        return sc;
+    }
+
+    /**
+     * The first tick of a new player after a respawn (appended cases): {@code field_14951} starts true
+     * on every new client player and copies the (off) auto-jump option only at the end of the first
+     * {@code sendMovementPackets}, so the auto-jump test runs after the first tick's move. A step
+     * 0.5 to 1.2 high ahead forces a jump into the next tick. The new player starts with no velocity
+     * (its first move has no fall, so it is not on the ground after it), its movement speed field is
+     * still 0 and it accelerates as in the air: only a server velocity in the respawn tick that moves
+     * it down onto the floor and more than about 0.032 sideways passes the test's gates. Walking
+     * forward all along; the step is in front of the respawn position. Velocities in 1/8000.
+     */
+    static List<Scenario> respawnStepCases() {
+        List<Scenario> out = new ArrayList<>();
+        out.add(respawnStepCase("respawn_step_auto_jump", 1, true, 0, -800, 6400,
+                "a 1-block step ahead after a push down and forward: the auto-jump test forces a jump"));
+        out.add(respawnStepCase("respawn_step_wall", 2, true, 0, -800, 6400,
+                "a 2-block wall ahead after the same push: too high, no jump"));
+        out.add(respawnStepCase("respawn_step_slab", -1, true, 0, -800, 6400,
+                "a bottom slab ahead after the same push: 0.5 high, no jump"));
+        out.add(respawnStepCase("respawn_step_side_push", 1, true, 2400, -800, 6400,
+                "a 1-block step ahead after a diagonal push: the test follows the move"));
+        out.add(respawnStepCase("respawn_step_short_move", 1, true, 0, -800, 0,
+                "a push only down: on the ground, but the first move is too short, no jump"));
+        out.add(respawnStepCase("respawn_step_level_push", 1, true, 0, 0, 6400,
+                "a push only forward: the first move does not land, no jump"));
+        out.add(respawnStepCase("respawn_step_unpushed", 1, false, 0, 0, 0,
+                "a 1-block step ahead with no push: no jump"));
+        return out;
+    }
+
+    /** {@code height} 1 or 2: stone blocks at z -5; -1: a bottom stone slab there. */
+    private static Scenario respawnStepCase(String name, int height, boolean push, int vx, int vy, int vz,
+            String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        if (height < 0) {
+            sc.fill(-2, 64, -5, 2, 64, -5, 44, 0);
+        } else {
+            sc.fill(-2, 64, -5, 2, 63 + height, -5, 1, 0);
+        }
+        setupOf(sc, "attack");
+        for (int i = 0; i < 20; i++) {
+            List<Scenario.Event> ev = i == 8
+                    ? push
+                            ? List.of(new Respawn(respawn()), new Lazy(run -> position(run, 0.5, 64.0, -6.5, 0.0F, 0.0F)),
+                                    velocity(vx, vy, vz))
+                            : List.of(new Respawn(respawn()), new Lazy(run -> position(run, 0.5, 64.0, -6.5, 0.0F, 0.0F)))
+                    : List.of();
+            sc.ticks.add(new Scenario.Tick(FORWARD, 0.0F, 10.0F, ev));
         }
         return sc;
     }
