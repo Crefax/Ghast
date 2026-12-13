@@ -51,6 +51,12 @@ pub(crate) trait Io {
     /// Right-clicks `block` (opens a door or gate) if the crosshair is on it; `true` when the
     /// click was sent.
     fn activate(&mut self, block: [i32; 3]) -> bool;
+    /// The client still shows some of its own block predictions (a dig or place the server
+    /// has not answered yet: 26.x `block_changed_ack`, 1.16.5 `acknowledge_player_digging`).
+    /// `false` when the client cannot tell.
+    fn predictions_pending(&self) -> bool {
+        false
+    }
     /// 26.1: the live client player (attributes, effects, abilities, level).
     #[cfg(ghast_modern)]
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
@@ -404,6 +410,11 @@ pub struct Follower {
     /// Ticks to wait after a place was sent.
     place_wait: u32,
     digging: bool,
+    /// The follower dug, placed or clicked a block for the current goal (the client may
+    /// still show its prediction of it).
+    worked: bool,
+    /// Ticks the end of the path has waited for the server's answer to the predictions.
+    confirm_wait: u32,
     plans: u64,
     /// A plan in progress (spread over ticks).
     planning: Option<Planning>,
@@ -468,6 +479,10 @@ const WATCH_STEPS: usize = 12;
 /// Replans after a block on the path changed, per goal; beyond them the follower stops
 /// watching (a block that keeps changing) and relies on noticing it is stuck.
 const MAX_WORLD_REPLANS: u32 = 32;
+/// Most ticks the end of a path waits for the server's answer to the follower's own block
+/// predictions before it reports [`FollowStatus::Arrived`] (two seconds: a lost answer or a
+/// client that never ends its predictions does not hold the follower forever).
+const MAX_CONFIRM_TICKS: u32 = 40;
 /// [`Follower::watch`] entry of an unloaded block.
 const NO_BLOCK: u16 = u16::MAX;
 
@@ -522,6 +537,8 @@ impl Follower {
             unreachable: false,
             place_wait: 0,
             digging: false,
+            worked: false,
+            confirm_wait: 0,
             plans: 0,
             planning: None,
             plan_ticks: 0,
@@ -544,6 +561,8 @@ impl Follower {
         self.partial_best = f64::INFINITY;
         self.unreachable = false;
         self.world_replans = 0;
+        self.worked = false;
+        self.confirm_wait = 0;
         self.stats = FollowStats::default();
     }
 
@@ -898,6 +917,7 @@ impl Follower {
             match self.work(ctx) {
                 Ok(Some(c)) => {
                     self.watch = snapshot(&c, &world_of(ctx));
+                    self.confirm_wait = 0;
                     self.ctrl = Some(c);
                 }
                 Ok(None) => {
@@ -943,6 +963,26 @@ impl Follower {
         };
         match ctrl.progress() {
             Progress::Arrived => {
+                if self.worked {
+                    // The end may stand on the client's prediction of its own digs / places:
+                    // wait for the server's answer, then check it kept them.
+                    if ctx.predictions_pending() && self.confirm_wait < MAX_CONFIRM_TICKS {
+                        self.confirm_wait += 1;
+                        self.release(ctx);
+                        return self.status;
+                    }
+                    if !ctrl.end_holds(&obs, &world_of(ctx)) {
+                        log::debug!("pathfinder: the server undid a dig / place, replanning");
+                        self.worked = false;
+                        self.ctrl = None;
+                        self.replans += 1;
+                        self.release(ctx);
+                        if self.replans > self.cfg.max_replans {
+                            return self.fail(ctx, FollowError::GaveUp);
+                        }
+                        return self.status;
+                    }
+                }
                 let path = ctrl.path();
                 if !path.partial {
                     self.release(ctx);
@@ -995,6 +1035,7 @@ impl Follower {
             let on = ctx.targets(d);
             ctx.set_left_button(on);
             self.digging = true;
+            self.worked |= on;
         } else if self.digging {
             ctx.set_left_button(false);
             self.digging = false;
@@ -1004,6 +1045,7 @@ impl Follower {
                 self.place_wait -= 1;
             } else if ctx.place_against(p.against, p.face()) {
                 self.place_wait = 10;
+                self.worked = true;
             }
         } else if let Some(b) = cmd.interact {
             // A second click would close the door again: wait for the server's answer.
@@ -1011,6 +1053,7 @@ impl Follower {
                 self.place_wait -= 1;
             } else if ctx.activate(b) {
                 self.place_wait = 20;
+                self.worked = true;
             }
         } else {
             self.place_wait = 0;
@@ -1059,6 +1102,19 @@ pub(crate) mod tests {
         }
     }
 
+    /// A dig the client predicted, waiting for the server's answer in [`SimIo`].
+    struct Predicted {
+        /// Ticks until the answer.
+        left: u32,
+        pos: [i32; 3],
+        /// The block before the dig.
+        before: u32,
+        /// The player's position at the dig.
+        at: [f64; 3],
+        /// The server refuses the dig.
+        refused: bool,
+    }
+
     /// A simulated client: the player in `ghast-physics`, turning in whole mouse counts. Digs,
     /// places and clicks go through a crosshair ray from the pose of the previous tick (the
     /// one the server has), within 4.5 blocks, like the real client: a dig breaks the block
@@ -1074,6 +1130,23 @@ pub(crate) mod tests {
         digging: Option<([i32; 3], u32)>,
         /// Block changes on their way from the server: (ticks left, position, raw).
         pending: Vec<(u32, [i32; 3], u32)>,
+        /// Ticks from a dig until the server answers the client's prediction of it (26.x
+        /// `block_changed_ack`); 0: the client keeps no predictions (the default).
+        pub(crate) ack_delay: u32,
+        /// The digs (counted from 1) the server refuses: the answer puts the block back and,
+        /// when it would hold the player, moves the player back to where it was dug from.
+        pub(crate) refuse: Vec<u32>,
+        /// After the dig numbered `.0`, the server teleports the player to `.2` `.1` ticks
+        /// later.
+        pub(crate) teleport: Option<(u32, u32, [f64; 3])>,
+        /// Digs that broke a block.
+        pub(crate) digs: u32,
+        /// Predictions waiting for their answer.
+        predicted: Vec<Predicted>,
+        /// A teleport on its way: (ticks left, position).
+        teleport_due: Option<(u32, [f64; 3])>,
+        /// The server moved the player in the last [`SimIo::advance`].
+        moved: bool,
         /// Places and clicks sent.
         pub(crate) places: u32,
         /// Places asked for while the new block's cell overlapped the player's box (a
@@ -1101,6 +1174,13 @@ pub(crate) mod tests {
                 left: false,
                 digging: None,
                 pending: Vec::new(),
+                ack_delay: 0,
+                refuse: Vec::new(),
+                teleport: None,
+                digs: 0,
+                predicted: Vec::new(),
+                teleport_due: None,
+                moved: false,
                 places: 0,
                 overlapping: 0,
                 clicks: 0,
@@ -1119,8 +1199,24 @@ pub(crate) mod tests {
                     };
                     let hard = self.class(b).hardness.max(0.0);
                     if n >= 5 + (f64::from(hard) * 30.0) as u32 {
+                        let before = self.world.raw_block(b[0], b[1], b[2]).unwrap_or(0);
                         self.world.set.insert(b, 0);
                         self.digging = None;
+                        self.digs += 1;
+                        if self.ack_delay > 0 {
+                            self.predicted.push(Predicted {
+                                left: self.ack_delay,
+                                pos: b,
+                                before,
+                                at: P::observe(&self.state).pos,
+                                refused: self.refuse.contains(&self.digs),
+                            });
+                        }
+                        if let Some((nth, delay, to)) = self.teleport
+                            && nth == self.digs
+                        {
+                            self.teleport_due = Some((delay, to));
+                        }
                     } else {
                         self.digging = Some((b, n));
                     }
@@ -1134,6 +1230,29 @@ pub(crate) mod tests {
             self.pending = rest;
             for (_, pos, raw) in due {
                 self.world.set.insert(pos, raw);
+            }
+            self.moved = false;
+            for p in &mut self.predicted {
+                p.left -= 1;
+            }
+            let (due, rest): (Vec<_>, Vec<_>) = self.predicted.drain(..).partition(|p| p.left == 0);
+            self.predicted = rest;
+            for p in due.into_iter().filter(|p| p.refused) {
+                self.world.set.insert(p.pos, p.before);
+                // `absSnapTo`: no teleport packet, the client moves the player itself.
+                if self.overlaps_player(p.pos) {
+                    let o = P::observe(&self.state);
+                    self.state = P::new_state(p.at, o.yaw, o.pitch);
+                }
+            }
+            if let Some((left, to)) = &mut self.teleport_due {
+                *left = left.saturating_sub(1);
+                if *left == 0 {
+                    let o = P::observe(&self.state);
+                    self.state = P::new_state(*to, o.yaw, o.pitch);
+                    self.teleport_due = None;
+                    self.moved = true;
+                }
             }
             let o = P::observe(&self.state);
             let look = self.turner.step(o.yaw, o.pitch, self.aim);
@@ -1240,11 +1359,15 @@ pub(crate) mod tests {
         }
 
         fn moved_by_server(&self) -> bool {
-            false
+            self.moved
         }
 
         fn is_dead(&self) -> bool {
             false
+        }
+
+        fn predictions_pending(&self) -> bool {
+            !self.predicted.is_empty()
         }
 
         fn set_aim(&mut self, yaw: f32, pitch: f32) {
@@ -2091,6 +2214,121 @@ pub(crate) mod tests {
         let status = run(&mut io, f, Goal::Y(64), 2000);
         assert_eq!(status, FollowStatus::Arrived, "{:?}", io.feet());
         assert_eq!(Pathfinder::start_block(io.feet())[1], 64);
+    }
+
+    /// Drives `f` to `goal` in `io` like [`run`]; also returns the ticks it took and whether
+    /// the client still showed a prediction of its own when the follower reported the goal.
+    fn run_acked<P: Physics, W: BlockSource>(
+        io: &mut SimIo<'_, P, W>,
+        f: &mut Follower,
+        goal: Goal,
+        max: u32,
+    ) -> (FollowStatus, u32, bool) {
+        f.goto(goal);
+        let mut status = FollowStatus::Moving;
+        let mut ticks = 0;
+        for _ in 0..max {
+            status = f.step(io);
+            ticks += 1;
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        (status, ticks, io.predictions_pending())
+    }
+
+    /// The dig-down world of [`dig_down_6_follower`] and its follower, in 1.8.9 and 26.2.
+    fn dig_down_cfg() -> Config {
+        Config::default().with_dig(Some(crate::DigCost {
+            base: 8.0,
+            ticks_per_hardness: 30.0,
+            max_hardness: 1.0,
+        }))
+    }
+
+    fn dig_down_18() -> ghast_physics::v1_8::MemoryWorld {
+        let mut w = flat(2);
+        w.fill_raw([-3, 64, -3], [3, 69, 3], 3 << 4);
+        w
+    }
+
+    fn dig_down_262() -> ghast_physics::modern::MemoryWorld262 {
+        let mut w = ghast_physics::modern::memory_world_26_2();
+        w.load_chunks(-1, -1, 1, 1);
+        w.fill_raw([-8, 63, -8], [8, 63, 8], id262("stone"));
+        w.fill_raw([-3, 64, -3], [3, 69, 3], id262("dirt"));
+        w
+    }
+
+    /// The last dig of the way down is still the client's prediction when the player lands on
+    /// the goal: the follower reports Arrived only after the server's answer.
+    #[test]
+    fn arrived_waits_for_the_dig_answer() {
+        let new = || Follower::new(Pathfinder::new(dig_down_cfg()), FollowConfig::default());
+        let w = dig_down_18();
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 70.0, 0.5]);
+        let (s, plain, _) = run_acked(&mut io, &mut new(), Goal::Block([0, 64, 0]), 2000);
+        assert_eq!(s, FollowStatus::Arrived);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 70.0, 0.5]);
+        io.ack_delay = 20;
+        let (s, held, pending) = run_acked(&mut io, &mut new(), Goal::Block([0, 64, 0]), 2000);
+        assert_eq!(s, FollowStatus::Arrived, "{:?}", io.feet());
+        assert!(!pending, "Arrived on an unanswered prediction");
+        assert!(held > plain, "no wait: {held} vs {plain} ticks");
+        assert_eq!(Pathfinder::start_block(io.feet()), [0, 64, 0]);
+        let w = dig_down_262();
+        let mut io = SimIo::<P262, _>::new(&w, [0.5, 70.0, 0.5]);
+        io.ack_delay = 20;
+        let (s, _, pending) = run_acked(&mut io, &mut new(), Goal::Block([0, 64, 0]), 2000);
+        assert_eq!(s, FollowStatus::Arrived, "{:?}", io.feet());
+        assert!(!pending, "26.2: Arrived on an unanswered prediction");
+        assert_eq!(Pathfinder::start_block(io.feet()), [0, 64, 0]);
+    }
+
+    /// The server refuses the last dig: the block comes back under the player, who is moved
+    /// back up to where it was dug from; the follower plans again and digs it a second time.
+    #[test]
+    fn refused_dig_replans() {
+        let new = || Follower::new(Pathfinder::new(dig_down_cfg()), FollowConfig::default());
+        let w = dig_down_18();
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 70.0, 0.5]);
+        io.ack_delay = 10;
+        io.refuse = vec![6];
+        let mut f = new();
+        let (s, _, pending) = run_acked(&mut io, &mut f, Goal::Block([0, 64, 0]), 2000);
+        assert_eq!(s, FollowStatus::Arrived, "{:?}", io.feet());
+        assert!(!pending);
+        assert_eq!(Pathfinder::start_block(io.feet()), [0, 64, 0]);
+        assert_eq!(io.digs, 7, "the refused block was not dug again");
+        assert!(f.stats().replans >= 1, "{:?}", f.stats());
+        let w = dig_down_262();
+        let mut io = SimIo::<P262, _>::new(&w, [0.5, 70.0, 0.5]);
+        io.ack_delay = 10;
+        io.refuse = vec![6];
+        let mut f = new();
+        let (s, _, pending) = run_acked(&mut io, &mut f, Goal::Block([0, 64, 0]), 2000);
+        assert_eq!(s, FollowStatus::Arrived, "26.2: {:?}", io.feet());
+        assert!(!pending);
+        assert_eq!(Pathfinder::start_block(io.feet()), [0, 64, 0]);
+        assert_eq!(io.digs, 7, "26.2: the refused block was not dug again");
+    }
+
+    /// A teleport arrives while the last dig waits for its answer: the follower plans again
+    /// from where the server put the player instead of reporting the goal.
+    #[test]
+    fn teleport_before_the_dig_answer_replans() {
+        let w = dig_down_262();
+        let mut io = SimIo::<P262, _>::new(&w, [0.5, 70.0, 0.5]);
+        // The player lands on the goal a few ticks after the dig; the teleport comes later.
+        io.ack_delay = 25;
+        io.teleport = Some((6, 12, [3.5, 70.0, 0.5]));
+        let mut f = Follower::new(Pathfinder::new(dig_down_cfg()), FollowConfig::default());
+        let (s, _, pending) = run_acked(&mut io, &mut f, Goal::Block([0, 64, 0]), 3000);
+        assert_eq!(s, FollowStatus::Arrived, "{:?}", io.feet());
+        assert!(!pending);
+        assert_eq!(Pathfinder::start_block(io.feet()), [0, 64, 0]);
+        assert!(f.plans() >= 2, "no plan after the teleport");
     }
 
     /// Through a closed oak door (the probe's `door_closed`) and an open one, driven by the

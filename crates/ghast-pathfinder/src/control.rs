@@ -868,6 +868,22 @@ impl Controller {
         hdist(obs.pos, s.target()) <= self.cfg.arrive_radius
     }
 
+    /// After the server answered the client's block predictions: the player still stands at
+    /// the path's end, with the last step's digs still open and its placed block still there
+    /// (a refused dig puts the block back and may move the player back to where it was dug;
+    /// a refused place takes the block away and the player falls).
+    pub(crate) fn end_holds<S: BlockSource + ?Sized>(&self, obs: &Observation, world: &S) -> bool {
+        let steps = &self.path.steps;
+        let last = steps.len() - 1;
+        let s = &steps[last];
+        (last == 0 || (self.at(last, obs) && self.arrived_at_end(obs)))
+            && s.dig
+                .iter()
+                .all(|&d| !self.class(world, d).has(flag::SOLID))
+            && s.place
+                .is_none_or(|p| self.class(world, p.pos).has(flag::SUPPORT))
+    }
+
     fn off_path(&self, obs: &Observation) -> bool {
         let a = self.path.steps[self.reached].target();
         let b = self.path.steps[self.reached + 1].target();
