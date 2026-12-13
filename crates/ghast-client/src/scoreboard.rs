@@ -153,6 +153,9 @@ pub struct Score {
 pub struct Scoreboard {
     objectives: HashMap<Box<str>, Objective>,
     display: [Option<Box<str>>; SLOTS],
+    /// 1.8 – 1.16.5 sidebar cut (see [`Scoreboard::sidebar`]); set from the packets' layout,
+    /// which is a per-version constant.
+    legacy_cut: bool,
 }
 
 impl Scoreboard {
@@ -183,9 +186,14 @@ impl Scoreboard {
 
     /// The sidebar as the vanilla client draws it for a player whose team has `team_color`
     /// ([`crate::teams::Team::color`]; `None` without a team or colour): the objective of the
-    /// colour's slot, else of [`SIDEBAR`], with at most 15 lines in the order of the 26.x
-    /// client (value descending, then owner ascending ignoring case), owners starting with `#`
-    /// hidden. `None` when no objective is shown.
+    /// colour's slot, else of [`SIDEBAR`], top line first (value descending, then owner
+    /// ascending ignoring case, on every version), owners starting with `#` hidden. `None`
+    /// when no objective is shown.
+    ///
+    /// The line limit follows the version's client: 26.x shows the first 15 visible lines.
+    /// 1.8 – 1.16.5 show every visible line when there are at most 15; with more, they drop
+    /// as many of the lowest lines as the objective has scores (hidden ones included) beyond
+    /// 15, so `15 - hidden` lines remain (none with 15 or more hidden scores).
     #[must_use]
     pub fn sidebar(&self, team_color: Option<u8>) -> Option<(&Objective, Vec<(&str, &Score)>)> {
         let team = team_color
@@ -199,13 +207,20 @@ impl Scoreboard {
                 .cmp(&a.1.value)
                 .then_with(|| case_insensitive(a.0, b.0))
         });
-        lines.truncate(15);
+        let keep = if self.legacy_cut && lines.len() > 15 {
+            let hidden = o.scores.len() - lines.len();
+            15usize.saturating_sub(hidden)
+        } else {
+            15
+        };
+        lines.truncate(keep);
         Some((o, lines))
     }
 
     /// Applies one scoreboard packet; `false` for a body that does not parse (nothing is
     /// changed then) or one that names an unknown objective (vanilla ignores it).
     pub(crate) fn apply(&mut self, p: &ScoreboardPacket) -> bool {
+        self.legacy_cut = p.layout != Layout::V26;
         let mut r = Reader::new(&p.body);
         match p.kind {
             Kind::Objective => self.objective_packet(&mut r, p.layout),
@@ -299,8 +314,14 @@ impl Scoreboard {
         let action = r.read_varint().ok()?;
         let objective = r.read_string().ok()?;
         if action == 1 {
-            // REMOVE: from every objective when none is named.
-            self.reset(&owner, (!objective.is_empty()).then_some(&*objective));
+            // REMOVE. 1.8 – 1.12.2: from every objective when the name is empty, else from the
+            // named one (an unknown name: nothing). 1.13 – 1.16.5 look the name up without a
+            // check, so an empty or unknown name removes the owner from every objective.
+            let named = match layout {
+                Layout::V1_16 => self.objectives.contains_key(&*objective),
+                _ => !objective.is_empty(),
+            };
+            self.reset(&owner, named.then_some(&*objective));
             return Some(());
         }
         let value = r.read_varint().ok()?;
@@ -547,6 +568,75 @@ mod tests {
             // An empty name clears a slot.
             assert!(s.apply(&display(layout, SIDEBAR, "")));
             assert!(s.sidebar(None).is_none());
+        }
+    }
+
+    /// The sidebar's line limit per version (1.8.9 / 1.12.2 share `V1_8`, 1.16.5 is `V1_16`):
+    /// the legacy clients skip `all scores - 15` of the lowest visible lines once more than 15
+    /// are visible; 26.x shows the first 15 visible ones.
+    #[test]
+    fn sidebar_line_limit_per_version() {
+        for layout in [Layout::V1_8, Layout::V1_16, Layout::V26] {
+            let legacy = layout != Layout::V26;
+            // (visible, hidden) -> lines shown.
+            for (visible, hidden, legacy_lines, modern_lines) in [
+                (15, 5, 15, 15),
+                (16, 0, 15, 15),
+                (16, 2, 13, 15),
+                (20, 3, 12, 15),
+                (16, 15, 0, 15),
+                (16, 20, 0, 15),
+            ] {
+                let mut s = Scoreboard::default();
+                assert!(s.apply(&objective(layout, "o", 0, "O", false)));
+                assert!(s.apply(&display(layout, SIDEBAR, "o")));
+                for i in 0..visible {
+                    assert!(s.apply(&score(layout, &format!("p{i:02}"), "o", i)));
+                }
+                for i in 0..hidden {
+                    assert!(s.apply(&score(layout, &format!("#h{i:02}"), "o", 100 + i)));
+                }
+                let lines = s.sidebar(None).unwrap().1;
+                let want = if legacy { legacy_lines } else { modern_lines };
+                assert_eq!(lines.len(), want, "{layout:?} {visible}+{hidden}");
+                // The highest scores stay, top line first.
+                for (n, (owner, sc)) in lines.iter().enumerate() {
+                    let v = visible - 1 - i32::try_from(n).unwrap();
+                    assert_eq!((*owner, sc.value), (&*format!("p{v:02}"), v));
+                }
+            }
+        }
+    }
+
+    /// A legacy remove naming an unknown objective: 1.8.9 / 1.12.2 ignore it, 1.16.5 removes
+    /// the owner from every objective (as it does for an empty name). 26.x `reset_score` with
+    /// an unknown objective changes nothing.
+    #[test]
+    fn remove_with_an_unknown_objective_per_version() {
+        for (layout, unknown_removes) in [
+            (Layout::V1_8, false),
+            (Layout::V1_16, true),
+            (Layout::V26, false),
+        ] {
+            let mut s = Scoreboard::default();
+            for o in ["a", "b"] {
+                assert!(s.apply(&objective(layout, o, 0, o, false)));
+                for owner in ["x", "y"] {
+                    assert!(s.apply(&score(layout, owner, o, 1)));
+                }
+            }
+            assert!(s.apply(&reset(layout, "x", Some("zzz"))));
+            for o in ["a", "b"] {
+                let kept = s.score("x", o).is_some();
+                assert_eq!(kept, !unknown_removes, "{layout:?} {o}");
+                assert!(s.score("y", o).is_some(), "{layout:?} {o}");
+            }
+            // A known name: that objective only; no name (legacy: empty): every one.
+            assert!(s.apply(&reset(layout, "y", Some("a"))));
+            assert!(s.score("y", "a").is_none() && s.score("y", "b").is_some());
+            assert!(s.apply(&score(layout, "y", "a", 2)));
+            assert!(s.apply(&reset(layout, "y", None)));
+            assert!(s.score("y", "a").is_none() && s.score("y", "b").is_none());
         }
     }
 

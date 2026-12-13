@@ -8,6 +8,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Fixed
+
+- `Scoreboard::sidebar` on 1.8.9 / 1.12.2 / 1.16.5 cuts the lines as those clients do: with more
+  than 15 visible scores, only `15 - hidden` (`#` names) lines remain (26.x keeps 15).
+- 1.16.5: a score remove that names an unknown objective removes the owner from every objective,
+  as the 1.16.5 client does.
+
 ## 0.6.2 — 2026-12-12
 
 ### Added
