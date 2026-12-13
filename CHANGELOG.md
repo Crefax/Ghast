@@ -15,8 +15,22 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-pathfinder: the follower reports Arrived only after the server answered its own digs /
   places (26.x, 1.16.5; at most 2 s) and plans again when the server refused one (block back,
   player moved back).
+- ghast-physics: `v1_12::first_tick_auto_jump`, the auto-jump test a new 1.12.2 client player
+  runs after its first move.
+- ghast-data: `place::Extra::hit_y` / `with_hit_y`, the client's `double` hit height (the 1.16.5
+  bell reads it).
 
 ### Fixed
+
+- 1.12.2: the first tick after a respawn runs vanilla's auto-jump test, so a step 0.5 – 1.2 high
+  in the first move's way forces a jump in the next tick.
+- A finished food (status 9) raises the movement's food at once on every version, from either
+  hand, so a held sprint key starts the sprint before the server's health update; a respawn
+  starts the client's food at 20 (saturation 5) as the new player does.
+- 1.16.5: a bell rings by the client's `double` hit height, not the `float` cursor (a hit up to
+  one float step above 0.8124 passes as in vanilla).
+- 26.x: a bell click off its ring spot (top / bottom, above 0.8124, the wrong side) passes on to
+  the held item instead of counting as an activation.
 
 - `Scoreboard::sidebar` on 1.8.9 / 1.12.2 / 1.16.5 cuts the lines as those clients do: with more
   than 15 visible scores, only `15 - hidden` (`#` names) lines remain (26.x keeps 15).
