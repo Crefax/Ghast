@@ -842,6 +842,52 @@ fn place_on_floor_in(
     (e, BlockPos::new(8, 64, 10))
 }
 
+/// 26.x `BellBlock.useWithoutItem`: only a side click on the ring spot rings (the client's
+/// `double` hit height up to `0.8124F`, on a floor bell's facing axis); any other click's
+/// block use passes, and the held item goes on (`PlaceRules::block_passes`).
+#[test]
+fn bell_rings_only_on_its_spot() {
+    use crate::common::Face;
+    let t = f64::from(0.8124f32);
+    for v in modern_versions() {
+        let mut e = modern(v);
+        let pos = BlockPos::new(3, 64, 3);
+        let bell = state(v, "bell[facing=north,attachment=floor]");
+        e.sim.world_packet(&block_update(v, pos, bell)).unwrap();
+        let passes = |e: &Engine<Box<dyn Sim>>, face: Face, hit_y: f64| {
+            e.sim
+                .place_rules(&crate::sim::predict::PlaceQuery {
+                    pos,
+                    face,
+                    cursor: [0.5, hit_y as f32, 0.0],
+                    hit_y,
+                    held: None,
+                    sneaking: false,
+                    any_item: false,
+                    game_mode: GameMode::Survival,
+                    yaw: 0.0,
+                    food: 20,
+                })
+                .block_passes
+        };
+        assert!(!passes(&e, Face::North, 0.5), "{v:?}");
+        assert!(!passes(&e, Face::South, t), "{v:?}");
+        // one float step above rounds down to 0.8124F in the cursor, not in the hit
+        assert!(passes(&e, Face::North, t + 1e-8), "{v:?}");
+        assert!(passes(&e, Face::East, 0.5), "{v:?}");
+        assert!(passes(&e, Face::Up, 0.5), "{v:?}");
+        // a ceiling bell rings from every side
+        let ceiling = state(v, "bell[facing=north,attachment=ceiling]");
+        e.sim.world_packet(&block_update(v, pos, ceiling)).unwrap();
+        assert!(!passes(&e, Face::East, 0.5), "{v:?}");
+        // not a bell: nothing passes
+        e.sim
+            .world_packet(&block_update(v, pos, state(v, "stone")))
+            .unwrap();
+        assert!(!passes(&e, Face::Up, 0.5), "{v:?}");
+    }
+}
+
 /// A placement the server refuses with its ack alone: the block shows at once and goes when
 /// the ack comes; an accepted one (the server's update, then the ack) never flickers.
 #[test]

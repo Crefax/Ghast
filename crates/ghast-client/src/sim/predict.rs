@@ -84,8 +84,8 @@ pub(crate) struct PlaceQuery<'a> {
     /// The hit point relative to `pos` (`(float) (hit - pos)`).
     pub cursor: [f32; 3],
     /// The hit's height over `pos` as the client's own hit has it (`hit.y - pos.y`, a
-    /// `double`; 1.16.5: the bell's ring height).
-    #[cfg_attr(not(feature = "v1_16_5"), allow(dead_code))]
+    /// `double`; 1.16.5, 26.x: the bell's ring height).
+    #[cfg_attr(not(any(feature = "v1_16_5", ghast_modern)), allow(dead_code))]
     pub hit_y: f64,
     /// The clicking hand's stack (1.8: the main hand).
     pub held: Option<&'a ghast_inventory::Stack>,
@@ -128,6 +128,10 @@ pub(crate) struct PlaceRules {
     /// The taken click starts the hand's item use (1.16.5: a food block item that could not be
     /// placed is eaten, `BlockItem.useOnBlock`).
     pub starts_use: bool,
+    /// The clicked block's own use passes for this click although the block activates on
+    /// others (26.x: a bell hit off its ring spot): the click goes on to the held item as on
+    /// a block without a use.
+    pub block_passes: bool,
 }
 
 /// A hand's item use in the air ([`super::Sim::air_use`]): `interactItem` after its packet, the

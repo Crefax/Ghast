@@ -1790,6 +1790,8 @@ impl Hands {
         let any_item = io.held.is_some() || io.off_held.is_some();
         // the off hand's turn is predicted only after a main hand the rules decided
         let mut main_decided = true;
+        // the clicked block's use passed for the main hand (26.x bell): so it does for the off hand
+        let mut main_passes = false;
         for off_hand in [false, true] {
             let (held, stack) = if off_hand {
                 (io.off_held, io.off_stack.clone())
@@ -1816,7 +1818,10 @@ impl Hands {
             } else if let Some(hit) = t
                 && let Some(b) = io.solid(hit.pos)
                 && let rules = if off_hand && !main_decided {
-                    crate::sim::predict::PlaceRules::default()
+                    crate::sim::predict::PlaceRules {
+                        block_passes: main_passes,
+                        ..crate::sim::predict::PlaceRules::default()
+                    }
                 } else {
                     io.rules.place(
                         hit.pos,
@@ -1835,6 +1840,7 @@ impl Hands {
                         main_decided = rules.block_packet.is_some()
                             && rules.used.is_some()
                             && !rules.air_use_unknown;
+                        main_passes = rules.block_passes;
                     }
                     true
                 }
@@ -1842,7 +1848,7 @@ impl Hands {
                 // there (not for spectators or an activated block); the item use follows.
                 && rules.block_packet.unwrap_or_else(|| {
                     !(!io.spectator
-                        && !(b.activates && !(io.sneaking && any_item))
+                        && !(b.activates && !rules.block_passes && !(io.sneaking && any_item))
                         && held.is_some_and(|h| (io.place_blocked)(hit.pos, hit.face, h.id)))
                 })
             {
@@ -1901,7 +1907,7 @@ impl Hands {
                     if rules.ends {
                         return;
                     }
-                } else if b.activates && !(io.sneaking && any_item) {
+                } else if b.activates && !rules.block_passes && !(io.sneaking && any_item) {
                     // Sneaking with something in either hand skips the block's activation.
                     io.use_swing(off_hand);
                     return;

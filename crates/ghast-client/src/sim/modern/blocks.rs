@@ -204,9 +204,38 @@ impl ModernSim {
                 no_swing: false,
                 ends: true,
                 starts_use: false,
+                block_passes: false,
             },
-            _ => crate::sim::predict::PlaceRules::default(),
+            _ => crate::sim::predict::PlaceRules {
+                block_passes: self
+                    .world
+                    .block_state(q.pos.x, q.pos.y, q.pos.z)
+                    .is_some_and(|s| {
+                        s.block() == super::data::Block::BELL && !bell_rings(s, q.face, q.hit_y)
+                    }),
+                ..crate::sim::predict::PlaceRules::default()
+            },
         }
+    }
+}
+
+/// `BellBlock.useWithoutItem` (`onHit` with `isProperHit`): a click rings the bell (SUCCESS)
+/// on a side face, at the client's own `double` hit height `hit_y` up to `0.8124F`, on the
+/// facing's axis for a floor bell, across it for a wall bell, any side for a ceiling bell;
+/// anything else passes (the held item's `useOn` follows).
+fn bell_rings(s: BlockState, face: crate::common::Face, hit_y: f64) -> bool {
+    use super::data::Property;
+    use crate::common::Face;
+    if matches!(face, Face::Down | Face::Up) || hit_y > f64::from(0.8124f32) {
+        return false;
+    }
+    let side_x = matches!(face, Face::West | Face::East);
+    let facing_x = matches!(s.get(Property::Facing), Some("east" | "west"));
+    match s.get(Property::Attachment) {
+        Some("floor") => facing_x == side_x,
+        Some("single_wall" | "double_wall") => facing_x != side_x,
+        Some("ceiling") => true,
+        _ => false,
     }
 }
 
