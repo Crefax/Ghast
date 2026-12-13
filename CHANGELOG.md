@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.6.3 — 2026-12-13
+
 ### Added
 
 - `TickContext::predictions_pending`: own digs / places still wait for the server's answer
