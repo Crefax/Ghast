@@ -80,6 +80,12 @@ impl Sim for Box<dyn Sim> {
     fn food(&mut self, food: i32) {
         (**self).food(food);
     }
+    fn eat(&mut self, points: i32) {
+        (**self).eat(points);
+    }
+    fn food_nutrition(&self, stack: &ghast_inventory::Stack) -> Option<i32> {
+        (**self).food_nutrition(stack)
+    }
     fn velocity(&mut self, v: Vec3, add: bool) {
         (**self).velocity(v, add);
     }

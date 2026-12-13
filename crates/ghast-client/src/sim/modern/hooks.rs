@@ -618,6 +618,15 @@ impl Sim for ModernSim {
         self.player.food_level = food;
     }
 
+    fn eat(&mut self, points: i32) {
+        // FoodData.add: clamp(food + points, 0, 20)
+        self.player.food_level = (self.player.food_level + points).clamp(0, 20);
+    }
+
+    fn food_nutrition(&self, stack: &ghast_inventory::Stack) -> Option<i32> {
+        super::inv::item_use(stack).and_then(|u| u.food.map(|f| f.nutrition))
+    }
+
     fn velocity(&mut self, v: Vec3, add: bool) {
         if let Some(r) = &mut self.rec {
             if add {

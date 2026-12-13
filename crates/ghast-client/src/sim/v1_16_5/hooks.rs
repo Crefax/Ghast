@@ -434,6 +434,11 @@ impl Sim for Sim16 {
         self.player.food_level = food;
     }
 
+    fn eat(&mut self, points: i32) {
+        // HungerManager.add: min(food + points, 20)
+        self.player.food_level = (self.player.food_level + points).min(20);
+    }
+
     fn sign_at(&self, pos: ghast_protocol::BlockPos) -> Option<bool> {
         // `BlockEntityType.SIGN.supports`: the standing and wall signs (`*_sign`)
         self.world

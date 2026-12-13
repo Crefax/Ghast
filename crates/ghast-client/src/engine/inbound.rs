@@ -403,6 +403,10 @@ impl<S: Sim> Engine<S> {
                 }
                 c.reset_player("respawn");
                 c.respawned_unplaced = true;
+                // The new player's hunger (every version): a fresh `HungerManager` / `FoodData`,
+                // food 20 and saturation 5 until the server's health update, as the sims have it.
+                c.health.food = 20;
+                c.health.saturation = 5.0;
                 sim.respawn_player(keep);
                 sim.spectator(c.game_mode == GameMode::Spectator);
                 // A new client player: fresh abilities, then the game mode's.
@@ -734,7 +738,7 @@ impl<S: Sim> Engine<S> {
                     if c.opts.caps.item_cooldowns == crate::version::ItemCooldownRules::Groups {
                         finish_cooldown(c);
                     }
-                    finish_food(c);
+                    finish_food(c, sim);
                     finish_consumes(c);
                     c.hands.finish_using();
                 }

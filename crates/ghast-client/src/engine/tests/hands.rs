@@ -227,6 +227,74 @@ fn use_equip_targets() {
     }
 }
 
+/// A food finished at food 6 (the server's status 9): the client eats it itself, so its food
+/// and the movement's rise at once and a held sprint key starts the sprint before the server's
+/// health update (oracle on 1.12.2: `use_beef_hungry_sprint`), from either hand; a respawn
+/// starts the new player at food 20.
+#[test]
+fn finished_food_feeds_the_sprint_at_once() {
+    let t = Instant::now();
+    let run = Controls {
+        forward: true,
+        sprint: true,
+        ..Controls::NONE
+    };
+    for v in VERSIONS {
+        for off_hand in [false, true] {
+            if off_hand && v == GameVersion::V1_8_9 {
+                continue;
+            }
+            let apple = item(v, "golden_apple");
+            let mut e = ready(v);
+            e.handle(Inbound::Health(Health {
+                health: 20.0,
+                food: 6,
+                saturation: 0.0,
+                ..Health::default()
+            }));
+            let slot = if off_hand { 45 } else { 36 };
+            set_slot(&mut e, slot, Some(Stack::new(apple, 8, 0)));
+            next_events(&mut e, t, RIGHT);
+            next_events(&mut e, t, RIGHT);
+            assert!(e.core.hands.using_item(), "{v} {off_hand}");
+            e.handle(Inbound::EntityStatus {
+                entity_id: 7,
+                status: 9,
+            });
+            assert_eq!(e.core.health.food, 10, "{v} {off_hand}");
+            let mut sprinting = false;
+            for _ in 0..3 {
+                tick_with(&mut e, t, |ctx| {
+                    sprinting |= ctx.sprinting();
+                    ctx.set_controls(run);
+                });
+            }
+            assert!(sprinting, "{v} {off_hand}: no sprint before the health");
+        }
+    }
+}
+
+/// The client's hunger of a new player after a respawn is the default 20 (every version).
+#[test]
+fn respawn_resets_the_client_food() {
+    for v in VERSIONS {
+        let mut e = ready(v);
+        e.handle(Inbound::Health(Health {
+            health: 20.0,
+            food: 3,
+            saturation: 0.0,
+            ..Health::default()
+        }));
+        e.handle(Inbound::Respawn {
+            dimension: e.core.dimension.clone(),
+            game_mode: e.core.game_mode,
+            keep: 0,
+        });
+        assert_eq!(e.core.health.food, 20, "{v}");
+        assert_eq!(e.core.health.saturation, 5.0, "{v}");
+    }
+}
+
 /// The use's steps reach the behaviour on the tick after they happened: started by the key
 /// handling, finished by the server's status 9, released with the button, interrupted by a
 /// slot change.

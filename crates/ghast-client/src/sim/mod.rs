@@ -475,6 +475,18 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn abilities(&mut self, a: Abilities);
     /// Food level (sprinting needs more than 6).
     fn food(&mut self, food: i32);
+    /// The client ate a food itself (our finished use, entity status 9): `HungerManager.add`
+    /// / `FoodData.eat` raise the player's food by `points` (at most 20) before the server's
+    /// health update.
+    fn eat(&mut self, points: i32);
+    /// The hunger points eating `stack` restores when the version reads them from the stack
+    /// (26.x: its `food` component); `None` elsewhere (the legacy tables:
+    /// [`food_points`]).
+    #[inline]
+    fn food_nutrition(&self, stack: &ghast_inventory::Stack) -> Option<i32> {
+        let _ = stack;
+        None
+    }
     /// Velocity from the server (entity velocity for our entity, explosion push), in blocks
     /// per tick; `add` adds to the current velocity (explosion) instead of setting it.
     fn velocity(&mut self, v: Vec3, add: bool);

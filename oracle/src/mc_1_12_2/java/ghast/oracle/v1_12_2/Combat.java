@@ -2117,6 +2117,27 @@ final class Combat {
         for (int i = 0; i < USE_FUZZ; i++) {
             out.add(useFuzz(1, i, 80));
         }
+        out.addAll(hungryFinishCases());
+        return out;
+    }
+
+    /**
+     * A finished food at food 6 (appended cases): the server's status 9 makes the client eat
+     * ({@code HungerManager.add}) before its health update, which comes 4 ticks later, so the held
+     * sprint key starts the sprint in the finish tick (the button is released in that tick, so the
+     * use does not start again). Main hand and off hand.
+     */
+    static List<Scenario> hungryFinishCases() {
+        List<Scenario> out = new ArrayList<>();
+        Scenario main = useCase("use_beef_hungry_sprint", stack(364, 5, 0), 6, 32,
+                "beef eaten at food 6: the client's food rises at the finish, the sprint starts at once", 3, 36);
+        ((Setup) main.versionSetup).live.healthDelay = 4;
+        out.add(main);
+        Scenario off = useCase("use_beef_hungry_sprint_offhand", null, 6, 32,
+                "the same from the off hand", 3, 36);
+        ((Setup) off.versionSetup).setup.add(slot(45, stack(364, 5, 0)));
+        ((Setup) off.versionSetup).live.healthDelay = 4;
+        out.add(off);
         return out;
     }
 }

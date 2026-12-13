@@ -413,6 +413,11 @@ impl Sim for Sim18 {
         self.player.food_level = food;
     }
 
+    fn eat(&mut self, points: i32) {
+        // FoodStats.addStats: min(food + points, 20)
+        self.player.food_level = (self.player.food_level + points).min(20);
+    }
+
     fn velocity(&mut self, v: Vec3, add: bool) {
         if let Some(r) = &mut self.rec {
             if add {

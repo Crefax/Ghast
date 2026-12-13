@@ -398,15 +398,30 @@ fn hit_durability(c: &mut Core, target: i32) {
     }
 }
 
-/// Our finished use of a food (entity status 9): the client eats it itself
-/// (`HungerManager.eat` in the item's finish), before the server's health update.
+/// Our finished use of a food (entity status 9): the client eats it itself, from either hand
+/// (`HungerManager.add` in the item's finish, 1.8 – 1.16.5; 26.x `FoodData.eat` from the
+/// stack's `food` component while the hand still holds the used item), before the server's
+/// health update: the client's food and the sim's (a held sprint key starts the sprint in
+/// that tick) rise at once.
 #[cold]
 #[inline(never)]
-pub(super) fn finish_food(c: &mut Core) {
-    if let Some((false, item)) = c.hands.use_item()
-        && let Some(p) = crate::sim::food_points(c.opts.caps.data, item)
-    {
-        c.health.food = (c.health.food + i32::from(p)).min(20);
+pub(super) fn finish_food(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
+    let Some((off_hand, item)) = c.hands.use_item() else {
+        return;
+    };
+    let points = match crate::sim::food_points(c.opts.caps.data, item) {
+        Some(p) => Some(i32::from(p)),
+        None => if off_hand {
+            c.inv.offhand()
+        } else {
+            c.inv.held()
+        }
+        .filter(|s| u16::try_from(s.id()) == Ok(item))
+        .and_then(|s| sim.food_nutrition(s)),
+    };
+    if let Some(p) = points {
+        c.health.food = (c.health.food + p).clamp(0, 20);
+        sim.eat(p);
     }
 }
 

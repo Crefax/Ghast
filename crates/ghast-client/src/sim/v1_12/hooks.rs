@@ -390,6 +390,11 @@ impl Sim for Sim12 {
         self.player.food_level = food;
     }
 
+    fn eat(&mut self, points: i32) {
+        // HungerManager.add: min(food + points, 20)
+        self.player.food_level = (self.player.food_level + points).min(20);
+    }
+
     fn entity_event(&mut self, entity_id: i32, status: i8) {
         // FishingBobberEntity.handleStatus(31): a bobber on our player pulls it.
         if status == 31 {
