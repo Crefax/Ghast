@@ -2027,7 +2027,14 @@ impl Follower {
             return self.status;
         }
         self.leg_hurt |= ctx.hurt();
-        if fall > self.pf.config().max_fall + FALL_MARGIN || self.in_hazard(ctx, &obs) {
+        // The fall allowed: the planned drop of the move under way (a dive into deep water
+        // may be far deeper than `max_fall`), at least `max_fall`; an unplanned fall is caught.
+        let planned = self.ctrl.as_ref().map_or(0.0, |c| {
+            let (s, r) = (&c.path().steps, c.reached());
+            s.get(r + 1).map_or(0.0, |n| s[r].feet_y - n.feet_y)
+        });
+        let max_fall = self.pf.config().max_fall.max(planned);
+        if fall > max_fall + FALL_MARGIN || self.in_hazard(ctx, &obs) {
             // Off the plan into danger: stop pushing on, avoid the move, plan again.
             let m = self.ctrl.as_ref().and_then(Controller::current_move);
             log::debug!("pathfinder: hazard on move {m:?} (fell {fall:.2}), replanning");
@@ -5746,5 +5753,136 @@ mod tests_trigger_sweep {
             check(Version::V26_4, course, &plates, r);
         }
         assert!(failed.is_empty(), "{failed:#?}");
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod tests_review {
+    //! Follower cases from a review: planned dives into deep water, escapes that plan over
+    //! several ticks, block changes ahead of dig / gate moves, an idle follower's memory.
+
+    use super::tests::SimIo;
+    use super::{FollowConfig, FollowStatus, Follower};
+    use crate::physics::{P18, P264, Physics};
+    use crate::plan::{Config, Pathfinder};
+    use crate::world::BlockSource;
+    use crate::{Goal, Version};
+
+    #[derive(Clone, Copy)]
+    struct Ids {
+        stone: u16,
+        water: u16,
+    }
+
+    const IDS_1_8: Ids = Ids {
+        stone: 1 << 4,
+        water: 9 << 4,
+    };
+
+    fn ids_26_4() -> Ids {
+        let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
+        Ids {
+            stone: id("stone"),
+            water: id("water"),
+        }
+    }
+
+    /// A `fill_raw` of a world.
+    type Fill<'a> = &'a mut dyn FnMut([i32; 3], [i32; 3], u16);
+
+    /// Runs `f` on a 1.8.9 and a 26.4 world (chunks -2..=2), each filled by `build`.
+    fn both(
+        build: impl Fn(Ids, Fill<'_>),
+        mut f18: impl FnMut(&ghast_physics::v1_8::MemoryWorld, Version),
+        mut f26: impl FnMut(&ghast_physics::modern::MemoryWorld264, Version),
+    ) {
+        let mut w = super::tests::flat(2);
+        build(IDS_1_8, &mut |a, b, r| w.fill_raw(a, b, r));
+        f18(&w, Version::V1_8);
+        let mut m = ghast_physics::modern::memory_world_26_4();
+        m.load_chunks(-2, -2, 2, 2);
+        build(ids_26_4(), &mut |a, b, r| m.fill_raw(a, b, r));
+        f26(&m, Version::V26_4);
+    }
+
+    /// Steps the follower to the end (at most `max` ticks); the status, the ticks and whether
+    /// the player ever touched lava or a hazard block.
+    fn run<P: Physics, W: BlockSource>(
+        io: &mut SimIo<'_, P, W>,
+        f: &mut Follower,
+        version: Version,
+        max: u32,
+    ) -> (FollowStatus, u32) {
+        let mut status = FollowStatus::Moving;
+        let mut ticks = 0;
+        while ticks < max {
+            status = f.step(io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            ticks += 1;
+        }
+        let _ = version;
+        (status, ticks)
+    }
+
+    /// A stone floor (y 60-63), a 1x1 tower at the origin up to y 69 (feet 70), a 2-deep pool
+    /// (water y 62-63) of `size` x `size` blocks east of it. The only way down is the 7-block
+    /// dive into the pool: a planned fall deeper than `max_fall`, which the fall guard must
+    /// let the player finish with the keys held (steering into the pool).
+    fn dive(size: i32) -> impl Fn(Ids, Fill<'_>) {
+        move |ids, fill| {
+            fill([-32, 60, -32], [31, 63, 31], ids.stone);
+            fill([0, 64, 0], [0, 69, 0], ids.stone);
+            fill([1, 62, 0], [size, 63, size - 1], ids.water);
+        }
+    }
+
+    fn dive_run<P: Physics, W: BlockSource>(w: &W, version: Version, size: i32) {
+        let name = format!("{version:?} pool {size}");
+        let goal = Goal::Block([8, 64, 0]);
+        let feet = [0.5, 70.0, 0.5];
+        let from = Pathfinder::start_block_in(version, w, feet);
+        let path = Pathfinder::new(Config::default())
+            .plan(version, w, from, &goal)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        eprintln!(
+            "{name}: {:?}",
+            path.steps
+                .iter()
+                .map(|s| (s.pos, s.kind))
+                .collect::<Vec<_>>()
+        );
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal);
+        let mut io = SimIo::<P, W>::new(w, feet);
+        let (status, ticks) = run(&mut io, &mut f, version, 1500);
+        eprintln!(
+            "{name}: {status:?} in {ticks} ticks {:?} hurts {}",
+            f.stats(),
+            io.hurts
+        );
+        assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
+        assert_eq!(f.stats().hazards, 0, "{name}: {:?}", f.stats());
+        assert_eq!(f.stats().replans, 0, "{name}: {:?}", f.stats());
+        assert_eq!(io.hurts, 0, "{name}");
+    }
+
+    #[test]
+    fn planned_dive_into_deep_water() {
+        for size in [2, 3] {
+            both(
+                dive(size),
+                |w, v| dive_run::<P18, _>(w, v, size),
+                |w, v| dive_run::<P264, _>(w, v, size),
+            );
+        }
     }
 }
