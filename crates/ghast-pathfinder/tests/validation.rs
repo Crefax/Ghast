@@ -1349,3 +1349,79 @@ fn cacti_beside_the_path_are_not_touched() {
     }
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
+
+/// Jump-ups and half steps that went wrong from a run (replicas of spots on rich terrains,
+/// and the terrains themselves):
+/// - up onto a fence post from a run over a half step, a deep hole right behind the post and
+///   the path turning on it: jumped only the way the physics lands it on the post (a jump at
+///   running speed flies over a post, which has no face to stop at);
+/// - through a two-high column of water standing on the floor and up a half step at its far
+///   edge: not sprinted (from 1.13 a sprinting player whose head is under water swims, and a
+///   swimmer does not step up);
+/// - jump-ups after a turn, onto a block whose way on is a narrow fence top, before a gap
+///   jump, and a diagonal step up beside a block as high as the step after it.
+#[test]
+fn jump_ups_and_half_steps_from_a_run() {
+    use common::{B as CB, World as CWorld};
+    let mut fails = Vec::new();
+    for v in VERSIONS {
+        let mut cases = Vec::new();
+        // The post: along x = 0 over a slab onto the post at z = 3, then east along a ledge
+        // walled off on its other sides.
+        let mut w = CWorld::flat(v, 2);
+        w.set([0, 64, 2], CB::Slab);
+        w.set([0, 64, 3], CB::Fence);
+        w.fill([0, 57, 4], [0, 63, 4], CB::Air);
+        w.fill([1, 64, 3], [3, 64, 3], CB::Stone);
+        w.fill([1, 64, 2], [4, 66, 2], CB::Stone);
+        w.fill([1, 64, 4], [4, 66, 4], CB::Stone);
+        w.fill([4, 64, 3], [4, 66, 3], CB::Stone);
+        cases.push(("post", w, [0, 64, -5], [3, 65, 3]));
+        // The water: a walled lane along z = 0.
+        let mut w = CWorld::flat(v, 2);
+        w.fill([-8, 64, -1], [12, 66, -1], CB::Stone);
+        w.fill([-8, 64, 1], [12, 66, 1], CB::Stone);
+        w.fill([3, 64, 0], [3, 65, 0], CB::Water);
+        w.fill([4, 64, 0], [5, 64, 0], CB::Slab);
+        cases.push(("water", w, [-5, 64, 0], [9, 64, 0]));
+        for (name, i) in [
+            ("rich", 61),
+            ("rich", 320),
+            ("rich", 331),
+            ("rich", 612),
+            ("rich", 1012),
+            ("rich", 1147),
+            ("rich", 1293),
+            ("rolling", 154),
+            ("rolling", 572),
+        ] {
+            let seed = courses::seed_of(i);
+            let t = if name == "rich" {
+                courses::rich(v, seed)
+            } else {
+                courses::rolling(v, seed)
+            };
+            cases.push((name, t.world, t.from, t.to));
+        }
+        for (k, (name, world, from, to)) in cases.into_iter().enumerate() {
+            let t = courses::Terrain { world, from, to };
+            let r = courses::run(&t, Config::default(), None);
+            let (Some(path), Some(rep)) = (r.path, r.report) else {
+                fails.push(format!("{v:?} {name} (case {k}): no plan"));
+                continue;
+            };
+            if rep.outcome != SimOutcome::Arrived || rep.max_fall > 3.0 + 1e-3 {
+                fails.push(format!(
+                    "{v:?} {name} (case {k}): {:?} at step {} of {}, fall {:.2}, end {:?}\n  {:?}",
+                    rep.outcome,
+                    rep.reached,
+                    path.steps.len() - 1,
+                    rep.max_fall,
+                    rep.end,
+                    common::kinds(&path)
+                ));
+            }
+        }
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}
