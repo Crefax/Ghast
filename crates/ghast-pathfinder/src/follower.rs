@@ -1,6 +1,6 @@
 //! Following a path from a `ghast_client::Behavior`: plan, follow, replan.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::time::{Duration, Instant};
 
 use ghast_client::{BlockPos, Buttons, Controls, Face, TickContext};
@@ -31,6 +31,11 @@ pub(crate) trait Io {
     fn observation(&self) -> Observation;
     /// The server moved the player this tick (teleport, respawn).
     fn moved_by_server(&self) -> bool;
+    /// The player respawned or changed dimension this tick (a server move that is no
+    /// correction of the follower's movement).
+    fn respawned(&self) -> bool {
+        false
+    }
     /// Dead.
     fn is_dead(&self) -> bool;
     /// Aim target.
@@ -138,6 +143,10 @@ impl Io for TickContext<'_> {
         !self.events().teleports.is_empty() || self.events().respawned
     }
 
+    fn respawned(&self) -> bool {
+        self.events().respawned
+    }
+
     fn is_dead(&self) -> bool {
         TickContext::is_dead(self)
     }
@@ -219,7 +228,9 @@ pub struct FollowConfig {
     /// The controller's options.
     pub controller: ControllerConfig,
     /// Replans after a stuck / off-path move or a blocked partial path before giving up.
-    /// Default 8. Teleports replan without counting.
+    /// Default 8. A teleport replans without counting, unless the server sets the player back
+    /// on the same move a second time (the move is then avoided and the replan counts; see
+    /// [`FollowStats::setbacks`]).
     pub max_replans: u32,
     /// Simulate each plan in `ghast-physics` before moving and plan around moves the
     /// simulation fails (see [`Pathfinder::plan_verified`]). Default on.
@@ -350,6 +361,10 @@ pub struct FollowStats {
     pub planning_ticks: u32,
     /// Steps of the paths followed (each path's start included).
     pub steps: u32,
+    /// Server moves (teleports, anticheat setbacks; respawns not counted) while following.
+    /// A move the server sets the player back on twice is avoided from then on and counts as
+    /// a replan, so a setback loop ends in [`FollowError::GaveUp`].
+    pub setbacks: u32,
 }
 
 /// What the [`Follower`] is doing.
@@ -435,6 +450,11 @@ pub struct Follower {
     world_replans: u32,
     /// Work for the current goal.
     stats: FollowStats,
+    /// Server moves per move (`from`, `to`) for the current goal.
+    setbacks: HashMap<([i32; 3], [i32; 3]), u32>,
+    /// Server moves while no move was followed (planning, standing), since the last one that
+    /// counted as a replan.
+    loose_setbacks: u32,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -487,6 +507,12 @@ const MAX_WORLD_REPLANS: u32 = 32;
 /// predictions before it reports [`FollowStatus::Arrived`] (two seconds: a lost answer or a
 /// client that never ends its predictions does not hold the follower forever).
 const MAX_CONFIRM_TICKS: u32 = 40;
+/// Server moves on one move before the follower avoids the move (an anticheat that sets the
+/// player back on it every time would otherwise make it replan the same path forever).
+const MAX_SETBACKS: u32 = 2;
+/// Server moves while no move is followed (planning, or standing at a path's start) that count
+/// as one replan.
+const MAX_LOOSE_SETBACKS: u32 = 4;
 /// [`Follower::watch`] entry of an unloaded block.
 const NO_BLOCK: u16 = u16::MAX;
 
@@ -551,6 +577,8 @@ impl Follower {
             watch: Vec::new(),
             world_replans: 0,
             stats: FollowStats::default(),
+            setbacks: HashMap::new(),
+            loose_setbacks: 0,
         }
     }
 
@@ -568,6 +596,8 @@ impl Follower {
         self.worked = false;
         self.confirm_wait = 0;
         self.stats = FollowStats::default();
+        self.setbacks.clear();
+        self.loose_setbacks = 0;
     }
 
     /// Plans, replans, nodes expanded, planning ticks and path steps for the current (or
@@ -867,6 +897,34 @@ impl Follower {
         broken
     }
 
+    /// Records a server move (a teleport or an anticheat setback) during the current move:
+    /// the second one on the same move bans it. `true` when it counts as a replan (a move
+    /// banned, or [`MAX_LOOSE_SETBACKS`] server moves while no move was followed).
+    fn count_setback(&mut self) -> bool {
+        self.stats.setbacks += 1;
+        match self.ctrl.as_ref().and_then(Controller::current_move) {
+            Some(m) => {
+                let n = self.setbacks.entry(m).or_insert(0);
+                *n += 1;
+                if *n >= MAX_SETBACKS {
+                    log::debug!("pathfinder: set back {n} times on move {m:?}, avoiding it");
+                    self.setbacks.remove(&m);
+                    self.banned.insert(m);
+                    return true;
+                }
+                false
+            }
+            None => {
+                self.loose_setbacks += 1;
+                if self.loose_setbacks >= MAX_LOOSE_SETBACKS {
+                    self.loose_setbacks = 0;
+                    return true;
+                }
+                false
+            }
+        }
+    }
+
     fn ready(&mut self, path: Path, exhausted: bool) -> Controller {
         // An exhausted search knows every block reachable through the loaded terrain: if the
         // goal lies in loaded terrain too, its partial path is as close as one gets.
@@ -903,8 +961,15 @@ impl Follower {
             return self.status;
         }
         if ctx.moved_by_server() {
+            let counted = !ctx.respawned() && self.count_setback();
             self.ctrl = None;
             self.planning = None;
+            if counted {
+                self.replans += 1;
+                if self.replans > self.cfg.max_replans {
+                    return self.fail(ctx, FollowError::GaveUp);
+                }
+            }
         }
         if ctx.is_dead() {
             self.release(ctx);
@@ -1157,6 +1222,11 @@ pub(crate) mod tests {
         /// client's placed-block prediction would not apply; vanilla refuses them).
         pub(crate) overlapping: u32,
         pub(crate) clicks: u32,
+        /// An anticheat that sets the player back to where it was whenever it makes this move
+        /// (`from`, `to` feet blocks).
+        pub(crate) setback_on: Option<([i32; 3], [i32; 3])>,
+        /// Setbacks sent.
+        pub(crate) setbacks: u32,
     }
 
     impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
@@ -1188,6 +1258,8 @@ pub(crate) mod tests {
                 places: 0,
                 overlapping: 0,
                 clicks: 0,
+                setback_on: None,
+                setbacks: 0,
             }
         }
 
@@ -1262,6 +1334,16 @@ pub(crate) mod tests {
             let look = self.turner.step(o.yaw, o.pitch, self.aim);
             let view = SourceView::<P, Overlay<'w, W>>::new(&self.world);
             P::tick(&mut self.state, self.keys, look.0, look.1, &view);
+            if let Some(m) = self.setback_on
+                && self.teleport_due.is_none()
+                && (
+                    crate::Pathfinder::start_block(o.pos),
+                    crate::Pathfinder::start_block(self.feet()),
+                ) == m
+            {
+                self.setbacks += 1;
+                self.teleport_due = Some((1, o.pos));
+            }
         }
 
         pub(crate) fn feet(&self) -> [f64; 3] {
@@ -1462,6 +1544,16 @@ pub(crate) mod tests {
         max: u32,
     ) -> Drive {
         let mut io = SimIo::<P, W>::new(world, feet);
+        drive_io(&mut io, &mut follower, goal, max)
+    }
+
+    /// [`drive`] with a prepared simulated client.
+    pub(crate) fn drive_io<P: Physics, W: BlockSource>(
+        io: &mut SimIo<'_, P, W>,
+        follower: &mut Follower,
+        goal: Goal,
+        max: u32,
+    ) -> Drive {
         follower.goto(goal);
         let mut d = Drive {
             status: FollowStatus::Moving,
@@ -1469,11 +1561,11 @@ pub(crate) mod tests {
             planning_ticks: 0,
             worst_tick: Duration::ZERO,
             plans: 0,
-            end: feet,
+            end: io.feet(),
         };
         while d.ticks < max {
             let t0 = Instant::now();
-            d.status = follower.step(&mut io);
+            d.status = follower.step(io);
             // The first tick of a process also measures the move costs once.
             if d.ticks > 0 {
                 d.worst_tick = d.worst_tick.max(t0.elapsed());
@@ -2696,5 +2788,62 @@ mod tests_26_3 {
                 io.feet()
             );
         }
+    }
+}
+
+/// The follower's safety rules, driven in the physics like [`tests`]: setbacks, hazards,
+/// pushes, mid-air replans, unreachable goals.
+#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+mod tests_safety {
+    use super::tests::{SimIo, drive_io, flat};
+    use super::{FollowConfig, FollowError, FollowStatus, Follower};
+    use crate::Goal;
+    use crate::physics::P18;
+    use crate::plan::{Config, Pathfinder, PlanError};
+
+    const STONE18: u16 = 1 << 4;
+
+    fn follower() -> Follower {
+        Follower::new(Pathfinder::new(Config::default()), FollowConfig::default())
+    }
+
+    /// An anticheat sets the player back on one move every time: the follower avoids the move
+    /// after the second setback instead of replanning the same path forever. In a 1-wide
+    /// corridor (no other way) it ends with no path; in the open it goes round.
+    #[test]
+    fn setback_loops_end() {
+        let m = ([9, 64, 0], [10, 64, 0]);
+        let mut w = flat(2);
+        w.fill_raw([-2, 64, -1], [24, 65, 1], STONE18);
+        w.fill_raw([0, 64, 0], [22, 65, 0], 0);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        io.setback_on = Some(m);
+        let mut f = follower();
+        let d = drive_io(&mut io, &mut f, Goal::Block([20, 64, 0]), 4000);
+        eprintln!("corridor: {d:?}, {} setbacks, {:?}", io.setbacks, f.stats());
+        assert_eq!(
+            d.status,
+            FollowStatus::Failed(FollowError::Plan(PlanError::NoPath)),
+            "{d:?}"
+        );
+        // Momentum after a setback at the cell's edge may carry the standing player over once
+        // more; those count as loose setbacks.
+        assert!(io.setbacks <= 4 && d.ticks < 400, "{d:?}");
+        assert_eq!(f.stats().setbacks, io.setbacks);
+
+        let w = flat(2);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        io.setback_on = Some(m);
+        let mut f = follower();
+        let d = drive_io(&mut io, &mut f, Goal::Block([20, 64, 0]), 4000);
+        eprintln!("open: {d:?}, {} setbacks, {:?}", io.setbacks, f.stats());
+        // The simulated anticheat judges block crossings, so a diagonal that cuts through the
+        // same crossing is set back too: each such move is avoided after two setbacks.
+        assert_eq!(d.status, FollowStatus::Arrived, "{d:?}");
+        assert!(
+            f.stats().replans <= f.stats().setbacks / 2,
+            "{:?}",
+            f.stats()
+        );
     }
 }
