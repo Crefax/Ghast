@@ -60,7 +60,20 @@ slippery):
   berry bushes, fire and bubble columns are never entered; magma, campfires, pointed dripstone,
   lava cauldrons, big dripleaves and sculk sensors / shriekers are never stood on; mud (14/16),
   copper grates, moss and the like are ordinary floors; bamboo, pointed dripstone, shulker boxes
-  and moving pistons are irregular obstacles.
+  and moving pistons are irregular obstacles. Tripwire and pressure plates are passable at a
+  cost (they may fire a trap or run a farm: a way round a few blocks longer wins); a step
+  down of more than half a block onto farmland or turtle eggs (it may trample them) is not
+  planned.
+- **Starting in a hazard.** A player inside lava, fire, a cobweb, a berry bush, a portal block
+  or a bubble column (arrived through a portal, knocked into lava) plans its way out first:
+  the hazard cells within 3 blocks are passable (lava like water, each node 20 ticks dearer)
+  until the first node out of every hazard, and the follower does not stop the leg for the
+  hazard it started in. Lava holds a player to about 0.02 blocks a tick, so two blocks of it
+  still take seconds.
+- **Ends.** `Goal::Near`, `Xz` and `Y` end standing on a floor when one satisfies the goal
+  for at most 50 ticks more than the first swimming or climbing node that does (released in
+  the water or on a ladder, the player sinks or slides off); otherwise on that node (the last
+  step's `node` says which). `Goal::Block` ends exactly where asked.
 
 ## Moves
 
@@ -204,7 +217,8 @@ end, while the player walks its last moves, so it does not stop there).
 ## Changes on the way
 
 Each tick on the ground the follower re-reads the floor, feet and head blocks of the next 12
-steps (three block lookups per step). When one changed since the plan (a wall filled into the
+steps (three block lookups per step, more for diagonals, drops and gap jumps: a diagonal gap
+jump watches the cells its measured modes sweep). When one changed since the plan (a wall filled into the
 way, a gate shut, a floor dug away), it asks the planner whether the moves into and out of that
 step still hold, and if not plans again before running into the change: from the end of the
 move under way, which the player finishes meanwhile (from where it stands if that move broke). Moves that change blocks themselves (digs, places, doors) are left to the controller;
@@ -241,7 +255,9 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
   ticks, standing ticks, joins, steps); plans (verified by default), follows, replans after
   teleports, stuck / off-path moves (that move is avoided from then on), block changes on the
   path ahead and at the end of partial paths; `retarget(goal)` changes the goal without
-  stopping the walk (a moving goal). Planning and verification are spread over ticks within
+  stopping the walk (a moving goal). A death, a respawn or a dimension change ends the goal
+  with `FollowError::Interrupted` (its coordinates were meant for the old place). Planning and
+  verification are spread over ticks within
   `FollowConfig::budget` (default 2000 nodes and 5 ms per tick, the controller's own time
   included) and `verify_ticks` (400 simulated ticks). It acts only through the `TickContext`:
   aim in whole mouse counts, keys, the left button for digs, `place` for places, so the tick

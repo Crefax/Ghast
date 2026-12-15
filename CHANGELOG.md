@@ -27,6 +27,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-pathfinder: diagonal gap jumps (`Config::with_diagonal_jumps`, off by default),
   landing one or two blocks to the side of the axis, measured in the physics on both sides
   and checked in all eight orientations.
+- ghast-pathfinder: `FollowError::Interrupted`: a death, a respawn or a dimension change ends
+  the follower's goal (it used to wait while dead and then walk on to the same coordinates,
+  in another dimension too).
 
 ### Fixed
 
@@ -59,6 +62,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   (box rebuilt from the position); settling for a gap jump no longer taps back and forth for
   ever on 1.8.9 / 1.12.2; a hungry player (food 6 or less) takes a walking gap-jump mode, and
   the simulation uses the player's food instead of 20.
+- ghast-pathfinder: a player inside lava, fire, a cobweb, a berry bush, a portal block or a
+  bubble column plans its way out (the start was `StartBlocked`), and the follower no longer
+  stops that leg for the hazard it started in. `Goal::Near`, `Xz` and `Y` end standing on a
+  floor when one is a few nodes past the first swimming or climbing node that reaches them.
+  Tripwire is no hazard any more and pressure plates are no longer ignored: both are passable
+  at a cost and never placed into; no step down of more than half a block onto farmland. 26.x:
+  gap jumps are switched off under speed / slowness effects (the attribute's value, not its
+  base). The watch of a diagonal gap jump covers the cells it sweeps.
 
 ### Changed
 
