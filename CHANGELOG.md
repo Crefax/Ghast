@@ -28,6 +28,21 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   touches) count as loaded.
 - ghast-pathfinder: a large search no longer has multi-millisecond steps when it grows or ends,
   so the follower's planning ticks stay within its time budget.
+- ghast-pathfinder controller: a step up under a low ceiling (into a 2-high space, or with a
+  block 3 over the take-off floor) lands on the step's edge instead of jumping in place until
+  Stuck; a swim step from land walks into the water instead of jumping over a small pool; on
+  1.8.9 – 1.16.5 the look-ahead no longer walks through a wall the player is pressed against
+  (box rebuilt from the position); settling for a gap jump no longer taps back and forth for
+  ever on 1.8.9 / 1.12.2; a hungry player (food 6 or less) takes a walking gap-jump mode, and
+  the simulation uses the player's food instead of 20.
+
+### Changed
+
+- ghast-pathfinder controller, faster paths: corners are turned strafing (no stop for the
+  turn), drops are walked off without stopping at the take-off centre (about 11 instead of 26
+  ticks per 1-block drop), gap jumps start from the run-up when the physics lands them, the aim
+  looks past mixed walk / diagonal headings, half drops land toward the next step; the walk's
+  safety look-ahead checks one candidate instead of four in the common case.
 
 ## 0.6.3 — 2026-12-13
 
