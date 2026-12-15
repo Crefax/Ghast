@@ -16,6 +16,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 13.0,
         fall: 0.233632,
@@ -40,6 +41,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 0,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 16.0,
         fall: 1.1451067,
@@ -66,6 +68,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 18.0,
         fall: 2.1095524,
@@ -96,6 +99,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.1095524,
@@ -125,6 +129,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.1095524,
@@ -152,6 +157,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 19.0,
         fall: 2.6945615,
@@ -185,6 +191,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.6945615,
@@ -217,6 +224,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.6945615,
@@ -246,6 +254,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.233632,
@@ -273,6 +282,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 0,
+        run: 0,
         mode: Mode::Walk,
         cost: 21.0,
         fall: 1.1451067,
@@ -303,6 +313,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.1095524,
@@ -337,6 +348,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.1095524,
@@ -369,6 +381,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.6945615,
@@ -405,6 +418,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.6945615,
@@ -440,6 +454,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.233632,
@@ -471,6 +486,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 0,
+        run: 0,
         mode: Mode::Sprint,
         cost: 20.0,
         fall: 1.1451067,
@@ -505,6 +521,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 22.0,
         fall: 2.1095524,
@@ -542,6 +559,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.6945615,
@@ -581,6 +599,7 @@ pub(super) static V1_8: &[Spec] = &[
     Spec {
         gap: 4,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.6945615,
@@ -627,6 +646,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 13.0,
         fall: 0.22777925,
@@ -651,6 +671,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 0,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 16.0,
         fall: 1.1309065,
@@ -677,6 +698,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 18.0,
         fall: 2.090062,
@@ -707,6 +729,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -736,6 +759,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -763,6 +787,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 19.0,
         fall: 2.6725047,
@@ -796,6 +821,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.6725047,
@@ -828,6 +854,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.6725047,
@@ -857,6 +884,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777925,
@@ -884,6 +912,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 0,
+        run: 0,
         mode: Mode::Walk,
         cost: 21.0,
         fall: 1.1309065,
@@ -914,6 +943,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -948,6 +978,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -980,6 +1011,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.6725047,
@@ -1016,6 +1048,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.6725047,
@@ -1051,6 +1084,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777925,
@@ -1082,6 +1116,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 0,
+        run: 0,
         mode: Mode::Sprint,
         cost: 20.0,
         fall: 1.1309065,
@@ -1116,6 +1151,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 22.0,
         fall: 2.090062,
@@ -1153,6 +1189,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.6725047,
@@ -1192,6 +1229,7 @@ pub(super) static V1_12: &[Spec] = &[
     Spec {
         gap: 4,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.6725047,
@@ -1238,6 +1276,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 13.0,
         fall: 0.22777925,
@@ -1262,6 +1301,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 0,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 16.0,
         fall: 1.1309065,
@@ -1288,6 +1328,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 18.0,
         fall: 2.090062,
@@ -1318,6 +1359,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -1347,6 +1389,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -1374,6 +1417,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 19.0,
         fall: 2.6725047,
@@ -1407,6 +1451,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.6725047,
@@ -1439,6 +1484,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.6725047,
@@ -1468,6 +1514,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777925,
@@ -1495,6 +1542,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 0,
+        run: 0,
         mode: Mode::Walk,
         cost: 21.0,
         fall: 1.1309065,
@@ -1525,6 +1573,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -1559,6 +1608,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -1591,6 +1641,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.6725047,
@@ -1627,6 +1678,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.6725047,
@@ -1662,6 +1714,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777925,
@@ -1693,6 +1746,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 0,
+        run: 0,
         mode: Mode::Sprint,
         cost: 20.0,
         fall: 1.1309065,
@@ -1727,6 +1781,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 22.0,
         fall: 2.090062,
@@ -1764,6 +1819,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.6725047,
@@ -1803,6 +1859,7 @@ pub(super) static V1_16_5: &[Spec] = &[
     Spec {
         gap: 4,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.6725047,
@@ -1849,6 +1906,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 13.0,
         fall: 0.22777924,
@@ -1873,6 +1931,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 0,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 16.0,
         fall: 1.1309065,
@@ -1899,6 +1958,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 18.0,
         fall: 2.090062,
@@ -1929,6 +1989,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -1958,6 +2019,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -1985,6 +2047,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 19.0,
         fall: 2.672505,
@@ -2018,6 +2081,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.672505,
@@ -2050,6 +2114,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.672505,
@@ -2079,6 +2144,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777924,
@@ -2106,6 +2172,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 0,
+        run: 0,
         mode: Mode::Walk,
         cost: 21.0,
         fall: 1.1309065,
@@ -2136,6 +2203,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -2170,6 +2238,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -2202,6 +2271,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.672505,
@@ -2238,6 +2308,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.672505,
@@ -2273,6 +2344,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777924,
@@ -2304,6 +2376,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 0,
+        run: 0,
         mode: Mode::Sprint,
         cost: 20.0,
         fall: 1.1309065,
@@ -2338,6 +2411,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 22.0,
         fall: 2.090062,
@@ -2375,6 +2449,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.672505,
@@ -2414,6 +2489,7 @@ pub(super) static V26_1: &[Spec] = &[
     Spec {
         gap: 4,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.672505,
@@ -2460,6 +2536,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 13.0,
         fall: 0.22777924,
@@ -2484,6 +2561,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 0,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 16.0,
         fall: 1.1309065,
@@ -2510,6 +2588,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 18.0,
         fall: 2.090062,
@@ -2540,6 +2619,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -2569,6 +2649,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -2596,6 +2677,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 19.0,
         fall: 2.672505,
@@ -2629,6 +2711,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.672505,
@@ -2661,6 +2744,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.672505,
@@ -2690,6 +2774,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777924,
@@ -2717,6 +2802,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 0,
+        run: 0,
         mode: Mode::Walk,
         cost: 21.0,
         fall: 1.1309065,
@@ -2747,6 +2833,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -2781,6 +2868,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -2813,6 +2901,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.672505,
@@ -2849,6 +2938,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.672505,
@@ -2884,6 +2974,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777924,
@@ -2915,6 +3006,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 0,
+        run: 0,
         mode: Mode::Sprint,
         cost: 20.0,
         fall: 1.1309065,
@@ -2949,6 +3041,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 22.0,
         fall: 2.090062,
@@ -2986,6 +3079,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.672505,
@@ -3025,6 +3119,7 @@ pub(super) static V26_2: &[Spec] = &[
     Spec {
         gap: 4,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.672505,
@@ -3071,6 +3166,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 13.0,
         fall: 0.22777924,
@@ -3095,6 +3191,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 0,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 16.0,
         fall: 1.1309065,
@@ -3121,6 +3218,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 18.0,
         fall: 2.090062,
@@ -3151,6 +3249,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -3180,6 +3279,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -3207,6 +3307,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 19.0,
         fall: 2.672505,
@@ -3240,6 +3341,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.672505,
@@ -3272,6 +3374,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.672505,
@@ -3301,6 +3404,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777924,
@@ -3328,6 +3432,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 0,
+        run: 0,
         mode: Mode::Walk,
         cost: 21.0,
         fall: 1.1309065,
@@ -3358,6 +3463,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -3392,6 +3498,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -3424,6 +3531,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.672505,
@@ -3460,6 +3568,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.672505,
@@ -3495,6 +3604,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777924,
@@ -3526,6 +3636,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 0,
+        run: 0,
         mode: Mode::Sprint,
         cost: 20.0,
         fall: 1.1309065,
@@ -3560,6 +3671,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 22.0,
         fall: 2.090062,
@@ -3597,6 +3709,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.672505,
@@ -3636,6 +3749,7 @@ pub(super) static V26_3: &[Spec] = &[
     Spec {
         gap: 4,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.672505,
@@ -3682,6 +3796,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 13.0,
         fall: 0.22777925,
@@ -3706,6 +3821,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 1,
         dy: 0,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 16.0,
         fall: 1.1309065,
@@ -3732,6 +3848,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 18.0,
         fall: 2.090062,
@@ -3762,6 +3879,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -3791,6 +3909,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -3818,6 +3937,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpWalk,
         cost: 19.0,
         fall: 2.672505,
@@ -3851,6 +3971,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.672505,
@@ -3883,6 +4004,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 1,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.672505,
@@ -3912,6 +4034,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777925,
@@ -3939,6 +4062,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 2,
         dy: 0,
+        run: 0,
         mode: Mode::Walk,
         cost: 21.0,
         fall: 1.1309065,
@@ -3969,6 +4093,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 18.0,
         fall: 2.090062,
@@ -4003,6 +4128,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -1,
+        run: 0,
         mode: Mode::Walk,
         cost: 23.0,
         fall: 2.090062,
@@ -4035,6 +4161,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::JumpSprint,
         cost: 19.0,
         fall: 2.672505,
@@ -4071,6 +4198,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 2,
         dy: -2,
+        run: 0,
         mode: Mode::Walk,
         cost: 24.0,
         fall: 2.672505,
@@ -4106,6 +4234,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 17.0,
         fall: 0.22777925,
@@ -4137,6 +4266,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 3,
         dy: 0,
+        run: 0,
         mode: Mode::Sprint,
         cost: 20.0,
         fall: 1.1309065,
@@ -4171,6 +4301,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -1,
+        run: 0,
         mode: Mode::Sprint,
         cost: 22.0,
         fall: 2.090062,
@@ -4208,6 +4339,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 3,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.672505,
@@ -4247,6 +4379,7 @@ pub(super) static V26_4: &[Spec] = &[
     Spec {
         gap: 4,
         dy: -2,
+        run: 0,
         mode: Mode::Sprint,
         cost: 23.0,
         fall: 2.672505,

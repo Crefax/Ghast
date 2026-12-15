@@ -1368,6 +1368,10 @@ impl Controller {
             (t.pos[0] - f.pos[0]).signum(),
             (t.pos[2] - f.pos[2]).signum(),
         );
+        // A step that starts further back than `gap + 1` columns from the landing is a run-up
+        // jump: the take-off block lies `run` blocks ahead of the step's start block.
+        let span = (t.pos[0] - f.pos[0]).abs().max((t.pos[2] - f.pos[2]).abs());
+        let run = u8::try_from(span - i32::from(gap) - 1).unwrap_or(0);
         let leap = match self.leap {
             Some(l) => l,
             None => {
@@ -1375,7 +1379,7 @@ impl Controller {
                 let jumps = Jumps::of(self.path.version);
                 // Sprinting needs food above 6: a hungry player takes a walking mode, if any.
                 let sprint = self.cfg.sprint && obs.food > 6;
-                let spec = jump::select(&jumps, f.pos, dir, gap, dy, sprint, |q| {
+                let spec = jump::select(&jumps, f.pos, dir, gap, dy, run, sprint, |q| {
                     self.class(world, q)
                 });
                 match spec {
@@ -1423,7 +1427,7 @@ impl Controller {
                         .filter(|m| sprint || !m.sprint())
                         .chain(
                             jumps
-                                .get(gap, dy)
+                                .get(gap, dy, run)
                                 .filter(|s| s.mode != mode)
                                 .filter(|s| {
                                     jump::usable(s, f.pos, dir, sprint, |q| self.class(world, q))
@@ -1464,7 +1468,7 @@ impl Controller {
                         let sprint = self.cfg.sprint && obs.food > 6;
                         let walk_ok = self.forward_ago >= SPRINT_TAP_TICKS;
                         found = Jumps::of(self.path.version)
-                            .get(gap, dy)
+                            .get(gap, dy, run)
                             .filter(|s| s.mode != mode && (s.mode.sprint() || walk_ok))
                             .filter(|s| {
                                 jump::usable(s, f.pos, dir, sprint, |q| self.class(world, q))

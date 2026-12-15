@@ -59,6 +59,16 @@ pub(crate) const REST: f64 = 0.003;
     feature = "v26_2"
 ))]
 pub(crate) const MAX_GAP: u8 = 4;
+/// Longest run-up measured (blocks behind the take-off block).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2"
+))]
+pub(crate) const MAX_RUN: u8 = 3;
 /// Height changes measured (landing floor minus take-off floor).
 pub(crate) const DYS: [i8; 4] = [1, 0, -1, -2];
 
@@ -125,6 +135,10 @@ pub(crate) struct Cell {
 pub(crate) struct Spec {
     pub(crate) gap: u8,
     pub(crate) dy: i8,
+    /// Run-up: plain floor blocks straight behind the take-off block. The jump starts at rest
+    /// on the first of them (`run` blocks behind the take-off), and its cells are relative to
+    /// that start block; 0 = a standing jump from the take-off block.
+    pub(crate) run: u8,
     pub(crate) mode: Mode,
     /// Ticks from the start at rest to the landing, plus settling (planner cost).
     pub(crate) cost: f32,
@@ -164,16 +178,32 @@ impl Jumps {
         }
     }
 
-    /// The modes that land a jump over `gap` columns onto a block `dy` higher, cheapest first.
-    pub(crate) fn get(&self, gap: u8, dy: i8) -> impl Iterator<Item = &'static Spec> + use<> {
+    /// The modes that land a jump over `gap` columns onto a block `dy` higher after a run-up
+    /// of `run` blocks, cheapest first.
+    pub(crate) fn get(
+        &self,
+        gap: u8,
+        dy: i8,
+        run: u8,
+    ) -> impl Iterator<Item = &'static Spec> + use<> {
         self.specs
             .iter()
-            .filter(move |s| s.gap == gap && s.dy == dy)
+            .filter(move |s| s.gap == gap && s.dy == dy && s.run == run)
     }
 
     /// The widest gap with any jump.
     pub(crate) fn widest(&self) -> u8 {
         self.specs.iter().map(|s| s.gap).max().unwrap_or(0)
+    }
+
+    /// The longest run-up of any jump (0: standing jumps only).
+    pub(crate) fn longest_run(&self) -> u8 {
+        self.specs.iter().map(|s| s.run).max().unwrap_or(0)
+    }
+
+    /// Whether some jump over `gap` onto `dy` needs a run-up of exactly `run` blocks.
+    pub(crate) fn has_run(&self, gap: u8, dy: i8, run: u8) -> bool {
+        self.get(gap, dy, run).next().is_some()
     }
 }
 
@@ -213,25 +243,28 @@ pub(crate) fn at(p: [i32; 3], (dx, dz): (i32, i32), along: i8, side: i8, up: i8)
     ]
 }
 
-/// How to run a jump from take-off feet block `p` toward (`dx`, `dz`) over `gap` columns onto
-/// a block `dy` higher: the cheapest validated mode (sprinting ones only if `sprint`) whose
-/// cells are all free. `class` reads the world. The planner and the controller call this with
-/// the same world, so they agree on the mode.
+/// How to run a jump from start feet block `p` (the take-off block, or the first block of a
+/// run-up `run` blocks behind it) toward (`dx`, `dz`) over `gap` columns onto a block `dy`
+/// higher: the cheapest validated mode (sprinting ones only if `sprint`) whose cells are all
+/// free. `class` reads the world. The planner and the controller call this with the same
+/// world, so they agree on the mode.
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn select(
     jumps: &Jumps,
     p: [i32; 3],
     dir: (i32, i32),
     gap: u8,
     dy: i8,
+    run: u8,
     sprint: bool,
     mut class: impl FnMut([i32; 3]) -> Class,
 ) -> Option<&'static Spec> {
     jumps
-        .get(gap, dy)
+        .get(gap, dy, run)
         .find(|spec| usable(spec, p, dir, sprint, &mut class))
 }
 
-/// Whether `spec` may run from take-off feet block `p` toward `dir`: sprinting only if
+/// Whether `spec` may run from start feet block `p` toward `dir`: sprinting only if
 /// `sprint`, every cell free.
 pub(crate) fn usable(
     spec: &Spec,
@@ -506,6 +539,7 @@ pub(crate) mod measure {
     pub(crate) struct Measured {
         pub(crate) gap: u8,
         pub(crate) dy: i8,
+        pub(crate) run: u8,
         pub(crate) mode: Mode,
         pub(crate) cost: f32,
         pub(crate) fall: f32,
@@ -543,17 +577,22 @@ pub(crate) mod measure {
         v
     }
 
-    /// The canonical run toward +z (yaw 0) from feet block (0, 64, 0) onto (0, 64 + dy,
-    /// gap + 1), started at rest at offset (along, side) from the centre with a yaw error.
+    /// The canonical run toward +z (yaw 0) from feet block (0, 64, 0) over a run-up of `run`
+    /// floor blocks (z = 1 ..= run; the take-off block is z = run) onto (0, 64 + dy,
+    /// run + gap + 1), started at rest at offset (along, side) from the start block's centre
+    /// with a yaw error.
     pub(crate) fn canonical<P: Physics>(
         gap: u8,
         dy: i8,
+        run: u8,
         mode: Mode,
         (along, side, dyaw): (f64, f64, f32),
     ) -> Option<Landed> {
-        let land = [0, 64 + i32::from(dy), i32::from(gap) + 1];
+        let land = [0, 64 + i32::from(dy), i32::from(run) + i32::from(gap) + 1];
+        let mut blocks: Vec<[i32; 3]> = (0..=i32::from(run)).map(|z| [0, 63, z]).collect();
+        blocks.push([land[0], land[1] - 1, land[2]]);
         let world = Pillars {
-            blocks: vec![[0, 63, 0], [land[0], land[1] - 1, land[2]]],
+            blocks,
             stone: stone(P::VERSION),
         };
         let view = SourceView::<P, Pillars>::new(&world);
@@ -565,42 +604,66 @@ pub(crate) mod measure {
         attempt::<P, Pillars>(&view, s, mode, dyaw, land)
     }
 
+    /// The modes of one jump (gap, dy, run) that land from every start, cheapest first.
+    pub(crate) fn measure_one<P: Physics>(
+        starts: &[(f64, f64, f32)],
+        margin: f64,
+        gap: u8,
+        dy: i8,
+        run: u8,
+    ) -> Vec<Measured> {
+        let mut specs = Vec::new();
+        for mode in Mode::ALL {
+            // A run-up ends in a jump at the edge (jumping at once would not use it).
+            if run > 0 && mode.at_once() {
+                continue;
+            }
+            let mut traces = Vec::new();
+            let mut fall = 0.0f32;
+            let mut nominal = 0;
+            let ok = starts
+                .iter()
+                .all(|&st| match canonical::<P>(gap, dy, run, mode, st) {
+                    Some(r) => {
+                        fall = fall.max(r.fall);
+                        if st == (0.0, 0.0, 0.0) {
+                            nominal = r.ticks;
+                        }
+                        traces.push((r.trace, r.ticks));
+                        true
+                    }
+                    None => false,
+                });
+            if !ok {
+                continue;
+            }
+            specs.push(Measured {
+                gap,
+                dy,
+                run,
+                mode,
+                cost: nominal as f32 + 4.0,
+                fall,
+                cells: sweep(&traces, gap, dy, run, margin),
+            });
+        }
+        specs.sort_by(|a, b| a.cost.total_cmp(&b.cost).then(a.mode.cmp(&b.mode)));
+        specs
+    }
+
+    /// Every jump of the table: per (gap, dy) the standing modes, or, when none lands, the
+    /// modes of the shortest run-up (up to [`MAX_RUN`]) that lands.
     fn measure<P: Physics>(starts: &[(f64, f64, f32)], margin: f64) -> Vec<Measured> {
         let mut out = Vec::new();
         for gap in 1..=MAX_GAP {
             for dy in DYS {
-                let mut specs = Vec::new();
-                for mode in Mode::ALL {
-                    let mut traces = Vec::new();
-                    let mut fall = 0.0f32;
-                    let mut nominal = 0;
-                    let ok = starts
-                        .iter()
-                        .all(|&st| match canonical::<P>(gap, dy, mode, st) {
-                            Some(r) => {
-                                fall = fall.max(r.fall);
-                                if st == (0.0, 0.0, 0.0) {
-                                    nominal = r.ticks;
-                                }
-                                traces.push((r.trace, r.ticks));
-                                true
-                            }
-                            None => false,
-                        });
-                    if !ok {
-                        continue;
+                for run in 0..=MAX_RUN {
+                    let specs = measure_one::<P>(starts, margin, gap, dy, run);
+                    if !specs.is_empty() {
+                        out.extend(specs);
+                        break;
                     }
-                    specs.push(Measured {
-                        gap,
-                        dy,
-                        mode,
-                        cost: nominal as f32 + 4.0,
-                        fall,
-                        cells: sweep(&traces, gap, dy, margin),
-                    });
                 }
-                specs.sort_by(|a, b| a.cost.total_cmp(&b.cost).then(a.mode.cmp(&b.mode)));
-                out.extend(specs);
             }
         }
         out
@@ -631,9 +694,19 @@ pub(crate) mod measure {
     /// close enough under it to catch it before the landing block does (the canonical terrain
     /// has nothing there). The body is widened by `margin` along the axis and upward (and
     /// downward in the air); across the axis the grid's corners already bound it.
-    fn sweep(traces: &[(Vec<[f64; 3]>, u32)], gap: u8, dy: i8, margin: f64) -> Vec<Cell> {
+    fn sweep(
+        traces: &[(Vec<[f64; 3]>, u32)],
+        gap: u8,
+        dy: i8,
+        run: u8,
+        margin: f64,
+    ) -> Vec<Cell> {
         const E: f64 = 1e-6;
-        let floors = [(0, 0, -1), (i32::from(gap) + 1, 0, i32::from(dy) - 1)];
+        let land = i32::from(run) + i32::from(gap) + 1;
+        let floors: Vec<(i32, i32, i32)> = (0..=i32::from(run))
+            .map(|z| (z, 0, -1))
+            .chain([(land, 0, i32::from(dy) - 1)])
+            .collect();
         let mut cells: HashMap<(i32, i32, i32), (f32, f32)> = HashMap::new();
         let mut speed: Vec<(i32, i32, i32)> = Vec::new();
         let positions = traces.iter().flat_map(|(t, landing)| {
@@ -716,9 +789,9 @@ pub(crate) mod measure {
             for m in t {
                 let _ = write!(
                     s,
-                    "    Spec {{\n        gap: {},\n        dy: {},\n        mode: Mode::{:?},\n        \
-                     cost: {:?},\n        fall: {:?},\n        cells: &[\n",
-                    m.gap, m.dy, m.mode, m.cost, m.fall
+                    "    Spec {{\n        gap: {},\n        dy: {},\n        run: {},\n        \
+                     mode: Mode::{:?},\n        cost: {:?},\n        fall: {:?},\n        cells: &[\n",
+                    m.gap, m.dy, m.run, m.mode, m.cost, m.fall
                 );
                 for c in &m.cells {
                     let _ = if c.speed {
@@ -746,6 +819,7 @@ pub(crate) mod measure {
             .map(|s| Measured {
                 gap: s.gap,
                 dy: s.dy,
+                run: s.run,
                 mode: s.mode,
                 cost: s.cost,
                 fall: s.fall,
@@ -764,6 +838,8 @@ pub(crate) mod measure {
     feature = "v26_2"
 ))]
 mod tests {
+    use std::fmt::Write as _;
+
     use super::measure::*;
     use super::*;
     #[cfg(feature = "v26_3")]
@@ -855,15 +931,15 @@ mod tests {
                     (ALONG, LATERAL, YAW_ERR),
                 ] {
                     let r = match v {
-                        Version::V1_8 => canonical::<P18>(m.gap, m.dy, m.mode, st),
-                        Version::V1_12 => canonical::<P12>(m.gap, m.dy, m.mode, st),
-                        Version::V1_16_5 => canonical::<P16>(m.gap, m.dy, m.mode, st),
-                        Version::V26_1 => canonical::<P26>(m.gap, m.dy, m.mode, st),
-                        Version::V26_2 => canonical::<P262>(m.gap, m.dy, m.mode, st),
+                        Version::V1_8 => canonical::<P18>(m.gap, m.dy, m.run, m.mode, st),
+                        Version::V1_12 => canonical::<P12>(m.gap, m.dy, m.run, m.mode, st),
+                        Version::V1_16_5 => canonical::<P16>(m.gap, m.dy, m.run, m.mode, st),
+                        Version::V26_1 => canonical::<P26>(m.gap, m.dy, m.run, m.mode, st),
+                        Version::V26_2 => canonical::<P262>(m.gap, m.dy, m.run, m.mode, st),
                         #[cfg(feature = "v26_3")]
-                        Version::V26_3 => canonical::<P263>(m.gap, m.dy, m.mode, st),
+                        Version::V26_3 => canonical::<P263>(m.gap, m.dy, m.run, m.mode, st),
                         #[cfg(feature = "v26_4")]
-                        Version::V26_4 => canonical::<P264>(m.gap, m.dy, m.mode, st),
+                        Version::V26_4 => canonical::<P264>(m.gap, m.dy, m.run, m.mode, st),
                     };
                     let r = r.unwrap_or_else(|| panic!("{v:?} {m:?} from {st:?} does not land"));
                     if st == (0.0, 0.0, 0.0) {
@@ -891,13 +967,13 @@ mod tests {
                 (3, -1),
             ] {
                 assert!(
-                    j.get(gap, dy).next().is_some(),
+                    j.get(gap, dy, 0).next().is_some(),
                     "{v:?}: no jump over {gap} dy {dy}"
                 );
             }
             for (gap, dy) in [(4, 0), (4, 1), (5, 0)] {
                 assert!(
-                    j.get(gap, dy).next().is_none(),
+                    j.get(gap, dy, 0).next().is_none(),
                     "{v:?}: jump over {gap} dy {dy}"
                 );
             }
@@ -1003,6 +1079,100 @@ mod tests {
             );
             assert!(without.is_err(), "{v:?}: without carrying");
         }
+    }
+
+    /// Which jumps the physics allows with a run-up: per (gap, dy) the shortest run-up
+    /// (0 ..= 3) with a landing mode, over the whole start grid. `GHAST_JUMP_VERSION` picks
+    /// one version (default 1.8), `GHAST_JUMP_DY` one height change.
+    #[test]
+    #[ignore = "exploration: prints which run-up jumps land"]
+    fn explore_run_ups() {
+        let starts = starts(GRID);
+        let v = match std::env::var("GHAST_JUMP_VERSION").as_deref() {
+            Ok("1.12") => Version::V1_12,
+            Ok("1.16") => Version::V1_16_5,
+            Ok("26.1") => Version::V26_1,
+            Ok("26.2") => Version::V26_2,
+            #[cfg(feature = "v26_4")]
+            Ok("26.4") => Version::V26_4,
+            _ => Version::V1_8,
+        };
+        let dys: Vec<i8> = match std::env::var("GHAST_JUMP_DY") {
+            Ok(d) => vec![d.parse().unwrap()],
+            Err(_) => vec![1, 0, -1, -2, -3],
+        };
+        let gaps: Vec<u8> = (1..=6).collect();
+        std::thread::scope(|sc| {
+            let hs: Vec<_> = dys
+                .iter()
+                .flat_map(|&dy| gaps.iter().map(move |&g| (g, dy)))
+                .map(|(gap, dy)| {
+                    let starts = &starts;
+                    sc.spawn(move || {
+                        let mut line = format!("{v:?} gap {gap} dy {dy}:");
+                        for run in 0..=MAX_RUN {
+                            let m = match v {
+                                Version::V1_8 => measure_one::<P18>(starts, MARGIN, gap, dy, run),
+                                Version::V1_12 => measure_one::<P12>(starts, MARGIN, gap, dy, run),
+                                Version::V1_16_5 => {
+                                    measure_one::<P16>(starts, MARGIN, gap, dy, run)
+                                }
+                                Version::V26_1 => measure_one::<P26>(starts, MARGIN, gap, dy, run),
+                                Version::V26_2 => {
+                                    measure_one::<P262>(starts, MARGIN, gap, dy, run)
+                                }
+                                #[cfg(feature = "v26_3")]
+                                Version::V26_3 => {
+                                    measure_one::<P263>(starts, MARGIN, gap, dy, run)
+                                }
+                                #[cfg(feature = "v26_4")]
+                                Version::V26_4 => {
+                                    measure_one::<P264>(starts, MARGIN, gap, dy, run)
+                                }
+                            };
+                            let _ = write!(
+                                line,
+                                " run {run}: [{}]",
+                                m.iter()
+                                    .map(|m| format!("{:?} {} f{:.2}", m.mode, m.cost, m.fall))
+                                    .collect::<Vec<_>>()
+                                    .join(", ")
+                            );
+                            // Also how many starts land with the best mode (partial).
+                            let ok = |mode: Mode| {
+                                starts
+                                    .iter()
+                                    .filter(|&&st| match v {
+                                        Version::V1_8 => {
+                                            canonical::<P18>(gap, dy, run, mode, st).is_some()
+                                        }
+                                        Version::V1_12 => {
+                                            canonical::<P12>(gap, dy, run, mode, st).is_some()
+                                        }
+                                        Version::V1_16_5 => {
+                                            canonical::<P16>(gap, dy, run, mode, st).is_some()
+                                        }
+                                        _ => canonical::<P26>(gap, dy, run, mode, st).is_some(),
+                                    })
+                                    .count()
+                            };
+                            if m.is_empty() && run == MAX_RUN {
+                                let _ = write!(
+                                    line,
+                                    " (sprint lands {} of {})",
+                                    ok(Mode::Sprint),
+                                    starts.len()
+                                );
+                            }
+                        }
+                        line
+                    })
+                })
+                .collect();
+            for h in hs {
+                println!("{}", h.join().unwrap());
+            }
+        });
     }
 
     #[test]

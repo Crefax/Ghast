@@ -1847,7 +1847,7 @@ fn parkour<S: BlockSource + ?Sized>(
             {
                 continue;
             }
-            let Some(spec) = jump::select(&jumps, p, (dx, dz), gap, dy, cfg.sprint, |q| {
+            let Some(spec) = jump::select(&jumps, p, (dx, dz), gap, dy, 0, cfg.sprint, |q| {
                 g.class(q[0], q[1], q[2])
             }) else {
                 continue;
