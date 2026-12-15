@@ -3264,21 +3264,23 @@ mod tests_safety {
         (FollowStatus::Moving, pressed_deep)
     }
 
-    /// The floor gives way under the way ahead (too late for the follower to see it): the
-    /// player falls 6 blocks. The guard lets go of the keys once the fall passes the allowed
-    /// drop, avoids the move and plans again from the bottom (no way out: no path).
+    /// A flat world with a 6-deep pit (floor at y 57) along the way at z 1..=4.
+    fn beside_a_pit() -> ghast_physics::v1_8::MemoryWorld {
+        let mut w = flat(2);
+        w.fill_raw([-2, 57, 1], [20, 57, 4], STONE18);
+        w.fill_raw([-2, 58, 1], [20, 63, 4], 0);
+        w
+    }
+
+    /// A push throws the player off the edge into a 6-deep pit beside the way (no block
+    /// changes: nothing for the watch to see). The guard lets go of the keys once the fall
+    /// passes the allowed drop, avoids the move and plans again after landing at the bottom
+    /// (no way out: no path).
     #[test]
     fn deep_fall_ends_the_leg() {
-        let w = flat(2);
+        let w = beside_a_pit();
         let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
-        let hole: Vec<_> = (5..=7)
-            .flat_map(|x| {
-                (-1..=1).flat_map(move |z| {
-                    (57..=63).map(move |y| ([x, y, z], if y == 57 { STONE18.into() } else { 0 }))
-                })
-            })
-            .collect();
-        io.trap = Some(([5, 64, 0], hole));
+        io.push_at = vec![(10, [0.0, 0.2, 0.45])];
         let mut f = follower();
         let (status, pressed) = drive_watching(&mut io, &mut f, Goal::Block([12, 64, 0]), 600, 3.6);
         eprintln!(
@@ -3297,15 +3299,15 @@ mod tests_safety {
         );
     }
 
-    /// Lava appears in the way: the player does not wade on through it to the goal.
+    /// A push throws the player into lava beside the way: the follower stops instead of
+    /// wading on toward the goal.
     #[test]
     fn lava_contact_ends_the_leg() {
-        let w = flat(2);
+        let mut w = flat(2);
+        w.fill_raw([-2, 62, 1], [20, 62, 4], STONE18);
+        w.fill_raw([-2, 63, 1], [20, 63, 4], LAVA18 as u16);
         let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
-        let pool: Vec<_> = (5..=8)
-            .flat_map(|x| (-2..=2).map(move |z| ([x, 63, z], LAVA18)))
-            .collect();
-        io.trap = Some(([5, 64, 0], pool));
+        io.push_at = vec![(10, [0.0, 0.2, 0.45])];
         let mut f = follower();
         let (status, _) = drive_watching(&mut io, &mut f, Goal::Block([12, 64, 0]), 600, 3.6);
         eprintln!(
