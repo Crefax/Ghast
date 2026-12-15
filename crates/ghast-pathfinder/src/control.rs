@@ -2388,8 +2388,10 @@ impl Controller {
         false
     }
 
-    /// Whether holding `keys` for a few ticks steps the player up above every floor of the
-    /// move and the next one (onto a neighbour the path does not go over).
+    /// Whether holding `keys` for a few ticks steps the player up onto a floor the path does
+    /// not go over: above the floors of the move and the next one, or onto a neighbour beside
+    /// them (the box over none of their columns whose floor is that high: a block beside the
+    /// path as high as the step after the next one).
     fn climbs<P: Physics, S: BlockSource + ?Sized>(
         &self,
         view: &SourceView<'_, P, S>,
@@ -2398,10 +2400,7 @@ impl Controller {
         look: (f32, f32),
     ) -> bool {
         let steps = &self.path.steps;
-        let top = steps[self.reached..=(self.reached + 2).min(steps.len() - 1)]
-            .iter()
-            .fold(f64::NEG_INFINITY, |m, s| m.max(s.feet_y))
-            + 0.02;
+        let ahead = &steps[self.reached..=(self.reached + 2).min(steps.len() - 1)];
         let mut s = P::from_observation(obs, &self.live);
         for _ in 0..CLIMB_TICKS {
             P::tick(&mut s, keys, look.0, look.1, view);
@@ -2409,7 +2408,11 @@ impl Controller {
             if !o.on_ground {
                 return false;
             }
-            if o.pos[1] > top && o.pos[1] > obs.pos[1] + 0.02 {
+            if o.pos[1] > obs.pos[1] + 0.02
+                && !ahead
+                    .iter()
+                    .any(|n| n.feet_y >= o.pos[1] - 0.02 && over(o.pos, n.pos, 0.3))
+            {
                 return true;
             }
         }
