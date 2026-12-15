@@ -70,8 +70,24 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   at a cost and never placed into; no step down of more than half a block onto farmland. 26.x:
   gap jumps are switched off under speed / slowness effects (the attribute's value, not its
   base). The watch of a diagonal gap jump covers the cells it sweeps.
+- ghast-pathfinder: the body is kept out of hazards beside the path (a cactus, fire, a
+  cobweb) on jump-ups, drops and turns: no jump-up whose head would rise into a hazard over the
+  step, the jump checks and the landing steer count a hazard beside the path like fall damage,
+  and the walk never gives way into one. A walk carried past a maze turn steps back instead of
+  grazing the wall's corner. Swimming up, not jumping, from water onto soul sand in the same
+  block. `ghast-ext`: `follow_path` retargets the follower, so it keeps walking when the
+  followed entity moves.
 
 ### Changed
+
+- ghast-pathfinder: bottom stairs are walked up from their low side by two half step-ups (about
+  5 ticks a stair) instead of being jumped (about 12).
+- ghast-pathfinder: jump-ups are taken on the move: strafing toward the step while the look
+  still turns, jumping as soon as the physics lands the jump on the step, and from the run a
+  step early when the jump-up follows a level walk straight on (after a turn about 11.6
+  instead of 13.8 ticks; a low-ceiling course runs 5.4 instead of 4.7 blocks/s).
+- ghast-pathfinder planner: half steps down cost 5 ticks more and leaving the water 3.5 more
+  (what the controller takes); a walked step-up no longer costs half a tick extra.
 
 - ghast-pathfinder controller, faster paths: corners are turned strafing (no stop for the
   turn), drops are walked off without stopping at the take-off centre (about 11 instead of 26
