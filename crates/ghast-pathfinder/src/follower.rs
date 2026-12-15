@@ -361,6 +361,9 @@ pub enum FollowError {
     GaveUp,
     /// The planner does not support this game version (26.1) or its feature is off.
     UnsupportedVersion,
+    /// The player died, respawned or changed dimension: the goal's coordinates may mean
+    /// another place now. Set the goal again ([`Follower::goto`]) to go on.
+    Interrupted,
 }
 
 impl std::fmt::Display for FollowError {
@@ -370,6 +373,9 @@ impl std::fmt::Display for FollowError {
             FollowError::GaveUp => f.write_str("gave up after too many replans"),
             FollowError::UnsupportedVersion => {
                 f.write_str("the path finder does not support this game version")
+            }
+            FollowError::Interrupted => {
+                f.write_str("interrupted by a death, a respawn or a dimension change")
             }
         }
     }
@@ -1811,8 +1817,13 @@ impl Follower {
         }
         let tick0 = Instant::now();
         self.standing = false;
+        if ctx.is_dead() || ctx.respawned() {
+            // The goal was set in this life and dimension: never walk on to its coordinates
+            // in another one.
+            return self.fail(ctx, FollowError::Interrupted);
+        }
         if ctx.moved_by_server() {
-            let counted = !ctx.respawned() && self.count_setback(ctx.observation().pos);
+            let counted = self.count_setback(ctx.observation().pos);
             self.ctrl = None;
             self.drop_plan();
             self.top = f64::NEG_INFINITY;
@@ -1822,10 +1833,6 @@ impl Follower {
                     return self.fail(ctx, FollowError::GaveUp);
                 }
             }
-        }
-        if ctx.is_dead() {
-            self.release(ctx);
-            return self.status;
         }
         let obs = ctx.observation();
         // The fall counts only for a leg that was under way (not one planned this tick).
@@ -2246,6 +2253,10 @@ pub(crate) mod tests {
         pushed: bool,
         /// The food level the client shows ([`SimIo::set_food`]).
         food: i32,
+        /// The player is dead.
+        pub(crate) dead: bool,
+        /// The server moves of [`SimIo::teleport_in`] are respawns (or dimension changes).
+        pub(crate) respawns: bool,
     }
 
     impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
@@ -2286,6 +2297,8 @@ pub(crate) mod tests {
                 ticks: 0,
                 push_at: Vec::new(),
                 food: 20,
+                dead: false,
+                respawns: false,
                 pushed: false,
             }
         }
@@ -2514,6 +2527,10 @@ pub(crate) mod tests {
             self.moved
         }
 
+        fn respawned(&self) -> bool {
+            self.moved && self.respawns
+        }
+
         fn hurt(&self) -> bool {
             self.hurt
         }
@@ -2523,7 +2540,7 @@ pub(crate) mod tests {
         }
 
         fn is_dead(&self) -> bool {
-            false
+            self.dead
         }
 
         fn predictions_pending(&self) -> bool {
@@ -5049,5 +5066,67 @@ mod tests_triggers {
         w.load_chunks(-2, -2, 2, 2);
         build(ids_26_4(), |a, b, r| w.fill_raw(a, b, r));
         check::<P264, _>(&w, Version::V26_4);
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod tests_interrupt {
+    //! A death, a respawn or a dimension change ends the goal (its coordinates were meant for
+    //! the old life / dimension): `FollowError::Interrupted`, keys released, no walking on.
+
+    use super::tests::SimIo;
+    use super::{FollowConfig, FollowError, FollowStatus, Follower, Io};
+    use crate::Goal;
+    use crate::physics::{P18, P264, Physics};
+    use crate::plan::{Config, Pathfinder};
+    use crate::world::BlockSource;
+
+    /// Walks toward (20, 64, 0) and dies (`die`) or respawns elsewhere at tick 10.
+    fn interrupted<P: Physics, W: BlockSource>(w: &W, die: bool) {
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(Goal::Block([20, 64, 0]));
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        if !die {
+            io.respawns = true;
+            io.teleport_in(10, [-6.5, 64.0, 7.5]);
+        }
+        let mut status = FollowStatus::Moving;
+        for t in 0..400 {
+            if die && t == 10 {
+                io.dead = true;
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        assert_eq!(
+            status,
+            FollowStatus::Failed(FollowError::Interrupted),
+            "die {die}: {:?}",
+            io.feet()
+        );
+        assert_eq!(io.keys, ghast_physics::Keys::NONE);
+        assert!(io.observation().pos[0] < 8.0, "die {die}: walked on");
+    }
+
+    #[test]
+    fn death_and_respawn_interrupt() {
+        let w = super::tests::flat(2);
+        let mut m = ghast_physics::modern::memory_world_26_4();
+        m.load_chunks(-2, -2, 2, 2);
+        let stone = ghast_data::v26_4::BlockState::parse("stone").unwrap().id();
+        m.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+        for die in [false, true] {
+            interrupted::<P18, _>(&w, die);
+            interrupted::<P264, _>(&m, die);
+        }
     }
 }
