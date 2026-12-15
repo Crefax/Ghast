@@ -593,9 +593,12 @@ impl Pathfinder {
             } else {
                 c.walk_speed
             };
+        // A walked step-up from a half block onto a full one (a slab, soul sand) raises the
+        // feet block by one for a walk and half a tick.
         let per_up = (c.jump_up)
             .min(1.0 / c.climb_up_speed)
             .min(1.0 / c.swim_up_speed)
+            .min(per_block + 0.5)
             .max(1.0);
         let fall = c.fall_ticks(24.0) / 24.0;
         let per_down = fall
@@ -1082,8 +1085,25 @@ impl Search {
                         rr.spot = e.spot;
                         rr.kind = e.kind;
                         let h = rr.h;
-                        let wk = work(&mut st.work);
+                        // Reuse the node's slot of digs / place instead of growing the list.
+                        let old = rr.work;
+                        let wk = if old != NO_WORK && (e.dig[0].is_some() || e.place.is_some()) {
+                            st.work[old as usize] = (e.dig, e.place);
+                            old
+                        } else {
+                            work(&mut st.work)
+                        };
                         st.recs[i as usize].work = wk;
+                        // A cheaper way to a node tied with the best one may make it the best.
+                        if i != st.best {
+                            let b = &st.recs[st.best as usize];
+                            if h == b.h
+                                && self.goal.blocks_left(e.to) == self.goal.blocks_left(b.pos)
+                                && ng < b.g
+                            {
+                                st.best = i;
+                            }
+                        }
                         st.open.push(Open {
                             f: ng + h * w,
                             h,
@@ -1512,7 +1532,10 @@ fn moves_from<S: BlockSource + ?Sized>(
                     );
                     found = true;
                 }
-            } else if dh <= cfg.limits.jump_up && jump_room(g, x, z, bx, bz, f0, &t) {
+            } else if dh <= cfg.limits.jump_up
+                && s.floor_flags & flag::LOW_JUMP == 0
+                && jump_room(g, x, z, bx, bz, f0, &t)
+            {
                 push(
                     out,
                     [bx, y + 1, bz],
@@ -1547,6 +1570,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                     if !swimming
                         && !climbing
                         && dh <= cfg.limits.jump_up
+                        && s.floor_flags & flag::LOW_JUMP == 0
                         && jump_room(g, x, z, bx, bz, f0, &t)
                     {
                         push(
@@ -2562,6 +2586,37 @@ mod pack_tests {
         let mut water = pit.clone();
         water.set_raw(1, 60, 0, 9 << 4);
         assert_eq!(run(&water), Some(0.0), "water in the pit");
+    }
+
+    /// Honey halves the jump: no jump-up from it (a slab-high step-up still walks).
+    #[cfg(feature = "v26_1")]
+    #[test]
+    fn no_jump_up_from_honey() {
+        use crate::{Config, Goal, MoveKind, Pathfinder, Version};
+        let id = |s: &str| ghast_data::v26_1::BlockState::parse(s).unwrap().id();
+        let mut w = ghast_physics::modern::memory_world_26_1();
+        w.load_chunks(-1, -1, 1, 1);
+        // A honey block (15/16 high) on the stone east of the start: a jump-up of 15/16.
+        w.fill_raw([-8, 63, -8], [8, 63, 8], id("stone"));
+        w.set_raw(1, 64, 0, id("honey_block"));
+        let pf = Pathfinder::new(Config::default());
+        let plan = |w: &ghast_physics::modern::MemoryWorld26, from: [i32; 3]| {
+            pf.plan(Version::V26_1, w, from, &Goal::Block([1, 64, 0]))
+                .unwrap()
+        };
+        let p = plan(&w, [0, 64, 0]);
+        assert_eq!(p.steps[1].kind, MoveKind::Ascend, "{p:?}");
+        // Taking off from honey (feet in the honey's own block, floor 15/16 up): a rise of
+        // exactly one block, which the halved jump cannot make.
+        w.set_raw(0, 63, 0, id("honey_block"));
+        let p = plan(&w, [0, 63, 0]);
+        assert!(
+            !p.steps
+                .windows(2)
+                .any(|s| s[0].pos == [0, 63, 0] && s[1].kind == MoveKind::Ascend),
+            "{p:?}"
+        );
+        assert!(!p.partial);
     }
 
     /// A `Near` goal reaches into every chunk column its sphere touches: it is outside the

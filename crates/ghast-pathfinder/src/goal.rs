@@ -60,12 +60,13 @@ impl Goal {
         match self {
             Goal::Block(b) => h.between(p, *b),
             Goal::Near { pos, radius } => {
-                let d = dist2(*pos, p).sqrt();
-                if d <= *radius {
+                if dist2(*pos, p) <= radius * radius + 1e-9 {
                     0.0
                 } else {
-                    // Scale the full estimate by the part of the distance left.
-                    h.between(p, *pos) * ((d - radius) / d).max(0.0)
+                    // Every goal block lies within `radius` of the centre, and the estimate obeys
+                    // the triangle inequality: at most `radius` blocks' worth below the
+                    // centre's.
+                    (h.between(p, *pos) - radius * h.per_radius()).max(0.0)
                 }
             }
             Goal::Xz { x, z } => h.horizontal(f64::from(x - p[0]).abs(), f64::from(z - p[2]).abs()),
@@ -103,6 +104,44 @@ impl Goal {
     }
 }
 
+#[cfg(test)]
+mod tests {
+    use super::{Goal, Heuristic};
+
+    /// The `Near` estimate never exceeds the estimate to the nearest goal block (A* finds the
+    /// cheapest path only with an estimate that never overestimates).
+    #[test]
+    fn near_estimate_is_admissible() {
+        let h = Heuristic {
+            per_block: 3.56,
+            per_up: 4.06,
+            per_down: 1.17,
+        };
+        for radius in [1.0, 2.0, 3.0, 5.5] {
+            let pos = [0, 64, 0];
+            let goal = Goal::Near { pos, radius };
+            let r = radius as i32 + 1;
+            let blocks: Vec<[i32; 3]> = (-r..=r)
+                .flat_map(|x| (-r..=r).flat_map(move |y| (-r..=r).map(move |z| [x, 64 + y, z])))
+                .filter(|&q| goal.is_reached(q))
+                .collect();
+            for x in -14..=14 {
+                for z in -14..=14 {
+                    for y in 56..=72 {
+                        let p = [x, y, z];
+                        let best = blocks
+                            .iter()
+                            .map(|&q| h.between(p, q))
+                            .fold(f64::INFINITY, f64::min);
+                        let est = goal.estimate(p, &h);
+                        assert!(est <= best + 1e-9, "{p:?} r {radius}: {est} > {best}");
+                    }
+                }
+            }
+        }
+    }
+}
+
 fn dist2(a: [i32; 3], b: [i32; 3]) -> f64 {
     let d = |i: usize| f64::from(a[i] - b[i]);
     d(0) * d(0) + d(1) * d(1) + d(2) * d(2)
@@ -132,6 +171,15 @@ impl Heuristic {
         } else {
             f64::from(-dy) * self.per_down
         }
+    }
+
+    /// The most [`Heuristic::between`] grows per block of straight-line distance in any
+    /// direction (the octile distance is at most `sqrt(4 - 2 sqrt(2))` times the Euclidean).
+    pub(crate) fn per_radius(&self) -> f64 {
+        const OCTILE_MAX: f64 = 1.082_392_200_292_394;
+        (OCTILE_MAX * self.per_block)
+            .max(self.per_up)
+            .max(self.per_down)
     }
 
     pub(crate) fn between(&self, a: [i32; 3], b: [i32; 3]) -> f64 {

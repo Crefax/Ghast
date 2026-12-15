@@ -58,6 +58,8 @@ pub(crate) mod flag {
     pub(crate) const DOOR_HALF: u32 = 1 << 18;
     /// A trapdoor (opened like a door, but its slab lies flat when closed).
     pub(crate) const HATCH: u32 = 1 << 19;
+    /// Halves the jump of a player standing on it (honey): no jump up a block from it.
+    pub(crate) const LOW_JUMP: u32 = 1 << 20;
     /// Floor flag of a planned step only: its floor is a block the path places (bridging,
     /// towering, a filled hole), a full cube the grid does not know yet.
     pub(crate) const PLACED: u32 = 1 << 31;
@@ -295,6 +297,9 @@ fn classify(f: &Facts<'_>) -> Class {
         || f.speed_factor < 0.99
     {
         flags |= SLOW;
+    }
+    if f.physics.contains(PhysicsFlags::HONEY) {
+        flags |= LOW_JUMP;
     }
     if f.slipperiness > 0.7 {
         flags |= SLIPPERY;
@@ -598,6 +603,8 @@ mod tests_26_1 {
         assert_eq!(c("soul_sand").top, 0.875);
         assert!(c("soul_sand").has(flag::SLOW));
         assert!(c("honey_block").has(flag::SLOW));
+        assert!(c("honey_block").has(flag::LOW_JUMP));
+        assert!(!c("soul_sand").has(flag::LOW_JUMP));
         assert_eq!(c("mud").top, 0.875);
         assert!(!c("mud").has(flag::SLOW | flag::AVOID | flag::AVOID_FLOOR));
         assert!(c("oak_fence").top >= 1.5);
