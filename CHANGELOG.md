@@ -112,6 +112,15 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   no longer stops planning altogether.
 - ghast-pathfinder: a gap jump or a drop into water is not planned where lava or fire lies on
   the landing's level just past it (it was read as a wall).
+- ghast-pathfinder controller: every jump-up is checked in the physics from the player's state
+  and then flown with the checked keys, the look held (before, the jump from a run was checked
+  steering at the step but flown steering at the block before it, and a lined-up jump was not
+  checked: at running speed onto a fence post it flew over the landing). A walk through water
+  standing on the floor is no longer sprinted (from 1.13 the player began to swim and did not
+  step up a half block at the water's edge); a turn is finished before a step up onto a block
+  beside the path as high as the step after the next one.
+- ghast-pathfinder controller: sprinting gap jumps need food 8 or more (at 7 the run's own
+  exhaustion can stop the sprint half way), and a run whose food drops to 6 stops on the block.
 
 ### Changed
 
@@ -119,8 +128,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   5 ticks a stair) instead of being jumped (about 12).
 - ghast-pathfinder: jump-ups are taken on the move: strafing toward the step while the look
   still turns, jumping as soon as the physics lands the jump on the step, and from the run a
-  step early when the jump-up follows a level walk straight on (after a turn about 11.6
-  instead of 13.8 ticks; a low-ceiling course runs 5.4 instead of 4.7 blocks/s).
+  step early when the jump-up follows a level walk straight on (after a turn about 11.1
+  instead of 13.8 ticks; a low-ceiling course runs 5.9 instead of 4.7 blocks/s).
+- ghast-pathfinder planner: a jump-up is priced by the move before it (straight on from a level
+  walk the jump alone, about 0.75 ticks more right after another jump-up, about 2 more after a
+  turn or from rest; it was 2.75 more for all three).
+- ghast-pathfinder controller: the landing steer of a drop runs about half the physics (the
+  same keys).
 - ghast-pathfinder planner: half steps down cost 5 ticks more and leaving the water 3.5 more
   (what the controller takes); a walked step-up no longer costs half a tick extra.
 
