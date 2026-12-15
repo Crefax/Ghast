@@ -646,8 +646,10 @@ impl Budget {
     }
 }
 
-/// Nodes per block of [`Recs`].
-const REC_BLOCK: usize = 4096;
+/// Nodes per block of [`Recs`]: a block stays below the allocator's 128 KiB threshold for
+/// mapping fresh pages (with 4096 nodes every plan mapped and touched a new block: some 75
+/// page faults per plan instead of none).
+const REC_BLOCK: usize = 1024;
 
 /// The search nodes in blocks of [`REC_BLOCK`]: growing never moves the nodes already found
 /// (a doubling `Vec` of a few hundred thousand nodes copies megabytes in one tick).
@@ -777,7 +779,7 @@ struct SearchState {
 }
 
 /// Node blocks [`Search::free_part`] frees per call.
-const FREE_BLOCKS: usize = 16;
+const FREE_BLOCKS: usize = 64;
 
 /// Most nodes one search reaches by placing moves (towering, bridging): far more than any real
 /// path places, small next to the node budget. Digging moves are only held to progress: a deep
