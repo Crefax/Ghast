@@ -780,6 +780,9 @@ const MAX_OFFER: usize = 12;
 const MIN_OFFER: usize = 2;
 /// Moves left on a partial path at which the follower plans the next leg from its end.
 const PREPLAN_AT: usize = 8;
+/// Time of a tick's planning budget kept back for the overrun of a search slice and the offer
+/// of a part of the way after it (see [`Follower::propose`]).
+const SLICE_RESERVE: Duration = Duration::from_micros(250);
 /// Steps of a finished path a join search may lead onto ([`Follower::join`]).
 const JOIN_NODES: usize = 48;
 /// Largest drop of a move walked on an offered part of the way (a step down and a half).
@@ -1843,12 +1846,19 @@ impl Follower {
             }
         }
         if self.planning.is_some() || self.trial.is_some() {
-            // The controller's share of the tick stays off the planning budget.
+            // The controller's share of the tick stays off the planning budget, and so does
+            // the last stretch of a search slice (the clock is read every 64 nodes) and the
+            // offer of a part of the way to walk after it.
+            let reserve = if self.walking_allowed() {
+                SLICE_RESERVE
+            } else {
+                Duration::ZERO
+            };
             let budget = self
                 .cfg
                 .budget
                 .time
-                .map(|b| b.saturating_sub(self.ctrl_cost));
+                .map(|b| b.saturating_sub(self.ctrl_cost + reserve));
             let left = || budget.map(|b| b.saturating_sub(tick0.elapsed()));
             self.trial_step(ctx, left());
             if self.planning.is_some() {
