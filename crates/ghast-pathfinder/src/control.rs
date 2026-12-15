@@ -211,6 +211,7 @@ struct Roll {
 /// [`Progress::OffPath`] and [`Controller::current_move`] names the move, to plan around.
 ///
 /// ```
+/// # #[cfg(feature = "v1_8")] {
 /// use ghast_pathfinder::{Config, Controller, ControllerConfig, Goal, Pathfinder, Progress, Version};
 ///
 /// let mut world = ghast_physics::v1_8::memory_world();
@@ -229,6 +230,7 @@ struct Roll {
 /// let cmd = c.keys(&obs, look, &world);
 /// assert_eq!(c.progress(), Progress::Moving);
 /// assert!(cmd.keys.forward || cmd.keys == ghast_physics::Keys::NONE);
+/// # }
 /// ```
 #[derive(Clone, Debug)]
 pub struct Controller {

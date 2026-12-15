@@ -81,8 +81,11 @@ impl<F: Fn(&Stack) -> bool + Send + Sync + 'static> From<F> for ItemMatch {
 ///
 /// ```
 /// use ghast_client::GameVersion;
+/// # #[cfg(feature = "v1_8")]
 /// assert_eq!(ghast_ext::item_id(GameVersion::V1_8_9, "diamond_pickaxe"), Some(278));
+/// # #[cfg(feature = "v1_16_5")]
 /// assert!(ghast_ext::item_id(GameVersion::V1_16_5, "minecraft:diamond_pickaxe").is_some());
+/// # #[cfg(feature = "v1_8")]
 /// assert_eq!(ghast_ext::item_id(GameVersion::V1_8_9, "no_such_item"), None);
 /// ```
 #[must_use]
@@ -112,6 +115,7 @@ pub fn item_id(version: GameVersion, name: &str) -> Option<i32> {
 ///
 /// ```
 /// use ghast_client::GameVersion;
+/// # #[cfg(feature = "v1_8")]
 /// assert_eq!(ghast_ext::item_name(GameVersion::V1_8_9, 278), "diamond_pickaxe");
 /// ```
 #[must_use]

@@ -492,6 +492,7 @@ impl Pathfinder {
     /// (a slice may see blocks that changed since the previous one).
     ///
     /// ```
+    /// # #[cfg(feature = "v1_8")] {
     /// use std::collections::HashSet;
     /// use ghast_pathfinder::{Budget, Config, Goal, Pathfinder, Version};
     ///
@@ -508,6 +509,7 @@ impl Pathfinder {
     ///     }
     /// };
     /// assert_eq!(path, pf.plan(Version::V1_8, &world, [0, 64, 0], &Goal::Block([10, 64, 0])).unwrap());
+    /// # }
     /// ```
     #[must_use]
     pub fn search(
@@ -538,6 +540,7 @@ impl Pathfinder {
     /// last plan failed in the simulation, at [`SimReport::reached`]).
     ///
     /// ```
+    /// # #[cfg(feature = "v1_8")] {
     /// use ghast_pathfinder::{Config, Goal, Pathfinder, SimOutcome, Version};
     ///
     /// let mut world = ghast_physics::v1_8::memory_world();
@@ -547,6 +550,7 @@ impl Pathfinder {
     /// let (path, sim) = pf.plan_verified(Version::V1_8, &world, [0, 64, 0], &Goal::Block([6, 64, 3]), 3).unwrap();
     /// assert_eq!(sim.outcome, SimOutcome::Arrived);
     /// assert!(!path.partial);
+    /// # }
     /// ```
     ///
     /// # Errors

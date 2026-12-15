@@ -121,6 +121,7 @@ impl Turner {
 /// not changed.
 ///
 /// ```
+/// # #[cfg(feature = "v1_8")] {
 /// use ghast_pathfinder::{Config, ControllerConfig, Goal, Pathfinder, SimOutcome, Version, simulate};
 ///
 /// let mut world = ghast_physics::v1_8::memory_world();
@@ -132,6 +133,7 @@ impl Turner {
 ///     .unwrap();
 /// let report = simulate(&path, &world, &ControllerConfig::default());
 /// assert_eq!(report.outcome, SimOutcome::Arrived);
+/// # }
 /// ```
 #[must_use]
 pub fn simulate<S: BlockSource + ?Sized>(
@@ -215,6 +217,7 @@ enum Body {
 /// verify a long path across several game ticks. Owns its state (no borrows).
 ///
 /// ```
+/// # #[cfg(feature = "v1_8")] {
 /// use ghast_pathfinder::{Config, ControllerConfig, Goal, Pathfinder, SimOutcome, Simulation, Version};
 ///
 /// let mut world = ghast_physics::v1_8::memory_world();
@@ -230,6 +233,7 @@ enum Body {
 ///     }
 /// };
 /// assert_eq!(outcome, SimOutcome::Arrived);
+/// # }
 /// ```
 #[derive(Clone, Debug)]
 pub struct Simulation {

@@ -9,6 +9,7 @@ use crate::{Bot, Error};
 /// A block state of the session's version, named with ghast-data.
 ///
 /// ```
+/// # #[cfg(feature = "v1_8")] {
 /// use ghast_client::GameVersion;
 /// use ghast_ext::Block;
 ///
@@ -16,6 +17,7 @@ use crate::{Bot, Error};
 /// assert_eq!(ore.name(), "diamond_ore");
 /// assert!(ore.is_ore());
 /// assert!(Block::new(GameVersion::V1_8_9, 0).is_air());
+/// # }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Block {
@@ -28,9 +30,11 @@ impl Block {
     /// palette id), as [`ghast_client::WorldView::raw_block`] returns it.
     ///
     /// ```
+    /// # #[cfg(feature = "v1_8")] {
     /// # use ghast_client::GameVersion;
     /// let b = ghast_ext::Block::new(GameVersion::V1_8_9, 1 << 4);
     /// assert_eq!(b.name(), "stone");
+    /// # }
     /// ```
     #[must_use]
     pub const fn new(version: GameVersion, raw: u32) -> Self {
@@ -53,6 +57,7 @@ impl Block {
     ///
     /// ```
     /// # use ghast_client::GameVersion;
+    /// # #[cfg(feature = "v1_8")]
     /// assert_eq!(ghast_ext::Block::new(GameVersion::V1_8_9, 17 << 4).name(), "log");
     /// ```
     #[must_use]
@@ -116,6 +121,7 @@ impl Block {
     ///
     /// ```
     /// # use ghast_client::GameVersion;
+    /// # #[cfg(feature = "v1_16_5")]
     /// assert!(ghast_ext::Block::new(GameVersion::V1_16_5, 0).is_air());
     /// ```
     #[must_use]
@@ -128,6 +134,7 @@ impl Block {
     ///
     /// ```
     /// # use ghast_client::GameVersion;
+    /// # #[cfg(feature = "v1_8")]
     /// assert!(ghast_ext::Block::new(GameVersion::V1_8_9, 15 << 4).is_ore()); // iron ore
     /// ```
     #[must_use]
@@ -140,6 +147,7 @@ impl Block {
     ///
     /// ```
     /// # use ghast_client::GameVersion;
+    /// # #[cfg(feature = "v1_8")]
     /// assert!(ghast_ext::Block::new(GameVersion::V1_8_9, 17 << 4).is_log());
     /// ```
     #[must_use]
@@ -157,6 +165,7 @@ impl Block {
     ///
     /// ```
     /// # use ghast_client::GameVersion;
+    /// # #[cfg(feature = "v1_8")]
     /// assert!(ghast_ext::Block::new(GameVersion::V1_8_9, 9 << 4).is_liquid());
     /// ```
     #[must_use]

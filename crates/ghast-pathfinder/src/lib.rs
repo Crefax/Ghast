@@ -17,6 +17,7 @@
 //!   follows, replans on deviations, teleports and blocked moves, all through `TickContext`.
 //!
 //! ```
+//! # #[cfg(feature = "v1_8")] {
 //! use ghast_pathfinder::{Config, Goal, Pathfinder, Version};
 //!
 //! let mut world = ghast_physics::v1_8::memory_world();
@@ -27,6 +28,7 @@
 //! let path = pf.plan(Version::V1_8, &world, [0, 64, 0], &Goal::Block([8, 64, 0])).unwrap();
 //! assert!(!path.partial);
 //! assert_eq!(path.steps.last().unwrap().pos, [8, 64, 0]);
+//! # }
 //! ```
 
 #![forbid(unsafe_code)]
