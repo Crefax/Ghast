@@ -2062,8 +2062,12 @@ impl Follower {
             self.world_replans += 1;
             let committed = self.committed();
             self.drop_plan();
-            let reached = self.ctrl.as_ref().map_or(0, Controller::reached);
-            if (self.walking_allowed() || committed) && k > reached {
+            let c = self.ctrl.as_ref().expect("under way");
+            let reached = c.reached();
+            // A dig, place or door move under way is not finished first: its step stands in a
+            // block that is not open yet, no plan could start there.
+            let plain = plain_from(c.path(), reached);
+            if ((self.walking_allowed() && plain) || committed) && k > reached {
                 // The move under way is finished (not the whole way up to the change: the new
                 // path may turn off well before it; a gap jump or a deep drop under way is
                 // finished even when walking while planning is off).
@@ -5944,6 +5948,69 @@ mod tests_review {
                 lava_pool,
                 |w, v| escape_slowly::<P18, _>(w, v, walk),
                 |w, v| escape_slowly::<P264, _>(w, v, walk),
+            );
+        }
+    }
+
+    /// A wall across the way at x = 3 with a closed gate (1.8.9) at z = 0, or a stone block
+    /// to dig (`dig`); the goal 9 east. While the controller opens the gate (or digs), a block
+    /// appears on the way ahead (x 6, z 0, two high; the way round it stays open): the
+    /// follower plans again from where the player is, not from the gate's (still closed)
+    /// cell, and arrives.
+    fn work_then_change<P: Physics, W: BlockSource>(w: &W, version: Version, stone: u32) {
+        let name = format!("{version:?}");
+        let mut f = Follower::new(
+            Pathfinder::new(Config::default().with_dig(Some(crate::DigCost::default()))),
+            FollowConfig::default(),
+        );
+        f.goto(Goal::Block([12, 64, 0]));
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        let (mut status, mut changed) = (FollowStatus::Moving, false);
+        for _ in 0..1500 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            let working = f
+                .ctrl
+                .as_ref()
+                .is_some_and(|c| c.progress() == crate::control::Progress::Working);
+            if working && !changed {
+                changed = true;
+                io.world.set.insert([6, 64, 0], stone);
+                io.world.set.insert([6, 65, 0], stone);
+            }
+            io.advance();
+        }
+        eprintln!("{name}: {status:?} {:?} {:?}", io.feet(), f.stats());
+        assert!(changed, "{name}: never worked");
+        assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
+    }
+
+    #[test]
+    fn change_ahead_while_working() {
+        // A closed fence gate (1.8.9 raw: facing east, closed).
+        let gate18 = 107 << 4 | 3;
+        let gate26 = ghast_data::v26_4::BlockState::parse("oak_fence_gate[facing=east,open=false]")
+            .unwrap()
+            .id();
+        for dig in [false, true] {
+            both(
+                |ids, fill| {
+                    fill([-32, 63, -32], [31, 63, 31], ids.stone);
+                    fill([3, 64, -32], [3, 65, 31], ids.stone);
+                    if !dig {
+                        let gate = if ids.stone == IDS_1_8.stone {
+                            gate18
+                        } else {
+                            gate26
+                        };
+                        fill([3, 64, 0], [3, 64, 0], gate);
+                        fill([3, 65, 0], [3, 65, 0], 0);
+                    }
+                },
+                |w, v| work_then_change::<P18, _>(w, v, u32::from(IDS_1_8.stone)),
+                |w, v| work_then_change::<P264, _>(w, v, u32::from(ids_26_4().stone)),
             );
         }
     }
