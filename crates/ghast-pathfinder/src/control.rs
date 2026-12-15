@@ -1171,13 +1171,26 @@ impl Controller {
                     // Candidates: the keys, without sprint, the other key directions heading
                     // for the aim (round a wall's corner), then braking. Each is checked only
                     // when the ones before it do not do.
-                    let mut cands = [Keys::NONE; 7];
+                    let mut cands = [Keys::NONE; 8];
                     let mut n = 0;
+                    // Last of the movers, on a level move: back toward the reached step's centre
+                    // (the box carried past a turn into the far row clears it before going on,
+                    // rather than grazing the corner of the wall there).
+                    let recentre = if (t.feet_y - f.feet_y).abs() < 0.02
+                        && obs.vel[0].hypot(obs.vel[2]) < RECENTRE_SPEED
+                        && self.box_off_path(obs.pos)
+                        && self.safe::<P, S>(&view, obs, k, look) == (true, false)
+                    {
+                        dir_keys(look.0, yaw_to(obs.pos, f.target())).0
+                    } else {
+                        Keys::NONE
+                    };
                     for c in [k, Keys { sprint: false, ..k }]
                         .into_iter()
                         .chain(toward(look.0, self.want.0).0)
+                        .chain([recentre])
                     {
-                        if moves(c) && !cands[..n].contains(&c) && n < 5 {
+                        if moves(c) && !cands[..n].contains(&c) && n < 6 {
                             cands[n] = c;
                             n += 1;
                         }
@@ -1186,7 +1199,7 @@ impl Controller {
                     cands[n] = Keys::NONE;
                     cands[n + 1] = back;
                     n += 2;
-                    let mut memo = [None; 7];
+                    let mut memo = [None; 8];
                     let mut check = |i: usize| -> (bool, bool) {
                         *memo[i]
                             .get_or_insert_with(|| self.safe::<P, S>(&view, obs, cands[i], look))
@@ -1249,7 +1262,7 @@ impl Controller {
                 if ready
                     && err < 20.0
                     && lined_up
-                    && !self.jump_hazard::<P, S>(&view, obs, look, lined)
+                    && !self.jump_hazard::<P, S>(&view, obs, look, lined, JUMP_HAZARD_BOX)
                 {
                     return lined;
                 }
@@ -1265,8 +1278,20 @@ impl Controller {
                     yaw_to(obs.pos, t.target())
                 };
                 let (k, _) = dir_keys(look.0, bearing);
+                if !obs.on_ground {
+                    // Rising: of the key directions toward the step, the first whose flight
+                    // keeps the box out of hazards beside the path (air control is weak, but
+                    // a few ticks of it hold off a drift's last hundredths).
+                    let (prims, n) = toward(look.0, bearing);
+                    return [k]
+                        .into_iter()
+                        .chain(prims[..n].iter().copied())
+                        .chain([Keys::NONE])
+                        .find(|&c| !self.jump_hazard::<P, S>(&view, obs, look, c, 0.3))
+                        .unwrap_or(k);
+                }
                 let jump = ready && self.ascend_lands::<P, S>(&view, obs, look, t, (ux, uz), k);
-                if jump || !obs.on_ground || self.safe::<P, S>(&view, obs, k, look).0 {
+                if jump || self.safe::<P, S>(&view, obs, k, look).0 {
                     return Keys { jump, ..k };
                 }
                 // Walking on would carry the box into a hazard beside the path (the drift of
@@ -2096,7 +2121,8 @@ impl Controller {
             side_vel = side_of(o.vel);
             if side_hit
                 || (side.abs() > 0.2 + 1e-9
-                    && (side.abs() > ASCEND_DRIFT || self.beside_hazard(view, o.pos)))
+                    && (side.abs() > ASCEND_DRIFT
+                        || self.beside_hazard_within(view, o.pos, JUMP_HAZARD_BOX)))
             {
                 return false;
             }
@@ -2112,14 +2138,16 @@ impl Controller {
         false
     }
 
-    /// A jump pressed now with movement `keys` held puts the box into a hazard cell beside the
-    /// path ([`Controller::beside_hazard`]) before it lands.
+    /// A jump pressed now with movement `keys` held (in the air: the flight on with them) puts
+    /// a box `r` wide either side into a hazard cell beside the path
+    /// ([`Controller::beside_hazard`]) before it lands.
     fn jump_hazard<P: Physics, S: BlockSource + ?Sized>(
         &self,
         view: &SourceView<'_, P, S>,
         obs: &Observation,
         look: (f32, f32),
         keys: Keys,
+        r: f64,
     ) -> bool {
         let mut s = P::from_observation(obs, &self.live);
         let mut left = false;
@@ -2135,7 +2163,7 @@ impl Controller {
                 view,
             );
             let o = P::observe(&s);
-            if self.beside_hazard(view, o.pos) {
+            if self.beside_hazard_within(view, o.pos, r) {
                 return true;
             }
             if !o.on_ground {
@@ -2225,6 +2253,31 @@ impl Controller {
         view: &SourceView<'_, P, S>,
         pos: [f64; 3],
     ) -> bool {
+        self.beside_hazard_within(view, pos, 0.3)
+    }
+
+    /// Whether the box at feet `pos` reaches into a column that is not the current move's or
+    /// the next one's.
+    fn box_off_path(&self, pos: [f64; 3]) -> bool {
+        let steps = &self.path.steps;
+        let e = 1e-7;
+        let cols = |c: f64| (c - 0.3 + e).floor() as i32..=(c + 0.3 - e).floor() as i32;
+        cols(pos[0]).any(|x| {
+            cols(pos[2]).any(|z| {
+                !steps[self.reached..=(self.reached + 2).min(steps.len() - 1)]
+                    .iter()
+                    .any(|s| s.pos[0] == x && s.pos[2] == z)
+            })
+        })
+    }
+
+    /// [`Controller::beside_hazard`] for a box `r` wide either side of the centre.
+    fn beside_hazard_within<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        pos: [f64; 3],
+        r: f64,
+    ) -> bool {
         let steps = &self.path.steps;
         let path_col = |x: i32, z: i32| {
             steps[self.reached..=(self.reached + 2).min(steps.len() - 1)]
@@ -2232,7 +2285,6 @@ impl Controller {
                 .any(|s| s.pos[0] == x && s.pos[2] == z)
         };
         let e = 1e-7;
-        let r = 0.3;
         let (x0, x1) = (
             (pos[0] - r + e).floor() as i32,
             (pos[0] + r - e).floor() as i32,
@@ -2302,6 +2354,15 @@ const CLIMB_TICKS: u32 = 6;
 
 /// Ticks [`Controller::ascend_lands`] runs a jump-up ahead (a jump is in the air about 8).
 const ASCEND_CHECK_TICKS: u32 = 16;
+
+/// Speed (blocks per tick) under which a walk carried off the path's columns past a turn may
+/// step back toward the reached step's centre instead of grazing on (faster, braking does).
+const RECENTRE_SPEED: f64 = 0.08;
+
+/// Half width of the box the jump-up checks keep out of hazards beside the path: the
+/// player's 0.3 and a margin, since the live jump turns the look and steers on while the
+/// check holds them.
+const JUMP_HAZARD_BOX: f64 = 0.35;
 
 /// Most sideways offset of the centre from the step's (blocks) that [`Controller::ascend_lands`]
 /// accepts during a checked jump-up: the live landing steer can drift further than the check.

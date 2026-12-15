@@ -1001,14 +1001,15 @@ fn debug_terrain() {
             }
         }
         println!(
-            "{} {:?} reached {} ticks {} end {:?} fall {:.2} collisions {}",
+            "{} {:?} reached {} ticks {} end {:?} fall {:.2} collisions {} (first at tick {:?})",
             version_name(v),
             rep.outcome,
             rep.reached,
             rep.ticks,
             rep.end,
             rep.max_fall,
-            rep.collisions
+            rep.collisions,
+            rep.first_collision
         );
     }
 }
