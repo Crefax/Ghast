@@ -649,7 +649,8 @@ const MAX_LOOSE_SETBACKS: u32 = 4;
 const NO_BLOCK: u16 = u16::MAX;
 
 /// Blocks watched per step at most ([`watched`]).
-const WATCH_CELLS: usize = 10;
+/// (A diagonal gap jump's modes sweep up to 24 cells at feet and head height.)
+const WATCH_CELLS: usize = 32;
 
 /// Most blocks of a drop's column watched above the landing's head.
 const WATCH_DROP: i32 = 4;
@@ -657,22 +658,28 @@ const WATCH_DROP: i32 = 4;
 /// The blocks the move from `prev` into `s` needs as they were planned: the floor, feet and
 /// head blocks of `s`, and by kind the side columns of a diagonal, the room above the head
 /// at the take-off of a jump-up or a gap jump, the column a drop falls through and the cells
-/// a gap jump flies over. Returns them and how many there are.
-fn watched(prev: Option<&crate::Step>, s: &crate::Step) -> ([[i32; 3]; WATCH_CELLS], usize) {
+/// a gap jump flies over (of a diagonal one, those its measured modes sweep at the take-off's
+/// feet and head height first). Returns them and how many there are.
+fn watched(
+    version: Version,
+    prev: Option<&crate::Step>,
+    s: &crate::Step,
+) -> ([[i32; 3]; WATCH_CELLS], usize) {
     let [x, y, z] = s.pos;
     let mut out = [[x, y, z]; WATCH_CELLS];
     out[0] = [x, y - 1, z];
     out[2] = [x, y + 1, z];
     let mut n = 3;
     let mut push = |p: [i32; 3]| {
-        if n < WATCH_CELLS {
+        if n < WATCH_CELLS && !out[..n].contains(&p) {
             out[n] = p;
             n += 1;
         }
     };
-    let Some(a) = prev.map(|p| p.pos) else {
+    let Some(prev) = prev else {
         return (out, n);
     };
+    let a = prev.pos;
     match s.kind {
         MoveKind::Diagonal => {
             for (sx, sz) in [(a[0], z), (x, a[2])] {
@@ -688,11 +695,35 @@ fn watched(prev: Option<&crate::Step>, s: &crate::Step) -> ([[i32; 3]; WATCH_CEL
         }
         MoveKind::Parkour { gap } => {
             push([a[0], a[1] + 2, a[2]]);
-            let (dx, dz) = ((x - a[0]).signum(), (z - a[2]).signum());
-            for i in 1..=i32::from(gap) {
-                let (cx, cz) = (a[0] + dx * i, a[2] + dz * i);
-                push([cx, a[1], cz]);
-                push([cx, a[1] + 1, cz]);
+            match crate::jump::Frame::of((x - a[0], z - a[2])) {
+                Some((frame, along, side)) if side != 0 => {
+                    // A diagonal jump: the cells its modes sweep (relative to the start
+                    // block), at the take-off's feet and head height first, then the rest
+                    // while there is room.
+                    let key = crate::jump::Key {
+                        gap,
+                        dy: (s.feet_y - prev.feet_y).round() as i8,
+                        run: u8::try_from(along - i32::from(gap) - 1).unwrap_or(0),
+                        side: u8::try_from(side).unwrap_or(0),
+                    };
+                    let modes = crate::jump::Jumps::of(version).modes(key);
+                    for low in [true, false] {
+                        for c in modes.iter().flat_map(|m| m.cells) {
+                            if c.speed || (0..=1).contains(&c.up) != low {
+                                continue;
+                            }
+                            push(frame.at(a, c.along, c.side, c.up));
+                        }
+                    }
+                }
+                _ => {
+                    let (dx, dz) = ((x - a[0]).signum(), (z - a[2]).signum());
+                    for i in 1..=i32::from(gap) {
+                        let (cx, cz) = (a[0] + dx * i, a[2] + dz * i);
+                        push([cx, a[1], cz]);
+                        push([cx, a[1] + 1, cz]);
+                    }
+                }
             }
         }
         _ => {}
@@ -712,7 +743,7 @@ fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u16> {
     let steps = &c.path().steps;
     let mut v = vec![NO_BLOCK; steps.len() * WATCH_CELLS];
     for (k, s) in steps.iter().enumerate() {
-        let (cells, n) = watched(k.checked_sub(1).map(|j| &steps[j]), s);
+        let (cells, n) = watched(c.path().version, k.checked_sub(1).map(|j| &steps[j]), s);
         for (i, p) in cells[..n].iter().enumerate() {
             v[k * WATCH_CELLS + i] = index_at(t, w, *p);
         }
@@ -1614,7 +1645,7 @@ impl Follower {
         let mut n = 0;
         for k in first..last {
             let mut moved = recheck;
-            let (cells, m) = watched(k.checked_sub(1).map(|j| &steps[j]), &steps[k]);
+            let (cells, m) = watched(version, k.checked_sub(1).map(|j| &steps[j]), &steps[k]);
             for (i, p) in cells[..m].iter().enumerate() {
                 let now = index_at(t, &world, *p);
                 let seen = &mut self.watch[WATCH_CELLS * k + i];
@@ -5128,5 +5159,89 @@ mod tests_interrupt {
             interrupted::<P18, _>(&w, die);
             interrupted::<P264, _>(&m, die);
         }
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod tests_watch_jumps {
+    //! The watch list of a diagonal gap jump holds the cells the jump sweeps at the
+    //! take-off's feet and head height (not the cells of a jump along the diagonal).
+
+    use crate::jump::{Frame, Jumps, Key, select};
+    use crate::moves::MoveKind;
+    use crate::plan::{Config, Pathfinder};
+    use crate::world::BlockSource;
+    use crate::{Goal, Version};
+
+    /// Stepping stones over a pit: (0, 63, 0) to (2, 63, 1) (gap 1, one to the side) to
+    /// (5, 62, 3) (gap 2, two to the side, one down).
+    fn stones(stone: u16, mut fill: impl FnMut([i32; 3], [i32; 3], u16)) {
+        fill([-4, 58, -4], [12, 58, 12], stone);
+        for p in [[0, 63, 0], [2, 63, 1], [5, 62, 3]] {
+            fill(p, p, stone);
+        }
+    }
+
+    fn check<W: BlockSource>(w: &W, v: Version) {
+        let cfg = Config::default().with_diagonal_jumps(true);
+        let path = Pathfinder::new(cfg)
+            .plan(v, w, [0, 64, 0], &Goal::Block([5, 63, 3]))
+            .unwrap_or_else(|e| panic!("{v:?}: {e:?}"));
+        let t = crate::class::table(v);
+        let mut diagonal = 0;
+        for s in path.steps.windows(2) {
+            let MoveKind::Parkour { gap } = s[1].kind else {
+                continue;
+            };
+            let a = s[0].pos;
+            let (frame, along, side) = Frame::of((s[1].pos[0] - a[0], s[1].pos[2] - a[2])).unwrap();
+            if side == 0 {
+                continue;
+            }
+            diagonal += 1;
+            let key = Key {
+                gap,
+                dy: (s[1].feet_y - s[0].feet_y).round() as i8,
+                run: u8::try_from(along - i32::from(gap) - 1).unwrap(),
+                side: u8::try_from(side).unwrap(),
+            };
+            let spec = select(&Jumps::of(v), a, frame, key, true, |q| {
+                super::class_at(t, w, q).unwrap()
+            })
+            .unwrap_or_else(|| panic!("{v:?}: no mode for {key:?}"));
+            let (cells, n) = super::watched(v, Some(&s[0]), &s[1]);
+            for c in spec
+                .cells
+                .iter()
+                .filter(|c| !c.speed && (0..=1).contains(&c.up))
+            {
+                let q = frame.at(a, c.along, c.side, c.up);
+                assert!(
+                    cells[..n].contains(&q),
+                    "{v:?} {key:?}: {q:?} not watched in {:?}",
+                    &cells[..n]
+                );
+            }
+        }
+        assert!(diagonal >= 1, "{v:?}: no diagonal jump in {path:?}");
+    }
+
+    #[test]
+    fn diagonal_jump_cells_are_watched() {
+        let mut w = ghast_physics::v1_8::memory_world();
+        w.load_chunks(-1, -1, 1, 1);
+        stones(1 << 4, |a, b, r| w.fill_raw(a, b, r));
+        check(&w, Version::V1_8);
+        let mut m = ghast_physics::modern::memory_world_26_4();
+        m.load_chunks(-1, -1, 1, 1);
+        let stone = ghast_data::v26_4::BlockState::parse("stone").unwrap().id();
+        stones(stone, |a, b, r| m.fill_raw(a, b, r));
+        check(&m, Version::V26_4);
     }
 }
