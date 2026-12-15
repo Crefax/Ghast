@@ -6056,12 +6056,18 @@ mod tests_review {
     /// A corridor along +x (floor y 63, walls at z -2 and 2) with a `gap`-wide gap over lava
     /// from x = 10; the goal on the far side.
     fn gap_course(gap: i32) -> impl Fn(Ids, Fill<'_>) {
+        lower_gap_course(gap, 0)
+    }
+
+    /// [`gap_course`] with the floor past the gap `drop` blocks lower (goal at y 64 - drop).
+    fn lower_gap_course(gap: i32, drop: i32) -> impl Fn(Ids, Fill<'_>) {
         move |ids, fill| {
             fill([-32, 63, -32], [31, 63, 31], 0);
             fill([-8, 63, -3], [30, 63, 3], ids.stone);
             fill([-8, 56, -2], [30, 67, -2], ids.stone);
             fill([-8, 56, 2], [30, 67, 2], ids.stone);
-            fill([10, 55, -1], [9 + gap, 63, 1], 0);
+            fill([10, 55, -1], [30, 63, 1], 0);
+            fill([10 + gap, 63 - drop, -1], [30, 63 - drop, 1], ids.stone);
             fill([10, 55, -1], [9 + gap, 55, 1], ids.lava);
         }
     }
@@ -6133,6 +6139,79 @@ mod tests_review {
             }
         }
         assert!(failed.is_empty(), "{name}: {failed:#?}");
+    }
+
+    /// Follows [`lower_gap_course`] and calls `goto` (the same goal) on the `nth` tick in the
+    /// air of the gap jump (0 = never); the plan from the landing then takes a few ticks. The
+    /// status, the ticks, the air ticks seen, the replans and whether a move was banned.
+    fn air_goto<P: Physics, W: BlockSource>(
+        w: &W,
+        nth: u32,
+        drop: i32,
+    ) -> (FollowStatus, u32, u32, u32, bool) {
+        let goal = Goal::Block([20, 64 - drop, 0]);
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal.clone());
+        let (mut status, mut ticks, mut air) = (FollowStatus::Moving, 0, 0);
+        while ticks < 1500 {
+            let o = io.observation();
+            if !o.on_ground && o.pos[0] > 9.0 && o.pos[1] > 62.0 - f64::from(drop) {
+                air += 1;
+                if air == nth {
+                    f.goto(goal.clone());
+                    // The plan from the landing takes a few ticks.
+                    f.cfg = f.cfg.clone().with_budget(crate::Budget::nodes(1));
+                }
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            ticks += 1;
+        }
+        (status, ticks, air, f.stats().replans, !f.banned.is_empty())
+    }
+
+    fn air_gotos<P: Physics, W: BlockSource>(w: &W, version: Version, gap: i32, drop: i32) {
+        let name = format!("{version:?} gap {gap} drop {drop}");
+        let (status, base, air, _, _) = air_goto::<P, W>(w, 0, drop);
+        assert_eq!(status, FollowStatus::Arrived, "{name}: without a call");
+        let mut failed = Vec::new();
+        for nth in 1..=air {
+            let (status, ticks, _, replans, banned) = air_goto::<P, W>(w, nth, drop);
+            if status != FollowStatus::Arrived || replans > 0 || banned || ticks > base + 20 {
+                failed.push(format!(
+                    "{nth}/{air}: {status:?} in {ticks} (base {base}) replans {replans} \
+                     banned {banned}"
+                ));
+            }
+        }
+        assert!(failed.is_empty(), "{name}: {failed:#?}");
+    }
+
+    #[test]
+    fn goto_in_the_air_of_a_gap_jump() {
+        for (gap, drop) in [
+            (1, 0),
+            (1, 1),
+            (1, 2),
+            (2, 0),
+            (3, 0),
+            (4, 0),
+            (2, 1),
+            (2, 2),
+            (3, 1),
+            (3, 2),
+            (4, 2),
+        ] {
+            both(
+                lower_gap_course(gap, drop),
+                |w, v| air_gotos::<P18, _>(w, v, gap, drop),
+                |w, v| air_gotos::<P264, _>(w, v, gap, drop),
+            );
+        }
     }
 
     #[test]
