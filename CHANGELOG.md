@@ -12,6 +12,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 - ghast-pathfinder: `FollowStats::setbacks`, `hazards` and `pushed_replans` (server setbacks,
   legs ended by the safety guard, replans after a push or a hurt).
+- ghast-pathfinder: gap jumps over 4 blocks on the level and one block down (every version).
+  They land only from part of the start envelope, so the jump table now keeps a window of
+  starts along the axis per jump and the controller lines up inside it before jumping. The
+  measurement also tries run-ups of up to 3 blocks; none lands a jump a standing start does not
+  (refused by the physics: over 4 one up, over 5 at any height down to two down).
 
 ### Fixed
 
