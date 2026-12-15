@@ -91,7 +91,7 @@ as solid.
 
 A jump is offered only where the vanilla-exact physics lands it, checked twice:
 
-- **Planning** reads a table (`src/jump_table.rs`) measured in `ghast-physics` on canonical
+- **Planning** reads a table (`src/jump_table/`, one file per version) measured in `ghast-physics` on canonical
   terrain: only the take-off and landing blocks exist, so the landing is a 1×1 pillar. Each
   run follows the controller's exact key policy (stand still on the take-off block, hold
   forward and maybe sprint along the axis with the yaw fixed, jump at the edge or at once,
@@ -109,11 +109,13 @@ A jump is offered only where the vanilla-exact physics lands it, checked twice:
   only. The planner then requires every cell the body swept
   in any of those runs, widened by 1/64 along the axis and in height (a start between grid
   points can slide a little further after the landing), to be free (no collision,
-  fluid, ladder or hazard), up to the landing nothing within 0.3 under the body (it would
-  catch the player early), and no soul sand or honey half a block under the feet (1.16
-  applies their velocity multiplier from there, even in the air), so along the jump the
-  world is, to the physics, the canonical terrain. Take-off and landing need full-height
-  floors with ordinary friction (no ice, slime, soul sand, slabs).
+  fluid, ladder or hazard, and no fence or wall in the cell below reaching up into it), up
+  to the landing nothing within 0.3 under the body (it would catch the player early), also
+  under the spot one more ground tick would have reached at the jump tick (a floor there
+  keeps the player running instead of jumping), and no soul sand or honey half a block
+  under the feet (1.16 applies their velocity multiplier from there, even in the air), so
+  along the jump the world is, to the physics, the canonical terrain. Take-off and landing
+  need full-height floors with ordinary friction (no ice, slime, soul sand, slabs).
 - **Before jumping**, the controller runs the jump in the physics from its actual state in
   the actual world and jumps only if that lands; otherwise it reports `Stuck` and the
   follower plans around the jump. It then replays exactly the keys of that run (ground
@@ -140,16 +142,41 @@ w = only from a window of the start envelope):
 
 The level jump over 4 lands from 0.0150 to 0.1725 behind the take-off block's centre on
 every version; one down from the centre to 0.19 behind it on 1.8.9 and from 0.005 to 0.13
-behind it on the others. The physics refuses the rest, with run-ups of up to 3 blocks as well: over 4 one up
-and over 5 on the level or one down no start lands; over 5 two down lands from at most
-0.0625 of the envelope (too narrow to line up in reliably), and three down (a fall of about
-4.1, beyond the default `max_fall`) is not measured.
+behind it on the others. The physics refuses the rest, with run-ups of up to 3 blocks as
+well: over 4 one up and over 5 on the level or one down no start lands; over 5 two down
+lands from at most 0.0625 of the envelope (too narrow to line up in reliably), and three
+down (a fall of about 4.1, beyond the default `max_fall`) is not measured.
 
-The table is regenerated (after a physics or controller change) with
-`GHAST_UPDATE_JUMPS=1 cargo test --release -p ghast-pathfinder --all-features --lib -- --ignored jump_table`;
-a normal test run re-checks every entry from the centre and two corners of the envelope, and
-the ignored `jumps_hold_on_a_denser_grid` checks the table against a grid about four times
-denser (about 29,000 starts) measured without the margin. Over the 30,000-terrain sweep the
+**Diagonal jumps** (`Config::with_diagonal_jumps`, off by default: on rough terrain the
+extra candidates cost planning time for little gain) land one or two blocks to the side of
+the axis. The run heads straight at the landing block's centre; the start envelope lies
+along and across that heading; both sides are measured. Landing blocks (along the axis,
+to the side), every version unless noted:
+
+| landing | one up | level | one down | two down |
+|---|---|---|---|---|
+| (1, 1) | w | ✓ | w | w |
+| (2, 1) | w | ✓ | ✓ | ✓ |
+| (3, 1) | ✓ | ✓ | ✓ | ✓ |
+| (4, 1) | w | ✓ | ✓ | ✓ |
+| (5, 1) | — | — | w (1.8.9) | w |
+| (2, 2) | ✓ | ✓ | ✓ | ✓ |
+| (3, 2) | w | ✓ | ✓ | ✓ |
+| (4, 2) | — | — | ✓ | ✓ |
+| (5, 2) | — | — | ✓ | — |
+
+The planner offers them only from a block whose neighbours ahead, beside and diagonally
+ahead (toward the landing) are not walkable. A test checks every table row in all eight
+orientations of the world (the measurement runs toward +z only).
+
+Each version's table is regenerated (after a physics or controller change) with
+`GHAST_UPDATE_JUMPS=1 cargo test --release -p ghast-pathfinder --all-features --lib -- --ignored jump_table`
+(`GHAST_JUMP_VERSIONS=1.8,26.4` rewrites only those files; one version takes one to three
+minutes on six cores); a normal test run re-checks every entry from the centre and two
+corners of the envelope, and the ignored `jumps_hold_on_a_denser_grid` checks the table
+against a grid about four times denser (about 29,000 starts) measured without the margin
+(`GHAST_JUMP_SIDES=axis` or `diagonal` to split it; a modern version's diagonal rows take
+about five minutes). Over the 30,000-terrain sweep the
 pre-jump check accepts every jump the table offers on all seven versions (`SimReport::jump_refusals`
 counts the refusals).
 
@@ -357,8 +384,9 @@ setbacks; corridor legs 15.1–15.6 s (1.8), 16.1–16.4 s (1.12), 16.2–16.4 s
   ends `Arrived` on all of them on every version; before 0.6.1 about 1 in 850 runs ended
   `Stuck` / `OffPath`. This is a sample, not a proof: a run the controller cannot finish
   still reports `Stuck` / `OffPath`, and `plan_verified` and the follower plan around it.
-- Gap jumps go along the four axes only (no diagonal jumps), from and onto full-height
-  floors with ordinary friction; sprint jumps need food above 6 (a hungry player takes a
+- Gap jumps go along the four axes (diagonal ones only with `Config::diagonal_jumps`),
+  from and onto full-height floors with ordinary friction, never under a ceiling lower
+  than the jump's arc; sprint jumps need food above 6 (a hungry player takes a
   walking mode where one lands, otherwise the controller reports `Stuck` and the follower
   plans around the jump).
 - Trapdoors are opened only for walks through them (not as hatches over ladders), and only

@@ -486,24 +486,30 @@ pub(crate) fn usable(
     sprint: bool,
     mut class: impl FnMut([i32; 3]) -> Class,
 ) -> bool {
-    let mut free = |c: &Cell| {
+    let cells = spec.cells;
+    let mut free = |(i, c): (usize, &Cell)| {
         let k = class(f.at(p, c.along, c.side, c.up));
         if c.speed {
-            !k.has(flag::SLOW)
-        } else {
-            // A fence or wall in the cell below reaches up to half a block into this one.
-            cell_free(k, c.lo, c.hi)
-                && (c.lo >= 0.5 || {
-                    let b = class(f.at(p, c.along, c.side, c.up - 1));
-                    !(b.has(flag::SOLID) && b.top_any > 1.0 + c.lo + 1e-4)
-                })
+            return !k.has(flag::SLOW);
         }
+        // A fence or wall in the cell below reaches up to half a block into this one; when
+        // that cell is swept too (the cell before this one: the list is sorted by column,
+        // then height), its own check refuses such a block.
+        let below_swept = i > 0 && {
+            let b = &cells[i - 1];
+            !b.speed && (b.along, b.side, b.up + 1) == (c.along, c.side, c.up)
+        };
+        cell_free(k, c.lo, c.hi)
+            && (c.lo >= 0.5 || below_swept || {
+                let b = class(f.at(p, c.along, c.side, c.up - 1));
+                !(b.has(flag::SOLID) && b.top_any > 1.0 + c.lo + 1e-4)
+            })
     };
     // The cells under the take-off level first: on most terrain the ground there is what
     // rules a jump out.
     (sprint || !spec.mode.sprint())
-        && spec.cells.iter().filter(|c| c.up < 0).all(&mut free)
-        && spec.cells.iter().filter(|c| c.up >= 0).all(&mut free)
+        && cells.iter().enumerate().filter(|(_, c)| c.up < 0).all(&mut free)
+        && cells.iter().enumerate().filter(|(_, c)| c.up >= 0).all(&mut free)
 }
 
 /// A run of the policy that landed.
@@ -1683,10 +1689,17 @@ mod tests {
     #[ignore = "measures ~29,000 starts per jump (one thread per version, about 9 min on six cores); run in release on demand"]
     fn jumps_hold_on_a_denser_grid() {
         let dense = starts((2 * GRID.0, 6, 3));
-        // One thread per committed jump (in its version), at most six at a time.
+        // One thread per committed jump (in its version), at most six at a time;
+        // `GHAST_JUMP_SIDES=axis` or `diagonal` checks only those.
+        let sides = std::env::var("GHAST_JUMP_SIDES").unwrap_or_default();
         let work: Vec<(Version, Measured)> = chosen_versions()
             .into_iter()
             .flat_map(|v| committed(v).into_iter().map(move |m| (v, m)))
+            .filter(|(_, m)| match sides.as_str() {
+                "axis" => m.side == 0,
+                "diagonal" => m.side > 0,
+                _ => true,
+            })
             .collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let measured: Vec<(Version, Measured, Option<Measured>)> = std::thread::scope(|sc| {

@@ -24,9 +24,17 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   starts along the axis per jump and the controller lines up inside it before jumping. The
   measurement also tries run-ups of up to 3 blocks; none lands a jump a standing start does not
   (refused by the physics: over 4 one up, over 5 at any height down to two down).
+- ghast-pathfinder: diagonal gap jumps (`Config::with_diagonal_jumps`, off by default),
+  landing one or two blocks to the side of the axis, measured in the physics on both sides
+  and checked in all eight orientations.
 
 ### Fixed
 
+- ghast-pathfinder: a gap jump is no longer planned where a fence or wall beside the path
+  reaches up into the swept space (the player stepped up onto it after the landing and the
+  pre-jump check refused the jump), or where a floor under the spot the run would reach one
+  tick after the jump tick keeps the player running; a jump that lands on the path's last
+  block away from its centre steps to the centre instead of standing until `Stuck`.
 - ghast-pathfinder follower: a move the server sets the player back on twice is avoided (no
   endless setback loop); a fall deeper than `max_fall` or lava / fire contact ends the leg at
   once; a leg in which the player was hurt is checked with a new plan before Arrived; a push or
