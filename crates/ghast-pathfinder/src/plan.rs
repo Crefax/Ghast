@@ -2289,7 +2289,8 @@ const OVERSHOOT_TICKS: f64 = 20.0;
 
 /// What overshooting a landing costs: a move into water from the ground or a gap jump that
 /// lands at feet block `to` (feet height `floor`) heading (dx, dz) may carry the body one
-/// block on. `None` when lava lies in that column within reach of the fall (never plan it),
+/// block on. `None` when lava lies in that column within reach of the fall, or lava or a
+/// hazard block on the landing's level (never plan it),
 /// [`OVERSHOOT_TICKS`] when the column drops so deep that a fall from a jump's height would
 /// pass the allowed fall, else 0 (a wall, a floor close enough below, water).
 fn overshoot<S: BlockSource + ?Sized>(
@@ -2321,9 +2322,18 @@ fn overshoot<S: BlockSource + ?Sized>(
                 OVERSHOOT_TICKS
             });
         }
-        if y == to[1] + 1 && !clear(g, ox, oz, floor, floor + HEIGHT) {
-            // A wall (or a hazard block, which `clear` also refuses) stops the overshoot.
-            return Some(0.0);
+        if y == to[1] + 1 {
+            // Lava or a hazard block on the landing's level is not a wall: the body runs into
+            // it (the head's cell was tested above).
+            if g.class(ox, to[1], oz).has(flag::LAVA | flag::AVOID)
+                || g.class(ox, y, oz).has(flag::AVOID)
+            {
+                return None;
+            }
+            if !clear(g, ox, oz, floor, floor + HEIGHT) {
+                // A wall stops the overshoot.
+                return Some(0.0);
+            }
         }
     }
     Some(OVERSHOOT_TICKS)
@@ -3013,6 +3023,13 @@ mod pack_tests {
         let mut lava = w.clone();
         lava.set_raw(1, 63, 0, 11 << 4);
         assert_eq!(run(&lava), None, "lava");
+        // Lava or fire on the same floor past the landing is no wall.
+        let mut feet_lava = w.clone();
+        feet_lava.set_raw(1, 64, 0, 11 << 4);
+        assert_eq!(run(&feet_lava), None, "lava at the feet");
+        let mut fire = w.clone();
+        fire.set_raw(1, 64, 0, 51 << 4);
+        assert_eq!(run(&fire), None, "fire at the feet");
         let mut water = pit.clone();
         water.set_raw(1, 60, 0, 9 << 4);
         assert_eq!(run(&water), Some(0.0), "water in the pit");
