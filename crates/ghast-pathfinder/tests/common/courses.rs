@@ -362,6 +362,9 @@ pub fn step_class(path: &Path, k: usize) -> String {
     if k == 1 {
         return format!("first {name}");
     }
+    if s.kind == MoveKind::Descend {
+        return format!("{name} {:.1}", p.feet_y - s.feet_y);
+    }
     if matches!(s.kind, MoveKind::Walk | MoveKind::Diagonal) {
         let half = |y: f64| (y - y.round()).abs() > 1e-6;
         if (half(s.feet_y) || half(p.feet_y)) && (s.feet_y - p.feet_y).abs() > 1e-6 {

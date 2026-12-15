@@ -250,6 +250,9 @@ pub struct Controller {
     recover: bool,
     /// This tick walks toward the last step's centre to line up for the move.
     aligning: bool,
+    /// A drop found no clean way off the edge from where the player stood: line up on the
+    /// take-off block's centre first (until the next step is reached).
+    descend_align: bool,
     /// Times the player went back to an earlier step ([`MAX_REWINDS`] at most).
     rewinds: u32,
     /// Ticks since the keys last held forward.
@@ -287,6 +290,7 @@ impl Controller {
             leap: None,
             recover: false,
             aligning: false,
+            descend_align: false,
             rewinds: 0,
             forward_ago: u32::MAX,
             leap_tries: 0,
@@ -803,6 +807,7 @@ impl Controller {
                 self.off = 0;
                 self.leap = None;
                 self.recover = false;
+                self.descend_align = false;
                 break;
             }
         }
@@ -858,6 +863,7 @@ impl Controller {
                 self.off = 0;
                 self.leap = None;
                 self.recover = false;
+                self.descend_align = false;
                 return;
             }
         }
@@ -921,6 +927,12 @@ impl Controller {
                 }
             }
             MoveKind::Descend if dx == 0 || dz == 0 => {
+                if !self.descend_align {
+                    // Facing along the move; the keys pick the way off the edge (strafing
+                    // included) whose landing the physics finds clean.
+                    self.aim_dist = hdist(obs.pos, t.target());
+                    return dir_yaw(dx.signum(), dz.signum());
+                }
                 // Walk off straight: a box sticking out sideways can catch a neighbouring
                 // block (or step up onto it).
                 let fc = f.target();
@@ -1150,6 +1162,20 @@ impl Controller {
                 }
             }
             MoveKind::Descend => {
+                if !self.descend_align {
+                    // Of the key directions heading for the landing (strafing too, so neither
+                    // a turn nor a stop at the take-off block's centre waits), the sequence
+                    // the physics lands cleanly on the step.
+                    let (prims, n) = toward(look.0, yaw_to(obs.pos, t.target()));
+                    let (k, score) =
+                        self.steer_scored::<P, S>(&view, obs, look, t, &prims[..n], true);
+                    if score < 100.0 || !obs.on_ground || obs.vel[0].hypot(obs.vel[2]) > 0.03 {
+                        return k;
+                    }
+                    // Standing, with no clean way off from here: line up first.
+                    self.descend_align = true;
+                    return Keys::NONE;
+                }
                 if err > 35.0 && obs.on_ground {
                     return Keys::NONE;
                 }
@@ -1619,6 +1645,22 @@ impl Controller {
         t: &Step,
         primary: Keys,
     ) -> Keys {
+        self.steer_scored::<P, S>(view, obs, look, t, &[primary], false)
+            .0
+    }
+
+    /// [`Controller::steer`] over several primary keys (each "held for n ticks, then
+    /// nothing"), with the score of the best sequence: below 100 it lands on `t`. With
+    /// `clean`, a sequence that touches a block sideways before landing scores as a miss.
+    fn steer_scored<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        obs: &Observation,
+        look: (f32, f32),
+        t: &Step,
+        primaries: &[Keys],
+        clean: bool,
+    ) -> (Keys, f64) {
         let goal = t.target();
         let from_y = self.path.steps[self.reached].feet_y;
         // A landing may fall as far as the plan drops, and never into fall damage (above 3)
@@ -1638,12 +1680,14 @@ impl Controller {
             let mut o = *obs;
             let mut rested = false;
             let mut hurt = false;
+            let mut touched = false;
             for i in 0..48 {
                 let k = if i < n { first } else { Keys::NONE };
                 let fall = P::fall_distance(&s);
                 P::tick(&mut s, k, look.0, look.1, view);
                 o = P::observe(&s);
                 hurt |= o.on_ground && (fall > fall_limit || o.pos[1] > top_y);
+                touched |= clean && P::horizontal_collision(&s);
                 let swim_in = t.node == NodeKind::Swim && o.pos[1] < f64::from(t.pos[1]) + 0.9;
                 let on_target = (o.pos[1] - t.feet_y).abs() < 0.02;
                 if !o.on_ground && !swim_in {
@@ -1672,7 +1716,7 @@ impl Controller {
                 && fb[0] == from.pos[0]
                 && fb[2] == from.pos[2]
                 && over(o.pos, t.pos, 0.3 - MIN_STEP_OVERLAP);
-            let score = if hurt {
+            let score = if hurt || (touched && left && !rested) {
                 1000.0 + d
             } else if !left || rested {
                 100.0 + d
@@ -1687,15 +1731,18 @@ impl Controller {
                 best = (score, if n == 0 { Keys::NONE } else { first });
             }
         };
-        for n in 0..=10 {
-            try_seq(primary, n);
+        try_seq(Keys::NONE, 0);
+        for &primary in primaries {
+            for n in 1..=10 {
+                try_seq(primary, n);
+            }
         }
         if !obs.on_ground {
             for n in 1..=6 {
                 try_seq(back, n);
             }
         }
-        best.1
+        (best.1, best.0)
     }
 
     /// Whether a feet position is in a column of the current move (or the next one).
@@ -1915,6 +1962,38 @@ pub(crate) fn wrap(a: f32) -> f32 {
         v += 360.0;
     }
     v
+}
+
+/// The movement keys (no sprint) whose direction at look yaw `look` is within 67.5° of
+/// `bearing`: two or three of the eight.
+fn toward(look: f32, bearing: f32) -> ([Keys; 3], usize) {
+    // (forward, back, left, right) and the yaw of the motion relative to the look: left
+    // moves toward the look - 90°.
+    const DIRS: [(bool, bool, bool, bool, f32); 8] = [
+        (true, false, false, false, 0.0),
+        (true, false, true, false, -45.0),
+        (false, false, true, false, -90.0),
+        (false, true, true, false, -135.0),
+        (false, true, false, false, 180.0),
+        (false, true, false, true, 135.0),
+        (false, false, false, true, 90.0),
+        (true, false, false, true, 45.0),
+    ];
+    let mut out = [Keys::NONE; 3];
+    let mut n = 0;
+    for (forward, back, left, right, off) in DIRS {
+        if n < 3 && wrap(look + off - bearing).abs() <= 67.5 {
+            out[n] = Keys {
+                forward,
+                back,
+                left,
+                right,
+                ..Keys::NONE
+            };
+            n += 1;
+        }
+    }
+    (out, n)
 }
 
 /// Horizontal distance.
