@@ -1421,9 +1421,16 @@ impl Controller {
             MoveKind::Swim => {
                 let horiz = dx != 0 || dz != 0;
                 let down = t.pos[1] < f.pos[1] && t.node == NodeKind::Swim;
+                // Wading through lava on its floor (a path out of a pool the leg started in): no
+                // swimming up, which in lava never gets the feet back onto the step's floor, so
+                // the step would never count as reached.
+                let wade = f.node == NodeKind::Ground
+                    && t.node == NodeKind::Ground
+                    && t.feet_y <= f.feet_y + 0.02
+                    && self.class(world, t.pos).has(flag::LAVA);
                 Keys {
                     forward: horiz && err < 45.0,
-                    jump: !down,
+                    jump: !down && !wade,
                     ..Keys::NONE
                 }
             }
