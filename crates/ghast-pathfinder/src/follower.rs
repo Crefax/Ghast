@@ -1489,6 +1489,9 @@ pub(crate) mod tests {
         }
     }
 
+    /// Block changes: positions and raw states.
+    pub(crate) type BlockChanges = Vec<([i32; 3], u32)>;
+
     /// A dig the client predicted, waiting for the server's answer in [`SimIo`].
     struct Predicted {
         /// Ticks until the answer.
@@ -1547,7 +1550,7 @@ pub(crate) mod tests {
         pub(crate) setbacks: u32,
         /// A trap: once the player's feet block is `.0`, the blocks `.1` change at once (too
         /// late for any watching).
-        pub(crate) trap: Option<([i32; 3], Vec<([i32; 3], u32)>)>,
+        pub(crate) trap: Option<([i32; 3], BlockChanges)>,
         /// Ticks ([`SimIo::advance`] calls, from 1) after which the player is hurt by
         /// something else (an attack).
         pub(crate) hurt_at: Vec<u32>,

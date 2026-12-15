@@ -663,7 +663,7 @@ impl Recs {
     }
 
     fn push(&mut self, r: Rec) {
-        if self.len % REC_BLOCK == 0 {
+        if self.len.is_multiple_of(REC_BLOCK) {
             self.blocks.push(Vec::with_capacity(REC_BLOCK));
         }
         self.blocks[self.len / REC_BLOCK].push(r);
