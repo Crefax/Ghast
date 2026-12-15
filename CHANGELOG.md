@@ -26,6 +26,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   not planned, one whose overshoot drops deep costs extra; the estimates for `Goal::Near` and
   for climbing never overestimate; `Goal::Y` and `Goal::Near` (by every chunk its sphere
   touches) count as loaded.
+- ghast-pathfinder follower: plans are checked from the live player (position in the block,
+  look, velocity, sprint, food) instead of a standing start, and a player with food 6 or less
+  is planned without sprinting; jump-ups cost what the controller takes.
 - ghast-pathfinder: a large search no longer has multi-millisecond steps when it grows or ends,
   so the follower's planning ticks stay within its time budget.
 - ghast-pathfinder controller: a step up under a low ceiling (into a 2-high space, or with a
