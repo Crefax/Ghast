@@ -779,7 +779,8 @@ struct SearchState {
     edges: Vec<Edge>,
     /// Nodes reached by a placing building move so far ([`BUILDING_NODES`]).
     building: usize,
-    /// Calls of [`Search::free_part`] so far.
+    /// What [`Search::free_part`] has freed: 0 not all the block cache yet, 1 the cache, 2
+    /// the node index, the open set and the digs too (then the nodes, a share per call).
     freeing: u8,
 }
 
@@ -1189,16 +1190,14 @@ impl Search {
                 return false;
             }
             st.freeing = 1;
+            return false;
         }
-        st.freeing += 1;
-        match st.freeing {
-            2 => {
-                drop(std::mem::take(&mut st.index));
-                drop(std::mem::take(&mut st.open));
-                drop(std::mem::take(&mut st.work));
-                return false;
-            }
-            _ => {}
+        if st.freeing == 1 {
+            st.freeing = 2;
+            drop(std::mem::take(&mut st.index));
+            drop(std::mem::take(&mut st.open));
+            drop(std::mem::take(&mut st.work));
+            return false;
         }
         if st.recs.blocks.len() > FREE_BLOCKS {
             let keep = st.recs.blocks.len() - FREE_BLOCKS;
