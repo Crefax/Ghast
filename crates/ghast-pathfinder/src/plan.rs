@@ -1071,6 +1071,7 @@ impl Search {
             }
             r.closed = true;
             let (pos, sp, gcost) = (r.pos, r.spot, r.g);
+            let (kind, parent) = (r.kind, r.parent);
             if let Some((w, wf)) = st.wet_end
                 && f > wf + GROUND_END_TICKS
             {
@@ -1117,6 +1118,21 @@ impl Search {
                 &sp,
                 &mut st.edges,
             );
+            if matches!(kind, MoveKind::Walk | MoveKind::Ascend) {
+                // A jump-up is priced by the move before it ([`ASCEND_TICKS`]).
+                let p = &st.recs[parent as usize];
+                let dir = (pos[0] - p.pos[0], pos[2] - p.pos[2]);
+                let level = (sp.floor - p.spot.floor).abs() < 1e-6;
+                for e in &mut st.edges {
+                    if e.kind == MoveKind::Ascend && e.dig[0].is_none() && e.place.is_none() {
+                        if kind == MoveKind::Ascend {
+                            e.cost -= ASCEND_TICKS - ASCEND_CLIMB_TICKS;
+                        } else if level && (e.to[0] - pos[0], e.to[2] - pos[2]) == dir {
+                            e.cost -= ASCEND_TICKS;
+                        }
+                    }
+                }
+            }
             if !st.escape.is_empty() {
                 // Still in the hazard the search started in: the way through it costs.
                 for e in &mut st.edges {
@@ -2248,9 +2264,12 @@ fn land_jump<S: BlockSource + ?Sized>(
 }
 
 /// Ticks the follower's controller takes on top of the physics minimum, measured per class of
-/// move on generated rich terrain (`tests/costs.rs`, 1.8.9 and 26.2 agree within 0.1): a
-/// jump-up (it lines up and jumps from rest).
-const ASCEND_TICKS: f64 = 2.75;
+/// move on generated rich terrain (`tests/costs.rs`, 1.8.9 and 26.4 agree within 0.2): a
+/// jump-up after a turn or from rest (it lines up first). Straight on from a level walk it is
+/// jumped from the run and costs the jump alone.
+const ASCEND_TICKS: f64 = 2.0;
+/// The same for a jump-up right after another one (from the landing of the first).
+const ASCEND_CLIMB_TICKS: f64 = 0.75;
 /// Extra ticks of walking up a bottom stair by two half step-ups (on top of a block's walk).
 const HALF_STEPS_TICKS: f64 = 1.5;
 /// Extra ticks of a walk down a half step (off a block onto a slab, ...): crossing the higher

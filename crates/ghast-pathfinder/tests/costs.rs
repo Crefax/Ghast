@@ -1,6 +1,7 @@
 //! The planner's move costs against the ticks the controller takes in the vanilla-exact
-//! physics: per class of move, the planned cost of the move alone and the ticks it took on
-//! generated terrain (an on-demand measurement for calibrating the costs).
+//! physics: per class of move, the planned cost of the move (alone, or after the move before
+//! it where the plan over both is those two moves) and the ticks it took on generated terrain
+//! (an on-demand measurement for calibrating the costs).
 
 #![cfg(all(
     feature = "v1_8",
@@ -70,19 +71,39 @@ fn planned_against_measured() {
         for &r in &at {
             ticks[(r + 1).min(path.steps.len() - 1)] += 1;
         }
-        for k in 1..path.steps.len() {
+        // The move alone: a plan between its two steps that is that one move.
+        let alone = |k: usize| {
             let (a, b) = (&path.steps[k - 1], &path.steps[k]);
-            // The move alone: a plan between its two steps that is that one move.
-            let Ok(one) = t.world.try_plan(cfg.clone(), a.pos, &Goal::Block(b.pos)) else {
+            t.world
+                .try_plan(cfg.clone(), a.pos, &Goal::Block(b.pos))
+                .ok()
+                .filter(|one| one.steps.len() == 2 && one.steps[1].kind == b.kind)
+                .map(|one| one.cost)
+        };
+        for k in 1..path.steps.len() {
+            let Some(mut cost) = alone(k) else {
                 continue;
             };
-            if one.steps.len() != 2 || one.steps[1].kind != b.kind {
-                continue;
+            // After the move before it (a jump-up is priced by it): the plan over both moves,
+            // less the first one alone, when that plan is these two moves.
+            if k >= 2
+                && let Some(first) = alone(k - 1)
+                && let Ok(two) = t.world.try_plan(
+                    cfg.clone(),
+                    path.steps[k - 2].pos,
+                    &Goal::Block(path.steps[k].pos),
+                )
+                && two.steps.len() == 3
+                && two.steps[1].pos == path.steps[k - 1].pos
+                && two.steps[1].kind == path.steps[k - 1].kind
+                && two.steps[2].kind == path.steps[k].kind
+            {
+                cost = two.cost - first;
             }
             let e = table.entry(courses::step_class(&path, k)).or_default();
             e.0 += 1;
             e.1 += ticks[k];
-            e.2 += one.cost;
+            e.2 += cost;
         }
     }
     println!(
