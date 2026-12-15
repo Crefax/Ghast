@@ -96,6 +96,22 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-pathfinder: a diagonal move whose side column holds a pressure plate or a tripwire
   costs like stepping on it (the box crosses the corner and sets it off), so the way round is
   taken where there is one.
+- ghast-pathfinder follower: a planned dive into deep water deeper than `max_fall` no longer
+  trips the fall guard (it released the keys mid-dive and replanned); the guard allows the
+  planned drop of the move under way.
+- ghast-pathfinder follower: a way out of lava or another hazard that crosses several hazard
+  cells is no longer cut after a plan of more than one tick (the player stood in the lava for
+  up to 100+ ticks); the way out of a portal or cobweb no longer goes through lava or fire
+  beside it.
+- ghast-pathfinder follower: a block change ahead while a gate, trapdoor or dig move is under
+  way replans from the player instead of failing the goal with `StartBlocked`.
+- ghast-pathfinder follower: legs walked while planning end on a dry floor (not swimming, on a
+  ladder or under water, where the player sank while it waited); a first lava contact on the
+  tick a leg is taken over still stops the leg; an idle follower frees its last large search
+  (a few MB after an unreachable goal); a time budget smaller than the follower's own reserve
+  no longer stops planning altogether.
+- ghast-pathfinder: a gap jump or a drop into water is not planned where lava or fire lies on
+  the landing's level just past it (it was read as a wall).
 
 ### Changed
 
