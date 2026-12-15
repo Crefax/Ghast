@@ -1446,25 +1446,42 @@ fn escape_start<S: BlockSource + ?Sized>(
         r => return r.map(|s| (s, Vec::new())),
     }
     let mut escape = Vec::new();
+    // Cells to spread from, with their kind (lava or another hazard).
+    let mut todo = Vec::new();
     // The start's own column first: without a hazard there it is blocked by something else.
     for y in p[1]..=p[1] + 2 {
+        let lava = g.class(p[0], y, p[2]).has(flag::LAVA);
         if let Some(i) = g.escape(p[0], y, p[2]) {
             escape.push(([p[0], y, p[2]], i));
+            todo.push(([p[0], y, p[2]], lava));
         }
     }
     if escape.is_empty() {
         return Err(PlanError::StartBlocked);
     }
-    for dx in -ESCAPE_REACH..=ESCAPE_REACH {
-        for dz in -ESCAPE_REACH..=ESCAPE_REACH {
-            for y in p[1] - 1..=p[1] + 2 {
-                let q = [p[0] + dx, y, p[2] + dz];
-                if (dx, dz) == (0, 0) && y >= p[1] {
-                    continue;
-                }
-                if let Some(i) = g.escape(q[0], q[1], q[2]) {
-                    escape.push((q, i));
-                }
+    // Then the hazard the body is in, as far as it reaches: cells of the same kind joined to
+    // those (faces), not another hazard beside it (a portal next to lava escapes round it).
+    while let Some((q, lava)) = todo.pop() {
+        for d in [
+            [1, 0, 0],
+            [-1, 0, 0],
+            [0, 0, 1],
+            [0, 0, -1],
+            [0, 1, 0],
+            [0, -1, 0],
+        ] {
+            let n = [q[0] + d[0], q[1] + d[1], q[2] + d[2]];
+            if (n[0] - p[0]).abs() > ESCAPE_REACH
+                || (n[2] - p[2]).abs() > ESCAPE_REACH
+                || !(p[1] - 1..=p[1] + 2).contains(&n[1])
+                || escape.iter().any(|(c, _)| *c == n)
+                || g.class(n[0], n[1], n[2]).has(flag::LAVA) != lava
+            {
+                continue;
+            }
+            if let Some(i) = g.escape(n[0], n[1], n[2]) {
+                escape.push((n, i));
+                todo.push((n, lava));
             }
         }
     }

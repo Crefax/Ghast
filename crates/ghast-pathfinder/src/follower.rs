@@ -5987,6 +5987,72 @@ mod tests_review {
         assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
     }
 
+    /// Standing in a nether portal at the origin with a strip of lava right beside it
+    /// (x 1, z -10..=10, on the floor) between it and the goal 6 east: the way out of the
+    /// portal goes round the lava, not through it.
+    fn portal_beside_lava<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let name = format!("{version:?}");
+        let t = crate::class::table(version);
+        let lava = |p: [i32; 3]| {
+            (p[1]..=p[1] + 1).any(|y| {
+                super::class_at(t, w, [p[0], y, p[2]])
+                    .is_some_and(|c| c.has(crate::class::flag::LAVA))
+            })
+        };
+        let goal = Goal::Block([6, 64, 0]);
+        let feet = [0.5, 64.0, 0.5];
+        let from = Pathfinder::start_block_in(version, w, feet);
+        let path = Pathfinder::new(Config::default())
+            .plan(version, w, from, &goal)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let cells: Vec<_> = path.steps.iter().map(|s| s.pos).collect();
+        assert!(
+            !cells.iter().any(|&p| lava(p)),
+            "{name}: through the lava: {cells:?}"
+        );
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal);
+        let mut io = SimIo::<P, W>::new(w, feet);
+        let (mut status, mut burnt) = (FollowStatus::Moving, 0);
+        for _ in 0..1500 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            let p = io.feet();
+            let fb = Pathfinder::start_block(p);
+            if lava(fb) || super::touches_hazard(t, w, p) && fb[0] >= 1 {
+                burnt += 1;
+            }
+        }
+        eprintln!("{name}: {status:?} {:?} {:?}", io.feet(), f.stats());
+        assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
+        assert_eq!(burnt, 0, "{name}: ticks in the lava");
+    }
+
+    #[test]
+    fn escape_does_not_open_other_hazards() {
+        let portal18 = 90 << 4 | 1;
+        let portal26 = ghast_data::v26_4::BlockState::parse("nether_portal[axis=x]")
+            .unwrap()
+            .id();
+        both(
+            |ids, fill| {
+                fill([-32, 63, -32], [31, 63, 31], ids.stone);
+                let portal = if ids.stone == IDS_1_8.stone {
+                    portal18
+                } else {
+                    portal26
+                };
+                fill([0, 64, 0], [0, 65, 0], portal);
+                fill([1, 64, -10], [1, 64, 10], ids.lava);
+            },
+            portal_beside_lava::<P18, _>,
+            portal_beside_lava::<P264, _>,
+        );
+    }
+
     #[test]
     fn change_ahead_while_working() {
         // A closed fence gate (1.8.9 raw: facing east, closed).
