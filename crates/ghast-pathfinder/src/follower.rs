@@ -1254,6 +1254,9 @@ impl Follower {
         let Some(sim) = &mut self.trial else {
             return;
         };
+        if time.is_some_and(|t| t.is_zero()) {
+            return;
+        }
         let Some((outcome, reached)) = sim
             .step(&world_of(ctx), self.cfg.verify_ticks, time)
             .map(|r| (r.outcome, r.reached))
@@ -1812,7 +1815,7 @@ impl Follower {
         let fall = self.track_fall(ctx, &obs);
         let under_way = self.ctrl.is_some();
         let fall = if under_way { fall } else { 0.0 };
-        if self.planning.is_none() {
+        if self.planning.is_none() && self.pending.is_none() {
             if let Some(c) = &self.ctrl {
                 let version = c.path().version;
                 if let Some(k) = self.anchor.take() {
