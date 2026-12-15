@@ -325,6 +325,28 @@ impl Simulation {
         }
     }
 
+    /// The simulated player's food level (default 20; at 6 or less it cannot sprint, so the
+    /// controller walks and refuses sprinting gap jumps). The follower sets the live player's.
+    #[allow(dead_code)]
+    pub(crate) fn set_food(&mut self, food: i32) {
+        match self.body {
+            #[cfg(feature = "v1_8")]
+            Body::V18(ref mut s) => s.food_level = food,
+            #[cfg(feature = "v1_12_2")]
+            Body::V12(ref mut s) => s.food_level = food,
+            #[cfg(feature = "v1_16_5")]
+            Body::V16(ref mut s) => s.food_level = food,
+            #[cfg(feature = "v26_1")]
+            Body::V26(ref mut s) => s.food_level = food,
+            #[cfg(feature = "v26_2")]
+            Body::V262(ref mut s) => s.food_level = food,
+            #[cfg(feature = "v26_3")]
+            Body::V263(ref mut s) => s.food_level = food,
+            #[cfg(feature = "v26_4")]
+            Body::V264(ref mut s) => s.food_level = food,
+        }
+    }
+
     /// The path being simulated.
     #[must_use]
     pub fn path(&self) -> &Path {
@@ -412,8 +434,8 @@ impl Run {
             n += 1;
             let tick = self.tick;
             self.tick += 1;
-            let mut obs: Observation = P::observe(state);
-            obs.food = 20;
+            // The body's own food level (20 unless set): a hungry player cannot sprint.
+            let obs: Observation = P::observe(state);
             P::feed(ctrl.live_mut(), state);
             let want = ctrl.aim(&obs, &view);
             let look = self.turner.step(obs.yaw, obs.pitch, want);
@@ -554,5 +576,41 @@ mod tests {
             (yaw, pitch) = a;
             (y2, p2) = b;
         }
+    }
+}
+
+#[cfg(all(test, feature = "v1_8"))]
+mod food_tests {
+    use super::*;
+    use crate::{Config, Goal, Pathfinder};
+
+    /// A 3-block gap needs a sprinting jump: the simulation of a hungry player (food 6) does
+    /// not run it as if fed (it used to force food 20), and gives up instead of settling on.
+    #[test]
+    fn a_hungry_player_does_not_sprint_jump() {
+        let mut w = ghast_physics::v1_8::memory_world();
+        w.load_chunks(-2, -2, 2, 2);
+        w.fill_raw([-20, 60, -20], [20, 60, 20], 11 << 4);
+        w.fill_raw([0, 63, 0], [20, 63, 0], 1 << 4);
+        w.fill_raw([8, 63, 0], [10, 63, 0], 0);
+        let path = Pathfinder::new(Config::default())
+            .plan(Version::V1_8, &w, [2, 64, 0], &Goal::Block([16, 64, 0]))
+            .unwrap();
+        assert!(
+            path.steps
+                .iter()
+                .any(|s| s.kind == MoveKind::Parkour { gap: 3 })
+        );
+        let cfg = ControllerConfig::default();
+        assert_eq!(simulate(&path, &w, &cfg).outcome, SimOutcome::Arrived);
+        let mut sim = Simulation::new(&path, &cfg);
+        sim.set_food(6);
+        let rep = loop {
+            if let Some(r) = sim.step(&w, u32::MAX, None) {
+                break r.clone();
+            }
+        };
+        assert_eq!(rep.outcome, SimOutcome::Stuck, "{rep:?}");
+        assert!(rep.max_fall < 1.0 && rep.end[1] >= 64.0, "{rep:?}");
     }
 }

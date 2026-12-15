@@ -1336,7 +1336,9 @@ impl Controller {
             None => {
                 let dy = (t.feet_y - f.feet_y).round() as i8;
                 let jumps = Jumps::of(self.path.version);
-                let spec = jump::select(&jumps, f.pos, dir, gap, dy, self.cfg.sprint, |q| {
+                // Sprinting needs food above 6: a hungry player takes a walking mode, if any.
+                let sprint = self.cfg.sprint && obs.food > 6;
+                let spec = jump::select(&jumps, f.pos, dir, gap, dy, sprint, |q| {
                     self.class(world, q)
                 });
                 match spec {
