@@ -1188,7 +1188,13 @@ impl Controller {
                 // The key direction (strafing too) nearest the aim: a turn does not wait for
                 // the look to come round.
                 let (mut k, err) = dir_keys(look.0, self.want.0);
-                let in_water = f.node == NodeKind::Swim || t.node == NodeKind::Swim;
+                // No sprinting through water, on its floor either: from 1.13 a sprinting player
+                // whose head goes under starts to swim, and a swimmer (off the floor, level)
+                // does not step up onto the half block at the water's edge.
+                let in_water = f.node == NodeKind::Swim
+                    || t.node == NodeKind::Swim
+                    || self.wet(world, f)
+                    || self.wet(world, t);
                 k.sprint = k.forward
                     && self.cfg.sprint
                     && obs.food > 6
