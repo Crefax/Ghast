@@ -1341,6 +1341,21 @@ impl Follower {
         }
         let mut leg_path = leg_path;
         leg_path.steps.truncate(leg_left + MAX_OFFER + 1);
+        // The player waits at the leg's end for the plan: on a floor, not swimming, climbing
+        // or under water (released there, it sinks or slides down).
+        let (t, world) = (table(leg_path.version), world_of(ctx));
+        let rests = |s: &crate::Step| {
+            s.node == crate::moves::NodeKind::Ground
+                && !(s.pos[1]..=s.pos[1] + 1).all(|y| {
+                    class_at(t, &world, [s.pos[0], y, s.pos[2]]).is_some_and(|c| c.has(flag::WATER))
+                })
+        };
+        while leg_path.steps.len() > leg_left + 1 && !leg_path.steps.last().is_some_and(&rests) {
+            leg_path.steps.pop();
+        }
+        if leg_path.steps.len() - 1 < leg_left + MIN_OFFER {
+            return;
+        }
         self.trial = Some(Box::new(new_sim(ctx, &leg_path, &self.cfg.controller)));
     }
 
@@ -6273,6 +6288,55 @@ mod tests_review {
             },
             idle_after_unreachable::<P18, _>,
             idle_after_unreachable::<P264, _>,
+        );
+    }
+
+    /// A lake 7 deep across the way (x 3..=25), the goal past it, a slow search (a small node
+    /// budget): the legs walked while planning stop on a floor, not out in the water where the
+    /// player would sink while it waits. Returns the ticks the player waited released in water
+    /// deeper than its body and the follower's replans.
+    fn lake<P: Physics, W: BlockSource>(w: &W, version: Version) -> (u32, u32) {
+        let name = format!("{version:?}");
+        let cfg = FollowConfig::default().with_budget(crate::Budget::nodes(30));
+        let mut f = Follower::new(Pathfinder::new(Config::default()), cfg);
+        f.goto(Goal::Block([30, 64, 0]));
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        let t = crate::class::table(version);
+        let (mut status, mut wet_waits) = (FollowStatus::Moving, 0);
+        for _ in 0..3000 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            let p = Pathfinder::start_block(io.feet());
+            let deep = (p[1] - 1..=p[1] + 1).all(|y| {
+                super::class_at(t, w, [p[0], y, p[2]])
+                    .is_some_and(|c| c.has(crate::class::flag::WATER))
+            });
+            if deep && io.keys == ghast_physics::Keys::NONE {
+                wet_waits += 1;
+            }
+            io.advance();
+        }
+        eprintln!(
+            "{name}: {status:?} {:?} waited in deep water {wet_waits}",
+            f.stats()
+        );
+        assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
+        (wet_waits, f.stats().replans)
+    }
+
+    #[test]
+    fn legs_walked_while_planning_end_on_a_floor() {
+        let check = |v: Version, r: (u32, u32)| assert_eq!(r, (0, 0), "{v:?}: waits, replans");
+        both_r(
+            3,
+            |ids, fill| {
+                fill([-48, 56, -48], [47, 63, 47], ids.stone);
+                fill([3, 57, -20], [25, 63, 20], ids.water);
+            },
+            |w, v| check(v, lake::<P18, _>(w, v)),
+            |w, v| check(v, lake::<P264, _>(w, v)),
         );
     }
 
