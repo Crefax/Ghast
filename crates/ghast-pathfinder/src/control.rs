@@ -1604,8 +1604,9 @@ impl Controller {
             Some(l) => l,
             None => {
                 let jumps = Jumps::of(self.path.version);
-                // Sprinting needs food above 6: a hungry player takes a walking mode, if any.
-                let sprint = self.cfg.sprint && obs.food > 6;
+                // A sprinting run needs the sprint to last ([`SPRINT_JUMP_FOOD`]): a hungry
+                // player takes a walking mode, if any.
+                let sprint = self.cfg.sprint && obs.food > SPRINT_JUMP_FOOD;
                 let spec =
                     jump::select(&jumps, f.pos, frame, key, sprint, |q| self.class(world, q));
                 match spec {
@@ -1628,7 +1629,7 @@ impl Controller {
                 // The start envelope along the axis: the whole one, or the window of a long
                 // jump that lands only when it leaves the floor late in its last ground tick.
                 let (mid, half) = spec.along();
-                if mode.sprint() && obs.food <= 6 {
+                if mode.sprint() && obs.food <= SPRINT_JUMP_FOOD {
                     self.progress = Progress::Stuck;
                     return Keys::NONE;
                 }
@@ -1648,7 +1649,7 @@ impl Controller {
                     // moving one; any mode the cells allow).
                     let start = P::from_observation(obs, &self.live);
                     let then = self.walk_on();
-                    let sprint = self.cfg.sprint && obs.food > 6;
+                    let sprint = self.cfg.sprint && obs.food > SPRINT_JUMP_FOOD;
                     let jumps = Jumps::of(self.path.version);
                     let found = std::iter::once(mode)
                         .filter(|m| sprint || !m.sprint())
@@ -1691,7 +1692,7 @@ impl Controller {
                         self.jump_refusals += 1;
                         // The table is measured on a grid of starts in the envelope, not from
                         // every start: from here, another mode the cells allow may land.
-                        let sprint = self.cfg.sprint && obs.food > 6;
+                        let sprint = self.cfg.sprint && obs.food > SPRINT_JUMP_FOOD;
                         let walk_ok = self.forward_ago >= SPRINT_TAP_TICKS;
                         found = Jumps::of(self.path.version)
                             .get(key)
@@ -1749,7 +1750,23 @@ impl Controller {
                     self.leap = Some(Leap::Air(mode, yaw, None));
                     return self.steer::<P, S>(view, obs, look, &t, mode.keys());
                 }
+                if mode.sprint() && obs.food <= 6 {
+                    // Too hungry to sprint all at once (the server took the food away
+                    // mid-run): the run is not the checked one any more. Stop on the block
+                    // (sneaking keeps the player on it) and settle again without sprinting.
+                    self.leap = None;
+                    return Keys {
+                        back: true,
+                        sneak: true,
+                        ..Keys::NONE
+                    };
+                }
                 self.leap_run(mode, yaw, plan, done)
+            }
+            Leap::Air(mode, yaw, Some(_)) if mode.sprint() && obs.food <= 6 && !obs.on_ground => {
+                // The same in the air: the checked flight sprinted on; steer the landing.
+                self.leap = Some(Leap::Air(mode, yaw, None));
+                self.steer::<P, S>(view, obs, look, &t, mode.keys())
             }
             Leap::Air(mode, yaw, replay) => {
                 if obs.on_ground {
@@ -2639,6 +2656,12 @@ const JUMP_HAZARD_BOX: f64 = 0.35;
 /// press is checked).
 const SPRINT_TAP_TICKS: u32 = 7;
 
+/// A sprinting gap jump needs more food than this. Sprinting itself needs more than 6, but the
+/// server takes food away as the player runs and jumps (a point for every 4 of exhaustion; a
+/// run and its jump cost less than 2) and the client learns of it only when the level drops:
+/// at 7 the sprint can stop in the middle of a run that was checked sprinting.
+const SPRINT_JUMP_FOOD: i32 = 7;
+
 /// Turn left (degrees) above which lining up for a drop turns in place.
 const ALIGN_TURN_DEG: f32 = 10.0;
 
@@ -3038,6 +3061,52 @@ mod tests {
         let (early, hops) = flown_as_checked::<P18, _>(&path, &w);
         assert_eq!(hops, 5, "every jump-up is a checked one");
         assert!(early >= 2, "{early} jump-ups from the run");
+    }
+
+    /// A 3-block gap needs a sprinting jump. It is taken at food 8, not at 7 (the run's own
+    /// exhaustion can take the food to 6, and the sprint with it, in the middle of the run),
+    /// and a run whose food drops to 6 on the way stops on the block instead of jumping.
+    #[test]
+    fn sprint_jumps_need_food_to_spare() {
+        use crate::sim::{SimOutcome, Simulation};
+        let mut w = ghast_physics::v1_8::memory_world();
+        w.load_chunks(-2, -2, 2, 2);
+        w.fill_raw([-20, 60, -20], [20, 60, 20], 11 << 4);
+        w.fill_raw([0, 63, 0], [20, 63, 0], 1 << 4);
+        w.fill_raw([8, 63, 0], [10, 63, 0], 0);
+        let path = Pathfinder::new(crate::Config::default())
+            .plan(
+                Version::V1_8,
+                &w,
+                [2, 64, 0],
+                &crate::Goal::Block([16, 64, 0]),
+            )
+            .unwrap();
+        // Food `food` from the start, 6 from tick `hungry_at` on.
+        let run = |food: i32, hungry_at: Option<usize>| {
+            let mut sim = Simulation::new(&path, &ControllerConfig::default());
+            sim.set_food(food);
+            for tick in 0.. {
+                if hungry_at == Some(tick) {
+                    sim.set_food(6);
+                }
+                if let Some(r) = sim.step(&w, 1, None) {
+                    return r.clone();
+                }
+            }
+            unreachable!()
+        };
+        let fed = run(8, None);
+        assert_eq!(fed.outcome, SimOutcome::Arrived, "{fed:?}");
+        let on_block = |r: &crate::SimReport| {
+            assert_eq!(r.outcome, SimOutcome::Stuck, "{r:?}");
+            assert!(r.max_fall < 1.0 && r.end[1] >= 64.0, "{r:?}");
+        };
+        on_block(&run(7, None));
+        let jump = fed.trace.iter().position(|p| p[1] > 64.0).expect("a jump");
+        for before in 1..=3 {
+            on_block(&run(8, Some(jump - before)));
+        }
     }
 
     #[cfg(feature = "v26_4")]
