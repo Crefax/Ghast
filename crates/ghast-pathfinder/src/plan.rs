@@ -615,11 +615,11 @@ impl Pathfinder {
                 c.walk_speed
             };
         // A walked step-up from a half block onto a full one (a slab, soul sand) raises the
-        // feet block by one for a walk and half a tick.
+        // feet block by one for a walk.
         let per_up = (c.jump_up)
             .min(1.0 / c.climb_up_speed)
             .min(1.0 / c.swim_up_speed)
-            .min(per_block + 0.5)
+            .min(per_block)
             .max(1.0);
         let fall = c.fall_ticks(24.0) / 24.0;
         let per_down = fall
@@ -3033,6 +3033,40 @@ mod pack_tests {
         let mut water = pit.clone();
         water.set_raw(1, 60, 0, 9 << 4);
         assert_eq!(run(&water), Some(0.0), "water in the pit");
+    }
+
+    /// The estimate never exceeds the cost of a walked step-up from a bottom slab onto a full
+    /// block (one block up and one across for a walk), on every version.
+    #[cfg(all(feature = "v1_8", feature = "v26_4"))]
+    #[test]
+    fn estimate_of_a_slab_step_up_is_admissible() {
+        use crate::{Config, Goal, MoveKind, Pathfinder, Version};
+        let check = |v: Version, w: &dyn crate::world::BlockSource| {
+            let pf = Pathfinder::new(Config::default());
+            let p = pf.plan(v, w, [0, 64, 0], &Goal::Block([1, 65, 0])).unwrap();
+            assert_eq!(p.steps.len(), 2, "{v:?}: {p:?}");
+            assert_eq!(p.steps[1].kind, MoveKind::Walk, "{v:?}: {p:?}");
+            let h = pf.heuristic(crate::cost::Costs::of(v));
+            let est = h.between(p.steps[0].pos, p.steps[1].pos);
+            assert!(
+                est <= p.cost + 1e-9,
+                "{v:?}: estimate {est} > cost {}",
+                p.cost
+            );
+        };
+        let mut w = ghast_physics::v1_8::memory_world();
+        w.load_chunks(-1, -1, 1, 1);
+        w.fill_raw([-8, 63, -8], [8, 63, 8], 1 << 4);
+        w.set_raw(0, 64, 0, 44 << 4); // a bottom stone slab
+        w.set_raw(1, 64, 0, 1 << 4);
+        check(Version::V1_8, &w);
+        let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
+        let mut m = ghast_physics::modern::memory_world_26_4();
+        m.load_chunks(-1, -1, 1, 1);
+        m.fill_raw([-8, 63, -8], [8, 63, 8], id("stone"));
+        m.set_raw(0, 64, 0, id("stone_slab[type=bottom]"));
+        m.set_raw(1, 64, 0, id("stone"));
+        check(Version::V26_4, &m);
     }
 
     /// Honey halves the jump: no jump-up from it (a slab-high step-up still walks).
