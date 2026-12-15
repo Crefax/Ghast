@@ -227,7 +227,8 @@ impl Bot {
                         && (!c.follower.is_planning() || c.target.is_none())
                         && (!near || c.target.is_none())
                     {
-                        c.follower.goto(goal);
+                        // Keeps walking the move under way when the target moved.
+                        c.follower.retarget(goal);
                         c.target = Some(goal_block);
                         c.failed_at = None;
                     }

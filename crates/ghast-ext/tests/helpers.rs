@@ -430,7 +430,9 @@ async fn planning_over_several_ticks_holds_still() {
         async move {
             bot.wait_ticks(5).await;
             let start = bot.tick();
-            let cfg = FollowConfig::default().with_budget(Budget::nodes(15));
+            let cfg = FollowConfig::default()
+                .with_budget(Budget::nodes(15))
+                .with_walk_while_planning(false);
             let mut f = Follower::new(Pathfinder::new(Config::default()), cfg);
             f.goto(Goal::Block([16, 64, 8]));
             let p0 = bot.pose();
