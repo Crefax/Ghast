@@ -69,6 +69,9 @@ pub(crate) mod flag {
     pub(crate) const HALF_STEPS_W: u32 = 1 << 23;
     /// Like [`HALF_STEPS_N`], from the east (+x) side.
     pub(crate) const HALF_STEPS_E: u32 = 1 << 24;
+    /// A redstone trigger the body sets off (tripwire, pressure plates): harmless itself, but
+    /// it may fire a trap, open a door or run a farm. Passable at a cost; never replaced.
+    pub(crate) const TRIGGER: u32 = 1 << 25;
     /// Floor flag of a planned step only: its floor is a block the path places (bridging,
     /// towering, a filled hole), a full cube the grid does not know yet.
     pub(crate) const PLACED: u32 = 1 << 31;
@@ -397,7 +400,9 @@ fn classify(f: &Facts<'_>) -> Class {
     match f.name {
         "fire" | "soul_fire" | "web" | "cobweb" | "sweet_berry_bush" | "wither_rose" | "portal"
         | "nether_portal" | "end_portal" | "end_gateway" | "scaffolding" | "powder_snow"
-        | "tripwire" | "bubble_column" => flags |= AVOID,
+        | "bubble_column" => flags |= AVOID,
+        "tripwire" => flags |= TRIGGER,
+        n if n.ends_with("pressure_plate") => flags |= TRIGGER,
         "magma_block" | "magma" | "campfire" | "soul_campfire" | "cactus" => {
             flags |= AVOID_FLOOR | AVOID;
         }
@@ -453,7 +458,7 @@ fn classify(f: &Facts<'_>) -> Class {
     if f.boxes.is_empty()
         && !f.fluid_water
         && !f.fluid_lava
-        && flags & (AVOID | CLIMB | OPENABLE) == 0
+        && flags & (AVOID | CLIMB | OPENABLE | TRIGGER) == 0
     {
         flags |= REPLACEABLE;
     }

@@ -4914,3 +4914,140 @@ mod tests_ends {
         assert_eq!((last.pos, last.node), ([3, 63, 0], NodeKind::Swim));
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod tests_triggers {
+    //! Redstone triggers (tripwire, pressure plates) are passable at a cost, not hazards;
+    //! a step down of more than half a block onto farmland (it may trample) is not planned.
+
+    use super::tests::SimIo;
+    use super::{FollowConfig, FollowStatus, Follower};
+    use crate::physics::{P18, P264, Physics};
+    use crate::plan::{Config, Pathfinder};
+    use crate::world::BlockSource;
+    use crate::{Goal, Path, Version};
+
+    #[derive(Clone, Copy)]
+    struct Ids {
+        stone: u16,
+        tripwire: u16,
+        plate: u16,
+        farmland: u16,
+        slab: u16,
+    }
+
+    const IDS_1_8: Ids = Ids {
+        stone: 1 << 4,
+        tripwire: 132 << 4,
+        plate: 70 << 4,
+        farmland: 60 << 4,
+        slab: 44 << 4,
+    };
+
+    fn ids_26_4() -> Ids {
+        let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
+        Ids {
+            stone: id("stone"),
+            tripwire: id("tripwire"),
+            plate: id("stone_pressure_plate"),
+            farmland: id("farmland"),
+            slab: id("smooth_stone_slab[type=bottom]"),
+        }
+    }
+
+    fn plan<W: BlockSource>(w: &W, v: Version, from: [i32; 3], to: [i32; 3]) -> Path {
+        Pathfinder::new(Config::default())
+            .plan(v, w, from, &Goal::Block(to))
+            .unwrap_or_else(|e| panic!("{v:?} {from:?} -> {to:?}: {e:?}"))
+    }
+
+    fn cells(p: &Path) -> Vec<[i32; 3]> {
+        p.steps.iter().map(|s| s.pos).collect()
+    }
+
+    /// Runs the follower to `to` from feet `s`: arrived, no hazard stop, no replan.
+    fn follow<P: Physics, W: BlockSource>(w: &W, s: [f64; 3], to: [i32; 3], name: &str) {
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(Goal::Block(to));
+        let mut io = SimIo::<P, W>::new(w, s);
+        let mut status = FollowStatus::Moving;
+        for _ in 0..1000 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
+        let st = f.stats();
+        assert_eq!((st.hazards, st.replans), (0, 0), "{name}: {st:?}");
+    }
+
+    /// Fills the courses: a stone floor (y 63); a 1-wide corridor along +x at z = 0 (walls at
+    /// z = +-1, x 2..=14) with a tripwire at x 5; an open field at z 6.. with a tripwire line at
+    /// x 5, z 4..=8 and a pressure plate at (5, 64, 12) between walls with a 3-wide gap; a slab on
+    /// a block at (0, 64..65, 20) beside farmland at (1, 64, 20), stone around.
+    fn build(ids: Ids, mut fill: impl FnMut([i32; 3], [i32; 3], u16)) {
+        fill([-32, 63, -32], [31, 63, 31], ids.stone);
+        fill([2, 64, -1], [14, 65, -1], ids.stone);
+        fill([2, 64, 1], [14, 65, 1], ids.stone);
+        fill([5, 64, 0], [5, 64, 0], ids.tripwire);
+        fill([5, 64, 4], [5, 64, 8], ids.tripwire);
+        fill([5, 64, 10], [5, 65, 10], ids.stone);
+        fill([5, 64, 14], [5, 65, 14], ids.stone);
+        fill([5, 64, 12], [5, 64, 12], ids.plate);
+        fill([0, 64, 20], [0, 64, 20], ids.stone);
+        fill([0, 65, 20], [0, 65, 20], ids.slab);
+        fill([1, 63, 20], [1, 63, 20], ids.stone);
+        fill([1, 64, 20], [1, 64, 20], ids.farmland);
+        fill([-1, 64, 19], [1, 66, 19], ids.stone);
+        fill([-1, 64, 21], [1, 66, 21], ids.stone);
+    }
+
+    fn check<P: Physics, W: BlockSource>(w: &W, v: Version) {
+        // Through the corridor's tripwire: the only way, walked like any other.
+        let p = plan(w, v, [0, 64, 0], [8, 64, 0]);
+        assert!(cells(&p).contains(&[5, 64, 0]), "{v:?}: {:?}", cells(&p));
+        follow::<P, W>(w, [0.5, 64.0, 0.5], [8, 64, 0], &format!("{v:?} corridor"));
+        // Round a short tripwire line in the open.
+        let p = plan(w, v, [2, 64, 6], [8, 64, 6]);
+        assert!(
+            cells(&p)
+                .iter()
+                .all(|c| !(c[0] == 5 && (4..=8).contains(&c[2]))),
+            "{v:?}: {:?}",
+            cells(&p)
+        );
+        // Round a pressure plate in a 3-wide gap.
+        let p = plan(w, v, [2, 64, 12], [8, 64, 12]);
+        assert!(!cells(&p).contains(&[5, 64, 12]), "{v:?}: {:?}", cells(&p));
+        // Never off the slab straight down onto the farmland (0.56 down).
+        let p =
+            Pathfinder::new(Config::default()).plan(v, w, [0, 65, 20], &Goal::Block([1, 64, 20]));
+        if let Ok(p) = &p {
+            let c = cells(p);
+            assert!(
+                !c.windows(2)
+                    .any(|s| s[0] == [0, 65, 20] && s[1] == [1, 64, 20]),
+                "{v:?}: {c:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn triggers_and_farmland() {
+        let mut w = super::tests::flat(2);
+        build(IDS_1_8, |a, b, r| w.fill_raw(a, b, r));
+        check::<P18, _>(&w, Version::V1_8);
+        let mut w = ghast_physics::modern::memory_world_26_4();
+        w.load_chunks(-2, -2, 2, 2);
+        build(ids_26_4(), |a, b, r| w.fill_raw(a, b, r));
+        check::<P264, _>(&w, Version::V26_4);
+    }
+}

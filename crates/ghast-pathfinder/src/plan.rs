@@ -1535,12 +1535,28 @@ fn dig_cost<S: BlockSource + ?Sized>(g: &mut Grid<'_, S>, d: &DigCost, p: [i32; 
     Some(d.base + d.ticks_per_hardness * f64::from(c.hardness))
 }
 
+/// Whether stepping down `dh` (negative: down) onto `t` may trample it: vanilla breaks
+/// farmland (a turtle egg) with a chance of the fall distance minus 0.5, so a step down of
+/// more than half a block (a slab onto farmland) already can.
+fn tramples(t: &Spot, dh: f64) -> bool {
+    dh < -0.5 - 1e-6 && t.floor_flags & flag::FRAGILE != 0
+}
+
+/// Extra ticks for a node whose body sets off a trigger ([`flag::TRIGGER`]): a way round a
+/// few blocks longer is taken instead.
+const TRIGGER_TICKS: f64 = 20.0;
+
 fn push(out: &mut Vec<Edge>, to: [i32; 3], spot: Spot, kind: MoveKind, cost: f64) {
+    let trigger = if spot.floor_flags & flag::TRIGGER != 0 {
+        TRIGGER_TICKS
+    } else {
+        0.0
+    };
     out.push(Edge {
         to,
         spot,
         kind,
-        cost,
+        cost: cost + trigger,
         dig: [None; 3],
         place: None,
     });
@@ -1797,6 +1813,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                     };
                     if ok
                         && let Some(margin) = margin
+                        && !tramples(&t, dh)
                         && clear(g, x, z, f0 + HEIGHT, top)
                         && clear(g, bx, bz, t.floor + HEIGHT, top)
                     {
@@ -1934,7 +1951,8 @@ fn moves_from<S: BlockSource + ?Sized>(
             if !swimming && (!floored(g, x + dx, z) || !floored(g, x, z + dz)) {
                 break;
             }
-            if clear(g, x + dx, z, lo, hi)
+            if !tramples(&t, dh)
+                && clear(g, x + dx, z, lo, hi)
                 && clear(g, x, z + dz, lo, hi)
                 && clear(g, x, z, f0 + HEIGHT, hi)
                 && clear(g, bx, bz, t.floor + HEIGHT, hi)

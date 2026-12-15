@@ -80,7 +80,8 @@ pub(crate) struct Spot {
     pub(crate) kind: NodeKind,
     /// Absolute feet height when standing (for swim / climb nodes: the block's y).
     pub(crate) floor: f64,
-    /// Flags of the floor block (0 when none).
+    /// Flags of the floor block (0 when none), plus [`flag::TRIGGER`] when the body stands in
+    /// a trigger (a pressure plate, a tripwire).
     pub(crate) floor_flags: u32,
     /// Feet or head in water.
     pub(crate) water: bool,
@@ -226,6 +227,8 @@ pub(crate) fn spot<S: BlockSource + ?Sized>(
     }
     let head = g.class(x, (base + 1.62).floor() as i32, z);
     let submerged = head.has(flag::WATER);
+    // A pressure plate under the feet or a tripwire across the body: passable at a cost.
+    let floor_flags = floor_flags | ((c0.flags | head.flags) & flag::TRIGGER);
     if kind == NodeKind::Swim {
         // Swimming needs room above the feet that is water or air (no ceiling right on top).
         let up = g.class(x, y + 1, z);
