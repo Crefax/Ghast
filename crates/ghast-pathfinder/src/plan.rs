@@ -1183,12 +1183,15 @@ impl Search {
         let Some(st) = self.state.as_mut().filter(|_| self.result.is_some()) else {
             return true;
         };
-        st.freeing += 1;
-        match st.freeing {
-            1 => {
-                drop(std::mem::take(&mut st.cache));
+        if st.freeing == 0 {
+            // The block cache: a share of its sections per call.
+            if !st.cache.free_part() {
                 return false;
             }
+            st.freeing = 1;
+        }
+        st.freeing += 1;
+        match st.freeing {
             2 => {
                 drop(std::mem::take(&mut st.index));
                 drop(std::mem::take(&mut st.open));

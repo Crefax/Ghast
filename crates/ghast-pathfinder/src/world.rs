@@ -387,6 +387,28 @@ impl Default for Sections {
     }
 }
 
+/// Sections [`Sections::free_part`] frees per call (2 MiB).
+const FREE_SECTIONS: usize = 256;
+
+impl Sections {
+    /// Frees a share of the cached sections, for a cache no longer used: `true` once all of it
+    /// is freed (a large search's cache takes milliseconds to free in one go).
+    pub(crate) fn free_part(&mut self) -> bool {
+        let keep = self.secs.len().saturating_sub(FREE_SECTIONS);
+        self.secs.truncate(keep);
+        if keep > 0 {
+            return false;
+        }
+        *self = Sections {
+            index: HashMap::default(),
+            secs: Vec::new(),
+            last: (u64::MAX, u32::MAX),
+            doors: false,
+        };
+        true
+    }
+}
+
 /// Per-planning-run cache of block classes (1 lookup in the source per block at most).
 pub(crate) struct Grid<'w, S: ?Sized> {
     src: &'w S,
