@@ -1585,6 +1585,21 @@ fn moves_from<S: BlockSource + ?Sized>(
                     );
                     found = true;
                 }
+            } else if (t.floor - f64::from(y + 1)).abs() < 1e-6
+                && f64::from(y) + 0.5 - f0 <= cfg.limits.step + 1e-6
+                && 0.5 <= cfg.limits.step + 1e-6
+                && g.class(bx, y, bz).half_steps(dx, dz)
+                && clear(g, x, z, f0 + HEIGHT, t.floor + HEIGHT)
+            {
+                // Up a bottom stair from its low side: two half step-ups, walked.
+                push(
+                    out,
+                    [bx, y + 1, bz],
+                    t,
+                    MoveKind::Walk,
+                    per_block + HALF_STEPS_TICKS + floor_penalty(&t, per_block),
+                );
+                found = true;
             } else if dh <= cfg.limits.jump_up
                 && s.floor_flags & flag::LOW_JUMP == 0
                 && jump_room(g, x, z, bx, bz, f0, &t)
@@ -2036,6 +2051,8 @@ fn land_jump<S: BlockSource + ?Sized>(
 /// move on generated rich terrain (`tests/costs.rs`, 1.8.9 and 26.2 agree within 0.1): a
 /// jump-up (it lines up and jumps from rest).
 const ASCEND_TICKS: f64 = 2.75;
+/// Extra ticks of walking up a bottom stair by two half step-ups (on top of a block's walk).
+const HALF_STEPS_TICKS: f64 = 1.5;
 /// A drop's fixed extra on top of walking off the edge and the fall (landing). Measured about
 /// 1.3 like [`ASCEND_TICKS`]; kept at 2 (rich seed 2678 on 1.8.9 / 1.12.2 then picks a drop
 /// the controller fails).

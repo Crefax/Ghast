@@ -60,6 +60,15 @@ pub(crate) mod flag {
     pub(crate) const HATCH: u32 = 1 << 19;
     /// Halves the jump of a player standing on it (honey): no jump up a block from it.
     pub(crate) const LOW_JUMP: u32 = 1 << 20;
+    /// Bottom stairs and the like: walked onto from the north (-z) side by two half step-ups
+    /// (the half next to that side is 0.5 high, the rest 1.0); see [`super::Class::half_steps`].
+    pub(crate) const HALF_STEPS_N: u32 = 1 << 21;
+    /// Like [`HALF_STEPS_N`], from the south (+z) side.
+    pub(crate) const HALF_STEPS_S: u32 = 1 << 22;
+    /// Like [`HALF_STEPS_N`], from the west (-x) side.
+    pub(crate) const HALF_STEPS_W: u32 = 1 << 23;
+    /// Like [`HALF_STEPS_N`], from the east (+x) side.
+    pub(crate) const HALF_STEPS_E: u32 = 1 << 24;
     /// Floor flag of a planned step only: its floor is a block the path places (bridging,
     /// towering, a filled hole), a full cube the grid does not know yet.
     pub(crate) const PLACED: u32 = 1 << 31;
@@ -119,6 +128,58 @@ impl Class {
     pub(crate) fn blocks_standing(&self, lo: f32, hi: f32) -> bool {
         !self.has(flag::PANEL) && self.blocks_between(lo, hi)
     }
+
+    /// A player walking in direction (`dx`, `dz`) (a cardinal) climbs this full-height floor
+    /// by two half step-ups (a bottom stair entered from its low side), no jump.
+    #[inline]
+    pub(crate) fn half_steps(&self, dx: i32, dz: i32) -> bool {
+        // Walking toward +x enters across the west side, and so on.
+        let side = match (dx, dz) {
+            (1, 0) => flag::HALF_STEPS_W,
+            (-1, 0) => flag::HALF_STEPS_E,
+            (0, 1) => flag::HALF_STEPS_N,
+            (0, -1) => flag::HALF_STEPS_S,
+            _ => return false,
+        };
+        self.has(side)
+    }
+}
+
+/// The [`flag::HALF_STEPS_N`]-style bits of a full-height floor made of `boxes`: per side, the
+/// boxes over the half of the cell next to that side (within the footprint band of a player
+/// walking in across it) reach exactly half height, and the rest of the cell no more than
+/// half a block above that.
+fn half_step_sides(boxes: &[Aabb], top: f32) -> u32 {
+    if (top - 1.0).abs() > 1e-6 {
+        return 0;
+    }
+    let mut bits = 0;
+    for (side, bit) in [
+        (1u8, flag::HALF_STEPS_N),
+        (2, flag::HALF_STEPS_S),
+        (3, flag::HALF_STEPS_W),
+        (4, flag::HALF_STEPS_E),
+    ] {
+        // The entry half: z < 0.5 for the north side, and so on; the band across it.
+        let near = |b: &Aabb| match side {
+            1 => b.min_z < 0.5 - 1e-3,
+            2 => b.max_z > 0.5 + 1e-3,
+            3 => b.min_x < 0.5 - 1e-3,
+            _ => b.max_x > 0.5 + 1e-3,
+        };
+        let band = |b: &Aabb| match side {
+            1 | 2 => b.min_x < CORE_MAX && b.max_x > CORE_MIN,
+            _ => b.min_z < CORE_MAX && b.max_z > CORE_MIN,
+        };
+        let mut h1 = 0.0f64;
+        for b in boxes.iter().filter(|b| near(b) && band(b)) {
+            h1 = h1.max(b.max_y);
+        }
+        if (h1 - 0.5).abs() < 1e-6 {
+            bits |= bit;
+        }
+    }
+    bits
 }
 
 /// Per-version table: state → class index, plus the distinct classes.
@@ -369,6 +430,8 @@ fn classify(f: &Facts<'_>) -> Class {
     }
     if flags & SUPPORT == 0 {
         top = 0.0;
+    } else if flags & IRREGULAR == 0 && bottom <= 1e-6 && top_any <= top + 1e-6 {
+        flags |= half_step_sides(f.boxes, top);
     }
     Class {
         flags,
@@ -649,6 +712,27 @@ mod tests_26_1 {
         assert!(!c("short_grass").has(flag::SOLID));
         assert!(table(Version::V26_1).classes.len() < u16::MAX as usize);
     }
+
+    #[test]
+    fn stairs_by_half_steps_26_1() {
+        let st = |facing: &str, half: &str, shape: &str| {
+            c(&format!(
+                "oak_stairs[facing={facing},half={half},shape={shape}]"
+            ))
+        };
+        // Up toward the facing side, entered across the opposite side only.
+        let east = st("east", "bottom", "straight");
+        assert!(east.half_steps(1, 0));
+        assert!(!east.half_steps(-1, 0) && !east.half_steps(0, 1) && !east.half_steps(0, -1));
+        assert!(st("north", "bottom", "straight").half_steps(0, -1));
+        // An outer corner (one high quarter) is low on two sides, an inner corner on none
+        // that a centred walk would cross; a top stair never.
+        let outer = st("east", "bottom", "outer_left");
+        assert!(outer.half_steps(1, 0));
+        assert!(!st("east", "bottom", "inner_left").half_steps(1, 0));
+        assert!(!st("east", "top", "straight").half_steps(1, 0));
+        assert!(!c("stone").half_steps(1, 0) && !c("oak_slab[type=bottom]").half_steps(1, 0));
+    }
 }
 
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
@@ -658,6 +742,20 @@ mod tests {
     fn class_1_8(id: u8, meta: u8) -> Class {
         let t = table(Version::V1_8);
         t.classes[t.index(u32::from(id) << 4 | u32::from(meta)) as usize]
+    }
+
+    #[test]
+    fn stairs_by_half_steps_1_8() {
+        // Oak stairs: meta 0..3 = up toward east, west, south, north; 4.. = upside down.
+        for (meta, (dx, dz)) in [(0u8, (1, 0)), (1, (-1, 0)), (2, (0, 1)), (3, (0, -1))] {
+            let s = class_1_8(53, meta);
+            assert!(s.half_steps(dx, dz), "meta {meta}");
+            assert!(!s.half_steps(-dx, -dz), "meta {meta}");
+            assert!(
+                !class_1_8(53, meta | 4).half_steps(dx, dz),
+                "meta {meta} top"
+            );
+        }
     }
 
     #[test]

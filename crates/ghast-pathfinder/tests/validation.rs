@@ -1085,3 +1085,63 @@ fn hazards_beside_the_path_are_not_touched() {
     }
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
+
+/// A flight of bottom stairs in each of the four directions, 3 wide, four steps up to a
+/// plateau: walked up by half step-ups (no jump), cleanly, faster than jumping up blocks.
+#[test]
+fn stairs_are_walked_up() {
+    use common::{B as CB, World as CWorld};
+    // (direction, stair code going up toward it)
+    let dirs = [((1, 0), 0u8), ((-1, 0), 1), ((0, 1), 2), ((0, -1), 3)];
+    for v in VERSIONS {
+        for ((dx, dz), code) in dirs {
+            let mut w = CWorld::flat(v, 2);
+            // Along the direction: stair k at distance 2 + k, height 64 + k; solid below it
+            // and the plateau from distance 6 on, four high.
+            let at = |d: i32, side: i32, y: i32| [dx * d + dz * side, y, dz * d + dx * side];
+            for k in 0..4 {
+                for side in -1..=1 {
+                    if k > 0 {
+                        w.fill(at(2 + k, side, 64), at(2 + k, side, 63 + k), CB::Stone);
+                    }
+                    w.set(at(2 + k, side, 64 + k), CB::Stairs(code));
+                }
+            }
+            for d in 6..=9 {
+                for side in -1..=1 {
+                    w.fill(at(d, side, 64), at(d, side, 67), CB::Stone);
+                }
+            }
+            let (p, rep) = common::check(&w, Config::default(), at(0, 0, 64), at(8, 0, 68));
+            let kinds = common::kinds(&p);
+            assert!(
+                p.steps.iter().all(|s| s.kind != MoveKind::Ascend),
+                "{v:?} {:?}: {kinds:?}",
+                (dx, dz)
+            );
+            // Eight blocks and four stairs: a sprint over flat ground takes about 30 ticks.
+            assert!(rep.ticks <= 45, "{v:?} {:?}: {} ticks", (dx, dz), rep.ticks);
+
+            // One stair in a walled lane with a crosswise stair behind its high side (an
+            // outer corner where the shape follows the neighbours): still walked up.
+            for cross in [code ^ 2, code ^ 3] {
+                let mut w = CWorld::flat(v, 2);
+                for d in 0..=4 {
+                    for side in [-1, 1] {
+                        w.fill(at(d, side, 64), at(d, side, 67), CB::Glass);
+                    }
+                }
+                w.set(at(2, 0, 64), CB::Stairs(code));
+                w.set(at(3, 0, 64), CB::Stairs(cross));
+                w.fill(at(4, 0, 64), at(4, 0, 64), CB::Stone);
+                let (p, _) = common::check(&w, Config::default(), at(0, 0, 64), at(4, 0, 65));
+                assert!(
+                    p.steps.iter().all(|s| s.kind != MoveKind::Ascend),
+                    "{v:?} {:?} cross {cross}: {:?}",
+                    (dx, dz),
+                    common::kinds(&p)
+                );
+            }
+        }
+    }
+}
