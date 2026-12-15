@@ -182,6 +182,27 @@ enum Leap {
     Air(Mode, f32, Option<(u32, u32)>),
 }
 
+/// A checked jump-up under way ([`Controller::hop_check`]): the keys the check ran are pressed
+/// again tick by tick with the look held, while the player is where the check had it.
+#[derive(Clone, Debug)]
+struct Hop {
+    /// The step reached before the jump: the player is back at it when the jump comes down
+    /// short of its step.
+    from: usize,
+    /// The step the checked landing stands on (the jump-up's, or the walk after it).
+    land: usize,
+    /// The look the check ran with, held for the flight.
+    look: (f32, f32),
+    /// Per tick after the jump tick: the feet position the check had before it, and its keys.
+    ticks: [([f64; 3], Keys); HOP_TICKS],
+    /// Ticks to replay, and how many of them are done.
+    len: usize,
+    done: usize,
+    /// The player has been where the check had it so far (else the flight is steered from the
+    /// observation, like a jump that was not checked).
+    live: bool,
+}
+
 /// Result of running the physics ahead with fixed keys.
 #[derive(Clone, Copy, Debug)]
 struct Roll {
@@ -251,6 +272,8 @@ pub struct Controller {
     run_dist: f64,
     /// The gap jump of the current move.
     leap: Option<Leap>,
+    /// The checked jump-up under way.
+    hop: Option<Box<Hop>>,
     /// The move's keys would have left the floor: back to the centre of the last step first.
     recover: bool,
     /// This tick walks toward the last step's centre to line up for the move.
@@ -294,6 +317,7 @@ impl Controller {
             aim_dist: 0.0,
             run_dist: 0.0,
             leap: None,
+            hop: None,
             recover: false,
             aligning: false,
             descend_align: false,
@@ -337,7 +361,10 @@ impl Controller {
     /// dropped and the player stops there (the follower plans on from it).
     #[cfg_attr(not(feature = "client"), allow(dead_code))]
     pub(crate) fn end_at(&mut self, k: usize) {
-        let k = k.max(self.reached);
+        // Not before the step a jump-up under way lands on.
+        let k = k
+            .max(self.reached)
+            .max(self.hop.as_ref().map_or(0, |h| h.land));
         if k + 1 < self.path.steps.len() {
             self.path.steps.truncate(k + 1);
         }
@@ -494,6 +521,13 @@ impl Controller {
         }
     }
 
+    /// Whether a body standing at step `s` has its feet or its head in water.
+    fn wet<S: BlockSource + ?Sized>(&self, w: &S, s: &Step) -> bool {
+        let head = (s.feet_y + EYES).floor() as i32;
+        self.class(w, s.pos).has(flag::WATER)
+            || self.class(w, [s.pos[0], head, s.pos[2]]).has(flag::WATER)
+    }
+
     /// The pending dig / place job of the next step.
     fn job<S: BlockSource + ?Sized>(&self, w: &S) -> Option<Job> {
         let t = self.path.steps.get(self.reached + 1)?;
@@ -543,6 +577,13 @@ impl Controller {
             Progress::Arrived | Progress::Stuck | Progress::OffPath
         ) {
             self.want = (obs.yaw, obs.pitch);
+            return self.want;
+        }
+        if let Some(h) = &self.hop
+            && h.live
+        {
+            // A checked jump-up in flight: the look the check ran with.
+            self.want = h.look;
             return self.want;
         }
         if let Some(job) = self.job(world) {
@@ -795,6 +836,12 @@ impl Controller {
         }
     }
 
+    /// `true` when the player stands on the floor of step `k`, with any part of the box.
+    fn on_floor(&self, k: usize, obs: &Observation) -> bool {
+        let s = &self.path.steps[k];
+        obs.on_ground && (obs.pos[1] - s.feet_y).abs() < 0.02 && over(obs.pos, s.pos, 0.3)
+    }
+
     fn update<S: BlockSource + ?Sized>(&mut self, obs: &Observation, world: &S) {
         if matches!(
             self.progress,
@@ -803,6 +850,15 @@ impl Controller {
             return;
         }
         let last = self.path.steps.len() - 1;
+        let hi = (self.reached + 3).min(last);
+        if obs.on_ground
+            && let Some(h) = self.hop.take()
+            && !(self.reached + 1..=hi).any(|k| self.at(k, obs))
+            && !self.on_floor(self.reached + 1, obs)
+        {
+            // A jump-up that came down short of its step: from the step it started at again.
+            self.reached = h.from;
+        }
         let hi = (self.reached + 3).min(last);
         for k in (self.reached + 1..=hi).rev() {
             if self.at(k, obs) && (k < last || self.arrived_at_end(obs)) {
@@ -822,6 +878,7 @@ impl Controller {
                 self.idle = 0;
                 self.off = 0;
                 self.leap = None;
+                self.hop = None;
                 self.recover = false;
                 self.descend_align = false;
                 break;
@@ -847,7 +904,10 @@ impl Controller {
                 return;
             }
         }
-        if self.off_path(obs) {
+        if self.hop.as_ref().is_some_and(|h| h.live) {
+            // On the checked trajectory of a jump-up (it starts a step or two before its step).
+            self.off = 0;
+        } else if self.off_path(obs) {
             self.off += 1;
             if self.off > self.cfg.off_path_ticks {
                 self.progress = Progress::OffPath;
@@ -878,6 +938,7 @@ impl Controller {
                 self.best = f64::INFINITY;
                 self.off = 0;
                 self.leap = None;
+                self.hop = None;
                 self.recover = false;
                 self.descend_align = false;
                 return;
@@ -1085,6 +1146,9 @@ impl Controller {
         look: (f32, f32),
         world: &S,
     ) -> Keys {
+        if let Some(k) = self.hop_replay(obs, look) {
+            return k;
+        }
         let view = SourceView::<P, S>::new(world);
         let steps = &self.path.steps;
         let last = steps.len() - 1;
@@ -1133,7 +1197,8 @@ impl Controller {
                     && !in_water;
                 // A jump-up straight on after this level walk: jumped from the run, a step
                 // early, when the physics lands it on the step (the run's speed carries over
-                // the step's face instead of bumping into it).
+                // the step's face instead of bumping into it). Its flight is the checked one,
+                // key by key ([`Controller::hop_replay`]).
                 if let Some(n) = steps.get(self.reached + 2)
                     && n.kind == MoveKind::Ascend
                     && t.kind == MoveKind::Walk
@@ -1143,9 +1208,15 @@ impl Controller {
                     && (t.feet_y - f.feet_y).abs() < 0.02
                     && (n.pos[0] - t.pos[0], n.pos[2] - t.pos[2]) == (dx, dz)
                     && obs.pos[1] < n.feet_y - 0.3
-                    && self.ascend_lands::<P, S>(&view, obs, look, n, (dx, dz), k)
-                    && !self.jump_hazard::<P, S>(&view, obs, look, k, JUMP_HAZARD_BOX)
+                    && !self.wet(world, n)
+                    && let Some(hop) = self.hop_check::<P, S>(&view, obs, look, self.reached + 2, k)
                 {
+                    // In the air over this walk's step from here on: the move under way is
+                    // the jump-up.
+                    self.reached += 1;
+                    self.best = f64::INFINITY;
+                    self.idle = 0;
+                    self.hop = Some(hop);
                     return Keys { jump: true, ..k };
                 }
                 if self.reached + 1 == last {
@@ -1261,38 +1332,40 @@ impl Controller {
             MoveKind::Ascend => {
                 let (ux, uz) = (dx.signum(), dz.signum());
                 let boundary = boundary_dist(obs.pos, f.pos, ux, uz);
-                // Jump only when lined up: sideways drift during the jump can catch a
-                // neighbouring column's block.
-                let side_speed = if ux != 0 { obs.vel[2] } else { obs.vel[0] }.abs();
-                let lined_up = (ux != 0 && uz != 0)
-                    || (lateral(obs.pos, f.target(), ux, uz) < 0.2 && side_speed < 0.05);
                 if !obs.on_ground && obs.pos[1] >= t.feet_y {
-                    // Over the edge: land on the block, not beyond it.
+                    // Over the edge in a flight that is not a checked one (any more): land on
+                    // the block, not beyond it.
                     return self.steer::<P, S>(&view, obs, look, t, fwd);
                 }
-                let ready = obs.on_ground && boundary < 0.9 && obs.pos[1] < t.feet_y - 0.3;
+                let ready = obs.on_ground && obs.pos[1] < t.feet_y - 0.3;
                 let lined = Keys {
                     forward: true,
                     jump: true,
                     ..Keys::NONE
                 };
-                // Lined up, unless the jump's drift (a sprint jump's boost along a look still
-                // turning) carries the box into a hazard beside the path.
-                if ready
+                // A diagonal jump-up, or one into water (the body floats down onto the step's
+                // floor), is not checked: jumped once close and facing it (lined up, for the
+                // one into water: sideways drift can catch a neighbouring column's block),
+                // unless the jump's drift carries the box into a hazard beside the path.
+                let diagonal = ux != 0 && uz != 0;
+                let checked = !diagonal && !self.wet(world, t);
+                let side_speed = if ux != 0 { obs.vel[2] } else { obs.vel[0] }.abs();
+                if !checked
+                    && ready
+                    && boundary < 0.9
                     && err < 20.0
-                    && lined_up
+                    && (diagonal
+                        || (lateral(obs.pos, f.target(), ux, uz) < 0.2 && side_speed < 0.05))
                     && !self.jump_hazard::<P, S>(&view, obs, look, lined, JUMP_HAZARD_BOX)
                 {
                     return lined;
                 }
                 // The key direction (strafing too) nearest the aim: a turn does not wait for
-                // the look. Not lined up yet (just turned, still sliding sideways): jump at
-                // once when the physics lands that jump on the step anyway, rather than
-                // stopping at the foot of the step first.
-                // In the air (rising below the step's top): toward the step's centre, as the
-                // check of the jump steers.
+                // the look.
+                // In the air (rising below the step's top, not on a checked flight): toward
+                // the step's centre.
                 // On the ground off the move's centre line (pressed against the step's face,
-                // say): back onto the line first, where the lined-up jump goes.
+                // say): back onto the line first, where the jump goes.
                 let along = if ux != 0 { obs.vel[0] } else { obs.vel[2] }.abs();
                 let off_line = (ux == 0 || uz == 0)
                     && along < 0.05
@@ -1324,9 +1397,26 @@ impl Controller {
                         .find(|&c| !self.jump_hazard::<P, S>(&view, obs, look, c, 0.3))
                         .unwrap_or(k);
                 }
-                let jump = ready && self.ascend_lands::<P, S>(&view, obs, look, t, (ux, uz), k);
-                if jump || self.safe::<P, S>(&view, obs, k, look).0 {
-                    return Keys { jump, ..k };
+                if ready && checked {
+                    // Jump as soon as the physics lands a jump from here on the step and the
+                    // player can stop there (lined up or not, at rest or from a run): with the
+                    // keys straight at the step, else with the ones above. The flight is the
+                    // checked one, key by key.
+                    let direct = dir_keys(look.0, self.want.0).0;
+                    for c in [Some(direct), (k != direct).then_some(k)]
+                        .into_iter()
+                        .flatten()
+                    {
+                        if let Some(hop) =
+                            self.hop_check::<P, S>(&view, obs, look, self.reached + 1, c)
+                        {
+                            self.hop = Some(hop);
+                            return Keys { jump: true, ..c };
+                        }
+                    }
+                }
+                if self.safe::<P, S>(&view, obs, k, look).0 {
+                    return k;
                 }
                 // Walking on would carry the box into a hazard beside the path (the drift of
                 // a turn) or off the floor: another key direction toward the step, else brake.
@@ -2094,19 +2184,22 @@ impl Controller {
 
     /// Whether a feet position is in a column of the current move (or the next one).
     fn allowed_column(&self, pos: [f64; 3]) -> bool {
+        self.allowed_column_at(self.reached, pos)
+    }
+
+    /// [`Controller::allowed_column`] for a player that has reached step `base`.
+    fn allowed_column_at(&self, base: usize, pos: [f64; 3]) -> bool {
         let fb = Pathfinder::start_block(pos);
         let steps = &self.path.steps;
-        let f = &steps[self.reached];
-        let t = &steps[self.reached + 1];
         let col = |p: [i32; 3]| p[0] == fb[0] && p[2] == fb[2];
-        if col(f.pos) || col(t.pos) {
-            return true;
-        }
-        if steps.get(self.reached + 2).is_some_and(|n| col(n.pos)) {
+        if steps[base..=(base + 2).min(steps.len() - 1)]
+            .iter()
+            .any(|s| col(s.pos))
+        {
             return true;
         }
         // Back down onto the step before: the controller goes back to it.
-        self.reached > 0 && col(steps[self.reached - 1].pos) && self.can_rewind_to(self.reached - 1)
+        base == self.reached && base > 0 && col(steps[base - 1].pos) && self.can_rewind_to(base - 1)
     }
 
     /// Whether [`Controller::rewind`] may go back to step `k`.
@@ -2123,60 +2216,133 @@ impl Controller {
             })
     }
 
-    /// A jump-up pressed now (with movement `keys` held) lands on step `t`, level with it and
-    /// in its column; the box reaches into a neighbouring column sideways (a drift) only where
-    /// it touches nothing and overlaps no hazard.
-    fn ascend_lands<P: Physics, S: BlockSource + ?Sized>(
+    /// A jump-up onto step `j`, pressed now with movement `keys`, that the physics lands on the
+    /// step and that the player can stop after: the keys of its flight, to press again tick by
+    /// tick ([`Controller::hop_replay`]). The flight holds `keys` all the way, for three
+    /// ticks, not at all, or holds the opposite keys (the first of these that does), with the
+    /// look held at `look`. It must touch no hazard beside the path and come down near the
+    /// move's centre line on the step (or on the walk straight on after it, level with it),
+    /// and from the landing the player must come to rest in that column without leaving the
+    /// path's floors.
+    fn hop_check<P: Physics, S: BlockSource + ?Sized>(
         &self,
         view: &SourceView<'_, P, S>,
         obs: &Observation,
         look: (f32, f32),
-        t: &Step,
-        (ux, uz): (i32, i32),
+        j: usize,
         keys: Keys,
-    ) -> bool {
-        if ux != 0 && uz != 0 {
-            return false;
+    ) -> Option<Box<Hop>> {
+        let steps = &self.path.steps;
+        let (p, t) = (&steps[j - 1], &steps[j]);
+        let (ux, uz) = (
+            (t.pos[0] - p.pos[0]).signum(),
+            (t.pos[2] - p.pos[2]).signum(),
+        );
+        if (ux != 0) == (uz != 0) || !plain(t) {
+            return None;
         }
-        let keys = Keys { jump: true, ..keys };
+        let onward = steps.get(j + 1).is_some_and(|m| {
+            m.kind == MoveKind::Walk
+                && plain(m)
+                && (m.pos[0] - t.pos[0], m.pos[2] - t.pos[2]) == (ux, uz)
+                && (m.feet_y - t.feet_y).abs() < 0.02
+        });
         let c = t.target();
-        let mut s = P::from_observation(obs, &self.live);
-        let mut left = false;
-        let side_of = |v: [f64; 3]| if ux != 0 { v[2] } else { v[0] };
-        let mut side_vel = side_of(obs.vel);
-        let mut keys = keys;
-        for _ in 0..ASCEND_CHECK_TICKS {
-            P::tick(&mut s, keys, look.0, look.1, view);
-            let o = P::observe(&s);
-            // Then steered at the step's centre (the keys nearest its bearing).
-            keys = Keys {
-                jump: !left,
-                ..dir_keys(look.0, yaw_to(o.pos, c)).0
-            };
-            // Sideways: the box may reach into the neighbouring columns only where nothing
-            // there is touched (a collision across the move stops the sideways motion; one
-            // with the step's face does not) and no hazard is overlapped.
-            let side = side_of(o.pos) - side_of(c);
-            let side_hit =
-                P::horizontal_collision(&s) && side_vel.abs() > 0.01 && side_of(o.vel) == 0.0;
-            side_vel = side_of(o.vel);
-            if side_hit
-                || (side.abs() > 0.2 + 1e-9
-                    && (side.abs() > ASCEND_DRIFT
-                        || self.beside_hazard_within(view, o.pos, JUMP_HAZARD_BOX)))
-            {
-                return false;
-            }
-            if !o.on_ground {
-                left = true;
-            } else if left {
-                let fb = Pathfinder::start_block(o.pos);
-                return fb[0] == t.pos[0]
-                    && fb[2] == t.pos[2]
-                    && (o.pos[1] - t.feet_y).abs() < 0.02;
+        let back = Keys {
+            forward: keys.back,
+            back: keys.forward,
+            left: keys.right,
+            right: keys.left,
+            ..Keys::NONE
+        };
+        for program in 0..4 {
+            let mut s = P::from_observation(obs, &self.live);
+            let mut hop = Box::new(Hop {
+                from: self.reached,
+                land: j,
+                look,
+                ticks: [([0.0; 3], Keys::NONE); HOP_TICKS],
+                len: 0,
+                done: 0,
+                live: true,
+            });
+            let mut before = obs.pos;
+            let mut left = false;
+            for i in 0..=HOP_TICKS {
+                let k = match (i, program) {
+                    (0, _) => Keys { jump: true, ..keys },
+                    (_, 0) | (1..=3, 1) => keys,
+                    (_, 3) => back,
+                    _ => Keys::NONE,
+                };
+                if i > 0 {
+                    hop.ticks[i - 1] = (before, k);
+                }
+                P::tick(&mut s, k, look.0, look.1, view);
+                let o = P::observe(&s);
+                before = o.pos;
+                if self.beside_hazard_at(self.reached, view, o.pos, 0.3) {
+                    break;
+                }
+                if !o.on_ground {
+                    left = true;
+                    continue;
+                }
+                if !left {
+                    // The jump did not leave the floor.
+                    return None;
+                }
+                // On the step, on the walk after it, or on the step's edge with the centre
+                // still short of it (a head bump under a low ceiling cuts the jump short: the
+                // walk goes on from there).
+                let along = (o.pos[0] - c[0]) * f64::from(ux) + (o.pos[2] - c[2]) * f64::from(uz);
+                let land = if self.at(j, &o) || self.on_floor(j, &o) {
+                    j
+                } else if onward && self.at(j + 1, &o) {
+                    j + 1
+                } else if along < 0.0 {
+                    // Down again before the step: holding the keys for less gets no further.
+                    return None;
+                } else {
+                    // Beyond it.
+                    break;
+                };
+                // Near the move's centre line, and able to stop in the step's column (or,
+                // where the path goes straight on, in the next one): the moves after it
+                // expect the player there.
+                let side = (o.pos[0] - c[0]) * f64::from(uz) - (o.pos[2] - c[2]) * f64::from(ux);
+                let rests = |q: [f64; 3]| {
+                    let fb = Pathfinder::start_block(q);
+                    let col = |k: usize| steps[k].pos[0] == fb[0] && steps[k].pos[2] == fb[2];
+                    col(j) || (onward && col(j + 1))
+                };
+                if side.abs() <= HOP_SIDE
+                    && self.settles::<P, S>(view, s, land, look).is_some_and(rests)
+                {
+                    hop.len = i;
+                    hop.land = land;
+                    return Some(hop);
+                }
+                break;
             }
         }
-        false
+        None
+    }
+
+    /// The next keys of the checked jump-up under way, while the player is where the check
+    /// had it with the look the check held (else the flight goes on unchecked).
+    fn hop_replay(&mut self, obs: &Observation, look: (f32, f32)) -> Option<Keys> {
+        let h = self.hop.as_mut().filter(|h| h.live)?;
+        let on = h.done < h.len
+            && !obs.on_ground
+            && wrap(look.0 - h.look.0).abs() < 1e-3
+            && (0..3).all(|a| (obs.pos[a] - h.ticks[h.done].0[a]).abs() < HOP_TOLERANCE);
+        if !on {
+            h.live = false;
+            return None;
+        }
+        h.done += 1;
+        Some(h.ticks[h.done - 1].1)
     }
 
     /// A jump pressed now with movement `keys` held (in the air: the flight on with them) puts
@@ -2273,7 +2439,7 @@ impl Controller {
             if !o.on_ground {
                 astray |= !self.allowed_column(o.pos);
             } else if astray {
-                if !self.allowed_column(o.pos) && !self.on_step_floor(o.pos) {
+                if !self.allowed_column(o.pos) && !self.on_step_floor_at(self.reached, o.pos) {
                     return (false, clear);
                 }
                 astray = false;
@@ -2285,6 +2451,37 @@ impl Controller {
         (!astray, clear)
     }
 
+    /// Where a player that has just landed on step `land` (physics state `s`) comes to rest
+    /// when it lets go of the keys; `None` unless it stays on the path meanwhile: on the floor
+    /// of that step or of the two after it, in the air only over their columns, in no hazard
+    /// beside them.
+    fn settles<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        mut s: P::State,
+        land: usize,
+        look: (f32, f32),
+    ) -> Option<[f64; 3]> {
+        for _ in 0..12 {
+            P::tick(&mut s, Keys::NONE, look.0, look.1, view);
+            let o = P::observe(&s);
+            if self.beside_hazard_at(land, view, o.pos, 0.3) {
+                return None;
+            }
+            if !o.on_ground {
+                if !self.allowed_column_at(land, o.pos) {
+                    return None;
+                }
+            } else if !self.on_step_floor_at(land, o.pos) {
+                // Slid off the path's floors (up onto a neighbour's half block, say).
+                return None;
+            } else if o.vel[0].hypot(o.vel[2]) < 0.003 {
+                break;
+            }
+        }
+        Some(P::observe(&s).pos)
+    }
+
     /// Whether a body with feet at `pos` overlaps a loaded lava or avoided cell (fire, cobweb,
     /// berry bush, wither rose, powder snow, ...) in a column off the move's (the planner keeps
     /// those free): a corner cut or a drift beside a straight run. Cell-level, like the
@@ -2294,7 +2491,7 @@ impl Controller {
         view: &SourceView<'_, P, S>,
         pos: [f64; 3],
     ) -> bool {
-        self.beside_hazard_within(view, pos, 0.3)
+        self.beside_hazard_at(self.reached, view, pos, 0.3)
     }
 
     /// Whether the box at feet `pos` reaches into a column that is not the current move's or
@@ -2319,9 +2516,20 @@ impl Controller {
         pos: [f64; 3],
         r: f64,
     ) -> bool {
+        self.beside_hazard_at(self.reached, view, pos, r)
+    }
+
+    /// [`Controller::beside_hazard_within`] for a player that has reached step `base`.
+    fn beside_hazard_at<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        base: usize,
+        view: &SourceView<'_, P, S>,
+        pos: [f64; 3],
+        r: f64,
+    ) -> bool {
         let steps = &self.path.steps;
         let path_col = |x: i32, z: i32| {
-            steps[self.reached..=(self.reached + 2).min(steps.len() - 1)]
+            steps[base..=(base + 2).min(steps.len() - 1)]
                 .iter()
                 .any(|s| s.pos[0] == x && s.pos[2] == z)
         };
@@ -2356,11 +2564,11 @@ impl Controller {
         false
     }
 
-    /// Whether feet at `pos` stand on the floor of the move's or the next step, the box over
-    /// its column.
-    fn on_step_floor(&self, pos: [f64; 3]) -> bool {
+    /// Whether feet at `pos` stand on the floor of step `base` or one of the two after it, the
+    /// box over its column.
+    fn on_step_floor_at(&self, base: usize, pos: [f64; 3]) -> bool {
         let steps = &self.path.steps;
-        steps[self.reached..=(self.reached + 2).min(steps.len() - 1)]
+        steps[base..=(base + 2).min(steps.len() - 1)]
             .iter()
             .any(|s| {
                 s.node == NodeKind::Ground
@@ -2393,21 +2601,29 @@ const CLIMB_TURN_DEG: f32 = 3.0;
 /// Ticks [`Controller::climbs`] looks ahead.
 const CLIMB_TICKS: u32 = 6;
 
-/// Ticks [`Controller::ascend_lands`] runs a jump-up ahead (a jump is in the air about 8).
+/// Ticks [`Controller::jump_hazard`] runs a jump-up ahead (a jump is in the air about 8).
 const ASCEND_CHECK_TICKS: u32 = 16;
+
+/// Most ticks of a checked jump-up's flight ([`Controller::hop_check`]).
+const HOP_TICKS: usize = 16;
+
+/// Most sideways offset of the centre from the step's (blocks) at the landing of a checked
+/// jump-up.
+const HOP_SIDE: f64 = 0.3;
+
+/// How far (blocks, per axis) the player may be from where the check of a jump-up had it for
+/// the checked keys to go on (the rebuilt player of the look-ahead differs from the real one
+/// by rounding at most).
+const HOP_TOLERANCE: f64 = 1e-7;
 
 /// Speed (blocks per tick) under which a walk carried off the path's columns past a turn may
 /// step back toward the reached step's centre instead of grazing on (faster, braking does).
 const RECENTRE_SPEED: f64 = 0.08;
 
-/// Half width of the box the jump-up checks keep out of hazards beside the path: the
-/// player's 0.3 and a margin, since the live jump turns the look and steers on while the
-/// check holds them.
+/// Half width of the box an unchecked jump-up keeps out of hazards beside the path: the
+/// player's 0.3 and a margin, since the live jump turns the look and steers on while its
+/// look-ahead holds them.
 const JUMP_HAZARD_BOX: f64 = 0.35;
-
-/// Most sideways offset of the centre from the step's (blocks) that [`Controller::ascend_lands`]
-/// accepts during a checked jump-up: the live landing steer can drift further than the check.
-const ASCEND_DRIFT: f64 = 0.3;
 
 /// Ticks after a forward press within which pressing forward again starts sprinting (the
 /// client's double-tap window: a press starts a 7-tick timer, counted down before the next
@@ -2710,5 +2926,123 @@ mod tests {
         assert!((boundary_dist([0.5, 64.0, 0.5], [0, 64, 0], 1, 0) - 0.5).abs() < 1e-9);
         assert!((boundary_dist([0.2, 64.0, 0.5], [0, 64, 0], -1, 0) - 0.2).abs() < 1e-9);
         assert!((lateral([0.7, 64.0, 3.0], a, 0, 1) - 0.2).abs() < 1e-9);
+    }
+
+    /// Runs the controller over `path` in the physics (turning in mouse counts like the
+    /// simulation) and compares the flight of every checked jump-up with the trajectory its
+    /// check had, tick by tick. Returns the jump-ups jumped from the run, a step early, and
+    /// all checked ones.
+    fn flown_as_checked<P: Physics, S: BlockSource>(path: &Path, world: &S) -> (u32, u32) {
+        let view = SourceView::<P, S>::new(world);
+        let start = path.steps[0].target();
+        let mut state = P::new_state(start, yaw_to(start, path.steps[1].target()), 0.0);
+        let mut turner = crate::sim::Turner::default();
+        let mut ctrl = Controller::new(path.clone(), ControllerConfig::default());
+        let (mut early, mut hops) = (0, 0);
+        // The flight under way: the positions its check had, and how many were compared.
+        let mut flight: Option<(Vec<[f64; 3]>, usize)> = None;
+        for tick in 0..2000 {
+            let obs = P::observe(&state);
+            P::feed(ctrl.live_mut(), &state);
+            let want = ctrl.aim(&obs, world);
+            let look = turner.step(obs.yaw, obs.pitch, want);
+            if let Some((checked, n)) = &mut flight {
+                if let Some(c) = checked.get(*n) {
+                    assert!(
+                        !obs.on_ground,
+                        "tick {tick}: down before the checked landing"
+                    );
+                    for a in 0..3 {
+                        assert!(
+                            (obs.pos[a] - c[a]).abs() < 1e-9,
+                            "tick {tick}, flight tick {n}: at {:?}, checked {c:?}",
+                            obs.pos
+                        );
+                    }
+                    *n += 1;
+                } else {
+                    assert!(
+                        obs.on_ground,
+                        "tick {tick}: in the air after the checked landing"
+                    );
+                    flight = None;
+                }
+            }
+            let (reached, flying) = (ctrl.reached(), ctrl.hop.is_some());
+            let cmd = ctrl.keys_as::<P, S>(&obs, look, world);
+            if ctrl.progress() != Progress::Moving {
+                break;
+            }
+            if let Some(h) = &ctrl.hop {
+                assert!(
+                    h.live,
+                    "tick {tick}: the flight left the checked trajectory"
+                );
+                if !flying {
+                    hops += 1;
+                    early += u32::from(ctrl.reached() == reached + 1);
+                    assert!(cmd.keys.jump);
+                    flight = Some((h.ticks[..h.len].iter().map(|t| t.0).collect(), 0));
+                }
+            }
+            P::tick(&mut state, cmd.keys, look.0, look.1, &view);
+        }
+        assert_eq!(ctrl.progress(), Progress::Arrived);
+        (early, hops)
+    }
+
+    /// A walled lane of jump-ups (stone `raw`): along z = 0 with steps up at x = 6 and x = 10
+    /// (straight on after level runs), round a corner at x = 14 with a step right after the
+    /// turn (z = 1), one after a run (z = 5) and one right after that (z = 6). Start and goal.
+    fn steps_course(
+        fill: &mut dyn FnMut([i32; 3], [i32; 3], u16),
+        raw: u16,
+    ) -> ([i32; 3], [i32; 3]) {
+        fill([-4, 63, -2], [16, 63, 16], raw);
+        // The walls of the two lanes.
+        fill([-4, 64, -1], [16, 72, -1], raw);
+        fill([-4, 64, 1], [13, 72, 16], raw);
+        fill([15, 64, -1], [16, 72, 16], raw);
+        // The steps.
+        fill([6, 64, 0], [14, 64, 0], raw);
+        fill([10, 65, 0], [14, 65, 0], raw);
+        fill([14, 64, 1], [14, 66, 14], raw);
+        fill([14, 67, 5], [14, 67, 14], raw);
+        fill([14, 68, 6], [14, 68, 14], raw);
+        ([0, 64, 0], [14, 69, 10])
+    }
+
+    #[test]
+    fn jump_ups_fly_as_checked_1_8() {
+        let mut w = ghast_physics::v1_8::memory_world();
+        w.load_chunks(-2, -2, 2, 2);
+        let (from, to) = steps_course(&mut |a, b, r| w.fill_raw(a, b, r), 1 << 4);
+        let path = Pathfinder::new(crate::Config::default())
+            .plan(Version::V1_8, &w, from, &crate::Goal::Block(to))
+            .unwrap();
+        let ups = path
+            .steps
+            .iter()
+            .filter(|s| s.kind == MoveKind::Ascend)
+            .count();
+        assert_eq!(ups, 5, "{path:?}");
+        let (early, hops) = flown_as_checked::<P18, _>(&path, &w);
+        assert_eq!(hops, 5, "every jump-up is a checked one");
+        assert!(early >= 2, "{early} jump-ups from the run");
+    }
+
+    #[cfg(feature = "v26_4")]
+    #[test]
+    fn jump_ups_fly_as_checked_26_4() {
+        let mut w = ghast_physics::modern::memory_world_26_4();
+        w.load_chunks(-2, -2, 2, 2);
+        let stone = crate::sim::stone_raw(Version::V26_4) as u16;
+        let (from, to) = steps_course(&mut |a, b, r| w.fill_raw(a, b, r), stone);
+        let path = Pathfinder::new(crate::Config::default())
+            .plan(Version::V26_4, &w, from, &crate::Goal::Block(to))
+            .unwrap();
+        let (early, hops) = flown_as_checked::<P264, _>(&path, &w);
+        assert_eq!(hops, 5, "every jump-up is a checked one");
+        assert!(early >= 2, "{early} jump-ups from the run");
     }
 }

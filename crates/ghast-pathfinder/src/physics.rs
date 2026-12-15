@@ -34,23 +34,26 @@ pub(crate) struct Live {
     #[cfg(ghast_modern)]
     pub(crate) modern: Option<Box<ghast_physics::modern::PlayerState>>,
     /// 1.8 – 1.16: what the client keeps from the last tick and the observation lacks (the
-    /// sprint double-tap timer, the movement input the next tick's toggles compare against),
-    /// tracked by the controller from the keys it pressed ([`Physics::carry`]).
+    /// sprint double-tap timer, the movement input the next tick's toggles compare against,
+    /// whether the last move ran into something sideways: that stops a sprint, or keeps one
+    /// from starting), tracked by the controller from the keys it pressed
+    /// ([`Physics::carry`]).
     pub(crate) carried: Carried,
 }
 
-/// The legacy client state carried from one tick to the next (see [`Live::carried`]).
+/// The legacy client state carried from one tick to the next (see [`Live::carried`]): the
+/// sprint double-tap timer, the movement input and the horizontal collision of the last tick.
 #[derive(Clone, Copy, Debug, Default)]
 pub(crate) enum Carried {
     /// Nothing known yet: a rebuilt state starts with no timer and no input.
     #[default]
     None,
     #[cfg(feature = "v1_8")]
-    V18(i32, ghast_physics::v1_8::MovementInput),
+    V18(i32, ghast_physics::v1_8::MovementInput, bool),
     #[cfg(feature = "v1_12_2")]
-    V12(i32, ghast_physics::v1_12::MovementInput),
+    V12(i32, ghast_physics::v1_12::MovementInput, bool),
     #[cfg(feature = "v1_16_5")]
-    V16(i32, ghast_physics::v1_16_5::MovementInput),
+    V16(i32, ghast_physics::v1_16_5::MovementInput, bool),
 }
 
 impl Live {
@@ -189,15 +192,16 @@ impl Physics for P18 {
             &mut s.bb.min_z,
             &mut s.bb.max_z,
         ]);
-        if let Carried::V18(timer, input) = live.carried {
+        if let Carried::V18(timer, input, hit) = live.carried {
             s.sprint_toggle_timer = timer;
             s.input = input;
+            s.horizontal_collision = hit;
         }
         s
     }
 
     fn carry(live: &mut Live, s: &Self::State) {
-        live.carried = Carried::V18(s.sprint_toggle_timer, s.input);
+        live.carried = Carried::V18(s.sprint_toggle_timer, s.input, s.horizontal_collision);
     }
 
     fn observe(s: &Self::State) -> Observation {
@@ -276,15 +280,16 @@ impl Physics for P12 {
             &mut s.bb.min_z,
             &mut s.bb.max_z,
         ]);
-        if let Carried::V12(timer, input) = live.carried {
+        if let Carried::V12(timer, input, hit) = live.carried {
             s.sprint_toggle_timer = timer;
             s.input = input;
+            s.horizontal_collision = hit;
         }
         s
     }
 
     fn carry(live: &mut Live, s: &Self::State) {
-        live.carried = Carried::V12(s.sprint_toggle_timer, s.input);
+        live.carried = Carried::V12(s.sprint_toggle_timer, s.input, s.horizontal_collision);
     }
 
     fn observe(s: &Self::State) -> Observation {
@@ -365,15 +370,16 @@ impl Physics for P16 {
             &mut s.bb.min_z,
             &mut s.bb.max_z,
         ]);
-        if let Carried::V16(timer, input) = live.carried {
+        if let Carried::V16(timer, input, hit) = live.carried {
             s.sprint_toggle_timer = timer;
             s.input = input;
+            s.horizontal_collision = hit;
         }
         s
     }
 
     fn carry(live: &mut Live, s: &Self::State) {
-        live.carried = Carried::V16(s.sprint_toggle_timer, s.input);
+        live.carried = Carried::V16(s.sprint_toggle_timer, s.input, s.horizontal_collision);
     }
 
     fn observe(s: &Self::State) -> Observation {
