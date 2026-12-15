@@ -20,9 +20,15 @@
 //!    that run lands, replaying exactly its keys; otherwise it reports `Stuck` and the
 //!    follower plans around the jump.
 //!
+//! A long jump (over 4) lands only when the run leaves the floor late enough in its last
+//! ground tick, and where that tick falls depends on where the run starts: such a jump is kept
+//! with the window of starts along the axis it lands from ([`Spec::window`]). The measurement
+//! also tries run-ups of plain floor behind the take-off ([`Spec::run`]); the planner offers
+//! such a jump as one move from the run-up's first block.
+//!
 //! # Policy
-//! 1. stand still on the take-off block within [`ALONG`] / [`LATERAL`] of its centre, facing
-//!    the axis within [`YAW_ERR`];
+//! 1. stand still on the start block within the jump's window along the axis ([`ALONG`] for
+//!    most) and [`LATERAL`] across it, facing the axis within [`YAW_ERR`];
 //! 2. hold forward (and sprint, except in the walking modes) along the axis, the yaw fixed;
 //! 3. press jump on the last tick on the ground (when one more tick would leave it), or in
 //!    the [`Mode::JumpWalk`] / [`Mode::JumpSprint`] modes on the first tick;
@@ -37,9 +43,51 @@ use crate::class::{Class, flag};
 use crate::physics::{Physics, SourceView};
 use crate::world::BlockSource;
 
-#[path = "jump_table.rs"]
-#[rustfmt::skip]
-mod jump_table;
+/// The measured tables, one generated file per version (`jump_table/<feature>.rs`, see
+/// `jump_table_is_current`).
+mod jump_table {
+    // With no version enabled there is no table.
+    #![allow(dead_code, unused_imports)]
+
+    use super::{Cell, Mode, Spec};
+
+    const fn c(along: i8, side: i8, up: i8, lo: f32, hi: f32) -> Cell {
+        Cell {
+            along,
+            side,
+            up,
+            lo,
+            hi,
+            speed: false,
+        }
+    }
+
+    const fn v(along: i8, side: i8, up: i8) -> Cell {
+        Cell {
+            along,
+            side,
+            up,
+            lo: 0.0,
+            hi: 0.0,
+            speed: true,
+        }
+    }
+
+    #[cfg(feature = "v1_8")]
+    pub(super) static V1_8: &[Spec] = include!("jump_table/v1_8.rs");
+    #[cfg(feature = "v1_12_2")]
+    pub(super) static V1_12: &[Spec] = include!("jump_table/v1_12_2.rs");
+    #[cfg(feature = "v1_16_5")]
+    pub(super) static V1_16_5: &[Spec] = include!("jump_table/v1_16_5.rs");
+    #[cfg(feature = "v26_1")]
+    pub(super) static V26_1: &[Spec] = include!("jump_table/v26_1.rs");
+    #[cfg(feature = "v26_2")]
+    pub(super) static V26_2: &[Spec] = include!("jump_table/v26_2.rs");
+    #[cfg(feature = "v26_3")]
+    pub(super) static V26_3: &[Spec] = include!("jump_table/v26_3.rs");
+    #[cfg(feature = "v26_4")]
+    pub(super) static V26_4: &[Spec] = include!("jump_table/v26_4.rs");
+}
 
 /// Start envelope: largest distance from the take-off centre along the axis.
 pub(crate) const ALONG: f64 = 0.2;
@@ -69,6 +117,26 @@ pub(crate) const MAX_GAP: u8 = 5;
     feature = "v26_2"
 ))]
 pub(crate) const MAX_RUN: u8 = 3;
+/// Diagonal jumps measured: landings up to this many blocks to the side of the axis.
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2"
+))]
+pub(crate) const MAX_SIDE: u8 = 2;
+/// Diagonal jumps measured: gaps up to this many columns along the axis.
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2"
+))]
+pub(crate) const MAX_DIAGONAL_GAP: u8 = 4;
 /// Height changes measured (landing floor minus take-off floor).
 pub(crate) const DYS: [i8; 4] = [1, 0, -1, -2];
 
@@ -139,6 +207,11 @@ pub(crate) struct Spec {
     /// on the first of them (`run` blocks behind the take-off), and its cells are relative to
     /// that start block; 0 = a standing jump from the take-off block.
     pub(crate) run: u8,
+    /// Diagonal jumps: the landing block lies `side` blocks to the right of the axis (or,
+    /// mirrored, to the left; both are measured). The run heads straight for the landing
+    /// block's centre ([`heading`]), and the start envelope is along and across that heading.
+    /// 0 = along the axis.
+    pub(crate) side: u8,
     pub(crate) mode: Mode,
     /// The start envelope along the axis, in steps of [`STEP`] from the start block's centre
     /// (`[-80, 80]` = the whole [`ALONG`] envelope). A long jump lands only when it leaves
@@ -164,6 +237,98 @@ impl Spec {
         let [lo, hi] = self.window.map(|w| f64::from(w) * STEP);
         ((lo + hi) / 2.0, (hi - lo) / 2.0)
     }
+
+    /// Where the jump goes.
+    pub(crate) fn key(&self) -> Key {
+        Key {
+            gap: self.gap,
+            dy: self.dy,
+            run: self.run,
+            side: self.side,
+        }
+    }
+}
+
+/// Where a jump goes, relative to its start block: over `gap` columns along the axis after a
+/// run-up of `run` blocks, `side` blocks to the side, onto a block `dy` higher. The landing
+/// block is `run + gap + 1` blocks along the axis.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Key {
+    pub(crate) gap: u8,
+    pub(crate) dy: i8,
+    pub(crate) run: u8,
+    pub(crate) side: u8,
+}
+
+impl Key {
+    /// Blocks along the axis from the start block to the landing block.
+    pub(crate) fn reach(self) -> i32 {
+        i32::from(self.run) + i32::from(self.gap) + 1
+    }
+}
+
+/// How a jump lies in the world: toward cardinal `dir`, its landing to the right of the axis
+/// (`mirror` false) or to the left.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Frame {
+    pub(crate) dir: (i32, i32),
+    pub(crate) mirror: bool,
+}
+
+impl Frame {
+    /// The frame and the (along, side) distances of a jump from a start block to a landing
+    /// block `(dx, dz)` away: the axis is the longer one (x on a tie), the side distance the
+    /// other. `None` for no move.
+    pub(crate) fn of((dx, dz): (i32, i32)) -> Option<(Frame, i32, i32)> {
+        let (along, side, dir, s) = if dx.abs() >= dz.abs() {
+            (dx.abs(), dz.abs(), (dx.signum(), 0), dz.signum())
+        } else {
+            (dz.abs(), dx.abs(), (0, dz.signum()), dx.signum())
+        };
+        if along == 0 {
+            return None;
+        }
+        // The right-hand side of a run toward (dx, dz) is (-dz, dx).
+        let right = (-dir.1, dir.0);
+        let off = (
+            if dir.0 == 0 { s } else { 0 },
+            if dir.1 == 0 { s } else { 0 },
+        );
+        let mirror = side > 0 && off != right;
+        Some((Frame { dir, mirror }, along, side))
+    }
+
+    /// The world position of a jump-relative cell (`side` to the right of the axis, mirrored
+    /// to the left when the frame is).
+    #[inline]
+    pub(crate) fn at(self, p: [i32; 3], along: i8, side: i8, up: i8) -> [i32; 3] {
+        at(
+            p,
+            self.dir,
+            along,
+            if self.mirror { -side } else { side },
+            up,
+        )
+    }
+
+    /// The yaw (degrees) of the run toward a landing `along` blocks along the axis and `side`
+    /// to its side: straight at the landing block's centre.
+    pub(crate) fn yaw(self, along: i32, side: i32) -> f32 {
+        let s = if self.mirror { -side } else { side };
+        let (dx, dz) = self.dir;
+        // The landing centre's offset; yaw 0 runs toward +z, 90 toward -x.
+        let ox = dx * along - dz * s;
+        let oz = dz * along + dx * s;
+        (-f64::from(ox)).atan2(f64::from(oz)).to_degrees() as f32
+    }
+}
+
+/// The yaw (degrees, from the axis toward the right-hand side) of a run at a landing `along`
+/// blocks ahead and `side` to the right: straight at its centre.
+// Only the table's measurement (tests with several versions) uses the canonical heading.
+#[allow(dead_code)]
+pub(crate) fn heading(along: i32, side: i32) -> f32 {
+    f64::from(side).atan2(f64::from(along)).to_degrees() as f32
 }
 
 /// The validated jumps of a version.
@@ -196,22 +361,19 @@ impl Jumps {
         }
     }
 
-    /// The modes that land a jump over `gap` columns onto a block `dy` higher after a run-up
-    /// of `run` blocks, cheapest first.
-    pub(crate) fn get(
-        &self,
-        gap: u8,
-        dy: i8,
-        run: u8,
-    ) -> impl Iterator<Item = &'static Spec> + use<> {
-        self.specs
-            .iter()
-            .filter(move |s| s.gap == gap && s.dy == dy && s.run == run)
+    /// The modes that land jump `k`, cheapest first.
+    pub(crate) fn get(&self, k: Key) -> impl Iterator<Item = &'static Spec> + use<> {
+        self.specs.iter().filter(move |s| s.key() == k)
     }
 
-    /// The widest gap with any jump.
+    /// The widest gap with any jump along the axis.
     pub(crate) fn widest(&self) -> u8 {
-        self.specs.iter().map(|s| s.gap).max().unwrap_or(0)
+        self.specs
+            .iter()
+            .filter(|s| s.side == 0)
+            .map(|s| s.gap)
+            .max()
+            .unwrap_or(0)
     }
 
     /// The longest run-up of any jump (0: standing jumps only).
@@ -219,9 +381,37 @@ impl Jumps {
         self.specs.iter().map(|s| s.run).max().unwrap_or(0)
     }
 
-    /// Whether some jump over `gap` onto `dy` needs a run-up of exactly `run` blocks.
-    pub(crate) fn has_run(&self, gap: u8, dy: i8, run: u8) -> bool {
-        self.get(gap, dy, run).next().is_some()
+    /// The modes that land jump `k`, cheapest first (empty: none).
+    pub(crate) fn modes(&self, k: Key) -> &'static [Spec] {
+        let s = self.specs;
+        match s.iter().position(|x| x.key() == k) {
+            Some(i) => {
+                let n = s[i..].iter().take_while(|x| x.key() == k).count();
+                &s[i..i + n]
+            }
+            None => &[],
+        }
+    }
+
+    /// Whether some mode lands jump `k`.
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1",
+        feature = "v26_2"
+    ))]
+    pub(crate) fn has(&self, k: Key) -> bool {
+        self.get(k).next().is_some()
+    }
+
+    /// The diagonal jumps (side > 0): the modes of each key, cheapest first (the table keeps
+    /// the modes of a key together).
+    pub(crate) fn diagonals(&self) -> impl Iterator<Item = &'static [Spec]> + use<> {
+        self.specs
+            .chunk_by(|a, b| a.key() == b.key())
+            .filter(|g| g[0].side > 0)
     }
 }
 
@@ -261,45 +451,59 @@ pub(crate) fn at(p: [i32; 3], (dx, dz): (i32, i32), along: i8, side: i8, up: i8)
     ]
 }
 
-/// How to run a jump from start feet block `p` (the take-off block, or the first block of a
-/// run-up `run` blocks behind it) toward (`dx`, `dz`) over `gap` columns onto a block `dy`
-/// higher: the cheapest validated mode (sprinting ones only if `sprint`) whose cells are all
-/// free. `class` reads the world. The planner and the controller call this with the same
-/// world, so they agree on the mode.
-#[allow(clippy::too_many_arguments)]
+/// How to run jump `k` from start feet block `p` (the take-off block, or the first block of a
+/// run-up `run` blocks behind it) in frame `f`: the cheapest validated mode (sprinting ones
+/// only if `sprint`) whose cells are all free. `class` reads the world. The planner and the
+/// controller call this with the same world, so they agree on the mode.
 pub(crate) fn select(
     jumps: &Jumps,
     p: [i32; 3],
-    dir: (i32, i32),
-    gap: u8,
-    dy: i8,
-    run: u8,
+    f: Frame,
+    k: Key,
     sprint: bool,
-    mut class: impl FnMut([i32; 3]) -> Class,
+    class: impl FnMut([i32; 3]) -> Class,
 ) -> Option<&'static Spec> {
-    jumps
-        .get(gap, dy, run)
-        .find(|spec| usable(spec, p, dir, sprint, &mut class))
+    select_in(jumps.get(k), p, f, sprint, class)
 }
 
-/// Whether `spec` may run from start feet block `p` toward `dir`: sprinting only if
+/// [`select`] among the modes `specs` of one jump.
+pub(crate) fn select_in<'a>(
+    mut specs: impl Iterator<Item = &'a Spec>,
+    p: [i32; 3],
+    f: Frame,
+    sprint: bool,
+    mut class: impl FnMut([i32; 3]) -> Class,
+) -> Option<&'a Spec> {
+    specs.find(|spec| usable(spec, p, f, sprint, &mut class))
+}
+
+/// Whether `spec` may run from start feet block `p` in frame `f`: sprinting only if
 /// `sprint`, every cell free.
 pub(crate) fn usable(
     spec: &Spec,
     p: [i32; 3],
-    dir: (i32, i32),
+    f: Frame,
     sprint: bool,
     mut class: impl FnMut([i32; 3]) -> Class,
 ) -> bool {
+    let mut free = |c: &Cell| {
+        let k = class(f.at(p, c.along, c.side, c.up));
+        if c.speed {
+            !k.has(flag::SLOW)
+        } else {
+            // A fence or wall in the cell below reaches up to half a block into this one.
+            cell_free(k, c.lo, c.hi)
+                && (c.lo >= 0.5 || {
+                    let b = class(f.at(p, c.along, c.side, c.up - 1));
+                    !(b.has(flag::SOLID) && b.top_any > 1.0 + c.lo + 1e-4)
+                })
+        }
+    };
+    // The cells under the take-off level first: on most terrain the ground there is what
+    // rules a jump out.
     (sprint || !spec.mode.sprint())
-        && spec.cells.iter().all(|c| {
-            let k = class(at(p, dir, c.along, c.side, c.up));
-            if c.speed {
-                !k.has(flag::SLOW)
-            } else {
-                cell_free(k, c.lo, c.hi)
-            }
-        })
+        && spec.cells.iter().filter(|c| c.up < 0).all(&mut free)
+        && spec.cells.iter().filter(|c| c.up >= 0).all(&mut free)
 }
 
 /// A run of the policy that landed.
@@ -326,6 +530,10 @@ pub(crate) struct Landed {
     pub(crate) run_ticks: u32,
     /// Air ticks the run keys stay held after the jump tick.
     pub(crate) release: u32,
+    /// Where the player would have been one tick after the jump tick without jumping (the
+    /// check that found it would leave the floor there): a floor under that spot would have
+    /// kept it running instead.
+    pub(crate) probe: Option<[f64; 3]>,
 }
 
 /// Runs the [policy](self#policy) in the physics: from `start` (standing on the take-off
@@ -362,6 +570,7 @@ pub(crate) fn attempt_onto<P: Physics, S: BlockSource + ?Sized>(
     let mut trace = Vec::with_capacity(48);
     // Run until the jump tick.
     let mut ticks = 0u32;
+    let mut probe_at = None;
     loop {
         if ticks > 40 || !P::observe(&s).on_ground {
             return None;
@@ -369,7 +578,9 @@ pub(crate) fn attempt_onto<P: Physics, S: BlockSource + ?Sized>(
         let leave = mode.at_once() || {
             let mut probe = s;
             P::tick(&mut probe, keys, yaw, 0.0, view);
-            !P::observe(&probe).on_ground
+            let o = P::observe(&probe);
+            probe_at = Some(o.pos);
+            !o.on_ground
         };
         let k = if leave {
             Keys { jump: true, ..keys }
@@ -490,6 +701,7 @@ pub(crate) fn attempt_onto<P: Physics, S: BlockSource + ?Sized>(
         ticks,
         run_ticks,
         release: n,
+        probe: if mode.at_once() { None } else { probe_at },
     })
 }
 
@@ -558,11 +770,23 @@ pub(crate) mod measure {
         pub(crate) gap: u8,
         pub(crate) dy: i8,
         pub(crate) run: u8,
+        pub(crate) side: u8,
         pub(crate) mode: Mode,
         pub(crate) window: [i8; 2],
         pub(crate) cost: f32,
         pub(crate) fall: f32,
         pub(crate) cells: Vec<Cell>,
+    }
+
+    impl Measured {
+        pub(crate) fn key(&self) -> Key {
+            Key {
+                gap: self.gap,
+                dy: self.dy,
+                run: self.run,
+                side: self.side,
+            }
+        }
     }
 
     /// The start grid of the table: `n` steps each way from the centre of the envelope along
@@ -597,30 +821,52 @@ pub(crate) mod measure {
     }
 
     /// The canonical run toward +z (yaw 0) from feet block (0, 64, 0) over a run-up of `run`
-    /// floor blocks (z = 1 ..= run; the take-off block is z = run) onto (0, 64 + dy,
-    /// run + gap + 1), started at rest at offset (along, side) from the start block's centre
-    /// with a yaw error.
+    /// floor blocks (z = 1 ..= run; the take-off block is z = run) onto (-side, 64 + dy,
+    /// run + gap + 1) (yaw 0 runs toward +z, its right-hand side is -x), heading straight at
+    /// the landing block's centre, started at rest at offset (along, side) from the start
+    /// block's centre along and across that heading, with a yaw error. `mirror`: the same run
+    /// mirrored to the left (landing at +side, every offset and angle negated); its trace is
+    /// mirrored back into the right-hand frame.
     pub(crate) fn canonical<P: Physics>(
-        gap: u8,
-        dy: i8,
-        run: u8,
+        k: Key,
         mode: Mode,
         (along, side, dyaw): (f64, f64, f32),
+        mirror: bool,
     ) -> Option<Landed> {
-        let land = [0, 64 + i32::from(dy), i32::from(run) + i32::from(gap) + 1];
-        let mut blocks: Vec<[i32; 3]> = (0..=i32::from(run)).map(|z| [0, 63, z]).collect();
+        let sgn = if mirror { -1 } else { 1 };
+        let land = [-sgn * i32::from(k.side), 64 + i32::from(k.dy), k.reach()];
+        let mut blocks: Vec<[i32; 3]> = (0..=i32::from(k.run)).map(|z| [0, 63, z]).collect();
         blocks.push([land[0], land[1] - 1, land[2]]);
         let world = Pillars {
             blocks,
             stone: stone(P::VERSION),
         };
         let view = SourceView::<P, Pillars>::new(&world);
-        // Yaw 0 runs toward +z; its right-hand side is -x.
-        let mut s = P::new_state([0.5 - side, 64.0, 0.5 + along], dyaw, 0.0);
+        let (side, dyaw) = if mirror { (-side, -dyaw) } else { (side, dyaw) };
+        let theta = heading(k.reach(), sgn * i32::from(k.side));
+        let yaw = theta + dyaw;
+        let pos = if k.side == 0 {
+            [0.5 - side, 64.0, 0.5 + along]
+        } else {
+            // Along the heading (-sin, cos) and to its right (-cos, -sin).
+            let (sn, cs) = f64::from(theta).to_radians().sin_cos();
+            [
+                0.5 - along * sn - side * cs,
+                64.0,
+                0.5 + along * cs - side * sn,
+            ]
+        };
+        let mut s = P::new_state(pos, yaw, 0.0);
         for _ in 0..3 {
-            P::tick(&mut s, Keys::NONE, dyaw, 0.0, &view);
+            P::tick(&mut s, Keys::NONE, yaw, 0.0, &view);
         }
-        attempt::<P, Pillars>(&view, s, mode, dyaw, land)
+        let mut r = attempt::<P, Pillars>(&view, s, mode, yaw, land)?;
+        if mirror {
+            for p in r.trace.iter_mut().chain(r.probe.as_mut()) {
+                p[0] = 1.0 - p[0];
+            }
+        }
+        Some(r)
     }
 
     /// Narrowest start window along the axis a jump may need (blocks): the controller lines
@@ -643,18 +889,23 @@ pub(crate) mod measure {
         margin: f64,
         m: &Measured,
     ) -> Option<Measured> {
-        let (g, d, r, mo, w) = (m.gap, m.dy, m.run, m.mode, m.window);
+        let (k, mo, w) = (m.key(), m.mode, m.window);
         match version {
-            Version::V1_8 => measure_mode::<P18>(starts, margin, g, d, r, mo, w),
-            Version::V1_12 => measure_mode::<P12>(starts, margin, g, d, r, mo, w),
-            Version::V1_16_5 => measure_mode::<P16>(starts, margin, g, d, r, mo, w),
-            Version::V26_1 => measure_mode::<P26>(starts, margin, g, d, r, mo, w),
-            Version::V26_2 => measure_mode::<P262>(starts, margin, g, d, r, mo, w),
+            Version::V1_8 => measure_mode::<P18>(starts, margin, k, mo, w),
+            Version::V1_12 => measure_mode::<P12>(starts, margin, k, mo, w),
+            Version::V1_16_5 => measure_mode::<P16>(starts, margin, k, mo, w),
+            Version::V26_1 => measure_mode::<P26>(starts, margin, k, mo, w),
+            Version::V26_2 => measure_mode::<P262>(starts, margin, k, mo, w),
             #[cfg(feature = "v26_3")]
-            Version::V26_3 => measure_mode::<P263>(starts, margin, g, d, r, mo, w),
+            Version::V26_3 => measure_mode::<P263>(starts, margin, k, mo, w),
             #[cfg(feature = "v26_4")]
-            Version::V26_4 => measure_mode::<P264>(starts, margin, g, d, r, mo, w),
+            Version::V26_4 => measure_mode::<P264>(starts, margin, k, mo, w),
         }
+    }
+
+    /// The sides a jump is measured on: a diagonal one on both.
+    fn mirrors(k: Key) -> &'static [bool] {
+        if k.side > 0 { &[false, true] } else { &[false] }
     }
 
     /// Whether start `st` lies in `window`.
@@ -663,14 +914,11 @@ pub(crate) mod measure {
     }
 
     /// One mode of a jump measured from the starts in `window` (`None` when one of them
-    /// does not land).
-    #[allow(clippy::too_many_arguments)]
+    /// does not land; a diagonal jump on either side).
     pub(crate) fn measure_mode<P: Physics>(
         starts: &[(f64, f64, f32)],
         margin: f64,
-        gap: u8,
-        dy: i8,
-        run: u8,
+        k: Key,
         mode: Mode,
         window: [i8; 2],
     ) -> Option<Measured> {
@@ -678,40 +926,42 @@ pub(crate) mod measure {
         let mut fall = 0.0f32;
         let mid = nominal_along(window);
         let mut nominal = None;
-        for &st in starts.iter().filter(|&&st| in_window(st, window)) {
-            let r = canonical::<P>(gap, dy, run, mode, st)?;
-            fall = fall.max(r.fall);
-            if (st.0 - mid).abs() < 1e-9 && st.1 == 0.0 && st.2 == 0.0 {
-                nominal = Some(r.ticks);
+        for &mirror in mirrors(k) {
+            for &st in starts.iter().filter(|&&st| in_window(st, window)) {
+                let r = canonical::<P>(k, mode, st, mirror)?;
+                fall = fall.max(r.fall);
+                if !mirror && (st.0 - mid).abs() < 1e-9 && st.1 == 0.0 && st.2 == 0.0 {
+                    nominal = Some(r.ticks);
+                }
+                // Nothing may hold the player up where the run left the floor: the spot one
+                // more ground tick would have reached counts as in the air.
+                if let Some(p) = r.probe {
+                    traces.push((vec![p], 1));
+                }
+                traces.push((r.trace, r.ticks));
             }
-            traces.push((r.trace, r.ticks));
         }
         let nominal = match nominal {
             Some(n) => n,
-            None => canonical::<P>(gap, dy, run, mode, (mid, 0.0, 0.0))?.ticks,
+            None => canonical::<P>(k, mode, (mid, 0.0, 0.0), false)?.ticks,
         };
         Some(Measured {
-            gap,
-            dy,
-            run,
+            gap: k.gap,
+            dy: k.dy,
+            run: k.run,
+            side: k.side,
             mode,
             window,
             cost: nominal as f32 + 4.0,
             fall,
-            cells: sweep(&traces, gap, dy, run, margin),
+            cells: sweep(&traces, k, margin),
         })
     }
 
     /// The widest window (in [`STEP`]s, at least [`MIN_WINDOW`] wide) of along values from
     /// which every start (any side offset and yaw error) lands; the whole envelope when all do.
-    fn window_of<P: Physics>(
-        starts: &[(f64, f64, f32)],
-        gap: u8,
-        dy: i8,
-        run: u8,
-        mode: Mode,
-    ) -> Option<[i8; 2]> {
-        let w = widest_window::<P>(starts, gap, dy, run, mode)?;
+    fn window_of<P: Physics>(starts: &[(f64, f64, f32)], k: Key, mode: Mode) -> Option<[i8; 2]> {
+        let w = widest_window::<P>(starts, k, mode)?;
         (width(w) >= MIN_WINDOW - 1e-9).then_some(w)
     }
 
@@ -724,22 +974,22 @@ pub(crate) mod measure {
     /// any width (`None`: no along value lands from every side offset and yaw error).
     pub(crate) fn widest_window<P: Physics>(
         starts: &[(f64, f64, f32)],
-        gap: u8,
-        dy: i8,
-        run: u8,
+        k: Key,
         mode: Mode,
     ) -> Option<[i8; 2]> {
         let mut bad = [false; 161];
         let mut any = false;
-        for &st in starts {
-            let i = (st.0 / STEP).round() as i32 + 80;
-            let i = usize::try_from(i).expect("start in the envelope");
-            if bad[i] {
-                continue;
-            }
-            if canonical::<P>(gap, dy, run, mode, st).is_none() {
-                bad[i] = true;
-                any = true;
+        for &mirror in mirrors(k) {
+            for &st in starts {
+                let i = (st.0 / STEP).round() as i32 + 80;
+                let i = usize::try_from(i).expect("start in the envelope");
+                if bad[i] {
+                    continue;
+                }
+                if canonical::<P>(k, mode, st, mirror).is_none() {
+                    bad[i] = true;
+                    any = true;
+                }
             }
         }
         if !any {
@@ -774,46 +1024,45 @@ pub(crate) mod measure {
     pub(crate) fn widest_window_with(
         version: Version,
         starts: &[(f64, f64, f32)],
-        (gap, dy, run, mode): (u8, i8, u8, Mode),
+        k: Key,
+        mode: Mode,
     ) -> Option<[i8; 2]> {
         match version {
-            Version::V1_8 => widest_window::<P18>(starts, gap, dy, run, mode),
-            Version::V1_12 => widest_window::<P12>(starts, gap, dy, run, mode),
-            Version::V1_16_5 => widest_window::<P16>(starts, gap, dy, run, mode),
-            Version::V26_1 => widest_window::<P26>(starts, gap, dy, run, mode),
-            Version::V26_2 => widest_window::<P262>(starts, gap, dy, run, mode),
+            Version::V1_8 => widest_window::<P18>(starts, k, mode),
+            Version::V1_12 => widest_window::<P12>(starts, k, mode),
+            Version::V1_16_5 => widest_window::<P16>(starts, k, mode),
+            Version::V26_1 => widest_window::<P26>(starts, k, mode),
+            Version::V26_2 => widest_window::<P262>(starts, k, mode),
             #[cfg(feature = "v26_3")]
-            Version::V26_3 => widest_window::<P263>(starts, gap, dy, run, mode),
+            Version::V26_3 => widest_window::<P263>(starts, k, mode),
             #[cfg(feature = "v26_4")]
-            Version::V26_4 => widest_window::<P264>(starts, gap, dy, run, mode),
+            Version::V26_4 => widest_window::<P264>(starts, k, mode),
         }
     }
 
-    /// The modes of one jump (gap, dy, run), cheapest first: each from the widest window of
-    /// starts that all land (`windowed`) or only from the whole envelope.
+    /// The modes of jump `k`, cheapest first: each from the widest window of starts that all
+    /// land (`windowed`) or only from the whole envelope.
     pub(crate) fn measure_one<P: Physics>(
         starts: &[(f64, f64, f32)],
         margin: f64,
-        gap: u8,
-        dy: i8,
-        run: u8,
+        k: Key,
         windowed: bool,
     ) -> Vec<Measured> {
         let mut specs = Vec::new();
         for mode in Mode::ALL {
             // A run-up ends in a jump at the edge (jumping at once would not use it).
-            if run > 0 && mode.at_once() {
+            if k.run > 0 && mode.at_once() {
                 continue;
             }
             let window = if windowed {
-                match window_of::<P>(starts, gap, dy, run, mode) {
+                match window_of::<P>(starts, k, mode) {
                     Some(w) => w,
                     None => continue,
                 }
             } else {
                 FULL
             };
-            if let Some(m) = measure_mode::<P>(starts, margin, gap, dy, run, mode, window) {
+            if let Some(m) = measure_mode::<P>(starts, margin, k, mode, window) {
                 specs.push(m);
             }
         }
@@ -821,21 +1070,24 @@ pub(crate) mod measure {
         specs
     }
 
-    /// Every jump of the table: per (gap, dy) the standing modes that land from the whole
-    /// envelope; when there are none, the modes of the shortest run-up (0 ..= [`MAX_RUN`])
-    /// that land from a window of starts.
+    /// The table's rows of one (gap, dy, side): the standing modes that land from the whole
+    /// envelope; when there are none, the modes of the shortest run-up (0 ..= [`MAX_RUN`];
+    /// diagonal jumps: none) that land from a window of starts.
     fn measure<P: Physics>(
         starts: &[(f64, f64, f32)],
         margin: f64,
         gap: u8,
         dy: i8,
+        side: u8,
     ) -> Vec<Measured> {
-        let standing = measure_one::<P>(starts, margin, gap, dy, 0, false);
+        let k = |run| Key { gap, dy, run, side };
+        let standing = measure_one::<P>(starts, margin, k(0), false);
         if !standing.is_empty() {
             return standing;
         }
-        for run in 0..=MAX_RUN {
-            let specs = measure_one::<P>(starts, margin, gap, dy, run, true);
+        let runs = if side > 0 { 0 } else { MAX_RUN };
+        for run in 0..=runs {
+            let specs = measure_one::<P>(starts, margin, k(run), true);
             if !specs.is_empty() {
                 return specs;
             }
@@ -843,26 +1095,35 @@ pub(crate) mod measure {
         Vec::new()
     }
 
-    /// Measures a version's table rows of one (gap, dy) from `starts` (the table:
+    /// The (gap, side) pairs of the table, in its order: along the axis gaps 1 ..=
+    /// [`MAX_GAP`]; diagonal ones `side` 1 ..= [`MAX_SIDE`] blocks to the side, landing at
+    /// least as far along the axis as to the side, up to [`MAX_DIAGONAL_GAP`].
+    pub(crate) fn shapes() -> Vec<(u8, u8)> {
+        (1..=MAX_GAP)
+            .map(|g| (g, 0))
+            .chain((1..=MAX_SIDE).flat_map(|s| (s - 1..=MAX_DIAGONAL_GAP).map(move |g| (g, s))))
+            .collect()
+    }
+
+    /// Measures a version's table rows of one (gap, dy, side) from `starts` (the table:
     /// [`starts`]`(`[`GRID`]`)`), the swept body widened by `margin` (the table: [`MARGIN`]).
-    /// The table is these rows over gaps 1 ..= [`MAX_GAP`], then [`DYS`] in order.
+    /// The table is these rows over [`shapes`], then [`DYS`] in order.
     pub(crate) fn rows_with(
         version: Version,
         starts: &[(f64, f64, f32)],
         margin: f64,
-        gap: u8,
-        dy: i8,
+        (gap, dy, side): (u8, i8, u8),
     ) -> Vec<Measured> {
         match version {
-            Version::V1_8 => measure::<P18>(starts, margin, gap, dy),
-            Version::V1_12 => measure::<P12>(starts, margin, gap, dy),
-            Version::V1_16_5 => measure::<P16>(starts, margin, gap, dy),
-            Version::V26_1 => measure::<P26>(starts, margin, gap, dy),
-            Version::V26_2 => measure::<P262>(starts, margin, gap, dy),
+            Version::V1_8 => measure::<P18>(starts, margin, gap, dy, side),
+            Version::V1_12 => measure::<P12>(starts, margin, gap, dy, side),
+            Version::V1_16_5 => measure::<P16>(starts, margin, gap, dy, side),
+            Version::V26_1 => measure::<P26>(starts, margin, gap, dy, side),
+            Version::V26_2 => measure::<P262>(starts, margin, gap, dy, side),
             #[cfg(feature = "v26_3")]
-            Version::V26_3 => measure::<P263>(starts, margin, gap, dy),
+            Version::V26_3 => measure::<P263>(starts, margin, gap, dy, side),
             #[cfg(feature = "v26_4")]
-            Version::V26_4 => measure::<P264>(starts, margin, gap, dy),
+            Version::V26_4 => measure::<P264>(starts, margin, gap, dy, side),
         }
     }
 
@@ -870,20 +1131,15 @@ pub(crate) mod measure {
     /// Up to the landing, the body is taken [`BELOW`] deeper than it is: nothing may be
     /// close enough under it to catch it before the landing block does (the canonical terrain
     /// has nothing there). The body is widened by `margin` along the axis and upward (and
-    /// downward in the air); across the axis the grid's corners already bound it.
-    fn sweep(
-        traces: &[(Vec<[f64; 3]>, u32)],
-        gap: u8,
-        dy: i8,
-        run: u8,
-        margin: f64,
-    ) -> Vec<Cell> {
+    /// downward in the air); across the axis the grid's corners already bound it, except for a
+    /// diagonal jump, whose run crosses the axis: there it is widened across the axis too.
+    fn sweep(traces: &[(Vec<[f64; 3]>, u32)], k: Key, margin: f64) -> Vec<Cell> {
         const E: f64 = 1e-6;
-        let land = i32::from(run) + i32::from(gap) + 1;
-        let floors: Vec<(i32, i32, i32)> = (0..=i32::from(run))
+        let floors: Vec<(i32, i32, i32)> = (0..=i32::from(k.run))
             .map(|z| (z, 0, -1))
-            .chain([(land, 0, i32::from(dy) - 1)])
+            .chain([(k.reach(), i32::from(k.side), i32::from(k.dy) - 1)])
             .collect();
+        let across = if k.side > 0 { margin } else { 0.0 };
         let mut cells: HashMap<(i32, i32, i32), (f32, f32)> = HashMap::new();
         let mut speed: Vec<(i32, i32, i32)> = Vec::new();
         let positions = traces.iter().flat_map(|(t, landing)| {
@@ -901,7 +1157,7 @@ pub(crate) mod measure {
             if !floors.contains(&key) && !speed.contains(&key) {
                 speed.push(key);
             }
-            let (x0, x1) = (p[0] - 0.3 + E, p[0] + 0.3 - E);
+            let (x0, x1) = (p[0] - 0.3 - across + E, p[0] + 0.3 + across - E);
             let w = 0.3 + margin - E;
             let (z0, z1) = (p[2] - w, p[2] + w);
             let below = if flying { BELOW + margin } else { -E };
@@ -948,28 +1204,22 @@ pub(crate) mod measure {
     }
 
     /// The source of `jump_table.rs`: one table per `(static name, feature, rows)`.
-    pub(crate) fn source(tables: &[(&str, &str, &[Measured])]) -> String {
+    /// The source of one version's `jump_table/<feature>.rs` (an expression `include!`d by
+    /// `jump.rs`).
+    pub(crate) fn source(t: &[Measured]) -> String {
         let mut s = String::from(
-            "//! Generated by `GHAST_UPDATE_JUMPS=1 cargo test --release -p ghast-pathfinder \
-             --all-features --lib -- --ignored jump_table`\n//! from the physics (see `jump.rs`); do not edit.\n\n\
-             use super::{Cell, Mode, Spec};\n\n\
-             const fn c(along: i8, side: i8, up: i8, lo: f32, hi: f32) -> Cell {\n    \
-             Cell { along, side, up, lo, hi, speed: false }\n}\n\n\
-             const fn v(along: i8, side: i8, up: i8) -> Cell {\n    \
-             Cell { along, side, up, lo: 0.0, hi: 0.0, speed: true }\n}\n",
+            "// Generated by `GHAST_UPDATE_JUMPS=1 cargo test --release -p ghast-pathfinder \
+             --all-features --lib -- --ignored jump_table`\n// from the physics (see `jump.rs`); \
+             do not edit.\n&[\n",
         );
-        for &(name, feature, t) in tables {
-            let _ = write!(
-                s,
-                "\n#[cfg(feature = \"{feature}\")]\npub(super) static {name}: &[Spec] = &[\n"
-            );
+        {
             for m in t {
                 let _ = write!(
                     s,
                     "    Spec {{\n        gap: {},\n        dy: {},\n        run: {},\n        \
-                     mode: Mode::{:?},\n        window: {:?},\n        cost: {:?},\n        \
-                     fall: {:?},\n        cells: &[\n",
-                    m.gap, m.dy, m.run, m.mode, m.window, m.cost, m.fall
+                     side: {},\n        mode: Mode::{:?},\n        window: {:?},\n        \
+                     cost: {:?},\n        fall: {:?},\n        cells: &[\n",
+                    m.gap, m.dy, m.run, m.side, m.mode, m.window, m.cost, m.fall
                 );
                 for c in &m.cells {
                     let _ = if c.speed {
@@ -984,7 +1234,7 @@ pub(crate) mod measure {
                 }
                 s.push_str("        ],\n    },\n");
             }
-            s.push_str("];\n");
+            s.push_str("]\n");
         }
         s
     }
@@ -998,6 +1248,7 @@ pub(crate) mod measure {
                 gap: s.gap,
                 dy: s.dy,
                 run: s.run,
+                side: s.side,
                 mode: s.mode,
                 window: s.window,
                 cost: s.cost,
@@ -1034,10 +1285,14 @@ mod tests {
     fn jump_table_is_current() {
         let starts = starts(GRID);
         let chosen = chosen_versions();
-        // One job per (version, gap, dy), six threads.
-        let work: Vec<(Version, u8, i8)> = chosen
+        // One job per (version, gap, side, dy), six threads.
+        let work: Vec<(Version, (u8, i8, u8))> = chosen
             .iter()
-            .flat_map(|&v| (1..=MAX_GAP).flat_map(move |g| DYS.map(|d| (v, g, d))))
+            .flat_map(|&v| {
+                shapes()
+                    .into_iter()
+                    .flat_map(move |(g, s)| DYS.map(|d| (v, (g, d, s))))
+            })
             .collect();
         let next = std::sync::atomic::AtomicUsize::new(0);
         let mut rows: Vec<(usize, Vec<Measured>)> = std::thread::scope(|sc| {
@@ -1048,8 +1303,10 @@ mod tests {
                         let mut out = Vec::new();
                         loop {
                             let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-                            let Some(&(v, g, d)) = work.get(i) else { break };
-                            out.push((i, rows_with(v, starts, MARGIN, g, d)));
+                            let Some(&(v, shape)) = work.get(i) else {
+                                break;
+                            };
+                            out.push((i, rows_with(v, starts, MARGIN, shape)));
                         }
                         out
                     })
@@ -1068,34 +1325,23 @@ mod tests {
                 .collect()
         };
         if std::env::var_os("GHAST_UPDATE_JUMPS").is_some() {
-            // The file holds every version's table: regenerating without one would drop it.
-            #[cfg(not(all(feature = "v26_3", feature = "v26_4")))]
-            panic!("regenerate with --all-features (every version's table is rewritten)");
-            #[cfg(all(feature = "v26_3", feature = "v26_4"))]
-            {
-                let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/jump_table.rs");
-                let t = [
-                    Version::V1_8,
-                    Version::V1_12,
-                    Version::V1_16_5,
-                    Version::V26_1,
-                    Version::V26_2,
-                    Version::V26_3,
-                    Version::V26_4,
-                ]
-                .map(table);
-                let tables: [(&str, &str, &[Measured]); 7] = [
-                    ("V1_8", "v1_8", &t[0]),
-                    ("V1_12", "v1_12_2", &t[1]),
-                    ("V1_16_5", "v1_16_5", &t[2]),
-                    ("V26_1", "v26_1", &t[3]),
-                    ("V26_2", "v26_2", &t[4]),
-                    ("V26_3", "v26_3", &t[5]),
-                    ("V26_4", "v26_4", &t[6]),
-                ];
-                std::fs::write(path, source(&tables)).expect("write jump_table.rs");
-                return;
+            // One file per version: only the measured ones are rewritten.
+            for v in chosen.iter().copied() {
+                let feature = match v {
+                    Version::V1_8 => "v1_8",
+                    Version::V1_12 => "v1_12_2",
+                    Version::V1_16_5 => "v1_16_5",
+                    Version::V26_1 => "v26_1",
+                    Version::V26_2 => "v26_2",
+                    #[cfg(feature = "v26_3")]
+                    Version::V26_3 => "v26_3",
+                    #[cfg(feature = "v26_4")]
+                    Version::V26_4 => "v26_4",
+                };
+                let path = format!("{}/src/jump_table/{feature}.rs", env!("CARGO_MANIFEST_DIR"));
+                std::fs::write(&path, source(&table(v))).expect("write the jump table");
             }
+            return;
         }
         for v in chosen.iter().copied() {
             assert_eq!(table(v), committed(v), "{v:?} table out of date");
@@ -1103,18 +1349,18 @@ mod tests {
     }
 
     /// [`canonical`] for a version.
-    fn canon(v: Version, m: &Measured, st: (f64, f64, f32)) -> Option<Landed> {
-        let (g, d, r, mo) = (m.gap, m.dy, m.run, m.mode);
+    fn canon(v: Version, m: &Measured, st: (f64, f64, f32), mirror: bool) -> Option<Landed> {
+        let (k, mo) = (m.key(), m.mode);
         match v {
-            Version::V1_8 => canonical::<P18>(g, d, r, mo, st),
-            Version::V1_12 => canonical::<P12>(g, d, r, mo, st),
-            Version::V1_16_5 => canonical::<P16>(g, d, r, mo, st),
-            Version::V26_1 => canonical::<P26>(g, d, r, mo, st),
-            Version::V26_2 => canonical::<P262>(g, d, r, mo, st),
+            Version::V1_8 => canonical::<P18>(k, mo, st, mirror),
+            Version::V1_12 => canonical::<P12>(k, mo, st, mirror),
+            Version::V1_16_5 => canonical::<P16>(k, mo, st, mirror),
+            Version::V26_1 => canonical::<P26>(k, mo, st, mirror),
+            Version::V26_2 => canonical::<P262>(k, mo, st, mirror),
             #[cfg(feature = "v26_3")]
-            Version::V26_3 => canonical::<P263>(g, d, r, mo, st),
+            Version::V26_3 => canonical::<P263>(k, mo, st, mirror),
             #[cfg(feature = "v26_4")]
-            Version::V26_4 => canonical::<P264>(g, d, r, mo, st),
+            Version::V26_4 => canonical::<P264>(k, mo, st, mirror),
         }
     }
 
@@ -1160,15 +1406,224 @@ mod tests {
                     (lo, LATERAL, YAW_ERR),
                     (hi, -LATERAL, -YAW_ERR),
                 ] {
-                    let r = canon(v, &m, st)
-                        .unwrap_or_else(|| panic!("{v:?} {m:?} from {st:?} does not land"));
-                    if st == (mid, 0.0, 0.0) {
-                        assert_eq!(r.ticks as f32 + 4.0, m.cost, "{v:?} {m:?}");
+                    for &mirror in if m.side > 0 {
+                        &[false, true][..]
+                    } else {
+                        &[false]
+                    } {
+                        let r = canon(v, &m, st, mirror).unwrap_or_else(|| {
+                            panic!("{v:?} {m:?} from {st:?} (mirror {mirror}) does not land")
+                        });
+                        if st == (mid, 0.0, 0.0) && !mirror {
+                            assert_eq!(r.ticks as f32 + 4.0, m.cost, "{v:?} {m:?}");
+                        }
+                        assert!(r.fall <= m.fall + 1e-6);
                     }
-                    assert!(r.fall <= m.fall + 1e-6);
                 }
             }
         }
+    }
+
+    /// Jump `m` in frame `f` of the real world (the start block's feet at (0, 64, 0)), from
+    /// start `st` as the controller lines up for it: along and across the run's heading, with
+    /// a yaw error (both mirrored in a mirrored frame, like the measurement).
+    fn oriented<P: Physics>(m: &Measured, f: Frame, (along, side, dyaw): (f64, f64, f32)) -> bool {
+        let k = m.key();
+        let reach = i8::try_from(k.reach()).unwrap();
+        let p = [0, 64, 0];
+        let land = f.at(p, reach, k.side as i8, k.dy);
+        let mut blocks: Vec<[i32; 3]> = (0..=k.run as i8).map(|a| f.at(p, a, 0, -1)).collect();
+        blocks.push([land[0], land[1] - 1, land[2]]);
+        let world = Pillars {
+            blocks,
+            stone: stone(P::VERSION),
+        };
+        let view = SourceView::<P, Pillars>::new(&world);
+        let (side, dyaw) = if f.mirror {
+            (-side, -dyaw)
+        } else {
+            (side, dyaw)
+        };
+        let axis = f.yaw(k.reach(), i32::from(k.side));
+        let yaw = axis + dyaw;
+        let (sn, cs) = f64::from(axis).to_radians().sin_cos();
+        let pos = [
+            0.5 - along * sn - side * cs,
+            64.0,
+            0.5 + along * cs - side * sn,
+        ];
+        let mut s = P::new_state(pos, yaw, 0.0);
+        for _ in 0..3 {
+            P::tick(&mut s, Keys::NONE, yaw, 0.0, &view);
+        }
+        attempt::<P, Pillars>(&view, s, m.mode, yaw, land).is_some()
+    }
+
+    /// Every committed jump lands in every orientation of the world (the four axes, both
+    /// sides) from the nominal start and the corners of its envelope, as the controller runs
+    /// it; the table is measured toward +z only (and to both sides).
+    #[test]
+    fn committed_jumps_land_in_every_orientation() {
+        fn run<P: Physics>(bad: &mut Vec<String>) {
+            for m in committed(P::VERSION) {
+                let [lo, hi] = m.window.map(|w| f64::from(w) * STEP);
+                let mid = nominal_along(m.window);
+                for dir in [(0, 1), (1, 0), (0, -1), (-1, 0)] {
+                    for mirror in [false, true] {
+                        if mirror && m.side == 0 {
+                            continue;
+                        }
+                        let f = Frame { dir, mirror };
+                        for st in [
+                            (mid, 0.0, 0.0),
+                            (lo, -LATERAL, -YAW_ERR),
+                            (hi, LATERAL, YAW_ERR),
+                        ] {
+                            if !oriented::<P>(&m, f, st) {
+                                bad.push(format!(
+                                    "{:?} gap {} dy {} run {} side {} {:?} {f:?} from {st:?}",
+                                    P::VERSION,
+                                    m.gap,
+                                    m.dy,
+                                    m.run,
+                                    m.side,
+                                    m.mode
+                                ));
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        let mut bad = Vec::new();
+        run::<P18>(&mut bad);
+        run::<P12>(&mut bad);
+        run::<P16>(&mut bad);
+        run::<P26>(&mut bad);
+        run::<P262>(&mut bad);
+        #[cfg(feature = "v26_3")]
+        run::<P263>(&mut bad);
+        #[cfg(feature = "v26_4")]
+        run::<P264>(&mut bad);
+        assert!(
+            bad.is_empty(),
+            "{} failures:\n{}",
+            bad.len(),
+            bad.join("\n")
+        );
+    }
+
+    /// A jump's frame from the move it makes, and the world cells of its frame.
+    #[test]
+    fn frames() {
+        let f = |d| Frame::of(d).unwrap();
+        // Along the axis.
+        assert_eq!(
+            f((0, 3)),
+            (
+                Frame {
+                    dir: (0, 1),
+                    mirror: false
+                },
+                3,
+                0
+            )
+        );
+        assert_eq!(
+            f((-4, 0)),
+            (
+                Frame {
+                    dir: (-1, 0),
+                    mirror: false
+                },
+                4,
+                0
+            )
+        );
+        // Toward +z the right-hand side is -x; toward +x it is +z.
+        assert_eq!(
+            f((-1, 3)),
+            (
+                Frame {
+                    dir: (0, 1),
+                    mirror: false
+                },
+                3,
+                1
+            )
+        );
+        assert_eq!(
+            f((1, 3)),
+            (
+                Frame {
+                    dir: (0, 1),
+                    mirror: true
+                },
+                3,
+                1
+            )
+        );
+        assert_eq!(
+            f((3, 2)),
+            (
+                Frame {
+                    dir: (1, 0),
+                    mirror: false
+                },
+                3,
+                2
+            )
+        );
+        assert_eq!(
+            f((3, -2)),
+            (
+                Frame {
+                    dir: (1, 0),
+                    mirror: true
+                },
+                3,
+                2
+            )
+        );
+        // A tie takes the x axis.
+        assert_eq!(
+            f((-2, -2)),
+            (
+                Frame {
+                    dir: (-1, 0),
+                    mirror: false
+                },
+                2,
+                2
+            )
+        );
+        assert_eq!(Frame::of((0, 0)), None);
+        // The landing cell of every frame is the move's end.
+        for d in [
+            (-1, 3),
+            (1, 3),
+            (3, 2),
+            (3, -2),
+            (-2, -2),
+            (2, -2),
+            (-3, 1),
+            (0, -2),
+        ] {
+            let (fr, a, s) = f(d);
+            assert_eq!(
+                fr.at([0, 64, 0], a as i8, s as i8, 0),
+                [d.0, 64, d.1],
+                "{d:?}"
+            );
+            // The heading points at the landing centre.
+            let y = f64::from(fr.yaw(a, s)).to_radians();
+            let (hx, hz) = (-y.sin(), y.cos());
+            let n = f64::from(d.0 * d.0 + d.1 * d.1).sqrt();
+            assert!((hx - f64::from(d.0) / n).abs() < 1e-6, "{d:?}");
+            assert!((hz - f64::from(d.1) / n).abs() < 1e-6, "{d:?}");
+        }
+        assert_eq!(heading(3, 0), 0.0);
+        assert!((heading(2, 1) - 26.565_05).abs() < 1e-4);
     }
 
     #[test]
@@ -1189,22 +1644,34 @@ mod tests {
                 (4, -1),
                 (4, -2),
             ] {
-                assert!(
-                    j.get(gap, dy, 0).next().is_some(),
-                    "{v:?}: no jump over {gap} dy {dy}"
-                );
+                let k = Key {
+                    gap,
+                    dy,
+                    run: 0,
+                    side: 0,
+                };
+                assert!(j.has(k), "{v:?}: no jump over {gap} dy {dy}");
             }
             // Refused by the physics (see `refused_jumps_report`), with any run-up.
             for (gap, dy) in [(4, 1), (5, 1), (5, 0), (5, -1), (5, -2)] {
                 for run in 0..=MAX_RUN {
-                    assert!(
-                        j.get(gap, dy, run).next().is_none(),
-                        "{v:?}: jump over {gap} dy {dy} run-up {run}"
-                    );
+                    let k = Key {
+                        gap,
+                        dy,
+                        run,
+                        side: 0,
+                    };
+                    assert!(!j.has(k), "{v:?}: jump over {gap} dy {dy} run-up {run}");
                 }
             }
             // A level jump over 4 lands only from part of the start envelope.
-            assert!(j.get(4, 0, 0).all(|s| s.window != FULL));
+            let k = Key {
+                gap: 4,
+                dy: 0,
+                run: 0,
+                side: 0,
+            };
+            assert!(j.get(k).all(|s| s.window != FULL));
             assert!(j.widest() <= MAX_GAP);
         }
     }
@@ -1243,7 +1710,10 @@ mod tests {
         let mut bad = Vec::new();
         for (v, m, d) in measured {
             {
-                let what = format!("{v:?} gap {} dy {} run {} {:?}", m.gap, m.dy, m.run, m.mode);
+                let what = format!(
+                    "{v:?} gap {} dy {} run {} side {} {:?}",
+                    m.gap, m.dy, m.run, m.side, m.mode
+                );
                 let Some(d) = d else {
                     bad.push(format!("{what}: does not land from every start"));
                     continue;
@@ -1320,58 +1790,80 @@ mod tests {
         }
     }
 
-    /// What the physics refuses: for every (gap, dy) up to gap 6 and 3 down without a jump in
-    /// the committed table, how many of the table's starts the sprinting run lands at best
-    /// over run-ups of 0 ..= [`MAX_RUN`] blocks (`GHAST_JUMP_VERSIONS` picks versions).
+    /// What the physics refuses: for every jump up to gap 6 along the axis (3 down included)
+    /// and every diagonal one up to 2 to the side and gap 5 without a row in the committed
+    /// table, how many of the table's starts the best mode lands and its widest window, over
+    /// run-ups of 0 ..= [`MAX_RUN`] blocks along the axis (`GHAST_JUMP_VERSIONS` picks
+    /// versions).
     #[test]
-    #[ignore = "report: prints the refused jumps and how close they come (about a minute per version)"]
+    #[ignore = "report: prints the refused jumps and how close they come (minutes per version)"]
     fn refused_jumps_report() {
         let starts = starts(GRID);
         for v in chosen_versions() {
             let table = committed(v);
-            let classes: Vec<(u8, i8)> = (1..=6u8)
-                .flat_map(|g| [1i8, 0, -1, -2, -3].map(|d| (g, d)))
-                .filter(|&(g, d)| !table.iter().any(|m| (m.gap, m.dy) == (g, d)))
+            let axial = (1..=6u8).flat_map(|g| [1i8, 0, -1, -2, -3].map(|d| (g, d, 0u8)));
+            let diagonal =
+                (1..=MAX_SIDE).flat_map(|s| (s - 1..=5).flat_map(move |g| DYS.map(|d| (g, d, s))));
+            let classes: Vec<(u8, i8, u8)> = axial
+                .chain(diagonal)
+                .filter(|&(g, d, s)| !table.iter().any(|m| (m.gap, m.dy, m.side) == (g, d, s)))
                 .collect();
-            let lines: Vec<String> = std::thread::scope(|sc| {
-                let hs: Vec<_> = classes
-                    .iter()
-                    .map(|&(gap, dy)| {
-                        let starts = &starts;
+            let next = std::sync::atomic::AtomicUsize::new(0);
+            let mut lines: Vec<(usize, String)> = std::thread::scope(|sc| {
+                let hs: Vec<_> = (0..6)
+                    .map(|_| {
+                        let (starts, classes, next) = (&starts, &classes, &next);
                         sc.spawn(move || {
-                            let mut line = format!("{v:?} gap {gap} dy {dy}: refused;");
-                            for run in 0..=MAX_RUN {
-                                let m = Measured {
-                                    gap,
-                                    dy,
-                                    run,
-                                    mode: Mode::Sprint,
-                                    window: FULL,
-                                    cost: 0.0,
-                                    fall: 0.0,
-                                    cells: Vec::new(),
+                            let mut out = Vec::new();
+                            loop {
+                                let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                                let Some(&(gap, dy, side)) = classes.get(i) else {
+                                    break;
                                 };
-                                let n = starts
-                                    .iter()
-                                    .filter(|&&st| canon(v, &m, st).is_some())
-                                    .count();
-                                let w = widest_window_with(
-                                    v,
-                                    starts,
-                                    (gap, dy, run, Mode::Sprint),
-                                )
-                                .map_or(-1.0, width);
-                                line.push_str(&format!(
-                                    " run-up {run}: sprint lands {n}/{} starts, widest window {w:.4}",
-                                    starts.len()
-                                ));
+                                let mut line =
+                                    format!("{v:?} gap {gap} dy {dy} side {side}: refused;");
+                                let runs = if side > 0 { 0 } else { MAX_RUN };
+                                for run in 0..=runs {
+                                    let k = Key { gap, dy, run, side };
+                                    let (mut n, mut w) = (0, -1.0f64);
+                                    for mode in Mode::ALL {
+                                        let m = Measured {
+                                            gap,
+                                            dy,
+                                            run,
+                                            side,
+                                            mode,
+                                            window: FULL,
+                                            cost: 0.0,
+                                            fall: 0.0,
+                                            cells: Vec::new(),
+                                        };
+                                        n = n.max(
+                                            starts
+                                                .iter()
+                                                .filter(|&&st| canon(v, &m, st, false).is_some())
+                                                .count(),
+                                        );
+                                        w = w.max(
+                                            widest_window_with(v, starts, k, mode)
+                                                .map_or(-1.0, width),
+                                        );
+                                    }
+                                    line.push_str(&format!(
+                                        " run-up {run}: lands {n}/{} starts, widest window {w:.4}",
+                                        starts.len()
+                                    ));
+                                }
+                                out.push((i, line));
                             }
-                            line
+                            out
                         })
                     })
                     .collect();
-                hs.into_iter().map(|h| h.join().unwrap()).collect()
+                hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
             });
+            lines.sort_by_key(|l| l.0);
+            let lines: Vec<String> = lines.into_iter().map(|l| l.1).collect();
             for l in lines {
                 println!("{l}");
             }

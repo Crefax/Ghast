@@ -20,7 +20,7 @@ use ghast_physics::Keys;
 use crate::Version;
 use crate::class::{Class, Table, flag, table};
 use crate::door;
-use crate::jump::{self, Jumps, Mode};
+use crate::jump::{self, Frame, Jumps, Key, Mode};
 use crate::moves::{MoveKind, NodeKind};
 #[cfg(feature = "v1_12_2")]
 use crate::physics::P12;
@@ -969,10 +969,13 @@ impl Controller {
                 return obs.yaw;
             }
             MoveKind::Parkour { .. } => {
-                // Facing along the axis; once running, the yaw stays where the run began.
+                // Facing along the run (along the axis, or a diagonal jump straight at the
+                // landing's centre); once running, the yaw stays where the run began.
                 return match self.leap {
                     Some(Leap::Run(_, yaw, ..) | Leap::Air(_, yaw, _)) => yaw,
-                    _ => dir_yaw(dx.signum(), dz.signum()),
+                    _ => {
+                        Frame::of((dx, dz)).map_or(obs.yaw, |(fr, along, side)| fr.yaw(along, side))
+                    }
                 };
             }
             _ => {}
@@ -1375,24 +1378,37 @@ impl Controller {
     ) -> Keys {
         let f = self.path.steps[self.reached].clone();
         let t = self.path.steps[self.reached + 1].clone();
-        let dir = (
-            (t.pos[0] - f.pos[0]).signum(),
-            (t.pos[2] - f.pos[2]).signum(),
-        );
+        // The jump's frame: its axis, and a diagonal jump's side.
+        let Some((frame, span, side_d)) = Frame::of((t.pos[0] - f.pos[0], t.pos[2] - f.pos[2]))
+        else {
+            self.progress = Progress::Stuck;
+            return Keys::NONE;
+        };
         // A step that starts further back than `gap + 1` columns from the landing is a run-up
         // jump: the take-off block lies `run` blocks ahead of the step's start block.
-        let span = (t.pos[0] - f.pos[0]).abs().max((t.pos[2] - f.pos[2]).abs());
-        let run = u8::try_from(span - i32::from(gap) - 1).unwrap_or(0);
+        let key = Key {
+            gap,
+            dy: (t.feet_y - f.feet_y).round() as i8,
+            run: u8::try_from(span - i32::from(gap) - 1).unwrap_or(0),
+            side: u8::try_from(side_d).unwrap_or(0),
+        };
+        // Along and across the run's heading (straight at the landing's centre).
+        let axis = frame.yaw(span, side_d);
+        let offsets = |p: [f64; 3]| {
+            if key.side == 0 {
+                axis_offsets(p, f.target(), frame.dir)
+            } else {
+                heading_offsets(p, f.target(), axis)
+            }
+        };
         let leap = match self.leap {
             Some(l) => l,
             None => {
-                let dy = (t.feet_y - f.feet_y).round() as i8;
                 let jumps = Jumps::of(self.path.version);
                 // Sprinting needs food above 6: a hungry player takes a walking mode, if any.
                 let sprint = self.cfg.sprint && obs.food > 6;
-                let spec = jump::select(&jumps, f.pos, dir, gap, dy, run, sprint, |q| {
-                    self.class(world, q)
-                });
+                let spec =
+                    jump::select(&jumps, f.pos, frame, key, sprint, |q| self.class(world, q));
                 match spec {
                     Some(spec) => {
                         self.leap_tries = 0;
@@ -1420,9 +1436,7 @@ impl Controller {
                 if !obs.on_ground {
                     return Keys::NONE;
                 }
-                let fc = f.target();
-                let (along, side) = axis_offsets(obs.pos, fc, dir);
-                let axis = dir_yaw(dir.0, dir.1);
+                let (along, side) = offsets(obs.pos);
                 if self.leap_tries == 0
                     && quiet == 0
                     && (obs.pos[1] - f.feet_y).abs() < 1e-6
@@ -1435,17 +1449,16 @@ impl Controller {
                     // moving one; any mode the cells allow).
                     let start = P::from_observation(obs, &self.live);
                     let then = self.walk_on();
-                    let dy = (t.feet_y - f.feet_y).round() as i8;
                     let sprint = self.cfg.sprint && obs.food > 6;
                     let jumps = Jumps::of(self.path.version);
                     let found = std::iter::once(mode)
                         .filter(|m| sprint || !m.sprint())
                         .chain(
                             jumps
-                                .get(gap, dy, run)
+                                .get(key)
                                 .filter(|s| s.mode != mode)
                                 .filter(|s| {
-                                    jump::usable(s, f.pos, dir, sprint, |q| self.class(world, q))
+                                    jump::usable(s, f.pos, frame, sprint, |q| self.class(world, q))
                                 })
                                 .map(|s| s.mode),
                         )
@@ -1479,14 +1492,13 @@ impl Controller {
                         self.jump_refusals += 1;
                         // The table is measured on a grid of starts in the envelope, not from
                         // every start: from here, another mode the cells allow may land.
-                        let dy = (t.feet_y - f.feet_y).round() as i8;
                         let sprint = self.cfg.sprint && obs.food > 6;
                         let walk_ok = self.forward_ago >= SPRINT_TAP_TICKS;
                         found = Jumps::of(self.path.version)
-                            .get(gap, dy, run)
+                            .get(key)
                             .filter(|s| s.mode != mode && (s.mode.sprint() || walk_ok))
                             .filter(|s| {
-                                jump::usable(s, f.pos, dir, sprint, |q| self.class(world, q))
+                                jump::usable(s, f.pos, frame, sprint, |q| self.class(world, q))
                             })
                             .find_map(|s| {
                                 jump::attempt_onto::<P, S>(view, start, s.mode, look.0, t.pos, then)
@@ -1523,7 +1535,7 @@ impl Controller {
                 } else if inside {
                     (Keys::NONE, None)
                 } else {
-                    self.inch::<P, S>(view, obs, look, &f, dir, (mid, half))
+                    self.inch::<P, S>(view, obs, look, &f, &offsets, (mid, half))
                 };
                 self.leap = Some(Leap::Settle(
                     spec,
@@ -1542,6 +1554,14 @@ impl Controller {
             }
             Leap::Air(mode, yaw, replay) => {
                 if obs.on_ground {
+                    // Landed on the path's last block, but not near enough its centre to
+                    // arrive (a diagonal jump lands where its box first finds the block):
+                    // tap toward the centre.
+                    if self.reached + 1 == self.path.steps.len() - 1
+                        && self.at(self.reached + 1, obs)
+                    {
+                        return self.centre_tap::<P, S>(view, obs, look, &t);
+                    }
                     // Landed short or elsewhere: off-path detection takes over.
                     return Keys::NONE;
                 }
@@ -1581,10 +1601,9 @@ impl Controller {
         obs: &Observation,
         look: (f32, f32),
         f: &Step,
-        dir: (i32, i32),
+        offsets: &dyn Fn([f64; 3]) -> (f64, f64),
         (mid, half): (f64, f64),
     ) -> (Keys, Option<Keys>) {
-        let fc = f.target();
         let crouch = Keys {
             sneak: true,
             ..Keys::NONE
@@ -1612,7 +1631,7 @@ impl Controller {
                     break;
                 }
             }
-            let (a, l) = axis_offsets(o.pos, fc, dir);
+            let (a, l) = offsets(o.pos);
             Some(((a - mid) / half).powi(2) + (l / jump::LATERAL).powi(2))
         };
         let mut best = (
@@ -2370,7 +2389,15 @@ fn segment_dist(p: [f64; 3], a: [f64; 3], b: [f64; 3]) -> f64 {
     (p[0] - (ax + t * vx)).hypot(p[2] - (az + t * vz))
 }
 
-/// Offsets of `p` from `c` along the direction (`dx`, `dz`) and to its right.
+/// Offsets of `p` from `c` along a heading of `yaw` (degrees) and to its right.
+fn heading_offsets(p: [f64; 3], c: [f64; 3], yaw: f32) -> (f64, f64) {
+    let (ex, ez) = (p[0] - c[0], p[2] - c[2]);
+    let (sn, cs) = f64::from(yaw).to_radians().sin_cos();
+    // Along the heading (-sin, cos); its right-hand side (-cos, -sin).
+    (-ex * sn + ez * cs, -ex * cs - ez * sn)
+}
+
+/// The offset of `p` from `c` along cardinal direction (dx, dz) and to its right.
 fn axis_offsets(p: [f64; 3], c: [f64; 3], (dx, dz): (i32, i32)) -> (f64, f64) {
     let (ex, ez) = (p[0] - c[0], p[2] - c[2]);
     let (fx, fz) = (f64::from(dx), f64::from(dz));

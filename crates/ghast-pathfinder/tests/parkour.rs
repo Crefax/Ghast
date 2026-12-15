@@ -147,6 +147,65 @@ fn wide_gaps_are_not_jumped() {
     }
 }
 
+/// Diagonal jumps: 1×1 stepping stones over lava, each one or two blocks to the side of the
+/// last, so that no jump along an axis reaches the next; in all eight orientations.
+#[test]
+fn diagonal_stepping_stones() {
+    for v in VERSIONS {
+        for (swap, sx, sz) in [
+            (false, 1, 1),
+            (false, -1, 1),
+            (false, 1, -1),
+            (false, -1, -1),
+            (true, 1, 1),
+            (true, -1, 1),
+            (true, 1, -1),
+            (true, -1, -1),
+        ] {
+            // (along, side) -> world (x, z).
+            let p = |a: i32, s: i32, y: i32| {
+                let (x, z) = if swap { (s, a) } else { (a, s) };
+                [x * sx, y, z * sz]
+            };
+            let mut w = World::flat(v, 4);
+            w.fill([-64, 63, -64], [79, 63, 79], B::Air);
+            w.fill([-64, 58, -64], [79, 58, 79], B::Lava);
+            w.set(p(0, 0, 63), B::Stone);
+            // (2, 1): gap 1, one to the side; (5, 3): gap 2, two to the side, one down;
+            // (8, 4): gap 2, one to the side.
+            w.set(p(2, 1, 63), B::Stone);
+            w.set(p(5, 3, 62), B::Stone);
+            w.set(p(8, 4, 62), B::Stone);
+            // Off by default: no way over.
+            let r = w.try_plan(Config::default(), p(0, 0, 64), &Goal::Block(p(8, 4, 63)));
+            assert!(r.as_ref().map_or(true, |p| p.partial), "{v:?}: {r:?}");
+            let cfg = Config::default().with_diagonal_jumps(true);
+            let (path, rep) = check(&w, cfg, p(0, 0, 64), p(8, 4, 63));
+            let jumps: Vec<[i32; 3]> = path
+                .steps
+                .windows(2)
+                .filter(|s| matches!(s[1].kind, ghast_pathfinder::MoveKind::Parkour { .. }))
+                .map(|s| {
+                    [
+                        s[1].pos[0] - s[0].pos[0],
+                        s[1].pos[1] - s[0].pos[1],
+                        s[1].pos[2] - s[0].pos[2],
+                    ]
+                })
+                .collect();
+            let want: Vec<[i32; 3]> = [(2, 1, 0), (3, 2, -1), (3, 1, 0)]
+                .iter()
+                .map(|&(a, s, dy)| {
+                    let q = p(a, s, dy);
+                    [q[0], dy, q[2]]
+                })
+                .collect();
+            assert_eq!(jumps, want, "{v:?} {swap} {sx} {sz}: {:?}", kinds(&path));
+            assert_eq!(rep.jump_refusals, 0, "{v:?} {swap} {sx} {sz}");
+        }
+    }
+}
+
 /// Four wide on the level, one down and two down: the level and one-down jumps land only from
 /// part of the start envelope (where the run leaves the floor late in its last ground tick),
 /// and the controller lines up inside that window. A trench with no way around.

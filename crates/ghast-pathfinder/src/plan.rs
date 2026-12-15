@@ -49,6 +49,12 @@ pub struct Config {
     /// lower, each only where the vanilla-exact physics lands the jump (some need sprinting).
     /// Default on.
     pub parkour: bool,
+    /// With [`Config::parkour`], also jump diagonally: onto a block one or two blocks to the
+    /// side of the jump's axis, again only where the physics lands it. Default off: on rough
+    /// terrain the extra candidates cost planning time (a quarter to a half more in the
+    /// repository's rich-terrain sweep) for little gain; over stepping stones they open ways
+    /// that axis jumps do not.
+    pub diagonal_jumps: bool,
     /// Highest drop onto a floor, in blocks (3 = no fall damage). Default 3.
     pub max_fall: f64,
     /// Highest drop into water at least 2 blocks deep. Default 16.
@@ -142,6 +148,7 @@ impl Default for Config {
         Config {
             sprint: true,
             parkour: true,
+            diagonal_jumps: false,
             max_fall: 3.0,
             max_water_fall: 16.0,
             swim: true,
@@ -166,6 +173,12 @@ impl Config {
     #[must_use]
     pub fn with_parkour(mut self, on: bool) -> Self {
         self.parkour = on;
+        self
+    }
+    /// Diagonal gap jumps on or off (see [`Config::diagonal_jumps`]).
+    #[must_use]
+    pub fn with_diagonal_jumps(mut self, on: bool) -> Self {
+        self.diagonal_jumps = on;
         self
     }
     /// Highest drop onto a floor.
@@ -1856,6 +1869,7 @@ fn parkour<S: BlockSource + ?Sized>(
         })
     };
     let jumps = jump::Jumps::of(version);
+    diagonal_jumps(g, cfg, &jumps, p, (dx, dz), &walkable, out);
     for run in 0..=jumps.longest_run() {
         let r = i32::from(run);
         if run > 0 {
@@ -1879,6 +1893,44 @@ fn parkour<S: BlockSource + ?Sized>(
     }
 }
 
+/// The diagonal gap jumps of [`parkour`] from `p` with axis `dir`, to either side: onto a
+/// block 1 or 2 blocks to the side and further along the axis (as far on a tie, which only
+/// the x axis takes, like [`jump::Frame::of`]). None to a side whose diagonal neighbour is
+/// walkable (walk there, jump from there).
+fn diagonal_jumps<S: BlockSource + ?Sized>(
+    g: &mut Grid<'_, S>,
+    cfg: &Config,
+    jumps: &jump::Jumps,
+    p: [i32; 3],
+    dir: (i32, i32),
+    walkable: &impl Fn(&mut Grid<'_, S>, i32, i32) -> bool,
+    out: &mut Vec<Edge>,
+) {
+    if !cfg.diagonal_jumps || jumps.diagonals().next().is_none() {
+        return;
+    }
+    // Something to walk onto straight ahead: walk there, jump from there.
+    if walkable(g, p[0] + dir.0, p[2] + dir.1) {
+        return;
+    }
+    for mirror in [false, true] {
+        let frame = jump::Frame { dir, mirror };
+        // Something to walk onto beside or diagonally ahead: walk there, jump (or walk on)
+        // from there.
+        let (d, s) = (frame.at(p, 1, 1, 0), frame.at(p, 0, 1, 0));
+        if walkable(g, s[0], s[2]) || walkable(g, d[0], d[2]) {
+            continue;
+        }
+        for modes in jumps.diagonals() {
+            let k = modes[0].key();
+            if i32::from(k.side) == k.reach() && dir.0 == 0 {
+                continue;
+            }
+            land_jump(g, cfg, modes, p, frame, k, out);
+        }
+    }
+}
+
 /// The gap jumps of [`parkour`] from start block `p` over a run-up of `run` blocks (the
 /// take-off block is `run` blocks ahead of `p`, the column after it is the gap's first).
 #[allow(clippy::too_many_arguments)]
@@ -1892,7 +1944,7 @@ fn gaps_from<S: BlockSource + ?Sized>(
     walkable: &impl Fn(&mut Grid<'_, S>, i32, i32) -> bool,
     out: &mut Vec<Edge>,
 ) {
-    let [x, y, z] = p;
+    let [x, _, z] = p;
     let r = i32::from(run);
     for gap in 1..=jumps.widest() {
         // A floor at the take-off level ends the run of gaps: walk there, jump from there.
@@ -1900,43 +1952,84 @@ fn gaps_from<S: BlockSource + ?Sized>(
         if gap > 1 && walkable(g, x + dx * c, z + dz * c) {
             return;
         }
-        let a = c + 1;
-        let (tx, tz) = (x + dx * a, z + dz * a);
+        let frame = jump::Frame {
+            dir: (dx, dz),
+            mirror: false,
+        };
         for dy in jump::DYS {
-            if run > 0 && !jumps.has_run(gap, dy, run) {
+            let k = jump::Key {
+                gap,
+                dy,
+                run,
+                side: 0,
+            };
+            let modes = jumps.modes(k);
+            if modes.is_empty() {
                 continue;
             }
-            let ty = y + i32::from(dy);
-            let Some(t) = spot(g, tx, ty, tz) else {
-                continue;
-            };
-            if t.kind != NodeKind::Ground
-                || t.water
-                || (t.floor - f64::from(ty)).abs() > 1e-6
-                || !jump::plain_floor(g.class(tx, ty - 1, tz))
-            {
-                continue;
-            }
-            let Some(spec) = jump::select(jumps, p, (dx, dz), gap, dy, run, cfg.sprint, |q| {
-                g.class(q[0], q[1], q[2])
-            }) else {
-                continue;
-            };
-            if f64::from(spec.fall) > cfg.max_fall + 1e-6 {
-                continue;
-            }
-            let Some(margin) = overshoot(g, cfg, [tx, ty, tz], t.floor, (dx, dz)) else {
-                continue;
-            };
-            push(
-                out,
-                [tx, ty, tz],
-                t,
-                MoveKind::Parkour { gap },
-                f64::from(spec.cost) + margin,
-            );
+            land_jump(g, cfg, modes, p, frame, k, out);
         }
     }
+}
+
+/// Gap jump `k` from start block `p` in `frame`, if its landing is a plain floor, a validated
+/// mode's cells are all free, its fall is allowed and an overshoot is safe.
+fn land_jump<S: BlockSource + ?Sized>(
+    g: &mut Grid<'_, S>,
+    cfg: &Config,
+    modes: &[jump::Spec],
+    p: [i32; 3],
+    frame: jump::Frame,
+    k: jump::Key,
+    out: &mut Vec<Edge>,
+) {
+    let reach = i8::try_from(k.reach()).unwrap_or(i8::MAX);
+    let [tx, ty, tz] = frame.at(p, reach, k.side as i8, k.dy);
+    // The floor first (one cached class): most columns have none at a given height.
+    if !jump::plain_floor(g.class(tx, ty - 1, tz)) {
+        return;
+    }
+    // Room for the feet (one cached class) before the full standing check.
+    if g.class(tx, ty, tz).blocks_between(0.0, 1.0) {
+        return;
+    }
+    let Some(t) = spot(g, tx, ty, tz) else {
+        return;
+    };
+    if t.kind != NodeKind::Ground || t.water || (t.floor - f64::from(ty)).abs() > 1e-6 {
+        return;
+    }
+    let Some(spec) = jump::select_in(modes.iter(), p, frame, cfg.sprint, |q| {
+        g.class(q[0], q[1], q[2])
+    }) else {
+        return;
+    };
+    if f64::from(spec.fall) > cfg.max_fall + 1e-6 {
+        return;
+    }
+    // An overshoot carries on along the run: along the axis, and for a diagonal jump also to
+    // its side and both.
+    let a = frame.dir;
+    let s = frame.at([0, 0, 0], 0, 1, 0);
+    let ways: &[(i32, i32)] = if k.side > 0 {
+        &[a, (s[0], s[2]), (a.0 + s[0], a.1 + s[2])]
+    } else {
+        &[a]
+    };
+    let mut margin = 0.0f64;
+    for &w in ways {
+        let Some(m) = overshoot(g, cfg, [tx, ty, tz], t.floor, w) else {
+            return;
+        };
+        margin = margin.max(m);
+    }
+    push(
+        out,
+        [tx, ty, tz],
+        t,
+        MoveKind::Parkour { gap: k.gap },
+        f64::from(spec.cost) + margin,
+    );
 }
 
 /// Ticks the follower's controller takes on top of the physics minimum, measured per class of
