@@ -526,6 +526,31 @@ impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
         }
     }
 
+    /// Lets a player starting in a body hazard at (x, y, z) out of it: the cell reads as its
+    /// escape class (see `Table::escape`) until [`Grid::restore`]. The class index it had when
+    /// it was replaced.
+    pub(crate) fn escape(&mut self, x: i32, y: i32, z: i32) -> Option<u16> {
+        let i = self.index(x, y, z);
+        if i == UNKNOWN || i == Self::AIR || y < self.y_lo || y >= self.y_hi {
+            return None;
+        }
+        let e = self.table.escape[i as usize];
+        if e == i {
+            return None;
+        }
+        self.restore(x, y, z, e);
+        Some(i)
+    }
+
+    /// Sets the cached class index of a loaded cell (one [`Grid::index`] has looked up).
+    pub(crate) fn restore(&mut self, x: i32, y: i32, z: i32, v: u16) {
+        // `index` leaves the cell's section as the last one looked up.
+        let _ = self.index(x, y, z);
+        let si = self.sections.last.1 as usize;
+        let i = (((y & 15) as usize) << 8) | (((z & 15) as usize) << 4) | ((x & 15) as usize);
+        self.sections.secs[si][i] = v;
+    }
+
     /// `true` when the position is unknown.
     #[inline]
     pub(crate) fn unknown(&mut self, x: i32, y: i32, z: i32) -> bool {

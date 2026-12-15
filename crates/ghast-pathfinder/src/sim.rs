@@ -249,6 +249,9 @@ struct Run {
     max_ticks: u32,
     report: SimReport,
     done: bool,
+    /// No tick out of every hazard yet: a path that starts inside one (planned out of lava, a
+    /// cobweb, a portal, ...) is not failed for it until the player has left it.
+    escaping: bool,
 }
 
 impl Simulation {
@@ -321,6 +324,7 @@ impl Simulation {
                     trace: Vec::with_capacity(max_ticks.min(4096) as usize),
                 },
                 done: false,
+                escaping: true,
             },
         }
     }
@@ -578,8 +582,13 @@ impl Run {
                         },
                     )
                 });
-            if box_hazard || (y0..=y1).any(|y| class(&view, x, y, z).has(flag::LAVA | flag::AVOID))
-            {
+            let hazard = box_hazard
+                || (y0..=y1).any(|y| class(&view, x, y, z).has(flag::LAVA | flag::AVOID));
+            if self.escaping {
+                // A path out of a hazard (planned from inside one): it counts from the first
+                // tick out of every hazard on.
+                self.escaping = hazard;
+            } else if hazard {
                 report.outcome = SimOutcome::Hazard;
                 done = true;
             }

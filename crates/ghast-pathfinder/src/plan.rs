@@ -795,6 +795,8 @@ struct SearchState {
     /// What [`Search::free_part`] has freed: 0 not all the block cache yet, 1 the cache, 2
     /// the node index, the open set and the digs too (then the nodes, a share per call).
     freeing: u8,
+    /// Hazard cells the start is let out of ([`escape_start`]) until it is expanded.
+    escape: Escape,
 }
 
 /// Node blocks [`Search::free_part`] frees per call.
@@ -983,7 +985,7 @@ impl Search {
             None => Grid::new(world, self.version),
         };
         if self.state.is_none() {
-            let start = match start_spot(&mut g, self.from) {
+            let (start, escape) = match escape_start(&mut g, self.from) {
                 Ok(s) => s,
                 Err(e) => {
                     self.result = Some(Err(e));
@@ -1003,6 +1005,7 @@ impl Search {
                 edges: Vec::with_capacity(32),
                 building: 0,
                 freeing: 0,
+                escape,
             };
             st.recs.push(Rec {
                 pos: self.from,
@@ -1062,6 +1065,12 @@ impl Search {
                 end = Some(None);
                 break;
             }
+            if !st.escape.is_empty() && idx != 0 && !escaping(&st.escape, pos) {
+                // The first node out of the hazard the search started in: from here on the
+                // hazards are hazards again.
+                restore(&mut g, &st.escape);
+                st.escape.clear();
+            }
             st.expanded += 1;
             n += 1;
             if st.expanded > self.cfg.max_nodes {
@@ -1078,6 +1087,14 @@ impl Search {
                 &sp,
                 &mut st.edges,
             );
+            if !st.escape.is_empty() {
+                // Still in the hazard the search started in: the way through it costs.
+                for e in &mut st.edges {
+                    if escaping(&st.escape, e.to) {
+                        e.cost += ESCAPE_TICKS;
+                    }
+                }
+            }
             for e in &st.edges {
                 if !self.banned.is_empty() && self.banned.contains(&(pos, e.to)) {
                     continue;
@@ -1257,6 +1274,7 @@ impl Search {
                 edges: Vec::new(),
                 building: 0,
                 freeing: 0,
+                escape: Vec::new(),
             });
         }
     }
@@ -1329,7 +1347,12 @@ pub(crate) fn move_holds<S: BlockSource + ?Sized>(
     b: &Step,
 ) -> bool {
     let mut g = Grid::new(world, version);
-    let Ok(from) = start_spot(&mut g, a.pos) else {
+    let from = if a.kind == MoveKind::Start {
+        escape_start(&mut g, a.pos).map(|(s, _)| s)
+    } else {
+        start_spot(&mut g, a.pos)
+    };
+    let Ok(from) = from else {
         return false;
     };
     let mut out = Vec::with_capacity(32);
@@ -1369,6 +1392,75 @@ fn start_spot<S: BlockSource + ?Sized>(
         });
     }
     Err(PlanError::StartBlocked)
+}
+
+/// Cells of a start in a hazard read as their escape class, with the class index each had.
+type Escape = Vec<([i32; 3], u16)>;
+
+/// How far (blocks along each horizontal axis) from a start inside a hazard the hazard cells
+/// read as passable while it plans its way out (a lava pool's shore a few blocks away).
+const ESCAPE_REACH: i32 = 3;
+/// Extra ticks per node inside a hazard on the way out of one (lava and fire burn, a cobweb
+/// holds): the planner takes the shortest way out, not the one toward the goal.
+const ESCAPE_TICKS: f64 = 20.0;
+
+/// [`start_spot`], and for a player inside a body hazard (lava, fire, a cobweb, a berry bush, a
+/// portal, a bubble column, ...): the start as if the hazard cells near it (within
+/// [`ESCAPE_REACH`], a block below the feet to above the head) were passable, lava as water,
+/// so that it plans its way out. They stay so in `g` until the caller restores them (before
+/// expanding the first node out of every hazard: from there on the path avoids them again).
+fn escape_start<S: BlockSource + ?Sized>(
+    g: &mut Grid<'_, S>,
+    p: [i32; 3],
+) -> Result<(Spot, Escape), PlanError> {
+    match start_spot(g, p) {
+        Err(PlanError::StartBlocked) => {}
+        r => return r.map(|s| (s, Vec::new())),
+    }
+    let mut escape = Vec::new();
+    // The start's own column first: without a hazard there it is blocked by something else.
+    for y in p[1]..=p[1] + 2 {
+        if let Some(i) = g.escape(p[0], y, p[2]) {
+            escape.push(([p[0], y, p[2]], i));
+        }
+    }
+    if escape.is_empty() {
+        return Err(PlanError::StartBlocked);
+    }
+    for dx in -ESCAPE_REACH..=ESCAPE_REACH {
+        for dz in -ESCAPE_REACH..=ESCAPE_REACH {
+            for y in p[1] - 1..=p[1] + 2 {
+                let q = [p[0] + dx, y, p[2] + dz];
+                if (dx, dz) == (0, 0) && y >= p[1] {
+                    continue;
+                }
+                if let Some(i) = g.escape(q[0], q[1], q[2]) {
+                    escape.push((q, i));
+                }
+            }
+        }
+    }
+    match start_spot(g, p) {
+        Ok(s) => Ok((s, escape)),
+        Err(e) => {
+            restore(g, &escape);
+            Err(e)
+        }
+    }
+}
+
+/// Puts the cells of an [`Escape`] back to their own classes.
+fn restore<S: BlockSource + ?Sized>(g: &mut Grid<'_, S>, escape: &Escape) {
+    for &(q, i) in escape {
+        g.restore(q[0], q[1], q[2], i);
+    }
+}
+
+/// Whether a body with feet in block `p` is in a cell of `escape`.
+fn escaping(escape: &Escape, p: [i32; 3]) -> bool {
+    escape
+        .iter()
+        .any(|(q, _)| q[0] == p[0] && q[2] == p[2] && (p[1]..=p[1] + 1).contains(&q[1]))
 }
 
 const CARDINALS: [(i32, i32); 4] = [(0, 1), (1, 0), (0, -1), (-1, 0)];

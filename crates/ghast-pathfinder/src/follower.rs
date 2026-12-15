@@ -511,6 +511,9 @@ pub struct Follower {
     top: f64,
     /// The player was hurt during the leg being followed.
     leg_hurt: bool,
+    /// The leg started with the player inside a hazard (planned its way out): hazards are not
+    /// counted by [`Follower::in_hazard`] until the first tick out of every hazard.
+    leg_escaping: bool,
     /// The player stood on the ground or was in water or on a ladder this tick.
     held: bool,
     /// Ticks a new plan has waited for the player to land.
@@ -885,6 +888,7 @@ impl Follower {
             loose_setbacks: 0,
             top: f64::NEG_INFINITY,
             leg_hurt: false,
+            leg_escaping: false,
             held: true,
             air_wait: 0,
             recheck: false,
@@ -1359,6 +1363,9 @@ impl Follower {
                 s0.place = None;
             }
         }
+        // A leg from inside a hazard (the planner let it out of one): not stopped for it.
+        self.leg_escaping =
+            touches_hazard(table(path.version), &world_of(ctx), ctx.observation().pos);
         let c = Controller::new(path, self.cfg.controller.clone());
         self.watch = snapshot(&c, &world_of(ctx));
         self.recheck = self.plan_ticks > 1;
@@ -1709,11 +1716,18 @@ impl Follower {
     }
 
     /// Whether the player touches lava or a hazard block (see [`touches_hazard`]).
-    fn in_hazard<I: Io + ?Sized>(&self, ctx: &I, obs: &Observation) -> bool {
+    /// Not while [`Follower::leg_escaping`].
+    fn in_hazard<I: Io + ?Sized>(&mut self, ctx: &I, obs: &Observation) -> bool {
         let Some(c) = &self.ctrl else {
             return false;
         };
-        touches_hazard(table(c.path().version), &world_of(ctx), obs.pos)
+        let hit = touches_hazard(table(c.path().version), &world_of(ctx), obs.pos);
+        if self.leg_escaping {
+            // Out of the hazard the leg started in: from now on one counts again.
+            self.leg_escaping = hit;
+            return false;
+        }
+        hit
     }
 
     /// Records a server move (a teleport or an anticheat setback) during the current move:
@@ -3978,24 +3992,48 @@ mod tests_safety {
     }
 
     /// A push throws the player into lava beside the way: the follower stops instead of
-    /// wading on toward the goal.
+    /// wading on toward the goal, plans its shortest way out of the lava and goes on from the
+    /// shore, never back in.
     #[test]
     fn lava_contact_ends_the_leg() {
+        use super::Io;
         let mut w = flat(2);
         w.fill_raw([-2, 62, 1], [20, 62, 4], STONE18);
         w.fill_raw([-2, 63, 1], [20, 63, 4], LAVA18 as u16);
         let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
         io.push_at = vec![(10, [0.0, 0.2, 0.45])];
         let mut f = follower();
-        let (status, _) = drive_watching(&mut io, &mut f, Goal::Block([12, 64, 0]), 600, 3.6);
+        f.goto(Goal::Block([12, 64, 0]));
+        let t = crate::class::table(crate::Version::V1_8);
+        let (mut status, mut lava, mut left) = (FollowStatus::Moving, 0u32, false);
+        let mut lava_x = (f64::INFINITY, f64::NEG_INFINITY);
+        for _ in 0..600 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            let p = io.observation().pos;
+            if super::touches_hazard(t, &w, p) {
+                assert!(!left, "back in the lava at {p:?}");
+                lava += 1;
+                lava_x = (lava_x.0.min(p[0]), lava_x.1.max(p[0]));
+            } else if lava > 0 {
+                left = true;
+            }
+        }
         eprintln!(
-            "{status:?} {:?} {:?} hurts {}",
+            "{status:?} {:?} {:?} hurts {}, {lava} ticks in lava over x {lava_x:?}",
             io.feet(),
             f.stats(),
             io.hurts
         );
         assert!(f.stats().hazards >= 1, "{:?}", f.stats());
-        assert_ne!(status, FollowStatus::Arrived, "waded through lava");
+        assert_eq!(status, FollowStatus::Arrived);
+        // Out the shortest way (to the side it came from), not along the lava to the goal.
+        assert!(lava_x.1 - lava_x.0 < 1.5, "waded through lava: {lava_x:?}");
+        // Lava holds a player to about 0.02 blocks a tick.
+        assert!(lava <= 150, "{lava} ticks in lava");
     }
 
     /// The server puts the player three blocks up in the air mid-way: the next plan waits for the
@@ -4558,5 +4596,160 @@ mod tests_walk {
         assert_eq!(planning_past, 0, "{r:?}");
         assert!(r.first_move.unwrap() <= 3, "{r:?}");
         assert!(r.end[1] >= 64.0, "{r:?}");
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod tests_escape {
+    //! A player inside a hazard (a portal it arrived through, a cobweb, lava beside a shore)
+    //! plans its way out and walks on, on a legacy and a 26.x version.
+
+    use super::tests::SimIo;
+    use super::{FollowConfig, FollowStatus, Follower};
+    use crate::physics::{P18, P264, Physics};
+    use crate::plan::{Config, Pathfinder};
+    use crate::world::BlockSource;
+    use crate::{Goal, Version};
+
+    /// Raw ids of the blocks the courses use.
+    #[derive(Clone, Copy)]
+    struct Ids {
+        stone: u16,
+        portal: u16,
+        web: u16,
+        lava: u16,
+    }
+
+    const IDS_1_8: Ids = Ids {
+        stone: 1 << 4,
+        portal: 90 << 4 | 1,
+        web: 30 << 4,
+        lava: 11 << 4,
+    };
+
+    fn ids_26_4() -> Ids {
+        let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
+        Ids {
+            stone: id("stone"),
+            portal: id("nether_portal[axis=x]"),
+            web: id("cobweb"),
+            lava: id("lava"),
+        }
+    }
+
+    /// The courses: a hazard at the origin of a flat stone floor (y 63), the goal 6 east.
+    #[derive(Clone, Copy, Debug)]
+    enum Course {
+        /// Standing in a nether portal (both blocks of the body).
+        Portal,
+        /// Standing in a cobweb.
+        Web,
+        /// Standing in a 1-deep lava pool 5x5, the shore 2 blocks away, one block up.
+        Lava,
+    }
+
+    /// Fills `course` into a world through `fill` (a `fill_raw`).
+    fn build(course: Course, ids: Ids, mut fill: impl FnMut([i32; 3], [i32; 3], u16)) {
+        fill([-32, 63, -32], [31, 63, 31], ids.stone);
+        match course {
+            Course::Portal => fill([0, 64, 0], [0, 65, 0], ids.portal),
+            Course::Web => fill([0, 64, 0], [0, 64, 0], ids.web),
+            Course::Lava => {
+                fill([-2, 62, -2], [2, 62, 2], ids.stone);
+                fill([-2, 63, -2], [2, 63, 2], ids.lava);
+            }
+        }
+    }
+
+    /// The start feet of `course`.
+    fn start(course: Course) -> [f64; 3] {
+        match course {
+            Course::Lava => [0.5, 63.0, 0.5],
+            _ => [0.5, 64.0, 0.5],
+        }
+    }
+
+    /// Plans from the hazard: the path leaves it and never enters one again. Then the
+    /// follower walks it to the goal: arrived, no hazard stop, out of the hazard soon and
+    /// never back in.
+    fn escape<P: Physics, W: BlockSource>(w: &W, version: Version, course: Course) {
+        let feet = start(course);
+        let lava = matches!(course, Course::Lava);
+        let name = &format!("{version:?} {course:?}");
+        let goal = Goal::Block([6, 64, 0]);
+        let from = Pathfinder::start_block_in(version, w, feet);
+        let path = Pathfinder::new(Config::default())
+            .plan(version, w, from, &goal)
+            .unwrap_or_else(|e| panic!("{name}: {e:?}"));
+        let t = crate::class::table(version);
+        let hazard = |p: [i32; 3]| {
+            (p[1]..=p[1] + 1).any(|y| {
+                super::class_at(t, w, [p[0], y, p[2]])
+                    .unwrap()
+                    .has(crate::class::flag::AVOID | crate::class::flag::LAVA)
+            })
+        };
+        let out = path.steps.iter().position(|s| !hazard(s.pos));
+        let out = out.unwrap_or_else(|| panic!("{name}: never out: {path:?}"));
+        assert!(out >= 1, "{name}: started out of the hazard");
+        for s in &path.steps[out..] {
+            assert!(!hazard(s.pos), "{name}: step {s:?} back in a hazard");
+        }
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal.clone());
+        let mut io = SimIo::<P, W>::new(w, feet);
+        let (mut status, mut ticks, mut out_at) = (FollowStatus::Moving, 0u32, None);
+        while ticks < 1500 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            ticks += 1;
+            let inside = super::touches_hazard(t, w, io.feet());
+            match out_at {
+                None if !inside => out_at = Some(ticks),
+                Some(_) => assert!(!inside, "{name}: back in a hazard at tick {ticks}"),
+                None => {}
+            }
+        }
+        eprintln!(
+            "{name}: {status:?} in {ticks} ticks, out at {out_at:?}, {:?}",
+            f.stats()
+        );
+        assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
+        // Lava holds a player to about 0.02 blocks a tick: 2.5 blocks to the shore.
+        let max = if lava { 240 } else { 40 };
+        assert!(
+            out_at.is_some_and(|t| t <= max),
+            "{name}: out at {out_at:?}"
+        );
+        assert_eq!(f.stats().hazards, 0, "{name}: {:?}", f.stats());
+    }
+
+    #[test]
+    fn start_inside_a_hazard_1_8() {
+        for course in [Course::Portal, Course::Web, Course::Lava] {
+            let mut w = super::tests::flat(2);
+            build(course, IDS_1_8, |a, b, r| w.fill_raw(a, b, r));
+            escape::<P18, _>(&w, Version::V1_8, course);
+        }
+    }
+
+    #[test]
+    fn start_inside_a_hazard_26_4() {
+        let ids = ids_26_4();
+        for course in [Course::Portal, Course::Web, Course::Lava] {
+            let mut w = ghast_physics::modern::memory_world_26_4();
+            w.load_chunks(-2, -2, 2, 2);
+            build(course, ids, |a, b, r| w.fill_raw(a, b, r));
+            escape::<P264, _>(&w, Version::V26_4, course);
+        }
     }
 }

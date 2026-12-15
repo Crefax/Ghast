@@ -189,17 +189,46 @@ pub(crate) struct Table {
     /// The door-slab classes a legacy door half resolves to ([`crate::door::panel_classes`]);
     /// unused in the modern tables.
     pub(crate) panels: [u16; 8],
+    /// Per class index: the class a player starting inside it sees while it plans its way
+    /// out ([`escape_class`]); the class itself when it is no body hazard.
+    pub(crate) escape: Vec<u16>,
 }
 
 impl Table {
     fn new(mut classes: Vec<Class>, map: Vec<u16>) -> Table {
         let panels = crate::door::panel_classes().map(|c| intern(&mut classes, c));
+        let n = classes.len();
+        let mut escape = Vec::with_capacity(n);
+        for i in 0..n {
+            let e = match escape_class(classes[i]) {
+                Some(c) => intern(&mut classes, c),
+                None => i as u16,
+            };
+            escape.push(e);
+        }
         Table {
             classes,
             map,
             panels,
+            escape,
         }
     }
+}
+
+/// The class of a body hazard without collision (lava, fire, a cobweb, a berry bush, a portal,
+/// a bubble column, ...) as a player already inside it sees it while it plans its way out:
+/// passable, lava as water (the jump key lifts the player in both). `None` for every other
+/// class.
+fn escape_class(c: Class) -> Option<Class> {
+    if c.has(flag::SOLID) || !c.has(flag::AVOID | flag::LAVA) {
+        return None;
+    }
+    let mut e = c;
+    e.flags &= !(flag::AVOID | flag::LAVA | flag::REPLACEABLE);
+    if c.has(flag::LAVA) {
+        e.flags |= flag::WATER;
+    }
+    Some(e)
 }
 
 impl Table {
