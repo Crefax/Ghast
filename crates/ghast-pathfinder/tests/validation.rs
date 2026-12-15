@@ -1047,3 +1047,41 @@ fn walks_into_small_pools() {
     }
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
+
+/// Cobwebs beside the path: in the inner corner cell of an L-turn, and in a row beside a
+/// straight run entered from a diagonal. No part of the body may enter one (the simulation
+/// checks every cell the box overlaps, the walk does not cut a corner into one).
+#[test]
+fn hazards_beside_the_path_are_not_touched() {
+    use common::{B as CB, World as CWorld};
+    let mut fails = Vec::new();
+    for v in VERSIONS {
+        // L-turn: along z = 0 to x = 6, then up x = 6; cobwebs fill x <= 5, z >= 1.
+        let mut w = CWorld::flat(v, 2);
+        w.fill([-10, 64, 1], [5, 65, 12], CB::Cobweb);
+        // Straight run along z = -20 with a cobweb row at z = -19, entered diagonally.
+        w.fill([-6, 64, -19], [20, 65, -19], CB::Cobweb);
+        for (from, to) in [
+            ([-25, 64, 0], [6, 64, 9]),
+            ([0, 64, 0], [6, 64, 9]),
+            ([5, 64, -1], [6, 64, 9]),
+            ([4, 64, 0], [6, 64, 9]),
+            ([5, 64, 0], [6, 64, 9]),
+            ([-10, 64, -26], [20, 64, -20]),
+            ([-12, 64, -22], [20, 64, -20]),
+        ] {
+            let t = courses::Terrain { world: w, from, to };
+            let rep = courses::run(&t, Config::default(), None)
+                .report
+                .expect("a plan");
+            if rep.outcome != SimOutcome::Arrived || rep.collisions > 0 {
+                fails.push(format!(
+                    "{v:?} {from:?} -> {to:?}: {:?} at step {}, collisions {}",
+                    rep.outcome, rep.reached, rep.collisions
+                ));
+            }
+            w = t.world;
+        }
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}

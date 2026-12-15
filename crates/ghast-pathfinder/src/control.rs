@@ -2001,7 +2001,7 @@ impl Controller {
             let k = if i == 0 { keys } else { Keys::NONE };
             P::tick(&mut s, k, look.0, look.1, view);
             let o = P::observe(&s);
-            clear &= !P::horizontal_collision(&s);
+            clear &= !P::horizontal_collision(&s) && !self.beside_hazard(view, o.pos);
             if !o.on_ground {
                 astray |= !self.allowed_column(o.pos);
             } else if astray {
@@ -2015,6 +2015,52 @@ impl Controller {
             }
         }
         (!astray, clear)
+    }
+
+    /// Whether a body with feet at `pos` overlaps a loaded lava or avoided cell (fire, cobweb,
+    /// berry bush, wither rose, powder snow, ...) in a column off the move's (the planner keeps
+    /// those free): a corner cut or a drift beside a straight run. Cell-level: the class data
+    /// has no horizontal shapes.
+    fn beside_hazard<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        pos: [f64; 3],
+    ) -> bool {
+        let steps = &self.path.steps;
+        let path_col = |x: i32, z: i32| {
+            steps[self.reached..=(self.reached + 2).min(steps.len() - 1)]
+                .iter()
+                .any(|s| s.pos[0] == x && s.pos[2] == z)
+        };
+        let e = 1e-7;
+        let (x0, x1) = (
+            (pos[0] - 0.3 + e).floor() as i32,
+            (pos[0] + 0.3 - e).floor() as i32,
+        );
+        let (z0, z1) = (
+            (pos[2] - 0.3 + e).floor() as i32,
+            (pos[2] + 0.3 - e).floor() as i32,
+        );
+        let (y0, y1) = (
+            (pos[1] + e).floor() as i32,
+            (pos[1] + 1.8 - e).floor() as i32,
+        );
+        let tbl = table(self.path.version);
+        for x in x0..=x1 {
+            for z in z0..=z1 {
+                if path_col(x, z) {
+                    continue;
+                }
+                for y in y0..=y1 {
+                    if let Some(r) = view.raw(x, y, z)
+                        && tbl.classes[tbl.index(r) as usize].has(flag::LAVA | flag::AVOID)
+                    {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Whether feet at `pos` stand on the floor of the move's or the next step, the box over

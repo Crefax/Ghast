@@ -563,7 +563,23 @@ impl Run {
             let (x, z) = (o.pos[0].floor() as i32, o.pos[2].floor() as i32);
             let y0 = o.pos[1].floor() as i32;
             let y1 = (o.pos[1] + 1.79).floor() as i32;
-            if (y0..=y1).any(|y| class(&view, x, y, z).has(flag::LAVA | flag::AVOID)) {
+            // And every loaded cell the rest of the box overlaps (a corner cut, a drift).
+            let e = 1e-7;
+            let box_hazard = ((o.pos[0] - 0.3 + e).floor() as i32
+                ..=(o.pos[0] + 0.3 - e).floor() as i32)
+                .any(|bx| {
+                    ((o.pos[2] - 0.3 + e).floor() as i32..=(o.pos[2] + 0.3 - e).floor() as i32).any(
+                        |bz| {
+                            (y0..=y1).any(|y| {
+                                view.raw(bx, y, bz).is_some_and(|r| {
+                                    tbl.classes[tbl.index(r) as usize].has(flag::LAVA | flag::AVOID)
+                                })
+                            })
+                        },
+                    )
+                });
+            if box_hazard || (y0..=y1).any(|y| class(&view, x, y, z).has(flag::LAVA | flag::AVOID))
+            {
                 report.outcome = SimOutcome::Hazard;
                 done = true;
             }
