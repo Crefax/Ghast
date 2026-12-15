@@ -986,6 +986,19 @@ fn debug_terrain() {
         for (k, s) in path.steps.iter().enumerate() {
             println!("  {k:>4} {:?} {:.3} {:?}", s.pos, s.feet_y, s.kind);
         }
+        // `GHAST_TRACE=k0,k1`: the position each tick while the step reached is in k0..=k1.
+        if let Ok(d) = std::env::var("GHAST_TRACE") {
+            let n: Vec<usize> = d.split(',').map(|s| s.parse().unwrap()).collect();
+            let (tr, at) = t.world.simulate_traced(&path);
+            for (i, (p, &r)) in tr.trace.iter().zip(&at).enumerate() {
+                if (n[0]..=n[1]).contains(&r) {
+                    println!(
+                        "  T{i:<5} reached {r:>4} pos {:.3} {:.3} {:.3}",
+                        p[0], p[1], p[2]
+                    );
+                }
+            }
+        }
         println!(
             "{} {:?} reached {} ticks {} end {:?} fall {:.2} collisions {}",
             version_name(v),

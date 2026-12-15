@@ -387,6 +387,17 @@ pub fn step_class(path: &Path, k: usize) -> String {
         }
         .to_string();
     }
+    if s.kind == MoveKind::Ascend {
+        let d = |a: [i32; 3], b: [i32; 3]| ((b[0] - a[0]).signum(), (b[2] - a[2]).signum());
+        let prev = &path.steps[k - 2];
+        if p.kind == MoveKind::Ascend || p.feet_y > prev.feet_y + 0.6 {
+            return format!("{name} after climb");
+        }
+        if d(prev.pos, p.pos) != d(p.pos, s.pos) {
+            return format!("{name} after turn");
+        }
+        return name;
+    }
     if matches!(s.kind, MoveKind::Walk | MoveKind::Diagonal) {
         if s.feet_y - p.feet_y > 0.75 {
             // Up a stair by two half step-ups.

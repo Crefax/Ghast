@@ -1238,15 +1238,28 @@ impl Controller {
                     // Over the edge: land on the block, not beyond it.
                     return self.steer::<P, S>(&view, obs, look, t, fwd);
                 }
-                Keys {
-                    forward: err < 35.0,
-                    jump: obs.on_ground
-                        && err < 20.0
-                        && boundary < 0.9
-                        && lined_up
-                        && obs.pos[1] < t.feet_y - 0.3,
-                    ..Keys::NONE
+                let ready = obs.on_ground && boundary < 0.9 && obs.pos[1] < t.feet_y - 0.3;
+                if ready && err < 20.0 && lined_up {
+                    return Keys {
+                        forward: true,
+                        jump: true,
+                        ..Keys::NONE
+                    };
                 }
+                // The key direction (strafing too) nearest the aim: a turn does not wait for
+                // the look. Not lined up yet (just turned, still sliding sideways): jump at
+                // once when the physics lands that jump on the step anyway, rather than
+                // stopping at the foot of the step first.
+                // In the air (rising below the step's top): toward the step's centre, as the
+                // check of the jump steers.
+                let bearing = if obs.on_ground {
+                    self.want.0
+                } else {
+                    yaw_to(obs.pos, t.target())
+                };
+                let (k, _) = dir_keys(look.0, bearing);
+                let jump = ready && self.ascend_lands::<P, S>(&view, obs, look, t, (ux, uz), k);
+                Keys { jump, ..k }
             }
             MoveKind::Descend => {
                 if !self.descend_align {
@@ -2018,6 +2031,61 @@ impl Controller {
             })
     }
 
+    /// A jump-up pressed now (with movement `keys` held) lands on step `t`, level with it and
+    /// in its column; the box reaches into a neighbouring column sideways (a drift) only where
+    /// it touches nothing and overlaps no hazard.
+    fn ascend_lands<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        obs: &Observation,
+        look: (f32, f32),
+        t: &Step,
+        (ux, uz): (i32, i32),
+        keys: Keys,
+    ) -> bool {
+        if ux != 0 && uz != 0 {
+            return false;
+        }
+        let keys = Keys { jump: true, ..keys };
+        let c = t.target();
+        let mut s = P::from_observation(obs, &self.live);
+        let mut left = false;
+        let side_of = |v: [f64; 3]| if ux != 0 { v[2] } else { v[0] };
+        let mut side_vel = side_of(obs.vel);
+        let mut keys = keys;
+        for _ in 0..ASCEND_CHECK_TICKS {
+            P::tick(&mut s, keys, look.0, look.1, view);
+            let o = P::observe(&s);
+            // Then steered at the step's centre (the keys nearest its bearing).
+            keys = Keys {
+                jump: !left,
+                ..dir_keys(look.0, yaw_to(o.pos, c)).0
+            };
+            // Sideways: the box may reach into the neighbouring columns only where nothing
+            // there is touched (a collision across the move stops the sideways motion; one
+            // with the step's face does not) and no hazard is overlapped.
+            let side = side_of(o.pos) - side_of(c);
+            let side_hit =
+                P::horizontal_collision(&s) && side_vel.abs() > 0.01 && side_of(o.vel) == 0.0;
+            side_vel = side_of(o.vel);
+            if side_hit
+                || (side.abs() > 0.2 + 1e-9
+                    && (side.abs() > ASCEND_DRIFT || self.beside_hazard(view, o.pos)))
+            {
+                return false;
+            }
+            if !o.on_ground {
+                left = true;
+            } else if left {
+                let fb = Pathfinder::start_block(o.pos);
+                return fb[0] == t.pos[0]
+                    && fb[2] == t.pos[2]
+                    && (o.pos[1] - t.feet_y).abs() < 0.02;
+            }
+        }
+        false
+    }
+
     /// Whether holding `keys` for a few ticks steps the player up above every floor of the
     /// move and the next one (onto a neighbour the path does not go over).
     fn climbs<P: Physics, S: BlockSource + ?Sized>(
@@ -2162,6 +2230,13 @@ const CLIMB_TURN_DEG: f32 = 3.0;
 
 /// Ticks [`Controller::climbs`] looks ahead.
 const CLIMB_TICKS: u32 = 6;
+
+/// Ticks [`Controller::ascend_lands`] runs a jump-up ahead (a jump is in the air about 8).
+const ASCEND_CHECK_TICKS: u32 = 16;
+
+/// Most sideways offset of the centre from the step's (blocks) that [`Controller::ascend_lands`]
+/// accepts during a checked jump-up: the live landing steer can drift further than the check.
+const ASCEND_DRIFT: f64 = 0.3;
 
 /// Ticks after a forward press within which pressing forward again starts sprinting (the
 /// client's double-tap window: a press starts a 7-tick timer, counted down before the next
