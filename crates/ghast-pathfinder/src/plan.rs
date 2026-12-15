@@ -371,16 +371,6 @@ impl Ord for Open {
     }
 }
 
-/// A node key: 26 bits of x and z, 12 of y (the low 8 in bits 0-7, the high 4 in bits
-/// 60-63, so heights 0..256 keep their old keys; 26.1 builds from -2048 to 2047).
-#[inline]
-pub(crate) fn pack(p: [i32; 3]) -> u64 {
-    (p[0] as u32 as u64 & 0x3ff_ffff) << 34
-        | (p[2] as u32 as u64 & 0x3ff_ffff) << 8
-        | (p[1] as u8 as u64)
-        | ((p[1] >> 8) as u32 as u64 & 0xf) << 60
-}
-
 impl Pathfinder {
     /// A planner with this configuration.
     #[must_use]
@@ -653,20 +643,138 @@ impl Budget {
     }
 }
 
+/// Nodes per block of [`Recs`].
+const REC_BLOCK: usize = 4096;
+
+/// The search nodes in blocks of [`REC_BLOCK`]: growing never moves the nodes already found
+/// (a doubling `Vec` of a few hundred thousand nodes copies megabytes in one tick).
+#[derive(Clone, Default)]
+struct Recs {
+    blocks: Vec<Vec<Rec>>,
+    len: usize,
+}
+
+impl Recs {
+    fn len(&self) -> usize {
+        self.len
+    }
+
+    fn push(&mut self, r: Rec) {
+        if self.len % REC_BLOCK == 0 {
+            self.blocks.push(Vec::with_capacity(REC_BLOCK));
+        }
+        self.blocks[self.len / REC_BLOCK].push(r);
+        self.len += 1;
+    }
+}
+
+impl std::ops::Index<usize> for Recs {
+    type Output = Rec;
+    #[inline]
+    fn index(&self, i: usize) -> &Rec {
+        &self.blocks[i / REC_BLOCK][i % REC_BLOCK]
+    }
+}
+
+impl std::ops::IndexMut<usize> for Recs {
+    #[inline]
+    fn index_mut(&mut self, i: usize) -> &mut Rec {
+        &mut self.blocks[i / REC_BLOCK][i % REC_BLOCK]
+    }
+}
+
+/// Feet blocks per region of [`NodeIndex`]: 16 × 4 × 16 (x, y, z).
+const REGION: usize = 16 * 4 * 16;
+/// [`NodeIndex`] entry of a block without a node.
+const NO_NODE: u32 = u32::MAX;
+
+/// The search node of each feet block: dense tables per region of [`REGION`] blocks, found
+/// through a small hash map of the regions. Growing allocates one more region; it never
+/// rehashes the nodes (a hash map of a few hundred thousand nodes takes milliseconds to grow
+/// in one tick).
+#[derive(Clone, Default)]
+struct NodeIndex {
+    regions: HashMap<u64, u32, BuildKeyHasher>,
+    tables: Vec<Box<[u32; REGION]>>,
+    /// The last region looked up (neighbours mostly share it).
+    last: Option<(u64, u32)>,
+}
+
+impl NodeIndex {
+    fn new() -> Self {
+        NodeIndex {
+            regions: HashMap::with_capacity_and_hasher(16, BuildKeyHasher),
+            tables: Vec::new(),
+            last: None,
+        }
+    }
+
+    /// Region key (26 bits of x / 16, 26 of z / 16, 12 of y / 4) and the offset in its table.
+    #[inline]
+    fn locate(p: [i32; 3]) -> (u64, usize) {
+        let key = ((p[0] >> 4) as u32 as u64 & 0x3ff_ffff) << 38
+            | ((p[2] >> 4) as u32 as u64 & 0x3ff_ffff) << 12
+            | ((p[1] >> 2) as u32 as u64 & 0xfff);
+        let off =
+            (((p[1] & 3) as usize) << 8) | (((p[2] & 15) as usize) << 4) | (p[0] & 15) as usize;
+        (key, off)
+    }
+
+    #[inline]
+    fn table(&mut self, key: u64) -> Option<u32> {
+        match self.last {
+            Some((k, t)) if k == key => Some(t),
+            _ => {
+                let t = *self.regions.get(&key)?;
+                self.last = Some((key, t));
+                Some(t)
+            }
+        }
+    }
+
+    #[inline]
+    fn get(&mut self, p: [i32; 3]) -> Option<u32> {
+        let (key, off) = Self::locate(p);
+        let t = self.table(key)?;
+        let i = self.tables[t as usize][off];
+        (i != NO_NODE).then_some(i)
+    }
+
+    fn insert(&mut self, p: [i32; 3], i: u32) {
+        let (key, off) = Self::locate(p);
+        let t = match self.table(key) {
+            Some(t) => t,
+            None => {
+                let t = self.tables.len() as u32;
+                self.tables.push(Box::new([NO_NODE; REGION]));
+                self.regions.insert(key, t);
+                self.last = Some((key, t));
+                t
+            }
+        };
+        self.tables[t as usize][off] = i;
+    }
+}
+
 /// The open A* state of a [`Search`].
 #[derive(Clone)]
 struct SearchState {
     cache: Sections,
-    recs: Vec<Rec>,
+    recs: Recs,
     work: Vec<Work>,
-    index: HashMap<u64, u32, BuildKeyHasher>,
+    index: NodeIndex,
     open: BinaryHeap<Open>,
     best: u32,
     expanded: usize,
     edges: Vec<Edge>,
     /// Nodes reached by a placing building move so far ([`BUILDING_NODES`]).
     building: usize,
+    /// Calls of [`Search::free_part`] so far.
+    freeing: u8,
 }
+
+/// Node blocks [`Search::free_part`] frees per call.
+const FREE_BLOCKS: usize = 16;
 
 /// Most nodes one search reaches by placing moves (towering, bridging): far more than any real
 /// path places, small next to the node budget. Digging moves are only held to progress: a deep
@@ -821,7 +929,9 @@ impl Search {
     }
 
     /// Runs the search for at most `budget` in `world`; the result once it is done (`None`:
-    /// call again). After the result, further steps return it again.
+    /// call again). After the result, further steps return it again; the first of them frees
+    /// the search's nodes (as does dropping the search), so the slice that finds the result
+    /// does not pay for freeing a large search.
     ///
     /// # Errors
     /// The result is the one of [`Pathfinder::plan`].
@@ -830,8 +940,9 @@ impl Search {
         world: &S,
         budget: Budget,
     ) -> Option<Result<Path, PlanError>> {
-        if let Some(r) = &self.result {
-            return Some(r.clone());
+        if self.result.is_some() {
+            self.shed();
+            return self.result.clone();
         }
         let started = budget.time.map(|_| std::time::Instant::now());
         let cache = self.state.as_mut().map(|s| std::mem::take(&mut s.cache));
@@ -851,14 +962,15 @@ impl Search {
             let h0 = self.goal.estimate(self.from, &self.heur);
             let mut st = SearchState {
                 cache: Sections::default(),
-                recs: Vec::with_capacity(4096),
+                recs: Recs::default(),
                 work: Vec::new(),
-                index: HashMap::with_capacity_and_hasher(4096, BuildKeyHasher),
+                index: NodeIndex::new(),
                 open: BinaryHeap::with_capacity(4096),
                 best: 0,
                 expanded: 0,
                 edges: Vec::with_capacity(32),
                 building: 0,
+                freeing: 0,
             };
             st.recs.push(Rec {
                 pos: self.from,
@@ -870,7 +982,7 @@ impl Search {
                 kind: MoveKind::Start,
                 closed: false,
             });
-            st.index.insert(pack(self.from), 0);
+            st.index.insert(self.from, 0);
             st.open.push(Open {
                 f: h0 * self.cfg.heuristic_weight,
                 h: h0,
@@ -939,7 +1051,6 @@ impl Search {
                     continue;
                 }
                 let ng = gcost + e.cost;
-                let key = pack(e.to);
                 // Building moves (towering, bridging, digging down) never away from the goal,
                 // and a bounded number of placing ones per search: they open the whole sky /
                 // void / ground to the search, which would otherwise expand all of it before
@@ -960,8 +1071,8 @@ impl Search {
                         (w.len() - 1) as u32
                     }
                 };
-                match st.index.get(&key) {
-                    Some(&i) => {
+                match st.index.get(e.to) {
+                    Some(i) => {
                         let rr = &mut st.recs[i as usize];
                         if rr.closed || ng >= rr.g - 1e-9 {
                             continue;
@@ -999,7 +1110,7 @@ impl Search {
                             kind: e.kind,
                             closed: false,
                         });
-                        st.index.insert(key, i);
+                        st.index.insert(e.to, i);
                         let b = &st.recs[st.best as usize];
                         // Equal estimates (a goal far above: the climb bounds them all): the
                         // node fewer blocks from the goal, then the cheaper one.
@@ -1024,21 +1135,62 @@ impl Search {
         st.cache = g.into_cache();
         let found = end?;
         let r = st.finish(found, self.exhausted, self.version);
-        // The search state is not needed any more.
-        let expanded = st.expanded;
-        self.state = Some(SearchState {
-            cache: Sections::default(),
-            recs: Vec::new(),
-            work: Vec::new(),
-            index: HashMap::default(),
-            open: BinaryHeap::new(),
-            best: 0,
-            expanded,
-            edges: Vec::new(),
-            building: 0,
-        });
+        // The search state is not needed any more; it is freed by the next step or the drop
+        // (freeing a large search takes milliseconds: not in this slice).
         self.result = Some(r);
         self.result.clone()
+    }
+
+    /// Frees a part of a finished search (the block cache, then a share of the nodes): `true`
+    /// once nothing is left. Spreads freeing a large search over several calls (ticks).
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn free_part(&mut self) -> bool {
+        let Some(st) = self.state.as_mut().filter(|_| self.result.is_some()) else {
+            return true;
+        };
+        st.freeing += 1;
+        match st.freeing {
+            1 => {
+                drop(std::mem::take(&mut st.cache));
+                return false;
+            }
+            2 => {
+                drop(std::mem::take(&mut st.index));
+                drop(std::mem::take(&mut st.open));
+                drop(std::mem::take(&mut st.work));
+                return false;
+            }
+            _ => {}
+        }
+        if st.recs.blocks.len() > FREE_BLOCKS {
+            let keep = st.recs.blocks.len() - FREE_BLOCKS;
+            st.recs.blocks.truncate(keep);
+            st.recs.len = keep * REC_BLOCK;
+            return false;
+        }
+        self.shed();
+        true
+    }
+
+    /// Frees the finished search's nodes (keeping the count).
+    fn shed(&mut self) {
+        if let Some(st) = &self.state
+            && st.recs.len() > 0
+        {
+            let expanded = st.expanded;
+            self.state = Some(SearchState {
+                cache: Sections::default(),
+                recs: Recs::default(),
+                work: Vec::new(),
+                index: NodeIndex::default(),
+                open: BinaryHeap::new(),
+                best: 0,
+                expanded,
+                edges: Vec::new(),
+                building: 0,
+                freeing: 0,
+            });
+        }
     }
 }
 
@@ -2341,16 +2493,34 @@ fn climbs_without_wall(version: Version) -> bool {
 
 #[cfg(test)]
 mod pack_tests {
-    use super::pack;
+    use super::NodeIndex;
 
     #[test]
     fn node_keys_are_unique_over_any_build_height() {
         let mut seen = std::collections::HashSet::new();
         for y in -2048..2048 {
-            assert!(seen.insert(pack([-3, y, 5])), "y {y}");
+            for (x, z) in [(-3, 5), (-17, 16), (33_554_000, -33_554_000)] {
+                assert!(seen.insert(NodeIndex::locate([x, y, z])), "{x} {y} {z}");
+            }
         }
-        // The old keys (0..256) are unchanged.
-        assert_eq!(pack([1, 200, 2]), 1 << 34 | 2 << 8 | 200);
+        let mut ix = NodeIndex::new();
+        for (i, p) in [
+            [0, 64, 0],
+            [-1, -64, -1],
+            [15, 67, 15],
+            [16, 64, 0],
+            [0, 2047, -1],
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            assert_eq!(ix.get(p), None);
+            ix.insert(p, i as u32);
+        }
+        assert_eq!(ix.get([15, 67, 15]), Some(2));
+        assert_eq!(ix.get([-1, -64, -1]), Some(1));
+        assert_eq!(ix.get([0, 2047, -1]), Some(4));
+        assert_eq!(ix.get([1, 64, 0]), None);
     }
 
     /// What lies one block past a landing: lava within the fall's reach forbids the move, a

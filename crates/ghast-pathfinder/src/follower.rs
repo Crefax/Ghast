@@ -499,6 +499,8 @@ pub struct Follower {
     last_push: Option<u32>,
     /// Stuck / off-path failures per move for the current goal.
     fails: HashMap<([i32; 3], [i32; 3]), u32>,
+    /// A large finished search, freed on the next tick that walks (not in a planning tick).
+    spent: Option<Box<Search>>,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -636,6 +638,9 @@ fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u16> {
 /// before a planned drop) before the safety guard ends the leg.
 const FALL_MARGIN: f64 = 0.5;
 
+/// Searches of at least this many nodes are freed on a later tick ([`Follower::spent`]).
+const SPENT_NODES: usize = 20_000;
+
 /// Ticks after a push or a hurt within which a stuck or off-path move is not blamed on the
 /// move.
 const PUSH_GRACE: u32 = 40;
@@ -725,6 +730,7 @@ impl Follower {
             ticks: 0,
             last_push: None,
             fails: HashMap::new(),
+            spent: None,
         }
     }
 
@@ -897,26 +903,30 @@ impl Follower {
                         time: left(self.cfg.budget.time),
                     };
                     let result = search.step(&world_of(ctx), budget);
+                    let exhausted = search.exhausted();
                     if result.is_some() {
                         self.stats.expanded += search.expanded() as u64;
+                        // Freed on a later tick (a large search takes milliseconds to free).
+                        if search.expanded() >= SPENT_NODES {
+                            self.spent = Some(search);
+                        }
+                    } else {
+                        self.planning = Some(Planning::Search {
+                            search,
+                            bans,
+                            attempt,
+                            last,
+                        });
+                        return Ok(None);
                     }
                     match result {
-                        None => {
-                            self.planning = Some(Planning::Search {
-                                search,
-                                bans,
-                                attempt,
-                                last,
-                            });
-                            return Ok(None);
-                        }
+                        None => return Ok(None),
                         Some(Err(e)) => match last {
                             // A repair failed: follow the previous path after all.
                             Some((p, ex)) => return Ok(Some(self.ready(p, ex))),
                             None => return Err(e),
                         },
                         Some(Ok(path)) => {
-                            let exhausted = search.exhausted();
                             if !self.cfg.verify {
                                 return Ok(Some(self.ready(path, exhausted)));
                             }
@@ -1401,6 +1411,13 @@ impl Follower {
             Progress::Moving | Progress::Working => {}
         }
         ctx.set_keys(cmd.keys);
+        // Walking ticks have time to spare: free the last large search here, a part per tick.
+        if under_way
+            && let Some(s) = &mut self.spent
+            && s.free_part()
+        {
+            self.spent = None;
+        }
         if let Some(d) = cmd.dig {
             let on = ctx.targets(d);
             ctx.set_left_button(on);
