@@ -4,6 +4,7 @@ use std::collections::HashMap;
 
 use crate::Version;
 use crate::class::{Class, Table, flag, table};
+use crate::moves::Spot;
 
 /// Read access to raw block states, as the version encodes them on the wire: 1.8
 /// `id << 4 | meta`, 1.16.5 and 26.1 the global palette id.
@@ -374,7 +375,17 @@ pub(crate) struct Sections {
     /// A door or gate ([`flag::PANEL`] / [`flag::OPENABLE`]) was looked up: moves need the
     /// door checks.
     doors: bool,
+    /// Memo of [`crate::moves::spot`] (see [`Grid::spot_memo`]): one direct-mapped slot per
+    /// hash of the position, empty until the first lookup.
+    spots: Vec<SpotSlot>,
 }
+
+/// A [`Sections::spots`] slot: a position and its spot (`None`: empty).
+pub(crate) type SpotSlot = ([i32; 3], Option<Option<Spot>>);
+
+/// log2 of the number of [`Sections::spots`] slots (4096: 160 KiB; a node's neighbours and
+/// its neighbours' neighbours stay in it).
+const SPOT_BITS: u32 = 12;
 
 impl Default for Sections {
     fn default() -> Self {
@@ -383,6 +394,7 @@ impl Default for Sections {
             secs: Vec::with_capacity(64),
             last: (u64::MAX, u32::MAX),
             doors: false,
+            spots: Vec::new(),
         }
     }
 }
@@ -404,6 +416,7 @@ impl Sections {
             secs: Vec::new(),
             last: (u64::MAX, u32::MAX),
             doors: false,
+            spots: Vec::new(),
         };
         true
     }
@@ -509,6 +522,20 @@ impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
         v
     }
 
+    /// The memo slot of the spot at `p` (it holds that spot when its position is `p`). The
+    /// memo is valid because a spot is a function of the cached classes of its cells alone,
+    /// which never change once cached (except by [`Grid::restore`], which empties the memo).
+    #[inline]
+    pub(crate) fn spot_memo(&mut self, p: [i32; 3]) -> &mut SpotSlot {
+        let s = &mut self.sections.spots;
+        if s.is_empty() {
+            s.resize(1 << SPOT_BITS, ([0; 3], None));
+        }
+        let key = (p[0] as u32 as u64) << 32 ^ (p[2] as u32 as u64) ^ (p[1] as u32 as u64) << 20;
+        let h = (key.wrapping_mul(0x9e37_79b9_7f4a_7c15) >> (64 - SPOT_BITS)) as usize;
+        &mut s[h]
+    }
+
     /// Whether a door or gate has been looked up in this search.
     #[inline]
     pub(crate) fn saw_doors(&self) -> bool {
@@ -544,6 +571,8 @@ impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
 
     /// Sets the cached class index of a loaded cell (one [`Grid::index`] has looked up).
     pub(crate) fn restore(&mut self, x: i32, y: i32, z: i32, v: u16) {
+        // Spots were derived from the old class.
+        self.sections.spots.clear();
         // `index` leaves the cell's section as the last one looked up.
         let _ = self.index(x, y, z);
         let si = self.sections.last.1 as usize;

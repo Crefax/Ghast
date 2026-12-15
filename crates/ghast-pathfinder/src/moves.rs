@@ -173,8 +173,27 @@ pub(crate) fn ceiling<S: BlockSource + ?Sized>(
     limit
 }
 
-/// Where and how a player stands with the feet in block (x, y, z), if at all.
+/// Where and how a player stands with the feet in block (x, y, z), if at all (memoized in
+/// the grid: a search asks for most spots several times).
+#[inline]
 pub(crate) fn spot<S: BlockSource + ?Sized>(
+    g: &mut Grid<'_, S>,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> Option<Spot> {
+    if let (p, Some(s)) = *g.spot_memo([x, y, z])
+        && p == [x, y, z]
+    {
+        return s;
+    }
+    let s = spot_uncached(g, x, y, z);
+    *g.spot_memo([x, y, z]) = ([x, y, z], Some(s));
+    s
+}
+
+/// [`spot`] computed from the cells.
+fn spot_uncached<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
     x: i32,
     y: i32,
