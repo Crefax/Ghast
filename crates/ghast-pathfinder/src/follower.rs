@@ -263,6 +263,10 @@ pub struct FollowConfig {
     /// its target) and steers with the keys relative to the look the behaviour's aim gives
     /// this tick. Default off. See [`FollowConfig::with_movement_only`].
     pub movement_only: bool,
+    /// Walk while planning: a plan that takes more than a tick or two does not keep the player
+    /// standing. Default on (needs [`FollowConfig::verify`]). See
+    /// [`FollowConfig::with_walk_while_planning`].
+    pub walk_while_planning: bool,
 }
 
 impl Default for FollowConfig {
@@ -274,6 +278,7 @@ impl Default for FollowConfig {
             budget: Budget::nodes(2000).with_time(Duration::from_millis(5)),
             verify_ticks: 400,
             movement_only: false,
+            walk_while_planning: true,
         }
     }
 }
@@ -330,6 +335,20 @@ impl FollowConfig {
         self.verify_ticks = ticks.max(1);
         self
     }
+
+    /// Walking while planning on or off. On, a plan spread over several ticks does not keep
+    /// the player standing: while the search goes on, the follower walks the first moves of
+    /// the way the search expects (plain walks, steps up and small drops the search has kept
+    /// for two slices in a row), each such leg checked in the simulation from the live player
+    /// first like any plan, and joins the finished path where it passes the player's way. The
+    /// next leg of a partial path, a replan after a block changed further ahead and
+    /// [`Follower::retarget`] are planned the same way while the player walks on. Only with
+    /// [`FollowConfig::verify`]; default on.
+    #[must_use]
+    pub fn with_walk_while_planning(mut self, on: bool) -> Self {
+        self.walk_while_planning = on;
+        self
+    }
 }
 
 /// Why following failed.
@@ -373,8 +392,14 @@ pub struct FollowStats {
     pub partial_paths: u32,
     /// Nodes the searches expanded, verification repairs included.
     pub expanded: u64,
-    /// Ticks spent planning and verifying (standing still).
+    /// Ticks spent planning and verifying (standing still, or walking a checked part of the
+    /// way meanwhile: see [`FollowConfig::with_walk_while_planning`]).
     pub planning_ticks: u32,
+    /// Ticks the player stood still waiting for a plan.
+    pub standing_ticks: u32,
+    /// Small searches for the way from the leg walked while planning onto the finished path,
+    /// when that went another way (not counted in [`FollowStats::plans`]).
+    pub joins: u32,
     /// Steps of the paths followed (each path's start included).
     pub steps: u32,
     /// Server moves (teleports, anticheat setbacks; respawns not counted) while following.
@@ -501,6 +526,28 @@ pub struct Follower {
     fails: HashMap<([i32; 3], [i32; 3]), u32>,
     /// A large finished search, freed on the next tick that walks (not in a planning tick).
     spent: Option<Box<Search>>,
+    /// The leg being followed is not (the start of) a finished plan of the goal: a part of the
+    /// way a running search expects, or a leg cut short to plan on from its end. Its end is
+    /// not the goal; the player waits there for the plan.
+    provisional: bool,
+    /// The feet blocks of the way the running search expected after its last slice
+    /// ([`Search::provisional`]): to the node it expands next, and to the node closest to the
+    /// goal.
+    expected: Vec<[i32; 3]>,
+    expected_closest: Vec<[i32; 3]>,
+    /// The check of a leg to walk while the search goes on (see [`Follower::propose`]).
+    trial: Option<Box<Simulation>>,
+    /// Moves a trial failed in the simulation for the running search (not offered again).
+    trial_bans: HashSet<([i32; 3], [i32; 3])>,
+    /// A checked path waiting for the player to stand, swim or climb to replace the leg being
+    /// walked, and whether it is the plan's final path (else a trial leg).
+    pending: Option<(Path, bool)>,
+    /// The player stood still this tick because of a plan in progress.
+    standing: bool,
+    /// Time the controller took on the last tick that drove it (kept off the planning budget).
+    ctrl_cost: Duration,
+    /// Plan on from this step of the leg being walked (on the next tick).
+    anchor: Option<usize>,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -514,6 +561,16 @@ enum Planning {
         /// The previous attempt's path (followed if a later search fails) and whether its
         /// search was exhausted.
         last: Option<(Path, bool)>,
+        /// A search for the way from the leg's end onto this finished path (and whether its
+        /// search was exhausted), which went another way than the leg.
+        join: Option<Box<(Path, bool)>>,
+    },
+    /// The search's path, to be joined onto the leg being walked and checked.
+    Found {
+        path: Path,
+        bans: HashSet<([i32; 3], [i32; 3])>,
+        attempt: u32,
+        exhausted: bool,
     },
     Verify {
         sim: Box<Simulation>,
@@ -522,6 +579,17 @@ enum Planning {
         /// The search of the path was exhausted.
         exhausted: bool,
     },
+}
+
+/// What [`Follower::work`] got done this tick.
+enum Work {
+    /// Still planning.
+    Busy,
+    /// The path to follow (joined onto the leg being walked, checked).
+    Ready(Path),
+    /// The finished path (and whether its search was exhausted) does not pass the leg being
+    /// walked (from the player's step on).
+    Diverged(Path, bool),
 }
 
 /// A search with the live player's movement limits: no sprinting when hungry, and on 26.x the
@@ -703,6 +771,76 @@ fn goal_loaded<W: BlockSource + ?Sized>(goal: &Goal, world: &W) -> bool {
     }
 }
 
+/// Moves left on a leg at which the follower offers the next part of the way a running search
+/// expects (so the walk goes on without stopping at the leg's end).
+const EXTEND_AT: usize = 4;
+/// Most moves one offered part of the way adds.
+const MAX_OFFER: usize = 12;
+/// Fewest moves an offered part of the way adds (a shorter one waits for the next slice).
+const MIN_OFFER: usize = 2;
+/// Moves left on a partial path at which the follower plans the next leg from its end.
+const PREPLAN_AT: usize = 8;
+/// Steps of a finished path a join search may lead onto ([`Follower::join`]).
+const JOIN_NODES: usize = 48;
+/// Largest drop of a move walked on an offered part of the way (a step down and a half).
+const OFFER_DROP: f64 = 1.5;
+
+/// Whether the move from `a` into `b` is one the follower walks before the search has decided
+/// on it: a walk, a diagonal, a step up, a swim or a small drop, with nothing to dig, place or
+/// open (the player can turn back from it if the finished path goes another way).
+fn plain_move(a: &crate::Step, b: &crate::Step) -> bool {
+    b.dig.is_empty()
+        && b.place.is_none()
+        && match b.kind {
+            MoveKind::Walk | MoveKind::Diagonal | MoveKind::Ascend | MoveKind::Swim => true,
+            MoveKind::Descend => a.feet_y - b.feet_y <= OFFER_DROP + 1e-9,
+            _ => false,
+        }
+}
+
+/// Whether the move out of step `k` of `path` (if any) is a [`plain_move`].
+fn plain_from(path: &Path, k: usize) -> bool {
+    match (path.steps.get(k), path.steps.get(k + 1)) {
+        (Some(a), Some(b)) => plain_move(a, b),
+        _ => true,
+    }
+}
+
+/// The same node of the planner's graph.
+fn same_node(a: &crate::Step, b: &crate::Step) -> bool {
+    a.pos == b.pos && a.node == b.node && (a.feet_y - b.feet_y).abs() < 1e-6
+}
+
+/// The way from step `reached` of `leg` onto `path`: the leg's steps up to the first one (from
+/// `reached` on) that `path` passes, then `path` on from there. `None` when `path` passes none
+/// of them (it goes another way). The first step becomes the start.
+fn splice(leg: &Path, reached: usize, path: &Path) -> Option<Path> {
+    let (k, j) = leg
+        .steps
+        .iter()
+        .enumerate()
+        .skip(reached)
+        .find_map(|(k, s)| {
+            path.steps
+                .iter()
+                .rposition(|p| same_node(p, s))
+                .map(|j| (k, j))
+        })?;
+    let mut steps = leg.steps[reached..=k].to_vec();
+    steps.extend_from_slice(&path.steps[j + 1..]);
+    let s0 = &mut steps[0];
+    s0.kind = MoveKind::Start;
+    s0.dig.clear();
+    s0.place = None;
+    Some(Path {
+        steps,
+        cost: path.cost,
+        partial: path.partial,
+        expanded: path.expanded,
+        version: path.version,
+    })
+}
+
 impl Follower {
     /// A follower without a goal.
     #[must_use]
@@ -740,6 +878,15 @@ impl Follower {
             last_push: None,
             fails: HashMap::new(),
             spent: None,
+            provisional: false,
+            expected: Vec::new(),
+            expected_closest: Vec::new(),
+            trial: None,
+            trial_bans: HashSet::new(),
+            pending: None,
+            standing: false,
+            ctrl_cost: Duration::ZERO,
+            anchor: None,
         }
     }
 
@@ -747,7 +894,7 @@ impl Follower {
     pub fn goto(&mut self, goal: Goal) {
         self.goal = Some(goal);
         self.ctrl = None;
-        self.planning = None;
+        self.drop_plan();
         self.status = FollowStatus::Moving;
         self.replans = 0;
         self.banned.clear();
@@ -766,6 +913,28 @@ impl Follower {
         self.fails.clear();
     }
 
+    /// Sets a new goal like [`Follower::goto`], but a player walking a path keeps walking while
+    /// the new goal is planned: the current move is finished and the new path, planned from
+    /// its end, joins the walk there (with [`FollowConfig::with_walk_while_planning`] on; off,
+    /// the same as [`Follower::goto`]). For a goal that moves (an entity followed), retargeting
+    /// on every few blocks it moves no longer stops the player each time.
+    pub fn retarget(&mut self, goal: Goal) {
+        let keep = self.walking_allowed()
+            && matches!(self.status, FollowStatus::Moving)
+            && self.ctrl.as_ref().is_some_and(|c| {
+                c.progress() == Progress::Moving && plain_from(c.path(), c.reached())
+            });
+        let ctrl = if keep { self.ctrl.take() } else { None };
+        self.goto(goal);
+        if let Some(c) = ctrl {
+            let k = (c.reached() + 1).min(c.path().steps.len() - 1);
+            self.ctrl = Some(c);
+            self.cut_leg(k);
+            // Planned from the end of the move under way on the next tick.
+            self.anchor = Some(k);
+        }
+    }
+
     /// Plans, replans, nodes expanded, planning ticks and path steps for the current (or
     /// last) goal, reset by [`Follower::goto`]. The failure reason is in
     /// [`Follower::status`].
@@ -782,7 +951,7 @@ impl Follower {
     pub fn stop(&mut self, ctx: &mut TickContext<'_>) {
         self.goal = None;
         self.ctrl = None;
-        self.planning = None;
+        self.drop_plan();
         self.status = FollowStatus::Idle;
         self.release(ctx);
     }
@@ -831,8 +1000,9 @@ impl Follower {
         self.plans
     }
 
-    /// A plan is in progress: the player stands still (keys released, no turning) and the
-    /// client keeps sending its normal movement packet every tick.
+    /// A plan is in progress. The player stands still (keys released, no turning; the client
+    /// keeps sending its normal movement packet every tick) unless it walks a checked part of
+    /// the way meanwhile ([`FollowConfig::with_walk_while_planning`], on by default).
     #[must_use]
     pub fn is_planning(&self) -> bool {
         self.planning.is_some()
@@ -861,19 +1031,65 @@ impl Follower {
 
     fn fail<I: Io + ?Sized>(&mut self, ctx: &mut I, e: FollowError) -> FollowStatus {
         self.ctrl = None;
-        self.planning = None;
+        self.drop_plan();
         self.status = FollowStatus::Failed(e);
         self.release(ctx);
         self.status
     }
 
-    /// Starts a plan from the player's feet block.
-    fn start_plan<I: Io + ?Sized>(&mut self, ctx: &I, version: Version) {
+    /// Forgets the ways the running search expected (a new search starts).
+    fn forget_expected(&mut self) {
+        self.expected.clear();
+        self.expected_closest.clear();
+    }
+
+    /// Drops the plan in progress and everything walked or checked for it.
+    fn drop_plan(&mut self) {
+        self.planning = None;
+        self.trial = None;
+        self.trial_bans.clear();
+        self.pending = None;
+        self.forget_expected();
+        self.anchor = None;
+    }
+
+    /// Whether the player may walk while a plan is in progress.
+    fn walking_allowed(&self) -> bool {
+        self.cfg.walk_while_planning && self.cfg.verify
+    }
+
+    /// Ends the leg being walked at its step `k` (a plan goes on from there).
+    fn cut_leg(&mut self, k: usize) {
+        if let Some(c) = &mut self.ctrl {
+            c.end_at(k);
+            self.watch.truncate(c.path().steps.len() * WATCH_CELLS);
+            self.provisional = true;
+        }
+    }
+
+    /// Starts a plan from feet block `start` (the player's, or the end of the leg it walks).
+    fn start_plan<I: Io + ?Sized>(&mut self, ctx: &I, version: Version, start: [i32; 3]) {
         let goal = self.goal.clone().expect("planning without a goal");
-        let start = Pathfinder::start_block_in(version, &world_of(ctx), ctx.observation().pos);
         self.plans += 1;
         self.stats.plans += 1;
+        self.goal_loaded = Some(goal_loaded(&goal, ctx.world()));
+        self.start_search(ctx, version, start, goal, None);
+    }
+
+    /// Starts a search from `start` to `goal` (a join search with `join`).
+    fn start_search<I: Io + ?Sized>(
+        &mut self,
+        ctx: &I,
+        version: Version,
+        start: [i32; 3],
+        goal: Goal,
+        join: Option<Box<(Path, bool)>>,
+    ) {
         self.plan_ticks = 0;
+        self.trial = None;
+        self.trial_bans.clear();
+        self.pending = None;
+        self.forget_expected();
         self.planning = Some(Planning::Search {
             search: Box::new(with_player(
                 ctx,
@@ -882,23 +1098,265 @@ impl Follower {
             bans: HashSet::new(),
             attempt: 0,
             last: None,
+            join,
         });
     }
 
-    /// This tick's share of the plan in progress: the controller once the path is ready.
-    fn work<I: Io + ?Sized>(&mut self, ctx: &I) -> Result<Option<Controller>, PlanError> {
+    /// The finished `path` (its search exhausted or not) goes another way than the leg being
+    /// walked: the leg ends after the move under way, and a small search looks for the way
+    /// from there onto the path (the player walks on meanwhile). A path too long for that is
+    /// planned anew from there.
+    fn join<I: Io + ?Sized>(&mut self, ctx: &I, path: Path, exhausted: bool) {
+        self.drop_plan();
+        let Some(c) = &self.ctrl else {
+            return;
+        };
+        let k = (c.reached() + 1).min(c.path().steps.len() - 1);
+        let version = c.path().version;
+        self.cut_leg(k);
+        let start = self.ctrl.as_ref().expect("checked above").path().steps[k].pos;
+        log::debug!("pathfinder: the plan went another way than the walk, joining it");
+        self.stats.joins += 1;
+        let goal = Goal::AnyOf(
+            path.steps
+                .iter()
+                .skip(1)
+                .take(JOIN_NODES)
+                .map(|s| Goal::Block(s.pos))
+                .collect(),
+        );
+        self.start_search(ctx, version, start, goal, Some(Box::new((path, exhausted))));
+    }
+
+    /// While the search runs: offers the next part of the way it expects for the player to
+    /// walk (checked in the simulation first, see [`Follower::trial`]): the moves its last two
+    /// slices agree on (within a block), plain ones only ([`plain_move`]), joined onto the leg
+    /// being walked when that is near its end (or from where the player stands). A finished
+    /// path that goes another way is joined by a small search ([`Follower::join`]).
+    fn propose<I: Io + ?Sized>(&mut self, ctx: &I, search: &Search) {
+        // The moves both slices expect, within a block of each other (on open ground many
+        // ways of the same cost differ only in the order of their straight and diagonal
+        // moves): of the way to the node the search expands next, else of the way to the node
+        // closest to the goal (steadier while the search floods a large area).
+        let agreed = |exp: &Path, prev: &[[i32; 3]]| {
+            let mut n = 1;
+            while n < exp.steps.len()
+                && prev.get(n).is_some_and(|q| {
+                    let p = exp.steps[n].pos;
+                    (p[0] - q[0]).abs() <= 1 && (p[1] - q[1]).abs() <= 1 && (p[2] - q[2]).abs() <= 1
+                })
+            {
+                n += 1;
+            }
+            n
+        };
+        let (Some(next), Some(closest)) = (search.provisional(false), search.provisional(true))
+        else {
+            return;
+        };
+        let (n_next, n_closest) = (
+            agreed(&next, &self.expected),
+            agreed(&closest, &self.expected_closest),
+        );
+        self.expected = next.steps.iter().map(|s| s.pos).collect();
+        self.expected_closest = closest.steps.iter().map(|s| s.pos).collect();
+        if n_next > MIN_OFFER || n_closest <= n_next {
+            self.offer(ctx, next, n_next);
+        } else {
+            self.offer(ctx, closest, n_closest);
+        }
+    }
+
+    /// While the plan's path is being checked: offers the part of it the check has passed
+    /// (see [`Follower::propose`]).
+    fn propose_checked<I: Io + ?Sized>(&mut self, ctx: &I, sim: &Simulation) {
+        let n = sim.report().reached + 1;
+        self.offer(ctx, sim.path().clone(), n);
+    }
+
+    /// Offers the first `n` steps of `exp` (a path from the plan's start), as far as their
+    /// moves are plain ([`plain_move`]) and not failed in a trial, joined onto the leg being
+    /// walked when that is near its end (or from where the player stands): checked in the
+    /// simulation first ([`Follower::trial`]).
+    fn offer<I: Io + ?Sized>(&mut self, ctx: &I, exp: Path, n: usize) {
+        if self.trial.is_some() || self.pending.is_some() || !self.held {
+            return;
+        }
+        let (leg_left, leg) = match &self.ctrl {
+            None => (0, None),
+            Some(c) => {
+                if !matches!(c.progress(), Progress::Moving | Progress::Arrived) {
+                    return;
+                }
+                let left = c.path().steps.len() - 1 - c.reached();
+                if left > EXTEND_AT {
+                    return;
+                }
+                (left, Some((c.path(), c.reached())))
+            }
+        };
+        // Plain moves only, not failed in a trial.
+        let n = n.min(exp.steps.len());
+        let mut k = 1;
+        while k < n
+            && plain_move(&exp.steps[k - 1], &exp.steps[k])
+            && !self
+                .trial_bans
+                .contains(&(exp.steps[k - 1].pos, exp.steps[k].pos))
+        {
+            k += 1;
+        }
+        let mut offer = exp;
+        offer.steps.truncate(k);
+        let leg_path = match leg {
+            Some((p, r)) => match splice(p, r, &offer) {
+                Some(t) => t,
+                None => return,
+            },
+            None => {
+                let here = Pathfinder::start_block_in(
+                    offer.version,
+                    &world_of(ctx),
+                    ctx.observation().pos,
+                );
+                if offer.steps[0].pos != here {
+                    return;
+                }
+                offer
+            }
+        };
+        let moves = leg_path.steps.len() - 1;
+        if moves < leg_left + MIN_OFFER {
+            return;
+        }
+        let mut leg_path = leg_path;
+        leg_path.steps.truncate(leg_left + MAX_OFFER + 1);
+        self.trial = Some(Box::new(new_sim(ctx, &leg_path, &self.cfg.controller)));
+    }
+
+    /// Runs the check of an offered leg ([`Follower::propose`]) for at most `time`: a leg the
+    /// simulated player walks to its end is walked (on a tick the player stands, swims or
+    /// climbs); a failed move is not offered again for this search.
+    fn trial_step<I: Io + ?Sized>(&mut self, ctx: &I, time: Option<Duration>) {
+        let Some(sim) = &mut self.trial else {
+            return;
+        };
+        let Some((outcome, reached)) = sim
+            .step(&world_of(ctx), self.cfg.verify_ticks, time)
+            .map(|r| (r.outcome, r.reached))
+        else {
+            return;
+        };
+        let sim = self.trial.take().expect("checked above");
+        let path = sim.path();
+        if outcome == SimOutcome::Arrived {
+            self.pending = Some((path.clone(), false));
+        } else {
+            let k = (reached + 1).min(path.steps.len() - 1);
+            if k > 0 {
+                log::debug!(
+                    "pathfinder: walk while planning: {outcome:?} on move {:?}",
+                    (path.steps[k - 1].pos, path.steps[k].pos)
+                );
+                self.trial_bans
+                    .insert((path.steps[k - 1].pos, path.steps[k].pos));
+            }
+        }
+    }
+
+    /// Plans the next leg of a partial path (the goal beyond the loaded terrain, or the node
+    /// budget) from its end while the player walks its last moves, so it walks on without
+    /// stopping there. Counted like a plan at the leg's end: against the replan budget unless
+    /// the end is closer to the goal than any partial path's before.
+    fn preplan<I: Io + ?Sized>(&mut self, ctx: &I) -> Result<(), FollowError> {
+        let Some(c) = &self.ctrl else {
+            return Ok(());
+        };
+        let path = c.path();
+        let left = path.steps.len() - 1 - c.reached();
+        if !self.walking_allowed()
+            || self.provisional
+            || self.unreachable
+            || !path.partial
+            || left > PREPLAN_AT
+            || c.progress() != Progress::Moving
+            || !self.held
+            // A leg that digs, places or opens on its way ends with the checks of its end.
+            || self.worked
+            || path.steps[c.reached()..].iter().any(|s| {
+                !s.dig.is_empty()
+                    || s.place.is_some()
+                    || matches!(
+                        s.kind,
+                        MoveKind::Door { .. } | MoveKind::DigDown | MoveKind::Pillar
+                    )
+            })
+        {
+            return Ok(());
+        }
+        let end = path.steps.last().expect("non-empty path").pos;
+        let version = path.version;
+        let goal = self.goal.as_ref().expect("following without a goal");
+        let d = goal.distance(end);
+        if d < self.partial_best - 0.5 {
+            self.partial_best = d;
+        } else {
+            self.replans += 1;
+            if self.replans > self.cfg.max_replans {
+                return Err(FollowError::GaveUp);
+            }
+        }
+        self.start_plan(ctx, version, end);
+        Ok(())
+    }
+
+    /// Follows `path` from now on (a checked leg or the plan's final path), from the step of
+    /// it the player has reached on the leg it walked.
+    fn adopt<I: Io + ?Sized>(&mut self, ctx: &I, mut path: Path, last: bool) -> Result<(), Path> {
+        if let Some(c) = &self.ctrl {
+            let here = &c.path().steps[c.reached()];
+            let Some(i) = path.steps.iter().position(|s| same_node(s, here)) else {
+                // The player went on past the way the path joins: no longer fits.
+                return Err(path);
+            };
+            if i > 0 {
+                path.steps.drain(..i);
+                let s0 = &mut path.steps[0];
+                s0.kind = MoveKind::Start;
+                s0.dig.clear();
+                s0.place = None;
+            }
+        }
+        let c = Controller::new(path, self.cfg.controller.clone());
+        self.watch = snapshot(&c, &world_of(ctx));
+        self.recheck = self.plan_ticks > 1;
+        self.ctrl = Some(c);
+        self.provisional = !last;
+        if last {
+            self.confirm_wait = 0;
+            self.leg_hurt = false;
+            self.forget_expected();
+            self.trial = None;
+            self.trial_bans.clear();
+        }
+        Ok(())
+    }
+
+    /// This tick's share of the plan in progress (for at most `time`): the path once it is
+    /// ready.
+    fn work<I: Io + ?Sized>(&mut self, ctx: &I, time: Option<Duration>) -> Result<Work, PlanError> {
         self.plan_ticks += 1;
         self.stats.planning_ticks += 1;
         let t0 = Instant::now();
         let left = |budget: Option<Duration>| budget.map(|b| b.saturating_sub(t0.elapsed()));
         loop {
-            if let Some(max) = self.cfg.budget.time
+            if let Some(max) = time
                 && t0.elapsed() >= max
             {
-                return Ok(None);
+                return Ok(Work::Busy);
             }
             let Some(phase) = self.planning.take() else {
-                return Ok(None);
+                return Ok(Work::Busy);
             };
             match phase {
                 Planning::Search {
@@ -906,13 +1364,15 @@ impl Follower {
                     bans,
                     attempt,
                     last,
+                    join,
                 } => {
                     let budget = Budget {
                         nodes: self.cfg.budget.nodes,
-                        time: left(self.cfg.budget.time),
+                        time: left(time),
                     };
                     let result = search.step(&world_of(ctx), budget);
                     let exhausted = search.exhausted();
+                    let from = search.from();
                     if result.is_some() {
                         self.stats.expanded += search.expanded() as u64;
                         // Freed on a later tick (a large search takes milliseconds to free).
@@ -920,34 +1380,112 @@ impl Follower {
                             self.spent = Some(search);
                         }
                     } else {
+                        if self.walking_allowed() {
+                            self.propose(ctx, &search);
+                        }
                         self.planning = Some(Planning::Search {
                             search,
                             bans,
                             attempt,
                             last,
+                            join,
                         });
-                        return Ok(None);
+                        return Ok(Work::Busy);
+                    }
+                    if let Some(j) = join {
+                        // The way from the leg's end onto the finished path, then that path.
+                        let (target, exhausted) = *j;
+                        let joined = match result {
+                            Some(Ok(c)) if !c.partial => {
+                                let end = c.steps.last().expect("non-empty path");
+                                target
+                                    .steps
+                                    .iter()
+                                    .rposition(|s| same_node(s, end))
+                                    .map(|i| {
+                                        let mut q = c.clone();
+                                        q.steps.extend_from_slice(&target.steps[i + 1..]);
+                                        q.cost += target.cost;
+                                        q.partial = target.partial;
+                                        q
+                                    })
+                            }
+                            _ => None,
+                        };
+                        match joined {
+                            Some(path) => {
+                                self.planning = Some(Planning::Found {
+                                    path,
+                                    bans: HashSet::new(),
+                                    attempt: 0,
+                                    exhausted,
+                                });
+                            }
+                            None => {
+                                // No way onto it nearby: plan anew from the leg's end.
+                                self.start_plan(ctx, target.version, from);
+                            }
+                        }
+                        continue;
                     }
                     match result {
-                        None => return Ok(None),
+                        None => return Ok(Work::Busy),
                         Some(Err(e)) => match last {
                             // A repair failed: follow the previous path after all.
-                            Some((p, ex)) => return Ok(Some(self.ready(p, ex))),
+                            Some((p, ex)) => return Ok(Work::Ready(self.ready(p, ex))),
                             None => return Err(e),
                         },
                         Some(Ok(path)) => {
-                            if !self.cfg.verify {
-                                return Ok(Some(self.ready(path, exhausted)));
+                            if self.capped_without_progress(&path) {
+                                log::debug!(
+                                    "pathfinder: the node budget ran out again with nothing \
+                                     closer, giving up"
+                                );
+                                return Err(PlanError::NoPath);
                             }
-                            let sim = new_sim(ctx, &path, &self.cfg.controller);
-                            self.planning = Some(Planning::Verify {
-                                sim: Box::new(sim),
+                            self.planning = Some(Planning::Found {
+                                path,
                                 bans,
                                 attempt,
                                 exhausted,
                             });
                         }
                     }
+                }
+                Planning::Found {
+                    path,
+                    bans,
+                    attempt,
+                    exhausted,
+                } => {
+                    // Joined onto the leg being walked (from a place the player holds, so the
+                    // check starts where the follower will).
+                    let path = match &self.ctrl {
+                        None => path,
+                        Some(_) if !self.held => {
+                            self.planning = Some(Planning::Found {
+                                path,
+                                bans,
+                                attempt,
+                                exhausted,
+                            });
+                            return Ok(Work::Busy);
+                        }
+                        Some(c) => match splice(c.path(), c.reached(), &path) {
+                            Some(p) => p,
+                            None => return Ok(Work::Diverged(path, exhausted)),
+                        },
+                    };
+                    if !self.cfg.verify {
+                        return Ok(Work::Ready(self.ready(path, exhausted)));
+                    }
+                    let sim = new_sim(ctx, &path, &self.cfg.controller);
+                    self.planning = Some(Planning::Verify {
+                        sim: Box::new(sim),
+                        bans,
+                        attempt,
+                        exhausted,
+                    });
                 }
                 Planning::Verify {
                     mut sim,
@@ -956,25 +1494,24 @@ impl Follower {
                     exhausted,
                 } => {
                     let Some((outcome, reached)) = sim
-                        .step(
-                            &world_of(ctx),
-                            self.cfg.verify_ticks,
-                            left(self.cfg.budget.time),
-                        )
+                        .step(&world_of(ctx), self.cfg.verify_ticks, left(time))
                         .map(|r| (r.outcome, r.reached))
                     else {
+                        if self.walking_allowed() {
+                            self.propose_checked(ctx, &sim);
+                        }
                         self.planning = Some(Planning::Verify {
                             sim,
                             bans,
                             attempt,
                             exhausted,
                         });
-                        return Ok(None);
+                        return Ok(Work::Busy);
                     };
                     let path = sim.path();
                     if outcome == SimOutcome::Arrived {
                         let path = path.clone();
-                        return Ok(Some(self.ready(path, exhausted)));
+                        return Ok(Work::Ready(self.ready(path, exhausted)));
                     }
                     // Plan around the move the simulation failed.
                     let k = (reached + 1).min(path.steps.len() - 1);
@@ -982,7 +1519,7 @@ impl Follower {
                     log::debug!("pathfinder: simulation {outcome:?} on move {m:?}");
                     if k == 0 || attempt + 1 >= VERIFY_ATTEMPTS || !bans.insert(m) {
                         let path = path.clone();
-                        return Ok(Some(self.ready(path, exhausted)));
+                        return Ok(Work::Ready(self.ready(path, exhausted)));
                     }
                     let goal = self.goal.clone().expect("planning without a goal");
                     let mut all = self.banned.clone();
@@ -991,11 +1528,13 @@ impl Follower {
                         ctx,
                         self.pf.search(path.version, path.steps[0].pos, goal, all),
                     );
+                    self.forget_expected();
                     self.planning = Some(Planning::Search {
                         search: Box::new(search),
                         bans,
                         attempt: attempt + 1,
                         last: Some((path.clone(), exhausted)),
+                        join: None,
                     });
                 }
             }
@@ -1009,14 +1548,14 @@ impl Follower {
     /// changed, or all of them once after a plan that took more than one tick (a block that
     /// changed after the search read it is in the snapshot already). Moves the follower
     /// changes blocks for itself (digs, places, doors) are left to the controller.
-    fn path_broken<I: Io + ?Sized>(&mut self, ctx: &I) -> bool {
-        let Some(ctrl) = &self.ctrl else {
-            return false;
-        };
+    /// Returns the step the first move no longer made starts from (the player may walk on up
+    /// to it), `None` while the way ahead holds.
+    fn path_broken<I: Io + ?Sized>(&mut self, ctx: &I) -> Option<usize> {
+        let ctrl = self.ctrl.as_ref()?;
         let steps = &ctrl.path().steps;
         if self.world_replans >= MAX_WORLD_REPLANS || self.watch.len() != steps.len() * WATCH_CELLS
         {
-            return false;
+            return None;
         }
         let version = ctrl.path().version;
         let t = table(version);
@@ -1045,7 +1584,7 @@ impl Follower {
             }
         }
         if n == 0 {
-            return false;
+            return None;
         }
         #[allow(unused_mut)]
         let mut cfg = self.pf.config().clone();
@@ -1077,11 +1616,20 @@ impl Follower {
                 || a.place.is_some()
                 || move_holds(&cfg, version, &world, a, s)
         };
-        let broken = changed[..n].iter().any(|&k| !holds(k) || !holds(k + 1));
-        if broken {
+        // The step the first broken move starts from: the walk is good up to there.
+        let anchor = changed[..n].iter().find_map(|&k| {
+            if !holds(k) {
+                Some(k - 1)
+            } else if !holds(k + 1) {
+                Some(k)
+            } else {
+                None
+            }
+        });
+        if anchor.is_some() {
             log::debug!("pathfinder: a block on the path ahead changed, replanning");
         }
-        broken
+        anchor
     }
 
     /// Whether `path` comes from a search the node budget stopped ([`crate::Config::max_nodes`],
@@ -1176,7 +1724,7 @@ impl Follower {
         }
     }
 
-    fn ready(&mut self, path: Path, exhausted: bool) -> Controller {
+    fn ready(&mut self, path: Path, exhausted: bool) -> Path {
         // An exhausted search knows every block reachable through the loaded terrain: if the
         // goal lies in loaded terrain too, its partial path is as close as one gets.
         self.unreachable = path.partial && exhausted && self.goal_loaded.unwrap_or(false);
@@ -1197,7 +1745,7 @@ impl Follower {
             self.plan_ticks
         );
         self.planning = None;
-        Controller::new(path, self.cfg.controller.clone())
+        path
     }
 
     /// One tick: plans when needed, then aims and sets the keys (and digs / places). Returns
@@ -1215,10 +1763,12 @@ impl Follower {
         if ctx.pushed() || ctx.hurt() {
             self.last_push = Some(self.ticks);
         }
+        let tick0 = Instant::now();
+        self.standing = false;
         if ctx.moved_by_server() {
             let counted = !ctx.respawned() && self.count_setback(ctx.observation().pos);
             self.ctrl = None;
-            self.planning = None;
+            self.drop_plan();
             self.top = f64::NEG_INFINITY;
             if counted {
                 self.replans += 1;
@@ -1236,8 +1786,17 @@ impl Follower {
         let fall = self.track_fall(ctx, &obs);
         let under_way = self.ctrl.is_some();
         let fall = if under_way { fall } else { 0.0 };
-        if self.ctrl.is_none() {
-            if self.planning.is_none() {
+        if self.planning.is_none() {
+            if let Some(c) = &self.ctrl {
+                let version = c.path().version;
+                if let Some(k) = self.anchor.take() {
+                    // Plan on from the end of the leg (a retarget).
+                    let start = c.path().steps[k.min(c.path().steps.len() - 1)].pos;
+                    self.start_plan(ctx, version, start);
+                } else if let Err(e) = self.preplan(ctx) {
+                    return self.fail(ctx, e);
+                }
+            } else {
                 let Some(version) = ctx.version() else {
                     return self.fail(ctx, FollowError::UnsupportedVersion);
                 };
@@ -1250,31 +1809,51 @@ impl Follower {
                     return self.status;
                 }
                 self.air_wait = 0;
-                self.goal_loaded = self.goal.as_ref().map(|g| goal_loaded(g, ctx.world()));
-                self.start_plan(ctx, version);
+                let start = Pathfinder::start_block_in(version, &world_of(ctx), obs.pos);
+                self.start_plan(ctx, version, start);
             }
-            match self.work(ctx) {
-                Ok(Some(c)) => {
-                    if self.capped_without_progress(c.path()) {
-                        log::debug!(
-                            "pathfinder: the node budget ran out again with nothing closer, \
-                             giving up"
-                        );
-                        return self.fail(ctx, FollowError::Plan(PlanError::NoPath));
+        }
+        if self.planning.is_some() || self.trial.is_some() {
+            // The controller's share of the tick stays off the planning budget.
+            let budget = self
+                .cfg
+                .budget
+                .time
+                .map(|b| b.saturating_sub(self.ctrl_cost));
+            let left = || budget.map(|b| b.saturating_sub(tick0.elapsed()));
+            self.trial_step(ctx, left());
+            if self.planning.is_some() {
+                match self.work(ctx, left()) {
+                    Ok(Work::Busy) => {}
+                    Ok(Work::Ready(p)) => {
+                        self.trial = None;
+                        self.pending = Some((p, true));
                     }
-                    self.watch = snapshot(&c, &world_of(ctx));
-                    self.recheck = self.plan_ticks > 1;
-                    self.confirm_wait = 0;
-                    self.leg_hurt = false;
-                    self.ctrl = Some(c);
+                    Ok(Work::Diverged(p, exhausted)) => self.join(ctx, p, exhausted),
+                    Err(e) => return self.fail(ctx, FollowError::Plan(e)),
                 }
-                Ok(None) => {
-                    // Still planning: stand still; the movement packet goes out as usual.
-                    self.release(ctx);
-                    return self.status;
-                }
-                Err(e) => return self.fail(ctx, FollowError::Plan(e)),
             }
+            // A leg offered this tick.
+            self.trial_step(ctx, left());
+        }
+        // A checked path replaces the leg being walked where the player holds its place.
+        if let Some((p, last)) = self.pending.take() {
+            if self.ctrl.is_some() && !self.held {
+                self.pending = Some((p, last));
+            } else if let Err(p) = self.adopt(ctx, p, last)
+                && last
+            {
+                // The player walked on past where the path joins its leg: join it again.
+                let exhausted = self.unreachable;
+                self.join(ctx, p, exhausted);
+            }
+        }
+        if self.ctrl.is_none() {
+            // Still planning: stand still; the movement packet goes out as usual.
+            self.standing = true;
+            self.stats.standing_ticks += 1;
+            self.release(ctx);
+            return self.status;
         }
         self.leg_hurt |= ctx.hurt();
         if fall > self.pf.config().max_fall + FALL_MARGIN || self.in_hazard(ctx, &obs) {
@@ -1286,6 +1865,7 @@ impl Follower {
             }
             self.stats.hazards += 1;
             self.ctrl = None;
+            self.drop_plan();
             self.replans += 1;
             self.release(ctx);
             if self.replans > self.cfg.max_replans {
@@ -1295,13 +1875,30 @@ impl Follower {
         }
         // Watched on the ground and while swimming or climbing (a replan there starts from a
         // place the player holds); not in mid-air, and from the tick after the snapshot.
-        if under_way && self.held && self.path_broken(ctx) {
-            // A block on the way ahead changed: plan again from here before running into it.
+        if under_way
+            && self.held
+            && let Some(k) = self.path_broken(ctx)
+        {
+            // A block on the way ahead changed: plan again before running into it, from the
+            // end of the move under way if the way still leads there, else from here.
             self.world_replans += 1;
-            self.ctrl = None;
-            self.release(ctx);
-            return self.status;
+            self.drop_plan();
+            let reached = self.ctrl.as_ref().map_or(0, Controller::reached);
+            if self.walking_allowed() && k > reached {
+                // The move under way is finished (not the whole way up to the change: the new
+                // path may turn off well before it).
+                let k = k.min(reached + 1);
+                self.cut_leg(k);
+                let c = self.ctrl.as_ref().expect("under way");
+                let (version, start) = (c.path().version, c.path().steps[k].pos);
+                self.start_plan(ctx, version, start);
+            } else {
+                self.ctrl = None;
+                self.release(ctx);
+                return self.status;
+            }
         }
+        let t_ctrl = Instant::now();
         let ctrl = self.ctrl.as_mut().expect("planned above");
         #[cfg(ghast_modern)]
         if let Some(p) = ctx.modern_player() {
@@ -1327,7 +1924,24 @@ impl Follower {
         } else {
             ctrl.keys(&obs, look, &world_of(ctx))
         };
+        self.ctrl_cost = t_ctrl.elapsed();
         match ctrl.progress() {
+            Progress::Arrived
+                if self.provisional
+                    || self.planning.is_some()
+                    || self.trial.is_some()
+                    || self.pending.is_some() =>
+            {
+                // The end of a leg walked while planning: wait there for the plan.
+                if self.planning.is_none() && self.trial.is_none() && self.pending.is_none() {
+                    // Nothing planned on from here (cannot happen): plan from here.
+                    self.ctrl = None;
+                }
+                self.standing = true;
+                self.stats.standing_ticks += 1;
+                self.release(ctx);
+                return self.status;
+            }
             Progress::Arrived => {
                 if self.worked {
                     // The end may stand on the client's prediction of its own digs / places:
@@ -1406,6 +2020,7 @@ impl Follower {
                     }
                 }
                 self.ctrl = None;
+                self.drop_plan();
                 if excused && self.stats.pushed_replans < MAX_PUSHED_REPLANS {
                     self.stats.pushed_replans += 1;
                 } else {
@@ -1422,6 +2037,7 @@ impl Follower {
         ctx.set_keys(cmd.keys);
         // Walking ticks have time to spare: free the last large search here, a part per tick.
         if under_way
+            && self.planning.is_none()
             && let Some(s) = &mut self.spent
             && s.free_part()
         {

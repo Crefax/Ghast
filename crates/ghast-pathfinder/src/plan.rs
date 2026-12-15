@@ -1177,6 +1177,24 @@ impl Search {
         self.result.clone()
     }
 
+    /// While the search runs: the way from the start to the node it would expand next (the
+    /// lowest estimate of a whole path so far), or with `closest` to the node closest to the
+    /// goal found so far (where a partial path would end); `None` before the first step or
+    /// once done. Its first steps are where the search currently expects the path to go; a
+    /// later step may still find another way (see the follower's walking while planning).
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn provisional(&self, closest: bool) -> Option<Path> {
+        if self.result.is_some() {
+            return None;
+        }
+        let st = self.state.as_ref()?;
+        let end = match st.open.peek() {
+            Some(o) if !closest && !st.recs[o.idx as usize].closed => o.idx,
+            _ => st.best,
+        };
+        Some(st.path_to(end, true, self.version))
+    }
+
     /// Frees a part of a finished search (the block cache, then a share of the nodes): `true`
     /// once nothing is left. Spreads freeing a large search over several calls (ticks).
     #[cfg_attr(not(feature = "client"), allow(dead_code))]
@@ -1254,6 +1272,11 @@ impl SearchState {
             },
             None => return Err(PlanError::NoPath),
         };
+        Ok(self.path_to(end, partial, version))
+    }
+
+    /// The path from the start to node `end`.
+    fn path_to(&self, end: u32, partial: bool, version: Version) -> Path {
         let mut steps = Vec::new();
         let mut i = end;
         while i != u32::MAX {
@@ -1273,13 +1296,13 @@ impl SearchState {
             i = r.parent;
         }
         steps.reverse();
-        Ok(Path {
+        Path {
             cost: self.recs[end as usize].g,
             steps,
             partial,
             expanded: self.expanded,
             version,
-        })
+        }
     }
 }
 
