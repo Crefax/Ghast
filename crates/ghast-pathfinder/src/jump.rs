@@ -508,8 +508,16 @@ pub(crate) fn usable(
     // The cells under the take-off level first: on most terrain the ground there is what
     // rules a jump out.
     (sprint || !spec.mode.sprint())
-        && cells.iter().enumerate().filter(|(_, c)| c.up < 0).all(&mut free)
-        && cells.iter().enumerate().filter(|(_, c)| c.up >= 0).all(&mut free)
+        && cells
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.up < 0)
+            .all(&mut free)
+        && cells
+            .iter()
+            .enumerate()
+            .filter(|(_, c)| c.up >= 0)
+            .all(&mut free)
 }
 
 /// A run of the policy that landed.
