@@ -86,6 +86,16 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-pathfinder: planning on 26.x no longer panics when its first block lookup falls in the
   section of blocks x, y and z from -16 to -1 (that section's key was the empty cache's
   sentinel).
+- ghast-pathfinder follower: `goto` or `retarget` during a gap jump, a drop deeper than a
+  block and a half, a jump up or any tick in the air no longer releases the keys mid-air (a
+  4-wide gap over lava ended in the lava): the move is finished and the new goal planned from
+  its landing. The same for a replan after a block changed ahead.
+- ghast-pathfinder follower: the plan check and the trial of a leg walked meanwhile keep to
+  the per-tick time budget on 1.16.5 and 26.x (worst ticks of 25-34 ms against 5 ms; a
+  simulated tick there can run the controller's look-ahead physics for milliseconds).
+- ghast-pathfinder: a diagonal move whose side column holds a pressure plate or a tripwire
+  costs like stepping on it (the box crosses the corner and sets it off), so the way round is
+  taken where there is one.
 
 ### Changed
 
