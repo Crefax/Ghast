@@ -609,9 +609,13 @@ enum Work {
 /// A search with the live player's movement limits: no sprinting when hungry, and on 26.x the
 /// live attributes and effects.
 fn with_player<I: Io + ?Sized>(ctx: &I, search: Search) -> Search {
-    // Sprinting needs food above 6.
-    let search = if ctx.observation().food <= 6 {
+    // Sprinting needs food above 6; a sprinting gap jump needs more (the controller's
+    // `SPRINT_JUMP_FOOD`): offering one the controller refuses costs a replan at its edge.
+    let food = ctx.observation().food;
+    let search = if food <= 6 {
         search.without_sprint()
+    } else if food <= crate::control::SPRINT_JUMP_FOOD {
+        search.without_sprint_jumps()
     } else {
         search
     };
@@ -6482,5 +6486,57 @@ mod tests_review {
                 |w, v| work_then_change::<P264, _>(w, v, u32::from(ids_26_4().stone)),
             );
         }
+    }
+}
+
+#[cfg(all(test, feature = "v1_8", feature = "v26_4"))]
+mod tests_sprint_jump_food {
+    //! The planner offers sprinting gap jumps only where the controller takes them: not at
+    //! food 7 (`control::SPRINT_JUMP_FOOD`), where the sprint may not last the run.
+
+    use super::tests::{SimIo, drive_io, flat};
+    use super::{FollowConfig, FollowStatus, Follower};
+    use crate::moves::MoveKind;
+    use crate::physics::{P18, P264, Physics};
+    use crate::plan::{Config, Pathfinder};
+    use crate::world::BlockSource;
+    use crate::{Goal, Version};
+
+    /// A 3-wide trench across the way (it needs a sprinting jump), with a way round at its
+    /// end. At food 7 the follower plans the way round at once (one plan, no replans); at
+    /// food 8 it jumps.
+    fn check<P: Physics, W: BlockSource>(w: &W, v: Version) {
+        for (food, jumps) in [(7, false), (8, true)] {
+            let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+            io.set_food(food);
+            let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+            let d = drive_io(&mut io, &mut f, Goal::Block([12, 64, 0]), 3000);
+            let s = f.stats();
+            assert_eq!(
+                d.status,
+                FollowStatus::Arrived,
+                "{v:?} food {food}: {d:?} {s:?}"
+            );
+            assert_eq!((s.plans, s.replans), (1, 0), "{v:?} food {food}: {s:?}");
+            let jumped = f.path().is_some_and(|p| {
+                p.steps
+                    .iter()
+                    .any(|s| matches!(s.kind, MoveKind::Parkour { gap: 3 }))
+            });
+            assert_eq!(jumped, jumps, "{v:?} food {food}: {:?}", f.path());
+        }
+    }
+
+    #[test]
+    fn food_7_plans_round_a_sprint_jump() {
+        let mut w = flat(2);
+        w.fill_raw([5, 63, -20], [7, 63, 20], 0);
+        check::<P18, _>(&w, Version::V1_8);
+        let stone = ghast_data::v26_4::BlockState::parse("stone").unwrap().id();
+        let mut m = ghast_physics::modern::memory_world_26_4();
+        m.load_chunks(-2, -2, 2, 2);
+        m.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+        m.fill_raw([5, 63, -20], [7, 63, 20], 0);
+        check::<P264, _>(&m, Version::V26_4);
     }
 }

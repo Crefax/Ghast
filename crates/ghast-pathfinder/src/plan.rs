@@ -81,6 +81,10 @@ pub struct Config {
     pub heuristic_weight: f64,
     /// What the player's body can do (26.1 attributes; vanilla by default).
     pub(crate) limits: Limits,
+    /// With [`Config::sprint`], also the gap jumps that need a sprint (off for a player whose
+    /// food is too low for the sprint to last a run and its jump; the follower's controller
+    /// refuses those, see `control::SPRINT_JUMP_FOOD`).
+    pub(crate) sprint_jumps: bool,
 }
 
 /// Plan-time movement limits of the player.
@@ -162,6 +166,7 @@ impl Default for Config {
             max_nodes: 250_000,
             heuristic_weight: 1.0,
             limits: Limits::default(),
+            sprint_jumps: true,
         }
     }
 }
@@ -942,6 +947,15 @@ impl Search {
     #[cfg_attr(not(feature = "client"), allow(dead_code))]
     pub(crate) fn without_sprint(mut self) -> Search {
         self.cfg.sprint = false;
+        self
+    }
+
+    /// Plans with sprinting walks but only the gap jumps a walk makes (a player whose food
+    /// is too low for a sprint to last a run and its jump). Call before the first
+    /// [`Search::step`].
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn without_sprint_jumps(mut self) -> Search {
+        self.cfg.sprint_jumps = false;
         self
     }
 
@@ -2231,8 +2245,9 @@ fn land_jump<S: BlockSource + ?Sized>(
     if t.kind != NodeKind::Ground || t.water || (t.floor - f64::from(ty)).abs() > 1e-6 {
         return;
     }
-    let Some(spec) = jump::select_modes(modes, p, frame, cfg.sprint, |q| g.class(q[0], q[1], q[2]))
-    else {
+    let Some(spec) = jump::select_modes(modes, p, frame, cfg.sprint && cfg.sprint_jumps, |q| {
+        g.class(q[0], q[1], q[2])
+    }) else {
         return;
     };
     if f64::from(spec.fall) > cfg.max_fall + 1e-6 {

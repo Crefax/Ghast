@@ -121,6 +121,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   beside the path as high as the step after the next one.
 - ghast-pathfinder controller: sprinting gap jumps need food 8 or more (at 7 the run's own
   exhaustion can stop the sprint half way), and a run whose food drops to 6 stops on the block.
+  The follower plans with the same rule: at food 7 it still sprints on the ground but plans
+  no gap jump that needs a sprint (it used to plan them and give up at the edge).
 
 ### Changed
 

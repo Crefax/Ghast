@@ -2706,7 +2706,7 @@ const SPRINT_TAP_TICKS: u32 = 7;
 /// server takes food away as the player runs and jumps (a point for every 4 of exhaustion; a
 /// run and its jump cost less than 2) and the client learns of it only when the level drops:
 /// at 7 the sprint can stop in the middle of a run that was checked sprinting.
-const SPRINT_JUMP_FOOD: i32 = 7;
+pub(crate) const SPRINT_JUMP_FOOD: i32 = 7;
 
 /// Turn left (degrees) above which lining up for a drop turns in place.
 const ALIGN_TURN_DEG: f32 = 10.0;
