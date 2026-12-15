@@ -281,7 +281,8 @@ pub(crate) struct Landed {
 /// block), toward (`dx`, `dz`) with the yaw fixed at `yaw`, onto the landing block whose feet
 /// block is `land` (floor at its bottom). `Some` only when the run lands on that block
 /// without a horizontal collision and comes to rest on it.
-#[cfg_attr(not(test), allow(dead_code))]
+// Only the table's measurement (tests with several versions) runs the plain policy.
+#[allow(dead_code)]
 pub(crate) fn attempt<P: Physics, S: BlockSource + ?Sized>(
     view: &SourceView<'_, P, S>,
     start: P::State,
