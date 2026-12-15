@@ -40,6 +40,10 @@ pub(crate) trait Io {
     fn hurt(&self) -> bool {
         false
     }
+    /// The server pushed the player since the last tick (knockback, an explosion).
+    fn pushed(&self) -> bool {
+        false
+    }
     /// Dead.
     fn is_dead(&self) -> bool;
     /// Aim target.
@@ -153,6 +157,10 @@ impl Io for TickContext<'_> {
 
     fn hurt(&self) -> bool {
         !self.events().hurt().is_empty()
+    }
+
+    fn pushed(&self) -> bool {
+        !self.events().knockback().is_empty()
     }
 
     fn is_dead(&self) -> bool {
@@ -379,6 +387,10 @@ pub struct FollowStats {
     /// replan. A leg in which the player was hurt (an attack, say) also ends with a fresh
     /// plan instead of [`FollowStatus::Arrived`] (not counted here).
     pub hazards: u32,
+    /// Replans after a stuck or off-path move within two seconds of a push or a hurt
+    /// (knockback, an explosion): the move is avoided only if it fails again, and the first
+    /// 16 such replans per goal do not count against [`FollowConfig::max_replans`].
+    pub pushed_replans: u32,
 }
 
 /// What the [`Follower`] is doing.
@@ -478,6 +490,12 @@ pub struct Follower {
     held: bool,
     /// Ticks a new plan has waited for the player to land.
     air_wait: u32,
+    /// [`Follower::step`] calls (wrapping).
+    ticks: u32,
+    /// [`Follower::ticks`] of the last push or hurt.
+    last_push: Option<u32>,
+    /// Stuck / off-path failures per move for the current goal.
+    fails: HashMap<([i32; 3], [i32; 3]), u32>,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -565,6 +583,11 @@ fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u16> {
 /// before a planned drop) before the safety guard ends the leg.
 const FALL_MARGIN: f64 = 0.5;
 
+/// Ticks after a push or a hurt within which a stuck or off-path move is not blamed on the
+/// move.
+const PUSH_GRACE: u32 = 40;
+/// Replans after pushes per goal that do not count against the replan budget.
+const MAX_PUSHED_REPLANS: u32 = 16;
 /// Most ticks a new plan waits for the player to land (a long fall, levitation, a boost).
 const MAX_AIR_WAIT: u32 = 100;
 
@@ -639,6 +662,9 @@ impl Follower {
             leg_hurt: false,
             held: true,
             air_wait: 0,
+            ticks: 0,
+            last_push: None,
+            fails: HashMap::new(),
         }
     }
 
@@ -661,6 +687,8 @@ impl Follower {
         self.top = f64::NEG_INFINITY;
         self.leg_hurt = false;
         self.air_wait = 0;
+        self.last_push = None;
+        self.fails.clear();
     }
 
     /// Plans, replans, nodes expanded, planning ticks and path steps for the current (or
@@ -1068,6 +1096,10 @@ impl Follower {
         if self.goal.is_none() || !matches!(self.status, FollowStatus::Moving) {
             return self.status;
         }
+        self.ticks = self.ticks.wrapping_add(1);
+        if ctx.pushed() || ctx.hurt() {
+            self.last_push = Some(self.ticks);
+        }
         if ctx.moved_by_server() {
             let counted = !ctx.respawned() && self.count_setback(ctx.observation().pos);
             self.ctrl = None;
@@ -1230,15 +1262,29 @@ impl Follower {
                 return self.status;
             }
             Progress::Stuck | Progress::OffPath => {
+                // Pushed or hurt shortly before (knockback, an explosion, water, a piston):
+                // the move may be fine; it is avoided only when it fails again.
+                let excused = self
+                    .last_push
+                    .is_some_and(|t| self.ticks.wrapping_sub(t) <= PUSH_GRACE);
                 if let Some(m) = ctrl.current_move() {
                     log::debug!(
-                        "pathfinder: {:?} on move {m:?}, replanning",
-                        ctrl.progress()
+                        "pathfinder: {:?} on move {m:?}{}, replanning",
+                        ctrl.progress(),
+                        if excused { " after a push" } else { "" }
                     );
-                    self.banned.insert(m);
+                    let n = self.fails.entry(m).or_insert(0);
+                    *n += 1;
+                    if !excused || *n >= 2 {
+                        self.banned.insert(m);
+                    }
                 }
                 self.ctrl = None;
-                self.replans += 1;
+                if excused && self.stats.pushed_replans < MAX_PUSHED_REPLANS {
+                    self.stats.pushed_replans += 1;
+                } else {
+                    self.replans += 1;
+                }
                 self.release(ctx);
                 if self.replans > self.cfg.max_replans {
                     return self.fail(ctx, FollowError::GaveUp);
@@ -1388,6 +1434,11 @@ pub(crate) mod tests {
         pub(crate) hurts: u32,
         /// [`SimIo::advance`] calls.
         pub(crate) ticks: u32,
+        /// Pushes (knockback): before the tick numbered `.0` (from 1) the velocity `.1` is
+        /// added.
+        pub(crate) push_at: Vec<(u32, [f64; 3])>,
+        /// Pushed in the last [`SimIo::advance`].
+        pushed: bool,
     }
 
     impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
@@ -1426,6 +1477,8 @@ pub(crate) mod tests {
                 hurt: false,
                 hurts: 0,
                 ticks: 0,
+                push_at: Vec::new(),
+                pushed: false,
             }
         }
 
@@ -1498,6 +1551,16 @@ pub(crate) mod tests {
             }
             let o = P::observe(&self.state);
             let look = self.turner.step(o.yaw, o.pitch, self.aim);
+            self.pushed = false;
+            if let Some(&(_, v)) = self.push_at.iter().find(|p| p.0 == self.ticks + 1) {
+                let mut o = P::observe(&self.state);
+                for (a, b) in o.vel.iter_mut().zip(v) {
+                    *a += b;
+                }
+                o.on_ground = o.on_ground && v[1] <= 0.0;
+                self.state = P::from_observation(&o, &crate::physics::Live::default());
+                self.pushed = true;
+            }
             let view = SourceView::<P, Overlay<'w, W>>::new(&self.world);
             let fall = P::fall_distance(&self.state);
             P::tick(&mut self.state, self.keys, look.0, look.1, &view);
@@ -1637,6 +1700,10 @@ pub(crate) mod tests {
 
         fn hurt(&self) -> bool {
             self.hurt
+        }
+
+        fn pushed(&self) -> bool {
+            self.pushed
         }
 
         fn is_dead(&self) -> bool {
@@ -3141,6 +3208,22 @@ mod tests_safety {
         assert_eq!(d.status, FollowStatus::Arrived, "{d:?}");
         assert_eq!(d.plans, 2, "{d:?}");
         assert_eq!(start, Some([5, 64, 3]));
+    }
+
+    /// A knockback throws the player back along its only way (a 1-wide corridor): the move it
+    /// was on is not blamed (no ban), so the goal stays reachable.
+    #[test]
+    fn knockback_does_not_ban_the_move() {
+        let mut w = flat(2);
+        w.fill_raw([-2, 64, -1], [12, 65, 1], STONE18);
+        w.fill_raw([-1, 64, 0], [12, 65, 0], 0);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        io.push_at = vec![(30, [-4.0, 0.4, 0.0])];
+        let mut f = follower();
+        let d = drive_io(&mut io, &mut f, Goal::Block([20, 64, 0]), 1000);
+        eprintln!("{d:?} {:?}", f.stats());
+        assert_eq!(f.stats().pushed_replans, 1, "{:?}", f.stats());
+        assert_eq!(d.status, FollowStatus::Arrived, "{d:?}");
     }
 
     /// Hurt on the way (an attack): the follower checks the end with a fresh plan instead of
