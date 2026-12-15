@@ -706,10 +706,31 @@ pub struct Search {
     outside: bool,
 }
 
+/// The chunk columns a [`Goal::Near`] sphere of `radius` round `pos` reaches into (just the
+/// centre's column for a radius over [`NEAR_COLUMNS_RADIUS`] blocks).
+pub(crate) fn near_columns(pos: [i32; 3], radius: f64) -> impl Iterator<Item = (i32, i32)> {
+    let r = if radius.is_finite() && radius <= NEAR_COLUMNS_RADIUS {
+        radius.max(0.0)
+    } else {
+        0.0
+    };
+    // Goal blocks are those whose centre lies within the radius of the centre block's centre.
+    let lo = |c: i32| ((f64::from(c) - r).ceil() as i32) >> 4;
+    let hi = |c: i32| ((f64::from(c) + r).floor() as i32) >> 4;
+    let (x0, x1, z0, z1) = (lo(pos[0]), hi(pos[0]), lo(pos[2]), hi(pos[2]));
+    (x0..=x1).flat_map(move |cx| (z0..=z1).map(move |cz| (cx, cz)))
+}
+
+/// Largest [`Goal::Near`] radius whose chunk columns are all looked at.
+const NEAR_COLUMNS_RADIUS: f64 = 64.0;
+
 /// Whether every place of `goal` lies in unloaded terrain (goals without a place: no).
 pub(crate) fn goal_outside<W: BlockSource + ?Sized>(goal: &Goal, world: &W) -> bool {
     match goal {
-        Goal::Block(p) | Goal::Near { pos: p, .. } => !world.is_column_loaded(p[0] >> 4, p[2] >> 4),
+        Goal::Block(p) => !world.is_column_loaded(p[0] >> 4, p[2] >> 4),
+        Goal::Near { pos, radius } => {
+            near_columns(*pos, *radius).all(|(cx, cz)| !world.is_column_loaded(cx, cz))
+        }
         Goal::Xz { x, z } => !world.is_column_loaded(x >> 4, z >> 4),
         Goal::Y(_) => false,
         Goal::AnyOf(gs) => !gs.is_empty() && gs.iter().all(|g| goal_outside(g, world)),
@@ -2264,5 +2285,17 @@ mod pack_tests {
         }
         // The old keys (0..256) are unchanged.
         assert_eq!(pack([1, 200, 2]), 1 << 34 | 2 << 8 | 200);
+    }
+
+    /// A `Near` goal reaches into every chunk column its sphere touches: it is outside the
+    /// loaded terrain only when none of them is loaded.
+    #[test]
+    fn near_goal_columns() {
+        let cols: Vec<_> = super::near_columns([20, 64, 15], 5.0).collect();
+        assert_eq!(cols, [(0, 0), (0, 1), (1, 0), (1, 1)]);
+        let cols: Vec<_> = super::near_columns([20, 64, 8], 2.0).collect();
+        assert_eq!(cols, [(1, 0)]);
+        // Huge radii look at the centre's column only.
+        assert_eq!(super::near_columns([0, 0, 0], 1e9).count(), 1);
     }
 }

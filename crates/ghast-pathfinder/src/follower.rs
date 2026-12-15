@@ -620,12 +620,18 @@ fn touches_hazard<W: BlockSource + ?Sized>(t: &Table, w: &W, pos: [f64; 3]) -> b
 /// Plans per goal and replan: the first one and two repairs after failed simulations.
 const VERIFY_ATTEMPTS: u32 = 3;
 
-/// Whether the goal's place lies in loaded terrain (goals without one: no).
+/// Whether the goal's place lies wholly in loaded terrain, so that a search that expanded all
+/// the reachable loaded terrain (or ran out of nodes without coming closer) without reaching
+/// it shows it unreachable. A height ([`Goal::Y`]) has no place: the searches never stop at the
+/// edge of the loaded terrain for it, so it counts as loaded.
 fn goal_loaded<W: BlockSource + ?Sized>(goal: &Goal, world: &W) -> bool {
     match goal {
-        Goal::Block(p) | Goal::Near { pos: p, .. } => world.is_column_loaded(p[0] >> 4, p[2] >> 4),
+        Goal::Block(p) => world.is_column_loaded(p[0] >> 4, p[2] >> 4),
+        Goal::Near { pos, radius } => {
+            crate::plan::near_columns(*pos, *radius).all(|(cx, cz)| world.is_column_loaded(cx, cz))
+        }
         Goal::Xz { x, z } => world.is_column_loaded(x >> 4, z >> 4),
-        Goal::Y(_) => false,
+        Goal::Y(_) => true,
         Goal::AnyOf(gs) => !gs.is_empty() && gs.iter().all(|g| goal_loaded(g, world)),
     }
 }
@@ -988,6 +994,25 @@ impl Follower {
         broken
     }
 
+    /// Whether `path` comes from a search the node budget stopped ([`crate::Config::max_nodes`],
+    /// goal in loaded terrain) that found no node closer to the goal than its start, while its
+    /// start is the closest place any partial path has reached: another search from anywhere
+    /// it could lead would only find this place again (an unreachable goal in terrain larger
+    /// than the budget).
+    fn capped_without_progress(&self, path: &Path) -> bool {
+        if !path.partial || self.unreachable || self.goal_loaded != Some(true) {
+            return false;
+        }
+        let Some(goal) = &self.goal else {
+            return false;
+        };
+        let (Some(first), Some(last)) = (path.steps.first(), path.steps.last()) else {
+            return false;
+        };
+        let start = goal.distance(first.pos);
+        start <= self.partial_best + 0.5 && goal.distance(last.pos) >= start - 0.5
+    }
+
     /// Updates [`Follower::top`] and returns the fall so far: on the tick the player lands (or
     /// reaches water or a ladder) the whole fall, then 0.
     fn track_fall<I: Io + ?Sized>(&mut self, ctx: &I, obs: &Observation) -> f64 {
@@ -1139,6 +1164,13 @@ impl Follower {
             }
             match self.work(ctx) {
                 Ok(Some(c)) => {
+                    if self.capped_without_progress(c.path()) {
+                        log::debug!(
+                            "pathfinder: the node budget ran out again with nothing closer, \
+                             giving up"
+                        );
+                        return self.fail(ctx, FollowError::Plan(PlanError::NoPath));
+                    }
                     self.watch = snapshot(&c, &world_of(ctx));
                     self.confirm_wait = 0;
                     self.leg_hurt = false;
@@ -3240,5 +3272,48 @@ mod tests_safety {
         let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
         let d = drive_io(&mut io, &mut f, Goal::Block([10, 64, 0]), 600);
         assert_eq!(d.status, FollowStatus::Arrived, "{d:?}");
+    }
+
+    /// A flat world of chunks -r..=r with a goal block sealed in stone at `g`.
+    fn sealed(r: i32, g: [i32; 3]) -> ghast_physics::v1_8::MemoryWorld {
+        let mut w = flat(r);
+        w.fill_raw([g[0] - 1, 64, g[2] - 1], [g[0] + 1, 66, g[2] + 1], STONE18);
+        w.fill_raw([g[0], 64, g[2]], [g[0], 65, g[2]], 0);
+        w
+    }
+
+    /// A sealed goal in a world larger than the node budget: every search ends at the budget,
+    /// not exhausted. After the first search reached the closest point, a second one from
+    /// there that finds nothing closer ends the goal (no walking back and forth between
+    /// searches until the replan budget runs out).
+    #[test]
+    fn capped_search_without_progress_ends() {
+        let w = sealed(6, [90, 64, 90]);
+        let f = Follower::new(
+            Pathfinder::new(Config::default().with_max_nodes(10_000)),
+            FollowConfig::default(),
+        );
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        let mut f = f;
+        let d = drive_io(&mut io, &mut f, Goal::Block([90, 64, 90]), 20_000);
+        eprintln!("{d:?} {:?}", f.stats());
+        assert_eq!(
+            d.status,
+            FollowStatus::Failed(FollowError::Plan(PlanError::NoPath)),
+            "{d:?}"
+        );
+        assert!(d.plans <= 2, "{d:?} {:?}", f.stats());
+    }
+
+    /// The measured case: a sealed goal on a 33 × 33 chunk flat world (more than the default
+    /// 250 000 nodes). Prints ticks, plans, nodes and the worst follower tick.
+    #[test]
+    #[ignore = "measurement, about a minute"]
+    fn unreachable_on_a_big_world() {
+        let w = sealed(16, [200, 64, 200]);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        let mut f = follower();
+        let d = drive_io(&mut io, &mut f, Goal::Block([200, 64, 200]), 20_000);
+        eprintln!("{d:?} {:?}", f.stats());
     }
 }
