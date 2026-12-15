@@ -811,20 +811,31 @@ fn same_node(a: &crate::Step, b: &crate::Step) -> bool {
     a.pos == b.pos && a.node == b.node && (a.feet_y - b.feet_y).abs() < 1e-6
 }
 
+/// Whether the player is under way from the step `c` reached to the next one.
+fn under_way(c: &Controller) -> bool {
+    c.progress() == Progress::Moving && c.reached() + 1 < c.path().steps.len()
+}
+
 /// The way from step `reached` of `leg` onto `path`: the leg's steps up to the first one (from
 /// `reached` on) that `path` passes, then `path` on from there. `None` when `path` passes none
-/// of them (it goes another way). The first step becomes the start.
-fn splice(leg: &Path, reached: usize, path: &Path) -> Option<Path> {
+/// of them (it goes another way). With `moving` (the player is under way to the next step)
+/// the way may leave the leg at the step reached only where `path` goes on to that next step
+/// too (a turn there would start behind the player). The first step becomes the start.
+fn splice(leg: &Path, reached: usize, path: &Path, moving: bool) -> Option<Path> {
     let (k, j) = leg
         .steps
         .iter()
         .enumerate()
         .skip(reached)
         .find_map(|(k, s)| {
-            path.steps
-                .iter()
-                .rposition(|p| same_node(p, s))
-                .map(|j| (k, j))
+            let j = path.steps.iter().rposition(|p| same_node(p, s))?;
+            let behind = moving
+                && k == reached
+                && !matches!(
+                    (path.steps.get(j + 1), leg.steps.get(k + 1)),
+                    (Some(a), Some(b)) if same_node(a, b)
+                );
+            (!behind).then_some((k, j))
         })?;
     let mut steps = leg.steps[reached..=k].to_vec();
     steps.extend_from_slice(&path.steps[j + 1..]);
@@ -1194,7 +1205,7 @@ impl Follower {
                 if left > EXTEND_AT {
                     return;
                 }
-                (left, Some((c.path(), c.reached())))
+                (left, Some(c))
             }
         };
         // Plain moves only, not failed in a trial.
@@ -1211,7 +1222,7 @@ impl Follower {
         let mut offer = exp;
         offer.steps.truncate(k);
         let leg_path = match leg {
-            Some((p, r)) => match splice(p, r, &offer) {
+            Some(c) => match splice(c.path(), c.reached(), &offer, under_way(c)) {
                 Some(t) => t,
                 None => return,
             },
@@ -1316,8 +1327,21 @@ impl Follower {
     /// it the player has reached on the leg it walked.
     fn adopt<I: Io + ?Sized>(&mut self, ctx: &I, mut path: Path, last: bool) -> Result<(), Path> {
         if let Some(c) = &self.ctrl {
-            let here = &c.path().steps[c.reached()];
-            let Some(i) = path.steps.iter().position(|s| same_node(s, here)) else {
+            let steps = &c.path().steps;
+            let here = &steps[c.reached()];
+            let i = path
+                .steps
+                .iter()
+                .position(|s| same_node(s, here))
+                .filter(|&i| {
+                    // Under way to the leg's next step: the path has to go there too.
+                    !under_way(c)
+                        || matches!(
+                            (path.steps.get(i + 1), steps.get(c.reached() + 1)),
+                            (Some(a), Some(b)) if same_node(a, b)
+                        )
+                });
+            let Some(i) = i else {
                 // The player went on past the way the path joins: no longer fits.
                 return Err(path);
             };
@@ -1473,7 +1497,7 @@ impl Follower {
                             });
                             return Ok(Work::Busy);
                         }
-                        Some(c) => match splice(c.path(), c.reached(), &path) {
+                        Some(c) => match splice(c.path(), c.reached(), &path, under_way(c)) {
                             Some(p) => p,
                             None => return Ok(Work::Diverged(path, exhausted)),
                         },
