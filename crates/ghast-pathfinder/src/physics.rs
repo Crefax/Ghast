@@ -64,6 +64,24 @@ impl Live {
     }
 }
 
+/// 1.8 – 1.16: a box rebuilt from the observed feet position (`pos ± width / 2`) can differ
+/// from the player's real box by a rounding error. A face the real box rests on a block's face
+/// with (block faces lie on 1/16 steps) then overlaps the block by ~1e-15, and the collision
+/// ignores a block the box already overlaps: the look-ahead would walk through a wall the
+/// player is pressed against. Such faces go back onto the step.
+#[cfg_attr(
+    not(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")),
+    allow(dead_code)
+)]
+fn snap_faces(faces: [&mut f64; 4]) {
+    for v in faces {
+        let g = (*v * 16.0).round() / 16.0;
+        if (*v - g).abs() <= 1e-9_f64.max(v.abs() * 1e-14) {
+            *v = g;
+        }
+    }
+}
+
 /// One version's movement rules.
 pub(crate) trait Physics: 'static {
     type State: Copy;
@@ -165,6 +183,12 @@ impl Physics for P18 {
         s.set_sprinting(o.sprinting);
         s.sent.sprinting = o.sprinting;
         s.food_level = o.food;
+        snap_faces([
+            &mut s.bb.min_x,
+            &mut s.bb.max_x,
+            &mut s.bb.min_z,
+            &mut s.bb.max_z,
+        ]);
         if let Carried::V18(timer, input) = live.carried {
             s.sprint_toggle_timer = timer;
             s.input = input;
@@ -246,6 +270,12 @@ impl Physics for P12 {
         s.set_sprinting(o.sprinting);
         s.sent.sprinting = o.sprinting;
         s.food_level = o.food;
+        snap_faces([
+            &mut s.bb.min_x,
+            &mut s.bb.max_x,
+            &mut s.bb.min_z,
+            &mut s.bb.max_z,
+        ]);
         if let Carried::V12(timer, input) = live.carried {
             s.sprint_toggle_timer = timer;
             s.input = input;
@@ -329,6 +359,12 @@ impl Physics for P16 {
         s.set_sprinting(o.sprinting);
         s.sent.sprinting = o.sprinting;
         s.food_level = o.food;
+        snap_faces([
+            &mut s.bb.min_x,
+            &mut s.bb.max_x,
+            &mut s.bb.min_z,
+            &mut s.bb.max_z,
+        ]);
         if let Carried::V16(timer, input) = live.carried {
             s.sprint_toggle_timer = timer;
             s.input = input;
