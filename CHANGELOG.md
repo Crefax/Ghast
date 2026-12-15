@@ -83,6 +83,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-ext: `goto` / `goto_with` fail with `Error::Teleported` (or `Error::Died` when the
   player died) when a respawn or dimension change interrupts the follower, not with
   `Error::Stuck`.
+- ghast-pathfinder: planning on 26.x no longer panics when its first block lookup falls in the
+  section of blocks x, y and z from -16 to -1 (that section's key was the empty cache's
+  sentinel).
 
 ### Changed
 

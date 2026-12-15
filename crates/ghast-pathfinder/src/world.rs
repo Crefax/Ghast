@@ -468,12 +468,14 @@ impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
     /// Air's class index (always 0).
     pub(crate) const AIR: u16 = 0;
 
+    /// The section key: 22 bits of the section x and z each, 19 of y. The top bit stays clear,
+    /// so no section has the empty cache's sentinel key `u64::MAX`.
     #[inline]
     fn key(x: i32, y: i32, z: i32) -> u64 {
         let sx = (x >> 4) as u32 as u64 & 0x3f_ffff;
         let sz = (z >> 4) as u32 as u64 & 0x3f_ffff;
-        let sy = (y >> 4) as u32 as u64 & 0xfffff;
-        sx << 42 | sz << 20 | sy
+        let sy = (y >> 4) as u32 as u64 & 0x7_ffff;
+        sx << 41 | sz << 19 | sy
     }
 
     /// Class index at a position (`UNKNOWN` sentinel resolved by [`Grid::class`]).
@@ -630,5 +632,22 @@ impl std::hash::Hasher for KeyHasher {
     #[inline]
     fn write_i32(&mut self, v: i32) {
         self.write_u64(u64::from(v as u32));
+    }
+}
+
+#[cfg(all(test, feature = "v26_4"))]
+mod tests {
+    use super::*;
+
+    /// The section of blocks (-16..0, -16..0, -16..0) has every key bit set: looked up first,
+    /// it must not read as the empty cache's "last section" sentinel.
+    #[test]
+    fn first_lookup_in_the_all_ones_section() {
+        let mut w = ghast_physics::modern::memory_world_26_4();
+        w.load_chunks(-1, -1, 0, 0);
+        let mut g = Grid::new(&w, Version::V26_4);
+        assert!(!g.unknown(-1, -1, -1));
+        assert!(!g.class(-1, -1, -1).has(flag::SOLID));
+        assert!(!g.class(-16, -16, -16).has(flag::SOLID));
     }
 }
