@@ -976,11 +976,18 @@ impl Controller {
                 // One level means one floor height, not one block row: a walk down from a
                 // block onto a slab and on off its other side is two half drops, and aiming
                 // past the slab carries the player beyond the next column.
+                // Along one direction, or (a heading between the axis and the diagonal: walks
+                // and diagonals taking turns) while the straight line to the step passes close
+                // to every step centre before it.
+                let along = (s.pos[0] - p.pos[0], s.pos[2] - p.pos[2]) == (dx, dz)
+                    || (self.reached + 1..j).all(|m| {
+                        segment_dist(steps[m].target(), obs.pos, s.target()) <= LOOK_AHEAD_LINE
+                    });
                 if matches!(s.kind, MoveKind::Walk | MoveKind::Diagonal)
                     && plain(s)
                     && s.pos[1] == t.pos[1]
                     && (s.feet_y - t.feet_y).abs() < 0.02
-                    && (s.pos[0] - p.pos[0], s.pos[2] - p.pos[2]) == (dx, dz)
+                    && along
                 {
                     k = j;
                 } else {
@@ -1049,17 +1056,29 @@ impl Controller {
             ..Keys::NONE
         };
         let (dx, dz) = (t.pos[0] - f.pos[0], t.pos[2] - f.pos[2]);
+        // The move after this one goes on in the same direction on the same floor: landing a
+        // half drop beyond this step's column is still on the path.
+        let goes_on = steps.get(self.reached + 2).is_some_and(|n| {
+            matches!(n.kind, MoveKind::Walk | MoveKind::Diagonal)
+                && plain(n)
+                && (n.pos[0] - t.pos[0], n.pos[2] - t.pos[2]) == (dx, dz)
+                && (n.feet_y - t.feet_y).abs() < 0.02
+        });
         match t.kind {
             MoveKind::Walk | MoveKind::Diagonal
                 if !obs.on_ground
+                    && !goes_on
                     && t.node == NodeKind::Ground
                     && f.node == NodeKind::Ground
                     && t.feet_y < f.feet_y - 0.02
                     && obs.pos[1] > t.feet_y + 0.02 =>
             {
                 // Dropping down a half step (off a block onto a slab, ...): land in the
-                // step's column like a drop does, not beyond it.
-                self.steer::<P, S>(&view, obs, look, t, fwd)
+                // step's column like a drop does, not beyond it (toward the step after it).
+                let (prims, n) = toward(look.0, yaw_to(obs.pos, t.target()));
+                let far = self.onward();
+                self.steer_scored::<P, S>(&view, obs, look, t, &prims[..n], false, far)
+                    .0
             }
             MoveKind::Start | MoveKind::Walk | MoveKind::Diagonal | MoveKind::Door { .. } => {
                 // The key direction (strafing too) nearest the aim: a turn does not wait for
@@ -1197,8 +1216,9 @@ impl Controller {
                     // a turn nor a stop at the take-off block's centre waits), the sequence
                     // the physics lands cleanly on the step.
                     let (prims, n) = toward(look.0, yaw_to(obs.pos, t.target()));
+                    let far = self.onward();
                     let (k, score) =
-                        self.steer_scored::<P, S>(&view, obs, look, t, &prims[..n], true);
+                        self.steer_scored::<P, S>(&view, obs, look, t, &prims[..n], true, far);
                     if score < 100.0 || !obs.on_ground || obs.vel[0].hypot(obs.vel[2]) > 0.03 {
                         return k;
                     }
@@ -1675,13 +1695,27 @@ impl Controller {
         t: &Step,
         primary: Keys,
     ) -> Keys {
-        self.steer_scored::<P, S>(view, obs, look, t, &[primary], false)
+        self.steer_scored::<P, S>(view, obs, look, t, &[primary], false, None)
             .0
+    }
+
+    /// The centre of the step after the next one when it is a plain walk on the next step's
+    /// floor: a landing anywhere on the next step may as well land toward it.
+    fn onward(&self) -> Option<[f64; 3]> {
+        let t = self.path.steps.get(self.reached + 1)?;
+        let n = self.path.steps.get(self.reached + 2)?;
+        (matches!(n.kind, MoveKind::Walk | MoveKind::Diagonal)
+            && plain(n)
+            && (n.feet_y - t.feet_y).abs() < 0.02)
+            .then(|| n.target())
     }
 
     /// [`Controller::steer`] over several primary keys (each "held for n ticks, then
     /// nothing"), with the score of the best sequence: below 100 it lands on `t`. With
     /// `clean`, a sequence that touches a block sideways before landing scores as a miss.
+    /// With `far`, a landing on `t` is scored by its distance to `far` instead of to `t`'s
+    /// centre (no braking to the centre of a step the path goes on from).
+    #[allow(clippy::too_many_arguments)]
     fn steer_scored<P: Physics, S: BlockSource + ?Sized>(
         &self,
         view: &SourceView<'_, P, S>,
@@ -1690,6 +1724,7 @@ impl Controller {
         t: &Step,
         primaries: &[Keys],
         clean: bool,
+        far: Option<[f64; 3]>,
     ) -> (Keys, f64) {
         let goal = t.target();
         let from_y = self.path.steps[self.reached].feet_y;
@@ -1753,7 +1788,7 @@ impl Controller {
             } else if edge
                 || (in_col && (t.node != NodeKind::Ground || (o.pos[1] - t.feet_y).abs() < 0.3))
             {
-                d
+                far.map_or(d, |q| hdist(o.pos, q))
             } else {
                 1000.0 + d
             };
@@ -1891,6 +1926,10 @@ const STEER_TICKS: u32 = 3;
 
 /// Off the axis of a straight walk by more than this, the walk aims at the next step only.
 const LOOK_AHEAD_LATERAL: f64 = 0.2;
+
+/// The aim looks past steps of other directions while the line to it passes within this of
+/// their centres.
+const LOOK_AHEAD_LINE: f64 = 0.25;
 
 /// Turn left (degrees) above which a walk that would step up onto a neighbour waits.
 const CLIMB_TURN_DEG: f32 = 3.0;

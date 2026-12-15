@@ -349,6 +349,16 @@ pub fn low_ceiling(v: Version) -> Terrain {
     }
 }
 
+/// Flat ground, 40 blocks along a heading between the axis and the diagonal (walks and
+/// diagonals taking turns).
+pub fn flat_mixed(v: Version) -> Terrain {
+    Terrain {
+        world: World::flat(v, 3),
+        from: [-20, G + 1, -8],
+        to: [20, G + 1, 9],
+    }
+}
+
 /// The class of a step for the tick counts: its kind, with walks split into the first step,
 /// a walk right after a turn and a walk onto or off a half step.
 pub fn step_class(path: &Path, k: usize) -> String {
@@ -368,7 +378,8 @@ pub fn step_class(path: &Path, k: usize) -> String {
     if matches!(s.kind, MoveKind::Walk | MoveKind::Diagonal) {
         let half = |y: f64| (y - y.round()).abs() > 1e-6;
         if (half(s.feet_y) || half(p.feet_y)) && (s.feet_y - p.feet_y).abs() > 1e-6 {
-            return format!("{name} half step");
+            let way = if s.feet_y > p.feet_y { "up" } else { "down" };
+            return format!("{name} half {way}");
         }
         let d = |a: [i32; 3], b: [i32; 3]| ((b[0] - a[0]).signum(), (b[2] - a[2]).signum());
         if d(path.steps[k - 2].pos, p.pos) != d(p.pos, s.pos) {

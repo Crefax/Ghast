@@ -904,7 +904,8 @@ fn course_replicas() {
     for v in sweep_versions() {
         let mut tally = Tally::default();
         type Make = fn(Version) -> courses::Terrain;
-        let list: [(&str, Make); 6] = [
+        let list: [(&str, Make); 7] = [
+            ("flat_mixed", courses::flat_mixed),
             ("low_ceiling", courses::low_ceiling),
             ("rough_60", |v| courses::rough(v, 60, 6060)),
             ("rough_150", |v| courses::rough(v, 150, 150_150)),
@@ -957,6 +958,7 @@ fn debug_terrain() {
                 "maze_15" => courses::maze(v, 15, 15),
                 "maze_31" => courses::maze(v, 31, 31),
                 "parkour" => courses::parkour(v),
+                "flat_mixed" => courses::flat_mixed(v),
                 _ => courses::low_ceiling(v),
             },
         };
