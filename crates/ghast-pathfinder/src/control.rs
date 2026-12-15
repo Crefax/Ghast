@@ -330,6 +330,16 @@ impl Controller {
         self.reached
     }
 
+    /// Ends the path at step `k` (not before the step reached): the steps after it are
+    /// dropped and the player stops there (the follower plans on from it).
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn end_at(&mut self, k: usize) {
+        let k = k.max(self.reached);
+        if k + 1 < self.path.steps.len() {
+            self.path.steps.truncate(k + 1);
+        }
+    }
+
     /// The current state.
     #[must_use]
     pub fn progress(&self) -> Progress {
