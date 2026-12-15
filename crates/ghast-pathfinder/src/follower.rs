@@ -4772,13 +4772,16 @@ mod tests_escape {
             f.stats()
         );
         assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
-        // Lava holds a player to about 0.02 blocks a tick: 2.5 blocks to the shore.
-        let max = if lava { 240 } else { 40 };
+        // Lava slows a player wading on its floor: 2.5 blocks to the shore take about 60
+        // ticks (1.8.9 64, 26.4 62); swimming up instead never reached a step and doubled it.
+        let max = if lava { 75 } else { 40 };
         assert!(
             out_at.is_some_and(|t| t <= max),
             "{name}: out at {out_at:?}"
         );
         assert_eq!(f.stats().hazards, 0, "{name}: {:?}", f.stats());
+        // One plan out (and the follower's first check), no replan after a stuck step.
+        assert!(f.stats().plans <= 2, "{name}: {:?}", f.stats());
     }
 
     #[test]

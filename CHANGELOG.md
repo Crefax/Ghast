@@ -77,6 +77,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   grazing the wall's corner. Swimming up, not jumping, from water onto soul sand in the same
   block. `ghast-ext`: `follow_path` retargets the follower, so it keeps walking when the
   followed entity moves.
+- ghast-pathfinder: leaving a shallow lava pool walks on its floor instead of swimming up, which
+  never reached a step and waited at each one until it counted as stuck: out of a 1-deep pool
+  in about 60 ticks instead of about 200.
 - ghast-ext: `goto` / `goto_with` fail with `Error::Teleported` (or `Error::Died` when the
   player died) when a respawn or dimension change interrupts the follower, not with
   `Error::Stuck`.
