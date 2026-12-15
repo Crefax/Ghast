@@ -650,6 +650,8 @@ impl Budget {
 /// mapping fresh pages (with 4096 nodes every plan mapped and touched a new block: some 75
 /// page faults per plan instead of none).
 const REC_BLOCK: usize = 1024;
+/// Nodes the first block of [`Recs`] makes room for at the start.
+const FIRST_RECS: usize = 128;
 
 /// The search nodes in blocks of [`REC_BLOCK`]: growing never moves the nodes already found
 /// (a doubling `Vec` of a few hundred thousand nodes copies megabytes in one tick).
@@ -666,7 +668,10 @@ impl Recs {
 
     fn push(&mut self, r: Rec) {
         if self.len.is_multiple_of(REC_BLOCK) {
-            self.blocks.push(Vec::with_capacity(REC_BLOCK));
+            // The first block grows from small like any vector (most plans are short); the
+            // later ones are allocated whole.
+            let cap = if self.len == 0 { FIRST_RECS } else { REC_BLOCK };
+            self.blocks.push(Vec::with_capacity(cap));
         }
         self.blocks[self.len / REC_BLOCK].push(r);
         self.len += 1;
@@ -978,7 +983,7 @@ impl Search {
                 recs: Recs::default(),
                 work: Vec::new(),
                 index: NodeIndex::new(),
-                open: BinaryHeap::with_capacity(4096),
+                open: BinaryHeap::with_capacity(FIRST_RECS),
                 best: 0,
                 expanded: 0,
                 edges: Vec::with_capacity(32),
