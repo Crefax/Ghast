@@ -1062,10 +1062,9 @@ impl Controller {
                 self.steer::<P, S>(&view, obs, look, t, fwd)
             }
             MoveKind::Start | MoveKind::Walk | MoveKind::Diagonal | MoveKind::Door { .. } => {
-                let mut k = Keys {
-                    forward: err < 35.0,
-                    ..Keys::NONE
-                };
+                // The key direction (strafing too) nearest the aim: a turn does not wait for
+                // the look to come round.
+                let (mut k, err) = dir_keys(look.0, self.want.0);
                 let in_water = f.node == NodeKind::Swim || t.node == NodeKind::Swim;
                 k.sprint = k.forward
                     && self.cfg.sprint
@@ -1090,28 +1089,51 @@ impl Controller {
                     }
                     k.sprint = k.sprint && hdist(obs.pos, t.target()) > 3.0;
                 }
-                if k.forward
+                if moves(k)
                     && obs.on_ground
                     && err > CLIMB_TURN_DEG
                     && self.idle < WEDGED_TICKS
                     && self.climbs::<P, S>(&view, obs, Keys { sprint: false, ..k }, look)
                 {
-                    // Walking on while still turning drifts sideways, here onto a higher
-                    // neighbour beside the path: finish the turn first.
+                    // Walking on off the aim drifts sideways, here onto a higher neighbour
+                    // beside the path: finish the turn first.
                     return Keys::NONE;
                 }
-                if k.forward && obs.on_ground {
+                if moves(k) && obs.on_ground {
                     // Never step off the floor where the path does not go: this tick's keys,
                     // then braking, must keep the player on a floor or over the path. And
                     // brake before a wall rather than slide along it (corners of narrow
                     // corridors) when braking avoids it.
                     let back = Keys {
-                        back: true,
+                        forward: k.back,
+                        back: k.forward,
+                        left: k.right,
+                        right: k.left,
                         ..Keys::NONE
                     };
-                    let cands = [k, Keys { sprint: false, ..k }, Keys::NONE, back];
-                    let checks = cands.map(|c| self.safe::<P, S>(&view, obs, c, look));
-                    let first_on_floor = checks.iter().position(|c| c.0);
+                    // Candidates: the keys, without sprint, the other key directions heading
+                    // for the aim (round a wall's corner), then braking. Each is checked only
+                    // when the ones before it do not do.
+                    let mut cands = [Keys::NONE; 7];
+                    let mut n = 0;
+                    for c in [k, Keys { sprint: false, ..k }]
+                        .into_iter()
+                        .chain(toward(look.0, self.want.0).0)
+                    {
+                        if moves(c) && !cands[..n].contains(&c) && n < 5 {
+                            cands[n] = c;
+                            n += 1;
+                        }
+                    }
+                    let movers = n;
+                    cands[n] = Keys::NONE;
+                    cands[n + 1] = back;
+                    n += 2;
+                    let mut memo = [None; 7];
+                    let mut check = |i: usize| -> (bool, bool) {
+                        *memo[i]
+                            .get_or_insert_with(|| self.safe::<P, S>(&view, obs, cands[i], look))
+                    };
                     // Braking only helps when moving: slowly, a touch is unavoidable (a box
                     // grazing a wall), and standing still would never get anywhere.
                     let moving = obs.vel[0].hypot(obs.vel[2]) > 0.03;
@@ -1120,14 +1142,22 @@ impl Controller {
                     // the live player sees every graze coming) gives way to the graze: sliding
                     // along the wall lines the player up. The other versions keep 0.4.0's rule.
                     let wedged = self.idle >= WEDGED_TICKS && exact_look_ahead(self.path.version);
-                    let pick = checks
-                        .iter()
-                        .position(|&(floor, clear)| floor && (clear || !moving || wedged))
-                        .or(first_on_floor);
+                    let mut pick = (0..movers).find(|&i| check(i) == (true, true));
+                    if pick.is_none() {
+                        pick = if moving && !wedged {
+                            (movers..n).find(|&i| check(i) == (true, true))
+                        } else {
+                            (0..movers).find(|&i| check(i).0)
+                        };
+                    }
+                    if pick.is_none() {
+                        pick = (0..n).find(|&i| check(i).0);
+                    }
                     let Some(i) = pick else {
                         return back;
                     };
-                    if first_on_floor.is_some_and(|j| j >= 2)
+                    if i >= movers
+                        && !(0..movers).any(|j| check(j).0)
                         && !self.recover
                         && hdist(obs.pos, f.target()) > 0.3
                     {
@@ -1964,21 +1994,49 @@ pub(crate) fn wrap(a: f32) -> f32 {
     v
 }
 
+/// (forward, back, left, right) and the yaw of the motion relative to the look: left moves
+/// toward the look - 90°.
+const DIRS: [(bool, bool, bool, bool, f32); 8] = [
+    (true, false, false, false, 0.0),
+    (true, false, true, false, -45.0),
+    (false, false, true, false, -90.0),
+    (false, true, true, false, -135.0),
+    (false, true, false, false, 180.0),
+    (false, true, false, true, 135.0),
+    (false, false, false, true, 90.0),
+    (true, false, false, true, 45.0),
+];
+
+/// Whether `k` holds a movement key.
+fn moves(k: Keys) -> bool {
+    k.forward || k.back || k.left || k.right
+}
+
+/// The movement keys (no sprint) whose direction at look yaw `look` is nearest `bearing`,
+/// and the angle (degrees) between the two.
+fn dir_keys(look: f32, bearing: f32) -> (Keys, f32) {
+    let mut best = (Keys::NONE, f32::INFINITY);
+    for (forward, back, left, right, off) in DIRS {
+        let e = wrap(look + off - bearing).abs();
+        if e < best.1 {
+            best = (
+                Keys {
+                    forward,
+                    back,
+                    left,
+                    right,
+                    ..Keys::NONE
+                },
+                e,
+            );
+        }
+    }
+    best
+}
+
 /// The movement keys (no sprint) whose direction at look yaw `look` is within 67.5° of
 /// `bearing`: two or three of the eight.
 fn toward(look: f32, bearing: f32) -> ([Keys; 3], usize) {
-    // (forward, back, left, right) and the yaw of the motion relative to the look: left
-    // moves toward the look - 90°.
-    const DIRS: [(bool, bool, bool, bool, f32); 8] = [
-        (true, false, false, false, 0.0),
-        (true, false, true, false, -45.0),
-        (false, false, true, false, -90.0),
-        (false, true, true, false, -135.0),
-        (false, true, false, false, 180.0),
-        (false, true, false, true, 135.0),
-        (false, false, false, true, 90.0),
-        (true, false, false, true, 45.0),
-    ];
     let mut out = [Keys::NONE; 3];
     let mut n = 0;
     for (forward, back, left, right, off) in DIRS {
