@@ -1442,6 +1442,8 @@ impl Follower {
     /// Follows `path` from now on (a checked leg or the plan's final path), from the step of
     /// it the player has reached on the leg it walked.
     fn adopt<I: Io + ?Sized>(&mut self, ctx: &I, mut path: Path, last: bool) -> Result<(), Path> {
+        // A path planned from inside a hazard: the planner's way out of it.
+        let way_out = touches_hazard(table(path.version), &world_of(ctx), path.steps[0].target());
         if let Some(c) = &self.ctrl {
             let steps = &c.path().steps;
             let here = &steps[c.reached()];
@@ -1469,9 +1471,16 @@ impl Follower {
                 s0.place = None;
             }
         }
-        // A leg from inside a hazard (the planner let it out of one): not stopped for it.
-        self.leg_escaping =
-            touches_hazard(table(path.version), &world_of(ctx), ctx.observation().pos);
+        // A leg from inside a hazard (the planner let it out of one): not stopped for it. Not
+        // a first contact on this tick: a leg taken over mid-walk stays escaping only while
+        // the one before it was, a new one only when it was planned from the hazard.
+        let hit = touches_hazard(table(path.version), &world_of(ctx), ctx.observation().pos);
+        self.leg_escaping = hit
+            && if self.ctrl.is_some() {
+                self.leg_escaping
+            } else {
+                way_out
+            };
         let c = Controller::new(path, self.cfg.controller.clone());
         self.watch = snapshot(&c, &world_of(ctx));
         self.recheck = self.plan_ticks > 1;
@@ -6337,6 +6346,61 @@ mod tests_review {
             },
             |w, v| check(v, lake::<P18, _>(w, v)),
             |w, v| check(v, lake::<P264, _>(w, v)),
+        );
+    }
+
+    /// Walking while a slow plan runs (legs adopted every few ticks) beside a lava strip
+    /// (z 1..=4, lava on the floor's level), a push into the lava on tick `push`: the guard
+    /// stops the leg (a hazard counted) whatever tick the contact falls on. The hazards
+    /// counted, the ticks in lava, the status.
+    fn pushed_into_lava<P: Physics, W: BlockSource>(
+        w: &W,
+        version: Version,
+        push: u32,
+    ) -> (u32, u32, FollowStatus) {
+        let cfg = FollowConfig::default().with_budget(crate::Budget::nodes(3));
+        let mut f = Follower::new(Pathfinder::new(Config::default()), cfg);
+        f.goto(Goal::Block([30, 64, 0]));
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        io.push_at = vec![(push, [0.0, 0.2, 0.45])];
+        let t = crate::class::table(version);
+        let (mut status, mut lava) = (FollowStatus::Moving, 0);
+        for _ in 0..2000 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            if super::touches_hazard(t, w, io.feet()) {
+                lava += 1;
+            }
+        }
+        (f.stats().hazards, lava, status)
+    }
+
+    fn pushes<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let mut failed = Vec::new();
+        for push in 2..100 {
+            let (hazards, lava, status) = pushed_into_lava::<P, W>(w, version, push);
+            if lava > 0 && (hazards == 0 || lava > 150) || status != FollowStatus::Arrived {
+                failed.push(format!(
+                    "push {push}: hazards {hazards} lava {lava} {status:?}"
+                ));
+            }
+        }
+        assert!(failed.is_empty(), "{version:?}: {failed:#?}");
+    }
+
+    #[test]
+    fn lava_contact_on_any_tick_of_a_slow_plan() {
+        both(
+            |ids, fill| {
+                fill([-32, 63, -32], [31, 63, 31], ids.stone);
+                fill([-2, 62, 1], [31, 62, 4], ids.stone);
+                fill([-2, 63, 1], [31, 63, 4], ids.lava);
+            },
+            pushes::<P18, _>,
+            pushes::<P264, _>,
         );
     }
 
