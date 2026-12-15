@@ -26,6 +26,10 @@ fn version_named(name: &str) -> Version {
         "1.16.5" => Version::V1_16_5,
         "26.1" => Version::V26_1,
         "26.2" => Version::V26_2,
+        #[cfg(feature = "v26_3")]
+        "26.3" => Version::V26_3,
+        #[cfg(feature = "v26_4")]
+        "26.4" => Version::V26_4,
         _ => Version::V1_8,
     }
 }

@@ -353,12 +353,14 @@ fn steps_up_and_down() {
 fn slabs_soul_sand_and_fences() {
     for v in VERSIONS {
         let mut w = World::flat(v);
-        // Slab steps up and down, soul sand in between.
-        w.fill([3, 64, -2], [3, 64, 2], B::Slab);
-        w.fill([4, 64, -2], [4, 64, 2], B::Stone);
-        w.fill([5, 64, -2], [5, 64, 2], B::Slab);
+        // Slab steps up and down, soul sand in between. The rows run across the whole way:
+        // a half step down costs about as much as a detour round a short row (the follower
+        // takes about 9 ticks for it), so with short rows the path goes round them.
+        w.fill([3, 64, -40], [3, 64, 40], B::Slab);
+        w.fill([4, 64, -40], [4, 64, 40], B::Stone);
+        w.fill([5, 64, -40], [5, 64, 40], B::Slab);
         w.fill([6, 63, -40], [9, 63, 40], B::SoulSand);
-        w.fill([10, 64, -2], [10, 64, 2], B::Slab);
+        w.fill([10, 64, -40], [10, 64, 40], B::Slab);
         let (p, _) = check(&w, Config::default(), [0, 64, 0], [13, 64, 0]);
         assert!(p.steps.iter().any(|s| (s.feet_y - 64.5).abs() < 1e-9));
         assert!(p.steps.iter().any(|s| (s.feet_y - 63.875).abs() < 1e-9));
@@ -1043,6 +1045,28 @@ fn walks_into_small_pools() {
                     rep.outcome, rep.reached
                 ));
             }
+        }
+        // Since the swim-out price, rich 2678 goes round its pool: a built one that the path
+        // must enter, the goal in it after a straight run (and one a turn away).
+        use common::{B as CB, World as CWorld};
+        let mut w = CWorld::flat(v, 2);
+        // Its surface level with the feet (a walk, not a drop, into it).
+        w.fill([8, 62, 0], [8, 64, 0], CB::Water);
+        w.fill([8, 61, 0], [8, 61, 0], CB::Stone);
+        for (from, to) in [([0, 64, 0], [8, 64, 0]), ([4, 64, -4], [8, 64, 0])] {
+            let t = courses::Terrain { world: w, from, to };
+            let r = courses::run(&t, Config::default(), None);
+            let path = r.path.expect("a plan");
+            let rep = r.report.expect("a plan");
+            if rep.outcome != SimOutcome::Arrived
+                || !path.steps.iter().any(|s| s.kind == MoveKind::Swim)
+            {
+                fails.push(format!(
+                    "{v:?} pool from {from:?}: {:?} at step {}",
+                    rep.outcome, rep.reached
+                ));
+            }
+            w = t.world;
         }
     }
     assert!(fails.is_empty(), "{}", fails.join("\n"));

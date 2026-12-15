@@ -375,6 +375,18 @@ pub fn step_class(path: &Path, k: usize) -> String {
     if s.kind == MoveKind::Descend {
         return format!("{name} {:.1}", p.feet_y - s.feet_y);
     }
+    if s.kind == MoveKind::Swim {
+        use ghast_pathfinder::NodeKind as N;
+        let horiz = s.pos[0] != p.pos[0] || s.pos[2] != p.pos[2];
+        return match (p.node, s.node) {
+            (N::Ground, N::Swim) => "Swim in",
+            (N::Swim, N::Ground) => "Swim out",
+            (N::Swim, N::Swim) if !horiz => "Swim vertical",
+            (N::Swim, N::Swim) => "Swim across",
+            _ => "Swim wade",
+        }
+        .to_string();
+    }
     if matches!(s.kind, MoveKind::Walk | MoveKind::Diagonal) {
         if s.feet_y - p.feet_y > 0.75 {
             // Up a stair by two half step-ups.

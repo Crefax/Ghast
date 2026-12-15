@@ -1570,7 +1570,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                         [bx, y + 1, bz],
                         t,
                         MoveKind::Swim,
-                        swim_block + c.jump_up + floor_penalty(&t, per_block),
+                        swim_block + c.jump_up + swim_out(s, &t) + floor_penalty(&t, per_block),
                     );
                     found = true;
                 }
@@ -1581,7 +1581,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                         [bx, y + 1, bz],
                         t,
                         MoveKind::Walk,
-                        per_block + 0.5 + floor_penalty(&t, per_block),
+                        per_block + floor_penalty(&t, per_block),
                     );
                     found = true;
                 }
@@ -1634,8 +1634,10 @@ fn moves_from<S: BlockSource + ?Sized>(
                 let dh = t.floor - f0;
                 let top = t.floor.max(f0) + HEIGHT;
                 if dh > cfg.limits.step + 1e-6 {
-                    // A higher floor in the same block (soul sand, a slab on a step).
+                    // A higher floor in the same block (soul sand, a slab on a step). Out of
+                    // water (standing in it too) by swimming up, like onto the block above.
                     if !swimming
+                        && !s.water
                         && !climbing
                         && dh <= cfg.limits.jump_up
                         && s.floor_flags & flag::LOW_JUMP == 0
@@ -1649,7 +1651,13 @@ fn moves_from<S: BlockSource + ?Sized>(
                             c.jump_up + ASCEND_TICKS + floor_penalty(&t, per_block),
                         );
                     } else if (swimming || s.water) && dh <= 1.2 {
-                        push(out, [bx, yt, bz], t, MoveKind::Swim, swim_block + c.jump_up);
+                        push(
+                            out,
+                            [bx, yt, bz],
+                            t,
+                            MoveKind::Swim,
+                            swim_block + c.jump_up + swim_out(s, &t),
+                        );
                     }
                 } else if dh >= -STEP - 1e-6 {
                     let kind = if swimming || t.kind == NodeKind::Swim || (s.water && t.water) {
@@ -1674,9 +1682,9 @@ fn moves_from<S: BlockSource + ?Sized>(
                         && clear(g, bx, bz, t.floor + HEIGHT, top)
                     {
                         let cost = if kind == MoveKind::Swim {
-                            swim_block
+                            swim_block + swim_out(s, &t)
                         } else {
-                            per_block
+                            per_block + half_down(s, &t)
                         };
                         push(
                             out,
@@ -1829,7 +1837,11 @@ fn moves_from<S: BlockSource + ?Sized>(
                     kind,
                     base * std::f64::consts::SQRT_2
                         + floor_penalty(&t, per_block)
-                        + if dh > 1e-6 { 0.5 } else { 0.0 },
+                        + if kind == MoveKind::Diagonal {
+                            half_down(s, &t)
+                        } else {
+                            0.0
+                        },
                 );
             }
             break;
@@ -2053,6 +2065,32 @@ fn land_jump<S: BlockSource + ?Sized>(
 const ASCEND_TICKS: f64 = 2.75;
 /// Extra ticks of walking up a bottom stair by two half step-ups (on top of a block's walk).
 const HALF_STEPS_TICKS: f64 = 1.5;
+/// Extra ticks of a walk down a half step (off a block onto a slab, ...): crossing the higher
+/// floor, the fall, and braking so the landing stays in the step's column. Measured about 5,
+/// walk and diagonal (`tests/costs.rs`).
+const HALF_DOWN_TICKS: f64 = 5.0;
+/// Extra ticks of leaving the water onto a floor (the jump out and the landing). Measured
+/// with the way in: about 3.5 per pool.
+const SWIM_OUT_TICKS: f64 = 3.5;
+
+/// [`HALF_DOWN_TICKS`] for a walk from ground `s` onto ground `t` a quarter block or more
+/// lower (within the step height), else 0. (Soul sand's eighth is no half step.)
+fn half_down(s: &Spot, t: &Spot) -> f64 {
+    if s.kind == NodeKind::Ground && t.kind == NodeKind::Ground && t.floor < s.floor - 0.25 {
+        HALF_DOWN_TICKS
+    } else {
+        0.0
+    }
+}
+
+/// [`SWIM_OUT_TICKS`] for a move from swimming `s` onto ground `t`, else 0.
+fn swim_out(s: &Spot, t: &Spot) -> f64 {
+    if s.kind == NodeKind::Swim && t.kind == NodeKind::Ground {
+        SWIM_OUT_TICKS
+    } else {
+        0.0
+    }
+}
 /// A drop's fixed extra on top of walking off the edge and the fall (landing). Measured about
 /// 1.3 like [`ASCEND_TICKS`]; kept at 2 (rich seed 2678 on 1.8.9 / 1.12.2 then picks a drop
 /// the controller fails).
