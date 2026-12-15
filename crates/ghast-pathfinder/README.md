@@ -171,15 +171,16 @@ reachable block closest to the goal and then fails with `NoPath`, after that sin
 A goal in unloaded terrain (a long trip) ends the search at the first block it expands at the
 edge of the loaded terrain, the cheapest way out toward the goal, instead of searching all the
 loaded terrain: about 2,500 nodes instead of 110,000 on a flat world at view distance 10. The
-follower walks there and plans the next leg with the terrain loaded meanwhile.
+follower walks there and plans the next leg with the terrain loaded meanwhile (from the leg's
+end, while the player walks its last moves, so it does not stop there).
 
 ## Changes on the way
 
 Each tick on the ground the follower re-reads the floor, feet and head blocks of the next 12
 steps (three block lookups per step). When one changed since the plan (a wall filled into the
 way, a gate shut, a floor dug away), it asks the planner whether the moves into and out of that
-step still hold, and if not plans again from where the player stands, before running into the
-change. Moves that change blocks themselves (digs, places, doors) are left to the controller;
+step still hold, and if not plans again before running into the change: from the end of the
+move under way, which the player finishes meanwhile (from where it stands if that move broke). Moves that change blocks themselves (digs, places, doors) are left to the controller;
 at most 32 such replans per goal. A player whose feet block cannot be stood in, but whose box
 reaches into a neighbour that can (beside the bar of a closed fence gate, inside the gate's
 cell), starts from that neighbour (`Pathfinder::start_block_in`).
@@ -210,14 +211,43 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
   exactly like ghast-client (a test compares it with the client's rotation).
 - `Follower` (feature `client`): `goto(goal)`, `tick(&mut TickContext) -> FollowStatus`,
   `stop`, `path`, `status`, `stats` (`FollowStats`: plans, replans, expanded nodes, planning
-  ticks, steps); plans (verified by default), follows, replans after teleports, stuck /
-  off-path moves (that move is avoided from then on), block changes on the path ahead and at
-  the end of partial paths. Planning and verification are spread over ticks within `FollowConfig::budget`
-  (default 2000 nodes and 5 ms per tick) and `verify_ticks` (400 simulated ticks); while a
-  plan is in progress (`is_planning`) the player stands still with the keys released and no
-  turn, and the client sends its normal movement packet every tick. It acts only through the `TickContext`: aim in whole mouse counts, keys, the left
-  button for digs, `place` for places, so the tick model of ghast-client holds (actions
-  before the tick's single movement packet).
+  ticks, standing ticks, joins, steps); plans (verified by default), follows, replans after
+  teleports, stuck / off-path moves (that move is avoided from then on), block changes on the
+  path ahead and at the end of partial paths; `retarget(goal)` changes the goal without
+  stopping the walk (a moving goal). Planning and verification are spread over ticks within
+  `FollowConfig::budget` (default 2000 nodes and 5 ms per tick, the controller's own time
+  included) and `verify_ticks` (400 simulated ticks). It acts only through the `TickContext`:
+  aim in whole mouse counts, keys, the left button for digs, `place` for places, so the tick
+  model of ghast-client holds (actions before the tick's single movement packet).
+
+## Walking while planning
+
+A plan in progress (`is_planning`) does not keep the player standing
+(`FollowConfig::with_walk_while_planning`, on by default; it needs `verify`):
+
+- While the search runs, the follower offers a part of the way the search expects: the moves
+  the paths to its next node (or, while it floods a large area, to its node closest to the
+  goal) agree on over two slices, within a block, the nearer half of them, plain ones only
+  (walks, diagonals, steps up, swims, drops of up to 1.5 blocks; no gap jump, dig, place,
+  door, ladder or pillar).
+- While the finished path is checked in the simulation, it offers the part the check has
+  passed.
+- Every offered leg is checked on its own first, from the live player, walked to its end
+  (where the player would stop if nothing follows), like any plan. Legs are extended when 4
+  moves or fewer are left, so the walk does not stop between them.
+- The finished, checked path replaces the leg where it passes the leg at or after the step
+  the player is headed for, without releasing the keys. A path that went another way (a dead
+  end the search left) is joined by a small search from the end of the move under way onto
+  the path's first 48 steps (`FollowStats::joins`); without a way onto it, a new plan.
+- The leg is replaced only while the player stands, swims or climbs (not in a jump), so a
+  gap jump or a drop is only made as part of a checked plan.
+
+With planning slowed down to 200 nodes and 50 simulated ticks per tick, over 1,400 rich
+terrains per version: standing ticks fell by 80 % and the whole runs by 1.6 % (1.8.9 and
+26.4), with the same arrivals and no new falls, hazards or replans. On the course replicas
+with the default node budget the first move comes 1–2 ticks after the goal is set instead of
+5–8 (long rough lane, 31-cell maze), and an unreachable goal in a 41×41-chunk world is walked
+toward from the second tick instead of after 126.
 
 ## Validation
 
@@ -269,7 +299,8 @@ simulated ticks, 5 ms):
 | rolling terrain detour (27,091 nodes) | 14 ticks, worst 4.6 ms (a 2000-node slice: 3.7 ms) | 5 ticks, worst 5.3 ms |
 
 So the longest planning work in one tick stays near 5 ms (the clock is read every 64 nodes /
-16 simulated ticks); the detour costs ~19 ticks (~1 s) of standing still before the bot moves.
+16 simulated ticks); the detour took ~19 ticks (~1 s) of standing still before the bot moved,
+which walking while planning now spends walking.
 
 Mazes, driven by the `Follower` with the default budget (x86_64 WSL, release, 1.8.9,
 2026-11-07; the bot stands still while it plans):

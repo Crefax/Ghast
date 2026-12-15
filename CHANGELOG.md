@@ -12,6 +12,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 - ghast-pathfinder: `FollowStats::setbacks`, `hazards` and `pushed_replans` (server setbacks,
   legs ended by the safety guard, replans after a push or a hurt).
+- ghast-pathfinder follower: walking while planning (`FollowConfig::with_walk_while_planning`,
+  on by default). A plan spread over several ticks no longer keeps the player standing: it
+  walks the moves the search keeps expecting and the part of the path its check has passed,
+  each such leg checked from the live player first, and joins the finished path without
+  stopping. The next leg of a partial path and a replan after a block changed ahead are planned
+  while the player walks on. `Follower::retarget` changes the goal without stopping;
+  `FollowStats::standing_ticks` and `joins`.
 - ghast-pathfinder: gap jumps over 4 blocks on the level and one block down (every version).
   They land only from part of the start envelope, so the jump table now keeps a window of
   starts along the axis per jump and the controller lines up inside it before jumping. The
@@ -35,7 +42,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   look, velocity, sprint, food) instead of a standing start, and a player with food 6 or less
   is planned without sprinting; jump-ups cost what the controller takes.
 - ghast-pathfinder: a large search no longer has multi-millisecond steps when it grows or ends,
-  so the follower's planning ticks stay within its time budget.
+  so the follower's planning ticks stay within its time budget; its block cache is freed in
+  parts too, and the follower's time budget counts the controller's own time.
 - ghast-pathfinder controller: a step up under a low ceiling (into a 2-high space, or with a
   block 3 over the take-off floor) lands on the step's edge instead of jumping in place until
   Stuck; a swim step from land walks into the water instead of jumping over a small pool; on
