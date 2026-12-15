@@ -879,6 +879,8 @@ fn rich_terrain_report() {
             version_name(v),
             if gen_rich { "rich" } else { "rolling" },
         );
+        let (plan_s, sim_s) = courses::TIMES.with(|c| c.replace((0.0, 0.0)));
+        println!("  time: planning {plan_s:.2} s, simulating {sim_s:.2} s (GHAST_TIME_SIM)");
         let mut cl: Vec<_> = classes.into_iter().collect();
         cl.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
         for (c, ix) in cl {

@@ -477,12 +477,26 @@ pub struct Run {
 
 /// Plans from `t.from` to `t.to` with `cfg` and simulates the path one tick at a time.
 pub fn run(t: &Terrain, cfg: Config, tally: Option<&mut Tally>) -> Run {
-    let Ok(path) = t.world.try_plan(cfg, t.from, &Goal::Block(t.to)) else {
+    let t0 = std::time::Instant::now();
+    let planned = t.world.try_plan(cfg, t.from, &Goal::Block(t.to));
+    TIMES.with(|c| c.set((c.get().0 + t0.elapsed().as_secs_f64(), c.get().1)));
+    let Ok(path) = planned else {
         return Run {
             path: None,
             report: None,
         };
     };
+    if std::env::var_os("GHAST_PLAN_ONLY").is_some() {
+        return Run {
+            path: Some(path),
+            report: None,
+        };
+    }
+    if std::env::var_os("GHAST_TIME_SIM").is_some() {
+        let t0 = std::time::Instant::now();
+        let _ = t.world.simulate(&path);
+        TIMES.with(|c| c.set((c.get().0, c.get().1 + t0.elapsed().as_secs_f64())));
+    }
     let (rep, at) = t.world.simulate_traced(&path);
     if let Some(tally) = tally
         && rep.outcome == SimOutcome::Arrived
@@ -493,6 +507,11 @@ pub fn run(t: &Terrain, cfg: Config, tally: Option<&mut Tally>) -> Run {
         path: Some(path),
         report: Some(rep),
     }
+}
+
+thread_local! {
+    /// Seconds spent planning and (with `GHAST_TIME_SIM` set) simulating in [`run`].
+    pub static TIMES: std::cell::Cell<(f64, f64)> = const { std::cell::Cell::new((0.0, 0.0)) };
 }
 
 /// Horizontal length of a path through its steps' centres.
