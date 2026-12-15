@@ -490,6 +490,9 @@ pub struct Follower {
     held: bool,
     /// Ticks a new plan has waited for the player to land.
     air_wait: u32,
+    /// Check the moves ahead once against the world as it is now (the plan took more than
+    /// one tick, see [`Follower::path_broken`]).
+    recheck: bool,
     /// [`Follower::step`] calls (wrapping).
     ticks: u32,
     /// [`Follower::ticks`] of the last push or hurt.
@@ -557,10 +560,56 @@ const MAX_LOOSE_SETBACKS: u32 = 4;
 /// [`Follower::watch`] entry of an unloaded block.
 const NO_BLOCK: u16 = u16::MAX;
 
-/// The floor, feet and head blocks of a step.
-fn watched(s: &crate::Step) -> [[i32; 3]; 3] {
+/// Blocks watched per step at most ([`watched`]).
+const WATCH_CELLS: usize = 10;
+
+/// Most blocks of a drop's column watched above the landing's head.
+const WATCH_DROP: i32 = 4;
+
+/// The blocks the move from `prev` into `s` needs as they were planned: the floor, feet and
+/// head blocks of `s`, and by kind the side columns of a diagonal, the room above the head
+/// at the take-off of a jump-up or a gap jump, the column a drop falls through and the cells
+/// a gap jump flies over. Returns them and how many there are.
+fn watched(prev: Option<&crate::Step>, s: &crate::Step) -> ([[i32; 3]; WATCH_CELLS], usize) {
     let [x, y, z] = s.pos;
-    [[x, y - 1, z], [x, y, z], [x, y + 1, z]]
+    let mut out = [[x, y, z]; WATCH_CELLS];
+    out[0] = [x, y - 1, z];
+    out[2] = [x, y + 1, z];
+    let mut n = 3;
+    let mut push = |p: [i32; 3]| {
+        if n < WATCH_CELLS {
+            out[n] = p;
+            n += 1;
+        }
+    };
+    let Some(a) = prev.map(|p| p.pos) else {
+        return (out, n);
+    };
+    match s.kind {
+        MoveKind::Diagonal => {
+            for (sx, sz) in [(a[0], z), (x, a[2])] {
+                push([sx, y, sz]);
+                push([sx, y + 1, sz]);
+            }
+        }
+        MoveKind::Ascend => push([a[0], a[1] + 2, a[2]]),
+        MoveKind::Descend => {
+            for cy in (y + 2..=a[1] + 1).take(WATCH_DROP as usize) {
+                push([x, cy, z]);
+            }
+        }
+        MoveKind::Parkour { gap } => {
+            push([a[0], a[1] + 2, a[2]]);
+            let (dx, dz) = ((x - a[0]).signum(), (z - a[2]).signum());
+            for i in 1..=i32::from(gap) {
+                let (cx, cz) = (a[0] + dx * i, a[2] + dz * i);
+                push([cx, a[1], cz]);
+                push([cx, a[1] + 1, cz]);
+            }
+        }
+        _ => {}
+    }
+    (out, n)
 }
 
 /// The class index of the block at `p` ([`NO_BLOCK`] when unloaded).
@@ -569,14 +618,18 @@ fn index_at<W: BlockSource + ?Sized>(t: &Table, w: &W, p: [i32; 3]) -> u16 {
         .map_or(NO_BLOCK, |raw| t.index(raw))
 }
 
-/// [`Follower::watch`] for the path of `c` in `w`.
+/// [`Follower::watch`] for the path of `c` in `w` ([`WATCH_CELLS`] entries per step).
 fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u16> {
     let t = table(c.path().version);
-    c.path()
-        .steps
-        .iter()
-        .flat_map(|s| watched(s).map(|p| index_at(t, w, p)))
-        .collect()
+    let steps = &c.path().steps;
+    let mut v = vec![NO_BLOCK; steps.len() * WATCH_CELLS];
+    for (k, s) in steps.iter().enumerate() {
+        let (cells, n) = watched(k.checked_sub(1).map(|j| &steps[j]), s);
+        for (i, p) in cells[..n].iter().enumerate() {
+            v[k * WATCH_CELLS + i] = index_at(t, w, *p);
+        }
+    }
+    v
 }
 
 /// How much further than [`crate::Config::max_fall`] the player may fall (a jump's rise
@@ -668,6 +721,7 @@ impl Follower {
             leg_hurt: false,
             held: true,
             air_wait: 0,
+            recheck: false,
             ticks: 0,
             last_push: None,
             fails: HashMap::new(),
@@ -931,15 +985,18 @@ impl Follower {
 
     /// Whether a block of the next [`WATCH_STEPS`] steps changed since the path was planned
     /// so that the planner no longer makes a move into or out of its step (a wall filled into
-    /// the way, a gate shut, a floor dug away). Reads three blocks per watched step; the moves
-    /// are checked again only when one of them changed. Moves the follower changes blocks for
-    /// itself (digs, places, doors) are left to the controller.
+    /// the way, a gate shut, a floor dug away). Reads the blocks of [`watched`] per watched
+    /// step (three for a plain walk); the moves are checked again only when one of them
+    /// changed, or all of them once after a plan that took more than one tick (a block that
+    /// changed after the search read it is in the snapshot already). Moves the follower
+    /// changes blocks for itself (digs, places, doors) are left to the controller.
     fn path_broken<I: Io + ?Sized>(&mut self, ctx: &I) -> bool {
         let Some(ctrl) = &self.ctrl else {
             return false;
         };
         let steps = &ctrl.path().steps;
-        if self.world_replans >= MAX_WORLD_REPLANS || self.watch.len() != steps.len() * 3 {
+        if self.world_replans >= MAX_WORLD_REPLANS || self.watch.len() != steps.len() * WATCH_CELLS
+        {
             return false;
         }
         let version = ctrl.path().version;
@@ -949,14 +1006,17 @@ impl Follower {
             ctrl.reached(),
             (ctrl.reached() + 1 + WATCH_STEPS).min(steps.len()),
         );
-        let mut changed = [usize::MAX; 4];
+        let recheck = std::mem::take(&mut self.recheck);
+        let mut changed = [usize::MAX; WATCH_STEPS + 1];
         let mut n = 0;
         for k in first..last {
-            let mut moved = false;
-            for (i, p) in watched(&steps[k]).into_iter().enumerate() {
-                let now = index_at(t, &world, p);
-                if now != self.watch[3 * k + i] {
-                    self.watch[3 * k + i] = now;
+            let mut moved = recheck;
+            let (cells, m) = watched(k.checked_sub(1).map(|j| &steps[j]), &steps[k]);
+            for (i, p) in cells[..m].iter().enumerate() {
+                let now = index_at(t, &world, *p);
+                let seen = &mut self.watch[WATCH_CELLS * k + i];
+                if now != *seen {
+                    *seen = now;
                     moved = true;
                 }
             }
@@ -978,14 +1038,25 @@ impl Follower {
             let Some(s) = steps.get(b) else {
                 return true;
             };
-            b <= first
-                || !s.dig.is_empty()
+            if b <= first {
+                return true;
+            }
+            // Moves into or out of a block the follower changes itself (a door it opens on
+            // the way, a dug or placed block) are left to the controller.
+            let a = &steps[b - 1];
+            !s.dig.is_empty()
                 || s.place.is_some()
                 || matches!(
                     s.kind,
                     MoveKind::Door { .. } | MoveKind::DigDown | MoveKind::Pillar
                 )
-                || move_holds(&cfg, version, &world, &steps[b - 1], s)
+                || matches!(
+                    a.kind,
+                    MoveKind::Door { .. } | MoveKind::DigDown | MoveKind::Pillar
+                )
+                || !a.dig.is_empty()
+                || a.place.is_some()
+                || move_holds(&cfg, version, &world, a, s)
         };
         let broken = changed[..n].iter().any(|&k| !holds(k) || !holds(k + 1));
         if broken {
@@ -1144,7 +1215,8 @@ impl Follower {
         let obs = ctx.observation();
         // The fall counts only for a leg that was under way (not one planned this tick).
         let fall = self.track_fall(ctx, &obs);
-        let fall = if self.ctrl.is_some() { fall } else { 0.0 };
+        let under_way = self.ctrl.is_some();
+        let fall = if under_way { fall } else { 0.0 };
         if self.ctrl.is_none() {
             if self.planning.is_none() {
                 let Some(version) = ctx.version() else {
@@ -1172,6 +1244,7 @@ impl Follower {
                         return self.fail(ctx, FollowError::Plan(PlanError::NoPath));
                     }
                     self.watch = snapshot(&c, &world_of(ctx));
+                    self.recheck = self.plan_ticks > 1;
                     self.confirm_wait = 0;
                     self.leg_hurt = false;
                     self.ctrl = Some(c);
@@ -1201,7 +1274,9 @@ impl Follower {
             }
             return self.status;
         }
-        if obs.on_ground && self.path_broken(ctx) {
+        // Watched on the ground and while swimming or climbing (a replan there starts from a
+        // place the player holds); not in mid-air, and from the tick after the snapshot.
+        if under_way && self.held && self.path_broken(ctx) {
             // A block on the way ahead changed: plan again from here before running into it.
             self.world_replans += 1;
             self.ctrl = None;
@@ -1377,7 +1452,7 @@ pub(crate) mod tests {
     /// dug, placed or clicked (doors).
     pub(crate) struct Overlay<'w, W> {
         base: &'w W,
-        set: std::collections::HashMap<[i32; 3], u32>,
+        pub(crate) set: std::collections::HashMap<[i32; 3], u32>,
     }
 
     impl<W: BlockSource> BlockSource for Overlay<'_, W> {
@@ -2210,7 +2285,7 @@ pub(crate) mod tests {
     /// Drives `follower` to `goal` from `feet`; at tick `at` the blocks of `change` are set
     /// (raw states, as a server's block updates would). Returns the status, the plans and
     /// the smallest distance from the player's centre to `near` after the change.
-    fn drive_changing<P: Physics, W: BlockSource>(
+    pub(crate) fn drive_changing<P: Physics, W: BlockSource>(
         world: &W,
         feet: [f64; 3],
         goal: Goal,
@@ -3315,5 +3390,97 @@ mod tests_safety {
         let mut f = follower();
         let d = drive_io(&mut io, &mut f, Goal::Block([200, 64, 200]), 20_000);
         eprintln!("{d:?} {:?}", f.stats());
+    }
+
+    /// A pillar appears in a side column of a diagonal step ahead: watched, so the follower
+    /// plans again before it brushes or runs into it.
+    #[test]
+    fn diagonal_side_column_is_watched() {
+        let w = flat(2);
+        let pillar = [([7, 64, 6], STONE18.into()), ([7, 65, 6], STONE18.into())];
+        let (s, plans, _, _) = super::tests::drive_changing::<P18, _>(
+            &w,
+            [0.5, 64.0, 0.5],
+            Goal::Block([12, 64, 12]),
+            8,
+            &pillar,
+            [7.5, 6.5],
+        );
+        assert_eq!(s, FollowStatus::Arrived);
+        assert_eq!(plans, 2);
+    }
+
+    /// A wall appears near the start while a plan spreads over several ticks: the search
+    /// already read (and cached) those blocks, so the snapshot taken at its end holds the wall.
+    /// The first check after the plan validates the moves ahead anyway and plans again before
+    /// the player walks into it.
+    #[test]
+    fn change_during_a_long_plan_is_seen() {
+        let w = flat(3);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        let mut f = Follower::new(
+            Pathfinder::new(Config::default()),
+            // Without the simulated check (which would read the new wall and plan round it).
+            FollowConfig::default()
+                .with_budget(crate::Budget::nodes(4))
+                .with_verify(false),
+        );
+        f.goto(Goal::Block([30, 64, 0]));
+        let mut status = FollowStatus::Moving;
+        for t in 0..2000 {
+            if t == 2 {
+                assert!(f.is_planning());
+                for z in -8..=8 {
+                    for y in 64..=65 {
+                        io.world.set.insert([1, y, z], STONE18.into());
+                    }
+                }
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        let st = f.stats();
+        eprintln!("{status:?} {st:?}");
+        assert_eq!(status, FollowStatus::Arrived);
+        assert_eq!((st.replans, st.world_replans), (0, 1), "{st:?}");
+    }
+
+    /// A wall appears in the water ahead while the player swims: watched while swimming too,
+    /// so it swims round it after a replan instead of getting stuck on it.
+    #[test]
+    fn swimming_paths_are_watched() {
+        const WATER18: u32 = 9 << 4;
+        let mut w = flat(2);
+        w.fill_raw([3, 59, -32], [20, 59, 47], STONE18);
+        w.fill_raw([3, 60, -32], [20, 63, 47], WATER18 as u16);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        let mut f = follower();
+        f.goto(Goal::Block([24, 64, 0]));
+        let mut status = FollowStatus::Moving;
+        let mut placed = false;
+        for _ in 0..3000 {
+            if !placed && io.feet()[0] > 7.0 {
+                placed = true;
+                assert!(!super::Io::observation(&io).on_ground, "{:?}", io.feet());
+                for z in -1..=1 {
+                    for y in 60..=64 {
+                        io.world.set.insert([13, y, z], STONE18.into());
+                    }
+                }
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        let st = f.stats();
+        eprintln!("{status:?} {st:?} {:?}", io.feet());
+        assert!(placed);
+        assert_eq!(status, FollowStatus::Arrived);
+        assert_eq!((st.replans, st.world_replans), (0, 1), "{st:?}");
     }
 }
