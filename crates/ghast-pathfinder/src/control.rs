@@ -1352,6 +1352,40 @@ impl Controller {
                 let fc = f.target();
                 let (along, side) = axis_offsets(obs.pos, fc, dir);
                 let axis = dir_yaw(dir.0, dir.1);
+                if self.leap_tries == 0
+                    && quiet == 0
+                    && (obs.pos[1] - f.feet_y).abs() < 1e-6
+                    && side.abs() <= jump::LATERAL - 0.01
+                    && wrap(look.0 - axis).abs() <= jump::YAW_ERR - 0.01
+                    && obs.vel[0].hypot(obs.vel[2]) >= jump::REST
+                {
+                    // Coming in along the axis: a run from here, without stopping first, when
+                    // the physics lands it (the pre-jump check of a settled start, from the
+                    // moving one; any mode the cells allow).
+                    let start = P::from_observation(obs, &self.live);
+                    let then = self.walk_on();
+                    let dy = (t.feet_y - f.feet_y).round() as i8;
+                    let sprint = self.cfg.sprint && obs.food > 6;
+                    let jumps = Jumps::of(self.path.version);
+                    let found = std::iter::once(mode)
+                        .filter(|m| sprint || !m.sprint())
+                        .chain(
+                            jumps
+                                .get(gap, dy)
+                                .filter(|s| s.mode != mode)
+                                .filter(|s| {
+                                    jump::usable(s, f.pos, dir, sprint, |q| self.class(world, q))
+                                })
+                                .map(|s| s.mode),
+                        )
+                        .find_map(|m| {
+                            jump::attempt_onto::<P, S>(view, start, m, look.0, t.pos, then)
+                                .map(|r| (m, r))
+                        });
+                    if let Some((m, run)) = found {
+                        return self.leap_run(m, look.0, (run.run_ticks, run.release), 0);
+                    }
+                }
                 let ready = wrap(look.0 - axis).abs() <= jump::YAW_ERR - 0.01
                     && obs.vel[0].hypot(obs.vel[2]) < jump::REST
                     && along.abs() <= jump::ALONG - 0.01
@@ -1366,8 +1400,10 @@ impl Controller {
                 if ready {
                     // The last word: the jump from exactly here, in the physics.
                     let start = P::from_observation(obs, &self.live);
-                    let mut found = jump::attempt::<P, S>(view, start, mode, look.0, t.pos)
-                        .map(|run| (mode, run));
+                    let then = self.walk_on();
+                    let mut found =
+                        jump::attempt_onto::<P, S>(view, start, mode, look.0, t.pos, then)
+                            .map(|run| (mode, run));
                     if found.is_none() {
                         self.jump_refusals += 1;
                         // The table is measured on a grid of starts in the envelope, not from
@@ -1382,7 +1418,7 @@ impl Controller {
                                 jump::usable(s, f.pos, dir, sprint, |q| self.class(world, q))
                             })
                             .find_map(|s| {
-                                jump::attempt::<P, S>(view, start, s.mode, look.0, t.pos)
+                                jump::attempt_onto::<P, S>(view, start, s.mode, look.0, t.pos, then)
                                     .map(|run| (s.mode, run))
                             });
                     }
@@ -1405,7 +1441,17 @@ impl Controller {
                     let plan = (run.run_ticks, run.release);
                     return self.leap_run(mode, look.0, plan, 0);
                 }
-                let k = self.inch::<P, S>(view, obs, look, &f, dir);
+                // Inside the start envelope and all but at rest: wait for the rest (and for the
+                // double-tap window of a tap before) instead of tapping on toward the exact
+                // centre, which can go back and forth for ever.
+                let inside = along.abs() <= jump::ALONG - 0.01
+                    && side.abs() <= jump::LATERAL - 0.01
+                    && obs.vel[0].hypot(obs.vel[2]) < 0.02;
+                let k = if inside {
+                    Keys::NONE
+                } else {
+                    self.inch::<P, S>(view, obs, look, &f, dir)
+                };
                 self.leap = Some(Leap::Settle(
                     mode,
                     if k == Keys::NONE { quiet + 1 } else { 0 },
@@ -1697,6 +1743,22 @@ impl Controller {
     ) -> Keys {
         self.steer_scored::<P, S>(view, obs, look, t, &[primary], false, None)
             .0
+    }
+
+    /// The step after the next one (feet block, feet height) when it is a plain walk or step
+    /// onto a half block, straight on from the next step in the direction of the move: a gap
+    /// jump's landing may run on onto it (the path goes there next anyway).
+    fn walk_on(&self) -> Option<([i32; 3], f64)> {
+        let f = self.path.steps.get(self.reached)?;
+        let t = self.path.steps.get(self.reached + 1)?;
+        let n = self.path.steps.get(self.reached + 2)?;
+        let dir = |a: [i32; 3], b: [i32; 3]| ((b[0] - a[0]).signum(), (b[2] - a[2]).signum());
+        (n.kind == MoveKind::Walk
+            && plain(n)
+            && dir(f.pos, t.pos) == dir(t.pos, n.pos)
+            && n.feet_y >= t.feet_y - 0.02
+            && n.feet_y <= t.feet_y + 0.5 + 0.02)
+            .then_some((n.pos, n.feet_y))
     }
 
     /// The centre of the step after the next one when it is a plain walk on the next step's

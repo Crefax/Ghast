@@ -281,12 +281,26 @@ pub(crate) struct Landed {
 /// block), toward (`dx`, `dz`) with the yaw fixed at `yaw`, onto the landing block whose feet
 /// block is `land` (floor at its bottom). `Some` only when the run lands on that block
 /// without a horizontal collision and comes to rest on it.
+#[cfg_attr(not(test), allow(dead_code))]
 pub(crate) fn attempt<P: Physics, S: BlockSource + ?Sized>(
     view: &SourceView<'_, P, S>,
     start: P::State,
     mode: Mode,
     yaw: f32,
     land: [i32; 3],
+) -> Option<Landed> {
+    attempt_onto(view, start, mode, yaw, land, None)
+}
+
+/// [`attempt`], where after landing the player may also run on onto `then` (a feet block and
+/// feet height the path walks to next, straight on) instead of stopping on the landing block.
+pub(crate) fn attempt_onto<P: Physics, S: BlockSource + ?Sized>(
+    view: &SourceView<'_, P, S>,
+    start: P::State,
+    mode: Mode,
+    yaw: f32,
+    land: [i32; 3],
+    then: Option<([i32; 3], f64)>,
 ) -> Option<Landed> {
     let land_y = f64::from(land[1]);
     let goal = [f64::from(land[0]) + 0.5, f64::from(land[2]) + 0.5];
@@ -388,11 +402,26 @@ pub(crate) fn attempt<P: Physics, S: BlockSource + ?Sized>(
     }
     trace.extend(r.trace);
     ticks += r.ticks;
-    // Come to rest on the landing block, keys released.
+    // Come to rest on the landing block, keys released (or run on onto `then`).
+    let onto = |p: &[f64; 3]| {
+        then.is_some_and(|(b, y)| {
+            let (x0, z0) = (f64::from(b[0]), f64::from(b[2]));
+            p[0] + 0.3 > x0
+                && p[0] - 0.3 < x0 + 1.0
+                && p[2] + 0.3 > z0
+                && p[2] - 0.3 < z0 + 1.0
+                && (p[1] - y).abs() < 1e-6
+        })
+    };
+    let mut on = false;
     for _ in 0..30 {
         P::tick(&mut st, Keys::NONE, yaw, 0.0, view);
         let o = P::observe(&st);
         trace.push(o.pos);
+        if o.on_ground && onto(&o.pos) && !P::horizontal_collision(&st) {
+            on = true;
+            break;
+        }
         if !o.on_ground || (o.pos[1] - land_y).abs() > 1e-6 || P::horizontal_collision(&st) {
             return None;
         }
@@ -400,7 +429,7 @@ pub(crate) fn attempt<P: Physics, S: BlockSource + ?Sized>(
             break;
         }
     }
-    if !in_col(&P::observe(&st).pos) {
+    if !on && !in_col(&P::observe(&st).pos) {
         return None;
     }
     Some(Landed {
