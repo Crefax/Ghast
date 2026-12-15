@@ -203,6 +203,22 @@ struct Hop {
     live: bool,
 }
 
+/// A key sequence of the landing steer ([`Controller::steer_scored`]) run so far: the
+/// physics state, its observation, and what happened on the way.
+#[derive(Clone, Copy)]
+struct Landing<T: Copy> {
+    s: T,
+    o: Observation,
+    /// Left the floor (or is in the water it swims into).
+    left: bool,
+    /// Came to rest without leaving the floor.
+    rested: bool,
+    /// Took fall damage, stepped up above both floors or touched a hazard beside the path.
+    hurt: bool,
+    /// Touched a block sideways (counted only for a clean landing).
+    touched: bool,
+}
+
 /// Result of running the physics ahead with fixed keys.
 #[derive(Clone, Copy, Debug)]
 struct Roll {
@@ -2131,38 +2147,35 @@ impl Controller {
             back: true,
             ..Keys::NONE
         };
-        let mut best = (f64::INFINITY, Keys::NONE);
-        let mut try_seq = |first: Keys, n: u32| {
-            let mut s = P::from_observation(obs, &self.live);
-            let mut left = !obs.on_ground;
-            let mut o = *obs;
-            let mut rested = false;
-            let mut hurt = false;
-            let mut touched = false;
-            for i in 0..48 {
-                let k = if i < n { first } else { Keys::NONE };
-                let fall = P::fall_distance(&s);
-                P::tick(&mut s, k, look.0, look.1, view);
-                o = P::observe(&s);
-                hurt |= o.on_ground && (fall > fall_limit || o.pos[1] > top_y);
-                // The box in a hazard cell beside the path (a cactus by the landing) hurts too.
-                hurt |= self.beside_hazard(view, o.pos);
-                touched |= clean && P::horizontal_collision(&s);
-                let swim_in = t.node == NodeKind::Swim && o.pos[1] < f64::from(t.pos[1]) + 0.9;
-                let on_target = (o.pos[1] - t.feet_y).abs() < 0.02;
-                if !o.on_ground && !swim_in {
-                    left = true;
-                } else if left && !swim_in && !on_target && (o.pos[1] - from_y).abs() < 0.02 {
-                    // Back on the take-off floor (stepped down onto it): keep going.
-                    left = false;
-                } else if left || swim_in {
-                    left = true;
-                    break;
-                } else if i >= n && o.vel[0].hypot(o.vel[2]) < 0.003 {
-                    rested = true;
-                    break;
-                }
+        // One tick of a sequence with `k` held (`released`: its keys are let go by now);
+        // `true` once the sequence has ended, landed or at rest.
+        let step = |r: &mut Landing<P::State>, k: Keys, released: bool| -> bool {
+            let fall = P::fall_distance(&r.s);
+            P::tick(&mut r.s, k, look.0, look.1, view);
+            let o = P::observe(&r.s);
+            r.o = o;
+            r.hurt |= o.on_ground && (fall > fall_limit || o.pos[1] > top_y);
+            // The box in a hazard cell beside the path (a cactus by the landing) hurts too.
+            r.hurt |= self.beside_hazard(view, o.pos);
+            r.touched |= clean && P::horizontal_collision(&r.s);
+            let swim_in = t.node == NodeKind::Swim && o.pos[1] < f64::from(t.pos[1]) + 0.9;
+            let on_target = (o.pos[1] - t.feet_y).abs() < 0.02;
+            if !o.on_ground && !swim_in {
+                r.left = true;
+            } else if r.left && !swim_in && !on_target && (o.pos[1] - from_y).abs() < 0.02 {
+                // Back on the take-off floor (stepped down onto it): keep going.
+                r.left = false;
+            } else if r.left || swim_in {
+                r.left = true;
+                return true;
+            } else if released && o.vel[0].hypot(o.vel[2]) < 0.003 {
+                r.rested = true;
+                return true;
             }
+            false
+        };
+        let score = |r: &Landing<P::State>| -> f64 {
+            let o = &r.o;
             let fb = Pathfinder::start_block(o.pos);
             let d = hdist(o.pos, goal);
             let in_col = fb[0] == t.pos[0] && fb[2] == t.pos[2];
@@ -2176,9 +2189,9 @@ impl Controller {
                 && fb[0] == from.pos[0]
                 && fb[2] == from.pos[2]
                 && over(o.pos, t.pos, 0.3 - MIN_STEP_OVERLAP);
-            let score = if hurt || (touched && left && !rested) {
+            if r.hurt || (r.touched && r.left && !r.rested) {
                 1000.0 + d
-            } else if !left || rested {
+            } else if !r.left || r.rested {
                 100.0 + d
             } else if edge
                 || (in_col && (t.node != NodeKind::Ground || (o.pos[1] - t.feet_y).abs() < 0.3))
@@ -2186,21 +2199,52 @@ impl Controller {
                 far.map_or(d, |q| hdist(o.pos, q))
             } else {
                 1000.0 + d
-            };
-            if score < best.0 {
-                best = (score, if n == 0 { Keys::NONE } else { first });
             }
         };
-        try_seq(Keys::NONE, 0);
-        for &primary in primaries {
-            for n in 1..=10 {
-                try_seq(primary, n);
+        let start = Landing {
+            s: P::from_observation(obs, &self.live),
+            o: *obs,
+            left: !obs.on_ground,
+            rested: false,
+            hurt: false,
+            touched: false,
+        };
+        let mut best = (f64::INFINITY, Keys::NONE);
+        // `first` held for each of `holds` ticks, then nothing, 48 ticks at most. The held
+        // ticks are run once and every release goes on from them: tick for tick what running
+        // each sequence from the start gives, for a third of the physics.
+        let mut family = |first: Keys, holds: std::ops::RangeInclusive<u32>| {
+            let mut held = start;
+            let (mut ticks, mut ended) = (0, false);
+            for n in holds {
+                while ticks < n && !ended {
+                    ended = step(&mut held, first, false);
+                    ticks += 1;
+                }
+                let mut r = held;
+                if !ended {
+                    for _ in ticks..48 {
+                        if step(&mut r, Keys::NONE, true) {
+                            break;
+                        }
+                    }
+                }
+                let sc = score(&r);
+                if sc < best.0 {
+                    best = (sc, if n == 0 { Keys::NONE } else { first });
+                }
+                if ended {
+                    // Landed while the keys were still held: a longer hold is this same run.
+                    break;
+                }
             }
+        };
+        family(Keys::NONE, 0..=0);
+        for &primary in primaries {
+            family(primary, 1..=10);
         }
         if !obs.on_ground {
-            for n in 1..=6 {
-                try_seq(back, n);
-            }
+            family(back, 1..=6);
         }
         (best.1, best.0)
     }
