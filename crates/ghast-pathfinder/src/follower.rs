@@ -557,6 +557,9 @@ pub struct Follower {
     ctrl_cost: Duration,
     /// Plan on from this step of the leg being walked (on the next tick).
     anchor: Option<usize>,
+    /// The plan failed while the player was on a move it has to finish
+    /// ([`Follower::committed`]): the failure is reported once that move is done.
+    fail_after: Option<FollowError>,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -942,11 +945,44 @@ impl Follower {
             standing: false,
             ctrl_cost: Duration::ZERO,
             anchor: None,
+            fail_after: None,
         }
     }
 
-    /// Sets a new goal (planned on the next [`Follower::tick`]).
+    /// Sets a new goal (planned on the next [`Follower::tick`]). A move under way that cannot
+    /// be broken off safely (a gap jump, a deep drop, a jump up, any move while the player is
+    /// in the air) is finished first: the new goal is planned from its end meanwhile.
     pub fn goto(&mut self, goal: Goal) {
+        let keep = self.committed();
+        self.set_goal(goal, keep);
+    }
+
+    /// Whether the player is under way on a move it has to finish before it may stop or turn
+    /// (keys released there would drop it into a gap or let it drift off a landing): a gap
+    /// jump, a drop deeper than [`OFFER_DROP`] or a jump up, and any move while the player is
+    /// in the air.
+    fn committed(&self) -> bool {
+        matches!(self.status, FollowStatus::Moving)
+            && self.ctrl.as_ref().is_some_and(|c| {
+                if !under_way(c) {
+                    return false;
+                }
+                let steps = &c.path().steps;
+                let (a, b) = (&steps[c.reached()], &steps[c.reached() + 1]);
+                !self.held
+                    || match b.kind {
+                        MoveKind::Parkour { .. } | MoveKind::Ascend => true,
+                        MoveKind::Descend => a.feet_y - b.feet_y > OFFER_DROP + 1e-9,
+                        _ => false,
+                    }
+            })
+    }
+
+    /// Sets a new goal; with `keep` the move under way is finished (the leg ends after it) and
+    /// the new goal is planned from its end.
+    fn set_goal(&mut self, goal: Goal, keep: bool) {
+        let ctrl = if keep { self.ctrl.take() } else { None };
+        let top = self.top;
         self.goal = Some(goal);
         self.ctrl = None;
         self.drop_plan();
@@ -966,6 +1002,15 @@ impl Follower {
         self.air_wait = 0;
         self.last_push = None;
         self.fails.clear();
+        if let Some(c) = ctrl {
+            let k = (c.reached() + 1).min(c.path().steps.len() - 1);
+            self.ctrl = Some(c);
+            self.cut_leg(k);
+            // Planned from the end of the move under way on the next tick; the fall so far
+            // still counts.
+            self.anchor = Some(k);
+            self.top = top;
+        }
     }
 
     /// Sets a new goal like [`Follower::goto`], but a player walking a path keeps walking while
@@ -974,20 +1019,13 @@ impl Follower {
     /// the same as [`Follower::goto`]). For a goal that moves (an entity followed), retargeting
     /// on every few blocks it moves no longer stops the player each time.
     pub fn retarget(&mut self, goal: Goal) {
-        let keep = self.walking_allowed()
-            && matches!(self.status, FollowStatus::Moving)
-            && self.ctrl.as_ref().is_some_and(|c| {
-                c.progress() == Progress::Moving && plain_from(c.path(), c.reached())
-            });
-        let ctrl = if keep { self.ctrl.take() } else { None };
-        self.goto(goal);
-        if let Some(c) = ctrl {
-            let k = (c.reached() + 1).min(c.path().steps.len() - 1);
-            self.ctrl = Some(c);
-            self.cut_leg(k);
-            // Planned from the end of the move under way on the next tick.
-            self.anchor = Some(k);
-        }
+        let keep = self.committed()
+            || (self.walking_allowed()
+                && matches!(self.status, FollowStatus::Moving)
+                && self.ctrl.as_ref().is_some_and(|c| {
+                    c.progress() == Progress::Moving && plain_from(c.path(), c.reached())
+                }));
+        self.set_goal(goal, keep);
     }
 
     /// Plans, replans, nodes expanded, planning ticks and path steps for the current (or
@@ -1106,6 +1144,7 @@ impl Follower {
         self.pending = None;
         self.forget_expected();
         self.anchor = None;
+        self.fail_after = None;
     }
 
     /// Whether the player may walk while a plan is in progress.
@@ -1870,7 +1909,7 @@ impl Follower {
         let fall = self.track_fall(ctx, &obs);
         let under_way = self.ctrl.is_some();
         let fall = if under_way { fall } else { 0.0 };
-        if self.planning.is_none() && self.pending.is_none() {
+        if self.planning.is_none() && self.pending.is_none() && self.fail_after.is_none() {
             if let Some(c) = &self.ctrl {
                 let version = c.path().version;
                 if let Some(k) = self.anchor.take() {
@@ -1921,11 +1960,20 @@ impl Follower {
                         self.pending = Some((p, true));
                     }
                     Ok(Work::Diverged(p, exhausted)) => self.join(ctx, p, exhausted),
+                    // Mid-jump (or in the air): the move is finished first.
+                    Err(e) if self.committed() => {
+                        self.planning = None;
+                        self.fail_after = Some(FollowError::Plan(e));
+                    }
                     Err(e) => return self.fail(ctx, FollowError::Plan(e)),
                 }
             }
             // A leg offered this tick.
             self.trial_step(ctx, left());
+        }
+        if self.fail_after.is_some() && !self.committed() {
+            let e = self.fail_after.take().expect("checked above");
+            return self.fail(ctx, e);
         }
         // A checked path replaces the leg being walked where the player holds its place.
         if let Some((p, last)) = self.pending.take() {
@@ -1973,11 +2021,13 @@ impl Follower {
             // A block on the way ahead changed: plan again before running into it, from the
             // end of the move under way if the way still leads there, else from here.
             self.world_replans += 1;
+            let committed = self.committed();
             self.drop_plan();
             let reached = self.ctrl.as_ref().map_or(0, Controller::reached);
-            if self.walking_allowed() && k > reached {
+            if (self.walking_allowed() || committed) && k > reached {
                 // The move under way is finished (not the whole way up to the change: the new
-                // path may turn off well before it).
+                // path may turn off well before it; a gap jump or a deep drop under way is
+                // finished even when walking while planning is off).
                 let k = k.min(reached + 1);
                 self.cut_leg(k);
                 let c = self.ctrl.as_ref().expect("under way");
@@ -5246,5 +5296,252 @@ mod tests_watch_jumps {
         let stone = ghast_data::v26_4::BlockState::parse("stone").unwrap().id();
         stones(stone, |a, b, r| m.fill_raw(a, b, r));
         check(&m, Version::V26_4);
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod tests_commit {
+    //! A new goal set while a move is under way that cannot be broken off (a gap jump, a deep
+    //! drop, a jump up, any tick in the air) finishes that move first: the player never drops
+    //! into the gap or drifts off the landing with its keys released.
+
+    use super::tests::SimIo;
+    use super::{FollowConfig, FollowStatus, Follower, Io};
+    use crate::physics::{P18, P264, Physics};
+    use crate::plan::{Config, Pathfinder};
+    use crate::world::BlockSource;
+    use crate::{Goal, Version};
+
+    #[derive(Clone, Copy)]
+    struct Ids {
+        stone: u16,
+        lava: u16,
+    }
+
+    const IDS_1_8: Ids = Ids {
+        stone: 1 << 4,
+        lava: 11 << 4,
+    };
+
+    fn ids_26_4() -> Ids {
+        let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
+        Ids {
+            stone: id("stone"),
+            lava: id("lava"),
+        }
+    }
+
+    /// The courses, in a corridor along +x (floor y = 63, walls at z = -2 and 2), the move of
+    /// interest out of x = 9.
+    #[derive(Clone, Copy, Debug)]
+    enum Course {
+        /// A gap this wide over lava (9 deep).
+        Gap(i32),
+        /// A 3-block drop onto x = 10, a pit soon after it (x 12-13, lava 4 deep), the floor
+        /// on from x = 14.
+        Drop,
+        /// A jump up one block, onto x = 10.
+        JumpUp,
+    }
+
+    fn build(course: Course, ids: Ids, mut fill: impl FnMut([i32; 3], [i32; 3], u16)) {
+        fill([-8, 63, -3], [40, 63, 3], ids.stone);
+        fill([-8, 56, -2], [40, 67, -2], ids.stone);
+        fill([-8, 56, 2], [40, 67, 2], ids.stone);
+        match course {
+            Course::Gap(g) => {
+                fill([10, 55, -1], [9 + g, 63, 1], 0);
+                fill([10, 55, -1], [9 + g, 55, 1], ids.lava);
+            }
+            Course::Drop => {
+                fill([10, 60, -1], [40, 63, 1], 0);
+                fill([10, 60, -1], [40, 60, 1], ids.stone);
+                fill([12, 56, -1], [13, 60, 1], 0);
+                fill([12, 56, -1], [13, 56, 1], ids.lava);
+            }
+            Course::JumpUp => fill([10, 64, -1], [40, 64, 1], ids.stone),
+        }
+    }
+
+    fn goal(course: Course) -> Goal {
+        match course {
+            Course::Gap(_) => Goal::Block([25, 64, 0]),
+            Course::Drop => Goal::Block([25, 61, 0]),
+            Course::JumpUp => Goal::Block([25, 65, 0]),
+        }
+    }
+
+    /// The far end of the move of interest along x (the player is in the air for it while
+    /// 8.5 < x < this).
+    fn end_x(course: Course) -> f64 {
+        match course {
+            Course::Gap(g) => 10.0 + f64::from(g),
+            Course::Drop | Course::JumpUp => 10.7,
+        }
+    }
+
+    #[derive(Clone, Copy, Debug, PartialEq)]
+    enum Call {
+        None,
+        Goto,
+        Retarget,
+    }
+
+    /// Follows `course` and calls `call` (to the same goal) on the `nth` tick in the air of
+    /// the move of interest (1 = first). Returns the status, whether the call was made, the
+    /// ticks in the air of that move, whether the player touched lava and its hurts.
+    fn follow<P: Physics, W: BlockSource>(
+        w: &W,
+        course: Course,
+        call: Call,
+        nth: u32,
+    ) -> (FollowStatus, bool, u32, bool, u32) {
+        let goal = goal(course);
+        let t = crate::class::table(P::VERSION);
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal.clone());
+        let (mut status, mut air, mut called, mut lava) = (FollowStatus::Moving, 0, false, false);
+        for _ in 0..1500 {
+            let o = io.observation();
+            if !o.on_ground && o.pos[0] > 8.5 && o.pos[0] < end_x(course) && o.pos[1] > 60.9 {
+                air += 1;
+                if air == nth {
+                    called = true;
+                    match call {
+                        Call::None => {}
+                        Call::Goto => f.goto(goal.clone()),
+                        Call::Retarget => f.retarget(goal.clone()),
+                    }
+                }
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            lava |= super::touches_hazard(t, w, io.feet());
+        }
+        (status, called, air, lava, io.hurts)
+    }
+
+    /// Every call at every tick in the air: arrives, never in the lava, never hurt. Returns
+    /// the failed cases.
+    fn check<P: Physics, W: BlockSource>(w: &W, v: Version, course: Course) -> Vec<String> {
+        let (status, _, air, lava, hurts) = follow::<P, W>(w, course, Call::None, 0);
+        let name = format!("{v:?} {course:?}");
+        assert_eq!(status, FollowStatus::Arrived, "{name}: without a call");
+        assert!(!lava && hurts == 0, "{name}: hurt without a call");
+        assert!(air >= 3, "{name}: {air} ticks in the air");
+        let mut failed = Vec::new();
+        for call in [Call::Goto, Call::Retarget] {
+            for nth in 1..=air {
+                let (status, called, _, lava, hurts) = follow::<P, W>(w, course, call, nth);
+                if !called || status != FollowStatus::Arrived || lava || hurts > 0 {
+                    failed.push(format!(
+                        "{name} {call:?} at air tick {nth}/{air}: called {called}, {status:?}, \
+                         lava {lava}, hurts {hurts}"
+                    ));
+                }
+            }
+        }
+        failed
+    }
+
+    const COURSES: [Course; 4] = [Course::Gap(3), Course::Gap(4), Course::Drop, Course::JumpUp];
+
+    fn report(failed: &[String]) {
+        for f in failed {
+            eprintln!("{f}");
+        }
+        assert!(failed.is_empty(), "{} failed cases", failed.len());
+    }
+
+    #[test]
+    fn new_goal_mid_move_1_8() {
+        let mut failed = Vec::new();
+        for course in COURSES {
+            let mut w = super::tests::flat(2);
+            w.fill_raw([-32, 63, -32], [47, 63, 47], 0);
+            build(course, IDS_1_8, |a, b, r| w.fill_raw(a, b, r));
+            failed.extend(check::<P18, _>(&w, Version::V1_8, course));
+        }
+        report(&failed);
+    }
+
+    #[test]
+    fn new_goal_mid_move_26_4() {
+        let ids = ids_26_4();
+        let mut failed = Vec::new();
+        for course in COURSES {
+            let mut w = ghast_physics::modern::memory_world_26_4();
+            w.load_chunks(-2, -2, 2, 2);
+            build(course, ids, |a, b, r| w.fill_raw(a, b, r));
+            failed.extend(check::<P264, _>(&w, Version::V26_4, course));
+        }
+        report(&failed);
+    }
+
+    /// A parkour course over lava (gaps 2, 3, 4 level, 2 up one, 1 down one), the goal set
+    /// again on every tick with `retarget`: arrives, never in the lava. Each plan finishes
+    /// within its tick here (a plan restarted on every tick that needs more never ends).
+    fn storm<P: Physics, W: BlockSource>(w: &W, v: Version) {
+        let goal = Goal::Block([34, 64, 0]);
+        let t = crate::class::table(v);
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        let cfg = FollowConfig::default()
+            .with_budget(crate::Budget::UNLIMITED)
+            .with_verify_ticks(100_000);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), cfg);
+        f.goto(goal.clone());
+        let mut status = FollowStatus::Moving;
+        for _ in 0..2000 {
+            f.retarget(goal.clone());
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            assert!(
+                !super::touches_hazard(t, w, io.feet()),
+                "{v:?}: in the lava at {:?}",
+                io.feet()
+            );
+        }
+        assert_eq!(status, FollowStatus::Arrived, "{v:?}: {:?}", io.feet());
+        assert_eq!(io.hurts, 0, "{v:?}: hurt");
+    }
+
+    fn parkour(ids: Ids, mut fill: impl FnMut([i32; 3], [i32; 3], u16)) {
+        build(Course::Gap(1), ids, &mut fill);
+        // Pits (air down to lava at y 55) and platforms along x.
+        let pit = |fill: &mut dyn FnMut([i32; 3], [i32; 3], u16), a: i32, b: i32| {
+            fill([a, 55, -1], [b, 63, 1], 0);
+            fill([a, 55, -1], [b, 55, 1], ids.lava);
+        };
+        pit(&mut fill, 5, 6);
+        pit(&mut fill, 10, 12);
+        pit(&mut fill, 15, 18);
+        pit(&mut fill, 21, 22);
+        fill([23, 64, -1], [25, 64, 1], ids.stone);
+        pit(&mut fill, 26, 26);
+    }
+
+    #[test]
+    fn retarget_storm_on_a_parkour_course() {
+        let mut w = super::tests::flat(2);
+        w.fill_raw([-32, 63, -32], [47, 63, 47], 0);
+        parkour(IDS_1_8, |a, b, r| w.fill_raw(a, b, r));
+        storm::<P18, _>(&w, Version::V1_8);
+        let mut m = ghast_physics::modern::memory_world_26_4();
+        m.load_chunks(-2, -2, 2, 2);
+        parkour(ids_26_4(), |a, b, r| m.fill_raw(a, b, r));
+        storm::<P264, _>(&m, Version::V26_4);
     }
 }
