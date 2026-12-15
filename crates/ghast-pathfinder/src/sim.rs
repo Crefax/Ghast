@@ -256,6 +256,8 @@ struct Run {
     /// No tick out of every hazard yet: a path that starts inside one (planned out of lava, a
     /// cobweb, a portal, ...) is not failed for it until the player has left it.
     escaping: bool,
+    /// Wall-clock time of the last simulated tick (measured under a time limit only).
+    tick_cost: std::time::Duration,
 }
 
 impl Simulation {
@@ -329,8 +331,15 @@ impl Simulation {
                 },
                 done: false,
                 escaping: true,
+                tick_cost: std::time::Duration::ZERO,
             },
         }
+    }
+
+    /// Wall-clock time the last simulated tick took (measured only by a
+    /// [`Simulation::step`] with a time limit; zero before).
+    pub(crate) fn tick_cost(&self) -> std::time::Duration {
+        self.run.tick_cost
     }
 
     /// The simulated player's food level (default 20; at 6 or less it cannot sprint, so the
@@ -393,8 +402,9 @@ impl Simulation {
         self.run.ctrl.path()
     }
 
-    /// Runs at most `ticks` simulated ticks (and stops after `time`, checked every 16
-    /// ticks); the report once the run has ended (`None`: call again).
+    /// Runs at most `ticks` simulated ticks (and, after the first, none that would end past
+    /// `time` if it cost as much as the tick before it); the report once the run has ended
+    /// (`None`: call again).
     pub fn step<S: BlockSource + ?Sized>(
         &mut self,
         world: &S,
@@ -458,18 +468,29 @@ impl Run {
         let ctrl = &mut self.ctrl;
         let mut done = false;
         let mut n = 0u32;
+        let mut last = std::time::Duration::ZERO;
         while !done {
             if self.tick >= self.max_ticks {
                 done = true;
                 break;
             }
-            if n >= ticks
-                || (n % 16 == 15
-                    && started
-                        .zip(time)
-                        .is_some_and(|(t0, max)| t0.elapsed() >= max))
-            {
+            if n >= ticks {
                 break;
+            }
+            // The clock is read before every simulated tick (some 25 ns): on 26.x one tick can
+            // run the controller's own look-ahead physics for milliseconds, and such ticks come
+            // in runs (the approach to a drop). The next tick is expected to cost as much as
+            // the last: it is left for the next call unless it fits (the first tick of a call
+            // always runs).
+            if let Some((t0, max)) = started.zip(time) {
+                let now = t0.elapsed();
+                if n > 0 {
+                    self.tick_cost = now.saturating_sub(last);
+                    if now + self.tick_cost >= max {
+                        break;
+                    }
+                }
+                last = now;
             }
             n += 1;
             let tick = self.tick;

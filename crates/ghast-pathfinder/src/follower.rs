@@ -555,6 +555,8 @@ pub struct Follower {
     standing: bool,
     /// Time the controller took on the last tick that drove it (kept off the planning budget).
     ctrl_cost: Duration,
+    /// This tick's planning time (the budget less the controller's share).
+    tick_budget: Option<Duration>,
     /// Plan on from this step of the leg being walked (on the next tick).
     anchor: Option<usize>,
     /// The plan failed while the player was on a move it has to finish
@@ -831,6 +833,17 @@ const JOIN_NODES: usize = 48;
 /// Largest drop of a move walked on an offered part of the way (a step down and a half).
 const OFFER_DROP: f64 = 1.5;
 
+/// Whether a simulation step is worth starting with `left` of this tick's planning time
+/// (`budget`): its first tick always runs, so not when that tick, expected to cost as much as
+/// the simulation's last one, would overrun what is left, unless at least half the budget is
+/// left (a tick dearer than that has to run some time; a later tick of the plan has no more).
+fn fits(sim: &Simulation, left: Option<Duration>, budget: Option<Duration>) -> bool {
+    let Some(left) = left else {
+        return true;
+    };
+    !left.is_zero() && (left >= sim.tick_cost() || budget.is_some_and(|b| left * 2 >= b))
+}
+
 /// Whether the move from `a` into `b` is one the follower walks before the search has decided
 /// on it: a walk, a diagonal, a step up, a swim or a small drop, with nothing to dig, place or
 /// open (the player can turn back from it if the finished path goes another way).
@@ -944,6 +957,7 @@ impl Follower {
             pending: None,
             standing: false,
             ctrl_cost: Duration::ZERO,
+            tick_budget: None,
             anchor: None,
             fail_after: None,
         }
@@ -1334,10 +1348,11 @@ impl Follower {
     /// simulated player walks to its end is walked (on a tick the player stands, swims or
     /// climbs); a failed move is not offered again for this search.
     fn trial_step<I: Io + ?Sized>(&mut self, ctx: &I, time: Option<Duration>) {
+        let budget = self.tick_budget;
         let Some(sim) = &mut self.trial else {
             return;
         };
-        if time.is_some_and(|t| t.is_zero()) {
+        if !fits(sim, time, budget) {
             return;
         }
         let Some((outcome, reached)) = sim
@@ -1608,6 +1623,15 @@ impl Follower {
                     attempt,
                     exhausted,
                 } => {
+                    if !fits(&sim, left(time), self.tick_budget) {
+                        self.planning = Some(Planning::Verify {
+                            sim,
+                            bans,
+                            attempt,
+                            exhausted,
+                        });
+                        return Ok(Work::Busy);
+                    }
                     let Some((outcome, reached)) = sim
                         .step(&world_of(ctx), self.cfg.verify_ticks, left(time))
                         .map(|r| (r.outcome, r.reached))
@@ -1945,11 +1969,19 @@ impl Follower {
             } else {
                 Duration::ZERO
             };
+            // A player standing for the plan drives no controller this tick (its cost from
+            // the last walking tick no longer counts).
+            let ctrl_cost = if self.ctrl.is_some() {
+                self.ctrl_cost
+            } else {
+                Duration::ZERO
+            };
             let budget = self
                 .cfg
                 .budget
                 .time
-                .map(|b| b.saturating_sub(self.ctrl_cost + reserve));
+                .map(|b| b.saturating_sub(ctrl_cost + reserve));
+            self.tick_budget = budget;
             let left = || budget.map(|b| b.saturating_sub(tick0.elapsed()));
             self.trial_step(ctx, left());
             if self.planning.is_some() {
