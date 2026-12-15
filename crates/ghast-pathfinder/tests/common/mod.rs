@@ -27,6 +27,8 @@ pub enum B {
     Stairs(u8),
     /// A cobweb (the planner never puts the body in one).
     Cobweb,
+    /// A cactus (its box is inset by 1/16; touching its cell hurts).
+    Cactus,
 }
 
 const STAIR_FACING: [&str; 4] = ["east", "west", "south", "north"];
@@ -46,6 +48,7 @@ macro_rules! modern_raw {
             B::Fence => Block::OAK_FENCE.default_state(),
             B::Log => Block::OAK_LOG.default_state(),
             B::Cobweb => Block::COBWEB.default_state(),
+            B::Cactus => Block::CACTUS.default_state(),
             B::Stairs(d) => BlockState::parse(&format!(
                 "oak_stairs[facing={},half=bottom]",
                 STAIR_FACING[usize::from(d & 3)]
@@ -70,6 +73,7 @@ pub fn raw(v: Version, b: B) -> u16 {
             B::Log => 17 << 4,
             B::Stairs(d) => 53 << 4 | u16::from(d & 3),
             B::Cobweb => 30 << 4,
+            B::Cactus => 81 << 4,
         },
         Version::V26_1 => modern_raw!(v26_1, b),
         Version::V26_2 => modern_raw!(v26_2, b),
@@ -90,6 +94,7 @@ pub fn raw(v: Version, b: B) -> u16 {
                 B::Fence => Block::OAK_FENCE.default_state(),
                 B::Log => Block::OAK_LOG.default_state(),
                 B::Cobweb => Block::COBWEB.default_state(),
+                B::Cactus => Block::CACTUS.default_state(),
                 B::Stairs(d) => Block::OAK_STAIRS
                     .state_with(&[
                         (Property::Facing, STAIR_FACING[usize::from(d & 3)]),

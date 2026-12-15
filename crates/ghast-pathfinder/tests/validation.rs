@@ -956,6 +956,7 @@ fn debug_terrain() {
         let t = match what.split_once(':') {
             Some(("rich", i)) => courses::rich(v, courses::seed_of(i.parse().unwrap())),
             Some(("rolling", i)) => courses::rolling(v, courses::seed_of(i.parse().unwrap())),
+            Some(("cactus", i)) => cactus_terrain(v, i.parse().unwrap()),
             _ => match what.as_str() {
                 "rough_60" => courses::rough(v, 60, 6060),
                 "rough_150" => courses::rough(v, 150, 150_150),
@@ -1181,4 +1182,164 @@ fn stairs_are_walked_up() {
             }
         }
     }
+}
+
+/// Rich terrain `i` with 60 cacti sprinkled on the ground (never on the start or the goal).
+fn cactus_terrain(v: Version, i: u64) -> courses::Terrain {
+    let seed = courses::seed_of(i);
+    let mut t = courses::rich(v, seed);
+    let mut s = seed ^ 0xc4c7_u64 | 1;
+    for _ in 0..60 {
+        let x = (courses::rng(&mut s) % 41) as i32 - 20;
+        let z = (courses::rng(&mut s) % 41) as i32 - 20;
+        if (x, z) == (t.from[0], t.from[2]) || (x, z) == (t.to[0], t.to[2]) {
+            continue;
+        }
+        let top = (56..80)
+            .rev()
+            .find(|&y| t.world.raw_at([x, y, z]).is_some_and(|r| r != 0));
+        if let Some(y) = top
+            && t.world.raw_at([x, y + 1, z]) == Some(0)
+            && t.world.raw_at([x, y + 2, z]) == Some(0)
+        {
+            t.world.set([x, y + 1, z], common::B::Cactus);
+        }
+    }
+    t
+}
+
+/// Rich terrains with cacti sprinkled on the ground (60 per terrain, never on the start or the
+/// goal): outcome counts and the terrains whose run touched a hazard cell. Indices and
+/// versions as for `rich_terrain_report`:
+/// `GHAST_SWEEP_VERSION=1.8.9 cargo test --profile replay -p ghast-pathfinder --test validation
+/// -- --ignored --nocapture cactus_sprinkle_report`.
+#[test]
+#[ignore = "measurement; run on demand with --nocapture"]
+fn cactus_sprinkle_report() {
+    let env = |k: &str, d: u64| std::env::var(k).ok().map_or(d, |s| s.parse().unwrap());
+    let (from, to) = (env("GHAST_SWEEP_FROM", 0), env("GHAST_SWEEP_TO", 500));
+    for v in sweep_versions() {
+        let mut outcomes = std::collections::BTreeMap::<String, Vec<u64>>::new();
+        for i in from..to {
+            let t = cactus_terrain(v, i);
+            let r = courses::run(&t, Config::default(), None);
+            let key = match (r.path, r.report) {
+                (Some(p), Some(rep)) if !p.partial => format!("{:?}", rep.outcome),
+                (Some(_), _) => "partial".into(),
+                _ => "no plan".into(),
+            };
+            outcomes.entry(key).or_default().push(i);
+        }
+        let counts: Vec<_> = outcomes.iter().map(|(k, v)| (k, v.len())).collect();
+        println!("== {} cactus {from}..{to}: {counts:?}", version_name(v));
+        for (k, ix) in &outcomes {
+            if k != "Arrived" && k != "no plan" && k != "partial" {
+                println!("  {k}: {:?}", &ix[..ix.len().min(12)]);
+            }
+        }
+    }
+}
+
+/// Cacti beside the path (an inset box: walking past one is fine, touching its cell hurts):
+/// at the outer corner of an L-turn, beside a drop's landing, beside a half step down, beside
+/// a jump-up after a turn, and lining a one-wide channel entered after a turn; and rich
+/// terrains with cacti sprinkled on them where the runs touched one before. No part of the
+/// body may enter a cactus cell.
+#[test]
+fn cacti_beside_the_path_are_not_touched() {
+    use common::{B as CB, World as CWorld};
+    let mut fails = Vec::new();
+    for v in VERSIONS {
+        let mut cases: Vec<(&str, CWorld, [i32; 3], [i32; 3])> = Vec::new();
+        // L-turn corridor: along z = 0, then up x = 6; cacti ahead of the turn.
+        let mut w = CWorld::flat(v, 2);
+        w.fill([-6, 64, -1], [7, 65, -1], CB::Glass);
+        w.fill([-6, 64, 1], [5, 65, 1], CB::Glass);
+        w.fill([5, 64, 2], [5, 65, 10], CB::Glass);
+        w.fill([7, 64, 2], [7, 65, 10], CB::Glass);
+        w.set([7, 64, 0], CB::Cactus);
+        w.set([7, 64, 1], CB::Cactus);
+        cases.push(("outer corner", w, [-5, 64, 0], [6, 64, 9]));
+        // A two-block drop into a lane lined with cacti.
+        let mut w = CWorld::flat(v, 2);
+        w.fill([-4, 64, -4], [2, 65, 4], CB::Stone);
+        for x in 3..=6 {
+            w.set([x, 64, 1], CB::Cactus);
+            w.set([x, 64, -1], CB::Cactus);
+        }
+        cases.push(("drop", w, [-2, 66, 0], [9, 64, 0]));
+        // A run along a ledge two high, then a drop sideways off it into a lane lined with
+        // cacti (the only way into it): the run's momentum carries the falling box on.
+        for (h, name) in [(2, "drop after a run"), (1, "step down after a run")] {
+            let mut w = CWorld::flat(v, 2);
+            w.fill([-8, 64, -4], [2, 63 + h, 0], CB::Stone);
+            for z in 1..=6 {
+                w.set([1, 64, z], CB::Cactus);
+                w.set([3, 64, z], CB::Cactus);
+            }
+            w.fill([0, 64, 7], [4, 65, 7], CB::Glass);
+            cases.push((name, w, [-7, 64 + h, 0], [2, 64, 5]));
+        }
+        // A half step down (block, slab, floor) between cacti.
+        let mut w = CWorld::flat(v, 2);
+        w.fill([-4, 64, -4], [2, 64, 4], CB::Stone);
+        w.fill([3, 64, -4], [3, 64, 4], CB::Slab);
+        for x in 3..=5 {
+            w.set([x, 65, 1], CB::Cactus);
+            w.set([x, 65, -1], CB::Cactus);
+            w.set([x + 1, 64, 1], CB::Cactus);
+            w.set([x + 1, 64, -1], CB::Cactus);
+        }
+        cases.push(("half drop", w, [-2, 65, 0], [9, 64, 0]));
+        // Up onto a ledge after a turn, between two cacti on the ledge; the only way up.
+        let mut w = CWorld::flat(v, 2);
+        w.fill([-10, 64, 1], [10, 64, 10], CB::Stone);
+        w.fill([-10, 65, 1], [10, 66, 1], CB::Glass);
+        w.fill([3, 65, 1], [3, 66, 1], CB::Air);
+        w.set([2, 65, 2], CB::Cactus);
+        w.set([4, 65, 2], CB::Cactus);
+        cases.push(("jump-up", w, [-4, 64, 0], [3, 65, 6]));
+        // A one-wide channel between two rows of cacti, entered after a run across.
+        let mut w = CWorld::flat(v, 2);
+        for z in 0..=8 {
+            w.set([1, 64, z], CB::Cactus);
+            w.set([-1, 64, z], CB::Cactus);
+        }
+        cases.push(("channel", w, [-6, 64, -2], [0, 64, 9]));
+        for (name, world, from, to) in cases {
+            let t = courses::Terrain { world, from, to };
+            let r = courses::run(&t, Config::default(), None);
+            let (Some(path), Some(rep)) = (r.path, r.report) else {
+                fails.push(format!("{v:?} {name}: no plan"));
+                continue;
+            };
+            if rep.outcome != SimOutcome::Arrived || rep.collisions > 0 {
+                fails.push(format!(
+                    "{v:?} {name}: {:?} at step {} of {}, collisions {}, end {:?}\n  {:?}",
+                    rep.outcome,
+                    rep.reached,
+                    path.steps.len() - 1,
+                    rep.collisions,
+                    rep.end,
+                    common::kinds(&path)
+                ));
+            }
+        }
+        // Rich terrains with cacti sprinkled on them whose runs touched one: a jump-up's head
+        // into a cactus over the step, a sprint jump's boost along a look still turning, and
+        // drops lined up or landing beside one.
+        for i in [19, 103, 139, 199, 288, 324] {
+            let t = cactus_terrain(v, i);
+            let rep = courses::run(&t, Config::default(), None)
+                .report
+                .expect("a plan");
+            if rep.outcome == SimOutcome::Hazard {
+                fails.push(format!(
+                    "{v:?} cactus {i}: {:?} at step {}, end {:?}",
+                    rep.outcome, rep.reached, rep.end
+                ));
+            }
+        }
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
 }

@@ -2000,7 +2000,23 @@ fn jump_room<S: BlockSource + ?Sized>(
     let ca = ceiling(g, x, z, f0 + HEIGHT, top);
     let cb = ceiling(g, bx, bz, t.floor + HEIGHT, top);
     let apex = ca.min(cb) - HEIGHT - f0;
+    // A hazard over the head (a cactus, fire) is no ceiling to bump: the head must not reach
+    // its cell at all.
     apex >= (t.floor - f0) + JUMP_MARGIN
+        && no_hazard(g, x, z, f0 + HEIGHT, top)
+        && no_hazard(g, bx, bz, t.floor + HEIGHT, top)
+}
+
+/// No lava or avoided cell in column (x, z) overlaps the heights `lo..hi` (absolute).
+fn no_hazard<S: BlockSource + ?Sized>(
+    g: &mut Grid<'_, S>,
+    x: i32,
+    z: i32,
+    lo: f64,
+    hi: f64,
+) -> bool {
+    let (y0, y1) = (lo.floor() as i32, (hi - 1e-6).floor() as i32);
+    (y0..=y1).all(|y| !g.class(x, y, z).has(flag::AVOID | flag::LAVA))
 }
 
 /// Gap jumps from `p` in direction `d`: over 1 to 5 columns onto a block up to one higher or

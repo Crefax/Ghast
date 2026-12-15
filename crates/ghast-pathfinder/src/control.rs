@@ -1239,12 +1239,19 @@ impl Controller {
                     return self.steer::<P, S>(&view, obs, look, t, fwd);
                 }
                 let ready = obs.on_ground && boundary < 0.9 && obs.pos[1] < t.feet_y - 0.3;
-                if ready && err < 20.0 && lined_up {
-                    return Keys {
-                        forward: true,
-                        jump: true,
-                        ..Keys::NONE
-                    };
+                let lined = Keys {
+                    forward: true,
+                    jump: true,
+                    ..Keys::NONE
+                };
+                // Lined up, unless the jump's drift (a sprint jump's boost along a look still
+                // turning) carries the box into a hazard beside the path.
+                if ready
+                    && err < 20.0
+                    && lined_up
+                    && !self.jump_hazard::<P, S>(&view, obs, look, lined)
+                {
+                    return lined;
                 }
                 // The key direction (strafing too) nearest the aim: a turn does not wait for
                 // the look. Not lined up yet (just turned, still sliding sideways): jump at
@@ -1259,7 +1266,24 @@ impl Controller {
                 };
                 let (k, _) = dir_keys(look.0, bearing);
                 let jump = ready && self.ascend_lands::<P, S>(&view, obs, look, t, (ux, uz), k);
-                Keys { jump, ..k }
+                if jump || !obs.on_ground || self.safe::<P, S>(&view, obs, k, look).0 {
+                    return Keys { jump, ..k };
+                }
+                // Walking on would carry the box into a hazard beside the path (the drift of
+                // a turn) or off the floor: another key direction toward the step, else brake.
+                let (prims, n) = toward(look.0, bearing);
+                for c in prims[..n].iter().copied().chain([Keys::NONE]) {
+                    if c != k && self.safe::<P, S>(&view, obs, c, look).0 {
+                        return c;
+                    }
+                }
+                Keys {
+                    forward: k.back,
+                    back: k.forward,
+                    left: k.right,
+                    right: k.left,
+                    ..Keys::NONE
+                }
             }
             MoveKind::Descend => {
                 if !self.descend_align {
@@ -1942,6 +1966,8 @@ impl Controller {
                 P::tick(&mut s, k, look.0, look.1, view);
                 o = P::observe(&s);
                 hurt |= o.on_ground && (fall > fall_limit || o.pos[1] > top_y);
+                // The box in a hazard cell beside the path (a cactus by the landing) hurts too.
+                hurt |= self.beside_hazard(view, o.pos);
                 touched |= clean && P::horizontal_collision(&s);
                 let swim_in = t.node == NodeKind::Swim && o.pos[1] < f64::from(t.pos[1]) + 0.9;
                 let on_target = (o.pos[1] - t.feet_y).abs() < 0.02;
@@ -2086,6 +2112,41 @@ impl Controller {
         false
     }
 
+    /// A jump pressed now with movement `keys` held puts the box into a hazard cell beside the
+    /// path ([`Controller::beside_hazard`]) before it lands.
+    fn jump_hazard<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        obs: &Observation,
+        look: (f32, f32),
+        keys: Keys,
+    ) -> bool {
+        let mut s = P::from_observation(obs, &self.live);
+        let mut left = false;
+        for _ in 0..ASCEND_CHECK_TICKS {
+            P::tick(
+                &mut s,
+                Keys {
+                    jump: !left,
+                    ..keys
+                },
+                look.0,
+                look.1,
+                view,
+            );
+            let o = P::observe(&s);
+            if self.beside_hazard(view, o.pos) {
+                return true;
+            }
+            if !o.on_ground {
+                left = true;
+            } else if left {
+                break;
+            }
+        }
+        false
+    }
+
     /// Whether holding `keys` for a few ticks steps the player up above every floor of the
     /// move and the next one (onto a neighbour the path does not go over).
     fn climbs<P: Physics, S: BlockSource + ?Sized>(
@@ -2115,7 +2176,8 @@ impl Controller {
     }
 
     /// `keys` this tick, then braking until at rest (at most 12 ticks): (never leaves the
-    /// floor outside the move's columns, never collides horizontally).
+    /// floor outside the move's columns and never puts the box into a hazard beside the path
+    /// (unless it is in one already), never collides horizontally).
     fn safe<P: Physics, S: BlockSource + ?Sized>(
         &self,
         view: &SourceView<'_, P, S>,
@@ -2128,11 +2190,17 @@ impl Controller {
         // In the air with the centre outside the move's columns: fine only if the box lands
         // on the floor of one of them (off a neighbour's corner onto the step's slab).
         let mut astray = false;
+        // A hazard is no graze to give way to: a hard limit like leaving the floor.
+        let watch = !self.beside_hazard(view, obs.pos);
         for i in 0..12 {
             let k = if i == 0 { keys } else { Keys::NONE };
             P::tick(&mut s, k, look.0, look.1, view);
             let o = P::observe(&s);
-            clear &= !P::horizontal_collision(&s) && !self.beside_hazard(view, o.pos);
+            let hazard = self.beside_hazard(view, o.pos);
+            if hazard && watch {
+                return (false, false);
+            }
+            clear &= !P::horizontal_collision(&s) && !hazard;
             if !o.on_ground {
                 astray |= !self.allowed_column(o.pos);
             } else if astray {
@@ -2150,8 +2218,8 @@ impl Controller {
 
     /// Whether a body with feet at `pos` overlaps a loaded lava or avoided cell (fire, cobweb,
     /// berry bush, wither rose, powder snow, ...) in a column off the move's (the planner keeps
-    /// those free): a corner cut or a drift beside a straight run. Cell-level: the class data
-    /// has no horizontal shapes.
+    /// those free): a corner cut or a drift beside a straight run. Cell-level, like the
+    /// damage (vanilla hurts on any overlap of the cell, a cactus's inset box too).
     fn beside_hazard<P: Physics, S: BlockSource + ?Sized>(
         &self,
         view: &SourceView<'_, P, S>,
@@ -2164,13 +2232,14 @@ impl Controller {
                 .any(|s| s.pos[0] == x && s.pos[2] == z)
         };
         let e = 1e-7;
+        let r = 0.3;
         let (x0, x1) = (
-            (pos[0] - 0.3 + e).floor() as i32,
-            (pos[0] + 0.3 - e).floor() as i32,
+            (pos[0] - r + e).floor() as i32,
+            (pos[0] + r - e).floor() as i32,
         );
         let (z0, z1) = (
-            (pos[2] - 0.3 + e).floor() as i32,
-            (pos[2] + 0.3 - e).floor() as i32,
+            (pos[2] - r + e).floor() as i32,
+            (pos[2] + r - e).floor() as i32,
         );
         let (y0, y1) = (
             (pos[1] + e).floor() as i32,
