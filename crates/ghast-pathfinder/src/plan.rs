@@ -1549,7 +1549,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                     [bx, y + 1, bz],
                     t,
                     MoveKind::Ascend,
-                    c.jump_up + floor_penalty(&t, per_block),
+                    c.jump_up + ASCEND_TICKS + floor_penalty(&t, per_block),
                 );
                 found = true;
             }
@@ -1586,7 +1586,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                             [bx, yt, bz],
                             t,
                             MoveKind::Ascend,
-                            c.jump_up + floor_penalty(&t, per_block),
+                            c.jump_up + ASCEND_TICKS + floor_penalty(&t, per_block),
                         );
                     } else if (swimming || s.water) && dh <= 1.2 {
                         push(out, [bx, yt, bz], t, MoveKind::Swim, swim_block + c.jump_up);
@@ -1667,7 +1667,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                             MoveKind::Descend,
                             per_block
                                 + c.fall_ticks(drop)
-                                + 2.0
+                                + DESCEND_TICKS
                                 + floor_penalty(&t, per_block)
                                 + margin,
                         );
@@ -1861,6 +1861,15 @@ fn parkour<S: BlockSource + ?Sized>(
         }
     }
 }
+
+/// Ticks the follower's controller takes on top of the physics minimum, measured per class of
+/// move on generated rich terrain (`tests/costs.rs`, 1.8.9 and 26.2 agree within 0.1): a
+/// jump-up (it lines up and jumps from rest).
+const ASCEND_TICKS: f64 = 2.75;
+/// A drop's fixed extra on top of walking off the edge and the fall (landing). Measured about
+/// 1.3 like [`ASCEND_TICKS`]; kept at 2 (rich seed 2678 on 1.8.9 / 1.12.2 then picks a drop
+/// the controller fails).
+const DESCEND_TICKS: f64 = 2.0;
 
 /// Extra ticks of a move whose overshoot lands in a drop deeper than [`Config::max_fall`].
 const OVERSHOOT_TICKS: f64 = 20.0;
