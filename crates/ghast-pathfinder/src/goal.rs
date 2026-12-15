@@ -39,6 +39,17 @@ impl Goal {
         }
     }
 
+    /// Whether a path should rather end standing on a floor than swimming or on a ladder when
+    /// such an end is only a little further: goals that name an area (`Near`, `Xz`, `Y`), not
+    /// an exact block.
+    pub(crate) fn prefers_ground(&self) -> bool {
+        match self {
+            Goal::Block(_) => false,
+            Goal::AnyOf(gs) => gs.iter().any(Goal::prefers_ground),
+            _ => true,
+        }
+    }
+
     /// Distance in blocks from feet block `p` to the nearest block that satisfies the goal
     /// (0 when reached; `Y`: the height difference).
     #[cfg_attr(not(feature = "client"), allow(dead_code))]

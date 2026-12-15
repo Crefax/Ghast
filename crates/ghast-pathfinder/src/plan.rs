@@ -795,9 +795,18 @@ struct SearchState {
     /// What [`Search::free_part`] has freed: 0 not all the block cache yet, 1 the cache, 2
     /// the node index, the open set and the digs too (then the nodes, a share per call).
     freeing: u8,
-    /// Hazard cells the start is let out of ([`escape_start`]) until it is expanded.
+    /// Hazard cells the start is let out of ([`escape_start`]) until the first node out of
+    /// them is expanded.
     escape: Escape,
+    /// The first node found that reaches the goal swimming or on a ladder, with its `f`: the
+    /// end unless one on a floor turns up within [`GROUND_END_TICKS`].
+    wet_end: Option<(u32, f64)>,
 }
+
+/// How much more a path may cost to end standing on a floor instead of swimming or on a
+/// ladder (an area goal: [`Goal::prefers_ground`]): a few nodes (two swims and the way out of
+/// the water cost about 31).
+const GROUND_END_TICKS: f64 = 50.0;
 
 /// Node blocks [`Search::free_part`] frees per call.
 const FREE_BLOCKS: usize = 64;
@@ -1006,6 +1015,7 @@ impl Search {
                 building: 0,
                 freeing: 0,
                 escape,
+                wet_end: None,
             };
             st.recs.push(Rec {
                 pos: self.from,
@@ -1042,9 +1052,9 @@ impl Search {
             {
                 break;
             }
-            let Some(Open { idx, .. }) = st.open.pop() else {
+            let Some(Open { idx, f, .. }) = st.open.pop() else {
                 self.exhausted = true;
-                end = Some(None);
+                end = Some(st.wet_end.map(|w| w.0));
                 break;
             };
             let r = &mut st.recs[idx as usize];
@@ -1053,16 +1063,28 @@ impl Search {
             }
             r.closed = true;
             let (pos, sp, gcost) = (r.pos, r.spot, r.g);
-            if self.goal.is_reached(pos) {
-                end = Some(Some(idx));
+            if let Some((w, wf)) = st.wet_end
+                && f > wf + GROUND_END_TICKS
+            {
+                // No end on a floor within reach: the swimming / climbing one it is.
+                end = Some(Some(w));
                 break;
+            }
+            if self.goal.is_reached(pos) {
+                if (sp.kind == NodeKind::Ground && !sp.submerged) || !self.goal.prefers_ground() {
+                    end = Some(Some(idx));
+                    break;
+                }
+                // Swimming or on a ladder: released there, the player sinks or slides off.
+                // An end on a floor a little further is better; this one if there is none.
+                st.wet_end.get_or_insert((idx, f));
             }
             if self.outside && idx != 0 && at_frontier(world, pos) {
                 // The goal lies beyond the loaded terrain and this is the cheapest way out of
                 // it found so far (the lowest estimate of a whole path through here): a
                 // partial path to it, planned on once more terrain is loaded.
                 st.best = idx;
-                end = Some(None);
+                end = Some(st.wet_end.map(|w| w.0));
                 break;
             }
             if !st.escape.is_empty() && idx != 0 && !escaping(&st.escape, pos) {
@@ -1074,7 +1096,7 @@ impl Search {
             st.expanded += 1;
             n += 1;
             if st.expanded > self.cfg.max_nodes {
-                end = Some(None);
+                end = Some(st.wet_end.map(|w| w.0));
                 break;
             }
             st.edges.clear();
@@ -1275,6 +1297,7 @@ impl Search {
                 building: 0,
                 freeing: 0,
                 escape: Vec::new(),
+                wet_end: None,
             });
         }
     }
