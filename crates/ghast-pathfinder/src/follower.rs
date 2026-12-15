@@ -5772,7 +5772,7 @@ mod tests_review {
     //! several ticks, block changes ahead of dig / gate moves, an idle follower's memory.
 
     use super::tests::SimIo;
-    use super::{FollowConfig, FollowStatus, Follower};
+    use super::{FollowConfig, FollowStatus, Follower, Io};
     use crate::physics::{P18, P264, Physics};
     use crate::plan::{Config, Pathfinder};
     use crate::world::BlockSource;
@@ -6051,6 +6051,99 @@ mod tests_review {
             portal_beside_lava::<P18, _>,
             portal_beside_lava::<P264, _>,
         );
+    }
+
+    /// A corridor along +x (floor y 63, walls at z -2 and 2) with a `gap`-wide gap over lava
+    /// from x = 10; the goal on the far side.
+    fn gap_course(gap: i32) -> impl Fn(Ids, Fill<'_>) {
+        move |ids, fill| {
+            fill([-32, 63, -32], [31, 63, 31], 0);
+            fill([-8, 63, -3], [30, 63, 3], ids.stone);
+            fill([-8, 56, -2], [30, 67, -2], ids.stone);
+            fill([-8, 56, 2], [30, 67, 2], ids.stone);
+            fill([10, 55, -1], [9 + gap, 63, 1], 0);
+            fill([10, 55, -1], [9 + gap, 55, 1], ids.lava);
+        }
+    }
+
+    /// Follows the gap course without the simulated check and calls `goto(call)` on the `nth`
+    /// tick on the ground of the gap jump under way (its run-up; 0 = never); the plans after
+    /// the call get a small node budget. The status, the run-up ticks seen, whether the
+    /// player touched lava, its hurts.
+    fn run_up_goto<P: Physics, W: BlockSource>(
+        w: &W,
+        version: Version,
+        nth: u32,
+        call: &Goal,
+    ) -> (FollowStatus, u32, bool, u32) {
+        let goal = Goal::Block([20, 64, 0]);
+        let t = crate::class::table(version);
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        let cfg = FollowConfig::default().with_verify(false);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), cfg.clone());
+        f.goto(goal.clone());
+        if nth > 0 {
+            // The plan after the call takes a few ticks.
+            f.cfg = cfg.with_budget(crate::Budget::nodes(6));
+        }
+        let (mut status, mut ground, mut lava) = (FollowStatus::Moving, 0, false);
+        for _ in 0..1500 {
+            let jumping = f.ctrl.as_ref().is_some_and(|c| {
+                let s = &c.path().steps;
+                matches!(
+                    s.get(c.reached() + 1).map(|s| s.kind),
+                    Some(crate::MoveKind::Parkour { .. })
+                )
+            });
+            if jumping && io.observation().on_ground && f.planning.is_none() {
+                ground += 1;
+                if ground == nth {
+                    f.goto(call.clone());
+                }
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            lava |= super::touches_hazard(t, w, io.feet());
+        }
+        (status, ground, lava, io.hurts)
+    }
+
+    fn run_up<P: Physics, W: BlockSource>(w: &W, version: Version, gap: i32) {
+        let name = format!("{version:?} gap {gap}");
+        let same = Goal::Block([20, 64, 0]);
+        let (status, ground, lava, hurts) = run_up_goto::<P, W>(w, version, 0, &same);
+        assert_eq!(status, FollowStatus::Arrived, "{name}: without a call");
+        assert!(!lava && hurts == 0, "{name}: hurt without a call");
+        eprintln!("{name}: {ground} ticks on the ground");
+        let mut failed = Vec::new();
+        let landing = Goal::Block([10 + gap, 64, 0]);
+        let back = Goal::Block([0, 64, 0]);
+        let past = Goal::Block([12 + gap, 64, 0]);
+        for call in [same, landing, back, past] {
+            for nth in 1..=ground {
+                let (status, _, lava, hurts) = run_up_goto::<P, W>(w, version, nth, &call);
+                if status != FollowStatus::Arrived || lava || hurts > 0 {
+                    failed.push(format!(
+                        "{call:?} {nth}/{ground}: {status:?} lava {lava} hurts {hurts}"
+                    ));
+                }
+            }
+        }
+        assert!(failed.is_empty(), "{name}: {failed:#?}");
+    }
+
+    #[test]
+    fn goto_during_a_run_up_without_verify() {
+        for gap in [3, 4] {
+            both(
+                gap_course(gap),
+                |w, v| run_up::<P18, _>(w, v, gap),
+                |w, v| run_up::<P264, _>(w, v, gap),
+            );
+        }
     }
 
     #[test]
