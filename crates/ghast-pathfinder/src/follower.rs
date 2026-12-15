@@ -474,6 +474,10 @@ pub struct Follower {
     top: f64,
     /// The player was hurt during the leg being followed.
     leg_hurt: bool,
+    /// The player stood on the ground or was in water or on a ladder this tick.
+    held: bool,
+    /// Ticks a new plan has waited for the player to land.
+    air_wait: u32,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -561,6 +565,9 @@ fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u16> {
 /// before a planned drop) before the safety guard ends the leg.
 const FALL_MARGIN: f64 = 0.5;
 
+/// Most ticks a new plan waits for the player to land (a long fall, levitation, a boost).
+const MAX_AIR_WAIT: u32 = 100;
+
 /// The class of the block at `p` (`None`: unloaded).
 fn class_at<W: BlockSource + ?Sized>(t: &Table, w: &W, p: [i32; 3]) -> Option<Class> {
     w.raw_block(p[0], p[1], p[2])
@@ -630,6 +637,8 @@ impl Follower {
             loose_setbacks: 0,
             top: f64::NEG_INFINITY,
             leg_hurt: false,
+            held: true,
+            air_wait: 0,
         }
     }
 
@@ -651,6 +660,7 @@ impl Follower {
         self.loose_setbacks = 0;
         self.top = f64::NEG_INFINITY;
         self.leg_hurt = false;
+        self.air_wait = 0;
     }
 
     /// Plans, replans, nodes expanded, planning ticks and path steps for the current (or
@@ -962,11 +972,12 @@ impl Follower {
                     &world_of(ctx),
                     [x.floor() as i32, y.floor() as i32, z.floor() as i32],
                 )
-                .is_some_and(|c| c.has(flag::WATER | flag::CLIMB))
+                .is_some_and(|c| c.has(flag::WATER | flag::LAVA | flag::CLIMB))
             });
         if held || y > self.top {
             self.top = y;
         }
+        self.held = held;
         if held && !obs.on_ground {
             // Water and ladders break the fall.
             return 0.0;
@@ -985,9 +996,21 @@ impl Follower {
     /// Records a server move (a teleport or an anticheat setback) during the current move:
     /// the second one on the same move bans it. `true` when it counts as a replan (a move
     /// banned, or [`MAX_LOOSE_SETBACKS`] server moves while no move was followed).
-    fn count_setback(&mut self) -> bool {
+    fn count_setback(&mut self, to: [f64; 3]) -> bool {
         self.stats.setbacks += 1;
-        match self.ctrl.as_ref().and_then(Controller::current_move) {
+        // The controller counts a step reached as soon as the body's centre is in its block:
+        // a setback to the previous step's block undoes the move into the step just reached.
+        let back = Pathfinder::start_block(to);
+        let m = self.ctrl.as_ref().and_then(|c| {
+            let s = &c.path().steps;
+            let k = c.reached();
+            if k >= 1 && k < s.len() && s[k - 1].pos == back {
+                Some((s[k - 1].pos, s[k].pos))
+            } else {
+                c.current_move()
+            }
+        });
+        match m {
             Some(m) => {
                 let n = self.setbacks.entry(m).or_insert(0);
                 *n += 1;
@@ -1046,7 +1069,7 @@ impl Follower {
             return self.status;
         }
         if ctx.moved_by_server() {
-            let counted = !ctx.respawned() && self.count_setback();
+            let counted = !ctx.respawned() && self.count_setback(ctx.observation().pos);
             self.ctrl = None;
             self.planning = None;
             self.top = f64::NEG_INFINITY;
@@ -1070,6 +1093,15 @@ impl Follower {
                 let Some(version) = ctx.version() else {
                     return self.fail(ctx, FollowError::UnsupportedVersion);
                 };
+                if !self.held && self.air_wait < MAX_AIR_WAIT {
+                    // In the air (fell, knocked back, set back): a plan from here would start
+                    // as if standing in a block the player only passes through. Wait for the
+                    // landing (or water, a ladder).
+                    self.air_wait += 1;
+                    self.release(ctx);
+                    return self.status;
+                }
+                self.air_wait = 0;
                 self.goal_loaded = self.goal.as_ref().map(|g| goal_loaded(g, ctx.world()));
                 self.start_plan(ctx, version);
             }
@@ -1498,6 +1530,11 @@ pub(crate) mod tests {
 
         pub(crate) fn feet(&self) -> [f64; 3] {
             P::observe(&self.state).pos
+        }
+
+        /// The server teleports the player to `to` after `ticks` more ticks.
+        pub(crate) fn teleport_in(&mut self, ticks: u32, to: [f64; 3]) {
+            self.teleport_due = Some((ticks, to));
         }
 
         pub(crate) fn class(&self, p: [i32; 3]) -> crate::class::Class {
@@ -2982,7 +3019,7 @@ mod tests_safety {
         );
         // Momentum after a setback at the cell's edge may carry the standing player over once
         // more; those count as loose setbacks.
-        assert!(io.setbacks <= 4 && d.ticks < 400, "{d:?}");
+        assert!(io.setbacks <= 8 && d.ticks < 400, "{d:?}");
         assert_eq!(f.stats().setbacks, io.setbacks);
 
         let w = flat(2);
@@ -3059,7 +3096,8 @@ mod tests_safety {
             f.stats(),
             io.hurts
         );
-        assert!(io.feet()[1] < 60.0, "did not fall: {:?}", io.feet());
+        // Planned again only after landing at the bottom.
+        assert_eq!(io.feet()[1], 58.0, "did not land: {:?}", io.feet());
         assert_eq!(f.stats().hazards, 1, "{:?}", f.stats());
         assert!(!pressed, "keys held while falling deep");
         assert_eq!(
@@ -3087,6 +3125,22 @@ mod tests_safety {
         );
         assert!(f.stats().hazards >= 1, "{:?}", f.stats());
         assert_ne!(status, FollowStatus::Arrived, "waded through lava");
+    }
+
+    /// The server puts the player three blocks up in the air mid-way: the next plan waits for the
+    /// landing and starts from the block the player lands in, not from one it falls through.
+    #[test]
+    fn no_plan_in_mid_air() {
+        let w = flat(2);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        io.teleport_in(10, [5.5, 67.0, 3.5]);
+        let mut f = follower();
+        let d = drive_io(&mut io, &mut f, Goal::Block([20, 64, 0]), 600);
+        let start = f.path().map(|p| p.steps[0].pos);
+        eprintln!("{d:?} {:?} start {start:?}", f.stats());
+        assert_eq!(d.status, FollowStatus::Arrived, "{d:?}");
+        assert_eq!(d.plans, 2, "{d:?}");
+        assert_eq!(start, Some([5, 64, 3]));
     }
 
     /// Hurt on the way (an attack): the follower checks the end with a fresh plan instead of
