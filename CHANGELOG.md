@@ -8,6 +8,27 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- ghast-pathfinder: `FollowStats::setbacks`, `hazards` and `pushed_replans` (server setbacks,
+  legs ended by the safety guard, replans after a push or a hurt).
+
+### Fixed
+
+- ghast-pathfinder follower: a move the server sets the player back on twice is avoided (no
+  endless setback loop); a fall deeper than `max_fall` or lava / fire contact ends the leg at
+  once; a leg in which the player was hurt is checked with a new plan before Arrived; a push or
+  hurt no longer bans the move it interrupted (only a second failure does); no plans in
+  mid-air; an unreachable goal in terrain larger than the node budget ends after one fruitless
+  capped search instead of ten; the watch also covers diagonal side columns, jump room, drop
+  columns, gap-jump cells, swims and blocks changed while a plan was made.
+- ghast-pathfinder planner: no jump-up from honey; a landing whose overshoot falls into lava is
+  not planned, one whose overshoot drops deep costs extra; the estimates for `Goal::Near` and
+  for climbing never overestimate; `Goal::Y` and `Goal::Near` (by every chunk its sphere
+  touches) count as loaded.
+- ghast-pathfinder: a large search no longer has multi-millisecond steps when it grows or ends,
+  so the follower's planning ticks stay within its time budget.
+
 ## 0.6.3 — 2026-12-13
 
 ### Added
