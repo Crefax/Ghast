@@ -332,32 +332,185 @@ pub(crate) fn heading(along: i32, side: i32) -> f32 {
 }
 
 /// The validated jumps of a version.
-#[derive(Debug)]
+#[derive(Debug, Clone, Copy)]
 pub(crate) struct Jumps {
     /// Sorted by (gap, dy), then cost.
     specs: &'static [Spec],
+    /// Lookups over `specs`, built once per version.
+    index: &'static Index,
+}
+
+/// A cell of a [`Prepared`] spec: where it is and what it must be.
+#[derive(Clone, Copy, Debug)]
+struct Check {
+    along: i8,
+    side: i8,
+    up: i8,
+    /// [`Cell::speed`].
+    speed: bool,
+    lo: f32,
+    hi: f32,
+}
+
+/// A spec's cells in the order [`usable`] checks them, split for one pass: `cells` (under
+/// the take-off level first: on most terrain the ground there is what rules a jump out), then
+/// the cells under them whose fence or wall would reach up into the body (`below`; only for a
+/// swept cell low enough and not itself above another swept cell; `lo` is that swept cell's).
+#[derive(Debug)]
+struct Prepared {
+    cells: Box<[Check]>,
+    below: Box<[Check]>,
+}
+
+impl Prepared {
+    fn of(spec: &Spec) -> Prepared {
+        let cs = spec.cells;
+        let check = |c: &Cell, up: i8| Check {
+            along: c.along,
+            side: c.side,
+            up,
+            speed: c.speed,
+            lo: c.lo,
+            hi: c.hi,
+        };
+        let low = cs.iter().filter(|c| c.up < 0);
+        let high = cs.iter().filter(|c| c.up >= 0);
+        let cells = low.chain(high).map(|c| check(c, c.up)).collect();
+        let below = cs
+            .iter()
+            .enumerate()
+            .filter(|&(i, c)| {
+                // The cell before this one is the one under it when it is swept too (the list
+                // is sorted by column, then height): its own check refuses such a block.
+                let below_swept = i > 0 && {
+                    let b = &cs[i - 1];
+                    !b.speed && (b.along, b.side, b.up + 1) == (c.along, c.side, c.up)
+                };
+                !c.speed && c.lo < 0.5 && !below_swept
+            })
+            .map(|(_, c)| check(c, c.up - 1))
+            .collect();
+        Prepared { cells, below }
+    }
+}
+
+/// O(1) lookups over a version's table, built once.
+#[derive(Debug)]
+struct Index {
+    widest: u8,
+    longest_run: u8,
+    /// Smallest `dy` and the number of `dy` slots of [`Index::axis`].
+    dy_lo: i8,
+    dys: usize,
+    /// Range of `specs` per jump along the axis (`side` 0), by `(run, gap, dy)` (the first
+    /// group of a key, like a scan finds it).
+    axis: Box<[(u16, u16)]>,
+    /// Ranges of the diagonal jumps' groups (`side` > 0), in table order.
+    diagonals: Box<[(u16, u16)]>,
+    /// One per spec.
+    prepared: Box<[Prepared]>,
+}
+
+impl Index {
+    fn build(specs: &'static [Spec]) -> Index {
+        let widest = specs
+            .iter()
+            .filter(|s| s.side == 0)
+            .map(|s| s.gap)
+            .max()
+            .unwrap_or(0);
+        let longest_run = specs.iter().map(|s| s.run).max().unwrap_or(0);
+        let dy_lo = specs.iter().map(|s| s.dy).min().unwrap_or(0);
+        let dy_hi = specs.iter().map(|s| s.dy).max().unwrap_or(0);
+        let dys = (i32::from(dy_hi) - i32::from(dy_lo) + 1) as usize;
+        let mut axis =
+            vec![(0u16, 0u16); (usize::from(longest_run) + 1) * (usize::from(widest) + 1) * dys]
+                .into_boxed_slice();
+        let mut diagonals = Vec::new();
+        let mut at = 0usize;
+        for g in specs.chunk_by(|a, b| a.key() == b.key()) {
+            let range = (at as u16, (at + g.len()) as u16);
+            at += g.len();
+            let k = g[0].key();
+            if k.side > 0 {
+                diagonals.push(range);
+            } else if let Some(i) = Self::slot(longest_run, widest, dy_lo, dys, k) {
+                // Keep the first group of a key.
+                if axis[i].0 == axis[i].1 {
+                    axis[i] = range;
+                }
+            }
+        }
+        Index {
+            widest,
+            longest_run,
+            dy_lo,
+            dys,
+            axis,
+            diagonals: diagonals.into_boxed_slice(),
+            prepared: specs.iter().map(Prepared::of).collect(),
+        }
+    }
+
+    #[inline]
+    fn slot(longest_run: u8, widest: u8, dy_lo: i8, dys: usize, k: Key) -> Option<usize> {
+        let d = i32::from(k.dy) - i32::from(dy_lo);
+        if k.side != 0 || k.run > longest_run || k.gap > widest || d < 0 || d as usize >= dys {
+            return None;
+        }
+        Some(
+            (usize::from(k.run) * (usize::from(widest) + 1) + usize::from(k.gap)) * dys
+                + d as usize,
+        )
+    }
+}
+
+/// The modes of one jump, cheapest first, with their prepared cells (see [`Jumps::lookup`]).
+#[derive(Clone, Copy)]
+pub(crate) struct Modes {
+    specs: &'static [Spec],
+    prepared: &'static [Prepared],
+}
+
+impl Modes {
+    pub(crate) fn is_empty(&self) -> bool {
+        self.specs.is_empty()
+    }
+
+    /// The key of the modes (they share it); `None` when empty.
+    pub(crate) fn key(&self) -> Option<Key> {
+        self.specs.first().map(Spec::key)
+    }
 }
 
 impl Jumps {
     /// The validated jumps of a version.
     pub(crate) fn of(version: Version) -> Jumps {
-        Jumps {
-            specs: match version {
-                #[cfg(feature = "v1_8")]
-                Version::V1_8 => jump_table::V1_8,
-                #[cfg(feature = "v1_12_2")]
-                Version::V1_12 => jump_table::V1_12,
-                #[cfg(feature = "v1_16_5")]
-                Version::V1_16_5 => jump_table::V1_16_5,
-                #[cfg(feature = "v26_1")]
-                Version::V26_1 => jump_table::V26_1,
-                #[cfg(feature = "v26_2")]
-                Version::V26_2 => jump_table::V26_2,
-                #[cfg(feature = "v26_3")]
-                Version::V26_3 => jump_table::V26_3,
-                #[cfg(feature = "v26_4")]
-                Version::V26_4 => jump_table::V26_4,
-            },
+        use std::sync::OnceLock;
+        macro_rules! table {
+            ($t:expr) => {{
+                static I: OnceLock<Index> = OnceLock::new();
+                Jumps {
+                    specs: $t,
+                    index: I.get_or_init(|| Index::build($t)),
+                }
+            }};
+        }
+        match version {
+            #[cfg(feature = "v1_8")]
+            Version::V1_8 => table!(jump_table::V1_8),
+            #[cfg(feature = "v1_12_2")]
+            Version::V1_12 => table!(jump_table::V1_12),
+            #[cfg(feature = "v1_16_5")]
+            Version::V1_16_5 => table!(jump_table::V1_16_5),
+            #[cfg(feature = "v26_1")]
+            Version::V26_1 => table!(jump_table::V26_1),
+            #[cfg(feature = "v26_2")]
+            Version::V26_2 => table!(jump_table::V26_2),
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => table!(jump_table::V26_3),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => table!(jump_table::V26_4),
         }
     }
 
@@ -367,22 +520,22 @@ impl Jumps {
     }
 
     /// The widest gap with any jump along the axis.
+    #[inline]
     pub(crate) fn widest(&self) -> u8 {
-        self.specs
-            .iter()
-            .filter(|s| s.side == 0)
-            .map(|s| s.gap)
-            .max()
-            .unwrap_or(0)
+        self.index.widest
     }
 
     /// The longest run-up of any jump (0: standing jumps only).
+    #[inline]
     pub(crate) fn longest_run(&self) -> u8 {
-        self.specs.iter().map(|s| s.run).max().unwrap_or(0)
+        self.index.longest_run
     }
 
     /// The modes that land jump `k`, cheapest first (empty: none).
     pub(crate) fn modes(&self, k: Key) -> &'static [Spec] {
+        if k.side == 0 {
+            return self.lookup(k).specs;
+        }
         let s = self.specs;
         match s.iter().position(|x| x.key() == k) {
             Some(i) => {
@@ -390,6 +543,25 @@ impl Jumps {
                 &s[i..i + n]
             }
             None => &[],
+        }
+    }
+
+    /// [`Jumps::modes`] of a jump along the axis (`k.side` 0) with their prepared cells, for
+    /// [`select_modes`].
+    #[inline]
+    pub(crate) fn lookup(&self, k: Key) -> Modes {
+        let ix = self.index;
+        let (a, b) = Index::slot(ix.longest_run, ix.widest, ix.dy_lo, ix.dys, k)
+            .map_or((0, 0), |i| ix.axis[i]);
+        self.range(a, b)
+    }
+
+    #[inline]
+    fn range(&self, a: u16, b: u16) -> Modes {
+        let r = usize::from(a)..usize::from(b);
+        Modes {
+            specs: &self.specs[r.clone()],
+            prepared: &self.index.prepared[r],
         }
     }
 
@@ -408,10 +580,18 @@ impl Jumps {
 
     /// The diagonal jumps (side > 0): the modes of each key, cheapest first (the table keeps
     /// the modes of a key together).
-    pub(crate) fn diagonals(&self) -> impl Iterator<Item = &'static [Spec]> + use<> {
-        self.specs
-            .chunk_by(|a, b| a.key() == b.key())
-            .filter(|g| g[0].side > 0)
+    pub(crate) fn diagonals(&self) -> impl Iterator<Item = Modes> + use<> {
+        let j = *self;
+        self.index
+            .diagonals
+            .iter()
+            .map(move |&(a, b)| j.range(a, b))
+    }
+
+    /// Whether the table has diagonal jumps.
+    #[inline]
+    pub(crate) fn has_diagonals(&self) -> bool {
+        !self.index.diagonals.is_empty()
     }
 }
 
@@ -475,6 +655,48 @@ pub(crate) fn select_in<'a>(
     mut class: impl FnMut([i32; 3]) -> Class,
 ) -> Option<&'a Spec> {
     specs.find(|spec| usable(spec, p, f, sprint, &mut class))
+}
+
+/// [`select_in`] among `modes`, with their prepared cells: the same answer (the planner's
+/// hot path; `jump_index_agrees` checks it).
+#[inline]
+pub(crate) fn select_modes(
+    modes: Modes,
+    p: [i32; 3],
+    f: Frame,
+    sprint: bool,
+    mut class: impl FnMut([i32; 3]) -> Class,
+) -> Option<&'static Spec> {
+    modes
+        .specs
+        .iter()
+        .zip(modes.prepared)
+        .find(|(spec, prep)| {
+            (sprint || !spec.mode.sprint()) && prepared_usable(prep, p, f, &mut class)
+        })
+        .map(|(spec, _)| spec)
+}
+
+/// [`usable`] over a [`Prepared`] spec (the sprint check aside): one pass over the cells,
+/// then the cells under them.
+#[inline]
+fn prepared_usable(
+    prep: &Prepared,
+    p: [i32; 3],
+    f: Frame,
+    class: &mut impl FnMut([i32; 3]) -> Class,
+) -> bool {
+    prep.cells.iter().all(|c| {
+        let k = class(f.at(p, c.along, c.side, c.up));
+        if c.speed {
+            !k.has(flag::SLOW)
+        } else {
+            cell_free(k, c.lo, c.hi)
+        }
+    }) && prep.below.iter().all(|c| {
+        let b = class(f.at(p, c.along, c.side, c.up));
+        !(b.has(flag::SOLID) && b.top_any > 1.0 + c.lo + 1e-4)
+    })
 }
 
 /// Whether `spec` may run from start feet block `p` in frame `f`: sprinting only if
@@ -1897,5 +2119,151 @@ mod tests {
         assert_eq!(at([0, 64, 0], (1, 0), 2, 1, 1), [2, 65, 1]);
         assert_eq!(at([0, 64, 0], (0, 1), 2, 1, 0), [-1, 64, 2]);
         assert_eq!(at([0, 64, 0], (-1, 0), 1, -1, 0), [-1, 64, 1]);
+    }
+}
+
+#[cfg(test)]
+mod index_tests {
+    use super::*;
+
+    /// A few block shapes that matter to the cell checks.
+    fn palette() -> Vec<Class> {
+        let c = |flags: u32, bottom: f32, top_any: f32| Class {
+            flags,
+            bottom,
+            top: if flags & flag::SUPPORT != 0 {
+                top_any
+            } else {
+                0.0
+            },
+            top_any,
+            hardness: 1.0,
+            wall: 0,
+        };
+        let solid = flag::SOLID | flag::SUPPORT;
+        vec![
+            c(0, 1.0, 0.0),
+            c(0, 1.0, 0.0),
+            c(0, 1.0, 0.0),
+            c(0, 1.0, 0.0),
+            c(solid, 0.0, 1.0),
+            c(solid, 0.0, 0.5),
+            c(solid, 0.5, 1.0),
+            c(solid, 0.0, 1.5),
+            c(solid, 0.0, 0.875),
+            c(solid | flag::SLOW, 0.0, 0.875),
+            c(flag::WATER, 1.0, 0.0),
+            c(flag::LAVA, 1.0, 0.0),
+            c(flag::SOLID | flag::THIN | flag::CLIMB, 0.0, 1.0),
+            c(flag::AVOID, 1.0, 0.0),
+            Class::UNKNOWN,
+        ]
+    }
+
+    /// The index and the prepared cells give the answers of the plain scans.
+    #[test]
+    fn jump_index_agrees() {
+        let pal = palette();
+        for v in crate::tests_util::versions() {
+            let j = Jumps::of(v);
+            // Lookups.
+            let mut keys = Vec::new();
+            for s in j.specs {
+                keys.push(s.key());
+            }
+            for run in 0..=j.longest_run() + 1 {
+                for gap in 0..=j.widest() + 1 {
+                    for dy in -3..=2 {
+                        keys.push(Key {
+                            gap,
+                            dy,
+                            run,
+                            side: 0,
+                        });
+                    }
+                }
+            }
+            for k in keys {
+                let scan = match j.specs.iter().position(|x| x.key() == k) {
+                    Some(i) => {
+                        let n = j.specs[i..].iter().take_while(|x| x.key() == k).count();
+                        &j.specs[i..i + n]
+                    }
+                    None => &[][..],
+                };
+                assert_eq!(j.modes(k), scan, "{v:?} {k:?}");
+                if k.side == 0 {
+                    assert_eq!(j.lookup(k).specs, scan, "{v:?} {k:?}");
+                }
+            }
+            let diag: Vec<_> = j
+                .specs
+                .chunk_by(|a, b| a.key() == b.key())
+                .filter(|g| g[0].side > 0)
+                .collect();
+            let ours: Vec<_> = j.diagonals().map(|m| m.specs).collect();
+            assert_eq!(ours, diag, "{v:?}");
+            assert_eq!(j.has_diagonals(), !diag.is_empty());
+            assert_eq!(
+                j.widest(),
+                j.specs
+                    .iter()
+                    .filter(|s| s.side == 0)
+                    .map(|s| s.gap)
+                    .max()
+                    .unwrap_or(0)
+            );
+            assert_eq!(
+                j.longest_run(),
+                j.specs.iter().map(|s| s.run).max().unwrap_or(0)
+            );
+            // Selection on random worlds, dense in cells that matter.
+            let mut seed = 0x9e37_79b9_7f4a_7c15u64;
+            let mut found = [0u32; 2];
+            let mut groups: Vec<Modes> = j.diagonals().collect();
+            for s in j.specs.iter().filter(|s| s.side == 0) {
+                groups.push(j.lookup(s.key()));
+            }
+            for round in 0..400u64 {
+                for m in &groups {
+                    seed = seed
+                        .wrapping_mul(6_364_136_223_846_793_005)
+                        .wrapping_add(round | 1);
+                    let world = seed;
+                    let density = 1 + (seed >> 60) % 8;
+                    let class = |q: [i32; 3]| {
+                        let mut h = world
+                            ^ (q[0] as u64).wrapping_mul(0x100_0000_01b3)
+                            ^ (q[1] as u64).wrapping_mul(0xc2b2_ae3d_27d4_eb4f)
+                            ^ (q[2] as u64).wrapping_mul(0x1656_67b1_9e37_79f9);
+                        h ^= h >> 29;
+                        h = h.wrapping_mul(0xbf58_476d_1ce4_e5b9);
+                        h ^= h >> 32;
+                        if h % 16 >= density {
+                            pal[0]
+                        } else {
+                            pal[((h >> 8) % pal.len() as u64) as usize]
+                        }
+                    };
+                    for dir in [(1, 0), (-1, 0), (0, 1), (0, -1)] {
+                        for mirror in [false, true] {
+                            let f = Frame { dir, mirror };
+                            for sprint in [true, false] {
+                                let p = [3, 64, -5];
+                                let a = select_in(m.specs.iter(), p, f, sprint, class);
+                                let b = select_modes(*m, p, f, sprint, class);
+                                assert_eq!(
+                                    a.map(|s| s as *const Spec),
+                                    b.map(|s| s as *const Spec)
+                                );
+                                found[usize::from(a.is_some())] += 1;
+                            }
+                        }
+                    }
+                }
+            }
+            // Both answers occur often.
+            assert!(found.iter().all(|&n| n > 1000), "{v:?} {found:?}");
+        }
     }
 }

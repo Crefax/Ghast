@@ -2093,7 +2093,7 @@ fn diagonal_jumps<S: BlockSource + ?Sized>(
     walkable: &impl Fn(&mut Grid<'_, S>, i32, i32) -> bool,
     out: &mut Vec<Edge>,
 ) {
-    if !cfg.diagonal_jumps || jumps.diagonals().next().is_none() {
+    if !cfg.diagonal_jumps || !jumps.has_diagonals() {
         return;
     }
     // Something to walk onto straight ahead: walk there, jump from there.
@@ -2109,7 +2109,9 @@ fn diagonal_jumps<S: BlockSource + ?Sized>(
             continue;
         }
         for modes in jumps.diagonals() {
-            let k = modes[0].key();
+            let Some(k) = modes.key() else {
+                continue;
+            };
             if i32::from(k.side) == k.reach() && dir.0 == 0 {
                 continue;
             }
@@ -2150,7 +2152,7 @@ fn gaps_from<S: BlockSource + ?Sized>(
                 run,
                 side: 0,
             };
-            let modes = jumps.modes(k);
+            let modes = jumps.lookup(k);
             if modes.is_empty() {
                 continue;
             }
@@ -2164,7 +2166,7 @@ fn gaps_from<S: BlockSource + ?Sized>(
 fn land_jump<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
     cfg: &Config,
-    modes: &[jump::Spec],
+    modes: jump::Modes,
     p: [i32; 3],
     frame: jump::Frame,
     k: jump::Key,
@@ -2186,9 +2188,8 @@ fn land_jump<S: BlockSource + ?Sized>(
     if t.kind != NodeKind::Ground || t.water || (t.floor - f64::from(ty)).abs() > 1e-6 {
         return;
     }
-    let Some(spec) = jump::select_in(modes.iter(), p, frame, cfg.sprint, |q| {
-        g.class(q[0], q[1], q[2])
-    }) else {
+    let Some(spec) = jump::select_modes(modes, p, frame, cfg.sprint, |q| g.class(q[0], q[1], q[2]))
+    else {
         return;
     };
     if f64::from(spec.fall) > cfg.max_fall + 1e-6 {
