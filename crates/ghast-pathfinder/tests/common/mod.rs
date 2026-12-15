@@ -7,13 +7,50 @@ use ghast_pathfinder::{
     Version, simulate,
 };
 
+pub mod courses;
+
 /// Blocks the tests build with.
-#[derive(Clone, Copy, Debug)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum B {
     Air,
     Stone,
     Lava,
     Glass,
+    /// A bottom smooth stone slab.
+    Slab,
+    SoulSand,
+    Water,
+    Fence,
+    /// An upright oak log.
+    Log,
+    /// Bottom oak stairs going up toward 0 = +X, 1 = -X, 2 = +Z, 3 = -Z.
+    Stairs(u8),
+}
+
+const STAIR_FACING: [&str; 4] = ["east", "west", "south", "north"];
+
+/// The raw state of `b` in one of the 26.x data modules.
+macro_rules! modern_raw {
+    ($m:ident, $b:expr) => {{
+        use ghast_data::$m::{Block, BlockState};
+        let s = match $b {
+            B::Air => Block::AIR.default_state(),
+            B::Stone => Block::STONE.default_state(),
+            B::Lava => Block::LAVA.default_state(),
+            B::Glass => Block::GLASS.default_state(),
+            B::Slab => BlockState::parse("smooth_stone_slab[type=bottom]").unwrap(),
+            B::SoulSand => Block::SOUL_SAND.default_state(),
+            B::Water => Block::WATER.default_state(),
+            B::Fence => Block::OAK_FENCE.default_state(),
+            B::Log => Block::OAK_LOG.default_state(),
+            B::Stairs(d) => BlockState::parse(&format!(
+                "oak_stairs[facing={},half=bottom]",
+                STAIR_FACING[usize::from(d & 3)]
+            ))
+            .unwrap(),
+        };
+        s.id()
+    }};
 }
 
 pub fn raw(v: Version, b: B) -> u16 {
@@ -23,56 +60,37 @@ pub fn raw(v: Version, b: B) -> u16 {
             B::Stone => 1 << 4,
             B::Lava => 11 << 4,
             B::Glass => 20 << 4,
+            B::Slab => 44 << 4,
+            B::SoulSand => 88 << 4,
+            B::Water => 9 << 4,
+            B::Fence => 85 << 4,
+            B::Log => 17 << 4,
+            B::Stairs(d) => 53 << 4 | u16::from(d & 3),
         },
-        Version::V26_1 => {
-            use ghast_data::v26_1::Block;
-            let s = match b {
-                B::Air => Block::AIR.default_state(),
-                B::Stone => Block::STONE.default_state(),
-                B::Lava => Block::LAVA.default_state(),
-                B::Glass => Block::GLASS.default_state(),
-            };
-            s.id()
-        }
-        Version::V26_2 => {
-            use ghast_data::v26_2::Block;
-            let s = match b {
-                B::Air => Block::AIR.default_state(),
-                B::Stone => Block::STONE.default_state(),
-                B::Lava => Block::LAVA.default_state(),
-                B::Glass => Block::GLASS.default_state(),
-            };
-            s.id()
-        }
+        Version::V26_1 => modern_raw!(v26_1, b),
+        Version::V26_2 => modern_raw!(v26_2, b),
         #[cfg(feature = "v26_3")]
-        Version::V26_3 => {
-            use ghast_data::v26_3::Block;
-            let s = match b {
-                B::Air => Block::AIR.default_state(),
-                B::Stone => Block::STONE.default_state(),
-                B::Lava => Block::LAVA.default_state(),
-                B::Glass => Block::GLASS.default_state(),
-            };
-            s.id()
-        }
+        Version::V26_3 => modern_raw!(v26_3, b),
         #[cfg(feature = "v26_4")]
-        Version::V26_4 => {
-            use ghast_data::v26_4::Block;
-            let s = match b {
-                B::Air => Block::AIR.default_state(),
-                B::Stone => Block::STONE.default_state(),
-                B::Lava => Block::LAVA.default_state(),
-                B::Glass => Block::GLASS.default_state(),
-            };
-            s.id()
-        }
+        Version::V26_4 => modern_raw!(v26_4, b),
         _ => {
-            use ghast_data::v1_16_5::Block;
+            use ghast_data::v1_16_5::{Block, Property};
             let s = match b {
                 B::Air => Block::AIR.default_state(),
                 B::Stone => Block::STONE.default_state(),
                 B::Lava => Block::LAVA.default_state(),
                 B::Glass => Block::GLASS.default_state(),
+                B::Slab => Block::SMOOTH_STONE_SLAB.default_state(),
+                B::SoulSand => Block::SOUL_SAND.default_state(),
+                B::Water => Block::WATER.default_state(),
+                B::Fence => Block::OAK_FENCE.default_state(),
+                B::Log => Block::OAK_LOG.default_state(),
+                B::Stairs(d) => Block::OAK_STAIRS
+                    .state_with(&[
+                        (Property::Facing, STAIR_FACING[usize::from(d & 3)]),
+                        (Property::Half, "bottom"),
+                    ])
+                    .unwrap(),
             };
             s.id()
         }
@@ -204,6 +222,58 @@ impl World {
             World::V263(m) => simulate(path, m, &cfg),
             #[cfg(feature = "v26_4")]
             World::V264(m) => simulate(path, m, &cfg),
+        }
+    }
+}
+
+impl World {
+    /// The raw block state at `p` (`None`: unloaded).
+    pub fn raw_at(&self, p: [i32; 3]) -> Option<u32> {
+        use ghast_pathfinder::BlockSource;
+        let [x, y, z] = p;
+        match self {
+            World::V18(m) => m.raw_block(x, y, z),
+            World::V12(m) => m.raw_block(x, y, z),
+            World::V16(m) => m.raw_block(x, y, z),
+            World::V26(m) => m.raw_block(x, y, z),
+            World::V262(m) => m.raw_block(x, y, z),
+            #[cfg(feature = "v26_3")]
+            World::V263(m) => m.raw_block(x, y, z),
+            #[cfg(feature = "v26_4")]
+            World::V264(m) => m.raw_block(x, y, z),
+        }
+    }
+
+    /// [`World::simulate`] one tick at a time: the report and, per tick, the index of the
+    /// last step reached when the tick ran (the tick moved toward the step after it).
+    pub fn simulate_traced(&self, path: &Path) -> (SimReport, Vec<usize>) {
+        fn run<S: ghast_pathfinder::BlockSource + ?Sized>(
+            path: &Path,
+            m: &S,
+        ) -> (SimReport, Vec<usize>) {
+            let mut sim = ghast_pathfinder::Simulation::new(path, &ControllerConfig::default());
+            let mut at = Vec::new();
+            loop {
+                let done = sim.step(m, 1, None).is_some();
+                let r = sim.report();
+                while at.len() < r.trace.len() {
+                    at.push(r.reached);
+                }
+                if done {
+                    return (sim.into_report(), at);
+                }
+            }
+        }
+        match self {
+            World::V18(m) => run(path, m),
+            World::V12(m) => run(path, m),
+            World::V16(m) => run(path, m),
+            World::V26(m) => run(path, m),
+            World::V262(m) => run(path, m),
+            #[cfg(feature = "v26_3")]
+            World::V263(m) => run(path, m),
+            #[cfg(feature = "v26_4")]
+            World::V264(m) => run(path, m),
         }
     }
 }

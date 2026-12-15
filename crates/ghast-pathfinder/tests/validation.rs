@@ -807,3 +807,136 @@ fn modern_blocks_and_negative_heights_26_1() {
     let r = pf.plan(Version::V26_1, &m, [0, -60, 0], &Goal::Block([-5, -64, -5]));
     assert!(r.is_err() || r.unwrap().partial);
 }
+
+mod common;
+
+use common::courses::{self, Tally};
+
+/// The versions named by `GHAST_SWEEP_VERSION` (default: every enabled one).
+fn sweep_versions() -> Vec<Version> {
+    let only = std::env::var("GHAST_SWEEP_VERSION").ok();
+    let v: Vec<Version> = VERSIONS
+        .iter()
+        .copied()
+        .filter(|v| only.as_deref().is_none_or(|o| version_name(*v) == o))
+        .collect();
+    assert!(!v.is_empty(), "no enabled version {only:?}");
+    v
+}
+
+/// Raw plans (planner + controller, no follower) over generated terrains: outcome counts, the
+/// failing moves by class, and the ticks each kind of move took.
+/// `GHAST_RICH_GEN` = `rich` (default) or `rolling`, terrain indices
+/// `GHAST_SWEEP_FROM..GHAST_SWEEP_TO` (default `0..200`), `GHAST_SWEEP_VERSION` as for
+/// `sweep_random_terrain`:
+/// `GHAST_SWEEP_VERSION=1.8.9 cargo test --profile replay -p ghast-pathfinder --test validation
+/// -- --ignored --nocapture rich_terrain_report`.
+#[test]
+#[ignore = "measurement; run on demand with --nocapture"]
+fn rich_terrain_report() {
+    let env = |k: &str, d: u64| std::env::var(k).ok().map_or(d, |s| s.parse().unwrap());
+    let (from, to) = (env("GHAST_SWEEP_FROM", 0), env("GHAST_SWEEP_TO", 200));
+    let gen_rich = std::env::var("GHAST_RICH_GEN").map_or(true, |g| g != "rolling");
+    for v in sweep_versions() {
+        let mut tally = Tally::default();
+        let mut outcomes = std::collections::BTreeMap::<String, u32>::new();
+        let mut classes = std::collections::BTreeMap::<String, Vec<u64>>::new();
+        let (mut refusals, mut falls, mut ratios) = (0, 0, Vec::new());
+        for i in from..to {
+            let seed = courses::seed_of(i);
+            let t = if gen_rich {
+                courses::rich(v, seed)
+            } else {
+                courses::rolling(v, seed)
+            };
+            let r = courses::run(&t, Config::default(), Some(&mut tally));
+            let (Some(path), Some(rep)) = (r.path, r.report) else {
+                *outcomes.entry("no plan".into()).or_default() += 1;
+                continue;
+            };
+            if path.partial {
+                *outcomes.entry("partial".into()).or_default() += 1;
+                continue;
+            }
+            *outcomes.entry(format!("{:?}", rep.outcome)).or_default() += 1;
+            refusals += u32::from(rep.jump_refusals > 0);
+            falls += u32::from(rep.max_fall > 3.0 + 1e-3);
+            if rep.outcome == SimOutcome::Arrived {
+                let hd =
+                    f64::from((t.to[0] - t.from[0]).pow(2) + (t.to[2] - t.from[2]).pow(2)).sqrt();
+                ratios.push(f64::from(rep.ticks) / (hd / courses::SPRINT));
+            } else {
+                classes
+                    .entry(courses::failure_class(&t.world, &path, &rep))
+                    .or_default()
+                    .push(i);
+            }
+        }
+        ratios.sort_by(f64::total_cmp);
+        let med = ratios.get(ratios.len() / 2).copied().unwrap_or(f64::NAN);
+        println!(
+            "== {} {} {from}..{to}: {outcomes:?} refusals {refusals} falls>3 {falls} ticks/LB median {med:.3}",
+            version_name(v),
+            if gen_rich { "rich" } else { "rolling" },
+        );
+        let mut cl: Vec<_> = classes.into_iter().collect();
+        cl.sort_by_key(|(_, v)| std::cmp::Reverse(v.len()));
+        for (c, ix) in cl {
+            println!(
+                "  FAIL {:>5} {c}  e.g. {:?}",
+                ix.len(),
+                &ix[..ix.len().min(6)]
+            );
+        }
+        for l in tally.lines() {
+            println!("{l}");
+        }
+    }
+}
+
+/// Offline replicas of the live comparison's courses (rough lanes, mazes, a parkour corridor,
+/// a low-ceiling climb): the raw plan's outcome, ticks and speed on each.
+/// `cargo test --profile replay -p ghast-pathfinder --test validation -- --ignored --nocapture
+/// course_replicas` (`GHAST_SWEEP_VERSION` to pick one version).
+#[test]
+#[ignore = "measurement; run on demand with --nocapture"]
+fn course_replicas() {
+    for v in sweep_versions() {
+        let mut tally = Tally::default();
+        type Make = fn(Version) -> courses::Terrain;
+        let list: [(&str, Make); 6] = [
+            ("low_ceiling", courses::low_ceiling),
+            ("rough_60", |v| courses::rough(v, 60, 6060)),
+            ("rough_150", |v| courses::rough(v, 150, 150_150)),
+            ("maze_15", |v| courses::maze(v, 15, 15)),
+            ("maze_31", |v| courses::maze(v, 31, 31)),
+            ("parkour", courses::parkour),
+        ];
+        for (name, make) in list {
+            let t = make(v);
+            let r = courses::run(&t, Config::default(), Some(&mut tally));
+            let line = match (r.path, r.report) {
+                (Some(p), Some(rep)) => {
+                    let len = courses::path_length(&p);
+                    format!(
+                        "{:?} partial {} steps {} length {len:.1} cost {:.0} ticks {} -> {:.2} blocks/s, collisions {} refusals {} max fall {:.2}",
+                        rep.outcome,
+                        p.partial,
+                        p.steps.len(),
+                        p.cost,
+                        rep.ticks,
+                        len / (f64::from(rep.ticks) / 20.0),
+                        rep.collisions,
+                        rep.jump_refusals,
+                        rep.max_fall,
+                    )
+                }
+                _ => "no plan".to_string(),
+            };
+            println!("== {} {name:<12} {line}", version_name(v));
+        }
+        for l in tally.lines() {
+            println!("{l}");
+        }
+    }
+}
