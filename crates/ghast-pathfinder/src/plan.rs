@@ -1418,7 +1418,14 @@ fn moves_from<S: BlockSource + ?Sized>(
                         NodeKind::Climb => cfg.climb,
                         NodeKind::Ground => true,
                     };
+                    // Walking into water: the run-up may carry the body past it.
+                    let margin = if kind == MoveKind::Swim && !swimming && !s.water {
+                        overshoot(g, cfg, [bx, yt, bz], t.floor, (dx, dz))
+                    } else {
+                        Some(0.0)
+                    };
                     if ok
+                        && let Some(margin) = margin
                         && clear(g, x, z, f0 + HEIGHT, top)
                         && clear(g, bx, bz, t.floor + HEIGHT, top)
                     {
@@ -1432,7 +1439,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                             [bx, yt, bz],
                             t,
                             kind,
-                            cost + floor_penalty(&t, per_block),
+                            cost + floor_penalty(&t, per_block) + margin,
                         );
                     }
                 } else if t.kind == NodeKind::Climb && cfg.climb && -dh <= 1.5 + 1e-6 {
@@ -1456,10 +1463,17 @@ fn moves_from<S: BlockSource + ?Sized>(
                         cfg.max_fall
                     };
                     let landing_ok = t.floor_flags & (flag::FRAGILE | flag::BOUNCY) == 0;
+                    // A drop into water: the walk off the edge may carry the body past it.
+                    let margin = if into_water && !swimming && !s.water {
+                        overshoot(g, cfg, [bx, yt, bz], t.floor, (dx, dz))
+                    } else {
+                        Some(0.0)
+                    };
                     if drop <= limit + 1e-6
                         && landing_ok
                         && (cfg.swim || !into_water)
                         && t.kind != NodeKind::Climb
+                        && let Some(margin) = margin
                         && clear(g, bx, bz, t.floor + HEIGHT, f0 + HEIGHT)
                     {
                         push(
@@ -1467,7 +1481,11 @@ fn moves_from<S: BlockSource + ?Sized>(
                             [bx, yt, bz],
                             t,
                             MoveKind::Descend,
-                            per_block + c.fall_ticks(drop) + 2.0 + floor_penalty(&t, per_block),
+                            per_block
+                                + c.fall_ticks(drop)
+                                + 2.0
+                                + floor_penalty(&t, per_block)
+                                + margin,
                         );
                     }
                 }
@@ -1646,15 +1664,63 @@ fn parkour<S: BlockSource + ?Sized>(
             if f64::from(spec.fall) > cfg.max_fall + 1e-6 {
                 continue;
             }
+            let Some(margin) = overshoot(g, cfg, [tx, ty, tz], t.floor, (dx, dz)) else {
+                continue;
+            };
             push(
                 out,
                 [tx, ty, tz],
                 t,
                 MoveKind::Parkour { gap },
-                f64::from(spec.cost),
+                f64::from(spec.cost) + margin,
             );
         }
     }
+}
+
+/// Extra ticks of a move whose overshoot lands in a drop deeper than [`Config::max_fall`].
+const OVERSHOOT_TICKS: f64 = 20.0;
+
+/// What overshooting a landing costs: a move into water from the ground or a gap jump that
+/// lands at feet block `to` (feet height `floor`) heading (dx, dz) may carry the body one
+/// block on. `None` when lava lies in that column within reach of the fall (never plan it),
+/// [`OVERSHOOT_TICKS`] when the column drops so deep that a fall from a jump's height would
+/// pass the allowed fall, else 0 (a wall, a floor close enough below, water).
+fn overshoot<S: BlockSource + ?Sized>(
+    g: &mut Grid<'_, S>,
+    cfg: &Config,
+    to: [i32; 3],
+    floor: f64,
+    (dx, dz): (i32, i32),
+) -> Option<f64> {
+    let (ox, oz) = (to[0] + dx, to[2] + dz);
+    let reach = cfg.max_fall.ceil() as i32 + 1;
+    let lo = (to[1] - reach).max(g.y_range().0 + 1);
+    // From the head's height down to the first place to stand (or the fall's reach).
+    for y in (lo..=to[1] + 1).rev() {
+        let c = g.class(ox, y, oz);
+        if c.has(flag::LAVA) {
+            return None;
+        }
+        if c.has(flag::WATER) {
+            return Some(0.0);
+        }
+        if y <= to[1]
+            && let Some(t) = spot(g, ox, y, oz)
+        {
+            // An overshoot falls from a jump's height (up to about a block above the floor).
+            return Some(if floor - t.floor + 1.0 <= cfg.max_fall + 1e-6 {
+                0.0
+            } else {
+                OVERSHOOT_TICKS
+            });
+        }
+        if y == to[1] + 1 && !clear(g, ox, oz, floor, floor + HEIGHT) {
+            // A wall (or a hazard block, which `clear` also refuses) stops the overshoot.
+            return Some(0.0);
+        }
+    }
+    Some(OVERSHOOT_TICKS)
 }
 
 /// Extra ticks of a door move: the click, the server's answer.
@@ -2285,6 +2351,47 @@ mod pack_tests {
         }
         // The old keys (0..256) are unchanged.
         assert_eq!(pack([1, 200, 2]), 1 << 34 | 2 << 8 | 200);
+    }
+
+    /// What lies one block past a landing: lava within the fall's reach forbids the move, a
+    /// drop deeper than a jump's fall may take costs a margin, a wall, a near floor or water
+    /// cost nothing.
+    #[cfg(feature = "v1_8")]
+    #[test]
+    fn overshoot_past_a_landing() {
+        use super::{Config, Grid, OVERSHOOT_TICKS, overshoot};
+        let stone = 1 << 4;
+        let mut w = ghast_physics::v1_8::memory_world();
+        w.load_chunks(-1, -1, 1, 1);
+        w.fill_raw([-8, 63, -8], [8, 63, 8], stone);
+        let cfg = Config::default();
+        let to = [0, 64, 0];
+        let run = |w: &ghast_physics::v1_8::MemoryWorld| {
+            let mut g = Grid::new(w, crate::Version::V1_8);
+            overshoot(&mut g, &cfg, to, 64.0, (1, 0))
+        };
+        assert_eq!(run(&w), Some(0.0), "flat");
+        let mut wall = w.clone();
+        wall.fill_raw([1, 64, 0], [1, 65, 0], stone);
+        assert_eq!(run(&wall), Some(0.0), "wall");
+        let mut pit = w.clone();
+        pit.fill_raw([1, 55, 0], [1, 63, 0], 0);
+        pit.set_raw(1, 54, 0, stone);
+        assert_eq!(run(&pit), Some(OVERSHOOT_TICKS), "deep pit");
+        let mut step = w.clone();
+        step.set_raw(1, 63, 0, 0);
+        step.set_raw(1, 62, 0, stone);
+        assert_eq!(run(&step), Some(0.0), "one down");
+        let mut three = w.clone();
+        three.fill_raw([1, 61, 0], [1, 63, 0], 0);
+        three.set_raw(1, 60, 0, stone);
+        assert_eq!(run(&three), Some(OVERSHOOT_TICKS), "three down");
+        let mut lava = w.clone();
+        lava.set_raw(1, 63, 0, 11 << 4);
+        assert_eq!(run(&lava), None, "lava");
+        let mut water = pit.clone();
+        water.set_raw(1, 60, 0, 9 << 4);
+        assert_eq!(run(&water), Some(0.0), "water in the pit");
     }
 
     /// A `Near` goal reaches into every chunk column its sphere touches: it is outside the
