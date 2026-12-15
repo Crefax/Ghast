@@ -1010,3 +1010,26 @@ fn ascends_under_low_ceilings() {
     }
     assert!(fails.is_empty(), "{}", fails.join("\n"));
 }
+
+/// Into a 1×1 pool, 2 deep, from a run: the walk into the water must not jump (a running
+/// jump clears the pool and lands beyond it, off the path). Rich terrains whose raw plans
+/// left the path that way.
+#[test]
+fn walks_into_small_pools() {
+    let mut fails = Vec::new();
+    for v in VERSIONS {
+        for i in [279, 2394, 2678] {
+            let t = courses::rich(v, courses::seed_of(i));
+            let rep = courses::run(&t, Config::default(), None)
+                .report
+                .expect("a plan");
+            if rep.outcome != SimOutcome::Arrived || rep.max_fall > 3.0 + 1e-3 {
+                fails.push(format!(
+                    "{v:?} rich {i}: {:?} at step {}",
+                    rep.outcome, rep.reached
+                ));
+            }
+        }
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}

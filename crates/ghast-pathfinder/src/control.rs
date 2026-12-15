@@ -1258,6 +1258,19 @@ impl Controller {
                     Keys::NONE
                 }
             }
+            MoveKind::Swim
+                if f.node == NodeKind::Ground
+                    && t.node == NodeKind::Swim
+                    && !(Pathfinder::start_block(obs.pos)[0] == t.pos[0]
+                        && Pathfinder::start_block(obs.pos)[2] == t.pos[2]
+                        && obs.pos[1] < f64::from(t.pos[1]) + 0.9) =>
+            {
+                // Into the water from land: no jump (a running jump clears a small pool and
+                // lands beyond it), walked in and braked so the body drops into the column.
+                let (prims, n) = toward(look.0, yaw_to(obs.pos, t.target()));
+                self.steer_scored::<P, S>(&view, obs, look, t, &prims[..n], false, None)
+                    .0
+            }
             MoveKind::Swim => {
                 let horiz = dx != 0 || dz != 0;
                 let down = t.pos[1] < f.pos[1] && t.node == NodeKind::Swim;
