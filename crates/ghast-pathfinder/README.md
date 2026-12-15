@@ -98,7 +98,15 @@ A jump is offered only where the vanilla-exact physics lands it, checked twice:
   release the keys in the air at the tick that lands closest to the centre) from a grid of
   7,245 start states (±0.2 along the axis every 0.0025, ±0.15 across it every 0.0375, ±0.5°
   yaw every 0.25°). A mode is kept only if every start lands on the block and comes to rest
-  on it without touching anything else. The planner then requires every cell the body swept
+  on it without touching anything else. Where no mode lands from the whole envelope, a jump
+  may still land from a *window* of it along the axis (at least 0.1 wide, every start in it
+  landing): how far a run gets depends on where its last ground tick falls before the edge,
+  and that depends on where it starts. Such a jump is kept with its window, and the
+  controller lines up inside the window before it jumps. The measurement also tries run-ups
+  of 1 to 3 plain floor blocks behind the take-off (a compound move from the run-up's first
+  block, since the planner's state has no velocity); on every version so far no run-up lands
+  a jump that a standing start with a window does not, so the tables hold standing jumps
+  only. The planner then requires every cell the body swept
   in any of those runs, widened by 1/64 along the axis and in height (a start between grid
   points can slide a little further after the landing), to be free (no collision,
   fluid, ladder or hazard), up to the landing nothing within 0.3 under the body (it would
@@ -119,15 +127,23 @@ A jump is offered only where the vanilla-exact physics lands it, checked twice:
   movement input, which the controller tracks by running its own keys once per tick in the
   physics (a second press of forward within 7 ticks sprints there too).
 
-Jumps in the table (all three versions; some need sprinting, some jump at once from the
-centre):
+Jumps in the table (every version; some need sprinting, some jump at once from the centre;
+w = only from a window of the start envelope):
 
 | gap | one up | level | one down | two down |
 |---|---|---|---|---|
 | 1 | ✓ | ✓ | ✓ | ✓ |
 | 2 | ✓ | ✓ | ✓ | ✓ |
 | 3 | ✓ | ✓ | ✓ | ✓ |
-| 4 | — | — | — | ✓ |
+| 4 | — | w | w | ✓ |
+| 5 | — | — | — | — |
+
+The level jump over 4 lands from 0.0150 to 0.1725 behind the take-off block's centre on
+every version; one down from the centre to 0.19 behind it on 1.8.9 and from 0.005 to 0.13
+behind it on the others. The physics refuses the rest, with run-ups of up to 3 blocks as well: over 4 one up
+and over 5 on the level or one down no start lands; over 5 two down lands from at most
+0.0625 of the envelope (too narrow to line up in reliably), and three down (a fall of about
+4.1, beyond the default `max_fall`) is not measured.
 
 The table is regenerated (after a physics or controller change) with
 `GHAST_UPDATE_JUMPS=1 cargo test --release -p ghast-pathfinder --all-features --lib -- --ignored jump_table`;

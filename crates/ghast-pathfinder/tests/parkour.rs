@@ -132,21 +132,46 @@ fn wide_gaps_are_not_jumped() {
         trench(&mut w, 5, 5);
         let r = w.try_plan(Config::default(), [0, 64, 0], &Goal::Block([14, 64, 0]));
         assert!(r.as_ref().map_or(true, |p| p.partial), "{v:?}: {r:?}");
-        // Four wide on the level, or four wide and one up, is too far as well.
-        for up in [0, 1] {
+        // Four wide and one up is too far as well.
+        let mut w = World::flat(v, 4);
+        trench(&mut w, 5, 4);
+        w.fill([9, 64, -64], [79, 64, 79], B::Stone);
+        w.fill([5, 63, 40], [8, 63, 40], B::Stone);
+        let (p, _) = check(&w, Config::default(), [0, 64, 0], [13, 65, 0]);
+        assert!(
+            p.steps.iter().any(|s| s.pos[2] == 40),
+            "{v:?}: {:?}",
+            kinds(&p)
+        );
+        assert!(parkour_gaps(&p).is_empty(), "{v:?}: {:?}", kinds(&p));
+    }
+}
+
+/// Four wide on the level, one down and two down: the level and one-down jumps land only from
+/// part of the start envelope (where the run leaves the floor late in its last ground tick),
+/// and the controller lines up inside that window. A trench with no way around.
+#[test]
+fn four_wide_on_the_level_and_down() {
+    for v in VERSIONS {
+        for down in 0..=2 {
             let mut w = World::flat(v, 4);
             trench(&mut w, 5, 4);
-            if up == 1 {
-                w.fill([9, 64, -64], [79, 64, 79], B::Stone);
+            if down > 0 {
+                w.fill([9, 64 - down, -64], [79, 63, 79], B::Air);
+                w.fill([9, 63 - down, -64], [79, 63 - down, 79], B::Stone);
             }
-            w.fill([5, 63, 40], [8, 63, 40], B::Stone);
-            let (p, _) = check(&w, Config::default(), [0, 64, 0], [13, 64 + up, 0]);
-            assert!(
-                p.steps.iter().any(|s| s.pos[2] == 40),
-                "{v:?}: {:?}",
+            let (p, rep) = check(&w, Config::default(), [0, 64, 0], [13, 64 - down, 0]);
+            assert_eq!(
+                parkour_gaps(&p),
+                vec![4],
+                "{v:?} down {down}: {:?}",
                 kinds(&p)
             );
-            assert!(parkour_gaps(&p).is_empty(), "{v:?}: {:?}", kinds(&p));
+            assert_eq!(rep.jump_refusals, 0, "{v:?} down {down}");
+            // Standing still on the take-off block first (a lined-up start) and arriving
+            // there walking both land.
+            let (p, _) = check(&w, Config::default(), [4, 64, 0], [13, 64 - down, 0]);
+            assert_eq!(parkour_gaps(&p), vec![4], "{v:?} down {down} standing");
         }
     }
 }

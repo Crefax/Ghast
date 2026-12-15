@@ -58,7 +58,7 @@ pub(crate) const REST: f64 = 0.003;
     feature = "v26_1",
     feature = "v26_2"
 ))]
-pub(crate) const MAX_GAP: u8 = 4;
+pub(crate) const MAX_GAP: u8 = 5;
 /// Longest run-up measured (blocks behind the take-off block).
 #[cfg(all(
     test,
@@ -140,12 +140,30 @@ pub(crate) struct Spec {
     /// that start block; 0 = a standing jump from the take-off block.
     pub(crate) run: u8,
     pub(crate) mode: Mode,
-    /// Ticks from the start at rest to the landing, plus settling (planner cost).
+    /// The start envelope along the axis, in steps of [`STEP`] from the start block's centre
+    /// (`[-80, 80]` = the whole [`ALONG`] envelope). A long jump lands only when it leaves
+    /// the floor late enough in its last ground tick, and where that tick falls depends on
+    /// the start: such a jump lands from a narrower window only.
+    pub(crate) window: [i8; 2],
+    /// Ticks from the start at rest (at the window's centre) to the landing, plus settling
+    /// (planner cost).
     pub(crate) cost: f32,
     /// Largest fall distance at the landing over all starts.
     pub(crate) fall: f32,
     /// Cells that must be free.
     pub(crate) cells: &'static [Cell],
+}
+
+/// The unit of [`Spec::window`]: the table's start grid step along the axis (blocks).
+pub(crate) const STEP: f64 = ALONG / 80.0;
+
+impl Spec {
+    /// The start envelope along the axis: (centre, half width) in blocks from the start
+    /// block's centre.
+    pub(crate) fn along(&self) -> (f64, f64) {
+        let [lo, hi] = self.window.map(|w| f64::from(w) * STEP);
+        ((lo + hi) / 2.0, (hi - lo) / 2.0)
+    }
 }
 
 /// The validated jumps of a version.
@@ -541,6 +559,7 @@ pub(crate) mod measure {
         pub(crate) dy: i8,
         pub(crate) run: u8,
         pub(crate) mode: Mode,
+        pub(crate) window: [i8; 2],
         pub(crate) cost: f32,
         pub(crate) fall: f32,
         pub(crate) cells: Vec<Cell>,
@@ -604,13 +623,181 @@ pub(crate) mod measure {
         attempt::<P, Pillars>(&view, s, mode, dyaw, land)
     }
 
-    /// The modes of one jump (gap, dy, run) that land from every start, cheapest first.
+    /// Narrowest start window along the axis a jump may need (blocks): the controller lines
+    /// up within it by key taps (a sneaking tap moves about 0.07).
+    pub(crate) const MIN_WINDOW: f64 = 0.1;
+
+    /// The full start envelope along the axis, in [`STEP`]s.
+    pub(crate) const FULL: [i8; 2] = [-80, 80];
+
+    /// The nominal start along the axis (its cost is the table's): the grid's along value
+    /// at (or just behind) the window's centre.
+    pub(crate) fn nominal_along([lo, hi]: [i8; 2]) -> f64 {
+        f64::from(i32::from(lo) + i32::from(hi)).div_euclid(2.0) * STEP
+    }
+
+    /// [`measure_mode`] of the jump of `m` (its gap, dy, run, mode and window) in `version`.
+    pub(crate) fn mode_with(
+        version: Version,
+        starts: &[(f64, f64, f32)],
+        margin: f64,
+        m: &Measured,
+    ) -> Option<Measured> {
+        let (g, d, r, mo, w) = (m.gap, m.dy, m.run, m.mode, m.window);
+        match version {
+            Version::V1_8 => measure_mode::<P18>(starts, margin, g, d, r, mo, w),
+            Version::V1_12 => measure_mode::<P12>(starts, margin, g, d, r, mo, w),
+            Version::V1_16_5 => measure_mode::<P16>(starts, margin, g, d, r, mo, w),
+            Version::V26_1 => measure_mode::<P26>(starts, margin, g, d, r, mo, w),
+            Version::V26_2 => measure_mode::<P262>(starts, margin, g, d, r, mo, w),
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => measure_mode::<P263>(starts, margin, g, d, r, mo, w),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => measure_mode::<P264>(starts, margin, g, d, r, mo, w),
+        }
+    }
+
+    /// Whether start `st` lies in `window`.
+    pub(crate) fn in_window(st: (f64, f64, f32), [lo, hi]: [i8; 2]) -> bool {
+        st.0 >= f64::from(lo) * STEP - 1e-9 && st.0 <= f64::from(hi) * STEP + 1e-9
+    }
+
+    /// One mode of a jump measured from the starts in `window` (`None` when one of them
+    /// does not land).
+    #[allow(clippy::too_many_arguments)]
+    pub(crate) fn measure_mode<P: Physics>(
+        starts: &[(f64, f64, f32)],
+        margin: f64,
+        gap: u8,
+        dy: i8,
+        run: u8,
+        mode: Mode,
+        window: [i8; 2],
+    ) -> Option<Measured> {
+        let mut traces = Vec::new();
+        let mut fall = 0.0f32;
+        let mid = nominal_along(window);
+        let mut nominal = None;
+        for &st in starts.iter().filter(|&&st| in_window(st, window)) {
+            let r = canonical::<P>(gap, dy, run, mode, st)?;
+            fall = fall.max(r.fall);
+            if (st.0 - mid).abs() < 1e-9 && st.1 == 0.0 && st.2 == 0.0 {
+                nominal = Some(r.ticks);
+            }
+            traces.push((r.trace, r.ticks));
+        }
+        let nominal = match nominal {
+            Some(n) => n,
+            None => canonical::<P>(gap, dy, run, mode, (mid, 0.0, 0.0))?.ticks,
+        };
+        Some(Measured {
+            gap,
+            dy,
+            run,
+            mode,
+            window,
+            cost: nominal as f32 + 4.0,
+            fall,
+            cells: sweep(&traces, gap, dy, run, margin),
+        })
+    }
+
+    /// The widest window (in [`STEP`]s, at least [`MIN_WINDOW`] wide) of along values from
+    /// which every start (any side offset and yaw error) lands; the whole envelope when all do.
+    fn window_of<P: Physics>(
+        starts: &[(f64, f64, f32)],
+        gap: u8,
+        dy: i8,
+        run: u8,
+        mode: Mode,
+    ) -> Option<[i8; 2]> {
+        let w = widest_window::<P>(starts, gap, dy, run, mode)?;
+        (width(w) >= MIN_WINDOW - 1e-9).then_some(w)
+    }
+
+    /// The width of a window (blocks).
+    pub(crate) fn width([lo, hi]: [i8; 2]) -> f64 {
+        f64::from(i32::from(hi) - i32::from(lo)) * STEP
+    }
+
+    /// The widest window of along values (in [`STEP`]s) from which every start lands, of
+    /// any width (`None`: no along value lands from every side offset and yaw error).
+    pub(crate) fn widest_window<P: Physics>(
+        starts: &[(f64, f64, f32)],
+        gap: u8,
+        dy: i8,
+        run: u8,
+        mode: Mode,
+    ) -> Option<[i8; 2]> {
+        let mut bad = [false; 161];
+        let mut any = false;
+        for &st in starts {
+            let i = (st.0 / STEP).round() as i32 + 80;
+            let i = usize::try_from(i).expect("start in the envelope");
+            if bad[i] {
+                continue;
+            }
+            if canonical::<P>(gap, dy, run, mode, st).is_none() {
+                bad[i] = true;
+                any = true;
+            }
+        }
+        if !any {
+            return Some(FULL);
+        }
+        // The longest stretch of good along values; of equal ones the closest to the centre.
+        let mut best: Option<(usize, usize)> = None;
+        let mut i = 0;
+        while i < bad.len() {
+            if bad[i] {
+                i += 1;
+                continue;
+            }
+            let s = i;
+            while i < bad.len() && !bad[i] {
+                i += 1;
+            }
+            let e = i - 1;
+            let better = best.is_none_or(|(bs, be)| {
+                (e - s, std::cmp::Reverse((s + e).abs_diff(160)))
+                    > (be - bs, std::cmp::Reverse((bs + be).abs_diff(160)))
+            });
+            if better {
+                best = Some((s, e));
+            }
+        }
+        let (s, e) = best?;
+        Some([s as i32 - 80, e as i32 - 80].map(|v| i8::try_from(v).expect("in range")))
+    }
+
+    /// [`widest_window`] for a version.
+    pub(crate) fn widest_window_with(
+        version: Version,
+        starts: &[(f64, f64, f32)],
+        (gap, dy, run, mode): (u8, i8, u8, Mode),
+    ) -> Option<[i8; 2]> {
+        match version {
+            Version::V1_8 => widest_window::<P18>(starts, gap, dy, run, mode),
+            Version::V1_12 => widest_window::<P12>(starts, gap, dy, run, mode),
+            Version::V1_16_5 => widest_window::<P16>(starts, gap, dy, run, mode),
+            Version::V26_1 => widest_window::<P26>(starts, gap, dy, run, mode),
+            Version::V26_2 => widest_window::<P262>(starts, gap, dy, run, mode),
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => widest_window::<P263>(starts, gap, dy, run, mode),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => widest_window::<P264>(starts, gap, dy, run, mode),
+        }
+    }
+
+    /// The modes of one jump (gap, dy, run), cheapest first: each from the widest window of
+    /// starts that all land (`windowed`) or only from the whole envelope.
     pub(crate) fn measure_one<P: Physics>(
         starts: &[(f64, f64, f32)],
         margin: f64,
         gap: u8,
         dy: i8,
         run: u8,
+        windowed: bool,
     ) -> Vec<Measured> {
         let mut specs = Vec::new();
         for mode in Mode::ALL {
@@ -618,74 +805,64 @@ pub(crate) mod measure {
             if run > 0 && mode.at_once() {
                 continue;
             }
-            let mut traces = Vec::new();
-            let mut fall = 0.0f32;
-            let mut nominal = 0;
-            let ok = starts
-                .iter()
-                .all(|&st| match canonical::<P>(gap, dy, run, mode, st) {
-                    Some(r) => {
-                        fall = fall.max(r.fall);
-                        if st == (0.0, 0.0, 0.0) {
-                            nominal = r.ticks;
-                        }
-                        traces.push((r.trace, r.ticks));
-                        true
-                    }
-                    None => false,
-                });
-            if !ok {
-                continue;
+            let window = if windowed {
+                match window_of::<P>(starts, gap, dy, run, mode) {
+                    Some(w) => w,
+                    None => continue,
+                }
+            } else {
+                FULL
+            };
+            if let Some(m) = measure_mode::<P>(starts, margin, gap, dy, run, mode, window) {
+                specs.push(m);
             }
-            specs.push(Measured {
-                gap,
-                dy,
-                run,
-                mode,
-                cost: nominal as f32 + 4.0,
-                fall,
-                cells: sweep(&traces, gap, dy, run, margin),
-            });
         }
         specs.sort_by(|a, b| a.cost.total_cmp(&b.cost).then(a.mode.cmp(&b.mode)));
         specs
     }
 
-    /// Every jump of the table: per (gap, dy) the standing modes, or, when none lands, the
-    /// modes of the shortest run-up (up to [`MAX_RUN`]) that lands.
-    fn measure<P: Physics>(starts: &[(f64, f64, f32)], margin: f64) -> Vec<Measured> {
-        let mut out = Vec::new();
-        for gap in 1..=MAX_GAP {
-            for dy in DYS {
-                for run in 0..=MAX_RUN {
-                    let specs = measure_one::<P>(starts, margin, gap, dy, run);
-                    if !specs.is_empty() {
-                        out.extend(specs);
-                        break;
-                    }
-                }
+    /// Every jump of the table: per (gap, dy) the standing modes that land from the whole
+    /// envelope; when there are none, the modes of the shortest run-up (0 ..= [`MAX_RUN`])
+    /// that land from a window of starts.
+    fn measure<P: Physics>(
+        starts: &[(f64, f64, f32)],
+        margin: f64,
+        gap: u8,
+        dy: i8,
+    ) -> Vec<Measured> {
+        let standing = measure_one::<P>(starts, margin, gap, dy, 0, false);
+        if !standing.is_empty() {
+            return standing;
+        }
+        for run in 0..=MAX_RUN {
+            let specs = measure_one::<P>(starts, margin, gap, dy, run, true);
+            if !specs.is_empty() {
+                return specs;
             }
         }
-        out
+        Vec::new()
     }
 
-    /// Measures a version's table from `starts` (the table: [`starts`]`(`[`GRID`]`)`), the
-    /// swept body widened by `margin` (the table: [`MARGIN`]).
-    pub(crate) fn table_with(
+    /// Measures a version's table rows of one (gap, dy) from `starts` (the table:
+    /// [`starts`]`(`[`GRID`]`)`), the swept body widened by `margin` (the table: [`MARGIN`]).
+    /// The table is these rows over gaps 1 ..= [`MAX_GAP`], then [`DYS`] in order.
+    pub(crate) fn rows_with(
         version: Version,
         starts: &[(f64, f64, f32)],
         margin: f64,
+        gap: u8,
+        dy: i8,
     ) -> Vec<Measured> {
         match version {
-            Version::V1_8 => measure::<P18>(starts, margin),
-            Version::V1_12 => measure::<P12>(starts, margin),
-            Version::V1_16_5 => measure::<P16>(starts, margin),
-            Version::V26_1 => measure::<P26>(starts, margin),
-            Version::V26_2 => measure::<P262>(starts, margin),
+            Version::V1_8 => measure::<P18>(starts, margin, gap, dy),
+            Version::V1_12 => measure::<P12>(starts, margin, gap, dy),
+            Version::V1_16_5 => measure::<P16>(starts, margin, gap, dy),
+            Version::V26_1 => measure::<P26>(starts, margin, gap, dy),
+            Version::V26_2 => measure::<P262>(starts, margin, gap, dy),
             #[cfg(feature = "v26_3")]
-            Version::V26_3 => measure::<P263>(starts, margin),
+            Version::V26_3 => measure::<P263>(starts, margin, gap, dy),
             #[cfg(feature = "v26_4")]
-            Version::V26_4 => measure::<P264>(starts, margin),
+            Version::V26_4 => measure::<P264>(starts, margin, gap, dy),
         }
     }
 
@@ -790,8 +967,9 @@ pub(crate) mod measure {
                 let _ = write!(
                     s,
                     "    Spec {{\n        gap: {},\n        dy: {},\n        run: {},\n        \
-                     mode: Mode::{:?},\n        cost: {:?},\n        fall: {:?},\n        cells: &[\n",
-                    m.gap, m.dy, m.run, m.mode, m.cost, m.fall
+                     mode: Mode::{:?},\n        window: {:?},\n        cost: {:?},\n        \
+                     fall: {:?},\n        cells: &[\n",
+                    m.gap, m.dy, m.run, m.mode, m.window, m.cost, m.fall
                 );
                 for c in &m.cells {
                     let _ = if c.speed {
@@ -821,6 +999,7 @@ pub(crate) mod measure {
                 dy: s.dy,
                 run: s.run,
                 mode: s.mode,
+                window: s.window,
                 cost: s.cost,
                 fall: s.fall,
                 cells: s.cells.to_vec(),
@@ -838,8 +1017,6 @@ pub(crate) mod measure {
     feature = "v26_2"
 ))]
 mod tests {
-    use std::fmt::Write as _;
-
     use super::measure::*;
     use super::*;
     #[cfg(feature = "v26_3")]
@@ -848,44 +1025,48 @@ mod tests {
     use crate::physics::P264;
     use crate::physics::{P12, P16, P18, P26, P262};
 
-    /// The committed table is the dense measurement of the current physics and policy.
+    /// The committed table is the measurement of the current physics and policy.
     /// Regenerate with `GHAST_UPDATE_JUMPS=1 cargo test --release -p ghast-pathfinder
-    /// --all-features --lib -- --ignored jump_table`.
+    /// --all-features --lib -- --ignored jump_table` (`GHAST_JUMP_VERSIONS=1.8,26.4`:
+    /// measure and rewrite only those versions' tables, keep the others as committed).
     #[test]
-    #[ignore = "measures ~7,000 starts per jump (one thread per version, about 1.5 min); run in release on demand"]
+    #[ignore = "measures ~7,000 starts per jump (six threads, a few minutes per version); run in release on demand"]
     fn jump_table_is_current() {
         let starts = starts(GRID);
-        let measured = |v: Version| {
-            let starts = &starts;
-            move || table_with(v, starts, MARGIN)
-        };
-        let ([t18, t12, t16, t26, t262], t263, t264) = std::thread::scope(|sc| {
-            let hs = [
-                Version::V1_8,
-                Version::V1_12,
-                Version::V1_16_5,
-                Version::V26_1,
-                Version::V26_2,
-            ]
-            .map(|v| sc.spawn(measured(v)));
-            #[cfg(feature = "v26_3")]
-            let h263 = sc.spawn(measured(Version::V26_3));
-            #[cfg(feature = "v26_4")]
-            let h264 = sc.spawn(measured(Version::V26_4));
-            (
-                hs.map(|h| h.join().unwrap()),
-                #[cfg(feature = "v26_3")]
-                h263.join().unwrap(),
-                #[cfg(not(feature = "v26_3"))]
-                (),
-                #[cfg(feature = "v26_4")]
-                h264.join().unwrap(),
-                #[cfg(not(feature = "v26_4"))]
-                (),
-            )
+        let chosen = chosen_versions();
+        // One job per (version, gap, dy), six threads.
+        let work: Vec<(Version, u8, i8)> = chosen
+            .iter()
+            .flat_map(|&v| (1..=MAX_GAP).flat_map(move |g| DYS.map(|d| (v, g, d))))
+            .collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let mut rows: Vec<(usize, Vec<Measured>)> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..6)
+                .map(|_| {
+                    let (starts, work, next) = (&starts, &work, &next);
+                    sc.spawn(move || {
+                        let mut out = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some(&(v, g, d)) = work.get(i) else { break };
+                            out.push((i, rows_with(v, starts, MARGIN, g, d)));
+                        }
+                        out
+                    })
+                })
+                .collect();
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
         });
-        // `()` when the version is off.
-        let _ = (&t263, &t264);
+        rows.sort_by_key(|r| r.0);
+        let table = |v: Version| -> Vec<Measured> {
+            if !chosen.contains(&v) {
+                return committed(v);
+            }
+            rows.iter()
+                .filter(|(i, _)| work[*i].0 == v)
+                .flat_map(|(_, r)| r.iter().cloned())
+                .collect()
+        };
         if std::env::var_os("GHAST_UPDATE_JUMPS").is_some() {
             // The file holds every version's table: regenerating without one would drop it.
             #[cfg(not(all(feature = "v26_3", feature = "v26_4")))]
@@ -893,56 +1074,95 @@ mod tests {
             #[cfg(all(feature = "v26_3", feature = "v26_4"))]
             {
                 let path = concat!(env!("CARGO_MANIFEST_DIR"), "/src/jump_table.rs");
+                let t = [
+                    Version::V1_8,
+                    Version::V1_12,
+                    Version::V1_16_5,
+                    Version::V26_1,
+                    Version::V26_2,
+                    Version::V26_3,
+                    Version::V26_4,
+                ]
+                .map(table);
                 let tables: [(&str, &str, &[Measured]); 7] = [
-                    ("V1_8", "v1_8", &t18),
-                    ("V1_12", "v1_12_2", &t12),
-                    ("V1_16_5", "v1_16_5", &t16),
-                    ("V26_1", "v26_1", &t26),
-                    ("V26_2", "v26_2", &t262),
-                    ("V26_3", "v26_3", &t263),
-                    ("V26_4", "v26_4", &t264),
+                    ("V1_8", "v1_8", &t[0]),
+                    ("V1_12", "v1_12_2", &t[1]),
+                    ("V1_16_5", "v1_16_5", &t[2]),
+                    ("V26_1", "v26_1", &t[3]),
+                    ("V26_2", "v26_2", &t[4]),
+                    ("V26_3", "v26_3", &t[5]),
+                    ("V26_4", "v26_4", &t[6]),
                 ];
                 std::fs::write(path, source(&tables)).expect("write jump_table.rs");
                 return;
             }
         }
-        assert_eq!(t18, committed(Version::V1_8), "1.8 table out of date");
-        assert_eq!(t12, committed(Version::V1_12), "1.12 table out of date");
-        assert_eq!(t16, committed(Version::V1_16_5), "1.16.5 table out of date");
-        assert_eq!(t26, committed(Version::V26_1), "26.1 table out of date");
-        assert_eq!(t262, committed(Version::V26_2), "26.2 table out of date");
-        #[cfg(feature = "v26_3")]
-        assert_eq!(t263, committed(Version::V26_3), "26.3 table out of date");
-        #[cfg(feature = "v26_4")]
-        assert_eq!(t264, committed(Version::V26_4), "26.4 table out of date");
+        for v in chosen.iter().copied() {
+            assert_eq!(table(v), committed(v), "{v:?} table out of date");
+        }
     }
 
-    /// Every committed jump still lands from the centre and the corners of the envelope, at
-    /// the committed cost (cheap enough for every test run).
+    /// [`canonical`] for a version.
+    fn canon(v: Version, m: &Measured, st: (f64, f64, f32)) -> Option<Landed> {
+        let (g, d, r, mo) = (m.gap, m.dy, m.run, m.mode);
+        match v {
+            Version::V1_8 => canonical::<P18>(g, d, r, mo, st),
+            Version::V1_12 => canonical::<P12>(g, d, r, mo, st),
+            Version::V1_16_5 => canonical::<P16>(g, d, r, mo, st),
+            Version::V26_1 => canonical::<P26>(g, d, r, mo, st),
+            Version::V26_2 => canonical::<P262>(g, d, r, mo, st),
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => canonical::<P263>(g, d, r, mo, st),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => canonical::<P264>(g, d, r, mo, st),
+        }
+    }
+
+    /// The versions to measure: `GHAST_JUMP_VERSIONS` (comma separated: 1.8, 1.12, 1.16,
+    /// 26.1, 26.2, 26.3, 26.4) or every enabled one.
+    fn chosen_versions() -> Vec<Version> {
+        let all = crate::tests_util::versions();
+        let Ok(list) = std::env::var("GHAST_JUMP_VERSIONS") else {
+            return all.to_vec();
+        };
+        let name = |v: Version| match v {
+            Version::V1_8 => "1.8",
+            Version::V1_12 => "1.12",
+            Version::V1_16_5 => "1.16",
+            Version::V26_1 => "26.1",
+            Version::V26_2 => "26.2",
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => "26.3",
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => "26.4",
+        };
+        all.iter()
+            .copied()
+            .filter(|&v| list.split(',').any(|s| s.trim() == name(v)))
+            .collect()
+    }
+
+    /// Every committed jump still lands from the nominal start and the corners of its
+    /// envelope, at the committed cost (cheap enough for every test run).
     #[test]
     fn committed_jumps_land() {
+        assert_eq!(GRID.0, 80, "Spec::window counts steps of the grid");
         for v in crate::tests_util::versions() {
             let rows = committed(v);
             assert!(!rows.is_empty());
             for m in rows {
+                let [lo, hi] = m.window.map(|w| f64::from(w) * STEP);
+                let mid = nominal_along(m.window);
                 for st in [
-                    (0.0, 0.0, 0.0),
-                    (-ALONG, -LATERAL, -YAW_ERR),
-                    (ALONG, LATERAL, YAW_ERR),
+                    (mid, 0.0, 0.0),
+                    (lo, -LATERAL, -YAW_ERR),
+                    (hi, LATERAL, YAW_ERR),
+                    (lo, LATERAL, YAW_ERR),
+                    (hi, -LATERAL, -YAW_ERR),
                 ] {
-                    let r = match v {
-                        Version::V1_8 => canonical::<P18>(m.gap, m.dy, m.run, m.mode, st),
-                        Version::V1_12 => canonical::<P12>(m.gap, m.dy, m.run, m.mode, st),
-                        Version::V1_16_5 => canonical::<P16>(m.gap, m.dy, m.run, m.mode, st),
-                        Version::V26_1 => canonical::<P26>(m.gap, m.dy, m.run, m.mode, st),
-                        Version::V26_2 => canonical::<P262>(m.gap, m.dy, m.run, m.mode, st),
-                        #[cfg(feature = "v26_3")]
-                        Version::V26_3 => canonical::<P263>(m.gap, m.dy, m.run, m.mode, st),
-                        #[cfg(feature = "v26_4")]
-                        Version::V26_4 => canonical::<P264>(m.gap, m.dy, m.run, m.mode, st),
-                    };
-                    let r = r.unwrap_or_else(|| panic!("{v:?} {m:?} from {st:?} does not land"));
-                    if st == (0.0, 0.0, 0.0) {
+                    let r = canon(v, &m, st)
+                        .unwrap_or_else(|| panic!("{v:?} {m:?} from {st:?} does not land"));
+                    if st == (mid, 0.0, 0.0) {
                         assert_eq!(r.ticks as f32 + 4.0, m.cost, "{v:?} {m:?}");
                     }
                     assert!(r.fall <= m.fall + 1e-6);
@@ -965,18 +1185,26 @@ mod tests {
                 (1, -1),
                 (2, -1),
                 (3, -1),
+                (4, 0),
+                (4, -1),
+                (4, -2),
             ] {
                 assert!(
                     j.get(gap, dy, 0).next().is_some(),
                     "{v:?}: no jump over {gap} dy {dy}"
                 );
             }
-            for (gap, dy) in [(4, 0), (4, 1), (5, 0)] {
-                assert!(
-                    j.get(gap, dy, 0).next().is_none(),
-                    "{v:?}: jump over {gap} dy {dy}"
-                );
+            // Refused by the physics (see `refused_jumps_report`), with any run-up.
+            for (gap, dy) in [(4, 1), (5, 1), (5, 0), (5, -1), (5, -2)] {
+                for run in 0..=MAX_RUN {
+                    assert!(
+                        j.get(gap, dy, run).next().is_none(),
+                        "{v:?}: jump over {gap} dy {dy} run-up {run}"
+                    );
+                }
             }
+            // A level jump over 4 lands only from part of the start envelope.
+            assert!(j.get(4, 0, 0).all(|s| s.window != FULL));
             assert!(j.widest() <= MAX_GAP);
         }
     }
@@ -988,24 +1216,35 @@ mod tests {
     #[ignore = "measures ~29,000 starts per jump (one thread per version, about 9 min on six cores); run in release on demand"]
     fn jumps_hold_on_a_denser_grid() {
         let dense = starts((2 * GRID.0, 6, 3));
-        let measured: Vec<_> = std::thread::scope(|sc| {
-            let hs: Vec<_> = crate::tests_util::versions()
-                .iter()
-                .map(|&v| {
-                    let dense = &dense;
-                    sc.spawn(move || (v, table_with(v, dense, 0.0)))
+        // One thread per committed jump (in its version), at most six at a time.
+        let work: Vec<(Version, Measured)> = chosen_versions()
+            .into_iter()
+            .flat_map(|v| committed(v).into_iter().map(move |m| (v, m)))
+            .collect();
+        let next = std::sync::atomic::AtomicUsize::new(0);
+        let measured: Vec<(Version, Measured, Option<Measured>)> = std::thread::scope(|sc| {
+            let hs: Vec<_> = (0..6)
+                .map(|_| {
+                    let (dense, work, next) = (&dense, &work, &next);
+                    sc.spawn(move || {
+                        let mut out = Vec::new();
+                        loop {
+                            let i = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                            let Some((v, m)) = work.get(i) else { break };
+                            let d = mode_with(*v, dense, 0.0, m);
+                            out.push((*v, m.clone(), d));
+                        }
+                        out
+                    })
                 })
                 .collect();
-            hs.into_iter().map(|h| h.join().unwrap()).collect()
+            hs.into_iter().flat_map(|h| h.join().unwrap()).collect()
         });
         let mut bad = Vec::new();
-        for (v, dense) in measured {
-            for m in committed(v) {
-                let what = format!("{v:?} gap {} dy {} {:?}", m.gap, m.dy, m.mode);
-                let Some(d) = dense
-                    .iter()
-                    .find(|d| (d.gap, d.dy, d.mode) == (m.gap, m.dy, m.mode))
-                else {
+        for (v, m, d) in measured {
+            {
+                let what = format!("{v:?} gap {} dy {} run {} {:?}", m.gap, m.dy, m.run, m.mode);
+                let Some(d) = d else {
                     bad.push(format!("{what}: does not land from every start"));
                     continue;
                 };
@@ -1081,98 +1320,62 @@ mod tests {
         }
     }
 
-    /// Which jumps the physics allows with a run-up: per (gap, dy) the shortest run-up
-    /// (0 ..= 3) with a landing mode, over the whole start grid. `GHAST_JUMP_VERSION` picks
-    /// one version (default 1.8), `GHAST_JUMP_DY` one height change.
+    /// What the physics refuses: for every (gap, dy) up to gap 6 and 3 down without a jump in
+    /// the committed table, how many of the table's starts the sprinting run lands at best
+    /// over run-ups of 0 ..= [`MAX_RUN`] blocks (`GHAST_JUMP_VERSIONS` picks versions).
     #[test]
-    #[ignore = "exploration: prints which run-up jumps land"]
-    fn explore_run_ups() {
+    #[ignore = "report: prints the refused jumps and how close they come (about a minute per version)"]
+    fn refused_jumps_report() {
         let starts = starts(GRID);
-        let v = match std::env::var("GHAST_JUMP_VERSION").as_deref() {
-            Ok("1.12") => Version::V1_12,
-            Ok("1.16") => Version::V1_16_5,
-            Ok("26.1") => Version::V26_1,
-            Ok("26.2") => Version::V26_2,
-            #[cfg(feature = "v26_4")]
-            Ok("26.4") => Version::V26_4,
-            _ => Version::V1_8,
-        };
-        let dys: Vec<i8> = match std::env::var("GHAST_JUMP_DY") {
-            Ok(d) => vec![d.parse().unwrap()],
-            Err(_) => vec![1, 0, -1, -2, -3],
-        };
-        let gaps: Vec<u8> = (1..=6).collect();
-        std::thread::scope(|sc| {
-            let hs: Vec<_> = dys
-                .iter()
-                .flat_map(|&dy| gaps.iter().map(move |&g| (g, dy)))
-                .map(|(gap, dy)| {
-                    let starts = &starts;
-                    sc.spawn(move || {
-                        let mut line = format!("{v:?} gap {gap} dy {dy}:");
-                        for run in 0..=MAX_RUN {
-                            let m = match v {
-                                Version::V1_8 => measure_one::<P18>(starts, MARGIN, gap, dy, run),
-                                Version::V1_12 => measure_one::<P12>(starts, MARGIN, gap, dy, run),
-                                Version::V1_16_5 => {
-                                    measure_one::<P16>(starts, MARGIN, gap, dy, run)
-                                }
-                                Version::V26_1 => measure_one::<P26>(starts, MARGIN, gap, dy, run),
-                                Version::V26_2 => {
-                                    measure_one::<P262>(starts, MARGIN, gap, dy, run)
-                                }
-                                #[cfg(feature = "v26_3")]
-                                Version::V26_3 => {
-                                    measure_one::<P263>(starts, MARGIN, gap, dy, run)
-                                }
-                                #[cfg(feature = "v26_4")]
-                                Version::V26_4 => {
-                                    measure_one::<P264>(starts, MARGIN, gap, dy, run)
-                                }
-                            };
-                            let _ = write!(
-                                line,
-                                " run {run}: [{}]",
-                                m.iter()
-                                    .map(|m| format!("{:?} {} f{:.2}", m.mode, m.cost, m.fall))
-                                    .collect::<Vec<_>>()
-                                    .join(", ")
-                            );
-                            // Also how many starts land with the best mode (partial).
-                            let ok = |mode: Mode| {
-                                starts
-                                    .iter()
-                                    .filter(|&&st| match v {
-                                        Version::V1_8 => {
-                                            canonical::<P18>(gap, dy, run, mode, st).is_some()
-                                        }
-                                        Version::V1_12 => {
-                                            canonical::<P12>(gap, dy, run, mode, st).is_some()
-                                        }
-                                        Version::V1_16_5 => {
-                                            canonical::<P16>(gap, dy, run, mode, st).is_some()
-                                        }
-                                        _ => canonical::<P26>(gap, dy, run, mode, st).is_some(),
-                                    })
-                                    .count()
-                            };
-                            if m.is_empty() && run == MAX_RUN {
-                                let _ = write!(
-                                    line,
-                                    " (sprint lands {} of {})",
-                                    ok(Mode::Sprint),
-                                    starts.len()
-                                );
-                            }
-                        }
-                        line
-                    })
-                })
+        for v in chosen_versions() {
+            let table = committed(v);
+            let classes: Vec<(u8, i8)> = (1..=6u8)
+                .flat_map(|g| [1i8, 0, -1, -2, -3].map(|d| (g, d)))
+                .filter(|&(g, d)| !table.iter().any(|m| (m.gap, m.dy) == (g, d)))
                 .collect();
-            for h in hs {
-                println!("{}", h.join().unwrap());
+            let lines: Vec<String> = std::thread::scope(|sc| {
+                let hs: Vec<_> = classes
+                    .iter()
+                    .map(|&(gap, dy)| {
+                        let starts = &starts;
+                        sc.spawn(move || {
+                            let mut line = format!("{v:?} gap {gap} dy {dy}: refused;");
+                            for run in 0..=MAX_RUN {
+                                let m = Measured {
+                                    gap,
+                                    dy,
+                                    run,
+                                    mode: Mode::Sprint,
+                                    window: FULL,
+                                    cost: 0.0,
+                                    fall: 0.0,
+                                    cells: Vec::new(),
+                                };
+                                let n = starts
+                                    .iter()
+                                    .filter(|&&st| canon(v, &m, st).is_some())
+                                    .count();
+                                let w = widest_window_with(
+                                    v,
+                                    starts,
+                                    (gap, dy, run, Mode::Sprint),
+                                )
+                                .map_or(-1.0, width);
+                                line.push_str(&format!(
+                                    " run-up {run}: sprint lands {n}/{} starts, widest window {w:.4}",
+                                    starts.len()
+                                ));
+                            }
+                            line
+                        })
+                    })
+                    .collect();
+                hs.into_iter().map(|h| h.join().unwrap()).collect()
+            });
+            for l in lines {
+                println!("{l}");
             }
-        });
+        }
     }
 
     #[test]

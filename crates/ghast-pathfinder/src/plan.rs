@@ -1801,9 +1801,15 @@ fn jump_room<S: BlockSource + ?Sized>(
     apex >= (t.floor - f0) + JUMP_MARGIN
 }
 
-/// Gap jumps from `p` in direction `d`: over 1 to 4 columns onto a block up to one higher or
+/// Gap jumps from `p` in direction `d`: over 1 to 5 columns onto a block up to one higher or
 /// two lower, each only in a mode validated in the physics (see [`crate::jump`]) and only
 /// where every cell the body sweeps in that mode is free.
+///
+/// A jump that needs a run-up (see [`jump::Spec::run`]) is one compound move from the
+/// run-up's first block `p`: the A* state has no velocity, so the move itself carries the
+/// run-up, from rest, over plain floors at `p`'s level straight toward the gap. Its step
+/// starts `run + gap + 1` blocks before the landing; the controller derives the run-up from
+/// that distance.
 fn parkour<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
     cfg: &Config,
@@ -1814,28 +1820,67 @@ fn parkour<S: BlockSource + ?Sized>(
     out: &mut Vec<Edge>,
 ) {
     let [x, y, z] = p;
-    // Exact full-block floors with ordinary friction at the take-off.
+    // Exact full-block floors with ordinary friction at the start.
     if (s.floor - f64::from(y)).abs() > 1e-6 || !jump::plain_floor(g.class(x, y - 1, z)) {
         return;
     }
-    // Something to walk onto (or step up onto) next to the take-off: no gap.
+    // Something to walk onto (or step up onto): no gap.
     let walkable = |g: &mut Grid<'_, S>, cx: i32, cz: i32| {
         [y + 1, y].iter().any(|&yy| {
             spot(g, cx, yy, cz).is_some_and(|t| (t.floor - s.floor).abs() <= STEP + 1e-6)
         })
     };
-    if walkable(g, x + dx, z + dz) {
+    let jumps = jump::Jumps::of(version);
+    for run in 0..=jumps.longest_run() {
+        let r = i32::from(run);
+        if run > 0 {
+            // The run-up so far is a plain floor at the start's level, nothing else.
+            let (cx, cz) = (x + dx * r, z + dz * r);
+            let plain = spot(g, cx, y, cz).is_some_and(|t| {
+                t.kind == NodeKind::Ground && !t.water && (t.floor - f64::from(y)).abs() < 1e-6
+            }) && jump::plain_floor(g.class(cx, y - 1, cz));
+            if !plain {
+                return;
+            }
+        }
+        // The take-off: something to walk onto next to it is no gap.
+        let (ox, oz) = (x + dx * r, z + dz * r);
+        if walkable(g, ox + dx, oz + dz) {
+            continue;
+        }
+        gaps_from(g, cfg, &jumps, p, run, (dx, dz), &walkable, out);
+        // A gap ends the run-up.
         return;
     }
-    let jumps = jump::Jumps::of(version);
+}
+
+/// The gap jumps of [`parkour`] from start block `p` over a run-up of `run` blocks (the
+/// take-off block is `run` blocks ahead of `p`, the column after it is the gap's first).
+#[allow(clippy::too_many_arguments)]
+fn gaps_from<S: BlockSource + ?Sized>(
+    g: &mut Grid<'_, S>,
+    cfg: &Config,
+    jumps: &jump::Jumps,
+    p: [i32; 3],
+    run: u8,
+    (dx, dz): (i32, i32),
+    walkable: &impl Fn(&mut Grid<'_, S>, i32, i32) -> bool,
+    out: &mut Vec<Edge>,
+) {
+    let [x, y, z] = p;
+    let r = i32::from(run);
     for gap in 1..=jumps.widest() {
         // A floor at the take-off level ends the run of gaps: walk there, jump from there.
-        if gap > 1 && walkable(g, x + dx * i32::from(gap), z + dz * i32::from(gap)) {
+        let c = r + i32::from(gap);
+        if gap > 1 && walkable(g, x + dx * c, z + dz * c) {
             return;
         }
-        let a = i32::from(gap) + 1;
+        let a = c + 1;
         let (tx, tz) = (x + dx * a, z + dz * a);
         for dy in jump::DYS {
+            if run > 0 && !jumps.has_run(gap, dy, run) {
+                continue;
+            }
             let ty = y + i32::from(dy);
             let Some(t) = spot(g, tx, ty, tz) else {
                 continue;
@@ -1847,7 +1892,7 @@ fn parkour<S: BlockSource + ?Sized>(
             {
                 continue;
             }
-            let Some(spec) = jump::select(&jumps, p, (dx, dz), gap, dy, 0, cfg.sprint, |q| {
+            let Some(spec) = jump::select(jumps, p, (dx, dz), gap, dy, run, cfg.sprint, |q| {
                 g.class(q[0], q[1], q[2])
             }) else {
                 continue;

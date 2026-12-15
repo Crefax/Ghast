@@ -172,7 +172,8 @@ enum Job {
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum Leap {
     /// Lining up and coming to rest on the take-off block; ticks since the last key.
-    Settle(Mode, u32),
+    /// The keys of a two-tick tap's second tick, for the next tick.
+    Settle(&'static jump::Spec, u32, Option<Keys>),
     /// Running with the yaw fixed, replaying the checked run: ground ticks before the jump
     /// tick and air ticks with the keys held after it, ground ticks done so far.
     Run(Mode, f32, (u32, u32), u32),
@@ -1395,7 +1396,7 @@ impl Controller {
                 match spec {
                     Some(spec) => {
                         self.leap_tries = 0;
-                        Leap::Settle(spec.mode, 0)
+                        Leap::Settle(spec, 0, None)
                     }
                     None => {
                         // The world changed since planning: plan again.
@@ -1407,7 +1408,11 @@ impl Controller {
         };
         self.leap = Some(leap);
         match leap {
-            Leap::Settle(mode, quiet) => {
+            Leap::Settle(spec, quiet, pending) => {
+                let mode = spec.mode;
+                // The start envelope along the axis: the whole one, or the window of a long
+                // jump that lands only when it leaves the floor late in its last ground tick.
+                let (mid, half) = spec.along();
                 if mode.sprint() && obs.food <= 6 {
                     self.progress = Progress::Stuck;
                     return Keys::NONE;
@@ -1454,7 +1459,7 @@ impl Controller {
                 }
                 let ready = wrap(look.0 - axis).abs() <= jump::YAW_ERR - 0.01
                     && obs.vel[0].hypot(obs.vel[2]) < jump::REST
-                    && along.abs() <= jump::ALONG - 0.01
+                    && (along - mid).abs() <= half - 0.01
                     && side.abs() <= jump::LATERAL - 0.01
                     && (obs.pos[1] - f.feet_y).abs() < 1e-6
                     && quiet >= 2
@@ -1493,7 +1498,7 @@ impl Controller {
                             // Settle again from a slightly different spot: whether a run
                             // lands can change from one start to the next.
                             self.leap_tries += 1;
-                            self.leap = Some(Leap::Settle(mode, 0));
+                            self.leap = Some(Leap::Settle(spec, 0, None));
                             return Keys {
                                 back: true,
                                 sneak: true,
@@ -1510,17 +1515,20 @@ impl Controller {
                 // Inside the start envelope and all but at rest: wait for the rest (and for the
                 // double-tap window of a tap before) instead of tapping on toward the exact
                 // centre, which can go back and forth for ever.
-                let inside = along.abs() <= jump::ALONG - 0.01
+                let inside = (along - mid).abs() <= half - 0.01
                     && side.abs() <= jump::LATERAL - 0.01
                     && obs.vel[0].hypot(obs.vel[2]) < 0.02;
-                let k = if inside {
-                    Keys::NONE
+                let (k, next) = if let Some(k) = pending {
+                    (k, None)
+                } else if inside {
+                    (Keys::NONE, None)
                 } else {
-                    self.inch::<P, S>(view, obs, look, &f, dir)
+                    self.inch::<P, S>(view, obs, look, &f, dir, (mid, half))
                 };
                 self.leap = Some(Leap::Settle(
-                    mode,
+                    spec,
                     if k == Keys::NONE { quiet + 1 } else { 0 },
+                    next,
                 ));
                 k
             }
@@ -1560,9 +1568,13 @@ impl Controller {
         keys
     }
 
-    /// Lining up on the take-off block: the key tap (one tick, then nothing until at rest)
-    /// whose resting point is closest to the block's centre in the jump's start envelope, never
-    /// leaving the floor. `Keys::NONE` when no tap does better than coasting.
+    /// Lining up on the jump's start block: the key tap (one tick, then nothing until at rest)
+    /// whose resting point is closest to the centre of the jump's start envelope (`mid` along
+    /// the axis, `half` its half width there), never leaving the floor. `Keys::NONE` when no
+    /// tap does better than coasting. A tap may also be a sneaking one after a tick of
+    /// sneaking alone (from 1.14 the slower sneaking speed applies from the tick after the
+    /// sneak key, so a sneaking tap from a stand moves as far as a walking one): then the keys
+    /// of the second tick come back too, to press on the next tick.
     fn inch<P: Physics, S: BlockSource + ?Sized>(
         &self,
         view: &SourceView<'_, P, S>,
@@ -1570,15 +1582,24 @@ impl Controller {
         look: (f32, f32),
         f: &Step,
         dir: (i32, i32),
-    ) -> Keys {
+        (mid, half): (f64, f64),
+    ) -> (Keys, Option<Keys>) {
         let fc = f.target();
-        let rest = |keys: Keys| -> Option<f64> {
+        let crouch = Keys {
+            sneak: true,
+            ..Keys::NONE
+        };
+        let rest = |first: Keys, then: Option<Keys>| -> Option<f64> {
             let mut s = P::from_observation(obs, &self.live);
             let mut o = *obs;
             for i in 0..20 {
                 P::tick(
                     &mut s,
-                    if i == 0 { keys } else { Keys::NONE },
+                    match (i, then) {
+                        (0, _) => first,
+                        (1, Some(k)) => k,
+                        _ => Keys::NONE,
+                    },
                     look.0,
                     look.1,
                     view,
@@ -1592,9 +1613,12 @@ impl Controller {
                 }
             }
             let (a, l) = axis_offsets(o.pos, fc, dir);
-            Some((a / jump::ALONG).powi(2) + (l / jump::LATERAL).powi(2))
+            Some(((a - mid) / half).powi(2) + (l / jump::LATERAL).powi(2))
         };
-        let mut best = (rest(Keys::NONE).unwrap_or(f64::INFINITY), Keys::NONE);
+        let mut best = (
+            rest(Keys::NONE, None).unwrap_or(f64::INFINITY),
+            (Keys::NONE, None),
+        );
         for sneak in [true, false] {
             for (fw, bk, lf, rt) in [
                 (true, false, false, false),
@@ -1614,10 +1638,16 @@ impl Controller {
                     sneak,
                     ..Keys::NONE
                 };
-                if let Some(sc) = rest(k)
+                if let Some(sc) = rest(k, None)
                     && sc < best.0 - 1e-9
                 {
-                    best = (sc, k);
+                    best = (sc, (k, None));
+                }
+                if sneak
+                    && let Some(sc) = rest(crouch, Some(k))
+                    && sc < best.0 - 1e-9
+                {
+                    best = (sc, (crouch, Some(k)));
                 }
             }
         }
