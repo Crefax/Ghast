@@ -106,10 +106,14 @@ A jump is offered only where the vanilla-exact physics lands it, checked twice:
   applies their velocity multiplier from there, even in the air), so along the jump the
   world is, to the physics, the canonical terrain. Take-off and landing need full-height
   floors with ordinary friction (no ice, slime, soul sand, slabs).
-- **Before jumping**, standing still on the take-off block, the controller runs the jump in
-  the physics from its actual state in the actual world and jumps only if that lands;
-  otherwise it reports `Stuck` and the follower plans around the jump. It then replays
-  exactly the keys of that run (ground ticks, jump tick, air ticks with the keys held).
+- **Before jumping**, the controller runs the jump in the physics from its actual state in
+  the actual world and jumps only if that lands; otherwise it reports `Stuck` and the
+  follower plans around the jump. It then replays exactly the keys of that run (ground
+  ticks, jump tick, air ticks with the keys held). Coming in along the axis (within the
+  envelope's lateral and yaw limits) it checks the run from the moving player first and
+  jumps without stopping when that lands; otherwise it stands still on the take-off block
+  and checks from there. Either check also accepts a landing that runs on onto the next
+  step when the path walks on straight from the landing block.
   The player it starts from is the observation plus what the client carries from the last
   tick: on 26.x the live player state; on 1.8 – 1.16 the sprint double-tap timer and the last
   movement input, which the controller tracks by running its own keys once per tick in the
@@ -307,8 +311,9 @@ setbacks; corridor legs 15.1–15.6 s (1.8), 16.1–16.4 s (1.12), 16.2–16.4 s
   `Stuck` / `OffPath`. This is a sample, not a proof: a run the controller cannot finish
   still reports `Stuck` / `OffPath`, and `plan_verified` and the follower plan around it.
 - Gap jumps go along the four axes only (no diagonal jumps), from and onto full-height
-  floors with ordinary friction; sprint jumps need food above 6 (the controller reports
-  `Stuck` otherwise and the follower plans around them).
+  floors with ordinary friction; sprint jumps need food above 6 (a hungry player takes a
+  walking mode where one lands, otherwise the controller reports `Stuck` and the follower
+  plans around the jump).
 - Trapdoors are opened only for walks through them (not as hatches over ladders), and only
   where the opened trapdoor is not across the way. Not modelled: entities in the way,
   flight, boats,
