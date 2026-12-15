@@ -1755,6 +1755,9 @@ fn moves_from<S: BlockSource + ?Sized>(
             && !climbing
             && let Some(d) = &cfg.dig
             && (f0 - f64::from(y)).abs() < 1e-6
+            // A jump-up: not from honey (a honey floor is never level with a block's top
+            // anyway, so this only spells it out).
+            && s.floor_flags & flag::LOW_JUMP == 0
         {
             found |= dig_up(g, d, c, p, (dx, dz), out);
         }
@@ -3012,6 +3015,23 @@ mod pack_tests {
             "{p:?}"
         );
         assert!(!p.partial);
+        // Nor a jump-up into a tunnel dug through a wall: dirt fills the way east and over
+        // the honey's neighbours, the goal on top of it.
+        let mut w = ghast_physics::modern::memory_world_26_1();
+        w.load_chunks(-1, -1, 1, 1);
+        w.fill_raw([-8, 63, -8], [8, 63, 8], id("stone"));
+        w.fill_raw([1, 63, -8], [8, 66, 8], id("dirt"));
+        w.set_raw(0, 63, 0, id("honey_block"));
+        let pf = Pathfinder::new(Config::default().with_dig(Some(crate::DigCost::default())));
+        let p = pf
+            .plan(Version::V26_1, &w, [0, 63, 0], &Goal::Block([3, 67, 0]))
+            .unwrap();
+        assert!(
+            !p.steps
+                .windows(2)
+                .any(|s| s[0].pos == [0, 63, 0] && s[1].kind == MoveKind::Ascend),
+            "{p:?}"
+        );
     }
 
     /// A `Near` goal reaches into every chunk column its sphere touches: it is outside the
