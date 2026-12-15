@@ -1503,8 +1503,16 @@ impl Follower {
         self.stats.planning_ticks += 1;
         let t0 = Instant::now();
         let left = |budget: Option<Duration>| budget.map(|b| b.saturating_sub(t0.elapsed()));
+        // No planning time left at all after the controller's share and the reserve (a time
+        // budget no larger than those): the first slice of the tick runs anyway (a search
+        // slice checks its clock every 64 nodes, a simulation runs its first tick), so the
+        // plan still goes on.
+        let starved = self.tick_budget.is_some_and(|b| b.is_zero());
+        let mut more = false;
         loop {
-            if let Some(max) = time
+            let first = starved && !std::mem::replace(&mut more, true);
+            if !first
+                && let Some(max) = time
                 && t0.elapsed() >= max
             {
                 return Ok(Work::Busy);
@@ -1647,7 +1655,7 @@ impl Follower {
                     attempt,
                     exhausted,
                 } => {
-                    if !fits(&sim, left(time), self.tick_budget) {
+                    if !first && !fits(&sim, left(time), self.tick_budget) {
                         self.planning = Some(Planning::Verify {
                             sim,
                             bans,
@@ -6401,6 +6409,39 @@ mod tests_review {
             },
             pushes::<P18, _>,
             pushes::<P264, _>,
+        );
+    }
+
+    /// A time budget no larger than the follower's own reserve (walking while planning on and
+    /// off): the plan still makes progress each tick and the player arrives.
+    fn tiny_time_budget<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        for walk in [true, false] {
+            let budget =
+                crate::Budget::nodes(2000).with_time(std::time::Duration::from_micros(100));
+            let cfg = FollowConfig::default()
+                .with_budget(budget)
+                .with_walk_while_planning(walk);
+            let mut f = Follower::new(Pathfinder::new(Config::default()), cfg);
+            let d = super::tests::drive_io(
+                &mut SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]),
+                &mut f,
+                Goal::Block([12, 64, 3]),
+                600,
+            );
+            assert_eq!(
+                d.status,
+                FollowStatus::Arrived,
+                "{version:?} walk {walk}: {d:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn plans_with_a_tiny_time_budget() {
+        both(
+            |ids, fill| fill([-32, 63, -32], [31, 63, 31], ids.stone),
+            tiny_time_budget::<P18, _>,
+            tiny_time_budget::<P264, _>,
         );
     }
 
