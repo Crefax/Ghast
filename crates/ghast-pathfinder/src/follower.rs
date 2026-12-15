@@ -7,7 +7,7 @@ use ghast_client::{BlockPos, Buttons, Controls, Face, TickContext};
 use ghast_physics::Keys;
 
 use crate::Version;
-use crate::class::{Table, table};
+use crate::class::{Class, Table, flag, table};
 use crate::control::{Controller, ControllerConfig, Progress};
 use crate::goal::Goal;
 use crate::moves::MoveKind;
@@ -34,6 +34,10 @@ pub(crate) trait Io {
     /// The player respawned or changed dimension this tick (a server move that is no
     /// correction of the follower's movement).
     fn respawned(&self) -> bool {
+        false
+    }
+    /// The player was hurt since the last tick (any damage: a fall, fire, an attack).
+    fn hurt(&self) -> bool {
         false
     }
     /// Dead.
@@ -145,6 +149,10 @@ impl Io for TickContext<'_> {
 
     fn respawned(&self) -> bool {
         self.events().respawned
+    }
+
+    fn hurt(&self) -> bool {
+        !self.events().hurt().is_empty()
     }
 
     fn is_dead(&self) -> bool {
@@ -365,6 +373,12 @@ pub struct FollowStats {
     /// A move the server sets the player back on twice is avoided from then on and counts as
     /// a replan, so a setback loop ends in [`FollowError::GaveUp`].
     pub setbacks: u32,
+    /// Legs ended by the safety guard: the player touched lava or a hazard block (fire, a
+    /// cobweb, a berry bush, ...), or fell further than [`crate::Config::max_fall`] where no
+    /// water breaks the fall. The move is avoided from then on and the leg counts as a
+    /// replan. A leg in which the player was hurt (an attack, say) also ends with a fresh
+    /// plan instead of [`FollowStatus::Arrived`] (not counted here).
+    pub hazards: u32,
 }
 
 /// What the [`Follower`] is doing.
@@ -455,6 +469,11 @@ pub struct Follower {
     /// Server moves while no move was followed (planning, standing), since the last one that
     /// counted as a replan.
     loose_setbacks: u32,
+    /// Highest feet height since the player last stood on the ground or was in water or on a
+    /// ladder (the fall so far is this minus the feet height).
+    top: f64,
+    /// The player was hurt during the leg being followed.
+    leg_hurt: bool,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -538,6 +557,36 @@ fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u16> {
         .collect()
 }
 
+/// How much further than [`crate::Config::max_fall`] the player may fall (a jump's rise
+/// before a planned drop) before the safety guard ends the leg.
+const FALL_MARGIN: f64 = 0.5;
+
+/// The class of the block at `p` (`None`: unloaded).
+fn class_at<W: BlockSource + ?Sized>(t: &Table, w: &W, p: [i32; 3]) -> Option<Class> {
+    w.raw_block(p[0], p[1], p[2])
+        .map(|raw| t.classes[t.index(raw) as usize])
+}
+
+/// Whether the player's box at feet `pos` overlaps lava or a hazard block it would be inside
+/// (fire, a cobweb, a berry bush, powder snow, ...; solid ones like a cactus are only touched).
+fn touches_hazard<W: BlockSource + ?Sized>(t: &Table, w: &W, pos: [f64; 3]) -> bool {
+    const HALF: f64 = 0.3;
+    const EPS: f64 = 1e-7;
+    let [px, py, pz] = pos;
+    for x in (px - HALF).floor() as i32..=(px + HALF - EPS).floor() as i32 {
+        for z in (pz - HALF).floor() as i32..=(pz + HALF - EPS).floor() as i32 {
+            for y in py.floor() as i32..=(py + 1.8 - EPS).floor() as i32 {
+                if class_at(t, w, [x, y, z]).is_some_and(|c| {
+                    c.has(flag::LAVA) || (c.has(flag::AVOID) && !c.has(flag::SOLID))
+                }) {
+                    return true;
+                }
+            }
+        }
+    }
+    false
+}
+
 /// Plans per goal and replan: the first one and two repairs after failed simulations.
 const VERIFY_ATTEMPTS: u32 = 3;
 
@@ -579,6 +628,8 @@ impl Follower {
             stats: FollowStats::default(),
             setbacks: HashMap::new(),
             loose_setbacks: 0,
+            top: f64::NEG_INFINITY,
+            leg_hurt: false,
         }
     }
 
@@ -598,6 +649,8 @@ impl Follower {
         self.stats = FollowStats::default();
         self.setbacks.clear();
         self.loose_setbacks = 0;
+        self.top = f64::NEG_INFINITY;
+        self.leg_hurt = false;
     }
 
     /// Plans, replans, nodes expanded, planning ticks and path steps for the current (or
@@ -897,6 +950,38 @@ impl Follower {
         broken
     }
 
+    /// Updates [`Follower::top`] and returns the fall so far: on the tick the player lands (or
+    /// reaches water or a ladder) the whole fall, then 0.
+    fn track_fall<I: Io + ?Sized>(&mut self, ctx: &I, obs: &Observation) -> f64 {
+        let [x, y, z] = obs.pos;
+        let fall = (self.top - y).max(0.0);
+        let held = obs.on_ground
+            || ctx.version().is_some_and(|v| {
+                class_at(
+                    table(v),
+                    &world_of(ctx),
+                    [x.floor() as i32, y.floor() as i32, z.floor() as i32],
+                )
+                .is_some_and(|c| c.has(flag::WATER | flag::CLIMB))
+            });
+        if held || y > self.top {
+            self.top = y;
+        }
+        if held && !obs.on_ground {
+            // Water and ladders break the fall.
+            return 0.0;
+        }
+        fall
+    }
+
+    /// Whether the player touches lava or a hazard block (see [`touches_hazard`]).
+    fn in_hazard<I: Io + ?Sized>(&self, ctx: &I, obs: &Observation) -> bool {
+        let Some(c) = &self.ctrl else {
+            return false;
+        };
+        touches_hazard(table(c.path().version), &world_of(ctx), obs.pos)
+    }
+
     /// Records a server move (a teleport or an anticheat setback) during the current move:
     /// the second one on the same move bans it. `true` when it counts as a replan (a move
     /// banned, or [`MAX_LOOSE_SETBACKS`] server moves while no move was followed).
@@ -964,6 +1049,7 @@ impl Follower {
             let counted = !ctx.respawned() && self.count_setback();
             self.ctrl = None;
             self.planning = None;
+            self.top = f64::NEG_INFINITY;
             if counted {
                 self.replans += 1;
                 if self.replans > self.cfg.max_replans {
@@ -975,6 +1061,10 @@ impl Follower {
             self.release(ctx);
             return self.status;
         }
+        let obs = ctx.observation();
+        // The fall counts only for a leg that was under way (not one planned this tick).
+        let fall = self.track_fall(ctx, &obs);
+        let fall = if self.ctrl.is_some() { fall } else { 0.0 };
         if self.ctrl.is_none() {
             if self.planning.is_none() {
                 let Some(version) = ctx.version() else {
@@ -987,6 +1077,7 @@ impl Follower {
                 Ok(Some(c)) => {
                     self.watch = snapshot(&c, &world_of(ctx));
                     self.confirm_wait = 0;
+                    self.leg_hurt = false;
                     self.ctrl = Some(c);
                 }
                 Ok(None) => {
@@ -997,7 +1088,23 @@ impl Follower {
                 Err(e) => return self.fail(ctx, FollowError::Plan(e)),
             }
         }
-        let obs = ctx.observation();
+        self.leg_hurt |= ctx.hurt();
+        if fall > self.pf.config().max_fall + FALL_MARGIN || self.in_hazard(ctx, &obs) {
+            // Off the plan into danger: stop pushing on, avoid the move, plan again.
+            let m = self.ctrl.as_ref().and_then(Controller::current_move);
+            log::debug!("pathfinder: hazard on move {m:?} (fell {fall:.2}), replanning");
+            if let Some(m) = m {
+                self.banned.insert(m);
+            }
+            self.stats.hazards += 1;
+            self.ctrl = None;
+            self.replans += 1;
+            self.release(ctx);
+            if self.replans > self.cfg.max_replans {
+                return self.fail(ctx, FollowError::GaveUp);
+            }
+            return self.status;
+        }
         if obs.on_ground && self.path_broken(ctx) {
             // A block on the way ahead changed: plan again from here before running into it.
             self.world_replans += 1;
@@ -1051,6 +1158,15 @@ impl Follower {
                         }
                         return self.status;
                     }
+                }
+                if self.leg_hurt {
+                    // Hurt on the way: the end may not be where it seems (knocked off, fell);
+                    // check with a fresh plan from here before reporting arrival.
+                    log::debug!("pathfinder: hurt during the leg, planning again");
+                    self.leg_hurt = false;
+                    self.ctrl = None;
+                    self.release(ctx);
+                    return self.status;
                 }
                 let path = ctrl.path();
                 if !path.partial {
@@ -1194,7 +1310,7 @@ pub(crate) mod tests {
         pub(crate) state: P::State,
         turner: Turner,
         aim: (f32, f32),
-        keys: Keys,
+        pub(crate) keys: Keys,
         left: bool,
         digging: Option<([i32; 3], u32)>,
         /// Block changes on their way from the server: (ticks left, position, raw).
@@ -1227,6 +1343,19 @@ pub(crate) mod tests {
         pub(crate) setback_on: Option<([i32; 3], [i32; 3])>,
         /// Setbacks sent.
         pub(crate) setbacks: u32,
+        /// A trap: once the player's feet block is `.0`, the blocks `.1` change at once (too
+        /// late for any watching).
+        pub(crate) trap: Option<([i32; 3], Vec<([i32; 3], u32)>)>,
+        /// Ticks ([`SimIo::advance`] calls, from 1) after which the player is hurt by
+        /// something else (an attack).
+        pub(crate) hurt_at: Vec<u32>,
+        /// Hurt in the last [`SimIo::advance`]: a landing after a fall of more than 3, lava or
+        /// a hazard block in the box, or [`SimIo::hurt_at`].
+        hurt: bool,
+        /// Ticks the player was hurt.
+        pub(crate) hurts: u32,
+        /// [`SimIo::advance`] calls.
+        pub(crate) ticks: u32,
     }
 
     impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
@@ -1260,6 +1389,11 @@ pub(crate) mod tests {
                 clicks: 0,
                 setback_on: None,
                 setbacks: 0,
+                trap: None,
+                hurt_at: Vec::new(),
+                hurt: false,
+                hurts: 0,
+                ticks: 0,
             }
         }
 
@@ -1333,7 +1467,23 @@ pub(crate) mod tests {
             let o = P::observe(&self.state);
             let look = self.turner.step(o.yaw, o.pitch, self.aim);
             let view = SourceView::<P, Overlay<'w, W>>::new(&self.world);
+            let fall = P::fall_distance(&self.state);
             P::tick(&mut self.state, self.keys, look.0, look.1, &view);
+            self.ticks += 1;
+            let now = P::observe(&self.state);
+            let t = crate::class::table(P::VERSION);
+            self.hurt = (now.on_ground && fall > 3.0)
+                || super::touches_hazard(t, &self.world, now.pos)
+                || self.hurt_at.contains(&self.ticks);
+            self.hurts += u32::from(self.hurt);
+            if let Some((at, changes)) = &self.trap
+                && crate::Pathfinder::start_block(now.pos) == *at
+            {
+                for &(p, raw) in changes {
+                    self.world.set.insert(p, raw);
+                }
+                self.trap = None;
+            }
             if let Some(m) = self.setback_on
                 && self.teleport_due.is_none()
                 && (
@@ -1446,6 +1596,10 @@ pub(crate) mod tests {
 
         fn moved_by_server(&self) -> bool {
             self.moved
+        }
+
+        fn hurt(&self) -> bool {
+            self.hurt
         }
 
         fn is_dead(&self) -> bool {
@@ -2845,5 +2999,109 @@ mod tests_safety {
             "{:?}",
             f.stats()
         );
+    }
+
+    /// 1.8 still lava.
+    const LAVA18: u32 = 11 << 4;
+
+    /// Drives `f` with `io` toward `goal` for at most `max` ticks; also returns whether the
+    /// keys were still pressed in the air after a fall deeper than `deep`.
+    fn drive_watching(
+        io: &mut SimIo<'_, P18, ghast_physics::v1_8::MemoryWorld>,
+        f: &mut Follower,
+        goal: Goal,
+        max: u32,
+        deep: f64,
+    ) -> (FollowStatus, bool) {
+        use super::Io;
+        f.goto(goal);
+        let mut top = io.feet()[1];
+        let mut pressed_deep = false;
+        for _ in 0..max {
+            let status = f.step(io);
+            if status != FollowStatus::Moving {
+                return (status, pressed_deep);
+            }
+            let o = io.observation();
+            top = if o.on_ground {
+                o.pos[1]
+            } else {
+                top.max(o.pos[1])
+            };
+            if !o.on_ground && top - o.pos[1] > deep && io.keys != ghast_physics::Keys::NONE {
+                pressed_deep = true;
+            }
+            io.advance();
+        }
+        (FollowStatus::Moving, pressed_deep)
+    }
+
+    /// The floor gives way under the way ahead (too late for the follower to see it): the
+    /// player falls 6 blocks. The guard lets go of the keys once the fall passes the allowed
+    /// drop, avoids the move and plans again from the bottom (no way out: no path).
+    #[test]
+    fn deep_fall_ends_the_leg() {
+        let w = flat(2);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        let hole: Vec<_> = (5..=7)
+            .flat_map(|x| {
+                (-1..=1).flat_map(move |z| {
+                    (57..=63).map(move |y| ([x, y, z], if y == 57 { STONE18.into() } else { 0 }))
+                })
+            })
+            .collect();
+        io.trap = Some(([5, 64, 0], hole));
+        let mut f = follower();
+        let (status, pressed) = drive_watching(&mut io, &mut f, Goal::Block([12, 64, 0]), 600, 3.6);
+        eprintln!(
+            "{status:?} {:?} {:?} hurts {}",
+            io.feet(),
+            f.stats(),
+            io.hurts
+        );
+        assert!(io.feet()[1] < 60.0, "did not fall: {:?}", io.feet());
+        assert_eq!(f.stats().hazards, 1, "{:?}", f.stats());
+        assert!(!pressed, "keys held while falling deep");
+        assert_eq!(
+            status,
+            FollowStatus::Failed(FollowError::Plan(PlanError::NoPath))
+        );
+    }
+
+    /// Lava appears in the way: the player does not wade on through it to the goal.
+    #[test]
+    fn lava_contact_ends_the_leg() {
+        let w = flat(2);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        let pool: Vec<_> = (5..=8)
+            .flat_map(|x| (-2..=2).map(move |z| ([x, 63, z], LAVA18)))
+            .collect();
+        io.trap = Some(([5, 64, 0], pool));
+        let mut f = follower();
+        let (status, _) = drive_watching(&mut io, &mut f, Goal::Block([12, 64, 0]), 600, 3.6);
+        eprintln!(
+            "{status:?} {:?} {:?} hurts {}",
+            io.feet(),
+            f.stats(),
+            io.hurts
+        );
+        assert!(f.stats().hazards >= 1, "{:?}", f.stats());
+        assert_ne!(status, FollowStatus::Arrived, "waded through lava");
+    }
+
+    /// Hurt on the way (an attack): the follower checks the end with a fresh plan instead of
+    /// reporting arrival from the leg it was hurt in.
+    #[test]
+    fn hurt_leg_is_not_reported_arrived() {
+        let w = flat(2);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        io.hurt_at = vec![6];
+        let mut f = follower();
+        let d = drive_io(&mut io, &mut f, Goal::Block([10, 64, 0]), 600);
+        assert_eq!(d.status, FollowStatus::Arrived, "{d:?}");
+        assert_eq!(d.plans, 2, "{d:?}");
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        let d = drive_io(&mut io, &mut f, Goal::Block([10, 64, 0]), 600);
+        assert_eq!(d.status, FollowStatus::Arrived, "{d:?}");
     }
 }
