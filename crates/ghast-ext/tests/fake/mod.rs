@@ -506,6 +506,12 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                         }
                     }
                     "/die" => c.queue(&P::health(0.0, 20)),
+                    // a respawn without a death (like a dimension change)
+                    "/respawn" => {
+                        teleport += 1;
+                        c.queue(&P::respawn());
+                        queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, teleport);
+                    }
                     "/hungry" => {
                         food = 10;
                         c.queue(&P::health(20.0, food));

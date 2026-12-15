@@ -923,6 +923,39 @@ async fn goto_walks_a_planned_path_around_a_wall<P: Proto>() {
     );
 }
 
+/// A respawn without a death (a dimension change) during `goto` fails it with
+/// `Error::Teleported`, a death with `Error::Died` (neither is `Stuck`), also with teleport
+/// interrupts off (then only the follower sees the respawn); keys released.
+#[cfg(feature = "pathfinder")]
+async fn goto_fails_on_a_respawn_or_death<P: Proto>() {
+    use ghast_ext::pathfinder::Goal;
+    let mut ext = Ext::new(|bot| async move {
+        let walker = {
+            let b = bot.clone();
+            bot.spawn(async move { b.goto(Goal::Block([28, 64, 20])).await })
+        };
+        bot.wait_ticks(8).await;
+        bot.chat("/respawn");
+        assert_eq!(walker.await?, Err(Error::Teleported));
+        // (the respawn's world and position arrive over the next ticks)
+        bot.wait_ticks(10).await;
+        let walker = {
+            let b = bot.clone();
+            bot.spawn(async move { b.goto(Goal::Block([28, 64, 20])).await })
+        };
+        bot.wait_ticks(8).await;
+        bot.chat("/die");
+        assert_eq!(walker.await?, Err(Error::Died));
+        bot.wait_ticks(2).await;
+        let c = bot.with(|ctx| ctx.controls()).await?;
+        assert_eq!(c, ghast_client::Controls::NONE);
+        Ok(())
+    })
+    .interrupt_on_teleport(false);
+    fake::run::<P>(walled(), &mut ext, 30).await;
+    ok(&ext);
+}
+
 /// A plan spread over ticks: the player stands still (keys released, no turning) while the
 /// follower plans; on 1.8 (a movement packet every tick) the packets keep coming meanwhile.
 #[cfg(feature = "pathfinder")]
@@ -1784,6 +1817,11 @@ macro_rules! version {
             #[tokio::test]
             async fn goto_walks_a_planned_path_around_a_wall() {
                 super::goto_walks_a_planned_path_around_a_wall::<P>().await;
+            }
+            #[cfg(feature = "pathfinder")]
+            #[tokio::test]
+            async fn goto_fails_on_a_respawn_or_death() {
+                super::goto_fails_on_a_respawn_or_death::<P>().await;
             }
             #[cfg(feature = "pathfinder")]
             #[tokio::test]

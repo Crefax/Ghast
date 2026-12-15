@@ -55,7 +55,9 @@ impl Bot {
     /// Fails with [`Error::NoPath`] when no path exists (or the start is not loaded or no
     /// place to stand; [`Bot::goto_follower`] tells which, and counts the planning work),
     /// [`Error::Stuck`] after too many replans, and the usual interrupts (teleport / death,
-    /// see [`crate::Ext::interrupt_on_teleport`]). Unloaded terrain is never treated as air:
+    /// see [`crate::Ext::interrupt_on_teleport`]; a respawn or dimension change without a
+    /// death fails with [`Error::Teleported`] even with that off, as the goal's coordinates
+    /// may mean another place now). Unloaded terrain is never treated as air:
     /// a goal beyond it is approached through partial paths. Dropping the future releases
     /// the keys.
     ///
@@ -87,11 +89,18 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub async fn goto_with(&self, follower: Follower, goal: Goal) -> Result<(), Error> {
+        let mark = self.mark();
         let follower = self.goto_follower(follower, goal).await?;
         match follower.status() {
             FollowStatus::Failed(FollowError::Plan(e)) => {
                 log::debug!("goto: {e}");
                 Err(Error::NoPath)
+            }
+            // A death, a respawn or a dimension change: the follower stops in the same tick,
+            // before the helper's own interrupt check sees it.
+            FollowStatus::Failed(FollowError::Interrupted) => {
+                self.check_alive(mark)?;
+                Err(Error::Teleported)
             }
             FollowStatus::Failed(_) => Err(Error::Stuck),
             _ => Ok(()),
