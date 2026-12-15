@@ -1175,7 +1175,7 @@ impl Follower {
         self.expected = next.steps.iter().map(|s| s.pos).collect();
         self.expected_closest = closest.steps.iter().map(|s| s.pos).collect();
         // Only the nearer half of the agreed moves: the further ones change more often.
-        let (n_next, n_closest) = ((n_next + 1) / 2, (n_closest + 1) / 2);
+        let (n_next, n_closest) = (n_next.div_ceil(2), n_closest.div_ceil(2));
         if n_next > MIN_OFFER || n_closest <= n_next {
             self.offer(ctx, next, n_next);
         } else {
