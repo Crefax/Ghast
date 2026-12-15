@@ -127,10 +127,14 @@ impl Limits {
             }
         }
         let eq = |x: f64, d: f64| (x - d).abs() < 1e-9;
+        // The speed the player walks at: speed and slowness effects and other modifiers
+        // count, sprinting does not (the table's jumps are measured sprinting).
+        let mut speed = a.movement_speed;
+        speed.remove(ghast_physics::modern::sprinting_id());
         let vanilla = eq(a.jump_strength.value(), f64::from(0.42f32))
             && boost == 0.0
             && eq(gravity, 0.08)
-            && eq(a.movement_speed.base(), f64::from(0.1f32))
+            && eq(speed.value(), f64::from(0.1f32))
             && eq(a.scale.value(), 1.0)
             && !p.effects.slow_falling
             && p.effects.levitation.is_none();
@@ -2986,5 +2990,33 @@ mod pack_tests {
         assert_eq!(cols, [(1, 0)]);
         // Huge radii look at the centre's column only.
         assert_eq!(super::near_columns([0, 0, 0], 1e9).count(), 1);
+    }
+}
+
+#[cfg(all(test, ghast_modern))]
+mod limits_tests {
+    use super::Limits;
+    use ghast_physics::modern::{ModifierId, PlayerState, SPRINT_AMOUNT, sprinting_id};
+
+    /// The gap-jump table needs the vanilla walking speed: sprinting keeps it, a speed or
+    /// slowness effect (a modifier on the attribute, its base unchanged) does not.
+    #[test]
+    fn jump_table_follows_the_speed_value() {
+        let mut p = PlayerState::new([0.5, 64.0, 0.5], 0.0, 0.0);
+        assert!(Limits::of(&p).parkour);
+        p.attributes
+            .movement_speed
+            .add(sprinting_id(), SPRINT_AMOUNT, 2);
+        assert!(Limits::of(&p).parkour, "sprinting");
+        for amount in [0.4, -0.3] {
+            let mut q = p;
+            let id = ModifierId::new(if amount > 0.0 {
+                "minecraft:speed"
+            } else {
+                "minecraft:slowness"
+            });
+            q.attributes.movement_speed.add(id, amount, 2);
+            assert!(!Limits::of(&q).parkour, "{amount}");
+        }
     }
 }
