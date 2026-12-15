@@ -487,6 +487,8 @@ impl Jumps {
     /// The validated jumps of a version.
     pub(crate) fn of(version: Version) -> Jumps {
         use std::sync::OnceLock;
+        // Unused without a version feature.
+        #[allow(unused_macros)]
         macro_rules! table {
             ($t:expr) => {{
                 static I: OnceLock<Index> = OnceLock::new();
