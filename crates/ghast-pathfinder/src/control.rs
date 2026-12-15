@@ -2261,7 +2261,9 @@ impl Controller {
             (t.pos[0] - p.pos[0]).signum(),
             (t.pos[2] - p.pos[2]).signum(),
         );
-        if (ux != 0) == (uz != 0) || !plain(t) {
+        // (A step with blocks to dig is jumped onto once they are dug: the physics runs in the
+        // world as it is.)
+        if (ux != 0) == (uz != 0) || t.node != NodeKind::Ground {
             return None;
         }
         let onward = steps.get(j + 1).is_some_and(|m| {
