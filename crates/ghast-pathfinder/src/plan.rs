@@ -897,6 +897,14 @@ impl Search {
         self
     }
 
+    /// Plans without sprinting (a player with food 6 or less cannot sprint): walking costs
+    /// and only the gap jumps a walk makes. Call before the first [`Search::step`].
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn without_sprint(mut self) -> Search {
+        self.cfg.sprint = false;
+        self
+    }
+
     /// Nodes expanded so far.
     #[must_use]
     pub fn expanded(&self) -> usize {

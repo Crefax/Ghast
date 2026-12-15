@@ -524,8 +524,15 @@ enum Planning {
     },
 }
 
-/// A search with the live player's movement limits when the client has one (26.1).
+/// A search with the live player's movement limits: no sprinting when hungry, and on 26.x the
+/// live attributes and effects.
 fn with_player<I: Io + ?Sized>(ctx: &I, search: Search) -> Search {
+    // Sprinting needs food above 6.
+    let search = if ctx.observation().food <= 6 {
+        search.without_sprint()
+    } else {
+        search
+    };
     #[cfg(ghast_modern)]
     if let Some(p) = ctx.modern_player() {
         return search.with_modern_player(p);
@@ -534,14 +541,16 @@ fn with_player<I: Io + ?Sized>(ctx: &I, search: Search) -> Search {
     search
 }
 
-/// The verification of `path` with the live player when the client has one (26.1).
+/// The verification of `path` from the live player: its pose, velocity, sprint and food (and
+/// on 26.x its whole movement state), so the check runs what the follower will run.
 fn new_sim<I: Io + ?Sized>(ctx: &I, path: &Path, cfg: &ControllerConfig) -> Simulation {
+    #[allow(unused_mut)]
+    let mut live = crate::physics::Live::default();
     #[cfg(ghast_modern)]
     if let Some(p) = ctx.modern_player() {
-        return Simulation::with_modern_player(path, cfg, p);
+        live.set_modern(p);
     }
-    let _ = ctx;
-    Simulation::new(path, cfg)
+    Simulation::from_player(path, cfg, &ctx.observation(), &live)
 }
 
 /// Steps ahead of the player whose blocks the follower watches for changes.
@@ -1566,6 +1575,8 @@ pub(crate) mod tests {
         pub(crate) push_at: Vec<(u32, [f64; 3])>,
         /// Pushed in the last [`SimIo::advance`].
         pushed: bool,
+        /// The food level the client shows ([`SimIo::set_food`]).
+        food: i32,
     }
 
     impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
@@ -1605,6 +1616,7 @@ pub(crate) mod tests {
                 hurts: 0,
                 ticks: 0,
                 push_at: Vec::new(),
+                food: 20,
                 pushed: false,
             }
         }
@@ -1727,6 +1739,14 @@ pub(crate) mod tests {
             self.teleport_due = Some((ticks, to));
         }
 
+        /// The player's food level from now on (at 6 or less it cannot sprint).
+        pub(crate) fn set_food(&mut self, food: i32) {
+            let mut o = P::observe(&self.state);
+            o.food = food;
+            self.state = P::from_observation(&o, &crate::physics::Live::default());
+            self.food = food;
+        }
+
         pub(crate) fn class(&self, p: [i32; 3]) -> crate::class::Class {
             let t = crate::class::table(P::VERSION);
             self.world
@@ -1817,7 +1837,7 @@ pub(crate) mod tests {
 
         fn observation(&self) -> Observation {
             let mut o = P::observe(&self.state);
-            o.food = 20;
+            o.food = self.food;
             o
         }
 
@@ -3412,6 +3432,30 @@ mod tests_safety {
         let mut f = follower();
         let d = drive_io(&mut io, &mut f, Goal::Block([200, 64, 200]), 20_000);
         eprintln!("{d:?} {:?}", f.stats());
+    }
+
+    /// A hungry player (food 6) cannot sprint: the plan check runs the live player, so it
+    /// fails the 3-block gap jump (it needs a sprint) and the follower walks round the trench
+    /// at once instead of refusing the jump at its edge and replanning there.
+    #[test]
+    fn plan_check_uses_the_live_player() {
+        let mut w = flat(2);
+        w.fill_raw([5, 63, -20], [7, 63, 20], 0);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 64.0, 0.5]);
+        io.set_food(6);
+        let mut f = follower();
+        let d = drive_io(&mut io, &mut f, Goal::Block([12, 64, 0]), 2000);
+        eprintln!("{d:?} {:?}", f.stats());
+        assert_eq!(d.status, FollowStatus::Arrived, "{d:?}");
+        assert_eq!(f.stats().replans, 0, "{:?}", f.stats());
+        assert!(
+            f.path().is_some_and(|p| !p
+                .steps
+                .iter()
+                .any(|s| matches!(s.kind, crate::MoveKind::Parkour { gap: 3 }))),
+            "{:?}",
+            f.path()
+        );
     }
 
     /// A pillar appears in a side column of a diagonal step ahead: watched, so the follower

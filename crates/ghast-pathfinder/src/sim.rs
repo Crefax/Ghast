@@ -347,6 +347,38 @@ impl Simulation {
         }
     }
 
+    /// A simulation of `path` from the live player as the client has it: its position inside
+    /// the start block, look, velocity, ground state, sprinting and food (on 26.x the whole
+    /// movement state in `live`), not an idealised standing start. The follower checks its
+    /// plans this way, so the check runs what the follower will run.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn from_player(
+        path: &Path,
+        cfg: &ControllerConfig,
+        obs: &Observation,
+        live: &Live,
+    ) -> Simulation {
+        let mut sim = Self::with_live(path, cfg, live);
+        sim.body = match path.version {
+            #[cfg(feature = "v1_8")]
+            Version::V1_8 => Body::V18(P18::from_observation(obs, live)),
+            #[cfg(feature = "v1_12_2")]
+            Version::V1_12 => Body::V12(P12::from_observation(obs, live)),
+            #[cfg(feature = "v1_16_5")]
+            Version::V1_16_5 => Body::V16(P16::from_observation(obs, live)),
+            #[cfg(feature = "v26_1")]
+            Version::V26_1 => Body::V26(Box::new(P26::from_observation(obs, live))),
+            #[cfg(feature = "v26_2")]
+            Version::V26_2 => Body::V262(Box::new(P262::from_observation(obs, live))),
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => Body::V263(Box::new(P263::from_observation(obs, live))),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => Body::V264(Box::new(P264::from_observation(obs, live))),
+        };
+        sim.run.report.end = obs.pos;
+        sim
+    }
+
     /// The path being simulated.
     #[must_use]
     pub fn path(&self) -> &Path {
