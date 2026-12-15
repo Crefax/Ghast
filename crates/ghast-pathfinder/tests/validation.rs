@@ -964,6 +964,18 @@ fn debug_terrain() {
                 _ => courses::low_ceiling(v),
             },
         };
+        // `GHAST_DUMP=x,z,y0,y1`: the raw block states of one column.
+        if let Ok(d) = std::env::var("GHAST_DUMP") {
+            let n: Vec<i32> = d.split(',').map(|s| s.parse().unwrap()).collect();
+            for y in n[2]..=n[3] {
+                println!(
+                    "  block {} {y} {}: {:?}",
+                    n[0],
+                    n[1],
+                    t.world.raw_at([n[0], y, n[1]])
+                );
+            }
+        }
         let r = courses::run(&t, Config::default(), None);
         let (Some(path), Some(rep)) = (r.path, r.report) else {
             println!("{} no plan", version_name(v));

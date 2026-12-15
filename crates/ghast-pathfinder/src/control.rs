@@ -244,6 +244,8 @@ pub struct Controller {
     /// This tick's aim target and the distance to the point it looks at.
     want: (f32, f32),
     aim_dist: f64,
+    /// Length of the straight run ahead over plain walks with half steps at most.
+    run_dist: f64,
     /// The gap jump of the current move.
     leap: Option<Leap>,
     /// The move's keys would have left the floor: back to the centre of the last step first.
@@ -287,6 +289,7 @@ impl Controller {
             work: 0,
             want: (0.0, 0.0),
             aim_dist: 0.0,
+            run_dist: 0.0,
             leap: None,
             recover: false,
             aligning: false,
@@ -909,6 +912,7 @@ impl Controller {
         let t = &steps[self.reached + 1];
         let (dx, dz) = (t.pos[0] - f.pos[0], t.pos[2] - f.pos[2]);
         self.aim_dist = hdist(obs.pos, t.target());
+        self.run_dist = 0.0;
         self.aligning = false;
         if self.recover {
             let fc = f.target();
@@ -961,6 +965,26 @@ impl Controller {
                 };
             }
             _ => {}
+        }
+        // How far the path runs straight on from here over plain walks whose floors differ by
+        // half steps at most (slabs, soul sand): sprinting is fine along it even where the aim
+        // stops short at a half step.
+        self.run_dist = 0.0;
+        if matches!(t.kind, MoveKind::Walk | MoveKind::Diagonal) && plain(t) {
+            let mut end = self.reached + 1;
+            for j in self.reached + 2..=(self.reached + 6).min(last) {
+                let (s, p) = (&steps[j], &steps[j - 1]);
+                if matches!(s.kind, MoveKind::Walk | MoveKind::Diagonal)
+                    && plain(s)
+                    && (s.pos[0] - p.pos[0], s.pos[2] - p.pos[2]) == (dx, dz)
+                    && (s.feet_y - p.feet_y).abs() <= 0.6
+                {
+                    end = j;
+                } else {
+                    break;
+                }
+            }
+            self.run_dist = hdist(obs.pos, steps[end].target());
         }
         // Look ahead along a straight run of plain walks on one level.
         let mut k = self.reached + 1;
@@ -1089,7 +1113,7 @@ impl Controller {
                     && self.cfg.sprint
                     && obs.food > 6
                     && err < 10.0
-                    && self.aim_dist > 2.5
+                    && (self.aim_dist > 2.5 || self.run_dist > RUN_SPRINT)
                     && !in_water;
                 if self.reached + 1 == last {
                     let level = |p: [f64; 3]| (p[1] - t.feet_y).abs() < 0.02;
@@ -1267,6 +1291,19 @@ impl Controller {
             {
                 // Into the water from land: no jump (a running jump clears a small pool and
                 // lands beyond it), walked in and braked so the body drops into the column.
+                let (prims, n) = toward(look.0, yaw_to(obs.pos, t.target()));
+                self.steer_scored::<P, S>(&view, obs, look, t, &prims[..n], false, None)
+                    .0
+            }
+            MoveKind::Swim
+                if t.node == NodeKind::Ground
+                    && f.node == NodeKind::Swim
+                    && Pathfinder::start_block(obs.pos)[0] == t.pos[0]
+                    && Pathfinder::start_block(obs.pos)[2] == t.pos[2]
+                    && obs.pos[1] >= t.feet_y - 0.02 =>
+            {
+                // Out of the water over the landing column: land on it, no more jumping (a
+                // jump held on a floor lower than the water's surface hops on it for ever).
                 let (prims, n) = toward(look.0, yaw_to(obs.pos, t.target()));
                 self.steer_scored::<P, S>(&view, obs, look, t, &prims[..n], false, None)
                     .0
@@ -2003,6 +2040,9 @@ const STEER_TICKS: u32 = 3;
 
 /// Off the axis of a straight walk by more than this, the walk aims at the next step only.
 const LOOK_AHEAD_LATERAL: f64 = 0.2;
+
+/// A straight run over walks and half steps at least this long ahead is sprinted.
+const RUN_SPRINT: f64 = 1.5;
 
 /// The aim looks past steps of other directions while the line to it passes within this of
 /// their centres.
