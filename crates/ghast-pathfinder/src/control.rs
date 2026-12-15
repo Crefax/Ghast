@@ -1129,6 +1129,23 @@ impl Controller {
                     && err < 10.0
                     && (self.aim_dist > 2.5 || self.run_dist > RUN_SPRINT)
                     && !in_water;
+                // A jump-up straight on after this level walk: jumped from the run, a step
+                // early, when the physics lands it on the step (the run's speed carries over
+                // the step's face instead of bumping into it).
+                if let Some(n) = steps.get(self.reached + 2)
+                    && n.kind == MoveKind::Ascend
+                    && t.kind == MoveKind::Walk
+                    && obs.on_ground
+                    && moves(k)
+                    && plain(t)
+                    && (t.feet_y - f.feet_y).abs() < 0.02
+                    && (n.pos[0] - t.pos[0], n.pos[2] - t.pos[2]) == (dx, dz)
+                    && obs.pos[1] < n.feet_y - 0.3
+                    && self.ascend_lands::<P, S>(&view, obs, look, n, (dx, dz), k)
+                    && !self.jump_hazard::<P, S>(&view, obs, look, k, JUMP_HAZARD_BOX)
+                {
+                    return Keys { jump: true, ..k };
+                }
                 if self.reached + 1 == last {
                     let level = |p: [f64; 3]| (p[1] - t.feet_y).abs() < 0.02;
                     if hdist(obs.pos, t.target()) < 0.15 && level(obs.pos) {
@@ -1272,10 +1289,25 @@ impl Controller {
                 // stopping at the foot of the step first.
                 // In the air (rising below the step's top): toward the step's centre, as the
                 // check of the jump steers.
-                let bearing = if obs.on_ground {
-                    self.want.0
-                } else {
+                // On the ground off the move's centre line (pressed against the step's face,
+                // say): back onto the line first, where the lined-up jump goes.
+                let along = if ux != 0 { obs.vel[0] } else { obs.vel[2] }.abs();
+                let off_line = (ux == 0 || uz == 0)
+                    && along < 0.05
+                    && boundary < 0.3 + 0.02
+                    && lateral(obs.pos, f.target(), ux, uz) >= 0.2;
+                let bearing = if !obs.on_ground {
                     yaw_to(obs.pos, t.target())
+                } else if off_line {
+                    let c = f.target();
+                    let on_line = if ux != 0 {
+                        [obs.pos[0], obs.pos[1], c[2]]
+                    } else {
+                        [c[0], obs.pos[1], obs.pos[2]]
+                    };
+                    yaw_to(obs.pos, on_line)
+                } else {
+                    self.want.0
                 };
                 let (k, _) = dir_keys(look.0, bearing);
                 if !obs.on_ground {

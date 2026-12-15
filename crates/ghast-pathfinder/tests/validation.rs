@@ -917,7 +917,12 @@ fn course_replicas() {
             ("maze_31", |v| courses::maze(v, 31, 31)),
             ("parkour", courses::parkour),
         ];
+        // `GHAST_COURSE`: only the course of that name (its own move table).
+        let only = std::env::var("GHAST_COURSE").ok();
         for (name, make) in list {
+            if only.as_deref().is_some_and(|o| o != name) {
+                continue;
+            }
             let t = make(v);
             let r = courses::run(&t, Config::default(), Some(&mut tally));
             let line = match (r.path, r.report) {
