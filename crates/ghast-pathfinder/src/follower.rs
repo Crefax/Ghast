@@ -1903,6 +1903,12 @@ impl Follower {
     /// [`Follower::tick`] over any [`Io`].
     pub(crate) fn step<I: Io + ?Sized>(&mut self, ctx: &mut I) -> FollowStatus {
         if self.goal.is_none() || !matches!(self.status, FollowStatus::Moving) {
+            // Idle: free the last large search (an unreachable goal's), a part per tick.
+            if let Some(s) = &mut self.spent
+                && s.free_part()
+            {
+                self.spent = None;
+            }
             return self.status;
         }
         self.ticks = self.ticks.wrapping_add(1);
@@ -5806,14 +5812,24 @@ mod tests_review {
     /// Runs `f` on a 1.8.9 and a 26.4 world (chunks -2..=2), each filled by `build`.
     fn both(
         build: impl Fn(Ids, Fill<'_>),
+        f18: impl FnMut(&ghast_physics::v1_8::MemoryWorld, Version),
+        f26: impl FnMut(&ghast_physics::modern::MemoryWorld264, Version),
+    ) {
+        both_r(2, build, f18, f26);
+    }
+
+    /// [`both`] with chunks -r..=r.
+    fn both_r(
+        r: i32,
+        build: impl Fn(Ids, Fill<'_>),
         mut f18: impl FnMut(&ghast_physics::v1_8::MemoryWorld, Version),
         mut f26: impl FnMut(&ghast_physics::modern::MemoryWorld264, Version),
     ) {
-        let mut w = super::tests::flat(2);
+        let mut w = super::tests::flat(r);
         build(IDS_1_8, &mut |a, b, r| w.fill_raw(a, b, r));
         f18(&w, Version::V1_8);
         let mut m = ghast_physics::modern::memory_world_26_4();
-        m.load_chunks(-2, -2, 2, 2);
+        m.load_chunks(-r, -r, r, r);
         build(ids_26_4(), &mut |a, b, r| m.fill_raw(a, b, r));
         f26(&m, Version::V26_4);
     }
@@ -6212,6 +6228,52 @@ mod tests_review {
                 |w, v| air_gotos::<P264, _>(w, v, gap, drop),
             );
         }
+    }
+
+    /// A goal sealed in stone right under the start on a flat world of chunks -5..=5: one
+    /// large search ends the goal (no path) with nothing to walk. The follower, still ticked
+    /// while idle, frees that search over the next ticks instead of keeping it until the next
+    /// goal walks.
+    fn idle_after_unreachable<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        let d = super::tests::drive_io(&mut io, &mut f, Goal::Block([0, 60, 0]), 20_000);
+        assert_eq!(
+            d.status,
+            FollowStatus::Failed(super::FollowError::Plan(crate::PlanError::NoPath)),
+            "{version:?}: {d:?}"
+        );
+        assert!(
+            f.stats().expanded >= super::SPENT_NODES as u64,
+            "{:?}",
+            f.stats()
+        );
+        assert!(
+            f.spent.is_some(),
+            "{version:?}: no large search left to free"
+        );
+        for _ in 0..100 {
+            f.step(&mut io);
+            io.advance();
+        }
+        assert!(
+            f.spent.is_none(),
+            "{version:?}: the last search is still held"
+        );
+    }
+
+    #[test]
+    fn idle_follower_frees_its_last_search() {
+        both_r(
+            5,
+            |ids, fill| {
+                fill([-80, 63, -80], [95, 63, 95], ids.stone);
+                fill([-1, 58, -1], [1, 62, 1], ids.stone);
+                fill([0, 60, 0], [0, 61, 0], 0);
+            },
+            idle_after_unreachable::<P18, _>,
+            idle_after_unreachable::<P264, _>,
+        );
     }
 
     #[test]
