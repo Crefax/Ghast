@@ -5778,11 +5778,13 @@ mod tests_review {
     struct Ids {
         stone: u16,
         water: u16,
+        lava: u16,
     }
 
     const IDS_1_8: Ids = Ids {
         stone: 1 << 4,
         water: 9 << 4,
+        lava: 11 << 4,
     };
 
     fn ids_26_4() -> Ids {
@@ -5790,6 +5792,7 @@ mod tests_review {
         Ids {
             stone: id("stone"),
             water: id("water"),
+            lava: id("lava"),
         }
     }
 
@@ -5882,6 +5885,65 @@ mod tests_review {
                 dive(size),
                 |w, v| dive_run::<P18, _>(w, v, size),
                 |w, v| dive_run::<P264, _>(w, v, size),
+            );
+        }
+    }
+
+    /// A 7x7 lava pool (1 deep, floor y 62) at the origin of a stone floor (y 63), the player
+    /// in its middle: three cells of lava to wade through to the shore.
+    fn lava_pool(ids: Ids, fill: Fill<'_>) {
+        fill([-32, 63, -32], [31, 63, 31], ids.stone);
+        fill([-3, 62, -3], [3, 62, 3], ids.stone);
+        fill([-3, 63, -3], [3, 63, 3], ids.lava);
+    }
+
+    /// From the middle of [`lava_pool`] to a far goal with a small node budget, so the plan
+    /// takes several ticks (the watch re-checks the whole path after it): out of the lava
+    /// soon, never back in, without world replans.
+    fn escape_slowly<P: Physics, W: BlockSource>(w: &W, version: Version, walk: bool) {
+        let name = format!("{version:?} walk {walk}");
+        let cfg = FollowConfig::default()
+            .with_budget(crate::Budget::nodes(40))
+            .with_walk_while_planning(walk);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), cfg);
+        f.goto(Goal::Block([28, 64, 0]));
+        let mut io = SimIo::<P, W>::new(w, [0.5, 63.0, 0.5]);
+        let t = crate::class::table(version);
+        let (mut status, mut ticks, mut out_at) = (FollowStatus::Moving, 0u32, None);
+        while ticks < 3000 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            ticks += 1;
+            let inside = super::touches_hazard(t, w, io.feet());
+            match out_at {
+                None if !inside => out_at = Some(ticks),
+                Some(_) => assert!(!inside, "{name}: back in a hazard at tick {ticks}"),
+                None => {}
+            }
+        }
+        eprintln!(
+            "{name}: {status:?} in {ticks} ticks, out at {out_at:?}, {:?}",
+            f.stats()
+        );
+        assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
+        assert!(
+            out_at.is_some_and(|t| t <= 100),
+            "{name}: out at {out_at:?}"
+        );
+        assert_eq!(f.stats().world_replans, 0, "{name}: {:?}", f.stats());
+        assert_eq!(f.stats().hazards, 0, "{name}: {:?}", f.stats());
+    }
+
+    #[test]
+    fn escape_planned_over_several_ticks() {
+        for walk in [false, true] {
+            both(
+                lava_pool,
+                |w, v| escape_slowly::<P18, _>(w, v, walk),
+                |w, v| escape_slowly::<P264, _>(w, v, walk),
             );
         }
     }

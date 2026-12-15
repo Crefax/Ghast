@@ -1378,12 +1378,9 @@ pub(crate) fn move_holds<S: BlockSource + ?Sized>(
     b: &Step,
 ) -> bool {
     let mut g = Grid::new(world, version);
-    let from = if a.kind == MoveKind::Start {
-        escape_start(&mut g, a.pos).map(|(s, _)| s)
-    } else {
-        start_spot(&mut g, a.pos)
-    };
-    let Ok(from) = from else {
+    // Any step of a way out of a hazard may stand in one (the search made its moves with the
+    // hazard cells near the start passable); elsewhere this is `start_spot`.
+    let Ok((from, _)) = escape_start(&mut g, a.pos) else {
         return false;
     };
     let mut out = Vec::with_capacity(32);
