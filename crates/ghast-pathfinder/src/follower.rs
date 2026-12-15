@@ -5577,3 +5577,174 @@ mod tests_commit {
         storm::<P264, _>(&m, Version::V26_4);
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod tests_trigger_sweep {
+    //! A pressure plate the body sweeps over without standing on it (the side column of a
+    //! diagonal, the inner corner of a turn, the cells a gap jump passes) is set off like one
+    //! stood on: the way round it is taken where there is one.
+
+    use super::tests::SimIo;
+    use super::{FollowConfig, FollowStatus, Follower};
+    use crate::physics::{P18, P264, Physics};
+    use crate::plan::{Config, Pathfinder};
+    use crate::world::BlockSource;
+    use crate::{Goal, Version};
+
+    #[derive(Clone, Copy)]
+    struct Ids {
+        stone: u16,
+        plate: u16,
+    }
+
+    const IDS_1_8: Ids = Ids {
+        stone: 1 << 4,
+        plate: 70 << 4,
+    };
+
+    fn ids_26_4() -> Ids {
+        let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
+        Ids {
+            stone: id("stone"),
+            plate: id("stone_pressure_plate"),
+        }
+    }
+
+    #[derive(Clone, Copy, Debug)]
+    enum Course {
+        /// Plates in one side column of every step of a diagonal line (0, 0) -> (4, 4).
+        Diagonal,
+        /// A turn round an inner corner holding a plate: east along z = 0, then north along
+        /// x = 3 (walls fill the rest of the square).
+        Corner,
+        /// A pit `pit` wide from x = 1 in a 1-wide corridor, a plate on the block after it,
+        /// `dy` lower than the take-off, the floor on from there at that height.
+        Jump { pit: i32, dy: i32 },
+    }
+
+    const COURSES: [Course; 6] = [
+        Course::Diagonal,
+        Course::Corner,
+        Course::Jump { pit: 1, dy: 1 },
+        Course::Jump { pit: 1, dy: 2 },
+        Course::Jump { pit: 2, dy: 1 },
+        Course::Jump { pit: 2, dy: 2 },
+    ];
+
+    /// Fills `course`; returns the plates, the start feet and the goal.
+    fn build(
+        course: Course,
+        ids: Ids,
+        mut fill: impl FnMut([i32; 3], [i32; 3], u16),
+    ) -> (Vec<[i32; 3]>, [f64; 3], [i32; 3]) {
+        fill([-16, 63, -16], [24, 63, 24], ids.stone);
+        let plates: Vec<[i32; 3]> = match course {
+            Course::Diagonal => (0..4).map(|k| [k + 1, 64, k]).collect(),
+            Course::Corner => {
+                fill([-1, 64, 1], [1, 65, 4], ids.stone);
+                fill([2, 64, 2], [2, 65, 4], ids.stone);
+                fill([-1, 64, -1], [4, 65, -1], ids.stone);
+                fill([4, 64, 0], [4, 65, 4], ids.stone);
+                vec![[2, 64, 1]]
+            }
+            Course::Jump { pit, dy } => {
+                fill([-4, 64, -1], [10, 66, -1], ids.stone);
+                fill([-4, 64, 1], [10, 66, 1], ids.stone);
+                fill([1, 55, 0], [10, 63, 0], 0);
+                fill([1, 55, 0], [pit, 55, 0], ids.stone);
+                fill([pit + 1, 63 - dy, 0], [10, 63 - dy, 0], ids.stone);
+                vec![[pit + 1, 64 - dy, 0]]
+            }
+        };
+        for &p in &plates {
+            fill(p, p, ids.plate);
+        }
+        let goal = match course {
+            Course::Diagonal => [4, 64, 4],
+            Course::Corner => [3, 64, 3],
+            Course::Jump { dy, .. } => [7, 64 - dy, 0],
+        };
+        (plates, [0.5, 64.0, 0.5], goal)
+    }
+
+    /// Whether a body with feet at `pos` presses the plate in cell `p` (its sensitive box:
+    /// inset by `inset` at the sides, a quarter block high).
+    fn presses(pos: [f64; 3], p: [i32; 3], inset: f64) -> bool {
+        let (x, y, z) = (f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+        pos[0] + 0.3 > x + inset
+            && pos[0] - 0.3 < x + 1.0 - inset
+            && pos[2] + 0.3 > z + inset
+            && pos[2] - 0.3 < z + 1.0 - inset
+            && pos[1] < y + 0.25
+            && pos[1] + 1.8 > y
+    }
+
+    /// A run: the status, the ticks a plate was pressed and the first path's cells.
+    type Run = (FollowStatus, u32, Vec<[i32; 3]>);
+
+    /// Follows `course`; returns the status, the ticks a plate was pressed and the path.
+    fn follow<P: Physics, W: BlockSource>(
+        w: &W,
+        plates: &[[i32; 3]],
+        from: [f64; 3],
+        goal: [i32; 3],
+        inset: f64,
+    ) -> Run {
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(Goal::Block(goal));
+        let mut io = SimIo::<P, W>::new(w, from);
+        let (mut status, mut pressed) = (FollowStatus::Moving, 0);
+        let mut cells = Vec::new();
+        for _ in 0..1000 {
+            status = f.step(&mut io);
+            if cells.is_empty()
+                && let Some(p) = f.path()
+            {
+                cells = p.steps.iter().map(|s| s.pos).collect();
+            }
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+            pressed += u32::from(plates.iter().any(|&p| presses(io.feet(), p, inset)));
+        }
+        (status, pressed, cells)
+    }
+
+    #[test]
+    fn swept_plates() {
+        let mut failed = Vec::new();
+        let mut check = |v: Version, course: Course, plates: &[[i32; 3]], r: Run| {
+            let (status, pressed, cells) = r;
+            eprintln!("{v:?} {course:?}: {status:?} pressed {pressed} path {cells:?}");
+            // A plate pressed only where the path stands on it (the jump with no landing but
+            // the plate's block).
+            let on_plate = plates.iter().any(|p| cells.contains(p));
+            if status != FollowStatus::Arrived || (pressed > 0 && !on_plate) {
+                failed.push(format!("{v:?} {course:?}: {status:?} pressed {pressed}"));
+            }
+            if matches!(course, Course::Diagonal | Course::Corner) && on_plate {
+                failed.push(format!("{v:?} {course:?}: stands on a plate: {cells:?}"));
+            }
+        };
+        for course in COURSES {
+            let mut w = super::tests::flat(2);
+            w.fill_raw([-32, 63, -32], [47, 63, 47], 0);
+            let (plates, from, goal) = build(course, IDS_1_8, |a, b, r| w.fill_raw(a, b, r));
+            let r = follow::<P18, _>(&w, &plates, from, goal, 0.125);
+            check(Version::V1_8, course, &plates, r);
+            let mut m = ghast_physics::modern::memory_world_26_4();
+            m.load_chunks(-2, -2, 2, 2);
+            let (plates, from, goal) = build(course, ids_26_4(), |a, b, r| m.fill_raw(a, b, r));
+            let r = follow::<P264, _>(&m, &plates, from, goal, 1.0 / 16.0);
+            check(Version::V26_4, course, &plates, r);
+        }
+        assert!(failed.is_empty(), "{failed:#?}");
+    }
+}

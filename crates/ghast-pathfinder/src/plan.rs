@@ -1974,6 +1974,18 @@ fn moves_from<S: BlockSource + ?Sized>(
                 } else {
                     MoveKind::Diagonal
                 };
+                // The box crosses the corners of both side columns: a pressure plate or a
+                // tripwire there is set off like one stood on.
+                let trigger = |g: &mut Grid<'_, S>, sx: i32, sz: i32| {
+                    [y, yt].iter().any(|&yy| {
+                        spot(g, sx, yy, sz).is_some_and(|sp| sp.floor_flags & flag::TRIGGER != 0)
+                    })
+                };
+                let side_trigger = if trigger(g, x + dx, z) || trigger(g, x, z + dz) {
+                    TRIGGER_TICKS
+                } else {
+                    0.0
+                };
                 push(
                     out,
                     [bx, yt, bz],
@@ -1981,6 +1993,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                     kind,
                     base * std::f64::consts::SQRT_2
                         + floor_penalty(&t, per_block)
+                        + side_trigger
                         + if kind == MoveKind::Diagonal {
                             half_down(s, &t)
                         } else {
