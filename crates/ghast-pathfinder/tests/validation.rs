@@ -940,3 +940,71 @@ fn course_replicas() {
         }
     }
 }
+
+/// One terrain, verbosely: `GHAST_DEBUG` = `rich:<index>`, `rolling:<index>` or a course
+/// name of `course_replicas`; prints the path and the outcome.
+#[test]
+#[ignore = "debugging aid"]
+fn debug_terrain() {
+    let what = std::env::var("GHAST_DEBUG").unwrap_or_else(|_| "low_ceiling".into());
+    for v in sweep_versions() {
+        let t = match what.split_once(':') {
+            Some(("rich", i)) => courses::rich(v, courses::seed_of(i.parse().unwrap())),
+            Some(("rolling", i)) => courses::rolling(v, courses::seed_of(i.parse().unwrap())),
+            _ => match what.as_str() {
+                "rough_60" => courses::rough(v, 60, 6060),
+                "rough_150" => courses::rough(v, 150, 150_150),
+                "maze_15" => courses::maze(v, 15, 15),
+                "maze_31" => courses::maze(v, 31, 31),
+                "parkour" => courses::parkour(v),
+                _ => courses::low_ceiling(v),
+            },
+        };
+        let r = courses::run(&t, Config::default(), None);
+        let (Some(path), Some(rep)) = (r.path, r.report) else {
+            println!("{} no plan", version_name(v));
+            continue;
+        };
+        for (k, s) in path.steps.iter().enumerate() {
+            println!("  {k:>4} {:?} {:.3} {:?}", s.pos, s.feet_y, s.kind);
+        }
+        println!(
+            "{} {:?} reached {} ticks {} end {:?} fall {:.2} collisions {}",
+            version_name(v),
+            rep.outcome,
+            rep.reached,
+            rep.ticks,
+            rep.end,
+            rep.max_fall,
+            rep.collisions
+        );
+    }
+}
+
+/// Steps up under a low ceiling: from a 3-high space into a 2-high one (the head bumps the
+/// destination's ceiling), and with a block 3 over the take-off floor (the head bumps on the
+/// way up). The jump peaks only 0.2 over the step, before the centre is over it: the landing
+/// on the step's edge must count. A replica of a live course and rich terrains whose raw plans
+/// stalled at such a step.
+#[test]
+fn ascends_under_low_ceilings() {
+    let mut fails = Vec::new();
+    for v in VERSIONS {
+        let mut terrains = vec![("low_ceiling".to_string(), courses::low_ceiling(v))];
+        // dceil2 (walk / diagonal), oceil3 (walk / diagonal), both, Ascend > Ascend.
+        for i in [66, 41, 43, 258, 278, 63] {
+            terrains.push((format!("rich {i}"), courses::rich(v, courses::seed_of(i))));
+        }
+        for (name, t) in terrains {
+            let r = courses::run(&t, Config::default(), None);
+            let rep = r.report.expect("a plan");
+            if rep.outcome != SimOutcome::Arrived || rep.max_fall > 3.0 + 1e-3 {
+                fails.push(format!(
+                    "{v:?} {name}: {:?} at step {}",
+                    rep.outcome, rep.reached
+                ));
+            }
+        }
+    }
+    assert!(fails.is_empty(), "{}", fails.join("\n"));
+}

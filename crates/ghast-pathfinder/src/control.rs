@@ -1626,6 +1626,7 @@ impl Controller {
         // higher neighbour (a slab) turns a planned 3-block drop into a damaging one.
         let fall_limit = ((from_y - t.feet_y).max(3.0) + 1e-3) as f32;
         let top_y = from_y.max(t.feet_y) + 0.02;
+        let up = t.node == NodeKind::Ground && t.feet_y > from_y + 0.02;
         let back = Keys {
             back: true,
             ..Keys::NONE
@@ -1661,11 +1662,23 @@ impl Controller {
             let fb = Pathfinder::start_block(o.pos);
             let d = hdist(o.pos, goal);
             let in_col = fb[0] == t.pos[0] && fb[2] == t.pos[2];
+            // Up onto the step with the centre still over the take-off column: the box stands
+            // on the step's floor (a head bump under a low ceiling cuts the jump short before
+            // the centre gets over), and the step counts as reached (`at`).
+            let from = &self.path.steps[self.reached];
+            let edge = up
+                && o.on_ground
+                && (o.pos[1] - t.feet_y).abs() < 0.02
+                && fb[0] == from.pos[0]
+                && fb[2] == from.pos[2]
+                && over(o.pos, t.pos, 0.3 - MIN_STEP_OVERLAP);
             let score = if hurt {
                 1000.0 + d
             } else if !left || rested {
                 100.0 + d
-            } else if in_col && (t.node != NodeKind::Ground || (o.pos[1] - t.feet_y).abs() < 0.3) {
+            } else if edge
+                || (in_col && (t.node != NodeKind::Ground || (o.pos[1] - t.feet_y).abs() < 0.3))
+            {
                 d
             } else {
                 1000.0 + d
