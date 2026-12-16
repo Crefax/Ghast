@@ -600,7 +600,8 @@ impl Pathfinder {
     /// the player's 0.6-wide box overlaps, the most overlapped first) it can stand in. A player
     /// whose feet block holds a thin shape beside the box (a closed fence gate it stands next
     /// to inside the gate's cell) starts from the neighbour its box reaches into, and the path
-    /// then leads through the gate like any other.
+    /// then leads through the gate like any other. A swimmer pressed against a ceiling with
+    /// no room for a standing body starts from the water block below.
     #[must_use]
     pub fn start_block_in<S: BlockSource + ?Sized>(
         version: Version,
@@ -627,10 +628,21 @@ impl Pathfinder {
             }
         }
         cells.sort_by(|a, b| b.1.total_cmp(&a.1));
-        cells
-            .into_iter()
-            .map(|(c, _)| c)
+        if let Some(c) = cells
+            .iter()
+            .map(|&(c, _)| c)
             .find(|&c| start_spot(&mut g, c).is_ok())
+        {
+            return c;
+        }
+        // Swimming (26.x, 0.6 high) pressed against a ceiling: the feet block has no room for
+        // a standing body; the water block below it has.
+        std::iter::once(base)
+            .chain(cells.iter().map(|&(c, _)| c))
+            .map(|c| [c[0], c[1] - 1, c[2]])
+            .find(|&c| {
+                g.class(c[0], c[1], c[2]).has(flag::WATER) && start_spot(&mut g, c).is_ok()
+            })
             .unwrap_or(base)
     }
 

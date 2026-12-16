@@ -164,8 +164,8 @@ fn flooded_tunnel_too_long_takes_the_way_round() {
 
 /// Already in a long tunnel with little air left: the follower goes back out the near end
 /// (the far one is out of reach of the air), before the air runs out, and walks round. (On
-/// 26.4 the swim back ends in the swimming pose under the tunnel's mouth, where the next plan
-/// finds no standing start: `StartBlocked`, a limit of the planner's start, not of the air.)
+/// 26.4 the swim back may end in the swimming pose under the tunnel's mouth: the next plan
+/// starts from the water block below, see `swimming_under_a_ceiling_starts_one_block_lower`.)
 #[test]
 fn nearly_out_of_air_turns_back() {
     fn check<P: Physics, W: BlockSource>(w: &W, version: Version) {
@@ -173,9 +173,7 @@ fn nearly_out_of_air_turns_back() {
         eprintln!("{version:?}: {o:?}");
         assert_eq!(o.drowned, 0, "{version:?}: {o:?}");
         assert!(o.max_x < 4.0, "{version:?}: deeper into the tunnel {o:?}");
-        if version == Version::V1_8 {
-            assert_eq!(o.status, FollowStatus::Arrived, "{version:?}: {o:?}");
-        }
+        assert_eq!(o.status, FollowStatus::Arrived, "{version:?}: {o:?}");
     }
     both(tunnel(40, 12), check::<P18, _>, check::<P264, _>);
 }
@@ -206,7 +204,8 @@ fn plan_with_air<W: BlockSource>(
     let mut s = pf
         .search(version, from, Goal::Block(goal), Default::default())
         .with_air_supply(Some((air, crate::plan::MAX_AIR)));
-    s.step(w, crate::Budget::UNLIMITED).expect("unlimited budget")
+    s.step(w, crate::Budget::UNLIMITED)
+        .expect("unlimited budget")
 }
 
 /// The player can always try to get out: under water with little or no air the planner still
@@ -263,7 +262,11 @@ fn out_of_air_swims_out() {
     fn check<P: Physics, W: BlockSource>(w: &W, version: Version, feet: [f64; 3]) {
         let o = run::<P, W>(w, feet, [11, 64, 0], Config::default(), 0);
         eprintln!("{version:?} {feet:?}: {o:?}");
-        assert_eq!(o.status, FollowStatus::Arrived, "{version:?} {feet:?}: {o:?}");
+        assert_eq!(
+            o.status,
+            FollowStatus::Arrived,
+            "{version:?} {feet:?}: {o:?}"
+        );
     }
     both(
         pool(16, 8, false),
@@ -275,4 +278,21 @@ fn out_of_air_swims_out() {
         |w, v| check::<P18, _>(w, v, [0.5, 59.0, 0.5]),
         |w, v| check::<P264, _>(w, v, [0.5, 59.0, 0.5]),
     );
+}
+
+/// Swimming (26.x pose, 0.6 high) pressed against a tunnel's ceiling: the feet block has stone
+/// right above it, no standing body fits there, and the 0.6-wide box lies in that one column.
+/// The start is the water block below (where a standing body fits), not `StartBlocked`.
+#[test]
+fn swimming_under_a_ceiling_starts_one_block_lower() {
+    fn check<W: BlockSource>(w: &W, version: Version) {
+        let feet = [0.609, 66.395, -0.567];
+        assert_eq!(Pathfinder::start_block(feet), [0, 66, -1]);
+        let start = Pathfinder::start_block_in(version, w, feet);
+        assert_eq!(start, [0, 65, -1], "{version:?}");
+        let pf = Pathfinder::new(Config::default());
+        let p = pf.plan(version, w, start, &Goal::Block([-3, 64, 0]));
+        assert!(p.is_ok_and(|p| !p.partial), "{version:?}");
+    }
+    both(tunnel(40, 12), check, check);
 }
