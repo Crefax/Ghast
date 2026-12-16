@@ -61,6 +61,8 @@ pub(crate) struct Sim18 {
     server_flags: Option<u8>,
     /// The absorption the server last sent for our entity (player entity data; 0 before any).
     absorption: f32,
+    /// The air supply the server last sent for our entity (entity data 1; `None` before any).
+    air: Option<i32>,
     /// `absorption` changed since the engine last took it.
     absorption_dirty: bool,
     /// Asleep in a bed: the box is the sleeping one (`PlayerEntity.inBed`).
@@ -282,6 +284,7 @@ impl Sim18 {
             vaporizes: false,
             server_flags: None,
             absorption: 0.0,
+            air: None,
             absorption_dirty: false,
             pistons: ghast_physics::v1_8::Pistons::new(),
             piston_edits: ghast_physics::v1_8::Edits::new(),

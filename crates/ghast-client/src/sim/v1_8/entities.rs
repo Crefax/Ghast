@@ -143,6 +143,10 @@ impl Sim18 {
                 self.absorption = *a;
                 self.absorption_dirty = true;
             }
+            // Entity air (index 1).
+            if let (1, V::Short(a)) = (e.key, &e.value) {
+                self.air = Some(i32::from(*a));
+            }
             if let (0, V::Byte(b)) = (e.key, &e.value) {
                 let flags = *b as u8;
                 self.server_flags = Some(flags);

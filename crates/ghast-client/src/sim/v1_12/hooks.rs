@@ -321,6 +321,7 @@ impl Sim for Sim12 {
         self.server_flags = None;
         self.absorption_dirty |= self.absorption != 0.0;
         self.absorption = 0.0;
+        self.air = None;
         self.set_auto_jump(AutoJump12::Off);
     }
 
@@ -470,6 +471,10 @@ impl Sim for Sim12 {
 
     fn v1_12_player(&self) -> Option<&ghast_physics::v1_12::PlayerState> {
         Some(&self.player)
+    }
+
+    fn air_supply(&self) -> Option<i32> {
+        self.air
     }
 
     fn set_flying(&mut self, flying: bool, out: &mut Vec<Outbound>) {

@@ -256,6 +256,7 @@ impl Sim for Sim18 {
         self.server_flags = None;
         self.absorption_dirty |= self.absorption != 0.0;
         self.absorption = 0.0;
+        self.air = None;
         self.asleep = false;
     }
 
@@ -485,6 +486,10 @@ impl Sim for Sim18 {
 
     fn v1_8_player(&self) -> Option<&ghast_physics::v1_8::PlayerState> {
         Some(&self.player)
+    }
+
+    fn air_supply(&self) -> Option<i32> {
+        self.air
     }
 
     fn set_flying(&mut self, flying: bool, out: &mut Vec<Outbound>) {

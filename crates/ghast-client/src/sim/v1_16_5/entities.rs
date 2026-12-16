@@ -514,6 +514,8 @@ impl Sim16 {
                     self.absorption = *a;
                     self.absorption_dirty = true;
                 }
+                // Entity.AIR (index 1).
+                (1, V::VarInt(a)) => self.air = Some(*a),
                 // The shared flags (sprinting, swimming, fall flying; sneaking is the input's:
                 // `ClientPlayerEntity.isSneaking`).
                 (0, V::Byte(b)) => {

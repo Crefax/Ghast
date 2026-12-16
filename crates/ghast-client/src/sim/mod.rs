@@ -534,6 +534,10 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         None
     }
+    /// Our air supply as the server last sent it (see [`crate::TickContext::air_supply`]).
+    fn air_supply(&self) -> Option<i32> {
+        None
+    }
     /// 1.8.9: the client player's movement state (see [`crate::TickContext::v1_8_player`]).
     #[cfg(feature = "v1_8")]
     fn v1_8_player(&self) -> Option<&ghast_physics::v1_8::PlayerState> {

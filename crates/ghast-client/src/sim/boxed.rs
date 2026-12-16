@@ -236,6 +236,9 @@ impl Sim for Box<dyn Sim> {
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         (**self).modern_player()
     }
+    fn air_supply(&self) -> Option<i32> {
+        (**self).air_supply()
+    }
     #[cfg(feature = "v1_8")]
     fn v1_8_player(&self) -> Option<&ghast_physics::v1_8::PlayerState> {
         (**self).v1_8_player()

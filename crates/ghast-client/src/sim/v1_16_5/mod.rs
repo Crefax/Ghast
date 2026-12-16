@@ -74,6 +74,8 @@ pub(crate) struct Sim16 {
     server_flags: Option<u8>,
     /// The absorption the server last sent for our entity (player entity data; 0 before any).
     absorption: f32,
+    /// The air supply the server last sent for our entity (entity data 1; `None` before any).
+    air: Option<i32>,
     /// `absorption` changed since the engine last took it.
     /// Our living flags (entity data index 7) when a packet set them (taken per tick).
     living_flags: Option<u8>,
@@ -795,6 +797,7 @@ impl Sim16 {
             mounts: Box::default(),
             server_flags: None,
             absorption: 0.0,
+            air: None,
             living_flags: None,
             absorption_dirty: false,
             sleep: None,

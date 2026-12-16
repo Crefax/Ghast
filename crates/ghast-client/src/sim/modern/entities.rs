@@ -26,6 +26,8 @@ impl ModernSim {
                             self.ext.apply_shared_flags(&mut self.player, *b as u8);
                             self.ext_active |= self.ext.fall_flying;
                         }
+                        // Entity.DATA_AIR_SUPPLY_ID.
+                        (V::Int(a), 1) if id == self.own.id => self.air = Some(*a),
                         // Player.DATA_PLAYER_ABSORPTION_ID (after Avatar's two entries).
                         (V::Float(a), 17) if id == self.own.id => {
                             self.absorption = *a;

@@ -109,6 +109,8 @@ pub(crate) struct Sim12 {
     living_flags: Option<u8>,
     /// The absorption the server last sent for our entity (player entity data; 0 before any).
     absorption: f32,
+    /// The air supply the server last sent for our entity (entity data 1; `None` before any).
+    air: Option<i32>,
     /// `absorption` changed since the engine last took it.
     absorption_dirty: bool,
     /// The client world's map id counter (`getIntState("map")`): empty maps used since the
@@ -337,6 +339,7 @@ impl Sim12 {
             server_flags: None,
             living_flags: None,
             absorption: 0.0,
+            air: None,
             absorption_dirty: false,
             maps: std::sync::atomic::AtomicI16::new(0),
             pistons: ghast_physics::v1_12::Pistons::new(),

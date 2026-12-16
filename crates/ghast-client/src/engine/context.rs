@@ -278,6 +278,14 @@ impl TickContext<'_> {
         self.world.modern_player()
     }
 
+    /// Our air supply (ticks of breath, at most 300) as the server last sent it in our entity
+    /// data; it runs down under water and below 0 the player drowns. `None` before the server
+    /// sent one, and again after a join or respawn: the new player has a full 300.
+    #[must_use]
+    pub fn air_supply(&self) -> Option<i32> {
+        self.world.air_supply()
+    }
+
     /// 1.8.9: the client player's complete movement state as the physics holds it now (start
     /// of the tick): the movement speed attribute and its modifiers the server sent (speed and
     /// slowness arrive this way), jump boost, blindness, abilities. Clone it to simulate ahead

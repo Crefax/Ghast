@@ -244,6 +244,51 @@ fn absorption_from_own_entity_data() {
     }
 }
 
+/// Our air supply in our entity data (index 1: a short on 1.8, a varint after).
+fn air(v: GameVersion, a: i16) -> RawPacket {
+    let mut b = bytes::BytesMut::new();
+    b.put_varint(ME);
+    if v == GameVersion::V1_8_9 {
+        // type 1 (short) << 5 | index 1
+        b.put_u8(1 << 5 | 1);
+        b.put_i16(a);
+        b.put_u8(0x7f);
+    } else {
+        b.put_u8(1);
+        b.put_varint(1);
+        b.put_varint(i32::from(a));
+        b.put_u8(0xff);
+    }
+    RawPacket::new(pid(v, "metadata"), b.freeze())
+}
+
+/// `TickContext::air_supply` from our entity data; a respawn forgets it (a new player has
+/// full air).
+#[test]
+fn air_supply_from_own_entity_data() {
+    for v in VERSIONS {
+        let mut e = engine(v);
+        join(&mut e);
+        e.sim.test_set_own_id(ME);
+        e.note_inbound(Instant::now());
+        let mut seen = Some(0);
+        tick_with(&mut e, |ctx| seen = ctx.air_supply());
+        assert_eq!(seen, None, "{v:?}");
+        feed(&mut e, &air(v, 120));
+        tick_with(&mut e, |ctx| seen = ctx.air_supply());
+        assert_eq!(seen, Some(120), "{v:?}");
+        feed(&mut e, &air(v, -5));
+        tick_with(&mut e, |ctx| seen = ctx.air_supply());
+        assert_eq!(seen, Some(-5), "{v:?}");
+        e.handle(Inbound::Respawn {
+            dimension: e.core.dimension.clone(),
+            game_mode: GameMode::Survival,
+            keep: 0,
+        });
+        assert_eq!(e.sim.air_supply(), None, "{v:?}");
+    }
+}
+
 /// The spawn point, our hurt statuses (26.x: the damage event) and our death with its killer.
 #[test]
 fn spawn_point_hurt_and_death() {

@@ -112,6 +112,8 @@ impl Sim12 {
                             self.absorption = *a;
                             self.absorption_dirty = true;
                         }
+                        // Entity air (index 1).
+                        (1, V::VarInt(a)) if own => self.air = Some(*a),
                         // A rocket's shooter (an entity id, 0 for none).
                         (7, V::VarInt(v)) if !own => {
                             if let Some(k) = pending {
