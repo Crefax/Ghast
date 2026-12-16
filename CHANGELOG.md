@@ -38,7 +38,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-pathfinder: an air limit for stretches with the head under water (`Config::air` /
   `Config::with_air`, on by default; `Search::with_air_supply`): a flooded tunnel too long to
   swim is walked round or has no path; the follower plans from the live air, and without a
-  limit under water breathing or conduit power.
+  limit under water breathing or conduit power. The stretch the player is already in is
+  never refused: with little or no air left it takes the way to the nearest air.
 - ghast-pathfinder: `BlockSource::world_border` (defaulted; ghast-client's world view gives
   the border): the planner never enters blocks outside it (a goal beyond it gets a path to the
   border, then `NoPath`, no replans into the border), and the look-ahead and verification
@@ -58,6 +59,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Fixed
 
+- ghast-pathfinder: `Pathfinder::start_block_in` starts a 26.x swimmer pressed against a
+  ceiling from the water block below (before: `StartBlocked`), and a player against a world
+  border whose edge runs through a block from the block next to it.
 - ghast-pathfinder follower: the next block's dig starts no sooner after the last finish than
   a player holding the button would start it (the 5-tick hit delay; a fresh press started it
   2-3 ticks after the finish, which Grim's FastBreak flags). Instant blocks go on at once.
