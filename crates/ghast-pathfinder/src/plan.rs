@@ -1053,7 +1053,7 @@ fn placed_after(placed: &[u16], from: u32, e: &Edge) -> Option<u16> {
 
 /// Blocks placed on the way from the start to node `i`, walking its parent chain (the tests'
 /// check of [`SearchState::placed`]).
-#[cfg(test)]
+#[cfg(all(test, feature = "v1_8", feature = "v26_4"))]
 fn placed_on_way(recs: &Recs, work: &[Work], mut i: u32) -> u32 {
     let mut n = 0;
     while i != u32::MAX {
