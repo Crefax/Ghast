@@ -12,11 +12,13 @@ use crate::{Goal, Version};
 struct Ids {
     stone: u16,
     water: u16,
+    ice: u16,
 }
 
 const IDS_1_8: Ids = Ids {
     stone: 1 << 4,
     water: 9 << 4,
+    ice: 79 << 4,
 };
 
 fn ids_26_4() -> Ids {
@@ -24,6 +26,7 @@ fn ids_26_4() -> Ids {
     Ids {
         stone: id("stone"),
         water: id("water"),
+        ice: id("ice"),
     }
 }
 
@@ -175,4 +178,101 @@ fn nearly_out_of_air_turns_back() {
         }
     }
     both(tunnel(40, 12), check::<P18, _>, check::<P264, _>);
+}
+
+/// A pool `depth` deep (floor at y 63 - `depth`, water up to y 63) spanning x and z
+/// -`half`..=`half` in stone; with `ice`, an ice sheet on the top water layer but for a hole at
+/// x 5, z 0. Ground (stone, top y 63) round it; the goals stand on it at x `half` + 3.
+fn pool(depth: i32, half: i32, ice: bool) -> impl Fn(Ids, Fill<'_>) {
+    move |ids, fill| {
+        fill([-32, 63 - depth, -32], [47, 63, 47], ids.stone);
+        fill([-half, 64 - depth, -half], [half, 63, half], ids.water);
+        if ice {
+            fill([-half, 63, -half], [half, 63, half], ids.ice);
+            fill([5, 63, 0], [5, 63, 0], ids.water);
+        }
+    }
+}
+
+/// A plan from `from` to `goal` with the player's air at `air` (of 300).
+fn plan_with_air<W: BlockSource>(
+    w: &W,
+    version: Version,
+    from: [i32; 3],
+    goal: [i32; 3],
+    air: i32,
+) -> Result<crate::Path, crate::PlanError> {
+    let pf = Pathfinder::new(Config::default());
+    let mut s = pf
+        .search(version, from, Goal::Block(goal), Default::default())
+        .with_air_supply(Some((air, crate::plan::MAX_AIR)));
+    s.step(w, crate::Budget::UNLIMITED).expect("unlimited budget")
+}
+
+/// The player can always try to get out: under water with little or no air the planner still
+/// finds the way up (open water) or sideways to the nearest air (under an ice sheet), however
+/// long the stretch, where refusing it would leave no way out at all.
+#[test]
+fn deep_water_always_has_a_way_out() {
+    fn check<W: BlockSource>(w: &W, version: Version, depth: i32, ice: bool) {
+        let goal = [11, 64, 0];
+        let starts: &[([i32; 3], i32)] = if ice {
+            &[([0, 59, 0], 300), ([0, 59, 0], 0), ([-6, 61, 0], 0)]
+        } else {
+            &[
+                ([0, 64 - depth, 0], 300),
+                ([0, 64 - depth, 0], 0),
+                ([0, 60, 0], 0),
+            ]
+        };
+        for &(from, air) in starts {
+            let p = plan_with_air(w, version, from, goal, air);
+            let p = p.unwrap_or_else(|e| panic!("{version:?} {from:?} air {air}: {e}"));
+            assert!(!p.partial, "{version:?} {from:?} air {air}: partial");
+            assert_eq!(p.steps.last().unwrap().pos, goal, "{version:?} {from:?}");
+        }
+    }
+    for (depth, ice) in [(16, false), (8, true)] {
+        both(
+            pool(depth, 8, ice),
+            |w, v| check(w, v, depth, ice),
+            |w, v| check(w, v, depth, ice),
+        );
+    }
+}
+
+/// No air left three blocks into a 40-block flooded tunnel: past the air limit at once, the way
+/// out with the least time under water is back through the near end (not on through the
+/// tunnel toward the goal, which the move costs alone would pick).
+#[test]
+fn no_air_in_a_tunnel_goes_back_out() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let o = run::<P, W>(w, [3.5, 64.0, 0.5], [42, 64, 0], Config::default(), 0);
+        eprintln!("{version:?}: {o:?}");
+        assert!(o.max_x < 4.0, "{version:?}: deeper into the tunnel {o:?}");
+        assert!(o.drowned < 40, "{version:?}: {o:?}");
+        assert_eq!(o.status, FollowStatus::Arrived, "{version:?}: {o:?}");
+    }
+    both(tunnel(40, 12), check::<P18, _>, check::<P264, _>);
+}
+
+/// The follower swims out of deep water with no air left (before, the plan failed with
+/// `NoPath`, the keys were released and the player sank).
+#[test]
+fn out_of_air_swims_out() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version, feet: [f64; 3]) {
+        let o = run::<P, W>(w, feet, [11, 64, 0], Config::default(), 0);
+        eprintln!("{version:?} {feet:?}: {o:?}");
+        assert_eq!(o.status, FollowStatus::Arrived, "{version:?} {feet:?}: {o:?}");
+    }
+    both(
+        pool(16, 8, false),
+        |w, v| check::<P18, _>(w, v, [0.5, 48.0, 0.5]),
+        |w, v| check::<P264, _>(w, v, [0.5, 48.0, 0.5]),
+    );
+    both(
+        pool(8, 8, true),
+        |w, v| check::<P18, _>(w, v, [0.5, 59.0, 0.5]),
+        |w, v| check::<P264, _>(w, v, [0.5, 59.0, 0.5]),
+    );
 }

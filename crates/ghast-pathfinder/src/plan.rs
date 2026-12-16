@@ -1052,6 +1052,14 @@ const AIR_TICKS_PER_COST: f64 = 1.5;
 /// a little damage at worst, rather than no path at all).
 const AIR_MIN_ESCAPE: i32 = 40;
 
+/// How much more a move under water costs past the air limit in the stretch the player is
+/// already in. Such moves are not refused: a player deep in water or under ice with little air
+/// left must always get a way out if one exists. Priced this high, the search takes the way
+/// with the fewest ticks under water past the limit (the nearest air, straight up in open
+/// water) over any cheaper way through a long flooded stretch; a stretch entered from the air
+/// stays refused past the limit.
+const AIR_ESCAPE_FACTOR: f64 = 20.0;
+
 /// Ticks with the head under water on the way to node `i`, counted back to the last node
 /// with the head out of it (the move costs into each node), and whether that stretch reaches
 /// back to the start (the player is in it already).
@@ -1283,7 +1291,9 @@ impl Search {
     /// conduit power). The default is a full 300. A stretch with the head under water lasts at
     /// most the air less a margin of 60 ticks, its time taken as 1.5 times its move costs (a
     /// swim under a ceiling is slower than the open-water costs); the stretch the player is
-    /// already in starts from `current`, and always gets the few ticks a way up needs.
+    /// already in starts from `current` and is never refused: past the limit its moves cost
+    /// far more, so a player with little or no air takes the way to the nearest air (up, or
+    /// sideways under ice) if there is one.
     /// Counted along each node's way from the start (approximate like
     /// [`Search::with_place_budget`]): out of the water the air counts as full again. A
     /// partial path never ends with the head under water. The `Follower` passes the live air.
@@ -1555,8 +1565,15 @@ impl Search {
                 // No stretch under water longer than the air lasts.
                 let (under, from_start) = submerged_on_way(&st.recs, idx);
                 let limit = air_limit(air, from_start);
-                st.edges.retain(|e| {
-                    !e.spot.submerged || (under + e.cost) * AIR_TICKS_PER_COST <= limit
+                st.edges.retain_mut(|e| {
+                    if !e.spot.submerged || (under + e.cost) * AIR_TICKS_PER_COST <= limit {
+                        return true;
+                    }
+                    // The stretch the player is in: never refused (that could leave no way
+                    // out at all), only priced so that the way to air shortest under water
+                    // wins (see [`AIR_ESCAPE_FACTOR`]).
+                    e.cost *= AIR_ESCAPE_FACTOR;
+                    from_start
                 });
             }
             for e in &st.edges {
