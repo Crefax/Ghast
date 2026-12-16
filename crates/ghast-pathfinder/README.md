@@ -239,7 +239,8 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
   the results equal `plan` / `simulate` on the same world (tested).
 - `Config` (`with_sprint`, `with_parkour`, `with_max_fall`, `with_swim`, `with_climb`,
   `with_dig(Some(DigCost))`, `with_place(Some(cost))`, `with_max_nodes`,
-  `with_heuristic_weight`); `Goal::{Block, Near, Xz, Y, AnyOf}`.
+  `with_heuristic_weight`, `with_constraints(Constraints)`); `Goal::{Block, Near, Xz, Y, AnyOf,
+  GetToBlock, Reach, Away, AllOf, Custom}` (see "Goals and constraints").
 - `Path { steps: Vec<Step>, cost, partial, expanded, version }`; `Step { pos, feet_y, kind,
   node, dig, place }`.
 - `BlockSource`: raw block states by position (`None` = unknown). Implemented for
@@ -262,6 +263,33 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
   included) and `verify_ticks` (400 simulated ticks). It acts only through the `TickContext`:
   aim in whole mouse counts, keys, the left button for digs, `place` for places, so the tick
   model of ghast-client holds (actions before the tick's single movement packet).
+
+## Goals and constraints
+
+- `Goal::GetToBlock(pos)`: stand beside the block (feet or head next to one of its four sides)
+  or on top of it, e.g. to open a chest.
+- `Goal::reach(pos)` / `Goal::Reach { pos, range }`: the eyes (1.62 above the feet) within
+  `range` (default 4.5, survival) of the block, and the version's own crosshair ray from them
+  (outline shapes, as the client targets blocks) hits the block first. The planner tests the
+  ray at the nodes within reach, the follower once more where the player stops (out of sight
+  there: it plans again). A block walled in by full cubes on all six sides answers `NoPath` at
+  once. `Goal::is_reached` checks only the distance (it has no world).
+- `Goal::Away { from, distance }`: at least `distance` blocks from every point of `from` (run
+  away from mobs); the nearest such place wins.
+- `Goal::AllOf(goals)`: all at once. An empty `AnyOf` (or an `AllOf` of two different blocks)
+  answers `NoPath` without a search.
+- `Goal::Custom(Arc<dyn CustomGoal>)`: `is_reached(p)` and an `estimate(p)` that must never
+  exceed the straight-line distance to the nearest goal block (0 is valid but searches
+  everywhere).
+- `Constraints` (`Config::with_constraints`): blocks never broken (`no_break_block("chest")`),
+  never stood in or on (`no_step_block("farmland")`), never placed against or replaced
+  (`no_place_block`), and areas (`Area::new(a, b)`, corners included) not dug in, not stood in,
+  not built in, or to stay inside (`stay_inside`). Names are resolved once per version (both
+  `"chest"` and `"minecraft:chest"`; legacy versions use their own names); the search never
+  compares strings. A diagonal walk does not cut over a no-step cell's corner; a gap jump may
+  fly over one; blocks the path places itself may be walked on. A start on a no-step cell (or
+  outside the `stay_inside` area) walks off the cheapest way first. With no constraints the
+  search is unchanged (one test per node).
 
 ## Walking while planning
 

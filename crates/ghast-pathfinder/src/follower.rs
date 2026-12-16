@@ -1098,13 +1098,13 @@ const VERIFY_ATTEMPTS: u32 = 3;
 /// edge of the loaded terrain for it, so it counts as loaded.
 fn goal_loaded<W: BlockSource + ?Sized>(goal: &Goal, world: &W) -> bool {
     match goal {
-        Goal::Block(p) => world.is_column_loaded(p[0] >> 4, p[2] >> 4),
-        Goal::Near { pos, radius } => {
-            crate::plan::near_columns(*pos, *radius).all(|(cx, cz)| world.is_column_loaded(cx, cz))
-        }
         Goal::Xz { x, z } => world.is_column_loaded(x >> 4, z >> 4),
-        Goal::Y(_) => true,
         Goal::AnyOf(gs) => !gs.is_empty() && gs.iter().all(|g| goal_loaded(g, world)),
+        Goal::AllOf(gs) => gs.iter().all(|g| goal_loaded(g, world)),
+        // A height, a distance to get away, a custom goal: no place.
+        g => g.place().is_none_or(|(pos, radius)| {
+            crate::plan::near_columns(pos, radius).all(|(cx, cz)| world.is_column_loaded(cx, cz))
+        }),
     }
 }
 
@@ -2510,6 +2510,27 @@ impl Follower {
                     return self.status;
                 }
                 let path = ctrl.path();
+                let goal = self.goal.as_ref().expect("following without a goal");
+                if !path.partial
+                    && goal.needs_world()
+                    && !goal.reached_at(
+                        Pathfinder::start_block(obs.pos),
+                        obs.pos,
+                        path.version,
+                        &world_of(ctx),
+                    )
+                {
+                    // At the end, but the block to reach is out of sight from where the
+                    // player stands (a block in the way now, a push): plan again from here.
+                    log::debug!("pathfinder: the block to reach is not in sight, replanning");
+                    self.ctrl = None;
+                    self.replans += 1;
+                    self.release(ctx);
+                    if self.replans > self.cfg.max_replans {
+                        return self.fail(ctx, FollowError::GaveUp);
+                    }
+                    return self.status;
+                }
                 if !path.partial {
                     self.release(ctx);
                     self.status = FollowStatus::Arrived;

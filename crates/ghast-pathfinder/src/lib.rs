@@ -66,6 +66,7 @@ mod jump;
 mod moves;
 mod physics;
 mod plan;
+mod sight;
 mod sim;
 mod world;
 
@@ -74,7 +75,7 @@ pub use control::{Command, Controller, ControllerConfig, Progress};
 pub use cost::Costs;
 #[cfg(feature = "client")]
 pub use follower::{FollowConfig, FollowError, FollowStats, FollowStatus, Follower};
-pub use goal::Goal;
+pub use goal::{CustomGoal, Goal};
 pub use moves::{MoveKind, NodeKind};
 pub use physics::Observation;
 pub use plan::{Budget, Config, DigCost, Path, Pathfinder, Place, PlanError, Search, Step};

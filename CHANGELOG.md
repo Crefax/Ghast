@@ -14,6 +14,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   placed against (by name, resolved once per version) and areas (`Area`) not dug in, not stood
   in, not built in, or to stay inside. A start on a no-step cell walks off it first; with no
   constraints the search is unchanged.
+- ghast-pathfinder: goals `Goal::GetToBlock` (beside or on top of a block), `Goal::Reach` /
+  `Goal::reach` (within reach with the version's crosshair ray from the eyes to the block,
+  checked by the planner and again where the follower stops), `Goal::Away` (run away from
+  points), `Goal::AllOf` and `Goal::Custom` (`CustomGoal`: `is_reached` and a lower-bound
+  `estimate`). An empty `AnyOf` and a block walled in on all sides answer `NoPath` at once.
 - ghast-client: `TickContext::dig_speed_of_state(raw, stack)`, the break progress per tick of a
   block state (standing on the ground, eyes dry), for digs planned ahead; `WorldView::state_query`
   (defaulted) answers the dig facts of a raw state.

@@ -578,6 +578,7 @@ impl Pathfinder {
             heur: self.heuristic(Costs::of(version)),
             version,
             from,
+            world_goal: goal.needs_world(),
             goal,
             banned,
             state: None,
@@ -929,6 +930,8 @@ pub struct Search {
     outside: bool,
     /// [`Config::constraints`] resolved for the version (`None`: none).
     rules: Option<Box<Resolved>>,
+    /// The goal test needs the world ([`Goal::Reach`]'s ray).
+    world_goal: bool,
     /// Most blocks one path may place ([`Search::with_place_budget`]; `None`: no limit).
     place_budget: Option<u32>,
 }
@@ -954,13 +957,42 @@ const NEAR_COLUMNS_RADIUS: f64 = 64.0;
 /// Whether every place of `goal` lies in unloaded terrain (goals without a place: no).
 pub(crate) fn goal_outside<W: BlockSource + ?Sized>(goal: &Goal, world: &W) -> bool {
     match goal {
-        Goal::Block(p) => !world.is_column_loaded(p[0] >> 4, p[2] >> 4),
-        Goal::Near { pos, radius } => {
-            near_columns(*pos, *radius).all(|(cx, cz)| !world.is_column_loaded(cx, cz))
-        }
         Goal::Xz { x, z } => !world.is_column_loaded(x >> 4, z >> 4),
-        Goal::Y(_) => false,
         Goal::AnyOf(gs) => !gs.is_empty() && gs.iter().all(|g| goal_outside(g, world)),
+        // All at one place: outside when one of them is.
+        Goal::AllOf(gs) => gs.iter().any(|g| goal_outside(g, world)),
+        g => g.place().is_some_and(|(pos, radius)| {
+            near_columns(pos, radius).all(|(cx, cz)| !world.is_column_loaded(cx, cz))
+        }),
+    }
+}
+
+/// Whether no ray can reach the goal's blocks ([`Goal::Reach`]: all six neighbours of the block
+/// are loaded full cubes).
+fn hidden<S: BlockSource + ?Sized>(goal: &Goal, g: &mut Grid<'_, S>) -> bool {
+    match goal {
+        Goal::Reach { pos, .. } => [
+            [1, 0, 0],
+            [-1, 0, 0],
+            [0, 1, 0],
+            [0, -1, 0],
+            [0, 0, 1],
+            [0, 0, -1],
+        ]
+        .iter()
+        .all(|d| {
+            let (x, y, z) = (pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]);
+            let c = g.class(x, y, z);
+            !g.unknown(x, y, z)
+                && c.has(flag::SUPPORT)
+                && !c.has(flag::THIN | flag::PANEL | flag::IRREGULAR | flag::DOOR_HALF)
+                && c.bottom == 0.0
+                && c.top == 1.0
+                && c.top_any == 1.0
+        }),
+        Goal::AnyOf(gs) => gs.iter().all(|h| hidden(h, g)),
+        Goal::AllOf(gs) => gs.iter().any(|h| hidden(h, g)),
+        _ => false,
     }
 }
 
@@ -1143,6 +1175,13 @@ impl Search {
                     return self.result.clone();
                 }
             };
+            if self.goal.is_empty() || (self.world_goal && hidden(&self.goal, &mut g)) {
+                // Nothing can satisfy it (an empty `AnyOf`, a block to reach walled in on
+                // every side): no search.
+                restore(&mut g, &escape);
+                self.result = Some(Err(PlanError::NoPath));
+                return self.result.clone();
+            }
             self.outside = goal_outside(&self.goal, world);
             let h0 = self.goal.estimate(self.from, &self.heur);
             let mut st = SearchState {
@@ -1217,7 +1256,14 @@ impl Search {
                 end = Some(Some(w));
                 break;
             }
-            if self.goal.is_reached(pos) {
+            let reached = if self.world_goal {
+                // [`Goal::Reach`]: the distance from the node's real eyes, then the ray.
+                let feet = [f64::from(pos[0]) + 0.5, sp.floor, f64::from(pos[2]) + 0.5];
+                self.goal.reached_at(pos, feet, self.version, world)
+            } else {
+                self.goal.is_reached(pos)
+            };
+            if reached {
                 if (sp.kind == NodeKind::Ground && !sp.submerged) || !self.goal.prefers_ground() {
                     end = Some(Some(idx));
                     break;
