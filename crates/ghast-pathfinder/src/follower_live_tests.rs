@@ -204,3 +204,75 @@ fn effects_on_lava_courses() {
         );
     }
 }
+
+/// A world with a world border.
+struct Bordered<W> {
+    world: W,
+    border: ghast_physics::WorldBorder,
+}
+
+impl<W: BlockSource> BlockSource for Bordered<W> {
+    fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
+        self.world.raw_block(x, y, z)
+    }
+
+    fn is_column_loaded(&self, cx: i32, cz: i32) -> bool {
+        self.world.is_column_loaded(cx, cz)
+    }
+
+    fn world_border(&self) -> Option<ghast_physics::WorldBorder> {
+        Some(self.border)
+    }
+}
+
+/// A border 20 blocks across round (0, 0) on a flat floor: a goal inside it is reached on a
+/// way along the border; one outside gets a path to the border and no further (no replans
+/// into the border), on 1.8.9 and 26.4.
+#[test]
+fn world_border_bounds_the_plan() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let border = ghast_physics::WorldBorder {
+            center_x: 0.0,
+            center_z: 0.0,
+            size: 20.0,
+        };
+        let w = Bordered { world: w, border };
+        for (goal, inside) in [([9, 64, -9], true), ([30, 64, 3], false)] {
+            let mut io = SimIo::<P, _>::new(&w, [-8.5, 64.0, 8.5]);
+            let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+            f.goto(Goal::Block(goal));
+            let mut status = FollowStatus::Moving;
+            let mut ticks = 0;
+            while ticks < 1500 {
+                status = f.step(&mut io);
+                if status != FollowStatus::Moving {
+                    break;
+                }
+                io.advance();
+                ticks += 1;
+            }
+            let p = io.feet();
+            let s = f.stats();
+            eprintln!("{version:?} {goal:?}: {status:?} at {p:?} after {ticks} ticks, {s:?}");
+            assert!(
+                p[0].abs() < 10.0 && p[2].abs() < 10.0,
+                "{version:?} {goal:?}: {p:?}"
+            );
+            assert_eq!(s.replans, 0, "{version:?} {goal:?}: {s:?}");
+            if inside {
+                assert_eq!(status, FollowStatus::Arrived, "{version:?} {goal:?}");
+            } else {
+                assert_ne!(status, FollowStatus::Arrived, "{version:?} {goal:?}");
+                assert!(p[0] > 8.0, "{version:?} {goal:?}: not at the border {p:?}");
+                assert!(s.plans <= 2, "{version:?} {goal:?}: {s:?}");
+            }
+        }
+    }
+    let w18 = super::tests::flat(2);
+    check::<P18, _>(&w18, Version::V1_8);
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    let stone = ids_26_4().stone;
+    w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+    check::<P264, _>(&w26, Version::V26_4);
+}

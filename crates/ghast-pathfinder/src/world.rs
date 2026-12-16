@@ -28,6 +28,15 @@ pub trait BlockSource {
     fn build_height(&self) -> Option<(i32, i32)> {
         None
     }
+
+    /// The world border when the source knows it (`None`, the default: none). The planner
+    /// treats blocks not wholly inside it as unknown (never entered: a goal beyond it gets a
+    /// partial path or `NoPath`), and the simulations collide with it like the client.
+    /// ghast-client's `WorldView` gives the border's current size (a moving border is taken
+    /// as it stands).
+    fn world_border(&self) -> Option<ghast_physics::WorldBorder> {
+        None
+    }
 }
 
 impl<T: BlockSource + ?Sized> BlockSource for &T {
@@ -45,6 +54,22 @@ impl<T: BlockSource + ?Sized> BlockSource for &T {
     fn build_height(&self) -> Option<(i32, i32)> {
         (**self).build_height()
     }
+
+    #[inline]
+    fn world_border(&self) -> Option<ghast_physics::WorldBorder> {
+        (**self).world_border()
+    }
+}
+
+/// The blocks wholly inside a world border: `[x_lo, x_hi) × [z_lo, z_hi)`.
+fn border_cells(b: &ghast_physics::WorldBorder) -> [i32; 4] {
+    let cell = |v: f64| v.clamp(-3.0e7, 3.0e7) as i32;
+    [
+        cell(b.west().ceil()),
+        cell(b.east().floor()),
+        cell(b.north().ceil()),
+        cell(b.south().floor()),
+    ]
 }
 
 /// A modern dimension's `[lo, hi)` (a source without one: the vanilla overworld).
@@ -224,6 +249,16 @@ mod client_impls {
 
         fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
             ghast_client::WorldView::is_column_loaded(self, chunk_x, chunk_z)
+        }
+
+        fn world_border(&self) -> Option<ghast_physics::WorldBorder> {
+            let b = ghast_client::WorldView::border(self)?;
+            let (center_x, center_z) = b.center();
+            Some(ghast_physics::WorldBorder {
+                center_x,
+                center_z,
+                size: b.size(),
+            })
         }
     }
 
@@ -430,6 +465,8 @@ pub(crate) struct Grid<'w, S: ?Sized> {
     /// Build height `[lo, hi)`: unknown below, air above.
     y_lo: i32,
     y_hi: i32,
+    /// The blocks inside the world border ([`border_cells`]); the others are unknown.
+    border: Option<[i32; 4]>,
 }
 
 impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
@@ -446,6 +483,7 @@ impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
             sections,
             y_lo,
             y_hi,
+            border: src.world_border().map(|b| border_cells(&b)),
         }
     }
 
@@ -502,7 +540,11 @@ impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
         if v != NOT_CACHED {
             return v;
         }
-        let v = match self.src.raw_block(x, y, z) {
+        let raw = match self.border {
+            Some([x0, x1, z0, z1]) if x < x0 || x >= x1 || z < z0 || z >= z1 => None,
+            _ => self.src.raw_block(x, y, z),
+        };
+        let v = match raw {
             Some(raw) => {
                 let mut v = self.table.index(raw);
                 let f = self.table.classes[v as usize].flags;

@@ -195,6 +195,10 @@ impl<W: BlockSource + ?Sized> BlockSource for Height<'_, W> {
     fn build_height(&self) -> Option<(i32, i32)> {
         self.height.or_else(|| self.world.build_height())
     }
+
+    fn world_border(&self) -> Option<ghast_physics::WorldBorder> {
+        self.world.world_border()
+    }
 }
 
 /// [`Height`] over an [`Io`]'s world.
@@ -2825,6 +2829,10 @@ pub(crate) mod tests {
 
         fn build_height(&self) -> Option<(i32, i32)> {
             self.base.build_height()
+        }
+
+        fn world_border(&self) -> Option<ghast_physics::WorldBorder> {
+            self.base.world_border()
         }
     }
 

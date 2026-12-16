@@ -731,6 +731,10 @@ impl<P: Physics, S: BlockSource + ?Sized> BlockSource for SourceView<'_, P, S> {
     fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
         self.src.is_column_loaded(chunk_x, chunk_z)
     }
+
+    fn world_border(&self) -> Option<WorldBorder> {
+        self.src.world_border()
+    }
 }
 
 impl<P: Physics, S: BlockSource + ?Sized> BlockView for SourceView<'_, P, S> {
@@ -750,6 +754,6 @@ impl<P: Physics, S: BlockSource + ?Sized> BlockView for SourceView<'_, P, S> {
     }
 
     fn world_border(&self) -> WorldBorder {
-        WorldBorder::default()
+        self.src.world_border().unwrap_or_default()
     }
 }

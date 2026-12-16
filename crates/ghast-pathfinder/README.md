@@ -65,6 +65,10 @@ slippery):
   no path, and a partial path never ends under water (`Config::with_air`, on by default;
   `Search::with_air_supply`). Approximate: the air counts as full again at the first node with
   the head out of the water, and the follower does not watch the air while it follows a plan.
+- **World border.** From `BlockSource::world_border` (ghast-client's world view gives it, at
+  its current size): blocks not wholly inside it are unknown to the planner, so a goal beyond
+  it gets a path to the border and then `NoPath`, and the simulations collide with it like
+  the client.
 - **Build height.** From the dimension (`BlockSource::build_height`; the `Follower` takes it
   from the live player): negative Y works, below the bottom is unknown (never entered), above
   the top is air.

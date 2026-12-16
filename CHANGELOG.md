@@ -39,6 +39,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `Config::with_air`, on by default; `Search::with_air_supply`): a flooded tunnel too long to
   swim is walked round or has no path; the follower plans from the live air, and without a
   limit under water breathing or conduit power.
+- ghast-pathfinder: `BlockSource::world_border` (defaulted; ghast-client's world view gives
+  the border): the planner never enters blocks outside it (a goal beyond it gets a path to the
+  border, then `NoPath`, no replans into the border), and the look-ahead and verification
+  collide with it.
 
 ### Fixed
 
