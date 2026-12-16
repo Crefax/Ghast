@@ -483,6 +483,10 @@ impl Sim for Sim18 {
         self.player.spectator = on;
     }
 
+    fn v1_8_player(&self) -> Option<&ghast_physics::v1_8::PlayerState> {
+        Some(&self.player)
+    }
+
     fn set_flying(&mut self, flying: bool, out: &mut Vec<Outbound>) {
         let a = &mut self.player.abilities;
         if a.flying == flying || (flying && !a.allow_flying) {

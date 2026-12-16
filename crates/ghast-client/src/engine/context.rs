@@ -278,6 +278,33 @@ impl TickContext<'_> {
         self.world.modern_player()
     }
 
+    /// 1.8.9: the client player's complete movement state as the physics holds it now (start
+    /// of the tick): the movement speed attribute and its modifiers the server sent (speed and
+    /// slowness arrive this way), jump boost, blindness, abilities. Clone it to simulate ahead
+    /// with `ghast_physics::v1_8::tick`. `None` on the other versions.
+    #[cfg(feature = "v1_8")]
+    #[must_use]
+    pub fn v1_8_player(&self) -> Option<&ghast_physics::v1_8::PlayerState> {
+        self.world.v1_8_player()
+    }
+
+    /// 1.12.2: the client player's complete movement state (like
+    /// `TickContext::v1_8_player`; levitation too). `None` on the other versions.
+    #[cfg(feature = "v1_12_2")]
+    #[must_use]
+    pub fn v1_12_player(&self) -> Option<&ghast_physics::v1_12::PlayerState> {
+        self.world.v1_12_player()
+    }
+
+    /// 1.16.5: the client player's complete movement state (like
+    /// `TickContext::v1_8_player`; slow falling, levitation, dolphin's grace and the boots'
+    /// depth strider and soul speed too). `None` on the other versions.
+    #[cfg(feature = "v1_16_5")]
+    #[must_use]
+    pub fn v1_16_5_player(&self) -> Option<&ghast_physics::v1_16_5::PlayerState> {
+        self.world.v1_16_5_player()
+    }
+
     /// What happened since the previous tick.
     #[must_use]
     pub fn events(&self) -> &TickEvents {

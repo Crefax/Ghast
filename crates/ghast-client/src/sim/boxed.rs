@@ -236,6 +236,18 @@ impl Sim for Box<dyn Sim> {
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         (**self).modern_player()
     }
+    #[cfg(feature = "v1_8")]
+    fn v1_8_player(&self) -> Option<&ghast_physics::v1_8::PlayerState> {
+        (**self).v1_8_player()
+    }
+    #[cfg(feature = "v1_12_2")]
+    fn v1_12_player(&self) -> Option<&ghast_physics::v1_12::PlayerState> {
+        (**self).v1_12_player()
+    }
+    #[cfg(feature = "v1_16_5")]
+    fn v1_16_5_player(&self) -> Option<&ghast_physics::v1_16_5::PlayerState> {
+        (**self).v1_16_5_player()
+    }
     fn take_reply(&mut self) -> Option<Outbound> {
         (**self).take_reply()
     }

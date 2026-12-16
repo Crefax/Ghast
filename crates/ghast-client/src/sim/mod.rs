@@ -534,6 +534,22 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         None
     }
+    /// 1.8.9: the client player's movement state (see [`crate::TickContext::v1_8_player`]).
+    #[cfg(feature = "v1_8")]
+    fn v1_8_player(&self) -> Option<&ghast_physics::v1_8::PlayerState> {
+        None
+    }
+    /// 1.12.2: the client player's movement state (see [`crate::TickContext::v1_12_player`]).
+    #[cfg(feature = "v1_12_2")]
+    fn v1_12_player(&self) -> Option<&ghast_physics::v1_12::PlayerState> {
+        None
+    }
+    /// 1.16.5: the client player's movement state (see
+    /// [`crate::TickContext::v1_16_5_player`]).
+    #[cfg(feature = "v1_16_5")]
+    fn v1_16_5_player(&self) -> Option<&ghast_physics::v1_16_5::PlayerState> {
+        None
+    }
     /// One movement step: physics, then the sprint / sneak / abilities packets and exactly one
     /// movement packet appended to `out`. Updates `pose`.
     fn step(
