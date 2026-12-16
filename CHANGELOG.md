@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.6.4 — 2026-12-16
+
 ### Added
 
 - ghast-pathfinder: `FollowStats::setbacks`, `hazards` and `pushed_replans` (server setbacks,
