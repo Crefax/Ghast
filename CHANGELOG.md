@@ -33,6 +33,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   `FollowConfig::THROWAWAY`), each selected before it is placed; out of blocks, it plans again
   without placing, and it never clicks with an item that places no block.
 
+### Fixed
+
+- ghast-pathfinder: places go only into blocks vanilla replaces (air, grass, ferns, dead
+  bushes, vines, one snow layer, ...), no longer into torches, flowers, crops, rails or signs,
+  which the server refuses.
+
 ## 0.6.4 — 2026-12-16
 
 ### Added
