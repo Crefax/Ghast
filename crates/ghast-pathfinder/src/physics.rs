@@ -39,6 +39,45 @@ pub(crate) struct Live {
     /// from starting), tracked by the controller from the keys it pressed
     /// ([`Physics::carry`]).
     pub(crate) carried: Carried,
+    /// 1.8.9: the client player's state; its effects, movement speed modifiers and boots
+    /// enchantments go into every rebuilt state (the rest comes from the observation).
+    #[cfg(feature = "v1_8")]
+    pub(crate) v18: Option<Box<ghast_physics::v1_8::PlayerState>>,
+    /// 1.12.2: like [`Live::v18`].
+    #[cfg(feature = "v1_12_2")]
+    pub(crate) v12: Option<Box<ghast_physics::v1_12::PlayerState>>,
+    /// 1.16.5: like [`Live::v18`].
+    #[cfg(feature = "v1_16_5")]
+    pub(crate) v16: Option<Box<ghast_physics::v1_16_5::PlayerState>>,
+}
+
+/// Stores `p` in `slot`, reusing the allocation.
+#[cfg_attr(
+    not(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")),
+    allow(dead_code)
+)]
+pub(crate) fn store<T: Copy>(slot: &mut Option<Box<T>>, p: &T) {
+    match slot {
+        Some(b) => **b = *p,
+        None => *slot = Some(Box::new(*p)),
+    }
+}
+
+/// 1.8 – 1.16: copies the live player's movement speed (base and modifiers), effects and boots
+/// enchantments into a rebuilt state `$s` sprinting as `$sprint` says. The live modifier list
+/// is kept as it is (vanilla's summation order) when its sprint modifier agrees.
+macro_rules! legacy_live {
+    ($s:ident, $t:expr, $sprint:expr, $($extra:ident),*) => {
+        if let Some(t) = $t {
+            $s.movement_speed_base = t.movement_speed_base;
+            $s.speed_modifiers = t.speed_modifiers;
+            if $s.speed_modifiers.contains(ghast_physics::attribute::SPRINT_UUID) != $sprint {
+                $s.speed_modifiers.set_sprint($sprint);
+            }
+            $s.effects = t.effects;
+            $($s.$extra = t.$extra;)*
+        }
+    };
 }
 
 /// The legacy client state carried from one tick to the next (see [`Live::carried`]): the
@@ -57,6 +96,25 @@ pub(crate) enum Carried {
 }
 
 impl Live {
+    /// 1.8 – 1.16: the planner's movement limits of the live player stored here (jump boost,
+    /// movement speed, levitation, slow falling); `None` without one.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn legacy_limits(&self) -> Option<crate::plan::Limits> {
+        #[cfg(feature = "v1_8")]
+        if let Some(p) = self.v18.as_deref() {
+            return Some(crate::plan::Limits::of_v18(p));
+        }
+        #[cfg(feature = "v1_12_2")]
+        if let Some(p) = self.v12.as_deref() {
+            return Some(crate::plan::Limits::of_v12(p));
+        }
+        #[cfg(feature = "v1_16_5")]
+        if let Some(p) = self.v16.as_deref() {
+            return Some(crate::plan::Limits::of_v16(p));
+        }
+        None
+    }
+
     /// Stores the 26.1 player state (reusing the allocation).
     #[cfg(ghast_modern)]
     pub(crate) fn set_modern(&mut self, p: &ghast_physics::modern::PlayerState) {
@@ -94,8 +152,8 @@ pub(crate) trait Physics: 'static {
     /// A player standing still at `pos` (settled: on ground if a floor is right below).
     fn new_state(pos: [f64; 3], yaw: f32, pitch: f32) -> Self::State;
     /// A standing player like [`Physics::new_state`], with the live player's attributes,
-    /// effects, abilities and level when `live` has them (26.1).
-    #[cfg_attr(not(ghast_modern), allow(dead_code))]
+    /// effects, abilities and level when `live` has them (26.1; 1.8 – 1.16: movement speed,
+    /// effects and boots enchantments).
     fn new_state_live(pos: [f64; 3], yaw: f32, pitch: f32, live: &Live) -> Self::State {
         let _ = live;
         Self::new_state(pos, yaw, pitch)
@@ -197,11 +255,22 @@ impl Physics for P18 {
             s.input = input;
             s.horizontal_collision = hit;
         }
+        legacy_live!(s, live.v18.as_deref(), o.sprinting, depth_strider);
+        s
+    }
+
+    fn new_state_live(pos: [f64; 3], yaw: f32, pitch: f32, live: &Live) -> Self::State {
+        let mut s = Self::new_state(pos, yaw, pitch);
+        legacy_live!(s, live.v18.as_deref(), false, depth_strider);
         s
     }
 
     fn carry(live: &mut Live, s: &Self::State) {
         live.carried = Carried::V18(s.sprint_toggle_timer, s.input, s.horizontal_collision);
+    }
+
+    fn feed(live: &mut Live, s: &Self::State) {
+        store(&mut live.v18, s);
     }
 
     fn observe(s: &Self::State) -> Observation {
@@ -285,11 +354,22 @@ impl Physics for P12 {
             s.input = input;
             s.horizontal_collision = hit;
         }
+        legacy_live!(s, live.v12.as_deref(), o.sprinting, depth_strider);
+        s
+    }
+
+    fn new_state_live(pos: [f64; 3], yaw: f32, pitch: f32, live: &Live) -> Self::State {
+        let mut s = Self::new_state(pos, yaw, pitch);
+        legacy_live!(s, live.v12.as_deref(), false, depth_strider);
         s
     }
 
     fn carry(live: &mut Live, s: &Self::State) {
         live.carried = Carried::V12(s.sprint_toggle_timer, s.input, s.horizontal_collision);
+    }
+
+    fn feed(live: &mut Live, s: &Self::State) {
+        store(&mut live.v12, s);
     }
 
     fn observe(s: &Self::State) -> Observation {
@@ -375,11 +455,22 @@ impl Physics for P16 {
             s.input = input;
             s.horizontal_collision = hit;
         }
+        legacy_live!(s, live.v16.as_deref(), o.sprinting, enchantments);
+        s
+    }
+
+    fn new_state_live(pos: [f64; 3], yaw: f32, pitch: f32, live: &Live) -> Self::State {
+        let mut s = Self::new_state(pos, yaw, pitch);
+        legacy_live!(s, live.v16.as_deref(), false, enchantments);
         s
     }
 
     fn carry(live: &mut Live, s: &Self::State) {
         live.carried = Carried::V16(s.sprint_toggle_timer, s.input, s.horizontal_collision);
+    }
+
+    fn feed(live: &mut Live, s: &Self::State) {
+        store(&mut live.v16, s);
     }
 
     fn observe(s: &Self::State) -> Observation {

@@ -139,7 +139,80 @@ impl Default for Limits {
     }
 }
 
+/// Height of the highest point a jump of `power` reaches under `gravity` (vanilla's air drag
+/// 0.98 after each tick's gravity).
+#[cfg_attr(
+    not(any(
+        ghast_modern,
+        all(
+            feature = "client",
+            any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")
+        )
+    )),
+    allow(dead_code)
+)]
+fn jump_apex(power: f64, gravity: f64) -> f64 {
+    let (mut y, mut v, mut apex) = (0.0f64, power, 0.0f64);
+    for _ in 0..200 {
+        y += v;
+        apex = apex.max(y);
+        v = (v - gravity) * 0.98;
+        if v <= 0.0 {
+            break;
+        }
+    }
+    apex
+}
+
 impl Limits {
+    /// The limits of a 1.8 – 1.16 player: the apex of a standing jump (0.42 plus jump boost,
+    /// gravity 0.08); the gap-jump table only without jump boost, at the vanilla walking speed
+    /// (`speed`: the movement speed attribute's value without the sprint modifier) and with
+    /// vanilla gravity (`altered`: levitation or slow falling).
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    fn legacy(jump_boost: Option<i32>, speed: f64, altered: bool) -> Limits {
+        // `jump`: motionY 0.42 plus 0.1 per jump boost level (`float` sums).
+        let boost = jump_boost.map_or(0.0, |amp| f64::from((amp + 1) as f32 * 0.1));
+        let apex = jump_apex(f64::from(0.42f32) + boost, 0.08);
+        Limits {
+            step: STEP,
+            jump_up: MAX_JUMP_UP.min(apex - 0.2),
+            parkour: boost == 0.0 && (speed - f64::from(0.1f32)).abs() < 1e-9 && !altered,
+        }
+    }
+
+    /// The movement speed of a legacy player without its sprint modifier.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    fn walk_speed(mut m: ghast_physics::attribute::Modifiers, base: f64) -> f64 {
+        m.remove(ghast_physics::attribute::SPRINT_UUID);
+        m.value(base)
+    }
+
+    /// The limits of a live 1.8.9 player (speed and slowness are movement speed modifiers).
+    #[cfg(feature = "v1_8")]
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn of_v18(p: &ghast_physics::v1_8::PlayerState) -> Limits {
+        let speed = Self::walk_speed(p.speed_modifiers, p.movement_speed_base);
+        Self::legacy(p.effects.jump_boost, speed, false)
+    }
+
+    /// The limits of a live 1.12.2 player.
+    #[cfg(feature = "v1_12_2")]
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn of_v12(p: &ghast_physics::v1_12::PlayerState) -> Limits {
+        let speed = Self::walk_speed(p.speed_modifiers, p.movement_speed_base);
+        Self::legacy(p.effects.jump_boost, speed, p.effects.levitation.is_some())
+    }
+
+    /// The limits of a live 1.16.5 player.
+    #[cfg(feature = "v1_16_5")]
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn of_v16(p: &ghast_physics::v1_16_5::PlayerState) -> Limits {
+        let speed = Self::walk_speed(p.speed_modifiers, p.movement_speed_base);
+        let altered = p.effects.levitation.is_some() || p.effects.slow_falling;
+        Self::legacy(p.effects.jump_boost, speed, altered)
+    }
+
     /// The limits of a 26.1 player from its attributes and effects: step height, the apex of a
     /// standing jump (jump strength, jump boost, gravity); the gap-jump table only with vanilla
     /// jump, gravity, movement speed and scale.
@@ -152,15 +225,7 @@ impl Limits {
             .map_or(0.0, |amp| 0.1 * f64::from(amp + 1));
         let power = a.jump_strength.value() + boost;
         let gravity = a.gravity.value();
-        let (mut y, mut v, mut apex) = (0.0f64, power, 0.0f64);
-        for _ in 0..200 {
-            y += v;
-            apex = apex.max(y);
-            v = (v - gravity) * 0.98;
-            if v <= 0.0 {
-                break;
-            }
-        }
+        let apex = jump_apex(power, gravity);
         let eq = |x: f64, d: f64| (x - d).abs() < 1e-9;
         // The speed the player walks at: speed and slowness effects and other modifiers
         // count, sprinting does not (the table's jumps are measured sprinting).
@@ -1042,6 +1107,14 @@ impl Search {
     #[must_use]
     pub fn with_modern_player(mut self, player: &ghast_physics::modern::PlayerState) -> Search {
         self.cfg.limits = Limits::of(player);
+        self
+    }
+
+    /// Plans with these movement limits (the live player's on 1.8 – 1.16). Call before the
+    /// first [`Search::step`].
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn with_limits(mut self, limits: Limits) -> Search {
+        self.cfg.limits = limits;
         self
     }
 
@@ -3399,5 +3472,37 @@ mod limits_tests {
             q.attributes.movement_speed.add(id, amount, 2);
             assert!(!Limits::of(&q).parkour, "{amount}");
         }
+    }
+}
+
+#[cfg(all(test, feature = "v1_8", feature = "v1_16_5"))]
+mod legacy_limits_tests {
+    use super::Limits;
+    use ghast_physics::attribute::{SPRINT_AMOUNT, SPRINT_UUID};
+
+    /// 1.8 – 1.16: the gap-jump table needs the vanilla walking speed (sprinting keeps it, a
+    /// speed or slowness modifier does not), no jump boost and vanilla gravity; jump boost
+    /// keeps the 1-block jump, a negative one takes it away.
+    #[test]
+    fn legacy_limits_follow_the_live_player() {
+        let mut p = ghast_physics::v1_8::PlayerState::new([0.5, 64.0, 0.5], 0.0, 0.0);
+        assert_eq!(Limits::of_v18(&p), Limits::default());
+        p.speed_modifiers.insert(SPRINT_UUID, SPRINT_AMOUNT, 2);
+        assert_eq!(Limits::of_v18(&p), Limits::default(), "sprinting");
+        for amount in [0.4, -0.3] {
+            let mut q = p;
+            q.speed_modifiers.insert(1, amount, 2);
+            assert!(!Limits::of_v18(&q).parkour, "{amount}");
+        }
+        let mut q = p;
+        q.effects.jump_boost = Some(1);
+        let l = Limits::of_v18(&q);
+        assert!(!l.parkour && l.jump_up == Limits::default().jump_up);
+        q.effects.jump_boost = Some(-3);
+        assert!(Limits::of_v18(&q).jump_up < 1.0);
+        let mut r = ghast_physics::v1_16_5::PlayerState::new([0.5, 64.0, 0.5], 0.0, 0.0);
+        assert_eq!(Limits::of_v16(&r), Limits::default());
+        r.effects.slow_falling = true;
+        assert!(!Limits::of_v16(&r).parkour);
     }
 }

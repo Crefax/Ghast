@@ -293,11 +293,11 @@ impl Simulation {
         });
         let body = match path.version {
             #[cfg(feature = "v1_8")]
-            Version::V1_8 => Body::V18(P18::new_state(start, yaw0, 0.0)),
+            Version::V1_8 => Body::V18(P18::new_state_live(start, yaw0, 0.0, live)),
             #[cfg(feature = "v1_12_2")]
-            Version::V1_12 => Body::V12(P12::new_state(start, yaw0, 0.0)),
+            Version::V1_12 => Body::V12(P12::new_state_live(start, yaw0, 0.0, live)),
             #[cfg(feature = "v1_16_5")]
-            Version::V1_16_5 => Body::V16(P16::new_state(start, yaw0, 0.0)),
+            Version::V1_16_5 => Body::V16(P16::new_state_live(start, yaw0, 0.0, live)),
             #[cfg(feature = "v26_1")]
             Version::V26_1 => Body::V26(Box::new(P26::new_state_live(start, yaw0, 0.0, live))),
             #[cfg(feature = "v26_2")]

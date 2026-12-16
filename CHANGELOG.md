@@ -32,8 +32,15 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   first, then the stacks named by `FollowConfig::with_throwaway` (default
   `FollowConfig::THROWAWAY`), each selected before it is placed; out of blocks, it plans again
   without placing, and it never clicks with an item that places no block.
+- ghast-client: `TickContext::v1_8_player`, `v1_12_player` and `v1_16_5_player`, the client
+  player's movement state on the legacy versions (like `modern_player` on 26.x).
 
 ### Fixed
+
+- ghast-pathfinder follower on 1.8.9, 1.12.2 and 1.16.5: speed, slowness, jump boost and the
+  other movement effects of the live player go into the look-ahead, the pre-jump check and
+  the verification, and switch the gap-jump table off when they change the jump (before, a
+  player under Speed II or Slowness II jumped gaps into lava).
 
 - ghast-pathfinder: places go only into blocks vanilla replaces (air, grass, ferns, dead
   bushes, vines, one snow layer, ...), no longer into torches, flowers, crops, rails or signs,

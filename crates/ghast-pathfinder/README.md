@@ -52,7 +52,12 @@ slippery):
   Approximate: move costs stay vanilla's (a faster or slower player gets the same route); a
   higher step height is not used beyond 0.6; a scaled body (scale ≠ 1) still plans with the
   1.8-block clearance (the verification catches what does not fit); attributes that change
-  during the walk are seen by the controller, not by the plan.
+  during the walk are seen by the controller, not by the plan. On 1.8.9, 1.12.2 and 1.16.5
+  the `Follower` does the same with the client's movement state (`TickContext::v1_8_player`,
+  `v1_12_player`, `v1_16_5_player`): speed and slowness (movement speed modifiers), jump
+  boost, blindness, levitation, slow falling, dolphin's grace, depth strider and soul speed
+  go into its look-ahead and verification; gap jumps only at the vanilla walking speed, without
+  jump boost, levitation or slow falling.
 - **Build height.** From the dimension (`BlockSource::build_height`; the `Follower` takes it
   from the live player): negative Y works, below the bottom is unknown (never entered), above
   the top is air.
@@ -436,7 +441,8 @@ setbacks; corridor legs 15.1–15.6 s (1.8), 16.1–16.4 s (1.12), 16.2–16.4 s
 - Trapdoors are opened only for walks through them (not as hatches over ladders), and only
   where the opened trapdoor is not across the way. Not modelled: entities in the way,
   flight, boats,
-  1.16 sprint-swimming, speed / slowness effects in the costs.
+  1.16 sprint-swimming, speed / slowness effects in the costs (routes stay vanilla's; the
+  gap-jump table is switched off under them).
 - Digging, placing and door clicks are validated in the simulation and in a simulated client
   that acts through its crosshair. Places are sent only once the new block's cell is clear
   of the player's box (towering: when the feet, as the server has them, are above it), so

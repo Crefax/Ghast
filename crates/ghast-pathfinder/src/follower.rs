@@ -11,7 +11,7 @@ use crate::class::{Class, Table, flag, table};
 use crate::control::{Controller, ControllerConfig, Progress};
 use crate::goal::Goal;
 use crate::moves::MoveKind;
-use crate::physics::Observation;
+use crate::physics::{Live, Observation};
 use crate::plan::{Budget, DigTicks, Path, Pathfinder, PlanError, Search, move_holds};
 use crate::sim::{SimOutcome, Simulation};
 use crate::world::BlockSource;
@@ -74,6 +74,11 @@ pub(crate) trait Io {
     #[cfg(ghast_modern)]
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         None
+    }
+    /// 1.8 – 1.16: stores the live client player (its effects, movement speed modifiers and
+    /// boots enchantments) in `live`; nothing when the caller cannot tell.
+    fn legacy_live(&self, live: &mut Live) {
+        let _ = live;
     }
     /// The selected hotbar slot.
     fn held_slot(&self) -> u8 {
@@ -430,6 +435,22 @@ impl Io for TickContext<'_> {
     #[cfg(ghast_modern)]
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         TickContext::modern_player(self)
+    }
+
+    fn legacy_live(&self, live: &mut Live) {
+        let _ = &live;
+        #[cfg(feature = "v1_8")]
+        if let Some(p) = self.v1_8_player() {
+            crate::physics::store(&mut live.v18, p);
+        }
+        #[cfg(feature = "v1_12_2")]
+        if let Some(p) = self.v1_12_player() {
+            crate::physics::store(&mut live.v12, p);
+        }
+        #[cfg(feature = "v1_16_5")]
+        if let Some(p) = self.v1_16_5_player() {
+            crate::physics::store(&mut live.v16, p);
+        }
     }
 }
 
@@ -919,19 +940,30 @@ fn with_player<I: Io + ?Sized>(ctx: &I, search: Search, kit: &Kit) -> Search {
     if let Some(p) = ctx.modern_player() {
         return search.with_modern_player(p);
     }
-    let _ = ctx;
-    search
+    match legacy_limits(ctx) {
+        Some(l) => search.with_limits(l),
+        None => search,
+    }
+}
+
+/// 1.8 – 1.16: the planner's limits of the live player (jump boost, speed, levitation, slow
+/// falling); `None` when the caller cannot tell.
+fn legacy_limits<I: Io + ?Sized>(ctx: &I) -> Option<crate::plan::Limits> {
+    let mut live = Live::default();
+    ctx.legacy_live(&mut live);
+    live.legacy_limits()
 }
 
 /// The verification of `path` from the live player: its pose, velocity, sprint and food (and
-/// on 26.x its whole movement state), so the check runs what the follower will run.
+/// its movement state: 26.x all of it, 1.8 – 1.16 effects and movement speed), so the check
+/// runs what the follower will run.
 fn new_sim<I: Io + ?Sized>(ctx: &I, path: &Path, cfg: &ControllerConfig) -> Simulation {
-    #[allow(unused_mut)]
-    let mut live = crate::physics::Live::default();
+    let mut live = Live::default();
     #[cfg(ghast_modern)]
     if let Some(p) = ctx.modern_player() {
         live.set_modern(p);
     }
+    ctx.legacy_live(&mut live);
     Simulation::from_player(path, cfg, &ctx.observation(), &live)
 }
 
@@ -2118,6 +2150,9 @@ impl Follower {
         if let Some(p) = ctx.modern_player() {
             cfg.limits = crate::plan::Limits::of(p);
         }
+        if let Some(l) = legacy_limits(ctx) {
+            cfg.limits = l;
+        }
         let holds = |b: usize| {
             let Some(s) = steps.get(b) else {
                 return true;
@@ -2481,6 +2516,7 @@ impl Follower {
         if let Some(p) = ctx.modern_player() {
             ctrl.set_modern_player(p);
         }
+        ctx.legacy_live(ctrl.live_mut());
         let (yaw, pitch) = ctrl.aim(&obs, &world_of(ctx));
         let done = matches!(
             ctrl.progress(),
@@ -2858,6 +2894,9 @@ pub(crate) mod tests {
         /// A hotbar (`None`: the follower sees no items; digs take `5 + 30 × hardness` ticks
         /// and places put stone, as before items were modelled).
         pub(crate) kit: Option<SimKit>,
+        /// The follower is not told the live player's effects and movement speed on 1.8 – 1.16
+        /// ([`Io::legacy_live`] stores nothing: a client before it was).
+        pub(crate) hide_live: bool,
     }
 
     /// The simulated client's hotbar: items are the test's numbers (0 = empty).
@@ -2961,6 +3000,7 @@ pub(crate) mod tests {
                 respawns: false,
                 pushed: false,
                 kit: None,
+                hide_live: false,
             }
         }
 
@@ -3342,6 +3382,12 @@ pub(crate) mod tests {
 
         fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
             P::as_modern(&self.state)
+        }
+
+        fn legacy_live(&self, live: &mut crate::physics::Live) {
+            if !self.hide_live {
+                P::feed(live, &self.state);
+            }
         }
     }
 
@@ -7116,3 +7162,13 @@ mod tests_sprint_jump_food {
 ))]
 #[path = "follower_tools_tests.rs"]
 mod tests_tools;
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+#[path = "follower_live_tests.rs"]
+mod tests_live;
