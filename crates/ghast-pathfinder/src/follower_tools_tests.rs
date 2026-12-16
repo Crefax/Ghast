@@ -226,9 +226,17 @@ fn drive<P: Physics, W: BlockSource>(
 /// The stone on the line through [`wall`] is protected (the server puts it back after every
 /// dig): dug at most twice, then the way through the planks.
 fn protected_dig<P: Physics, W: BlockSource>(w: &W) {
+    // The answer after the prediction's ack (26.x), and a block change one tick after the
+    // break, while the controller still wants the block (the held button on it goes on).
+    protected_dig_after::<P, W>(w, 4, 3);
+    protected_dig_after::<P, W>(w, 0, 1);
+}
+
+fn protected_dig_after<P: Physics, W: BlockSource>(w: &W, ack: u32, back: u32) {
     let v = P::VERSION;
     let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
-    io.ack_delay = 4;
+    io.ack_delay = ack;
+    io.refuse_delay = back;
     io.protected = vec![[3, 64, 0], [3, 65, 0]];
     let mut f = Follower::new(Pathfinder::new(dig_cfg()), FollowConfig::default());
     let (s, ticks) = drive(&mut io, &mut f, Goal::Block([6, 64, 0]), 4000);
@@ -241,8 +249,52 @@ fn protected_dig<P: Physics, W: BlockSource>(w: &W) {
     );
     assert!(f.stats().refused >= 1, "{v:?}: {:?}", f.stats());
     // Two digs of a protected block at most (each counted per block), then the planks.
-    assert!(io.digs <= 2 * 2 + 2, "{v:?}: {} digs", io.digs);
+    assert!(io.digs <= 2 * 2 + 2, "{v:?} back {back}: {} digs", io.digs);
     assert!(ticks < 2000, "{v:?}: {ticks} ticks");
+    assert_eq!(io.early_starts, 0, "{v:?} back {back}");
+}
+
+/// A tunnel of five stone blocks two high dug with a pickaxe: every dig starts no sooner after
+/// the last finish than a held button allows (the client's hit delay); instant blocks go one
+/// after the other without it.
+fn cadence<P: Physics, W: BlockSource>(w: &W, instant: bool) -> (u32, u32) {
+    let v = P::VERSION;
+    let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+    let t: fn(u16, u32) -> Option<f64> = if instant {
+        |_, _| Some(1.0)
+    } else {
+        |item, _| Some(if item == PICK { 23.0 } else { 150.0 })
+    };
+    io.kit = Some(SimKit::new(&[(PICK, 1)], t, block));
+    let mut f = Follower::new(Pathfinder::new(dig_cfg()), FollowConfig::default());
+    let (s, ticks) = drive(&mut io, &mut f, Goal::Block([8, 64, 0]), 4000);
+    assert_eq!(s, FollowStatus::Arrived, "{v:?}: {:?}", f.stats());
+    assert_eq!(io.digs, 10, "{v:?}");
+    assert_eq!(io.early_starts, 0, "{v:?} instant {instant}");
+    (ticks, io.starts)
+}
+
+/// Stone floor, bedrock around a corridor at z = 0 filled with stone from x = 2 to 6.
+fn tunnel<W>(ids: Ids, mut fill: impl FnMut([i32; 3], [i32; 3], u32) -> W) {
+    fill([-32, 63, -32], [31, 63, 31], ids.stone);
+    fill([-4, 64, -2], [12, 66, 2], ids.bedrock);
+    fill([-1, 64, 0], [9, 65, 0], 0);
+    fill([2, 64, 0], [6, 65, 0], ids.stone);
+}
+
+#[test]
+fn digs_wait_the_hit_delay() {
+    let mut w = super::tests::flat(2);
+    tunnel(IDS_1_8, |a, b, r| w.fill_raw(a, b, r as u16));
+    let (slow, _) = cadence::<P18, _>(&w, false);
+    let (fast, starts) = cadence::<P18, _>(&w, true);
+    assert_eq!(starts, 10);
+    assert!(fast < slow, "{fast} {slow}");
+    let mut m = ghast_physics::modern::memory_world_26_4();
+    m.load_chunks(-2, -2, 2, 2);
+    tunnel(ids_26_4(), |a, b, r| m.fill_raw(a, b, r as u16));
+    cadence::<P264, _>(&m, false);
+    cadence::<P264, _>(&m, true);
 }
 
 #[test]

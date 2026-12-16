@@ -1098,6 +1098,13 @@ const MAX_CONFIRM_TICKS: u32 = 40;
 /// one is given up as refused (the server keeps putting the block back or keeps the cell
 /// empty: a protected region): the move is avoided and the path planned again.
 const MAX_WORK_TRIES: u32 = 2;
+
+/// Vanilla's hit delay (`blockHitDelay` / `destroyDelay`): after a block broke under the held
+/// left button (and after every creative dig) the held button waits this many ticks, so the
+/// next block's dig starts on the sixth tick after the finish. A fresh press would start it
+/// at once (vanilla's click does not wait); anticheats flag starts that come sooner than a
+/// held button allows, so the follower waits for it before each new press.
+const HIT_DELAY: u32 = 5;
 /// Server moves on one move before the follower avoids the move (an anticheat that sets the
 /// player back on it every time would otherwise make it replan the same path forever).
 const MAX_SETBACKS: u32 = 2;
@@ -1383,6 +1390,10 @@ impl Follower {
             digging: false,
             dig_at: None,
             undone: HashMap::new(),
+            broken_seen: 0,
+            hit_seen: 0,
+            dig_rest: 0,
+            dig_under_falling: false,
             kit: Kit::default(),
             tools: ToolCache::default(),
             worked: false,
@@ -1595,6 +1606,33 @@ impl Follower {
             ctx.set_left_button(false);
         }
         self.digging = false;
+    }
+
+    /// What the left button did last tick: a block it broke counts against that block's
+    /// tries ([`MAX_WORK_TRIES`], whatever the controller asks next: a block the server puts
+    /// back while the controller still wants it, or that a held button breaks again and again
+    /// without a new start on 1.16.5 / 26.x, is caught too), and a break that set the hit
+    /// delay starts the wait before the next fresh press ([`HIT_DELAY`]).
+    fn watch_digs<I: Io + ?Sized>(&mut self, ctx: &I) {
+        let broken = ctx.broken();
+        let delay = ctx.hit_delay();
+        let fresh_break = broken != self.broken_seen;
+        // A survival break under the held button set the delay from 0 (the dig went on only
+        // with none left); an instant break on a fresh press leaves what was there; every
+        // creative dig sets it.
+        if fresh_break && delay >= HIT_DELAY && (self.hit_seen < HIT_DELAY || ctx.creative()) {
+            self.dig_rest = HIT_DELAY;
+        } else {
+            self.dig_rest = self.dig_rest.saturating_sub(1);
+        }
+        if fresh_break
+            && let Some(d) = self.dig_at
+            && !self.dig_under_falling
+        {
+            *self.undone.entry(d).or_insert(0) += 1;
+        }
+        self.broken_seen = broken;
+        self.hit_seen = delay;
     }
 
     /// The server refused the dig or place at `block` [`MAX_WORK_TRIES`] times: the move
@@ -2453,6 +2491,7 @@ impl Follower {
             return self.status;
         }
         self.ticks = self.ticks.wrapping_add(1);
+        self.watch_digs(ctx);
         if ctx.pushed() || ctx.hurt() {
             self.last_push = Some(self.ticks);
         }
@@ -2818,22 +2857,19 @@ impl Follower {
         {
             self.spent = None;
         }
-        // A dig that ended with the block gone (as the client sees it): counted per block, so
-        // a block the server keeps putting back (a protected region) is not dug forever.
-        if let Some(prev) = self.dig_at
-            && cmd.dig != Some(prev)
-            && !class_at(table(ctrl_version), &world_of(ctx), prev)
-                .is_some_and(|c| c.has(flag::SOLID))
-        {
-            *self.undone.entry(prev).or_insert(0) += 1;
-        }
         if let Some(d) = cmd.dig {
-            // A new dig (not one under way): the best tool first, the dig from the next tick
-            // (the slot packet goes before this tick's movement packet, like a hotbar key).
-            let fresh = self.dig_at != Some(d) || !ctx.left_button();
-            if fresh && self.undone.get(&d).is_some_and(|&n| n >= MAX_WORK_TRIES) {
+            // Broken twice already (counted by `watch_digs`) and wanted again: the server
+            // keeps putting it back.
+            if self.undone.get(&d).is_some_and(|&n| n >= MAX_WORK_TRIES) {
                 return self.refused_work(ctx, "dig", d);
             }
+            // A new dig (not one under way): the best tool first, the dig from the next tick
+            // (the slot packet goes before this tick's movement packet, like a hotbar key).
+            let held = ctx.left_button();
+            let fresh = self.dig_at != Some(d) || !held;
+            // Nothing is being dug while the hit delay runs: a held button may stay held
+            // (it counts the delay down like a player's, whatever block the crosshair is on).
+            let waiting = held && ctx.hit_delay() > 0;
             let switch = if fresh && self.cfg.tools && self.pf.config().dig.is_some() {
                 ctx.dig_slot(d).filter(|&k| k != ctx.held_slot())
             } else {
@@ -2841,11 +2877,20 @@ impl Follower {
             };
             if let Some(k) = switch {
                 ctx.select_slot(k);
-                ctx.set_left_button(false);
+                ctx.set_left_button(waiting);
+                self.dig_at = None;
+            } else if fresh && !held && self.dig_rest > 0 {
+                // A press now would start this block sooner after the last one than a held
+                // button would: wait.
                 self.dig_at = None;
             } else {
                 let on = ctx.targets(d);
-                ctx.set_left_button(on);
+                ctx.set_left_button(on || waiting);
+                if on && self.dig_at != Some(d) {
+                    self.dig_under_falling =
+                        class_at(table(ctrl_version), &world_of(ctx), [d[0], d[1] + 1, d[2]])
+                            .is_some_and(|c| c.has(flag::FALLING));
+                }
                 self.dig_at = on.then_some(d);
                 self.worked |= on;
             }
@@ -3049,6 +3094,21 @@ pub(crate) mod tests {
         pub(crate) hide_air: bool,
         /// Drowning hurts (the air 20 ticks past 0).
         pub(crate) drowned: u32,
+        /// The client's hit delay: 5 after a block broke under the held button, counted down
+        /// by the held ticks on a block; a held button starts no dig while it runs, a press
+        /// does (and its held ticks count it down before the dig makes progress).
+        hit_delay: u32,
+        /// The left button was held last tick (a press is a click).
+        left_was: bool,
+        /// The tick ([`SimIo::ticks`]) of the last block that broke under the held button.
+        last_finish: Option<u32>,
+        /// Dig starts (a press, or the held button on a new block).
+        pub(crate) starts: u32,
+        /// Dig starts sooner after the last finish than a held button allows (six ticks).
+        pub(crate) early_starts: u32,
+        /// Ticks a refused dig's block takes to come back (default 3; with
+        /// [`SimIo::ack_delay`] the larger of both).
+        pub(crate) refuse_delay: u32,
         /// Busy ([`Io::busy`]) while [`SimIo::ticks`] is in the range.
         pub(crate) busy_at: Option<(std::ops::Range<u32>, super::Busy)>,
     }
@@ -3159,7 +3219,68 @@ pub(crate) mod tests {
                 breathing: false,
                 hide_air: false,
                 drowned: 0,
+                hit_delay: 0,
+                left_was: false,
+                last_finish: None,
+                starts: 0,
+                early_starts: 0,
+                refuse_delay: 3,
                 busy_at: None,
+            }
+        }
+
+        /// Held ticks of progress `b` needs with the held item.
+        fn dig_need(&self, b: [i32; 3]) -> u32 {
+            match &self.kit {
+                Some(k) => {
+                    let raw = self.world.raw_block(b[0], b[1], b[2]).unwrap_or(0);
+                    (k.ticks)(k.item(k.held), raw).map_or(u32::MAX, |t| t.ceil() as u32)
+                }
+                None => 5 + (f64::from(self.class(b).hardness.max(0.0)) * 30.0) as u32,
+            }
+        }
+
+        /// A dig start on `b`; an instant block breaks at once (no hit delay). Whether it
+        /// broke.
+        fn start_dig(&mut self, b: [i32; 3]) -> bool {
+            self.starts += 1;
+            if self
+                .last_finish
+                .is_some_and(|f| self.ticks.wrapping_sub(f) < super::HIT_DELAY + 1)
+            {
+                self.early_starts += 1;
+            }
+            self.digging = Some((b, 0));
+            if self.dig_need(b) <= 1 {
+                self.break_block(b);
+                return true;
+            }
+            false
+        }
+
+        /// `b` breaks (and the server's answer is scheduled).
+        fn break_block(&mut self, b: [i32; 3]) {
+            if let Some(k) = &mut self.kit {
+                k.dug_with.push(k.held);
+            }
+            let before = self.world.raw_block(b[0], b[1], b[2]).unwrap_or(0);
+            self.world.set.insert(b, 0);
+            self.digging = None;
+            self.digs += 1;
+            let protected = self.protected.contains(&b);
+            if self.ack_delay > 0 || protected {
+                self.predicted.push(Predicted {
+                    left: self.ack_delay.max(self.refuse_delay),
+                    pos: b,
+                    before,
+                    at: P::observe(&self.state).pos,
+                    refused: protected || self.refuse.contains(&self.digs),
+                });
+            }
+            if let Some((nth, delay, to)) = self.teleport
+                && nth == self.digs
+            {
+                self.teleport_due = Some((delay, to));
             }
         }
 
@@ -3167,45 +3288,27 @@ pub(crate) mod tests {
         pub(crate) fn advance(&mut self) {
             // The digging hand first (the server judges it with the pose sent last tick).
             let target = self.ray().map(|(b, _)| b);
+            let press = self.left && !self.left_was;
+            self.left_was = self.left;
             match (self.left, target) {
                 (true, Some(b)) => {
-                    let n = match self.digging {
-                        Some((d, n)) if d == b => n + 1,
-                        _ => 1,
-                    };
-                    let hard = self.class(b).hardness.max(0.0);
-                    let need = match &self.kit {
-                        Some(k) => {
-                            let raw = self.world.raw_block(b[0], b[1], b[2]).unwrap_or(0);
-                            (k.ticks)(k.item(k.held), raw).map_or(u32::MAX, |t| t.ceil() as u32)
-                        }
-                        None => 5 + (f64::from(hard) * 30.0) as u32,
-                    };
-                    if n >= need {
-                        if let Some(k) = &mut self.kit {
-                            k.dug_with.push(k.held);
-                        }
-                        let before = self.world.raw_block(b[0], b[1], b[2]).unwrap_or(0);
-                        self.world.set.insert(b, 0);
-                        self.digging = None;
-                        self.digs += 1;
-                        let protected = self.protected.contains(&b);
-                        if self.ack_delay > 0 || protected {
-                            self.predicted.push(Predicted {
-                                left: self.ack_delay.max(3),
-                                pos: b,
-                                before,
-                                at: P::observe(&self.state).pos,
-                                refused: protected || self.refuse.contains(&self.digs),
-                            });
-                        }
-                        if let Some((nth, delay, to)) = self.teleport
-                            && nth == self.digs
-                        {
-                            self.teleport_due = Some((delay, to));
+                    // The press's click: a start (an instant block breaks at once).
+                    let broke = press && self.start_dig(b);
+                    // The held button: the hit delay first, then the dig's progress (a new
+                    // block under the crosshair is a start, without progress this tick).
+                    if broke {
+                    } else if self.hit_delay > 0 {
+                        self.hit_delay -= 1;
+                    } else if let Some((d, n)) = self.digging.filter(|&(d, _)| d == b) {
+                        if n + 1 >= self.dig_need(b) {
+                            self.break_block(b);
+                            self.hit_delay = 5;
+                            self.last_finish = Some(self.ticks);
+                        } else {
+                            self.digging = Some((d, n + 1));
                         }
                     } else {
-                        self.digging = Some((b, n));
+                        self.start_dig(b);
                     }
                 }
                 _ => self.digging = None,
@@ -3460,6 +3563,14 @@ pub(crate) mod tests {
 
         fn targets(&self, block: [i32; 3]) -> bool {
             self.ray().is_some_and(|(b, _)| b == block)
+        }
+
+        fn broken(&self) -> u64 {
+            u64::from(self.digs)
+        }
+
+        fn hit_delay(&self) -> u32 {
+            self.hit_delay
         }
 
         fn place_against(&mut self, against: [i32; 3], dir: [i32; 3]) -> bool {
