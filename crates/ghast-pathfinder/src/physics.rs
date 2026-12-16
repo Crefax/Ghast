@@ -66,6 +66,7 @@ pub(crate) fn store<T: Copy>(slot: &mut Option<Box<T>>, p: &T) {
 /// 1.8 – 1.16: copies the live player's movement speed (base and modifiers), effects and boots
 /// enchantments into a rebuilt state `$s` sprinting as `$sprint` says. The live modifier list
 /// is kept as it is (vanilla's summation order) when its sprint modifier agrees.
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
 macro_rules! legacy_live {
     ($s:ident, $t:expr, $sprint:expr, $($extra:ident),*) => {
         if let Some(t) = $t {

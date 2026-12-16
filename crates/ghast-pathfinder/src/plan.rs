@@ -142,6 +142,7 @@ const DEFAULT_MAX_FALL: f64 = 3.0;
 
 /// The highest drop planned under slow falling (no fall damage at all; the deepest the
 /// planner searches below the player like [`Config::max_water_fall`]).
+#[cfg_attr(not(any(ghast_modern, feature = "v1_16_5")), allow(dead_code))]
 const SLOW_FALL_DROP: f64 = 16.0;
 
 impl Default for Limits {
@@ -185,7 +186,13 @@ impl Limits {
     /// gravity 0.08); the gap-jump table only without jump boost, at the vanilla walking speed
     /// (`speed`: the movement speed attribute's value without the sprint modifier) and with
     /// vanilla gravity (`altered`: levitation or slow falling).
-    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    #[cfg_attr(
+        not(all(
+            feature = "client",
+            any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")
+        )),
+        allow(dead_code)
+    )]
     fn legacy(jump_boost: Option<i32>, speed: f64, altered: bool) -> Limits {
         // `jump`: motionY 0.42 plus 0.1 per jump boost level (`float` sums).
         let boost = jump_boost.map_or(0.0, |amp| f64::from((amp + 1) as f32 * 0.1));
@@ -211,7 +218,13 @@ impl Limits {
     }
 
     /// The movement speed of a legacy player without its sprint modifier.
-    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    #[cfg_attr(
+        not(all(
+            feature = "client",
+            any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")
+        )),
+        allow(dead_code)
+    )]
     fn walk_speed(mut m: ghast_physics::attribute::Modifiers, base: f64) -> f64 {
         m.remove(ghast_physics::attribute::SPRINT_UUID);
         m.value(base)
