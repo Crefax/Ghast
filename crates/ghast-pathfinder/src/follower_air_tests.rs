@@ -1,0 +1,178 @@
+//! Air under water: stretches with the head under water no longer than the air lasts, from the
+//! live air for the stretch the player is in.
+
+use super::tests::SimIo;
+use super::{FollowConfig, FollowStatus, Follower};
+use crate::physics::{P18, P264, Physics};
+use crate::plan::{Config, Pathfinder};
+use crate::world::BlockSource;
+use crate::{Goal, Version};
+
+#[derive(Clone, Copy)]
+struct Ids {
+    stone: u16,
+    water: u16,
+}
+
+const IDS_1_8: Ids = Ids {
+    stone: 1 << 4,
+    water: 9 << 4,
+};
+
+fn ids_26_4() -> Ids {
+    let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
+    Ids {
+        stone: id("stone"),
+        water: id("water"),
+    }
+}
+
+/// A `fill_raw` of a world.
+type Fill<'a> = &'a mut dyn FnMut([i32; 3], [i32; 3], u16);
+
+/// A stone floor (y 63) and a stone block (x 0..len, y 64..=70) through which a flooded
+/// tunnel (z -1..=1, y 64..=66) runs along x; the block spans z -`half`..=`half` (the way round
+/// it is past that). Start west of it at (-3.5, 64, 0.5), goal east at (len + 2, 64, 0).
+fn tunnel(len: i32, half: i32) -> impl Fn(Ids, Fill<'_>) {
+    move |ids, fill| {
+        fill([-32, 63, -32], [47, 63, 47], ids.stone);
+        // `half` 32 or more: across the loaded terrain (chunks -2..=2).
+        let (lo, hi) = if half >= 32 { (-32, 47) } else { (-half, half) };
+        fill([0, 64, lo], [len - 1, 70, hi], ids.stone);
+        fill([0, 64, -1], [len - 1, 66, 1], ids.water);
+    }
+}
+
+/// Runs `f` on a 1.8.9 and a 26.4 world (chunks -2..=2), each built by `build`.
+fn both(
+    build: impl Fn(Ids, Fill<'_>),
+    mut f18: impl FnMut(&ghast_physics::v1_8::MemoryWorld, Version),
+    mut f26: impl FnMut(&ghast_physics::modern::MemoryWorld264, Version),
+) {
+    let mut w = super::tests::flat(2);
+    build(IDS_1_8, &mut |a, b, r| w.fill_raw(a, b, r));
+    f18(&w, Version::V1_8);
+    let mut m = ghast_physics::modern::memory_world_26_4();
+    m.load_chunks(-2, -2, 2, 2);
+    build(ids_26_4(), &mut |a, b, r| m.fill_raw(a, b, r));
+    f26(&m, Version::V26_4);
+}
+
+/// What a run did.
+#[derive(Debug)]
+struct Outcome {
+    status: FollowStatus,
+    ticks: u32,
+    drowned: u32,
+    /// The longest time with the head under water.
+    longest_under: i32,
+    /// The furthest east the feet went in the tunnel's line (x below 30).
+    max_x: f64,
+    end: [f64; 3],
+}
+
+/// Follows from `feet` to `goal` with `cfg`, the player's air set to `air` first.
+fn run<P: Physics, W: BlockSource>(
+    w: &W,
+    feet: [f64; 3],
+    goal: [i32; 3],
+    cfg: Config,
+    air: i32,
+) -> Outcome {
+    let mut io = SimIo::<P, W>::new(w, feet);
+    io.air = air;
+    let mut f = Follower::new(Pathfinder::new(cfg), FollowConfig::default());
+    f.goto(Goal::Block(goal));
+    let mut o = Outcome {
+        status: FollowStatus::Moving,
+        ticks: 0,
+        drowned: 0,
+        longest_under: 0,
+        max_x: feet[0],
+        end: feet,
+    };
+    while o.ticks < 4000 {
+        o.status = f.step(&mut io);
+        if o.status != FollowStatus::Moving {
+            break;
+        }
+        io.advance();
+        o.ticks += 1;
+        o.longest_under = o.longest_under.max(air - io.air);
+        let p = io.feet();
+        if p[2].abs() < 2.0 && p[0] < 30.0 {
+            o.max_x = o.max_x.max(p[0]);
+        }
+    }
+    o.drowned = io.drowned;
+    o.end = io.feet();
+    o
+}
+
+/// No way round (the block fills the loaded terrain across): a short tunnel is swum through;
+/// a long one gets no path and the player stays out of it, where without the air limit
+/// (before it existed) the follower swims in and drowns.
+#[test]
+fn flooded_tunnels_without_a_way_round() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version, len: i32) {
+        let goal = [len + 2, 64, 0];
+        let o = run::<P, W>(w, [-3.5, 64.0, 0.5], goal, Config::default(), 300);
+        eprintln!("{version:?} tunnel {len}: {o:?}");
+        assert_eq!(o.drowned, 0, "{version:?} {len}: {o:?}");
+        if len < 10 {
+            assert_eq!(o.status, FollowStatus::Arrived, "{version:?} {len}: {o:?}");
+            assert!(o.longest_under > 20, "{version:?} {len}: {o:?}");
+            return;
+        }
+        assert_ne!(o.status, FollowStatus::Arrived, "{version:?} {len}: {o:?}");
+        assert!(o.end[0] < 1.0, "{version:?} {len}: into the tunnel {o:?}");
+        let off = Config::default().with_air(false);
+        let o = run::<P, W>(w, [-3.5, 64.0, 0.5], goal, off, 300);
+        eprintln!("{version:?} tunnel {len}, no air limit: {o:?}");
+        assert!(o.drowned > 0, "{version:?} {len}: {o:?}");
+    }
+    for len in [8, 40] {
+        both(
+            tunnel(len, 32),
+            |w, v| check::<P18, _>(w, v, len),
+            |w, v| check::<P264, _>(w, v, len),
+        );
+    }
+}
+
+/// A way round the block: a tunnel swum through without the air limit (it is the cheaper way
+/// by the move costs) drowns the player; with it the follower walks round.
+#[test]
+fn flooded_tunnel_too_long_takes_the_way_round() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let goal = [22, 64, 0];
+        let o = run::<P, W>(w, [-3.5, 64.0, 0.5], goal, Config::default(), 300);
+        eprintln!("{version:?}: {o:?}");
+        assert_eq!(o.status, FollowStatus::Arrived, "{version:?}: {o:?}");
+        assert_eq!(o.drowned, 0, "{version:?}: {o:?}");
+        assert!(o.longest_under < 20, "{version:?}: {o:?}");
+        let off = Config::default().with_air(false);
+        let o = run::<P, W>(w, [-3.5, 64.0, 0.5], goal, off, 300);
+        eprintln!("{version:?}, no air limit: {o:?}");
+        assert!(o.drowned > 0 || o.longest_under > 200, "{version:?}: {o:?}");
+    }
+    both(tunnel(20, 30), check::<P18, _>, check::<P264, _>);
+}
+
+/// Already in a long tunnel with little air left: the follower goes back out the near end
+/// (the far one is out of reach of the air), before the air runs out, and walks round. (On
+/// 26.4 the swim back ends in the swimming pose under the tunnel's mouth, where the next plan
+/// finds no standing start: `StartBlocked`, a limit of the planner's start, not of the air.)
+#[test]
+fn nearly_out_of_air_turns_back() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let o = run::<P, W>(w, [3.5, 64.0, 0.5], [42, 64, 0], Config::default(), 120);
+        eprintln!("{version:?}: {o:?}");
+        assert_eq!(o.drowned, 0, "{version:?}: {o:?}");
+        assert!(o.max_x < 4.0, "{version:?}: deeper into the tunnel {o:?}");
+        if version == Version::V1_8 {
+            assert_eq!(o.status, FollowStatus::Arrived, "{version:?}: {o:?}");
+        }
+    }
+    both(tunnel(40, 12), check::<P18, _>, check::<P264, _>);
+}

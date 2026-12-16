@@ -80,6 +80,14 @@ pub(crate) trait Io {
     fn legacy_live(&self, live: &mut Live) {
         let _ = live;
     }
+    /// The player's air supply (ticks, at most 300); `None`: not known (full).
+    fn air_supply(&self) -> Option<i32> {
+        None
+    }
+    /// The player breathes under water (water breathing or conduit power).
+    fn breathes_under_water(&self) -> bool {
+        false
+    }
     /// The selected hotbar slot.
     fn held_slot(&self) -> u8 {
         0
@@ -435,6 +443,15 @@ impl Io for TickContext<'_> {
     #[cfg(ghast_modern)]
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         TickContext::modern_player(self)
+    }
+
+    fn air_supply(&self) -> Option<i32> {
+        TickContext::air_supply(self)
+    }
+
+    fn breathes_under_water(&self) -> bool {
+        // Water breathing (13), conduit power (29) in the classic numbering.
+        self.effects().iter().any(|e| matches!(e.id, 13 | 29))
     }
 
     fn legacy_live(&self, live: &mut Live) {
@@ -936,6 +953,12 @@ fn with_player<I: Io + ?Sized>(ctx: &I, search: Search, kit: &Kit) -> Search {
     } else {
         search
     };
+    // Stretches under water as long as the live air lasts.
+    let air = (!ctx.breathes_under_water()).then(|| {
+        let max = crate::plan::MAX_AIR;
+        (ctx.air_supply().unwrap_or(max).min(max), max)
+    });
+    let search = search.with_air_supply(air);
     #[cfg(ghast_modern)]
     if let Some(p) = ctx.modern_player() {
         return search.with_modern_player(p);
@@ -2897,6 +2920,14 @@ pub(crate) mod tests {
         /// The follower is not told the live player's effects and movement speed on 1.8 – 1.16
         /// ([`Io::legacy_live`] stores nothing: a client before it was).
         pub(crate) hide_live: bool,
+        /// The air supply ([`Io::air_supply`]).
+        pub(crate) air: i32,
+        /// Water breathing ([`Io::breathes_under_water`]): the air stays.
+        pub(crate) breathing: bool,
+        /// The follower is not told the air (a client before it was).
+        pub(crate) hide_air: bool,
+        /// Drowning hurts (the air 20 ticks past 0).
+        pub(crate) drowned: u32,
     }
 
     /// The simulated client's hotbar: items are the test's numbers (0 = empty).
@@ -3001,6 +3032,10 @@ pub(crate) mod tests {
                 pushed: false,
                 kit: None,
                 hide_live: false,
+                air: crate::plan::MAX_AIR,
+                breathing: false,
+                hide_air: false,
+                drowned: 0,
             }
         }
 
@@ -3100,9 +3135,27 @@ pub(crate) mod tests {
             self.ticks += 1;
             let now = P::observe(&self.state);
             let t = crate::class::table(P::VERSION);
+            // Air: one tick less with the eyes in water, refilled by 4 out of it (1.13+;
+            // 1.8 refills at once); 20 ticks past 0 the player drowns a little.
+            let eyes = [
+                now.pos[0].floor() as i32,
+                (now.pos[1] + 1.62).floor() as i32,
+                now.pos[2].floor() as i32,
+            ];
+            if !self.breathing && self.class(eyes).has(crate::class::flag::WATER) {
+                self.air -= 1;
+            } else {
+                self.air = (self.air + 4).min(crate::plan::MAX_AIR);
+            }
+            let drowning = self.air <= -20;
+            if drowning {
+                self.air = 0;
+                self.drowned += 1;
+            }
             self.hurt = (now.on_ground && fall > 3.0)
                 || super::touches_hazard(t, &self.world, now.pos)
-                || self.hurt_at.contains(&self.ticks);
+                || self.hurt_at.contains(&self.ticks)
+                || drowning;
             self.hurts += u32::from(self.hurt);
             if let Some((at, changes)) = &self.trap
                 && crate::Pathfinder::start_block(now.pos) == *at
@@ -3382,6 +3435,14 @@ pub(crate) mod tests {
 
         fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
             P::as_modern(&self.state)
+        }
+
+        fn air_supply(&self) -> Option<i32> {
+            (!self.hide_air).then_some(self.air)
+        }
+
+        fn breathes_under_water(&self) -> bool {
+            self.breathing
         }
 
         fn legacy_live(&self, live: &mut crate::physics::Live) {
@@ -7172,3 +7233,13 @@ mod tests_tools;
 ))]
 #[path = "follower_live_tests.rs"]
 mod tests_live;
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+#[path = "follower_air_tests.rs"]
+mod tests_air;

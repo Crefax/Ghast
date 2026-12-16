@@ -88,6 +88,10 @@ pub struct Config {
     /// Blocks not to break, step on or place against, areas to stay out of (none by default;
     /// see [`Constraints`]).
     pub constraints: Constraints,
+    /// Hold each stretch with the head under water to what the player's air lasts (300 ticks
+    /// full, the live air for the stretch the player is already in, see
+    /// [`Search::with_air_supply`]), with a margin. Default on.
+    pub air: bool,
     /// What the player's body can do (26.1 attributes; vanilla by default).
     pub(crate) limits: Limits,
     /// With [`Config::sprint`], also the gap jumps that need a sprint (off for a player whose
@@ -262,6 +266,7 @@ impl Default for Config {
             max_nodes: 250_000,
             heuristic_weight: 1.0,
             constraints: Constraints::default(),
+            air: true,
             limits: Limits::default(),
             sprint_jumps: true,
             dig_ticks: None,
@@ -304,6 +309,12 @@ impl Config {
     #[must_use]
     pub fn with_climb(mut self, on: bool) -> Self {
         self.climb = on;
+        self
+    }
+    /// The air limit of stretches under water ([`Config::air`]) on or off.
+    #[must_use]
+    pub fn with_air(mut self, on: bool) -> Self {
+        self.air = on;
         self
     }
     /// Digging (None = off).
@@ -652,6 +663,7 @@ impl Pathfinder {
             outside: false,
             rules: self.cfg.constraints.resolve(version),
             place_budget: None,
+            air: self.cfg.air.then_some((MAX_AIR, MAX_AIR)),
         }
     }
 
@@ -976,6 +988,52 @@ fn placed_on_way(recs: &Recs, work: &[Work], mut i: u32) -> u32 {
     n
 }
 
+/// A player's full air supply in ticks (`getMaxAir`).
+pub(crate) const MAX_AIR: i32 = 300;
+
+/// Ticks of air a stretch under water keeps in reserve (the move costs are estimates; the
+/// player drowns 20 ticks after the air reaches 0).
+const AIR_MARGIN: i32 = 60;
+
+/// Real ticks per tick of move cost under water: the swim costs are measured in open water,
+/// and a swim under a ceiling (a flooded tunnel) takes about 1.4 times as long.
+const AIR_TICKS_PER_COST: f64 = 1.5;
+
+/// The fewest ticks a stretch under water the player is already in may last (a way up costs
+/// a little damage at worst, rather than no path at all).
+const AIR_MIN_ESCAPE: i32 = 40;
+
+/// Ticks with the head under water on the way to node `i`, counted back to the last node
+/// with the head out of it (the move costs into each node), and whether that stretch reaches
+/// back to the start (the player is in it already).
+fn submerged_on_way(recs: &Recs, mut i: u32) -> (f64, bool) {
+    let mut ticks = 0.0;
+    loop {
+        let r = &recs[i as usize];
+        if !r.spot.submerged {
+            return (ticks, false);
+        }
+        if r.parent == u32::MAX {
+            return (ticks, true);
+        }
+        ticks += r.g - recs[r.parent as usize].g;
+        i = r.parent;
+    }
+}
+
+/// The most ticks under water a stretch may last with `air` (current, max): from the start
+/// the current air (plus 10 of the 20 ticks before drowning, at least [`AIR_MIN_ESCAPE`]),
+/// elsewhere a full supply; both less [`AIR_MARGIN`].
+fn air_limit((current, max): (i32, i32), from_start: bool) -> f64 {
+    let full = max - AIR_MARGIN;
+    let ticks = if from_start {
+        (current + 10).min(full).max(AIR_MIN_ESCAPE)
+    } else {
+        full
+    };
+    f64::from(ticks)
+}
+
 /// A resumable path search ([`Pathfinder::search`]). Owns its state (`Send`, no borrows),
 /// so it can live in a behaviour between ticks.
 #[derive(Clone)]
@@ -999,6 +1057,8 @@ pub struct Search {
     world_goal: bool,
     /// Most blocks one path may place ([`Search::with_place_budget`]; `None`: no limit).
     place_budget: Option<u32>,
+    /// The player's air (current, max) for [`Config::air`] (`None`: no limit).
+    air: Option<(i32, i32)>,
 }
 
 /// The chunk columns a [`Goal::Near`] sphere of `radius` round `pos` reaches into (just the
@@ -1164,6 +1224,22 @@ impl Search {
     #[must_use]
     pub fn with_place_budget(mut self, blocks: Option<u32>) -> Search {
         self.place_budget = blocks;
+        self
+    }
+
+    /// With [`Config::air`]: the player's air supply `(current, max)` in ticks (vanilla: max
+    /// 300; `ghast_client::TickContext::air_supply`), or `None` for no limit (water breathing,
+    /// conduit power). The default is a full 300. A stretch with the head under water lasts at
+    /// most the air less a margin of 60 ticks, its time taken as 1.5 times its move costs (a
+    /// swim under a ceiling is slower than the open-water costs); the stretch the player is
+    /// already in starts from `current`, and always gets the few ticks a way up needs.
+    /// Counted along each node's way from the start (approximate like
+    /// [`Search::with_place_budget`]): out of the water the air counts as full again. A
+    /// partial path never ends with the head under water. The `Follower` passes the live air.
+    /// Call before the first [`Search::step`].
+    #[must_use]
+    pub fn with_air_supply(mut self, air: Option<(i32, i32)>) -> Search {
+        self.air = if self.cfg.air { air } else { None };
         self
     }
 
@@ -1422,6 +1498,16 @@ impl Search {
                 // Every block the player has is placed on the way here.
                 st.edges.retain(|e| e.place.is_none());
             }
+            if let Some(air) = self.air
+                && st.edges.iter().any(|e| e.spot.submerged)
+            {
+                // No stretch under water longer than the air lasts.
+                let (under, from_start) = submerged_on_way(&st.recs, idx);
+                let limit = air_limit(air, from_start);
+                st.edges.retain(|e| {
+                    !e.spot.submerged || (under + e.cost) * AIR_TICKS_PER_COST <= limit
+                });
+            }
             for e in &st.edges {
                 if !self.banned.is_empty() && self.banned.contains(&(pos, e.to)) {
                     continue;
@@ -1473,6 +1559,7 @@ impl Search {
                             if h == b.h
                                 && self.goal.blocks_left(e.to) == self.goal.blocks_left(b.pos)
                                 && ng < b.g
+                                && !(e.spot.submerged && self.air.is_some())
                             {
                                 st.best = i;
                             }
@@ -1513,7 +1600,9 @@ impl Search {
                                     (self.goal.blocks_left(e.to), self.goal.blocks_left(b.pos));
                                 d < bd || (d == bd && ng < b.g)
                             });
-                        if better {
+                        // A partial path never ends with the head under water (where a
+                        // replan may find no way on before the air runs out).
+                        if better && !(e.spot.submerged && self.air.is_some()) {
                             st.best = i;
                         }
                         st.open.push(Open {

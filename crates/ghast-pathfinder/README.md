@@ -58,6 +58,13 @@ slippery):
   boost, blindness, levitation, slow falling, dolphin's grace, depth strider and soul speed
   go into its look-ahead and verification; gap jumps only at the vanilla walking speed, without
   jump boost, levitation or slow falling.
+- **Air.** A stretch with the head under water lasts no longer than the air (300 ticks, less a
+  margin; its time taken as 1.5 times its move costs). The `Follower` plans the stretch the
+  player is already in from the live air (`TickContext::air_supply`), and not at all under
+  water breathing or conduit power; a flooded tunnel too long to swim is walked round or has
+  no path, and a partial path never ends under water (`Config::with_air`, on by default;
+  `Search::with_air_supply`). Approximate: the air counts as full again at the first node with
+  the head out of the water, and the follower does not watch the air while it follows a plan.
 - **Build height.** From the dimension (`BlockSource::build_height`; the `Follower` takes it
   from the live player): negative Y works, below the bottom is unknown (never entered), above
   the top is air.

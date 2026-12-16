@@ -34,6 +34,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   without placing, and it never clicks with an item that places no block.
 - ghast-client: `TickContext::v1_8_player`, `v1_12_player` and `v1_16_5_player`, the client
   player's movement state on the legacy versions (like `modern_player` on 26.x).
+- ghast-client: `TickContext::air_supply`, our air from our entity data.
+- ghast-pathfinder: an air limit for stretches with the head under water (`Config::air` /
+  `Config::with_air`, on by default; `Search::with_air_supply`): a flooded tunnel too long to
+  swim is walked round or has no path; the follower plans from the live air, and without a
+  limit under water breathing or conduit power.
 
 ### Fixed
 
