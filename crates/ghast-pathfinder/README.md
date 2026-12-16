@@ -52,8 +52,8 @@ slippery):
   `Config::max_fall` left at 3 becomes the `safe_fall_distance` attribute (16 under slow
   falling, on 1.16.5 too). Approximate: move costs stay vanilla's (a faster or slower player
   gets the same route); a higher step height is not used beyond 0.6; a scaled body
-  (scale ≠ 1) still plans with the 1.8-block clearance (the verification catches what does not fit); attributes that change
-  during the walk are seen by the controller, not by the plan. On 1.8.9, 1.12.2 and 1.16.5
+  (scale ≠ 1) still plans with the 1.8-block clearance (the verification catches what does
+  not fit); attributes that change during the walk are seen by the controller, not by the plan. On 1.8.9, 1.12.2 and 1.16.5
   the `Follower` does the same with the client's movement state (`TickContext::v1_8_player`,
   `v1_12_player`, `v1_16_5_player`): speed and slowness (movement speed modifiers), jump
   boost, blindness, levitation, slow falling, dolphin's grace, depth strider and soul speed
