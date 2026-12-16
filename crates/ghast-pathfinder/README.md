@@ -469,12 +469,16 @@ setbacks; corridor legs 15.1–15.6 s (1.8), 16.1–16.4 s (1.12), 16.2–16.4 s
 - Tools and blocks come from the hotbar only (the main inventory needs window clicks; move
   what the bot needs into the hotbar first). With digging on, each plan prices a dig at the
   break ticks of the hotbar's best tool for that block (vanilla's destroy progress through
-  ghast-client, assuming the player stands on the ground out of water), and the follower
-  selects that slot the tick before the dig starts, never during one, and does not switch
-  back afterwards (`FollowConfig::with_tools(false)` digs with the held item at the linear
-  `DigCost` estimate). Without a client, `Search::with_dig_ticks` takes break ticks per raw
-  state. With placing on, a plan places at most as many blocks as the hotbar holds to build
-  with (`Search::with_place_budget`; the count follows each node's way from the start, an
+  ghast-client, assuming the player stands on the ground out of water; each block state is
+  priced when the search first meets it), and the follower selects that slot the tick before
+  the dig starts, never during one, and does not switch back afterwards
+  (`FollowConfig::with_tools(false)` digs with the held item at the linear `DigCost`
+  estimate). Each new block's dig starts no sooner after the last finish than a player
+  holding the button would start it (vanilla's 5-tick hit delay; anticheats flag sooner
+  starts). A block the server keeps putting back is given up on the third try and the path
+  planned around it. A step's job limit grows with its planned break ticks. Without a
+  client, `Search::with_dig_ticks` takes break ticks per raw state. With placing on, a plan
+  places at most as many blocks as the hotbar holds to build with (`Search::with_place_budget`; the count follows each node's way from the start, an
   approximation): a held plain full cube first, then the stacks named by
   `FollowConfig::with_throwaway` (default `FollowConfig::THROWAWAY`: cobblestone, dirt,
   netherrack, stone, deepslate, planks, ...; never falling, opening or hazardous blocks), in

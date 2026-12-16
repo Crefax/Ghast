@@ -1,6 +1,7 @@
 //! Following a path from a `ghast_client::Behavior`: plan, follow, replan.
 
 use std::collections::{HashMap, HashSet};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use ghast_client::{BlockPos, Buttons, Controls, Face, TickContext};
@@ -166,6 +167,55 @@ pub(crate) struct ToolKey {
     creative: bool,
     /// Item id and efficiency level per hotbar slot (`(0, 0)`: empty).
     slots: [(i32, u8); 9],
+    /// The live factors (haste, mining fatigue, aqua affinity, 26.x mining attributes).
+    snap: Option<ghast_client::hands::DigSnapshot>,
+}
+
+/// The hotbar's break ticks per raw block state, filled when the search first asks for a
+/// state (most plans meet a few dozen states of the thousands a version has): the fewest
+/// ticks over the hand and each distinct hotbar item, from a snapshot of the item facts and
+/// the live factors taken at the plan's start.
+struct LazyTicks {
+    snap: ghast_client::hands::DigSnapshot,
+    /// The hand (`None`) and each distinct hotbar item.
+    tools: Vec<Option<ghast_client::hands::HeldItem>>,
+    creative: bool,
+    max_hardness: f64,
+    version: Version,
+    /// Per raw state: 0 = not asked yet, else the `f32` bits of the ticks (infinite: never
+    /// dug). Atomic only so the table can be shared; one search reads it at a time.
+    cells: Box<[AtomicU32]>,
+}
+
+impl LazyTicks {
+    fn get(&self, raw: u32) -> Option<f64> {
+        let cell = self.cells.get(raw as usize)?;
+        let bits = cell.load(Ordering::Relaxed);
+        let ticks = if bits != 0 {
+            f32::from_bits(bits)
+        } else {
+            let t = self.compute(raw);
+            cell.store(t.to_bits(), Ordering::Relaxed);
+            t
+        };
+        ticks.is_finite().then_some(f64::from(ticks))
+    }
+
+    #[cold]
+    fn compute(&self, raw: u32) -> f32 {
+        let t = table(self.version);
+        let c = t.classes[t.index(raw) as usize];
+        if !c.has(flag::DIGGABLE) || f64::from(c.hardness) > self.max_hardness {
+            return f32::INFINITY;
+        }
+        if self.creative {
+            return 1.0;
+        }
+        self.tools
+            .iter()
+            .map(|h| break_ticks(self.snap.speed(raw, h.as_ref())))
+            .fold(f32::INFINITY, f32::min)
+    }
 }
 
 /// The last break-time table and what it was built from.
@@ -374,12 +424,14 @@ impl Io for TickContext<'_> {
         cache: &mut ToolCache,
     ) -> Option<DigTicks> {
         let creative = self.game_mode() == ghast_client::GameMode::Creative;
+        let snap = self.dig_snapshot()?;
         let inv = self.inventory();
         let mut key = ToolKey {
             version,
             max_hardness: max_hardness.to_bits(),
             creative,
             slots: [(0, 0); 9],
+            snap: Some(snap),
         };
         for (k, slot) in key.slots.iter_mut().enumerate() {
             if let Some(s) = inv.hotbar(k).filter(|s| s.count() > 0) {
@@ -398,37 +450,20 @@ impl Io for TickContext<'_> {
         for (k, &id) in key.slots.iter().enumerate() {
             if id.0 != 0 && !seen.contains(&id) {
                 seen.push(id);
-                tools.push(inv.hotbar(k));
+                tools.push(inv.hotbar(k).and_then(|s| self.item_facts(s)));
             }
         }
-        let t = table(version);
-        let n = crate::class::state_count(version);
-        let mut ticks = vec![f32::NAN; n];
-        let mut per_block: HashMap<u32, f32> = HashMap::new();
-        for (raw, out) in ticks.iter_mut().enumerate() {
-            let raw = raw as u32;
-            let c = t.classes[t.index(raw) as usize];
-            if !c.has(flag::DIGGABLE) || f64::from(c.hardness) > max_hardness {
-                continue;
-            }
-            let block = crate::class::block_of(version, raw);
-            *out = *per_block.entry(block).or_insert_with(|| {
-                if creative {
-                    return 1.0;
-                }
-                tools
-                    .iter()
-                    .map(|s| break_ticks(self.dig_speed_of_state(raw, *s)))
-                    .fold(f32::INFINITY, f32::min)
-            });
-        }
-        let table = DigTicks(std::sync::Arc::new(move |raw: u32| {
-            ticks
-                .get(raw as usize)
-                .copied()
-                .filter(|v| v.is_finite())
-                .map(f64::from)
-        }));
+        let lazy = LazyTicks {
+            snap,
+            tools,
+            creative,
+            max_hardness,
+            version,
+            cells: (0..crate::class::state_count(version))
+                .map(|_| AtomicU32::new(0))
+                .collect(),
+        };
+        let table = DigTicks(std::sync::Arc::new(move |raw: u32| lazy.get(raw)));
         cache.last = Some((key, table.clone()));
         Some(table)
     }
@@ -708,8 +743,9 @@ impl FollowConfig {
     /// Tool choice for digs on or off (default on). On, each plan prices a dig at the break
     /// ticks of the fastest hotbar slot for that block (vanilla's destroy progress from
     /// `ghast_client::TickContext::dig_speed_of_state`, assuming the player stands on the
-    /// ground out of water, with the mining effects and attributes it had when the table was
-    /// built: once per hotbar, rebuilt when the tools in it change), and the follower
+    /// ground out of water, with the mining effects and attributes it had at the plan's start;
+    /// each block state is priced when the search first meets it, the prices are kept while
+    /// the hotbar's tools, the effects and the attributes stay the same), and the follower
     /// selects that slot (a `held_item_slot` packet, sent before the movement packet) on the
     /// tick before it starts the dig, never in the middle of one. The slot stays selected
     /// afterwards: the follower does not switch back. Off, it digs with whatever is held.
