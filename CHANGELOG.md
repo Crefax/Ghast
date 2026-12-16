@@ -50,8 +50,26 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-pathfinder: a `Config::max_fall` left at 3 follows the live player's
   `safe_fall_distance` on 26.x (`Search::with_modern_player`) and becomes 16 under slow
   falling (26.x and 1.16.5).
+- ghast-client: `TickContext::hit_delay`, the ticks a held left button still waits before it
+  digs on (vanilla's hit delay after a finished block or a creative dig).
+- ghast-client: `TickContext::dig_snapshot` / `hands::DigSnapshot` (and a defaulted
+  `WorldView::dig_snapshot`): what `dig_speed_of_state` depends on, copied for use away from
+  the tick (a search reading break speeds lazily).
 
 ### Fixed
+
+- ghast-pathfinder follower: the next block's dig starts no sooner after the last finish than
+  a player holding the button would start it (the 5-tick hit delay; a fresh press started it
+  2-3 ticks after the finish, which Grim's FastBreak flags). Instant blocks go on at once.
+- ghast-pathfinder follower: every block the left button breaks counts against its two tries,
+  also when the server puts it back while the follower still wants it (before, a protected
+  block was dug again until the step timed out; 1.16.5 / 26.x held buttons broke it over and
+  over).
+- ghast-pathfinder: a step's job limit (`ControllerConfig::work_ticks`, 400) grows with its
+  planned break ticks: three stone blocks dug by hand in one step no longer end as `Stuck`.
+- ghast-pathfinder follower: the tool table prices a block state when the search first meets
+  it instead of every state at the plan's start (1-2 ms on 1.16.5 / 26.x), and is rebuilt
+  when haste, mining fatigue or the mining attributes change.
 
 - ghast-pathfinder follower on 1.8.9, 1.12.2 and 1.16.5: speed, slowness, jump boost and the
   other movement effects of the live player go into the look-ahead, the pre-jump check and

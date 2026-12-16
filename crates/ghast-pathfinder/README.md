@@ -478,7 +478,8 @@ setbacks; corridor legs 15.1–15.6 s (1.8), 16.1–16.4 s (1.12), 16.2–16.4 s
   starts). A block the server keeps putting back is given up on the third try and the path
   planned around it. A step's job limit grows with its planned break ticks. Without a
   client, `Search::with_dig_ticks` takes break ticks per raw state. With placing on, a plan
-  places at most as many blocks as the hotbar holds to build with (`Search::with_place_budget`; the count follows each node's way from the start, an
+  places at most as many blocks as the hotbar holds to build with
+  (`Search::with_place_budget`; the count follows each node's way from the start, an
   approximation): a held plain full cube first, then the stacks named by
   `FollowConfig::with_throwaway` (default `FollowConfig::THROWAWAY`: cobblestone, dirt,
   netherrack, stone, deepslate, planks, ...; never falling, opening or hazardous blocks), in
