@@ -43,6 +43,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   the border): the planner never enters blocks outside it (a goal beyond it gets a path to the
   border, then `NoPath`, no replans into the border), and the look-ahead and verification
   collide with it.
+- ghast-pathfinder follower: in a vehicle, asleep or with a container window open it stands
+  with the keys released and goes on once that ends (from where a ride left the player);
+  after `FollowConfig::max_busy_ticks` (default 600) it fails with the new
+  `FollowError::Busy`, which ghast-ext's `goto` reports as `Error::Timeout`.
 
 ### Fixed
 

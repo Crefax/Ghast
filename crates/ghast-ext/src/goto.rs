@@ -54,7 +54,10 @@ impl Bot {
     ///
     /// Fails with [`Error::NoPath`] when no path exists (or the start is not loaded or no
     /// place to stand; [`Bot::goto_follower`] tells which, and counts the planning work),
-    /// [`Error::Stuck`] after too many replans, and the usual interrupts (teleport / death,
+    /// [`Error::Stuck`] after too many replans, [`Error::Timeout`] when the player stays in a
+    /// vehicle, asleep or in a container window longer than
+    /// [`FollowConfig::max_busy_ticks`] (the bot waits meanwhile), and the usual interrupts
+    /// (teleport / death,
     /// see [`crate::Ext::interrupt_on_teleport`]; a respawn or dimension change without a
     /// death fails with [`Error::Teleported`] even with that off, as the goal's coordinates
     /// may mean another place now). Unloaded terrain is never treated as air:
@@ -102,6 +105,8 @@ impl Bot {
                 self.check_alive(mark)?;
                 Err(Error::Teleported)
             }
+            // Riding, asleep or in a container window for too long.
+            FollowStatus::Failed(FollowError::Busy) => Err(Error::Timeout),
             FollowStatus::Failed(_) => Err(Error::Stuck),
             _ => Ok(()),
         }

@@ -276,3 +276,64 @@ fn world_border_bounds_the_plan() {
     w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
     check::<P264, _>(&w26, Version::V26_4);
 }
+
+/// Busy (a container window open, asleep, riding) for a while on the way: the follower stands
+/// with the keys released, then goes on and arrives without a replan; busy for good, it fails
+/// with `FollowError::Busy` after `FollowConfig::max_busy_ticks`, on 1.8.9 and 26.4.
+#[test]
+fn busy_player_waits_then_goes_on() {
+    use super::Busy;
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        for busy in [Busy::Window, Busy::Sleeping, Busy::Vehicle] {
+            for (range, max) in [(15..75, Some(600)), (15..u32::MAX, Some(100))] {
+                let forever = range.end == u32::MAX;
+                let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+                io.busy_at = Some((range.clone(), busy));
+                let cfg = FollowConfig::default().with_max_busy_ticks(max);
+                let mut f = Follower::new(Pathfinder::new(Config::default()), cfg);
+                f.goto(Goal::Block([20, 64, 0]));
+                let (mut status, mut moved_busy) = (FollowStatus::Moving, 0);
+                let mut busy_ticks = 0;
+                while io.ticks < 1000 {
+                    let before = io.feet();
+                    status = f.step(&mut io);
+                    if status != FollowStatus::Moving {
+                        break;
+                    }
+                    let now_busy = range.contains(&io.ticks);
+                    if now_busy {
+                        busy_ticks += 1;
+                        assert_eq!(io.keys, ghast_physics::Keys::NONE, "{version:?} {busy:?}");
+                    }
+                    io.advance();
+                    // Ten ticks into the state the player has slid to a stop.
+                    let step = (io.feet()[0] - before[0]).hypot(io.feet()[2] - before[2]);
+                    if now_busy && io.ticks > range.start + 10 && step > 1e-3 {
+                        moved_busy += 1;
+                    }
+                }
+                let s = f.stats();
+                eprintln!("{version:?} {busy:?} {range:?}: {status:?} {s:?} busy {busy_ticks}");
+                assert!(moved_busy < 3, "{version:?} {busy:?}: moved while busy");
+                assert_eq!(s.replans, 0, "{version:?} {busy:?}: {s:?}");
+                if forever {
+                    assert_eq!(
+                        status,
+                        FollowStatus::Failed(super::FollowError::Busy),
+                        "{version:?} {busy:?}"
+                    );
+                    assert_eq!(busy_ticks, 100, "{version:?} {busy:?}");
+                } else {
+                    assert_eq!(status, FollowStatus::Arrived, "{version:?} {busy:?}");
+                }
+            }
+        }
+    }
+    let w18 = super::tests::flat(2);
+    check::<P18, _>(&w18, Version::V1_8);
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    let stone = ids_26_4().stone;
+    w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+    check::<P264, _>(&w26, Version::V26_4);
+}

@@ -273,7 +273,10 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
   teleports, stuck / off-path moves (that move is avoided from then on), block changes on the
   path ahead and at the end of partial paths; `retarget(goal)` changes the goal without
   stopping the walk (a moving goal). A death, a respawn or a dimension change ends the goal
-  with `FollowError::Interrupted` (its coordinates were meant for the old place). Planning and
+  with `FollowError::Interrupted` (its coordinates were meant for the old place). In a
+  vehicle, asleep or with a container window open it stands with the keys released and goes
+  on when that ends (planning again after a ride); after `FollowConfig::max_busy_ticks`
+  (default 600) it fails with `FollowError::Busy`. Planning and
   verification are spread over ticks within
   `FollowConfig::budget` (default 2000 nodes and 5 ms per tick, the controller's own time
   included) and `verify_ticks` (400 simulated ticks). It acts only through the `TickContext`:

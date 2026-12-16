@@ -58,6 +58,18 @@ pub(crate) trait Io {
     fn set_left_button(&mut self, on: bool);
     /// The crosshair is on this block (as the server judges it).
     fn targets(&self, block: [i32; 3]) -> bool;
+    /// Blocks the left button broke so far (`TickContext::broken`).
+    fn broken(&self) -> u64 {
+        0
+    }
+    /// Ticks a held left button still waits before it digs on (`TickContext::hit_delay`).
+    fn hit_delay(&self) -> u32 {
+        0
+    }
+    /// Creative mode (every dig breaks the block at once and sets the hit delay).
+    fn creative(&self) -> bool {
+        false
+    }
     /// Right-clicks the face of `against` toward `dir` (a unit offset) with the held item if
     /// the crosshair is on it; `true` when the place was sent.
     fn place_against(&mut self, against: [i32; 3], dir: [i32; 3]) -> bool;
@@ -87,6 +99,10 @@ pub(crate) trait Io {
     /// The player breathes under water (water breathing or conduit power).
     fn breathes_under_water(&self) -> bool {
         false
+    }
+    /// What keeps the player from walking now, if anything.
+    fn busy(&self) -> Option<Busy> {
+        None
     }
     /// The selected hotbar slot.
     fn held_slot(&self) -> u8 {
@@ -129,6 +145,17 @@ pub(crate) trait Io {
         }
         None
     }
+}
+
+/// What keeps the player from walking ([`Io::busy`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Busy {
+    /// Riding an entity (a boat, a minecart, a horse, ...).
+    Vehicle,
+    /// Asleep in a bed.
+    Sleeping,
+    /// A container window is open.
+    Window,
 }
 
 /// What the hotbar's break-time table was built from ([`Io::dig_ticks`]).
@@ -324,6 +351,18 @@ impl Io for TickContext<'_> {
         TickContext::held_slot(self)
     }
 
+    fn broken(&self) -> u64 {
+        TickContext::broken(self)
+    }
+
+    fn hit_delay(&self) -> u32 {
+        TickContext::hit_delay(self)
+    }
+
+    fn creative(&self) -> bool {
+        self.game_mode() == ghast_client::GameMode::Creative
+    }
+
     fn select_slot(&mut self, slot: u8) {
         TickContext::select_slot(self, slot);
     }
@@ -458,6 +497,18 @@ impl Io for TickContext<'_> {
         self.effects().iter().any(|e| matches!(e.id, 13 | 29))
     }
 
+    fn busy(&self) -> Option<Busy> {
+        if self.vehicle().is_some() {
+            Some(Busy::Vehicle)
+        } else if self.sleeping().is_some() {
+            Some(Busy::Sleeping)
+        } else if self.open_window().is_some() {
+            Some(Busy::Window)
+        } else {
+            None
+        }
+    }
+
     fn legacy_live(&self, live: &mut Live) {
         let _ = &live;
         #[cfg(feature = "v1_8")]
@@ -515,6 +566,11 @@ pub struct FollowConfig {
     /// hotbar to build with (registry names; names a version does not have are ignored).
     /// Default [`FollowConfig::THROWAWAY`]. See [`FollowConfig::with_throwaway`].
     pub throwaway: Vec<String>,
+    /// While the player is busy (in a vehicle, asleep, or with a container window open) the
+    /// follower stands with the keys released and goes on once that ends; after this many
+    /// ticks busy in a row it fails with [`FollowError::Busy`] (`None`: it waits forever).
+    /// Default 600 (30 s).
+    pub max_busy_ticks: Option<u32>,
 }
 
 /// See [`FollowConfig::THROWAWAY`].
@@ -558,6 +614,7 @@ impl Default for FollowConfig {
             walk_while_planning: true,
             tools: true,
             throwaway: THROWAWAY_BLOCKS.iter().map(|s| (*s).to_owned()).collect(),
+            max_busy_ticks: Some(600),
         }
     }
 }
@@ -578,6 +635,21 @@ impl FollowConfig {
     #[must_use]
     pub fn with_max_replans(mut self, n: u32) -> Self {
         self.max_replans = n;
+        self
+    }
+
+    /// How long the follower waits while the player is busy before it fails
+    /// ([`FollowConfig::max_busy_ticks`]).
+    ///
+    /// ```
+    /// # use ghast_pathfinder::FollowConfig;
+    /// // Wait up to a minute in a boat or a chest screen; `None` waits forever.
+    /// let cfg = FollowConfig::default().with_max_busy_ticks(Some(1200));
+    /// # assert_eq!(cfg.max_busy_ticks, Some(1200));
+    /// ```
+    #[must_use]
+    pub fn with_max_busy_ticks(mut self, ticks: Option<u32>) -> Self {
+        self.max_busy_ticks = ticks;
         self
     }
 
@@ -686,6 +758,9 @@ pub enum FollowError {
     /// The player died, respawned or changed dimension: the goal's coordinates may mean
     /// another place now. Set the goal again ([`Follower::goto`]) to go on.
     Interrupted,
+    /// The player stayed busy (in a vehicle, asleep, or with a container window open) longer
+    /// than [`FollowConfig::max_busy_ticks`].
+    Busy,
 }
 
 impl std::fmt::Display for FollowError {
@@ -698,6 +773,9 @@ impl std::fmt::Display for FollowError {
             }
             FollowError::Interrupted => {
                 f.write_str("interrupted by a death, a respawn or a dimension change")
+            }
+            FollowError::Busy => {
+                f.write_str("busy too long (in a vehicle, asleep or in a container window)")
             }
         }
     }
@@ -817,6 +895,16 @@ pub struct Follower {
     /// Per block, for the current goal: digs that broke it, places sent into its cell (see
     /// [`MAX_WORK_TRIES`]).
     undone: HashMap<[i32; 3], u32>,
+    /// The client's broken-block count and hit delay as the last tick saw them.
+    broken_seen: u64,
+    hit_seen: u32,
+    /// Ticks before a fresh press of the left button may start the next dig: a player
+    /// holding the button waits out vanilla's hit delay after a block broke, a fresh press
+    /// would not ([`HIT_DELAY`]).
+    dig_rest: u32,
+    /// The block above the one being dug falls (sand, gravel): a break of it that comes
+    /// back is the column falling in, not the server refusing it.
+    dig_under_falling: bool,
     /// What the plans may use from the hotbar (read at each plan's start).
     kit: Kit,
     /// The last break-time table of the hotbar's tools.
@@ -859,6 +947,8 @@ pub struct Follower {
     held: bool,
     /// Ticks a new plan has waited for the player to land.
     air_wait: u32,
+    /// Ticks in a row the player has been busy ([`Io::busy`]).
+    busy_ticks: u32,
     /// Check the moves ahead once against the world as it is now (the plan took more than
     /// one tick, see [`Follower::path_broken`]).
     recheck: bool,
@@ -1312,6 +1402,7 @@ impl Follower {
             leg_escaping: false,
             held: true,
             air_wait: 0,
+            busy_ticks: 0,
             recheck: false,
             ticks: 0,
             last_push: None,
@@ -1383,6 +1474,7 @@ impl Follower {
         self.top = f64::NEG_INFINITY;
         self.leg_hurt = false;
         self.air_wait = 0;
+        self.busy_ticks = 0;
         self.last_push = None;
         self.fails.clear();
         if let Some(c) = ctrl {
@@ -2371,6 +2463,27 @@ impl Follower {
             // in another one.
             return self.fail(ctx, FollowError::Interrupted);
         }
+        if let Some(busy) = ctx.busy() {
+            // In a vehicle, asleep or in a container window: stand with the keys released
+            // and the timers stopped, go on once it ends; a ride moves the player, so the way
+            // is planned again from where it gets off.
+            self.ticks = self.ticks.wrapping_sub(1);
+            self.release(ctx);
+            self.busy_ticks += 1;
+            if self.busy_ticks == 1 {
+                log::debug!("follower: busy ({busy:?}), waiting");
+            }
+            if busy == Busy::Vehicle {
+                self.ctrl = None;
+                self.drop_plan();
+                self.top = f64::NEG_INFINITY;
+            }
+            if self.cfg.max_busy_ticks.is_some_and(|m| self.busy_ticks > m) {
+                return self.fail(ctx, FollowError::Busy);
+            }
+            return self.status;
+        }
+        self.busy_ticks = 0;
         if ctx.moved_by_server() {
             let counted = self.count_setback(ctx.observation().pos);
             self.ctrl = None;
@@ -2936,6 +3049,8 @@ pub(crate) mod tests {
         pub(crate) hide_air: bool,
         /// Drowning hurts (the air 20 ticks past 0).
         pub(crate) drowned: u32,
+        /// Busy ([`Io::busy`]) while [`SimIo::ticks`] is in the range.
+        pub(crate) busy_at: Option<(std::ops::Range<u32>, super::Busy)>,
     }
 
     /// The simulated client's hotbar: items are the test's numbers (0 = empty).
@@ -3044,6 +3159,7 @@ pub(crate) mod tests {
                 breathing: false,
                 hide_air: false,
                 drowned: 0,
+                busy_at: None,
             }
         }
 
@@ -3451,6 +3567,13 @@ pub(crate) mod tests {
 
         fn breathes_under_water(&self) -> bool {
             self.breathing
+        }
+
+        fn busy(&self) -> Option<super::Busy> {
+            self.busy_at
+                .as_ref()
+                .filter(|(r, _)| r.contains(&self.ticks))
+                .map(|(_, b)| *b)
         }
 
         fn legacy_live(&self, live: &mut crate::physics::Live) {
