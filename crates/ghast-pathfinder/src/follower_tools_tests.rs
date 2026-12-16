@@ -201,3 +201,93 @@ fn bridge_with_the_hotbar_blocks() {
     gap(ids_26_4().stone, |a, b, r| m.fill_raw(a, b, r as u16));
     bridges::<P264, _>(&m);
 }
+
+/// Drives `f` to `goal`: the status and the ticks.
+fn drive<P: Physics, W: BlockSource>(
+    io: &mut SimIo<'_, P, W>,
+    f: &mut Follower,
+    goal: Goal,
+    max: u32,
+) -> (FollowStatus, u32) {
+    f.goto(goal);
+    let mut status = FollowStatus::Moving;
+    let mut ticks = 0;
+    for _ in 0..max {
+        status = f.step(io);
+        ticks += 1;
+        if status != FollowStatus::Moving {
+            break;
+        }
+        io.advance();
+    }
+    (status, ticks)
+}
+
+/// The stone on the line through [`wall`] is protected (the server puts it back after every
+/// dig): dug at most twice, then the way through the planks.
+fn protected_dig<P: Physics, W: BlockSource>(w: &W) {
+    let v = P::VERSION;
+    let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+    io.ack_delay = 4;
+    io.protected = vec![[3, 64, 0], [3, 65, 0]];
+    let mut f = Follower::new(Pathfinder::new(dig_cfg()), FollowConfig::default());
+    let (s, ticks) = drive(&mut io, &mut f, Goal::Block([6, 64, 0]), 4000);
+    assert_eq!(
+        s,
+        FollowStatus::Arrived,
+        "{v:?}: {:?} {:?}",
+        io.feet(),
+        f.stats()
+    );
+    assert!(f.stats().refused >= 1, "{v:?}: {:?}", f.stats());
+    // Two digs of a protected block at most (each counted per block), then the planks.
+    assert!(io.digs <= 2 * 2 + 2, "{v:?}: {} digs", io.digs);
+    assert!(ticks < 2000, "{v:?}: {ticks} ticks");
+}
+
+#[test]
+fn refused_digs_are_avoided() {
+    let mut w = super::tests::flat(2);
+    wall(IDS_1_8, |a, b, r| w.fill_raw(a, b, r as u16));
+    protected_dig::<P18, _>(&w);
+    let mut m = ghast_physics::modern::memory_world_26_4();
+    m.load_chunks(-2, -2, 2, 2);
+    wall(ids_26_4(), |a, b, r| m.fill_raw(a, b, r as u16));
+    protected_dig::<P264, _>(&m);
+}
+
+/// The first bridge cell on the line over a three-wide gap is protected (places into it are
+/// sent, nothing appears): placed into twice at most, then a bridge beside it.
+fn protected_place<P: Physics, W: BlockSource>(w: &W) {
+    let v = P::VERSION;
+    let cfg = Config::default().with_place(Some(20.0)).with_parkour(false);
+    let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+    io.protected = vec![[2, 63, 0]];
+    let mut f = Follower::new(Pathfinder::new(cfg), FollowConfig::default());
+    let (s, ticks) = drive(&mut io, &mut f, Goal::Block([7, 64, 0]), 4000);
+    assert_eq!(
+        s,
+        FollowStatus::Arrived,
+        "{v:?}: {:?} {:?}",
+        io.feet(),
+        f.stats()
+    );
+    assert!(f.stats().refused >= 1, "{v:?}: {:?}", f.stats());
+    assert!(io.places <= 2 + 4, "{v:?}: {} places", io.places);
+    assert!(ticks < 2000, "{v:?}: {ticks} ticks");
+}
+
+#[test]
+fn refused_places_are_avoided() {
+    let mut w = ghast_physics::v1_8::memory_world();
+    w.load_chunks(-2, -2, 2, 2);
+    w.fill_raw([-8, 63, -8], [1, 63, 8], IDS_1_8.stone as u16);
+    w.fill_raw([5, 63, -8], [12, 63, 8], IDS_1_8.stone as u16);
+    protected_place::<P18, _>(&w);
+    let stone = ids_26_4().stone as u16;
+    let mut m = ghast_physics::modern::memory_world_26_4();
+    m.load_chunks(-2, -2, 2, 2);
+    m.fill_raw([-8, 63, -8], [1, 63, 8], stone);
+    m.fill_raw([5, 63, -8], [12, 63, 8], stone);
+    protected_place::<P264, _>(&m);
+}

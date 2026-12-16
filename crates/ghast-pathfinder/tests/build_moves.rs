@@ -843,12 +843,10 @@ fn bridge_needs_the_blocks() {
         let placed = path.steps.iter().filter(|s| s.place.is_some()).count();
         assert_eq!(placed, 5, "{v:?}");
         let short = w.plan_with(place(), [0, 64, 0], &goal, |s| s.with_place_budget(Some(3)));
-        match short {
-            Ok(p) => {
-                assert!(p.partial, "{v:?}");
-                assert!(p.steps.iter().filter(|s| s.place.is_some()).count() <= 3);
-            }
-            Err(_) => {}
+        // No path, or a partial one placing at most three blocks.
+        if let Ok(p) = short {
+            assert!(p.partial, "{v:?}");
+            assert!(p.steps.iter().filter(|s| s.place.is_some()).count() <= 3);
         }
         // Exactly enough still bridges.
         let five = w

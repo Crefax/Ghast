@@ -38,6 +38,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - ghast-pathfinder: places go only into blocks vanilla replaces (air, grass, ferns, dead
   bushes, vines, one snow layer, ...), no longer into torches, flowers, crops, rails or signs,
   which the server refuses.
+- ghast-pathfinder follower: a dig or place the server keeps refusing (a protected region) is
+  tried twice per block, then the move is avoided and the path planned again
+  (`FollowStats::refused`), instead of digging the block again until the move timed out.
 
 ## 0.6.4 — 2026-12-16
 

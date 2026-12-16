@@ -461,5 +461,10 @@ setbacks; corridor legs 15.1–15.6 s (1.8), 16.1–16.4 s (1.12), 16.2–16.4 s
   when a stack runs out, and plans again without placing when none is left; it never clicks
   with an item that places no block. The block should be one the client predicts (the full
   single-state cubes above), see the towering note.
+- A dig or place the server refuses (a protected region: the block comes back, the placed
+  block never shows up) is tried twice per block and goal; the third time the move that needs
+  it is avoided and the path planned again (`FollowStats::refused`). Places go only into
+  blocks vanilla replaces (air, grass, ferns, dead bushes, one snow layer, ...), never into
+  torches, flowers, crops, rails or signs.
 
 Licensed under MIT OR Apache-2.0.

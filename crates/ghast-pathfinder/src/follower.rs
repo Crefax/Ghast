@@ -701,6 +701,10 @@ pub struct FollowStats {
     /// (knockback, an explosion): the move is avoided only if it fails again, and the first
     /// 16 such replans per goal do not count against [`FollowConfig::max_replans`].
     pub pushed_replans: u32,
+    /// Digs and places given up as refused: a block dug twice that came back, a cell placed
+    /// into twice that stayed empty (a protected region). The move is avoided from then on
+    /// and the plan counts as a replan.
+    pub refused: u32,
 }
 
 /// What the [`Follower`] is doing.
@@ -767,6 +771,9 @@ pub struct Follower {
     digging: bool,
     /// The block the left button was last held on (a dig under way: no slot change).
     dig_at: Option<[i32; 3]>,
+    /// Per block, for the current goal: digs that broke it, places sent into its cell (see
+    /// [`MAX_WORK_TRIES`]).
+    undone: HashMap<[i32; 3], u32>,
     /// What the plans may use from the hotbar (read at each plan's start).
     kit: Kit,
     /// The last break-time table of the hotbar's tools.
@@ -936,6 +943,11 @@ const MAX_WORLD_REPLANS: u32 = 32;
 /// predictions before it reports [`FollowStatus::Arrived`] (two seconds: a lost answer or a
 /// client that never ends its predictions does not hold the follower forever).
 const MAX_CONFIRM_TICKS: u32 = 40;
+
+/// Digs of one block that broke it, or places sent into one cell, per goal before a further
+/// one is given up as refused (the server keeps putting the block back or keeps the cell
+/// empty: a protected region): the move is avoided and the path planned again.
+const MAX_WORK_TRIES: u32 = 2;
 /// Server moves on one move before the follower avoids the move (an anticheat that sets the
 /// player back on it every time would otherwise make it replan the same path forever).
 const MAX_SETBACKS: u32 = 2;
@@ -1220,6 +1232,7 @@ impl Follower {
             place_wait: 0,
             digging: false,
             dig_at: None,
+            undone: HashMap::new(),
             kit: Kit::default(),
             tools: ToolCache::default(),
             worked: false,
@@ -1298,6 +1311,7 @@ impl Follower {
         self.status = FollowStatus::Moving;
         self.replans = 0;
         self.banned.clear();
+        self.undone.clear();
         self.partial_best = f64::INFINITY;
         self.unreachable = false;
         self.world_replans = 0;
@@ -1429,6 +1443,32 @@ impl Follower {
             ctx.set_left_button(false);
         }
         self.digging = false;
+    }
+
+    /// The server refused the dig or place at `block` [`MAX_WORK_TRIES`] times: the move
+    /// that needs it is avoided and the path planned again.
+    fn refused_work<I: Io + ?Sized>(
+        &mut self,
+        ctx: &mut I,
+        what: &str,
+        block: [i32; 3],
+    ) -> FollowStatus {
+        let m = self.ctrl.as_ref().and_then(Controller::current_move);
+        log::debug!(
+            "pathfinder: the server keeps refusing the {what} at {block:?}, avoiding {m:?}"
+        );
+        if let Some(m) = m {
+            self.banned.insert(m);
+        }
+        self.stats.refused += 1;
+        self.ctrl = None;
+        self.drop_plan();
+        self.replans += 1;
+        self.release(ctx);
+        if self.replans > self.cfg.max_replans {
+            return self.fail(ctx, FollowError::GaveUp);
+        }
+        self.status
     }
 
     fn fail<I: Io + ?Sized>(&mut self, ctx: &mut I, e: FollowError) -> FollowStatus {
@@ -2601,10 +2641,22 @@ impl Follower {
         {
             self.spent = None;
         }
+        // A dig that ended with the block gone (as the client sees it): counted per block, so
+        // a block the server keeps putting back (a protected region) is not dug forever.
+        if let Some(prev) = self.dig_at
+            && cmd.dig != Some(prev)
+            && !class_at(table(ctrl_version), &world_of(ctx), prev)
+                .is_some_and(|c| c.has(flag::SOLID))
+        {
+            *self.undone.entry(prev).or_insert(0) += 1;
+        }
         if let Some(d) = cmd.dig {
             // A new dig (not one under way): the best tool first, the dig from the next tick
             // (the slot packet goes before this tick's movement packet, like a hotbar key).
             let fresh = self.dig_at != Some(d) || !ctx.left_button();
+            if fresh && self.undone.get(&d).is_some_and(|&n| n >= MAX_WORK_TRIES) {
+                return self.refused_work(ctx, "dig", d);
+            }
             let switch = if fresh && self.cfg.tools && self.pf.config().dig.is_some() {
                 ctx.dig_slot(d).filter(|&k| k != ctx.held_slot())
             } else {
@@ -2649,9 +2701,17 @@ impl Follower {
                 }
             } else if self.place_wait > 0 {
                 self.place_wait -= 1;
+            } else if self
+                .undone
+                .get(&p.pos)
+                .is_some_and(|&n| n >= MAX_WORK_TRIES)
+            {
+                // Sent twice already (this path or an earlier one), and the block is not there.
+                return self.refused_work(ctx, "place", p.pos);
             } else if ctx.place_against(p.against, p.face()) {
                 self.place_wait = 10;
                 self.worked = true;
+                *self.undone.entry(p.pos).or_insert(0) += 1;
             }
         } else if let Some(b) = cmd.interact {
             // A second click would close the door again: wait for the server's answer.
@@ -2745,6 +2805,9 @@ pub(crate) mod tests {
         /// The digs (counted from 1) the server refuses: the answer puts the block back and,
         /// when it would hold the player, moves the player back to where it was dug from.
         pub(crate) refuse: Vec<u32>,
+        /// A protected region: digs of these blocks are always refused (as [`SimIo::refuse`]),
+        /// places into these cells are sent but nothing appears.
+        pub(crate) protected: Vec<[i32; 3]>,
         /// After the dig numbered `.0`, the server teleports the player to `.2` `.1` ticks
         /// later.
         pub(crate) teleport: Option<(u32, u32, [f64; 3])>,
@@ -2875,6 +2938,7 @@ pub(crate) mod tests {
                 pending: Vec::new(),
                 ack_delay: 0,
                 refuse: Vec::new(),
+                protected: Vec::new(),
                 teleport: None,
                 digs: 0,
                 predicted: Vec::new(),
@@ -2925,13 +2989,14 @@ pub(crate) mod tests {
                         self.world.set.insert(b, 0);
                         self.digging = None;
                         self.digs += 1;
-                        if self.ack_delay > 0 {
+                        let protected = self.protected.contains(&b);
+                        if self.ack_delay > 0 || protected {
                             self.predicted.push(Predicted {
-                                left: self.ack_delay,
+                                left: self.ack_delay.max(3),
                                 pos: b,
                                 before,
                                 at: P::observe(&self.state).pos,
-                                refused: self.refuse.contains(&self.digs),
+                                refused: protected || self.refuse.contains(&self.digs),
                             });
                         }
                         if let Some((nth, delay, to)) = self.teleport
@@ -3203,8 +3268,10 @@ pub(crate) mod tests {
                 k.hotbar[usize::from(k.held)].1 -= 1;
             }
             self.places += 1;
-            self.pending
-                .push((2, pos, crate::sim::stone_raw(P::VERSION)));
+            if !self.protected.contains(&pos) {
+                self.pending
+                    .push((2, pos, crate::sim::stone_raw(P::VERSION)));
+            }
             true
         }
 
