@@ -8,6 +8,22 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- ghast-client: `TickContext::dig_speed_of_state(raw, stack)`, the break progress per tick of a
+  block state (standing on the ground, eyes dry), for digs planned ahead; `WorldView::state_query`
+  (defaulted) answers the dig facts of a raw state.
+- ghast-pathfinder follower: digs with the hotbar's best tool. Each plan prices a dig at that
+  tool's real break ticks (a wooden pickaxe makes the stone way cheap, by hand the planks to
+  the side win), and the follower selects the slot the tick before the dig starts, never
+  during one (`FollowConfig::with_tools`, on by default). `Search::with_dig_ticks` takes break
+  ticks per state for planning without a client.
+- ghast-pathfinder follower: builds with the hotbar's blocks. A plan places at most as many
+  blocks as the hotbar holds to build with (`Search::with_place_budget`): a held full cube
+  first, then the stacks named by `FollowConfig::with_throwaway` (default
+  `FollowConfig::THROWAWAY`), each selected before it is placed; out of blocks, it plans again
+  without placing, and it never clicks with an item that places no block.
+
 ## 0.6.4 — 2026-12-16
 
 ### Added

@@ -2,6 +2,7 @@
 
 use std::cmp::Ordering;
 use std::collections::{BinaryHeap, HashMap, HashSet};
+use std::sync::Arc;
 
 use crate::Version;
 use crate::class::{Class, flag};
@@ -19,6 +20,8 @@ use crate::world::{BlockSource, BuildKeyHasher, Grid, Sections};
 
 /// Digging through blocks (off by default): cost per block in ticks
 /// `base + ticks_per_hardness * hardness`, blocks harder than `max_hardness` are never dug.
+/// With break ticks per block state ([`Search::with_dig_ticks`]; the follower passes its
+/// hotbar's) the cost is `base` plus those ticks instead.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct DigCost {
     /// Fixed ticks per block (aiming, the server's confirmation).
@@ -65,12 +68,14 @@ pub struct Config {
     pub climb: bool,
     /// Dig through blocks in the way (default off): tunnels, jump-ups into dug space,
     /// straight down ([`MoveKind::DigDown`]) and staircases down (a [`MoveKind::Descend`]
-    /// with digs). The follower digs with the held item.
+    /// with digs). The follower digs with the hotbar's best tool for each block and prices the
+    /// digs by it (`FollowConfig::with_tools`).
     pub dig: Option<DigCost>,
     /// Place blocks, at this cost in ticks per block (default off): fill a one-deep hole,
     /// bridge over a gap (sneaking to the edge, placing against the side of the floor block),
-    /// tower straight up (jump, place under the feet). The follower places the held item: the
-    /// caller keeps blocks in hand.
+    /// tower straight up (jump, place under the feet). The follower places a held full cube
+    /// or the hotbar's throwaway blocks, at most as many as it has
+    /// (`FollowConfig::with_throwaway`, [`Search::with_place_budget`]).
     pub place: Option<f64>,
     /// Node budget per plan; when exhausted the best partial path is returned. Default
     /// 250 000: enough to search all the terrain a client loads at view distance 10 on a
@@ -85,6 +90,28 @@ pub struct Config {
     /// food is too low for the sprint to last a run and its jump; the follower's controller
     /// refuses those, see `control::SPRINT_JUMP_FOOD`).
     pub(crate) sprint_jumps: bool,
+    /// With [`Config::dig`], the break ticks per block state ([`Search::with_dig_ticks`]);
+    /// `None`: the linear [`DigCost`] estimate.
+    pub(crate) dig_ticks: Option<DigTicks>,
+}
+
+/// Break ticks per raw block state (see [`Search::with_dig_ticks`]); compared by pointer.
+#[derive(Clone)]
+pub(crate) struct DigTicks(pub(crate) Arc<DigTicksFn>);
+
+/// The function of [`DigTicks`].
+pub(crate) type DigTicksFn = dyn Fn(u32) -> Option<f64> + Send + Sync;
+
+impl std::fmt::Debug for DigTicks {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("DigTicks(..)")
+    }
+}
+
+impl PartialEq for DigTicks {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
 }
 
 /// Plan-time movement limits of the player.
@@ -167,6 +194,7 @@ impl Default for Config {
             heuristic_weight: 1.0,
             limits: Limits::default(),
             sprint_jumps: true,
+            dig_ticks: None,
         }
     }
 }
@@ -213,6 +241,15 @@ impl Config {
     pub fn with_dig(mut self, dig: Option<DigCost>) -> Self {
         self.dig = dig;
         self
+    }
+
+    /// The dig settings the moves use (`None`: digging off).
+    #[inline]
+    pub(crate) fn digging(&self) -> Option<Digging<'_>> {
+        self.dig.as_ref().map(|cost| Digging {
+            cost,
+            ticks: self.dig_ticks.as_ref(),
+        })
     }
     /// Placing blocks: filling holes, bridging, towering up (cost in ticks per block; None =
     /// off).
@@ -535,6 +572,7 @@ impl Pathfinder {
             result: None,
             exhausted: false,
             outside: false,
+            place_budget: None,
         }
     }
 
@@ -843,6 +881,19 @@ fn is_building(e: &Edge) -> bool {
     }
 }
 
+/// Blocks placed on the way from the start to node `i` (see [`Search::with_place_budget`]).
+fn placed_on_way(recs: &Recs, work: &[Work], mut i: u32) -> u32 {
+    let mut n = 0;
+    while i != u32::MAX {
+        let r = &recs[i as usize];
+        if work.get(r.work as usize).is_some_and(|w| w.1.is_some()) {
+            n += 1;
+        }
+        i = r.parent;
+    }
+    n
+}
+
 /// A resumable path search ([`Pathfinder::search`]). Owns its state (`Send`, no borrows),
 /// so it can live in a behaviour between ticks.
 #[derive(Clone)]
@@ -860,6 +911,8 @@ pub struct Search {
     /// The goal lies in unloaded terrain (known once the search started): the search ends
     /// at the first node it expands at the edge of the loaded terrain.
     outside: bool,
+    /// Most blocks one path may place ([`Search::with_place_budget`]; `None`: no limit).
+    place_budget: Option<u32>,
 }
 
 /// The chunk columns a [`Goal::Near`] sphere of `radius` round `pos` reaches into (just the
@@ -939,6 +992,55 @@ impl Search {
     #[must_use]
     pub fn with_modern_player(mut self, player: &ghast_physics::modern::PlayerState) -> Search {
         self.cfg.limits = Limits::of(player);
+        self
+    }
+
+    /// With [`Config::dig`]: prices each dig at `base` plus the ticks `ticks(raw)` gives for
+    /// the block's raw state (the version's raw id, as [`BlockSource::raw_block`] reads it)
+    /// instead of the linear hardness estimate of [`DigCost`]; `None` = the block cannot be
+    /// broken (it is not dug). [`DigCost::max_hardness`] still decides which blocks may be
+    /// dug at all. The `Follower` passes the break ticks of the hotbar's best tool
+    /// for each state (`ghast_client::TickContext::dig_speed_of_state`); without a client,
+    /// pass any table of your own. Call before the first [`Search::step`].
+    ///
+    /// ```no_run
+    /// use ghast_pathfinder::{BlockSource, Budget, Config, DigCost, Goal, Pathfinder, Version};
+    /// # fn f(world: &dyn BlockSource, version: Version) {
+    /// let pf = Pathfinder::new(Config::default().with_dig(Some(DigCost::default())));
+    /// // 1.8.9 raw ids are `id << 4 | meta`: stone (1) with a pickaxe, the rest by hand.
+    /// let mut search = pf
+    ///     .search(version, [0, 64, 0], Goal::Block([5, 64, 0]), Default::default())
+    ///     .with_dig_ticks(|raw| Some(if raw >> 4 == 1 { 12.0 } else { 40.0 }));
+    /// let result = search.step(world, Budget::nodes(100_000));
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn with_dig_ticks(
+        mut self,
+        ticks: impl Fn(u32) -> Option<f64> + Send + Sync + 'static,
+    ) -> Search {
+        self.cfg.dig_ticks = Some(DigTicks(Arc::new(ticks)));
+        self
+    }
+
+    /// [`Search::with_dig_ticks`] with a shared function.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn with_dig_table(mut self, ticks: Option<DigTicks>) -> Search {
+        self.cfg.dig_ticks = ticks;
+        self
+    }
+
+    /// With [`Config::place`]: a path places at most `blocks` blocks (the blocks the player
+    /// has to build with); `None`: no limit (the default). The count is kept along each
+    /// node's way from the start, so the limit is exact for the path found, but the search
+    /// is approximate about it: a node first reached by a way that placed more blocks may
+    /// hide a dearer way there that placed fewer (the search then finds a worse path, or
+    /// none, though one within the limit exists). The `Follower` passes the
+    /// number of blocks in the hotbar it may build with
+    /// (`FollowConfig::with_throwaway`). Call before the first [`Search::step`].
+    #[must_use]
+    pub fn with_place_budget(mut self, blocks: Option<u32>) -> Search {
+        self.place_budget = blocks;
         self
     }
 
@@ -1154,6 +1256,13 @@ impl Search {
                         e.cost += ESCAPE_TICKS;
                     }
                 }
+            }
+            if let Some(budget) = self.place_budget
+                && st.edges.iter().any(|e| e.place.is_some())
+                && placed_on_way(&st.recs, &st.work, idx) >= budget
+            {
+                // Every block the player has is placed on the way here.
+                st.edges.retain(|e| e.place.is_none());
             }
             for e in &st.edges {
                 if !self.banned.is_empty() && self.banned.contains(&(pos, e.to)) {
@@ -1559,12 +1668,22 @@ fn floor_penalty(s: &Spot, per_block: f64) -> f64 {
     p
 }
 
-fn dig_cost<S: BlockSource + ?Sized>(g: &mut Grid<'_, S>, d: &DigCost, p: [i32; 3]) -> Option<f64> {
+/// The dig settings of a search: [`Config::dig`] and the break ticks per state, if given.
+pub(crate) struct Digging<'a> {
+    cost: &'a DigCost,
+    ticks: Option<&'a DigTicks>,
+}
+
+fn dig_cost<S: BlockSource + ?Sized>(
+    g: &mut Grid<'_, S>,
+    d: &Digging<'_>,
+    p: [i32; 3],
+) -> Option<f64> {
     let c = g.class(p[0], p[1], p[2]);
     if !c.has(flag::SOLID) {
         return Some(0.0);
     }
-    if !c.has(flag::DIGGABLE) || f64::from(c.hardness) > d.max_hardness {
+    if !c.has(flag::DIGGABLE) || f64::from(c.hardness) > d.cost.max_hardness {
         return None;
     }
     // Never open a liquid or bring down a falling block.
@@ -1580,7 +1699,12 @@ fn dig_cost<S: BlockSource + ?Sized>(g: &mut Grid<'_, S>, d: &DigCost, p: [i32; 
             return None;
         }
     }
-    Some(d.base + d.ticks_per_hardness * f64::from(c.hardness))
+    let ticks = match d.ticks {
+        None => d.cost.ticks_per_hardness * f64::from(c.hardness),
+        // The state as the source has it (the class merges blocks of one shape and hardness).
+        Some(t) => (t.0)(g.source().raw_block(p[0], p[1], p[2])?)?,
+    };
+    Some(d.cost.base + ticks)
 }
 
 /// Whether stepping down `dh` (negative: down) onto `t` may trample it: vanilla breaks
@@ -1708,7 +1832,7 @@ fn moves_from<S: BlockSource + ?Sized>(
     // Dig out the floor and fall onto the next one below.
     if s.kind == NodeKind::Ground
         && !s.water
-        && let Some(d) = &cfg.dig
+        && let Some(d) = &cfg.digging()
     {
         dig_down(g, cfg, d, c, p, f0, out);
     }
@@ -1801,7 +1925,7 @@ fn moves_from<S: BlockSource + ?Sized>(
         if !found
             && !swimming
             && !climbing
-            && let Some(d) = &cfg.dig
+            && let Some(d) = &cfg.digging()
             && (f0 - f64::from(y)).abs() < 1e-6
             // A jump-up: not from honey (a honey floor is never level with a block's top
             // anyway, so this only spells it out).
@@ -1940,7 +2064,7 @@ fn moves_from<S: BlockSource + ?Sized>(
         if !found
             && !swimming
             && !climbing
-            && let Some(d) = &cfg.dig
+            && let Some(d) = &cfg.digging()
         {
             dig_through(g, d, per_block, p, f0, (dx, dz), out);
             dig_stair(g, d, c, per_block, p, f0, (dx, dz), out);
@@ -2551,7 +2675,7 @@ fn open_block<S: BlockSource + ?Sized>(
 /// Tunnel: walk into the neighbour at the same level after digging its body blocks.
 fn dig_through<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
-    d: &DigCost,
+    d: &Digging<'_>,
     per_block: f64,
     p: [i32; 3],
     f0: f64,
@@ -2617,7 +2741,7 @@ fn dig_through<S: BlockSource + ?Sized>(
 fn dig_down<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
     cfg: &Config,
-    d: &DigCost,
+    d: &Digging<'_>,
     c: &Costs,
     p: [i32; 3],
     f0: f64,
@@ -2687,7 +2811,7 @@ fn dig_down<S: BlockSource + ?Sized>(
 #[allow(clippy::too_many_arguments)]
 fn dig_stair<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
-    d: &DigCost,
+    d: &Digging<'_>,
     c: &Costs,
     per_block: f64,
     p: [i32; 3],
@@ -2752,7 +2876,7 @@ fn dig_stair<S: BlockSource + ?Sized>(
 /// Jump up into the neighbour one block higher after digging what is in the way.
 fn dig_up<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
-    d: &DigCost,
+    d: &Digging<'_>,
     c: &Costs,
     p: [i32; 3],
     (dx, dz): (i32, i32),

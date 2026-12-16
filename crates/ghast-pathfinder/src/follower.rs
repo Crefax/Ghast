@@ -12,7 +12,7 @@ use crate::control::{Controller, ControllerConfig, Progress};
 use crate::goal::Goal;
 use crate::moves::MoveKind;
 use crate::physics::Observation;
-use crate::plan::{Budget, Path, Pathfinder, PlanError, Search, move_holds};
+use crate::plan::{Budget, DigTicks, Path, Pathfinder, PlanError, Search, move_holds};
 use crate::sim::{SimOutcome, Simulation};
 use crate::world::BlockSource;
 
@@ -75,6 +75,39 @@ pub(crate) trait Io {
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         None
     }
+    /// The selected hotbar slot.
+    fn held_slot(&self) -> u8 {
+        0
+    }
+    /// Selects a hotbar slot (sent before this tick's movement packet).
+    fn select_slot(&mut self, slot: u8) {
+        let _ = slot;
+    }
+    /// The break ticks per raw block state of the hotbar's best tool, for the planner (blocks
+    /// of the version's classes that are diggable and at most `max_hardness` hard); `cache`
+    /// keeps the last table while the hotbar is unchanged. `None`: the linear estimate.
+    fn dig_ticks(
+        &self,
+        version: Version,
+        max_hardness: f64,
+        cache: &mut ToolCache,
+    ) -> Option<DigTicks> {
+        let _ = (version, max_hardness, cache);
+        None
+    }
+    /// The hotbar slot that digs `block` fastest now (the held one when none is faster);
+    /// `None`: no choice to make (creative, unknown).
+    fn dig_slot(&self, block: [i32; 3]) -> Option<u8> {
+        let _ = block;
+        None
+    }
+    /// Per hotbar slot, the blocks it holds that the follower may build with (the held slot
+    /// if it holds a plain full cube, the others only with a `throwaway` name); `None`: not
+    /// known (the caller keeps blocks in hand, no limit).
+    fn build_slots(&self, version: Version, throwaway: &[String]) -> Option<[u32; 9]> {
+        let _ = (version, throwaway);
+        None
+    }
     /// The build height `(min_y, height)` of the player's dimension, when known.
     fn build_height(&self) -> Option<(i32, i32)> {
         #[cfg(ghast_modern)]
@@ -83,6 +116,45 @@ pub(crate) trait Io {
         }
         None
     }
+}
+
+/// What the hotbar's break-time table was built from ([`Io::dig_ticks`]).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) struct ToolKey {
+    version: Version,
+    max_hardness: u64,
+    creative: bool,
+    /// Item id and efficiency level per hotbar slot (`(0, 0)`: empty).
+    slots: [(i32, u8); 9],
+}
+
+/// The last break-time table and what it was built from.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct ToolCache {
+    last: Option<(ToolKey, DigTicks)>,
+}
+
+/// Ticks until a block breaks at `speed` progress per tick (vanilla adds the `f32` progress
+/// each tick until it reaches 1); infinite when it never breaks.
+fn break_ticks(speed: Option<f32>) -> f32 {
+    let Some(speed) = speed.filter(|s| *s > 0.0) else {
+        return f32::INFINITY;
+    };
+    let (mut p, mut n) = (0.0f32, 0u32);
+    while p < 1.0 && n < 100_000 {
+        p += speed;
+        n += 1;
+    }
+    n as f32
+}
+
+/// What a plan may use from the hotbar, read when it starts.
+#[derive(Clone, Debug, Default)]
+struct Kit {
+    /// Break ticks per state of the best tools ([`FollowConfig::tools`]).
+    dig: Option<DigTicks>,
+    /// Blocks to build with ([`FollowConfig::throwaway`]); `None`: not known.
+    blocks: Option<u32>,
 }
 
 /// The client's world with the dimension's build height (unknown below it).
@@ -230,6 +302,131 @@ impl Io for TickContext<'_> {
             None => false,
         }
     }
+
+    fn held_slot(&self) -> u8 {
+        TickContext::held_slot(self)
+    }
+
+    fn select_slot(&mut self, slot: u8) {
+        TickContext::select_slot(self, slot);
+    }
+
+    fn dig_ticks(
+        &self,
+        version: Version,
+        max_hardness: f64,
+        cache: &mut ToolCache,
+    ) -> Option<DigTicks> {
+        let creative = self.game_mode() == ghast_client::GameMode::Creative;
+        let inv = self.inventory();
+        let mut key = ToolKey {
+            version,
+            max_hardness: max_hardness.to_bits(),
+            creative,
+            slots: [(0, 0); 9],
+        };
+        for (k, slot) in key.slots.iter_mut().enumerate() {
+            if let Some(s) = inv.hotbar(k).filter(|s| s.count() > 0) {
+                let eff = self.item_facts(s).map_or(0, |f| f.efficiency);
+                *slot = (s.id(), eff);
+            }
+        }
+        if let Some((k, t)) = &cache.last
+            && *k == key
+        {
+            return Some(t.clone());
+        }
+        // The hand (any slot digs at least like it) and each distinct hotbar tool.
+        let mut tools = vec![None];
+        let mut seen: Vec<(i32, u8)> = Vec::new();
+        for (k, &id) in key.slots.iter().enumerate() {
+            if id.0 != 0 && !seen.contains(&id) {
+                seen.push(id);
+                tools.push(inv.hotbar(k));
+            }
+        }
+        let t = table(version);
+        let n = crate::class::state_count(version);
+        let mut ticks = vec![f32::NAN; n];
+        let mut per_block: HashMap<u32, f32> = HashMap::new();
+        for (raw, out) in ticks.iter_mut().enumerate() {
+            let raw = raw as u32;
+            let c = t.classes[t.index(raw) as usize];
+            if !c.has(flag::DIGGABLE) || f64::from(c.hardness) > max_hardness {
+                continue;
+            }
+            let block = crate::class::block_of(version, raw);
+            *out = *per_block.entry(block).or_insert_with(|| {
+                if creative {
+                    return 1.0;
+                }
+                tools
+                    .iter()
+                    .map(|s| break_ticks(self.dig_speed_of_state(raw, *s)))
+                    .fold(f32::INFINITY, f32::min)
+            });
+        }
+        let table = DigTicks(std::sync::Arc::new(move |raw: u32| {
+            ticks
+                .get(raw as usize)
+                .copied()
+                .filter(|v| v.is_finite())
+                .map(f64::from)
+        }));
+        cache.last = Some((key, table.clone()));
+        Some(table)
+    }
+
+    fn dig_slot(&self, block: [i32; 3]) -> Option<u8> {
+        if self.game_mode() == ghast_client::GameMode::Creative {
+            return None;
+        }
+        let pos = BlockPos::new(block[0], block[1], block[2]);
+        let inv = self.inventory();
+        let speed = |k: u8| {
+            self.dig_speed(pos, inv.hotbar(usize::from(k)))
+                .unwrap_or(0.0)
+        };
+        let held = TickContext::held_slot(self);
+        let mut best = (held, speed(held));
+        for k in 0..9u8 {
+            let s = speed(k);
+            if s > best.1 {
+                best = (k, s);
+            }
+        }
+        Some(best.0)
+    }
+
+    fn build_slots(&self, version: Version, throwaway: &[String]) -> Option<[u32; 9]> {
+        let inv = self.inventory();
+        let held = usize::from(TickContext::held_slot(self));
+        let mut out = [0u32; 9];
+        for (k, n) in out.iter_mut().enumerate() {
+            let Some(s) = inv.hotbar(k).filter(|s| s.count() > 0) else {
+                continue;
+            };
+            let Ok(id) = u16::try_from(s.id()) else {
+                continue;
+            };
+            let Some(name) = crate::class::item_name(version, id) else {
+                continue;
+            };
+            if k != held && !throwaway.iter().any(|t| t == name) {
+                continue;
+            }
+            let places = self.item_facts(s).is_some_and(|f| f.places_block);
+            let cube = crate::class::block_named(version, name).is_some_and(|raw| {
+                crate::class::building_cube(version, raw)
+                    && self.world().state_query(raw).is_some_and(|q| !q.activates)
+            });
+            if places && cube {
+                *n = u32::try_from(s.count()).unwrap_or(0);
+            }
+        }
+        Some(out)
+    }
+
     #[cfg(ghast_modern)]
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         TickContext::modern_player(self)
@@ -267,7 +464,45 @@ pub struct FollowConfig {
     /// standing. Default on (needs [`FollowConfig::verify`]). See
     /// [`FollowConfig::with_walk_while_planning`].
     pub walk_while_planning: bool,
+    /// With digging on ([`crate::Config::dig`]): price each dig at the break time of the
+    /// hotbar's best tool for the block and select that slot before the dig. Default on; off
+    /// digs with the held item at the linear [`crate::DigCost`] estimate. See
+    /// [`FollowConfig::with_tools`].
+    pub tools: bool,
+    /// With placing on ([`crate::Config::place`]): the blocks the follower may take from the
+    /// hotbar to build with (registry names; names a version does not have are ignored).
+    /// Default [`FollowConfig::THROWAWAY`]. See [`FollowConfig::with_throwaway`].
+    pub throwaway: Vec<String>,
 }
+
+/// See [`FollowConfig::THROWAWAY`].
+const THROWAWAY_BLOCKS: &[&str] = &[
+    "cobblestone",
+    "dirt",
+    "netherrack",
+    "stone",
+    "cobbled_deepslate",
+    "deepslate",
+    "andesite",
+    "diorite",
+    "granite",
+    "tuff",
+    "blackstone",
+    "end_stone",
+    "planks",
+    "oak_planks",
+    "spruce_planks",
+    "birch_planks",
+    "jungle_planks",
+    "acacia_planks",
+    "dark_oak_planks",
+    "mangrove_planks",
+    "cherry_planks",
+    "pale_oak_planks",
+    "bamboo_planks",
+    "crimson_planks",
+    "warped_planks",
+];
 
 impl Default for FollowConfig {
     fn default() -> Self {
@@ -279,11 +514,17 @@ impl Default for FollowConfig {
             verify_ticks: 400,
             movement_only: false,
             walk_while_planning: true,
+            tools: true,
+            throwaway: THROWAWAY_BLOCKS.iter().map(|s| (*s).to_owned()).collect(),
         }
     }
 }
 
 impl FollowConfig {
+    /// The default [`FollowConfig::throwaway`] blocks: common full cubes that neither fall,
+    /// nor open, nor are worth much (a version uses the names it has).
+    pub const THROWAWAY: &'static [&'static str] = THROWAWAY_BLOCKS;
+
     /// The controller's options.
     #[must_use]
     pub fn with_controller(mut self, c: ControllerConfig) -> Self {
@@ -347,6 +588,44 @@ impl FollowConfig {
     #[must_use]
     pub fn with_walk_while_planning(mut self, on: bool) -> Self {
         self.walk_while_planning = on;
+        self
+    }
+
+    /// Tool choice for digs on or off (default on). On, each plan prices a dig at the break
+    /// ticks of the fastest hotbar slot for that block (vanilla's destroy progress from
+    /// `ghast_client::TickContext::dig_speed_of_state`, assuming the player stands on the
+    /// ground out of water, with the effects it has when the plan starts), and the follower
+    /// selects that slot (a `held_item_slot` packet, sent before the movement packet) on the
+    /// tick before it starts the dig, never in the middle of one. The slot stays selected
+    /// afterwards: the follower does not switch back. Off, it digs with whatever is held.
+    /// Only the hotbar is used: tools in the main inventory need window clicks and are not
+    /// moved.
+    ///
+    /// ```
+    /// use ghast_pathfinder::FollowConfig;
+    /// let keep_held_item = FollowConfig::default().with_tools(false);
+    /// # let _ = keep_held_item;
+    /// ```
+    #[must_use]
+    pub fn with_tools(mut self, on: bool) -> Self {
+        self.tools = on;
+        self
+    }
+
+    /// The blocks the follower may build with from the hotbar (registry names, such as
+    /// `"cobblestone"`). A held block that is a plain full cube is used first whatever its
+    /// name; then hotbar stacks named here, in slot order. Each plan may place at most as
+    /// many blocks as these stacks hold. Only the hotbar is used (the main inventory needs
+    /// window clicks).
+    ///
+    /// ```
+    /// use ghast_pathfinder::FollowConfig;
+    /// let cfg = FollowConfig::default().with_throwaway(["dirt", "cobblestone"]);
+    /// # let _ = cfg;
+    /// ```
+    #[must_use]
+    pub fn with_throwaway<S: Into<String>>(mut self, names: impl IntoIterator<Item = S>) -> Self {
+        self.throwaway = names.into_iter().map(Into::into).collect();
         self
     }
 }
@@ -486,6 +765,12 @@ pub struct Follower {
     /// Ticks to wait after a place was sent.
     place_wait: u32,
     digging: bool,
+    /// The block the left button was last held on (a dig under way: no slot change).
+    dig_at: Option<[i32; 3]>,
+    /// What the plans may use from the hotbar (read at each plan's start).
+    kit: Kit,
+    /// The last break-time table of the hotbar's tools.
+    tools: ToolCache,
     /// The follower dug, placed or clicked a block for the current goal (the client may
     /// still show its prediction of it).
     worked: bool,
@@ -608,7 +893,10 @@ enum Work {
 
 /// A search with the live player's movement limits: no sprinting when hungry, and on 26.x the
 /// live attributes and effects.
-fn with_player<I: Io + ?Sized>(ctx: &I, search: Search) -> Search {
+fn with_player<I: Io + ?Sized>(ctx: &I, search: Search, kit: &Kit) -> Search {
+    let search = search
+        .with_dig_table(kit.dig.clone())
+        .with_place_budget(kit.blocks);
     // Sprinting needs food above 6; a sprinting gap jump needs more (the controller's
     // `SPRINT_JUMP_FOOD`): offering one the controller refuses costs a replan at its edge.
     let food = ctx.observation().food;
@@ -931,6 +1219,9 @@ impl Follower {
             unreachable: false,
             place_wait: 0,
             digging: false,
+            dig_at: None,
+            kit: Kit::default(),
+            tools: ToolCache::default(),
             worked: false,
             confirm_wait: 0,
             plans: 0,
@@ -1179,6 +1470,22 @@ impl Follower {
         }
     }
 
+    /// Reads what the next plan may use from the hotbar: the best tools' break times (with
+    /// digging and [`FollowConfig::tools`] on) and the blocks to build with (with placing on).
+    fn refresh_kit<I: Io + ?Sized>(&mut self, ctx: &I, version: Version) {
+        let cfg = self.pf.config();
+        self.kit.dig = match &cfg.dig {
+            Some(d) if self.cfg.tools => ctx.dig_ticks(version, d.max_hardness, &mut self.tools),
+            _ => None,
+        };
+        self.kit.blocks = match cfg.place {
+            Some(_) => ctx
+                .build_slots(version, &self.cfg.throwaway)
+                .map(|s| s.iter().sum()),
+            None => None,
+        };
+    }
+
     /// Starts a plan from feet block `start` (the player's, or the end of the leg it walks).
     fn start_plan<I: Io + ?Sized>(&mut self, ctx: &I, version: Version, start: [i32; 3]) {
         let goal = self.goal.clone().expect("planning without a goal");
@@ -1202,10 +1509,12 @@ impl Follower {
         self.trial_bans.clear();
         self.pending = None;
         self.forget_expected();
+        self.refresh_kit(ctx, version);
         self.planning = Some(Planning::Search {
             search: Box::new(with_player(
                 ctx,
                 self.pf.search(version, start, goal, self.banned.clone()),
+                &self.kit,
             )),
             bans: HashSet::new(),
             attempt: 0,
@@ -1702,6 +2011,7 @@ impl Follower {
                     let search = with_player(
                         ctx,
                         self.pf.search(path.version, path.steps[0].pos, goal, all),
+                        &self.kit,
                     );
                     self.forget_expected();
                     self.planning = Some(Planning::Search {
@@ -2151,6 +2461,7 @@ impl Follower {
             ctrl.keys(&obs, look, &world_of(ctx))
         };
         self.ctrl_cost = t_ctrl.elapsed();
+        let ctrl_version = ctrl.path().version;
         match ctrl.progress() {
             Progress::Arrived
                 if self.provisional
@@ -2270,16 +2581,52 @@ impl Follower {
             self.spent = None;
         }
         if let Some(d) = cmd.dig {
-            let on = ctx.targets(d);
-            ctx.set_left_button(on);
+            // A new dig (not one under way): the best tool first, the dig from the next tick
+            // (the slot packet goes before this tick's movement packet, like a hotbar key).
+            let fresh = self.dig_at != Some(d) || !ctx.left_button();
+            let switch = if fresh && self.cfg.tools && self.pf.config().dig.is_some() {
+                ctx.dig_slot(d).filter(|&k| k != ctx.held_slot())
+            } else {
+                None
+            };
+            if let Some(k) = switch {
+                ctx.select_slot(k);
+                ctx.set_left_button(false);
+                self.dig_at = None;
+            } else {
+                let on = ctx.targets(d);
+                ctx.set_left_button(on);
+                self.dig_at = on.then_some(d);
+                self.worked |= on;
+            }
             self.digging = true;
-            self.worked |= on;
         } else if self.digging {
             ctx.set_left_button(false);
             self.digging = false;
+            self.dig_at = None;
         }
         if let Some(p) = cmd.place {
-            if self.place_wait > 0 {
+            let slots = ctx.build_slots(ctrl_version, &self.cfg.throwaway);
+            let held = usize::from(ctx.held_slot());
+            let ready = slots.is_none_or(|s| s[held] > 0);
+            if !ready {
+                // Something else is held: the next slot with blocks, placed from the next tick;
+                // none left: plan again without placing.
+                match slots.and_then(|s| s.iter().position(|&n| n > 0)) {
+                    Some(k) => ctx.select_slot(k as u8),
+                    None => {
+                        log::debug!("pathfinder: no blocks left to place, replanning");
+                        self.ctrl = None;
+                        self.drop_plan();
+                        self.replans += 1;
+                        self.release(ctx);
+                        if self.replans > self.cfg.max_replans {
+                            return self.fail(ctx, FollowError::GaveUp);
+                        }
+                        return self.status;
+                    }
+                }
+            } else if self.place_wait > 0 {
                 self.place_wait -= 1;
             } else if ctx.place_against(p.against, p.face()) {
                 self.place_wait = 10;
@@ -2423,6 +2770,67 @@ pub(crate) mod tests {
         pub(crate) dead: bool,
         /// The server moves of [`SimIo::teleport_in`] are respawns (or dimension changes).
         pub(crate) respawns: bool,
+        /// A hotbar (`None`: the follower sees no items; digs take `5 + 30 × hardness` ticks
+        /// and places put stone, as before items were modelled).
+        pub(crate) kit: Option<SimKit>,
+    }
+
+    /// The simulated client's hotbar: items are the test's numbers (0 = empty).
+    pub(crate) struct SimKit {
+        /// Item and count per slot.
+        pub(crate) hotbar: [(u16, u32); 9],
+        pub(crate) held: u8,
+        /// Ticks to break the raw state with the item (0: the hand); `None` = never.
+        pub(crate) ticks: fn(u16, u32) -> Option<f64>,
+        /// The registry name of the full cube an item places (placed as stone), if any.
+        pub(crate) block: fn(u16) -> Option<&'static str>,
+        /// Slots selected, in order.
+        pub(crate) selects: Vec<u8>,
+        /// Slot changes while the left button was held on a block being dug.
+        pub(crate) mid_dig: u32,
+        /// The slot held when each block broke.
+        pub(crate) dug_with: Vec<u8>,
+        /// Right clicks on a face with an item that places no block.
+        pub(crate) bad_places: u32,
+    }
+
+    impl SimKit {
+        /// A hotbar holding `slots` (item, count) from slot 0, slot 0 selected.
+        pub(crate) fn new(
+            slots: &[(u16, u32)],
+            ticks: fn(u16, u32) -> Option<f64>,
+            block: fn(u16) -> Option<&'static str>,
+        ) -> SimKit {
+            let mut hotbar = [(0, 0); 9];
+            hotbar[..slots.len()].copy_from_slice(slots);
+            SimKit {
+                hotbar,
+                held: 0,
+                ticks,
+                block,
+                selects: Vec::new(),
+                mid_dig: 0,
+                dug_with: Vec::new(),
+                bad_places: 0,
+            }
+        }
+
+        fn item(&self, slot: u8) -> u16 {
+            let (id, n) = self.hotbar[usize::from(slot)];
+            if n > 0 { id } else { 0 }
+        }
+
+        /// The fewest ticks any slot breaks `raw` in, and the slot (the held one on a tie).
+        fn best(&self, raw: u32) -> Option<(u8, f64)> {
+            let t = |k: u8| (self.ticks)(self.item(k), raw).unwrap_or(f64::INFINITY);
+            let mut best = (self.held, t(self.held));
+            for k in 0..9u8 {
+                if t(k) < best.1 {
+                    best = (k, t(k));
+                }
+            }
+            best.1.is_finite().then_some(best)
+        }
     }
 
     impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
@@ -2466,6 +2874,7 @@ pub(crate) mod tests {
                 dead: false,
                 respawns: false,
                 pushed: false,
+                kit: None,
             }
         }
 
@@ -2480,7 +2889,17 @@ pub(crate) mod tests {
                         _ => 1,
                     };
                     let hard = self.class(b).hardness.max(0.0);
-                    if n >= 5 + (f64::from(hard) * 30.0) as u32 {
+                    let need = match &self.kit {
+                        Some(k) => {
+                            let raw = self.world.raw_block(b[0], b[1], b[2]).unwrap_or(0);
+                            (k.ticks)(k.item(k.held), raw).map_or(u32::MAX, |t| t.ceil() as u32)
+                        }
+                        None => 5 + (f64::from(hard) * 30.0) as u32,
+                    };
+                    if n >= need {
+                        if let Some(k) = &mut self.kit {
+                            k.dug_with.push(k.held);
+                        }
                         let before = self.world.raw_block(b[0], b[1], b[2]).unwrap_or(0);
                         self.world.set.insert(b, 0);
                         self.digging = None;
@@ -2755,10 +3174,68 @@ pub(crate) mod tests {
             if !self.class(pos).has(crate::class::flag::REPLACEABLE) {
                 return false;
             }
+            if let Some(k) = &mut self.kit {
+                if (k.block)(k.item(k.held)).is_none() {
+                    k.bad_places += 1;
+                    return false;
+                }
+                k.hotbar[usize::from(k.held)].1 -= 1;
+            }
             self.places += 1;
             self.pending
                 .push((2, pos, crate::sim::stone_raw(P::VERSION)));
             true
+        }
+
+        fn held_slot(&self) -> u8 {
+            self.kit.as_ref().map_or(0, |k| k.held)
+        }
+
+        fn select_slot(&mut self, slot: u8) {
+            let digging = self.left && self.digging.is_some();
+            if let Some(k) = &mut self.kit
+                && slot != k.held
+            {
+                k.mid_dig += u32::from(digging);
+                k.held = slot;
+                k.selects.push(slot);
+            }
+        }
+
+        fn dig_ticks(
+            &self,
+            _version: Version,
+            _max_hardness: f64,
+            _cache: &mut super::ToolCache,
+        ) -> Option<super::DigTicks> {
+            let k = self.kit.as_ref()?;
+            let (ticks, items) = (k.ticks, k.hotbar.map(|(id, n)| if n > 0 { id } else { 0 }));
+            Some(super::DigTicks(std::sync::Arc::new(move |raw: u32| {
+                std::iter::once(0)
+                    .chain(items)
+                    .filter_map(|i| ticks(i, raw))
+                    .reduce(f64::min)
+            })))
+        }
+
+        fn dig_slot(&self, block: [i32; 3]) -> Option<u8> {
+            let k = self.kit.as_ref()?;
+            let raw = self.world.raw_block(block[0], block[1], block[2])?;
+            k.best(raw).map(|b| b.0)
+        }
+
+        fn build_slots(&self, _version: Version, throwaway: &[String]) -> Option<[u32; 9]> {
+            let k = self.kit.as_ref()?;
+            let mut out = [0; 9];
+            for (s, n) in out.iter_mut().enumerate() {
+                let (id, count) = k.hotbar[s];
+                if let Some(name) = (k.block)(id)
+                    && (s == usize::from(k.held) || throwaway.iter().any(|t| t == name))
+                {
+                    *n = count;
+                }
+            }
+            Some(out)
         }
 
         fn activate(&mut self, block: [i32; 3]) -> bool {
@@ -6540,3 +7017,13 @@ mod tests_sprint_jump_food {
         check::<P264, _>(&m, Version::V26_4);
     }
 }
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+#[path = "follower_tools_tests.rs"]
+mod tests_tools;

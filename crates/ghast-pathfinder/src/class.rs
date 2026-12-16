@@ -662,6 +662,24 @@ macro_rules! modern_classes {
                     diggable: d.diggable,
                 })
             }
+
+            /// See [`super::block_of`].
+            pub(crate) fn block_of(raw: u32) -> u32 {
+                u16::try_from(raw)
+                    .ok()
+                    .and_then(d::BlockState::from_id)
+                    .map_or(0, |s| u32::from(s.block().id()))
+            }
+
+            /// See [`super::item_name`].
+            pub(crate) fn item_name(id: u16) -> Option<&'static str> {
+                d::Item::from_id(id).map(|i| i.name())
+            }
+
+            /// See [`super::block_named`].
+            pub(crate) fn block_named(name: &str) -> Option<u32> {
+                d::Block::from_name(name).map(|b| u32::from(b.default_state().id()))
+            }
         }
     };
 }
@@ -674,6 +692,106 @@ modern_classes!(m26_2, ghast_data::v26_2);
 modern_classes!(m26_3, ghast_data::v26_3);
 #[cfg(feature = "v26_4")]
 modern_classes!(m26_4, ghast_data::v26_4);
+
+/// Number of raw block states of a version (raw ids are `0..state_count`).
+#[cfg_attr(not(feature = "client"), allow(dead_code))]
+pub(crate) fn state_count(version: Version) -> usize {
+    table(version).map.len()
+}
+
+/// The block of a raw state (equal for every state of one block): per-block facts such as
+/// break times are worked out once per block.
+#[cfg_attr(not(feature = "client"), allow(dead_code))]
+pub(crate) fn block_of(version: Version, raw: u32) -> u32 {
+    match version {
+        #[cfg(feature = "v1_8")]
+        Version::V1_8 => raw >> 4,
+        #[cfg(feature = "v1_12_2")]
+        Version::V1_12 => raw >> 4,
+        #[cfg(feature = "v1_16_5")]
+        Version::V1_16_5 => u16::try_from(raw)
+            .ok()
+            .and_then(ghast_data::v1_16_5::BlockState::from_id)
+            .map_or(0, |s| u32::from(s.block().id())),
+        #[cfg(feature = "v26_1")]
+        Version::V26_1 => m26_1::block_of(raw),
+        #[cfg(feature = "v26_2")]
+        Version::V26_2 => m26_2::block_of(raw),
+        #[cfg(feature = "v26_3")]
+        Version::V26_3 => m26_3::block_of(raw),
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => m26_4::block_of(raw),
+    }
+}
+
+/// The registry name of an item id.
+#[cfg_attr(not(feature = "client"), allow(dead_code))]
+pub(crate) fn item_name(version: Version, id: u16) -> Option<&'static str> {
+    match version {
+        #[cfg(feature = "v1_8")]
+        Version::V1_8 => ghast_data::v1_8::Item::from_id(id).map(|i| i.info().name),
+        #[cfg(feature = "v1_12_2")]
+        Version::V1_12 => ghast_data::v1_12::Item::from_id(id).map(|i| i.info().name),
+        #[cfg(feature = "v1_16_5")]
+        Version::V1_16_5 => ghast_data::v1_16_5::Item::from_id(id).map(|i| i.info().name),
+        #[cfg(feature = "v26_1")]
+        Version::V26_1 => m26_1::item_name(id),
+        #[cfg(feature = "v26_2")]
+        Version::V26_2 => m26_2::item_name(id),
+        #[cfg(feature = "v26_3")]
+        Version::V26_3 => m26_3::item_name(id),
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => m26_4::item_name(id),
+    }
+}
+
+/// The raw default state of the block named `name` (a block item has its block's name).
+#[cfg_attr(not(feature = "client"), allow(dead_code))]
+pub(crate) fn block_named(version: Version, name: &str) -> Option<u32> {
+    match version {
+        #[cfg(feature = "v1_8")]
+        Version::V1_8 => ghast_data::v1_8::Block::from_name(name).map(|b| u32::from(b.id()) << 4),
+        #[cfg(feature = "v1_12_2")]
+        Version::V1_12 => ghast_data::v1_12::Block::from_name(name).map(|b| u32::from(b.id()) << 4),
+        #[cfg(feature = "v1_16_5")]
+        Version::V1_16_5 => {
+            ghast_data::v1_16_5::Block::from_name(name).map(|b| u32::from(b.default_state().id()))
+        }
+        #[cfg(feature = "v26_1")]
+        Version::V26_1 => m26_1::block_named(name),
+        #[cfg(feature = "v26_2")]
+        Version::V26_2 => m26_2::block_named(name),
+        #[cfg(feature = "v26_3")]
+        Version::V26_3 => m26_3::block_named(name),
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => m26_4::block_named(name),
+    }
+}
+
+/// Whether a block state is a plain full cube to build with: a full collision cube that
+/// carries the player, does not fall, is no hazard and is not opened by a click.
+#[cfg_attr(not(feature = "client"), allow(dead_code))]
+pub(crate) fn building_cube(version: Version, raw: u32) -> bool {
+    let t = table(version);
+    let c = t.classes[t.index(raw) as usize];
+    c.flags & (flag::SOLID | flag::SUPPORT) == flag::SOLID | flag::SUPPORT
+        && c.bottom <= 1e-6
+        && (c.top - 1.0).abs() < 1e-6
+        && (c.top_any - 1.0).abs() < 1e-6
+        && !c.has(
+            flag::FALLING
+                | flag::IRREGULAR
+                | flag::AVOID
+                | flag::AVOID_FLOOR
+                | flag::OPENABLE
+                | flag::PANEL
+                | flag::SLOW
+                | flag::BOUNCY
+                | flag::SLIPPERY
+                | flag::FRAGILE
+                | flag::TRIGGER,
+        )
+}
 
 #[cfg(all(test, feature = "v26_1"))]
 mod tests_26_1 {
@@ -1042,5 +1160,66 @@ mod tests_26_4 {
         assert!(!bricks.has(flag::SLIPPERY), "{bricks:?}");
         assert!(c("packed_ice").has(flag::SLIPPERY));
         assert!(c("snow_bricks").has(flag::SUPPORT));
+    }
+}
+
+#[cfg(all(test, feature = "v1_8", feature = "v26_4"))]
+mod tests_items {
+    use super::*;
+
+    /// Item names, their blocks and which of them are plain cubes to build with.
+    #[test]
+    fn building_blocks_by_item() {
+        for v in [Version::V1_8, Version::V26_4] {
+            let cube = |name: &str| block_named(v, name).is_some_and(|raw| building_cube(v, raw));
+            for name in ["cobblestone", "dirt", "netherrack", "stone", "gold_block"] {
+                assert!(cube(name), "{v:?} {name}");
+            }
+            for name in [
+                "sand",
+                "gravel",
+                "chest",
+                "soul_sand",
+                "ice",
+                "slime",
+                "slime_block",
+                "oak_door",
+                "oak_slab",
+            ] {
+                assert!(!cube(name), "{v:?} {name}");
+            }
+            assert!(block_named(v, "no_such_block").is_none());
+        }
+        // 1.8 item ids: 4 cobblestone, 5 planks; 26.4 by name.
+        assert_eq!(item_name(Version::V1_8, 4), Some("cobblestone"));
+        assert_eq!(item_name(Version::V1_8, 5), Some("planks"));
+        assert!(
+            block_named(Version::V1_8, "planks").is_some_and(|r| building_cube(Version::V1_8, r))
+        );
+        let dirt = ghast_data::v26_4::Item::from_name("dirt").unwrap().id();
+        assert_eq!(item_name(Version::V26_4, dirt), Some("dirt"));
+        assert!(
+            block_named(Version::V26_4, "oak_planks")
+                .is_some_and(|r| building_cube(Version::V26_4, r))
+        );
+        assert!(
+            block_named(Version::V26_4, "cobbled_deepslate")
+                .is_some_and(|r| building_cube(Version::V26_4, r))
+        );
+        // One block per id for every state of a block.
+        let s = |spec: &str| u32::from(ghast_data::v26_4::BlockState::parse(spec).unwrap().id());
+        assert_eq!(
+            block_of(Version::V26_4, s("oak_log[axis=x]")),
+            block_of(Version::V26_4, s("oak_log[axis=y]"))
+        );
+        assert_ne!(
+            block_of(Version::V26_4, s("oak_log")),
+            block_of(Version::V26_4, s("stone"))
+        );
+        assert_eq!(
+            block_of(Version::V1_8, 17 << 4 | 4),
+            block_of(Version::V1_8, 17 << 4)
+        );
+        assert_eq!(state_count(Version::V1_8), 4096);
     }
 }

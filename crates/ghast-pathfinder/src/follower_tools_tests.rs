@@ -1,0 +1,203 @@
+//! The follower's hotbar: the best tool selected before a dig (never during one), digs priced
+//! by the tools, blocks to build with taken from the hotbar in slot order, a plan never placing
+//! more blocks than the hotbar holds.
+
+use super::tests::{SimIo, SimKit, run};
+use super::{FollowConfig, FollowStatus, Follower};
+use crate::Goal;
+use crate::physics::{P18, P264, Physics};
+use crate::plan::{Config, DigCost, Pathfinder};
+use crate::world::BlockSource;
+
+/// Test items: a pickaxe, dirt, cobblestone and a valuable block.
+const PICK: u16 = 2;
+const DIRT: u16 = 3;
+const COBBLE: u16 = 4;
+const GOLD: u16 = 7;
+
+#[derive(Clone, Copy)]
+struct Ids {
+    stone: u32,
+    planks: u32,
+    bedrock: u32,
+}
+
+const IDS_1_8: Ids = Ids {
+    stone: 1 << 4,
+    planks: 5 << 4,
+    bedrock: 7 << 4,
+};
+
+fn ids_26_4() -> Ids {
+    let id = |s: &str| u32::from(ghast_data::v26_4::BlockState::parse(s).unwrap().id());
+    Ids {
+        stone: id("stone"),
+        planks: id("oak_planks"),
+        bedrock: id("bedrock"),
+    }
+}
+
+/// Break ticks: stone 23 with the pickaxe, 150 by hand (not harvestable); planks 60 with
+/// anything.
+fn ticks(ids: Ids, item: u16, raw: u32) -> Option<f64> {
+    if raw == ids.stone {
+        Some(if item == PICK { 23.0 } else { 150.0 })
+    } else if raw == ids.planks {
+        Some(60.0)
+    } else {
+        None
+    }
+}
+
+fn ticks_1_8(item: u16, raw: u32) -> Option<f64> {
+    ticks(IDS_1_8, item, raw)
+}
+
+fn ticks_26_4(item: u16, raw: u32) -> Option<f64> {
+    ticks(ids_26_4(), item, raw)
+}
+
+fn block(item: u16) -> Option<&'static str> {
+    match item {
+        DIRT => Some("dirt"),
+        COBBLE => Some("cobblestone"),
+        GOLD => Some("gold_block"),
+        _ => None,
+    }
+}
+
+/// A stone floor; a bedrock wall at x = 3 across the loaded terrain with two stone blocks on
+/// the line z = 0 and two planks at z = 3.
+fn wall<W>(ids: Ids, mut fill: impl FnMut([i32; 3], [i32; 3], u32) -> W) {
+    fill([-32, 63, -32], [31, 63, 31], ids.stone);
+    fill([3, 64, -32], [3, 80, 31], ids.bedrock);
+    fill([3, 64, 0], [3, 65, 0], ids.stone);
+    fill([3, 64, 3], [3, 65, 3], ids.planks);
+}
+
+fn dig_cfg() -> Config {
+    Config::default().with_dig(Some(DigCost::default()))
+}
+
+/// Runs to the far side of [`wall`] with `slots`; returns the kit and where the digs were.
+fn dig_run<P: Physics, W: BlockSource>(
+    w: &W,
+    slots: &[(u16, u32)],
+    ticks: fn(u16, u32) -> Option<f64>,
+    follow: FollowConfig,
+) -> (SimKit, Vec<i32>) {
+    let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+    io.kit = Some(SimKit::new(slots, ticks, block));
+    let f = Follower::new(Pathfinder::new(dig_cfg()), follow);
+    let status = run(&mut io, f, Goal::Block([6, 64, 0]), 3000);
+    assert_eq!(
+        status,
+        FollowStatus::Arrived,
+        "{:?} {:?}",
+        P::VERSION,
+        io.feet()
+    );
+    let mut zs: Vec<i32> = io.world.set.keys().map(|p| p[2]).collect();
+    zs.sort_unstable();
+    zs.dedup();
+    (io.kit.take().expect("kit"), zs)
+}
+
+fn tools<P: Physics, W: BlockSource>(w: &W, ticks: fn(u16, u32) -> Option<f64>) {
+    let v = P::VERSION;
+    // A pickaxe in slot 4: selected once, before the first dig; the stone on the line.
+    let (k, zs) = dig_run::<P, W>(
+        w,
+        &[(DIRT, 16), (0, 0), (0, 0), (0, 0), (PICK, 1)],
+        ticks,
+        FollowConfig::default(),
+    );
+    assert_eq!(zs, [0], "{v:?}: dug through");
+    assert_eq!(k.selects, [4], "{v:?}");
+    assert_eq!(k.dug_with, [4, 4], "{v:?}");
+    assert_eq!(k.mid_dig, 0, "{v:?}");
+    // No pickaxe: the planks to the side, with the held item (no switch: nothing is faster).
+    let (k, zs) = dig_run::<P, W>(w, &[(DIRT, 16)], ticks, FollowConfig::default());
+    assert_eq!(zs, [3], "{v:?}: dug through");
+    assert!(k.selects.is_empty(), "{v:?}: {:?}", k.selects);
+    assert_eq!(k.dug_with, [0, 0], "{v:?}");
+    // Tools off: the linear estimate takes the stone, dug with the held dirt.
+    let off = FollowConfig::default().with_tools(false);
+    let (k, zs) = dig_run::<P, W>(
+        w,
+        &[(DIRT, 16), (0, 0), (0, 0), (0, 0), (PICK, 1)],
+        ticks,
+        off,
+    );
+    assert_eq!(zs, [0], "{v:?}: dug through");
+    assert!(k.selects.is_empty(), "{v:?}");
+    assert_eq!(k.dug_with, [0, 0], "{v:?}");
+}
+
+#[test]
+fn best_tool_before_each_dig() {
+    let mut w = super::tests::flat(2);
+    wall(IDS_1_8, |a, b, r| w.fill_raw(a, b, r as u16));
+    tools::<P18, _>(&w, ticks_1_8);
+    let mut m = ghast_physics::modern::memory_world_26_4();
+    m.load_chunks(-2, -2, 2, 2);
+    wall(ids_26_4(), |a, b, r| m.fill_raw(a, b, r as u16));
+    tools::<P264, _>(&m, ticks_26_4);
+}
+
+/// A five-wide gap over the void, the goal behind it.
+fn gap<W>(stone: u32, mut fill: impl FnMut([i32; 3], [i32; 3], u32) -> W) {
+    fill([-8, 63, -8], [1, 63, 8], stone);
+    fill([7, 63, -8], [14, 63, 8], stone);
+}
+
+/// Bridges the gap holding `slots` (slot 0 selected): the status, the kit and the places.
+fn bridge_run<P: Physics, W: BlockSource>(
+    w: &W,
+    slots: &[(u16, u32)],
+) -> (FollowStatus, SimKit, u32) {
+    let cfg = Config::default().with_place(Some(20.0)).with_parkour(false);
+    let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+    io.kit = Some(SimKit::new(slots, |_, _| None, block));
+    let f = Follower::new(Pathfinder::new(cfg), FollowConfig::default());
+    let status = run(&mut io, f, Goal::Block([9, 64, 0]), 3000);
+    assert_eq!(io.overlapping, 0, "{:?}", P::VERSION);
+    let places = io.places;
+    (status, io.kit.take().expect("kit"), places)
+}
+
+fn bridges<P: Physics, W: BlockSource>(w: &W) {
+    let v = P::VERSION;
+    // A pickaxe held, 3 cobblestone and 5 dirt: cobblestone first, then dirt.
+    let (s, k, places) = bridge_run::<P, W>(
+        w,
+        &[(PICK, 1), (0, 0), (COBBLE, 3), (0, 0), (0, 0), (DIRT, 5)],
+    );
+    assert_eq!(s, FollowStatus::Arrived, "{v:?}");
+    assert_eq!(places, 5, "{v:?}");
+    assert_eq!(k.selects, [2, 5], "{v:?}");
+    assert_eq!(k.bad_places, 0, "{v:?}");
+    assert_eq!((k.hotbar[2].1, k.hotbar[5].1), (0, 3), "{v:?}");
+    // A held full cube is used first whatever its name, then the throwaway blocks.
+    let (s, k, places) = bridge_run::<P, W>(w, &[(GOLD, 2), (COBBLE, 3)]);
+    assert_eq!(s, FollowStatus::Arrived, "{v:?}");
+    assert_eq!(places, 5, "{v:?}");
+    assert_eq!(k.selects, [1], "{v:?}");
+    // Three blocks only: no bridge is planned, nothing clicked with the pickaxe.
+    let (s, k, places) = bridge_run::<P, W>(w, &[(PICK, 1), (COBBLE, 3)]);
+    assert_ne!(s, FollowStatus::Arrived, "{v:?}");
+    assert!(places <= 3, "{v:?}: {places}");
+    assert_eq!(k.bad_places, 0, "{v:?}");
+}
+
+#[test]
+fn bridge_with_the_hotbar_blocks() {
+    let mut w = ghast_physics::v1_8::memory_world();
+    w.load_chunks(-2, -2, 2, 2);
+    gap(IDS_1_8.stone, |a, b, r| w.fill_raw(a, b, r as u16));
+    bridges::<P18, _>(&w);
+    let mut m = ghast_physics::modern::memory_world_26_4();
+    m.load_chunks(-2, -2, 2, 2);
+    gap(ids_26_4().stone, |a, b, r| m.fill_raw(a, b, r as u16));
+    bridges::<P264, _>(&m);
+}

@@ -3,7 +3,7 @@
 //! carries out the digs, places and door clicks in its own copy of the world).
 
 use ghast_pathfinder::{
-    Budget, Config, ControllerConfig, DigCost, Goal, MoveKind, Path, Pathfinder, PlanError,
+    Budget, Config, ControllerConfig, DigCost, Goal, MoveKind, Path, Pathfinder, PlanError, Search,
     SimOutcome, SimReport, Version, simulate,
 };
 
@@ -60,6 +60,7 @@ fn raw_legacy(name: &str, props: &[(&str, &str)]) -> u16 {
         "bedrock" => 7,
         "dirt" => 3,
         "cobblestone" => 4,
+        "oak_planks" => 5,
         "water" => 9,
         "lava" => 11,
         "oak_log" => 17,
@@ -220,6 +221,31 @@ impl World {
             #[cfg(feature = "v26_4")]
             World::V264(m) => pf.plan(v, m, from, goal),
         }
+    }
+
+    /// Plans with a search the caller sets up further (break ticks, place budget).
+    fn plan_with(
+        &self,
+        cfg: Config,
+        from: [i32; 3],
+        goal: &Goal,
+        setup: impl FnOnce(Search) -> Search,
+    ) -> Result<Path, PlanError> {
+        let pf = Pathfinder::new(cfg);
+        let v = self.version();
+        let mut s = setup(pf.search(v, from, goal.clone(), std::collections::HashSet::new()));
+        match self {
+            World::V18(m) => s.step(m, Budget::UNLIMITED),
+            World::V12(m) => s.step(m, Budget::UNLIMITED),
+            World::V16(m) => s.step(m, Budget::UNLIMITED),
+            World::V26(m) => s.step(m, Budget::UNLIMITED),
+            World::V262(m) => s.step(m, Budget::UNLIMITED),
+            #[cfg(feature = "v26_3")]
+            World::V263(m) => s.step(m, Budget::UNLIMITED),
+            #[cfg(feature = "v26_4")]
+            World::V264(m) => s.step(m, Budget::UNLIMITED),
+        }
+        .expect("an unlimited step finishes")
     }
 
     /// Plans and also returns the nodes the search expanded.
@@ -728,5 +754,106 @@ fn building_detours() {
             path.steps.iter().any(|s| !s.dig.is_empty() && s.pos[2] > 0),
             "{v:?}: no descent away from the goal"
         );
+    }
+}
+
+/// A bedrock wall across the whole loaded terrain with two ways through: two stone blocks
+/// on the straight line, two oak planks three blocks to the side.
+fn tool_wall(v: Version) -> World {
+    let mut w = World::flat(v);
+    w.fill([3, 64, -64], [3, 80, 79], "bedrock");
+    w.fill([3, 64, 0], [3, 65, 0], "stone");
+    w.fill([3, 64, 3], [3, 65, 3], "oak_planks");
+    w
+}
+
+/// The stone and planks of [`tool_wall`] by the ticks a pickaxe (`pick`) or the hand needs
+/// (vanilla: stone 1.5 hard, a wooden pickaxe digs it at speed 2, the hand cannot harvest it;
+/// planks 2.0 hard, the same for both).
+fn tool_ticks(v: Version, pick: bool) -> impl Fn(u32) -> Option<f64> + Send + Sync + 'static {
+    let (stone, planks) = (u32::from(raw(v, "stone")), u32::from(raw(v, "oak_planks")));
+    move |r| {
+        if r == stone {
+            Some(if pick { 23.0 } else { 150.0 })
+        } else if r == planks {
+            Some(60.0)
+        } else {
+            None
+        }
+    }
+}
+
+/// Tool-aware digs: with a pickaxe the stone on the line is dug, by hand the planks to the
+/// side; without break ticks the linear estimate (stone 45, planks 60) takes the stone.
+#[test]
+fn dig_prices_follow_the_tools() {
+    let dig = || Config::default().with_dig(Some(DigCost::default()));
+    let goal = Goal::Block([6, 64, 0]);
+    for v in VERSIONS {
+        let w = tool_wall(v);
+        let through = |p: &Path| -> Vec<[i32; 3]> {
+            let mut d: Vec<_> = p.steps.iter().flat_map(|s| s.dig.iter().copied()).collect();
+            d.sort_unstable();
+            d
+        };
+        let pick = w
+            .plan_with(dig(), [0, 64, 0], &goal, |s| {
+                s.with_dig_ticks(tool_ticks(v, true))
+            })
+            .unwrap_or_else(|e| panic!("{v:?}: {e}"));
+        assert_eq!(through(&pick), [[3, 64, 0], [3, 65, 0]], "{v:?}: pickaxe");
+        let hand = w
+            .plan_with(dig(), [0, 64, 0], &goal, |s| {
+                s.with_dig_ticks(tool_ticks(v, false))
+            })
+            .unwrap_or_else(|e| panic!("{v:?}: {e}"));
+        assert_eq!(through(&hand), [[3, 64, 3], [3, 65, 3]], "{v:?}: hand");
+        assert!(hand.cost > pick.cost, "{v:?}");
+        let linear = w
+            .plan(dig(), [0, 64, 0], &goal)
+            .unwrap_or_else(|e| panic!("{v:?}: {e}"));
+        assert_eq!(through(&linear), [[3, 64, 0], [3, 65, 0]], "{v:?}: linear");
+        // A block the ticks call unbreakable is not dug: only the planks are left.
+        let no_stone = w
+            .plan_with(dig(), [0, 64, 0], &goal, |s| {
+                let planks = u32::from(raw(v, "oak_planks"));
+                s.with_dig_ticks(move |r| (r == planks).then_some(10.0))
+            })
+            .unwrap_or_else(|e| panic!("{v:?}: {e}"));
+        assert!(through(&no_stone).iter().all(|p| p[2] == 3), "{v:?}");
+        // The path runs in the physics.
+        let rep = w.simulate(&hand);
+        assert_eq!(rep.outcome, SimOutcome::Arrived, "{v:?}");
+    }
+}
+
+/// A five-wide gap over the void: bridged with five blocks when the player has eight, not at
+/// all with three.
+#[test]
+fn bridge_needs_the_blocks() {
+    for v in VERSIONS {
+        let mut w = World::empty(v);
+        w.fill([-8, 63, -8], [1, 63, 8], "stone");
+        w.fill([7, 63, -8], [14, 63, 8], "stone");
+        let goal = Goal::Block([9, 64, 0]);
+        let path = w
+            .plan_with(place(), [0, 64, 0], &goal, |s| s.with_place_budget(Some(8)))
+            .unwrap_or_else(|e| panic!("{v:?}: {e}"));
+        assert!(!path.partial, "{v:?}");
+        let placed = path.steps.iter().filter(|s| s.place.is_some()).count();
+        assert_eq!(placed, 5, "{v:?}");
+        let short = w.plan_with(place(), [0, 64, 0], &goal, |s| s.with_place_budget(Some(3)));
+        match short {
+            Ok(p) => {
+                assert!(p.partial, "{v:?}");
+                assert!(p.steps.iter().filter(|s| s.place.is_some()).count() <= 3);
+            }
+            Err(_) => {}
+        }
+        // Exactly enough still bridges.
+        let five = w
+            .plan_with(place(), [0, 64, 0], &goal, |s| s.with_place_budget(Some(5)))
+            .unwrap_or_else(|e| panic!("{v:?}: {e}"));
+        assert!(!five.partial, "{v:?}");
     }
 }

@@ -417,5 +417,21 @@ setbacks; corridor legs 15.1–15.6 s (1.8), 16.1–16.4 s (1.12), 16.2–16.4 s
   refused place back): the bot lands on its own tower without waiting for the server. With
   a block the client does not predict, towering needs the server's answer within about 7
   ticks of the jump.
+- Tools and blocks come from the hotbar only (the main inventory needs window clicks; move
+  what the bot needs into the hotbar first). With digging on, each plan prices a dig at the
+  break ticks of the hotbar's best tool for that block (vanilla's destroy progress through
+  ghast-client, assuming the player stands on the ground out of water), and the follower
+  selects that slot the tick before the dig starts, never during one, and does not switch
+  back afterwards (`FollowConfig::with_tools(false)` digs with the held item at the linear
+  `DigCost` estimate). Without a client, `Search::with_dig_ticks` takes break ticks per raw
+  state. With placing on, a plan places at most as many blocks as the hotbar holds to build
+  with (`Search::with_place_budget`; the count follows each node's way from the start, an
+  approximation): a held plain full cube first, then the stacks named by
+  `FollowConfig::with_throwaway` (default `FollowConfig::THROWAWAY`: cobblestone, dirt,
+  netherrack, stone, deepslate, planks, ...; never falling, opening or hazardous blocks), in
+  slot order. The follower selects the stack the tick before it places, takes the next one
+  when a stack runs out, and plans again without placing when none is left; it never clicks
+  with an item that places no block. The block should be one the client predicts (the full
+  single-state cubes above), see the towering note.
 
 Licensed under MIT OR Apache-2.0.
