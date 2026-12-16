@@ -361,6 +361,28 @@ impl TickContext<'_> {
         self.core.hands.broken
     }
 
+    /// Ticks a held left button still waits before it digs on: vanilla's hit delay
+    /// (`blockHitDelay` 1.8.9 – 1.16.5, `destroyDelay` 26.x), 5 after a block broke under the
+    /// held button and after every creative dig (an instant break on the first hit sets none).
+    /// It counts down only on ticks the button is held with the crosshair on a block; a fresh
+    /// press starts the next dig at once whatever it shows (the press's click does not wait,
+    /// the held ticks after it do). A behaviour that digs block after block and lets go of
+    /// the button between them can wait the five ticks itself to start each block no earlier
+    /// than a player holding the button would.
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &ghast_client::TickContext<'_>) {
+    /// // The button is held and the last block just broke: the next dig starts in
+    /// // `hit_delay() + 1` ticks if the crosshair stays on a block.
+    /// let wait = ctx.hit_delay();
+    /// # let _ = wait;
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn hit_delay(&self) -> u32 {
+        self.core.hands.hit_delay()
+    }
+
     /// Using the held item (eating, blocking, drawing a bow): movement input is slowed.
     #[must_use]
     pub fn using_item(&self) -> bool {

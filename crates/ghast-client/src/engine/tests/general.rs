@@ -755,6 +755,51 @@ fn dig_with_the_left_button() {
     );
 }
 
+/// `TickContext::hit_delay`: 5 right after a block broke under the held button, counted down
+/// by the held ticks on a block, the next start once it is 0 (six ticks after the finish).
+#[test]
+fn hit_delay_after_a_held_finish() {
+    let mut e = engine(GameVersion::V1_8_9);
+    join(&mut e);
+    let t0 = Instant::now();
+    e.note_inbound(t0);
+    let seen = std::cell::RefCell::new(Vec::new());
+    let mut b = Script(|ctx: &mut TickContext<'_>| {
+        // The floor block east of the feet, then the next one east (the crosshair moves on
+        // to it in the same tick the first is gone).
+        let first = ctx
+            .world()
+            .block_query(9, 63, 8)
+            .is_some_and(|b| !b.air);
+        ctx.set_aim(-90.0, if first { 58.3 } else { 39.0 });
+        seen.borrow_mut().push(ctx.hit_delay());
+        ctx.set_buttons(Buttons {
+            left: true,
+            right: false,
+        });
+    });
+    let mut digs = Vec::new();
+    for t in 0..400 {
+        e.tick(&mut b, t0);
+        for n in names(e.outbound()) {
+            if n == "block_dig" {
+                digs.push(t);
+            }
+        }
+    }
+    // The first block's start (an abort and a new start while the turn reaches it), its
+    // finish 150 ticks later, the next block's start, its finish.
+    let i = digs.iter().position(|&t| t > 100).expect("a finish");
+    assert!(digs.len() > i + 1, "{digs:?}");
+    let (finish, next) = (digs[i], digs[i + 1]);
+    // (Ticks the behaviour did not run in, if any, come first.)
+    let seen = seen.into_inner();
+    let lag = 400 - seen.len();
+    let five = seen.iter().position(|&d| d == 5);
+    assert_eq!(five, Some(finish + 1 - lag), "{digs:?} lag {lag}");
+    assert_eq!(next - finish, 6, "{digs:?}");
+}
+
 /// `TickView::outbound` lists the tick's packets (the left button's dig start among them,
 /// ahead of the movement packet); `prediction_sequence` is what the wire reports, and the
 /// modern wire counts the predicting packets.

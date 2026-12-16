@@ -1092,6 +1092,13 @@ impl Hands {
         }
     }
 
+    /// Ticks a held left button still waits before it digs on (`blockHitDelay` /
+    /// `destroyDelay`), see [`crate::TickContext::hit_delay`].
+    #[must_use]
+    pub fn hit_delay(&self) -> u32 {
+        self.hit_delay
+    }
+
     /// Using the held item (eating, blocking, drawing a bow).
     #[must_use]
     pub fn using_item(&self) -> bool {
