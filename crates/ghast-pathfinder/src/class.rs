@@ -717,14 +717,6 @@ macro_rules! modern_classes {
                 })
             }
 
-            /// See [`super::block_of`].
-            pub(crate) fn block_of(raw: u32) -> u32 {
-                u16::try_from(raw)
-                    .ok()
-                    .and_then(d::BlockState::from_id)
-                    .map_or(0, |s| u32::from(s.block().id()))
-            }
-
             /// See [`super::item_name`].
             pub(crate) fn item_name(id: u16) -> Option<&'static str> {
                 d::Item::from_id(id).map(|i| i.name())
@@ -751,31 +743,6 @@ modern_classes!(m26_4, ghast_data::v26_4);
 #[cfg_attr(not(feature = "client"), allow(dead_code))]
 pub(crate) fn state_count(version: Version) -> usize {
     table(version).map.len()
-}
-
-/// The block of a raw state (equal for every state of one block): per-block facts such as
-/// break times are worked out once per block.
-#[cfg_attr(not(feature = "client"), allow(dead_code))]
-pub(crate) fn block_of(version: Version, raw: u32) -> u32 {
-    match version {
-        #[cfg(feature = "v1_8")]
-        Version::V1_8 => raw >> 4,
-        #[cfg(feature = "v1_12_2")]
-        Version::V1_12 => raw >> 4,
-        #[cfg(feature = "v1_16_5")]
-        Version::V1_16_5 => u16::try_from(raw)
-            .ok()
-            .and_then(ghast_data::v1_16_5::BlockState::from_id)
-            .map_or(0, |s| u32::from(s.block().id())),
-        #[cfg(feature = "v26_1")]
-        Version::V26_1 => m26_1::block_of(raw),
-        #[cfg(feature = "v26_2")]
-        Version::V26_2 => m26_2::block_of(raw),
-        #[cfg(feature = "v26_3")]
-        Version::V26_3 => m26_3::block_of(raw),
-        #[cfg(feature = "v26_4")]
-        Version::V26_4 => m26_4::block_of(raw),
-    }
 }
 
 /// The registry name of an item id.
@@ -1259,20 +1226,6 @@ mod tests_items {
         assert!(
             block_named(Version::V26_4, "cobbled_deepslate")
                 .is_some_and(|r| building_cube(Version::V26_4, r))
-        );
-        // One block per id for every state of a block.
-        let s = |spec: &str| u32::from(ghast_data::v26_4::BlockState::parse(spec).unwrap().id());
-        assert_eq!(
-            block_of(Version::V26_4, s("oak_log[axis=x]")),
-            block_of(Version::V26_4, s("oak_log[axis=y]"))
-        );
-        assert_ne!(
-            block_of(Version::V26_4, s("oak_log")),
-            block_of(Version::V26_4, s("stone"))
-        );
-        assert_eq!(
-            block_of(Version::V1_8, 17 << 4 | 4),
-            block_of(Version::V1_8, 17 << 4)
         );
         assert_eq!(state_count(Version::V1_8), 4096);
     }
