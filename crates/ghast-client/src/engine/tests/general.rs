@@ -767,10 +767,7 @@ fn hit_delay_after_a_held_finish() {
     let mut b = Script(|ctx: &mut TickContext<'_>| {
         // The floor block east of the feet, then the next one east (the crosshair moves on
         // to it in the same tick the first is gone).
-        let first = ctx
-            .world()
-            .block_query(9, 63, 8)
-            .is_some_and(|b| !b.air);
+        let first = ctx.world().block_query(9, 63, 8).is_some_and(|b| !b.air);
         ctx.set_aim(-90.0, if first { 58.3 } else { 39.0 });
         seen.borrow_mut().push(ctx.hit_delay());
         ctx.set_buttons(Buttons {
