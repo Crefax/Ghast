@@ -1776,12 +1776,18 @@ impl Follower {
         self.pending = None;
         self.forget_expected();
         self.refresh_kit(ctx, version);
+        let mut search = with_player(
+            ctx,
+            self.pf.search(version, start, goal, self.banned.clone()),
+            &self.kit,
+        );
+        if join.is_none() {
+            // A plan from where the player stands: its goal test at the start is the
+            // arrival's (from the real feet).
+            search = search.with_start_feet(ctx.observation().pos);
+        }
         self.planning = Some(Planning::Search {
-            search: Box::new(with_player(
-                ctx,
-                self.pf.search(version, start, goal, self.banned.clone()),
-                &self.kit,
-            )),
+            search: Box::new(search),
             bans: HashSet::new(),
             attempt: 0,
             last: None,
@@ -2804,6 +2810,10 @@ impl Follower {
                 }
                 let path = ctrl.path();
                 let goal = self.goal.as_ref().expect("following without a goal");
+                // The search's own test: from the real feet at the start (a path of no
+                // moves), from the end block's centre after moves (the player stands within
+                // the stop tolerance of it).
+                let end = path.steps.last().expect("non-empty path");
                 if !path.partial
                     && goal.needs_world()
                     && !goal.reached_at(
@@ -2812,6 +2822,8 @@ impl Follower {
                         path.version,
                         &world_of(ctx),
                     )
+                    && (path.steps.len() == 1
+                        || !goal.reached_at(end.pos, end.target(), path.version, &world_of(ctx)))
                 {
                     // At the end, but the block to reach is out of sight from where the
                     // player stands (a block in the way now, a push): plan again from here.

@@ -732,6 +732,7 @@ impl Pathfinder {
             rules: self.cfg.constraints.resolve(version),
             place_budget: None,
             air: self.cfg.air.then_some((MAX_AIR, MAX_AIR)),
+            start_feet: None,
         }
     }
 
@@ -1135,6 +1136,8 @@ pub struct Search {
     place_budget: Option<u32>,
     /// The player's air (current, max) for [`Config::air`] (`None`: no limit).
     air: Option<(i32, i32)>,
+    /// The player's real feet in the start block ([`Search::with_start_feet`]).
+    start_feet: Option<[f64; 3]>,
 }
 
 /// The chunk columns a [`Goal::Near`] sphere of `radius` round `pos` reaches into (just the
@@ -1293,6 +1296,15 @@ impl Search {
     #[cfg_attr(not(feature = "client"), allow(dead_code))]
     pub(crate) fn with_dig_table(mut self, ticks: Option<DigTicks>) -> Search {
         self.cfg.dig_ticks = ticks;
+        self
+    }
+
+    /// The player's real feet in the start block: a goal that needs the world
+    /// ([`Goal::Reach`]) is tested at the start from there (where the follower's arrival test
+    /// looks), every other node from its centre. Call before the first [`Search::step`].
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn with_start_feet(mut self, feet: [f64; 3]) -> Search {
+        self.start_feet = Some(feet);
         self
     }
 
@@ -1492,7 +1504,10 @@ impl Search {
             }
             let reached = if self.world_goal {
                 // [`Goal::Reach`]: the distance from the node's real eyes, then the ray.
-                let feet = [f64::from(pos[0]) + 0.5, sp.floor, f64::from(pos[2]) + 0.5];
+                let feet = match self.start_feet {
+                    Some(f) if idx == 0 => f,
+                    _ => [f64::from(pos[0]) + 0.5, sp.floor, f64::from(pos[2]) + 0.5],
+                };
                 self.goal.reached_at(pos, feet, self.version, world)
             } else {
                 self.goal.is_reached(pos)

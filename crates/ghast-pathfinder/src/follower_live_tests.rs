@@ -320,6 +320,48 @@ fn start_against_a_half_block_border() {
     check::<P264, _>(&w26, Version::V26_4);
 }
 
+/// A block just out of reach from where the player stands but in reach from its start block's
+/// centre: the search tests its start with the real feet, like the arrival does, so the
+/// player steps closer and arrives (before: a path of no moves, "not in sight" at its end, a
+/// replan of the same, until `GaveUp`), on 1.8.9 and 26.4.
+#[test]
+fn reach_from_off_centre_start_steps_closer() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let (feet, target, range) = ([0.2, 64.0, 0.5], [5, 64, 0], 4.75);
+        let goal = Goal::Reach { pos: target, range };
+        let start = Pathfinder::start_block(feet);
+        let centre = [0.5, 64.0, 0.5];
+        assert!(goal.reached_at(start, centre, version, w), "{version:?}");
+        assert!(!goal.reached_at(start, feet, version, w), "{version:?}");
+        let mut io = SimIo::<P, _>::new(w, feet);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal.clone());
+        let mut status = FollowStatus::Moving;
+        while io.ticks < 400 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        let p = io.feet();
+        let s = f.stats();
+        assert_eq!(status, FollowStatus::Arrived, "{version:?} at {p:?}, {s:?}");
+        let here = Pathfinder::start_block(p);
+        assert!(goal.reached_at(here, p, version, w), "{version:?} at {p:?}");
+        assert_eq!(s.replans, 0, "{version:?}: {s:?}");
+    }
+    let mut w18 = super::tests::flat(2);
+    w18.fill_raw([5, 64, 0], [5, 64, 0], IDS_1_8.stone);
+    check::<P18, _>(&w18, Version::V1_8);
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    let stone = ids_26_4().stone;
+    w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+    w26.fill_raw([5, 64, 0], [5, 64, 0], stone);
+    check::<P264, _>(&w26, Version::V26_4);
+}
+
 /// Busy (a container window open, asleep, riding) for a while on the way: the follower stands
 /// with the keys released, then goes on and arrives without a replan; busy for good, it fails
 /// with `FollowError::Busy` after `FollowConfig::max_busy_ticks`, on 1.8.9 and 26.4.
