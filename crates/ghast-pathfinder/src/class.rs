@@ -292,6 +292,9 @@ struct Facts<'a> {
     fluid_lava: bool,
     hardness: Option<f32>,
     diggable: bool,
+    /// A block item placed into it replaces it (vanilla's rule of the version: 1.8.9 / 1.12.2 /
+    /// 1.16.5 the material's `isReplaceable`, 26.x the block's `replaceable` property).
+    replaceable: bool,
 }
 
 fn classify(f: &Facts<'_>) -> Class {
@@ -455,7 +458,8 @@ fn classify(f: &Facts<'_>) -> Class {
     {
         flags |= DIGGABLE;
     }
-    if f.boxes.is_empty()
+    if f.replaceable
+        && f.boxes.is_empty()
         && !f.fluid_water
         && !f.fluid_lava
         && flags & (AVOID | CLIMB | OPENABLE | TRIGGER) == 0
@@ -522,6 +526,8 @@ fn classify_1_8(s: ghast_data::v1_8::BlockState) -> Class {
         fluid_lava: fluid.is_some_and(|f| f.kind == ghast_data::common::FluidKind::Lava),
         hardness: info.hardness,
         diggable: info.diggable,
+        // `World.canBlockBePlaced`: the material of the target.
+        replaceable: block.material().replaceable,
     })
 }
 
@@ -556,6 +562,9 @@ fn classify_1_12(s: ghast_data::v1_12::BlockState) -> Class {
         fluid_lava: fluid.is_some_and(|f| f.kind == ghast_data::common::FluidKind::Lava),
         hardness: info.hardness,
         diggable: info.diggable,
+        // `World.mayPlace` -> `Block.isReplaceable`: the material (a snow layer only when one
+        // layer high, which is also the only height without a collision box).
+        replaceable: block.material().replaceable,
     })
 }
 
@@ -590,7 +599,51 @@ fn classify_1_16_5(s: ghast_data::v1_16_5::BlockState) -> Class {
         fluid_lava: fluid.is_some_and(|f| f.kind == ghast_data::common::FluidKind::Lava),
         hardness: info.hardness,
         diggable: info.diggable,
+        // `BlockItemUseContext.canPlace` -> `isReplaceable`: the material (a snow layer only
+        // when one layer high, the only height without a collision box).
+        replaceable: s.material_replaceable(),
     })
+}
+
+/// 26.x: blocks built with the `replaceable` property (`BlockBehaviour.canBeReplaced` lets a
+/// placed block take their place; a snow layer only when one layer high, the only height
+/// without a collision box). Every other block without collision (torches, flowers, crops,
+/// rails, signs, buttons, ...) refuses a place into it.
+#[cfg(ghast_modern)]
+fn replaceable_26(name: &str) -> bool {
+    matches!(
+        name,
+        "air"
+            | "cave_air"
+            | "void_air"
+            | "water"
+            | "lava"
+            | "bubble_column"
+            | "short_grass"
+            | "tall_grass"
+            | "fern"
+            | "large_fern"
+            | "dead_bush"
+            | "bush"
+            | "red_shrub"
+            | "short_dry_grass"
+            | "tall_dry_grass"
+            | "seagrass"
+            | "tall_seagrass"
+            | "fire"
+            | "soul_fire"
+            | "snow"
+            | "vine"
+            | "glow_lichen"
+            | "resin_clump"
+            | "light"
+            | "structure_void"
+            | "warped_roots"
+            | "crimson_roots"
+            | "nether_sprouts"
+            | "hanging_roots"
+            | "leaf_litter"
+    )
 }
 
 /// The class table of a modern version (one row per version: its `ghast-data` module).
@@ -660,6 +713,7 @@ macro_rules! modern_classes {
                     fluid_lava: fluid == 2,
                     hardness: d.hardness,
                     diggable: d.diggable,
+                    replaceable: replaceable_26(block.name()),
                 })
             }
 
@@ -1221,5 +1275,102 @@ mod tests_items {
             block_of(Version::V1_8, 17 << 4)
         );
         assert_eq!(state_count(Version::V1_8), 4096);
+    }
+}
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod tests_replaceable {
+    use super::*;
+
+    fn class(v: Version, raw: u32) -> Class {
+        let t = table(v);
+        t.classes[t.index(raw) as usize]
+    }
+
+    /// Only what vanilla replaces: air, grass, dead bushes, one snow layer; not torches,
+    /// flowers, crops, rails or signs (the server refuses a place into them).
+    #[test]
+    fn replaceable_follows_vanilla() {
+        // 1.8.9 / 1.12.2 `id << 4 | meta`.
+        for v in [Version::V1_8, Version::V1_12] {
+            let r = |id: u32, meta: u32| class(v, id << 4 | meta).has(flag::REPLACEABLE);
+            assert!(r(0, 0), "{v:?} air");
+            assert!(r(31, 1), "{v:?} tall grass");
+            assert!(r(32, 0), "{v:?} dead bush");
+            // A snow layer: its box (even one layer's, of zero height) makes it no place to
+            // put a block into for the planner.
+            assert!(!r(78, 1), "{v:?} two snow layers");
+            // (A torch's metas are 1-5: 0 reads as air.)
+            assert!(!r(50, 5), "{v:?} torch");
+            for (id, what) in [(38, "poppy"), (59, "wheat"), (66, "rail")] {
+                assert!(!r(id, 0), "{v:?} {what}");
+            }
+            assert!(!r(63, 0), "{v:?} sign");
+            assert!(!r(55, 0), "{v:?} redstone wire");
+        }
+        // 1.16.5 by name (default states).
+        let r16 = |n: &str| {
+            let s = ghast_data::v1_16_5::Block::from_name(n)
+                .unwrap()
+                .default_state();
+            class(Version::V1_16_5, u32::from(s.id())).has(flag::REPLACEABLE)
+        };
+        for n in [
+            "air",
+            "cave_air",
+            "grass",
+            "fern",
+            "dead_bush",
+            "snow",
+            "nether_sprouts",
+        ] {
+            assert!(r16(n), "1.16.5 {n}");
+        }
+        for n in [
+            "torch",
+            "poppy",
+            "wheat",
+            "rail",
+            "oak_sign",
+            "redstone_wire",
+            "carrots",
+        ] {
+            assert!(!r16(n), "1.16.5 {n}");
+        }
+        // 26.4.
+        let r26 = |s: &str| {
+            let s = ghast_data::v26_4::BlockState::parse(s).unwrap();
+            class(Version::V26_4, u32::from(s.id())).has(flag::REPLACEABLE)
+        };
+        for s in [
+            "air",
+            "short_grass",
+            "tall_grass[half=upper]",
+            "dead_bush",
+            "snow[layers=1]",
+            "leaf_litter",
+            "hanging_roots",
+        ] {
+            assert!(r26(s), "26.4 {s}");
+        }
+        for s in [
+            "snow[layers=2]",
+            "torch",
+            "poppy",
+            "wheat",
+            "rail",
+            "oak_sign",
+            "redstone_wire",
+            "pink_petals",
+            "oak_sapling",
+        ] {
+            assert!(!r26(s), "26.4 {s}");
+        }
     }
 }
