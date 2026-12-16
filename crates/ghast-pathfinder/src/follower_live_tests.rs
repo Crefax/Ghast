@@ -277,6 +277,49 @@ fn world_border_bounds_the_plan() {
     check::<P264, _>(&w26, Version::V26_4);
 }
 
+/// A border centred on a block centre (`/worldborder center 0 0` puts it at 0.5, 0.5) with an
+/// even size has its edges at x.5: a player against the east edge at x 10.2 stands in a block
+/// only half inside. Its start is the block next to it, and it plans along the border and away
+/// from it, on 1.8.9 and 26.4.
+#[test]
+fn start_against_a_half_block_border() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let border = ghast_physics::WorldBorder {
+            center_x: 0.5,
+            center_z: 0.5,
+            size: 20.0,
+        };
+        let w = Bordered { world: w, border };
+        let feet = [10.2, 64.0, 0.5];
+        assert_eq!(
+            Pathfinder::start_block_in(version, &w, feet),
+            [9, 64, 0],
+            "{version:?}"
+        );
+        for goal in [[9, 64, -8], [-5, 64, 0]] {
+            let mut io = SimIo::<P, _>::new(&w, feet);
+            let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+            f.goto(Goal::Block(goal));
+            let mut status = FollowStatus::Moving;
+            while io.ticks < 600 {
+                status = f.step(&mut io);
+                if status != FollowStatus::Moving {
+                    break;
+                }
+                io.advance();
+            }
+            assert_eq!(status, FollowStatus::Arrived, "{version:?} {goal:?}");
+        }
+    }
+    let w18 = super::tests::flat(2);
+    check::<P18, _>(&w18, Version::V1_8);
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    let stone = ids_26_4().stone;
+    w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+    check::<P264, _>(&w26, Version::V26_4);
+}
+
 /// Busy (a container window open, asleep, riding) for a while on the way: the follower stands
 /// with the keys released, then goes on and arrives without a replan; busy for good, it fails
 /// with `FollowError::Busy` after `FollowConfig::max_busy_ticks`, on 1.8.9 and 26.4.

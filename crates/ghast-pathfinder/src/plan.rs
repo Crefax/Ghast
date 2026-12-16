@@ -600,8 +600,9 @@ impl Pathfinder {
     /// the player's 0.6-wide box overlaps, the most overlapped first) it can stand in. A player
     /// whose feet block holds a thin shape beside the box (a closed fence gate it stands next
     /// to inside the gate's cell) starts from the neighbour its box reaches into, and the path
-    /// then leads through the gate like any other. A swimmer pressed against a ceiling with
-    /// no room for a standing body starts from the water block below.
+    /// then leads through the gate like any other. The same for a block only partly inside
+    /// the world border (the planner treats it as outside); a swimmer pressed against a
+    /// ceiling with no room for a standing body starts from the water block below.
     #[must_use]
     pub fn start_block_in<S: BlockSource + ?Sized>(
         version: Version,
@@ -610,7 +611,9 @@ impl Pathfinder {
     ) -> [i32; 3] {
         let base = Self::start_block(pos);
         let mut g = Grid::new(world, version);
-        if start_spot(&mut g, base) != Err(PlanError::StartBlocked) {
+        // Blocked, or unknown: a block only partly inside a world border (an edge at x.5) is
+        // outside for the planner, while the player stands in it against the border.
+        if start_spot(&mut g, base).is_ok() {
             return base;
         }
         let half = 0.3;
