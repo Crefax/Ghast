@@ -10,6 +10,10 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ### Added
 
+- ghast-pathfinder: `Constraints` (`Config::with_constraints`): blocks never broken, stood on or
+  placed against (by name, resolved once per version) and areas (`Area`) not dug in, not stood
+  in, not built in, or to stay inside. A start on a no-step cell walks off it first; with no
+  constraints the search is unchanged.
 - ghast-client: `TickContext::dig_speed_of_state(raw, stack)`, the break progress per tick of a
   block state (standing on the ground, eyes dry), for digs planned ahead; `WorldView::state_query`
   (defaulted) answers the dig facts of a raw state.

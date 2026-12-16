@@ -55,6 +55,7 @@
 )]
 
 mod class;
+mod constraints;
 mod control;
 mod cost;
 mod door;
@@ -68,6 +69,7 @@ mod plan;
 mod sim;
 mod world;
 
+pub use constraints::{Area, Constraints};
 pub use control::{Command, Controller, ControllerConfig, Progress};
 pub use cost::Costs;
 #[cfg(feature = "client")]

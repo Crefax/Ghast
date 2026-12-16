@@ -6,6 +6,7 @@ use std::sync::Arc;
 
 use crate::Version;
 use crate::class::{Class, flag};
+use crate::constraints::{Constraints, Resolved};
 use crate::control::ControllerConfig;
 use crate::cost::Costs;
 use crate::door;
@@ -84,6 +85,9 @@ pub struct Config {
     pub max_nodes: usize,
     /// Heuristic weight (1 = optimal; larger plans faster, slightly longer paths).
     pub heuristic_weight: f64,
+    /// Blocks not to break, step on or place against, areas to stay out of (none by default;
+    /// see [`Constraints`]).
+    pub constraints: Constraints,
     /// What the player's body can do (26.1 attributes; vanilla by default).
     pub(crate) limits: Limits,
     /// With [`Config::sprint`], also the gap jumps that need a sprint (off for a player whose
@@ -192,6 +196,7 @@ impl Default for Config {
             place: None,
             max_nodes: 250_000,
             heuristic_weight: 1.0,
+            constraints: Constraints::default(),
             limits: Limits::default(),
             sprint_jumps: true,
             dig_ticks: None,
@@ -268,6 +273,13 @@ impl Config {
     #[must_use]
     pub fn with_heuristic_weight(mut self, w: f64) -> Self {
         self.heuristic_weight = w.max(1.0);
+        self
+    }
+    /// Blocks not to break, step on or place against, areas to stay out of (see
+    /// [`Constraints`]).
+    #[must_use]
+    pub fn with_constraints(mut self, c: Constraints) -> Self {
+        self.constraints = c;
         self
     }
 }
@@ -572,6 +584,7 @@ impl Pathfinder {
             result: None,
             exhausted: false,
             outside: false,
+            rules: self.cfg.constraints.resolve(version),
             place_budget: None,
         }
     }
@@ -852,6 +865,9 @@ struct SearchState {
     /// The first node found that reaches the goal swimming or on a ladder, with its `f`: the
     /// end unless one on a floor turns up within [`GROUND_END_TICKS`].
     wet_end: Option<(u32, f64)>,
+    /// The start breaks a no-step rule ([`Config::constraints`]): moves may stand on no-step
+    /// cells, at [`ESCAPE_TICKS`] each, until the first node off them is expanded.
+    rule_escape: bool,
 }
 
 /// How much more a path may cost to end standing on a floor instead of swimming or on a
@@ -911,6 +927,8 @@ pub struct Search {
     /// The goal lies in unloaded terrain (known once the search started): the search ends
     /// at the first node it expands at the edge of the loaded terrain.
     outside: bool,
+    /// [`Config::constraints`] resolved for the version (`None`: none).
+    rules: Option<Box<Resolved>>,
     /// Most blocks one path may place ([`Search::with_place_budget`]; `None`: no limit).
     place_budget: Option<u32>,
 }
@@ -1140,7 +1158,11 @@ impl Search {
                 freeing: 0,
                 escape,
                 wet_end: None,
+                rule_escape: false,
             };
+            if let Some(r) = &self.rules {
+                st.rule_escape = r.steps_on(&mut g, self.from, false);
+            }
             st.recs.push(Rec {
                 pos: self.from,
                 spot: start,
@@ -1256,6 +1278,23 @@ impl Search {
                         e.cost += ESCAPE_TICKS;
                     }
                 }
+            }
+            if let Some(rules) = &self.rules {
+                // The user's constraints. A start on a no-step cell walks off them the
+                // cheapest way first (like a start in a hazard).
+                if st.rule_escape && idx != 0 && !rules.steps_on(&mut g, pos, false) {
+                    st.rule_escape = false;
+                }
+                let escape = st.rule_escape;
+                st.edges.retain_mut(|e| {
+                    if !rules.allows(&mut g, pos, e, escape) {
+                        return false;
+                    }
+                    if escape && rules.steps_on(&mut g, e.to, false) {
+                        e.cost += ESCAPE_TICKS;
+                    }
+                    true
+                });
             }
             if let Some(budget) = self.place_budget
                 && st.edges.iter().any(|e| e.place.is_some())
@@ -1445,6 +1484,7 @@ impl Search {
                 freeing: 0,
                 escape: Vec::new(),
                 wet_end: None,
+                rule_escape: false,
             });
         }
     }
