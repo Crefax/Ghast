@@ -48,8 +48,9 @@ slippery):
   `TickContext::modern_player` every tick), vanilla defaults otherwise. The move set follows
   the attributes at plan start (`Search::with_modern_player`): step-ups up to the step height
   (at most vanilla's 0.6), jump-ups only as high as the jump reaches (jump strength, jump
-  boost, gravity), gap jumps only with vanilla jump, gravity, movement speed and scale.
-  Approximate: move costs stay vanilla's (a faster or slower player gets the same route); a
+  boost, gravity), gap jumps only with vanilla jump, gravity, movement speed and scale; a
+  `Config::max_fall` left at 3 becomes the `safe_fall_distance` attribute (16 under slow
+  falling, on 1.16.5 too). Approximate: move costs stay vanilla's (a faster or slower player gets the same route); a
   higher step height is not used beyond 0.6; a scaled body (scale ≠ 1) still plans with the
   1.8-block clearance (the verification catches what does not fit); attributes that change
   during the walk are seen by the controller, not by the plan. On 1.8.9, 1.12.2 and 1.16.5

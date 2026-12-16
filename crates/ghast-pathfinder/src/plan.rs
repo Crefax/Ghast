@@ -131,7 +131,18 @@ pub(crate) struct Limits {
     pub(crate) jump_up: f64,
     /// The measured gap-jump table applies (vanilla jump, gravity, speed and size).
     pub(crate) parkour: bool,
+    /// The highest drop without fall damage when it is not vanilla's 3 (26.x
+    /// `safe_fall_distance`; slow falling: [`SLOW_FALL_DROP`]). Replaces a
+    /// [`Config::max_fall`] left at its default.
+    pub(crate) max_fall: Option<f64>,
 }
+
+/// [`Config::max_fall`]'s default: vanilla's highest drop without fall damage.
+const DEFAULT_MAX_FALL: f64 = 3.0;
+
+/// The highest drop planned under slow falling (no fall damage at all; the deepest the
+/// planner searches below the player like [`Config::max_water_fall`]).
+const SLOW_FALL_DROP: f64 = 16.0;
 
 impl Default for Limits {
     fn default() -> Self {
@@ -139,6 +150,7 @@ impl Default for Limits {
             step: STEP,
             jump_up: MAX_JUMP_UP,
             parkour: true,
+            max_fall: None,
         }
     }
 }
@@ -182,7 +194,20 @@ impl Limits {
             step: STEP,
             jump_up: MAX_JUMP_UP.min(apex - 0.2),
             parkour: boost == 0.0 && (speed - f64::from(0.1f32)).abs() < 1e-9 && !altered,
+            max_fall: None,
         }
+    }
+
+    /// Plans `cfg` with these limits: a [`Config::max_fall`] left at vanilla's 3 follows
+    /// [`Limits::max_fall`].
+    #[cfg_attr(not(any(ghast_modern, feature = "client")), allow(dead_code))]
+    pub(crate) fn apply(self, cfg: &mut Config) {
+        if let Some(m) = self.max_fall
+            && cfg.max_fall == DEFAULT_MAX_FALL
+        {
+            cfg.max_fall = m;
+        }
+        cfg.limits = self;
     }
 
     /// The movement speed of a legacy player without its sprint modifier.
@@ -214,7 +239,10 @@ impl Limits {
     pub(crate) fn of_v16(p: &ghast_physics::v1_16_5::PlayerState) -> Limits {
         let speed = Self::walk_speed(p.speed_modifiers, p.movement_speed_base);
         let altered = p.effects.levitation.is_some() || p.effects.slow_falling;
-        Self::legacy(p.effects.jump_boost, speed, altered)
+        let mut l = Self::legacy(p.effects.jump_boost, speed, altered);
+        // Slow falling: the fall distance stays 0, no drop hurts.
+        l.max_fall = p.effects.slow_falling.then_some(SLOW_FALL_DROP);
+        l
     }
 
     /// The limits of a 26.1 player from its attributes and effects: step height, the apex of a
@@ -247,6 +275,14 @@ impl Limits {
             // Room for the arc: what the vanilla jump keeps above the 1-block step (~0.25).
             jump_up: MAX_JUMP_UP.min(apex - 0.2),
             parkour: vanilla,
+            // Fall damage counts the distance past `safe_fall_distance`; slow falling keeps
+            // the distance at 0.
+            max_fall: if p.effects.slow_falling {
+                Some(SLOW_FALL_DROP)
+            } else {
+                let safe = a.safe_fall_distance.value();
+                (safe != DEFAULT_MAX_FALL).then(|| safe.clamp(0.0, SLOW_FALL_DROP))
+            },
         }
     }
 }
@@ -1162,11 +1198,13 @@ impl std::fmt::Debug for Search {
 impl Search {
     /// 26.1: plans with the moves the live player's attributes and effects allow (step height,
     /// jump strength, jump boost, gravity; gap jumps only with vanilla jump, gravity, movement
-    /// speed and scale) instead of the vanilla ones. Call before the first [`Search::step`].
+    /// speed and scale) instead of the vanilla ones; a [`Config::max_fall`] left at 3 becomes
+    /// the player's `safe_fall_distance` (16 under slow falling). Call before the first
+    /// [`Search::step`].
     #[cfg(ghast_modern)]
     #[must_use]
     pub fn with_modern_player(mut self, player: &ghast_physics::modern::PlayerState) -> Search {
-        self.cfg.limits = Limits::of(player);
+        Limits::of(player).apply(&mut self.cfg);
         self
     }
 
@@ -1174,7 +1212,7 @@ impl Search {
     /// first [`Search::step`].
     #[cfg_attr(not(feature = "client"), allow(dead_code))]
     pub(crate) fn with_limits(mut self, limits: Limits) -> Search {
-        self.cfg.limits = limits;
+        limits.apply(&mut self.cfg);
         self
     }
 
@@ -3541,6 +3579,51 @@ mod limits_tests {
     use super::Limits;
     use ghast_physics::modern::{ModifierId, PlayerState, SPRINT_AMOUNT, sprinting_id};
 
+    /// 26.x: a `max_fall` left at 3 follows `safe_fall_distance` (slow falling: 16); a value
+    /// the user chose stays.
+    #[cfg(feature = "v26_4")]
+    #[test]
+    fn max_fall_follows_safe_fall_distance() {
+        use crate::{Config, Goal, Pathfinder, Version};
+        let search = |cfg: Config, p: &PlayerState| {
+            Pathfinder::new(cfg)
+                .search(
+                    Version::V26_4,
+                    [0, 64, 0],
+                    Goal::Block([3, 61, 0]),
+                    Default::default(),
+                )
+                .with_modern_player(p)
+        };
+        let mut p = PlayerState::new([0.5, 64.0, 0.5], 0.0, 0.0);
+        assert_eq!(search(Config::default(), &p).cfg.max_fall, 3.0);
+        p.attributes.safe_fall_distance.set_base(1.0);
+        assert_eq!(search(Config::default(), &p).cfg.max_fall, 1.0);
+        let mine = Config::default().with_max_fall(5.0);
+        assert_eq!(search(mine.clone(), &p).cfg.max_fall, 5.0);
+        p.effects.slow_falling = true;
+        assert_eq!(search(Config::default(), &p).cfg.max_fall, 16.0);
+        assert_eq!(search(mine, &p).cfg.max_fall, 5.0);
+        // A 3-block step down on a stone floor: dropped with the vanilla distance, not with 1.
+        let mut w = ghast_physics::modern::memory_world_26_4();
+        w.load_chunks(-1, -1, 1, 1);
+        let stone = ghast_data::v26_4::BlockState::parse("stone").unwrap().id();
+        w.fill_raw([-4, 63, -4], [0, 63, 4], stone);
+        w.fill_raw([1, 60, -4], [6, 60, 4], stone);
+        let mut q = PlayerState::new([0.5, 64.0, 0.5], 0.0, 0.0);
+        let run = |q: &PlayerState| {
+            search(Config::default(), q)
+                .step(&w, crate::Budget::UNLIMITED)
+                .unwrap()
+        };
+        assert!(run(&q).is_ok_and(|p| !p.partial));
+        q.attributes.safe_fall_distance.set_base(1.0);
+        assert!(
+            run(&q).is_err_and(|e| e == crate::PlanError::NoPath)
+                || run(&q).is_ok_and(|p| p.partial)
+        );
+    }
+
     /// The gap-jump table needs the vanilla walking speed: sprinting keeps it, a speed or
     /// slowness effect (a modifier on the attribute, its base unchanged) does not.
     #[test]
@@ -3593,5 +3676,12 @@ mod legacy_limits_tests {
         assert_eq!(Limits::of_v16(&r), Limits::default());
         r.effects.slow_falling = true;
         assert!(!Limits::of_v16(&r).parkour);
+        // Slow falling: no drop hurts; a `max_fall` left at 3 becomes 16, the user's stays.
+        let mut cfg = crate::Config::default();
+        Limits::of_v16(&r).apply(&mut cfg);
+        assert_eq!(cfg.max_fall, 16.0);
+        let mut cfg = crate::Config::default().with_max_fall(5.0);
+        Limits::of_v16(&r).apply(&mut cfg);
+        assert_eq!(cfg.max_fall, 5.0);
     }
 }

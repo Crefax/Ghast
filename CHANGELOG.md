@@ -47,6 +47,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
   with the keys released and goes on once that ends (from where a ride left the player);
   after `FollowConfig::max_busy_ticks` (default 600) it fails with the new
   `FollowError::Busy`, which ghast-ext's `goto` reports as `Error::Timeout`.
+- ghast-pathfinder: a `Config::max_fall` left at 3 follows the live player's
+  `safe_fall_distance` on 26.x (`Search::with_modern_player`) and becomes 16 under slow
+  falling (26.x and 1.16.5).
 
 ### Fixed
 
