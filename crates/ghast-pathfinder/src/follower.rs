@@ -594,7 +594,8 @@ impl FollowConfig {
     /// Tool choice for digs on or off (default on). On, each plan prices a dig at the break
     /// ticks of the fastest hotbar slot for that block (vanilla's destroy progress from
     /// `ghast_client::TickContext::dig_speed_of_state`, assuming the player stands on the
-    /// ground out of water, with the effects it has when the plan starts), and the follower
+    /// ground out of water, with the mining effects and attributes it had when the table was
+    /// built: once per hotbar, rebuilt when the tools in it change), and the follower
     /// selects that slot (a `held_item_slot` packet, sent before the movement packet) on the
     /// tick before it starts the dig, never in the middle of one. The slot stays selected
     /// afterwards: the follower does not switch back. Off, it digs with whatever is held.
