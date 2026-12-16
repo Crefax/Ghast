@@ -169,6 +169,14 @@ pub trait WorldView {
         None
     }
 
+    /// [`WorldView::state_query`]'s break speeds for the player's `factors` as a snapshot for
+    /// use away from the view ([`crate::hands::DigSnapshot`]; the 26.x mining attributes as
+    /// they are now). `None` when the view cannot give one.
+    fn dig_snapshot(&self, factors: crate::hands::DigFactors) -> Option<crate::hands::DigSnapshot> {
+        let _ = factors;
+        None
+    }
+
     /// The whole loaded column (sections, light / biomes when kept, see
     /// [`crate::Client::world_config`]) for bulk reads without a call per block. Block states
     /// are the version's raw ids, as in [`WorldView::raw_block`]. `None` when not loaded.

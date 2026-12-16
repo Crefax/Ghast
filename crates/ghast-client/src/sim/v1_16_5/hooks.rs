@@ -4,6 +4,28 @@
 use super::records::RECORDED_VEHICLE_PACKETS;
 use super::*;
 
+/// `WorldView::state_query` of 1.16.5: the version's block facts of a raw state.
+fn state_query_1_16(raw: u32, _: &crate::hands::Mining) -> Option<BlockQuery> {
+    let s = ghast_data::v1_16_5::BlockState::from_id(u16::try_from(raw).ok()?)?;
+    let info = s.block().info();
+    Some(BlockQuery {
+        exact: Some(crate::hands::ExactDig::V1_16_5),
+        air: s.block().is_air(),
+        water: info.name == "water",
+        block: s.block().id(),
+        hardness: if info.diggable {
+            info.hardness.unwrap_or(-1.0)
+        } else {
+            -1.0
+        },
+        dig_material: info.material,
+        harvest_tools: info.harvest_tools,
+        selection: None,
+        stairs: None,
+        activates: activates_1_16(info.name),
+    })
+}
+
 impl WorldView for Sim16 {
     world_view_forwards!(age: age);
     legacy_world_reads!(data: ghast_data::v1_16_5);
@@ -47,24 +69,15 @@ impl WorldView for Sim16 {
     }
 
     fn state_query(&self, raw: u32) -> Option<BlockQuery> {
-        let s = ghast_data::v1_16_5::BlockState::from_id(u16::try_from(raw).ok()?)?;
-        let info = s.block().info();
-        Some(BlockQuery {
-            exact: Some(crate::hands::ExactDig::V1_16_5),
-            air: s.block().is_air(),
-            water: info.name == "water",
-            block: s.block().id(),
-            hardness: if info.diggable {
-                info.hardness.unwrap_or(-1.0)
-            } else {
-                -1.0
-            },
-            dig_material: info.material,
-            harvest_tools: info.harvest_tools,
-            selection: None,
-            stairs: None,
-            activates: activates_1_16(info.name),
-        })
+        state_query_1_16(raw, &crate::hands::Mining::default())
+    }
+
+    fn dig_snapshot(&self, factors: crate::hands::DigFactors) -> Option<crate::hands::DigSnapshot> {
+        Some(crate::hands::DigSnapshot::new(
+            state_query_1_16,
+            crate::hands::Mining::default(),
+            factors,
+        ))
     }
 
     fn crosshair(

@@ -85,6 +85,87 @@ pub(crate) enum ExactDig {
     V26_4(ModernDig),
 }
 
+/// The player's mining attributes a 26.x block state's destroy progress reads (unused before
+/// 26.x): `mining_efficiency`, `block_break_speed`, `submerged_mining_speed`, conduit power.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub(crate) struct Mining {
+    pub(crate) efficiency: f64,
+    pub(crate) break_speed: f64,
+    pub(crate) submerged: f64,
+    pub(crate) conduit_power: Option<i32>,
+}
+
+/// The break speed of block states by raw id, taken from the client at one moment for use
+/// away from it (a path search running over several ticks or on another thread): the
+/// version's block facts, the player's mining attributes (26.x) and [`DigFactors`]. Cheap to
+/// copy; equal snapshots answer alike. See `TickContext::dig_snapshot`.
+#[derive(Clone, Copy)]
+pub struct DigSnapshot {
+    query: fn(u32, &Mining) -> Option<BlockQuery>,
+    mining: Mining,
+    factors: DigFactors,
+}
+
+impl DigSnapshot {
+    /// A snapshot answering through `query` (the view's `state_query` as a plain function).
+    pub(crate) fn new(
+        query: fn(u32, &Mining) -> Option<BlockQuery>,
+        mining: Mining,
+        factors: DigFactors,
+    ) -> Self {
+        DigSnapshot {
+            query,
+            mining,
+            factors,
+        }
+    }
+
+    /// Break progress per tick of a block in the raw state `raw` dug with `held` (`None` = an
+    /// empty hand; [`crate::TickContext::item_facts`] gives an item's facts), as
+    /// `TickContext::dig_speed_of_state` answers it when the snapshot was taken: 0 for air
+    /// and unbreakable blocks, `None` when `raw` is no state of the version.
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &ghast_client::TickContext<'_>, raw: u32) {
+    /// let snap = ctx.dig_snapshot().expect("a world view that knows its states");
+    /// // Later, without the context: ticks to break `raw` by hand.
+    /// let speed = snap.speed(raw, None).unwrap_or(0.0);
+    /// # let _ = speed;
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn speed(&self, raw: u32, held: Option<&HeldItem>) -> Option<f32> {
+        let b = (self.query)(raw, &self.mining)?;
+        if b.air {
+            return Some(0.0);
+        }
+        Some(relative_hardness(&b, held, self.factors))
+    }
+
+    /// The factors the speeds are for.
+    #[must_use]
+    pub fn factors(&self) -> DigFactors {
+        self.factors
+    }
+}
+
+impl PartialEq for DigSnapshot {
+    fn eq(&self, other: &Self) -> bool {
+        std::ptr::fn_addr_eq(self.query, other.query)
+            && self.mining == other.mining
+            && self.factors == other.factors
+    }
+}
+
+impl std::fmt::Debug for DigSnapshot {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("DigSnapshot")
+            .field("mining", &self.mining)
+            .field("factors", &self.factors)
+            .finish_non_exhaustive()
+    }
+}
+
 /// The facts of the modern destroy-progress formula (attributes replace enchantment levels).
 #[cfg(ghast_modern)]
 #[derive(Debug, Clone, Copy, PartialEq)]

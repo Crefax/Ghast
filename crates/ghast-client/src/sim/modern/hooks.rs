@@ -4,6 +4,47 @@
 use super::blocks::{fluid_left_behind, outline_box};
 use super::*;
 
+/// `WorldView::state_query` of the version: the block facts of a raw state with the
+/// player's mining attributes `m`.
+fn state_query_modern(raw: u32, m: &crate::hands::Mining) -> Option<BlockQuery> {
+    let s = BlockState::from_id(u16::try_from(raw).ok()?)?;
+    let d = s.block().data();
+    Some(BlockQuery {
+        exact: Some(super::exact_dig(crate::hands::ModernDig {
+            state: s.id(),
+            mining_efficiency: m.efficiency,
+            block_break_speed: m.break_speed,
+            submerged_mining_speed: m.submerged,
+            conduit_power: m.conduit_power,
+        })),
+        air: s.is_air(),
+        water: s.block().name() == "water",
+        block: s.block().default_state().id(),
+        hardness: if d.diggable {
+            d.hardness.unwrap_or(-1.0)
+        } else {
+            -1.0
+        },
+        dig_material: None,
+        harvest_tools: &[],
+        selection: None,
+        stairs: None,
+        activates: activates_1_16(s.block().name()),
+    })
+}
+
+impl ModernSim {
+    /// The player's mining attributes now.
+    fn mining_now(&self) -> crate::hands::Mining {
+        crate::hands::Mining {
+            efficiency: self.mining[0].value(),
+            break_speed: self.mining[1].value(),
+            submerged: self.mining[2].value(),
+            conduit_power: self.conduit_power,
+        }
+    }
+}
+
 impl WorldView for ModernSim {
     world_view_forwards!(age: age);
 
@@ -63,30 +104,15 @@ impl WorldView for ModernSim {
     }
 
     fn state_query(&self, raw: u32) -> Option<BlockQuery> {
-        let s = BlockState::from_id(u16::try_from(raw).ok()?)?;
-        let d = s.block().data();
-        Some(BlockQuery {
-            exact: Some(super::exact_dig(crate::hands::ModernDig {
-                state: s.id(),
-                mining_efficiency: self.mining[0].value(),
-                block_break_speed: self.mining[1].value(),
-                submerged_mining_speed: self.mining[2].value(),
-                conduit_power: self.conduit_power,
-            })),
-            air: s.is_air(),
-            water: s.block().name() == "water",
-            block: s.block().default_state().id(),
-            hardness: if d.diggable {
-                d.hardness.unwrap_or(-1.0)
-            } else {
-                -1.0
-            },
-            dig_material: None,
-            harvest_tools: &[],
-            selection: None,
-            stairs: None,
-            activates: activates_1_16(s.block().name()),
-        })
+        state_query_modern(raw, &self.mining_now())
+    }
+
+    fn dig_snapshot(&self, factors: crate::hands::DigFactors) -> Option<crate::hands::DigSnapshot> {
+        Some(crate::hands::DigSnapshot::new(
+            state_query_modern,
+            self.mining_now(),
+            factors,
+        ))
     }
 
     fn crosshair(

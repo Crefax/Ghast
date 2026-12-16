@@ -924,6 +924,16 @@ fn dig_speed_and_item_facts() {
             // Bedrock: unbreakable; an id past the last block: none.
             assert_eq!(ctx.dig_speed_of_state(7 << 4, Some(&pick)), Some(0.0));
             assert_eq!(ctx.dig_speed_of_state(4095 << 4, None), None);
+            let snap = ctx.dig_snapshot().expect("snapshot");
+            let facts = ctx.item_facts(&pick);
+            for r in (0..(4096u32 << 4)).step_by(5) {
+                assert_eq!(snap.speed(r, None), ctx.dig_speed_of_state(r, None), "{r}");
+                assert_eq!(
+                    snap.speed(r, facts.as_ref()),
+                    ctx.dig_speed_of_state(r, Some(&pick)),
+                    "{r}"
+                );
+            }
         }
     });
     // Land first (in the air the progress is ÷5).
@@ -960,6 +970,18 @@ fn dig_speed_and_item_facts() {
             );
             assert_eq!(ctx.dig_speed_of_state(raw("bedrock"), None), Some(0.0));
             assert_eq!(ctx.dig_speed_of_state(u32::from(u16::MAX), None), None);
+            // The snapshot answers alike, for every state.
+            let snap = ctx.dig_snapshot().expect("snapshot");
+            let facts = ctx.item_facts(&pick);
+            for r in (0..30_000u32).step_by(7) {
+                assert_eq!(snap.speed(r, None), ctx.dig_speed_of_state(r, None), "{r}");
+                assert_eq!(
+                    snap.speed(r, facts.as_ref()),
+                    ctx.dig_speed_of_state(r, Some(&pick)),
+                    "{r}"
+                );
+            }
+            assert_eq!(ctx.dig_snapshot(), Some(snap));
             ran.set(true);
         });
         e.tick(&mut b, t0);

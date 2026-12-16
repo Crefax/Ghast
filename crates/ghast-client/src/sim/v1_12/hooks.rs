@@ -4,6 +4,25 @@
 use super::records::RECORDED_VEHICLE_PACKETS_12;
 use super::*;
 
+/// `WorldView::state_query` of 1.12.2: the version's block facts of a raw state.
+fn state_query_1_12(raw: u32, _: &crate::hands::Mining) -> Option<BlockQuery> {
+    let s = ghast_data::v1_12::BlockState::from_raw(u16::try_from(raw).ok()?)?;
+    let b = s.block();
+    let info = b.info();
+    Some(BlockQuery {
+        exact: Some(crate::hands::ExactDig::V1_12),
+        air: b.material().kind == ghast_data::v1_12::MaterialKind::Air,
+        water: matches!(b.id(), 8 | 9),
+        block: u16::from(b.id()),
+        hardness: info.hardness.unwrap_or(-1.0),
+        dig_material: info.material,
+        harvest_tools: info.harvest_tools,
+        selection: None,
+        stairs: None,
+        activates: activates_1_12(b.id()),
+    })
+}
+
 impl WorldView for Sim12 {
     world_view_forwards!(age: ticks_alive);
     legacy_world_reads!(data: ghast_data::v1_12, column_biomes_and_light);
@@ -35,21 +54,15 @@ impl WorldView for Sim12 {
     }
 
     fn state_query(&self, raw: u32) -> Option<BlockQuery> {
-        let s = ghast_data::v1_12::BlockState::from_raw(u16::try_from(raw).ok()?)?;
-        let b = s.block();
-        let info = b.info();
-        Some(BlockQuery {
-            exact: Some(crate::hands::ExactDig::V1_12),
-            air: b.material().kind == ghast_data::v1_12::MaterialKind::Air,
-            water: matches!(b.id(), 8 | 9),
-            block: u16::from(b.id()),
-            hardness: info.hardness.unwrap_or(-1.0),
-            dig_material: info.material,
-            harvest_tools: info.harvest_tools,
-            selection: None,
-            stairs: None,
-            activates: activates_1_12(b.id()),
-        })
+        state_query_1_12(raw, &crate::hands::Mining::default())
+    }
+
+    fn dig_snapshot(&self, factors: crate::hands::DigFactors) -> Option<crate::hands::DigSnapshot> {
+        Some(crate::hands::DigSnapshot::new(
+            state_query_1_12,
+            crate::hands::Mining::default(),
+            factors,
+        ))
     }
 
     fn crosshair(

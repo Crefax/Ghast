@@ -53,6 +53,10 @@ impl WorldView for Box<dyn Sim> {
         (**self).state_query(raw)
     }
 
+    fn dig_snapshot(&self, factors: crate::hands::DigFactors) -> Option<crate::hands::DigSnapshot> {
+        (**self).dig_snapshot(factors)
+    }
+
     fn crosshair(
         &self,
         eyes: Vec3,

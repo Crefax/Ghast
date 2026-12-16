@@ -561,6 +561,31 @@ impl TickContext<'_> {
         Some(hands::relative_hardness(&b, held.as_ref(), factors))
     }
 
+    /// [`TickContext::dig_speed_of_state`] for use away from the context: a copy of what the
+    /// break speeds depend on now (the version's block facts, the player standing on the
+    /// ground with the eyes out of water, haste / mining fatigue, aqua affinity, the 26.x
+    /// mining attributes). A path search over several ticks reads it lazily per block state;
+    /// take a new one when the player's effects or attributes change (snapshots compare
+    /// equal while they answer alike). `None` when the world view cannot give one.
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &ghast_client::TickContext<'_>, raw: u32) {
+    /// let snap = ctx.dig_snapshot().unwrap();
+    /// let pick = ctx.inventory().hotbar(0).and_then(|s| ctx.item_facts(s));
+    /// assert_eq!(
+    ///     snap.speed(raw, pick.as_ref()),
+    ///     ctx.dig_speed_of_state(raw, ctx.inventory().hotbar(0)),
+    /// );
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn dig_snapshot(&self) -> Option<hands::DigSnapshot> {
+        self.world.dig_snapshot(DigFactors {
+            on_ground: true,
+            ..dig_factors(&*self.core, false)
+        })
+    }
+
     /// Starts digging `pos` on `face` (`block_dig` start, then an arm swing), breaking it at
     /// once when it is instant for the held item. Refused (nothing sent, `false`) unless the
     /// crosshair from the sent pose is on exactly that block face, and while the player is dead.
