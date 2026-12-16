@@ -46,6 +46,27 @@ impl WorldView for Sim16 {
         })
     }
 
+    fn state_query(&self, raw: u32) -> Option<BlockQuery> {
+        let s = ghast_data::v1_16_5::BlockState::from_id(u16::try_from(raw).ok()?)?;
+        let info = s.block().info();
+        Some(BlockQuery {
+            exact: Some(crate::hands::ExactDig::V1_16_5),
+            air: s.block().is_air(),
+            water: info.name == "water",
+            block: s.block().id(),
+            hardness: if info.diggable {
+                info.hardness.unwrap_or(-1.0)
+            } else {
+                -1.0
+            },
+            dig_material: info.material,
+            harvest_tools: info.harvest_tools,
+            selection: None,
+            stairs: None,
+            activates: activates_1_16(info.name),
+        })
+    }
+
     fn crosshair(
         &self,
         eyes: Vec3,

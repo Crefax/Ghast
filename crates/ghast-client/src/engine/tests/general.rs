@@ -868,6 +868,21 @@ fn dig_speed_and_item_facts() {
             ctx.dig_speed(ghast_protocol::BlockPos::new(8, 64, 8), None),
             ctx.dig_speed(ghast_protocol::BlockPos::new(500, 63, 8), None),
         )));
+        // By state: the same numbers on the ground (stone = 1 << 4, air = 0).
+        if ctx.pose().on_ground {
+            assert_eq!(
+                ctx.dig_speed_of_state(1 << 4, None),
+                ctx.dig_speed(stone, None)
+            );
+            assert_eq!(
+                ctx.dig_speed_of_state(1 << 4, Some(&pick)),
+                ctx.dig_speed(stone, Some(&pick))
+            );
+            assert_eq!(ctx.dig_speed_of_state(0, Some(&pick)), Some(0.0));
+            // Bedrock: unbreakable; an id past the last block: none.
+            assert_eq!(ctx.dig_speed_of_state(7 << 4, Some(&pick)), Some(0.0));
+            assert_eq!(ctx.dig_speed_of_state(4095 << 4, None), None);
+        }
     });
     // Land first (in the air the progress is ÷5).
     for _ in 0..40 {
@@ -882,6 +897,32 @@ fn dig_speed_and_item_facts() {
     assert_eq!(pick, Some(8.0 / 1.5 / 30.0));
     assert_eq!(air, Some(0.0));
     assert_eq!(unloaded, None);
+
+    // 26.4 by state: on the ground whatever the pose (the jar's destroy progress).
+    #[cfg(feature = "v26_4")]
+    {
+        use ghast_data::v26_4::{BlockState, Item};
+        let mut e = engine(GameVersion::V26_4);
+        join(&mut e);
+        e.note_inbound(t0);
+        let ran = std::cell::Cell::new(false);
+        let mut b = Script(|ctx: &mut TickContext<'_>| {
+            let raw = |s: &str| u32::from(BlockState::parse(s).unwrap().id());
+            let pick = Item::from_name("diamond_pickaxe").unwrap().id();
+            let pick = ghast_inventory::Stack::new(i32::from(pick), 1, 0);
+            let stone = raw("stone");
+            assert_eq!(ctx.dig_speed_of_state(stone, None), Some(1.0 / 1.5 / 100.0));
+            assert_eq!(
+                ctx.dig_speed_of_state(stone, Some(&pick)),
+                Some(8.0 / 1.5 / 30.0)
+            );
+            assert_eq!(ctx.dig_speed_of_state(raw("bedrock"), None), Some(0.0));
+            assert_eq!(ctx.dig_speed_of_state(u32::from(u16::MAX), None), None);
+            ran.set(true);
+        });
+        e.tick(&mut b, t0);
+        assert!(ran.get());
+    }
 }
 
 /// `place` is refused unless the sent look is on the face; then C08 + C0A before the

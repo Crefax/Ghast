@@ -49,6 +49,10 @@ impl WorldView for Box<dyn Sim> {
         (**self).block_query(x, y, z)
     }
 
+    fn state_query(&self, raw: u32) -> Option<BlockQuery> {
+        (**self).state_query(raw)
+    }
+
     fn crosshair(
         &self,
         eyes: Vec3,

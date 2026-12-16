@@ -507,6 +507,38 @@ impl TickContext<'_> {
         Some(hands::relative_hardness(&b, held.as_ref(), factors))
     }
 
+    /// [`TickContext::dig_speed`] of a block state rather than a position, for digs planned
+    /// ahead: the break progress per tick of a block in the raw state `raw` (the version's raw
+    /// id, as [`crate::WorldView::raw_block`] gives it) dug with `stack` (`None` = empty hand),
+    /// for the player standing on the ground with the eyes out of water, with the mining
+    /// effects (haste, mining fatigue), aqua affinity and 26.x mining attributes it has now.
+    /// Creative mode is not reflected. `None` when `raw` is no state of the version.
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &ghast_client::TickContext<'_>, raw: u32) {
+    /// // Ticks to break such a block with the held item.
+    /// let speed = ctx.dig_speed_of_state(raw, ctx.inventory().held()).unwrap_or(0.0);
+    /// let ticks = if speed > 0.0 { (1.0 / speed).ceil() } else { f32::INFINITY };
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn dig_speed_of_state(
+        &self,
+        raw: u32,
+        stack: Option<&ghast_inventory::Stack>,
+    ) -> Option<f32> {
+        let b = self.world.state_query(raw)?;
+        if b.air {
+            return Some(0.0);
+        }
+        let held = stack.and_then(|s| self.item_facts(s));
+        let factors = DigFactors {
+            on_ground: true,
+            ..dig_factors(&*self.core, false)
+        };
+        Some(hands::relative_hardness(&b, held.as_ref(), factors))
+    }
+
     /// Starts digging `pos` on `face` (`block_dig` start, then an arm swing), breaking it at
     /// once when it is instant for the held item. Refused (nothing sent, `false`) unless the
     /// crosshair from the sent pose is on exactly that block face, and while the player is dead.

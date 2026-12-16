@@ -160,6 +160,15 @@ pub trait WorldView {
     /// is not loaded.
     fn block_query(&self, x: i32, y: i32, z: i32) -> Option<BlockQuery>;
 
+    /// The dig facts of a block state by its raw id (as [`WorldView::raw_block`] gives it)
+    /// rather than by position: [`WorldView::block_query`] without the ray box (`selection`
+    /// and `stairs` are `None`). `None` when the id is no state of the version or the view
+    /// cannot tell.
+    fn state_query(&self, raw: u32) -> Option<BlockQuery> {
+        let _ = raw;
+        None
+    }
+
     /// The whole loaded column (sections, light / biomes when kept, see
     /// [`crate::Client::world_config`]) for bulk reads without a call per block. Block states
     /// are the version's raw ids, as in [`WorldView::raw_block`]. `None` when not loaded.
