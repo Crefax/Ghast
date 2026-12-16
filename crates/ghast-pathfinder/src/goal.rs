@@ -76,7 +76,9 @@ pub enum Goal {
     Custom(Arc<dyn CustomGoal>),
 }
 
-/// A goal of the caller's own for [`Goal::Custom`].
+/// A goal of the caller's own for [`Goal::Custom`]. `UnwindSafe` and `RefUnwindSafe` like the
+/// rest of the planner's types (a goal with a `Mutex` or atomics inside is fine; a `Cell` /
+/// `RefCell` is not).
 ///
 /// ```
 /// use std::sync::Arc;
@@ -99,7 +101,9 @@ pub enum Goal {
 /// let goal = Goal::Custom(Arc::new(Diagonal));
 /// assert!(goal.is_reached([10, 64, 10]));
 /// ```
-pub trait CustomGoal: std::fmt::Debug + Send + Sync {
+pub trait CustomGoal:
+    std::fmt::Debug + Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe
+{
     /// `true` when standing with the feet in `p` satisfies the goal.
     fn is_reached(&self, p: [i32; 3]) -> bool;
     /// A lower bound of the straight-line (3D) distance in blocks from feet block `p` to the

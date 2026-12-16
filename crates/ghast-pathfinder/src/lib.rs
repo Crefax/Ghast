@@ -170,6 +170,27 @@ mod tests_util {
     }
 }
 
+/// The public types keep the auto traits they had in 0.6.4 (a behaviour holding a follower
+/// may run under `catch_unwind`).
+#[cfg(test)]
+mod auto_trait_tests {
+    use std::panic::{RefUnwindSafe, UnwindSafe};
+
+    fn auto<T: Send + Sync + UnwindSafe + RefUnwindSafe>() {}
+
+    #[test]
+    fn public_types_stay_unwind_safe() {
+        auto::<crate::Goal>();
+        auto::<crate::Config>();
+        auto::<crate::Pathfinder>();
+        auto::<crate::Search>();
+        auto::<crate::Controller>();
+        auto::<crate::Simulation>();
+        #[cfg(feature = "client")]
+        auto::<crate::Follower>();
+    }
+}
+
 #[cfg(all(test, feature = "client", feature = "v1_12_2", feature = "v1_16_5"))]
 mod from_game_tests {
     use crate::Version;

@@ -108,7 +108,11 @@ pub struct Config {
 pub(crate) struct DigTicks(pub(crate) Arc<DigTicksFn>);
 
 /// The function of [`DigTicks`].
-pub(crate) type DigTicksFn = dyn Fn(u32) -> Option<f64> + Send + Sync;
+pub(crate) type DigTicksFn = dyn Fn(u32) -> Option<f64>
+    + Send
+    + Sync
+    + std::panic::UnwindSafe
+    + std::panic::RefUnwindSafe;
 
 impl std::fmt::Debug for DigTicks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -1259,7 +1263,12 @@ impl Search {
     #[must_use]
     pub fn with_dig_ticks(
         mut self,
-        ticks: impl Fn(u32) -> Option<f64> + Send + Sync + 'static,
+        ticks: impl Fn(u32) -> Option<f64>
+        + Send
+        + Sync
+        + std::panic::UnwindSafe
+        + std::panic::RefUnwindSafe
+        + 'static,
     ) -> Search {
         self.cfg.dig_ticks = Some(DigTicks(Arc::new(ticks)));
         self
