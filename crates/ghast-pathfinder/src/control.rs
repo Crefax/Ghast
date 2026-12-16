@@ -57,7 +57,10 @@ pub struct ControllerConfig {
     pub stuck_ticks: u32,
     /// Ticks away from the path before [`Progress::OffPath`]. Default 10.
     pub off_path_ticks: u32,
-    /// Ticks a dig or place job may take before [`Progress::Stuck`]. Default 400.
+    /// Ticks the dig and place jobs of one step may take before [`Progress::Stuck`]. Default
+    /// 400. A step with digs gets more when they take longer: half as long again as the break
+    /// ticks the plan priced them at (the `Follower`'s tool table; without one, a bare hand
+    /// on a block it cannot harvest), plus a few ticks per block.
     pub work_ticks: u32,
 }
 
@@ -309,12 +312,18 @@ pub struct Controller {
     carried_before: Carried,
     /// The live player beyond the observation (26.1 attributes, effects, level).
     live: Live,
+    /// The break ticks the plan priced the digs at (the follower's tool table), for the
+    /// work limit of a step.
+    dig_ticks: Option<crate::plan::DigTicks>,
+    /// Ticks the jobs of the current step may take ([`Controller::work_limit`]).
+    work_limit: u32,
 }
 
 impl Controller {
     /// A controller at the start of `path`.
     #[must_use]
     pub fn new(path: Path, cfg: ControllerConfig) -> Self {
+        let cfg_work_ticks = cfg.work_ticks;
         let progress = if path.steps.len() <= 1 {
             Progress::Arrived
         } else {
@@ -343,7 +352,44 @@ impl Controller {
             jump_refusals: 0,
             carried_before: Carried::None,
             live: Live::default(),
+            dig_ticks: None,
+            work_limit: cfg_work_ticks,
         }
+    }
+
+    /// The break ticks the path's digs were priced at (the follower's tool table): the work
+    /// limit of a step with digs follows them.
+    pub(crate) fn with_dig_ticks(mut self, ticks: Option<crate::plan::DigTicks>) -> Self {
+        self.dig_ticks = ticks;
+        self
+    }
+
+    /// Ticks the jobs of the next step may take: [`ControllerConfig::work_ticks`], or more
+    /// for its digs: half as long again as their break ticks (the tool table's, else a bare
+    /// hand on a block it cannot harvest, `100 × hardness`) plus a hit delay and a slot change
+    /// each, and the turns between them.
+    fn work_limit<S: BlockSource + ?Sized>(&self, w: &S) -> u32 {
+        let step = &self.path.steps[self.reached + 1];
+        if step.dig.is_empty() {
+            return self.cfg.work_ticks;
+        }
+        let t = table(self.path.version);
+        let mut sum = 40.0;
+        for &p in &step.dig {
+            let Some(raw) = w.raw_block(p[0], p[1], p[2]) else {
+                continue;
+            };
+            let ticks = self
+                .dig_ticks
+                .as_ref()
+                .and_then(|d| (d.0)(raw))
+                .unwrap_or_else(|| {
+                    f64::from(t.classes[t.index(raw) as usize].hardness.max(0.0)) * 100.0
+                });
+            sum += 1.5 * ticks + 12.0;
+        }
+        // (Saturating: an unbreakable block's infinite ticks.)
+        self.cfg.work_ticks.max(sum.min(f64::from(u32::MAX)) as u32)
     }
 
     /// 26.1: the live client player (`ghast_client::TickContext::modern_player`), whose
@@ -617,6 +663,7 @@ impl Controller {
             }
             if self.progress != Progress::Working {
                 self.work = 0;
+                self.work_limit = self.work_limit(world);
             }
             self.progress = Progress::Working;
             let p = match job {
@@ -783,7 +830,7 @@ impl Controller {
             }
             Progress::Working => {
                 self.work += 1;
-                if self.work > self.cfg.work_ticks {
+                if self.work > self.work_limit {
                     self.progress = Progress::Stuck;
                     return Command::idle(yaw, pitch);
                 }

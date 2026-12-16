@@ -2024,7 +2024,8 @@ impl Follower {
             } else {
                 way_out
             };
-        let c = Controller::new(path, self.cfg.controller.clone());
+        let c =
+            Controller::new(path, self.cfg.controller.clone()).with_dig_ticks(self.kit.dig.clone());
         self.watch = snapshot(&c, &world_of(ctx));
         self.recheck = self.plan_ticks > 1;
         self.ctrl = Some(c);

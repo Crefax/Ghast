@@ -282,6 +282,41 @@ fn tunnel<W>(ids: Ids, mut fill: impl FnMut([i32; 3], [i32; 3], u32) -> W) {
     fill([2, 64, 0], [6, 65, 0], ids.stone);
 }
 
+/// Up a staircase through solid stone by hand (150 ticks a block): each step up digs three
+/// blocks, longer than the default 400 work ticks; the step's limit follows the break ticks,
+/// so no step is given up as stuck.
+fn hand_stairs<P: Physics, W: BlockSource>(w: &W) {
+    let v = P::VERSION;
+    let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+    io.kit = Some(SimKit::new(
+        &[(DIRT, 1)],
+        |_, raw| Some(if raw == 0 { 0.0 } else { 150.0 }),
+        block,
+    ));
+    let mut f = Follower::new(Pathfinder::new(dig_cfg()), FollowConfig::default());
+    let (s, ticks) = drive(&mut io, &mut f, Goal::Block([1, 65, 0]), 6000);
+    assert_eq!(s, FollowStatus::Arrived, "{v:?}: {:?}", f.stats());
+    assert_eq!(f.stats().replans, 0, "{v:?}: {:?} {ticks}", f.stats());
+}
+
+/// A pocket at the origin in three layers of stone (air above them: the jump arc's room).
+fn solid<W>(ids: Ids, mut fill: impl FnMut([i32; 3], [i32; 3], u32) -> W) {
+    fill([-32, 63, -32], [31, 63, 31], ids.stone);
+    fill([-3, 64, -3], [8, 66, 3], ids.stone);
+    fill([0, 64, 0], [0, 65, 0], 0);
+}
+
+#[test]
+fn long_digs_are_not_stuck() {
+    let mut w = super::tests::flat(2);
+    solid(IDS_1_8, |a, b, r| w.fill_raw(a, b, r as u16));
+    hand_stairs::<P18, _>(&w);
+    let mut m = ghast_physics::modern::memory_world_26_4();
+    m.load_chunks(-2, -2, 2, 2);
+    solid(ids_26_4(), |a, b, r| m.fill_raw(a, b, r as u16));
+    hand_stairs::<P264, _>(&m);
+}
+
 #[test]
 fn digs_wait_the_hit_delay() {
     let mut w = super::tests::flat(2);
