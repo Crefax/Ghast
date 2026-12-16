@@ -931,6 +931,9 @@ pub struct Follower {
     /// Per block, for the current goal: digs that broke it, places sent into its cell (see
     /// [`MAX_WORK_TRIES`]).
     undone: HashMap<[i32; 3], u32>,
+    /// The moves banned because the server kept refusing their dig / place (kept by
+    /// [`Follower::retarget`], unlike the other bans).
+    refused_moves: HashSet<([i32; 3], [i32; 3])>,
     /// The client's broken-block count and hit delay as the last tick saw them.
     broken_seen: u64,
     hit_seen: u32,
@@ -1426,6 +1429,7 @@ impl Follower {
             digging: false,
             dig_at: None,
             undone: HashMap::new(),
+            refused_moves: HashSet::new(),
             broken_seen: 0,
             hit_seen: 0,
             dig_rest: 0,
@@ -1510,6 +1514,7 @@ impl Follower {
         self.replans = 0;
         self.banned.clear();
         self.undone.clear();
+        self.refused_moves.clear();
         self.partial_best = f64::INFINITY;
         self.unreachable = false;
         self.world_replans = 0;
@@ -1547,7 +1552,18 @@ impl Follower {
                 && self.ctrl.as_ref().is_some_and(|c| {
                     c.progress() == Progress::Moving && plain_from(c.path(), c.reached())
                 }));
+        // What the world showed on the way stays true for the new goal: the blocks the
+        // server put back and the moves that needed them (else a behaviour retargeting
+        // every few ticks digs a protected block forever), and the time spent busy (else it
+        // never fails with `FollowError::Busy`).
+        let undone = std::mem::take(&mut self.undone);
+        let refused = std::mem::take(&mut self.refused_moves);
+        let busy = self.busy_ticks;
         self.set_goal(goal, keep);
+        self.undone = undone;
+        self.banned.extend(refused.iter().copied());
+        self.refused_moves = refused;
+        self.busy_ticks = busy;
     }
 
     /// Plans, replans, nodes expanded, planning ticks and path steps for the current (or
@@ -1685,6 +1701,7 @@ impl Follower {
         );
         if let Some(m) = m {
             self.banned.insert(m);
+            self.refused_moves.insert(m);
         }
         self.stats.refused += 1;
         self.ctrl = None;

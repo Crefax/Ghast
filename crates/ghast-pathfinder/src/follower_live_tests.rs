@@ -362,6 +362,78 @@ fn reach_from_off_centre_start_steps_closer() {
     check::<P264, _>(&w26, Version::V26_4);
 }
 
+/// A behaviour that retargets every 10 ticks (an entity followed) keeps what the follower
+/// learnt on the way: a block the server puts back is still dug at most twice (then the way
+/// through the planks), and a player busy for good still fails with `FollowError::Busy`, on
+/// 1.8.9 and 26.4.
+#[test]
+fn retarget_keeps_refusals_and_busy_time() {
+    use super::Busy;
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) {
+        let goal = Goal::Block([6, 64, 0]);
+        let cfg = Config::default().with_dig(Some(crate::DigCost::default()));
+        let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+        io.protected = vec![[3, 64, 0], [3, 65, 0]];
+        let mut f = Follower::new(Pathfinder::new(cfg.clone()), FollowConfig::default());
+        f.goto(goal.clone());
+        let mut status = FollowStatus::Moving;
+        while io.ticks < 3000 {
+            if io.ticks % 10 == 9 {
+                f.retarget(goal.clone());
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        assert_eq!(status, FollowStatus::Arrived, "{version:?}: {:?}", f.stats());
+        assert!(io.digs <= 2 * 2 + 2, "{version:?}: {} digs", io.digs);
+
+        let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+        io.busy_at = Some((15..u32::MAX, Busy::Vehicle));
+        let follow = FollowConfig::default().with_max_busy_ticks(Some(100));
+        let mut f = Follower::new(Pathfinder::new(cfg), follow);
+        f.goto(Goal::Block([0, 64, 20]));
+        let mut status = FollowStatus::Moving;
+        while io.ticks < 1000 {
+            if io.ticks % 10 == 9 {
+                f.retarget(Goal::Block([0, 64, 20]));
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        assert_eq!(
+            status,
+            FollowStatus::Failed(super::FollowError::Busy),
+            "{version:?} after {} ticks",
+            io.ticks
+        );
+        assert!(io.ticks < 200, "{version:?}: {} ticks", io.ticks);
+    }
+    // A stone floor; a bedrock wall at x = 3 with two stone blocks on the line z = 0 and two
+    // planks at z = 3.
+    let wall = |stone: u16, bedrock: u16, planks: u16, fill: Fill<'_>| {
+        fill([-32, 63, -32], [31, 63, 31], stone);
+        fill([3, 64, -32], [3, 80, 31], bedrock);
+        fill([3, 64, 0], [3, 65, 0], stone);
+        fill([3, 64, 3], [3, 65, 3], planks);
+    };
+    let mut w18 = super::tests::flat(2);
+    wall(1 << 4, 7 << 4, 5 << 4, &mut |a, b, r| w18.fill_raw(a, b, r));
+    check::<P18, _>(&w18, Version::V1_8);
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
+    wall(id("stone"), id("bedrock"), id("oak_planks"), &mut |a, b, r| {
+        w26.fill_raw(a, b, r)
+    });
+    check::<P264, _>(&w26, Version::V26_4);
+}
+
 /// Busy (a container window open, asleep, riding) for a while on the way: the follower stands
 /// with the keys released, then goes on and arrives without a replan; busy for good, it fails
 /// with `FollowError::Busy` after `FollowConfig::max_busy_ticks`, on 1.8.9 and 26.4.
