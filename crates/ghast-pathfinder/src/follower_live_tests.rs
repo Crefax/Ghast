@@ -387,7 +387,12 @@ fn retarget_keeps_refusals_and_busy_time() {
             }
             io.advance();
         }
-        assert_eq!(status, FollowStatus::Arrived, "{version:?}: {:?}", f.stats());
+        assert_eq!(
+            status,
+            FollowStatus::Arrived,
+            "{version:?}: {:?}",
+            f.stats()
+        );
         assert!(io.digs <= 2 * 2 + 2, "{version:?}: {} digs", io.digs);
 
         let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
@@ -428,9 +433,12 @@ fn retarget_keeps_refusals_and_busy_time() {
     let mut w26 = ghast_physics::modern::memory_world_26_4();
     w26.load_chunks(-2, -2, 2, 2);
     let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
-    wall(id("stone"), id("bedrock"), id("oak_planks"), &mut |a, b, r| {
-        w26.fill_raw(a, b, r)
-    });
+    wall(
+        id("stone"),
+        id("bedrock"),
+        id("oak_planks"),
+        &mut |a, b, r| w26.fill_raw(a, b, r),
+    );
     check::<P264, _>(&w26, Version::V26_4);
 }
 

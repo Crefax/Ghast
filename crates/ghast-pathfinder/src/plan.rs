@@ -108,11 +108,8 @@ pub struct Config {
 pub(crate) struct DigTicks(pub(crate) Arc<DigTicksFn>);
 
 /// The function of [`DigTicks`].
-pub(crate) type DigTicksFn = dyn Fn(u32) -> Option<f64>
-    + Send
-    + Sync
-    + std::panic::UnwindSafe
-    + std::panic::RefUnwindSafe;
+pub(crate) type DigTicksFn =
+    dyn Fn(u32) -> Option<f64> + Send + Sync + std::panic::UnwindSafe + std::panic::RefUnwindSafe;
 
 impl std::fmt::Debug for DigTicks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -643,9 +640,7 @@ impl Pathfinder {
         std::iter::once(base)
             .chain(cells.iter().map(|&(c, _)| c))
             .map(|c| [c[0], c[1] - 1, c[2]])
-            .find(|&c| {
-                g.class(c[0], c[1], c[2]).has(flag::WATER) && start_spot(&mut g, c).is_ok()
-            })
+            .find(|&c| g.class(c[0], c[1], c[2]).has(flag::WATER) && start_spot(&mut g, c).is_ok())
             .unwrap_or(base)
     }
 
@@ -996,6 +991,10 @@ struct SearchState {
     cache: Sections,
     recs: Recs,
     work: Vec<Work>,
+    /// Per node, the blocks placed on the way to it from the start; kept only with a place
+    /// budget ([`Search::with_place_budget`]). Exact for the node's parent chain: a node
+    /// only gets a new parent while open, before it has children.
+    placed: Vec<u16>,
     index: NodeIndex,
     open: BinaryHeap<Open>,
     best: u32,
@@ -1044,7 +1043,17 @@ fn is_building(e: &Edge) -> bool {
     }
 }
 
-/// Blocks placed on the way from the start to node `i` (see [`Search::with_place_budget`]).
+/// [`SearchState::placed`] of a node reached from node `from` by `e` (`None` without a place
+/// budget: the table is empty).
+#[inline]
+fn placed_after(placed: &[u16], from: u32, e: &Edge) -> Option<u16> {
+    let n = *placed.get(from as usize)?;
+    Some(n.saturating_add(u16::from(e.place.is_some())))
+}
+
+/// Blocks placed on the way from the start to node `i`, walking its parent chain (the tests'
+/// check of [`SearchState::placed`]).
+#[cfg(test)]
 fn placed_on_way(recs: &Recs, work: &[Work], mut i: u32) -> u32 {
     let mut n = 0;
     while i != u32::MAX {
@@ -1434,6 +1443,12 @@ impl Search {
                 cache: Sections::default(),
                 recs: Recs::default(),
                 work: Vec::new(),
+                // The start: nothing placed yet.
+                placed: if self.place_budget.is_some() {
+                    vec![0]
+                } else {
+                    Vec::new()
+                },
                 index: NodeIndex::new(),
                 open: BinaryHeap::with_capacity(FIRST_RECS),
                 best: 0,
@@ -1593,7 +1608,10 @@ impl Search {
             }
             if let Some(budget) = self.place_budget
                 && st.edges.iter().any(|e| e.place.is_some())
-                && placed_on_way(&st.recs, &st.work, idx) >= budget
+                && st
+                    .placed
+                    .get(idx as usize)
+                    .is_some_and(|&n| u32::from(n) >= budget)
             {
                 // Every block the player has is placed on the way here.
                 st.edges.retain(|e| e.place.is_none());
@@ -1651,6 +1669,9 @@ impl Search {
                         rr.spot = e.spot;
                         rr.kind = e.kind;
                         let h = rr.h;
+                        if let Some(n) = placed_after(&st.placed, idx, e) {
+                            st.placed[i as usize] = n;
+                        }
                         // Reuse the node's slot of digs / place instead of growing the list.
                         let old = rr.work;
                         let wk = if old != NO_WORK && (e.dig[0].is_some() || e.place.is_some()) {
@@ -1697,6 +1718,9 @@ impl Search {
                             kind: e.kind,
                             closed: false,
                         });
+                        if let Some(n) = placed_after(&st.placed, idx, e) {
+                            st.placed.push(n);
+                        }
                         st.index.insert(e.to, i);
                         let b = &st.recs[st.best as usize];
                         // Equal estimates (a goal far above: the climb bounds them all): the
@@ -1768,6 +1792,7 @@ impl Search {
             drop(std::mem::take(&mut st.index));
             drop(std::mem::take(&mut st.open));
             drop(std::mem::take(&mut st.work));
+            drop(std::mem::take(&mut st.placed));
             return false;
         }
         if st.recs.blocks.len() > FREE_BLOCKS {
@@ -1790,6 +1815,7 @@ impl Search {
                 cache: Sections::default(),
                 recs: Recs::default(),
                 work: Vec::new(),
+                placed: Vec::new(),
                 index: NodeIndex::default(),
                 open: BinaryHeap::new(),
                 best: 0,
@@ -3713,6 +3739,52 @@ mod limits_tests {
             q.attributes.movement_speed.add(id, amount, 2);
             assert!(!Limits::of(&q).parkour, "{amount}");
         }
+    }
+}
+
+#[cfg(all(test, feature = "v1_8", feature = "v26_4"))]
+mod place_budget_tests {
+    use super::{Budget, Config, Goal, Pathfinder, Rec, Search, placed_on_way};
+    use crate::Version;
+
+    /// Bridges over a void gap with a place budget; the per-node count of placed blocks
+    /// equals the count along each node's parent chain, for every node of the search.
+    fn check(search: &mut Search, world: &dyn crate::BlockSource, v: Version) {
+        let r = search.step(world, Budget::UNLIMITED).expect("unlimited");
+        assert!(r.is_ok_and(|p| !p.partial), "{v:?}");
+        let st = search.state.as_ref().expect("searched");
+        assert_eq!(st.placed.len(), st.recs.len(), "{v:?}");
+        let mut most = 0;
+        for i in 0..st.recs.len() {
+            let n = placed_on_way(&st.recs, &st.work, i as u32);
+            assert_eq!(u32::from(st.placed[i]), n, "{v:?} node {i}");
+            most = most.max(n);
+        }
+        assert!(most >= 5, "{v:?}: {most}");
+    }
+
+    #[test]
+    fn placed_counts_follow_the_parent_chain() {
+        eprintln!("size_of::<Rec>() = {}", std::mem::size_of::<Rec>());
+        let pf = Pathfinder::new(Config::default().with_place(Some(20.0)));
+        let goal = Goal::Block([9, 64, 0]);
+        let mut w = ghast_physics::v1_8::memory_world();
+        w.load_chunks(-2, -2, 2, 2);
+        w.fill_raw([-8, 63, -8], [1, 63, 8], 1 << 4);
+        w.fill_raw([7, 63, -8], [14, 63, 8], 1 << 4);
+        let mut s = pf
+            .search(Version::V1_8, [0, 64, 0], goal.clone(), Default::default())
+            .with_place_budget(Some(8));
+        check(&mut s, &w, Version::V1_8);
+        let mut m = ghast_physics::modern::memory_world_26_4();
+        m.load_chunks(-2, -2, 2, 2);
+        let stone = ghast_data::v26_4::BlockState::parse("stone").unwrap().id();
+        m.fill_raw([-8, 63, -8], [1, 63, 8], stone);
+        m.fill_raw([7, 63, -8], [14, 63, 8], stone);
+        let mut s = pf
+            .search(Version::V26_4, [0, 64, 0], goal, Default::default())
+            .with_place_budget(Some(8));
+        check(&mut s, &m, Version::V26_4);
     }
 }
 
