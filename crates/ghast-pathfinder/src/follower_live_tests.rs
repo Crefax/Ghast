@@ -374,7 +374,9 @@ fn retarget_keeps_refusals_and_busy_time() {
         let cfg = Config::default().with_dig(Some(crate::DigCost::default()));
         let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
         io.protected = vec![[3, 64, 0], [3, 65, 0]];
-        let mut f = Follower::new(Pathfinder::new(cfg.clone()), FollowConfig::default());
+        // No time limit per tick: on a slow machine a plan would not end between two retargets.
+        let follow = FollowConfig::default().with_budget(crate::Budget::nodes(2000));
+        let mut f = Follower::new(Pathfinder::new(cfg.clone()), follow.clone());
         f.goto(goal.clone());
         let mut status = FollowStatus::Moving;
         while io.ticks < 3000 {
@@ -397,7 +399,7 @@ fn retarget_keeps_refusals_and_busy_time() {
 
         let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
         io.busy_at = Some((15..u32::MAX, Busy::Vehicle));
-        let follow = FollowConfig::default().with_max_busy_ticks(Some(100));
+        let follow = follow.with_max_busy_ticks(Some(100));
         let mut f = Follower::new(Pathfinder::new(cfg), follow);
         f.goto(Goal::Block([0, 64, 20]));
         let mut status = FollowStatus::Moving;

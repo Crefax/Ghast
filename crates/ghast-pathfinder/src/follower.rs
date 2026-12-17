@@ -1544,7 +1544,9 @@ impl Follower {
     /// the new goal is planned: the current move is finished and the new path, planned from
     /// its end, joins the walk there (with [`FollowConfig::with_walk_while_planning`] on; off,
     /// the same as [`Follower::goto`]). For a goal that moves (an entity followed), retargeting
-    /// on every few blocks it moves no longer stops the player each time.
+    /// on every few blocks it moves no longer stops the player each time. A plan under way is
+    /// dropped and starts anew, so wait for [`Follower::is_planning`] to end between two calls
+    /// (a long plan would never finish).
     pub fn retarget(&mut self, goal: Goal) {
         let keep = self.committed()
             || (self.walking_allowed()
