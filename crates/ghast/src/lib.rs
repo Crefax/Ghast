@@ -10,6 +10,7 @@
 //! | [`auth`] | `ghast-auth` | offline identities, SOCKS5, login crypto, Microsoft accounts |
 //! | [`data`] | `ghast-data` | blocks, collision shapes, items, entities |
 //! | `ext` (feature `ext`) | `ghast-ext` | sequential async helpers: look, dig, place, equip, containers, chat, events |
+//! | `plugins` (feature `plugins`) | `ghast-plugins` | ready-made plugins (experimental): auto-eat; the plugin API itself is in `ext` |
 //! | `pathfinder` (feature `pathfinder`) | `ghast-pathfinder` | physics-validated A* path planning and following |
 //! | `viewer` (feature `viewer`) | `ghast-viewer` | bot screen: live 3D view in the browser, recordings, replays |
 //!
@@ -30,6 +31,11 @@
 //! - `microsoft`: online-mode servers (Microsoft account login, session-server join; pulls in an
 //!   HTTPS client).
 //! - `ext`: `ghast::ext`, sequential async helpers.
+//! - `plugins` (experimental: may change in any release before 1.0; implies `ext`): plugins and
+//!   control leases in `ghast::ext` (`Ext::plugin`, `Bot::acquire`), the ready-made plugins in
+//!   `ghast::plugins` (auto-eat) and, with `viewer`, the viewer as a plugin. The guide's
+//!   "Plugins" chapter (`docs/book/src/plugins.md` in the repository) and the
+//!   `plugin_template` example show how to write one.
 //! - `pathfinder`: `ghast::pathfinder`; with `ext` also `Bot::goto` / `Bot::follow_path`.
 //! - `viewer`: `ghast::viewer`, the bot screen in the browser.
 //!
@@ -56,6 +62,11 @@ pub use ghast_data as data;
 /// `pathfinder` feature too, `Bot::goto` walks planned paths.
 #[cfg(feature = "ext")]
 pub use ghast_ext as ext;
+
+/// Ready-made plugins for [`ext::Ext::plugin`] (`ghast-plugins`, feature `plugins`;
+/// experimental: may change in any release before 1.0).
+#[cfg(feature = "plugins")]
+pub use ghast_plugins as plugins;
 
 /// Physics-validated path planning and following (`ghast-pathfinder`, feature `pathfinder`).
 #[cfg(feature = "pathfinder")]
@@ -98,4 +109,8 @@ pub mod book_doctests {
     /// `grim-vs-vanilla.md`.
     #[doc = include_str!("../../../docs/book/src/grim-vs-vanilla.md")]
     pub struct GrimVsVanilla;
+    /// `plugins.md` (also needs the `plugins` and `pathfinder` features).
+    #[cfg(all(feature = "plugins", feature = "pathfinder"))]
+    #[doc = include_str!("../../../docs/book/src/plugins.md")]
+    pub struct PluginsChapter;
 }
