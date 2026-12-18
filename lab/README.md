@@ -74,6 +74,12 @@ TP_EVERY=2.3 ./dig-place.sh 26.3   # dig-place with a server teleport onto the b
                              # build limit); PASS = as described, 0 Grim flags
 ./nether-lava.sh             # 1.16.5: walk through a lava stream in the overworld and in the nether (faster lava push),
                              # fire resistance on; PASS = 0 Grim flags
+./auto-eat.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4 [minutes] [walk|lowhealth|window]  # AutoEat plugin (auto_eat
+                             # example): goto back and forth over block and slab rows under a strong hunger effect,
+                             # bread in the main inventory, rotten flesh in the hand; lowhealth: hits to 8 health
+                             # (urgent meals, the golden apple); window: hungry in a chest's window (no meal) until
+                             # hits make AutoEat close it. PASS = >= 3 meals, both ends reached after the last one,
+                             # no rotten flesh eaten, 0 setbacks, 0 Grim flags
 LAB_PROPS="key=value ..." ./start.sh 26.1   # server.properties overrides for one start (e.g. spawn-protection=16)
 ./proxy-switch.sh [10]       # 26.1 reconfiguration: Velocity + two backends, N /server switches (own server set, see below)
 ./online-26.1.sh             # 26.1 online mode + signed chat against a local account stand-in (own server, see below)
