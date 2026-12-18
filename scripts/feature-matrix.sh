@@ -34,6 +34,7 @@ crates=(
   "ghast-pathfinder:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3 v26_4:client:all"
   "ghast-ext:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3 v26_4:pathfinder:all"
   "ghast-viewer:v26_1 v26_2 v26_3 v26_4:download:all"
+  "ghast-plugins:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3 v26_4::all"
   "ghast:v1_8 v1_12_2 v1_16_5 v26_1 v26_2 v26_3 v26_4::all"
 )
 want() { [ -z "${PACKAGES:-}" ] || [[ " $PACKAGES " == *" $1 "* ]]; }
@@ -59,6 +60,9 @@ if [ -z "${PACKAGES:-}" ]; then
   check "ghast-client, ghast --no-default-features (no version)" \
     -p ghast-client -p ghast --no-default-features
   check "ghast-ext --no-default-features (no version)" -p ghast-ext --no-default-features
+  check "ghast-plugins --no-default-features (no version)" -p ghast-plugins --no-default-features
+  check "ghast-viewer --features plugin (1.8.9 only)" \
+    -p ghast-viewer --no-default-features --features plugin
   check "ghast-pathfinder --features client (no version)" \
     -p ghast-pathfinder --no-default-features --features client
   # The facade's optional crates with one version each.
@@ -66,5 +70,12 @@ if [ -z "${PACKAGES:-}" ]; then
     check "ghast --features $v,ext,pathfinder,viewer" \
       -p ghast --no-default-features --features "$v,ext,pathfinder,viewer"
   done
+  for v in v1_8 v26_4; do
+    check "ghast --features $v,plugins,pathfinder,viewer" \
+      -p ghast --no-default-features --features "$v,plugins,pathfinder,viewer"
+  done
+  # The examples that need the optional crates (most examples need 1.8.9).
+  check "ghast --all-targets --features v1_8,plugins,pathfinder,viewer" \
+    -p ghast --all-targets --no-default-features --features v1_8,plugins,pathfinder,viewer
 fi
 exit $status

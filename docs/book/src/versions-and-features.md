@@ -57,6 +57,7 @@ time, a smaller binary):
 | `display-names` | English display names in `ghast::data` (default); registry names are always there |
 | `microsoft` | online-mode servers (Microsoft accounts) |
 | `ext`, `pathfinder`, `viewer` | the optional crates |
+| `plugins` | experimental (may change before 1.0; implies `ext`): [plugins](plugins.md) and control leases |
 
 ```toml
 ghast = { version = "0.6", default-features = false, features = ["v1_8", "libdeflate"] }

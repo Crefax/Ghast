@@ -34,6 +34,7 @@ and method.
 | `ghast-inventory` | windows, vanilla click prediction, the window confirm protocol, lazy-NBT stacks |
 | `ghast-entity` | entity tracking (opt-in), vanilla server positions, metadata |
 | `ghast-ext` | sequential async helpers on the tick model: look, dig, place, equip, containers, chat, `goto` |
+| `ghast-plugins` | ready-made plugins (experimental): auto-eat; see [Plugins](plugins.md) |
 | `ghast-pathfinder` | A* path planning with physics-measured costs; every move checked in the physics |
 | `ghast-viewer` | a live 3D view of the bot's world in the browser, recordings, replays |
 

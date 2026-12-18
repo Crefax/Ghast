@@ -8,6 +8,117 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+To be released as 0.7.0. Plugins: reusable parts of a bot that run next to the main task of an
+`Ext` bot, and control leases through which plugins and the main task share the player's
+controls. Everything plugin related sits behind the new feature `plugins` (in ghast-ext, and in
+the facade, where it also brings the new crate `ghast-plugins`). It is off by default and
+**experimental: the plugin API and the ready-made plugins may change in any release before
+1.0**. The guide has a new chapter, "Plugins" (`docs/book/src/plugins.md`), and the facade a
+`plugin_template` example to copy.
+
+Existing code needs no changes. Without the feature, and with it but no plugin installed, every
+helper sends the same packets as before, tick for tick. Visible without plugins are only the
+fixes below and the new path finder switch `Config::doors`, whose default keeps today's
+behaviour.
+
+### Added
+
+- ghast-ext (feature `plugins`): the `Plugin` trait and `Ext::plugin`. Each installed plugin
+  gets its own task every session (`Plugin::run`, started before the main task and again after
+  a reconnect) and may declare `interests`, `raw_packets`, the `priority` of its leases, a
+  dependency `check` (`Installed::has` / `Installed::require`, `CheckError`; also before
+  connecting with `Ext::check_plugins`), a read-only `after_tick` hook,
+  `configuration_dialog` (26.1+) and `stop`. Every method but `name` has a default. A plugin
+  whose task fails or panics is logged and stopped for the session and its controls are
+  released; the main task and the other plugins go on. A task that ends with
+  `Error::Disconnected` (the session ended under it, e.g. through `?`) ended normally, like
+  one that returns `Ok(())`. A missing dependency or a plugin type
+  installed twice ends the session at its first tick with the new `Error::Plugin`, before the
+  main task runs. Plugins never keep a session open after the main task with
+  `WhenDone::Disconnect`.
+- ghast-ext (feature `plugins`): services and typed events. `Bot::get::<P>()` finds an
+  installed plugin by type (its `pub` methods are its service); `Bot::emit` and
+  `Bot::subscribe::<T>()` (`Subscription`: `recv`, `try_next`) deliver values of any
+  `Clone + Send` type to every subscriber, in emit order, until the session ends.
+- ghast-ext (feature `plugins`): `Notify`, `Notified`, `Changes` and `Bot::watch`. A plugin's
+  service methods wake its task from any thread, and one `Notify::wait` covers "a command came,
+  a watched change happened (health, inventory, held slot, window, death, respawn, game mode,
+  sleep, teleport) or n ticks passed". `Notify::wait` gives `Result<Changes, Error>`:
+  `Ok(Changes::NONE)` when only the ticks passed, `Err(Error::Disconnected)` once the session
+  has ended, so a waiting loop ends with `?`. `Changes::HEALTH` is raised on every change of
+  health or food, also when they rise. Nothing is copied per event and nothing is done per tick
+  while nobody watches.
+- ghast-ext: `turn_toward`, one tick of a GCD-correct turn on a `TickContext` (the step
+  `Bot::look` repeats); it says when the server has the final look. For turning inside a
+  plugin's own lease or a `Bot::with` closure.
+- ghast-ext (feature `plugins`): control leases between the main task and the plugins:
+  `Control` (`MOVE`, `LOOK`, `HANDS`, `WINDOW`), `Priority` (`LOW`, `NORMAL`, `HIGH`,
+  `URGENT`), `Bot::acquire` (`Acquire`), `Lease` (`with`, `act`, `checkpoint`,
+  `asked_to_yield`, `is_held`, `controls`), `Checkpoint`, `Resume`, `Bot::with_priority`,
+  `Ext::yield_limit` and `Error::ControlLost`.
+  - Leases arbitrate between owners only; inside one owner they nest and are granted at once.
+    Waiters are served by priority, then by arrival.
+  - A waiter with a higher priority asks the holder to give way at its next safe checkpoint.
+    Only an `URGENT` waiter takes the controls by force, when the holder has not given way
+    within `Ext::yield_limit` ticks (default 40). An owner that holds controls and waits for
+    more is asked to give way by the owners that waited before it, so hold-and-wait cannot
+    deadlock.
+  - A hand-over releases the moved keys and buttons. Fire-and-forget calls (`set_controls`,
+    `activate_item`, `select_slot`) made without a lease while another owner holds the control
+    are applied once it is free (the latest value wins); values an owner set inside its own
+    lease never come back later. `swing` and `left_click` are dropped while another owner
+    holds the hands. Debug builds warn once when a raw `Bot::with` / `Bot::act` closure writes
+    to a control another owner holds.
+- ghast-ext (feature `plugins`): every helper takes the controls it uses through a lease (the
+  crate docs list which), gives them to a higher-priority owner at its safe moments and then
+  goes on by itself: a dig or a short helper starts over, `goto` / `follow_path` pause the
+  follower and plan again from where the bot stands (a respawn during the pause fails them
+  with `Error::Teleported`). An open container keeps `WINDOW` for its owner until it is
+  closed; an `URGENT` owner gets it at the first tick with an empty cursor and no click in
+  flight, and the owner that had it sees the window closed (`Error::NoWindow`). A helper that
+  needs more controls halfway (equipping from the main inventory) first passes a safe point.
+  Ticks spent waiting for a lease count toward no helper's time limit (also `fish`'s).
+- ghast-ext: `Bot::stow_cursor`, which puts the cursor's stack back into the inventory (call it
+  before closing a window taken from another owner, or the game drops the stack).
+- ghast-plugins (new crate, experimental; facade `ghast::plugins` with the feature `plugins`):
+  `AutoEat`. When hungry it takes all four controls for the few seconds it eats (a walk of
+  the main task pauses and goes on afterwards), picks the food by hunger points, skips
+  harmful food (`DEFAULT_DENY`), keeps golden apples for low health (`RESERVED`), restores the
+  held slot and backs off after failures (`retry_after`). It asks at `Priority::HIGH` and never
+  forces; at low health (`low_health`, default 10) at `Priority::URGENT`, also when the health
+  falls while it waits. It asks only while the player stands on the ground, out of water and
+  lava and off ladders and vines, and does not eat while a window is open unless at low health
+  (then it stows the cursor, closes the window and eats). Settings `start_at`, `allow`,
+  `deny`, `priority`, `urgent_priority`; service `pause`, `resume`, `is_paused`, `eat_now`,
+  `is_eating`; typed events `AutoEatEvent`; the pure decision `AutoEat::decide`.
+- ghast-viewer (feature `plugin`, experimental; turned on by the facade's `plugins` together
+  with `viewer`): `Viewer` is a plugin. `Ext::plugin(viewer.clone())` feeds it like
+  `Viewer::watch`; it takes no control of the player.
+- ghast-pathfinder: `Follower::can_pause`, `pause`, `pause_released`, `resume` and
+  `is_paused` hand the controls to someone else during a walk. A pause comes only when letting
+  go is safe in the vanilla-exact physics; the walk resumes from where the player stands and
+  keeps its bans and refused moves, and time paused counts toward no limit.
+  `Follower::set_braking` / `braking` stop at the next safe moment, sneaking at edges, so a
+  pause can come on a long bridge.
+- ghast-pathfinder: `Config::doors` / `Config::with_doors` (default on). With it off, closed
+  doors, fence gates and trapdoors are walls (open ones are still walked through), and with
+  plugins a `goto` / `follow_path` that may neither dig nor place leaves the hands free.
+- ghast-client: `ghast_client::hands::food_points` and `TickContext::food_points`, the hunger
+  points of an item stack.
+- ghast: the examples `auto_eat` (AutoEat and the viewer plugin during a `goto` walk) and
+  `plugin_template` (a small plugin to copy: a lease with a checkpoint, a service method, a
+  typed event, `Notify` and `Bot::watch`).
+
+### Changed
+
+- ghast-ext: `Ext` forwards `after_tick` and `configuration_dialog` to the installed plugins
+  (no-ops without plugins).
+
+### Fixed
+
+- ghast-ext: `ride_jump` and `cast` / `reel_in` no longer leave the jump key or the right
+  button pressed when they are cancelled halfway.
+
 ## 0.6.5 — 2026-12-17
 
 ### Added

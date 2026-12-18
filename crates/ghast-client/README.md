@@ -1190,7 +1190,7 @@ sent bookkeeping): (1) disappears on both labs (16 min, 0 setbacks); (2) remains
 is implemented on every version (on 1.12.2 and 26.x a status-only movement packet whose feet
 height changed gets the position; unit-tested), but shown to matter in the lab only on 1.8.9 and
 1.16.5: on 26.3 the sub-threshold landing it exists for did not occur in 80 attempts (the code
-is the 26.1 / 26.2 one). Cases (3) – (13) below were found later.
+is the 26.1 / 26.2 one). Cases (3) – (14) below were found later.
 
 (3) **26.2 (and 26.3), an idle fall onto slime whose landing move is below the position threshold** (in the
 lab: exactly 20 blocks): Grim 2.3.74 and 2.3.75 (alpha e457d55) flag Simulation ≈ 0.0417 at the
@@ -1338,6 +1338,21 @@ after the join) and Grim flagged BadPacketsO x1, x2 (the default punishments ale
 never sees it. ghast keeps the vanilla behaviour by default;
 `Client::terrain_screen_keep_alive(false)` never sends these keep-alives (not vanilla; the same
 relay run then had 0 flags).
+
+(14) **1.8.9, items the server gives while a container is open: Grim's resync ends an item
+use.** Grim 2.3.73 stops following the player inventory once a container's window items
+arrive (a chest) and drops the server's slot updates until the window closes, so items the
+server gives meanwhile (here `clear` and `replaceitem` commands) stay unknown to it. After the
+close, a click touching such a slot (a hotbar swap, mode 2, which the server accepts) makes
+Grim compare its copy with the server's about 5 ticks later; they differ, and it resends the
+whole inventory (window items, once per differing slot). For a 1.8 client Grim also resets the
+server's item use on every window items for window 0, and the client ends its use on the
+rewrite of the held slot as vanilla does: a meal started in between is cancelled (no flag). In
+the lab (`lab/auto-eat.sh 1.8 3 window`, deterministic) the client's inventory was identical to
+the server's before and after the resyncs; a vanilla client sends the same packets and is hit
+the same way. Given before the container opens, the same items cause nothing. What a bot can
+do: check the food bar / item count after a use and retry it (AutoEat retries after 2 s);
+1.16.5 resets the use only when the held item's type changes and was not affected.
 
 ## Recording (`Client::record(path)`, every version)
 

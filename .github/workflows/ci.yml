@@ -63,6 +63,10 @@ jobs:
         run: cargo test --workspace
         env:
           GHAST_REQUIRE_NODE: "1"
+      # The guide's plugins chapter is checked only with the facade's `plugins` feature.
+      - name: doc tests with plugins
+        if: matrix.rust == 'stable'
+        run: cargo test -p ghast --doc --features plugins,pathfinder
       - name: doc
         if: matrix.rust == 'stable'
         run: cargo doc --workspace --no-deps

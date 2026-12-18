@@ -16,7 +16,7 @@ Website: [ghast.rs](https://ghast.rs)
 Status: early (0.6, on crates.io). APIs will still change; see CONTRIBUTING.md for the versioning policy.
 
 Guide: [`docs/book/`](docs/book/src/SUMMARY.md) (an mdBook: getting started, the tick model,
-versions and features, interests, the Grim-vs-vanilla cases, the oracle; `mdbook build docs/book`
+versions and features, interests, plugins, the Grim-vs-vanilla cases, the oracle; `mdbook build docs/book`
 renders it). The API reference is the rustdoc of each crate.
 
 ## Numbers
@@ -49,6 +49,7 @@ All measurements are dated and described with their method in the crate READMEs 
 | [`ghast-inventory`](crates/ghast-inventory) | windows, vanilla click prediction, the window confirm protocol, lazy-NBT stacks |
 | [`ghast-entity`](crates/ghast-entity) | entity tracking (opt-in), vanilla server positions, metadata |
 | [`ghast-ext`](crates/ghast-ext) | sequential async helpers on the tick model: look, dig, place, equip, containers, chat, events, `goto` (facade feature `ext`) |
+| [`ghast-plugins`](crates/ghast-plugins) | ready-made plugins (experimental): auto-eat (facade feature `plugins`) |
 | [`ghast-pathfinder`](crates/ghast-pathfinder) | A* path planning with physics-measured costs, a path follower, every move checked in the vanilla-exact physics (facade feature `pathfinder`) |
 | [`ghast-viewer`](crates/ghast-viewer) | bot screen: a live 3D view of the bot's world in the browser, recordings, dash cam, replays; textures are fetched from Mojang's client jar at run time (facade feature `viewer`) |
 
@@ -96,6 +97,12 @@ Other examples in `crates/ghast/examples/`: `chat`, `dig_place`, `use_item`, `at
 planned paths with the async helpers), `ride` (`--features ext`: boards a mount, rides a
 course with a jump or a dash, gets off) and `hud` (`--features ext`: a tab completion, then
 every boss bar, title and action bar change).
+
+**Plugins** (feature `plugins`, experimental until 1.0) are reusable parts of a bot that run
+next to its main task, such as `ghast::plugins::AutoEat`: install them with `Ext::plugin`. When
+a plugin and the main task both want to drive the player, they share its controls through
+leases with priorities. The guide's [Plugins](docs/book/src/plugins.md) chapter explains how to
+use and write them; the `plugin_template` example is a plugin to copy.
 
 ## Running many bots
 
@@ -224,6 +231,7 @@ each one builds alone, so a bot that only ever joins one server version can drop
 | `display-names` | English display names of blocks, items, entities, … in `ghast::data` (default). Registry names are always there; off saves ~120–200 KB |
 | `microsoft` | online-mode servers (Microsoft accounts) |
 | `ext`, `pathfinder`, `viewer` | the optional crates (see above) |
+| `plugins` | experimental (may change before 1.0; implies `ext`): plugins and control leases in `ghast::ext`, the ready-made plugins in `ghast::plugins` |
 
 ```toml
 ghast = { version = "0.6", default-features = false, features = ["v1_8", "libdeflate"] }  # no display names

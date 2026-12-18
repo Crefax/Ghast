@@ -74,7 +74,8 @@ cargo run -p ghast --example chat -- --host localhost --port 25565 --username Ch
 
 Others in `crates/ghast/examples/`: `dig_place`, `use_item`, `attack`, `inventory_probe`,
 `movement_course`, `soak`, `swarm`, `goto` (`--features ext,pathfinder`), `ride` and `hud`
-(`--features ext`).
+(`--features ext`), `plugin_template` (`--features plugins`) and `auto_eat`
+(`--features plugins,pathfinder,viewer`).
 
 Without a server: `cargo run -p ghast-physics --example walk_and_jump` steps a player through an
 in-memory world, `cargo run -p ghast-pathfinder --example grid_path` plans and walks a route
