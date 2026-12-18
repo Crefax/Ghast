@@ -22,7 +22,9 @@
 use ghast_client::hands::PressOutcome;
 use ghast_client::{Buttons, Controls, TickContext, Vec3};
 
-use crate::look::step_toward;
+use crate::control::{Control, Hold, Release, retry};
+use crate::executor::Mark;
+use crate::look::turn_toward;
 use crate::{Bot, Error};
 
 /// The entity interaction reach outside creative mode (blocks from the eyes to the box).
@@ -162,7 +164,7 @@ pub(crate) fn mount_step(ctx: &mut TickContext<'_>, id: i32) -> Result<bool, Err
     let cur = ctx.pose().yaw;
     // A mount that moves (a nautilus bobbing, a horse wandering) keeps the look turning:
     // press as soon as both this tick's pick and the server's view are on it.
-    step_toward(
+    turn_toward(
         ctx,
         cur + ghast_client::rotation::wrap_degrees(yaw - cur),
         pitch,
@@ -179,24 +181,12 @@ pub(crate) fn mount_step(ctx: &mut TickContext<'_>, id: i32) -> Result<bool, Err
     Ok(false)
 }
 
-/// Releases the movement keys when a helper ends early.
-struct ReleaseKeys(Option<Bot>);
-
-impl ReleaseKeys {
-    fn disarm(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for ReleaseKeys {
-    fn drop(&mut self) {
-        if let Some(bot) = self.0.take() {
-            bot.act(|ctx| {
-                ctx.set_controls(Controls::NONE);
-                ctx.set_buttons(Buttons::default());
-            });
-        }
-    }
+/// Releases the movement keys and the buttons when a helper ends early (through its hold).
+fn release_all(h: &Hold) -> Release<'_> {
+    Release::new(h, |ctx| {
+        ctx.set_controls(Controls::NONE);
+        ctx.set_buttons(Buttons::default());
+    })
 }
 
 /// The jump key ticks (press included) that charge the bar to `strength`, and the bar they
@@ -252,7 +242,14 @@ impl Bot {
     /// ```
     pub async fn mount(&self, id: i32) -> Result<Ride, Error> {
         let mark = self.mark();
-        let first = self
+        let h = self
+            .hold(Control::MOVE | Control::LOOK | Control::HANDS)
+            .await?;
+        retry!(h, self.mount_in(&h, id, mark).await)
+    }
+
+    async fn mount_in(&self, h: &Hold, id: i32, mark: Mark) -> Result<Ride, Error> {
+        let first = h
             .with(move |ctx| -> Result<Option<Ride>, Error> {
                 if let Some(r) = ride(ctx).filter(|r| r.entity_id == id) {
                     return Ok(Some(r));
@@ -271,21 +268,23 @@ impl Bot {
         if let Some(r) = first {
             return Ok(r);
         }
-        let keys = ReleaseKeys(Some(self.clone()));
+        let mut keys = release_all(h);
         for _ in 0..MOUNT_TRIES {
             let mut pressed = false;
             for _ in 0..60 {
-                pressed = self.with(move |ctx| mount_step(ctx, id)).await??;
+                pressed = h.with(move |ctx| mount_step(ctx, id)).await??;
                 self.next_tick().await;
                 self.check(mark)?;
                 if pressed {
                     break;
                 }
+                h.point(true).await?;
             }
             if !pressed {
                 return Err(Error::EntityOutOfReach(id));
             }
-            self.act(|ctx| ctx.set_buttons(Buttons::default()));
+            // the press and its release are one click; the seat is waited for with reads
+            h.act(|ctx| ctx.set_buttons(Buttons::default()));
             for _ in 0..SEAT_TICKS {
                 if let Some(r) = self
                     .with(move |ctx| ride(ctx).filter(|r| r.entity_id == id))
@@ -316,7 +315,14 @@ impl Bot {
     /// ```
     pub async fn dismount(&self) -> Result<(), Error> {
         let mark = self.mark();
-        let riding = self
+        let h = self.hold(Control::MOVE | Control::HANDS).await?;
+        retry!(h, self.dismount_in(&h, mark).await)
+    }
+
+    /// [`Bot::dismount`] inside a hold on MOVE and HANDS: the sneak is held until the
+    /// player is off (no safe moment; a forced loss starts it over).
+    async fn dismount_in(&self, h: &Hold, mark: Mark) -> Result<(), Error> {
+        let riding = h
             .with(|ctx| {
                 let on = ctx.is_riding();
                 if on {
@@ -332,11 +338,11 @@ impl Bot {
         if !riding {
             return Ok(());
         }
-        let _keys = ReleaseKeys(Some(self.clone()));
+        let _keys = release_all(h);
         for _ in 0..DISMOUNT_TICKS {
             self.next_tick().await;
             self.check_alive(mark)?;
-            if !self.with(|ctx| ctx.is_riding()).await? {
+            if !h.with(|ctx| ctx.is_riding()).await? {
                 return Ok(());
             }
         }
@@ -366,6 +372,12 @@ impl Bot {
     /// ```
     pub async fn ride_jump(&self, strength: f32) -> Result<f32, Error> {
         let mark = self.mark();
+        let h = self.hold(Control::MOVE).await?;
+        // The charge is one sequence (no safe moment); a forced loss charges again.
+        retry!(h, self.ride_jump_in(&h, strength, mark).await)
+    }
+
+    async fn ride_jump_in(&self, h: &Hold, strength: f32, mark: Mark) -> Result<f32, Error> {
         let (ticks, bar) = jump_ticks(strength);
         let set_jump = |jump: bool| {
             move |ctx: &mut TickContext<'_>| -> Result<(), Error> {
@@ -379,15 +391,22 @@ impl Bot {
             }
         };
         // A fresh press: the key up for one tick first.
-        self.with(set_jump(false)).await??;
+        h.with(set_jump(false)).await??;
+        // ended early (cancelled, interrupted): the jump key goes up, the others stay
+        let mut jump = Release::new(h, |ctx| {
+            let mut c = ctx.controls();
+            c.jump = false;
+            ctx.set_controls(c);
+        });
         self.next_tick().await;
         self.check(mark)?;
         for _ in 0..ticks {
-            self.with(set_jump(true)).await??;
+            h.with(set_jump(true)).await??;
             self.next_tick().await;
             self.check(mark)?;
         }
-        self.with(set_jump(false)).await??;
+        h.with(set_jump(false)).await??;
+        jump.disarm();
         self.next_tick().await;
         Ok(bar)
     }
@@ -421,7 +440,12 @@ impl Bot {
     /// ```
     pub async fn boost(&self) -> Result<(), Error> {
         let mark = self.mark();
-        self.with(|ctx| -> Result<(), Error> {
+        let h = self.hold(Control::HANDS).await?;
+        retry!(h, self.boost_in(&h, mark).await)
+    }
+
+    async fn boost_in(&self, h: &Hold, mark: Mark) -> Result<(), Error> {
+        h.with(|ctx| -> Result<(), Error> {
             if !ctx.is_riding() {
                 return Err(Error::NotRiding);
             }
@@ -450,7 +474,8 @@ impl Bot {
         })
         .await??;
         self.next_tick().await;
-        self.act(|ctx| ctx.set_buttons(Buttons::default()));
+        // the release of the click (no-op after a forced loss: the hand-over released it)
+        h.act(|ctx| ctx.set_buttons(Buttons::default()));
         self.check(mark)
     }
 }

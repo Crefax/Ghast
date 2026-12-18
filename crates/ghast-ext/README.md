@@ -47,6 +47,24 @@ Helpers fail with `Error` when the world changes under them (teleport / setback,
 dropping a helper's future releases the keys and buttons it held. One task should own the
 look and the movement keys at a time.
 
+## Plugins, owners and leases (feature `plugins`, experimental)
+
+With the feature `plugins` (off by default; experimental until 1.0), `Ext::plugin` installs
+plugins next to the main task: each gets its own task every session, can offer `pub` methods
+(found with `Bot::get`), send and receive typed events (`Bot::emit`, `Bot::subscribe`), wake its
+task with a `Notify` (also on watched changes, `Bot::watch`) and observe every tick
+(`Plugin::after_tick`). Ready-made plugins are in `ghast-plugins`.
+
+The main task and each plugin are *owners*. The player's controls come in four parts
+(`Control::MOVE`, `LOOK`, `HANDS`, `WINDOW`), and an owner drives a part through a lease
+(`Bot::acquire`). Every helper takes the parts it uses; a waiter with a higher `Priority` asks
+the holder to give way at its next safe checkpoint, only `Priority::URGENT` takes the controls by
+force after `Ext::yield_limit` ticks, and an interrupted helper goes on by itself afterwards.
+Without plugins every lease is granted at once and nothing changes, tick for tick. The crate
+docs list what each helper takes; the guide's
+[Plugins chapter](https://github.com/Crefax/Ghast/blob/main/docs/book/src/plugins.md) has the
+rules for plugin authors and a worked example.
+
 ## API
 
 - Executor: `Ext::new(main)` with `name`, `interests`, `when_done`, `auto_respawn`,

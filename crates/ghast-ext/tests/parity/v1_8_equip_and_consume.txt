@@ -1,0 +1,25 @@
+settings custom_payload position_look
+client_command position
+window_click flying
+close_window held_item_slot flying
+held_item_slot look
+look
+look
+look
+look
+look
+look
+look
+look
+chat flying
+block_place flying
+position
+position
+held_item_slot flying
+digs []
+places []
+uses 1
+clicks [(0, 20, 1, 2)]
+held [1, 0, 3]
+chats ["/hungry"]
+pos [8.500000, 64.000000, 8.500000] look (0.0000, -89.5500)

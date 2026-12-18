@@ -147,15 +147,25 @@ impl Future for NextEvent<'_> {
 
     fn poll(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Option<Event>> {
         let ev = &*self.events;
-        let mut st = lock(&ev.state);
-        if let Some(e) = st.queue.pop_front() {
-            return Poll::Ready(Some(e));
+        // Never both locks at once: the tick publishes under the shared state and then
+        // locks this queue, so a poll on another thread that held the queue while it locked
+        // the shared state could deadlock.
+        {
+            let mut st = lock(&ev.state);
+            if let Some(e) = st.queue.pop_front() {
+                return Poll::Ready(Some(e));
+            }
+            st.waker = Some(cx.waker().clone());
         }
-        let s = ev.bot.lock();
-        if s.closed.is_some() || s.session != ev.session {
-            return Poll::Ready(None);
+        // The session's end sets `closed` and then wakes the queues under one lock: either
+        // it is seen here, or it comes later and finds the waker registered above.
+        let ended = {
+            let s = ev.bot.lock();
+            s.closed.is_some() || s.session != ev.session
+        };
+        if ended {
+            return Poll::Ready(lock(&ev.state).queue.pop_front());
         }
-        st.waker = Some(cx.waker().clone());
         Poll::Pending
     }
 }

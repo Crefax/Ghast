@@ -4,6 +4,7 @@
 use ghast_client::fishing::{Bobber, FishingEvent};
 use ghast_client::{Buttons, Interests};
 
+use crate::control::{Control, Hold, Release, retry};
 use crate::events::Event;
 use crate::{Bot, Error};
 
@@ -45,14 +46,23 @@ impl Bot {
         self.ensure_tracking().await;
         let mut ev = self.events();
         let mark = self.mark();
-        self.with(|ctx| -> Result<(), Error> {
-            if ctx.fishing().is_some() {
-                return Err(Error::AlreadyCast);
-            }
-            rod_held(ctx)
-        })
-        .await??;
-        self.rod_click().await?;
+        {
+            let h = self.hold(Control::HANDS).await?;
+            retry!(h, {
+                let r = self
+                    .with(|ctx| -> Result<(), Error> {
+                        if ctx.fishing().is_some() {
+                            return Err(Error::AlreadyCast);
+                        }
+                        rod_held(ctx)
+                    })
+                    .await;
+                match r {
+                    Ok(Ok(())) => self.rod_click(&h).await,
+                    Ok(Err(e)) | Err(e) => Err(e),
+                }
+            })?;
+        }
         let wait = async {
             while let Some(e) = ev.recv().await {
                 if let Event::Fishing(FishingEvent::Cast { .. }) = e
@@ -113,8 +123,15 @@ impl Bot {
         let Some(b) = self.bobber().await? else {
             return Err(Error::NoBobber);
         };
-        self.with(|ctx| rod_held(ctx)).await??;
-        self.rod_click().await?;
+        {
+            let h = self.hold(Control::HANDS).await?;
+            retry!(h, {
+                match self.with(|ctx| rod_held(ctx)).await {
+                    Ok(Ok(())) => self.rod_click(&h).await,
+                    Ok(Err(e)) | Err(e) => Err(e),
+                }
+            })?;
+        }
         let id = b.id;
         let wait = async {
             loop {
@@ -136,7 +153,8 @@ impl Bot {
     /// One catch: holds a fishing rod (equips one when the hand has none), casts along the
     /// current look, waits for a bite and reels in. A bobber that goes away without a bite
     /// (it landed on the ground, the fish got away and the server removed it) is cast again.
-    /// Gives up after `ticks` in all ([`Error::Timeout`], the bobber reeled in again). The
+    /// Gives up after `ticks` in all ([`Error::Timeout`], the bobber reeled in again; with
+    /// plugins, ticks in which another owner holds the hands do not count). The
     /// catch flies to the player as an item entity; watch the inventory for it.
     ///
     /// ```no_run
@@ -170,7 +188,10 @@ impl Bot {
                 }
             }
         };
-        match self.timeout(ticks, attempt).await {
+        match self
+            .timeout_unless_held(ticks, Control::HANDS, attempt)
+            .await
+        {
             Ok(r) => r,
             Err(e) => {
                 if self.bobber().await.ok().flatten().is_some() {
@@ -179,6 +200,51 @@ impl Bot {
                 Err(e)
             }
         }
+    }
+
+    /// [`Bot::timeout`] whose ticks do not count while another owner holds `controls` (the
+    /// helper waits for its lease then). Without plugins exactly [`Bot::timeout`].
+    async fn timeout_unless_held<F: std::future::Future>(
+        &self,
+        ticks: u64,
+        controls: Control,
+        fut: F,
+    ) -> Result<F::Output, Error> {
+        let mut fut = std::pin::pin!(fut);
+        let (session, mut last) = {
+            let s = self.lock();
+            (s.session, s.tick)
+        };
+        let mut left = ticks;
+        let mut tick = self.next_tick();
+        std::future::poll_fn(|cx| {
+            if let std::task::Poll::Ready(v) = fut.as_mut().poll(cx) {
+                return std::task::Poll::Ready(Ok(v));
+            }
+            let (closed, now, held) = {
+                let s = self.lock();
+                let held = s.arb.holder(controls).is_some_and(|o| o != self.owner);
+                (s.closed.is_some() || s.session != session, s.tick, held)
+            };
+            if closed {
+                return std::task::Poll::Ready(Err(Error::Disconnected));
+            }
+            if now > last {
+                if !held {
+                    left = left.saturating_sub(now - last);
+                }
+                last = now;
+            }
+            if left == 0 {
+                return std::task::Poll::Ready(Err(Error::Timeout));
+            }
+            // polled every tick
+            while std::pin::Pin::new(&mut tick).poll(cx).is_ready() {
+                tick = self.next_tick();
+            }
+            std::task::Poll::Pending
+        })
+        .await
     }
 
     /// Turns entity tracking on for the bobber when no tracking is on.
@@ -196,16 +262,25 @@ impl Bot {
 
     /// One right click: the button down for one tick, then up for one tick (a press set in
     /// the tick of the release would overwrite it: the button would stay down, no new click).
-    async fn rod_click(&self) -> Result<(), Error> {
-        self.with(|ctx| {
+    /// Inside a hold on HANDS: once the press is out the click is finished whatever happens
+    /// to the hold (the release is a no-op after a forced loss: the hand-over released it).
+    async fn rod_click(&self, h: &Hold) -> Result<(), Error> {
+        h.with(|ctx| {
             ctx.set_buttons(Buttons {
                 left: false,
                 right: true,
             });
         })
         .await?;
+        let mut release = Release::buttons(h);
         self.next_tick().await;
-        self.with(|ctx| ctx.set_buttons(Buttons::default())).await?;
+        release.disarm();
+        h.with_usable(|ctx, usable| {
+            if usable {
+                ctx.set_buttons(Buttons::default());
+            }
+        })
+        .await?;
         self.next_tick().await;
         Ok(())
     }

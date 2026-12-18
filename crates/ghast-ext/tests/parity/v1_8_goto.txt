@@ -1,0 +1,82 @@
+settings custom_payload position_look
+position
+(1 quiet ticks)
+position_look
+position_look
+entity_action position_look
+position_look
+position_look
+position
+position
+position_look
+position
+position
+position
+position
+position
+position
+position
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position
+position_look
+position
+position
+position
+position_look
+position
+position
+position
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+position_look
+entity_action position_look
+position_look
+position
+(1 quiet ticks)
+position
+(1 quiet ticks)
+digs []
+places []
+uses 0
+clicks []
+held []
+chats []
+pos [16.551379, 64.000000, 8.759716] look (-186.9000, 0.0000)

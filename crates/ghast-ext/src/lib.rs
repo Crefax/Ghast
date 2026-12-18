@@ -59,8 +59,43 @@
 //! session drops (cancels) every task. Dropping a helper's future releases the buttons and
 //! keys it held.
 //!
-//! One task should own the look and the movement keys at a time: two tasks aiming in the
-//! same tick override each other (the last `set_aim` wins) and a turning look blocks clicks.
+//! # Owners and control leases
+//!
+//! The main task and each plugin (feature `plugins`) are *owners*; a [`Bot`] handle carries
+//! its owner, so clones and [`Bot::spawn`]ed tasks act for the same one. The player's
+//! controls come in four parts: the movement keys, the look, the hands (buttons, held slot,
+//! swings, item use, digging and placing) and inventory windows. Each helper takes the parts
+//! it uses for as long as it runs, through a lease (`Bot::acquire`, feature `plugins`):
+//!
+//! | helpers | controls |
+//! |---|---|
+//! | `look`, `look_at`, `look_at_block` | look |
+//! | `dig` / `dig_with`, `place`, `activate_block`, `attack`, `interact`, `fill_bucket` | look, hands (`dig_with` from the inventory: also windows) |
+//! | `consume`, `right_click`, `drop_held`, `cast`, `reel_in`, `boost`, `equip`, `equip_for_block` | hands (equipping from the main inventory: also windows) |
+//! | `click`, `close_window`, `stow_cursor`, `swap_to_hotbar`, `drop_slot`, `move_items`, `put_item`, `toss`, `deposit`, `withdraw`, sign and bed screens | windows (`edit_book`: also hands) |
+//! | `open_container` | look, hands, windows; windows stay taken until the container is closed |
+//! | `walk_straight_to`, `follow_straight` | keys, look |
+//! | `goto*`, `follow_path*` | keys, look; hands unless the planner may neither click doors nor dig nor place |
+//! | `mount` | keys, look, hands |
+//! | `dismount` | keys, hands; `ride_jump` / `dash`: keys |
+//!
+//! Inside one owner nothing is arbitrated: two tasks of the same owner aiming in the same
+//! tick override each other (the last `set_aim` wins), and a turning look blocks clicks, so
+//! one task should drive the look and the keys at a time. Between owners, a helper waits
+//! while another owner holds what it needs; when an owner of a higher priority asks for its
+//! controls it hands them over at its next safe moment (between two steps of a turn, a dig
+//! or a walk; never with a stack on the cursor, inside a click sequence or while eating;
+//! a walk brakes for it but swims, climbs or falls on until it stands), and then goes on
+//! by itself once they are back: a dig or a short helper starts over, a walk plans again
+//! from where the bot stands. Only an urgent owner (`Priority::URGENT`) takes the controls
+//! by force when they are not handed over within `Ext::yield_limit` ticks (as does the
+//! deadlock rule, when two owners each hold what the other waits for). Without plugins
+//! every lease is granted at once and changes nothing, tick for tick. The fire-and-forget
+//! calls ([`Bot::set_controls`], [`Bot::activate_item`], [`Bot::select_slot`]) made while
+//! another owner holds their control are applied once it is free again (the latest call
+//! wins), and an owner's latest such keys come back after another owner held the control
+//! (not those it set while it held the control through its own lease); [`Bot::swing`] and
+//! [`Bot::left_click`] are dropped then.
 
 #![forbid(unsafe_code)]
 #![warn(missing_docs, rust_2018_idioms, unreachable_pub, unnameable_types)]
@@ -80,6 +115,7 @@
 )]
 
 mod actions;
+mod control;
 mod error;
 mod events;
 mod executor;
@@ -90,10 +126,74 @@ mod goto;
 mod items;
 mod look;
 mod nav;
+#[cfg(feature = "plugins")]
+mod notify;
+#[cfg(feature = "plugins")]
+mod plugin;
 mod ride;
 mod screens;
 
+/// Without the feature `plugins` no plugin can be installed: the executor's hooks are no-ops.
+#[cfg(not(feature = "plugins"))]
+mod plugin {
+    use std::borrow::Cow;
+    use std::sync::Weak;
+
+    use ghast_client::dialog::{Dialog, DialogAnswer};
+    use ghast_client::{GameVersion, Interests, TickView};
+
+    use crate::Error;
+    use crate::control::OwnerId;
+    use crate::executor::Bot;
+
+    /// A typed subscription's queue (never created without the feature).
+    pub(crate) trait TypedSub: Send + Sync {}
+
+    pub(crate) fn take_typed(
+        typed: &mut Vec<(std::any::TypeId, Weak<dyn TypedSub>)>,
+    ) -> Vec<std::sync::Arc<dyn TypedSub>> {
+        typed.clear();
+        Vec::new()
+    }
+
+    pub(crate) fn wake_all(_: Vec<std::sync::Arc<dyn TypedSub>>) {}
+
+    /// No plugins.
+    #[derive(Default)]
+    pub(crate) struct Plugins;
+
+    impl Plugins {
+        pub(crate) fn is_empty(&self) -> bool {
+            true
+        }
+        pub(crate) fn check(&self) -> Result<(), Error> {
+            Ok(())
+        }
+        pub(crate) fn start(&mut self, _: &Bot) {}
+        pub(crate) fn finished(&mut self) -> Vec<(OwnerId, String, Error)> {
+            Vec::new()
+        }
+        pub(crate) fn interests(&self) -> Interests {
+            Interests::NONE
+        }
+        pub(crate) fn raw_packets(
+            &self,
+            _: GameVersion,
+            base: Cow<'static, [i32]>,
+        ) -> Cow<'static, [i32]> {
+            base
+        }
+        pub(crate) fn after_tick(&mut self, _: &TickView<'_>) {}
+        pub(crate) fn configuration_dialog(&self, _: &Dialog) -> Option<DialogAnswer> {
+            None
+        }
+        pub(crate) fn stop(&mut self, _: &str) {}
+    }
+}
+
 pub use actions::DigOptions;
+#[cfg(feature = "plugins")]
+pub use control::{Acquire, Checkpoint, Control, Lease, Priority, Resume};
 pub use error::Error;
 pub use events::{Event, Events, NextEvent};
 pub use executor::{Bot, Ext, JoinHandle, Timeout, WaitTicks, WhenDone, With};
@@ -102,7 +202,11 @@ pub use find::{Block, BlockMatch, EntityInfo};
 #[cfg(feature = "pathfinder")]
 pub use ghast_pathfinder as pathfinder;
 pub use items::{Container, ItemMatch, item_id, item_name};
-pub use look::yaw_pitch;
+pub use look::{turn_toward, yaw_pitch};
+#[cfg(feature = "plugins")]
+pub use notify::{Changes, Notified, Notify};
+#[cfg(feature = "plugins")]
+pub use plugin::{CheckError, Installed, NextValue, Plugin, Subscription};
 pub use ride::Ride;
 
 /// The README's Rust code blocks, checked by `cargo test --doc` (they use the path finder).

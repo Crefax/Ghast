@@ -779,6 +779,31 @@ pub async fn run_with<P: Proto>(
     (end.expect("session failed"), log)
 }
 
+/// [`run`] with any behaviour (e.g. one that wraps an [`Ext`] to measure its ticks).
+pub async fn run_behavior<P: Proto, B: ghast_client::Behavior>(
+    setup: Setup,
+    behavior: &mut B,
+    secs: u64,
+) -> (SessionEnd, Log) {
+    let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = TargetAddr::from(l.local_addr().unwrap());
+    let client = Client::new(addr, P::GAME, Account::offline("Helper").unwrap())
+        .read_timeout(Duration::from_secs(5))
+        .login_timeout(Duration::from_secs(5));
+    let session = async {
+        tokio::time::timeout(Duration::from_secs(secs), client.run(behavior))
+            .await
+            .expect("test session timed out")
+    };
+    let server = async {
+        tokio::time::timeout(Duration::from_secs(secs + 5), serve::<P>(l, setup))
+            .await
+            .expect("server did not end")
+    };
+    let (end, log): (Result<SessionEnd, ClientError>, Log) = tokio::join!(session, server);
+    (end.expect("session failed"), log)
+}
+
 // ---- chunk encoding shared by the paletted versions ---------------------------------
 
 /// Writes the 4096 states of a section as a paletted container: `min_bits` per entry at

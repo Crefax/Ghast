@@ -2,16 +2,18 @@
 
 use ghast_client::{Controls, TickContext, Vec3};
 
+use crate::control::{Control, Hold, Keys, Release};
 use crate::{Bot, Error};
 
-/// Releases the movement keys when a walker ends early.
-struct ReleaseKeys(Option<Bot>);
-
-impl Drop for ReleaseKeys {
-    fn drop(&mut self) {
-        if let Some(bot) = self.0.take() {
-            bot.act(|ctx| ctx.set_controls(Controls::NONE));
+/// What a walker does after a step that failed with `e`: `Ok(true)` when it lost its
+/// controls and has them back (it goes on from where the bot stands), the error otherwise.
+async fn regained(h: &Hold, e: Error) -> Result<bool, Error> {
+    match e {
+        Error::ControlLost => {
+            h.regain().await?;
+            Ok(true)
         }
+        e => Err(e),
     }
 }
 
@@ -75,19 +77,29 @@ impl Bot {
     /// ```
     pub async fn walk_straight_to(&self, goal: Vec3, range: f64) -> Result<(), Error> {
         let mark = self.mark();
-        let mut keys = ReleaseKeys(Some(self.clone()));
+        let h = self.hold(Control::MOVE | Control::LOOK).await?;
+        let mut keys = Release::keys(&h);
         let mut w = Walk::default();
         loop {
-            let (done, ww) = self
+            let step = h
                 .with(move |ctx| {
                     let mut w = w;
                     let done = walk_step(ctx, &mut w, goal, range, true);
                     (done, w)
                 })
-                .await?;
+                .await;
+            let (done, ww) = match step {
+                Ok(s) => s,
+                Err(e) => {
+                    // taken by force: go on from here, the stuck count anew
+                    regained(&h, e).await?;
+                    w = Walk::default();
+                    continue;
+                }
+            };
             w = ww;
             if done {
-                keys.0 = None;
+                keys.disarm();
                 return Ok(());
             }
             if w.still > STUCK_TICKS {
@@ -95,6 +107,11 @@ impl Bot {
             }
             self.next_tick().await;
             self.check(mark)?;
+            // letting go of the keys is safe on the ground (open ground: nothing to fall off)
+            if let Err(e) = h.point(self.pose().on_ground).await {
+                regained(&h, e).await?;
+                w = Walk::default();
+            }
         }
     }
 
@@ -114,10 +131,11 @@ impl Bot {
     /// ```
     pub async fn follow_straight(&self, id: i32, range: f64) -> Result<(), Error> {
         let mark = self.mark();
-        let _keys = ReleaseKeys(Some(self.clone()));
+        let h = self.hold(Control::MOVE | Control::LOOK).await?;
+        let _keys = Release::keys(&h);
         let mut w = Walk::default();
         loop {
-            let r = self
+            let step = h
                 .with(move |ctx| -> Result<Walk, Error> {
                     let e = crate::find::entity_info(ctx, id).ok_or(Error::NoSuchEntity(id))?;
                     let mut w = w;
@@ -132,13 +150,24 @@ impl Bot {
                     }
                     Ok(w)
                 })
-                .await??;
-            w = r;
+                .await;
+            w = match step {
+                Ok(r) => r?,
+                Err(e) => {
+                    regained(&h, e).await?;
+                    w = Walk::default();
+                    continue;
+                }
+            };
             if w.still > STUCK_TICKS {
                 return Err(Error::Stuck);
             }
             self.next_tick().await;
             self.check(mark)?;
+            if let Err(e) = h.point(self.pose().on_ground).await {
+                regained(&h, e).await?;
+                w = Walk::default();
+            }
         }
     }
 
@@ -163,6 +192,6 @@ impl Bot {
     /// # }
     /// ```
     pub fn set_controls(&self, controls: Controls) {
-        self.act(move |ctx| ctx.set_controls(controls));
+        self.act_or_defer(Keys::Controls(controls));
     }
 }

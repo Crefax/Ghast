@@ -1,0 +1,82 @@
+teleport_confirm tick_end
+player_loaded position tick_end
+flying tick_end
+player_input position_look tick_end
+player_input position_look tick_end
+player_input entity_action position_look tick_end
+position_look tick_end
+position_look tick_end
+position tick_end
+position tick_end
+position_look tick_end
+position tick_end
+position tick_end
+position tick_end
+position tick_end
+player_input position tick_end
+position tick_end
+position tick_end
+position_look tick_end
+position_look tick_end
+player_input position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position tick_end
+position_look tick_end
+player_input position tick_end
+position tick_end
+position tick_end
+position_look tick_end
+player_input position_look tick_end
+position_look tick_end
+player_input position_look tick_end
+player_input position_look tick_end
+position_look tick_end
+player_input position_look tick_end
+position_look tick_end
+player_input position_look tick_end
+player_input position_look tick_end
+player_input position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position tick_end
+position tick_end
+position tick_end
+position tick_end
+player_input position tick_end
+position_look tick_end
+position tick_end
+position_look tick_end
+player_input position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position_look tick_end
+position tick_end
+position_look tick_end
+player_input position tick_end
+position tick_end
+position_look tick_end
+position tick_end
+player_input entity_action position tick_end
+position tick_end
+position tick_end
+position tick_end
+position tick_end
+digs []
+places []
+uses 0
+clicks []
+held []
+chats []
+pos [16.501198, 64.000000, 8.537241] look (-181.5000, 0.0000)

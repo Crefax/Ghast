@@ -324,6 +324,13 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
                         flags: 0,
                     }))
                     .await;
+                } else if text == "/die" {
+                    c.send(&raw(&cb::UpdateHealth {
+                        health: 0.0,
+                        food: 20,
+                        food_saturation: 5.0,
+                    }))
+                    .await;
                 } else if text == "/pickup" {
                     // the player picks up every orb (the server's collect, then its removal)
                     for &(id, _) in &setup.orbs {

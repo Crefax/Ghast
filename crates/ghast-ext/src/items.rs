@@ -15,6 +15,8 @@ use ghast_client::inventory::{Click, ClickError, ClickOutcome, Stack, WindowKind
 use ghast_client::version::DataSet;
 use ghast_client::{BlockPos, ClickRefused, GameVersion, TickContext};
 
+use crate::control::{Control, Hold, Keys, retry};
+use crate::executor::Mark;
 use crate::{Bot, Error};
 
 /// Ticks a click may wait for its turn (still look, previous confirm, same-tick rules).
@@ -255,7 +257,7 @@ impl Bot {
     /// # }
     /// ```
     pub fn select_slot(&self, slot: u8) {
-        self.act(move |ctx| ctx.select_slot(slot));
+        self.act_or_defer(Keys::Slot(slot));
     }
 
     /// Holds a matching item: selects it when it is in the hotbar; otherwise swaps it from
@@ -271,8 +273,22 @@ impl Bot {
     /// ```
     pub async fn equip(&self, item: impl Into<ItemMatch>) -> Result<u8, Error> {
         let item = item.into();
+        let h = self.hold(Control::HANDS).await?;
+        let mut screen = false;
+        retry!(h, self.equip_in(&h, item.clone(), &mut screen).await)
+    }
+
+    /// [`Bot::equip`] inside a hold on HANDS (WINDOW is taken as well when the item must come
+    /// from the main inventory). `screen`: the inventory screen this helper opened is open.
+    pub(crate) async fn equip_in(
+        &self,
+        h: &Hold,
+        item: ItemMatch,
+        screen: &mut bool,
+    ) -> Result<u8, Error> {
+        self.close_own_screen(h, screen).await?;
         let label = item.to_string();
-        let found = self
+        let found = h
             .with(move |ctx| -> Result<Option<(usize, u8)>, Error> {
                 let m = Matcher::resolve(&item, ctx.version())?;
                 let Some(k) = find_player(ctx, &m) else {
@@ -295,10 +311,41 @@ impl Bot {
         if index < 9 {
             return Ok(hotbar);
         }
-        self.swap_to_hotbar(index, hotbar).await?;
-        self.select_slot(hotbar);
+        let window = self.window_hold(h, true).await?;
+        self.swap_in(window.get(h), index, hotbar, screen).await?;
+        h.act(move |ctx| ctx.select_slot(hotbar));
         self.next_tick().await;
+        // the select went out only if the hold still had HANDS (else: select again)
+        h.still_held()?;
         Ok(hotbar)
+    }
+
+    /// After a forced loss in the middle of a swap: closes the inventory screen the helper
+    /// opened if it is still open (the retry may not need a swap any more, and would leave it
+    /// open).
+    async fn close_own_screen(&self, h: &Hold, screen: &mut bool) -> Result<(), Error> {
+        if !*screen {
+            return Ok(());
+        }
+        if self.with(|ctx| ctx.inventory().inventory_open()).await? {
+            // the helper's own screen is open: no safe moment to pass first
+            let window = self.window_hold(h, false).await?;
+            self.close_in(window.get(h)).await?;
+        }
+        *screen = false;
+        Ok(())
+    }
+
+    /// `h` itself when it holds WINDOW, otherwise a hold on WINDOW taken on top of it (the
+    /// helper found that it needs clicks). With `safe` (nothing half done), `h` passes a safe
+    /// point first ([`Hold::widen`]), so an owner that waits for `h`'s controls gets them
+    /// there instead of after the deadlock rule's limit.
+    async fn window_hold(&self, h: &Hold, safe: bool) -> Result<WindowHold, Error> {
+        if h.controls().contains(Control::WINDOW) {
+            Ok(WindowHold(None))
+        } else {
+            Ok(WindowHold(Some(h.widen(Control::WINDOW, safe).await?)))
+        }
     }
 
     /// Selects the hotbar tool that digs `pos` fastest, first bringing a faster one from the
@@ -313,7 +360,22 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub async fn equip_for_block(&self, pos: BlockPos) -> Result<u8, Error> {
-        let plan = self
+        let h = self.hold(Control::HANDS).await?;
+        let mut screen = false;
+        retry!(h, self.equip_for_block_in(&h, pos, &mut screen).await)
+    }
+
+    /// [`Bot::equip_for_block`] inside a hold on HANDS (WINDOW is taken as well when a tool
+    /// must come from the main inventory, unless the hold has it). `screen`: the inventory
+    /// screen this helper opened is open (kept over a forced loss, so the retry closes it).
+    pub(crate) async fn equip_for_block_in(
+        &self,
+        h: &Hold,
+        pos: BlockPos,
+        screen: &mut bool,
+    ) -> Result<u8, Error> {
+        self.close_own_screen(h, screen).await?;
+        let plan = h
             .with(move |ctx| -> Result<(u8, Option<usize>), Error> {
                 if ctx.world().raw_block(pos.x, pos.y, pos.z).is_none() {
                     return Err(Error::NotLoaded(pos));
@@ -335,10 +397,12 @@ impl Bot {
         match plan {
             (slot, None) => Ok(slot),
             (_, Some(k)) => {
+                let window = self.window_hold(h, true).await?;
                 let hotbar = self.with(|ctx| ctx.held_slot()).await?;
-                self.swap_to_hotbar(k, hotbar).await?;
-                self.select_slot(hotbar);
+                self.swap_in(window.get(h), k, hotbar, screen).await?;
+                h.act(move |ctx| ctx.select_slot(hotbar));
                 self.next_tick().await;
+                h.still_held()?;
                 Ok(hotbar)
             }
         }
@@ -354,17 +418,34 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub async fn swap_to_hotbar(&self, index: usize, hotbar: u8) -> Result<(), Error> {
-        let opened = self.ensure_screen().await?;
+        let h = self.hold(Control::WINDOW).await?;
+        let mut screen = false;
+        retry!(h, self.swap_in(&h, index, hotbar, &mut screen).await)
+    }
+
+    /// [`Bot::swap_to_hotbar`] inside a hold on WINDOW: open, click, close is one sequence
+    /// (no safe moment in it). `screen`: the inventory screen this helper opened is open
+    /// (kept over a forced loss, so the screen is closed after the retry).
+    async fn swap_in(
+        &self,
+        h: &Hold,
+        index: usize,
+        hotbar: u8,
+        screen: &mut bool,
+    ) -> Result<(), Error> {
+        let _quiet = h.quiet();
+        *screen |= self.ensure_screen(h).await?;
         let r = async {
             let slot = self
                 .with(move |ctx| ctx.inventory().slot_of_player(index))
                 .await?
                 .ok_or(Error::Click(ClickError::InvalidSlot))?;
-            self.click(Click::Swap { slot, hotbar }).await
+            self.click_in(h, Click::Swap { slot, hotbar }).await
         }
         .await;
-        if opened {
-            self.close_window().await?;
+        if *screen {
+            self.close_in(h).await?;
+            *screen = false;
         }
         r
     }
@@ -378,17 +459,31 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub async fn drop_slot(&self, index: usize, all: bool) -> Result<(), Error> {
-        let opened = self.ensure_screen().await?;
+        let h = self.hold(Control::WINDOW).await?;
+        let mut screen = false;
+        retry!(h, self.drop_slot_in(&h, index, all, &mut screen).await)
+    }
+
+    async fn drop_slot_in(
+        &self,
+        h: &Hold,
+        index: usize,
+        all: bool,
+        screen: &mut bool,
+    ) -> Result<(), Error> {
+        let _quiet = h.quiet();
+        *screen |= self.ensure_screen(h).await?;
         let r = async {
             let slot = self
                 .with(move |ctx| ctx.inventory().slot_of_player(index))
                 .await?
                 .ok_or(Error::Click(ClickError::InvalidSlot))?;
-            self.click(Click::Drop { slot, all }).await
+            self.click_in(h, Click::Drop { slot, all }).await
         }
         .await;
-        if opened {
-            self.close_window().await?;
+        if *screen {
+            self.close_in(h).await?;
+            *screen = false;
         }
         r
     }
@@ -410,7 +505,12 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub async fn drop_held(&self, whole_stack: bool) -> Result<(), Error> {
-        self.with(move |ctx| -> Result<(), Error> {
+        let h = self.hold(Control::HANDS).await?;
+        retry!(h, self.drop_held_in(&h, whole_stack).await)
+    }
+
+    async fn drop_held_in(&self, h: &Hold, whole_stack: bool) -> Result<(), Error> {
+        h.with(move |ctx| -> Result<(), Error> {
             if ctx.is_dead() {
                 return Err(Error::Died);
             }
@@ -456,6 +556,40 @@ impl Bot {
         if count <= 0 {
             return Ok(());
         }
+        let h = self.hold(Control::WINDOW).await?;
+        let mut mv = Moving::default();
+        retry!(h, self.move_items_in(&h, from, to, count, &mut mv).await)
+    }
+
+    /// [`Bot::move_items`] inside a hold on WINDOW: one sequence (a stack is on the cursor
+    /// in it, no safe moment). `mv` keeps the progress over a forced loss: the stack on the
+    /// cursor goes back first, then the rest is moved.
+    async fn move_items_in(
+        &self,
+        h: &Hold,
+        from: i16,
+        to: i16,
+        count: i32,
+        mv: &mut Moving,
+    ) -> Result<(), Error> {
+        let _quiet = h.quiet();
+        if mv.carrying {
+            if self.with(|ctx| ctx.inventory().cursor().is_some()).await? {
+                self.click_in(
+                    h,
+                    Click::Pickup {
+                        slot: from,
+                        right: false,
+                    },
+                )
+                .await?;
+            }
+            mv.carrying = false;
+        }
+        let count = count - mv.delivered;
+        if count <= 0 {
+            return Ok(());
+        }
         let whole = self
             .with(move |ctx| -> Result<bool, Error> {
                 let inv = ctx.inventory();
@@ -496,40 +630,61 @@ impl Bot {
                 Ok(src.count() == count)
             })
             .await??;
-        self.click(Click::Pickup {
-            slot: from,
-            right: false,
-        })
+        mv.carrying = true;
+        self.click_in(
+            h,
+            Click::Pickup {
+                slot: from,
+                right: false,
+            },
+        )
         .await?;
         if whole {
-            return self
-                .click(Click::Pickup {
+            self.click_in(
+                h,
+                Click::Pickup {
                     slot: to,
                     right: false,
-                })
-                .await;
+                },
+            )
+            .await?;
+            mv.carrying = false;
+            mv.delivered += count;
+            return Ok(());
         }
         let mut r = Ok(());
         for _ in 0..count {
             r = self
-                .click(Click::Pickup {
-                    slot: to,
-                    right: true,
-                })
+                .click_in(
+                    h,
+                    Click::Pickup {
+                        slot: to,
+                        right: true,
+                    },
+                )
                 .await;
             if r.is_err() {
                 break;
             }
+            mv.delivered += 1;
+        }
+        if matches!(r, Err(Error::ControlLost)) {
+            // taken by force: the stack goes back once the controls are back
+            return r;
         }
         // The rest goes back (also after a failed click: never leave a stack on the cursor).
         let held = self.with(|ctx| ctx.inventory().cursor().is_some()).await?;
         if held {
-            self.click(Click::Pickup {
-                slot: from,
-                right: false,
-            })
+            self.click_in(
+                h,
+                Click::Pickup {
+                    slot: from,
+                    right: false,
+                },
+            )
             .await?;
         }
+        mv.carrying = false;
         r
     }
 
@@ -555,6 +710,7 @@ impl Bot {
     ) -> Result<(), Error> {
         let item = item.into();
         let label = item.to_string();
+        let h = self.hold(Control::WINDOW).await?;
         let m = self
             .with(move |ctx| -> Result<Matcher, Error> {
                 let m = Matcher::resolve(&item, ctx.version())?;
@@ -574,30 +730,58 @@ impl Bot {
                 Ok(m)
             })
             .await??;
-        let mut left = count;
-        while left > 0 {
-            let m2 = m.clone();
-            let next = self
-                .with(move |ctx| {
-                    let inv = ctx.inventory();
-                    (inv.container_len()..inv.slot_count())
-                        .filter(|&i| i != usize::try_from(to).unwrap_or(usize::MAX))
-                        .find_map(|i| {
-                            inv.slot(i)
-                                .filter(|s| m2.matches(s))
-                                .map(|s| (i as i16, s.count()))
+        let mut put = Putting {
+            left: count,
+            current: None,
+            mv: Moving::default(),
+        };
+        retry!(h, self.put_item_in(&h, &m, to, count, &mut put).await)
+    }
+
+    /// [`Bot::put_item`] inside a hold on WINDOW: safe between two moves. `put` keeps the
+    /// progress over a loss (a move taken by force is finished first).
+    async fn put_item_in(
+        &self,
+        h: &Hold,
+        m: &Matcher,
+        to: i16,
+        count: i32,
+        put: &mut Putting,
+    ) -> Result<(), Error> {
+        while put.left > 0 {
+            let (from, k) = match put.current {
+                Some(c) => c,
+                None => {
+                    let m2 = m.clone();
+                    let next = self
+                        .with(move |ctx| {
+                            let inv = ctx.inventory();
+                            (inv.container_len()..inv.slot_count())
+                                .filter(|&i| i != usize::try_from(to).unwrap_or(usize::MAX))
+                                .find_map(|i| {
+                                    inv.slot(i)
+                                        .filter(|s| m2.matches(s))
+                                        .map(|s| (i as i16, s.count()))
+                                })
                         })
-                })
-                .await?;
-            let Some((from, n)) = next else {
-                return Err(Error::NotEnough {
-                    have: count - left,
-                    want: count,
-                });
+                        .await?;
+                    let Some((from, n)) = next else {
+                        return Err(Error::NotEnough {
+                            have: count - put.left,
+                            want: count,
+                        });
+                    };
+                    (from, n.min(put.left))
+                }
             };
-            let k = n.min(left);
-            self.move_items(from, to, k).await?;
-            left -= k;
+            put.current = Some((from, k));
+            self.move_items_in(h, from, to, k, &mut put.mv).await?;
+            put.current = None;
+            put.mv = Moving::default();
+            put.left -= k;
+            if put.left > 0 {
+                h.point(true).await?;
+            }
         }
         Ok(())
     }
@@ -612,14 +796,29 @@ impl Bot {
     /// ```
     pub async fn toss(&self, item: impl Into<ItemMatch>) -> Result<i32, Error> {
         let item = item.into();
+        let h = self.hold(Control::WINDOW).await?;
         let m = {
             let item = item.clone();
             self.with(move |ctx| Matcher::resolve(&item, ctx.version()))
                 .await??
         };
-        let opened = self.ensure_screen().await?;
+        let mut dropped = 0;
+        let mut screen = false;
+        retry!(h, self.toss_in(&h, &m, &mut dropped, &mut screen).await)
+    }
+
+    /// [`Bot::toss`] inside a hold on WINDOW: the inventory screen stays open between its
+    /// drops, so none is a safe moment (`dropped` and `screen` are kept over a forced loss).
+    async fn toss_in(
+        &self,
+        h: &Hold,
+        m: &Matcher,
+        dropped: &mut i32,
+        screen: &mut bool,
+    ) -> Result<i32, Error> {
+        let _quiet = h.quiet();
+        *screen |= self.ensure_screen(h).await?;
         let r = async {
-            let mut dropped = 0;
             loop {
                 let m2 = m.clone();
                 let next = self
@@ -630,26 +829,27 @@ impl Bot {
                     })
                     .await?;
                 let Some((slot, n)) = next else { break };
-                self.click(Click::Drop { slot, all: true }).await?;
-                dropped += n;
+                self.click_in(h, Click::Drop { slot, all: true }).await?;
+                *dropped += n;
             }
-            Ok(dropped)
+            Ok(*dropped)
         }
         .await;
-        if opened {
-            self.close_window().await?;
+        if *screen {
+            self.close_in(h).await?;
+            *screen = false;
         }
         r
     }
 
     /// Opens the player inventory screen unless a GUI is open; `true` if it opened it.
-    async fn ensure_screen(&self) -> Result<bool, Error> {
+    async fn ensure_screen(&self, h: &Hold) -> Result<bool, Error> {
         let need = self.with(|ctx| !ctx.inventory().gui_open()).await?;
         if !need {
             return Ok(false);
         }
         for _ in 0..CLICK_WAIT {
-            match self.with(|ctx| ctx.open_inventory()).await? {
+            match h.with(|ctx| ctx.open_inventory()).await? {
                 Ok(()) => {
                     // No click in the tick the 1.8 "open inventory" went out.
                     self.next_tick().await;
@@ -677,9 +877,16 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub async fn click(&self, click: Click) -> Result<(), Error> {
+        let h = self.hold(Control::WINDOW).await?;
+        retry!(h, self.click_in(&h, click).await)
+    }
+
+    /// [`Bot::click`] inside a hold on WINDOW: safe while the click waits for its turn; once
+    /// it is out, its confirm is waited for whatever happens to the hold.
+    pub(crate) async fn click_in(&self, h: &Hold, click: Click) -> Result<(), Error> {
         let start = self.tick();
         let ticket = loop {
-            match self.with(move |ctx| ctx.click(click)).await? {
+            match h.with(move |ctx| ctx.click(click)).await? {
                 Ok(t) => break t,
                 Err(ClickRefused::Inventory(
                     e @ (ClickError::NoScreen
@@ -695,6 +902,7 @@ impl Bot {
                 return Err(Error::Timeout);
             }
             self.next_tick().await;
+            h.point(true).await?;
         };
         if ticket.window_id < 0 {
             // the 26.x creative screen: its packets are applied as sent, no result follows
@@ -733,8 +941,66 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub async fn close_window(&self) -> Result<(), Error> {
+        let h = self.hold(Control::WINDOW).await?;
+        retry!(h, self.close_in(&h).await)
+    }
+
+    /// Puts a stack held on the cursor back into the player's inventory: onto a stack of the
+    /// same item with room first, else into an empty slot (more clicks when one stack takes
+    /// only part of it). Does nothing when the cursor is empty. Fails with
+    /// [`Error::CursorHeld`] when the inventory has no room for it, and with the click errors.
+    ///
+    /// With plugins: an owner that takes the windows from another owner (by force, or as an
+    /// urgent owner while a container is open) and closes the window should call this first:
+    /// a window closed with a stack on the cursor throws the stack on the ground.
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// bot.stow_cursor().await?;
+    /// bot.close_window().await?;
+    /// # Ok(()) }
+    /// ```
+    pub async fn stow_cursor(&self) -> Result<(), Error> {
+        let h = self.hold(Control::WINDOW).await?;
+        retry!(h, self.stow_cursor_in(&h).await)
+    }
+
+    /// [`Bot::stow_cursor`] inside a hold on WINDOW.
+    async fn stow_cursor_in(&self, h: &Hold) -> Result<(), Error> {
+        let _quiet = h.quiet();
+        // each click empties the cursor or fills a stack: bounded by the slots
+        for _ in 0..=36 {
+            let target = h
+                .with(|ctx| {
+                    let inv = ctx.inventory();
+                    let c = inv.cursor()?;
+                    let max = c.max_stack_size(inv.version());
+                    let fits = |k: usize| {
+                        inv.player(k)
+                            .is_some_and(|s| s.same_item(c) && s.count() < max)
+                    };
+                    let k = (0..36)
+                        .find(|&k| fits(k))
+                        .or_else(|| (0..36).find(|&k| inv.player(k).is_none()));
+                    Some(k.and_then(|k| inv.slot_of_player(k)))
+                })
+                .await?;
+            match target {
+                None => return Ok(()),
+                Some(None) => return Err(Error::CursorHeld),
+                Some(Some(slot)) => {
+                    self.click_in(h, Click::Pickup { slot, right: false })
+                        .await?;
+                }
+            }
+        }
+        Err(Error::CursorHeld)
+    }
+
+    /// [`Bot::close_window`] inside a hold on WINDOW.
+    async fn close_in(&self, h: &Hold) -> Result<(), Error> {
         for _ in 0..CLICK_WAIT {
-            match self
+            match h
                 .with(|ctx| {
                     if !ctx.inventory().gui_open() {
                         return Ok(());
@@ -749,6 +1015,7 @@ impl Bot {
                 Err(_) => {}
             }
             self.next_tick().await;
+            h.point(true).await?;
         }
         Err(Error::Timeout)
     }
@@ -756,7 +1023,14 @@ impl Bot {
     /// Right-clicks the container at `pos` (chest, furnace, ...) and waits for its window.
     /// While the client still has air there it waits up to 20 ticks for the block (one
     /// placed a moment ago may not have arrived yet), then fails with [`Error::NoBlock`];
-    /// [`Error::NotLoaded`] when its chunk is not loaded.
+    /// [`Error::NotLoaded`] when its chunk is not loaded. With plugins, the windows stay this
+    /// owner's until the container is closed: another owner's window helpers wait for that.
+    /// Only an urgent owner (`Priority::URGENT`, e.g. eating at low health) gets
+    /// them earlier: at the next tick in which the cursor is empty and no click is in
+    /// flight. It may close the container then (it should put a stack it left on the cursor
+    /// back first, see [`Bot::stow_cursor`]); this owner's window helpers then fail as when the
+    /// server closes the window ([`Error::NoWindow`], [`Error::Click`] with
+    /// [`ClickError::NoScreen`]), and nothing they moved is lost.
     ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
@@ -769,8 +1043,20 @@ impl Bot {
     /// ```
     pub async fn open_container(&self, pos: BlockPos) -> Result<Container, Error> {
         let mark = self.mark();
+        let h = self
+            .hold(Control::LOOK | Control::HANDS | Control::WINDOW)
+            .await?;
+        retry!(h, self.open_container_in(&h, pos, mark).await)
+    }
+
+    async fn open_container_in(
+        &self,
+        h: &Hold,
+        pos: BlockPos,
+        mark: Mark,
+    ) -> Result<Container, Error> {
         if self.with(|ctx| ctx.inventory().gui_open()).await? {
-            self.close_window().await?;
+            self.close_in(h).await?;
         }
         // A block placed a moment ago (a lagging server) may not have reached us yet: wait
         // for it a little instead of failing to aim at air.
@@ -793,8 +1079,10 @@ impl Bot {
             waited += 1;
             self.next_tick().await;
             self.check(mark)?;
+            h.point(true).await?;
         }
-        self.activate_block(pos).await?;
+        self.activate_block_in(h, pos, mark).await?;
+        // Only reads from here: the click is out, nothing starts over now.
         for _ in 0..40 {
             self.next_tick().await;
             self.check(mark)?;
@@ -809,12 +1097,24 @@ impl Bot {
                 })
                 .await?;
             if let Some(c) = w {
+                // The owner keeps WINDOW while the container is open.
+                self.keep_window(c.id).await?;
                 // The contents come right after the open packet.
                 self.next_tick().await;
                 return Ok(c);
             }
         }
         Err(Error::Timeout)
+    }
+
+    /// Keeps a lease on WINDOW for this owner while window `id` is open (released by the
+    /// executor once it is closed).
+    async fn keep_window(&self, id: i32) -> Result<(), Error> {
+        let lease = self.lease(Control::WINDOW).await?;
+        let old = self.lock().window_lease.replace((id, lease));
+        // dropped outside the lock (its drop locks)
+        drop(old);
+        Ok(())
     }
 
     /// The open container's slots (index, stack copy), container part only.
@@ -842,6 +1142,10 @@ impl Bot {
     /// Shift-clicks matching stacks from the player part of the open container into it,
     /// whole stacks, until at least `max` items moved (`None`: all). Returns how many items
     /// left the player inventory (it stops when the container is full).
+    ///
+    /// Fails with [`Error::NoWindow`] when no container is open, also when it is closed in
+    /// the middle (by the server, or by an urgent owner with plugins: see
+    /// [`Bot::open_container`]); the same holds for [`Bot::withdraw`] and the click helpers.
     ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
@@ -879,6 +1183,7 @@ impl Bot {
         max: Option<i32>,
         deposit: bool,
     ) -> Result<i32, Error> {
+        let h = self.hold(Control::WINDOW).await?;
         let m = self
             .with(move |ctx| -> Result<(Matcher, i32), Error> {
                 let m = Matcher::resolve(&item, ctx.version())?;
@@ -890,9 +1195,51 @@ impl Bot {
             })
             .await??;
         let (m, start) = m;
-        let mut moved = 0;
-        let mut tried: Vec<i16> = Vec::new();
-        while max.is_none_or(|x| moved < x) {
+        let mut t = Transfer {
+            start,
+            moved: 0,
+            tried: Vec::new(),
+            regained: false,
+        };
+        retry!(h, {
+            let r = self.transfer_in(&h, &m, max, deposit, &mut t).await;
+            t.regained = true;
+            r
+        })
+    }
+
+    /// [`Bot::deposit`] / [`Bot::withdraw`] inside a hold on WINDOW: safe between two
+    /// shift-clicks (unless the container was opened by [`Bot::open_container`], which keeps
+    /// WINDOW until it is closed). `t` keeps the progress over a loss.
+    async fn transfer_in(
+        &self,
+        h: &Hold,
+        m: &Matcher,
+        max: Option<i32>,
+        deposit: bool,
+        t: &mut Transfer,
+    ) -> Result<i32, Error> {
+        if t.regained {
+            // another owner may have changed the inventory meanwhile: count from here
+            let m3 = m.clone();
+            let now = self
+                .with(move |ctx| ctx.inventory().count(|s| m3.matches(s)))
+                .await?;
+            t.start = if deposit {
+                now + t.moved
+            } else {
+                now - t.moved
+            };
+            t.regained = false;
+        }
+        let Transfer {
+            start,
+            moved,
+            tried,
+            ..
+        } = t;
+        let start = *start;
+        while max.is_none_or(|x| *moved < x) {
             let m2 = m.clone();
             let skip = tried.clone();
             let slot = self
@@ -910,20 +1257,61 @@ impl Bot {
                 })
                 .await??;
             let Some(slot) = slot else { break };
-            self.click(Click::QuickMove { slot, right: false }).await?;
+            self.click_in(h, Click::QuickMove { slot, right: false })
+                .await?;
             tried.push(slot);
             let m3 = m.clone();
             let now = self
                 .with(move |ctx| ctx.inventory().count(|s| m3.matches(s)))
                 .await?;
             let delta = if deposit { start - now } else { now - start };
-            if delta == moved {
+            if delta == *moved {
                 break; // nothing moved: full
             }
-            moved = delta;
+            *moved = delta;
+            if max.is_none_or(|x| *moved < x) {
+                h.point(true).await?;
+            }
         }
-        Ok(moved)
+        Ok(*moved)
     }
+}
+
+/// A hold on WINDOW a helper took on top of its own when it found it needs clicks
+/// (`None`: its own hold has WINDOW).
+struct WindowHold(Option<Hold>);
+
+impl WindowHold {
+    fn get<'a>(&'a self, own: &'a Hold) -> &'a Hold {
+        self.0.as_ref().unwrap_or(own)
+    }
+}
+
+/// The progress of [`Bot::move_items`] kept over a forced loss.
+#[derive(Debug, Default, Clone, Copy)]
+struct Moving {
+    /// Items that arrived in the target slot.
+    delivered: i32,
+    /// A stack of ours may be on the cursor.
+    carrying: bool,
+}
+
+/// The progress of [`Bot::put_item`] kept over a loss.
+struct Putting {
+    left: i32,
+    /// The move under way (from, count).
+    current: Option<(i16, i32)>,
+    mv: Moving,
+}
+
+/// The progress of [`Bot::deposit`] / [`Bot::withdraw`] kept over a loss.
+struct Transfer {
+    /// The matching items in the inventory before (rebased after a loss).
+    start: i32,
+    moved: i32,
+    tried: Vec<i16>,
+    /// The controls were lost since the last attempt.
+    regained: bool,
 }
 
 #[cfg(all(test, feature = "v1_12_2", feature = "v1_16_5"))]

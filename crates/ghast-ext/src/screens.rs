@@ -4,6 +4,7 @@ use ghast_client::BlockPos;
 use ghast_client::common::SleepEvent;
 use ghast_client::sign::{SignEditor, SignEvent};
 
+use crate::control::{Control, Hold, retry};
 use crate::events::Event;
 use crate::{Bot, Error};
 
@@ -53,11 +54,15 @@ impl Bot {
     /// [`Error::Sign`] without an open editor or with more than four lines.
     pub async fn write_sign(&self, lines: &[&str]) -> Result<(), Error> {
         let lines: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
-        self.with(move |ctx| {
-            let l: Vec<&str> = lines.iter().map(String::as_str).collect();
-            ctx.write_sign(&l)
-        })
-        .await?
+        let h = self.hold(Control::WINDOW).await?;
+        retry!(h, {
+            let lines = lines.clone();
+            h.with(move |ctx| {
+                let l: Vec<&str> = lines.iter().map(String::as_str).collect();
+                ctx.write_sign(&l)
+            })
+            .await
+        })?
         .map_err(Error::Sign)
     }
 
@@ -84,6 +89,23 @@ impl Bot {
     ) -> Result<(), Error> {
         let pages: Vec<String> = pages.iter().map(|p| (*p).to_owned()).collect();
         let title = title.map(str::to_owned);
+        let h = self.hold(Control::HANDS | Control::WINDOW).await?;
+        retry!(
+            h,
+            self.edit_book_in(&h, off_hand, pages.clone(), title.clone())
+                .await
+        )
+    }
+
+    /// [`Bot::edit_book`] inside a hold on HANDS and WINDOW: the click that opens the book and
+    /// the edit are one sequence (no safe moment; a forced loss starts it over).
+    async fn edit_book_in(
+        &self,
+        h: &Hold,
+        off_hand: bool,
+        pages: Vec<String>,
+        title: Option<String>,
+    ) -> Result<(), Error> {
         let held = self
             .with(move |ctx| {
                 let s = if off_hand {
@@ -100,11 +122,13 @@ impl Bot {
         // Vanilla opens the book screen with a right click (the item-use packet goes out;
         // anticheats such as Grim expect it before an edit), then the player types. (An off
         // hand book opens when the main hand's item does nothing on a right click.)
-        self.activate_item();
+        let bot = self.clone();
+        h.act(move |ctx| bot.lock().set_right(ctx, true));
         self.next_tick().await;
-        self.deactivate_item();
+        let bot = self.clone();
+        h.act(move |ctx| bot.lock().set_right(ctx, false));
         self.wait_ticks(5).await;
-        self.with(move |ctx| {
+        h.with(move |ctx| {
             let p: Vec<&str> = pages.iter().map(String::as_str).collect();
             ctx.edit_book(off_hand, &p, title.as_deref())
         })
@@ -133,6 +157,7 @@ impl Bot {
     pub async fn sleep_in(&self, pos: BlockPos) -> Result<BlockPos, Error> {
         let mut ev = self.events();
         self.activate_block(pos).await?;
+        // the server's answer is waited for without a hold
         let wait = async {
             while let Some(e) = ev.recv().await {
                 if let Event::Sleep(SleepEvent::FellAsleep(bed)) = e {
@@ -152,7 +177,11 @@ impl Bot {
     /// ticks for the server to wake the player up. [`Error::NotAsleep`] when not asleep.
     pub async fn leave_bed(&self) -> Result<(), Error> {
         let mut ev = self.events();
-        if !self.with(|ctx| ctx.leave_bed()).await? {
+        let pressed = {
+            let h = self.hold(Control::WINDOW).await?;
+            retry!(h, h.with(|ctx| ctx.leave_bed()).await)?
+        };
+        if !pressed {
             return Err(Error::NotAsleep);
         }
         let wait = async {
@@ -169,8 +198,7 @@ impl Bot {
     /// Closes the open sign editor without typing (see
     /// [`ghast_client::TickContext::close_sign`]). [`Error::Sign`] without an open editor.
     pub async fn close_sign(&self) -> Result<(), Error> {
-        self.with(|ctx| ctx.close_sign())
-            .await?
-            .map_err(Error::Sign)
+        let h = self.hold(Control::WINDOW).await?;
+        retry!(h, h.with(|ctx| ctx.close_sign()).await)?.map_err(Error::Sign)
     }
 }

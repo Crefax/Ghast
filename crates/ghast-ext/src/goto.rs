@@ -5,6 +5,8 @@ use ghast_pathfinder::{
     Config, FollowConfig, FollowError, FollowStatus, Follower, Goal, Pathfinder,
 };
 
+use crate::control::{Control, Hold, Release};
+use crate::executor::Mark;
 use crate::{Bot, Error};
 
 /// State of [`Bot::follow_path`] between ticks.
@@ -29,23 +31,76 @@ fn blocks_apart(a: [i32; 3], b: [i32; 3]) -> i32 {
         .max((a[2] - b[2]).abs())
 }
 
-/// Releases the keys and buttons when a walk ends early.
-struct Release(Option<Bot>);
-
-impl Drop for Release {
-    fn drop(&mut self) {
-        if let Some(bot) = self.0.take() {
-            bot.act(|ctx| {
-                ctx.set_controls(Controls::NONE);
-                if ctx.buttons().left {
-                    ctx.set_buttons(Buttons::default());
-                }
-            });
-        }
+/// Releases the keys (and the buttons, when the walk holds the hands) when a walk ends early
+/// (through its hold).
+fn release_walk(h: &Hold) -> Release<'_> {
+    if h.controls().contains(Control::HANDS) {
+        Release::new(h, |ctx| {
+            ctx.set_controls(Controls::NONE);
+            if ctx.buttons().left {
+                ctx.set_buttons(Buttons::default());
+            }
+        })
+    } else {
+        Release::keys(h)
     }
 }
 
+/// The controls a walk takes: the keys and the look, and the hands when the planner may
+/// click doors, dig or place (the follower then clicks, digs, places and switches tools).
+fn walk_controls(f: &Follower) -> Control {
+    let cfg = f.pathfinder().config();
+    if cfg.doors || cfg.dig.is_some() || cfg.place.is_some() {
+        Control::MOVE | Control::LOOK | Control::HANDS
+    } else {
+        Control::MOVE | Control::LOOK
+    }
+}
+
+/// One follower tick inside a walk's hold: when another owner asked for the controls the
+/// follower brakes and pauses at its next safe moment; a hold that lost its controls by
+/// force pauses without writing. Returns the status and whether the follower paused.
+fn walk_tick(
+    f: &mut Follower,
+    ctx: &mut ghast_client::TickContext<'_>,
+    usable: bool,
+    asked: bool,
+) -> (FollowStatus, bool) {
+    if !usable {
+        f.pause_released();
+        return (f.status(), true);
+    }
+    if asked {
+        f.set_braking(true);
+        if f.can_pause(ctx) {
+            f.pause(ctx);
+            return (f.status(), true);
+        }
+    } else if f.braking() {
+        // the asker gave up (or was served by someone else): go on
+        f.set_braking(false);
+    }
+    (f.tick(ctx), false)
+}
+
 impl Bot {
+    /// A walk's follower paused (the keys are released, by the pause or by the hand-over):
+    /// hands the controls over, waits to get them back, then plans from where the bot stands
+    /// (the follower keeps its bans and what it learned). A death, a teleport (with
+    /// [`crate::Ext::interrupt_on_teleport`]) or a respawn meanwhile fails the walk, as the
+    /// follower would have.
+    async fn resume_walk(&self, h: &Hold, f: &mut Follower, mark: Mark) -> Result<(), Error> {
+        let respawns = self.respawns();
+        h.regain().await?;
+        self.check(mark)?;
+        if self.respawns() != respawns {
+            return Err(Error::Teleported);
+        }
+        f.set_braking(false);
+        f.resume();
+        Ok(())
+    }
+
     /// Walks to `goal` along a path planned by [`ghast_pathfinder`] with the default
     /// [`Config`] (sprinting, gap jumps, swimming, ladders; no digging or placing) and
     /// followed by its [`Follower`]: every plan is first run through the vanilla-exact
@@ -67,6 +122,14 @@ impl Bot {
     /// A long plan is spread over several ticks (by default at most 2000 nodes and 5 ms of
     /// planning per tick, see [`FollowConfig::budget`]); the bot stands still meanwhile and
     /// the client keeps sending its movement packet every tick.
+    ///
+    /// With plugins, an owner of a higher priority that asks for the keys, the look or the
+    /// hands gets them once the bot stands safely (the follower brakes for that, e.g. on a
+    /// long bridge); the walk then goes on from where the bot stands, keeping what the
+    /// follower learned. The time paused counts toward none of the follower's limits. The
+    /// walk takes the hands only when its planner may click doors, dig or place: with
+    /// [`Config::with_doors`]`(false)` and neither digging nor placing it leaves them to other
+    /// owners and keeps walking while one uses them.
     ///
     /// ```no_run
     /// use ghast_ext::pathfinder::Goal;
@@ -141,20 +204,26 @@ impl Bot {
         goal: Goal,
     ) -> Result<Follower, Error> {
         let mark = self.mark();
-        let mut release = Release(Some(self.clone()));
+        let h = self.hold(walk_controls(&follower)).await?;
+        let mut release = release_walk(&h);
         follower.goto(goal);
         loop {
-            let (f, status) = self
-                .with(move |ctx| {
+            let asked = h.asked();
+            let (f, status, paused) = h
+                .with_usable(move |ctx, usable| {
                     let mut f = follower;
-                    let s = f.tick(ctx);
-                    (f, s)
+                    let (s, paused) = walk_tick(&mut f, ctx, usable, asked);
+                    (f, s, paused)
                 })
                 .await?;
             follower = f;
+            if paused {
+                self.resume_walk(&h, &mut follower, mark).await?;
+                continue;
+            }
             match status {
                 FollowStatus::Arrived => {
-                    release.0 = None;
+                    release.disarm();
                     return Ok(follower);
                 }
                 FollowStatus::Failed(_) => return Ok(follower),
@@ -174,7 +243,8 @@ impl Bot {
     /// block closest to it and waits there until the entity moves.
     ///
     /// Runs until the entity is gone ([`Error::NoSuchEntity`]) or the task is cancelled (e.g.
-    /// with [`Bot::timeout`] or [`crate::JoinHandle::abort`]). Needs
+    /// with [`Bot::timeout`] or [`crate::JoinHandle::abort`]); a respawn while it is paused for
+    /// another owner fails it with [`Error::Teleported`], like [`Bot::goto`]. Needs
     /// [`ghast_client::Interests::ENTITIES`]. Dropping the future releases the keys.
     ///
     /// ```no_run
@@ -197,7 +267,8 @@ impl Bot {
         range: f64,
     ) -> Result<(), Error> {
         let mark = self.mark();
-        let _release = Release(Some(self.clone()));
+        let h = self.hold(walk_controls(&follower)).await?;
+        let _release = release_walk(&h);
         let mut chase = Chase {
             follower,
             target: None,
@@ -205,9 +276,25 @@ impl Bot {
         };
         let retarget = (range.ceil() as i32).max(2);
         loop {
-            chase = self
-                .with(move |ctx| -> Result<Chase, Error> {
+            let asked = h.asked();
+            let paused;
+            (chase, paused) = h
+                .with_usable(move |ctx, usable| -> Result<(Chase, bool), Error> {
                     let mut c = chase;
+                    // another owner asked (or took the controls): pause at a safe moment
+                    if !usable {
+                        c.follower.pause_released();
+                        return Ok((c, true));
+                    }
+                    if asked {
+                        c.follower.set_braking(true);
+                        if c.follower.can_pause(ctx) {
+                            c.follower.pause(ctx);
+                            return Ok((c, true));
+                        }
+                    } else if c.follower.braking() {
+                        c.follower.set_braking(false);
+                    }
                     let e = crate::find::entity_info(ctx, id).ok_or(Error::NoSuchEntity(id))?;
                     let goal_block = feet_block(e.pos);
                     let me = ctx.pose().pos;
@@ -228,7 +315,7 @@ impl Bot {
                         );
                         ctx.set_aim(yaw, pitch);
                         c.target = None;
-                        return Ok(c);
+                        return Ok((c, false));
                     }
                     let stale = c
                         .target
@@ -257,9 +344,15 @@ impl Bot {
                             _ => {}
                         }
                     }
-                    Ok(c)
+                    Ok((c, false))
                 })
                 .await??;
+            if paused {
+                // hand over, wait to get the controls back, plan from where the bot stands
+                // (a death, a teleport or a respawn meanwhile fails the chase, as in goto)
+                self.resume_walk(&h, &mut chase.follower, mark).await?;
+                continue;
+            }
             self.next_tick().await;
             self.check(mark)?;
         }

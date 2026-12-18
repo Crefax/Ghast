@@ -143,4 +143,11 @@ pub enum Error {
     /// The cursor holds a stack: put it down first.
     #[error("the cursor holds a stack")]
     CursorHeld,
+    /// Another owner (a plugin or the main task) took the controls of the lease: nothing was
+    /// done. Call `Lease::checkpoint`, which waits to get them back, and plan again.
+    #[error("another owner took the controls")]
+    ControlLost,
+    /// The plugins could not be set up (one installed twice, a missing dependency).
+    #[error("plugin setup: {0}")]
+    Plugin(String),
 }

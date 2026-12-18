@@ -4,6 +4,8 @@
 use ghast_client::hands::{self, BlockHit};
 use ghast_client::{BlockPos, Face, TickContext, Vec3};
 
+use crate::control::{Control, Hold, retry};
+use crate::executor::Mark;
 use crate::{Bot, Error};
 
 /// Ticks a turn may take before [`Error::Timeout`] (a 180° turn takes about 13).
@@ -158,9 +160,47 @@ pub(crate) fn aim_points(
     out
 }
 
-/// One tick of a turn toward (`yaw`, `pitch`): sets the aim and says whether the look has
-/// arrived (the rotation will not move any more and the server has this look).
-pub(crate) fn step_toward(ctx: &mut TickContext<'_>, yaw: f32, pitch: f32) -> bool {
+/// One tick of a turn toward (`yaw`, `pitch`) (degrees, e.g. from [`yaw_pitch`]): sets the
+/// aim and says whether the look has arrived, i.e. the client's rotation will not move any
+/// further and the server already has this look (the sent pose). Call it once per tick, inside
+/// [`Bot::with`] or a lease's `with` (feature `plugins`), until it gives `true`; the client
+/// turns in whole mouse counts, at most 14° yaw / 10.5° pitch per tick, so a turn takes a few
+/// ticks. This is the step [`Bot::look`] and [`Bot::look_at`] repeat, for a plugin that turns
+/// inside its own lease.
+///
+/// Inside one owner nothing is arbitrated: another task of the same owner that aims in the
+/// same tick overrides it.
+///
+/// ```no_run
+/// # #[cfg(feature = "plugins")]
+/// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+/// use ghast_client::Vec3;
+/// use ghast_ext::{Control, Resume, turn_toward, yaw_pitch};
+///
+/// let target = Vec3::new(10.5, 65.0, -3.5);
+/// let lease = bot.acquire(Control::LOOK).await?;
+/// loop {
+///     // a safe moment: an owner of a higher priority may take the look here
+///     if lease.checkpoint(true).await? == Resume::Regained {
+///         continue; // turned by someone else meanwhile: the next step re-aims
+///     }
+///     let arrived = lease
+///         .with(move |ctx| {
+///             let (yaw, pitch) = yaw_pitch(ctx.eyes(ctx.pose()), target);
+///             turn_toward(ctx, yaw, pitch)
+///         })
+///         .await;
+///     match arrived {
+///         Ok(true) => break,
+///         // taken between the checkpoint and the step: the next checkpoint waits
+///         Ok(false) | Err(ghast_ext::Error::ControlLost) => {}
+///         Err(e) => return Err(e),
+///     }
+///     bot.next_tick().await;
+/// }
+/// # Ok(()) }
+/// ```
+pub fn turn_toward(ctx: &mut TickContext<'_>, yaw: f32, pitch: f32) -> bool {
     ctx.set_aim(yaw, pitch);
     let p = *ctx.pose();
     let s = *ctx.sent();
@@ -180,11 +220,17 @@ impl Bot {
     /// ```
     pub async fn look_at(&self, point: Vec3) -> Result<(), Error> {
         let mark = self.mark();
+        let h = self.hold(Control::LOOK).await?;
+        retry!(h, self.look_at_in(&h, point, mark).await)
+    }
+
+    /// [`Bot::look_at`] inside a helper's hold (any moment of a turn is safe).
+    pub(crate) async fn look_at_in(&self, h: &Hold, point: Vec3, mark: Mark) -> Result<(), Error> {
         for _ in 0..LOOK_TICKS {
-            let done = self
+            let done = h
                 .with(move |ctx| {
                     let (yaw, pitch) = yaw_pitch(ctx.eyes(ctx.pose()), point);
-                    step_toward(ctx, yaw, pitch)
+                    turn_toward(ctx, yaw, pitch)
                 })
                 .await?;
             if done {
@@ -192,6 +238,7 @@ impl Bot {
             }
             self.next_tick().await;
             self.check(mark)?;
+            h.point(true).await?;
         }
         Err(Error::Timeout)
     }
@@ -206,12 +253,18 @@ impl Bot {
     /// ```
     pub async fn look(&self, yaw: f32, pitch: f32) -> Result<(), Error> {
         let mark = self.mark();
+        let h = self.hold(Control::LOOK).await?;
+        retry!(h, self.look_in(&h, yaw, pitch, mark).await)
+    }
+
+    async fn look_in(&self, h: &Hold, yaw: f32, pitch: f32, mark: Mark) -> Result<(), Error> {
         for _ in 0..LOOK_TICKS {
-            if self.with(move |ctx| step_toward(ctx, yaw, pitch)).await? {
+            if h.with(move |ctx| turn_toward(ctx, yaw, pitch)).await? {
                 return Ok(());
             }
             self.next_tick().await;
             self.check(mark)?;
+            h.point(true).await?;
         }
         Err(Error::Timeout)
     }
@@ -233,6 +286,18 @@ impl Bot {
         face: Option<Face>,
     ) -> Result<BlockHit, Error> {
         let mark = self.mark();
+        let h = self.hold(Control::LOOK).await?;
+        retry!(h, self.look_at_block_in(&h, pos, face, mark).await)
+    }
+
+    /// [`Bot::look_at_block`] inside a helper's hold (any moment of a turn is safe).
+    pub(crate) async fn look_at_block_in(
+        &self,
+        h: &Hold,
+        pos: BlockPos,
+        face: Option<Face>,
+        mark: Mark,
+    ) -> Result<BlockHit, Error> {
         let points = self
             .with(move |ctx| {
                 if ctx.world().raw_block(pos.x, pos.y, pos.z).is_none() {
@@ -245,9 +310,9 @@ impl Bot {
         // miss a thin face's centre.
         for (_, _, yaw, pitch) in points {
             for _ in 0..LOOK_TICKS {
-                let r = self
+                let r = h
                     .with(move |ctx| {
-                        let arrived = step_toward(ctx, yaw, pitch);
+                        let arrived = turn_toward(ctx, yaw, pitch);
                         let on = ctx
                             .target()
                             .filter(|t| t.pos == pos && face.is_none_or(|f| f == t.face));
@@ -261,6 +326,7 @@ impl Bot {
                 }
                 self.next_tick().await;
                 self.check(mark)?;
+                h.point(true).await?;
             }
         }
         Err(Error::OutOfReach(pos))

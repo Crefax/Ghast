@@ -1,0 +1,25 @@
+teleport_confirm tick_end
+player_loaded position tick_end
+window_click flying tick_end
+close_window held_item_slot tick_end
+held_item_slot look tick_end
+look tick_end
+look tick_end
+look tick_end
+look tick_end
+look tick_end
+look tick_end
+look tick_end
+look tick_end
+chat_command tick_end
+use_item tick_end
+position tick_end
+position tick_end
+held_item_slot tick_end
+digs []
+places []
+uses 1
+clicks [(0, 20, 1, 2)]
+held [1, 0, 3]
+chats ["/hungry"]
+pos [8.500000, 64.000000, 8.500000] look (0.0000, -89.5500)

@@ -6,6 +6,7 @@
 //! result. So every action is still written inside the tick, before the tick's movement
 //! packet, in call order, and the crate needs no `unsafe`.
 
+use std::any::{Any, TypeId};
 use std::collections::{HashSet, VecDeque};
 use std::future::Future;
 use std::panic::{AssertUnwindSafe, catch_unwind};
@@ -13,14 +14,23 @@ use std::pin::Pin;
 use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 
-use ghast_client::{Behavior, GameMode, GameVersion, Health, Interests, Pose, TickContext, Vec3};
+use ghast_client::{
+    Behavior, GameMode, GameVersion, Health, Interests, Pose, TickContext, TickView, Vec3,
+};
 
 use crate::Error;
+use crate::control::{
+    Arbiter, Control, DEFAULT_LIMIT, Deferred, LeaseId, MAIN, OwnerId, Priority, queue_reset,
+    reset_keys,
+};
 use crate::events::{Event, SubState};
+use crate::plugin::{Plugins, TypedSub};
 
 /// A closure run with the tick's context.
 pub(crate) type Request = Box<dyn FnOnce(&mut TickContext<'_>) + Send>;
 type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
+/// A task waiting to be polled the first time: id, owner, future, panic hook.
+type Spawned = (u64, OwnerId, BoxFuture<()>, PanicHook);
 type Factory = Box<dyn FnMut(Bot) -> BoxFuture<Result<(), Error>> + Send>;
 
 /// The raw packet ids of [`Ext::raw_packet_ids`] per version.
@@ -48,6 +58,9 @@ pub(crate) struct Snapshot {
     pub(crate) game_mode: GameMode,
     pub(crate) held_slot: u8,
     pub(crate) open_window: Option<i32>,
+    /// A GUI is open (a container or the inventory screen).
+    #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
+    pub(crate) gui_open: bool,
     pub(crate) entity_id: i32,
     pub(crate) dimension: String,
     pub(crate) held_cooldown: Option<ghast_client::cooldown::ItemCooldown>,
@@ -69,6 +82,7 @@ impl Snapshot {
             game_mode: GameMode::Survival,
             held_slot: 0,
             open_window: None,
+            gui_open: false,
             entity_id: 0,
             dimension: String::new(),
             held_cooldown: None,
@@ -89,6 +103,7 @@ impl Snapshot {
         self.game_mode = ctx.game_mode();
         self.held_slot = ctx.held_slot();
         self.open_window = ctx.open_window();
+        self.gui_open = ctx.inventory().gui_open();
         self.entity_id = ctx.entity_id();
         // `None` at once while no item cools down
         self.held_cooldown = ctx.held_cooldown();
@@ -109,13 +124,15 @@ pub(crate) struct Shared {
     pub(crate) snap: Snapshot,
     pub(crate) requests: VecDeque<Request>,
     pub(crate) tick_wakers: Vec<Waker>,
-    pub(crate) spawned: Vec<(u64, BoxFuture<()>, PanicHook)>,
+    pub(crate) spawned: Vec<Spawned>,
     pub(crate) aborted: Vec<u64>,
     pub(crate) next_task: u64,
     pub(crate) subs: Vec<Weak<Mutex<SubState>>>,
     /// Teleports and deaths so far (helpers fail when these change under them).
     pub(crate) teleports: u64,
     pub(crate) deaths: u64,
+    /// Respawns so far (with or without a death: a dimension change too).
+    pub(crate) respawns: u64,
     /// Interests the helpers asked for on top of the configured ones.
     pub(crate) extra_interests: Interests,
     /// Entity ids seen last tick (only while someone listens to events).
@@ -123,6 +140,33 @@ pub(crate) struct Shared {
     pub(crate) interrupt_on_teleport: bool,
     /// `activate_item` / `deactivate_item`.
     right: RightButton,
+    /// This state itself (for requests queued from inside it).
+    pub(crate) me: Weak<Mutex<Shared>>,
+    /// The control leases between owners.
+    pub(crate) arb: Arbiter,
+    /// Futures waiting for a lease.
+    lease_wakers: Vec<(LeaseId, Waker)>,
+    /// Fire-and-forget values remembered while another owner held their control.
+    pub(crate) deferred: Vec<Deferred>,
+    /// Each owner's latest fire-and-forget values applied (with plugins only): given back
+    /// once another owner held their control.
+    pub(crate) standing: Vec<Deferred>,
+    /// The open container window ([`Bot::open_container`]) and the lease on WINDOW its owner
+    /// keeps until it is closed.
+    pub(crate) window_lease: Option<(i32, crate::control::Lease)>,
+    /// Installed plugins by type ([`Bot::get`]).
+    #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
+    pub(crate) registry: Vec<(TypeId, Arc<dyn Any + Send + Sync>)>,
+    /// Typed event subscriptions ([`Bot::subscribe`]).
+    pub(crate) typed: Vec<(TypeId, Weak<dyn TypedSub>)>,
+    /// Owner names for logs (index = owner id; 0 is the main task).
+    pub(crate) owner_names: Vec<String>,
+    /// Change watches ([`Bot::watch`]).
+    #[cfg(feature = "plugins")]
+    pub(crate) watches: crate::notify::Watches,
+    /// Owners already warned about raw writes to controls another owner held.
+    #[cfg(debug_assertions)]
+    raw_warned: Vec<OwnerId>,
 }
 
 /// The ids of the tracked entities other than our own (`None`: entity tracking is off).
@@ -183,7 +227,12 @@ impl Shared {
         }
     }
 
-    fn new() -> Self {
+    /// Drops the queued right-button changes (a hand-over of the hands).
+    pub(crate) fn clear_right(&mut self) {
+        self.right.queue.clear();
+    }
+
+    fn new(me: Weak<Mutex<Shared>>) -> Self {
         Shared {
             session: 0,
             closed: Some("not started".into()),
@@ -197,11 +246,178 @@ impl Shared {
             subs: Vec::new(),
             teleports: 0,
             deaths: 0,
+            respawns: 0,
             extra_interests: Interests::NONE,
             entity_ids: None,
             interrupt_on_teleport: true,
             right: RightButton::default(),
+            me,
+            arb: Arbiter::new(DEFAULT_LIMIT),
+            lease_wakers: Vec::new(),
+            deferred: Vec::new(),
+            standing: Vec::new(),
+            window_lease: None,
+            registry: Vec::new(),
+            typed: Vec::new(),
+            owner_names: vec!["main".to_owned()],
+            #[cfg(feature = "plugins")]
+            watches: crate::notify::Watches::default(),
+            #[cfg(debug_assertions)]
+            raw_warned: Vec::new(),
         }
+    }
+
+    // ---- leases ----
+
+    /// The teleport / death counters now.
+    pub(crate) fn mark(&self) -> Mark {
+        Mark {
+            teleports: self.teleports,
+            deaths: self.deaths,
+        }
+    }
+
+    /// [`Bot::check`] on the locked state.
+    pub(crate) fn check(&self, m: Mark) -> Result<(), Error> {
+        if self.closed.is_some() {
+            return Err(Error::Disconnected);
+        }
+        if self.deaths != m.deaths || self.snap.dead {
+            return Err(Error::Died);
+        }
+        if self.interrupt_on_teleport && self.teleports != m.teleports {
+            return Err(Error::Teleported);
+        }
+        Ok(())
+    }
+
+    /// Registers `waker` for lease `id` (several futures of one lease, e.g. two checkpoints
+    /// of two tasks, each keep their own).
+    pub(crate) fn set_waker(&mut self, id: LeaseId, waker: &Waker) {
+        if !self
+            .lease_wakers
+            .iter()
+            .any(|(i, w)| *i == id && w.will_wake(waker))
+        {
+            self.lease_wakers.push((id, waker.clone()));
+        }
+    }
+
+    /// Forgets `waker` of lease `id` (its future is done).
+    pub(crate) fn forget_waker(&mut self, id: LeaseId, waker: &Waker) {
+        self.lease_wakers
+            .retain(|(i, w)| !(*i == id && w.will_wake(waker)));
+    }
+
+    /// Forgets every waker of lease `id` (the lease or its request is gone).
+    pub(crate) fn forget_wakers(&mut self, id: LeaseId) {
+        self.lease_wakers.retain(|(i, _)| *i != id);
+    }
+
+    /// Wakes every lease waiter (they check the session, deaths and teleports).
+    fn wake_leases(&mut self) {
+        for (_, w) in self.lease_wakers.drain(..) {
+            w.wake();
+        }
+    }
+
+    /// After an arbiter change outside the tick's requests: wakes the granted waiters and
+    /// queues the release of the keys of controls that moved.
+    pub(crate) fn arb_changed(&mut self) {
+        let c = self.arb.take_changes();
+        self.wake_granted(&c.granted);
+        if !c.reset.is_empty() {
+            self.hand_over(&c.from);
+            let me = self.me.clone();
+            queue_reset(self, me, c.reset);
+        }
+        self.arb.recycle(c);
+    }
+
+    /// [`Shared::arb_changed`] with the tick's context at hand (keys released at once).
+    fn arb_changed_now(&mut self, ctx: &mut TickContext<'_>) {
+        let c = self.arb.take_changes();
+        self.wake_granted(&c.granted);
+        if !c.reset.is_empty() {
+            self.hand_over(&c.from);
+            reset_keys(ctx, self, c.reset);
+        }
+        self.arb.recycle(c);
+    }
+
+    /// Whether plugins are installed (more than one owner can drive the bot).
+    pub(crate) fn multi(&self) -> bool {
+        self.owner_names.len() > 1
+    }
+
+    fn wake_granted(&mut self, granted: &[LeaseId]) {
+        if granted.is_empty() {
+            return;
+        }
+        self.lease_wakers.retain(|(id, w)| {
+            if granted.contains(id) {
+                w.wake_by_ref();
+                false
+            } else {
+                true
+            }
+        });
+    }
+
+    /// Applies the remembered values whose controls are free now (those of an owner that
+    /// holds the control itself are dropped: its own later actions supersede them). Whether
+    /// one was applied.
+    fn run_deferred(&mut self, ctx: &mut TickContext<'_>) -> bool {
+        let mut ran = false;
+        let mut i = 0;
+        while i < self.deferred.len() {
+            let d = self.deferred[i];
+            match self.arb.holder(d.keys.control()) {
+                None => {
+                    self.deferred.remove(i);
+                    self.apply_keys(ctx, d.owner, d.keys);
+                    ran = true;
+                }
+                Some(o) if o == d.owner => {
+                    self.deferred.remove(i);
+                }
+                Some(_) => i += 1,
+            }
+        }
+        ran
+    }
+
+    /// A raw closure of `owner` changed `wrote`: with plugins it is their last writer now;
+    /// debug builds warn once per owner when another owner held one of them.
+    fn raw_wrote(&mut self, owner: OwnerId, wrote: Control) {
+        if self.multi() {
+            self.wrote(owner, wrote);
+        }
+        #[cfg(debug_assertions)]
+        {
+            let others = wrote & self.arb.held_by_others(owner);
+            if !others.is_empty() {
+                self.warn_raw(owner, others);
+            }
+        }
+    }
+
+    /// Debug builds: warns once per owner that a raw closure wrote to a control another
+    /// owner held.
+    #[cfg(debug_assertions)]
+    fn warn_raw(&mut self, owner: OwnerId, wrote: Control) {
+        if self.raw_warned.contains(&owner) {
+            return;
+        }
+        self.raw_warned.push(owner);
+        let name = self
+            .owner_names
+            .get(owner as usize)
+            .map_or("?", String::as_str);
+        log::warn!(
+            "{name}: a raw bot.with / bot.act wrote {wrote:?} while another owner held it \
+             (take a lease with bot.acquire first; warned once)"
+        );
     }
 
     fn wake_ticks(&mut self) {
@@ -345,10 +561,16 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 ///
 /// Handles work best in tasks the [`Ext`] executor polls ([`Ext::new`], [`Bot::spawn`]):
 /// those resume within the same tick. A handle moved into a task of another executor (e.g.
-/// a tokio task reading stdin) works too, one tick later.
+/// a tokio task reading stdin) works too, one tick later. That executor's wakers may be
+/// called while the bot's state is locked: a waker must only schedule its task (as tokio's
+/// and the usual executors' do), never poll it or call the bot itself.
 #[derive(Clone)]
 pub struct Bot {
     pub(crate) shared: Arc<Mutex<Shared>>,
+    /// Whose handle this is: the main task or one plugin (leases arbitrate between owners).
+    pub(crate) owner: OwnerId,
+    /// The priority of this handle's leases.
+    pub(crate) priority: Priority,
 }
 
 impl std::fmt::Debug for Bot {
@@ -358,6 +580,7 @@ impl std::fmt::Debug for Bot {
             .field("session", &s.session)
             .field("tick", &s.tick)
             .field("pos", &s.snap.pose.pos)
+            .field("owner", &self.owner)
             .finish_non_exhaustive()
     }
 }
@@ -365,7 +588,19 @@ impl std::fmt::Debug for Bot {
 impl Bot {
     fn new() -> Self {
         Bot {
-            shared: Arc::new(Mutex::new(Shared::new())),
+            shared: Arc::new_cyclic(|me| Mutex::new(Shared::new(me.clone()))),
+            owner: MAIN,
+            priority: Priority::NORMAL,
+        }
+    }
+
+    /// The same bot as another owner's handle (a plugin's).
+    #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
+    pub(crate) fn as_owner(&self, owner: OwnerId, priority: Priority) -> Bot {
+        Bot {
+            shared: self.shared.clone(),
+            owner,
+            priority,
         }
     }
 
@@ -662,14 +897,28 @@ impl Bot {
         R: Send + 'static,
         F: FnOnce(&mut TickContext<'_>) -> R + Send + 'static,
     {
+        self.with_in(None, f)
+    }
+
+    /// [`Bot::with`] for `session` (`None`: the current one): in another session it fails
+    /// with [`Error::Disconnected`] without running.
+    pub(crate) fn with_in<R, F>(&self, session: Option<u64>, f: F) -> With<R>
+    where
+        R: Send + 'static,
+        F: FnOnce(&mut TickContext<'_>) -> R + Send + 'static,
+    {
         let slot = Arc::new(Mutex::new(WithSlot {
             result: None,
             waker: None,
             dropped: false,
         }));
         let mut guard = DropWake(Some(slot.clone()));
+        let (session, watch) = {
+            let s = self.lock();
+            (session.unwrap_or(s.session), self.raw_watch(&s))
+        };
         let req: Request = Box::new(move |ctx| {
-            let r = catch_unwind(AssertUnwindSafe(|| f(ctx)));
+            let r = catch_unwind(AssertUnwindSafe(|| watch.run(ctx, f)));
             // Ran: the guard gives up its slot handle (it must still be released, or every
             // request leaks its slot with the result's space).
             if let Some(slot) = guard.0.take() {
@@ -682,7 +931,7 @@ impl Bot {
         });
         With {
             bot: self.clone(),
-            session: self.lock().session,
+            session,
             req: Some(req),
             slot,
         }
@@ -700,9 +949,28 @@ impl Bot {
     where
         F: FnOnce(&mut TickContext<'_>) + Send + 'static,
     {
+        self.act_in(None, f);
+    }
+
+    /// [`Bot::act`] for `session` (`None`: the current one): dropped in another session.
+    pub(crate) fn act_in<F>(&self, session: Option<u64>, f: F)
+    where
+        F: FnOnce(&mut TickContext<'_>) + Send + 'static,
+    {
         let mut s = self.lock();
-        if s.closed.is_none() {
-            s.requests.push_back(Box::new(f));
+        if s.closed.is_none() && session.is_none_or(|n| n == s.session) {
+            let watch = self.raw_watch(&s);
+            s.requests.push_back(Box::new(move |ctx| watch.run(ctx, f)));
+        }
+    }
+
+    /// The watch of a raw closure: with plugins (and in debug builds) it notes which
+    /// controls the closure wrote; without plugins in release builds it is a plain call.
+    pub(crate) fn raw_watch(&self, s: &Shared) -> RawWatch {
+        let on = s.multi() || cfg!(debug_assertions);
+        RawWatch {
+            shared: on.then(|| Arc::downgrade(&self.shared)),
+            owner: self.owner,
         }
     }
 
@@ -837,7 +1105,7 @@ impl Bot {
             drop(s);
             lock(&slot).result = Some(Err(Error::Disconnected));
         } else {
-            s.spawned.push((id, Box::pin(wrapped), hook));
+            s.spawned.push((id, self.owner, Box::pin(wrapped), hook));
         }
         JoinHandle {
             bot: self.clone(),
@@ -860,30 +1128,22 @@ impl Bot {
         s.extra_interests |= interests;
     }
 
+    /// Respawns so far in this session (a walk paused meanwhile fails like its follower).
+    #[cfg_attr(not(feature = "pathfinder"), allow(dead_code))]
+    pub(crate) fn respawns(&self) -> u64 {
+        self.lock().respawns
+    }
+
     /// The point where helpers that must not survive a teleport or a death started.
     pub(crate) fn mark(&self) -> Mark {
-        let s = self.lock();
-        Mark {
-            teleports: s.teleports,
-            deaths: s.deaths,
-        }
+        self.lock().mark()
     }
 
     /// Fails when the player was teleported (if [`Ext::interrupt_on_teleport`]) or died
     /// since `m`, or is dead now (a death before `m`, e.g. a login while dead: nothing a
     /// helper does works then, and it would wait forever).
     pub(crate) fn check(&self, m: Mark) -> Result<(), Error> {
-        let s = self.lock();
-        if s.closed.is_some() {
-            return Err(Error::Disconnected);
-        }
-        if s.deaths != m.deaths || s.snap.dead {
-            return Err(Error::Died);
-        }
-        if s.interrupt_on_teleport && s.teleports != m.teleports {
-            return Err(Error::Teleported);
-        }
-        Ok(())
+        self.lock().check(m)
     }
 
     /// Like [`Bot::check`] without the teleport check (a helper whose own action makes the
@@ -905,6 +1165,72 @@ impl Bot {
 pub(crate) struct Mark {
     teleports: u64,
     deaths: u64,
+}
+
+/// With plugins, a raw closure ([`Bot::with`], [`Bot::act`]; a lease's closures run through
+/// them too) is watched: the aim, the keys, the buttons and the held slot are compared
+/// around it, the owner becomes the last writer of what changed (a grant to another owner
+/// releases those keys first), and debug builds warn once per owner when it wrote to a
+/// control another owner held. Without plugins in release builds it is a plain call.
+pub(crate) struct RawWatch {
+    shared: Option<Weak<Mutex<Shared>>>,
+    owner: OwnerId,
+}
+
+impl RawWatch {
+    #[inline]
+    pub(crate) fn run<R>(
+        &self,
+        ctx: &mut TickContext<'_>,
+        f: impl FnOnce(&mut TickContext<'_>) -> R,
+    ) -> R {
+        let Some(shared) = &self.shared else {
+            return f(ctx);
+        };
+        let before = Keys::read(ctx);
+        let r = f(ctx);
+        let wrote = before.changed(&Keys::read(ctx));
+        if !wrote.is_empty()
+            && let Some(sh) = shared.upgrade()
+        {
+            lock(&sh).raw_wrote(self.owner, wrote);
+        }
+        r
+    }
+}
+
+/// What a raw closure may change of the controls.
+#[derive(PartialEq)]
+struct Keys {
+    aim: (f32, f32),
+    controls: ghast_client::Controls,
+    buttons: ghast_client::Buttons,
+    slot: u8,
+}
+
+impl Keys {
+    fn read(ctx: &TickContext<'_>) -> Keys {
+        Keys {
+            aim: ctx.aim(),
+            controls: ctx.controls(),
+            buttons: ctx.buttons(),
+            slot: ctx.held_slot(),
+        }
+    }
+
+    fn changed(&self, after: &Keys) -> Control {
+        let mut c = Control::NONE;
+        if self.aim != after.aim {
+            c |= Control::LOOK;
+        }
+        if self.controls != after.controls {
+            c |= Control::MOVE;
+        }
+        if self.buttons != after.buttons || self.slot != after.slot {
+            c |= Control::HANDS;
+        }
+        c
+    }
 }
 
 struct WithSlot<R> {
@@ -1112,6 +1438,12 @@ impl<T> JoinHandle<T> {
     pub fn is_finished(&self) -> bool {
         lock(&self.slot).result.is_some()
     }
+
+    /// The result, once finished (taken).
+    #[cfg_attr(not(feature = "plugins"), allow(dead_code))]
+    pub(crate) fn take_result(self) -> Option<Result<T, Error>> {
+        lock(&self.slot).result.take()
+    }
 }
 
 impl<T> Future for JoinHandle<T> {
@@ -1147,6 +1479,7 @@ impl Wake for TaskWaker {
 
 struct Task {
     id: u64,
+    owner: OwnerId,
     fut: BoxFuture<()>,
     waker: Waker,
     on_panic: Option<PanicHook>,
@@ -1207,6 +1540,10 @@ pub struct Ext {
     started: bool,
     /// Behaviour ticks the player has been dead (for the warning without auto-respawn).
     dead_ticks: u32,
+    /// Installed plugins (empty: no cost).
+    plugins: Plugins,
+    /// [`Ext::yield_limit`].
+    yield_limit: u64,
 }
 
 /// Behaviour ticks of death (5 s) before the warning that nobody respawns.
@@ -1252,7 +1589,61 @@ impl Ext {
             finished: false,
             started: false,
             dead_ticks: 0,
+            plugins: Plugins::default(),
+            yield_limit: DEFAULT_LIMIT,
         }
+    }
+
+    /// Installs a plugin (any order; one of each type). Its task starts every session before
+    /// the main task, with a [`Bot`] handle of its own (its leases are arbitrated against the
+    /// main task's); [`Bot::get`] finds it. A plugin installed twice or a missing dependency
+    /// ([`crate::Plugin::check`]) ends the session at its first tick with [`Error::Plugin`],
+    /// before the main task runs ([`Ext::check_plugins`] tells before connecting).
+    ///
+    /// ```no_run
+    /// # struct AutoEat; impl ghast_ext::Plugin for AutoEat { fn name(&self) -> &str { "e" } }
+    /// let ext = ghast_ext::Ext::new(|bot| async move {
+    ///     bot.wait_ticks(100).await;
+    ///     Ok(())
+    /// })
+    /// .plugin(AutoEat);
+    /// ```
+    #[cfg(feature = "plugins")]
+    #[must_use]
+    pub fn plugin<P: crate::Plugin>(mut self, plugin: P) -> Self {
+        self.plugins.add(plugin, &self.bot);
+        self
+    }
+
+    /// Checks the installed plugins (duplicates, [`crate::Plugin::check`]) without
+    /// connecting: the error a session would end with.
+    ///
+    /// ```no_run
+    /// # let ext = ghast_ext::Ext::new(|_bot| async { Ok(()) });
+    /// if let Err(e) = ext.check_plugins() {
+    ///     eprintln!("{e}");
+    /// }
+    /// ```
+    #[cfg(feature = "plugins")]
+    pub fn check_plugins(&self) -> Result<(), Error> {
+        self.plugins.check()
+    }
+
+    /// Ticks a lease holder asked to yield by an [`crate::Priority::URGENT`] waiter (or by
+    /// the deadlock rule: it waits for more controls while it holds some another owner waits
+    /// for) keeps its controls before they are taken by force (default 40, two seconds): the
+    /// holder should reach a safe checkpoint ([`crate::Lease::checkpoint`]) sooner. Asks of
+    /// lower priorities never force.
+    ///
+    /// ```no_run
+    /// # let ext = ghast_ext::Ext::new(|_bot| async { Ok(()) });
+    /// let ext = ext.yield_limit(20);
+    /// ```
+    #[cfg(feature = "plugins")]
+    #[must_use]
+    pub fn yield_limit(mut self, ticks: u64) -> Self {
+        self.yield_limit = ticks;
+        self
     }
 
     /// Name for logs (default `"ext"`).
@@ -1377,12 +1768,13 @@ impl Ext {
         self.result.as_ref()
     }
 
-    fn begin_session(&mut self, ctx: &TickContext<'_>) {
+    fn begin_session(&mut self, ctx: &mut TickContext<'_>) {
         self.tasks.clear();
         lock(&self.ready).clear();
         self.result = None;
         self.finished = false;
         self.dead_ticks = 0;
+        let old_window;
         {
             let mut s = self.bot.lock();
             s.session += 1;
@@ -1393,9 +1785,32 @@ impl Ext {
             s.aborted.clear();
             s.teleports = 0;
             s.deaths = 0;
+            s.respawns = 0;
             s.interrupt_on_teleport = self.interrupt_on_teleport;
             s.right = RightButton::default();
             s.snap.refresh(ctx);
+            s.arb = Arbiter::new(self.yield_limit);
+            s.lease_wakers.clear();
+            s.deferred.clear();
+            s.standing.clear();
+            // subscriptions made between two sessions belong to none
+            s.typed.clear();
+            #[cfg(feature = "plugins")]
+            s.watches.close();
+            #[cfg(debug_assertions)]
+            s.raw_warned.clear();
+            // dropped below, outside the lock (its drop locks)
+            old_window = s.window_lease.take();
+        }
+        drop(old_window);
+        if !self.plugins.is_empty() {
+            if let Err(e) = self.plugins.check() {
+                log::error!("[{}] {e}", self.name);
+                ctx.disconnect(format!("failed: {e}"));
+                self.result = Some(Err(e));
+                return;
+            }
+            self.plugins.start(&self.bot);
         }
         let fut = (self.factory)(self.bot.clone());
         self.main = Some(self.bot.spawn(fut));
@@ -1406,13 +1821,70 @@ impl Ext {
         s.closed = Some(reason.to_owned());
         let reqs: Vec<Request> = s.requests.drain(..).collect();
         let spawned = std::mem::take(&mut s.spawned);
+        let deferred = std::mem::take(&mut s.deferred);
+        s.standing.clear();
+        let window = s.window_lease.take();
+        s.arb.clear();
         s.wake_ticks();
         s.wake_subs();
+        s.wake_leases();
+        // woken below, outside the lock: a subscription's poll locks its queue first
+        let typed = crate::plugin::take_typed(&mut s.typed);
+        #[cfg(feature = "plugins")]
+        s.watches.close();
         drop(s);
+        crate::plugin::wake_all(typed);
         // Dropped outside the lock: their guards wake the waiters.
         drop(reqs);
         drop(spawned);
+        drop(deferred);
+        drop(window);
         self.tasks.clear();
+    }
+
+    /// A plugin's task failed: its other tasks go, its leases are released (keys too).
+    fn drop_owner(&mut self, owner: OwnerId, ctx: &mut TickContext<'_>) {
+        // dropped outside the lock (their guards lock it)
+        let mine: Vec<Task> = {
+            let mut keep = Vec::with_capacity(self.tasks.len());
+            let mut mine = Vec::new();
+            for t in self.tasks.drain(..) {
+                if t.owner == owner {
+                    mine.push(t);
+                } else {
+                    keep.push(t);
+                }
+            }
+            self.tasks = keep;
+            mine
+        };
+        let spawned: Vec<Spawned> = {
+            let mut s = self.bot.lock();
+            let (mine, keep): (Vec<Spawned>, Vec<Spawned>) = std::mem::take(&mut s.spawned)
+                .into_iter()
+                .partition(|t| t.1 == owner);
+            s.spawned = keep;
+            mine
+        };
+        drop(mine);
+        drop(spawned);
+        let window = {
+            let mut s = self.bot.lock();
+            if s.window_lease
+                .as_ref()
+                .is_some_and(|(_, l)| l.owner() == owner)
+            {
+                s.window_lease.take()
+            } else {
+                None
+            }
+        };
+        drop(window);
+        let mut s = self.bot.lock();
+        let now = s.tick;
+        s.arb.remove_owner(owner, now);
+        s.forget_keys(owner);
+        s.arb_changed_now(ctx);
     }
 
     /// Polls ready tasks and runs their requests until nothing moves in this tick.
@@ -1429,13 +1901,14 @@ impl Ext {
             if !aborted.is_empty() {
                 self.tasks.retain(|t| !aborted.contains(&t.id));
             }
-            for (id, fut, on_panic) in spawned {
+            for (id, owner, fut, on_panic) in spawned {
                 let waker = Waker::from(Arc::new(TaskWaker {
                     id,
                     ready: self.ready.clone(),
                 }));
                 self.tasks.push(Task {
                     id,
+                    owner,
                     fut,
                     waker,
                     on_panic: Some(on_panic),
@@ -1474,13 +1947,17 @@ impl Ext {
                 ran = true;
                 r(ctx);
             }
-            if ran {
-                self.bot.lock().snap.refresh(ctx);
+            let mut s = self.bot.lock();
+            // remembered fire-and-forget calls whose controls are free again
+            if !s.deferred.is_empty() && s.run_deferred(ctx) {
+                ran = true;
             }
-            let idle = lock(&self.ready).is_empty() && {
-                let s = self.bot.lock();
-                s.spawned.is_empty() && s.aborted.is_empty() && s.requests.is_empty()
-            };
+            if ran {
+                s.snap.refresh(ctx);
+            }
+            let idle = s.spawned.is_empty() && s.aborted.is_empty() && s.requests.is_empty();
+            drop(s);
+            let idle = idle && lock(&self.ready).is_empty();
             if idle {
                 return;
             }
@@ -1512,13 +1989,23 @@ impl Behavior for Ext {
     }
 
     fn interests(&self) -> Interests {
-        self.interests | self.bot.lock().extra_interests
+        let i = self.interests | self.bot.lock().extra_interests;
+        if self.plugins.is_empty() {
+            i
+        } else {
+            i | self.plugins.interests()
+        }
     }
 
     fn raw_packets(&self, version: GameVersion) -> std::borrow::Cow<'static, [i32]> {
-        match &self.raw_ids {
+        let own = match &self.raw_ids {
             Some(ids) => std::borrow::Cow::Owned((ids.0)(version)),
-            None => std::borrow::Cow::Borrowed(&[]),
+            None => std::borrow::Cow::Borrowed(&[][..]),
+        };
+        if self.plugins.is_empty() {
+            own
+        } else {
+            self.plugins.raw_packets(version, own)
         }
     }
 
@@ -1531,8 +2018,20 @@ impl Behavior for Ext {
     }
 
     fn tick(&mut self, ctx: &mut TickContext<'_>) {
+        let closed_window;
         {
             let mut s = self.bot.lock();
+            // the container a helper opened is closed: its lease on WINDOW goes (dropped
+            // outside the lock)
+            closed_window = if s
+                .window_lease
+                .as_ref()
+                .is_some_and(|(id, _)| ctx.open_window() != Some(*id))
+            {
+                s.window_lease.take()
+            } else {
+                None
+            };
             s.tick += 1;
             s.snap.refresh(ctx);
             let ev = ctx.events();
@@ -1540,10 +2039,37 @@ impl Behavior for Ext {
             if ev.died {
                 s.deaths += 1;
             }
+            if ev.respawned {
+                s.respawns += 1;
+            }
+            // lease waiters fail on a death / teleport; holders asked too long lose
+            if (ev.died || !ev.teleports.is_empty()) && !s.lease_wakers.is_empty() {
+                s.wake_leases();
+            }
+            if s.arb.has_asks() {
+                let now = s.tick;
+                s.arb.tick(now);
+                // an open container keeps WINDOW for its owner, but an urgent owner gets it
+                // at once when nothing is half done (no stack on the cursor, no click in
+                // flight): the window lease passes its safe checkpoint here
+                if let Some((_, l)) = &s.window_lease {
+                    let id = l.id();
+                    let inv = ctx.inventory();
+                    if s.arb.asked_urgently(id) && inv.cursor().is_none() && !inv.pending() {
+                        s.arb.checkpoint(id, true, now);
+                    }
+                }
+                s.arb_changed_now(ctx);
+            }
             s.publish(ctx);
+            #[cfg(feature = "plugins")]
+            if !s.watches.is_empty() {
+                s.watches.tick(ctx);
+            }
             s.wake_ticks();
             s.next_right(ctx);
         }
+        drop(closed_window);
         if !ctx.is_dead() {
             self.dead_ticks = 0;
         } else if self.auto_respawn {
@@ -1560,6 +2086,12 @@ impl Behavior for Ext {
             }
         }
         self.run(ctx);
+        if !self.plugins.is_empty() {
+            for (owner, name, e) in self.plugins.finished() {
+                log::error!("[{}] plugin {name} failed: {e}", self.name);
+                self.drop_owner(owner, ctx);
+            }
+        }
         self.bot.lock().entity_baseline(ctx);
         // The main task finished?
         if self.result.is_none()
@@ -1592,11 +2124,66 @@ impl Behavior for Ext {
         !self.finished
     }
 
+    fn after_tick(&mut self, view: &TickView<'_>) {
+        if !self.plugins.is_empty() {
+            self.plugins.after_tick(view);
+        }
+    }
+
+    fn configuration_dialog(
+        &mut self,
+        dialog: &ghast_client::dialog::Dialog,
+    ) -> Option<ghast_client::dialog::DialogAnswer> {
+        self.plugins.configuration_dialog(dialog)
+    }
+
     fn stop(&mut self, reason: &str) {
         self.end_session(reason);
         if self.result.is_none() && self.main.take().is_some() {
             self.result = Some(Err(Error::Disconnected));
         }
         self.started = false;
+        if !self.plugins.is_empty() {
+            self.plugins.stop(reason);
+        }
+    }
+}
+
+#[cfg(all(test, feature = "plugins"))]
+mod tests {
+    use super::*;
+
+    /// The session's end wakes the typed subscriptions after it released the shared state: a
+    /// subscription polled on another thread holds its queue and then locks the shared state,
+    /// so waking it under the shared state could deadlock.
+    #[test]
+    fn session_end_wakes_subscriptions_outside_the_shared_lock() {
+        let ext = Ext::new(|_bot| async { Ok(()) });
+        let bot = ext.bot();
+        let shared = bot.shared.clone();
+        let sub = bot.subscribe::<u32>();
+        let (free, ender) = sub.with_queue_locked(|| {
+            // the queue is held, as in the middle of a poll
+            let ender = std::thread::spawn(move || {
+                let mut ext = ext;
+                ext.end_session("test");
+            });
+            std::thread::sleep(std::time::Duration::from_millis(100));
+            // a poll would lock the shared state now: it must not be held by the session's
+            // end waiting for this queue
+            let free = (0..50).any(|_| {
+                let ok = shared.try_lock().is_ok();
+                if !ok {
+                    std::thread::sleep(std::time::Duration::from_millis(10));
+                }
+                ok
+            });
+            (free, ender)
+        });
+        ender.join().expect("the session's end finished");
+        assert!(
+            free,
+            "the session's end held the shared state while it woke the queue"
+        );
     }
 }

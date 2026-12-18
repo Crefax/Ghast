@@ -3,28 +3,9 @@
 use ghast_client::hands::{BlockHit, Button, PressOutcome};
 use ghast_client::{BlockPos, Buttons, Face, GameMode, TickContext};
 
+use crate::control::{Control, Hold, Keys, Release, retry};
+use crate::executor::Mark;
 use crate::{Bot, Error};
-
-/// Releases the mouse buttons when a helper ends early (dropped, failed, cancelled).
-struct ReleaseButtons(Option<Bot>);
-
-impl ReleaseButtons {
-    fn new(bot: &Bot) -> Self {
-        ReleaseButtons(Some(bot.clone()))
-    }
-
-    fn disarm(mut self) {
-        self.0 = None;
-    }
-}
-
-impl Drop for ReleaseButtons {
-    fn drop(&mut self) {
-        if let Some(bot) = self.0.take() {
-            bot.act(|ctx| ctx.set_buttons(Buttons::default()));
-        }
-    }
-}
 
 /// Options of [`Bot::dig_with`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -164,12 +145,37 @@ impl Bot {
     /// ```
     pub async fn dig_with(&self, pos: BlockPos, opts: DigOptions) -> Result<(), Error> {
         let mark = self.mark();
-        if opts.from_inventory && self.game_mode() != GameMode::Creative {
+        let window = opts.from_inventory && self.game_mode() != GameMode::Creative;
+        let controls = if window {
+            Control::LOOK | Control::HANDS | Control::WINDOW
+        } else {
+            Control::LOOK | Control::HANDS
+        };
+        let h = self.hold(controls).await?;
+        // After a loss the dig starts over: the tool (the other owner may have changed the
+        // held slot), the aim and the progress.
+        let mut screen = false;
+        retry!(
+            h,
+            self.dig_in(&h, pos, opts, window, mark, &mut screen).await
+        )
+    }
+
+    async fn dig_in(
+        &self,
+        h: &Hold,
+        pos: BlockPos,
+        opts: DigOptions,
+        window: bool,
+        mark: Mark,
+        screen: &mut bool,
+    ) -> Result<(), Error> {
+        if window {
             // Errors (not loaded) are the same as the checks below give.
-            self.equip_for_block(pos).await?;
+            self.equip_for_block_in(h, pos, screen).await?;
         }
         // Check and pick the tool.
-        let (original, ticks) = self
+        let (original, ticks) = h
             .with(move |ctx| -> Result<(u32, u64), Error> {
                 let raw = ctx
                     .world()
@@ -205,13 +211,13 @@ impl Bot {
             .timeout
             .unwrap_or_else(|| ticks.saturating_mul(2).saturating_add(40));
         // Aim first: the server judges the dig with the sent look.
-        self.look_at_block(pos, opts.face).await?;
+        self.look_at_block_in(h, pos, opts.face, mark).await?;
         // Hold left until the block changes.
-        let release = ReleaseButtons::new(self);
+        let mut release = Release::buttons(h);
         let start = self.tick();
         let mut off_ticks = 0u32;
         loop {
-            let state = self
+            let state = h
                 .with(move |ctx| {
                     let now = ctx.world().raw_block(pos.x, pos.y, pos.z);
                     if now != Some(original) {
@@ -241,6 +247,8 @@ impl Bot {
             }
             self.next_tick().await;
             self.check(mark)?;
+            // giving up a dig half done is harmless: it starts over
+            h.point(true).await?;
         }
         release.disarm();
         Ok(())
@@ -267,6 +275,17 @@ impl Bot {
     /// ```
     pub async fn place(&self, against: BlockPos, face: Face) -> Result<(), Error> {
         let mark = self.mark();
+        let h = self.hold(Control::LOOK | Control::HANDS).await?;
+        retry!(h, self.place_in(&h, against, face, mark).await)
+    }
+
+    async fn place_in(
+        &self,
+        h: &Hold,
+        against: BlockPos,
+        face: Face,
+        mark: Mark,
+    ) -> Result<(), Error> {
         let target = face.offset(against);
         let (before, before_against) = self
             .with(move |ctx| -> Result<(Option<u32>, Option<u32>), Error> {
@@ -321,10 +340,10 @@ impl Bot {
                 Ok((raw, raw_against))
             })
             .await??;
-        let hit = self.look_at_block(against, Some(face)).await?;
-        self.click_face(against, face, hit, mark).await?;
+        let hit = self.look_at_block_in(h, against, Some(face), mark).await?;
+        self.click_face(h, against, face, hit, mark).await?;
         // Wait for the server's block change (in the target, or in `against` when the
-        // placement merged into it).
+        // placement merged into it). Only reads: the click is out, nothing starts over now.
         for _ in 0..20 {
             self.next_tick().await;
             self.check(mark)?;
@@ -356,20 +375,32 @@ impl Bot {
     /// ```
     pub async fn activate_block(&self, pos: BlockPos) -> Result<(), Error> {
         let mark = self.mark();
-        let hit = self.look_at_block(pos, None).await?;
-        self.click_face(pos, hit.face, hit, mark).await
+        let h = self.hold(Control::LOOK | Control::HANDS).await?;
+        retry!(h, self.activate_block_in(&h, pos, mark).await)
+    }
+
+    /// [`Bot::activate_block`] inside a hold on LOOK and HANDS.
+    pub(crate) async fn activate_block_in(
+        &self,
+        h: &Hold,
+        pos: BlockPos,
+        mark: Mark,
+    ) -> Result<(), Error> {
+        let hit = self.look_at_block_in(h, pos, None, mark).await?;
+        self.click_face(h, pos, hit.face, hit, mark).await
     }
 
     /// Sends `place` once the sent crosshair is on (`pos`, `face`), retrying a few ticks.
     async fn click_face(
         &self,
+        h: &Hold,
         pos: BlockPos,
         face: Face,
         hit: BlockHit,
-        mark: crate::executor::Mark,
+        mark: Mark,
     ) -> Result<(), Error> {
         for _ in 0..10 {
-            let sent = self
+            let sent = h
                 .with(move |ctx| {
                     // The hit point of the crosshair as the server will compute it.
                     let h = ctx
@@ -384,6 +415,7 @@ impl Bot {
             }
             self.next_tick().await;
             self.check(mark)?;
+            h.point(true).await?;
         }
         Err(Error::OutOfReach(pos))
     }
@@ -395,7 +427,8 @@ impl Bot {
     /// that is not used by holding the button, or the use refused), [`Error::Timeout`] when
     /// it does not end within 100 ticks (a shield, a bow: not consumed). Look away from
     /// containers / doors first (the right click would use them; checked:
-    /// [`Error::WouldActivate`]).
+    /// [`Error::WouldActivate`]). With plugins, the hands are not handed to another owner
+    /// while eating (only by force after the yield limit; the eating then starts over).
     ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
@@ -407,7 +440,14 @@ impl Bot {
     /// ```
     pub async fn consume(&self) -> Result<(), Error> {
         let mark = self.mark();
-        self.with(|ctx| -> Result<(), Error> {
+        let h = self.hold(Control::HANDS).await?;
+        // No safe moment while eating: the hands go to another owner before or after (a
+        // forced take stops the use, and the eating starts over).
+        retry!(h, self.consume_in(&h, mark).await)
+    }
+
+    async fn consume_in(&self, h: &Hold, mark: Mark) -> Result<(), Error> {
+        h.with(|ctx| -> Result<(), Error> {
             let held = ctx.inventory().held().ok_or(Error::NothingHeld)?;
             let Some(facts) = ctx.item_facts(held).filter(|f| f.usable) else {
                 return Err(Error::CannotUse);
@@ -434,12 +474,12 @@ impl Bot {
             Ok(())
         })
         .await??;
-        let release = ReleaseButtons::new(self);
+        let release = Release::buttons(h);
         let mut started = false;
         for n in 0..100u32 {
             self.next_tick().await;
             self.check(mark)?;
-            let using = self.with(|ctx| ctx.using_item()).await?;
+            let using = h.with(|ctx| ctx.using_item()).await?;
             if using {
                 started = true;
             } else if started {
@@ -472,8 +512,7 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub fn activate_item(&self) {
-        let bot = self.clone();
-        self.act(move |ctx| bot.lock().set_right(ctx, true));
+        self.act_or_defer(Keys::Right(true));
     }
 
     /// Releases the mouse buttons (ends an item use, stops digging). Waits for the next tick
@@ -485,8 +524,7 @@ impl Bot {
     /// # }
     /// ```
     pub fn deactivate_item(&self) {
-        let bot = self.clone();
-        self.act(move |ctx| bot.lock().set_right(ctx, false));
+        self.act_or_defer(Keys::Right(false));
     }
 
     /// Clicks the right button once (down for this tick's key handling, up in the next tick),
@@ -513,8 +551,14 @@ impl Bot {
     /// # Ok(()) }
     /// ```
     pub async fn right_click(&self) -> Result<PressOutcome, Error> {
+        let h = self.hold(Control::HANDS).await?;
+        retry!(h, self.right_click_in(&h).await)
+    }
+
+    /// [`Bot::right_click`] inside a hold on HANDS.
+    async fn right_click_in(&self, h: &Hold) -> Result<PressOutcome, Error> {
         let bot = self.clone();
-        let outcome = self
+        let outcome = h
             .with(move |ctx| -> Result<PressOutcome, Error> {
                 if ctx.is_dead() {
                     return Err(Error::Died);
@@ -559,6 +603,11 @@ impl Bot {
     /// ```
     pub async fn fill_bucket(&self, pos: BlockPos) -> Result<(), Error> {
         let mark = self.mark();
+        let h = self.hold(Control::LOOK | Control::HANDS).await?;
+        retry!(h, self.fill_bucket_in(&h, pos, mark).await)
+    }
+
+    async fn fill_bucket_in(&self, h: &Hold, pos: BlockPos, mark: Mark) -> Result<(), Error> {
         let before = self
             .with(move |ctx| -> Result<(i32, i32), Error> {
                 let raw = ctx
@@ -580,9 +629,9 @@ impl Bot {
             f64::from(pos.y) + 0.5,
             f64::from(pos.z) + 0.5,
         );
-        self.look_at(center).await?;
+        self.look_at_in(h, center, mark).await?;
         // The pick skips liquids: it may land on a block behind the liquid.
-        self.with(|ctx| match ctx.press_preview(Button::Right) {
+        h.with(|ctx| match ctx.press_preview(Button::Right) {
             PressOutcome::Block(h)
                 if ctx
                     .world()
@@ -595,7 +644,8 @@ impl Bot {
             _ => Ok(()),
         })
         .await??;
-        self.right_click().await?;
+        self.right_click_in(h).await?;
+        // Only reads from here: the click is out, nothing starts over now.
         for _ in 0..20 {
             self.check(mark)?;
             let now = self
@@ -617,7 +667,7 @@ impl Bot {
     /// # }
     /// ```
     pub fn swing(&self) {
-        self.act(|ctx| ctx.swing());
+        self.act_unless_held(Control::HANDS, |ctx| ctx.swing());
     }
 
     /// Clicks the left button once in this tick's (or the next tick's) key handling, like a
@@ -633,7 +683,7 @@ impl Bot {
     /// # }
     /// ```
     pub fn left_click(&self) {
-        self.act(|ctx| {
+        self.act_unless_held(Control::HANDS, |ctx| {
             ctx.press(ghast_client::hands::Button::Left);
         });
     }
@@ -655,8 +705,13 @@ impl Bot {
     /// ```
     pub async fn attack(&self, id: i32) -> Result<(), Error> {
         let mark = self.mark();
+        let h = self.hold(Control::LOOK | Control::HANDS).await?;
+        retry!(h, self.attack_in(&h, id, mark).await)
+    }
+
+    async fn attack_in(&self, h: &Hold, id: i32, mark: Mark) -> Result<(), Error> {
         for _ in 0..60 {
-            let r = self
+            let r = h
                 .with(move |ctx| -> Result<bool, Error> {
                     let es = ctx.entities().ok_or(Error::NoSuchEntity(id))?;
                     let e = es
@@ -688,6 +743,7 @@ impl Bot {
             }
             self.next_tick().await;
             self.check(mark)?;
+            h.point(true).await?;
         }
         Err(Error::Timeout)
     }
@@ -714,18 +770,25 @@ impl Bot {
     /// ```
     pub async fn interact(&self, id: i32) -> Result<(), Error> {
         let mark = self.mark();
-        let release = ReleaseButtons::new(self);
+        let h = self.hold(Control::LOOK | Control::HANDS).await?;
+        retry!(h, self.interact_in(&h, id, mark).await)
+    }
+
+    async fn interact_in(&self, h: &Hold, id: i32, mark: Mark) -> Result<(), Error> {
+        let mut release = Release::buttons(h);
         for _ in 0..60 {
-            let pressed = self
+            let pressed = h
                 .with(move |ctx| crate::ride::mount_step(ctx, id))
                 .await??;
             self.next_tick().await;
             if pressed {
-                self.act(|ctx| ctx.set_buttons(Buttons::default()));
+                // the press and its release are one click: no safe moment between them
+                h.act(|ctx| ctx.set_buttons(Buttons::default()));
                 release.disarm();
                 return Ok(());
             }
             self.check(mark)?;
+            h.point(true).await?;
         }
         Err(Error::Timeout)
     }
