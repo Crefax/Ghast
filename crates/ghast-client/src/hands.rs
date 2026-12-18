@@ -540,6 +540,25 @@ pub fn relative_hardness(b: &BlockQuery, held: Option<&HeldItem>, f: DigFactors)
     }
 }
 
+/// The hunger points eating `stack` restores in `version` (its nutrition): the version's food
+/// table by item id on 1.8.9 – 1.16.5, the stack's `food` component (its patch over the item's
+/// defaults) on 26.x. The same number the client adds to its food level when its own use of
+/// the stack finishes. `None` for anything that is not food, and for a version this build
+/// does not include. [`crate::TickContext::food_points`] answers for the session's version.
+///
+/// ```
+/// use ghast_client::GameVersion;
+/// use ghast_client::inventory::Stack;
+/// # #[cfg(feature = "v1_8")]
+/// assert_eq!(ghast_client::hands::food_points(GameVersion::V1_8_9, &Stack::new(297, 1, 0)), Some(5)); // bread
+/// # #[cfg(feature = "v1_8")]
+/// assert_eq!(ghast_client::hands::food_points(GameVersion::V1_8_9, &Stack::new(1, 1, 0)), None); // stone
+/// ```
+#[must_use]
+pub fn food_points(version: crate::GameVersion, stack: &ghast_inventory::Stack) -> Option<i32> {
+    crate::sim::food_points_of(version.caps().data, stack)
+}
+
 /// `Entity.getRotationVector(pitch, yaw)` with vanilla's float sine table.
 #[must_use]
 pub fn look_vector(yaw: f32, pitch: f32) -> Vec3 {

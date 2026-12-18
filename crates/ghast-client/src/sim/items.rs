@@ -41,6 +41,35 @@ pub(crate) fn food_points(data: DataSet, id: u16) -> Option<u8> {
     }
 }
 
+/// The hunger points eating `stack` restores in data set `data`, as the client counts them
+/// when its own use finishes: the legacy tables by item id (1.8 – 1.16.5), the stack's `food`
+/// component (its patch over the item's defaults) on 26.x. `None` for anything not eaten.
+pub(crate) fn food_points_of(data: DataSet, stack: &ghast_inventory::Stack) -> Option<i32> {
+    if let Ok(id) = u16::try_from(stack.id())
+        && let Some(p) = food_points(data, id)
+    {
+        return Some(i32::from(p));
+    }
+    #[cfg(ghast_modern)]
+    {
+        let v = match data {
+            #[cfg(feature = "v26_1")]
+            DataSet::V26_1 => ghast_inventory::Version::V26_1,
+            #[cfg(feature = "v26_2")]
+            DataSet::V26_2 => ghast_inventory::Version::V26_2,
+            #[cfg(feature = "v26_3")]
+            DataSet::V26_3 => ghast_inventory::Version::V26_3,
+            #[cfg(feature = "v26_4")]
+            DataSet::V26_4 => ghast_inventory::Version::V26_4,
+            #[allow(unreachable_patterns)]
+            _ => return None,
+        };
+        ghast_inventory::modern::item_use(v, stack).and_then(|u| u.food.map(|f| f.nutrition))
+    }
+    #[cfg(not(ghast_modern))]
+    None
+}
+
 /// A held item's version facts (tool speeds, block item, usable) from its id.
 pub(crate) fn held_item_facts(data: DataSet, id: u16, count: u8, efficiency: u8) -> HeldItem {
     match data {

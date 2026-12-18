@@ -71,7 +71,7 @@ pub(crate) use v26_4::Sim264;
 
 #[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
 use items::ACTIVATED_1_8;
-pub(crate) use items::{food_points, held_item_facts};
+pub(crate) use items::{food_points, food_points_of, held_item_facts};
 
 /// The crosshair pick's inputs besides the world (vanilla `GameRenderer.updateTargetedEntity`).
 #[cfg_attr(

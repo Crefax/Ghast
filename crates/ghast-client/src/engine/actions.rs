@@ -488,6 +488,22 @@ impl TickContext<'_> {
         ))
     }
 
+    /// The hunger points eating `stack` restores in this session's version (its nutrition;
+    /// see [`hands::food_points`]). `None` for anything that is not food.
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &ghast_client::TickContext<'_>) {
+    /// // The hotbar slot with the most nourishing food.
+    /// let best = (0..9usize)
+    ///     .filter_map(|k| Some((k, ctx.food_points(ctx.inventory().hotbar(k)?)?)))
+    ///     .max_by_key(|&(_, points)| points);
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn food_points(&self, stack: &ghast_inventory::Stack) -> Option<i32> {
+        crate::sim::food_points_of(self.core.opts.caps.data, stack)
+    }
+
     /// Break progress per tick (vanilla `calcBlockBreakingData`) of the block at `pos` dug
     /// with `stack` (`None` = empty hand), with the factors the left button uses now: on
     /// ground, eyes in water, aqua affinity, haste / mining fatigue. The block breaks once the
