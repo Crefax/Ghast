@@ -513,6 +513,38 @@ fn door_closed() {
     }
 }
 
+/// With doors off a closed door, gate or trapdoor is a wall (no click on any path); an open
+/// door is still walked through.
+#[test]
+fn doors_off() {
+    let to = Goal::Block([6, 64, 0]);
+    let off = Config::default().with_doors(false);
+    let blocked = |w: &World| {
+        let r = w.plan(off.clone(), [0, 64, 0], &to);
+        r.is_err() || r.unwrap().partial
+    };
+    for v in VERSIONS {
+        let w = door_wall(v, "oak_door", "east", false, "left");
+        assert!(blocked(&w), "{v:?}: through a closed door");
+        let mut w = World::flat(v);
+        w.fill([3, 64, -64], [3, 66, 79], "stone");
+        w.set([3, 64, 0], "oak_fence_gate[facing=east,open=false]");
+        w.set([3, 65, 0], "air");
+        assert!(blocked(&w), "{v:?}: through a closed gate");
+        let w = trapdoor_wall(v, 65, "oak_trapdoor[facing=north,half=bottom,open=false]");
+        assert!(blocked(&w), "{v:?}: through a closed trapdoor");
+        let w = door_wall(v, "oak_door", "east", true, "left");
+        let (path, _) = check(&w, off.clone(), [0, 64, 0], &to);
+        assert_eq!(count(&path, |k| matches!(k, MoveKind::Door { .. })), 0);
+        // A wall with a closed door and a gap further along: the gap, not the door.
+        let mut w = door_wall(v, "oak_door", "east", false, "left");
+        w.fill([3, 64, 4], [3, 65, 4], "air");
+        let (path, _) = check(&w, off.clone(), [0, 64, 0], &to);
+        assert_eq!(count(&path, |k| matches!(k, MoveKind::Door { .. })), 0);
+        assert!(path.steps.iter().any(|s| s.pos == [3, 64, 4]), "{v:?}");
+    }
+}
+
 /// Placing on, gap jumps off (as in the probe).
 fn place() -> Config {
     Config::default().with_place(Some(20.0)).with_parkour(false)

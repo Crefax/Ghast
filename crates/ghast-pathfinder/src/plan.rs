@@ -92,6 +92,11 @@ pub struct Config {
     /// full, the live air for the stretch the player is already in, see
     /// [`Search::with_air_supply`]), with a margin. Default on.
     pub air: bool,
+    /// Walk through closed wooden doors, fence gates and trapdoors by clicking them
+    /// ([`MoveKind::Door`]). Default on. Off, they are walls (open ones are still walked
+    /// through), and a path without digging and placing never uses the hands: a bot that
+    /// shares the hands with other code (a plugin swapping a totem) can walk meanwhile.
+    pub doors: bool,
     /// What the player's body can do (26.1 attributes; vanilla by default).
     pub(crate) limits: Limits,
     /// With [`Config::sprint`], also the gap jumps that need a sprint (off for a player whose
@@ -317,6 +322,7 @@ impl Default for Config {
             heuristic_weight: 1.0,
             constraints: Constraints::default(),
             air: true,
+            doors: true,
             limits: Limits::default(),
             sprint_jumps: true,
             dig_ticks: None,
@@ -365,6 +371,19 @@ impl Config {
     #[must_use]
     pub fn with_air(mut self, on: bool) -> Self {
         self.air = on;
+        self
+    }
+    /// Clicking closed doors, fence gates and trapdoors on the way ([`Config::doors`]) on or
+    /// off.
+    ///
+    /// ```
+    /// use ghast_pathfinder::Config;
+    /// let no_clicks = Config::default().with_doors(false);
+    /// assert!(!no_clicks.doors);
+    /// ```
+    #[must_use]
+    pub fn with_doors(mut self, on: bool) -> Self {
+        self.doors = on;
         self
     }
     /// Digging (None = off).
@@ -2127,7 +2146,7 @@ pub(crate) fn successors<S: BlockSource + ?Sized>(
 ) {
     moves_from(g, cfg, version, c, p, s, out);
     if g.saw_doors() {
-        through_doors(g, p, s, out);
+        through_doors(g, cfg.doors, p, s, out);
     }
 }
 
@@ -2450,7 +2469,7 @@ fn moves_from<S: BlockSource + ?Sized>(
             dig_through(g, d, per_block, p, f0, (dx, dz), out);
             dig_stair(g, d, c, per_block, p, f0, (dx, dz), out);
         }
-        if !found && !swimming && !climbing && g.saw_doors() {
+        if !found && !swimming && !climbing && cfg.doors && g.saw_doors() {
             open_block(g, version, per_block, p, f0, (dx, dz), out);
         }
         // Filling a one-deep hole competes with dropping into it.
@@ -2904,9 +2923,11 @@ fn panels_in<S: BlockSource + ?Sized>(
 
 /// Door slabs: keeps a move only when it crosses none of them, turns a walk through one
 /// closed (or swung-into-the-way) wooden door into a [`MoveKind::Door`] move, and drops every
-/// other move touching a door cell that is not a straight cardinal one.
+/// other move touching a door cell that is not a straight cardinal one. With `click` off
+/// (`Config::doors`) a closed door drops the move too.
 fn through_doors<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
+    click: bool,
     p: [i32; 3],
     s: &Spot,
     out: &mut Vec<Edge>,
@@ -2963,7 +2984,8 @@ fn through_doors<S: BlockSource + ?Sized>(
             match blocker {
                 None => true,
                 Some((at, true))
-                    if !many
+                    if click
+                        && !many
                         && e.kind == MoveKind::Walk
                         && e.dig[0].is_none()
                         && e.place.is_none() =>

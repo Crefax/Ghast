@@ -1026,6 +1026,12 @@ pub struct Follower {
     /// The plan failed while the player was on a move it has to finish
     /// ([`Follower::committed`]): the failure is reported once that move is done.
     fail_after: Option<FollowError>,
+    /// [`Follower::pause`]d: ticks touch no control until [`Follower::resume`].
+    paused: bool,
+    /// [`Follower::set_braking`]: stop on the ground at the next moment it is allowed.
+    braking: bool,
+    /// The brake held the player this goal (the controller fell behind: plan again after it).
+    braked: bool,
 }
 
 /// A plan in progress: the search, then the simulated check.
@@ -1297,6 +1303,82 @@ fn touches_hazard<W: BlockSource + ?Sized>(t: &Table, w: &W, pos: [f64; 3]) -> b
     false
 }
 
+/// Most ticks [`rest_is_safe`] lets the player slide with the keys released before it must be
+/// at rest (a sprint on ice slides longer: not a moment to let go).
+const REST_TICKS: u32 = 40;
+
+/// Deepest the player may go down while it comes to rest with the keys released (a step's
+/// height): anything deeper is a fall off a ledge, a slide down a ladder or a sink in water.
+const REST_DROP: f64 = 0.6;
+
+/// Horizontal speed (blocks per tick) under which a player on the ground counts as at rest.
+const REST_SPEED: f64 = 0.003;
+
+/// Whether the player, from its state now and with every key released, comes to rest on the
+/// ground within [`REST_TICKS`] without going down more than [`REST_DROP`] below the highest
+/// point on the way, without touching lava or a hazard block, and with its eyes out of water
+/// at rest (unless it breathes under water). Runs `version`'s vanilla-exact physics on the
+/// world as the client sees it (unknown blocks read as air, so a player over unloaded terrain
+/// is never at rest).
+fn rest_is_safe<I: Io + ?Sized>(ctx: &I, version: Version) -> bool {
+    match version {
+        #[cfg(feature = "v1_8")]
+        Version::V1_8 => rest_is_safe_as::<crate::physics::P18, I>(ctx),
+        #[cfg(feature = "v1_12_2")]
+        Version::V1_12 => rest_is_safe_as::<crate::physics::P12, I>(ctx),
+        #[cfg(feature = "v1_16_5")]
+        Version::V1_16_5 => rest_is_safe_as::<crate::physics::P16, I>(ctx),
+        #[cfg(feature = "v26_1")]
+        Version::V26_1 => rest_is_safe_as::<crate::physics::P26, I>(ctx),
+        #[cfg(feature = "v26_2")]
+        Version::V26_2 => rest_is_safe_as::<crate::physics::P262, I>(ctx),
+        #[cfg(feature = "v26_3")]
+        Version::V26_3 => rest_is_safe_as::<crate::physics::P263, I>(ctx),
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => rest_is_safe_as::<crate::physics::P264, I>(ctx),
+    }
+}
+
+/// [`rest_is_safe`] for one version's physics.
+fn rest_is_safe_as<P: crate::physics::Physics, I: Io + ?Sized>(ctx: &I) -> bool {
+    let world = world_of(ctx);
+    let t = table(P::VERSION);
+    let obs = ctx.observation();
+    if touches_hazard(t, &world, obs.pos) {
+        return false;
+    }
+    let mut live = Live::default();
+    ctx.legacy_live(&mut live);
+    #[cfg(ghast_modern)]
+    if let Some(p) = ctx.modern_player() {
+        live.set_modern(p);
+    }
+    let view = crate::physics::SourceView::<P, _>::new(&world);
+    let mut s = P::from_observation(&obs, &live);
+    let mut o = obs;
+    let at_rest = |o: &Observation| o.on_ground && o.vel[0].hypot(o.vel[2]) < REST_SPEED;
+    let mut top = obs.pos[1];
+    let mut ticks = 0;
+    while !at_rest(&o) {
+        if ticks == REST_TICKS {
+            return false;
+        }
+        ticks += 1;
+        P::tick(&mut s, Keys::NONE, obs.yaw, obs.pitch, &view);
+        o = P::observe(&s);
+        top = top.max(o.pos[1]);
+        if top - o.pos[1] > REST_DROP + 1e-9 || touches_hazard(t, &world, o.pos) {
+            return false;
+        }
+    }
+    let eyes = [
+        o.pos[0].floor() as i32,
+        (o.pos[1] + 1.62).floor() as i32,
+        o.pos[2].floor() as i32,
+    ];
+    ctx.breathes_under_water() || !class_at(t, &world, eyes).is_some_and(|c| c.has(flag::WATER))
+}
+
 /// Plans per goal and replan: the first one and two repairs after failed simulations.
 const VERIFY_ATTEMPTS: u32 = 3;
 
@@ -1470,6 +1552,9 @@ impl Follower {
             tick_budget: None,
             anchor: None,
             fail_after: None,
+            paused: false,
+            braking: false,
+            braked: false,
         }
     }
 
@@ -1586,7 +1671,178 @@ impl Follower {
         self.ctrl = None;
         self.drop_plan();
         self.status = FollowStatus::Idle;
+        self.paused = false;
+        self.braking = false;
+        self.braked = false;
         self.release(ctx);
+    }
+
+    /// Whether the follower may [`Follower::pause`] now without harm: the keys and buttons it
+    /// holds can be let go this tick. Ask before [`Follower::tick`] in the same tick.
+    ///
+    /// `true` when it holds nothing (no goal, arrived, failed, already paused, the player
+    /// busy or dead). Otherwise `false` during a move that has to be finished (a gap jump
+    /// and its run-up, a jump up, a drop deeper than a step and a half, any move in the air),
+    /// during a dig, a place or a door click and while the server's answer to one is awaited;
+    /// else the player, run in the version's vanilla-exact physics from its state now with
+    /// every key released, must come to rest on the ground within 40 ticks without going
+    /// down more than 0.6 blocks (a fall off a ledge or a bridge, a slide down a ladder, a
+    /// sink in water), without touching lava or a hazard block, and with its eyes out of
+    /// water at rest unless it breathes under water.
+    ///
+    /// The simulation runs only here, never in a normal tick: a few dozen physics ticks at
+    /// most per call. When no safe moment comes by itself (a long bridge walked at a sprint),
+    /// [`Follower::set_braking`] brings one about.
+    #[must_use]
+    pub fn can_pause(&self, ctx: &TickContext<'_>) -> bool {
+        self.can_pause_io(ctx)
+    }
+
+    /// [`Follower::can_pause`] over any [`Io`].
+    pub(crate) fn can_pause_io<I: Io + ?Sized>(&self, ctx: &I) -> bool {
+        if self.paused || self.goal.is_none() || !matches!(self.status, FollowStatus::Moving) {
+            return true;
+        }
+        if ctx.is_dead() || ctx.busy().is_some() {
+            // Released already (or nothing to hold).
+            return true;
+        }
+        if self.committed()
+            || self.digging
+            || self.dig_at.is_some()
+            || self.place_wait > 0
+            || self
+                .ctrl
+                .as_ref()
+                .is_some_and(|c| c.progress() == Progress::Working)
+            || (self.worked && ctx.predictions_pending())
+        {
+            return false;
+        }
+        match ctx.version() {
+            Some(version) => rest_is_safe(ctx, version),
+            None => true,
+        }
+    }
+
+    /// Lets go of the controls for someone else (another task that eats, fights, opens a
+    /// window): releases the keys and the left button in this tick and drops the path and any
+    /// plan in progress. The goal stays, and so does what the follower learned on the way
+    /// (the moves it avoids, the blocks the server put back) and its replan count.
+    ///
+    /// While paused, [`Follower::tick`] touches no control and counts no time (no stuck,
+    /// busy or replan limit runs); it only notices a death or a respawn, which fails the goal
+    /// with [`FollowError::Interrupted`] (calling it while paused is optional). Pause when
+    /// [`Follower::can_pause`] says so; a pause forced at any other moment (in mid-air, on a
+    /// ladder) is survivable too: [`Follower::resume`] waits for the landing and plans from
+    /// wherever the player ended. [`Follower::goto`] and [`Follower::retarget`] keep the
+    /// pause; [`Follower::stop`] ends it.
+    pub fn pause(&mut self, ctx: &mut TickContext<'_>) {
+        self.pause_io(ctx);
+    }
+
+    /// [`Follower::pause`] over any [`Io`].
+    pub(crate) fn pause_io<I: Io + ?Sized>(&mut self, ctx: &mut I) {
+        if !self.paused {
+            self.release(ctx);
+            self.pause_released();
+        }
+    }
+
+    /// [`Follower::pause`] for controls that were already taken from the follower (a forced
+    /// hand-over that released them itself): the same pause, but nothing is written to the
+    /// client. The left button counts as released.
+    pub fn pause_released(&mut self) {
+        if self.paused {
+            return;
+        }
+        self.paused = true;
+        self.braking = false;
+        self.braked = false;
+        self.ctrl = None;
+        self.drop_plan();
+        self.digging = false;
+        self.dig_at = None;
+        self.place_wait = 0;
+        self.confirm_wait = 0;
+        self.aimed = false;
+        self.standing = false;
+    }
+
+    /// Ends a [`Follower::pause`]: the next [`Follower::tick`] plans again from where the
+    /// player stands (after its landing, if it is in the air), with the bans, the blocks the
+    /// server put back, the refused moves and the replan count kept. Whatever happened
+    /// meanwhile (the player moved, teleported or pushed, blocks changed) is read afresh. A
+    /// no-op unless paused.
+    pub fn resume(&mut self) {
+        if !self.paused {
+            return;
+        }
+        self.paused = false;
+        self.unbrake();
+    }
+
+    /// Whether the follower is [`Follower::pause`]d.
+    #[must_use]
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// With `on`, the follower stops at the next moment it may (on the ground, no move that
+    /// has to be finished, no dig, place or door click under way) and holds the player there:
+    /// movement keys released, sneaking while on the ground (vanilla keeps a sneaking player
+    /// from sliding off an edge), no planning. Once the player is at rest,
+    /// [`Follower::can_pause`] says so. In water, on a ladder or in the air it goes on with
+    /// the path until it stands on the ground again (a swim or a climb has no moment to stop
+    /// at before its end).
+    ///
+    /// Off again before the player was stopped, the path goes on as before; once stopped (or
+    /// on [`Follower::resume`] after a pause), the next tick plans from where the player
+    /// stands, keeping what the follower learned like [`Follower::resume`].
+    pub fn set_braking(&mut self, on: bool) {
+        if on {
+            self.braking = true;
+        } else if self.braked {
+            self.unbrake();
+        } else {
+            // Not stopped yet: the path goes on as it was.
+            self.braking = false;
+        }
+    }
+
+    /// Whether [`Follower::set_braking`] is on.
+    #[must_use]
+    pub fn braking(&self) -> bool {
+        self.braking
+    }
+
+    /// Ends the brake; a pause or brake that held the player leaves a fresh plan from where
+    /// it stands for the next tick.
+    fn unbrake(&mut self) {
+        self.braking = false;
+        self.braked = false;
+        self.ctrl = None;
+        self.drop_plan();
+        self.top = f64::NEG_INFINITY;
+        self.air_wait = 0;
+        self.leg_hurt = false;
+        self.leg_escaping = false;
+        self.confirm_wait = 0;
+        self.dig_at = None;
+        self.place_wait = 0;
+    }
+
+    /// Holds the braked player: movement keys and the left button released, sneaking on the
+    /// ground.
+    fn hold_brake<I: Io + ?Sized>(&mut self, ctx: &mut I, obs: &Observation) {
+        self.release(ctx);
+        if obs.on_ground {
+            ctx.set_keys(Keys {
+                sneak: true,
+                ..Keys::NONE
+            });
+        }
+        self.aimed = false;
     }
 
     /// The goal.
@@ -2543,7 +2799,15 @@ impl Follower {
 
     /// [`Follower::tick`] over any [`Io`].
     pub(crate) fn step<I: Io + ?Sized>(&mut self, ctx: &mut I) -> FollowStatus {
-        if self.goal.is_none() || !matches!(self.status, FollowStatus::Moving) {
+        if self.paused
+            && self.goal.is_some()
+            && matches!(self.status, FollowStatus::Moving)
+            && (ctx.is_dead() || ctx.respawned())
+        {
+            // The controls belong to someone else: nothing is released.
+            self.status = FollowStatus::Failed(FollowError::Interrupted);
+        }
+        if self.paused || self.goal.is_none() || !matches!(self.status, FollowStatus::Moving) {
             // Idle: free the last large search (an unreachable goal's), a part per tick.
             if let Some(s) = &mut self.spent
                 && s.free_part()
@@ -2602,6 +2866,15 @@ impl Follower {
         let fall = self.track_fall(ctx, &obs);
         let under_way = self.ctrl.is_some();
         let fall = if under_way { fall } else { 0.0 };
+        if self.braking && !self.braked && !under_way && obs.on_ground {
+            // Standing for a plan: stop planning too.
+            self.braked = true;
+            self.drop_plan();
+        }
+        if self.braked {
+            self.hold_brake(ctx, &obs);
+            return self.status;
+        }
         if self.planning.is_none() && self.pending.is_none() && self.fail_after.is_none() {
             if let Some(c) = &self.ctrl {
                 let version = c.path().version;
@@ -2750,6 +3023,24 @@ impl Follower {
                 self.release(ctx);
                 return self.status;
             }
+        }
+        if self.braking
+            && obs.on_ground
+            && !self.committed()
+            && !self.digging
+            && self.place_wait == 0
+            && self
+                .ctrl
+                .as_ref()
+                .is_some_and(|c| c.progress() != Progress::Working)
+        {
+            // A moment to stop at: hold the player here; the way is planned again after it.
+            self.braked = true;
+            self.ctrl = None;
+            self.drop_plan();
+            self.dig_at = None;
+            self.hold_brake(ctx, &obs);
+            return self.status;
         }
         let t_ctrl = Instant::now();
         let ctrl = self.ctrl.as_mut().expect("planned above");
@@ -7553,3 +7844,13 @@ mod tests_live;
 ))]
 #[path = "follower_air_tests.rs"]
 mod tests_air;
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+#[path = "follower_pause_tests.rs"]
+mod tests_pause;
