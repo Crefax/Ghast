@@ -234,7 +234,7 @@ each one builds alone, so a bot that only ever joins one server version can drop
 | `plugins` | experimental (may change before 1.0; implies `ext`): plugins and control leases in `ghast::ext`, the ready-made plugins in `ghast::plugins` |
 
 ```toml
-ghast = { version = "0.6", default-features = false, features = ["v1_8", "libdeflate"] }  # no display names
+ghast = { version = "0.7", default-features = false, features = ["v1_8", "libdeflate"] }  # no display names
 ```
 
 A `GameVersion` whose feature is off still exists; running it returns

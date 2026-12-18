@@ -8,7 +8,9 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
-To be released as 0.7.0. Plugins: reusable parts of a bot that run next to the main task of an
+## 0.7.0 — 2026-12-18
+
+Plugins: reusable parts of a bot that run next to the main task of an
 `Ext` bot, and control leases through which plugins and the main task share the player's
 controls. Everything plugin related sits behind the new feature `plugins` (in ghast-ext, and in
 the facade, where it also brings the new crate `ghast-plugins`). It is off by default and
