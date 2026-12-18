@@ -61,6 +61,10 @@ let mut behaviour = viewer.watch(Idle);
 client.run(&mut behaviour).await?;
 ```
 
+A bot built on ghast-ext's `Ext` can install the viewer as a plugin instead (feature `plugin`,
+experimental; the facade's `plugins` feature turns it on): `.plugin(viewer.clone())` in place
+of `viewer.watch(..)`. It is fed the same way and takes no control of the player.
+
 The integration guide ([INTEGRATION.md](INTEGRATION.md)) covers ports, tokens, recordings, the
 dash cam and costs. The wire protocol between server and page is in
 [docs/protocol.md](docs/protocol.md).

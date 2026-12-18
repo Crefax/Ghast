@@ -28,10 +28,14 @@ v26_4 = ["ghast-data/v26_4", "ghast-protocol/v26_4", "ghast-entity/v26_4", "ghas
 # Fetch the vanilla client jar (for textures and models) from Mojang's version manifest when no
 # jar is configured. Without it, `ViewerConfig::client_jar` must point at a local copy.
 download = ["dep:ureq"]
+# Experimental: `Viewer` as a ghast-ext plugin (`Ext::plugin(viewer.clone())`, the same feed as
+# `Viewer::watch`).
+plugin = ["dep:ghast-ext", "ghast-ext/plugins"]
 
 [dependencies]
 ghast-client = { path = "../ghast-client", version = "0.6.5", default-features = false }
 ghast-entity = { path = "../ghast-entity", version = "0.6.5" }
+ghast-ext = { path = "../ghast-ext", version = "0.6.5", optional = true, default-features = false }
 ghast-protocol = { path = "../ghast-protocol", version = "0.6.5", default-features = false, features = ["v1_8", "v1_12_2", "v1_16_5"] }
 ghast-world = { path = "../ghast-world", version = "0.6.5", default-features = false, features = ["v1_8", "v1_16_5"] }
 ghast-inventory = { path = "../ghast-inventory", version = "0.6.5" }

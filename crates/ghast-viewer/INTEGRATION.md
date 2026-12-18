@@ -37,6 +37,25 @@ finished behaviour is not ticked any more, but the screen keeps showing the bot.
 Keep the same `Viewer` (and the same `Watched`, or `viewer.watch(..)` a new behaviour) across
 reconnects. A new session resets the page by itself.
 
+### As a plugin
+
+A bot built on ghast-ext's `Ext` can install the viewer as a plugin instead of wrapping it
+(feature `plugin` of this crate, or the facade's `plugins`; experimental until 1.0). The viewer
+is fed the same way, after each tick's movement step, takes no control of the player and is
+told when the session ends. Other code finds it with `bot.get::<Viewer>()`.
+
+```rust,ignore
+use ghast_ext::Ext;
+
+let mut bot = Ext::new(|bot| async move {
+    bot.wait_ticks(20 * 60).await;
+    Ok(())
+})
+.plugin(viewer.clone()); // instead of viewer.watch(..)
+viewer.start().await?;
+client.run(&mut bot).await?;
+```
+
 ## 2. Ports, tokens and access
 
 - **Port:** each bot needs its own port (`.port(..)`). With one bot per process, pass it in the

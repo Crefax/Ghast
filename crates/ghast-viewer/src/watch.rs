@@ -62,25 +62,12 @@ impl<B: Behavior> Behavior for Watched<B> {
     }
 
     fn interests(&self) -> Interests {
-        let mut i = if self.inner_done {
+        let i = if self.inner_done {
             Interests::NONE
         } else {
             self.inner.interests()
         };
-        let watched = self.viewer.hub().active();
-        match self.viewer.config().entities {
-            crate::EntityTracking::Always => {
-                i |= Interests::ENTITIES | Interests::PLAYER_LIST | Interests::PLAYER_SKINS;
-            }
-            crate::EntityTracking::WhileWatched if watched => {
-                i |= Interests::ENTITIES | Interests::PLAYER_LIST | Interests::PLAYER_SKINS;
-            }
-            _ => {}
-        }
-        if self.viewer.hub().active() {
-            i |= Interests::BLOCK_UPDATES;
-        }
-        i
+        i | self.viewer.feed_interests()
     }
 
     fn raw_packets(&self, version: GameVersion) -> Cow<'static, [i32]> {
@@ -89,20 +76,10 @@ impl<B: Behavior> Behavior for Watched<B> {
         } else {
             self.inner.raw_packets(version)
         };
-        let active = self.viewer.hub().active();
-        let ours = if version == GameVersion::V1_8_9 {
-            if active {
-                RAW_WATCHED_1_8
-            } else {
-                RAW_ALWAYS_1_8
-            }
-        } else {
-            // modern sessions: only the entity events, only while a page watches
-            match crate::modern_map(version) {
-                Some(m) if active => m.fx_packets,
-                _ => return inner,
-            }
-        };
+        let ours = self.viewer.feed_raw_packets(version);
+        if ours.is_empty() {
+            return inner;
+        }
         if inner.is_empty() {
             return Cow::Borrowed(ours);
         }
@@ -128,7 +105,7 @@ impl<B: Behavior> Behavior for Watched<B> {
     fn after_tick(&mut self, view: &TickView<'_>) {
         // the engine calls this also once the inner behaviour has finished, like for any behaviour
         self.inner.after_tick(view);
-        self.viewer.hub().tick(&View(view));
+        self.viewer.feed_tick(view);
     }
 
     fn running(&self) -> bool {
@@ -138,8 +115,58 @@ impl<B: Behavior> Behavior for Watched<B> {
 
     fn stop(&mut self, reason: &str) {
         self.inner.stop(reason);
-        self.viewer
-            .hub()
+        self.viewer.feed_session_ended(reason);
+    }
+}
+
+/// The viewer's side of a bot session, shared by [`Watched`] and the plugin form
+/// (`crate::plugin`).
+impl Viewer {
+    /// The packet groups the feed needs now (more while a page watches).
+    pub(crate) fn feed_interests(&self) -> Interests {
+        let watched = self.hub().active();
+        let mut i = Interests::NONE;
+        match self.config().entities {
+            crate::EntityTracking::Always => {
+                i |= Interests::ENTITIES | Interests::PLAYER_LIST | Interests::PLAYER_SKINS;
+            }
+            crate::EntityTracking::WhileWatched if watched => {
+                i |= Interests::ENTITIES | Interests::PLAYER_LIST | Interests::PLAYER_SKINS;
+            }
+            _ => {}
+        }
+        if watched {
+            i |= Interests::BLOCK_UPDATES;
+        }
+        i
+    }
+
+    /// The raw packet ids the feed needs now (sorted; more while a page watches).
+    pub(crate) fn feed_raw_packets(&self, version: GameVersion) -> &'static [i32] {
+        let active = self.hub().active();
+        if version == GameVersion::V1_8_9 {
+            if active {
+                RAW_WATCHED_1_8
+            } else {
+                RAW_ALWAYS_1_8
+            }
+        } else {
+            // modern sessions: only the entity events, only while a page watches
+            match crate::modern_map(version) {
+                Some(m) if active => m.fx_packets,
+                _ => &[],
+            }
+        }
+    }
+
+    /// Feeds one tick (the pose after the movement step).
+    pub(crate) fn feed_tick(&self, view: &TickView<'_>) {
+        self.hub().tick(&View(view));
+    }
+
+    /// The session ended.
+    pub(crate) fn feed_session_ended(&self, reason: &str) {
+        self.hub()
             .session_ended(&format!("The bot left the game ({reason})"));
     }
 }

@@ -1043,6 +1043,7 @@ dependencies = [
  "ghast-client",
  "ghast-data",
  "ghast-entity",
+ "ghast-ext",
  "ghast-inventory",
  "ghast-protocol",
  "ghast-world",

@@ -3,7 +3,9 @@
 //!
 //! - [`Viewer`]: one per bot. [`Viewer::watch`] wraps the bot's behaviour so each client tick
 //!   feeds the viewer (read-only: it never writes to the connection), [`Viewer::start`] serves
-//!   the page over HTTP + WebSocket (127.0.0.1 by default).
+//!   the page over HTTP + WebSocket (127.0.0.1 by default). With the feature `plugin`
+//!   (experimental) a `Viewer` is also a ghast-ext plugin: `Ext::plugin(viewer.clone())` feeds
+//!   it like `watch` does.
 //! - Zero cost while nobody watches: no frames are built and no columns copied; the server
 //!   stops itself after [`ViewerConfig::idle`] without a page.
 //! - Textures and models are taken at run time from the vanilla client jar (downloaded from
@@ -43,6 +45,8 @@ pub mod entities;
 pub mod feed;
 pub mod hub;
 mod legacy_table;
+#[cfg(feature = "plugin")]
+mod plugin;
 pub mod protocol;
 pub mod record;
 pub mod replay;
@@ -411,7 +415,8 @@ impl Viewer {
         &self.inner.hub
     }
 
-    /// Wraps a behaviour so its ticks feed this viewer.
+    /// Wraps a behaviour so its ticks feed this viewer. A ghast-ext bot can install the viewer
+    /// as a plugin instead (feature `plugin`: `Ext::plugin(viewer.clone())`).
     pub fn watch<B>(&self, behavior: B) -> Watched<B> {
         Watched::new(behavior, self.clone())
     }
