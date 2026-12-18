@@ -12,6 +12,7 @@ members = [
     "crates/ghast-inventory",
     "crates/ghast-pathfinder",
     "crates/ghast-physics",
+    "crates/ghast-plugins",
     "crates/ghast-protocol",
     "crates/ghast-viewer",
     "crates/ghast-world",

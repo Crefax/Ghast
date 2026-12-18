@@ -1011,6 +1011,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "ghast-plugins"
+version = "0.6.5"
+dependencies = [
+ "bytes",
+ "ghast-auth",
+ "ghast-client",
+ "ghast-ext",
+ "ghast-protocol",
+ "ghast-viewer",
+ "log",
+ "tokio",
+]
+
+[[package]]
 name = "ghast-protocol"
 version = "0.6.5"
 dependencies = [
