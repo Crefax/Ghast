@@ -3379,3 +3379,23 @@ hex…],"events":[{"slot","button","mode","packets"` + state `} | {"server_slot"
 "packets"` + state `}]}`; `set_creative_mode_slot` packets are tag 1 + short slot + the stack in
 `OPTIONAL_UNTRUSTED_STREAM_CODEC`'s layout (each component value length-prefixed, components in
 type id order), checked to decode to the client's packet.
+
+### Map items: `map_data.jsonl.gz` (every version)
+
+`map-data` (in `golden`): what the client keeps and draws for a map item. `{"type":"color",
+"packed","argb"}` per colour byte 0 – 255: the ARGB value of a pixel of that byte as the client's
+map texture gets it (1.8.9 / 1.12.2 `MapRenderer`'s texture update with
+`MaterialColor.COLORS[b / 4].getRenderColor(b & 3)`, a checker pattern for base colour 0 with
+`argb_odd` for odd pixel indices, `null` where the base colour is not registered; 1.16.5 the same
+through `MapColor` with 0 for base colour 0, swapped back from the native image's ABGR; 26.x
+`MapColor.getColorFromPackedId`). `{"type":"decoration","id","name"}`: the icon types (1.12.2 and
+1.16.5 the icon type enum, 26.x the built-in `map_decoration_type` registry; 1.8.9 icons are bare
+numbers). `{"type":"packet","body","map","scale",…,"icons","colors_fnv"}`: scripted map packets
+built and written by the real packet (26.x its `STREAM_CODEC`), read back and handled like the
+client's network handler (a map state per id, created on first use; 26.x with the first packet's
+scale and lock), then the state of that map: scale, `tracking` (1.12.2, 1.16.5), `locked`
+(1.16.5, 26.x), the icons (type, x, z, rotation, `name` on 1.16.5 / 26.x) and the FNV-1a 64 hash
+of the 16384 colour bytes. 1.12.2 adds one hand-written body whose icon type nibble is past the
+enum (the read clamps it). Replayed by `crates/ghast-data/tests/oracle_map_colors.rs` (colours,
+decoration names), `crates/ghast-client/src/engine/tests/maps.rs` (every packet through the
+wire layer and the engine) and `crates/ghast-client/tests/maps.rs` (through the whole client).

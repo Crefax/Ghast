@@ -75,6 +75,7 @@ public final class Main {
             case "selection" -> Io.write(a.path("--out", golden.resolve("selection_shapes.jsonl.gz")), Main::selection);
             case "items" -> Io.write(a.path("--out", golden.resolve("items.jsonl.gz")), ItemDump::lines);
             case "item-attacks" -> Io.write(a.path("--out", golden.resolve("item_attacks.jsonl.gz")), ItemAttackDump::lines);
+            case "map-data" -> Io.write(a.path("--out", golden.resolve("map_data.jsonl.gz")), MapDump::lines);
             case "hashed-stacks" -> Io.write(a.path("--out", golden.resolve("hashed_stacks.jsonl.gz")), HashDump::lines);
             case "net-crypto" -> Io.write(a.path("--out", golden.resolve("net_crypto.jsonl.gz")), NetCryptoDump::lines);
             case "chat-signing" -> Io.write(a.path("--out", golden.resolve("chat_signing.jsonl.gz")), ChatSigningDump::lines);
@@ -182,6 +183,7 @@ public final class Main {
                   place [--seed N] [--count N] [--out FILE]  right clicks on blocks (placement prediction, acks)
                   joins [--out FILE]                   joins through the level-load gate (delayed load)
                   hashed-stacks [--out FILE]           item stack wire bytes + the client's HashedStack
+                  map-data [--out FILE]                map colours, decoration types and map packets through the real codec and map data
                   net-crypto [--out FILE]              login encryption: session hash, AES/CFB8, hello / key packets
                   chat-signing [--out FILE]            signed chat: session update, chat / command signatures, acks
                   biome-climate [--out FILE]           biome climate settings, precipitation and temperature at positions
@@ -265,6 +267,7 @@ public final class Main {
         Io.write(dir.resolve("selection_shapes.jsonl.gz"), Main::selection);
         Io.write(dir.resolve("items.jsonl.gz"), ItemDump::lines);
         Io.write(dir.resolve("item_attacks.jsonl.gz"), ItemAttackDump::lines);
+        Io.write(dir.resolve("map_data.jsonl.gz"), MapDump::lines);
         Io.write(dir.resolve("hashed_stacks.jsonl.gz"), HashDump::lines);
         // The login and chat dumps live per version range (26.4 replaced the key exchange and the command tree).
         if (Compat.ported("net-crypto")) {

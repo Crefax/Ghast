@@ -159,6 +159,7 @@ public final class Main {
             }
             case "entity-sizes" -> write(a.path("--out", golden.resolve("entity_sizes.jsonl.gz")), EntitySizeDump::lines);
             case "item-attacks" -> write(a.path("--out", golden.resolve("item_attacks.jsonl.gz")), ItemAttackDump::lines);
+            case "map-data" -> write(a.path("--out", golden.resolve("map_data.jsonl.gz")), MapDump::lines);
             case "place" -> {
                 long seed = a.lng("--seed", 1);
                 int count = (int) a.lng("--count", PlaceDump.CASES);
@@ -228,6 +229,7 @@ public final class Main {
                                                        --menu M: special menu M (brewing, enchanting, anvil, beacon, merchant, horse, furnace, all)
                   entity-sizes [--out FILE]            width/height/eye height of every entity type + variants
                   item-attacks [--out FILE]            attack attribute modifiers of every item (held in the main hand)
+                  map-data [--out FILE]                map colours and map packets through the real packet and map state
                   place [--seed N] [--count N] [--out FILE]  right clicks on blocks through the real use key
                   air-use [--seed N] [--count N] [--out FILE]  item uses in the air (buckets, boats, bows, food...) through the real use key
                   creative-clicks [--seed N] [--count N] [--out FILE]  creative inventory screen, pick block, creative window clicks
@@ -286,6 +288,7 @@ public final class Main {
         });
         write(dir.resolve("entity_sizes.jsonl.gz"), EntitySizeDump::lines);
         write(dir.resolve("item_attacks.jsonl.gz"), ItemAttackDump::lines);
+        write(dir.resolve("map_data.jsonl.gz"), MapDump::lines);
         write(dir.resolve("place.jsonl.gz"), sink -> PlaceDump.cases(1, PlaceDump.CASES, sink));
         write(dir.resolve("air_use.jsonl.gz"), sink -> AirUseDump.cases(1, AirUseDump.CASES, sink));
         write(dir.resolve("boats.jsonl.gz"), sink -> runAll(Boats.golden(), sink));

@@ -121,6 +121,7 @@ public final class Main {
             case "interp" -> Io.write(a.path("--out", golden.resolve("interp.jsonl.gz")), sink -> InterpDump.lines(1, sink));
             case "entity-sizes" -> Io.write(a.path("--out", golden.resolve("entity_sizes.jsonl.gz")), EntitySizeDump::lines);
             case "item-attacks" -> Io.write(a.path("--out", golden.resolve("item_attacks.jsonl.gz")), ItemAttackDump::lines);
+            case "map-data" -> Io.write(a.path("--out", golden.resolve("map_data.jsonl.gz")), MapDump::lines);
             case "place" -> {
                 long seed = a.lng("--seed", 1);
                 int count = (int) a.lng("--count", PlaceDump.CASES);
@@ -196,6 +197,7 @@ public final class Main {
                   voxels [--out FILE]                  voxel grids of every collision shape + per-state facts
                   entity-sizes [--out FILE]            dimensions / eye heights of every entity type, poses, variants
                   item-attacks [--out FILE]            attack attribute modifiers of every item (held in the main hand)
+                  map-data [--out FILE]                map colours, icon types and map packets through the real packet and map state
                   air-use [--seed N] [--count N] [--out FILE]  item uses in the air (buckets, boats, bows, food...) through the real use key
                   place [--seed N] [--count N] [--out FILE]  right clicks on blocks through the real use key
                   creative-clicks [--seed N] [--count N] [--out FILE]  creative inventory screen, pick block, saved toolbars, creative window clicks
@@ -254,6 +256,7 @@ public final class Main {
         Io.write(dir.resolve("voxel_shapes.jsonl.gz"), Main::voxels);
         Io.write(dir.resolve("entity_sizes.jsonl.gz"), EntitySizeDump::lines);
         Io.write(dir.resolve("item_attacks.jsonl.gz"), ItemAttackDump::lines);
+        Io.write(dir.resolve("map_data.jsonl.gz"), MapDump::lines);
         Io.write(dir.resolve("place.jsonl.gz"), sink -> PlaceDump.cases(1, PlaceDump.CASES, sink));
         Io.write(dir.resolve("air_use.jsonl.gz"), sink -> AirUseDump.cases(1, AirUseDump.CASES, sink));
         Io.write(dir.resolve("selection_shapes.jsonl.gz"), Main::selection);
