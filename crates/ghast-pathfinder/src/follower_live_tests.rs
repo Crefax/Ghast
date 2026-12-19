@@ -2,7 +2,7 @@
 //! client knows go into the plan's limits and into every simulated look-ahead and check.
 
 use super::tests::SimIo;
-use super::{FollowConfig, FollowStatus, Follower, touches_hazard};
+use super::{FollowConfig, FollowStatus, Follower, Io, touches_hazard};
 use crate::physics::{P18, P264, Physics};
 use crate::plan::{Config, Pathfinder};
 use crate::world::BlockSource;
@@ -331,8 +331,14 @@ fn reach_from_off_centre_start_steps_closer() {
         let goal = Goal::Reach { pos: target, range };
         let start = Pathfinder::start_block(feet);
         let centre = [0.5, 64.0, 0.5];
-        assert!(goal.reached_at(start, centre, version, w), "{version:?}");
-        assert!(!goal.reached_at(start, feet, version, w), "{version:?}");
+        assert!(
+            goal.reached_at(start, centre, EYE, version, w),
+            "{version:?}"
+        );
+        assert!(
+            !goal.reached_at(start, feet, EYE, version, w),
+            "{version:?}"
+        );
         let mut io = SimIo::<P, _>::new(w, feet);
         let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
         f.goto(goal.clone());
@@ -348,7 +354,10 @@ fn reach_from_off_centre_start_steps_closer() {
         let s = f.stats();
         assert_eq!(status, FollowStatus::Arrived, "{version:?} at {p:?}, {s:?}");
         let here = Pathfinder::start_block(p);
-        assert!(goal.reached_at(here, p, version, w), "{version:?} at {p:?}");
+        assert!(
+            goal.reached_at(here, p, EYE, version, w),
+            "{version:?} at {p:?}"
+        );
         assert_eq!(s.replans, 0, "{version:?}: {s:?}");
     }
     let mut w18 = super::tests::flat(2);
@@ -360,6 +369,165 @@ fn reach_from_off_centre_start_steps_closer() {
     w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
     w26.fill_raw([5, 64, 0], [5, 64, 0], stone);
     check::<P264, _>(&w26, Version::V26_4);
+}
+
+/// A standing player's eye height.
+const EYE: f64 = crate::sight::EYE_HEIGHT;
+
+/// The live arrival check reads `Reach` from the live eyes: a block overhead 4.38 from the
+/// standing eyes is in a reach of 4.42, but not from the sneaking eyes (1.8.9: 1.54, 4.46
+/// away; 26.4: 1.27, 4.73 away), on 1.8.9 and 26.4.
+#[test]
+fn reach_from_the_sneaking_eyes() {
+    fn check<W: BlockSource>(w: &W, version: Version, sneak_eye: f64) {
+        let (feet, target) = ([0.5, 64.0, 0.5], [0, 70, 0]);
+        let goal = Goal::Reach {
+            pos: target,
+            range: 4.42,
+        };
+        let p = Pathfinder::start_block(feet);
+        assert!(goal.reached_at(p, feet, EYE, version, w), "{version:?}");
+        assert!(
+            !goal.reached_at(p, feet, sneak_eye, version, w),
+            "{version:?}"
+        );
+    }
+    let mut w18 = super::tests::flat(2);
+    w18.fill_raw([0, 70, 0], [0, 70, 0], IDS_1_8.stone);
+    check(&w18, Version::V1_8, 1.62 - 0.08);
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    let stone = ids_26_4().stone;
+    w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+    w26.fill_raw([0, 70, 0], [0, 70, 0], stone);
+    check(&w26, Version::V26_4, 1.27);
+}
+
+/// Reach arrival right after a sneaking centre-tap: the live pose still reads sneaking at the
+/// arrival check (the eyes 0.08 lower on 1.8.9, 0.35 on 26.4), where the block overhead is
+/// out of reach, while the standing eyes the planner used (and the player has once the
+/// follower releases the keys) see it. The follower arrives instead of replanning the same
+/// path until `GaveUp`, on 1.8.9 and 26.4.
+#[test]
+fn reach_arrival_right_after_a_sneaking_centre_tap() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version, sneak_eye: f64) {
+        let goal = Goal::Reach {
+            pos: [0, 70, 0],
+            range: 4.42,
+        };
+        let feet = [2.5, 64.0, 0.5];
+        let start = Pathfinder::start_block(feet);
+        assert!(
+            !goal.reached_at(start, feet, EYE, version, w),
+            "{version:?}"
+        );
+        // The planner's end (x 1, standing) sees the block; sneaking eyes there do not.
+        let end = [1.5, 64.0, 0.5];
+        assert!(
+            goal.reached_at([1, 64, 0], end, EYE, version, w),
+            "{version:?}"
+        );
+        assert!(
+            !goal.reached_at([1, 64, 0], end, sneak_eye, version, w),
+            "{version:?}"
+        );
+        let mut io = SimIo::<P, _>::new(w, feet);
+        io.live_eyes = Some(sneak_eye);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal.clone());
+        let mut status = FollowStatus::Moving;
+        while io.ticks < 400 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        let s = f.stats();
+        assert_eq!(status, FollowStatus::Arrived, "{version:?} {s:?}");
+        assert_eq!(s.replans, 0, "{version:?}: {s:?}");
+        // On the planner's end block (judged at its centre, like the search).
+        let p = io.feet();
+        assert_eq!(
+            Pathfinder::start_block(p),
+            [1, 64, 0],
+            "{version:?} at {p:?}"
+        );
+    }
+    let mut w18 = super::tests::flat(2);
+    w18.fill_raw([0, 70, 0], [0, 70, 0], IDS_1_8.stone);
+    check::<P18, _>(&w18, Version::V1_8, 1.62 - 0.08);
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    let stone = ids_26_4().stone;
+    w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+    w26.fill_raw([0, 70, 0], [0, 70, 0], stone);
+    check::<P264, _>(&w26, Version::V26_4, 1.27);
+}
+
+/// The opposite case on 26.4: at the planner's end an overhang (a top slab, y 65.5 – 66, in
+/// the next cell toward the block) appears, which hides the block from the standing eyes but
+/// not from the sneaking eyes (1.27) the live pose still reads. The player can stand up there
+/// (nothing over its own cell), and `release` stands it: the follower must not report
+/// `Arrived` from eyes it will no longer have. It plans again and arrives where the standing
+/// eyes see the block.
+#[test]
+fn reach_arrival_ignores_sneaking_eyes_where_the_player_stands_up() {
+    let goal = Goal::Reach {
+        pos: [4, 65, 0],
+        range: 4.0,
+    };
+    let slab = ghast_data::v26_4::BlockState::parse("stone_slab[type=top]")
+        .unwrap()
+        .id();
+    let world = |overhang: bool| {
+        let mut w = ghast_physics::modern::memory_world_26_4();
+        w.load_chunks(-2, -2, 2, 2);
+        let stone = ids_26_4().stone;
+        w.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+        w.fill_raw([4, 65, 0], [4, 65, 0], stone);
+        if overhang {
+            w.fill_raw([1, 65, 0], [1, 65, 0], slab);
+        }
+        w
+    };
+    let (w, hidden) = (world(false), world(true));
+    // The geometry: from the end block [0, 64, 0] only the sneaking eyes see past the slab.
+    let end = [0.5, 64.0, 0.5];
+    assert!(goal.reached_at([0, 64, 0], end, EYE, Version::V26_4, &w));
+    assert!(!goal.reached_at([0, 64, 0], end, EYE, Version::V26_4, &hidden));
+    assert!(goal.reached_at([0, 64, 0], end, 1.27, Version::V26_4, &hidden));
+    // The player stands up at the end; under the slab it could not (and the live eyes count).
+    let t = crate::class::table(Version::V26_4);
+    assert!(super::standing_fits(t, &hidden, end));
+    assert!(!super::standing_fits(t, &hidden, [1.5, 64.0, 0.5]));
+    assert!(!super::standing_fits(t, &hidden, [0.75, 64.0, 0.5]));
+    // One block back the block is out of reach: the plan ends on [0, 64, 0].
+    assert!(!goal.reached_at([-1, 64, 0], [-0.5, 64.0, 0.5], EYE, Version::V26_4, &w));
+
+    let mut io = SimIo::<P264, _>::new(&w, [-2.5, 64.0, 0.5]);
+    io.live_eyes = Some(1.27);
+    io.trap = Some(([0, 64, 0], vec![([1, 65, 0], u32::from(slab))]));
+    let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+    f.goto(goal.clone());
+    let mut status = FollowStatus::Moving;
+    while io.ticks < 600 {
+        status = f.step(&mut io);
+        if status != FollowStatus::Moving {
+            break;
+        }
+        io.advance();
+    }
+    assert!(io.trap.is_none(), "the player reached the planner's end");
+    let p = io.feet();
+    let s = f.stats();
+    assert_eq!(status, FollowStatus::Arrived, "at {p:?}, {s:?}");
+    assert!(s.replans >= 1, "{s:?}");
+    let here = Pathfinder::start_block(p);
+    assert!(
+        goal.reached_at(here, p, EYE, Version::V26_4, io.world()),
+        "arrived at {p:?} where the standing eyes do not see the block"
+    );
 }
 
 /// A behaviour that retargets every 10 ticks (an entity followed) keeps what the follower

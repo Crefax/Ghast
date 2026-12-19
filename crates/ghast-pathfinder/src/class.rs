@@ -767,7 +767,6 @@ pub(crate) fn item_name(version: Version, id: u16) -> Option<&'static str> {
 }
 
 /// The raw default state of the block named `name` (a block item has its block's name).
-#[cfg_attr(not(feature = "client"), allow(dead_code))]
 pub(crate) fn block_named(version: Version, name: &str) -> Option<u32> {
     match version {
         #[cfg(feature = "v1_8")]

@@ -32,6 +32,10 @@ pub(crate) trait Io {
     fn observation(&self) -> Observation;
     /// The server moved the player this tick (teleport, respawn).
     fn moved_by_server(&self) -> bool;
+    /// The live eye height above the feet (a standing player's 1.62 unless sneaking).
+    fn eye_height(&self) -> f64 {
+        crate::sight::EYE_HEIGHT
+    }
     /// The player respawned or changed dimension this tick (a server move that is no
     /// correction of the follower's movement).
     fn respawned(&self) -> bool {
@@ -311,6 +315,13 @@ impl Io for TickContext<'_> {
             sprinting: pose.sprinting,
             food: self.health().food,
         }
+    }
+
+    fn eye_height(&self) -> f64 {
+        // the version's standing or sneaking eyes (the client knows no swimming / crawling
+        // pose: those read as standing)
+        let pose = self.pose();
+        self.eyes(pose).y - pose.pos.y
     }
 
     fn moved_by_server(&self) -> bool {
@@ -1301,6 +1312,43 @@ fn touches_hazard<W: BlockSource + ?Sized>(t: &Table, w: &W, pos: [f64; 3]) -> b
         }
     }
     false
+}
+
+/// 1.14+ (1.16.5, 26.x): sneaking shrinks the box to 1.5, and with the keys released a
+/// ceiling too low for the standing box keeps the player crouched (`Player.updatePlayerPose`
+/// falls back to the crouching pose). 1.8 – 1.12 have no such pose: the player always stands.
+const fn ceiling_crouches(version: Version) -> bool {
+    match version {
+        #[cfg(feature = "v1_8")]
+        Version::V1_8 => false,
+        #[cfg(feature = "v1_12_2")]
+        Version::V1_12 => false,
+        #[allow(unreachable_patterns)]
+        _ => true,
+    }
+}
+
+/// Whether a standing player's box (0.6 × 1.8) at feet `pos` is clear of collision, by the
+/// planner's block classes (a cell's collision counts over the whole cell; an unloaded cell
+/// counts as clear, so the standing eyes stay the judge there).
+fn standing_fits<W: BlockSource + ?Sized>(t: &Table, w: &W, pos: [f64; 3]) -> bool {
+    const HALF: f64 = 0.3;
+    const EPS: f64 = 1e-7;
+    let [px, py, pz] = pos;
+    let top = py + crate::moves::HEIGHT;
+    for x in (px - HALF + EPS).floor() as i32..=(px + HALF - EPS).floor() as i32 {
+        for z in (pz - HALF + EPS).floor() as i32..=(pz + HALF - EPS).floor() as i32 {
+            for y in (py + EPS).floor() as i32..=(top - EPS).floor() as i32 {
+                let fy = f64::from(y);
+                if class_at(t, w, [x, y, z])
+                    .is_some_and(|c| c.blocks_between((py - fy) as f32, (top - fy) as f32))
+                {
+                    return false;
+                }
+            }
+        }
+    }
+    true
 }
 
 /// Most ticks [`rest_is_safe`] lets the player slide with the keys released before it must be
@@ -3122,18 +3170,37 @@ impl Follower {
                 let goal = self.goal.as_ref().expect("following without a goal");
                 // The search's own test: from the real feet at the start (a path of no
                 // moves), from the end block's centre after moves (the player stands within
-                // the stop tolerance of it).
+                // the stop tolerance of it). Judged from the standing eyes: the planner's,
+                // and the player's once `release` stands it up (so a live pose still
+                // sneaking after a centring tap cannot make the planner and the follower
+                // disagree and replan the same path again and again). The live, lower eyes
+                // count only where the player cannot stand up: a ceiling too low for the
+                // standing box keeps it crouched with the keys released (1.14+).
                 let end = path.steps.last().expect("non-empty path");
-                if !path.partial
-                    && goal.needs_world()
-                    && !goal.reached_at(
+                let live = ctx.eye_height();
+                let stays_crouched = live < crate::sight::EYE_HEIGHT - 1e-9
+                    && ceiling_crouches(path.version)
+                    && !standing_fits(table(path.version), &world_of(ctx), obs.pos);
+                let sees = |eye: f64| {
+                    goal.reached_at(
                         Pathfinder::start_block(obs.pos),
                         obs.pos,
+                        eye,
                         path.version,
                         &world_of(ctx),
-                    )
-                    && (path.steps.len() == 1
-                        || !goal.reached_at(end.pos, end.target(), path.version, &world_of(ctx)))
+                    ) || (path.steps.len() > 1
+                        && goal.reached_at(
+                            end.pos,
+                            end.target(),
+                            eye,
+                            path.version,
+                            &world_of(ctx),
+                        ))
+                };
+                if !path.partial
+                    && goal.needs_world()
+                    && !sees(crate::sight::EYE_HEIGHT)
+                    && !(stays_crouched && sees(live))
                 {
                     // At the end, but the block to reach is out of sight from where the
                     // player stands (a block in the way now, a push): plan again from here.
@@ -3470,6 +3537,9 @@ pub(crate) mod tests {
         pub(crate) refuse_delay: u32,
         /// Busy ([`Io::busy`]) while [`SimIo::ticks`] is in the range.
         pub(crate) busy_at: Option<(std::ops::Range<u32>, super::Busy)>,
+        /// The live eye height ([`Io::eye_height`]): a pose that still reads sneaking (`None`:
+        /// a standing player's).
+        pub(crate) live_eyes: Option<f64>,
     }
 
     /// The simulated client's hotbar: items are the test's numbers (0 = empty).
@@ -3585,6 +3655,7 @@ pub(crate) mod tests {
                 early_starts: 0,
                 refuse_delay: 3,
                 busy_at: None,
+                live_eyes: None,
             }
         }
 
@@ -3876,6 +3947,10 @@ pub(crate) mod tests {
 
         fn moved_by_server(&self) -> bool {
             self.moved
+        }
+
+        fn eye_height(&self) -> f64 {
+            self.live_eyes.unwrap_or(crate::sight::EYE_HEIGHT)
         }
 
         fn respawned(&self) -> bool {

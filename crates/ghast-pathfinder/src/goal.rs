@@ -54,7 +54,11 @@ pub enum Goal {
     /// the block and a ray from them hits it first (the version's crosshair ray, as the client
     /// targets it): to dig it, use it or place against it. [`Goal::reach`] takes the default
     /// survival reach. [`Goal::is_reached`] checks the distance only (it has no world); the
-    /// planner and the follower check the ray too.
+    /// planner and the follower check the ray too. The planner judges every node with a
+    /// standing player's eyes; the follower's arrival check uses the live eyes (lower while
+    /// sneaking: 1.54 on 1.8.9 – 1.12.2, 1.27 on 1.16.5 and 26.x). A 26.x player swimming or
+    /// crawling (eyes 0.4 above the feet) is still judged with the standing eyes: the client
+    /// does not track those poses.
     Reach {
         /// The block.
         pos: [i32; 3],
@@ -204,21 +208,27 @@ impl Goal {
     }
 
     /// [`Goal::is_reached`] for a player whose feet stand at `feet` (exact position, in block
-    /// `p`), with [`Goal::Reach`]'s distance from the real eyes and its ray in `world`.
+    /// `p`) with the eyes `eye` above them, with [`Goal::Reach`]'s distance from the real
+    /// eyes and its ray in `world`.
     pub(crate) fn reached_at<S: BlockSource + ?Sized>(
         &self,
         p: [i32; 3],
         feet: [f64; 3],
+        eye: f64,
         version: Version,
         world: &S,
     ) -> bool {
         match self {
             Goal::Reach { pos, range } => {
-                let e = [feet[0], feet[1] + EYE_HEIGHT, feet[2]];
+                let e = [feet[0], feet[1] + eye, feet[2]];
                 sight::sees(version, world, e, *pos, *range)
             }
-            Goal::AnyOf(gs) => gs.iter().any(|g| g.reached_at(p, feet, version, world)),
-            Goal::AllOf(gs) => gs.iter().all(|g| g.reached_at(p, feet, version, world)),
+            Goal::AnyOf(gs) => gs
+                .iter()
+                .any(|g| g.reached_at(p, feet, eye, version, world)),
+            Goal::AllOf(gs) => gs
+                .iter()
+                .all(|g| g.reached_at(p, feet, eye, version, world)),
             g => g.is_reached(p),
         }
     }
@@ -562,7 +572,7 @@ mod world_tests {
             s.feet_y,
             f64::from(s.pos[2]) + 0.5,
         ];
-        goal.reached_at(s.pos, feet, v, w)
+        goal.reached_at(s.pos, feet, crate::sight::EYE_HEIGHT, v, w)
     }
 
     #[test]
@@ -684,7 +694,7 @@ mod world_tests {
         assert_eq!(d.status, crate::FollowStatus::Arrived, "{goal:?}");
         let p = Pathfinder::start_block(d.end);
         assert!(
-            goal.reached_at(p, d.end, P::VERSION, w),
+            goal.reached_at(p, d.end, crate::sight::EYE_HEIGHT, P::VERSION, w),
             "{goal:?} at {:?}",
             d.end
         );

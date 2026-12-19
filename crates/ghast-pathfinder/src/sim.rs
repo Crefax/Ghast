@@ -121,19 +121,19 @@ impl Turner {
 /// not changed.
 ///
 /// ```
-/// # #[cfg(feature = "v1_8")] {
-/// use ghast_pathfinder::{Config, ControllerConfig, Goal, Pathfinder, SimOutcome, Version, simulate};
+/// use ghast_pathfinder::{Config, ControllerConfig, Goal, MemorySource, Pathfinder, SimOutcome, Version, simulate};
 ///
-/// let mut world = ghast_physics::v1_8::memory_world();
-/// world.load_chunks(-2, -2, 2, 2);
-/// world.fill_raw([-20, 63, -20], [20, 63, 20], 1 << 4);
-/// world.fill_raw([4, 64, -3], [4, 64, 3], 1 << 4); // a step
-/// let path = Pathfinder::new(Config::default())
-///     .plan(Version::V1_8, &world, [0, 64, 0], &Goal::Block([9, 65, 0]))
-///     .unwrap();
-/// let report = simulate(&path, &world, &ControllerConfig::default());
-/// assert_eq!(report.outcome, SimOutcome::Arrived);
-/// # }
+/// for &v in Version::ALL {
+///     let stone = v.block_state("stone").unwrap();
+///     let mut world = MemorySource::new();
+///     world.fill([-20, 63, -20], [20, 63, 20], stone);
+///     world.fill([4, 64, -3], [4, 64, 3], stone); // a step
+///     let path = Pathfinder::new(Config::default())
+///         .plan(v, &world, [0, 64, 0], &Goal::Block([9, 65, 0]))
+///         .unwrap();
+///     let report = simulate(&path, &world, &ControllerConfig::default());
+///     assert_eq!(report.outcome, SimOutcome::Arrived);
+/// }
 /// ```
 #[must_use]
 pub fn simulate<S: BlockSource + ?Sized>(
@@ -217,23 +217,22 @@ enum Body {
 /// verify a long path across several game ticks. Owns its state (no borrows).
 ///
 /// ```
-/// # #[cfg(feature = "v1_8")] {
-/// use ghast_pathfinder::{Config, ControllerConfig, Goal, Pathfinder, SimOutcome, Simulation, Version};
+/// use ghast_pathfinder::{Config, ControllerConfig, Goal, MemorySource, Pathfinder, SimOutcome, Simulation, Version};
 ///
-/// let mut world = ghast_physics::v1_8::memory_world();
-/// world.load_chunks(-1, -1, 1, 1);
-/// world.fill_raw([-10, 63, -10], [10, 63, 10], 1 << 4);
-/// let path = Pathfinder::new(Config::default())
-///     .plan(Version::V1_8, &world, [0, 64, 0], &Goal::Block([8, 64, 3]))
-///     .unwrap();
-/// let mut sim = Simulation::new(&path, &ControllerConfig::default());
-/// let outcome = loop {
-///     if let Some(r) = sim.step(&world, 20, None) {
-///         break r.outcome;
-///     }
-/// };
-/// assert_eq!(outcome, SimOutcome::Arrived);
-/// # }
+/// for &v in Version::ALL {
+///     let mut world = MemorySource::new();
+///     world.fill([-10, 63, -10], [10, 63, 10], v.block_state("stone").unwrap());
+///     let path = Pathfinder::new(Config::default())
+///         .plan(v, &world, [0, 64, 0], &Goal::Block([8, 64, 3]))
+///         .unwrap();
+///     let mut sim = Simulation::new(&path, &ControllerConfig::default());
+///     let outcome = loop {
+///         if let Some(r) = sim.step(&world, 20, None) {
+///             break r.outcome;
+///         }
+///     };
+///     assert_eq!(outcome, SimOutcome::Arrived);
+/// }
 /// ```
 #[derive(Clone, Debug)]
 pub struct Simulation {

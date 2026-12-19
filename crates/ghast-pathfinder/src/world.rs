@@ -61,6 +61,60 @@ impl<T: BlockSource + ?Sized> BlockSource for &T {
     }
 }
 
+/// A small in-memory world for tests and examples, for any version: every block not set is
+/// air (raw state 0 on every version) and every column is loaded. Get raw states by name with
+/// [`Version::block_state`].
+///
+/// ```
+/// use ghast_pathfinder::{BlockSource, MemorySource, Version};
+///
+/// for &v in Version::ALL {
+///     let stone = v.block_state("stone").unwrap();
+///     let mut world = MemorySource::new();
+///     world.fill([-4, 63, -4], [4, 63, 4], stone);
+///     assert_eq!(world.raw_block(0, 63, 0), Some(stone));
+///     assert_eq!(world.raw_block(0, 64, 0), Some(0));
+/// }
+/// ```
+#[derive(Clone, Debug, Default)]
+pub struct MemorySource {
+    blocks: HashMap<[i32; 3], u32>,
+}
+
+impl MemorySource {
+    /// An empty world (all air).
+    #[must_use]
+    pub fn new() -> MemorySource {
+        MemorySource::default()
+    }
+
+    /// Sets one block.
+    pub fn set(&mut self, pos: [i32; 3], raw: u32) {
+        self.blocks.insert(pos, raw);
+    }
+
+    /// Sets every block of the box from `a` to `b` (both corners included, in any order).
+    pub fn fill(&mut self, a: [i32; 3], b: [i32; 3], raw: u32) {
+        for x in a[0].min(b[0])..=a[0].max(b[0]) {
+            for y in a[1].min(b[1])..=a[1].max(b[1]) {
+                for z in a[2].min(b[2])..=a[2].max(b[2]) {
+                    self.blocks.insert([x, y, z], raw);
+                }
+            }
+        }
+    }
+}
+
+impl BlockSource for MemorySource {
+    fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
+        Some(self.blocks.get(&[x, y, z]).copied().unwrap_or(0))
+    }
+
+    fn is_column_loaded(&self, _: i32, _: i32) -> bool {
+        true
+    }
+}
+
 /// The blocks wholly inside a world border: `[x_lo, x_hi) × [z_lo, z_hi)`.
 fn border_cells(b: &ghast_physics::WorldBorder) -> [i32; 4] {
     let cell = |v: f64| v.clamp(-3.0e7, 3.0e7) as i32;

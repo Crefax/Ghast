@@ -66,21 +66,21 @@ impl Area {
 ///   walks in the shortest way).
 ///
 /// ```
-/// # #[cfg(feature = "v1_8")] {
-/// use ghast_pathfinder::{Area, Config, Constraints, Goal, Pathfinder, Version};
+/// use ghast_pathfinder::{Area, Config, Constraints, Goal, MemorySource, Pathfinder, Version};
 ///
-/// let mut world = ghast_physics::v1_8::memory_world();
-/// world.load_chunks(-2, -2, 2, 2);
-/// world.fill_raw([-20, 63, -20], [20, 63, 20], 1 << 4); // stone floor
-/// world.fill_raw([2, 63, -1], [4, 63, 1], 60 << 4); // a farmland patch on the way
-/// let rules = Constraints::default()
-///     .no_step_block("farmland") // do not trample crops
-///     .no_break_block("chest") // do not break chests
-///     .no_step_area(Area::new([10, 60, -20], [12, 70, 20])); // stay out of a region
-/// let pf = Pathfinder::new(Config::default().with_constraints(rules));
-/// let path = pf.plan(Version::V1_8, &world, [0, 64, 0], &Goal::Block([6, 64, 0])).unwrap();
-/// assert!(path.steps.iter().all(|s| s.pos[0] < 2 || s.pos[0] > 4 || s.pos[2].abs() > 1));
-/// # }
+/// for &v in Version::ALL {
+///     let mut world = MemorySource::new();
+///     world.fill([-20, 63, -20], [20, 63, 20], v.block_state("stone").unwrap()); // floor
+///     // a farmland patch on the way
+///     world.fill([2, 63, -1], [4, 63, 1], v.block_state("farmland").unwrap());
+///     let rules = Constraints::default()
+///         .no_step_block("farmland") // do not trample crops
+///         .no_break_block("chest") // do not break chests
+///         .no_step_area(Area::new([10, 60, -20], [12, 70, 20])); // stay out of a region
+///     let pf = Pathfinder::new(Config::default().with_constraints(rules));
+///     let path = pf.plan(v, &world, [0, 64, 0], &Goal::Block([6, 64, 0])).unwrap();
+///     assert!(path.steps.iter().all(|s| s.pos[0] < 2 || s.pos[0] > 4 || s.pos[2].abs() > 1));
+/// }
 /// ```
 #[derive(Clone, Debug, Default, PartialEq)]
 #[non_exhaustive]

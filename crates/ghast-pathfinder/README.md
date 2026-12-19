@@ -261,7 +261,12 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
 - `Path { steps: Vec<Step>, cost, partial, expanded, version }`; `Step { pos, feet_y, kind,
   node, dig, place }`.
 - `BlockSource`: raw block states by position (`None` = unknown). Implemented for
-  ghast-client's `WorldView`, the ghast-world worlds and ghast-physics' `MemoryWorld`s.
+  ghast-client's `WorldView`, the ghast-world worlds, ghast-physics' `MemoryWorld`s and
+  `MemorySource` (a small all-air world for tests and examples, any version).
+- `Version::ALL` (the versions of the build), `Version::block_state(name)` (a block's raw
+  default state), `Version::warm_up()` (builds the block class table and the measured move
+  costs now instead of in the first plan of the process, which otherwise costs a few
+  milliseconds inside a tick).
 - `Controller` (pure: observation in, aim + keys out; physics look-ahead for edge jumps,
   landings and never stepping off where the path does not go), `ControllerConfig`,
   `Command`, `Progress`.
@@ -291,9 +296,12 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
 - `Goal::reach(pos)` / `Goal::Reach { pos, range }`: the eyes (1.62 above the feet) within
   `range` (default 4.5, survival) of the block, and the version's own crosshair ray from them
   (outline shapes, as the client targets blocks) hits the block first. The planner tests the
-  ray at the nodes within reach, the follower once more where the player stops (out of sight
-  there: it plans again). A block walled in by full cubes on all six sides answers `NoPath` at
-  once. `Goal::is_reached` checks only the distance (it has no world).
+  ray at the nodes within reach (from standing eyes), the follower once more where the player
+  stops, from the standing eyes (the player stands up once it arrives), or from its live,
+  lower eyes only where a ceiling keeps it crouched (1.16.5 and 26.x); out of sight plans
+  again. A
+  block walled in by full cubes on all six sides answers `NoPath` at once. `Goal::is_reached`
+  checks only the distance (it has no world).
 - `Goal::Away { from, distance }`: at least `distance` blocks from every point of `from` (run
   away from mobs); the nearest such place wins.
 - `Goal::AllOf(goals)`: all at once. An empty `AnyOf` (or an `AllOf` of two different blocks)

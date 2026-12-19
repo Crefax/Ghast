@@ -17,18 +17,18 @@
 //!   follows, replans on deviations, teleports and blocked moves, all through `TickContext`.
 //!
 //! ```
-//! # #[cfg(feature = "v1_8")] {
-//! use ghast_pathfinder::{Config, Goal, Pathfinder, Version};
+//! use ghast_pathfinder::{Config, Goal, MemorySource, Pathfinder, Version};
 //!
-//! let mut world = ghast_physics::v1_8::memory_world();
-//! world.load_chunks(-2, -2, 2, 2);
-//! world.fill_raw([-20, 63, -20], [20, 63, 20], 1 << 4); // stone floor
-//! world.fill_raw([3, 64, -5], [3, 64, 5], 1 << 4); // a low wall to jump over
-//! let pf = Pathfinder::new(Config::default());
-//! let path = pf.plan(Version::V1_8, &world, [0, 64, 0], &Goal::Block([8, 64, 0])).unwrap();
-//! assert!(!path.partial);
-//! assert_eq!(path.steps.last().unwrap().pos, [8, 64, 0]);
-//! # }
+//! for &v in Version::ALL {
+//!     let stone = v.block_state("stone").unwrap();
+//!     let mut world = MemorySource::new();
+//!     world.fill([-20, 63, -20], [20, 63, 20], stone); // stone floor
+//!     world.fill([3, 64, -5], [3, 64, 5], stone); // a low wall to jump over
+//!     let pf = Pathfinder::new(Config::default());
+//!     let path = pf.plan(v, &world, [0, 64, 0], &Goal::Block([8, 64, 0])).unwrap();
+//!     assert!(!path.partial);
+//!     assert_eq!(path.steps.last().unwrap().pos, [8, 64, 0]);
+//! }
 //! ```
 
 #![forbid(unsafe_code)]
@@ -80,7 +80,7 @@ pub use moves::{MoveKind, NodeKind};
 pub use physics::Observation;
 pub use plan::{Budget, Config, DigCost, Path, Pathfinder, Place, PlanError, Search, Step};
 pub use sim::{SimOutcome, SimReport, Simulation, simulate};
-pub use world::BlockSource;
+pub use world::{BlockSource, MemorySource};
 
 /// The protocol version whose blocks and physics a plan uses.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
@@ -118,6 +118,62 @@ pub enum Version {
 }
 
 impl Version {
+    /// Every version of this build (its version features), oldest first.
+    ///
+    /// ```
+    /// for v in ghast_pathfinder::Version::ALL {
+    ///     println!("{v:?}");
+    /// }
+    /// ```
+    pub const ALL: &'static [Version] = &[
+        #[cfg(feature = "v1_8")]
+        Version::V1_8,
+        #[cfg(feature = "v1_12_2")]
+        Version::V1_12,
+        #[cfg(feature = "v1_16_5")]
+        Version::V1_16_5,
+        #[cfg(feature = "v26_1")]
+        Version::V26_1,
+        #[cfg(feature = "v26_2")]
+        Version::V26_2,
+        #[cfg(feature = "v26_3")]
+        Version::V26_3,
+        #[cfg(feature = "v26_4")]
+        Version::V26_4,
+    ];
+
+    /// The raw default state of the block with the registry name `name` (no namespace; 1.8.9
+    /// and 1.12.2 use their own names, e.g. `"web"`), as [`BlockSource::raw_block`] gives it:
+    /// `None` for a name the version does not know.
+    ///
+    /// ```
+    /// for &v in ghast_pathfinder::Version::ALL {
+    ///     assert_eq!(v.block_state("air"), Some(0));
+    ///     assert!(v.block_state("stone").is_some_and(|s| s != 0));
+    ///     assert_eq!(v.block_state("no_such_block"), None);
+    /// }
+    /// ```
+    #[must_use]
+    pub fn block_state(self, name: &str) -> Option<u32> {
+        class::block_named(self, name)
+    }
+
+    /// Builds the version's one-time tables now: the block class table and the move costs
+    /// measured in the physics. Both are built lazily by the first plan of the process
+    /// otherwise, which then costs a few milliseconds more (about 5 ms on 1.8.9 and 26.1 in a
+    /// release build) inside a tick. Call it once at start-up, before the first tick of the
+    /// first bot of this version; later calls (and plans) reuse the tables. Thread-safe.
+    ///
+    /// ```
+    /// for &v in ghast_pathfinder::Version::ALL {
+    ///     v.warm_up();
+    /// }
+    /// ```
+    pub fn warm_up(self) {
+        let _ = class::table(self);
+        let _ = Costs::of(self);
+    }
+
     /// The planner's version for a client version: `None` when the planner does not support it
     /// or its feature is off.
     #[cfg(feature = "client")]
@@ -167,6 +223,19 @@ mod tests_util {
             #[cfg(feature = "v26_4")]
             Version::V26_4,
         ]
+    }
+
+    /// After `warm_up` the tables are the ones a plan uses (built once, then reused).
+    #[test]
+    fn warm_up_builds_the_tables_once() {
+        for v in versions() {
+            v.warm_up();
+            let (table, costs) = (crate::class::table(v), crate::Costs::of(v));
+            v.warm_up();
+            assert!(std::ptr::eq(table, crate::class::table(v)), "{v:?}");
+            assert!(std::ptr::eq(costs, crate::Costs::of(v)), "{v:?}");
+            assert!(costs.walk_speed > 0.0, "{v:?}");
+        }
     }
 }
 

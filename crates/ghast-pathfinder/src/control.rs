@@ -251,26 +251,25 @@ struct Roll {
 /// [`Progress::OffPath`] and [`Controller::current_move`] names the move, to plan around.
 ///
 /// ```
-/// # #[cfg(feature = "v1_8")] {
-/// use ghast_pathfinder::{Config, Controller, ControllerConfig, Goal, Pathfinder, Progress, Version};
+/// use ghast_pathfinder::{Config, Controller, ControllerConfig, Goal, MemorySource, Pathfinder, Progress, Version};
 ///
-/// let mut world = ghast_physics::v1_8::memory_world();
-/// world.load_chunks(-1, -1, 1, 1);
-/// world.fill_raw([-10, 63, -10], [10, 63, 10], 1 << 4);
-/// let path = Pathfinder::new(Config::default())
-///     .plan(Version::V1_8, &world, [0, 64, 0], &Goal::Block([5, 64, 0]))
-///     .unwrap();
-/// let mut c = Controller::new(path, ControllerConfig::default());
-/// // Each tick, with `obs` the player's observation:
-/// # let obs = ghast_pathfinder::Observation { pos: [0.5, 64.0, 0.5], vel: [0.0; 3],
-/// #     on_ground: true, yaw: 0.0, pitch: 0.0, sprinting: false, food: 20 };
-/// let (yaw, pitch) = c.aim(&obs, &world);
-/// // ... the client turns toward (yaw, pitch); `look` is what this tick's movement uses.
-/// let look = (yaw, pitch);
-/// let cmd = c.keys(&obs, look, &world);
-/// assert_eq!(c.progress(), Progress::Moving);
-/// assert!(cmd.keys.forward || cmd.keys == ghast_physics::Keys::NONE);
-/// # }
+/// for &v in Version::ALL {
+///     let mut world = MemorySource::new();
+///     world.fill([-10, 63, -10], [10, 63, 10], v.block_state("stone").unwrap());
+///     let path = Pathfinder::new(Config::default())
+///         .plan(v, &world, [0, 64, 0], &Goal::Block([5, 64, 0]))
+///         .unwrap();
+///     let mut c = Controller::new(path, ControllerConfig::default());
+///     // Each tick, with `obs` the player's observation:
+/// #   let obs = ghast_pathfinder::Observation { pos: [0.5, 64.0, 0.5], vel: [0.0; 3],
+/// #       on_ground: true, yaw: 0.0, pitch: 0.0, sprinting: false, food: 20 };
+///     let (yaw, pitch) = c.aim(&obs, &world);
+///     // ... the client turns toward (yaw, pitch); `look` is what this tick's movement uses.
+///     let look = (yaw, pitch);
+///     let cmd = c.keys(&obs, look, &world);
+///     assert_eq!(c.progress(), Progress::Moving);
+///     assert!(cmd.keys.forward || cmd.keys == ghast_physics::Keys::NONE);
+/// }
 /// ```
 #[derive(Clone, Debug)]
 pub struct Controller {

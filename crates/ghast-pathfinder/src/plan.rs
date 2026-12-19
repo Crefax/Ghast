@@ -704,24 +704,25 @@ impl Pathfinder {
     /// (a slice may see blocks that changed since the previous one).
     ///
     /// ```
-    /// # #[cfg(feature = "v1_8")] {
     /// use std::collections::HashSet;
-    /// use ghast_pathfinder::{Budget, Config, Goal, Pathfinder, Version};
+    /// use ghast_pathfinder::{Budget, Config, Goal, MemorySource, Pathfinder, Version};
     ///
-    /// let mut world = ghast_physics::v1_8::memory_world();
-    /// world.load_chunks(-2, -2, 2, 2);
-    /// world.fill_raw([-30, 63, -30], [30, 63, 30], 1 << 4);
-    /// world.fill_raw([5, 64, -20], [5, 66, 20], 1 << 4); // a wall to go around
-    /// let pf = Pathfinder::new(Config::default());
-    /// let mut search = pf.search(Version::V1_8, [0, 64, 0], Goal::Block([10, 64, 0]), HashSet::new());
-    /// let path = loop {
-    ///     // e.g. once per tick:
-    ///     if let Some(r) = search.step(&world, Budget::nodes(200)) {
-    ///         break r.unwrap();
-    ///     }
-    /// };
-    /// assert_eq!(path, pf.plan(Version::V1_8, &world, [0, 64, 0], &Goal::Block([10, 64, 0])).unwrap());
-    /// # }
+    /// for &v in Version::ALL {
+    ///     let stone = v.block_state("stone").unwrap();
+    ///     let mut world = MemorySource::new();
+    ///     world.fill([-30, 63, -30], [30, 63, 30], stone);
+    ///     world.fill([5, 64, -20], [5, 66, 20], stone); // a wall to go around
+    ///     let pf = Pathfinder::new(Config::default());
+    ///     let goal = Goal::Block([10, 64, 0]);
+    ///     let mut search = pf.search(v, [0, 64, 0], goal.clone(), HashSet::new());
+    ///     let path = loop {
+    ///         // e.g. once per tick:
+    ///         if let Some(r) = search.step(&world, Budget::nodes(200)) {
+    ///             break r.unwrap();
+    ///         }
+    ///     };
+    ///     assert_eq!(path, pf.plan(v, &world, [0, 64, 0], &goal).unwrap());
+    /// }
     /// ```
     #[must_use]
     pub fn search(
@@ -757,17 +758,16 @@ impl Pathfinder {
     /// last plan failed in the simulation, at [`SimReport::reached`]).
     ///
     /// ```
-    /// # #[cfg(feature = "v1_8")] {
-    /// use ghast_pathfinder::{Config, Goal, Pathfinder, SimOutcome, Version};
+    /// use ghast_pathfinder::{Config, Goal, MemorySource, Pathfinder, SimOutcome, Version};
     ///
-    /// let mut world = ghast_physics::v1_8::memory_world();
-    /// world.load_chunks(-1, -1, 1, 1);
-    /// world.fill_raw([-10, 63, -10], [10, 63, 10], 1 << 4);
-    /// let pf = Pathfinder::new(Config::default());
-    /// let (path, sim) = pf.plan_verified(Version::V1_8, &world, [0, 64, 0], &Goal::Block([6, 64, 3]), 3).unwrap();
-    /// assert_eq!(sim.outcome, SimOutcome::Arrived);
-    /// assert!(!path.partial);
-    /// # }
+    /// for &v in Version::ALL {
+    ///     let mut world = MemorySource::new();
+    ///     world.fill([-10, 63, -10], [10, 63, 10], v.block_state("stone").unwrap());
+    ///     let pf = Pathfinder::new(Config::default());
+    ///     let (path, sim) = pf.plan_verified(v, &world, [0, 64, 0], &Goal::Block([6, 64, 3]), 3).unwrap();
+    ///     assert_eq!(sim.outcome, SimOutcome::Arrived);
+    ///     assert!(!path.partial);
+    /// }
     /// ```
     ///
     /// # Errors
@@ -1542,7 +1542,9 @@ impl Search {
                     Some(f) if idx == 0 => f,
                     _ => [f64::from(pos[0]) + 0.5, sp.floor, f64::from(pos[2]) + 0.5],
                 };
-                self.goal.reached_at(pos, feet, self.version, world)
+                // nodes stand: a standing player's eyes
+                self.goal
+                    .reached_at(pos, feet, crate::sight::EYE_HEIGHT, self.version, world)
             } else {
                 self.goal.is_reached(pos)
             };
