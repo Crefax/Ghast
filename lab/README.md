@@ -19,7 +19,8 @@ All: offline mode, `-Xmx896M` (`LAB_HEAP`), compression threshold 256, view dist
 Opped accounts (`LAB_OPS`): `GhastBot`..`GhastBot11`, `GhastBot13`, `Baseline`, `Baseline2`. Op does **not**
 exempt from Grim. `GhastBot` and `GhastBot5` (`LAB_FLY`, read at server start) get allowFlight on join via the lab plugin (`/fly [player] [on|off]`,
 source in `plugins/labfly`, built at start against the 1.8.8 API, loads on both servers; it also logs every resource
-pack status a client sends, `[lab] resource pack status <name> <status>`).
+pack status a client sends, `[lab] resource pack status <name> <status>`, and echoes payloads on the plugin
+channel `ghast:lab_in` back on `ghast:lab_out` for `plugin-channels.sh`).
 Grim alerts and verbose flags are printed to the console (`config.yml` patched on first start).
 
 Why Java 17 for 1.12.2 and 1.16.5: Grim 2.3.73 is Java 17 bytecode and those Paper builds refuse Java 17+
@@ -67,8 +68,19 @@ TP_EVERY=2.3 ./dig-place.sh 26.3   # dig-place with a server teleport onto the b
                              # (spawn-protection=16, a non-op account) and accepts (an op), a broken waterlogged block,
                              # a block a repeating command block puts back every tick, drop / swap hands; prints the bot's
                              # view after each action, the server's block and the Grim flags. PASS = bot == server, 0 flags
-./resource-pack.sh 1.8|1.12|1.16 [url]  # the server announces a pack, the lab plugin logs the client's statuses;
-                             # PASS = ACCEPTED + SUCCESSFULLY_LOADED (a level:// url: FAILED_DOWNLOAD on 1.12+), 0 flags
+./resource-pack.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4 [url]  # the server announces a pack; the client's pack events,
+                             # the lab plugin's status log (1.8 - 1.16), the server's kick (26.x with PACK_REQUIRE=1:
+                             # require-resource-pack=true) and with PACK_SERVE=1 the requests a local HTTP server
+                             # (pack-http.py) saw, headers included. PACK_ARGS passes the example's pack options
+                             # (--packs decline|required|all, --pack-timing 0:10-20:30-40, --pack-download with
+                             # the resource-pack-download feature). PASS = ACCEPTED + (DOWNLOADED +) SUCCESSFULLY_LOADED
+                             # (a level:// url: FAILED_DOWNLOAD on 1.12+), still connected (kicked when a required
+                             # pack is declined), 0 flags
+./plugin-channels.sh 1.8|1.12|1.16|26.1|26.2|26.3 [hex]  # plugin channels (afk example with --plugin-channels /
+                             # --plugin-send): the lab plugin echoes `ghast:lab_in` on `ghast:lab_out` and logs the
+                             # payload and the player's registered channels; a second run without --plugin-channels is
+                             # the control (no echo, nothing read). PASS = the server lists ghast:lab_out, payload
+                             # and echo byte-exact, the server's brand / register seen, 0 Grim flags
 ./place-suppress.sh 1.8|1.12 # placements vanilla does not send (into the bot's own box: nothing written) and ones it
                              # sends that the server refuses (a cow in the spot: rolled back) or ignores (above the
                              # build limit); PASS = as described, 0 Grim flags

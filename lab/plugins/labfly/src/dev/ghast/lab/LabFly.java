@@ -15,18 +15,61 @@ import org.bukkit.event.player.PlayerJoinEvent;
 import org.bukkit.event.player.PlayerResourcePackStatusEvent;
 import org.bukkit.event.player.PlayerRespawnEvent;
 import org.bukkit.plugin.java.JavaPlugin;
+import org.bukkit.plugin.messaging.PluginMessageListener;
 
 /**
  * Lab-only /fly: lets survival test accounts keep allowFlight, as many survival servers grant it.
- * Also logs every resource pack status a client sends.
+ * Also logs every resource pack status a client sends, and runs a plugin channel echo
+ * (lab/plugin-channels.sh): every payload on {@link #CHANNEL_IN} is logged and sent back on
+ * {@link #CHANNEL_OUT}; the channels a player registered are logged a second after the join.
  * Built against the Bukkit API shared by 1.8.8 and 1.16.5 (Java 8 bytecode).
  */
-public final class LabFly extends JavaPlugin implements Listener {
+public final class LabFly extends JavaPlugin implements Listener, PluginMessageListener {
+
+    /**
+     * The echo's channels: namespaced ids (1.13+) that are also legacy-safe names (at most
+     * 20 characters, 1.8 - 1.12), so one name serves every lab.
+     */
+    static final String CHANNEL_IN = "ghast:lab_in";
+    static final String CHANNEL_OUT = "ghast:lab_out";
 
     @Override
     public void onEnable() {
         saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
+        getServer().getMessenger().registerIncomingPluginChannel(this, CHANNEL_IN, this);
+        getServer().getMessenger().registerOutgoingPluginChannel(this, CHANNEL_OUT);
+    }
+
+    private static String hex(byte[] b, int max) {
+        StringBuilder s = new StringBuilder();
+        for (int i = 0; i < b.length && i < max; i++) s.append(String.format("%02x", b[i] & 0xff));
+        if (b.length > max) s.append("..");
+        return s.toString();
+    }
+
+    /** Logs the payload and echoes it (Bukkit sends it only if the player registered CHANNEL_OUT). */
+    @Override
+    public void onPluginMessageReceived(String channel, Player p, byte[] data) {
+        getLogger().info("[lab] plugin message " + p.getName() + " " + channel + " " + data.length + " "
+                + hex(data, 64));
+        boolean listening = p.getListeningPluginChannels().contains(CHANNEL_OUT);
+        p.sendPluginMessage(this, CHANNEL_OUT, data);
+        getLogger().info("[lab] plugin echo " + p.getName() + " " + CHANNEL_OUT + " " + data.length
+                + (listening ? " sent" : " not sent (player does not listen)"));
+    }
+
+    /** The channels the client registered, a second after the join. */
+    private void logChannelsLater(final Player p) {
+        Bukkit.getScheduler().runTaskLater(this, new Runnable() {
+            @Override
+            public void run() {
+                if (p.isOnline()) {
+                    getLogger().info("[lab] listening channels " + p.getName() + " "
+                            + p.getListeningPluginChannels());
+                }
+            }
+        }, 20L);
     }
 
     private boolean autoFly(Player p) {
@@ -48,7 +91,10 @@ public final class LabFly extends JavaPlugin implements Listener {
         });
     }
 
-    @EventHandler public void onJoin(PlayerJoinEvent e) { grantNextTick(e.getPlayer()); }
+    @EventHandler public void onJoin(PlayerJoinEvent e) {
+        grantNextTick(e.getPlayer());
+        logChannelsLater(e.getPlayer());
+    }
     @EventHandler public void onRespawn(PlayerRespawnEvent e) { grantNextTick(e.getPlayer()); }
     @EventHandler public void onWorld(PlayerChangedWorldEvent e) { grantNextTick(e.getPlayer()); }
     @EventHandler public void onGameMode(PlayerGameModeChangeEvent e) { grantNextTick(e.getPlayer()); }
