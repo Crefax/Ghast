@@ -8,6 +8,119 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+
+- ghast-client: `status` module, the server list ping without logging in: `status(&address,
+  &connector)` / `status_with(.., &StatusOptions)` (handshake protocol, overall time-out, ping
+  on / off) through the session's `Connector` (SOCKS5, remote DNS, policy). `ServerStatus`:
+  version name and protocol, players with sample, description as JSON and plain text, favicon,
+  `enforcesSecureChat`, `preventsChatReports`, latency, raw JSON; tolerant parsing like the
+  vanilla client's. Works with no version feature. New example `status`.
+- ghast-client: `GameVersion::from_protocol` and `ServerStatus::game_version` /
+  `echoes_request` for version detection (what the number means behind a proxy: module docs).
+- ghast-client: `packs` module, server resource packs on every version as the vanilla client's
+  state machine (26.x `ServerPackManager`: several packs, removals, replacements, one reload at
+  a time; 1.8 – 1.16: one pack at a time). `Client::resource_packs(ResourcePackPolicy)`
+  (`DeclineAll`, `AcceptRequired` = the default, `AcceptAll`, `custom(|offer| ..)`);
+  `Client::resource_pack_timing(PackTiming)`: answer / download / load delays in client ticks
+  (ranges, drawn per pack), driven by the tick in play and by the clock in the 26.x
+  configuration state (keep-alives answered meanwhile; packs still loading go on into play);
+  default 0 = the old wire. `TickEvents::resource_packs` (offer with URL, hash, required flag,
+  prompt text, decision; removal; every status sent; downloads), ghast-ext
+  `Event::ResourcePack`.
+- ghast-client / ghast: feature `resource-pack-download` (off by default):
+  `Client::download_resource_packs(Some(PackDownload))` really fetches the packs taken, through
+  the connector's SOCKS5 proxy when its policy routes the host there (remote DNS, never direct
+  instead), with the vanilla headers per version, size cap, redirects and SHA-1 check;
+  "downloaded" goes out when the body arrived. `PackDownload::save_to` keeps the files.
+- Examples: `--packs`, `--pack-timing`, `--pack-download`; lab `resource-pack.sh` on every lab
+  (26.x `require-resource-pack`, a local HTTP server that logs the request headers).
+- ghast-auth: `_minecraft._tcp` SRV records (`srv` module): `Connector::connect_server` /
+  `resolve_server` follow the record like the real client (port 25565 only, first record of
+  the answer, typed address on any failure, `with_srv_timeout`, default 3 s); `ResolveSrv`
+  hook with `Connector::with_srv_resolver` (direct routes, default `DnsSrvResolver::system`:
+  a small built-in DNS client, UDP + TCP on truncation, `/etc/resolv.conf` on Unix, explicit
+  servers elsewhere), `with_proxied_srv_resolver` (opt-in) and `without_srv`;
+  `with_resolver` (a custom address resolver) turns the default SRV lookups off unless an SRV
+  resolver is set explicitly. Proxied targets still never reach a local resolver, and a
+  record that would route a proxied target directly (`localhost.`, a private address) is
+  ignored. Feature `dns-over-https` (also on ghast-client and the
+  facade): `DohSrvResolver`, RFC 8484 through the SOCKS5 proxy, endpoint named by the caller.
+- ghast-client: map items on every version (`Interests::MAPS`, `maps` module): per map id the
+  scale, lock, tracking flag, the 128 × 128 colour bytes with the server's partial patches and
+  the icons, as the vanilla client keeps them; `TickContext::maps` / `TickView::maps`,
+  `TickEvents::maps` (the ids that changed), `MapState::rgba` / `write_rgba` (drawn as the
+  client draws them). At most `Client::max_maps` maps (default 64): the one updated longest
+  ago is dropped, never a map in the main hand or the off hand, each drop counted in
+  `TickEvents::maps_evicted` (the changed-ids list names only kept maps). Without the
+  interest the packet stays skipped before decoding. Checked against the real clients
+  (oracle `map_data.jsonl.gz`). New example `map_dump` (PPM files).
+- ghast-data: `map` module, the map colours and icon type names per version (`MapPalette`),
+  checked against the jar.
+- ghast-inventory: `Stack::map_id`, the map a filled map shows (1.8 / 1.12 damage, 1.16.5
+  `map` tag, 26.x `minecraft:map_id`).
+- ghast-ext: `Bot::map`, `held_map`, `held_map_id`, `wait_for_map`.
+- ghast-client: plugin channels on every version (`plugin_channel` module):
+  `Client::plugin_channels` reads payloads on the listed channels only (all others stay
+  skipped before decoding) into `TickEvents::plugin_messages` (at most 256 per tick, the rest
+  counted in `plugin_messages_dropped`); `TickContext::send_plugin_message`;
+  `Client::on_configuration_payload` answers in the 26.x configuration state and
+  `Client::on_login_plugin_request` answers login plugin requests with data (1.16.5, 26.x);
+  opt-in `Client::register_plugin_channels` (`minecraft:register` / `REGISTER`) with the
+  server's channels in `TickContext::server_channels` (at most 128 names); a listed register,
+  unregister or brand channel is read but never announced as the client's own. ghast-ext:
+  `Bot::send_plugin_message`, `Event::PluginMessage`, `Error::PluginChannel`.
+- ghast-client: `TickEvents::resource_packs_dropped` (pack events past 64 per tick, also in the
+  26.x configuration state); a session keeps at most 64 resource packs (an offer over that is
+  answered "declined"; vanilla has no cap); `PackDownload::allow_local`: local pack hosts
+  (`localhost`, loopback, private, link-local, site-local, carrier-grade NAT and `0.0.0.0/8`
+  addresses, also in their IPv4-mapped / IPv4-compatible IPv6 forms) are refused for the
+  URL and its redirects unless allowed, and answered as a failed download (examples:
+  `--pack-download-local`).
+- ghast-client: `TickContext::uses_finished`, the session's count of item uses the server
+  finished.
+- ghast-pathfinder: `Version::warm_up()` builds the class table and the move costs before the
+  first plan (otherwise a few ms inside its first tick); `Version::ALL`,
+  `Version::block_state(name)` and `MemorySource`, a small in-memory world for any version.
+- ghast-ext: `Block::from_name(version, name)` and `VERSIONS` (the versions of the crate's
+  features). Doc examples of ghast-ext and ghast-pathfinder now run on every enabled version.
+
+### Changed
+
+- ghast-client: direct connections now follow SRV records like the real client: sessions,
+  followed transfers and `status` connect where `_minecraft._tcp.<host>` points (port 25565)
+  and send that version's handshake host (the record's target on every login, plus `_o` on
+  26.4; the status ping by its protocol number). Proxied connections are unchanged unless the
+  connector opts in; `Connector::without_srv()` restores the old behaviour.
+- ghast-client (breaking): `common::Inbound::ResourcePackPush` and
+  `common::ConfigInbound::ResourcePackPush` carry a `Box<packs::ResourcePackOffer>` (was
+  `{ id, required }`); new variants `ResourcePackPop(Option<Uuid>)`.
+- ghast-client (breaking): `common::LoginInbound::PluginRequest` carries the request's `data`
+  (code that builds the variant or matches it without `..` needs the field).
+- ghast-client: the 26.x resource pack answers with no option set now follow the vanilla
+  client's `ServerPackManager` and differ from 0.7.0: every resource reload reports each pack
+  it keeps "loaded" again (a second pack: "loaded" for the first one once more); a pack
+  replaced by a push with the same id, or removed before it loaded, gets no final answer; a
+  failed download answers "discarded" (7) for the other packs not loaded yet; a URL that is
+  not `http` / `https` answers "invalid URL" (5, was accepted / declined per the policy).
+  1.8 – 1.16 answer as before.
+- ghast-ext: `Bot::consume` returns Ok only when the server finished the use (entity status
+  9, also when the task reads it a tick late). A use that started but ended otherwise (the
+  held slot or the used stack changed, a spectator switch on 26.x, a respawn) now fails with
+  the new `Error::UseInterrupted` instead of Ok. AutoEat counts such a meal as a failure and
+  tries again.
+- ghast-plugins: AutoEat eats while a cobweb holds the player (also while it sinks through
+  it) and waits while the player is in powder snow (26.x: it sinks and freezes there).
+
+### Fixed
+
+- ghast-client: on 26.x a respawn without KEEP_ENTITY_DATA starts the new player at full
+  health and no absorption until the server's update (1.8.9 – 1.16.5 keep the old health, as
+  vanilla copies the data tracker there).
+- ghast-pathfinder: the follower's `Goal::Reach` arrival check judges from the standing eyes
+  (a pose still sneaking after a centring tap no longer replans the same path), and from the
+  live, lower eyes only where a ceiling keeps the player crouched (1.16.5, 26.x).
+
 ## 0.7.0 — 2026-12-18
 
 Plugins: reusable parts of a bot that run next to the main task of an

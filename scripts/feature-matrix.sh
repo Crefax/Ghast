@@ -74,6 +74,18 @@ if [ -z "${PACKAGES:-}" ]; then
     check "ghast --features $v,plugins,pathfinder,viewer" \
       -p ghast --no-default-features --features "$v,plugins,pathfinder,viewer"
   done
+  # The optional network features: alone on ghast-auth, with one legacy and one modern version
+  # on the client, together on the facade.
+  check "ghast-auth --all-targets --features dns-over-https" \
+    -p ghast-auth --all-targets --features dns-over-https
+  for v in v1_8 v26_4; do
+    for f in resource-pack-download dns-over-https; do
+      check "ghast-client --all-targets --features $v,$f" \
+        -p ghast-client --all-targets --no-default-features --features "$v,$f"
+    done
+  done
+  check "ghast --features v26_4,resource-pack-download,dns-over-https" \
+    -p ghast --no-default-features --features v26_4,resource-pack-download,dns-over-https
   # The examples that need the optional crates (most examples need 1.8.9).
   check "ghast --all-targets --features v1_8,plugins,pathfinder,viewer" \
     -p ghast --all-targets --no-default-features --features v1_8,plugins,pathfinder,viewer
