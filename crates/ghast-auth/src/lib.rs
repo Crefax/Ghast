@@ -7,6 +7,10 @@
 //! * [`socks5`] and [`connect`]: an RFC 1928 / RFC 1929 SOCKS5 client (username/password auth,
 //!   **remote DNS only**) and a [`connect::Connector`] that opens the game TCP connection, either
 //!   directly or through a proxy, under a configurable [`connect::ProxyPolicy`].
+//! * [`srv`]: `_minecraft._tcp` SRV records, followed like the real client
+//!   ([`connect::Connector::connect_server`]): a small built-in DNS client for direct routes,
+//!   opt-in lookups for proxied ones (own resolver, or DNS-over-HTTPS through the proxy with the
+//!   cargo feature `dns-over-https`). No local DNS query for a proxied target, ever.
 //! * [`crypto`]: the client side of the login Encryption Request: a fresh shared secret, RSA
 //!   PKCS#1 v1.5 encryption with the server's key and the session-server hash.
 //! * [`key_exchange`]: the X25519 login key exchange that replaced it in protocol 778
@@ -52,6 +56,7 @@ pub mod crypto;
 pub mod key_exchange;
 pub mod offline;
 pub mod socks5;
+pub mod srv;
 
 #[cfg(feature = "microsoft")]
 pub mod microsoft;

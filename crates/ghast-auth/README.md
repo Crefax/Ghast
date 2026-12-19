@@ -10,6 +10,12 @@ takes over a socket:
   (`socks5h://`), and a `connect::Connector` that opens the game connection directly or
   through a proxy under a `connect::ProxyPolicy` (for example "proxy required except for
   local addresses").
+- **SRV records** (`srv`): `Connector::connect_server` follows `_minecraft._tcp` records like
+  the real client (port 25565 only, first record of the answer, typed address on any failure).
+  Direct routes ask the system's name servers through a small built-in DNS client (UDP, TCP
+  when truncated; `/etc/resolv.conf` on Unix, explicit servers elsewhere). Proxied routes never
+  query local DNS: they skip SRV unless you opt in with your own `ResolveSrv` or a
+  DNS-over-HTTPS resolver that goes through the proxy (feature `dns-over-https`).
 - **Login encryption**: shared secret, RSA PKCS#1 v1.5 with the server's key, the
   session-server hash.
 - **26.4 key exchange** (`key_exchange`, protocol 778+): X25519 agreement, per-direction

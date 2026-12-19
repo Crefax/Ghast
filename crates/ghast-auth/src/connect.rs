@@ -13,8 +13,57 @@
 //! through the configured [`Resolve`] implementation: the proxy's own host name (if it is not an
 //! IP literal) and targets of *direct* connections.
 //!
-//! Minecraft `_minecraft._tcp` SRV records are not looked up here: SRV lookups cannot be done
-//! through SOCKS5, and doing them locally would leak the target name.
+//! [`Connector::connect`] opens exactly the connection it is given. [`Connector::connect_server`]
+//! is the game's connect: it first follows the server's SRV record like the real client (next
+//! section).
+//!
+//! # SRV records
+//!
+//! When the port is 25565 (typed or the default) and the host is a domain name, the real client
+//! asks DNS for `_minecraft._tcp.<host>` and, if a record exists, connects to the record's
+//! target and port instead. [`Connector::connect_server`] does the same through a
+//! [`ResolveSrv`]:
+//!
+//! - **Direct routes** use [`DnsSrvResolver::system`] by default (the name is resolved locally
+//!   anyway, so the SRV question tells the name servers nothing new). Replace it with
+//!   [`Connector::with_srv_resolver`]. A custom address resolver set with
+//!   [`Connector::with_resolver`] turns this default off (whatever the call order), so all
+//!   lookups stay with that resolver; set an SRV resolver explicitly to have both.
+//! - **Proxied routes** never ask the local name servers. By default they skip SRV (connect to
+//!   the name as given, the proxy resolves it); opt in with
+//!   [`Connector::with_proxied_srv_resolver`], for example a
+//!   `DohSrvResolver` (feature `dns-over-https`) that asks a DNS-over-HTTPS endpoint through
+//!   the proxy.
+//! - [`Connector::without_srv`] turns SRV off for both.
+//!
+//! The lookup never fails the connect: no record, an error, or no answer within
+//! [`Connector::with_srv_timeout`] (default [`DEFAULT_SRV_TIMEOUT`]) means "connect to the given
+//! host and port", as in the real client. Of several records the first one of the answer wins
+//! (the real client does not order them by priority or weight). The proxy policy is applied to
+//! the given target to choose the SRV resolver, and again to the record's target for the
+//! connection itself. When the given target goes through the proxy, a record whose target
+//! would not (for example `localhost.` or a private address under
+//! [`ProxyPolicy::RequireProxyExceptLocal`]) is ignored and the given target is used, so a
+//! server's DNS can never turn a proxied connection into a direct one. IP literals are never looked up (the real client asks DNS for
+//! `_minecraft._tcp.<ip>` too; no such record can exist).
+//!
+//! What the real client puts into the handshake afterwards (the host and port servers and
+//! proxies route on), per version, from the vanilla client code (`ServerAddress.parse`,
+//! `ConnectScreen`, `MultiplayerServerListPinger` up to 1.16.5; `ServerNameResolver`,
+//! `ServerRedirectHandler`, `ConnectScreen`, `ServerStatusPinger`,
+//! `ServerAddress.createConnectionDetails`, `ServerConnectionDetails.remoteConnection` in 26.x):
+//!
+//! | Version | Login handshake | Status ping handshake | Transfer (1.20.5+) |
+//! |---|---|---|---|
+//! | 1.8.9, 1.12.2, 1.16.5 | SRV target and port | SRV target and port | – |
+//! | 26.1 – 26.3 | SRV target and port | the typed host and port | SRV looked up for the transfer's host and port; then like a login |
+//! | 26.4 | SRV target and port, property `_o=<typed host>:<typed port>` | same as the login | same as the login |
+//!
+//! Without a record every version sends the typed host and port. The SRV target keeps its
+//! trailing dot (`mc.example.net.`), which the real client's resolver (JNDI) gives absolute
+//! names. `ghast-client` implements the table; [`ServerConnection::address`] is what it needs.
+//!
+//! [`DnsSrvResolver::system`]: crate::srv::DnsSrvResolver::system
 
 use std::fmt;
 use std::future::Future;
@@ -29,6 +78,12 @@ use thiserror::Error;
 use tokio::net::TcpStream;
 
 use crate::socks5::{self, Socks5Error, Socks5Proxy};
+use crate::srv::{DnsSrvResolver, SRV_PREFIX};
+pub use crate::srv::{ResolveSrv, SrvRecord};
+
+/// How long [`Connector::connect_server`] waits for an SRV answer before it connects to the
+/// given host and port.
+pub const DEFAULT_SRV_TIMEOUT: Duration = Duration::from_secs(3);
 
 /// Maximum length of a domain name in bytes (the SOCKS5 length prefix is one byte).
 pub const MAX_DOMAIN_LEN: usize = 255;
@@ -421,6 +476,25 @@ pub struct Connector {
     policy: ProxyPolicy,
     timeouts: Timeouts,
     resolver: Arc<dyn Resolve>,
+    /// SRV lookups for direct routes.
+    srv: Option<Arc<dyn ResolveSrv>>,
+    /// SRV lookups for proxied routes (opt-in).
+    proxied_srv: Option<Arc<dyn ResolveSrv>>,
+    /// The caller chose `srv` (so a custom address resolver keeps it).
+    srv_explicit: bool,
+    srv_timeout: Duration,
+}
+
+/// A game connection opened by [`Connector::connect_server`].
+#[derive(Debug)]
+#[non_exhaustive]
+pub struct ServerConnection {
+    /// The stream, `TCP_NODELAY` set; through a proxy positioned after the CONNECT reply.
+    pub stream: TcpStream,
+    /// Where the stream goes: the SRV record's target and port, or the given target when there
+    /// was no record (compare with the given target to tell). The real client's handshake
+    /// carries this address (see the [module docs](self#srv-records) for the exceptions).
+    pub address: TargetAddr,
 }
 
 impl Default for Connector {
@@ -435,20 +509,62 @@ impl fmt::Debug for Connector {
             .field("proxy", &self.proxy)
             .field("policy", &self.policy)
             .field("timeouts", &self.timeouts)
+            .field("srv", &self.srv.is_some())
+            .field("proxied_srv", &self.proxied_srv.is_some())
+            .field("srv_timeout", &self.srv_timeout)
             .finish_non_exhaustive()
     }
 }
 
 impl Connector {
-    /// A connector without a proxy, with [`ProxyPolicy::PreferProxy`], default [`Timeouts`] and
-    /// the [`SystemResolver`].
+    /// A connector without a proxy, with [`ProxyPolicy::PreferProxy`], default [`Timeouts`],
+    /// the [`SystemResolver`], SRV lookups for direct routes through
+    /// [`DnsSrvResolver::system`] and none for proxied routes (see the
+    /// [module docs](self#srv-records)).
     pub fn new() -> Self {
         Self {
             proxy: None,
             policy: ProxyPolicy::default(),
             timeouts: Timeouts::default(),
             resolver: Arc::new(SystemResolver),
+            srv: Some(Arc::new(DnsSrvResolver::system())),
+            proxied_srv: None,
+            srv_explicit: false,
+            srv_timeout: DEFAULT_SRV_TIMEOUT,
         }
+    }
+
+    /// Sets the SRV resolver of direct routes; `None` turns SRV off for them. Default
+    /// [`DnsSrvResolver::system`], or none after [`Connector::with_resolver`]. A resolver set
+    /// here stays whatever the order of the two calls.
+    pub fn with_srv_resolver(mut self, resolver: Option<Arc<dyn ResolveSrv>>) -> Self {
+        self.srv = resolver;
+        self.srv_explicit = true;
+        self
+    }
+
+    /// Sets the SRV resolver of proxied routes (default `None`: no SRV through a proxy). It
+    /// must not ask the local name servers if the proxy is there to hide the target, for
+    /// example a `DohSrvResolver` through the same proxy (feature `dns-over-https`).
+    pub fn with_proxied_srv_resolver(mut self, resolver: Option<Arc<dyn ResolveSrv>>) -> Self {
+        self.proxied_srv = resolver;
+        self
+    }
+
+    /// Turns SRV lookups off for every route: [`Connector::connect_server`] then connects to
+    /// the given target like [`Connector::connect`].
+    pub fn without_srv(mut self) -> Self {
+        self.srv = None;
+        self.srv_explicit = true;
+        self.proxied_srv = None;
+        self
+    }
+
+    /// Sets how long [`Connector::connect_server`] waits for an SRV answer (default
+    /// [`DEFAULT_SRV_TIMEOUT`]); after it the given target is used.
+    pub fn with_srv_timeout(mut self, timeout: Duration) -> Self {
+        self.srv_timeout = timeout;
+        self
     }
 
     /// Sets the SOCKS5 proxy.
@@ -476,8 +592,18 @@ impl Connector {
     }
 
     /// Replaces the local resolver.
+    ///
+    /// This also turns off the default SRV lookups of direct routes
+    /// ([`DnsSrvResolver::system`] asks the name servers of the system directly, past this
+    /// resolver), unless an SRV resolver was set with [`Connector::with_srv_resolver`] (before
+    /// or after this call). So a static table or a test mock keeps every name lookup.
+    ///
+    /// [`DnsSrvResolver::system`]: crate::srv::DnsSrvResolver::system
     pub fn with_resolver(mut self, resolver: Arc<dyn Resolve>) -> Self {
         self.resolver = resolver;
+        if !self.srv_explicit {
+            self.srv = None;
+        }
         self
     }
 
@@ -513,6 +639,61 @@ impl Connector {
         };
         stream.set_nodelay(true)?;
         Ok(stream)
+    }
+
+    /// The game's connect: follows `target`'s SRV record (see the
+    /// [module docs](self#srv-records)), then connects like [`Connector::connect`].
+    ///
+    /// ```no_run
+    /// use ghast_auth::connect::{Connector, DEFAULT_MINECRAFT_PORT, TargetAddr};
+    ///
+    /// # async fn run() -> Result<(), Box<dyn std::error::Error>> {
+    /// let typed = TargetAddr::parse_with_default_port("mc.example.net", DEFAULT_MINECRAFT_PORT)?;
+    /// let conn = Connector::new().connect_server(&typed).await?;
+    /// println!("connected to {} (typed {typed})", conn.address);
+    /// # Ok(()) }
+    /// ```
+    pub async fn connect_server(
+        &self,
+        target: &TargetAddr,
+    ) -> Result<ServerConnection, ConnectError> {
+        let address = self.resolve_server(target).await?;
+        let stream = self.connect(&address).await?;
+        Ok(ServerConnection { stream, address })
+    }
+
+    /// Only the SRV step of [`Connector::connect_server`]: where a game connection to `target`
+    /// goes. Fails only when the policy forbids connecting to `target` at all
+    /// ([`ConnectError::ProxyRequired`], checked before anything is asked).
+    pub async fn resolve_server(&self, target: &TargetAddr) -> Result<TargetAddr, ConnectError> {
+        let proxied = match self.plan(target) {
+            None => return Err(ConnectError::ProxyRequired(target.clone())),
+            Some(proxied) => proxied,
+        };
+        let resolver = if proxied {
+            &self.proxied_srv
+        } else {
+            &self.srv
+        };
+        let (Some(resolver), TargetAddr::Domain(host, DEFAULT_MINECRAFT_PORT)) = (resolver, target)
+        else {
+            return Ok(target.clone());
+        };
+        let name = format!("{SRV_PREFIX}{host}");
+        let records =
+            match tokio::time::timeout(self.srv_timeout, resolver.resolve_srv(&name)).await {
+                Ok(Ok(records)) => records,
+                // No answer or a failed lookup: the given address, like the real client.
+                Ok(Err(_)) | Err(_) => return Ok(target.clone()),
+            };
+        Ok(records
+            .first()
+            .and_then(|r| TargetAddr::new(&r.target, r.port).ok())
+            // A record must not turn a proxied route into a direct one: the record comes from
+            // the server's DNS and could point into the bot's own network (`localhost.`, a
+            // private address) that the typed name could never reach.
+            .filter(|record| !proxied || self.plan(record) == Some(true))
+            .unwrap_or_else(|| target.clone()))
     }
 
     async fn connect_via_proxy(
