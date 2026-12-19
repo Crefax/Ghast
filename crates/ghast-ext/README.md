@@ -102,6 +102,9 @@ rules for plugin authors and a worked example.
   `close_sign` (the vanilla sign screen's filter and packet; `Event::Sign`), `edit_book`
   (book and quill: Done or Sign with a title), `sleep_in` (right-click a bed and wait for the
   server), `leave_bed`, `sleeping` (`Event::Sleep`).
+- Maps: `map(id)`, `held_map`, `held_map_id` (the filled map in the main hand),
+  `wait_for_map(id, ticks)` (until the server sent the map's data); they turn on
+  `Interests::MAPS`, which is better set up front (`ghast_client::maps`; every version).
 - Fishing: `cast` (one right click with the rod, waits for the bobber), `wait_for_bite`,
   `reel_in`, `fish` (equip a rod, cast, wait for the bite, reel in; recast a bobber lost
   without a bite), `bobber` (`Event::Fishing`; entity tracking, which `cast` turns on when

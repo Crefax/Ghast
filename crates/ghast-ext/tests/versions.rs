@@ -1113,6 +1113,74 @@ async fn consume<P: Proto>() {
     assert_eq!(uses(&eat), 1, "{eat:?}");
 }
 
+/// `consume` from a task the [`Ext`] executor does not poll (a tokio task): each of its reads
+/// runs a tick after the tick it waited for, so none sees the finish's tick; the session's
+/// count of finished uses still tells the meal was eaten.
+async fn consume_read_a_tick_late<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.equip("bread").await?;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/hungry");
+        bot.timeout(40, bot.wait_until(|ctx| ctx.health().food < 20))
+            .await??;
+        let b = bot.clone();
+        let eat = tokio::spawn(async move { b.consume().await });
+        let r = bot
+            .timeout(80, async {
+                while !eat.is_finished() {
+                    bot.next_tick().await;
+                }
+            })
+            .await;
+        assert!(r.is_ok(), "consume did not end");
+        assert_eq!(eat.await.unwrap(), Ok(()));
+        let (using, buttons) = bot.with(|ctx| (ctx.using_item(), ctx.buttons())).await?;
+        assert!(!using);
+        assert_eq!(buttons, ghast_client::Buttons::default());
+        Ok(())
+    });
+    let setup = Setup::flat().item(36, "bread", 5);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let eat = after_mark(&log, "/hungry");
+    // The late release lets the held button start a second use in the finish's tick (it is
+    // released a tick later, nothing more is eaten).
+    assert!((1..=2).contains(&uses(&eat)), "{eat:?}");
+}
+
+/// `consume` cut short: another task selects an empty hotbar slot while the bread is being
+/// eaten; the use ends without the server's finish, so `consume` fails with
+/// `UseInterrupted` (it returned Ok before 0.7.1) and releases the button.
+async fn consume_interrupted<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.equip("bread").await?;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/hungry");
+        bot.timeout(40, bot.wait_until(|ctx| ctx.health().food < 20))
+            .await??;
+        let other = bot.clone();
+        let switch = bot.spawn(async move {
+            other.wait_until(|ctx| ctx.using_item()).await?;
+            other.wait_ticks(5).await;
+            other.with(|ctx| ctx.select_slot(1)).await
+        });
+        let t = bot.tick();
+        assert_eq!(bot.consume().await, Err(Error::UseInterrupted));
+        let took = bot.tick() - t;
+        assert!(took < 20, "{took} ticks");
+        switch.await??;
+        let (using, buttons) = bot.with(|ctx| (ctx.using_item(), ctx.buttons())).await?;
+        assert!(!using);
+        assert_eq!(buttons, ghast_client::Buttons::default());
+        Ok(())
+    });
+    let setup = Setup::flat().item(36, "bread", 5);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let eat = after_mark(&log, "/hungry");
+    assert_eq!(uses(&eat), 1, "{eat:?}");
+}
+
 /// The sign editor: nothing open (the answers are refused, a wait times out); a placed sign
 /// opens it (the server places, then opens), `write_sign` answers with the lines; a second
 /// sign is closed untyped with `close_sign` (four empty lines go out).
@@ -1839,6 +1907,14 @@ macro_rules! version {
             #[tokio::test]
             async fn consume() {
                 super::consume::<P>().await;
+            }
+            #[tokio::test]
+            async fn consume_interrupted() {
+                super::consume_interrupted::<P>().await;
+            }
+            #[tokio::test]
+            async fn consume_read_a_tick_late() {
+                super::consume_read_a_tick_late::<P>().await;
             }
             #[tokio::test]
             async fn item_use_clicks() {

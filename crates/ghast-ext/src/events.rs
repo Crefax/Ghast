@@ -65,6 +65,9 @@ pub enum Event {
     /// Our fishing bobber was cast, bit, got hooked or went away ([`ghast_client::fishing`];
     /// needs entity tracking).
     Fishing(ghast_client::fishing::FishingEvent),
+    /// A server resource pack was offered, removed or answered, or a real download ended
+    /// ([`ghast_client::packs`]).
+    ResourcePack(ghast_client::packs::ResourcePackEvent),
     /// An item, orb or arrow was picked up, by us ([`ghast_client::entity::Pickup::by_self`])
     /// or by another player, with the stack the client held and the packet's count (needs
     /// [`ghast_client::Interests::ENTITY_EVENTS`] with entity tracking).
@@ -83,6 +86,10 @@ pub enum Event {
     PickedUp(ghast_client::entity::Pickup),
     /// A packet copied undecoded for [`crate::Ext::raw_packet_ids`], in arrival order.
     Raw(ghast_client::RawInbound),
+    /// A payload on one of the client's plugin channels
+    /// ([`ghast_client::Client::plugin_channels`]; the first tick also brings those of the 26.x
+    /// configuration state). Answer with [`Bot::send_plugin_message`].
+    PluginMessage(ghast_client::plugin_channel::PluginMessage),
 }
 
 pub(crate) struct SubState {
@@ -239,6 +246,33 @@ impl Bot {
     pub fn chat(&self, text: impl Into<String>) {
         let text = text.into();
         self.act(move |ctx| ctx.chat(text));
+    }
+
+    /// Sends a plugin message on `channel` in the next tick
+    /// ([`TickContext::send_plugin_message`](ghast_client::TickContext::send_plugin_message)):
+    /// [`Error::PluginChannel`] when the server would refuse the channel name or the size.
+    ///
+    /// ```no_run
+    /// use ghast_ext::Event;
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// // The client lists the channel: `Client::plugin_channels(["example:hello"])`.
+    /// let ev = bot
+    ///     .wait_for(|ev| matches!(ev, Event::PluginMessage(m) if m.channel == "example:hello"))
+    ///     .await?;
+    /// if let Event::PluginMessage(m) = ev {
+    ///     bot.send_plugin_message("example:hello", m.data).await?;
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn send_plugin_message(
+        &self,
+        channel: impl Into<String>,
+        data: impl Into<ghast_client::bytes::Bytes>,
+    ) -> Result<(), Error> {
+        let (channel, data) = (channel.into(), data.into());
+        self.with(move |ctx| ctx.send_plugin_message(&channel, data))
+            .await?
+            .map_err(Error::PluginChannel)
     }
 
     /// Waits for a chat message (from the next tick on) that matches `pred`.

@@ -9,15 +9,19 @@ use crate::{Bot, Error};
 /// A block state of the session's version, named with ghast-data.
 ///
 /// ```
-/// # #[cfg(feature = "v1_8")] {
 /// use ghast_client::GameVersion;
 /// use ghast_ext::Block;
 ///
+/// # #[cfg(feature = "v1_8")] {
 /// let ore = Block::new(GameVersion::V1_8_9, 56 << 4); // 1.8 diamond ore
 /// assert_eq!(ore.name(), "diamond_ore");
-/// assert!(ore.is_ore());
-/// assert!(Block::new(GameVersion::V1_8_9, 0).is_air());
 /// # }
+/// // every version of the build: the same block by name, and air
+/// for &v in ghast_ext::VERSIONS {
+///     let ore = Block::from_name(v, "diamond_ore").unwrap();
+///     assert!(ore.is_ore());
+///     assert!(Block::new(v, 0).is_air());
+/// }
 /// ```
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct Block {
@@ -30,15 +34,70 @@ impl Block {
     /// palette id), as [`ghast_client::WorldView::raw_block`] returns it.
     ///
     /// ```
-    /// # #[cfg(feature = "v1_8")] {
     /// # use ghast_client::GameVersion;
+    /// # #[cfg(feature = "v1_8")] {
     /// let b = ghast_ext::Block::new(GameVersion::V1_8_9, 1 << 4);
     /// assert_eq!(b.name(), "stone");
     /// # }
+    /// for &v in ghast_ext::VERSIONS {
+    ///     let stone = ghast_ext::Block::from_name(v, "stone").unwrap();
+    ///     assert_eq!(ghast_ext::Block::new(v, stone.raw()), stone);
+    /// }
     /// ```
     #[must_use]
     pub const fn new(version: GameVersion, raw: u32) -> Self {
         Block { version, raw }
+    }
+
+    /// The default state of the block with the registry name `name` in `version` (an optional
+    /// `minecraft:` prefix; 1.8.9 / 1.12.2 use their own names, e.g. `"web"`, metadata 0), or
+    /// `None` for a name the version does not know (or a version whose feature is off).
+    ///
+    /// ```
+    /// use ghast_ext::Block;
+    ///
+    /// for &v in ghast_ext::VERSIONS {
+    ///     let ore = Block::from_name(v, "diamond_ore").unwrap();
+    ///     assert_eq!(ore.name(), "diamond_ore");
+    ///     assert!(ore.is_ore());
+    ///     assert!(Block::from_name(v, "minecraft:air").unwrap().is_air());
+    ///     assert_eq!(Block::from_name(v, "no_such_block"), None);
+    /// }
+    /// ```
+    #[must_use]
+    pub fn from_name(version: GameVersion, name: &str) -> Option<Self> {
+        let n = strip(name);
+        let raw =
+            match version.caps().data {
+                #[cfg(feature = "v1_8")]
+                DataSet::V1_8 => {
+                    ghast_data::v1_8::Block::from_name(n).map(|b| u32::from(b.id()) << 4)
+                }
+                #[cfg(feature = "v1_12_2")]
+                DataSet::V1_12 => {
+                    ghast_data::v1_12::Block::from_name(n).map(|b| u32::from(b.id()) << 4)
+                }
+                #[cfg(feature = "v1_16_5")]
+                DataSet::V1_16_5 => ghast_data::v1_16_5::Block::from_name(n)
+                    .map(|b| u32::from(b.default_state().id())),
+                #[cfg(feature = "v26_1")]
+                DataSet::V26_1 => ghast_data::v26_1::Block::from_name(n)
+                    .map(|b| u32::from(b.default_state().id())),
+                #[cfg(feature = "v26_2")]
+                DataSet::V26_2 => ghast_data::v26_2::Block::from_name(n)
+                    .map(|b| u32::from(b.default_state().id())),
+                #[cfg(feature = "v26_3")]
+                DataSet::V26_3 => ghast_data::v26_3::Block::from_name(n)
+                    .map(|b| u32::from(b.default_state().id())),
+                #[cfg(feature = "v26_4")]
+                DataSet::V26_4 => ghast_data::v26_4::Block::from_name(n)
+                    .map(|b| u32::from(b.default_state().id())),
+                _ => {
+                    let _ = n;
+                    None
+                }
+            };
+        raw.map(|raw| Block { version, raw })
     }
 
     /// The raw state.
@@ -59,6 +118,9 @@ impl Block {
     /// # use ghast_client::GameVersion;
     /// # #[cfg(feature = "v1_8")]
     /// assert_eq!(ghast_ext::Block::new(GameVersion::V1_8_9, 17 << 4).name(), "log");
+    /// for &v in ghast_ext::VERSIONS {
+    ///     assert_eq!(ghast_ext::Block::new(v, 0).name(), "air");
+    /// }
     /// ```
     #[must_use]
     pub fn name(self) -> &'static str {
@@ -121,8 +183,9 @@ impl Block {
     ///
     /// ```
     /// # use ghast_client::GameVersion;
-    /// # #[cfg(feature = "v1_16_5")]
-    /// assert!(ghast_ext::Block::new(GameVersion::V1_16_5, 0).is_air());
+    /// for &v in ghast_ext::VERSIONS {
+    ///     assert!(ghast_ext::Block::new(v, 0).is_air());
+    /// }
     /// ```
     #[must_use]
     pub fn is_air(self) -> bool {
@@ -134,8 +197,13 @@ impl Block {
     ///
     /// ```
     /// # use ghast_client::GameVersion;
+    /// # use ghast_ext::Block;
     /// # #[cfg(feature = "v1_8")]
-    /// assert!(ghast_ext::Block::new(GameVersion::V1_8_9, 15 << 4).is_ore()); // iron ore
+    /// assert!(Block::new(GameVersion::V1_8_9, 15 << 4).is_ore()); // iron ore
+    /// for &v in ghast_ext::VERSIONS {
+    ///     assert!(Block::from_name(v, "iron_ore").unwrap().is_ore());
+    ///     assert!(!Block::from_name(v, "stone").unwrap().is_ore());
+    /// }
     /// ```
     #[must_use]
     pub fn is_ore(self) -> bool {
@@ -147,8 +215,14 @@ impl Block {
     ///
     /// ```
     /// # use ghast_client::GameVersion;
+    /// # use ghast_ext::Block;
     /// # #[cfg(feature = "v1_8")]
-    /// assert!(ghast_ext::Block::new(GameVersion::V1_8_9, 17 << 4).is_log());
+    /// assert!(Block::new(GameVersion::V1_8_9, 17 << 4).is_log());
+    /// for &v in ghast_ext::VERSIONS {
+    ///     // 1.8.9 / 1.12.2 name every oak / spruce / birch / jungle log "log"
+    ///     let log = Block::from_name(v, "oak_log").or_else(|| Block::from_name(v, "log"));
+    ///     assert!(log.unwrap().is_log());
+    /// }
     /// ```
     #[must_use]
     pub fn is_log(self) -> bool {
@@ -165,8 +239,13 @@ impl Block {
     ///
     /// ```
     /// # use ghast_client::GameVersion;
+    /// # use ghast_ext::Block;
     /// # #[cfg(feature = "v1_8")]
-    /// assert!(ghast_ext::Block::new(GameVersion::V1_8_9, 9 << 4).is_liquid());
+    /// assert!(Block::new(GameVersion::V1_8_9, 9 << 4).is_liquid());
+    /// for &v in ghast_ext::VERSIONS {
+    ///     assert!(Block::from_name(v, "water").unwrap().is_liquid());
+    ///     assert!(Block::from_name(v, "lava").unwrap().is_liquid());
+    /// }
     /// ```
     #[must_use]
     pub fn is_liquid(self) -> bool {

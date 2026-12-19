@@ -360,6 +360,23 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
                         }))
                         .await;
                     }
+                } else if text == "/map" {
+                    // map 0's data: a 2 x 1 patch at (3, 4) and one icon
+                    c.send(&raw(&cb::Map {
+                        item_damage: 0,
+                        scale: 1,
+                        icons: vec![cb::MapIcons {
+                            direction_and_type: 0x12,
+                            x: -4,
+                            z: 6,
+                        }],
+                        columns: 2,
+                        rows: Some(1),
+                        x: Some(3),
+                        y: Some(4),
+                        data: Some(bytes::Bytes::from_static(&[0x1a, 0x1b])),
+                    }))
+                    .await;
                 } else if let Some(cmd) = text.strip_prefix('/') {
                     c.send(&chat(&format!("pong {cmd}"))).await;
                 } else {

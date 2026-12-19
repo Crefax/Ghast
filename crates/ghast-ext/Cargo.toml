@@ -55,6 +55,11 @@ required-features = ["pathfinder", "v1_8", "v1_12_2", "v1_16_5", "v26_1"]
 name = "plugins"
 required-features = ["plugins", "v1_8"]
 
+# The 1.8 fake server of `tests/support`.
+[[test]]
+name = "maps"
+required-features = ["v1_8"]
+
 [[example]]
 name = "lab_course"
 required-features = ["pathfinder"]

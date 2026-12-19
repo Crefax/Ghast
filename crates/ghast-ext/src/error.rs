@@ -150,4 +150,16 @@ pub enum Error {
     /// The plugins could not be set up (one installed twice, a missing dependency).
     #[error("plugin setup: {0}")]
     Plugin(String),
+    /// The item use started but ended before the server finished it: the held slot changed,
+    /// the used stack left the hand or was replaced, the game mode became spectator (26.x),
+    /// a new player entity, or the button was released. Nothing was eaten or drunk as far as
+    /// the client can tell. On 1.8 / 1.12 a server slot update of the used stack ends the
+    /// client's use while the server's use may still run: a meal the server finishes after
+    /// that shows only as a higher food bar and a smaller stack, never as a finish.
+    #[error("the item use was interrupted")]
+    UseInterrupted,
+    /// A plugin message the server would refuse ([`crate::Bot::send_plugin_message`]): a
+    /// channel name this version cannot carry or a payload over 32767 bytes.
+    #[error("plugin channel: {0}")]
+    PluginChannel(ghast_client::plugin_channel::PluginError),
 }

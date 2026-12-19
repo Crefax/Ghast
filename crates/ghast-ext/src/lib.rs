@@ -125,6 +125,7 @@ mod fishing;
 mod goto;
 mod items;
 mod look;
+mod maps;
 mod nav;
 #[cfg(feature = "plugins")]
 mod notify;
@@ -208,6 +209,40 @@ pub use notify::{Changes, Notified, Notify};
 #[cfg(feature = "plugins")]
 pub use plugin::{CheckError, Installed, NextValue, Plugin, Subscription};
 pub use ride::Ride;
+
+/// The game versions whose data this crate's own version features include (the name
+/// lookups [`Block::from_name`], [`item_id`], ... answer "unknown" for the others). Usually
+/// the same as [`ghast_client::GameVersion::enabled`]; it can be fewer when another crate of
+/// the build turns on more ghast-client versions.
+///
+/// ```
+/// for &v in ghast_ext::VERSIONS {
+///     assert!(v.enabled());
+///     assert!(ghast_ext::item_id(v, "bread").is_some());
+/// }
+/// ```
+pub const VERSIONS: &[ghast_client::GameVersion] = &[
+    #[cfg(feature = "v1_8")]
+    ghast_client::GameVersion::V1_8_9,
+    #[cfg(feature = "v1_12_2")]
+    ghast_client::GameVersion::V1_12_1,
+    #[cfg(feature = "v1_12_2")]
+    ghast_client::GameVersion::V1_12_2,
+    #[cfg(feature = "v1_16_5")]
+    ghast_client::GameVersion::V1_16_2,
+    #[cfg(feature = "v1_16_5")]
+    ghast_client::GameVersion::V1_16_3,
+    #[cfg(feature = "v1_16_5")]
+    ghast_client::GameVersion::V1_16_5,
+    #[cfg(feature = "v26_1")]
+    ghast_client::GameVersion::V26_1,
+    #[cfg(feature = "v26_2")]
+    ghast_client::GameVersion::V26_2,
+    #[cfg(feature = "v26_3")]
+    ghast_client::GameVersion::V26_3,
+    #[cfg(feature = "v26_4")]
+    ghast_client::GameVersion::V26_4,
+];
 
 /// The README's Rust code blocks, checked by `cargo test --doc` (they use the path finder).
 #[cfg(all(doctest, feature = "pathfinder"))]

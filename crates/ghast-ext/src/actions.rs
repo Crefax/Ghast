@@ -1,5 +1,6 @@
 //! Hands: dig, place, activate blocks, use items.
 
+use ghast_client::common::UseEvent;
 use ghast_client::hands::{BlockHit, Button, PressOutcome};
 use ghast_client::{BlockPos, Buttons, Face, GameMode, TickContext};
 
@@ -111,6 +112,25 @@ fn dig_ticks(speed: f32) -> u64 {
         n += 1;
     }
     n
+}
+
+/// The last item use step of a tick, as [`Bot::consume`] reads it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum UseEnd {
+    Started,
+    /// The server finished the use (entity status 9).
+    Finished,
+    /// Released, or ended without a release or a finish.
+    Cut,
+}
+
+/// The last of the tick's item use steps (`None`: no step this tick).
+fn use_steps(steps: &[UseEvent]) -> Option<UseEnd> {
+    steps.last().map(|s| match s {
+        UseEvent::Started { .. } => UseEnd::Started,
+        UseEvent::Finished { .. } => UseEnd::Finished,
+        _ => UseEnd::Cut,
+    })
 }
 
 impl Bot {
@@ -425,7 +445,10 @@ impl Bot {
     /// Fails with [`Error::NotHungry`] for food at a full food bar in survival / adventure
     /// (checked before the click), [`Error::CannotUse`] when the use does not start (an item
     /// that is not used by holding the button, or the use refused), [`Error::Timeout`] when
-    /// it does not end within 100 ticks (a shield, a bow: not consumed). Look away from
+    /// it does not end within 100 ticks (a shield, a bow: not consumed), and
+    /// [`Error::UseInterrupted`] when the use started but ended without the server's finish
+    /// (the held slot changed, the stack was replaced or left the hand, a spectator switch on
+    /// 26.x, a respawn): Ok means the server finished the use. Look away from
     /// containers / doors first (the right click would use them; checked:
     /// [`Error::WouldActivate`]). With plugins, the hands are not handed to another owner
     /// while eating (only by force after the yield limit; the eating then starts over).
@@ -447,45 +470,63 @@ impl Bot {
     }
 
     async fn consume_in(&self, h: &Hold, mark: Mark) -> Result<(), Error> {
-        h.with(|ctx| -> Result<(), Error> {
-            let held = ctx.inventory().held().ok_or(Error::NothingHeld)?;
-            let Some(facts) = ctx.item_facts(held).filter(|f| f.usable) else {
-                return Err(Error::CannotUse);
-            };
-            if facts.food
-                && !facts.always_edible
-                && ctx.health().food >= 20
-                && matches!(ctx.game_mode(), GameMode::Survival | GameMode::Adventure)
-            {
-                return Err(Error::NotHungry);
-            }
-            if let Some(t) = ctx.target()
-                && ctx
-                    .world()
-                    .block_query(t.pos.x, t.pos.y, t.pos.z)
-                    .is_some_and(|b| b.activates)
-            {
-                return Err(Error::WouldActivate(t.pos));
-            }
-            ctx.set_buttons(Buttons {
-                left: false,
-                right: true,
-            });
-            Ok(())
-        })
-        .await??;
+        let before = h
+            .with(|ctx| -> Result<u64, Error> {
+                let held = ctx.inventory().held().ok_or(Error::NothingHeld)?;
+                let Some(facts) = ctx.item_facts(held).filter(|f| f.usable) else {
+                    return Err(Error::CannotUse);
+                };
+                if facts.food
+                    && !facts.always_edible
+                    && ctx.health().food >= 20
+                    && matches!(ctx.game_mode(), GameMode::Survival | GameMode::Adventure)
+                {
+                    return Err(Error::NotHungry);
+                }
+                if let Some(t) = ctx.target()
+                    && ctx
+                        .world()
+                        .block_query(t.pos.x, t.pos.y, t.pos.z)
+                        .is_some_and(|b| b.activates)
+                {
+                    return Err(Error::WouldActivate(t.pos));
+                }
+                ctx.set_buttons(Buttons {
+                    left: false,
+                    right: true,
+                });
+                Ok(ctx.uses_finished())
+            })
+            .await??;
         let release = Release::buttons(h);
         let mut started = false;
         for n in 0..100u32 {
             self.next_tick().await;
             self.check(mark)?;
-            let using = h.with(|ctx| ctx.using_item()).await?;
-            if using {
-                started = true;
-            } else if started {
+            let (using, step, finished) = h
+                .with(|ctx| {
+                    (
+                        ctx.using_item(),
+                        use_steps(ctx.events().item_use()),
+                        ctx.uses_finished(),
+                    )
+                })
+                .await?;
+            // Only the server's finish (entity status 9) means the item was consumed; the
+            // session's count of finishes sees it also when this read is a tick late.
+            if finished > before {
                 drop(release);
                 return Ok(());
-            } else if n >= 5 {
+            }
+            started |= using || step.is_some();
+            if using {
+                continue;
+            }
+            if started {
+                drop(release);
+                return Err(Error::UseInterrupted);
+            }
+            if n >= 5 {
                 return Err(Error::CannotUse);
             }
         }

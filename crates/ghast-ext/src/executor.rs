@@ -510,6 +510,9 @@ impl Shared {
         for f in ev.fishing() {
             out.push(Event::Fishing(*f));
         }
+        for p in ev.resource_packs() {
+            out.push(Event::ResourcePack(p.clone()));
+        }
         for e in ev.entities() {
             if let ghast_client::entity::Event::PickedUp(p) = e {
                 out.push(Event::PickedUp(*p));
@@ -517,6 +520,9 @@ impl Shared {
         }
         for r in &ev.raw {
             out.push(Event::Raw(r.clone()));
+        }
+        for m in ev.plugin_messages() {
+            out.push(Event::PluginMessage(m.clone()));
         }
         if let Some(now) = entity_id_set(ctx) {
             if let Some(before) = &self.entity_ids {
