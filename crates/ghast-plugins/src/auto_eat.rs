@@ -71,7 +71,8 @@ pub enum AutoEatEvent {
         /// The food level after eating.
         food: i32,
     },
-    /// Eating failed (the server cancelled it, the food could not be held, ...); it tries
+    /// Eating failed (the server cancelled it, the meal was cut short, the food could not be
+    /// held, ...); it tries
     /// again after a pause that grows with each failure in a row.
     Failed(Error),
     /// It is hungry and has nothing it may eat (reported once until food arrives or it is
@@ -136,8 +137,9 @@ pub enum Decision {
 ///   ([`Error::NoWindow`], [`Error::Click`] with
 ///   [`ghast_client::inventory::ClickError::NoScreen`]) and nothing it moved is lost. With
 ///   no room for the cursor's stack it leaves the window open and counts a failure.
-/// - **Failures**: a server that cancels the eating, a food that cannot be held, a teleport
-///   in between: it waits [`AutoEat::retry_after`] ticks, twice as long after each further
+/// - **Failures**: a server that cancels the eating, a meal cut short before the server
+///   finished it ([`Error::UseInterrupted`]: the held slot or stack changed under it), a food
+///   that cannot be held, a teleport in between: it waits [`AutoEat::retry_after`] ticks, twice as long after each further
 ///   failure in a row (up to 60 s), and tells [`AutoEatEvent::Failed`]. It looks up when the
 ///   crosshair is on a block a right click would use, and turns back to the aim it found
 ///   afterwards (not when the meal's future is dropped halfway). A meal that fails or is
@@ -581,40 +583,60 @@ fn window_open(ctx: &TickContext<'_>) -> bool {
     ctx.inventory().gui_open()
 }
 
-/// Whether the player stands: on the ground (or riding), not in water or lava and not on a
-/// climbable block. Only then does it ask for the controls: a walk that lets go of the keys
-/// in a lake, on a ladder or in the air sinks or falls (even at low health that is worse
-/// than waiting).
+/// Whether the player stands: on the ground (or riding, or held in a cobweb), not in water,
+/// lava or powder snow and not on a climbable block. Only then does it ask for the controls:
+/// a walk that lets go of the keys in a lake, on a ladder or in the air sinks or falls, and
+/// in powder snow it sinks and freezes (even at low health that is worse than waiting). A
+/// cobweb holds the player (it sinks at a twentieth of the speed and cannot fall hard):
+/// eating there is harmless, also while it sinks.
 fn stands(ctx: &TickContext<'_>) -> bool {
     if ctx.is_riding() {
         return true;
     }
     let p = ctx.pose();
-    if !p.on_ground {
-        return false;
-    }
     let v = ctx.version();
     let (x, z) = (p.pos.x.floor() as i32, p.pos.z.floor() as i32);
     let feet = p.pos.y.floor() as i32;
-    !(feet..=feet + 1).any(|y| {
-        ctx.world().raw_block(x, y, z).is_some_and(|raw| {
-            let b = Block::new(v, raw);
-            b.is_liquid()
-                || matches!(
-                    b.name(),
-                    "ladder"
-                        | "vine"
-                        | "scaffolding"
-                        | "bubble_column"
-                        | "weeping_vines"
-                        | "weeping_vines_plant"
-                        | "twisting_vines"
-                        | "twisting_vines_plant"
-                        | "cave_vines"
-                        | "cave_vines_plant"
-                )
-        })
-    })
+    let footing = (feet..=feet + 1).fold(Footing::Clear, |f, y| {
+        let here = ctx
+            .world()
+            .raw_block(x, y, z)
+            .map_or(Footing::Clear, |raw| footing(Block::new(v, raw)));
+        f.max(here)
+    });
+    footing == Footing::Web || (footing == Footing::Clear && p.on_ground)
+}
+
+/// What a block at the player's feet or head means for [`stands`] (the worst one wins).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Footing {
+    /// Nothing that moves the player: it stands when on the ground.
+    Clear,
+    /// A cobweb (1.8 / 1.12 `web`): it stands, on the ground or not.
+    Web,
+    /// A liquid, powder snow or a climbable block: it does not stand.
+    Unsteady,
+}
+
+fn footing(b: Block) -> Footing {
+    if b.is_liquid() {
+        return Footing::Unsteady;
+    }
+    match b.name() {
+        "cobweb" | "web" => Footing::Web,
+        "ladder"
+        | "vine"
+        | "scaffolding"
+        | "bubble_column"
+        | "powder_snow"
+        | "weeping_vines"
+        | "weeping_vines_plant"
+        | "twisting_vines"
+        | "twisting_vines_plant"
+        | "cave_vines"
+        | "cave_vines_plant" => Footing::Unsteady,
+        _ => Footing::Clear,
+    }
 }
 
 impl AutoEat {
@@ -988,4 +1010,43 @@ impl Config {
 struct Scan {
     diet: Option<Diet>,
     foods: Vec<Food>,
+}
+
+#[cfg(test)]
+mod tests {
+    // The footing tests are per version (1.8 and 26.1 builds).
+    #[allow(unused_imports)]
+    use super::{Block, Footing, GameVersion, footing};
+
+    /// The first raw state of `name` in `v` (the scan stops at 2^15 states).
+    #[allow(dead_code)]
+    fn state(v: GameVersion, name: &str) -> Block {
+        (0..1 << 15)
+            .map(|raw| Block::new(v, raw))
+            .find(|b| b.name() == name)
+            .unwrap_or_else(|| panic!("{name} not in {v:?}"))
+    }
+
+    #[cfg(feature = "v1_8")]
+    #[test]
+    fn footing_1_8() {
+        let v = GameVersion::V1_8_9;
+        assert_eq!(footing(state(v, "web")), Footing::Web);
+        assert_eq!(footing(state(v, "ladder")), Footing::Unsteady);
+        assert_eq!(footing(state(v, "water")), Footing::Unsteady);
+        assert_eq!(footing(state(v, "tallgrass")), Footing::Clear);
+    }
+
+    #[cfg(feature = "v26_1")]
+    #[test]
+    fn footing_26_1() {
+        let v = GameVersion::V26_1;
+        assert_eq!(footing(state(v, "cobweb")), Footing::Web);
+        assert_eq!(footing(state(v, "powder_snow")), Footing::Unsteady);
+        assert_eq!(footing(state(v, "lava")), Footing::Unsteady);
+        assert_eq!(footing(state(v, "short_grass")), Footing::Clear);
+        // the worst block of the column wins: powder snow at the head over a web at the feet
+        assert_eq!(Footing::Web.max(Footing::Unsteady), Footing::Unsteady);
+        assert_eq!(Footing::Clear.max(Footing::Web), Footing::Web);
+    }
 }

@@ -307,6 +307,33 @@ async fn waits_out_of_the_water_before_it_eats() {
     assert!(log.eaten.contains(&BREAD), "{:?}", log.eaten);
 }
 
+/// 1.8 cobweb.
+const WEB: u16 = 30 << 4;
+
+/// Hungry while sinking through a column of cobwebs (in the air, slowed to a twentieth): the
+/// web holds the player, so it eats there instead of waiting for the ground.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn eats_while_held_in_a_cobweb() {
+    let mut setup = Setup::flat().item(36, BREAD, 3);
+    for y in 64..=72 {
+        setup = setup.block([8, y, 8], WEB);
+    }
+    setup.spawn = [8.5, 70.0, 8.5];
+    let mut ext = Ext::new(|bot| async move {
+        let mut events = bot.subscribe::<AutoEatEvent>();
+        bot.wait_ticks(5).await;
+        bot.chat("/hunger 10");
+        ate(&bot, &mut events).await?;
+        let p = bot.pose();
+        assert!(!p.on_ground && p.pos.y > 68.0, "{p:?}");
+        Ok(())
+    })
+    .plugin(AutoEat::new());
+    let (_, log) = support::run(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.eaten, vec![BREAD]);
+}
+
 /// Waiting at HIGH for a holder that never reaches a safe moment (HIGH never forces), the
 /// health falls to the low mark: it asks again at URGENT and gets the controls by force
 /// after the limit.
