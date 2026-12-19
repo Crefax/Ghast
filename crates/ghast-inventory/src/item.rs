@@ -459,4 +459,27 @@ impl Stack {
             _ => None,
         }
     }
+
+    /// The map id of a filled map (`None` for any other item): the id of the map data the
+    /// client draws for it (`ghast_client::maps`). 1.8 / 1.12 the damage value
+    /// (`FilledMapItem`'s `"map_" + getData()`); 1.16.5 the `map` tag, 0 without one
+    /// (`FilledMapItem.getMapId`); 26.x the `minecraft:map_id` component (`None` without one:
+    /// the client has no data for such a map).
+    #[must_use]
+    pub fn map_id(&self, v: Version) -> Option<i32> {
+        if self.item_name(v) != Some("filled_map") {
+            return None;
+        }
+        match v {
+            #[cfg(modern)]
+            Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {
+                crate::item26::map_id(
+                    crate::tables::Mv::of(v).unwrap_or(crate::tables::Mv::ANY),
+                    self,
+                )
+            }
+            Version::V1_16_5 => Some(self.nbt_int("map")),
+            _ => Some(i32::from(self.damage)),
+        }
+    }
 }

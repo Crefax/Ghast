@@ -342,6 +342,11 @@ pub(crate) fn damage_value(mv: Mv, s: &Stack) -> i32 {
     v.clamp(0, max_damage(mv, s).unwrap_or(0))
 }
 
+/// The `map_id` component (no item has one by default).
+pub(crate) fn map_id(mv: Mv, s: &Stack) -> Option<i32> {
+    int_component(mv, s, component::MAP_ID, None)
+}
+
 /// `unbreakable` present.
 pub(crate) fn unbreakable(mv: Mv, s: &Stack) -> bool {
     has_component(
