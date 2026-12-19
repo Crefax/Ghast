@@ -46,6 +46,7 @@ impl Behavior for MyBot {
 | `TEAMS` | scoreboard teams |
 | `HUD` | boss bars, title / subtitle / action bar with the vanilla countdown, tab list header and footer |
 | `DIALOGS` | server dialogs (26.1+) |
+| `MAPS` | map items: per map id the colours, icons, scale and lock (see "Reading maps" below) |
 | `RECIPES` | 1.16.5: the server's recipes and item tags, which some inventory predictions need (set it from the start: the server sends them once at join) |
 
 Without a group, its packets cost nothing. Entity pushes, for example, happen only with entity
@@ -61,6 +62,72 @@ A prediction that needs data the bot did not ask for is **refused, never guessed
 `Behavior::raw_packets(version)` names extra clientbound play packet ids. Each such frame is
 copied undecoded into `TickEvents::raw` (id, body, arrival time), also when the core consumes it
 itself. Use it for a packet ghast has no API for, decoding only what you need from the body.
+
+## Plugin channels
+
+Servers and proxies run handshakes over `custom_payload` channels. Vanilla reads none of them
+(only the server brand), so ghast skips them too unless the `Client` lists the channels it
+wants: then only payloads on those channels are copied (the channel is compared on the raw
+body), and they arrive in `TickEvents::plugin_messages()`. Answering a server's handshake:
+
+```rust,no_run
+# use ghast::{Account, Behavior, Client, GameVersion, TickContext};
+struct Handshake;
+impl Behavior for Handshake {
+    fn tick(&mut self, ctx: &mut TickContext<'_>) {
+        let asks = ctx.events().plugin_messages().iter().filter(|m| m.channel == "example:hello").count();
+        for _ in 0..asks {
+            ctx.send_plugin_message("example:hello", b"ghast".to_vec()).unwrap();
+        }
+    }
+}
+# async fn run() -> Result<(), Box<dyn std::error::Error>> {
+let client = Client::new("localhost:25565".parse()?, GameVersion::V26_1, Account::offline("Steve")?)
+    .plugin_channels(["example:hello"])
+    .register_plugin_channels(true) // announce it with `minecraft:register`, like modded clients
+    .on_login_plugin_request(|channel, data| (channel == "example:login").then(|| data.to_vec()));
+client.run(&mut Handshake).await?;
+# Ok(()) }
+```
+
+On 26.x, `Client::on_configuration_payload` answers listed payloads in the configuration state
+(before the first tick); `Client::on_login_plugin_request` answers login plugin requests
+(1.16.5, 26.x) instead of vanilla's "not understood". 1.8 – 1.12.2 channel names are plain
+strings of at most 20 characters (`BungeeCord`), 1.13+ names are namespaced ids.
+
+## Reading maps
+
+Servers that show a picture to the player (a captcha, a logo, a QR code) draw it on a map item
+in the hand or in an item frame. With `Interests::MAPS` the client keeps every map the server
+sends, as the vanilla client does: the scale, the lock, the 128 × 128 colour bytes (the server
+sends the whole map once, then the rectangles that changed) and the icons.
+`ctx.events().maps()` names the maps that changed since the last tick; `ctx.maps()` holds them.
+
+```rust,no_run
+# use ghast::{Behavior, Interests, TickContext};
+struct Captcha;
+impl Behavior for Captcha {
+    fn interests(&self) -> Interests {
+        Interests::MAPS
+    }
+    fn tick(&mut self, ctx: &mut TickContext<'_>) {
+        let inv = ctx.inventory();
+        // The map in the main hand (1.8 / 1.12 damage, 1.16.5 tag, 26.x component).
+        let held = inv.held().and_then(|s| s.map_id(inv.version()));
+        if let (Some(id), Some(maps)) = (held, ctx.maps()) {
+            if let Some(map) = maps.get(id) {
+                let rgba = map.rgba(); // 128 * 128 * 4 bytes, row by row, as the client draws it
+                let _ = rgba;
+            }
+        }
+    }
+}
+```
+
+`MapState::rgba` (or `write_rgba` into your own buffer) uses the version's colour table and
+shades, checked against each client jar; `colors()` gives the raw bytes. The `map_dump` example
+writes every map as a PPM file. At most 64 maps are kept (16 KB each); the one updated longest
+ago makes room for a new one.
 
 ## Lazy decoding below the filter
 

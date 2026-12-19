@@ -44,6 +44,36 @@ Claiming that a new sub-version belongs to a row is a claim that needs proof: fe
 version's jar, generate oracle records, replay the row's rules; zero differences make it a table
 row, differences make it a flag or a new row.
 
+## Which version does a server speak?
+
+`ghast::status` is the server list ping: handshake, status request, ping / pong, through the same
+`Connector` (proxy, remote DNS, time-outs) as a session, without logging in. It works against
+servers of any version from 1.7 on, also ones the library cannot join, and with no version
+feature enabled. `GameVersion::from_protocol` maps the answered protocol number to a row:
+
+```rust,no_run
+use ghast::GameVersion;
+use ghast::connect::{Connector, TargetAddr};
+use ghast::status::{StatusOptions, status_with};
+# async fn run() -> Result<(), Box<dyn std::error::Error>> {
+
+let address: TargetAddr = "mc.example.net:25565".parse()?;
+let options = StatusOptions::default().with_version(GameVersion::V1_8_9);
+let s = status_with(&address, &Connector::new(), &options).await?;
+println!("{} — {:?} players, {:?}", s.description, s.players.as_ref().map(|p| p.online), s.latency);
+match s.game_version() {
+    Some(v) if v.enabled() => println!("join with {v}"),
+    _ => println!("protocol {:?} is not a version this build speaks", s.protocol),
+}
+# Ok(()) }
+```
+
+A vanilla server answers with its own protocol number. A proxy or a ViaVersion server supports
+a range and answers with the number the ping carried if it accepts it (`echoes_request()`), else
+with one of its own: ping with the version you want to use and join with it when it is echoed.
+The range itself is not in the status, and only a login proves that a version is accepted.
+`examples/status.rs` prints all of this for a server.
+
 ## Cargo features
 
 `ghast` and `ghast-client` compile every version by default. Each version is a feature and each
@@ -56,6 +86,8 @@ time, a smaller binary):
 | `libdeflate` | packet compression with libdeflate (C, faster; default); without it pure Rust |
 | `display-names` | English display names in `ghast::data` (default); registry names are always there |
 | `microsoft` | online-mode servers (Microsoft accounts) |
+| `resource-pack-download` | really fetch the server's resource packs (through the bot's proxy); off: packs are answered, never fetched |
+| `dns-over-https` | SRV lookups for proxied connections through the proxy (`DohSrvResolver`) |
 | `ext`, `pathfinder`, `viewer` | the optional crates |
 | `plugins` | experimental (may change before 1.0; implies `ext`): [plugins](plugins.md) and control leases |
 

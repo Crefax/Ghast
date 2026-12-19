@@ -32,6 +32,12 @@ display-names = ["ghast-client/display-names", "ghast-data/display-names"]
 libdeflate = ["ghast-client/libdeflate"]
 # Online-mode servers (Microsoft accounts).
 microsoft = ["ghast-client/microsoft", "ghast-auth/microsoft"]
+# Really download the server resource packs the client takes (`Client::download_resource_packs`;
+# an HTTPS client, the stack of `microsoft`). Off: packs are answered, never fetched.
+resource-pack-download = ["ghast-client/resource-pack-download"]
+# SRV lookups over DNS-over-HTTPS (`ghast_auth::srv::DohSrvResolver`), also through the SOCKS5
+# proxy, so proxied bots can follow SRV records without a local DNS query.
+dns-over-https = ["ghast-client/dns-over-https", "ghast-auth/dns-over-https"]
 # `ghast::ext`: sequential async helpers (look, dig, place, equip, containers, chat, events).
 ext = ["dep:ghast-ext"]
 # Experimental: plugins and control leases in `ghast::ext` (`Ext::plugin`, `Bot::acquire`), the

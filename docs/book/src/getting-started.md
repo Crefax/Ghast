@@ -102,6 +102,75 @@ let client = Client::new("mc.example.net:25565".parse()?, GameVersion::V1_8_9, A
 # Ok(()) }
 ```
 
+## SRV records (joining by the name players type)
+
+Many servers are reachable only through a `_minecraft._tcp` SRV record: players type
+`mc.example.net`, DNS says "port 25577 on node3.example.net". Like the real client, the session,
+transfers and the status ping look that record up when the port is 25565 (typed or the default)
+and connect where it points; the handshake then carries the host and port that version's client
+sends (a table is in the `ghast_auth::connect` docs, "SRV records"). A failed or slow lookup
+(3 s by default) never fails the join: the typed address is used.
+
+- **Direct connections** ask the system's name servers with a small built-in DNS client
+  (`/etc/resolv.conf` on Unix; on Windows there is no built-in list: pass the servers with
+  `DnsSrvResolver::with_nameservers` or plug in your own `ResolveSrv`).
+- **Proxied connections** never ask local DNS, so the target's name stays between you and the
+  proxy. By default they skip SRV; opt in with a resolver that does not leak, for example
+  DNS-over-HTTPS through the same proxy (cargo feature `dns-over-https`, endpoint of your
+  choice):
+
+```rust,ignore
+use std::sync::Arc;
+use ghast::connect::{Connector, DohSrvResolver};
+
+let proxy = "socks5h://user:pass@proxy:1080".parse()?;
+let doh = DohSrvResolver::new("https://doh.example/dns-query", Some(&proxy))?;
+let connector = Connector::new()
+    .with_proxy(proxy)
+    .with_proxied_srv_resolver(Some(Arc::new(doh)));
+```
+
+`Connector::without_srv()` turns lookups off everywhere; `with_srv_resolver` replaces the
+direct-route resolver.
+
+## Servers that require a resource pack
+
+Some servers kick a player that declines their resource pack, or that answers too fast to have
+loaded it. By default the client takes the packs a 26.x server marks required (and every 1.8 –
+1.16 pack, which cannot say) and declines the others; it answers "accepted", "downloaded" and
+"loaded" in the same instant and downloads nothing. `Client::resource_packs` picks the policy
+(`DeclineAll`, `AcceptRequired`, `AcceptAll`, or a closure per offer), and
+`Client::resource_pack_timing` spaces the answers like a real client: the ranges are client
+ticks, drawn per pack, and the connection keeps answering keep-alives meanwhile (also in the
+26.x configuration state):
+
+```rust,no_run
+use ghast::packs::{PackTiming, ResourcePackPolicy};
+# use ghast::{Account, Client, GameVersion};
+# fn main() -> Result<(), Box<dyn std::error::Error>> {
+
+let client = Client::new("mc.example.net:25565".parse()?, GameVersion::V26_1, Account::offline("Bot")?)
+    .resource_packs(ResourcePackPolicy::AcceptAll)
+    // About a second to "download", two to three to "load".
+    .resource_pack_timing(PackTiming::new().download(16..=24).load(40..=60));
+# drop(client);
+# Ok(()) }
+```
+
+A server that checks its pack was really fetched (or serves it once per player) needs the
+download: facade feature `resource-pack-download`, then
+`.download_resource_packs(Some(PackDownload::new()))`. The request goes through the connector's
+SOCKS5 proxy whenever its policy routes the pack's host there (remote DNS; a host the policy
+wants proxied fails the download when no proxy is set, it never goes direct), with the vanilla
+client's headers (`X-Minecraft-Username`, `-UUID`, `-Version`, ... and its `User-Agent`), its
+size cap and SHA-1 check; "downloaded" is sent when the body really arrived. The body is
+discarded unless `PackDownload::save_to` names a directory. A pack on a local host (`localhost`,
+a loopback or private address) fails the download unless `PackDownload::allow_local(true)`: a
+server cannot make the bot send requests into its own network.
+
+Every offer, removal, answer and download reaches the behaviour in
+`ctx.events().resource_packs()` (and `ghast-ext`'s `Event::ResourcePack`).
+
 ## Sequential helpers: `ghast-ext`
 
 Writing everything as a per-tick state machine is exact but verbose. `ghast-ext` (facade feature

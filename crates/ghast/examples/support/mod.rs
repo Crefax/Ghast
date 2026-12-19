@@ -32,6 +32,57 @@ pub struct Options {
     pub burst: bool,
     /// `--follow-transfers`: follow server transfers (1.20.5+).
     pub follow_transfers: bool,
+    /// `--packs`: the resource pack policy.
+    pub packs: Option<ghast::packs::ResourcePackPolicy>,
+    /// `--pack-timing`: answer, download and load tick ranges.
+    pub pack_timing: Option<ghast::packs::PackTiming>,
+    /// `--pack-download`: really download the packs (facade feature `resource-pack-download`).
+    pub pack_download: bool,
+    /// `--pack-download-local`: the download may use local hosts (`PackDownload::allow_local`).
+    pub pack_download_local: bool,
+    /// `--plugin-channels`: plugin channels to read and register (comma-separated).
+    pub plugin_channels: Vec<String>,
+    /// `--plugin-send`: a plugin message (`channel=hex`) the examples that support it send
+    /// once after the join.
+    pub plugin_send: Option<(String, Vec<u8>)>,
+}
+
+/// `channel=hex` (an even number of hex digits; empty: no bytes).
+fn plugin_send(s: &str) -> Result<(String, Vec<u8>), String> {
+    let (channel, hex) = s
+        .rsplit_once('=')
+        .ok_or("--plugin-send: channel=hex".to_string())?;
+    if hex.len() % 2 != 0 {
+        return Err("--plugin-send: odd number of hex digits".into());
+    }
+    let data = (0..hex.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&hex[i..i + 2], 16))
+        .collect::<Result<Vec<u8>, _>>()
+        .map_err(|e| format!("--plugin-send: {e}"))?;
+    Ok((channel.to_string(), data))
+}
+
+/// `bytes` as lowercase hex.
+pub fn hex(bytes: &[u8]) -> String {
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
+}
+
+/// `a-b:c-d:e-f` (or single numbers) as answer, download and load tick ranges.
+fn pack_timing(s: &str) -> Result<ghast::packs::PackTiming, String> {
+    let r = |p: &str| -> Result<std::ops::RangeInclusive<u32>, String> {
+        let (a, b) = p.split_once('-').unwrap_or((p, p));
+        let n = |x: &str| x.parse::<u32>().map_err(|e| format!("--pack-timing: {e}"));
+        Ok(n(a)?..=n(b)?)
+    };
+    let parts: Vec<&str> = s.split(':').collect();
+    let [a, d, l] = parts[..] else {
+        return Err("--pack-timing: answer:download:load".into());
+    };
+    Ok(ghast::packs::PackTiming::new()
+        .answer(r(a)?)
+        .download(r(d)?)
+        .load(r(l)?))
 }
 
 pub const USAGE: &str = "options:
@@ -51,6 +102,12 @@ pub const USAGE: &str = "options:
   --entities            track entities (afk: for measurements)
   --burst               attack: hit every 3 ticks (breaks an armor stand), no right clicks
   --follow-transfers    follow server transfers (1.20.5+ `transfer`)
+  --packs <p>           resource packs: decline | required (default) | all
+  --pack-timing <t>     answer:download:load ticks, each n or a-b (e.g. 0:16-24:40-60)
+  --pack-download       really download the packs (feature resource-pack-download)
+  --pack-download-local let the download reach local hosts (a pack served on the lab)
+  --plugin-channels <l> plugin channels to read and register, comma-separated (afk prints them)
+  --plugin-send <c=hex> afk: send this plugin message once, a second after the join
   -v, --verbose         debug logging (GHAST_TRACE=1: every packet in and out)";
 
 impl Options {
@@ -96,6 +153,12 @@ impl Options {
             entities: false,
             burst: false,
             follow_transfers: false,
+            packs: None,
+            pack_timing: None,
+            pack_download: false,
+            pack_download_local: false,
+            plugin_channels: Vec::new(),
+            plugin_send: None,
         };
         let mut args = args.peekable();
         while let Some(a) = args.next() {
@@ -126,6 +189,26 @@ impl Options {
                 "--entities" => o.entities = true,
                 "--burst" => o.burst = true,
                 "--follow-transfers" => o.follow_transfers = true,
+                "--packs" => {
+                    use ghast::packs::ResourcePackPolicy as P;
+                    o.packs = Some(match val()?.as_str() {
+                        "decline" => P::DeclineAll,
+                        "required" => P::AcceptRequired,
+                        "all" => P::AcceptAll,
+                        p => return Err(format!("--packs: unknown policy {p}")),
+                    });
+                }
+                "--pack-timing" => o.pack_timing = Some(pack_timing(&val()?)?),
+                "--pack-download" => o.pack_download = true,
+                "--pack-download-local" => o.pack_download_local = true,
+                "--plugin-channels" => {
+                    o.plugin_channels = val()?
+                        .split(',')
+                        .filter(|c| !c.is_empty())
+                        .map(str::to_string)
+                        .collect();
+                }
+                "--plugin-send" => o.plugin_send = Some(plugin_send(&val()?)?),
                 "--seed" => o.seed = val()?.parse().map_err(|e| format!("--seed: {e}"))?,
                 "--view-distance" => {
                     o.view_distance = Some(
@@ -167,6 +250,36 @@ impl Options {
             .follow_transfers(self.follow_transfers);
         if self.grim_compat_up {
             c = c.force_step_position_mode(ghast::ForceStepPosition::StepUpOnly);
+        }
+        if let Some(p) = &self.packs {
+            c = c.resource_packs(p.clone());
+        }
+        if let Some(t) = self.pack_timing {
+            c = c.resource_pack_timing(t);
+        }
+        if self.pack_download {
+            #[cfg(feature = "resource-pack-download")]
+            {
+                c = c.download_resource_packs(Some(
+                    ghast::packs::PackDownload::new().allow_local(self.pack_download_local),
+                ));
+            }
+            #[cfg(not(feature = "resource-pack-download"))]
+            return Err("--pack-download needs the resource-pack-download feature".into());
+        }
+        if !self.plugin_channels.is_empty() {
+            c = c
+                .plugin_channels(&self.plugin_channels)
+                .register_plugin_channels(true)
+                .on_configuration_payload(|m| {
+                    log::info!(
+                        "plugin message (configuration): {} {} {}",
+                        m.channel,
+                        m.data.len(),
+                        hex(&m.data)
+                    );
+                    Vec::new()
+                });
         }
         Ok(c)
     }

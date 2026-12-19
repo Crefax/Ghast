@@ -187,7 +187,7 @@ their own protocol number (the "1.12.2" and "1.16.5" columns below apply to them
 |---|---|---|---|---|
 | login: offline, online (Microsoft, feature `microsoft`), compression, encryption, SOCKS5 | yes | yes | yes | offline and compression lab-tested; online mode lab-tested against a local stand-in of the account services (not with a real account) |
 | configuration state (known packs, registries, resource packs, cookies, reconfiguration) | – | – | – | yes (reconfiguration lab-tested through a Velocity proxy) |
-| server resource pack prompt (answered accepted + loaded or declined; never downloaded) | yes | yes | yes | yes |
+| server resource packs (policy, vanilla timing steps with delays, optional real download through the proxy, events) | yes | yes | yes | yes |
 | keep-alive, teleports, respawn, chat, vanilla join packets | yes | yes | yes | yes (signed chat and commands oracle-verified, server transfers lab-tested) |
 | chunks and block changes | yes | yes | yes | yes |
 | player physics (walk, sprint, sneak, jump, fly, water / lava, ladders, cobwebs, soul sand, ice, slime, step-up, effects) | oracle-verified (+ riding horses and pigs) | oracle-verified (+ levitation, bed bounce, sneaking size, living mounts) | oracle-verified (+ the nether's stronger lava push, riptide, living mounts) | oracle-verified (+ attributes, powder snow, supporting block, elytra and rockets, riptide, entity pushes, boats, minecarts, horses, donkeys, mules, skeleton and zombie horses, pigs, striders, camels and camel husks, happy ghasts, nautili and zombie nautili, two passengers on camels and boats; llamas and ravagers are not steered by players) |
@@ -230,6 +230,8 @@ each one builds alone, so a bot that only ever joins one server version can drop
 | `libdeflate` | packet compression with libdeflate (C, faster; default). Without it: pure Rust (flate2 + zlib-rs) |
 | `display-names` | English display names of blocks, items, entities, … in `ghast::data` (default). Registry names are always there; off saves ~120–200 KB |
 | `microsoft` | online-mode servers (Microsoft accounts) |
+| `resource-pack-download` | really fetch the server's resource packs (through the bot's proxy). Off: packs are answered, never fetched |
+| `dns-over-https` | SRV lookups for proxied connections through the proxy (`DohSrvResolver`) |
 | `ext`, `pathfinder`, `viewer` | the optional crates (see above) |
 | `plugins` | experimental (may change before 1.0; implies `ext`): plugins and control leases in `ghast::ext`, the ready-made plugins in `ghast::plugins` |
 
