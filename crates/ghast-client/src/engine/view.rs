@@ -88,6 +88,15 @@ macro_rules! shared_getters {
             self.core.scoreboard.as_deref()
         }
     };
+    (@ maps) => {
+        /// The map items the server sent (only with [`Interests::MAPS`]; `None` without it).
+        /// One map: [`crate::maps::Maps::get`]; the map in a hand:
+        /// [`ghast_inventory::Stack::map_id`].
+        #[must_use]
+        pub fn maps(&self) -> Option<&crate::maps::Maps> {
+            self.core.maps.as_deref()
+        }
+    };
     (@ hud) => {
         /// What the HUD shows now: boss bars, title, subtitle, action bar, the tab list's header
         /// and footer (only with [`Interests::HUD`]; `None` without it). See [`crate::hud`].
@@ -265,6 +274,7 @@ impl TickView<'_> {
         spawn_position,
         teams,
         scoreboard,
+        maps,
         hud,
         last_hurt_tick,
         world_time,

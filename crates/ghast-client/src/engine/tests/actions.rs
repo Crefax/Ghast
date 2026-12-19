@@ -23,10 +23,44 @@ fn prompt(id: i32, url: &str, hash: &str) -> RawPacket {
     }
 }
 
+/// The answers the pack manager gives a prompt (the version's offer decoder and status
+/// packet, policy "take everything" or "decline everything", no delays).
+fn offer_answers<V: ClientVersion>(raw: &RawPacket, v: GameVersion, accept: bool) -> Vec<Outbound> {
+    use crate::packs::{
+        PackConfig, PackFacts, PackKey, PackSetup, ResourcePackPolicy, ServerPacks,
+    };
+    let Some(offer) = V::resource_pack(raw).unwrap() else {
+        return Vec::new();
+    };
+    let config = PackConfig {
+        policy: if accept {
+            ResourcePackPolicy::AcceptRequired
+        } else {
+            ResourcePackPolicy::DeclineAll
+        },
+        ..PackConfig::default()
+    };
+    let setup = PackSetup {
+        config: std::sync::Arc::new(config),
+        facts: PackFacts::of(v),
+        legacy_answer: V::PACK_ANSWER,
+    };
+    let mut p = ServerPacks::new(&setup);
+    p.offer(offer);
+    p.answers
+        .drain(..)
+        .map(|(_, key, status)| {
+            let PackKey::Legacy(hash) = key else {
+                panic!("legacy packs have no id")
+            };
+            Outbound::Raw((V::PACK_ANSWER.unwrap())(&hash, status.wire()).unwrap())
+        })
+        .collect()
+}
+
 /// The answers to a prompt, each as its framed bytes (uncompressed).
 fn answer<V: ClientVersion>(id: i32, url: &str, hash: &str, accept: bool) -> Vec<Vec<u8>> {
-    let mut out = Vec::new();
-    V::resource_pack(&prompt(id, url, hash), accept, &mut out).unwrap();
+    let out = offer_answers::<V>(&prompt(id, url, hash), V::GAME, accept);
     out.iter()
         .map(|o| {
             assert!(matches!(o, Outbound::Raw(_)), "{o:?}");
@@ -150,37 +184,39 @@ fn hash_is_echoed_on_1_8_only() {
 #[test]
 fn other_packets_and_versions_push_nothing() {
     use ghast_protocol::{v1_8, v1_12_2, v1_16_5};
-    let mut out = Vec::new();
     let url = "https://example.invalid/p.zip";
-    V1_8::resource_pack(
-        &prompt(v1_8::play::clientbound::id::CHAT, url, HASH),
-        true,
-        &mut out,
-    )
-    .unwrap();
-    V1_12_2::resource_pack(
-        &prompt(v1_12_2::play::clientbound::id::CHAT, url, HASH),
-        true,
-        &mut out,
-    )
-    .unwrap();
-    V1_16_5::resource_pack(
-        &prompt(v1_16_5::play::clientbound::id::CHAT, url, HASH),
-        true,
-        &mut out,
-    )
-    .unwrap();
+    let chat = |id| prompt(id, url, HASH);
+    assert_eq!(
+        V1_8::resource_pack(&chat(v1_8::play::clientbound::id::CHAT)).unwrap(),
+        None
+    );
+    assert_eq!(
+        V1_12_2::resource_pack(&chat(v1_12_2::play::clientbound::id::CHAT)).unwrap(),
+        None
+    );
+    assert_eq!(
+        V1_16_5::resource_pack(&chat(v1_16_5::play::clientbound::id::CHAT)).unwrap(),
+        None
+    );
     // 26.x packs have ids and arrive as `Inbound::ResourcePackPush`.
     let id = ghast_protocol::v26_1::play::clientbound::id::ADD_RESOURCE_PACK;
-    crate::version::V26_1::resource_pack(&prompt(id, url, HASH), true, &mut out).unwrap();
-    assert!(out.is_empty(), "{out:?}");
+    assert_eq!(
+        crate::version::V26_1::resource_pack(&chat(id)).unwrap(),
+        None
+    );
     // The legacy decoders leave the prompt to `resource_pack`.
     let p = prompt(v1_8::play::clientbound::id::RESOURCE_PACK_SEND, url, HASH);
     assert_eq!(V1_8::decode_play(&p, &mut ()).unwrap(), None);
+    let offer = V1_8::resource_pack(&p).unwrap().unwrap();
+    assert_eq!((offer.id, offer.required, offer.prompt), (None, None, None));
+    assert_eq!(
+        (offer.url.as_str(), offer.hash.as_str(), offer.valid_url),
+        (url, HASH, true)
+    );
     // A truncated prompt is a decode error.
     let mut bad = p.clone();
     bad.body = bad.body.slice(..5);
-    assert!(V1_8::resource_pack(&bad, true, &mut out).is_err());
+    assert!(V1_8::resource_pack(&bad).is_err());
 }
 
 // ---- drop and swap-hands keys ------------------------------------------------------------

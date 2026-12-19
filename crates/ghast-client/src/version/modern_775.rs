@@ -122,6 +122,7 @@ pub(super) fn decode_login(raw: &RawPacket) -> Result<Option<LoginInbound>, Deco
             LoginInbound::PluginRequest {
                 message_id: p.message_id,
                 channel: p.channel,
+                data: p.data,
             }
         }
         lc::id::COOKIE_REQUEST => {

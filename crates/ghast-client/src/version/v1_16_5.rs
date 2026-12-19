@@ -26,6 +26,7 @@ const COMBAT_ENTITY_DEAD: i32 = 2;
 impl ClientVersion for V1_16_5 {
     const GAME: GameVersion = GameVersion::V1_16_5;
     const CHAT_LIMIT: usize = 256;
+    const PLAY_PAYLOAD_ID: i32 = cb::id::CUSTOM_PAYLOAD;
 
     fn write_handshake(enc: &mut FrameEncoder, host: &str, port: u16) -> Result<(), EncodeError> {
         enc.write_packet(&handshaking::serverbound::SetProtocol {
@@ -76,10 +77,15 @@ impl ClientVersion for V1_16_5 {
 
     fn write_plugin_response(enc: &mut FrameEncoder, message_id: i32) -> Result<(), EncodeError> {
         // Vanilla answers every login plugin request with "not understood" (no data).
-        enc.write_packet(&login::serverbound::LoginPluginResponse {
-            message_id,
-            data: None,
-        })
+        Self::write_plugin_answer(enc, message_id, None)
+    }
+
+    fn write_plugin_answer(
+        enc: &mut FrameEncoder,
+        message_id: i32,
+        data: Option<bytes::Bytes>,
+    ) -> Result<(), EncodeError> {
+        enc.write_packet(&login::serverbound::LoginPluginResponse { message_id, data })
     }
 
     fn decode_login(raw: &RawPacket) -> Result<Option<LoginInbound>, DecodeError> {
@@ -109,6 +115,7 @@ impl ClientVersion for V1_16_5 {
                 LoginInbound::PluginRequest {
                     message_id: p.message_id,
                     channel: p.channel,
+                    data: p.data,
                 }
             }
             _ => return Ok(None),
@@ -161,6 +168,9 @@ impl ClientVersion for V1_16_5 {
             f.insert(cb::id::SCOREBOARD_OBJECTIVE);
             f.insert(cb::id::SCOREBOARD_SCORE);
             f.insert(cb::id::SCOREBOARD_DISPLAY_OBJECTIVE);
+        }
+        if interests.contains(Interests::MAPS) {
+            f.insert(cb::id::MAP);
         }
         if interests.contains(Interests::CHAT) {
             f.insert(cb::id::CHAT);
@@ -459,6 +469,9 @@ impl ClientVersion for V1_16_5 {
             )),
             cb::id::SCOREBOARD_OBJECTIVE => score::inbound(raw, score::Kind::Objective, SCORE),
             cb::id::SCOREBOARD_SCORE => score::inbound(raw, score::Kind::Score, SCORE),
+            cb::id::MAP => {
+                crate::maps::inbound(raw, crate::maps::Layout::V1_16, ghast_data::map::V1_16_5)
+            }
             cb::id::SCOREBOARD_DISPLAY_OBJECTIVE => {
                 score::inbound(raw, score::Kind::Display, SCORE)
             }
@@ -468,14 +481,14 @@ impl ClientVersion for V1_16_5 {
 
     fn resource_pack(
         raw: &RawPacket,
-        accept: bool,
-        out: &mut Vec<Outbound>,
-    ) -> Result<(), DecodeError> {
+    ) -> Result<Option<crate::packs::ResourcePackOffer>, DecodeError> {
         if raw.id == cb::id::RESOURCE_PACK_SEND {
-            pack_answer(raw, accept, out)?;
+            return pack_offer(raw).map(Some);
         }
-        Ok(())
+        Ok(None)
     }
+
+    const PACK_ANSWER: Option<crate::packs::LegacyAnswerFn> = Some(pack_answer);
 
     const INVENTORY: ghast_inventory::Version = ghast_inventory::Version::V1_16_5;
 
@@ -745,6 +758,10 @@ impl ClientVersion for V1_16_5 {
                     data: data.freeze(),
                 })
             }
+            Outbound::PluginMessage(m) => enc.write_packet(&sb::CustomPayload {
+                channel: ByteString::from(m.channel.as_str()),
+                data: m.data.clone(),
+            }),
             Outbound::VehicleMove {
                 pos, yaw, pitch, ..
             } => enc.write_packet(&sb::VehicleMove {
@@ -795,18 +812,17 @@ impl ClientVersion for V1_16_5 {
 }
 
 /// `onResourcePackSend`: the URL check (`super::pack_url_valid`), then a `level://` pack is a
-/// world save's, which a bot does not have. The answer is the status alone (1.10+).
+/// world save's, which a bot does not have.
 #[cold]
-fn pack_answer(raw: &RawPacket, accept: bool, out: &mut Vec<Outbound>) -> Result<(), DecodeError> {
+fn pack_offer(raw: &RawPacket) -> Result<crate::packs::ResourcePackOffer, DecodeError> {
     let p: cb::ResourcePackSend = raw.decode_as()?;
     let loadable = super::pack_url_valid(&p.url) && !p.url.starts_with("level://");
-    for &result in super::legacy_pack_statuses(loadable, accept) {
-        // A VarInt always encodes.
-        if let Ok(raw) = RawPacket::from_packet(&sb::ResourcePackReceive { result }) {
-            out.push(Outbound::Raw(raw));
-        }
-    }
-    Ok(())
+    Ok(super::legacy_pack_offer(&p.url, &p.hash, loadable))
+}
+
+/// A status: the status alone (1.10+).
+fn pack_answer(_hash: &str, result: i32) -> Option<RawPacket> {
+    RawPacket::from_packet(&sb::ResourcePackReceive { result }).ok()
 }
 
 impl super::HasSim for V1_16_5 {

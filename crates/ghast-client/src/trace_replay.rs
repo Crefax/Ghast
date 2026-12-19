@@ -1138,7 +1138,7 @@ fn opts(sensitivity: f32) -> CoreOptions {
         correction_history: false,
         inventory: ghast_inventory::Version::V1_8,
         hold_turn_on_action: true,
-        accept_required_packs: true,
+        packs: Default::default(),
         entity_push: true,
         turn_rate: (
             crate::rotation::Rotation::MAX_YAW_PER_TICK,
@@ -1146,6 +1146,7 @@ fn opts(sensitivity: f32) -> CoreOptions {
         ),
         gui_releases_keys: true,
         terrain_screen_keep_alive: true,
+        max_maps: crate::maps::MAX_MAPS,
     }
 }
 

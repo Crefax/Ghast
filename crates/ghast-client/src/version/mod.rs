@@ -158,6 +158,24 @@ impl GameVersion {
         self.caps().protocol
     }
 
+    /// The version that speaks protocol number `protocol`, if this library knows one; the
+    /// inverse of [`GameVersion::protocol`]. Every release sharing a number maps to the one
+    /// row that serves it (47 = 1.8 – 1.8.9, 754 = 1.16.4 – 1.16.5, 775 = 26.1 – 26.1.2).
+    /// The result may be a version whose cargo feature is off: check
+    /// [`GameVersion::enabled`]. For a number from a server status, see
+    /// [`status`](crate::status) for what it means behind a proxy.
+    #[must_use]
+    pub const fn from_protocol(protocol: i32) -> Option<GameVersion> {
+        let mut i = 0;
+        while i < Self::ALL.len() {
+            if Self::ALL[i].protocol() == protocol {
+                return Some(Self::ALL[i]);
+            }
+            i += 1;
+        }
+        None
+    }
+
     /// This version's row in the protocol table ([`ghast_protocol::versions`]): module,
     /// feature, every game version sharing the protocol number, wire facts (the row exists
     /// whether or not the version is compiled in; see its `enabled`).
@@ -314,6 +332,23 @@ pub trait ClientVersion: Version + sealed::Sealed {
     }
     /// Queues a "not understood" answer to a login plugin request.
     fn write_plugin_response(enc: &mut FrameEncoder, message_id: i32) -> Result<(), EncodeError>;
+    /// Queues the answer to a login plugin request: `Some(data)` "understood" with the data,
+    /// `None` "not understood" ([`ClientVersion::write_plugin_response`]).
+    #[doc(hidden)]
+    fn write_plugin_answer(
+        enc: &mut FrameEncoder,
+        message_id: i32,
+        data: Option<bytes::Bytes>,
+    ) -> Result<(), EncodeError> {
+        let _ = data;
+        Self::write_plugin_response(enc, message_id)
+    }
+    /// The clientbound play `custom_payload` id (plugin channels, [`crate::plugin_channel`]).
+    #[doc(hidden)]
+    const PLAY_PAYLOAD_ID: i32;
+    /// The clientbound configuration `custom_payload` id (1.20.2+; −1 before).
+    #[doc(hidden)]
+    const CONFIG_PAYLOAD_ID: i32 = -1;
     /// Decodes a login-state packet; `Ok(None)` for packets the client ignores.
     fn decode_login(raw: &RawPacket) -> Result<Option<LoginInbound>, DecodeError>;
     /// Queues the handshake of a connection that follows a server transfer (1.20.5+ intent 3,
@@ -477,19 +512,21 @@ pub trait ClientVersion: Version + sealed::Sealed {
     fn play_filter(interests: Interests) -> PacketFilter;
     /// Decodes a play-state packet; `Ok(None)` for packets the core does not use.
     fn decode_play(raw: &RawPacket, wire: &mut Self::Wire) -> Result<Option<Inbound>, DecodeError>;
-    /// A 1.8 – 1.16 server resource pack (`resource_pack_send`, no pack id): pushes the answers
-    /// the vanilla client sends (`ClientPlayNetworkHandler.onResourcePackSend` with the server
-    /// entry's pack policy set; see `legacy_pack_statuses`) as raw packets. Other packets and
-    /// versions with pack ids (those arrive as [`Inbound::ResourcePackPush`]) push nothing.
+    /// A 1.8 – 1.16 server resource pack (`resource_pack_send`, no pack id): the offer, with
+    /// the client's URL check (`ClientPlayNetworkHandler.onResourcePackSend`) in
+    /// [`crate::packs::ResourcePackOffer::valid_url`]; the pack manager answers it. Other
+    /// packets and versions with pack ids (those arrive as [`Inbound::ResourcePackPush`]) give
+    /// `None`.
     #[inline]
     fn resource_pack(
         raw: &RawPacket,
-        accept: bool,
-        out: &mut Vec<crate::common::Outbound>,
-    ) -> Result<(), DecodeError> {
-        let _ = (raw, accept, out);
-        Ok(())
+    ) -> Result<Option<crate::packs::ResourcePackOffer>, DecodeError> {
+        let _ = raw;
+        Ok(None)
     }
+    /// 1.8 – 1.16: the status packet for an offer's hash (`resource_pack_status`; 1.8 echoes
+    /// the hash).
+    const PACK_ANSWER: Option<crate::packs::LegacyAnswerFn> = None;
     /// Applies an inventory packet (windows, slots, confirms, held slot, login / respawn
     /// reset) to the inventory; returns the confirm answer to send now, if any. Other packets
     /// are ignored.
@@ -571,21 +608,22 @@ pub(crate) fn truncate_utf16(s: &str, max: usize) -> &str {
     s
 }
 
-/// The statuses the 1.8 – 1.16 client answers a server pack with (0 loaded, 1 declined,
-/// 2 failed download, 3 accepted). With the server entry's policy ENABLED it answers accepted
-/// and, once the download ends, loaded (a bot never downloads); DISABLED answers declined. A
-/// pack it cannot load (`loadable` false: a `level://` pack of a world save, which a bot does
-/// not have, or a URL the 1.12+ check rejects) gets "failed download" alone. These packs carry
-/// no "required" flag, so `accept` decides for every pack (a server that needs one kicks on
-/// decline).
+/// A 1.8 – 1.16 pack offer: no id, no "required" flag, no prompt. `loadable` false (a
+/// `level://` pack of a world save, which a bot does not have, or a URL the 1.12+ check
+/// rejects) makes the manager answer "failed download" alone, like the vanilla client.
 #[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
-pub(crate) const fn legacy_pack_statuses(loadable: bool, accept: bool) -> &'static [i32] {
-    if !loadable {
-        &[2]
-    } else if accept {
-        &[3, 0]
-    } else {
-        &[1]
+pub(crate) fn legacy_pack_offer(
+    url: &str,
+    hash: &str,
+    loadable: bool,
+) -> crate::packs::ResourcePackOffer {
+    crate::packs::ResourcePackOffer {
+        id: None,
+        url: url.to_owned(),
+        hash: hash.to_owned(),
+        required: None,
+        prompt: None,
+        valid_url: loadable,
     }
 }
 

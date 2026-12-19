@@ -17,7 +17,8 @@
 //! Supported versions: 1.8.9 (protocol 47), 1.12.2 (340), 1.16.5 (754), 26.1 – 26.1.2 (775),
 //! 26.2 (776), 26.3 (777) and 26.4 (778), one cargo feature each (`v1_8`, `v1_12_2`, `v1_16_5`,
 //! `v26_1`, `v26_2`, `v26_3`, `v26_4`; default: all), and 1.12.1 (338), 1.16.2 (751), 1.16.3 (753) with their row's feature. What a version can do is its [`version::Capabilities`] row ([`GameVersion::caps`]).
-//! Server dialogs (26.1+) are in [`dialog`]. Many bots in one process: [`Swarm`].
+//! Server dialogs (26.1+) are in [`dialog`]. Many bots in one process: [`Swarm`]. The server
+//! list ping (status, player count, latency, version detection) without logging in: [`status`].
 //!
 //! ```no_run
 //! use ghast_client::{Account, Behavior, Client, GameVersion, Interests, TickContext};
@@ -85,7 +86,9 @@ pub mod hands;
 pub mod hud;
 mod interact;
 mod interest;
+pub mod maps;
 pub mod movement;
+pub mod packs;
 /// ghast-physics' oracle golden readers (26.1 player state from a golden record), shared by the
 /// engine replays of physics goldens.
 #[cfg(all(test, feature = "v26_1", feature = "v1_8", feature = "v1_16_5"))]
@@ -99,6 +102,7 @@ pub mod movement;
     missing_docs
 )]
 mod phys_golden;
+pub mod plugin_channel;
 #[cfg(any(
     feature = "v1_8",
     feature = "v1_12_2",
@@ -113,6 +117,8 @@ pub mod rotation;
 pub mod scoreboard;
 pub mod sign;
 mod sim;
+mod srv;
+pub mod status;
 pub mod swarm;
 /// Language tables for [`ChatMessage::plain_with`] (from `ghast-protocol`; the game's language
 /// files are not shipped, load your own).
@@ -163,9 +169,13 @@ pub use version::GameVersion;
 /// Re-exports of the connection setup types from `ghast-auth`.
 pub mod connect {
     pub use ghast_auth::connect::{
-        ConnectError, Connector, ProxyPolicy, Route, TargetAddr, Timeouts,
+        ConnectError, Connector, DEFAULT_SRV_TIMEOUT, ProxyPolicy, ResolveSrv, Route,
+        ServerConnection, SrvRecord, TargetAddr, Timeouts,
     };
     pub use ghast_auth::socks5::Socks5Proxy;
+    pub use ghast_auth::srv::DnsSrvResolver;
+    #[cfg(feature = "dns-over-https")]
+    pub use ghast_auth::srv::DohSrvResolver;
 }
 
 /// The README's Rust code blocks, checked by `cargo test --doc`.

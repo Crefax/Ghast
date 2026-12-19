@@ -74,7 +74,7 @@ fn opts(caps_version: GameVersion) -> CoreOptions {
         silent_budget_sq: None,
         correction_history: false,
         hold_turn_on_action: true,
-        accept_required_packs: true,
+        packs: Default::default(),
         entity_push: true,
         turn_rate: (
             crate::rotation::Rotation::MAX_YAW_PER_TICK,
@@ -82,6 +82,7 @@ fn opts(caps_version: GameVersion) -> CoreOptions {
         ),
         gui_releases_keys: true,
         terrain_screen_keep_alive: true,
+        max_maps: crate::maps::MAX_MAPS,
         inventory: match caps_version {
             GameVersion::V1_8_9 => ghast_inventory::Version::V1_8,
             GameVersion::V1_12_2 => ghast_inventory::Version::V1_12,

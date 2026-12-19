@@ -343,6 +343,12 @@ impl<S: Sim> Engine<S> {
                 if let Some(s) = &mut c.scoreboard {
                     **s = crate::scoreboard::Scoreboard::default();
                 }
+                // ... and no map data (a respawn carries the maps over).
+                if let Some(m) = &mut c.maps {
+                    m.clear();
+                    // The listed ids named maps of the old level.
+                    c.pending.more().maps.clear();
+                }
                 c.pending.joined = true;
                 // The level's loading screen replaces any dialog.
                 c.dialog = None;
@@ -407,6 +413,14 @@ impl<S: Sim> Engine<S> {
                 // food 20 and saturation 5 until the server's health update, as the sims have it.
                 c.health.food = 20;
                 c.health.saturation = 5.0;
+                // 26.x without KEEP_ENTITY_DATA: a new player at full health and no absorption
+                // until the server's update; 1.8 – 1.16.5 copy the old data tracker (the old
+                // health stays). `dead` is already cleared, so no death / life edge comes of it.
+                if c.opts.caps.respawn_resets_health && keep & 2 == 0 {
+                    c.health.health = 20.0;
+                    c.health.absorption = 0.0;
+                    c.pending.health_changed = true;
+                }
                 sim.respawn_player(keep);
                 sim.spectator(c.game_mode == GameMode::Spectator);
                 // A new client player: fresh abilities, then the game mode's.
@@ -584,6 +598,18 @@ impl<S: Sim> Engine<S> {
                         c.opts.name,
                         c.tick
                     );
+                }
+            }
+            Inbound::Map(p) => {
+                if let Some(m) = &mut c.maps {
+                    // The maps in the hands are never dropped for room.
+                    let v = c.opts.inventory;
+                    let held = [c.inv.held(), c.inv.offhand()].map(|s| s?.map_id(v));
+                    let more = c.pending.more();
+                    match m.apply(&p, held, &mut more.maps) {
+                        Some(a) => more.maps_evicted += usize::from(a.evicted.is_some()),
+                        None => log::debug!("[{}] t{} map packet not parsed", c.opts.name, c.tick),
+                    }
                 }
             }
             Inbound::Damage(h) => {
@@ -793,18 +819,9 @@ impl<S: Sim> Engine<S> {
                 c.reset_player("reconfiguration");
                 sim.drop_level();
             }
-            Inbound::ResourcePackPush { id, required } => {
-                // A client that never shows the prompt: optional packs are declined; required
-                // ones are accepted (and reported loaded) when allowed, as the server would
-                // otherwise disconnect.
-                if required && c.opts.accept_required_packs {
-                    for result in [3, 4, 0] {
-                        c.out.push(Outbound::ResourcePackStatus { id, result });
-                    }
-                } else {
-                    c.out.push(Outbound::ResourcePackStatus { id, result: 1 });
-                }
-            }
+            // The pack manager answers per the client's policy and timing ([`crate::packs`]).
+            Inbound::ResourcePackPush(offer) => c.pack_offer(*offer),
+            Inbound::ResourcePackPop(id) => c.pack_pop(id),
             Inbound::CookieRequest(key) => {
                 // The wire layer fills in a stored value.
                 c.out.push(Outbound::CookieResponse { key, value: None });

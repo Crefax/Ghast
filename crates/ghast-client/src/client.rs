@@ -17,6 +17,7 @@ use crate::common::{
 use crate::engine::{Behavior, CoreOptions, Engine};
 use crate::error::{ClientError, SessionEnd};
 use crate::interest::Interests;
+use crate::packs::ServerPacks;
 use crate::sim::{Sim, SimError};
 #[cfg(feature = "v1_8")]
 use crate::version::V1_8;
@@ -123,9 +124,12 @@ pub struct Client {
     turn_rate: (f64, f64),
     gui_releases_keys: bool,
     terrain_screen_keep_alive: bool,
+    /// [`Client::max_maps`].
+    max_maps: usize,
     world_config: Option<ghast_world::WorldConfig>,
     shared_chunks: Option<ghast_world::SharedChunks>,
-    accept_required_packs: bool,
+    /// Server resource packs ([`crate::packs`]).
+    pub(crate) packs: Arc<crate::packs::PackConfig>,
     signed_chat: bool,
     follow_transfers: bool,
     /// 26.4+: properties appended to the first connection's handshake host.
@@ -133,6 +137,8 @@ pub struct Client {
     /// Profile keys for signed chat, shared by this client's sessions (fetched once, then
     /// reused until they are due for a refresh).
     profile_keys: Arc<std::sync::Mutex<Option<Arc<ProfileKeys>>>>,
+    /// Plugin channels ([`crate::plugin_channel`]; `None`: vanilla, nothing read or sent).
+    pub(crate) plugins: Option<Arc<crate::plugin_channel::Plugins>>,
 }
 
 use ghast_auth::chat::ProfileKeys;
@@ -166,13 +172,15 @@ impl Client {
             ),
             gui_releases_keys: true,
             terrain_screen_keep_alive: true,
+            max_maps: crate::maps::MAX_MAPS,
             world_config: None,
             shared_chunks: None,
-            accept_required_packs: true,
+            packs: Arc::default(),
             signed_chat: true,
             follow_transfers: false,
             host_properties: None,
             profile_keys: Arc::default(),
+            plugins: None,
         }
     }
 
@@ -223,7 +231,9 @@ impl Client {
         self
     }
 
-    /// How to open the TCP connection (SOCKS5 proxy, proxy policy, timeouts).
+    /// How to open the TCP connection (SOCKS5 proxy, proxy policy, timeouts, SRV lookups: the
+    /// address is given to [`Connector::connect_server`], and the handshake names where it
+    /// went, like the real client).
     #[must_use]
     pub fn connector(mut self, connector: Connector) -> Self {
         self.connector = connector;
@@ -439,6 +449,18 @@ impl Client {
         self
     }
 
+    /// The most map items kept with [`Interests::MAPS`] (default
+    /// [`MAX_MAPS`](crate::maps::MAX_MAPS) = 64, 16 KB each; at least
+    /// [`MIN_MAX_MAPS`](crate::maps::MIN_MAX_MAPS)). Vanilla keeps every map a server sends;
+    /// ghast drops the map updated longest ago to make room, never the ones in the hands, and
+    /// counts each drop in [`TickEvents::maps_evicted`](crate::TickEvents::maps_evicted).
+    /// Raise it near a large wall of map art when every map matters.
+    #[must_use]
+    pub fn max_maps(mut self, maps: usize) -> Self {
+        self.max_maps = maps;
+        self
+    }
+
     /// Whether other entities push the player (default on, like vanilla). **Pushes happen only
     /// with entity tracking** ([`Interests::ENTITIES`] or [`Interests::ENTITY_TRACKING`]):
     /// without it the client knows no entities, so nothing pushes the bot and the crosshair
@@ -477,19 +499,23 @@ impl Client {
         self
     }
 
-    /// Server resource packs (1.20.3+): optional packs are always declined (the client never
-    /// shows the prompt); a pack the server requires is reported accepted and loaded when this
-    /// is on (default), declined otherwise (the server then usually disconnects). Nothing is
-    /// downloaded.
-    ///
-    /// 1.8 – 1.16 packs carry no "required" flag, so this decides for every pack: on, it is
-    /// reported accepted then loaded (the vanilla client with the server's packs enabled),
-    /// off, declined. A pack the vanilla client could not load (a `level://` world pack, or on
-    /// 1.12+ a URL its check rejects) is reported "failed download" either way.
+    /// Server resource packs, the short form of [`Client::resource_packs`]: on (default),
+    /// [`ResourcePackPolicy::AcceptRequired`](crate::packs::ResourcePackPolicy::AcceptRequired)
+    /// (26.x: a pack the server requires is reported accepted, downloaded and loaded, optional
+    /// ones declined; 1.8 – 1.16 packs carry no "required" flag, so every pack is taken); off,
+    /// [`ResourcePackPolicy::DeclineAll`](crate::packs::ResourcePackPolicy::DeclineAll) (the
+    /// server then usually disconnects). Nothing is downloaded unless
+    /// `Client::download_resource_packs` (feature `resource-pack-download`) is set. A pack the
+    /// vanilla client could not load (26.x a URL that is not `http` / `https`; 1.8 – 1.16 a
+    /// `level://` world pack, or on 1.12+ a URL its check rejects) is answered "invalid URL" /
+    /// "failed download" either way.
     #[must_use]
-    pub fn accept_required_resource_packs(mut self, on: bool) -> Self {
-        self.accept_required_packs = on;
-        self
+    pub fn accept_required_resource_packs(self, on: bool) -> Self {
+        self.resource_packs(if on {
+            crate::packs::ResourcePackPolicy::AcceptRequired
+        } else {
+            crate::packs::ResourcePackPolicy::DeclineAll
+        })
     }
 
     /// The server address.
@@ -670,20 +696,41 @@ where
         None => (client.address.clone(), client.host_properties.clone()),
     };
     // 26.4+ ServerConnectionDetails.hostForIntentPacket: `host?properties`.
-    let host = match properties.filter(|_| client.version.caps().handshake_host_properties) {
-        Some(p) => p.host_for_intention(&address.host()),
-        None => address.host(),
-    };
+    // Built after the connect: an SRV redirect changes the host (crate::srv).
+    let properties = client
+        .version
+        .caps()
+        .handshake_host_properties
+        .then(|| properties.unwrap_or_default());
     // Configuration-state registries, applied to the world once it exists.
     let mut registries = Vec::new();
+    // Server resource packs: the manager exists once a pack was offered; it lives on into play.
+    let pack_setup = crate::packs::PackSetup {
+        config: client.packs.clone(),
+        facts: crate::packs::PackFacts::of(client.version),
+        legacy_answer: V::PACK_ANSWER,
+    };
+    let mut packs: Option<Box<crate::packs::ServerPacks>> = None;
+    let mut pack_io = crate::packs::PackIo::new(
+        &client.packs,
+        client.version,
+        &client.connector,
+        client.account.name(),
+        client.account.uuid(),
+    );
+    // Configuration-state plugin messages, queued for the first tick.
+    let mut payloads = crate::plugin_channel::ConfigPayloads::default();
     // The connection is encrypted (vanilla starts a chat session only then).
     let mut encrypted = false;
 
     // Boxed while it runs: its state would otherwise keep a slot in the session future for
     // the whole session.
     let login = Box::pin(async {
-        let stream = client.connector.connect(&address).await?;
-        let (mut rd, mut wr) = stream.into_split();
+        // ConnectScreen: SRV record first, then the handshake names where it went.
+        let conn = client.connector.connect_server(&address).await?;
+        let (host, port) =
+            crate::srv::intention_address(&address, &conn.address, properties.as_ref());
+        let (mut rd, mut wr) = conn.stream.into_split();
         login::<V, _, _>(
             client,
             &mut rd,
@@ -692,7 +739,7 @@ where
             &mut enc,
             &mut wire,
             &mut encrypted,
-            (&host, address.port(), transfer),
+            (&host, port, transfer),
         )
         .await
         .map(|end| (rd, wr, end))
@@ -718,6 +765,8 @@ where
                 &mut enc,
                 &mut wire,
                 &mut registries,
+                &mut payloads,
+                (&mut packs, &pack_setup, &mut pack_io),
             ));
             tokio::select! {
                 r = config => r?,
@@ -750,11 +799,12 @@ where
         correction_history: client.correction_history,
         inventory: V::INVENTORY,
         hold_turn_on_action: client.hold_turn_on_action,
-        accept_required_packs: client.accept_required_packs,
+        packs: pack_setup,
         entity_push: client.entity_push,
         turn_rate: client.turn_rate,
         gui_releases_keys: client.gui_releases_keys,
         terrain_screen_keep_alive: client.terrain_screen_keep_alive,
+        max_maps: client.max_maps,
     };
     let mut play = Play::<V, _, _> {
         rd,
@@ -785,11 +835,18 @@ where
         encrypted,
         keys_task: None,
         keys_checked: None,
+        pack_io,
     };
+    // Packs of the configuration state live on (their events come with the first tick).
+    *play.engine.packs_mut() = packs;
+    play.engine.flush_packs();
     for raw in &registries {
         play.engine.sim.registry_data(raw);
     }
     drop(registries);
+    if let Some(p) = &client.plugins {
+        play.engine.plugin_configuration(p, payloads);
+    }
     V::configure_inventory(play.engine.inventory_mut(), &play.wire);
     V::feed_inventory_config(play.engine.inventory_mut(), &mut play.wire);
     let result = play.run(behavior, shutdown).await;
@@ -886,9 +943,15 @@ where
                 Some(LoginInbound::PluginRequest {
                     message_id,
                     channel,
+                    data,
                 }) => {
-                    log::debug!("login plugin request {message_id} on {channel}: not understood");
-                    V::write_plugin_response(enc, message_id)?;
+                    let answer = client
+                        .plugins
+                        .as_ref()
+                        .and_then(|p| p.login_answer(&channel, &data));
+                    let how = if answer.is_some() { "" } else { "not " };
+                    log::debug!("login plugin request {message_id} on {channel}: {how}understood");
+                    V::write_plugin_answer(enc, message_id, answer)?;
                     flush(wr, enc).await?;
                 }
                 Some(LoginInbound::EncryptionRequest {
@@ -970,6 +1033,7 @@ where
                     V::write_mod_list(enc)?;
                     let settings = ConfigOutbound::Settings(client.settings.clone());
                     V::write_configuration(enc, &settings, wire)?;
+                    announce_channels::<V>(client, enc, wire)?;
                     flush(wr, enc).await?;
                     return Ok(LoginEnd::Configure);
                 }
@@ -985,6 +1049,7 @@ where
                         }
                         let settings = ConfigOutbound::Settings(client.settings.clone());
                         V::write_configuration(enc, &settings, wire)?;
+                        announce_channels::<V>(client, enc, wire)?;
                         flush(wr, enc).await?;
                         return Ok(LoginEnd::Configure);
                     }
@@ -998,6 +1063,20 @@ where
     }
 }
 
+/// The configuration state's register message after the client information
+/// ([`Client::register_plugin_channels`]; vanilla sends none).
+fn announce_channels<V: ClientVersion>(
+    client: &Client,
+    enc: &mut FrameEncoder,
+    wire: &mut V::Wire,
+) -> Result<(), ClientError> {
+    let plugins = client.plugins.as_ref();
+    if let Some(m) = plugins.and_then(|p| p.announcement(V::GAME)) {
+        V::write_configuration(enc, &ConfigOutbound::PluginMessage(m), wire)?;
+    }
+    Ok(())
+}
+
 /// The built-in data packs of the vanilla client (`KnownPacksManager`): core and the feature
 /// packs, all in the `minecraft` namespace.
 const VANILLA_PACKS: &[&str] = &[
@@ -1008,7 +1087,8 @@ const VANILLA_PACKS: &[&str] = &[
 ];
 
 /// The configuration state (1.20.2+), until the server finishes it. Registry data is collected
-/// into `registries` (raw) for the world.
+/// into `registries` (raw) for the world, the wanted plugin messages into `payloads` (for the
+/// first tick's events).
 #[allow(clippy::too_many_arguments)] // the session's connection state, borrowed piecewise
 async fn configure<V, R, W, B>(
     client: &Client,
@@ -1019,6 +1099,8 @@ async fn configure<V, R, W, B>(
     enc: &mut FrameEncoder,
     wire: &mut V::Wire,
     registries: &mut Vec<RawPacket>,
+    payloads: &mut crate::plugin_channel::ConfigPayloads,
+    (packs, pack_setup, pack_io): ConfigPacks<'_>,
 ) -> Result<ConfigEnd, ClientError>
 where
     V: ClientVersion,
@@ -1027,8 +1109,24 @@ where
     B: Behavior,
 {
     let family = V::GAME.protocol_info().game_versions;
+    // Pack timers count client ticks from the wall clock here (no tick loop in this state).
+    let mut pack_clock = crate::packs::PackClock::new();
     loop {
         while let Some(raw) = dec.next_packet()? {
+            if raw.id == V::CONFIG_PAYLOAD_ID
+                && let Some(p) = &client.plugins
+                && let Some(m) = p.wanted(V::GAME, &raw.body)
+            {
+                let reply = p.configuration_answers(V::GAME, &m);
+                payloads.push(m);
+                if !reply.is_empty() {
+                    for a in reply {
+                        V::write_configuration(enc, &ConfigOutbound::PluginMessage(a), wire)?;
+                    }
+                    flush(wr, enc).await?;
+                }
+                continue;
+            }
             let p = V::decode_configuration(&raw, wire).map_err(|source| ClientError::Decode {
                 state: State::Configuration,
                 id: raw.id,
@@ -1062,15 +1160,23 @@ where
                     registries.push(raw);
                     continue;
                 }
-                ConfigInbound::ResourcePackPush { id, required } => {
-                    if required && client.accept_required_packs {
-                        [3, 4, 0]
-                            .into_iter()
-                            .map(|result| ConfigOutbound::ResourcePackStatus { id, result })
-                            .collect()
-                    } else {
-                        vec![ConfigOutbound::ResourcePackStatus { id, result: 1 }]
-                    }
+                ConfigInbound::ResourcePackPush(offer) => {
+                    pack_clock.sync(packs.as_deref_mut());
+                    let p = packs.get_or_insert_with(|| ServerPacks::new(pack_setup));
+                    p.offer(*offer);
+                    pack_io.pump(Some(p));
+                    crate::packs::config_answers(p)
+                }
+                ConfigInbound::ResourcePackPop(id) => {
+                    // No pack yet: nothing to remove (vanilla's empty manager).
+                    let Some(p) = packs.as_deref_mut() else {
+                        continue;
+                    };
+                    pack_clock.sync(Some(&mut *p));
+                    p.pop(id);
+                    // A removed pack's real download stops.
+                    pack_io.pump(Some(&mut *p));
+                    crate::packs::config_answers(p)
                 }
                 ConfigInbound::CookieRequest(key) => vec![ConfigOutbound::CookieResponse { key }],
                 ConfigInbound::CodeOfConduct(text) => {
@@ -1096,20 +1202,64 @@ where
             flush(wr, enc).await?;
         }
         // Vanilla's read timeout holds between packets in every state (a proxy or a queue may
-        // keep the client here for minutes with keep-alives).
-        match tokio::time::timeout(client.read_timeout, read_more(rd, dec)).await {
-            Ok(n) => {
-                if n? == 0 {
-                    return Err(ClientError::LoginClosed);
+        // keep the client here for minutes with keep-alives). Delayed pack answers and real
+        // downloads go out meanwhile without ending the wait.
+        let read_by = Instant::now() + client.read_timeout;
+        loop {
+            let pack_wake = pack_clock.wake(packs.as_deref());
+            let wake = tokio::select! {
+                biased;
+                r = tokio::time::timeout_at(read_by, read_more(rd, dec)) => ConfigWake::Read(r),
+                () = crate::packs::sleep_until(pack_wake) => ConfigWake::Packs,
+                d = pack_io.next(), if pack_io.busy() => ConfigWake::Download(d),
+            };
+            let p = match wake {
+                ConfigWake::Read(Ok(n)) => {
+                    if n? == 0 {
+                        return Err(ClientError::LoginClosed);
+                    }
+                    break;
                 }
-            }
-            Err(_) => {
-                return Err(ClientError::Timeout(
-                    "no data from the server in the configuration state",
-                ));
+                ConfigWake::Read(Err(_)) => {
+                    return Err(ClientError::Timeout(
+                        "no data from the server in the configuration state",
+                    ));
+                }
+                ConfigWake::Packs => {
+                    pack_clock.sync(packs.as_deref_mut());
+                    packs.as_deref_mut()
+                }
+                ConfigWake::Download(d) => {
+                    if let Some(p) = packs.as_deref_mut() {
+                        pack_io.finish(d, p);
+                    }
+                    packs.as_deref_mut()
+                }
+            };
+            if let Some(p) = p {
+                pack_io.pump(Some(&mut *p));
+                for o in &crate::packs::config_answers(p) {
+                    V::write_configuration(enc, o, wire)?;
+                }
+                flush(wr, enc).await?;
             }
         }
     }
+}
+
+/// The configuration state's share of the session's resource packs: the manager (created on
+/// the first offer), its setup and the downloads.
+type ConfigPacks<'a> = (
+    &'a mut Option<Box<ServerPacks>>,
+    &'a crate::packs::PackSetup,
+    &'a mut crate::packs::PackIo,
+);
+
+/// What woke the configuration state's wait.
+enum ConfigWake {
+    Read(Result<std::io::Result<usize>, tokio::time::error::Elapsed>),
+    Packs,
+    Download(crate::packs::PackDone),
 }
 
 /// A dialog shown during the configuration state: the behaviour's answers
@@ -1317,6 +1467,8 @@ struct Play<'c, V: ClientVersion + HasSim, R, W> {
     keys_task: Option<KeysTask<'c>>,
     /// When the key pair was last checked for a refresh (vanilla: at most hourly).
     keys_checked: Option<Instant>,
+    /// Real resource pack downloads ([`crate::packs`]; idle without the feature).
+    pack_io: crate::packs::PackIo,
 }
 
 /// A profile key pair request (`ProfileKeyPairManager.prepareKeyPair`).
@@ -1364,6 +1516,8 @@ enum Wake {
     Tick,
     Shutdown,
     Keys(Box<Result<ProfileKeys, String>>),
+    /// A resource pack download batch ended.
+    Pack(Box<crate::packs::PackDone>),
 }
 
 impl<'c, V, R, W> Play<'c, V, R, W>
@@ -1491,6 +1645,7 @@ where
             .track_teams(interests.contains(Interests::TEAMS));
         self.engine
             .track_scoreboard(interests.contains(Interests::SCOREBOARD));
+        self.engine.track_maps(interests.contains(Interests::MAPS));
         self.engine.track_hud(
             interests.contains(Interests::HUD),
             interests.contains(Interests::CHAT),
@@ -1517,6 +1672,11 @@ where
         self.core_filter = filter;
         for &id in raw {
             filter.insert(id);
+        }
+        // Plugin channels: the payloads pass to be matched by channel, never to the core.
+        let plugins = self.client.plugins.as_ref();
+        if plugins.is_some_and(|p| p.reads_payloads()) {
+            filter.insert(V::PLAY_PAYLOAD_ID);
         }
         self.dec.set_filter(filter);
     }
@@ -1561,6 +1721,8 @@ where
 
     /// Encodes the engine's outbound packets.
     fn encode_outbound(&mut self) -> Result<(), ClientError> {
+        // Download batches the pack manager asked for start now (nothing without the feature).
+        self.pack_io.pump(self.engine.packs_mut().as_deref_mut());
         let tick = self.engine.tick_count();
         let out = self.engine.outbound();
         V::prepare_play(out, &mut self.wire);
@@ -1598,6 +1760,12 @@ where
                     body: raw.body.clone(),
                     at,
                 });
+            }
+            if raw.id == V::PLAY_PAYLOAD_ID
+                && let Some(p) = &self.client.plugins
+                && let Some(m) = p.wanted(V::GAME, &raw.body)
+            {
+                self.engine.plugin_inbound(p, m);
             }
             match self.engine.sim.world_packet(&raw) {
                 Ok(()) => {}
@@ -1664,15 +1832,15 @@ where
             if let Some(eid) = mount_eid {
                 self.engine.mount_screen_opened(eid);
             }
-            // 1.8 – 1.16 resource packs are answered here (no id; nothing to decode for later).
-            let accept = self.engine.accept_required_packs();
-            V::resource_pack(&raw, accept, self.engine.outbound()).map_err(|source| {
-                ClientError::Decode {
-                    state: State::Play,
-                    id: raw.id,
-                    source,
-                }
-            })?;
+            // 1.8 – 1.16 resource packs go to the pack manager here (no id; nothing to decode
+            // for later).
+            if let Some(offer) = V::resource_pack(&raw).map_err(|source| ClientError::Decode {
+                state: State::Play,
+                id: raw.id,
+                source,
+            })? {
+                self.engine.pack_offer(offer);
+            }
             let p = V::decode_play(&raw, &mut self.wire).map_err(|source| ClientError::Decode {
                 state: State::Play,
                 id: raw.id,
@@ -1711,6 +1879,9 @@ where
                 Some(p @ Inbound::JoinGame(_)) => {
                     self.engine.handle(p);
                     self.on_join();
+                    if let Some(p) = &self.client.plugins {
+                        self.engine.plugin_joined(p);
+                    }
                 }
                 Some(Inbound::SetCompression(t)) => {
                     // 1.8 play-state Set Compression: applies to the next frame both ways.
@@ -1755,6 +1926,7 @@ where
         self.dec.set_filter(PacketFilter::all());
         self.dec.set_detach_frames(true);
         let mut registries = Vec::new();
+        let mut payloads = crate::plugin_channel::ConfigPayloads::default();
         let config = Box::pin(configure::<V, _, _, B>(
             self.client,
             behavior,
@@ -1764,6 +1936,11 @@ where
             &mut self.enc,
             &mut self.wire,
             &mut registries,
+            &mut payloads,
+            {
+                let (packs, setup) = self.engine.pack_slot();
+                (packs, setup, &mut self.pack_io)
+            },
         ));
         let end = tokio::select! {
             r = config => Some(r?),
@@ -1778,11 +1955,15 @@ where
         }
         self.dec.set_detach_frames(false);
         self.dec.rehome();
+        if let Some(p) = &self.client.plugins {
+            self.engine.plugin_configuration(p, payloads);
+        }
         for raw in &registries {
             self.engine.sim.registry_data(raw);
         }
         V::configure_inventory(self.engine.inventory_mut(), &self.wire);
         V::feed_inventory_config(self.engine.inventory_mut(), &mut self.wire);
+        self.engine.flush_packs();
         self.dec.set_filter(play_filter);
         self.engine.note_inbound(Instant::now().into_std());
         Ok(None)
@@ -1859,9 +2040,18 @@ where
                 _ = ticker.tick() => Wake::Tick,
                 r = read_more(&mut self.rd, &mut self.dec) => Wake::Read(r),
                 k = keys => Wake::Keys(Box::new(k)),
+                d = self.pack_io.next(), if self.pack_io.busy() => Wake::Pack(Box::new(d)),
             };
             match wake {
                 Wake::Keys(k) => self.keys_done(*k),
+                Wake::Pack(d) => {
+                    if let Some(p) = self.engine.packs_mut().as_deref_mut() {
+                        self.pack_io.finish(*d, p);
+                    }
+                    self.engine.flush_packs();
+                    self.encode_outbound()?;
+                    flush(&mut self.wr, &mut self.enc).await?;
+                }
                 Wake::Shutdown => {
                     self.encode_outbound()?;
                     flush(&mut self.wr, &mut self.enc).await?;

@@ -335,6 +335,7 @@ impl TickContext<'_> {
         spawn_position,
         teams,
         scoreboard,
+        maps,
         hud,
         last_hurt_tick,
         world_time

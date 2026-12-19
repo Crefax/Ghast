@@ -52,7 +52,9 @@ mod creative;
 mod events;
 mod inbound;
 mod items;
+mod packs;
 mod pick;
+mod plugin_channel;
 mod tick;
 mod view;
 mod windows;
@@ -116,8 +118,8 @@ pub(crate) struct CoreOptions {
     /// Keep the look still on a tick that dug / placed when the turn would take the
     /// crosshair off the clicked block (Grim RotationPlace re-checks with the next look).
     pub hold_turn_on_action: bool,
-    /// Accept server resource packs the server requires (optional ones are declined).
-    pub accept_required_packs: bool,
+    /// Server resource packs: policy, timing, the version's facts ([`crate::packs`]).
+    pub packs: crate::packs::PackSetup,
     /// Entities push the player (vanilla: on; off is the non-vanilla opt-in of
     /// [`crate::Client::entity_push`]).
     pub entity_push: bool,
@@ -128,6 +130,8 @@ pub(crate) struct CoreOptions {
     /// 1.8.9's terrain screen sends its keep-alives (vanilla; off is the opt-out of
     /// [`crate::Client::terrain_screen_keep_alive`]).
     pub terrain_screen_keep_alive: bool,
+    /// [`crate::Client::max_maps`].
+    pub max_maps: usize,
 }
 
 /// [`Core::armed`] bits: rare per-tick work, armed where it is asked for, so the plain tick
@@ -241,8 +245,12 @@ pub(crate) struct Core {
     teams: Option<Box<crate::teams::Teams>>,
     /// The scoreboard's objectives and scores (with [`Interests::SCOREBOARD`]).
     scoreboard: Option<Box<crate::scoreboard::Scoreboard>>,
+    /// The map items (with [`Interests::MAPS`]).
+    maps: Option<Box<crate::maps::Maps>>,
     /// The HUD (with [`Interests::HUD`]).
     hud: Option<Box<crate::hud::Hud>>,
+    /// The server's registered plugin channels ([`crate::Client::register_plugin_channels`]).
+    server_channels: Option<Box<crate::plugin_channel::ServerChannels>>,
     /// Chat messages are reported ([`Interests::CHAT`]; read only while the HUD is on, which
     /// decodes action bar chat for itself).
     chat_events: bool,
@@ -276,6 +284,8 @@ pub(crate) struct Core {
     /// 1.8.9 `DownloadingTerrainScreen`: open from a join or a dimension change until the
     /// first position, with its tick count ([`Capabilities::terrain_screen_keep_alive`]).
     terrain_screen: Option<u32>,
+    /// Server resource packs ([`crate::packs`]; `None` until one is offered).
+    packs: Option<Box<crate::packs::ServerPacks>>,
     /// Consecutive ticks the 3x3 columns around the player have been loaded (vanilla compiles
     /// the player's section only then, and sees it compiled a tick later at the earliest).
     near_loaded: u8,
@@ -448,7 +458,9 @@ impl Core {
             last_hurt: None,
             teams: None,
             scoreboard: None,
+            maps: None,
             hud: None,
+            server_channels: None,
             chat_events: true,
             tabs: crate::hud::TabCompleter::default(),
             cooldown_held: (-1, 0),
@@ -476,6 +488,7 @@ impl Core {
             test_gate: None,
             load_wait: 0,
             terrain_screen: None,
+            packs: None,
             near_loaded: 0,
             origin: Instant::now(),
             entity_push,
@@ -680,6 +693,14 @@ impl<S: Sim> Engine<S> {
         }
     }
 
+    /// Keeps the map items from now on ([`Interests::MAPS`]; off frees them).
+    pub(crate) fn track_maps(&mut self, on: bool) {
+        if on != self.core.maps.is_some() {
+            let limit = self.core.opts.max_maps;
+            self.core.maps = on.then(|| Box::new(crate::maps::Maps::with_limit(limit)));
+        }
+    }
+
     /// Keeps the HUD from now on ([`Interests::HUD`]; off frees it); `chat`: the behaviour
     /// wants chat messages ([`Interests::CHAT`]).
     pub(crate) fn track_hud(&mut self, on: bool, chat: bool) {
@@ -767,11 +788,6 @@ impl<S: Sim> Engine<S> {
 
     pub(crate) fn core_name(&self) -> &str {
         &self.core.opts.name
-    }
-
-    /// [`crate::Client::accept_required_resource_packs`].
-    pub(crate) fn accept_required_packs(&self) -> bool {
-        self.core.opts.accept_required_packs
     }
 
     pub(crate) fn tick_count(&self) -> u64 {
@@ -928,6 +944,18 @@ mod tests_fishing;
 ))]
 #[path = "tests/hud.rs"]
 mod tests_hud;
+
+/// Map items on every version against the oracle's map packets (`tests/maps.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2"
+))]
+#[path = "tests/maps.rs"]
+mod tests_maps;
 
 /// The sign editor (and the other screens of the sign / book / bed wave) on every version
 /// (`tests/screens.rs`).

@@ -86,6 +86,9 @@ impl<S: Sim> Engine<S> {
                 );
             }
         }
+        // Delayed resource pack answers (vanilla's pack updates run as main-thread tasks,
+        // before the tick's packets).
+        super::packs::pack_tick(c);
         if c.chat_session_due && c.joined {
             // ClientPacketListener.tick: the key pair future finished → chat_session_update,
             // before the level-load check.

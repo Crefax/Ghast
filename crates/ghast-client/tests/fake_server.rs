@@ -1232,6 +1232,158 @@ async fn resource_packs_are_answered<V: Fake>(v: GameVersion) {
 }
 both!(resource_packs_are_answered, resource_packs_are_answered);
 
+/// Resource pack timing on 1.8 – 1.16 (`ghast_client::packs::PackTiming`): "accepted" at
+/// once, "loaded" after the load delay in client ticks (no "downloaded" status before 1.20.3);
+/// a new pack while one loads cancels it (`ResourcePackLoader.clear`: "failed download" for
+/// the old one at once, after the new one's "accepted").
+async fn resource_pack_delays<V: Fake>(v: GameVersion) {
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = accept(&l).await;
+        c.login::<V>("Tester", 128).await;
+        spawn::<V>(&mut c).await;
+        c.until::<V>("position_look").await;
+        let url = "https://example.invalid/pack.zip";
+        let h = |s: &str| if V::PROTOCOL == 47 { s } else { "" }.to_string();
+        let mut got = Vec::new();
+        let t0 = std::time::Instant::now();
+        c.send(&V::pack_prompt(url, "a")).await;
+        while got.len() < 2 {
+            let p = c.recv().await.expect("answer");
+            if V::sb_play_name(&p) == "resource_pack_receive" {
+                got.push((V::pack_status(&p), t0.elapsed()));
+            }
+        }
+        assert_eq!(got[0].0, (h("a"), 3));
+        assert_eq!(got[1].0, (h("a"), 0));
+        assert!(
+            got[1].1 >= Duration::from_millis(350),
+            "loaded after {:?}",
+            got[1].1
+        );
+        c.send(&V::pack_prompt(url, "b")).await;
+        c.send(&V::pack_prompt(url, "c")).await;
+        let mut got = Vec::new();
+        while got.len() < 4 {
+            let p = c.recv().await.expect("answer");
+            if V::sb_play_name(&p) == "resource_pack_receive" {
+                got.push(V::pack_status(&p));
+            }
+        }
+        assert_eq!(
+            got,
+            [(h("b"), 3), (h("c"), 3), (h("b"), 2), (h("c"), 0)],
+            "{v:?}"
+        );
+        c.send(&V::kick(r#"{"text":"done"}"#)).await;
+    };
+    let timing = ghast_client::packs::PackTiming::new().load(8..=8);
+    let cl = client(addr, v, "Tester").resource_pack_timing(timing);
+    let mut idle = Idle;
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    assert!(matches!(end, Ok(SessionEnd::Kicked { .. })), "{end:?}");
+}
+both!(resource_pack_delays, resource_pack_delays);
+
+/// A real download (feature `resource-pack-download`) on 1.8 – 1.16: a new pack while the
+/// previous one's download hangs cancels that download (its connection closes, "failed
+/// download" for it), and the new pack loads at once instead of waiting for the hung one.
+#[cfg(feature = "resource-pack-download")]
+async fn resource_pack_cancel_stops_the_download<V: Fake>(v: GameVersion) {
+    let hang = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let slow = hang.local_addr().unwrap().port();
+    let closed = Arc::new(tokio::sync::Notify::new());
+    let c2 = closed.clone();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = hang.accept().await {
+            let c = c2.clone();
+            tokio::spawn(async move {
+                let mut buf = [0u8; 1024];
+                while s.read(&mut buf).await.is_ok_and(|n| n > 0) {}
+                c.notify_one();
+            });
+        }
+    });
+    let fast = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = fast.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = fast.accept().await {
+            tokio::spawn(async move {
+                let mut req = Vec::new();
+                let mut buf = [0u8; 1024];
+                while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                    match s.read(&mut buf).await {
+                        Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]),
+                        _ => return,
+                    }
+                }
+                let _ = s
+                    .write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 4\r\nConnection: close\r\n\r\npack",
+                    )
+                    .await;
+                let _ = s.shutdown().await;
+            });
+        }
+    });
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = accept(&l).await;
+        c.login::<V>("Tester", 128).await;
+        spawn::<V>(&mut c).await;
+        c.until::<V>("position_look").await;
+        let h = |s: &str| if V::PROTOCOL == 47 { s } else { "" }.to_string();
+        let answer = |p: &RawPacket| {
+            (V::sb_play_name(p) == "resource_pack_receive").then(|| V::pack_status(p))
+        };
+        let closed = closed.notified();
+        c.send(&V::pack_prompt(
+            &format!("http://127.0.0.1:{slow}/a.zip"),
+            "a",
+        ))
+        .await;
+        let first = loop {
+            if let Some(a) = answer(&c.recv().await.expect("answer")) {
+                break a;
+            }
+        };
+        assert_eq!(first, (h("a"), 3));
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        c.send(&V::pack_prompt(
+            &format!("http://127.0.0.1:{port}/b.zip"),
+            "b",
+        ))
+        .await;
+        let mut got = Vec::new();
+        tokio::time::timeout(Duration::from_secs(10), async {
+            while got.len() < 3 {
+                if let Some(a) = answer(&c.recv().await.expect("answer")) {
+                    got.push(a);
+                }
+            }
+        })
+        .await
+        .expect("the new pack does not wait for the hung download");
+        assert_eq!(got, [(h("b"), 3), (h("a"), 2), (h("b"), 0)], "{v:?}");
+        tokio::time::timeout(Duration::from_secs(5), closed)
+            .await
+            .expect("the cancelled download's connection closes");
+        c.send(&V::kick(r#"{"text":"done"}"#)).await;
+    };
+    let download = ghast_client::packs::PackDownload::new()
+        .allow_local(true)
+        .timeout(Duration::from_secs(120));
+    let cl = client(addr, v, "Tester").download_resource_packs(Some(download));
+    let mut idle = Idle;
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    assert!(matches!(end, Ok(SessionEnd::Kicked { .. })), "{end:?}");
+}
+#[cfg(feature = "resource-pack-download")]
+both!(
+    resource_pack_cancel_stops_the_download,
+    resource_pack_cancel_stops_the_download
+);
+
 /// The auth-lobby case (1.8, dimension 1 = the End, no sky light): the first map_chunk for
 /// the player's column announces one section (bit mask 1, ground-up) but carries only the
 /// 256 biome bytes. The session goes on: keep-alives are answered, a later valid chunk (no

@@ -295,6 +295,59 @@ fn respawn_resets_the_client_food() {
     }
 }
 
+/// The health of a new player after a death's respawn: 26.x (no `KEEP_ENTITY_DATA`) starts it
+/// at full health with no absorption, 1.8 – 1.16.5 keep the old data tracker's 0 until the
+/// server's update. Neither is a death or a second death edge; with `KEEP_ENTITY_DATA` (26.x,
+/// a dimension change) the old health stays.
+#[test]
+fn respawn_health_of_the_new_player() {
+    for v in VERSIONS {
+        let modern = !matches!(
+            v,
+            GameVersion::V1_8_9 | GameVersion::V1_12_2 | GameVersion::V1_16_5
+        );
+        let mut e = ready(v);
+        e.handle(Inbound::Health(Health {
+            health: 0.0,
+            food: 3,
+            saturation: 0.0,
+            ..Health::default()
+        }));
+        assert!(e.core.dead && e.core.pending.died, "{v}");
+        e.core.pending.died = false;
+        e.handle(Inbound::Respawn {
+            dimension: e.core.dimension.clone(),
+            game_mode: e.core.game_mode,
+            keep: 1,
+        });
+        assert!(!e.core.dead && !e.core.pending.died, "{v}");
+        let want = if modern { 20.0 } else { 0.0 };
+        assert_eq!(e.core.health.health, want, "{v}");
+        assert_eq!(e.core.health.absorption, 0.0, "{v}");
+        // the server's update: no death edge either way
+        e.handle(Inbound::Health(Health {
+            health: 20.0,
+            food: 20,
+            saturation: 5.0,
+            ..Health::default()
+        }));
+        assert!(!e.core.dead && !e.core.pending.died, "{v}");
+        // a dimension change keeping the entity data keeps the health
+        e.handle(Inbound::Health(Health {
+            health: 7.0,
+            food: 20,
+            saturation: 5.0,
+            ..Health::default()
+        }));
+        e.handle(Inbound::Respawn {
+            dimension: e.core.dimension.clone(),
+            game_mode: e.core.game_mode,
+            keep: 3,
+        });
+        assert_eq!(e.core.health.health, 7.0, "{v}");
+    }
+}
+
 /// The use's steps reach the behaviour on the tick after they happened: started by the key
 /// handling, finished by the server's status 9, released with the button, interrupted by a
 /// slot change.

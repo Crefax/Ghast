@@ -3765,3 +3765,21 @@ fn pistons_cache() {
         "{GOLDEN} piston cache through the engine: {c} cases, {t} ticks, {f} ended by a flag"
     );
 }
+
+/// A `remove_resource_pack` before any offer is a no-op (vanilla's `popPack` / `popAll` on an
+/// empty manager): no pack manager is allocated, no event, nothing sent.
+#[test]
+fn a_pack_removal_without_packs_does_nothing() {
+    let mut e = engine(GAME);
+    join(&mut e);
+    let t0 = Instant::now();
+    e.note_inbound(t0);
+    let mut b = Idle;
+    e.tick(&mut b, t0);
+    e.outbound().clear();
+    e.handle(Inbound::ResourcePackPop(None));
+    e.handle(Inbound::ResourcePackPop(Some(uuid::Uuid::from_u128(7))));
+    assert!(e.core.packs.is_none());
+    assert!(e.core.pending.resource_packs().is_empty());
+    assert!(e.outbound().is_empty());
+}

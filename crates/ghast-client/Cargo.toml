@@ -32,6 +32,13 @@ display-names = ["ghast-data/display-names"]
 libdeflate = ["ghast-protocol/libdeflate"]
 # Online-mode servers: Microsoft account sessions and the session-server join call.
 microsoft = ["ghast-auth/microsoft"]
+# Really download the server resource packs the client takes (`Client::download_resource_packs`):
+# through the connector's SOCKS5 proxy, vanilla headers, size cap and SHA-1 check. Pulls in an
+# HTTPS client (the reqwest + rustls stack of `microsoft`). Off: packs are answered, never fetched.
+resource-pack-download = ["dep:reqwest", "dep:sha1", "tokio/fs"]
+# SRV lookups over DNS-over-HTTPS, also through the SOCKS5 proxy (`connect::DohSrvResolver`;
+# the reqwest + rustls stack of `microsoft`).
+dns-over-https = ["ghast-auth/dns-over-https"]
 
 [dependencies]
 ghast-protocol = { path = "../ghast-protocol", version = "0.7.0", default-features = false, features = ["tokio", "chat-json"] }
@@ -44,6 +51,8 @@ ghast-data = { path = "../ghast-data", version = "0.7.0", default-features = fal
 bytes = { workspace = true }
 thiserror = { workspace = true }
 uuid = { workspace = true }
+reqwest = { workspace = true, optional = true, features = ["socks"] }
+sha1 = { workspace = true, optional = true }
 log = { workspace = true }
 tokio = { workspace = true, features = ["net", "io-util", "time", "macros", "rt", "sync"] }
 

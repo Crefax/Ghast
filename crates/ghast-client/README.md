@@ -191,9 +191,8 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
   as known (`core` and the feature packs; the server then sends vanilla registry entries without
   data), keeps the registries the world needs (dimension types with their height, biome count;
   chat types and enchantment names for the wire layer), answers cookie requests (stored cookies
-  or none), accepts the code of conduct, reports optional resource packs declined and required
-  ones accepted + loaded (`Client::accept_required_resource_packs`, nothing is downloaded), and
-  enters play on `finish_configuration`.
+  or none), accepts the code of conduct, answers server resource packs (see "Server resource
+  packs" below), and enters play on `finish_configuration`.
 - **Reconfiguration** (`start_configuration` in play, e.g. a proxy switching backends):
   like `handleConfigurationStart`, the pending chat acknowledgement goes out first, then
   `configuration_acknowledged`; the level is dropped (world columns, tracked entities, the
@@ -375,7 +374,8 @@ game_state_change, open/close window, transaction, abilities, kick_disconnect, t
 map_chunk_bulk; 1.16 unload_chunk, update_view_position / distance), entity_velocity (1.8 knockback),
 set_compression (1.8 play), combat_event (1.16 immediate respawn), experience (the anvil's
 level check), the tab-completion answer (it only follows a request). `Interests::SCOREBOARD`
-adds the objective, score, display slot (and 26.x `reset_score`) packets. `Interests::CHAT` adds chat;
+adds the objective, score, display slot (and 26.x `reset_score`) packets. `Interests::MAPS` adds
+the `map` packet (map item data). `Interests::CHAT` adds chat;
 `Interests::HUD` adds the boss bar, title (26.x: the title, subtitle, times, clear and action
 bar packets), tab list header / footer and the chat that carries action bar messages. Villager offers (1.8 / 1.12 `custom_payload`, of
 which only `MC|TrList` is decoded — the channel name is checked first; 1.16.5 `trade_list`) pass
@@ -396,6 +396,43 @@ order, kept while the behaviour is on hold, at most 4096 per tick, the rest coun
 `raw_dropped`). The core's own handling does not change; a tapped id the core handles
 optionally (chat) is then handled too. Read every tick; a change rebuilds the filter.
 
+## Plugin channels (`ghast_client::plugin_channel`, every version)
+
+Servers, proxies and their plugins talk to clients over `custom_payload` channels and, from
+1.13 on, login plugin requests (mod and client checks, proxy messaging, anti-bot handshakes).
+The vanilla client reads only the server's brand there, answers every login request with "not
+understood" and registers nothing (26.x `ClientCommonPacketListenerImpl.handleCustomPayload`
+and `ClientHandshakePacketListenerImpl.handleCustomQuery`; 1.16.5
+`ClientLoginNetworkHandler.onQueryRequest`); that stays the default, and the payload packets
+stay out of the filter. Opt in on the `Client`:
+
+- `plugin_channels([...])`: payloads on these channels arrive in
+  `TickEvents::plugin_messages()` (`PluginMessage { channel, data }`, at most 256 per tick,
+  the rest counted). The payload id then passes the filter, but the channel name is compared
+  on the raw body before anything is copied: other channels stay unread. 1.8 – 1.12.2 names
+  are plain strings of at most 20 characters (`MC|...`, `BungeeCord`); 1.13+ names are
+  namespaced ids, a bare name gets `minecraft:` (vanilla `Identifier` parsing).
+- `TickContext::send_plugin_message(channel, data)`: written in call order with the tick's
+  other actions; a channel the server cannot read or a payload over 32767 bytes (the server's
+  limit on every version) is refused with `PluginError`.
+- `on_configuration_payload(|m| answers)` (26.x): answers listed payloads in the
+  configuration state, before any tick; the messages are also queued for the first tick.
+- `on_login_plugin_request(|channel, data| answer)` (1.16.5, 26.x): `Some(bytes)` answers
+  "understood" with data, `None` keeps vanilla's "not understood".
+- `register_plugin_channels(true)`: announces the listed channels with `minecraft:register`
+  (`REGISTER` on 1.8 – 1.12.2; names separated by NUL bytes) after the first join game and,
+  on 26.x, at the start of the first configuration state (once per session each; not again
+  after a reconfiguration or a proxy's server switch), the way modded and Bukkit-facing clients
+  do (a listed register / unregister or brand channel is read but not announced); the channels the
+  server registers and unregisters are kept in `TickContext::server_channels()` (at most 128,
+  Bukkit's limit; later names are ignored).
+
+ghast-ext: `Bot::send_plugin_message` and `Event::PluginMessage`. Mod-loader handshakes
+themselves (Forge, Fabric) are not implemented, only the transport they need. Tests:
+`tests/plugin_channels.rs` (1.8.9, 1.12.2, 1.16.5, 26.1, 26.3: login requests with data, the
+configuration answers, play round trips, register bytes, unlisted and malformed payloads left
+unread).
+
 ## Vanilla details reproduced
 
 - Join: `settings` then the brand plugin message (`MC|Brand` / `minecraft:brand`, `vanilla`).
@@ -408,11 +445,50 @@ optionally (chat) is then handled too. Read every tick; a change rebuilds the fi
 - 1.16 immediate respawn (game state 11 / `combat_event` entity dead) respawns at once.
 - Login plugin requests (1.16) are answered "not understood".
 - Server resource packs on 1.8 – 1.16 (`ClientPlayNetworkHandler.onResourcePackSend`, the
-  server entry's pack policy set): accepted then loaded (`Client::accept_required_resource_packs`,
-  default on; these versions have no "required" flag) or declined; nothing is downloaded. A
+  server entry's pack policy set): accepted then loaded, or declined (see "Server resource
+  packs" below; these versions have no "required" flag and no "downloaded" status). A
   `level://` pack (no world saves) and, on 1.12+, a URL the client's check rejects (scheme not
   `http` / `https` / `level`, invalid URI syntax) get "failed download" alone. The 1.8 answer
   echoes the pack hash.
+
+## Server resource packs
+
+`ghast_client::packs` runs the vanilla client's pack state machine on every version (26.x
+`ServerPackManager` / `DownloadedPackSource`: several packs, removals, replacements, one
+reload at a time; 1.8 – 1.16: one pack at a time, a new one cancels the loading one):
+
+- **Policy** (`Client::resource_packs`): `AcceptRequired` (default: 26.x required packs and
+  every 1.8 – 1.16 pack taken, optional ones declined), `AcceptAll`, `DeclineAll`, or
+  `ResourcePackPolicy::custom(|offer| ...)`. `Client::accept_required_resource_packs(bool)` is
+  the short form (`AcceptRequired` / `DeclineAll`). A 26.x URL that is not `http` / `https` is
+  answered "invalid URL" whatever the policy.
+- **Timing** (`Client::resource_pack_timing`, `PackTiming`): ranges in client ticks for the
+  prompt answer, the download (without a real one) and the resource reload, drawn per pack /
+  batch / reload. Default all zero: every status in the instant the offer arrives. In play the
+  tick loop drives them; in the 26.x configuration state the connection keeps answering
+  keep-alives and pings while they run, and packs still loading at its end finish in play.
+- **Download** (feature `resource-pack-download`, off by default, `Client::download_resource_packs`):
+  reqwest + rustls, through the connector's SOCKS5 proxy (`socks5h`, remote DNS) when its policy
+  routes the pack's host there; a host the policy wants proxied with no proxy set fails the
+  download (never direct); redirects like `HttpURLConnection` (at most 20, same protocol) and
+  only to hosts on the same route; the vanilla headers per version (`X-Minecraft-Username`,
+  `X-Minecraft-UUID` without dashes, `X-Minecraft-Version`, and on 1.16+ / 26.x
+  `X-Minecraft-Version-ID`, `X-Minecraft-Pack-Format`, `User-Agent: Minecraft Java/<version>`;
+  1.8 / 1.12 Java 8's own `User-Agent`); the size cap (50 MiB on 1.8 – 1.12, 100 MiB on 1.16,
+  250 MiB on 26.x; configurable); the SHA-1 check on 1.16 and 26.x (1.8 / 1.12 report "loaded"
+  either way, like vanilla). The body is hashed and dropped, or kept with `PackDownload::save_to`
+  (a temp file of the download's own, renamed to the SHA-1, removed on a failure or time-out).
+  A local pack host (`localhost`, loopback, private, link-local, site-local, carrier-grade NAT,
+  `0.0.0.0/8` addresses and their IPv4-mapped IPv6 forms) is
+  refused for the URL and for redirects unless `PackDownload::allow_local(true)`, so a server
+  cannot send the bot's requests into its own network. A pack cancelled, removed or replaced
+  while it downloads stops its download at once.
+- **Limits**: a session keeps at most 64 packs (an offer over that is declined; every reload
+  reports each kept pack "loaded" again, like vanilla, so this bounds the answers per offer).
+- **Events**: `TickEvents::resource_packs` (offer with id, URL, hash, required flag, prompt
+  text and decision; removal; every status sent; download done / failed), at most 64 between
+  two ticks, the rest counted in `TickEvents::resource_packs_dropped`. Configuration-state
+  events come with the first tick.
 
 ## Movement and world
 
@@ -979,6 +1055,25 @@ trident or arrow (bow / crossbow) thrown now from the sent pose, without the ran
 (`ThrowPrediction::max_spread` bounds it): the path and the first block hit, from the version's
 oracle-proven launch and server-side projectile tick. Entities in the way are not seen.
 
+## Server list ping (`ghast_client::status`, every version)
+
+`status(&address, &connector)` / `status_with(.., &StatusOptions)` ask a server for the status
+the multiplayer screen shows, without logging in: handshake with next state 1, status request,
+the JSON answer, then a ping / pong for the latency (26.x `ServerStatusPinger.pingServer`). The
+connection goes through the `Connector` like a session's (SOCKS5, remote DNS, policy, time-outs,
+SRV record; the handshake carries the record's target up to 1.16.5, the typed address from 1.17 to
+26.3 and the record with the `_o` property on 26.4, by the ping's protocol number), plus an
+overall time-out (default 10 s). The exchange is the same since 1.7, so
+it needs no version feature. `ServerStatus` holds the version name and protocol number, players
+online / max / sample, the description as JSON and as plain text, the favicon data URL,
+`enforcesSecureChat`, `preventsChatReports`, the latency and the raw JSON; parsing is tolerant
+like vanilla's (`lenientOptionalFieldOf`: odd or missing fields become `None`). A server that
+closes after the status answer still counts (no latency), as in vanilla.
+`GameVersion::from_protocol` / `ServerStatus::game_version` map the protocol number to a version;
+behind a multi-version proxy the answer is often the number the ping carried
+(`ServerStatus::echoes_request`), so ping with the version you want to use (module docs). Tests:
+`tests/status.rs` (vanilla, proxy, broken and slow fake servers, SOCKS5 with remote DNS).
+
 ## Dialogs (26.1+, opt-in `Interests::DIALOGS`)
 
 `show_dialog` / `clear_dialog` in the configuration and the play state (`ghast_client::dialog`;
@@ -1027,6 +1122,40 @@ oracle golden). Live: `lab/hud.sh` on 26.3, 1.16.5, 1.12.2 and 1.8.9 (2026-12-02
 `/ti`, the bar's add / value / colour / style / rename / remove (1.16.5, 26.3), title with
 subtitle, the action bar (1.12.2+), and a 5 + 20 + 5 title ending 29 ticks after the tick it arrived;
 all PASS, 0 Grim flags. The header and footer have no vanilla command (engine tests only).
+
+## Map items (opt-in `Interests::MAPS`, every version)
+
+`ctx.maps()` (`ghast_client::maps::Maps`) holds per map id what the vanilla client keeps
+(1.8 – 1.16.5 `MapState` filled by `MapUpdateS2CPacket.apply`, 26.x `MapItemSavedData` filled by
+`ClientboundMapItemDataPacket.applyToMap`): the scale, the lock (1.16.5, 26.x), the tracking flag
+(1.12.2, 1.16.5), the 128 × 128 colour bytes with the server's partial patches (whole map,
+columns, rows, rectangles) and the icons (type id and name, position, rotation, 1.16.5+ name).
+`ctx.events().maps()` names the maps that changed since the last behaviour tick.
+`MapState::rgba()` / `write_rgba(&mut [u8])` draw a map as the client does: the version's colour
+table and shades from `ghast_data::map` (1.8.9 / 1.12.2 draw the faint checker pattern for
+pixels without colour, 1.16.5 / 26.x a transparent pixel). Which map a stack shows:
+`ghast_inventory::Stack::map_id` (1.8 / 1.12 damage, 1.16.5 the `map` tag, 26.x the
+`minecraft:map_id` component). Vanilla rules kept: the icons of a packet replace the old ones
+(26.x: a packet without icons keeps them), 26.x keeps the first packet's scale and lock, a
+respawn keeps the maps, a join starts empty. At most `Client::max_maps` maps are kept (default
+`maps::MAX_MAPS` = 64, 16 KB each); the one updated longest ago makes room, never a map in the
+main hand or the off hand, and each drop is counted in `TickEvents::maps_evicted`. Without the
+interest the packet is skipped before decoding and nothing is kept (the core holds one empty
+pointer).
+
+Proof: the oracle's `map_data.jsonl.gz` per version (`MapDump`: the colour of every byte through
+the real colour classes, the icon type names, scripted map packets written by the real packet
+and applied like the real network handler, with the resulting state) is replayed by
+`ghast-data/tests/oracle_map_colors.rs`, `engine/tests/maps.rs` (every packet through the filter,
+the wire layer and the engine; events, join, respawn, cap, hostile patches) and `tests/maps.rs`
+(the whole client against a fake server, 1.8.9 and 26.1). Example: `ghast/examples/map_dump.rs`
+writes every map as a PPM. Live (local labs, 2026-12-18): on the 1.8 lab a held `filled_map`
+(scale 3) arrived and drew the superflat grass as byte 5 = RGB (109, 153, 48), unexplored pixels as
+the checker; on the 26.4 lab (vanilla server) an empty map used with `--use-held` became map 0
+(scale 0), its centre pixel the test pad's stone, byte 45 = `0xFF606060`, grass again byte 5. Maps in item frames: the server sends their data like a held map's,
+so they show up in `ctx.maps()`; which frame holds which id is readable on 1.8 – 1.16.5 from the
+frame's metadata item (`Interests::ENTITIES`), not yet on 26.x (the tracker keeps only whether a
+frame holds a map, not the stack's `map_id`).
 
 ## Sign editing (every version)
 

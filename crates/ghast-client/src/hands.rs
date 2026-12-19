@@ -1104,6 +1104,8 @@ pub struct Hands {
     use_ticks: u32,
     /// Counts started uses (the engine tells one use from the next).
     pub(crate) use_serial: u32,
+    /// Uses the server finished in this session (counted only when one finishes).
+    pub(crate) uses_finished: u64,
     /// This tick's key handling released a use: (off hand, item id, ticks it lasted).
     released: Option<(bool, u16, u32)>,
     left_was: bool,
@@ -1153,11 +1155,12 @@ impl Hands {
     /// A new player: nothing held, nothing in progress.
     pub fn reset(&mut self) {
         self.stop_using();
-        let (broken, dug) = (self.broken, self.dug);
+        let (broken, dug, uses_finished) = (self.broken, self.dug, self.uses_finished);
         let placing = std::mem::take(&mut self.placing);
         let use_events = std::mem::take(&mut self.use_events);
         *self = Hands::default();
         self.broken = broken;
+        self.uses_finished = uses_finished;
         self.dug = dug;
         self.placing = placing;
         self.use_events = use_events;
@@ -1270,6 +1273,7 @@ impl Hands {
     /// The server finished our item use (entity status 9).
     pub(crate) fn finish_using(&mut self) {
         if self.using {
+            self.uses_finished += 1;
             self.end_use(|item, off_hand, ticks| crate::common::UseEvent::Finished {
                 item,
                 off_hand,

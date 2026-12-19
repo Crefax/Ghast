@@ -389,6 +389,15 @@ impl TickContext<'_> {
         self.core.hands.using_item()
     }
 
+    /// Item uses the server finished in this session (each
+    /// [`crate::common::UseEvent::Finished`]: food eaten, a potion drunk). Read it before a
+    /// use and later: it went up when the use finished, also when the later read misses the
+    /// tick of the finish.
+    #[must_use]
+    pub fn uses_finished(&self) -> u64 {
+        self.core.hands.uses_finished
+    }
+
     /// 1.19+ (26.1 – 26.3): the block-prediction sequence number of the last predicting packet
     /// written so far (`block_dig` start / finish, `block_place`, `use_item` each take the
     /// next one; it restarts at 0 in a new level), the number the server's

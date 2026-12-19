@@ -24,6 +24,8 @@ use crate::interest::Interests;
 
 /// The scoreboard packets' layout (every 26.x version).
 const SCORE: crate::scoreboard::Layout = crate::scoreboard::Layout::V26;
+/// The row's map colours and icon types.
+const MAP_PALETTE: ghast_data::map::MapPalette = crate::maps::modern_palette(super::GAME);
 use crate::version::{ClientVersion, GameVersion, teleport_target, truncate_utf16};
 
 use play::clientbound as cb;
@@ -348,6 +350,26 @@ fn plain(nbt: &AnonNbt) -> String {
     nbt_to_plain_text(nbt)
 }
 
+/// An `add_resource_pack` offer (configuration and play), with the client's URL check
+/// (`ClientCommonPacketListenerImpl.parseResourcePackUrl`).
+#[cold]
+fn pack_offer(
+    id: uuid::Uuid,
+    url: &str,
+    hash: &str,
+    required: bool,
+    prompt: Option<&AnonNbt>,
+) -> crate::packs::ResourcePackOffer {
+    crate::packs::ResourcePackOffer {
+        id: Some(id),
+        url: url.to_owned(),
+        hash: hash.to_owned(),
+        required: Some(required),
+        prompt: prompt.map(plain),
+        valid_url: crate::packs::modern_url_valid(url),
+    }
+}
+
 /// A disconnect reason as the JSON text component the session end reports.
 fn reason_json(nbt: &AnonNbt) -> ByteString {
     let text = plain(nbt);
@@ -450,6 +472,8 @@ fn attribute_name(label: Option<&'static str>) -> Option<&'static str> {
 impl ClientVersion for Marker {
     const GAME: GameVersion = super::GAME;
     const CHAT_LIMIT: usize = super::GAME.caps().chat_limit;
+    const PLAY_PAYLOAD_ID: i32 = cb::id::CUSTOM_PAYLOAD;
+    const CONFIG_PAYLOAD_ID: i32 = configuration::clientbound::id::CUSTOM_PAYLOAD;
     type Wire = Wire;
 
     fn write_handshake(enc: &mut FrameEncoder, host: &str, port: u16) -> Result<(), EncodeError> {
@@ -497,10 +521,15 @@ impl ClientVersion for Marker {
     }
 
     fn write_plugin_response(enc: &mut FrameEncoder, message_id: i32) -> Result<(), EncodeError> {
-        enc.write_packet(&login::serverbound::LoginPluginResponse {
-            message_id,
-            data: None,
-        })
+        Self::write_plugin_answer(enc, message_id, None)
+    }
+
+    fn write_plugin_answer(
+        enc: &mut FrameEncoder,
+        message_id: i32,
+        data: Option<Bytes>,
+    ) -> Result<(), EncodeError> {
+        enc.write_packet(&login::serverbound::LoginPluginResponse { message_id, data })
     }
 
     fn decode_login(raw: &RawPacket) -> Result<Option<LoginInbound>, DecodeError> {
@@ -594,10 +623,16 @@ impl ClientVersion for Marker {
             cc::id::REGISTRY_DATA => ConfigInbound::RegistryData(raw.clone()),
             cc::id::ADD_RESOURCE_PACK => {
                 let p: cc::AddResourcePack = raw.decode_as()?;
-                ConfigInbound::ResourcePackPush {
-                    id: p.uuid,
-                    required: p.forced,
-                }
+                ConfigInbound::ResourcePackPush(Box::new(pack_offer(
+                    p.uuid,
+                    &p.url,
+                    &p.hash,
+                    p.forced,
+                    p.prompt_message.as_ref(),
+                )))
+            }
+            cc::id::REMOVE_RESOURCE_PACK => {
+                ConfigInbound::ResourcePackPop(raw.decode_as::<cc::RemoveResourcePack>()?.uuid)
             }
             cc::id::COOKIE_REQUEST => {
                 ConfigInbound::CookieRequest(raw.decode_as::<cc::CookieRequest>()?.cookie)
@@ -686,6 +721,10 @@ impl ClientVersion for Marker {
                     data: data.freeze(),
                 })
             }
+            ConfigOutbound::PluginMessage(m) => enc.write_packet(&cs::CustomPayload {
+                channel: ByteString::from(m.channel.as_str()),
+                data: m.data.clone(),
+            }),
             ConfigOutbound::Settings(s) => enc.write_packet(&cs::Settings {
                 locale: ByteString::from(s.locale.to_ascii_lowercase()),
                 view_distance: s.view_distance,
@@ -856,6 +895,7 @@ impl ClientVersion for Marker {
             .with(cb::id::EXPLOSION)
             .with(cb::id::START_CONFIGURATION)
             .with(cb::id::ADD_RESOURCE_PACK)
+            .with(cb::id::REMOVE_RESOURCE_PACK)
             .with(cb::id::COOKIE_REQUEST)
             .with(cb::id::STORE_COOKIE)
             // Signed player messages must be acknowledged even when nobody reads chat.
@@ -883,6 +923,9 @@ impl ClientVersion for Marker {
             f.insert(cb::id::SCOREBOARD_SCORE);
             f.insert(cb::id::RESET_SCORE);
             f.insert(cb::id::SCOREBOARD_DISPLAY_OBJECTIVE);
+        }
+        if interests.contains(Interests::MAPS) {
+            f.insert(cb::id::MAP);
         }
         if interests.contains(Interests::CHAT) {
             f.insert(cb::id::SYSTEM_CHAT);
@@ -1217,10 +1260,16 @@ impl ClientVersion for Marker {
             cb::id::START_CONFIGURATION => Inbound::StartConfiguration,
             cb::id::ADD_RESOURCE_PACK => {
                 let p: cb::AddResourcePack = raw.decode_as()?;
-                Inbound::ResourcePackPush {
-                    id: p.uuid,
-                    required: p.forced,
-                }
+                Inbound::ResourcePackPush(Box::new(pack_offer(
+                    p.uuid,
+                    &p.url,
+                    &p.hash,
+                    p.forced,
+                    p.prompt_message.as_ref(),
+                )))
+            }
+            cb::id::REMOVE_RESOURCE_PACK => {
+                Inbound::ResourcePackPop(raw.decode_as::<cb::RemoveResourcePack>()?.uuid)
             }
             cb::id::COOKIE_REQUEST => {
                 Inbound::CookieRequest(raw.decode_as::<cb::CookieRequest>()?.cookie)
@@ -1363,6 +1412,7 @@ impl ClientVersion for Marker {
             cb::id::SCOREBOARD_DISPLAY_OBJECTIVE => {
                 crate::scoreboard::inbound(raw, crate::scoreboard::Kind::Display, SCORE)
             }
+            cb::id::MAP => crate::maps::inbound(raw, crate::maps::Layout::V26, MAP_PALETTE),
             // 26.4 add_entity_motion: an impulse on the entity's motion.
             id if Some(id) == super::delta::ADD_ENTITY_MOTION => {
                 let (entity_id, impulse) = super::delta::decode_add_motion(raw)?;
@@ -1712,6 +1762,10 @@ impl ClientVersion for Marker {
                     data: data.freeze(),
                 })
             }
+            Outbound::PluginMessage(m) => enc.write_packet(&sb::CustomPayload {
+                channel: ByteString::from(m.channel.as_str()),
+                data: m.data.clone(),
+            }),
             Outbound::ResourcePackStatus { id, result } => {
                 enc.write_packet(&sb::ResourcePackReceive {
                     uuid: *id,

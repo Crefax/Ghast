@@ -205,6 +205,12 @@ pub struct Capabilities {
     /// values with `KEEP_ATTRIBUTE_MODIFIERS`). 1.8 – 1.16.5 start the new player from the
     /// default attributes (1.16.5 copies them all when the packet's `copyMetadata` is set).
     pub respawn_keeps_attribute_bases: bool,
+    /// A respawn without `KEEP_ENTITY_DATA` starts the new player at full health (20, no
+    /// absorption) until the server's health update: 26.x `ClientPacketListener.handleRespawn`
+    /// copies the old player's entity data only with that flag. 1.8 – 1.16.5 copy the old
+    /// player's data tracker on every respawn (1.8.9 `MinecraftClient` respawn, 1.16.5
+    /// `ClientPlayNetworkHandler.onPlayerRespawn`): the old health stays.
+    pub respawn_resets_health: bool,
     /// Putting armor on with a right click swings the arm: 1.16.5 `ArmorItem.use` answers
     /// `success(…, isClient)` (SUCCESS swings) and 26.x `Equippable.swapWithEquipmentSlot`
     /// SUCCESS (a client swing); 1.12.2 `ArmorItem.use` SUCCESS swings nothing, 1.8
@@ -345,6 +351,7 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     spectator_switch_stops_use: false,
     attack_knockback_enchantment: true,
     respawn_keeps_attribute_bases: false,
+    respawn_resets_health: false,
     use_equip_swings: false,
     use_stop: UseStop::HeldReplaced,
     creative_instant_dig: true,
@@ -436,6 +443,7 @@ pub(crate) const V26_1: Capabilities = Capabilities {
     spectator_switch_stops_use: true,
     attack_knockback_enchantment: false,
     respawn_keeps_attribute_bases: true,
+    respawn_resets_health: true,
     creative_instant_dig: true,
     // Player.canEat: abilities.invulnerable || canAlwaysEat || needsFood (26.1 – 26.3).
     invulnerable_eating: InvulnerableEating::Always,

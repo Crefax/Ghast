@@ -119,7 +119,7 @@ pub struct TickEvents {
     pub raw_dropped: usize,
     /// The rarely filled lists (effects, hurts, deaths, entity events), behind one pointer: a
     /// tick moves and clears them only when something arrived.
-    more: Box<MoreEvents>,
+    pub(super) more: Box<MoreEvents>,
 }
 
 impl TickEvents {
@@ -263,6 +263,38 @@ impl TickEvents {
     pub fn fishing(&self) -> &[crate::fishing::FishingEvent] {
         &self.more.fishing
     }
+
+    /// Server resource packs: offers, removals, the statuses sent and real downloads, in
+    /// order ([`crate::packs`]; those of the 26.x configuration state come with the first
+    /// tick after it). At most 64 between two behaviour ticks.
+    #[must_use]
+    pub fn resource_packs(&self) -> &[crate::packs::ResourcePackEvent] {
+        &self.more.packs
+    }
+
+    /// Resource pack events dropped because more than 64 piled up (between two behaviour
+    /// ticks, or in the 26.x configuration state).
+    #[must_use]
+    pub fn resource_packs_dropped(&self) -> usize {
+        self.more.packs_dropped
+    }
+
+    /// The ids of the maps the server sent data for since the last behaviour tick, each once,
+    /// in the order of their first packet (only with [`Interests::MAPS`];
+    /// [`TickContext::maps`] holds them).
+    #[must_use]
+    pub fn maps(&self) -> &[i32] {
+        &self.more.maps
+    }
+
+    /// Maps dropped from [`TickContext::maps`] since the last behaviour tick to make room for
+    /// new ones (the limit is [`crate::Client::max_maps`]; the maps in the hands are never
+    /// dropped). A dropped map's id leaves [`TickEvents::maps`]; its next packet starts it
+    /// from a blank picture.
+    #[must_use]
+    pub fn maps_evicted(&self) -> usize {
+        self.more.maps_evicted
+    }
 }
 
 /// The rarely filled event lists of [`TickEvents`].
@@ -284,5 +316,13 @@ pub(super) struct MoreEvents {
     pub(super) signs: Vec<crate::sign::SignEvent>,
     pub(super) sleep: Vec<crate::common::SleepEvent>,
     pub(super) fishing: Vec<crate::fishing::FishingEvent>,
+    pub(super) packs: Vec<crate::packs::ResourcePackEvent>,
+    pub(super) packs_dropped: usize,
+    /// Ids of the maps the server changed ([`crate::maps`]), each once.
+    pub(super) maps: Vec<i32>,
+    pub(super) maps_evicted: usize,
     pub(super) tick_rate: bool,
+    /// Payloads on the listed plugin channels ([`crate::plugin_channel`]).
+    pub(super) plugin: Vec<crate::plugin_channel::PluginMessage>,
+    pub(super) plugin_dropped: usize,
 }

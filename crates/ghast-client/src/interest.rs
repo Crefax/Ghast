@@ -89,6 +89,11 @@ impl Interests {
     /// the sidebar as vanilla draws it, any score) on every version. Off by default: without
     /// it the packets are dropped before decoding.
     pub const SCOREBOARD: Interests = Interests(1 << 14);
+    /// Map items ([`crate::TickContext::maps`], [`crate::TickEvents::maps`]): per map id the
+    /// colours, icons, scale and lock the server sent, on every version (see [`crate::maps`]).
+    /// Off by default: without it the `map` packet is dropped before decoding and no map is
+    /// kept.
+    pub const MAPS: Interests = Interests(1 << 13);
 
     /// Whether every group in `other` is in `self`.
     #[must_use]

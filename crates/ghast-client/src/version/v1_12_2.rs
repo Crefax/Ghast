@@ -34,6 +34,7 @@ pub struct Wire {
 impl ClientVersion for V1_12_2 {
     const GAME: GameVersion = GameVersion::V1_12_2;
     const CHAT_LIMIT: usize = 256;
+    const PLAY_PAYLOAD_ID: i32 = cb::id::CUSTOM_PAYLOAD;
 
     fn write_handshake(enc: &mut FrameEncoder, host: &str, port: u16) -> Result<(), EncodeError> {
         enc.write_packet(&handshaking::serverbound::SetProtocol {
@@ -162,6 +163,9 @@ impl ClientVersion for V1_12_2 {
             f.insert(cb::id::SCOREBOARD_OBJECTIVE);
             f.insert(cb::id::SCOREBOARD_SCORE);
             f.insert(cb::id::SCOREBOARD_DISPLAY_OBJECTIVE);
+        }
+        if interests.contains(Interests::MAPS) {
+            f.insert(cb::id::MAP);
         }
         if interests.contains(Interests::CHAT) {
             f.insert(cb::id::CHAT);
@@ -447,6 +451,9 @@ impl ClientVersion for V1_12_2 {
             )),
             cb::id::SCOREBOARD_OBJECTIVE => score::inbound(raw, score::Kind::Objective, SCORE),
             cb::id::SCOREBOARD_SCORE => score::inbound(raw, score::Kind::Score, SCORE),
+            cb::id::MAP => {
+                crate::maps::inbound(raw, crate::maps::Layout::V1_12, ghast_data::map::V1_12)
+            }
             cb::id::SCOREBOARD_DISPLAY_OBJECTIVE => {
                 score::inbound(raw, score::Kind::Display, SCORE)
             }
@@ -456,14 +463,14 @@ impl ClientVersion for V1_12_2 {
 
     fn resource_pack(
         raw: &RawPacket,
-        accept: bool,
-        out: &mut Vec<Outbound>,
-    ) -> Result<(), DecodeError> {
+    ) -> Result<Option<crate::packs::ResourcePackOffer>, DecodeError> {
         if raw.id == cb::id::RESOURCE_PACK_SEND {
-            pack_answer(raw, accept, out)?;
+            return pack_offer(raw).map(Some);
         }
-        Ok(())
+        Ok(None)
     }
+
+    const PACK_ANSWER: Option<crate::packs::LegacyAnswerFn> = Some(pack_answer);
 
     const INVENTORY: ghast_inventory::Version = ghast_inventory::Version::V1_12;
 
@@ -750,6 +757,10 @@ impl ClientVersion for V1_12_2 {
                     data: data.freeze(),
                 })
             }
+            Outbound::PluginMessage(m) => enc.write_packet(&sb::CustomPayload {
+                channel: ByteString::from(m.channel.as_str()),
+                data: m.data.clone(),
+            }),
             // Riding a boat the client controls.
             Outbound::VehicleMove {
                 pos, yaw, pitch, ..
@@ -801,18 +812,17 @@ impl ClientVersion for V1_12_2 {
 }
 
 /// `onResourcePackSend`: the URL check (`super::pack_url_valid`), then a `level://` pack is a
-/// world save's, which a bot does not have. The answer is the status alone (1.10+).
+/// world save's, which a bot does not have.
 #[cold]
-fn pack_answer(raw: &RawPacket, accept: bool, out: &mut Vec<Outbound>) -> Result<(), DecodeError> {
+fn pack_offer(raw: &RawPacket) -> Result<crate::packs::ResourcePackOffer, DecodeError> {
     let p: cb::ResourcePackSend = raw.decode_as()?;
     let loadable = super::pack_url_valid(&p.url) && !p.url.starts_with("level://");
-    for &result in super::legacy_pack_statuses(loadable, accept) {
-        // A VarInt always encodes.
-        if let Ok(raw) = RawPacket::from_packet(&sb::ResourcePackReceive { result }) {
-            out.push(Outbound::Raw(raw));
-        }
-    }
-    Ok(())
+    Ok(super::legacy_pack_offer(&p.url, &p.hash, loadable))
+}
+
+/// A status: the status alone (1.10+).
+fn pack_answer(_hash: &str, result: i32) -> Option<RawPacket> {
+    RawPacket::from_packet(&sb::ResourcePackReceive { result }).ok()
 }
 
 impl super::HasSim for V1_12_2 {

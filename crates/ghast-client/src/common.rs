@@ -709,12 +709,15 @@ pub enum LoginInbound {
         /// The player's name.
         username: ByteString,
     },
-    /// A login plugin request (1.13+): answered with "not understood".
+    /// A login plugin request (1.13+): answered with "not understood" unless
+    /// [`crate::Client::on_login_plugin_request`] answers it.
     PluginRequest {
         /// Message id to answer.
         message_id: i32,
         /// Channel name.
         channel: ByteString,
+        /// The request's data.
+        data: Bytes,
     },
     /// The server asks for a cookie (1.20.5+): answered with none.
     CookieRequest(ByteString),
@@ -799,13 +802,10 @@ pub enum ConfigInbound {
     SelectKnownPacks(Vec<KnownPack>),
     /// A registry (`registry_data`), kept raw for the world and the wire layer.
     RegistryData(ghast_protocol::RawPacket),
-    /// A server resource pack.
-    ResourcePackPush {
-        /// Pack id.
-        id: Uuid,
-        /// The server requires it.
-        required: bool,
-    },
+    /// A server resource pack ([`crate::packs`]).
+    ResourcePackPush(Box<crate::packs::ResourcePackOffer>),
+    /// The server removes a resource pack (`None`: all of them).
+    ResourcePackPop(Option<Uuid>),
     /// The server asks for a cookie.
     CookieRequest(ByteString),
     /// The server's code of conduct (26.x): the player accepts it to continue.
@@ -847,6 +847,8 @@ pub enum ConfigOutbound {
     AcceptCodeOfConduct,
     /// The client brand.
     Brand(String),
+    /// A plugin message (see [`Outbound::PluginMessage`]).
+    PluginMessage(crate::plugin_channel::PluginMessage),
     /// Client settings.
     Settings(ClientSettings),
     /// A dialog button's custom action (26.1+, see [`Outbound::CustomClickAction`]).
@@ -993,6 +995,9 @@ pub enum Inbound {
     /// [`crate::Interests::SCOREBOARD`]; parsed by the engine into
     /// [`crate::scoreboard::Scoreboard`]).
     Scoreboard(crate::scoreboard::ScoreboardPacket),
+    /// A map item's data (decoded with [`crate::Interests::MAPS`]; parsed by the engine into
+    /// [`crate::maps::Maps`]).
+    Map(crate::maps::MapPacket),
     /// A status effect ended.
     EffectRemoved {
         /// The entity.
@@ -1036,13 +1041,10 @@ pub enum Inbound {
     ChunkBatchFinished(i32),
     /// The server moves the connection back to the configuration state (1.20.2+).
     StartConfiguration,
-    /// A server resource pack (1.20.3+ ids).
-    ResourcePackPush {
-        /// Pack id.
-        id: Uuid,
-        /// The server requires it.
-        required: bool,
-    },
+    /// A server resource pack with an id (1.20.3+; [`crate::packs`]).
+    ResourcePackPush(Box<crate::packs::ResourcePackOffer>),
+    /// The server removes a resource pack (1.20.3+; `None`: all of them).
+    ResourcePackPop(Option<Uuid>),
     /// The server asks for a cookie (1.20.5+).
     CookieRequest(ByteString),
     /// The server sends the client to another server (1.20.5+ `transfer`): the session ends
@@ -1737,6 +1739,9 @@ pub enum Outbound {
     Inventory(ghast_inventory::Outgoing),
     /// The client brand plugin message (`MC|Brand` on 1.8, `minecraft:brand` on 1.13+).
     Brand(String),
+    /// A plugin message (`custom_payload`, [`crate::plugin_channel`]): the channel as on the
+    /// wire and the payload.
+    PluginMessage(crate::plugin_channel::PluginMessage),
     /// Held movement keys (1.21.2+ `player_input`; sneaking is sent this way).
     PlayerInput(Controls),
     /// End of the client tick (1.21.2+ `tick_end`, every tick).
