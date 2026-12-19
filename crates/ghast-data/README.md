@@ -139,6 +139,15 @@ spawns it, plus the metadata-dependent variants (`baby`, `wither`, `elder`, `siz
 Notable 1.8.9 client behaviour: baby zombies keep the adult box (`baby_server` is the server's size),
 a plain skeleton is 0.6 x 1.8, and the wither skeleton size arrives on the next client tick.
 
+## Map colours
+
+`map::V1_8` … `map::V26_4` (`MapPalette`): the colour the client draws for each map colour byte
+(base colour × one of four shades) and the names of the map icon types. Every version's base
+table is a prefix of the next one's (1.8.9 36 colours, 1.12.2 52, 1.16.5 59, 26.x 62); 1.8.9 /
+1.12.2 draw a faint checker pattern where a map has no colour, 1.16.5 / 26.x a transparent pixel.
+Hand-kept from the jar and checked byte for byte by `tests/oracle_map_colors.rs` against the
+oracle's `tests/golden/<ver>/map_data.jsonl.gz`.
+
 ## 26.3 (2026-11-27)
 
 `v26_3`: 1,286 blocks, 35,723 block states, 1,658 items, 161 entities. Shapes, physics

@@ -61,6 +61,7 @@ mod generated;
     allow(unused_macros, unused_imports)
 )]
 mod macros;
+pub mod map;
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 mod place;
 
