@@ -7,7 +7,7 @@ code and golden vectors are committed.
 
 ```toml
 [dependencies]
-ghast = "0.7"
+ghast = "0.8"
 tokio = { version = "1", features = ["rt", "macros"] }
 ```
 

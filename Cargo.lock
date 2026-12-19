@@ -862,7 +862,7 @@ dependencies = [
 
 [[package]]
 name = "ghast"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "ghast-auth",
  "ghast-client",
@@ -878,7 +878,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-auth"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "hkdf",
  "hmac",
@@ -899,7 +899,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-client"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bytes",
  "flate2",
@@ -923,7 +923,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-codegen-data"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "flate2",
  "serde_json",
@@ -931,7 +931,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-codegen-protocol"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "serde_json",
  "sha2",
@@ -939,7 +939,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-data"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "flate2",
  "serde_json",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-entity"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bytes",
  "criterion",
@@ -962,7 +962,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-ext"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bytes",
  "flate2",
@@ -978,7 +978,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-inventory"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bytes",
  "bytestring",
@@ -993,7 +993,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-pathfinder"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "criterion",
  "ghast-client",
@@ -1005,7 +1005,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-physics"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "criterion",
  "flate2",
@@ -1015,7 +1015,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-plugins"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bytes",
  "ghast-auth",
@@ -1029,7 +1029,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-protocol"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "aes",
  "bytes",
@@ -1049,7 +1049,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-viewer"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "axum",
  "base64 0.22.1",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "ghast-world"
-version = "0.7.0"
+version = "0.8.0"
 dependencies = [
  "bytes",
  "criterion",

@@ -8,6 +8,25 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.8.0 — 2026-12-19
+
+Server compatibility: resource packs handled like the real client (policy, timing, an optional
+real download), plugin channels, the server list ping, SRV records and map items, plus the
+small open ends of 0.7.0.
+
+Migrating from 0.7:
+
+- `common::Inbound::ResourcePackPush` and `common::ConfigInbound::ResourcePackPush` are tuple
+  variants holding a `Box<packs::ResourcePackOffer>`: read `offer.id` and `offer.required`
+  instead of the old fields. `common::LoginInbound::PluginRequest` has a new `data` field: add
+  it or `..` to patterns.
+- `Bot::consume` returns `Err(Error::UseInterrupted)` for a use that started but was not
+  finished by the server (it returned `Ok` before): handle the error where a cut meal is fine.
+- Direct connections to port 25565 now follow `_minecraft._tcp` SRV records;
+  `Connector::without_srv()` keeps the old behaviour. Proxied connections are unchanged.
+- On 26.x the resource pack answers sent with no option set follow the vanilla client more
+  closely (see Changed).
+
 ### Added
 
 - ghast-client: `status` module, the server list ping without logging in: `status(&address,

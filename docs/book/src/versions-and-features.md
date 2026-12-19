@@ -92,7 +92,7 @@ time, a smaller binary):
 | `plugins` | experimental (may change before 1.0; implies `ext`): [plugins](plugins.md) and control leases |
 
 ```toml
-ghast = { version = "0.7", default-features = false, features = ["v1_8", "libdeflate"] }
+ghast = { version = "0.8", default-features = false, features = ["v1_8", "libdeflate"] }
 ```
 
 A `GameVersion` whose feature is off still exists; running it returns
