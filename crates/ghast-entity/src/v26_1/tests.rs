@@ -126,6 +126,71 @@ fn spawn_with(t: &mut Tracker, eid: i32, ty: u16, entries: &[u8]) {
     );
 }
 
+/// The map an item frame shows (`ItemFrame.getFramedMapId`: the stack's `map_id` component)
+/// and its rotation: set at spawn, changed to another map, a stack without the component, an
+/// emptied frame; with and without the metadata store (the map id is kept without it).
+#[test]
+fn framed_map_id_and_rotation() {
+    let frame = data::entity_by_name("item_frame").unwrap().id;
+    let glow = data::entity_by_name("glow_item_frame").unwrap().id;
+    let zombie = data::entity_by_name("zombie").unwrap().id;
+    let map_id = proto::types::SlotComponentType::MAP_ID.0;
+    // A stack of one `item` with one added component: map_id = `id`.
+    let map_stack = |item: i32, id: i32| {
+        let mut b = vec![meta::FRAME_ITEM, 7, 1];
+        varint(&mut b, item);
+        b.extend_from_slice(&[1, 0]);
+        varint(&mut b, map_id);
+        varint(&mut b, id);
+        b
+    };
+    let send = |t: &mut Tracker, eid: i32, entries: &[u8]| {
+        let mut m = Vec::new();
+        varint(&mut m, eid);
+        m.extend_from_slice(entries);
+        m.push(0xFF);
+        t.apply_body(id::ENTITY_METADATA, &Bytes::from(m)).unwrap();
+    };
+    // The item does not matter to the client (`has(MAP_ID)`); a server sends filled maps.
+    let filled_map = 2;
+    for metadata in [true, false] {
+        let mut t = Tracker::new(Config::default().with_metadata(metadata));
+        let mut first = map_stack(filled_map, 300);
+        // ItemFrame.DATA_ROTATION (index 10, VarInt): 5.
+        first.extend_from_slice(&[10, 1, 5]);
+        spawn_with(&mut t, 9, frame, &first);
+        let f = t.get(9).unwrap();
+        assert_eq!(f.framed_map(), Some(300));
+        assert_eq!(f.frame_rotation(), metadata.then_some(5));
+        // Spawn data 0: facing down.
+        assert_eq!(f.frame_facing(), Some(0));
+        // The map id lives in a field item entities use for their count: not a count here.
+        assert_eq!(item_count(f), 0);
+        // Another map (any item with the component counts).
+        send(&mut t, 9, &map_stack(1, 7));
+        assert_eq!(t.get(9).unwrap().framed_map(), Some(7));
+        // A stack without the component.
+        send(&mut t, 9, &[meta::FRAME_ITEM, 7, 5, 1, 0, 0]);
+        assert_eq!(t.get(9).unwrap().framed_map(), None);
+        // A map again, then the frame emptied.
+        send(&mut t, 9, &map_stack(filled_map, 0));
+        assert_eq!(t.get(9).unwrap().framed_map(), Some(0));
+        send(&mut t, 9, &[meta::FRAME_ITEM, 7, 0]);
+        assert_eq!(t.get(9).unwrap().framed_map(), None);
+        // A glow item frame is a frame too; a zombie never shows a map.
+        spawn_with(&mut t, 10, glow, &map_stack(filled_map, 12));
+        assert_eq!(t.get(10).unwrap().framed_map(), Some(12));
+        let mut health = vec![9, 3];
+        health.extend_from_slice(&20.0_f32.to_be_bytes());
+        spawn_with(&mut t, 11, zombie, &health);
+        let z = t.get(11).unwrap();
+        assert_eq!(
+            (z.framed_map(), z.frame_rotation(), z.frame_facing()),
+            (None, None, None)
+        );
+    }
+}
+
 /// Pins what one tracked entity costs (map slot + heap) so a change cannot silently grow
 /// it. A player with what a server sends at spawn (health, skin parts), a zombie with its
 /// health.

@@ -65,7 +65,7 @@ fn kind_of(name: &str) -> Option<Kind> {
 //
 // Hanging entities (frames, paintings, knots): `target` = the block, `slime_size` = facing
 // (3-D id, bits 0 - 2) | width << 8 | height << 16 (painting variant, blocks) | 1 << 24 (a frame
-// holds a map).
+// holds a map); for frames `item_count` = the framed map's id (`MapId`, valid with the map bit).
 // Shulkers: `target` = [scale at the last box rebuild, current peek amount, peek entity data],
 // `slime_size` = attach face (3-D id), `item_count` = the peek amount before the last tick
 // (`f32` bits; 0 = 0.0 for a new one).
@@ -380,13 +380,26 @@ pub(crate) fn painting_size(id: i32) -> Option<(u8, u8)> {
     PAINTINGS.get(usize::try_from(id).ok()?).copied()
 }
 
+/// The map an item frame or glow item frame shows: its stack's `map_id` component
+/// (`ItemFrame.getFramedMapId`), `None` for other entities and frames without one.
+#[inline]
+pub(crate) fn framed_map(e: &Entity) -> Option<i32> {
+    (kind(e.m.td) == Some(Kind::Frame) && e.m.slime_size & MAP != 0).then_some(e.m.item_count)
+}
+
+/// An item frame's facing (3-D id), `None` for other entities.
+#[inline]
+pub(crate) fn frame_facing(e: &Entity) -> Option<u8> {
+    (kind(e.m.td) == Some(Kind::Frame)).then(|| facing(&e.m) as u8)
+}
+
 /// What a metadata packet changed for these types.
 #[derive(Default, Clone, Copy)]
 pub(crate) struct Keys {
     /// Hanging entities: the direction entry (3-D id as sent).
     pub(crate) direction: Option<i32>,
-    /// Frames: whether the new stack has a `map_id` component.
-    pub(crate) map: Option<bool>,
+    /// Frames: the new stack's `map_id` component (`Some(None)`: a stack without one).
+    pub(crate) map: Option<Option<i32>>,
     /// Paintings: the variant's size (`None` inside: an unknown registry id, kept).
     pub(crate) variant: Option<(u8, u8)>,
     /// Shulkers: the attach face and the peek byte.
@@ -537,7 +550,10 @@ pub(crate) fn metadata(e: &mut Entity, k: Kind, keys: &Keys, resize: bool) -> Op
                 changed = true;
             }
             if let Some(m) = keys.map {
-                e.m.slime_size = (e.m.slime_size & !MAP) | if m { MAP } else { 0 };
+                e.m.slime_size = (e.m.slime_size & !MAP) | if m.is_some() { MAP } else { 0 };
+                if let Some(id) = m {
+                    e.m.item_count = id;
+                }
                 changed = true;
             }
             if let Some((w, h)) = keys.variant {

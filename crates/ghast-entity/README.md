@@ -42,7 +42,9 @@ for e in entities.within([0.5, 64.0, 0.5], 6.0) {
   Static info (name, size) via `v1_8::info` / `v1_12::info` / `v1_16_5::info` from ghast-data.
 - Version-free helpers on `Entity`: `class()` (`EntityClass::{Player, Item, ExperienceOrb, Mob,
   Object, Painting}`), `item()` (stack of an item entity), `dimensions()` / `size()` / `bounding_box()` (vanilla, see below),
-  `is_baby()`, `custom_name_text()` (plain text on every version);
+  `is_baby()`, `custom_name_text()` (plain text on every version), `framed_map()` (the map id
+  an item frame shows: 1.8.9 / 1.12.2 damage, 1.16.5 `map` tag, 26.x `map_id` component, which
+  the 26.x tracker keeps without the metadata store too), `frame_rotation()`, `frame_facing()`;
   `Entities::near` is an alias of `within`.
 - Per-version helpers: `health`, `item`, `flags`, `custom_name`, `is_baby`, `frame_item` (an
   item frame's item), `meta::*` indices (incl. `FRAME_ITEM` / `FRAME_ROTATION`); 26.x also

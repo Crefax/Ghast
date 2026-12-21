@@ -321,10 +321,16 @@ pub fn shulker_opens(e: &Entity) -> bool {
         && e.m.target[2] as f32 * 0.01 > e.m.target[1] as f32
 }
 
-/// Stack size of an item entity (0 before its stack arrived).
+/// Stack size of an item entity (0 before its stack arrived, and for other entities).
 #[must_use]
 pub fn item_count(e: &Entity) -> i32 {
-    e.m.item_count
+    // The types with their own box keep other values in the field (`modern_boxes`). Their
+    // type data, not this module's ids: callers read any 26.x tracker's entities here.
+    if crate::modern_boxes::kind(e.m.td).is_some() {
+        0
+    } else {
+        e.m.item_count
+    }
 }
 
 /// The stack of an item entity (always kept for item entities).

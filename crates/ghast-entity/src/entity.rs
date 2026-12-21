@@ -335,6 +335,44 @@ pub(crate) enum Era {
 const ITEM_1_16: u16 = 37;
 const XP_ORB_1_16: u16 = 24;
 const PAINTING_1_16: u16 = 55;
+/// 1.16 registry id of the item frame (for [`Entity::framed_map`]).
+const ITEM_FRAME_1_16: u16 = 38;
+/// `filled_map` item ids: 1.8 / 1.12 and 1.16.5.
+const FILLED_MAP_LEGACY: i32 = 358;
+const FILLED_MAP_1_16: i32 = 733;
+
+/// A 1.8 – 1.16.5 item frame's facing (`hanging` exists only with a legacy version).
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+fn legacy_frame_facing(e: &Entity) -> Option<u8> {
+    crate::hanging::frame_facing(e)
+}
+
+#[cfg(not(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5")))]
+fn legacy_frame_facing(_: &Entity) -> Option<u8> {
+    None
+}
+
+/// 1.16.5 `FilledMapItem.getMapId` on a stack's raw NBT: the `map` entry when it is a number
+/// (`contains("map", 99)`, then `getInt`), else 0; unreadable NBT counts as no tag.
+fn nbt_map_tag(nbt: &Bytes) -> i32 {
+    use ghast_protocol::nbt::{RawNbt, Tag};
+    let Ok(Some(t)) = RawNbt::from_bytes(nbt.clone()).and_then(|r| r.parse()) else {
+        return 0;
+    };
+    let Some(c) = t.tag.as_compound() else {
+        return 0;
+    };
+    // A Java `HashMap` keeps the last duplicate.
+    match c.0.iter().rev().find(|(k, _)| k == "map").map(|(_, v)| v) {
+        Some(Tag::Byte(v)) => i32::from(*v),
+        Some(Tag::Short(v)) => i32::from(*v),
+        Some(Tag::Int(v)) => *v,
+        Some(Tag::Long(v)) => *v as i32,
+        Some(Tag::Float(v)) => v.floor() as i32,
+        Some(Tag::Double(v)) => v.floor() as i32,
+        _ => 0,
+    }
+}
 
 /// Number of equipment slots kept (1.16: main hand, off hand, feet, legs, chest, head;
 /// 26.x: also body (6) and saddle (7); 1.8: held, boots, leggings, chestplate, helmet in slots
@@ -722,6 +760,99 @@ impl Entity {
             _ => return None,
         };
         self.meta.item(index).flatten()
+    }
+
+    /// The id of the map an item frame shows (glow item frames included): the id a held map of
+    /// the same stack has (`ghast_inventory::Stack::map_id`) and the key of the map's pixels the
+    /// client keeps. `None` for other entities, an empty frame, a framed item that is not a
+    /// filled map, and before the frame's item arrived.
+    ///
+    /// - 1.8.9 / 1.12.2: a framed `filled_map` (item 358): its damage value
+    ///   (`FilledMapItem`: `"map_" + getData()`). Needs [`Config::metadata`](crate::Config).
+    /// - 1.16.5: a framed `filled_map`: its `map` tag, 0 without one
+    ///   (`FilledMapItem.getMapId`). The frame's stack is kept without the metadata switch too.
+    /// - 26.x: the stack's `minecraft:map_id` component, whatever the item
+    ///   (`ItemFrame.getFramedMapId`). Kept with and without
+    ///   [`Config::metadata`](crate::Config): the tracker reads it in the decode step that picks
+    ///   the frame's 1 x 1 box.
+    #[must_use]
+    pub fn framed_map(&self) -> Option<i32> {
+        let (index, filled_map) = match (self.era, self.ty) {
+            (Era::V1_8, EntityType::LegacyObject(71)) => (8, FILLED_MAP_LEGACY),
+            (Era::V1_12, EntityType::LegacyObject(71)) => (6, FILLED_MAP_LEGACY),
+            (Era::V1_16, EntityType::Registry(ITEM_FRAME_1_16)) => (7, FILLED_MAP_1_16),
+            #[cfg(any(
+                feature = "v26_1",
+                feature = "v26_2",
+                feature = "v26_3",
+                feature = "v26_4"
+            ))]
+            (Era::V26 | Era::V26_2 | Era::V26_3 | Era::V26_4, _) => {
+                return crate::modern_boxes::framed_map(self);
+            }
+            _ => return None,
+        };
+        let item = self.meta.item(index).flatten()?;
+        if item.id != filled_map {
+            return None;
+        }
+        if self.era != Era::V1_16 {
+            return Some(i32::from(item.damage));
+        }
+        Some(item.nbt.as_ref().map_or(0, nbt_map_tag))
+    }
+
+    /// The direction an item frame faces (away from the block it hangs on), as the 3-D
+    /// direction id: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east (the order of the dig /
+    /// place packets' faces). 1.8.9 / 1.12.2 frames only face the four horizontal ways.
+    /// `None` for other entities. The block the frame occupies is the one containing its
+    /// [`Entity::position`] (the box centre, 1/32 block in front of the wall).
+    #[must_use]
+    pub fn frame_facing(&self) -> Option<u8> {
+        match self.era {
+            #[cfg(any(
+                feature = "v26_1",
+                feature = "v26_2",
+                feature = "v26_3",
+                feature = "v26_4"
+            ))]
+            Era::V26 | Era::V26_2 | Era::V26_3 | Era::V26_4 => {
+                crate::modern_boxes::frame_facing(self)
+            }
+            _ => legacy_frame_facing(self),
+        }
+    }
+
+    /// An item frame's rotation as the server set it (`ItemFrame.getRotation`, 0 – 7 from a
+    /// vanilla server: eighth turns of a framed item; a framed map is drawn turned by
+    /// `rotation % 4` quarter turns on every version). `None` for other entities and before the
+    /// server sent one. Needs [`Config::metadata`](crate::Config) on every version.
+    #[must_use]
+    pub fn frame_rotation(&self) -> Option<i32> {
+        let index = match (self.era, self.ty) {
+            (Era::V1_8, EntityType::LegacyObject(71)) => {
+                return self.meta.byte(9).map(i32::from);
+            }
+            (Era::V1_12, EntityType::LegacyObject(71)) => 7,
+            (Era::V1_16, EntityType::Registry(ITEM_FRAME_1_16)) => 8,
+            #[cfg(any(
+                feature = "v26_1",
+                feature = "v26_2",
+                feature = "v26_3",
+                feature = "v26_4"
+            ))]
+            (Era::V26 | Era::V26_2 | Era::V26_3 | Era::V26_4, _)
+                if crate::modern_boxes::kind(self.m.td)
+                    == Some(crate::modern_boxes::Kind::Frame) =>
+            {
+                10
+            }
+            _ => return None,
+        };
+        match self.meta.get(index)? {
+            MetaValue::VarInt(r) => Some(*r),
+            _ => None,
+        }
     }
 
     /// Vanilla client-side dimensions: the type's size from ghast-data (checked against the

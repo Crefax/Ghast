@@ -149,6 +149,20 @@ pub(crate) fn attach_1_8(e: &Entity, b: [i32; 3], dir: i32) -> Option<[f64; 3]> 
     Some([d, y, f])
 }
 
+/// A 1.8 – 1.16.5 item frame's facing as a 3-D direction id (down, up, north, south, west,
+/// east), from its spawn data; `None` for other entities.
+pub(crate) fn frame_facing(e: &Entity) -> Option<u8> {
+    if kind(e) != Some(Kind::ItemFrame) {
+        return None;
+    }
+    Some(if e.era == crate::entity::Era::V1_16 {
+        (e.data % 6).unsigned_abs() as u8
+    } else {
+        // Horizontal index: south, west, north, east.
+        [3, 4, 2, 5][horizontal(e.data)]
+    })
+}
+
 /// `true` for a 1.8 – 1.16.5 painting, item frame or leash knot.
 #[inline]
 pub(crate) fn is_hanging(e: &Entity) -> bool {

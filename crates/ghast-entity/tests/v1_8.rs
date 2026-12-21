@@ -970,3 +970,54 @@ fn baby_frame_item_and_name() {
     // Not an item frame: no frame item.
     assert!(v1_8::frame_item(t.get(7).unwrap()).is_none());
 }
+
+/// The map a 1.8 item frame shows: a framed `filled_map` (358) and its damage value, nothing
+/// for other items and an empty frame; the rotation byte (index 9).
+#[test]
+fn framed_map_id() {
+    let mut t = tracker(Config::default());
+    let w = W::new()
+        .varint(12)
+        .i8(71)
+        .i32(32)
+        .i32(64 * 32)
+        .i32(32)
+        .i8(0)
+        .i8(0)
+        .i32(0);
+    t.apply(&w.raw(id::SPAWN_ENTITY)).unwrap();
+    let e = t.get(12).unwrap();
+    // Data 0: facing south (3-D id 3).
+    assert_eq!((e.framed_map(), e.frame_facing()), (None, Some(3)));
+    let stack = |item: i16, damage: i16| {
+        W::new()
+            .varint(12)
+            .u8((5 << 5) | meta::FRAME_ITEM)
+            .i16(item)
+            .i8(1)
+            .i16(damage)
+            .u8(0)
+            .u8(meta::FRAME_ROTATION)
+            .i8(3)
+            .u8(0x7F)
+            .raw(id::ENTITY_METADATA)
+    };
+    t.apply(&stack(358, 42)).unwrap();
+    let e = t.get(12).unwrap();
+    assert_eq!((e.framed_map(), e.frame_rotation()), (Some(42), Some(3)));
+    t.apply(&stack(358, 7)).unwrap();
+    assert_eq!(t.get(12).unwrap().framed_map(), Some(7));
+    // An empty map (395) and another item are no map.
+    t.apply(&stack(395, 7)).unwrap();
+    assert_eq!(t.get(12).unwrap().framed_map(), None);
+    t.apply(&stack(264, 7)).unwrap();
+    assert_eq!(t.get(12).unwrap().framed_map(), None);
+    // Emptied: the item entry is an empty slot (id -1).
+    let w = W::new()
+        .varint(12)
+        .u8((5 << 5) | meta::FRAME_ITEM)
+        .i16(-1)
+        .u8(0x7F);
+    t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+    assert_eq!(t.get(12).unwrap().framed_map(), None);
+}

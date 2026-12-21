@@ -171,10 +171,14 @@ fn read_value(
             let start = r.position();
             let s = read_stack(r)?;
             if index == special_meta::FRAME_ITEM && special(td) == Some(Kind::Frame) {
-                // ItemFrame.hasFramedMap: the stack has a map_id component.
+                // ItemFrame.hasFramedMap: the stack has a map_id component;
+                // getFramedMapId: its value (`MapId.STREAM_CODEC`: a VarInt).
                 let map = proto::types::SlotComponentType::MAP_ID.0;
-                keys.special.map =
-                    Some(s.as_ref().is_some_and(|s| s.components.get(map).is_some()));
+                keys.special.map = Some(
+                    s.as_ref()
+                        .and_then(|s| s.components.get(map))
+                        .map(|b| Reader::new(&b).read_varint().unwrap_or(0)),
+                );
             }
             let is_item = td.id == data::ITEM && index == meta::ITEM;
             if is_item {

@@ -714,3 +714,58 @@ fn frame_metadata_indices_match_the_jar() {
     t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
     assert!(v1_16_5::frame_item(t.get(12).unwrap()).is_none());
 }
+
+/// The map a 1.16.5 item frame shows: a framed `filled_map` (733) and its `map` tag
+/// (`FilledMapItem.getMapId`: 0 without the tag, any number type), nothing for other items and
+/// an empty frame; the rotation entry. The stack is kept without metadata tracking too.
+#[test]
+fn framed_map_id() {
+    // Root compound "" { <ty> "map": <payload> }.
+    let tag = |ty: u8, payload: &[u8]| {
+        let mut b = vec![10, 0, 0, ty, 0, 3, b'm', b'a', b'p'];
+        b.extend_from_slice(payload);
+        b.push(0);
+        b
+    };
+    let stack = |item: i32, nbt: &[u8]| {
+        W::new()
+            .varint(12)
+            .u8(7)
+            .varint(6)
+            .bool(true)
+            .varint(item)
+            .i8(1)
+            .bytes(nbt)
+            .u8(0xFF)
+            .raw(id::ENTITY_METADATA)
+    };
+    for config in [Config::default(), Config::default().with_metadata(false)] {
+        let full = config.metadata;
+        let mut t = tracker(config);
+        spawn_object(&mut t, 12, 38, [0.5, 64.5, 0.5], 3, [0; 3]);
+        let e = t.get(12).unwrap();
+        assert_eq!((e.framed_map(), e.frame_facing()), (None, Some(3)));
+        t.apply(&stack(733, &tag(3, &42_i32.to_be_bytes())))
+            .unwrap();
+        assert_eq!(t.get(12).unwrap().framed_map(), Some(42));
+        // Another map, its id as a short.
+        t.apply(&stack(733, &tag(2, &7_i16.to_be_bytes()))).unwrap();
+        assert_eq!(t.get(12).unwrap().framed_map(), Some(7));
+        // A filled map without a tag is map 0; a string "map" is not a number.
+        t.apply(&stack(733, &[0])).unwrap();
+        assert_eq!(t.get(12).unwrap().framed_map(), Some(0));
+        t.apply(&stack(733, &tag(8, &[0, 1, b'5']))).unwrap();
+        assert_eq!(t.get(12).unwrap().framed_map(), Some(0));
+        // Another item with a map tag is no map.
+        t.apply(&stack(1, &tag(3, &42_i32.to_be_bytes()))).unwrap();
+        assert_eq!(t.get(12).unwrap().framed_map(), None);
+        // Emptied.
+        let w = W::new().varint(12).u8(7).varint(6).bool(false).u8(0xFF);
+        t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+        assert_eq!(t.get(12).unwrap().framed_map(), None);
+        // Rotation 6 (with metadata tracking).
+        let w = W::new().varint(12).u8(8).varint(1).varint(6).u8(0xFF);
+        t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+        assert_eq!(t.get(12).unwrap().frame_rotation(), full.then_some(6));
+    }
+}
