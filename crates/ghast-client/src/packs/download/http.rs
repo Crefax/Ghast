@@ -16,21 +16,22 @@ impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
 
 /// The Java runtime a version's client ran on: what `HttpURLConnection` adds by itself.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(super) struct Runtime {
+pub(super) struct Runtime<'a> {
     /// `User-Agent` when the game sets none (`Java/<java.version>`).
-    pub(super) agent: &'static str,
+    pub(super) agent: &'a str,
     /// The `Accept` line.
     pub(super) accept: &'static str,
 }
 
-/// The launcher's `jre-legacy` (8u51): 1.8 – 1.16.
-pub(super) const JAVA_8: Runtime = Runtime {
+/// The launcher's `jre-legacy`: 1.8 – 1.16. Its Windows x64 build is 8u51 (the runtime
+/// manifest's `release` file: `JAVA_VERSION="1.8.0_51"`); Linux and macOS get other updates.
+pub(super) const JAVA_8: Runtime<'static> = Runtime {
     agent: "Java/1.8.0_51",
     accept: "text/html, image/gif, image/jpeg, *; q=.2, */*; q=.2",
 };
 
 /// Java 25 (`java-runtime-epsilon`): 26.x. The game always sets its own `User-Agent` there.
-pub(super) const JAVA_25: Runtime = Runtime {
+pub(super) const JAVA_25: Runtime<'static> = Runtime {
     agent: "Java/25",
     accept: "*/*",
 };
@@ -40,7 +41,7 @@ pub(super) const JAVA_25: Runtime = Runtime {
 pub(super) fn request_head(
     url: &Url,
     props: &[(&'static str, String)],
-    runtime: Runtime,
+    runtime: Runtime<'_>,
 ) -> Result<Vec<u8>, String> {
     let target = &url[Position::BeforePath..Position::AfterQuery];
     let target = if target.is_empty() { "/" } else { target };

@@ -646,6 +646,11 @@ const SLOTS_26: [&str; 6] = [
 /// Downloads through one redirect hop with `v`'s headers; returns both request heads and the
 /// two ports.
 async fn heads_through_a_hop(v: GameVersion) -> ([String; 2], u16, u16) {
+    heads_through_a_hop_with(v, local()).await
+}
+
+/// [`heads_through_a_hop`] with `config`.
+async fn heads_through_a_hop_with(v: GameVersion, config: PackDownload) -> ([String; 2], u16, u16) {
     let end = serve(Reply::Body {
         body: b"pack".to_vec(),
         len: true,
@@ -656,7 +661,7 @@ async fn heads_through_a_hop(v: GameVersion) -> ([String; 2], u16, u16) {
         end.port
     )))
     .await;
-    let c = ctx_for(v, local(), Connector::new());
+    let c = ctx_for(v, config, Connector::new());
     one(&c, format!("http://127.0.0.1:{}/pack.zip", hop.port))
         .await
         .unwrap();
@@ -690,6 +695,79 @@ async fn the_request_head_is_the_real_clients_on_java_8() {
         heads[0],
         expected(CAPTURE_1_8_9[0], hop, end).replace("1.8.9", "1.12.2")
     );
+}
+
+/// The default Java 8 line is the official launcher's `jre-legacy` on Windows x64 (8u51, what
+/// `expected` puts into the captures); a custom version replaces exactly that line on every
+/// hop, byte for byte, on 1.8.9 and 1.12.2 (the versions that set no `User-Agent`).
+#[tokio::test]
+async fn the_java_8_agent_line_is_settable() {
+    let custom = || local().java8_version("1.8.0_202").unwrap();
+    let (heads, hop, end) = heads_through_a_hop_with(GameVersion::V1_8_9, custom()).await;
+    for (got, want) in heads.iter().zip(CAPTURE_1_8_9) {
+        let want = expected(want, hop, end);
+        assert!(want.contains("\r\nUser-Agent: Java/1.8.0_51\r\n"));
+        assert_eq!(got, &want.replace("Java/1.8.0_51", "Java/1.8.0_202"));
+    }
+    let (heads, hop, end) = heads_through_a_hop_with(GameVersion::V1_12_2, custom()).await;
+    assert_eq!(
+        heads[0],
+        expected(CAPTURE_1_8_9[0], hop, end)
+            .replace("1.8.9", "1.12.2")
+            .replace("Java/1.8.0_51", "Java/1.8.0_202")
+    );
+}
+
+/// 1.16.5 sets `User-Agent: Minecraft Java/1.16.5` itself: the Java 8 setting changes nothing
+/// there, its head stays the capture's byte for byte.
+#[tokio::test]
+async fn the_java_8_version_leaves_1_16_5_alone() {
+    let (heads, hop, end) = heads_through_a_hop_with(
+        GameVersion::V1_16_5,
+        local().java8_version("1.8.0_202").unwrap(),
+    )
+    .await;
+    for (got, want) in heads.iter().zip(CAPTURE_1_16_5) {
+        assert_eq!(got, &expected(want, hop, end));
+    }
+}
+
+/// 26.x sets its own `User-Agent`: the Java 8 setting changes nothing there.
+#[tokio::test]
+async fn the_java_8_version_leaves_26_x_alone() {
+    let (heads, _, _) = heads_through_a_hop_with(
+        GameVersion::V26_4,
+        local().java8_version("1.8.0_202").unwrap(),
+    )
+    .await;
+    for h in &heads {
+        assert!(h.contains("\r\nUser-Agent: Minecraft Java/26.4\r\n"), "{h}");
+        assert!(!h.contains("1.8.0"), "{h}");
+        assert_eq!(h.matches("User-Agent").count(), 1, "{h}");
+    }
+}
+
+#[test]
+fn java_8_versions_are_validated() {
+    use crate::packs::JavaVersionError;
+    for (bad, err) in [
+        ("", JavaVersionError::Empty),
+        (
+            "1.8.0_51\r\nX-Injected: 1",
+            JavaVersionError::ControlCharacter,
+        ),
+        ("1.8.0_51\n", JavaVersionError::ControlCharacter),
+        ("1.8.0\t51", JavaVersionError::ControlCharacter),
+        ("1.8.0_51\0", JavaVersionError::ControlCharacter),
+        ("1.8.0_51\u{7f}", JavaVersionError::ControlCharacter),
+        ("1.8.0_51\u{85}", JavaVersionError::ControlCharacter),
+    ] {
+        assert_eq!(PackDownload::new().java8_version(bad), Err(err), "{bad:?}");
+    }
+    for good in ["1.8.0_51", "1.8.0_202", "1.8.0_74"] {
+        let d = PackDownload::new().java8_version(good).unwrap();
+        assert_ne!(d, PackDownload::new());
+    }
 }
 
 /// 26.4: everything but the order of the six game headers is fixed; that order is one of the

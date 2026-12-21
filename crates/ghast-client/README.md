@@ -480,7 +480,9 @@ reload at a time; 1.8 – 1.16: one pack at a time, a new one cancels the loadin
   26.x's `Map.of` order drawn once per process like once per JVM start): `X-Minecraft-Username`,
   `X-Minecraft-UUID` without dashes, `X-Minecraft-Version`, and on 1.16+ / 26.x
   `X-Minecraft-Version-ID`, `X-Minecraft-Pack-Format`, `User-Agent: Minecraft Java/<version>`
-  (1.8 / 1.12 Java 8's own `User-Agent`); only the TLS handshake differs from Java's; the size
+  (1.8 / 1.12 Java 8's own `User-Agent`: `Java/1.8.0_51`, the official launcher's `jre-legacy`
+  on Windows x64, or another Java 8 update with `PackDownload::java8_version`; 1.16+ set their
+  own line and ignore it); only the TLS handshake differs from Java's; the size
   cap (50 MiB on 1.8 – 1.12, 100 MiB on 1.16, 250 MiB on 26.x; configurable); the SHA-1 check on 1.16 and 26.x (1.8 / 1.12 report "loaded"
   either way, like vanilla). The body is hashed and dropped, or kept with `PackDownload::save_to`
   (a temp file of the download's own, renamed to the SHA-1, removed on a failure or time-out).

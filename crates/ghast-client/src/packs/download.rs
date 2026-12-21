@@ -37,6 +37,20 @@ pub struct PackDownload {
     connect_timeout: Duration,
     save_to: Option<PathBuf>,
     allow_local: bool,
+    /// `Java/<version>` set by [`PackDownload::java8_version`].
+    java8_agent: Option<String>,
+}
+
+/// Why [`PackDownload::java8_version`] refused a version string.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
+#[non_exhaustive]
+pub enum JavaVersionError {
+    /// The string is empty.
+    #[error("the Java version is empty")]
+    Empty,
+    /// The string holds a control character (a line break would end the header).
+    #[error("the Java version holds a control character")]
+    ControlCharacter,
 }
 
 impl Default for PackDownload {
@@ -56,7 +70,31 @@ impl PackDownload {
             connect_timeout: Duration::from_secs(30),
             save_to: None,
             allow_local: false,
+            java8_agent: None,
         }
+    }
+
+    /// The `java.version` of the Java 8 runtime the download claims to run on, e.g.
+    /// `"1.8.0_202"`; the request then sends `User-Agent: Java/<version>`.
+    ///
+    /// Other launchers and clients run the old versions on other Java 8 updates, so the line
+    /// can be matched to the one being imitated. The default, `1.8.0_51`, is the official
+    /// launcher's `jre-legacy` runtime on Windows x64 (its Linux build is 8u202, its macOS
+    /// build 8u74). Only 1.8.9 and 1.12 use it, where the game sets no `User-Agent` and the
+    /// runtime adds its own; 1.16 (`Minecraft Java/<version>`) and 26.x ignore it, the game
+    /// sets its own line there.
+    ///
+    /// # Errors
+    /// [`JavaVersionError`] when `version` is empty or holds a control character (CR, LF, …).
+    pub fn java8_version(mut self, version: &str) -> Result<Self, JavaVersionError> {
+        if version.is_empty() {
+            return Err(JavaVersionError::Empty);
+        }
+        if version.chars().any(char::is_control) {
+            return Err(JavaVersionError::ControlCharacter);
+        }
+        self.java8_agent = Some(format!("Java/{version}"));
+        Ok(self)
     }
 
     /// Download from local hosts too (default `false`). By default a pack URL, or a redirect,
@@ -144,7 +182,7 @@ const fn pack_format(v: GameVersion) -> Option<&'static str> {
 
 /// The Java runtime the version's client ran on (the launcher's `javaVersion`): `jre-legacy`
 /// (Java 8) for 1.8 – 1.16, Java 25 for 26.x.
-const fn runtime(v: GameVersion) -> http::Runtime {
+const fn runtime(v: GameVersion) -> http::Runtime<'static> {
     match v {
         GameVersion::V1_8_9
         | GameVersion::V1_12_1
@@ -516,7 +554,13 @@ async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, String> {
         .connector
         .plan(&target)
         .ok_or("the proxy policy needs a proxy for this host and none is set")?;
-    let runtime = runtime(ctx.version);
+    let mut runtime: http::Runtime<'_> = runtime(ctx.version);
+    // Only where the runtime writes its own `User-Agent` (Java 8: the game sets none).
+    if let Some(agent) = ctx.config.java8_agent.as_deref()
+        && runtime == http::JAVA_8
+    {
+        runtime.agent = agent;
+    }
     // `HttpURLConnection` sends the first request and up to 19 redirected ones, never across
     // protocols; a redirect to a local host is refused like the first URL, one to a host the
     // proxy policy routes differently too, so the route never changes. Every request opens its

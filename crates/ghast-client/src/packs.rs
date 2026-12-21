@@ -35,9 +35,9 @@ use crate::version::GameVersion;
 #[cfg(feature = "resource-pack-download")]
 mod download;
 #[cfg(feature = "resource-pack-download")]
-pub use download::PackDownload;
-#[cfg(feature = "resource-pack-download")]
 pub(crate) use download::{Batch, BatchResult, DownloadCtx, Job};
+#[cfg(feature = "resource-pack-download")]
+pub use download::{JavaVersionError, PackDownload};
 
 /// A resource pack the server offers.
 #[derive(Debug, Clone, PartialEq, Eq)]
