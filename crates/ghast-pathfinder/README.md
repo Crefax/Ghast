@@ -282,7 +282,16 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
   with `FollowError::Interrupted` (its coordinates were meant for the old place). In a
   vehicle, asleep or with a container window open it stands with the keys released and goes
   on when that ends (planning again after a ride); after `FollowConfig::max_busy_ticks`
-  (default 600) it fails with `FollowError::Busy`. Planning and
+  (default 600) it fails with `FollowError::Busy`. `Arrived` is reported only where the
+  player stays in the goal: at the path's end, still moving, the follower runs the physics on
+  with the keys released to where the player would come to rest; where that is outside the goal
+  (ice, blue ice) it brakes against the motion and judges again each tick, and a player that
+  slid out anyway is centred on the end block or planned again from where it stands. On a
+  slippery floor the controller also lets go before the end of a straight, level run of walks
+  (up to 6 blocks before it), on the tick from which the slide ends nearest the end's centre,
+  and steers the slide there with single ticks of sneaking keys or braking. On ordinary floors
+  neither applies: the coast ends in the goal and arrival is reported on the same tick as
+  before. Planning and
   verification are spread over ticks within
   `FollowConfig::budget` (default 2000 nodes and 5 ms per tick, the controller's own time
   included) and `verify_ticks` (400 simulated ticks). It acts only through the `TickContext`:
@@ -300,8 +309,10 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
   once more where the player really stands, from the standing eyes (the player stands up once
   it arrives), or from its live, lower eyes only where a ceiling keeps it crouched (1.16.5 and
   26.x). Where the controller stopped inside its stop tolerance but off the spot the planner
-  judged, the follower centres on the end block (key taps from rest, at most 2 s) until the
-  block is in sight; out of sight after that plans again. A
+  judged, the follower centres on the end block (key taps from rest, at most 40 of them) until
+  the block is in sight; out of sight after that plans again. Where the taps cannot get the
+  player near enough (a band of standing positions narrower than one tap moves it on ice) and
+  the new plan finds no other end, it fails with `FollowError::CannotCentre`. A
   block walled in by full cubes on all six sides answers `NoPath` at once. `Goal::is_reached`
   checks only the distance (it has no world).
 - `Goal::Away { from, distance }`: at least `distance` blocks from every point of `from` (run

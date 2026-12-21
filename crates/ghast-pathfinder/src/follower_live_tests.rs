@@ -737,20 +737,20 @@ fn reach_arrival_on_ice_waits_for_rest_then_centres() {
 /// into it, the follower plans again from where it stands. The replan starts at the end block
 /// itself, judged from the real feet, so it cannot end there again; the band is one block
 /// wide, so no other end exists. The follower does not cycle through replans until
-/// `GaveUp`: from each start it arrives, or finds no path once the taps cannot get the eyes
-/// into the band, after at most two replans, on 1.8.9 and 26.4.
+/// `GaveUp`: from each start it arrives, or fails with `FollowError::CannotCentre` once the
+/// taps cannot get the eyes into the band and no other end exists (before that variant:
+/// `Plan(NoPath)`), after at most two replans, on 1.8.9 and 26.4.
 #[test]
 fn reach_band_narrower_than_a_tap_does_not_cycle() {
     fn check<P: Physics, W: BlockSource>(w: &W, version: Version) -> Vec<String> {
         use super::FollowError;
-        use crate::plan::PlanError;
         let goal = reach_band(w, version, 0.005);
         let mut bad = Vec::new();
         for x in BAND_STARTS {
             let r = band_run::<P, W>(w, version, &goal, [x, 64.0, 0.5], 3000);
             eprintln!("{}", r.line);
             let ended = r.status == FollowStatus::Arrived
-                || r.status == FollowStatus::Failed(FollowError::Plan(PlanError::NoPath));
+                || r.status == FollowStatus::Failed(FollowError::CannotCentre);
             if !ended || r.replans > 2 {
                 bad.push(r.line);
             }
@@ -761,6 +761,118 @@ fn reach_band_narrower_than_a_tap_does_not_cycle() {
     let mut bad = check::<P18, _>(&w18, Version::V1_8);
     bad.extend(check::<P264, _>(&w26, Version::V26_4));
     assert!(bad.is_empty(), "replan cycles at a narrow band: {bad:#?}");
+}
+
+/// One arrival on a slippery floor: the follower walks to `goal` from `start` (with or
+/// without sprinting), then, once it reports `Arrived`, the player is left alone with the keys
+/// released until it comes to rest.
+struct SlideRun {
+    status: FollowStatus,
+    /// Feet when the follower reported its outcome.
+    at_end: [f64; 3],
+    /// Feet at rest afterwards.
+    rest: [f64; 3],
+    line: String,
+}
+
+fn slide_run<P: Physics, W: BlockSource>(
+    w: &W,
+    version: Version,
+    goal: &Goal,
+    start: [f64; 3],
+    sprint: bool,
+) -> SlideRun {
+    let mut io = SimIo::<P, _>::new(w, start);
+    let cfg = FollowConfig::default()
+        .with_controller(crate::control::ControllerConfig::default().with_sprint(sprint));
+    let mut f = Follower::new(Pathfinder::new(Config::default()), cfg);
+    f.goto(goal.clone());
+    let mut status = FollowStatus::Moving;
+    while io.ticks < 1500 {
+        status = f.step(&mut io);
+        if status != FollowStatus::Moving {
+            break;
+        }
+        io.advance();
+    }
+    let ended = io.ticks;
+    let o = P::observe(&io.state);
+    let (at_end, speed) = (o.pos, o.vel[0].hypot(o.vel[2]));
+    io.keys = ghast_physics::Keys::NONE;
+    for _ in 0..200 {
+        let o = P::observe(&io.state);
+        if o.on_ground && o.vel[0].hypot(o.vel[2]) < 1e-4 {
+            break;
+        }
+        io.advance();
+    }
+    let rest = io.feet();
+    let s = f.stats();
+    SlideRun {
+        status,
+        at_end,
+        rest,
+        line: format!(
+            "{version:?} from x {} sprint {sprint}: {status:?} after {ended} ticks at {at_end:?} \
+             moving {speed:.4}, at rest at {rest:?}; {} plans, {} replans",
+            start[0], s.plans, s.replans
+        ),
+    }
+}
+
+/// The starts of the slide runs: from 3 to 19 blocks east of the end block (1, 64, 0).
+const SLIDE_STARTS: [f64; 9] = [4.5, 5.5, 6.3, 7.5, 8.5, 9.7, 11.5, 14.5, 19.5];
+
+/// Every slide run of `goal` on 1.8.9 (ice) and 26.4 (blue ice), walking and sprinting: the
+/// lines of the runs that did not arrive or whose player came to rest outside the goal. The
+/// goal is the end block (1, 64, 0), or with `band` the [`reach_band`] of that half width.
+fn slide_check(band: Option<f64>) -> Vec<String> {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version, goal: &Goal) -> Vec<String> {
+        let mut bad = Vec::new();
+        for sprint in [false, true] {
+            for x in SLIDE_STARTS {
+                let r = slide_run::<P, W>(w, version, goal, [x, 64.0, 0.5], sprint);
+                eprintln!("{}", r.line);
+                let inside =
+                    |p: [f64; 3]| goal.reached_at(Pathfinder::start_block(p), p, EYE, version, w);
+                let good = r.status == FollowStatus::Arrived && inside(r.at_end) && inside(r.rest);
+                if !good {
+                    bad.push(r.line);
+                }
+            }
+        }
+        bad
+    }
+    let (w18, w26) = band_worlds();
+    let block = Goal::Block([1, 64, 0]);
+    let g18 = band.map_or(block.clone(), |h| reach_band(&w18, Version::V1_8, h));
+    let g26 = band.map_or(block, |h| reach_band(&w26, Version::V26_4, h));
+    let mut bad = check::<P18, _>(&w18, Version::V1_8, &g18);
+    bad.extend(check::<P264, _>(&w26, Version::V26_4, &g26));
+    bad
+}
+
+/// A block goal on ice (1.8.9) and blue ice (26.4), arriving at walking and at sprinting
+/// speed: when the follower reports `Arrived`, the player comes to rest on the goal block
+/// (before: `Arrived` on the tick the feet entered the block, still sliding, and the player
+/// slid off it).
+#[test]
+fn block_arrival_on_ice_comes_to_rest_on_the_block() {
+    let bad = slide_check(None);
+    assert!(
+        bad.is_empty(),
+        "arrived, then slid off the goal block: {bad:#?}"
+    );
+}
+
+/// A Reach goal on ice (1.8.9) and blue ice (26.4) whose standing band is ±0.06 around the
+/// end block's centre, arriving at walking and at sprinting speed: when the follower reports
+/// `Arrived`, the player comes to rest with the block still in reach (before: `Arrived` on the
+/// tick the eyes passed through the band, and the player slid on out of reach).
+#[test]
+fn reach_arrival_on_ice_comes_to_rest_in_reach() {
+    let bad = slide_check(Some(0.06));
+    assert!(bad.is_empty(), "arrived, then slid out of reach: {bad:#?}");
 }
 
 /// A behaviour that retargets every 10 ticks (an entity followed) keeps what the follower

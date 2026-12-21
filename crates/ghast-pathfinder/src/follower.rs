@@ -808,6 +808,15 @@ pub enum FollowError {
     /// The player stayed busy (in a vehicle, asleep, or with a container window open) longer
     /// than [`FollowConfig::max_busy_ticks`].
     Busy,
+    /// At the end of the path, but the player cannot be stood precisely enough there to
+    /// satisfy the goal, and no other end does: the end block's centre satisfies it, the key
+    /// taps that centre the player on it (one tick of keys, then a coast to rest) do not get
+    /// near enough, and the plan made from where the player stands finds no other way. Seen
+    /// with a [`crate::Goal::Reach`] (or several in a [`crate::Goal::AllOf`]) whose blocks are
+    /// in reach only from a band of feet positions narrower than one tap moves the player
+    /// (on ice, blue ice). Before this variant, the same outcome was
+    /// `Plan(PlanError::NoPath)`.
+    CannotCentre,
 }
 
 impl std::fmt::Display for FollowError {
@@ -824,6 +833,9 @@ impl std::fmt::Display for FollowError {
             FollowError::Busy => {
                 f.write_str("busy too long (in a vehicle, asleep or in a container window)")
             }
+            FollowError::CannotCentre => f.write_str(
+                "at the end of the path but cannot stand precisely enough to satisfy the goal",
+            ),
         }
     }
 }
@@ -970,6 +982,12 @@ pub struct Follower {
     /// Ticks the end of the current path has waited, since the last centring tap (or since it
     /// arrived), for the player to come to rest before the next tap.
     settle_wait: u32,
+    /// The end of the current path braked a slide that would have carried the player out of
+    /// the goal: from then on every goal is judged where the player stands.
+    slid: bool,
+    /// The last replan came from a centring that gave up where the end's centre satisfies the
+    /// goal; until a final path is adopted, a `NoPath` is [`FollowError::CannotCentre`].
+    centre_missed: bool,
     plans: u64,
     /// A plan in progress (spread over ticks).
     planning: Option<Planning>,
@@ -1586,6 +1604,8 @@ impl Follower {
             confirm_wait: 0,
             settle: 0,
             settle_wait: 0,
+            slid: false,
+            centre_missed: false,
             plans: 0,
             planning: None,
             plan_ticks: 0,
@@ -1673,6 +1693,8 @@ impl Follower {
         self.confirm_wait = 0;
         self.settle = 0;
         self.settle_wait = 0;
+        self.slid = false;
+        self.centre_missed = false;
         self.stats = FollowStats::default();
         self.setbacks.clear();
         self.loose_setbacks = 0;
@@ -2048,6 +2070,16 @@ impl Follower {
         self.status
     }
 
+    /// The error for a failed plan: [`FollowError::CannotCentre`] for a `NoPath` right after a
+    /// centring at the end gave up (the end was there, the player could not stand in it).
+    fn plan_failed(&self, e: PlanError) -> FollowError {
+        if e == PlanError::NoPath && self.centre_missed {
+            FollowError::CannotCentre
+        } else {
+            FollowError::Plan(e)
+        }
+    }
+
     /// Forgets the ways the running search expected (a new search starts).
     fn forget_expected(&mut self) {
         self.expected.clear();
@@ -2416,8 +2448,10 @@ impl Follower {
         self.ctrl = Some(c);
         self.settle = 0;
         self.settle_wait = 0;
+        self.slid = false;
         self.provisional = !last;
         if last {
+            self.centre_missed = false;
             self.confirm_wait = 0;
             self.leg_hurt = false;
             self.forget_expected();
@@ -3007,9 +3041,12 @@ impl Follower {
                     // Mid-jump (or in the air): the move is finished first.
                     Err(e) if self.committed() => {
                         self.planning = None;
-                        self.fail_after = Some(FollowError::Plan(e));
+                        self.fail_after = Some(self.plan_failed(e));
                     }
-                    Err(e) => return self.fail(ctx, FollowError::Plan(e)),
+                    Err(e) => {
+                        let e = self.plan_failed(e);
+                        return self.fail(ctx, e);
+                    }
                 }
             }
             // A leg offered this tick.
@@ -3197,17 +3234,19 @@ impl Follower {
                 // again and again). The live, lower eyes count only where the player cannot
                 // stand up: a ceiling too low for the standing box keeps it crouched with the
                 // keys released (1.14+).
-                let (miss, centre_sees) = if !path.partial && goal.needs_world() {
-                    let end = path.steps.last().expect("non-empty path");
-                    let live = ctx.eye_height();
-                    let stays_crouched = live < crate::sight::EYE_HEIGHT - 1e-9
-                        && ceiling_crouches(path.version)
-                        && !standing_fits(table(path.version), &world_of(ctx), obs.pos);
-                    let from = |p: [i32; 3], feet: [f64; 3]| {
-                        let sees =
-                            |eye: f64| goal.reached_at(p, feet, eye, path.version, &world_of(ctx));
-                        sees(crate::sight::EYE_HEIGHT) || (stays_crouched && sees(live))
-                    };
+                let end = path.steps.last().expect("non-empty path");
+                let live = ctx.eye_height();
+                let stays_crouched = live < crate::sight::EYE_HEIGHT - 1e-9
+                    && ceiling_crouches(path.version)
+                    && !standing_fits(table(path.version), &world_of(ctx), obs.pos);
+                let from = |p: [i32; 3], feet: [f64; 3]| {
+                    let sees =
+                        |eye: f64| goal.reached_at(p, feet, eye, path.version, &world_of(ctx));
+                    sees(crate::sight::EYE_HEIGHT) || (stays_crouched && sees(live))
+                };
+                // Every goal is judged where the player stands once a slide out of it was
+                // braked for (below); a `Reach` always.
+                let (miss, centre_sees) = if !path.partial && (goal.needs_world() || self.slid) {
                     let here = from(Pathfinder::start_block(obs.pos), obs.pos);
                     // The search judged the end of a path with moves at its block's centre;
                     // the controller stops anywhere within its stop tolerance of it.
@@ -3218,6 +3257,48 @@ impl Follower {
                 } else {
                     (false, false)
                 };
+                if !miss
+                    && !path.partial
+                    && self.settle_wait < MAX_REST_TICKS
+                    && !(obs.on_ground && obs.vel[0].hypot(obs.vel[2]) < REST_SPEED)
+                    && from(Pathfinder::start_block(obs.pos), obs.pos)
+                    && ctrl
+                        .coast_rest(&obs, look, &world_of(ctx), Keys::NONE)
+                        .is_some_and(|r| !from(Pathfinder::start_block(r), r))
+                {
+                    // In the goal but still moving, and coasting from here would carry the
+                    // player out of it (ice, blue ice): not arrived yet. Brake against the
+                    // motion (sneaking, when that is enough or overshoots less) and judge again
+                    // next tick; once out of the goal at rest, the centring or a new plan takes
+                    // over. Where the coast ends in the goal (every ordinary floor), arrival is
+                    // reported at once, as before.
+                    self.slid = true;
+                    self.settle_wait += 1;
+                    let full = Controller::brake_keys(&obs, look);
+                    let soft = Keys {
+                        sneak: true,
+                        ..full
+                    };
+                    let w = world_of(ctx);
+                    let rest = |k: Keys| ctrl.coast_rest(&obs, look, &w, k);
+                    let (rs, rf) = (rest(soft), rest(full));
+                    let holds = |r: Option<[f64; 3]>| {
+                        r.is_some_and(|r| from(Pathfinder::start_block(r), r))
+                    };
+                    let near = |r: Option<[f64; 3]>| {
+                        r.map_or(f64::INFINITY, |r| {
+                            (r[0] - obs.pos[0]).hypot(r[2] - obs.pos[2])
+                        })
+                    };
+                    let keys = if holds(rs) || (!holds(rf) && near(rs) <= near(rf)) {
+                        soft
+                    } else {
+                        full
+                    };
+                    ctrl.pressed(&obs, look, keys, &world_of(ctx));
+                    ctx.set_keys(keys);
+                    return self.status;
+                }
                 if centre_sees
                     && self.settle < MAX_SETTLE_TICKS
                     && self.settle_wait < MAX_REST_TICKS
@@ -3240,8 +3321,12 @@ impl Follower {
                 if miss {
                     // At the end, but the block to reach is out of sight from where the
                     // player stands (a block in the way now, a push, a centre the taps did
-                    // not get near enough): plan again from here.
-                    log::debug!("pathfinder: the block to reach is not in sight, replanning");
+                    // not get near enough), or the player slid out of the goal: plan again
+                    // from here.
+                    log::debug!("pathfinder: the goal fails where the player stands, replanning");
+                    // The centring gave up where the end's centre would do: a replan that finds
+                    // no other end says so ([`FollowError::CannotCentre`]).
+                    self.centre_missed = centre_sees;
                     self.ctrl = None;
                     self.replans += 1;
                     self.release(ctx);

@@ -1075,6 +1075,156 @@ impl Controller {
         (k != Keys::NONE).then_some(k)
     }
 
+    /// At the path's end: the feet where the player comes to rest on the ground with `first`
+    /// pressed this tick and every key released after it (on ice, blue ice or after a landing
+    /// that can be far from here). `None` when it does not come to rest on the ground within
+    /// [`COAST_TICKS`] (swimming, climbing, a slide off an edge into a long fall): no resting
+    /// point to judge.
+    pub(crate) fn coast_rest<S: BlockSource + ?Sized>(
+        &self,
+        obs: &Observation,
+        look: (f32, f32),
+        world: &S,
+        first: Keys,
+    ) -> Option<[f64; 3]> {
+        match self.path.version {
+            #[cfg(feature = "v1_8")]
+            Version::V1_8 => self.coast_rest_as::<P18, S>(obs, look, world, first),
+            #[cfg(feature = "v1_12_2")]
+            Version::V1_12 => self.coast_rest_as::<P12, S>(obs, look, world, first),
+            #[cfg(feature = "v1_16_5")]
+            Version::V1_16_5 => self.coast_rest_as::<P16, S>(obs, look, world, first),
+            #[cfg(feature = "v26_1")]
+            Version::V26_1 => self.coast_rest_as::<P26, S>(obs, look, world, first),
+            #[cfg(feature = "v26_2")]
+            Version::V26_2 => self.coast_rest_as::<P262, S>(obs, look, world, first),
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => self.coast_rest_as::<P263, S>(obs, look, world, first),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => self.coast_rest_as::<P264, S>(obs, look, world, first),
+        }
+    }
+
+    // Never inlined: one copy per version, called only at a path's end.
+    #[inline(never)]
+    fn coast_rest_as<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        obs: &Observation,
+        look: (f32, f32),
+        world: &S,
+        first: Keys,
+    ) -> Option<[f64; 3]> {
+        let view = SourceView::<P, S>::new(world);
+        let mut s = P::from_observation(obs, &self.live);
+        let mut last = obs.pos;
+        for i in 0..COAST_TICKS {
+            let k = if i == 0 { first } else { Keys::NONE };
+            P::tick(&mut s, k, look.0, look.1, &view);
+            let o = P::observe(&s);
+            // At rest: on the ground and no longer moving at all (the physics zeroes the
+            // last small speed), so a slow slide's last few hundredths count too.
+            if o.on_ground
+                && o.vel[0].hypot(o.vel[2]) < 0.003
+                && hdist(o.pos, last) < 1e-6
+                && (o.pos[1] - last[1]).abs() < 1e-6
+            {
+                return Some(o.pos);
+            }
+            last = o.pos;
+        }
+        None
+    }
+
+    /// On the ground on a slippery floor (ice, blue ice), walking the move to step `t` (from
+    /// `f`, direction `d`) of a straight, level run of plain walks that ends the path, at most
+    /// [`SLIDE_RANGE`] from its end.
+    fn slide_run<S: BlockSource + ?Sized>(
+        &self,
+        world: &S,
+        obs: &Observation,
+        f: &Step,
+        t: &Step,
+        d: (i32, i32),
+    ) -> bool {
+        let steps = &self.path.steps;
+        let fb = Pathfinder::start_block(obs.pos);
+        let level = |s: &Step, p: &Step| {
+            s.kind == MoveKind::Walk
+                && plain(s)
+                && (s.pos[0] - p.pos[0], s.pos[2] - p.pos[2]) == d
+                && (s.feet_y - p.feet_y).abs() < 0.02
+        };
+        obs.on_ground
+            && level(t, f)
+            && hdist(obs.pos, steps[steps.len() - 1].target()) <= SLIDE_RANGE
+            && self
+                .class(world, [fb[0], fb[1] - 1, fb[2]])
+                .has(flag::SLIPPERY)
+            && (self.reached + 2..steps.len()).all(|j| level(&steps[j], &steps[j - 1]))
+    }
+
+    /// On a [`Controller::slide_run`]: this tick's keys when it is time to let go, `None` to
+    /// walk on with `keys`. Of this tick's candidates (nothing, `keys` sneaking, a sneaking or
+    /// a full brake against the motion; each one tick, then a slide with the keys released),
+    /// the one whose slide ends nearest the end block's centre, when it ends on that block,
+    /// level, within 0.8 of the stop tolerance of the centre, and no farther from it than the
+    /// slide after one more tick of `keys`. Taken again every tick of the slide, it steers the
+    /// player to rest near the centre.
+    fn slide_release<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        obs: &Observation,
+        look: (f32, f32),
+        keys: Keys,
+    ) -> Option<Keys> {
+        let e = self.path.steps.last().expect("non-empty path");
+        let c = e.target();
+        let ends = |first: Keys| -> Option<f64> {
+            let mut s = P::from_observation(obs, &self.live);
+            let mut last = obs.pos;
+            for i in 0..COAST_TICKS {
+                let k = if i == 0 { first } else { Keys::NONE };
+                P::tick(&mut s, k, look.0, look.1, view);
+                let o = P::observe(&s);
+                if !o.on_ground || (o.pos[1] - e.feet_y).abs() > 0.02 {
+                    return None;
+                }
+                if o.vel[0].hypot(o.vel[2]) < 0.003 && hdist(o.pos, last) < 1e-6 {
+                    let fb = Pathfinder::start_block(o.pos);
+                    return (fb[0] == e.pos[0] && fb[2] == e.pos[2]).then(|| hdist(o.pos, c));
+                }
+                last = o.pos;
+            }
+            None
+        };
+        let brake = Self::brake_keys(obs, look);
+        let soft = |k: Keys| Keys {
+            sneak: true,
+            sprint: false,
+            ..k
+        };
+        let mut best: Option<(f64, Keys)> = None;
+        for k in [Keys::NONE, soft(keys), soft(brake), brake] {
+            if let Some(d) = ends(k)
+                && best.is_none_or(|b| d < b.0 - 1e-9)
+            {
+                best = Some((d, k));
+            }
+        }
+        let (d, k) = best?;
+        (d <= self.cfg.arrive_radius * 0.8 && ends(keys).is_none_or(|d1| d <= d1)).then_some(k)
+    }
+
+    /// The keys that brake a horizontal slide hardest: the direction against the motion,
+    /// relative to `look`'s yaw. Nothing when the player does not move.
+    pub(crate) fn brake_keys(obs: &Observation, look: (f32, f32)) -> Keys {
+        if obs.vel[0].hypot(obs.vel[2]) < 1e-9 {
+            return Keys::NONE;
+        }
+        let against = [obs.pos[0] - obs.vel[0], obs.pos[1], obs.pos[2] - obs.vel[2]];
+        dir_keys(look.0, yaw_to(obs.pos, against)).0
+    }
+
     fn off_path(&self, obs: &Observation) -> bool {
         let a = self.path.steps[self.reached].target();
         let b = self.path.steps[self.reached + 1].target();
@@ -1333,7 +1483,17 @@ impl Controller {
                     self.hop = Some(hop);
                     return Keys { jump: true, ..k };
                 }
-                if self.reached + 1 == last {
+                if self.slide_run(world, obs, f, t, (dx, dz)) {
+                    // On ice a released player slides on for blocks: let go once the slide ends
+                    // near the end's centre, and steer the slide there tick by tick. Ordinary
+                    // floors never take this branch.
+                    if let Some(k) = self.slide_release::<P, S>(&view, obs, look, k) {
+                        return k;
+                    }
+                    if self.reached + 1 == last {
+                        k.sprint = k.sprint && hdist(obs.pos, t.target()) > 3.0;
+                    }
+                } else if self.reached + 1 == last {
                     let level = |p: [f64; 3]| (p[1] - t.feet_y).abs() < 0.02;
                     if hdist(obs.pos, t.target()) < 0.15 && level(obs.pos) {
                         return Keys::NONE;
@@ -2811,6 +2971,14 @@ const MAX_REWINDS: u32 = 4;
 
 /// Ticks without progress after which the walk accepts grazing a wall instead of braking.
 const WEDGED_TICKS: u32 = 10;
+
+/// Most ticks [`Controller::coast_rest`] follows a slide with the keys released (blue ice
+/// takes about 55 ticks to stop from a sprint-jump's speed).
+const COAST_TICKS: u32 = 120;
+
+/// Farthest from the path's end (blocks) the walk on ice looks for the moment to let go
+/// ([`Controller::slide_release`]): a sprint on blue ice slides about 2.5 blocks.
+const SLIDE_RANGE: f64 = 6.0;
 
 /// The look-ahead runs from the live player's exact state (26.1).
 fn exact_look_ahead(version: Version) -> bool {
