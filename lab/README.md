@@ -53,6 +53,13 @@ TP_EVERY=2.3 ./dig-place.sh 26.3   # dig-place with a server teleport onto the b
                              # of the bot; Bot::interact puts the held diamond in, again turns it, Bot::attack
                              # knocks it out; the server's frame and the dropped item read back with the bot's
                              # op commands; PASS = all confirmed, the bot sees the drop, 0 flags
+./framed_map.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4   # framed maps (item_frame example, --draw-map /
+                             # --framed-maps): the bot draws a filled map over a red wool square,
+                             # the console clears it and summons two frames with that map (north,
+                             # rotation 0; east, rotation 3) and one with a diamond; a new session
+                             # prints Bot::framed_maps and Bot::wait_for_framed_map. PASS = position,
+                             # block, facing, rotation, map id == the server's entity data, no entry
+                             # for the diamond, the pixels arrive equal to the drawn ones, 0 flags
 ./mounts.sh 1.8|1.12|1.16|26.1|26.2|26.3|26.4 [scene ...]  # riding with the ghast-ext helpers (ride example): per
                              # scene a saddled / tamed mount summoned west of the spawn, Bot::mount, a course
                              # (horse square with a jump bar jump, horse over a slab and a block row, pig and
