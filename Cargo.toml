@@ -61,6 +61,13 @@ wiremock = "0.6.5"
 
 # ghast-client
 log = "0.4.29"
+# The pack download's own HTTP/1.1 client (versions already in the lock through reqwest; ring,
+# never aws-lc-rs).
+url = "2.5.8"
+httparse = "1.10.1"
+rustls = { version = "0.23.46", default-features = false, features = ["ring", "std", "tls12", "logging"] }
+tokio-rustls = { version = "0.26.6", default-features = false, features = ["ring", "tls12", "logging"] }
+webpki-roots = "1.0.11"
 
 # Debug builds are lightly optimised: the test suites simulate many game ticks and run about ten
 # times faster at opt-level 1, while an incremental rebuild takes the same few seconds. Overflow

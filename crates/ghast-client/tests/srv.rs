@@ -169,6 +169,87 @@ async fn v26_4_login_keeps_own_properties_before_the_origin() {
     );
 }
 
+/// Reads one uncompressed frame's body (packet id first).
+#[cfg(feature = "v26_1")]
+async fn read_body(s: &mut TcpStream) -> io::Result<Vec<u8>> {
+    let len = read_varint(s).await?;
+    let mut body = vec![0u8; len as usize];
+    s.read_exact(&mut body).await?;
+    Ok(body)
+}
+
+#[cfg(feature = "v26_1")]
+async fn write_packet(s: &mut TcpStream, id: i32, payload: &[u8]) {
+    use tokio::io::AsyncWriteExt;
+    let mut body = Vec::new();
+    varint(id as u32, &mut body);
+    body.extend_from_slice(payload);
+    let mut frame = Vec::new();
+    varint(body.len() as u32, &mut frame);
+    frame.extend_from_slice(&body);
+    s.write_all(&frame).await.unwrap();
+}
+
+/// A followed transfer goes through the SRV record of its target like a login: the first
+/// server sends a 26.1 transfer to the typed name in the configuration state, and the second
+/// connection's handshake names the record's target with the transfer intent.
+#[cfg(feature = "v26_1")]
+#[tokio::test]
+async fn v26_1_followed_transfer_names_the_record() {
+    use ghast_client::{Account, Client, GameVersion, Idle};
+    use ghast_protocol::v26_1::{configuration, login};
+    // The transfer's target: `play.test:25565` → SRV → `game.test.:<second>`.
+    let (second, target) = first_frame().await;
+    let first = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let first_port = first.local_addr().unwrap().port();
+    let origin = tokio::spawn(async move {
+        let (mut s, _) = first.accept().await.unwrap();
+        let shake = read_body(&mut s).await.unwrap();
+        let start = read_body(&mut s).await.unwrap();
+        assert_eq!(i32::from(start[0]), login::serverbound::id::LOGIN_START);
+        // Offline login success: uuid, name, no properties.
+        let mut success = vec![0u8; 16];
+        varint(6, &mut success);
+        success.extend_from_slice(b"Tester");
+        varint(0, &mut success);
+        write_packet(&mut s, login::clientbound::id::SUCCESS, &success).await;
+        while read_body(&mut s).await.unwrap()[0] as i32
+            != login::serverbound::id::LOGIN_ACKNOWLEDGED
+        {}
+        let mut transfer = Vec::new();
+        varint(9, &mut transfer);
+        transfer.extend_from_slice(b"play.test");
+        varint(25565, &mut transfer);
+        write_packet(&mut s, configuration::clientbound::id::TRANSFER, &transfer).await;
+        // Hold the connection until the client leaves for the target.
+        let mut rest = Vec::new();
+        let _ = s.read_to_end(&mut rest).await;
+        shake
+    });
+    let local = Arc::new(Loopback::default());
+    let client = Client::new(
+        TargetAddr::new("origin.test", first_port).unwrap(),
+        GameVersion::V26_1,
+        Account::offline("Tester").unwrap(),
+    )
+    .connector(connector(second, local.clone()))
+    .follow_transfers(true)
+    .login_timeout(Duration::from_secs(5));
+    // The target closes after the handshake: the second session ends with an error.
+    let run = tokio::time::timeout(Duration::from_secs(20), client.run(&mut Idle)).await;
+    assert!(run.is_ok(), "the client hung");
+    // The first handshake: no record for the origin's own port, the typed address.
+    let mut first_shake = handshake(775, "origin.test", first_port, 2);
+    first_shake.remove(0);
+    assert_eq!(origin.await.unwrap(), first_shake);
+    assert_eq!(
+        target.await.unwrap(),
+        handshake(775, "game.test.", second, 3)
+    );
+    // Only the origin's name and the record's target were resolved, never `play.test`.
+    assert_eq!(*local.0.lock().unwrap(), ["origin.test", "game.test."]);
+}
+
 async fn status_handshake(protocol: i32) -> (u16, Vec<u8>) {
     let (port, server) = first_frame().await;
     let options = StatusOptions::default()
@@ -190,9 +271,11 @@ async fn status_ping_handshake_per_version() {
     assert_eq!(frame, handshake(47, "game.test.", port, 1));
     let (port, frame) = status_handshake(754).await;
     assert_eq!(frame, handshake(754, "game.test.", port, 1));
-    // 26.1 – 26.3: the typed address.
-    let (_, frame) = status_handshake(775).await;
-    assert_eq!(frame, handshake(775, "play.test", 25565, 1));
+    // 1.17 – 1.21.11 and 26.1 – 26.3: the typed address.
+    for protocol in [755, 774, 775] {
+        let (_, frame) = status_handshake(protocol).await;
+        assert_eq!(frame, handshake(protocol, "play.test", 25565, 1));
+    }
     // 26.4: like its login.
     let (port, frame) = status_handshake(778).await;
     assert_eq!(

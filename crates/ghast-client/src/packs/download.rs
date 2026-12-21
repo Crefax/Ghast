@@ -16,6 +16,11 @@ use crate::version::GameVersion;
 
 /// How packs are downloaded ([`crate::Client::download_resource_packs`]).
 ///
+/// The HTTP request is the version's real client's byte for byte (`HttpURLConnection` on the
+/// Java runtime the version shipped with: header order, case and values, the same on every
+/// redirect hop), over HTTP/1.1 only; the TLS handshake of an `https` pack (rustls) does not
+/// look like Java's.
+///
 /// ```
 /// use std::time::Duration;
 /// use ghast_client::packs::PackDownload;
@@ -59,9 +64,13 @@ impl PackDownload {
     /// carrier-grade NAT `100.64.0.0/10` address, anything in `0.0.0.0/8`, and the
     /// IPv4-mapped / IPv4-compatible IPv6 forms of these; wider than
     /// [`TargetAddr::is_local`]) fails the download without a connection, so a server
-    /// cannot make the bot send requests into its own network. A host name that only resolves
-    /// to a local address is not caught. Turn it on for a server that serves its packs from
-    /// the bot's own host or network (a lab).
+    /// cannot make the bot send requests into its own network. On a direct route a host name
+    /// is resolved first (with the connector's [`Resolve`](ghast_auth::connect::Resolve)) and
+    /// refused when any of its addresses is local; the connection then goes to the checked
+    /// addresses, so a name that answers a public address to one lookup and a local one to the
+    /// next cannot slip through. Through the proxy the name is never resolved here (the proxy
+    /// resolves it), so only its text is checked. Turn it on for a server that serves its
+    /// packs from the bot's own host or network (a lab).
     #[must_use]
     pub const fn allow_local(mut self, allow: bool) -> Self {
         self.allow_local = allow;
@@ -133,47 +142,122 @@ const fn pack_format(v: GameVersion) -> Option<&'static str> {
     }
 }
 
-/// The headers the vanilla client sets on a pack request, plus what its HTTP stack adds
-/// (`HttpURLConnection`: `Accept`, `Connection`, and on 1.8 – 1.12 its own `User-Agent`).
-/// 1.8.9 / 1.12: `MinecraftClient.getSessionInfoMap` / `ResourcePackLoader` (name, UUID,
-/// version); 1.16: `ClientBuiltinResourcePackProvider.getDownloadHeaders`; 26.x:
-/// `DownloadedPackSource.createDownloadHeaders` (both: plus version id, pack format and
-/// `Minecraft Java/<version>`). The UUID is written without dashes, like the session's.
-pub(crate) fn headers(v: GameVersion, name: &str, uuid: uuid::Uuid) -> Vec<(&'static str, String)> {
-    let mut h = vec![
-        ("X-Minecraft-Username", name.to_owned()),
-        ("X-Minecraft-UUID", uuid.simple().to_string()),
-        ("X-Minecraft-Version", v.name().to_owned()),
-    ];
-    if let Some(format) = pack_format(v) {
-        h.push(("X-Minecraft-Version-ID", v.name().to_owned()));
-        h.push(("X-Minecraft-Pack-Format", format.to_owned()));
-        h.push(("User-Agent", format!("Minecraft Java/{}", v.name())));
-    } else {
-        // Java 8's `HttpURLConnection` default (the launcher's legacy runtime, 8u51).
-        h.push(("User-Agent", "Java/1.8.0_51".to_owned()));
-    }
-    // 1.8 – 1.16 run on Java 8, whose default Accept differs from later runtimes'.
-    let java8 = matches!(
-        v,
+/// The Java runtime the version's client ran on (the launcher's `javaVersion`): `jre-legacy`
+/// (Java 8) for 1.8 – 1.16, Java 25 for 26.x.
+const fn runtime(v: GameVersion) -> http::Runtime {
+    match v {
         GameVersion::V1_8_9
-            | GameVersion::V1_12_1
-            | GameVersion::V1_12_2
-            | GameVersion::V1_16_2
-            | GameVersion::V1_16_3
-            | GameVersion::V1_16_5
-    );
-    h.push((
-        "Accept",
-        if java8 {
-            "text/html, image/gif, image/jpeg, *; q=.2, */*; q=.2"
-        } else {
-            "*/*"
+        | GameVersion::V1_12_1
+        | GameVersion::V1_12_2
+        | GameVersion::V1_16_2
+        | GameVersion::V1_16_3
+        | GameVersion::V1_16_5 => http::JAVA_8,
+        _ => http::JAVA_25,
+    }
+}
+
+/// The request properties the vanilla client sets on a pack request, in the order
+/// `HttpURLConnection` writes them (the order the game's header map iterates in); the HTTP
+/// stack adds the rest of the head ([`http::request_head`]). 1.8.9 / 1.12:
+/// `MinecraftClient.getSessionInfoMap` / `ResourcePackLoader` (name, UUID, version) in a Java 8
+/// `HashMap`; 1.16: `ClientBuiltinResourcePackProvider.getDownloadHeaders` (plus version id,
+/// pack format and `Minecraft Java/<version>`) in a `HashMap`; 26.x:
+/// `DownloadedPackSource.createDownloadHeaders` (the same six) in a `Map.of`, whose order Java
+/// draws once per JVM start: drawn here once per process. The UUID is written without dashes,
+/// like the session's.
+pub(crate) fn headers(v: GameVersion, name: &str, uuid: uuid::Uuid) -> Vec<(&'static str, String)> {
+    headers_drawn(v, name, uuid, process_salt())
+}
+
+/// [`headers`] with the 26.x map's order drawn from `salt`.
+fn headers_drawn(
+    v: GameVersion,
+    name: &str,
+    uuid: uuid::Uuid,
+    salt: u32,
+) -> Vec<(&'static str, String)> {
+    let value = |key: &str| match key {
+        "X-Minecraft-Username" => name.to_owned(),
+        "X-Minecraft-UUID" => uuid.simple().to_string(),
+        "X-Minecraft-Pack-Format" => pack_format(v).unwrap_or_default().to_owned(),
+        "User-Agent" => format!("Minecraft Java/{}", v.name()),
+        // The version name and id are the same string on every supported version.
+        _ => v.name().to_owned(),
+    };
+    let keys: Vec<&'static str> = match v {
+        // A `HashMap` (16 buckets) iterates these in a fixed order (captured on Java 8).
+        GameVersion::V1_8_9 | GameVersion::V1_12_1 | GameVersion::V1_12_2 => vec![
+            "X-Minecraft-Version",
+            "X-Minecraft-Username",
+            "X-Minecraft-UUID",
+        ],
+        GameVersion::V1_16_2 | GameVersion::V1_16_3 | GameVersion::V1_16_5 => vec![
+            "X-Minecraft-Version",
+            "X-Minecraft-Version-ID",
+            "X-Minecraft-Username",
+            "X-Minecraft-Pack-Format",
+            "User-Agent",
+            "X-Minecraft-UUID",
+        ],
+        _ => map_of_order(&MAP_OF_KEYS, salt),
+    };
+    keys.into_iter().map(|k| (k, value(k))).collect()
+}
+
+/// The 26.x header keys in the order `createDownloadHeaders` passes them to `Map.of`.
+const MAP_OF_KEYS: [&str; 6] = [
+    "X-Minecraft-Username",
+    "X-Minecraft-UUID",
+    "X-Minecraft-Version",
+    "X-Minecraft-Version-ID",
+    "X-Minecraft-Pack-Format",
+    "User-Agent",
+];
+
+/// Java's `String.hashCode` of an ASCII string.
+fn java_hash(s: &str) -> i32 {
+    s.bytes()
+        .fold(0i32, |h, b| h.wrapping_mul(31).wrapping_add(i32::from(b)))
+}
+
+/// The iteration order of a Java 25 `Map.of(k1, v1, ...)` (`ImmutableCollections.MapN`):
+/// the keys sit in a table of `4 * n` entries (`2 * n` key slots), each in the first free
+/// slot from `hashCode mod slots` on; iteration walks the slots in a circle from a start
+/// slot and in a direction that both come from the JVM's salt (`SALT32L`, 32 random bits per
+/// JVM start: start = `salt * slots >> 32`, upwards when the salt is even).
+fn map_of_order(keys: &[&'static str], salt: u32) -> Vec<&'static str> {
+    let slots = 2 * keys.len();
+    let mut table: Vec<Option<&'static str>> = vec![None; slots];
+    for &k in keys {
+        let mut i = usize::try_from(java_hash(k).rem_euclid(slots as i32)).unwrap_or(0);
+        while table[i].is_some() {
+            i = (i + 1) % slots;
         }
-        .to_owned(),
-    ));
-    h.push(("Connection", "keep-alive".to_owned()));
-    h
+        table[i] = Some(k);
+    }
+    let start = usize::try_from((u64::from(salt) * slots as u64) >> 32).unwrap_or(0);
+    let upwards = salt & 1 == 0;
+    (1..=slots)
+        .map(|step| {
+            if upwards {
+                (start + step) % slots
+            } else {
+                (start + slots - step) % slots
+            }
+        })
+        .filter_map(|i| table[i])
+        .collect()
+}
+
+/// 32 random bits drawn once per process (vanilla: once per JVM start).
+fn process_salt() -> u32 {
+    use std::hash::BuildHasher;
+    static SALT: std::sync::OnceLock<u32> = std::sync::OnceLock::new();
+    *SALT.get_or_init(|| {
+        let h = std::collections::hash_map::RandomState::new().hash_one(std::process::id());
+        // The high half of a SipHash output is as random as the low one.
+        (h >> 32) as u32
+    })
 }
 
 /// One pack of a batch.
@@ -207,8 +291,6 @@ pub(crate) struct DownloadCtx {
     pub(crate) connector: Connector,
     pub(crate) version: GameVersion,
     pub(crate) headers: Vec<(&'static str, String)>,
-    /// The session's HTTP clients, built on first use: `[direct, through the proxy]`.
-    pub(crate) clients: std::sync::Mutex<[Option<reqwest::Client>; 2]>,
 }
 
 impl DownloadCtx {
@@ -223,23 +305,7 @@ impl DownloadCtx {
             connector,
             version,
             headers,
-            clients: std::sync::Mutex::new([None, None]),
         }
-    }
-
-    /// The HTTP client of a route (one per route per session).
-    fn client(&self, via_proxy: bool) -> Result<reqwest::Client, String> {
-        let mut clients = self
-            .clients
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner);
-        let slot = &mut clients[usize::from(via_proxy)];
-        if let Some(c) = slot {
-            return Ok(c.clone());
-        }
-        let c = http_client(self, via_proxy)?;
-        *slot = Some(c.clone());
-        Ok(c)
     }
 }
 
@@ -322,17 +388,21 @@ fn refused(config: &PackDownload, t: &TargetAddr) -> bool {
 /// [`TargetAddr::is_local`] (which the proxy policy uses and stays as it is). Adds every
 /// address that reaches this machine or its networks: `0.0.0.0/8` (Linux connects
 /// `0.0.0.0` to the loopback), carrier-grade NAT `100.64.0.0/10` (used for a user's own
-/// machines by overlay VPNs), IPv6 site-local `fec0::/10`, and the IPv4-mapped and
-/// IPv4-compatible IPv6 forms of every refused IPv4 address.
+/// machines by overlay VPNs), the IETF protocol assignments `192.0.0.0/24`, the benchmarking
+/// net `198.18.0.0/15`, IPv6 site-local `fec0::/10`, the local-use NAT64 prefix
+/// `64:ff9b:1::/48` (which may translate to private IPv4; the well-known `64:ff9b::/96` may
+/// not), and the IPv4-mapped and IPv4-compatible IPv6 forms of every refused IPv4 address.
 fn local_for_download(ip: std::net::IpAddr) -> bool {
     use std::net::{IpAddr, Ipv4Addr};
     fn v4(a: Ipv4Addr) -> bool {
-        let [o0, o1, ..] = a.octets();
+        let [o0, o1, o2, _] = a.octets();
         o0 == 0
             || a.is_loopback()
             || a.is_private()
             || a.is_link_local()
             || (o0 == 100 && o1 & 0xC0 == 64)
+            || (o0 == 192 && o1 == 0 && o2 == 0)
+            || (o0 == 198 && o1 & 0xFE == 18)
     }
     match ip {
         IpAddr::V4(a) => v4(a),
@@ -346,12 +416,13 @@ fn local_for_download(ip: std::net::IpAddr) -> bool {
                 || a.is_unique_local()
                 || a.is_unicast_link_local()
                 || a.segments()[0] & 0xFFC0 == 0xFEC0
+                || a.segments()[..3] == [0x64, 0xFF9B, 1]
         }
     }
 }
 
 /// Where a URL's connection goes.
-fn target_of(url: &reqwest::Url) -> Option<TargetAddr> {
+fn target_of(url: &url::Url) -> Option<TargetAddr> {
     let port = url.port_or_known_default()?;
     let host = url.host_str()?;
     let host = host
@@ -361,64 +432,81 @@ fn target_of(url: &reqwest::Url) -> Option<TargetAddr> {
     TargetAddr::new(host, port).ok()
 }
 
-/// The HTTP client for one route: through the SOCKS5 proxy with remote DNS (`socks5h`), or
-/// direct; never the environment's proxies.
-fn http_client(ctx: &DownloadCtx, via_proxy: bool) -> Result<reqwest::Client, String> {
-    let mut headers = reqwest::header::HeaderMap::new();
-    for (k, v) in &ctx.headers {
-        let v = reqwest::header::HeaderValue::from_str(v).map_err(|e| e.to_string())?;
-        headers.insert(*k, v);
+/// Opens the connection for `url`: through the connector's SOCKS5 proxy with the host name
+/// (the proxy resolves it), or directly ([`direct`]); TLS on top for `https`.
+async fn open(
+    ctx: &DownloadCtx,
+    url: &url::Url,
+    target: &TargetAddr,
+    via_proxy: bool,
+) -> Result<Box<dyn http::Io>, String> {
+    let limit = ctx.config.connect_timeout;
+    let tcp = if via_proxy {
+        tokio::time::timeout(limit, ctx.connector.connect(target))
+            .await
+            .map_err(|_| format!("connecting to {target} timed out"))?
+            .map_err(|e| e.to_string())?
+    } else {
+        direct(ctx, target).await?
+    };
+    if url.scheme() != "https" {
+        return Ok(Box::new(tcp));
     }
-    let connector = ctx.connector.clone();
-    let config = ctx.config.clone();
-    // `HttpURLConnection` follows up to 20 redirects and never across protocols; a redirect
-    // to a host the proxy policy routes differently is refused, so the route never changes;
-    // a redirect to a local host is refused like the first URL.
-    let redirects = reqwest::redirect::Policy::custom(move |attempt| {
-        // `previous` holds the URLs requested so far, the first one included.
-        if attempt.previous().len() >= 20 {
-            return attempt.error("too many redirects");
-        }
-        let scheme = attempt.previous().first().map(reqwest::Url::scheme);
-        if scheme.is_some_and(|s| s != attempt.url().scheme()) {
-            return attempt.error("redirect to another protocol");
-        }
-        let target = target_of(attempt.url());
-        if target.as_ref().is_some_and(|t| refused(&config, t)) {
-            return attempt.error("redirect to a local host");
-        }
-        match target.and_then(|t| connector.plan(&t)) {
-            Some(p) if p == via_proxy => attempt.follow(),
-            _ => attempt.error("redirect to a host on another route"),
-        }
-    });
-    let mut b = reqwest::Client::builder()
-        .no_proxy()
-        .default_headers(headers)
-        .http1_title_case_headers()
-        .redirect(redirects)
-        .connect_timeout(ctx.config.connect_timeout);
-    if via_proxy {
-        let Some(proxy) = ctx.connector.proxy() else {
-            return Err("no proxy".to_owned());
-        };
-        let mut url = reqwest::Url::parse(&format!("socks5h://{}", proxy.addr()))
-            .map_err(|e| format!("proxy address: {e}"))?;
-        if let Some(auth) = proxy.auth() {
-            // Percent-encoded here, decoded by reqwest.
-            url.set_username(auth.username())
-                .and_then(|()| url.set_password(Some(auth.password().expose())))
-                .map_err(|()| "proxy credentials".to_owned())?;
-        }
-        b = b.proxy(reqwest::Proxy::all(url).map_err(|e| format!("proxy: {e}"))?);
-    }
-    b.build().map_err(|e| e.to_string())
+    let host = match target {
+        TargetAddr::Domain(host, _) => host.clone(),
+        TargetAddr::Ip(addr) => addr.ip().to_string(),
+    };
+    let name = rustls::pki_types::ServerName::try_from(host)
+        .map_err(|e| format!("TLS server name: {e}"))?;
+    let tls = tokio::time::timeout(limit, http::tls().connect(name, tcp))
+        .await
+        .map_err(|_| "the TLS handshake timed out".to_owned())?
+        .map_err(|e| format!("TLS: {e}"))?;
+    Ok(Box::new(tls))
 }
 
-/// One pack: request, size cap, SHA-1, optional save.
+/// A direct connection: a host name is resolved with the connector's resolver, the download
+/// is refused when any of its addresses is local (unless `allow_local`), and the connection
+/// goes to the checked addresses, in order, so a second lookup can never swap in another one.
+async fn direct(ctx: &DownloadCtx, target: &TargetAddr) -> Result<tokio::net::TcpStream, String> {
+    let limit = ctx.config.connect_timeout;
+    let addrs = match target {
+        TargetAddr::Ip(addr) => vec![*addr],
+        TargetAddr::Domain(host, port) => {
+            let lookup = ctx.connector.resolver().resolve(host, *port);
+            let addrs = tokio::time::timeout(limit, lookup)
+                .await
+                .map_err(|_| format!("resolving {host} timed out"))?
+                .map_err(|e| format!("could not resolve {host}: {e}"))?;
+            if !ctx.config.allow_local
+                && let Some(local) = addrs.iter().find(|a| local_for_download(a.ip()))
+            {
+                return Err(format!(
+                    "{host} resolves to {}, a local host (PackDownload::allow_local is off)",
+                    local.ip()
+                ));
+            }
+            addrs
+        }
+    };
+    let mut last = format!("{target} resolved to no addresses");
+    for addr in addrs {
+        match tokio::time::timeout(limit, tokio::net::TcpStream::connect(addr)).await {
+            Ok(Ok(stream)) => return Ok(stream),
+            Ok(Err(e)) => last = format!("could not connect to {addr}: {e}"),
+            Err(_) => last = format!("connecting to {addr} timed out"),
+        }
+    }
+    Err(last)
+}
+
+/// One pack: request (following redirects), size cap, SHA-1, optional save.
 async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, String> {
-    let url = reqwest::Url::parse(&job.url).map_err(|e| format!("bad URL: {e}"))?;
-    let target = target_of(&url).ok_or("URL without a host")?;
+    let mut url = url::Url::parse(&job.url).map_err(|e| format!("bad URL: {e}"))?;
+    if !matches!(url.scheme(), "http" | "https") {
+        return Err(format!("unsupported protocol {}", url.scheme()));
+    }
+    let mut target = target_of(&url).ok_or("URL without a host")?;
     if refused(&ctx.config, &target) {
         return Err(format!(
             "{target} is a local host (PackDownload::allow_local is off)"
@@ -428,16 +516,53 @@ async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, String> {
         .connector
         .plan(&target)
         .ok_or("the proxy policy needs a proxy for this host and none is set")?;
-    let client = ctx.client(via_proxy)?;
-    let mut resp = client.get(url).send().await.map_err(|e| e.to_string())?;
-    if !resp.status().is_success() {
-        return Err(format!("HTTP {}", resp.status()));
+    let runtime = runtime(ctx.version);
+    // `HttpURLConnection` sends the first request and up to 19 redirected ones, never across
+    // protocols; a redirect to a local host is refused like the first URL, one to a host the
+    // proxy policy routes differently too, so the route never changes. Every request opens its
+    // own connection (and its own lookup and local check on a direct route).
+    let mut requests = 0;
+    let mut resp = loop {
+        requests += 1;
+        let head = http::request_head(&url, &ctx.headers, runtime)?;
+        let mut io = open(ctx, &url, &target, via_proxy).await?;
+        io.write_all(&head).await.map_err(|e| e.to_string())?;
+        io.flush().await.map_err(|e| e.to_string())?;
+        let resp = http::read_response(io).await?;
+        let Some(location) = resp
+            .location
+            .as_deref()
+            .filter(|_| http::is_redirect(resp.status))
+        else {
+            break resp;
+        };
+        if requests >= 20 {
+            return Err("too many redirects".to_owned());
+        }
+        let next = url
+            .join(location)
+            .map_err(|e| format!("bad redirect: {e}"))?;
+        if next.scheme() != url.scheme() {
+            return Err("redirect to another protocol".to_owned());
+        }
+        let next_target = target_of(&next).ok_or("redirect without a host")?;
+        if refused(&ctx.config, &next_target) {
+            return Err("redirect to a local host".to_owned());
+        }
+        if ctx.connector.plan(&next_target) != Some(via_proxy) {
+            return Err("redirect to a host on another route".to_owned());
+        }
+        url = next;
+        target = next_target;
+    };
+    if !(200..300).contains(&resp.status) {
+        return Err(format!("HTTP {}", resp.status));
     }
     let max = ctx
         .config
         .max_size
         .unwrap_or_else(|| vanilla_max_size(ctx.version));
-    if let Some(len) = resp.content_length()
+    if let Some(len) = resp.length
         && len > max
     {
         return Err(format!("size {len} over the limit {max}"));
@@ -462,14 +587,14 @@ async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, String> {
     };
     let mut hasher = Sha1::new();
     let mut size = 0u64;
-    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+    while let Some(chunk) = resp.body.chunk().await? {
         size += chunk.len() as u64;
         if size > max {
             return Err(format!("body over the limit {max}"));
         }
-        hasher.update(&chunk);
+        hasher.update(chunk);
         if let Some((f, _)) = &mut file {
-            f.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            f.write_all(chunk).await.map_err(|e| e.to_string())?;
         }
     }
     let sha1: [u8; 20] = hasher.finalize().into();
@@ -519,6 +644,8 @@ impl Drop for TempFile {
         }
     }
 }
+
+mod http;
 
 #[cfg(test)]
 mod tests;

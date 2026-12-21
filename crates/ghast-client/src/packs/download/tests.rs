@@ -116,6 +116,11 @@ async fn serve(reply: Reply) -> Server {
 
 /// A SOCKS5 proxy without auth that sends every CONNECT to `127.0.0.1:to`.
 async fn socks(to: u16) -> TargetAddr {
+    socks_logging(to, Arc::default()).await
+}
+
+/// [`socks`], recording the host name of every CONNECT that names one.
+async fn socks_logging(to: u16, seen: Arc<Mutex<Vec<String>>>) -> TargetAddr {
     let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let addr = TargetAddr::from(l.local_addr().unwrap());
     tokio::spawn(async move {
@@ -123,6 +128,7 @@ async fn socks(to: u16) -> TargetAddr {
             let Ok((mut s, _)) = l.accept().await else {
                 return;
             };
+            let seen = seen.clone();
             tokio::spawn(async move {
                 let mut g = [0u8; 2];
                 s.read_exact(&mut g).await.unwrap();
@@ -138,6 +144,10 @@ async fn socks(to: u16) -> TargetAddr {
                 };
                 let mut d = vec![0u8; skip + 2];
                 s.read_exact(&mut d).await.unwrap();
+                if h[3] == 3 {
+                    let name = String::from_utf8_lossy(&d[..skip]).into_owned();
+                    seen.lock().unwrap().push(name);
+                }
                 s.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
                 let mut up = TcpStream::connect(("127.0.0.1", to)).await.unwrap();
                 let _ = tokio::io::copy_bidirectional(&mut s, &mut up).await;
@@ -148,13 +158,40 @@ async fn socks(to: u16) -> TargetAddr {
 }
 
 fn ctx_with(config: PackDownload, connector: Connector) -> Arc<DownloadCtx> {
-    let v = GameVersion::V26_1;
+    ctx_for(GameVersion::V26_1, config, connector)
+}
+
+fn ctx_for(v: GameVersion, config: PackDownload, connector: Connector) -> Arc<DownloadCtx> {
     Arc::new(DownloadCtx::new(
         config,
         connector,
         v,
         headers(v, "Packs", uuid::Uuid::nil()),
     ))
+}
+
+/// A resolver with a fixed table that records every name it is asked for.
+#[derive(Default)]
+struct FakeResolver {
+    table: Vec<(&'static str, Vec<std::net::IpAddr>)>,
+    asked: Mutex<Vec<String>>,
+}
+
+impl ghast_auth::connect::Resolve for FakeResolver {
+    fn resolve<'a>(&'a self, host: &'a str, port: u16) -> ghast_auth::connect::ResolveFuture<'a> {
+        self.asked.lock().unwrap().push(host.to_owned());
+        let found = self
+            .table
+            .iter()
+            .find(|(name, _)| *name == host)
+            .map(|(_, ips)| {
+                ips.iter()
+                    .map(|ip| std::net::SocketAddr::new(*ip, port))
+                    .collect()
+            })
+            .ok_or_else(|| std::io::Error::other("no such host"));
+        Box::pin(async move { found })
+    }
 }
 
 fn ctx(config: PackDownload) -> Arc<DownloadCtx> {
@@ -224,6 +261,36 @@ async fn the_size_cap_holds_for_announced_and_streamed_sizes() {
             .await
             .unwrap();
         assert_eq!(f.size, 1000);
+    }
+}
+
+#[test]
+fn local_address_ranges() {
+    let local = |s: &str| local_for_download(s.parse().unwrap());
+    for ip in [
+        // IETF protocol assignments 192.0.0.0/24 and the benchmarking net 198.18.0.0/15.
+        "192.0.0.1",
+        "192.0.0.255",
+        "198.18.0.1",
+        "198.19.255.254",
+        "::ffff:198.18.0.1",
+        // Local-use NAT64 64:ff9b:1::/48 (may translate to private IPv4).
+        "64:ff9b:1::a00:1",
+        "64:ff9b:1:ffff::1",
+    ] {
+        assert!(local(ip), "{ip}");
+    }
+    for ip in [
+        "192.0.1.1",
+        "191.255.255.255",
+        "198.17.255.255",
+        "198.20.0.0",
+        // The well-known NAT64 prefix only translates to global addresses.
+        "64:ff9b::a00:1",
+        "64:ff9b:2::1",
+        "8.8.8.8",
+    ] {
+        assert!(!local(ip), "{ip}");
     }
 }
 
@@ -460,35 +527,277 @@ async fn a_cancelled_pack_stops_its_download() {
     assert!(b.is_spent());
 }
 
+/// The 26.x order drawn from the JVM salt: two salts give the two captured runs, and every
+/// salt gives a rotation of the map's slot order (12 orders in all).
 #[test]
-fn the_http_client_is_built_once_per_route() {
-    let c = ctx(local());
-    c.client(false).unwrap();
-    c.client(false).unwrap();
-    assert!(c.clients.lock().unwrap()[0].is_some());
-    assert!(c.clients.lock().unwrap()[1].is_none());
-    // Through the proxy with none set: an error, nothing kept.
-    assert!(c.client(true).is_err());
-    assert!(c.clients.lock().unwrap()[1].is_none());
+fn the_26_x_header_order_follows_the_salt() {
+    let names = |salt| -> Vec<&'static str> {
+        headers_drawn(GameVersion::V26_4, "Packs", uuid::Uuid::nil(), salt)
+            .into_iter()
+            .map(|h| h.0)
+            .collect()
+    };
+    let captured = |capture: &str| -> Vec<String> {
+        capture
+            .split("\r\n")
+            .skip(1)
+            .take(6)
+            .map(|l| l.split(':').next().unwrap().to_owned())
+            .collect()
+    };
+    // Odd salt, start slot 11: downwards; even salt 0, start slot 0: upwards.
+    assert_eq!(names(0xFFFF_FFFF), captured(CAPTURE_26_4[0]));
+    assert_eq!(names(0), captured(CAPTURE_26_4[1]));
+    let mut seen = std::collections::HashSet::new();
+    for i in 0..4096u32 {
+        seen.insert(names(i.wrapping_mul(0x9E37_79B9)));
+    }
+    assert_eq!(seen.len(), 12, "{seen:?}");
+    // The values do not depend on the order.
+    let h = headers_drawn(GameVersion::V26_1, "Packs", uuid::Uuid::nil(), 7);
+    assert!(h.contains(&("X-Minecraft-Pack-Format", "84.0".to_owned())));
+    assert!(h.contains(&("User-Agent", "Minecraft Java/26.1".to_owned())));
 }
 
-#[test]
-fn accept_header_per_version() {
-    let accept = |v| {
-        headers(v, "a", uuid::Uuid::nil())
-            .into_iter()
-            .find(|h| h.0 == "Accept")
-            .unwrap()
-            .1
-    };
-    for v in [
-        GameVersion::V1_8_9,
-        GameVersion::V1_12_2,
-        GameVersion::V1_16_5,
+/// The request heads `HttpURLConnection` sent for a pack download with one redirect hop
+/// (`{hop}` / `{end}` = the two servers' ports), captured from the real JDK calls the client
+/// makes (`url.openConnection(proxy)`, the header map's entries set in iteration order,
+/// `getInputStream`). 1.8.9 / 1.12.2: a `HashMap` of three headers on Java 8 (captured on
+/// 8u492; the game's runtime is 8u51, hence its `User-Agent`).
+const CAPTURE_1_8_9: [&str; 2] = [
+    "GET /pack.zip HTTP/1.1\r\n\
+     X-Minecraft-Version: 1.8.9\r\n\
+     X-Minecraft-Username: Packs\r\n\
+     X-Minecraft-UUID: 00000000000000000000000000000000\r\n\
+     User-Agent: Java/1.8.0_492\r\n\
+     Host: 127.0.0.1:{hop}\r\n\
+     Accept: text/html, image/gif, image/jpeg, *; q=.2, */*; q=.2\r\n\
+     Connection: keep-alive\r\n\r\n",
+    "GET /end.zip?x=1 HTTP/1.1\r\n\
+     X-Minecraft-Version: 1.8.9\r\n\
+     X-Minecraft-Username: Packs\r\n\
+     X-Minecraft-UUID: 00000000000000000000000000000000\r\n\
+     User-Agent: Java/1.8.0_492\r\n\
+     Host: 127.0.0.1:{end}\r\n\
+     Accept: text/html, image/gif, image/jpeg, *; q=.2, */*; q=.2\r\n\
+     Connection: keep-alive\r\n\r\n",
+];
+
+/// 1.16.5: a `HashMap` of six headers on Java 8.
+const CAPTURE_1_16_5: [&str; 2] = [
+    "GET /pack.zip HTTP/1.1\r\n\
+     X-Minecraft-Version: 1.16.5\r\n\
+     X-Minecraft-Version-ID: 1.16.5\r\n\
+     X-Minecraft-Username: Packs\r\n\
+     X-Minecraft-Pack-Format: 6\r\n\
+     User-Agent: Minecraft Java/1.16.5\r\n\
+     X-Minecraft-UUID: 00000000000000000000000000000000\r\n\
+     Host: 127.0.0.1:{hop}\r\n\
+     Accept: text/html, image/gif, image/jpeg, *; q=.2, */*; q=.2\r\n\
+     Connection: keep-alive\r\n\r\n",
+    "GET /end.zip?x=1 HTTP/1.1\r\n\
+     X-Minecraft-Version: 1.16.5\r\n\
+     X-Minecraft-Version-ID: 1.16.5\r\n\
+     X-Minecraft-Username: Packs\r\n\
+     X-Minecraft-Pack-Format: 6\r\n\
+     User-Agent: Minecraft Java/1.16.5\r\n\
+     X-Minecraft-UUID: 00000000000000000000000000000000\r\n\
+     Host: 127.0.0.1:{end}\r\n\
+     Accept: text/html, image/gif, image/jpeg, *; q=.2, */*; q=.2\r\n\
+     Connection: keep-alive\r\n\r\n",
+];
+
+/// 26.4 on Java 25: `Map.of` of six headers, whose iteration order is drawn once per JVM start.
+/// Two captured runs (of six); every run was one of these rotations, forwards or backwards, of
+/// the map's slot order.
+const CAPTURE_26_4: [&str; 2] = [
+    "GET /pack.zip HTTP/1.1\r\n\
+     X-Minecraft-Pack-Format: 104.0\r\n\
+     X-Minecraft-Version-ID: 26.4\r\n\
+     X-Minecraft-UUID: 00000000000000000000000000000000\r\n\
+     X-Minecraft-Username: Packs\r\n\
+     User-Agent: Minecraft Java/26.4\r\n\
+     X-Minecraft-Version: 26.4\r\n\
+     Host: 127.0.0.1:{hop}\r\n\
+     Accept: */*\r\n\
+     Connection: keep-alive\r\n\r\n",
+    "GET /pack.zip HTTP/1.1\r\n\
+     X-Minecraft-Username: Packs\r\n\
+     X-Minecraft-UUID: 00000000000000000000000000000000\r\n\
+     X-Minecraft-Version-ID: 26.4\r\n\
+     X-Minecraft-Pack-Format: 104.0\r\n\
+     X-Minecraft-Version: 26.4\r\n\
+     User-Agent: Minecraft Java/26.4\r\n\
+     Host: 127.0.0.1:{hop}\r\n\
+     Accept: */*\r\n\
+     Connection: keep-alive\r\n\r\n",
+];
+
+/// The 26.x map's slot order (the cycle every run's order is a rotation of).
+const SLOTS_26: [&str; 6] = [
+    "User-Agent",
+    "X-Minecraft-Username",
+    "X-Minecraft-UUID",
+    "X-Minecraft-Version-ID",
+    "X-Minecraft-Pack-Format",
+    "X-Minecraft-Version",
+];
+
+/// Downloads through one redirect hop with `v`'s headers; returns both request heads and the
+/// two ports.
+async fn heads_through_a_hop(v: GameVersion) -> ([String; 2], u16, u16) {
+    let end = serve(Reply::Body {
+        body: b"pack".to_vec(),
+        len: true,
+    })
+    .await;
+    let hop = serve(Reply::Redirect(format!(
+        "http://127.0.0.1:{}/end.zip?x=1",
+        end.port
+    )))
+    .await;
+    let c = ctx_for(v, local(), Connector::new());
+    one(&c, format!("http://127.0.0.1:{}/pack.zip", hop.port))
+        .await
+        .unwrap();
+    let first = hop.heads.lock().unwrap().clone();
+    let second = end.heads.lock().unwrap().clone();
+    assert_eq!((first.len(), second.len()), (1, 1));
+    ([first[0].clone(), second[0].clone()], hop.port, end.port)
+}
+
+fn expected(capture: &str, hop: u16, end: u16) -> String {
+    capture
+        .replace("{hop}", &hop.to_string())
+        .replace("{end}", &end.to_string())
+        .replace("Java/1.8.0_492", "Java/1.8.0_51")
+}
+
+#[tokio::test]
+async fn the_request_head_is_the_real_clients_on_java_8() {
+    for (v, capture) in [
+        (GameVersion::V1_8_9, CAPTURE_1_8_9),
+        (GameVersion::V1_16_5, CAPTURE_1_16_5),
     ] {
-        assert!(accept(v).starts_with("text/html"), "{v:?}");
+        let (heads, hop, end) = heads_through_a_hop(v).await;
+        for (got, want) in heads.iter().zip(capture) {
+            assert_eq!(got, &expected(want, hop, end), "{v:?}");
+        }
     }
-    for v in [GameVersion::V26_1, GameVersion::V26_4] {
-        assert_eq!(accept(v), "*/*", "{v:?}");
+    // 1.12.2 sends 1.8.9's head with its own version.
+    let (heads, hop, end) = heads_through_a_hop(GameVersion::V1_12_2).await;
+    assert_eq!(
+        heads[0],
+        expected(CAPTURE_1_8_9[0], hop, end).replace("1.8.9", "1.12.2")
+    );
+}
+
+/// 26.4: everything but the order of the six game headers is fixed; that order is one of the
+/// map's rotations and the same on both hops.
+#[tokio::test]
+async fn the_request_head_is_the_real_clients_on_26_4() {
+    let (heads, hop, end) = heads_through_a_hop(GameVersion::V26_4).await;
+    let lines: Vec<Vec<&str>> = heads.iter().map(|h| h.split("\r\n").collect()).collect();
+    assert_eq!(lines[0][1..7], lines[1][1..7], "same order on both hops");
+    let names: Vec<&str> = lines[0][1..7]
+        .iter()
+        .map(|l| l.split(':').next().unwrap())
+        .collect();
+    let rotations: Vec<Vec<&str>> = (0..6)
+        .flat_map(|i| {
+            let fwd: Vec<&str> = (0..6).map(|k| SLOTS_26[(i + k) % 6]).collect();
+            let back: Vec<&str> = (0..6).map(|k| SLOTS_26[(i + 6 - k) % 6]).collect();
+            [fwd, back]
+        })
+        .collect();
+    assert!(rotations.contains(&names), "{names:?}");
+    // The rest, byte for byte: the capture with its header lines in this run's order.
+    for (got, (port, path)) in heads
+        .iter()
+        .zip([(hop, "/pack.zip"), (end, "/end.zip?x=1")])
+    {
+        let capture = CAPTURE_26_4[0].replace("/pack.zip", path);
+        let mut want: Vec<String> = capture.split("\r\n").map(str::to_owned).collect();
+        let by_name = |n: &str| {
+            capture
+                .split("\r\n")
+                .find(|l| l.starts_with(&format!("{n}:")))
+                .unwrap()
+                .to_owned()
+        };
+        for (i, n) in names.iter().enumerate() {
+            want[1 + i] = by_name(n);
+        }
+        let want = want.join("\r\n").replace("{hop}", &port.to_string());
+        assert_eq!(got, &want);
     }
+}
+
+/// DNS rebinding: a public-looking name that resolves to a local address is refused on a
+/// direct route (any local address among the answers), before a connection; with
+/// `allow_local` the download connects to the address the check saw.
+#[tokio::test]
+async fn a_name_resolving_to_a_local_address_is_refused() {
+    let s = serve(Reply::Body {
+        body: b"pack".to_vec(),
+        len: true,
+    })
+    .await;
+    let public: std::net::IpAddr = "203.0.113.7".parse().unwrap();
+    let loopback: std::net::IpAddr = "127.0.0.1".parse().unwrap();
+    let resolver = Arc::new(FakeResolver {
+        table: vec![
+            ("packs.test", vec![loopback]),
+            ("mixed.test", vec![public, loopback]),
+        ],
+        ..FakeResolver::default()
+    });
+    let connector = Connector::new().with_resolver(resolver.clone());
+    let strict = ctx_with(PackDownload::new(), connector.clone());
+    for host in ["packs.test", "mixed.test"] {
+        let e = one(&strict, format!("http://{host}:{}/p", s.port))
+            .await
+            .unwrap_err();
+        assert!(e.contains("local host"), "{host}: {e}");
+    }
+    assert!(s.heads.lock().unwrap().is_empty());
+    assert_eq!(
+        *resolver.asked.lock().unwrap(),
+        ["packs.test", "mixed.test"]
+    );
+    let f = one(
+        &ctx_with(local(), connector),
+        format!("http://packs.test:{}/p", s.port),
+    )
+    .await
+    .unwrap();
+    assert_eq!(f.size, 4);
+    assert_eq!(s.heads.lock().unwrap().len(), 1);
+}
+
+/// A proxied route never resolves the pack's host itself: the proxy gets the name.
+#[tokio::test]
+async fn a_proxied_route_leaves_the_name_to_the_proxy() {
+    let s = serve(Reply::Body {
+        body: b"pack".to_vec(),
+        len: true,
+    })
+    .await;
+    let seen = Arc::new(Mutex::new(Vec::new()));
+    let proxy = socks_logging(s.port, seen.clone()).await;
+    let resolver = Arc::new(FakeResolver::default());
+    let via = Connector::new()
+        .with_resolver(resolver.clone())
+        .with_proxy(Socks5Proxy::new(proxy))
+        .with_policy(ProxyPolicy::custom(|_| Route::Proxy));
+    let f = one(
+        &ctx_with(PackDownload::new(), via),
+        format!("http://packs.test:{}/p", s.port),
+    )
+    .await
+    .unwrap();
+    assert_eq!(f.size, 4);
+    assert!(resolver.asked.lock().unwrap().is_empty());
+    assert_eq!(*seen.lock().unwrap(), ["packs.test"]);
+    assert!(s.heads.lock().unwrap()[0].contains(&format!("\r\nHost: packs.test:{}\r\n", s.port)));
 }

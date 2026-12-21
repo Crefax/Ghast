@@ -4,16 +4,20 @@
 use ghast_auth::connect::TargetAddr;
 use ghast_protocol::login::{HostProperties, KEY_ORIGIN_ADDRESS, MAX_INTENTION_HOST_LEN};
 
-/// The newest protocol whose status ping sends the post-SRV address (1.16.5). From 1.17 on
-/// (`ServerStatusPinger.pingServer`, read in 26.1 – 26.3) the ping sends the typed address,
-/// until 26.4 makes it the login's again.
+/// The newest protocol whose status ping sends the post-SRV address (1.16.5, where
+/// `ServerAddress.parseString` itself follows the record). From 1.17 on the ping sends the typed
+/// address (`ServerStatusPinger.pingServer` hands `ServerAddress.getHost` / `getPort` of the
+/// parsed, unresolved address to the handshake: read in the client of every protocol from 755,
+/// 1.17, to 774, 1.21.11, and in 26.1 – 26.3), until 26.4 makes it the login's again.
 const LAST_LEGACY_PING_PROTOCOL: i32 = 754;
 
 /// The first protocol with handshake host properties (26.4).
 const FIRST_HOST_PROPERTIES_PROTOCOL: i32 = 778;
 
 /// The host string and port of a login or transfer handshake: the address the connection
-/// went to (`ConnectScreen`: the resolved `InetSocketAddress`'s host name and port). With
+/// went to (`ConnectScreen`: the resolved `InetSocketAddress`'s host name and port; so from
+/// 1.17.1 on, while 1.17 itself, protocol 755 and not a supported login version, sent the typed
+/// `ServerAddress`'s host and port). With
 /// `properties` (26.4+, `ServerAddress.createConnectionDetails` →
 /// `ServerConnectionDetails.remoteConnection`), a redirect adds `_o=<typed host>:<typed port>`
 /// at the end in place of a caller's own `_o`; without a redirect a caller's `_o` is dropped and
@@ -155,12 +159,37 @@ mod tests {
     fn status_ping_per_protocol() {
         let typed = t("play.example", 25565);
         let server = t("node1.example.", 25570);
+        let record = ("node1.example.", 25570);
+        let typed_addr = ("play.example", 25565);
+        // One row per protocol whose client was read: 755 (1.17) – 774 (1.21.11) in the last
+        // release of each protocol number, 775 – 777 in 26.1 – 26.3.
         for (protocol, want) in [
-            (47, ("node1.example.", 25570)),
-            (340, ("node1.example.", 25570)),
-            (754, ("node1.example.", 25570)),
-            (775, ("play.example", 25565)),
-            (777, ("play.example", 25565)),
+            (47, record),
+            (340, record),
+            (754, record),
+            (755, typed_addr),
+            (756, typed_addr),
+            (757, typed_addr),
+            (758, typed_addr),
+            (759, typed_addr),
+            (760, typed_addr),
+            (761, typed_addr),
+            (762, typed_addr),
+            (763, typed_addr),
+            (764, typed_addr),
+            (765, typed_addr),
+            (766, typed_addr),
+            (767, typed_addr),
+            (768, typed_addr),
+            (769, typed_addr),
+            (770, typed_addr),
+            (771, typed_addr),
+            (772, typed_addr),
+            (773, typed_addr),
+            (774, typed_addr),
+            (775, typed_addr),
+            (776, typed_addr),
+            (777, typed_addr),
         ] {
             assert_eq!(
                 status_address(&typed, &server, protocol),

@@ -468,14 +468,20 @@ reload at a time; 1.8 – 1.16: one pack at a time, a new one cancels the loadin
   tick loop drives them; in the 26.x configuration state the connection keeps answering
   keep-alives and pings while they run, and packs still loading at its end finish in play.
 - **Download** (feature `resource-pack-download`, off by default, `Client::download_resource_packs`):
-  reqwest + rustls, through the connector's SOCKS5 proxy (`socks5h`, remote DNS) when its policy
-  routes the pack's host there; a host the policy wants proxied with no proxy set fails the
-  download (never direct); redirects like `HttpURLConnection` (at most 20, same protocol) and
-  only to hosts on the same route; the vanilla headers per version (`X-Minecraft-Username`,
+  a small HTTP/1.1 client of its own on rustls, through the connector's SOCKS5 proxy with the
+  host name (remote DNS) when its policy routes the pack's host there; a host the policy wants
+  proxied with no proxy set fails the download (never direct); on a direct route the name is
+  resolved with the connector's resolver, refused when any address is local (see
+  `PackDownload::allow_local`) and connected to the checked address (no DNS rebinding);
+  redirects like `HttpURLConnection` (statuses 300 – 303 and 307, at most 20 requests, same
+  protocol) and only to hosts on the same route; the request head is the real client's byte
+  for byte on the Java runtime of its version (Java 8 for 1.8 – 1.16, Java 25 for 26.x: header
+  order, case and values, `Host` / `Accept` / `Connection` as `HttpURLConnection` writes them,
+  26.x's `Map.of` order drawn once per process like once per JVM start): `X-Minecraft-Username`,
   `X-Minecraft-UUID` without dashes, `X-Minecraft-Version`, and on 1.16+ / 26.x
-  `X-Minecraft-Version-ID`, `X-Minecraft-Pack-Format`, `User-Agent: Minecraft Java/<version>`;
-  1.8 / 1.12 Java 8's own `User-Agent`); the size cap (50 MiB on 1.8 – 1.12, 100 MiB on 1.16,
-  250 MiB on 26.x; configurable); the SHA-1 check on 1.16 and 26.x (1.8 / 1.12 report "loaded"
+  `X-Minecraft-Version-ID`, `X-Minecraft-Pack-Format`, `User-Agent: Minecraft Java/<version>`
+  (1.8 / 1.12 Java 8's own `User-Agent`); only the TLS handshake differs from Java's; the size
+  cap (50 MiB on 1.8 – 1.12, 100 MiB on 1.16, 250 MiB on 26.x; configurable); the SHA-1 check on 1.16 and 26.x (1.8 / 1.12 report "loaded"
   either way, like vanilla). The body is hashed and dropped, or kept with `PackDownload::save_to`
   (a temp file of the download's own, renamed to the SHA-1, removed on a failure or time-out).
   A local pack host (`localhost`, loopback, private, link-local, site-local, carrier-grade NAT,
@@ -1153,9 +1159,14 @@ writes every map as a PPM. Live (local labs, 2026-12-18): on the 1.8 lab a held 
 (scale 3) arrived and drew the superflat grass as byte 5 = RGB (109, 153, 48), unexplored pixels as
 the checker; on the 26.4 lab (vanilla server) an empty map used with `--use-held` became map 0
 (scale 0), its centre pixel the test pad's stone, byte 45 = `0xFF606060`, grass again byte 5. Maps in item frames: the server sends their data like a held map's,
-so they show up in `ctx.maps()`; which frame holds which id is readable on 1.8 – 1.16.5 from the
-frame's metadata item (`Interests::ENTITIES`), not yet on 26.x (the tracker keeps only whether a
-frame holds a map, not the stack's `map_id`).
+so they show up in `ctx.maps()`; which frame shows which map is `Entity::framed_map()` on every
+version (`Interests::ENTITIES`; 1.8.9 / 1.12.2 a framed `filled_map`'s damage, 1.16.5 its `map`
+tag, 26.x the stack's `minecraft:map_id` component, which the tracker keeps in the decode step
+that already picked the frame's box, without the metadata store too), with
+`Entity::frame_rotation()` (a map is drawn turned by `rotation % 4` quarter turns, read from
+`ItemFrameRenderer`) and `Entity::frame_facing()`. ghast-ext lists them (`Bot::framed_maps`,
+`wait_for_framed_map`). `tests/maps.rs` sets a frame to a map, another item, another map, empty
+and a map again on 1.8.9 and 26.4.
 
 ## Sign editing (every version)
 

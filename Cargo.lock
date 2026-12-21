@@ -910,15 +910,19 @@ dependencies = [
  "ghast-physics",
  "ghast-protocol",
  "ghast-world",
+ "httparse",
  "log",
  "rand_core 0.6.4",
- "reqwest",
  "rsa",
+ "rustls",
  "serde_json",
  "sha1",
  "thiserror",
  "tokio",
+ "tokio-rustls",
+ "url",
  "uuid",
+ "webpki-roots",
 ]
 
 [[package]]
