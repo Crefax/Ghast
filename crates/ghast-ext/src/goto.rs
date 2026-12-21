@@ -168,6 +168,12 @@ impl Bot {
                 self.check_alive(mark)?;
                 Err(Error::Teleported)
             }
+            // At the end but unable to stand precisely enough for the goal, no other end:
+            // reported as no path, as before the follower named it.
+            FollowStatus::Failed(FollowError::CannotCentre) => {
+                log::debug!("goto: {}", FollowError::CannotCentre);
+                Err(Error::NoPath)
+            }
             // Riding, asleep or in a container window for too long.
             FollowStatus::Failed(FollowError::Busy) => Err(Error::Timeout),
             FollowStatus::Failed(_) => Err(Error::Stuck),
