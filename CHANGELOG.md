@@ -8,6 +8,30 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+- `ghast-client`: `PackDownload::java8_version` sets the Java 8 runtime version the pack
+  download's `User-Agent: Java/<version>` names on 1.8.9 and 1.12.2 (other launchers and
+  clients run other Java 8 updates); empty strings and control characters are refused with the
+  new `packs::JavaVersionError`. 1.16.5 and 26.x ignore it (the game sets its own line). The
+  default stays `1.8.0_51`: checked against the official launcher's runtime manifest, whose
+  `jre-legacy` is still 8u51 on Windows x64 (8u202 on Linux, 8u74 on macOS).
+- `ghast-pathfinder`: `FollowError::CannotCentre`: at the end of the path, but the player
+  cannot be stood precisely enough there to satisfy the goal and the new plan from where it
+  stands finds no other end (a `Goal::Reach` band narrower than one centring tap on ice).
+  This outcome used to be `FollowError::Plan(PlanError::NoPath)`; `Bot::goto` still reports it
+  as `Error::NoPath`.
+
+### Fixed
+- `ghast-pathfinder`: on ice and blue ice the follower no longer reports `Arrived` while the
+  player is still sliding out of the goal (off a `Goal::Block`, out of a `Goal::Reach`'s
+  range). At the path's end it runs the physics on with the keys released to the resting
+  point; where that is outside the goal it brakes against the motion and judges again each
+  tick, then centres or plans again if the player slid out anyway. On a slippery floor the
+  walk also lets go before the end of a straight, level run, on the tick from which the slide
+  ends nearest the end's centre (on ice and blue ice a `Goal::Reach` with a narrow band now
+  usually arrives in about 70 ticks instead of 200–300 ticks of centring taps). Where the coast
+  ends in the goal (every ordinary floor) arrival is reported on the same tick as before.
+
 ## 0.8.1 — 2026-12-21
 
 The open ends of 0.8.0: the resource pack download now sends the real client's request and
