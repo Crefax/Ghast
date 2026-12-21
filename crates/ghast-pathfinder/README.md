@@ -296,10 +296,12 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
 - `Goal::reach(pos)` / `Goal::Reach { pos, range }`: the eyes (1.62 above the feet) within
   `range` (default 4.5, survival) of the block, and the version's own crosshair ray from them
   (outline shapes, as the client targets blocks) hits the block first. The planner tests the
-  ray at the nodes within reach (from standing eyes), the follower once more where the player
-  stops, from the standing eyes (the player stands up once it arrives), or from its live,
-  lower eyes only where a ceiling keeps it crouched (1.16.5 and 26.x); out of sight plans
-  again. A
+  ray at the nodes within reach (from standing eyes, at the end block's centre), the follower
+  once more where the player really stands, from the standing eyes (the player stands up once
+  it arrives), or from its live, lower eyes only where a ceiling keeps it crouched (1.16.5 and
+  26.x). Where the controller stopped inside its stop tolerance but off the spot the planner
+  judged, the follower centres on the end block (key taps from rest, at most 2 s) until the
+  block is in sight; out of sight after that plans again. A
   block walled in by full cubes on all six sides answers `NoPath` at once. `Goal::is_reached`
   checks only the distance (it has no world).
 - `Goal::Away { from, distance }`: at least `distance` blocks from every point of `from` (run

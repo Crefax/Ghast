@@ -964,6 +964,12 @@ pub struct Follower {
     worked: bool,
     /// Ticks the end of the path has waited for the server's answer to the predictions.
     confirm_wait: u32,
+    /// Ticks the end of the current path has pressed a centring tap for a `Reach` goal the
+    /// planner judged at the end block's centre.
+    settle: u32,
+    /// Ticks the end of the current path has waited, since the last centring tap (or since it
+    /// arrived), for the player to come to rest before the next tap.
+    settle_wait: u32,
     plans: u64,
     /// A plan in progress (spread over ticks).
     planning: Option<Planning>,
@@ -1149,6 +1155,16 @@ const MAX_WORLD_REPLANS: u32 = 32;
 /// predictions before it reports [`FollowStatus::Arrived`] (two seconds: a lost answer or a
 /// client that never ends its predictions does not hold the follower forever).
 const MAX_CONFIRM_TICKS: u32 = 40;
+/// Most ticks with a centring tap pressed at the end of a path, centring the player on its
+/// end block for a [`Goal::Reach`] the planner judged at that block's centre (one-tick key
+/// taps from rest), before the follower plans again from where the player stands. Ticks spent
+/// waiting for rest between the taps do not count ([`MAX_REST_TICKS`]).
+const MAX_SETTLE_TICKS: u32 = 40;
+/// Most ticks the end of a path waits for the player to come to rest before the next
+/// centring tap (five seconds; the taps have their own budget, [`MAX_SETTLE_TICKS`]): blue
+/// ice takes about 40 ticks from walking speed, and a slide that never ends (a current, a
+/// push) is not waited for forever; the follower plans again from where the player is.
+const MAX_REST_TICKS: u32 = 100;
 
 /// Digs of one block that broke it, or places sent into one cell, per goal before a further
 /// one is given up as refused (the server keeps putting the block back or keeps the cell
@@ -1568,6 +1584,8 @@ impl Follower {
             tools: ToolCache::default(),
             worked: false,
             confirm_wait: 0,
+            settle: 0,
+            settle_wait: 0,
             plans: 0,
             planning: None,
             plan_ticks: 0,
@@ -1653,6 +1671,8 @@ impl Follower {
         self.world_replans = 0;
         self.worked = false;
         self.confirm_wait = 0;
+        self.settle = 0;
+        self.settle_wait = 0;
         self.stats = FollowStats::default();
         self.setbacks.clear();
         self.loose_setbacks = 0;
@@ -2394,6 +2414,8 @@ impl Follower {
         self.watch = snapshot(&c, &world_of(ctx));
         self.recheck = self.plan_ticks > 1;
         self.ctrl = Some(c);
+        self.settle = 0;
+        self.settle_wait = 0;
         self.provisional = !last;
         if last {
             self.confirm_wait = 0;
@@ -3168,42 +3190,57 @@ impl Follower {
                 }
                 let path = ctrl.path();
                 let goal = self.goal.as_ref().expect("following without a goal");
-                // The search's own test: from the real feet at the start (a path of no
-                // moves), from the end block's centre after moves (the player stands within
-                // the stop tolerance of it). Judged from the standing eyes: the planner's,
-                // and the player's once `release` stands it up (so a live pose still
-                // sneaking after a centring tap cannot make the planner and the follower
-                // disagree and replan the same path again and again). The live, lower eyes
-                // count only where the player cannot stand up: a ceiling too low for the
-                // standing box keeps it crouched with the keys released (1.14+).
-                let end = path.steps.last().expect("non-empty path");
-                let live = ctx.eye_height();
-                let stays_crouched = live < crate::sight::EYE_HEIGHT - 1e-9
-                    && ceiling_crouches(path.version)
-                    && !standing_fits(table(path.version), &world_of(ctx), obs.pos);
-                let sees = |eye: f64| {
-                    goal.reached_at(
-                        Pathfinder::start_block(obs.pos),
-                        obs.pos,
-                        eye,
-                        path.version,
-                        &world_of(ctx),
-                    ) || (path.steps.len() > 1
-                        && goal.reached_at(
-                            end.pos,
-                            end.target(),
-                            eye,
-                            path.version,
-                            &world_of(ctx),
-                        ))
+                // Arrival needs the block in sight and range from where the player really
+                // stands. Judged from the standing eyes: the planner's, and the player's once
+                // `release` stands it up (so a live pose still sneaking after a centring tap
+                // cannot make the planner and the follower disagree and replan the same path
+                // again and again). The live, lower eyes count only where the player cannot
+                // stand up: a ceiling too low for the standing box keeps it crouched with the
+                // keys released (1.14+).
+                let (miss, centre_sees) = if !path.partial && goal.needs_world() {
+                    let end = path.steps.last().expect("non-empty path");
+                    let live = ctx.eye_height();
+                    let stays_crouched = live < crate::sight::EYE_HEIGHT - 1e-9
+                        && ceiling_crouches(path.version)
+                        && !standing_fits(table(path.version), &world_of(ctx), obs.pos);
+                    let from = |p: [i32; 3], feet: [f64; 3]| {
+                        let sees =
+                            |eye: f64| goal.reached_at(p, feet, eye, path.version, &world_of(ctx));
+                        sees(crate::sight::EYE_HEIGHT) || (stays_crouched && sees(live))
+                    };
+                    let here = from(Pathfinder::start_block(obs.pos), obs.pos);
+                    // The search judged the end of a path with moves at its block's centre;
+                    // the controller stops anywhere within its stop tolerance of it.
+                    (
+                        !here,
+                        !here && path.steps.len() > 1 && from(end.pos, end.target()),
+                    )
+                } else {
+                    (false, false)
                 };
-                if !path.partial
-                    && goal.needs_world()
-                    && !sees(crate::sight::EYE_HEIGHT)
-                    && !(stays_crouched && sees(live))
+                if centre_sees
+                    && self.settle < MAX_SETTLE_TICKS
+                    && self.settle_wait < MAX_REST_TICKS
+                    && let Some(keys) = ctrl.centre_end(&obs, look, &world_of(ctx))
                 {
+                    // In sight from the end's centre, where the planner judged it: get there
+                    // (key taps from rest) before reporting arrival. Only the taps count
+                    // against their budget: on ice, coming to rest takes longer than a tap.
+                    if keys == Keys::NONE {
+                        self.settle_wait += 1;
+                    } else {
+                        self.settle += 1;
+                        self.settle_wait = 0;
+                    }
+                    ctrl.pressed(&obs, look, keys, &world_of(ctx));
+                    ctx.set_keys(keys);
+                    return self.status;
+                }
+                let path = ctrl.path();
+                if miss {
                     // At the end, but the block to reach is out of sight from where the
-                    // player stands (a block in the way now, a push): plan again from here.
+                    // player stands (a block in the way now, a push, a centre the taps did
+                    // not get near enough): plan again from here.
                     log::debug!("pathfinder: the block to reach is not in sight, replanning");
                     self.ctrl = None;
                     self.replans += 1;

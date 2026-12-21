@@ -12,11 +12,14 @@ use crate::{Goal, Version};
 struct Ids {
     stone: u16,
     lava: u16,
+    /// The most slippery floor of the version: ice on 1.8.9, blue ice on 26.4.
+    slick: u16,
 }
 
 const IDS_1_8: Ids = Ids {
     stone: 1 << 4,
     lava: 11 << 4,
+    slick: 79 << 4,
 };
 
 fn ids_26_4() -> Ids {
@@ -24,6 +27,7 @@ fn ids_26_4() -> Ids {
     Ids {
         stone: id("stone"),
         lava: id("lava"),
+        slick: id("blue_ice"),
     }
 }
 
@@ -528,6 +532,235 @@ fn reach_arrival_ignores_sneaking_eyes_where_the_player_stands_up() {
         goal.reached_at(here, p, EYE, Version::V26_4, io.world()),
         "arrived at {p:?} where the standing eyes do not see the block"
     );
+}
+
+/// The planner judges `Reach` at its end block's centre; the controller stops anywhere inside
+/// its stop tolerance. A block overhead 4.38 from the standing eyes at the end's centre (x 1.5)
+/// is in a reach of 4.42, but not from where the player coming from x 2.5 comes to rest
+/// (x ≈ 1.77). The follower centres on the end block until the eyes it stands with see the
+/// block, and only then reports `Arrived` (before: `Arrived` at x ≈ 1.77, out of reach), on
+/// the first plan, on 1.8.9 and 26.4.
+#[test]
+fn reach_arrival_centres_where_the_stop_tolerance_is_out_of_reach() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) -> Option<String> {
+        let goal = Goal::Reach {
+            pos: [0, 70, 0],
+            range: 4.42,
+        };
+        // In reach from the end's centre, not from the far side of the stop tolerance.
+        assert!(goal.reached_at([1, 64, 0], [1.5, 64.0, 0.5], EYE, version, w));
+        assert!(!goal.reached_at([1, 64, 0], [1.77, 64.0, 0.5], EYE, version, w));
+        let mut io = SimIo::<P, _>::new(w, [2.5, 64.0, 0.5]);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal.clone());
+        let mut status = FollowStatus::Moving;
+        while io.ticks < 400 {
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            io.advance();
+        }
+        let p = io.feet();
+        let s = f.stats();
+        let line = format!(
+            "{version:?}: {status:?} at {p:?} after {} ticks, {s:?}",
+            io.ticks
+        );
+        eprintln!("{line}");
+        let good = status == FollowStatus::Arrived
+            && s.replans == 0
+            && Pathfinder::start_block(p) == [1, 64, 0]
+            && goal.reached_at([1, 64, 0], p, EYE, version, w);
+        (!good).then_some(line)
+    }
+    let mut w18 = super::tests::flat(2);
+    w18.fill_raw([0, 70, 0], [0, 70, 0], IDS_1_8.stone);
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    let stone = ids_26_4().stone;
+    w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+    w26.fill_raw([0, 70, 0], [0, 70, 0], stone);
+    let bad: Vec<String> = [
+        check::<P18, _>(&w18, Version::V1_8),
+        check::<P264, _>(&w26, Version::V26_4),
+    ]
+    .into_iter()
+    .flatten()
+    .collect();
+    assert!(
+        bad.is_empty(),
+        "not arrived on the first plan where the standing eyes see the block: {bad:#?}"
+    );
+}
+
+/// The worlds of the band runs: a floor of the version's most slippery block (y 63) with two
+/// blocks overhead, (0, 70, 0) and (2, 70, 0), on 1.8.9 and 26.4.
+fn band_worlds() -> (
+    ghast_physics::v1_8::MemoryWorld,
+    ghast_physics::modern::MemoryWorld264,
+) {
+    fn course(ids: Ids, fill: Fill<'_>) {
+        fill([-32, 63, -32], [47, 63, 47], ids.slick);
+        fill([0, 70, 0], [0, 70, 0], ids.stone);
+        fill([2, 70, 0], [2, 70, 0], ids.stone);
+    }
+    let mut w18 = super::tests::flat(2);
+    course(IDS_1_8, &mut |a, b, r| w18.fill_raw(a, b, r));
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    course(ids_26_4(), &mut |a, b, r| w26.fill_raw(a, b, r));
+    (w18, w26)
+}
+
+/// Both blocks of [`band_worlds`] in reach: the smallest range (in steps of 0.0005) that
+/// reaches (0, 70, 0) from standing feet at x 1.5 + `half`, z 0.5 (by symmetry (2, 70, 0)
+/// from x 1.5 − `half`). Only a band of x around the centre of block (1, 64, 0) reaches both.
+fn reach_band<W: BlockSource>(w: &W, version: Version, half: f64) -> Goal {
+    let feet = [1.5 + half, 64.0, 0.5];
+    let p = Pathfinder::start_block(feet);
+    let mut range = 4.3;
+    while !(Goal::Reach {
+        pos: [0, 70, 0],
+        range,
+    })
+    .reached_at(p, feet, EYE, version, w)
+    {
+        range += 0.0005;
+        assert!(range < 5.0, "{version:?}: no range reaches the block");
+    }
+    let goal = Goal::AllOf(vec![
+        Goal::Reach {
+            pos: [0, 70, 0],
+            range,
+        },
+        Goal::Reach {
+            pos: [2, 70, 0],
+            range,
+        },
+    ]);
+    let at = |x: f64| goal.reached_at([1, 64, 0], [x, 64.0, 0.5], EYE, version, w);
+    assert!(at(1.5), "{version:?}: the band's centre out of reach");
+    assert!(
+        !at(1.5 + half + 0.05) && !at(1.5 - half - 0.05),
+        "{version:?}: the band is wider than ±{half} + 0.05"
+    );
+    goal
+}
+
+/// One run of the band: the follower walks to `goal` from `start` on the slippery floor for
+/// at most `limit` ticks. The line describes the outcome, with the keys of the last 160 ticks
+/// (`k` a tick with keys pressed, `.` none).
+struct BandRun {
+    status: FollowStatus,
+    feet: [f64; 3],
+    replans: u32,
+    line: String,
+}
+
+fn band_run<P: Physics, W: BlockSource>(
+    w: &W,
+    version: Version,
+    goal: &Goal,
+    start: [f64; 3],
+    limit: u32,
+) -> BandRun {
+    let mut io = SimIo::<P, _>::new(w, start);
+    let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+    f.goto(goal.clone());
+    let mut status = FollowStatus::Moving;
+    let mut keys = String::new();
+    while io.ticks < limit {
+        status = f.step(&mut io);
+        if status != FollowStatus::Moving {
+            break;
+        }
+        keys.push(if io.keys == ghast_physics::Keys::NONE {
+            '.'
+        } else {
+            'k'
+        });
+        io.advance();
+    }
+    let feet = io.feet();
+    let s = f.stats();
+    let tail = &keys[keys.len().saturating_sub(160)..];
+    BandRun {
+        status,
+        feet,
+        replans: s.replans,
+        line: format!(
+            "{version:?} from x {}: {status:?} at {feet:?} after {} ticks, {} plans, {} replans; \
+             keys {tail}",
+            start[0], io.ticks, s.plans, s.replans
+        ),
+    }
+}
+
+/// The x of the starts of the band runs: 3 to 10 blocks east of the end block, so the
+/// player arrives at walking speed from most of them and slides past the band.
+const BAND_STARTS: [f64; 8] = [4.5, 5.5, 6.3, 7.5, 8.5, 9.7, 10.5, 11.5];
+
+/// On ice (1.8.9) and blue ice (26.4), arriving at walking speed, the player slides past the
+/// band of x that reaches both blocks and needs a while to come to rest (blue ice: about 40
+/// ticks from walking speed) before it can tap back. Waiting for rest does not use up the
+/// centring taps' budget: from every start the follower reports `Arrived` on its first plan,
+/// standing where the eyes reach both blocks (before: the wait counted against the 40 ticks
+/// of taps, which ran out before the player was centred, and it planned again).
+#[test]
+fn reach_arrival_on_ice_waits_for_rest_then_centres() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) -> Vec<String> {
+        let goal = reach_band(w, version, 0.06);
+        let mut bad = Vec::new();
+        for x in BAND_STARTS {
+            let r = band_run::<P, W>(w, version, &goal, [x, 64.0, 0.5], 1500);
+            eprintln!("{}", r.line);
+            let good = r.status == FollowStatus::Arrived
+                && r.replans == 0
+                && goal.reached_at(Pathfinder::start_block(r.feet), r.feet, EYE, version, w);
+            if !good {
+                bad.push(r.line);
+            }
+        }
+        bad
+    }
+    let (w18, w26) = band_worlds();
+    let mut bad = check::<P18, _>(&w18, Version::V1_8);
+    bad.extend(check::<P264, _>(&w26, Version::V26_4));
+    assert!(
+        bad.is_empty(),
+        "not arrived on the first plan on a slippery floor: {bad:#?}"
+    );
+}
+
+/// A band narrower than the centring taps' resolution on ice: the taps may not get the eyes
+/// into it, the follower plans again from where it stands. The replan starts at the end block
+/// itself, judged from the real feet, so it cannot end there again; the band is one block
+/// wide, so no other end exists. The follower does not cycle through replans until
+/// `GaveUp`: from each start it arrives, or finds no path once the taps cannot get the eyes
+/// into the band, after at most two replans, on 1.8.9 and 26.4.
+#[test]
+fn reach_band_narrower_than_a_tap_does_not_cycle() {
+    fn check<P: Physics, W: BlockSource>(w: &W, version: Version) -> Vec<String> {
+        use super::FollowError;
+        use crate::plan::PlanError;
+        let goal = reach_band(w, version, 0.005);
+        let mut bad = Vec::new();
+        for x in BAND_STARTS {
+            let r = band_run::<P, W>(w, version, &goal, [x, 64.0, 0.5], 3000);
+            eprintln!("{}", r.line);
+            let ended = r.status == FollowStatus::Arrived
+                || r.status == FollowStatus::Failed(FollowError::Plan(PlanError::NoPath));
+            if !ended || r.replans > 2 {
+                bad.push(r.line);
+            }
+        }
+        bad
+    }
+    let (w18, w26) = band_worlds();
+    let mut bad = check::<P18, _>(&w18, Version::V1_8);
+    bad.extend(check::<P264, _>(&w26, Version::V26_4));
+    assert!(bad.is_empty(), "replan cycles at a narrow band: {bad:#?}");
 }
 
 /// A behaviour that retargets every 10 ticks (an entity followed) keeps what the follower

@@ -1029,6 +1029,52 @@ impl Controller {
                 .is_none_or(|p| self.class(world, p.pos).has(flag::SUPPORT))
     }
 
+    /// At the path's end, arrived inside the stop tolerance: this tick's keys toward the end
+    /// block's centre, for a follower that needs the player there (the planner judged a
+    /// [`crate::Goal::Reach`] at the centre). Nothing while the player still moves or is in the
+    /// air; from rest, the one-tick key tap whose resting point is nearest the centre without
+    /// leaving the floor. `None` at rest when no tap gets nearer than standing still.
+    pub(crate) fn centre_end<S: BlockSource + ?Sized>(
+        &self,
+        obs: &Observation,
+        look: (f32, f32),
+        world: &S,
+    ) -> Option<Keys> {
+        match self.path.version {
+            #[cfg(feature = "v1_8")]
+            Version::V1_8 => self.centre_end_as::<P18, S>(obs, look, world),
+            #[cfg(feature = "v1_12_2")]
+            Version::V1_12 => self.centre_end_as::<P12, S>(obs, look, world),
+            #[cfg(feature = "v1_16_5")]
+            Version::V1_16_5 => self.centre_end_as::<P16, S>(obs, look, world),
+            #[cfg(feature = "v26_1")]
+            Version::V26_1 => self.centre_end_as::<P26, S>(obs, look, world),
+            #[cfg(feature = "v26_2")]
+            Version::V26_2 => self.centre_end_as::<P262, S>(obs, look, world),
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => self.centre_end_as::<P263, S>(obs, look, world),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => self.centre_end_as::<P264, S>(obs, look, world),
+        }
+    }
+
+    // Never inlined: one copy per version, called only at a `Reach` path's end.
+    #[inline(never)]
+    fn centre_end_as<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        obs: &Observation,
+        look: (f32, f32),
+        world: &S,
+    ) -> Option<Keys> {
+        if !obs.on_ground || obs.vel[0].hypot(obs.vel[2]) >= 0.003 {
+            return Some(Keys::NONE);
+        }
+        let view = SourceView::<P, S>::new(world);
+        let end = self.path.steps.last().expect("non-empty path");
+        let k = self.centre_tap::<P, S>(&view, obs, look, end);
+        (k != Keys::NONE).then_some(k)
+    }
+
     fn off_path(&self, obs: &Observation) -> bool {
         let a = self.path.steps[self.reached].target();
         let b = self.path.steps[self.reached + 1].target();
