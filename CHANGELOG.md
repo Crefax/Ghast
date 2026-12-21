@@ -8,6 +8,12 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.8.2 — 2026-12-21
+
+Small follow-ups to 0.8.1: a path that ends on ice arrives only where the player comes to rest
+inside the goal, and the Java 8 version in the pack download's `User-Agent` can be set. No API
+breaks.
+
 ### Added
 - `ghast-client`: `PackDownload::java8_version` sets the Java 8 runtime version the pack
   download's `User-Agent: Java/<version>` names on 1.8.9 and 1.12.2 (other launchers and
