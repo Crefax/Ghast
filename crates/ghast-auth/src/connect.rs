@@ -51,12 +51,18 @@
 //! proxies route on), per version, from the vanilla client code (`ServerAddress.parse`,
 //! `ConnectScreen`, `MultiplayerServerListPinger` up to 1.16.5; `ServerNameResolver`,
 //! `ServerRedirectHandler`, `ConnectScreen`, `ServerStatusPinger`,
-//! `ServerAddress.createConnectionDetails`, `ServerConnectionDetails.remoteConnection` in 26.x):
+//! `ClientCommonPacketListenerImpl.handleTransfer` from 1.17 on;
+//! `ServerAddress.createConnectionDetails`, `ServerConnectionDetails.remoteConnection` in 26.4).
+//! The 1.17 – 1.21.11 rows were read in the last release of each protocol number (755 – 774);
+//! only the status ping column matters to ghast there (`ghast_client::status` pings with any
+//! protocol number), the others are for reference:
 //!
 //! | Version | Login handshake | Status ping handshake | Transfer (1.20.5+) |
 //! |---|---|---|---|
 //! | 1.8.9, 1.12.2, 1.16.5 | SRV target and port | SRV target and port | – |
-//! | 26.1 – 26.3 | SRV target and port | the typed host and port | SRV looked up for the transfer's host and port; then like a login |
+//! | 1.17 (protocol 755) | the typed host and port | the typed host and port | – |
+//! | 1.17.1 – 1.20.4 (756 – 765) | SRV target and port | the typed host and port | – |
+//! | 1.20.5 – 1.21.11 (766 – 774), 26.1 – 26.3 | SRV target and port | the typed host and port | SRV looked up for the transfer's host and port; then like a login |
 //! | 26.4 | SRV target and port, property `_o=<typed host>:<typed port>` | same as the login | same as the login |
 //!
 //! Without a record every version sends the typed host and port. The SRV target keeps its
@@ -605,6 +611,13 @@ impl Connector {
             self.srv = None;
         }
         self
+    }
+
+    /// The resolver of direct routes ([`Connector::with_resolver`], default
+    /// [`SystemResolver`]), for callers that resolve a name themselves before connecting to
+    /// one of its addresses.
+    pub fn resolver(&self) -> &Arc<dyn Resolve> {
+        &self.resolver
     }
 
     /// The configured proxy, if any.
