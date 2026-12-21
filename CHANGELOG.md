@@ -8,6 +8,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.8.1 — 2026-12-21
+
+The open ends of 0.8.0: the resource pack download now sends the real client's request and
+cannot be pointed at a local address through DNS, a `Goal::Reach` path arrives only where the
+block is really in reach, and item frames tell which map they show on every version. No API
+breaks.
+
 ### Changed
 
 - **Pack download** (`resource-pack-download`): the request is now the real client's on the
