@@ -377,6 +377,40 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
                         data: Some(bytes::Bytes::from_static(&[0x1a, 0x1b])),
                     }))
                     .await;
+                } else if text == "/frame" {
+                    // An item frame (object 71, entity 950) in block (1, 65, 2) on the wall
+                    // block (1, 65, 1), facing south (data 0), showing map 5 turned by 6
+                    // eighths; map 5's data half a second later.
+                    let mut s = BytesMut::new();
+                    s.put_slice(&[0xB6, 0x07, 71]); // VarInt 950, type
+                    for v in [32 + 16, 65 * 32 + 16, 2 * 32 + 1] {
+                        s.put_i32(v);
+                    }
+                    s.put_slice(&[0, 0]);
+                    s.put_i32(0);
+                    c.send(&RawPacket::new(cb::id::SPAWN_ENTITY, s.freeze()))
+                        .await;
+                    let mut m = BytesMut::new();
+                    m.put_slice(&[0xB6, 0x07, (5 << 5) | 8]); // the framed item
+                    m.put_i16(358); // filled_map, damage = map id 5
+                    m.put_i8(1);
+                    m.put_i16(5);
+                    m.put_u8(0);
+                    m.put_slice(&[9, 6, 0x7F]); // rotation byte 6
+                    c.send(&RawPacket::new(cb::id::ENTITY_METADATA, m.freeze()))
+                        .await;
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    c.send(&raw(&cb::Map {
+                        item_damage: 5,
+                        scale: 0,
+                        icons: vec![],
+                        columns: 1,
+                        rows: Some(1),
+                        x: Some(0),
+                        y: Some(0),
+                        data: Some(bytes::Bytes::from_static(&[0x22])),
+                    }))
+                    .await;
                 } else if let Some(cmd) = text.strip_prefix('/') {
                     c.send(&chat(&format!("pong {cmd}"))).await;
                 } else {

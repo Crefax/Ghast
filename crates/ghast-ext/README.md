@@ -105,6 +105,9 @@ rules for plugin authors and a worked example.
 - Maps: `map(id)`, `held_map`, `held_map_id` (the filled map in the main hand),
   `wait_for_map(id, ticks)` (until the server sent the map's data); they turn on
   `Interests::MAPS`, which is better set up front (`ghast_client::maps`; every version).
+  Maps on walls: `framed_maps` lists the item frames showing a map (entity id, block, facing,
+  map id, rotation) and `wait_for_framed_map(entity_id, ticks)` waits for a frame's map
+  pixels; they turn on `Interests::ENTITIES` (and `MAPS`). Every version, 26.x included.
 - Fishing: `cast` (one right click with the rod, waits for the bobber), `wait_for_bite`,
   `reel_in`, `fish` (equip a rod, cast, wait for the bite, reel in; recast a bobber lost
   without a bite), `bobber` (`Event::Fishing`; entity tracking, which `cast` turns on when

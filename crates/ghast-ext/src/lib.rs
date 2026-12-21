@@ -204,6 +204,7 @@ pub use find::{Block, BlockMatch, EntityInfo};
 pub use ghast_pathfinder as pathfinder;
 pub use items::{Container, ItemMatch, item_id, item_name};
 pub use look::{turn_toward, yaw_pitch};
+pub use maps::FramedMap;
 #[cfg(feature = "plugins")]
 pub use notify::{Changes, Notified, Notify};
 #[cfg(feature = "plugins")]

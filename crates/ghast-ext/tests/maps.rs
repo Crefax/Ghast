@@ -1,9 +1,9 @@
 //! Map items through `ghast-ext` against the 1.8 fake server (`support`): the held map's id,
-//! waiting for its data, and reading it.
+//! waiting for its data, and reading it; a map in an item frame.
 
 mod support;
 
-use ghast_client::{Interests, SessionEnd};
+use ghast_client::{BlockPos, Face, Interests, SessionEnd};
 use ghast_ext::{Error, Ext};
 use support::Setup;
 
@@ -34,6 +34,46 @@ async fn held_map_wait_and_read() {
     })
     .interests(Interests::CHAT | Interests::MAPS);
     let (end, _log) = support::run(Setup::flat().item(36, FILLED_MAP, 1), &mut ext, 20).await;
+    match ext.result() {
+        Some(Ok(())) => {}
+        other => panic!("main task: {other:?}"),
+    }
+    assert!(matches!(end, SessionEnd::Quit(_)), "{end:?}");
+}
+
+/// A map on a wall: `/frame` spawns an item frame showing map 5 and sends the map's data
+/// half a second later; `framed_maps` lists the frame, `wait_for_framed_map` waits for the
+/// pixels.
+#[tokio::test]
+async fn framed_map_list_and_wait() {
+    let mut ext = Ext::new(|bot| async move {
+        assert!(bot.framed_maps().await?.is_empty());
+        bot.chat("/frame");
+        let frame = loop {
+            if let Some(f) = bot.framed_maps().await?.first().copied() {
+                break f;
+            }
+            bot.wait_ticks(1).await;
+        };
+        assert_eq!(frame.entity_id, 950);
+        assert_eq!(frame.block, BlockPos::new(1, 65, 2));
+        assert_eq!(frame.facing, Face::South);
+        assert_eq!(
+            (frame.map_id, frame.rotation, frame.quarter_turns()),
+            (5, 6, 2)
+        );
+        // Entity 951 is no frame; frame 950's pixels arrive.
+        assert!(matches!(
+            bot.wait_for_framed_map(951, 2).await,
+            Err(Error::Timeout)
+        ));
+        let (f, map) = bot.wait_for_framed_map(950, 60).await?;
+        assert_eq!(f, frame);
+        assert_eq!((map.id(), map.color_at(0, 0)), (5, Some(0x22)));
+        Ok(())
+    })
+    .interests(Interests::CHAT | Interests::ENTITIES | Interests::MAPS);
+    let (end, _log) = support::run(Setup::flat(), &mut ext, 20).await;
     match ext.result() {
         Some(Ok(())) => {}
         other => panic!("main task: {other:?}"),
