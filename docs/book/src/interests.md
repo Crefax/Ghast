@@ -129,6 +129,12 @@ shades, checked against each client jar; `colors()` gives the raw bytes. The `ma
 writes every map as a PPM file. At most 64 maps are kept (16 KB each); the one updated longest
 ago makes room for a new one.
 
+A map on a wall is an item frame entity: with `Interests::ENTITIES` as well,
+`Entity::framed_map()` gives the map id a frame shows (every version), `frame_rotation()` how it
+is turned (the client draws a map turned by `rotation % 4` quarter turns) and `frame_facing()` which
+way the frame faces. ghast-ext's `Bot::framed_maps()` lists the frames showing a map and
+`Bot::wait_for_framed_map(entity_id, ticks)` waits for a frame's pixels.
+
 ## Lazy decoding below the filter
 
 What passes the filter is still decoded no more than needed: byte arrays and strings are

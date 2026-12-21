@@ -8,6 +8,44 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Changed
+
+- **Pack download** (`resource-pack-download`): the request is now the real client's on the
+  wire: an HTTP/1.1 client of our own replaces reqwest on this path, so the head matches what
+  `HttpURLConnection` sends per version (header order and case, `X-Minecraft-UUID` instead of
+  `X-Minecraft-Uuid`, `Host` / `Accept` / `Connection` where Java puts them, the same on every
+  redirect hop); redirects follow Java's statuses (300 – 303, 307; 308 is not followed). Direct
+  routes resolve the pack host with the connector's resolver, refuse it when any address is
+  local (unless `PackDownload::allow_local`) and connect to the checked address, which closes
+  DNS rebinding. The feature no longer pulls in reqwest. The local addresses refused now also
+  take in `192.0.0.0/24`, `198.18.0.0/15` and the local-use NAT64 prefix `64:ff9b:1::/48`.
+
+- docs: the SRV table in `ghast_auth::connect` now covers 1.17 – 1.21.11 (protocols 755 – 774),
+  read in the real clients: the status ping sends the typed address from 1.17 on, the login the
+  record's target from 1.17.1 on (1.17 alone logs in with the typed address). The rule in the
+  code was already right; its table test now has one row per protocol.
+
+### Added
+
+- auth: `Connector::resolver`, the resolver of direct routes.
+- entity: `Entity::framed_map`, `frame_rotation` and `frame_facing`: which map an item frame
+  shows, on every version. On 26.x the tracker now keeps the framed stack's `map_id` (it kept
+  only whether there is one, for the frame's box), also without the metadata store.
+- ext: `Bot::framed_maps` (the frames showing a map: entity, block, facing, map id, rotation)
+  and `Bot::wait_for_framed_map`; `FramedMap`.
+
+### Fixed
+
+- pathfinder: a `Goal::Reach` path reports `Arrived` only where the player really sees the
+  block. The planner judges the end at its block's centre while the controller stops anywhere
+  inside its stop tolerance; where the block was in reach only from the centre, the follower
+  reported arrival out of reach. It now centres on the end block first (key taps from rest, at
+  most 40 of them; the wait for rest between them, long on ice, does not count) and plans
+  again only if the block is still out of sight, so a path that used to report a false
+  arrival can now replan and, where the block stays out of reach, give up.
+- entity: `v26_x::item_count` is 0 for entities that are not item entities (a shulker gave
+  its lid state's bits there).
+
 ## 0.8.0 — 2026-12-19
 
 Server compatibility: resource packs handled like the real client (policy, timing, an optional
