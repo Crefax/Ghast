@@ -261,6 +261,8 @@ impl<'t> Emitter<'t> {
                 | Prim::AnonNbt
                 | Prim::AnonOptionalNbt
                 | Prim::LengthPrefixedAnonOptionalNbt
+                | Prim::OptionalStringOrEmpty
+                | Prim::PartialMatcherIds
                 | Prim::LpVec3
                 | Prim::Slot => 1,
                 Prim::EntityMoveDelta | Prim::EntityMoveDelta778 => 7,
@@ -316,6 +318,8 @@ impl<'t> Emitter<'t> {
             Prim::OptionalNbt => "Option<RawNbt>",
             Prim::AnonNbt => "AnonNbt",
             Prim::AnonOptionalNbt | Prim::LengthPrefixedAnonOptionalNbt => "Option<AnonNbt>",
+            Prim::OptionalStringOrEmpty => "ByteString",
+            Prim::PartialMatcherIds => "Vec<i32>",
             Prim::LpVec3 => "LpVec3",
             Prim::EntityMoveDelta => "crate::types::EntityMoveDelta",
             Prim::EntityMoveDelta778 => "crate::types::EntityMoveDelta778",
@@ -422,6 +426,16 @@ impl<'t> Emitter<'t> {
                         && let Some(o) = &s.presence
                     {
                         doc.push_str(&format!(" — {}", o.doc));
+                    }
+                    if matches!(t, Ty::Prim(Prim::OptionalStringOrEmpty)) {
+                        doc.push_str(" (optional on the wire: the empty string is an absent one)");
+                    }
+                    if matches!(t, Ty::Prim(Prim::PartialMatcherIds)) {
+                        doc.push_str(
+                            ": component predicate type ids, and `-1 - id` for a component type \
+                             the item must have. The predicates' values are read but not kept, so \
+                             a predicate type cannot be encoded",
+                        );
                     }
                     out.push((f.rust.clone(), ty, doc));
                 }
@@ -845,8 +859,9 @@ impl<'t> Emitter<'t> {
                         } else {
                             let min = self.min_size(elem);
                             format!(
-                                "{{ let c = {}; r.check_count(i64::from(c), {min})? }}",
-                                self.dec_prim(*p)
+                                "{{ let c = {}; {} }}",
+                                self.dec_prim(*p),
+                                check_count("c", min)
                             )
                         }
                     }
@@ -857,7 +872,7 @@ impl<'t> Emitter<'t> {
                             format!("usize::try_from({}).unwrap_or(0)", e.expr)
                         } else {
                             let min = self.min_size(elem);
-                            format!("r.check_count(i64::from({}), {min})?", e.expr)
+                            check_count(&e.expr, min)
                         }
                     }
                 };
@@ -974,6 +989,9 @@ impl<'t> Emitter<'t> {
                 }
             }
             Ty::Prim(Prim::Slot) => format!("{{ let _ = {}; }}", self.dec_prim(Prim::Slot)),
+            Ty::Prim(Prim::PartialMatcherIds) => {
+                "{ crate::types::predicate::skip_partial_matchers(r)?; }".into()
+            }
             Ty::Holder(e) => {
                 let inner = self.value(e, sc, Mode::Skip, None, name);
                 format!("{{ let id = r.read_varint()?; if id == 0 {{ let _ = {inner}; }} }}")
@@ -986,15 +1004,16 @@ impl<'t> Emitter<'t> {
                     Count::Prefix(p) => {
                         let min = self.min_size(elem);
                         format!(
-                            "{{ let c = {}; r.check_count(i64::from(c), {min})? }}",
-                            self.dec_prim(*p)
+                            "{{ let c = {}; {} }}",
+                            self.dec_prim(*p),
+                            check_count("c", min)
                         )
                     }
                     Count::Fixed(k) => k.to_string(),
                     Count::Field(f) => {
                         let e = self.lookup(f, sc);
                         let min = self.min_size(elem);
-                        format!("r.check_count(i64::from({}), {min})?", e.expr)
+                        check_count(&e.expr, min)
                     }
                 };
                 let ev = self.value(elem, sc, Mode::Skip, None, name);
@@ -1074,6 +1093,12 @@ impl<'t> Emitter<'t> {
             Prim::AnonNbt => "g.anon_nbt()".into(),
             Prim::AnonOptionalNbt | Prim::LengthPrefixedAnonOptionalNbt => {
                 "g.anon_opt_nbt()".into()
+            }
+            Prim::OptionalStringOrEmpty => {
+                "crate::types::predicate::generate_string_or_empty(g)".into()
+            }
+            Prim::PartialMatcherIds => {
+                "crate::types::predicate::generate_partial_matchers(g)".into()
             }
             Prim::LpVec3 => "<LpVec3 as Generate>::generate(g)".into(),
             Prim::EntityMoveDelta => {
@@ -1510,6 +1535,8 @@ fn dec_prim(p: Prim, layout: &str, slot: Option<&str>) -> String {
         Prim::AnonNbt => "AnonNbt::read(r)?".into(),
         Prim::AnonOptionalNbt => "AnonNbt::read_optional(r)?".into(),
         Prim::LengthPrefixedAnonOptionalNbt => "AnonNbt::read_length_prefixed_optional(r)?".into(),
+        Prim::OptionalStringOrEmpty => "crate::types::predicate::read_string_or_empty(r)?".into(),
+        Prim::PartialMatcherIds => "crate::types::predicate::read_partial_matchers(r)?".into(),
         Prim::LpVec3 => "LpVec3::read(r)?".into(),
         Prim::EntityMoveDelta => "crate::types::EntityMoveDelta::read(r)?".into(),
         Prim::EntityMoveDelta778 => "crate::types::EntityMoveDelta778::read(r)?".into(),
@@ -1544,6 +1571,12 @@ fn enc_prim(p: Prim, v: &str, layout: &str) -> String {
         Prim::LengthPrefixedAnonOptionalNbt => {
             format!("AnonNbt::write_length_prefixed_optional(&{v}, w)?;")
         }
+        Prim::OptionalStringOrEmpty => {
+            format!("crate::types::predicate::write_string_or_empty(&{v}, w)?;")
+        }
+        Prim::PartialMatcherIds => {
+            format!("crate::types::predicate::write_partial_matchers(&{v}, w)?;")
+        }
         Prim::LpVec3 | Prim::EntityMoveDelta | Prim::EntityMoveDelta778 => format!("{v}.write(w);"),
         Prim::Position => format!("{v}.write(w, PositionLayout::{layout})?;"),
         Prim::Slot => format!("{v}.encode(w)?;"),
@@ -1562,6 +1595,16 @@ fn put_count(p: Prim, len: &str) -> String {
 
 fn total_bits(b: &Bitfield) -> u32 {
     b.fields.iter().map(|f| f.size).sum()
+}
+
+/// Checks an array count against the rest of the input. Elements that can take no bytes are
+/// counted over the whole packet, else a few bytes could ask for any number of them.
+fn check_count(count: &str, min_elem_size: usize) -> String {
+    if min_elem_size == 0 {
+        format!("r.check_zero_size_count(i64::from({count}))?")
+    } else {
+        format!("r.check_count(i64::from({count}), {min_elem_size})?")
+    }
 }
 
 fn read_bits(b: &Bitfield) -> String {

@@ -524,6 +524,65 @@ pub const PATCHES: &[Patch] = &[
         replace: r#""varint""#,
         why: "PaintingVariant.DIRECT_STREAM_CODEC writes the height with ByteBufCodecs.VAR_INT too",
     },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/ItemBlockProperty/1/2/type/1/fields/false/1/0/type",
+        expect: r#""string""#,
+        replace: r#""optionalStringOrEmpty""#,
+        why: "StatePropertiesPredicate.RangedMatcher.STREAM_CODEC writes the lower bound with \
+          ByteBufCodecs.optional(STRING_UTF8) (26.1.2 to 26.4 alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/ItemBlockProperty/1/2/type/1/fields/false/1/1/type",
+        expect: r#""string""#,
+        replace: r#""optionalStringOrEmpty""#,
+        why: "StatePropertiesPredicate.RangedMatcher.STREAM_CODEC writes the upper bound with \
+          ByteBufCodecs.optional(STRING_UTF8) too",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/ItemBlockPredicate/1/2/type",
+        expect: r#""anonOptionalNbt""#,
+        replace: r#"["option", "anonymousNbt"]"#,
+        why: "BlockPredicate.STREAM_CODEC writes the NBT with \
+          ByteBufCodecs.optional(NbtPredicate.STREAM_CODEC): a presence bool, then the tag \
+          (26.1.2 to 26.4 alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/ItemWrittenBookPage/1/1/type",
+        expect: r#""anonOptionalNbt""#,
+        replace: r#"["option", "anonymousNbt"]"#,
+        why: "Filterable.streamCodec writes the filtered text with ByteBufCodecs.optional: a \
+          presence bool, then the component (26.1.2 to 26.4 alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/DataComponentMatchers/1/1/type",
+        expect: r#"["array", {"countType": "varint", "type": "varint"}]"#,
+        replace: r#""partialMatcherIds""#,
+        why: "DataComponentPredicate.STREAM_CODEC lists singles, each \
+          ByteBufCodecs.either(predicate type, component type) and then the predicate through \
+          fromCodecWithRegistries (one tag); minecraft-data has the bare ids (26.1.2 to 26.4 \
+          alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/SlotComponent/1/1/type/1/fields/consumable/1/1/type/1/mappings",
+        expect: r#"{"0": "none", "1": "eat", "2": "drink", "3": "block", "4": "bow", "5": "spear", "6": "crossbow", "7": "spyglass", "8": "toot_horn", "9": "brush", "10": "bundle"}"#,
+        replace: r#"{"0": "none", "1": "eat", "2": "drink", "3": "block", "4": "bow", "5": "trident", "6": "crossbow", "7": "spyglass", "8": "toot_horn", "9": "brush", "10": "bundle", "11": "spear"}"#,
+        why: "ItemUseAnimation: 5 is TRIDENT and SPEAR is 11 (26.1.2 to 26.4 \
+          alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/SlotComponent/1/1/type/1/fields/equippable/1/0/type/1/mappings",
+        expect: r#"{"0": "main_hand", "1": "off_hand", "2": "feet", "3": "legs", "4": "chest", "5": "head", "6": "body", "7": "saddle"}"#,
+        replace: r#"{"0": "main_hand", "1": "feet", "2": "legs", "3": "chest", "4": "head", "5": "off_hand", "6": "body", "7": "saddle"}"#,
+        why: "EquipmentSlot.STREAM_CODEC maps by the id field, not by the ordinal: OFFHAND is 5, \
+          the armour slots are 1 to 4 (26.1.2 to 26.4 alike)",
+    },
 ];
 
 /// Applies the [`PATCHES`] of one minecraft-data version.
@@ -896,6 +955,7 @@ fn emit_version(spec: &'static VersionSpec, proto: &Value, source: String) -> Ve
         named_roots.push(resolver.resolve_root(rust, &format!("types.{name}"), &def, true));
     }
     ir::box_cycles(&mut named_roots, true);
+    ir::mark_recursive(&mut named_roots, true);
     let named_roots: Vec<(String, ir::Container)> = named_list
         .iter()
         .map(|(n, _)| n.clone())
@@ -922,6 +982,7 @@ fn emit_version(spec: &'static VersionSpec, proto: &Value, source: String) -> Ve
                 })
                 .collect();
             ir::box_cycles(&mut local_roots, false);
+            ir::mark_recursive(&mut local_roots, false);
             let local_roots: Vec<(String, ir::Container)> = local_list
                 .iter()
                 .map(|(n, _)| n.clone())
@@ -1107,19 +1168,39 @@ fn named_text<'t>(em: &mut Emitter<'t>, name: &str, c: &'t ir::Container) -> Str
     let enc = em.root_encode(c);
     let gen_ = em.root_generate(c);
     let r = &c.rust_name;
+    // The readers of a type that contains itself go through `Reader::nested`, which counts the
+    // levels.
+    let (nested_dec, nested_skip) = if c.recursive {
+        (
+            format!(
+                "{{ r.nested(Self::decode_level) }}\n}}\n{CFG}impl {r} {{\n    \
+                 fn decode_level(r: &mut Reader<'_>) -> DecodeResult<Self> "
+            ),
+            "{ r.nested(Self::skip_level) }\n    \
+             #[allow(unused_variables, clippy::let_unit_value)]\n    \
+             fn skip_level(r: &mut Reader<'_>) -> DecodeResult<()> ",
+        )
+    } else {
+        (String::new(), "")
+    };
     let _ = write!(
         text,
-        "{CFG}impl Decode for {r} {{\n    fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {{ Ok({dec}) }}\n}}\n\
+        "{CFG}impl Decode for {r} {{\n    fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {nested_dec}{{ Ok({dec}) }}\n}}\n\
          {CFG}impl Encode for {r} {{\n    fn encode(&self, w: &mut BytesMut) -> EncodeResult {{ {enc} Ok(()) }}\n}}\n\
          {CFG}#[cfg(feature = \"testgen\")]\nimpl Generate for {r} {{\n    fn generate(g: &mut Gen) -> Self {{ {gen_} }}\n}}\n"
     );
     if emit::SKIP_ROOTS.contains(&r.as_str()) {
         let skip = em.root_skip(c);
+        let allow = if c.recursive {
+            ""
+        } else {
+            "#[allow(unused_variables, clippy::let_unit_value)]\n    "
+        };
         let _ = write!(
             text,
             "{CFG}impl {r} {{\n    /// Skips one encoded value: reads exactly the bytes [`Decode::decode`] reads, \
-             builds nothing and allocates nothing.\n    #[allow(unused_variables, clippy::let_unit_value)]\n    \
-             pub fn skip(r: &mut Reader<'_>) -> DecodeResult<()> {{ {skip}; Ok(()) }}\n}}\n"
+             builds nothing and allocates nothing.\n    {allow}\
+             pub fn skip(r: &mut Reader<'_>) -> DecodeResult<()> {nested_skip}{{ {skip}; Ok(()) }}\n}}\n"
         );
     }
     text

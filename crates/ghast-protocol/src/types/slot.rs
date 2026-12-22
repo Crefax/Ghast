@@ -3,7 +3,7 @@
 //! NBT is kept raw ([`RawNbt`](crate::nbt::RawNbt)): decoding a `window_items` packet only walks the NBT to
 //! find its end; building a tree is up to the caller ([`RawNbt::parse`](crate::nbt::RawNbt::parse)).
 
-/// Slot format of 1.8 – 1.12.2: `i16` item id (`-1` = empty), `i8` count, `i16` damage,
+/// Slot format of 1.8 – 1.12.2: `i16` item id (negative = empty), `i8` count, `i16` damage,
 /// optional NBT (`0` byte = none).
 pub mod legacy {
     use bytes::{BufMut, BytesMut};
@@ -15,7 +15,7 @@ pub mod legacy {
     /// A non-empty item stack.
     #[derive(Debug, Clone, PartialEq, Eq, Hash)]
     pub struct ItemStack {
-        /// Numeric item id. Never `-1` (that encodes an empty slot).
+        /// Numeric item id. Never negative (that is an empty slot).
         pub id: i16,
         /// Stack size.
         pub count: i8,
@@ -50,7 +50,8 @@ pub mod legacy {
         #[inline]
         fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
             let id = r.read_i16()?;
-            if id == -1 {
+            // Any negative id, as vanilla.
+            if id < 0 {
                 return Ok(Slot(None));
             }
             Ok(Slot(Some(ItemStack {
@@ -68,10 +69,8 @@ pub mod legacy {
             match &self.0 {
                 None => w.put_i16(-1),
                 Some(it) => {
-                    if it.id == -1 {
-                        return Err(EncodeError::Invalid(
-                            "item id -1 is reserved for empty slots",
-                        ));
+                    if it.id < 0 {
+                        return Err(EncodeError::Invalid("negative item ids mean an empty slot"));
                     }
                     w.put_i16(it.id);
                     w.put_i8(it.count);
@@ -802,8 +801,26 @@ pub mod v775 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::codec::{Encode, decode_exact};
+    use crate::codec::{Decode, Encode, Reader, decode_exact};
     use bytes::{Bytes, BytesMut};
+
+    /// Vanilla 1.8.9 and 1.12.2 read nothing after any negative id.
+    #[test]
+    fn legacy_negative_ids_are_empty() {
+        for id in [-1i16, -2, i16::MIN] {
+            let b = Bytes::from([id.to_be_bytes(), [0, 42]].concat());
+            let mut r = Reader::new(&b);
+            assert_eq!(legacy::Slot::decode(&mut r), Ok(legacy::Slot::EMPTY));
+            assert_eq!(r.read_i16(), Ok(42), "id {id}");
+            let s = legacy::Slot(Some(legacy::ItemStack {
+                id,
+                count: 1,
+                damage: 0,
+                nbt: None,
+            }));
+            assert!(s.encode(&mut BytesMut::new()).is_err(), "id {id}");
+        }
+    }
 
     #[test]
     fn legacy_known_answers() {

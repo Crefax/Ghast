@@ -50,13 +50,49 @@ pub fn encode_to_bytes<T: Encode + ?Sized>(v: &T) -> Result<BytesMut, EncodeErro
 pub struct Reader<'a> {
     buf: &'a Bytes,
     pos: usize,
+    /// How many values of recursive types are being read around the current one.
+    depth: usize,
+    /// Elements of the arrays read so far whose elements can take no bytes.
+    zero_size: usize,
 }
+
+/// Most levels of a type that contains itself (an item in an item, an effect behind an
+/// effect). Vanilla has no limit of its own: its client disconnects when the stack runs out,
+/// ours would abort the process. In survival a bundle holds at most 16 levels of bundles and a
+/// container around them adds one; commands and creative mode can build deeper items (a chest
+/// picked with its contents, in a chest, …), which are refused beyond this. An unoptimised
+/// build takes about 66 KiB of stack a level (an optimised one 1 to 3), so that this fits the
+/// 2 MiB of a tokio worker there too.
+pub(crate) const MAX_NESTING: usize = 24;
 
 impl<'a> Reader<'a> {
     /// Creates a reader at the start of `buf`.
     #[inline]
     pub fn new(buf: &'a Bytes) -> Self {
-        Reader { buf, pos: 0 }
+        Reader {
+            buf,
+            pos: 0,
+            depth: 0,
+            zero_size: 0,
+        }
+    }
+
+    /// Runs `read` one level deeper; an error beyond [`MAX_NESTING`] levels. The generated code
+    /// reads the types that contain themselves through this.
+    // Only the 26.x versions have such types.
+    #[allow(dead_code)]
+    #[inline]
+    pub(crate) fn nested<T>(
+        &mut self,
+        read: impl FnOnce(&mut Self) -> DecodeResult<T>,
+    ) -> DecodeResult<T> {
+        if self.depth >= MAX_NESTING {
+            return Err(DecodeError::Invalid("nested too deep"));
+        }
+        self.depth += 1;
+        let v = read(self);
+        self.depth -= 1;
+        v
     }
 
     /// Number of unread bytes.
@@ -278,6 +314,18 @@ impl<'a> Reader<'a> {
             return Err(DecodeError::LengthTooLarge { len, limit });
         }
         Ok(len)
+    }
+
+    /// [`check_count`](Self::check_count) for arrays whose elements can take no bytes, for the
+    /// generated code: all of them together have at most [`ZERO_SIZE_ELEMENT_LIMIT`] elements
+    /// more than bytes were read. An element that does take bytes pays for itself this way.
+    // Only some versions have such arrays.
+    #[allow(dead_code)]
+    pub(crate) fn check_zero_size_count(&mut self, count: i64) -> DecodeResult<usize> {
+        let limit = (self.pos + ZERO_SIZE_ELEMENT_LIMIT).saturating_sub(self.zero_size);
+        let n = Self::check_len(count, limit.min(ZERO_SIZE_ELEMENT_LIMIT))?;
+        self.zero_size += n;
+        Ok(n)
     }
 
     /// Reads a VarInt length prefix and checks it is non-negative and at most `limit`.

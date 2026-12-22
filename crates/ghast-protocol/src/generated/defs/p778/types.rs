@@ -582,7 +582,7 @@ impl Generate for CommandSuggestion {
 pub struct DataComponentMatchers {
     /// `exactMatchers`
     pub exact_matchers: Vec<crate::defs::p778::types::SlotComponent>,
-    /// `partialMatchers`
+    /// `partialMatchers`: component predicate type ids, and `-1 - id` for a component type the item must have. The predicates' values are read but not kept, so a predicate type cannot be encoded
     pub partial_matchers: Vec<i32>,
 }
 #[cfg(feature = "v26_4")]
@@ -602,17 +602,7 @@ impl Decode for DataComponentMatchers {
                 }
                 v3
             };
-            let v4 = {
-                let v5 = {
-                    let c = r.read_varint()?;
-                    r.check_count(i64::from(c), 1)?
-                };
-                let mut v6 = Vec::with_capacity(v5.min(crate::codec::PREALLOC_LIMIT));
-                for _ in 0..v5 {
-                    v6.push(r.read_varint()?);
-                }
-                v6
-            };
+            let v4 = crate::types::predicate::read_partial_matchers(r)?;
             Self {
                 exact_matchers: v1,
                 partial_matchers: v4,
@@ -627,10 +617,7 @@ impl Encode for DataComponentMatchers {
         for v1 in (*self).exact_matchers.iter() {
             (*v1).encode(w)?;
         }
-        w.put_len_varint((*self).partial_matchers.len())?;
-        for v2 in (*self).partial_matchers.iter() {
-            w.put_varint((*v2));
-        }
+        crate::types::predicate::write_partial_matchers(&(*self).partial_matchers, w)?;
         Ok(())
     }
 }
@@ -647,14 +634,7 @@ impl Generate for DataComponentMatchers {
                 }
                 v3
             };
-            let v4 = {
-                let v5 = g.count();
-                let mut v6 = Vec::with_capacity(v5.min(crate::codec::PREALLOC_LIMIT));
-                for _ in 0..v5 {
-                    v6.push((g.int_in(-2147483648, 2147483647, &[]) as i32));
-                }
-                v6
-            };
+            let v4 = crate::types::predicate::generate_partial_matchers(g);
             Self {
                 exact_matchers: v1,
                 partial_matchers: v4,
@@ -1921,7 +1901,11 @@ impl Decode for ItemBlockPredicate {
             } else {
                 None
             };
-            let v5 = AnonNbt::read_optional(r)?;
+            let v5 = if r.read_bool()? {
+                Some(AnonNbt::read(r)?)
+            } else {
+                None
+            };
             let v6 = <crate::defs::p778::types::DataComponentMatchers as Decode>::decode(r)?;
             Self {
                 block_set: v1,
@@ -1952,7 +1936,13 @@ impl Encode for ItemBlockPredicate {
             }
             None => w.put_u8(0),
         }
-        AnonNbt::write_optional(&(*self).nbt, w);
+        match &(*self).nbt {
+            Some(v4) => {
+                w.put_u8(1);
+                (*v4).write(w);
+            }
+            None => w.put_u8(0),
+        }
         (*self).components.encode(w)?;
         Ok(())
     }
@@ -1981,7 +1971,7 @@ impl Generate for ItemBlockPredicate {
             } else {
                 None
             };
-            let v5 = g.anon_opt_nbt();
+            let v5 = if g.bool() { Some(g.anon_nbt()) } else { None };
             let v6 = <crate::defs::p778::types::DataComponentMatchers as Generate>::generate(g);
             Self {
                 block_set: v1,
@@ -4248,6 +4238,12 @@ pub struct SlotComponent {
 #[cfg(feature = "v26_4")]
 impl Decode for SlotComponent {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
+        r.nested(Self::decode_level)
+    }
+}
+#[cfg(feature = "v26_4")]
+impl SlotComponent {
+    fn decode_level(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
             let v1 = crate::defs::p778::types::SlotComponentType(r.read_varint()?);
             let v2 = (if (v1.0 == 0) {
@@ -7174,8 +7170,11 @@ impl Generate for SlotComponent {
                 crate::defs::p778::types::SlotComponentData::Consumable({
                     let v70 = g.f32();
                     let v71 = crate::defs::p775::types::SlotComponentDataConsumableAnimation(
-                        g.int_in(-2147483648, 2147483647, &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-                            as i32,
+                        g.int_in(
+                            -2147483648,
+                            2147483647,
+                            &[0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11],
+                        ) as i32,
                     );
                     let v72 = if g.bool() {
                         Some(if g.bool() {
@@ -8120,8 +8119,11 @@ impl Generate for SlotComponent {
 #[cfg(feature = "v26_4")]
 impl SlotComponent {
     /// Skips one encoded value: reads exactly the bytes [`Decode::decode`] reads, builds nothing and allocates nothing.
-    #[allow(unused_variables, clippy::let_unit_value)]
     pub fn skip(r: &mut Reader<'_>) -> DecodeResult<()> {
+        r.nested(Self::skip_level)
+    }
+    #[allow(unused_variables, clippy::let_unit_value)]
+    fn skip_level(r: &mut Reader<'_>) -> DecodeResult<()> {
         {
             let v1 = crate::defs::p778::types::SlotComponentType(r.read_varint()?);
             let v2 = (if (v1.0 == 0) {
@@ -8224,8 +8226,8 @@ impl SlotComponent {
                                                     };
                                                 } else if (!v21) {
                                                     let _ = {
-                                                        let v24 = r.read_string()?;
-                                                        let v25 = r.read_string()?;
+                                                        let v24 = crate::types::predicate::read_string_or_empty(r)?;
+                                                        let v25 = crate::types::predicate::read_string_or_empty(r)?;
                                                     };
                                                 } else {
                                                     let _ = ();
@@ -8236,7 +8238,11 @@ impl SlotComponent {
                                 } else {
                                     None
                                 };
-                                let v26 = AnonNbt::read_optional(r)?;
+                                let v26 = if r.read_bool()? {
+                                    Some(AnonNbt::read(r)?)
+                                } else {
+                                    None
+                                };
                                 let v27 = {
                                     let v28 = {
                                         let v29 = {
@@ -8250,13 +8256,7 @@ impl SlotComponent {
                                         }
                                     };
                                     let v30 = {
-                                        let v31 = {
-                                            let c = r.read_varint()?;
-                                            r.check_count(i64::from(c), 1)?
-                                        };
-                                        for _ in 0..v31 {
-                                            let _ = r.read_varint()?;
-                                        }
+                                        crate::types::predicate::skip_partial_matchers(r)?;
                                     };
                                 };
                             };
@@ -8265,38 +8265,38 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 15) {
                 let _ = {
-                    let v32 = {
-                        let v33 = {
+                    let v31 = {
+                        let v32 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 5)?
                         };
-                        for _ in 0..v33 {
+                        for _ in 0..v32 {
                             let _ = {
-                                let v34 = if r.read_bool()? {
+                                let v33 = if r.read_bool()? {
                                     Some({
                                         HolderSet::skip(r)?;
                                     })
                                 } else {
                                     None
                                 };
-                                let v35 = if r.read_bool()? {
+                                let v34 = if r.read_bool()? {
                                     Some({
-                                        let v36 = {
+                                        let v35 = {
                                             let c = r.read_varint()?;
                                             r.check_count(i64::from(c), 2)?
                                         };
-                                        for _ in 0..v36 {
+                                        for _ in 0..v35 {
                                             let _ = {
-                                                let v37 = r.read_string()?;
-                                                let v38 = r.read_bool()?;
-                                                let v39 = (if v38 {
+                                                let v36 = r.read_string()?;
+                                                let v37 = r.read_bool()?;
+                                                let v38 = (if v37 {
                                                     let _ = {
-                                                        let v40 = r.read_string()?;
+                                                        let v39 = r.read_string()?;
                                                     };
-                                                } else if (!v38) {
+                                                } else if (!v37) {
                                                     let _ = {
-                                                        let v41 = r.read_string()?;
-                                                        let v42 = r.read_string()?;
+                                                        let v40 = crate::types::predicate::read_string_or_empty(r)?;
+                                                        let v41 = crate::types::predicate::read_string_or_empty(r)?;
                                                     };
                                                 } else {
                                                     let _ = ();
@@ -8307,27 +8307,25 @@ impl SlotComponent {
                                 } else {
                                     None
                                 };
-                                let v43 = AnonNbt::read_optional(r)?;
-                                let v44 = {
-                                    let v45 = {
-                                        let v46 = {
+                                let v42 = if r.read_bool()? {
+                                    Some(AnonNbt::read(r)?)
+                                } else {
+                                    None
+                                };
+                                let v43 = {
+                                    let v44 = {
+                                        let v45 = {
                                             let c = r.read_varint()?;
                                             r.check_count(i64::from(c), 1)?
                                         };
-                                        for _ in 0..v46 {
+                                        for _ in 0..v45 {
                                             let _ = {
                                                 crate::defs::p778::types::SlotComponent::skip(r)?;
                                             };
                                         }
                                     };
-                                    let v47 = {
-                                        let v48 = {
-                                            let c = r.read_varint()?;
-                                            r.check_count(i64::from(c), 1)?
-                                        };
-                                        for _ in 0..v48 {
-                                            let _ = r.read_varint()?;
-                                        }
+                                    let v46 = {
+                                        crate::types::predicate::skip_partial_matchers(r)?;
                                     };
                                 };
                             };
@@ -8336,23 +8334,23 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 16) {
                 let _ = {
-                    let v49 = {
+                    let v47 = {
                         let c = r.read_varint()?;
                         r.check_count(i64::from(c), 13)?
                     };
-                    for _ in 0..v49 {
+                    for _ in 0..v47 {
                         let _ = {
-                            let v50 = r.read_varint()?;
-                            let v51 = r.read_string()?;
-                            let v52 = r.read_f64()?;
-                            let v53 = crate::defs::p775::types::SlotComponentDataAttributeModifiersOperation(r.read_varint()?);
-                            let v54 =
+                            let v48 = r.read_varint()?;
+                            let v49 = r.read_string()?;
+                            let v50 = r.read_f64()?;
+                            let v51 = crate::defs::p775::types::SlotComponentDataAttributeModifiersOperation(r.read_varint()?);
+                            let v52 =
                                 crate::defs::p775::types::SlotComponentDataAttributeModifiersSlot(
                                     r.read_varint()?,
                                 );
-                            let v55 = {
-                                let v56 = crate::defs::p775::types::SlotComponentDataAttributeModifiersDisplayType(r.read_varint()?);
-                                let v57 = if (v56.0 == 2) {
+                            let v53 = {
+                                let v54 = crate::defs::p775::types::SlotComponentDataAttributeModifiersDisplayType(r.read_varint()?);
+                                let v55 = if (v54.0 == 2) {
                                     Some(AnonNbt::read(r)?)
                                 } else {
                                     None
@@ -8363,13 +8361,22 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 17) {
                 let _ = {
-                    let v58 = {
-                        let v59 = {
+                    let v56 = {
+                        let v57 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 4)?
                         };
-                        for _ in 0..v59 {
+                        for _ in 0..v57 {
                             let _ = r.read_f32()?;
+                        }
+                    };
+                    let v58 = {
+                        let v59 = {
+                            let c = r.read_varint()?;
+                            r.check_count(i64::from(c), 1)?
+                        };
+                        for _ in 0..v59 {
+                            let _ = r.read_bool()?;
                         }
                     };
                     let v60 = {
@@ -8378,38 +8385,29 @@ impl SlotComponent {
                             r.check_count(i64::from(c), 1)?
                         };
                         for _ in 0..v61 {
-                            let _ = r.read_bool()?;
+                            let _ = r.read_string()?;
                         }
                     };
                     let v62 = {
                         let v63 = {
                             let c = r.read_varint()?;
-                            r.check_count(i64::from(c), 1)?
-                        };
-                        for _ in 0..v63 {
-                            let _ = r.read_string()?;
-                        }
-                    };
-                    let v64 = {
-                        let v65 = {
-                            let c = r.read_varint()?;
                             r.check_count(i64::from(c), 4)?
                         };
-                        for _ in 0..v65 {
+                        for _ in 0..v63 {
                             let _ = r.read_i32()?;
                         }
                     };
                 };
             } else if (v1.0 == 18) {
                 let _ = {
-                    let v66 = r.read_bool()?;
-                    let v67 = r.read_bool()?;
-                    let v68 = {
-                        let v69 = {
+                    let v64 = r.read_bool()?;
+                    let v65 = r.read_bool()?;
+                    let v66 = {
+                        let v67 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 1)?
                         };
-                        for _ in 0..v69 {
+                        for _ in 0..v67 {
                             let _ = r.read_varint()?;
                         }
                     };
@@ -8424,47 +8422,47 @@ impl SlotComponent {
                 let _ = AnonNbt::read(r)?;
             } else if (v1.0 == 37) {
                 let _ = {
-                    let v70 = r.read_f32()?;
-                    let v71 = r.read_f32()?;
-                    let v72 = {
-                        let v73 = {
+                    let v68 = r.read_f32()?;
+                    let v69 = r.read_f32()?;
+                    let v70 = {
+                        let v71 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 13)?
                         };
-                        for _ in 0..v73 {
+                        for _ in 0..v71 {
                             let _ = {
-                                let v74 = r.read_f32()?;
-                                let v75 = if r.read_bool()? {
+                                let v72 = r.read_f32()?;
+                                let v73 = if r.read_bool()? {
                                     Some({
                                         HolderSet::skip(r)?;
                                     })
                                 } else {
                                     None
                                 };
-                                let v76 = r.read_f32()?;
-                                let v77 = r.read_f32()?;
+                                let v74 = r.read_f32()?;
+                                let v75 = r.read_f32()?;
                             };
                         }
                     };
-                    let v78 = {
+                    let v76 = {
+                        let v77 = r.read_f32()?;
+                        let v78 = r.read_f32()?;
                         let v79 = r.read_f32()?;
-                        let v80 = r.read_f32()?;
-                        let v81 = r.read_f32()?;
                     };
-                    let v82 = if r.read_bool()? {
+                    let v80 = if r.read_bool()? {
                         Some({
                             HolderSet::skip(r)?;
                         })
                     } else {
                         None
                     };
-                    let v83 = if r.read_bool()? {
+                    let v81 = if r.read_bool()? {
                         Some({
                             let id = r.read_varint()?;
                             if id == 0 {
                                 let _ = {
-                                    let v84 = r.read_string()?;
-                                    let v85 = if r.read_bool()? {
+                                    let v82 = r.read_string()?;
+                                    let v83 = if r.read_bool()? {
                                         Some(r.read_f32()?)
                                     } else {
                                         None
@@ -8475,13 +8473,13 @@ impl SlotComponent {
                     } else {
                         None
                     };
-                    let v86 = if r.read_bool()? {
+                    let v84 = if r.read_bool()? {
                         Some({
                             let id = r.read_varint()?;
                             if id == 0 {
                                 let _ = {
-                                    let v87 = r.read_string()?;
-                                    let v88 = if r.read_bool()? {
+                                    let v85 = r.read_string()?;
+                                    let v86 = if r.read_bool()? {
                                         Some(r.read_f32()?)
                                     } else {
                                         None
@@ -8495,23 +8493,23 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 23) {
                 let _ = {
-                    let v89 = r.read_varint()?;
-                    let v90 = r.read_f32()?;
-                    let v91 = r.read_bool()?;
+                    let v87 = r.read_varint()?;
+                    let v88 = r.read_f32()?;
+                    let v89 = r.read_bool()?;
                 };
             } else if (v1.0 == 24) {
                 let _ = {
-                    let v92 = r.read_f32()?;
-                    let v93 = crate::defs::p775::types::SlotComponentDataConsumableAnimation(
+                    let v90 = r.read_f32()?;
+                    let v91 = crate::defs::p775::types::SlotComponentDataConsumableAnimation(
                         r.read_varint()?,
                     );
-                    let v94 = if r.read_bool()? {
+                    let v92 = if r.read_bool()? {
                         Some({
                             let id = r.read_varint()?;
                             if id == 0 {
                                 let _ = {
-                                    let v95 = r.read_string()?;
-                                    let v96 = if r.read_bool()? {
+                                    let v93 = r.read_string()?;
+                                    let v94 = if r.read_bool()? {
                                         Some(r.read_f32()?)
                                     } else {
                                         None
@@ -8522,34 +8520,34 @@ impl SlotComponent {
                     } else {
                         None
                     };
-                    let v97 = r.read_bool()?;
-                    let v98 = {
-                        let v99 = {
+                    let v95 = r.read_bool()?;
+                    let v96 = {
+                        let v97 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 1)?
                         };
-                        for _ in 0..v99 {
+                        for _ in 0..v97 {
                             let _ = {
-                                let v100 = crate::defs::p775::types::ItemConsumeEffectType(
+                                let v98 = crate::defs::p775::types::ItemConsumeEffectType(
                                     r.read_varint()?,
                                 );
-                                let v101 = (if (v100.0 == 0) {
+                                let v99 = (if (v98.0 == 0) {
                                     let _ = {
-                                        let v102 = {
-                                            let v103 = {
+                                        let v100 = {
+                                            let v101 = {
                                                 let c = r.read_varint()?;
                                                 r.check_count(i64::from(c), 7)?
                                             };
-                                            for _ in 0..v103 {
+                                            for _ in 0..v101 {
                                                 let _ = {
-                                                    let v104 = r.read_varint()?;
-                                                    let v105 = {
-                                                        let v106 = r.read_varint()?;
-                                                        let v107 = r.read_varint()?;
+                                                    let v102 = r.read_varint()?;
+                                                    let v103 = {
+                                                        let v104 = r.read_varint()?;
+                                                        let v105 = r.read_varint()?;
+                                                        let v106 = r.read_bool()?;
+                                                        let v107 = r.read_bool()?;
                                                         let v108 = r.read_bool()?;
-                                                        let v109 = r.read_bool()?;
-                                                        let v110 = r.read_bool()?;
-                                                        let v111 = if r.read_bool()? {
+                                                        let v109 = if r.read_bool()? {
                                                             Some(Box::new({
                                                                 let _ = <crate::defs::p775::types::ItemEffectDetail as Decode>::decode(r)?;
                                                             }))
@@ -8560,29 +8558,29 @@ impl SlotComponent {
                                                 };
                                             }
                                         };
-                                        let v112 = r.read_f32()?;
+                                        let v110 = r.read_f32()?;
                                     };
-                                } else if (v100.0 == 1) {
+                                } else if (v98.0 == 1) {
                                     let _ = {
-                                        let v113 = {
+                                        let v111 = {
                                             HolderSet::skip(r)?;
                                         };
                                     };
-                                } else if (v100.0 == 2) {
+                                } else if (v98.0 == 2) {
                                     let _ = ();
-                                } else if (v100.0 == 3) {
+                                } else if (v98.0 == 3) {
                                     let _ = {
-                                        let v114 = r.read_f32()?;
-                                        let v115 = r.read_bool()?;
+                                        let v112 = r.read_f32()?;
+                                        let v113 = r.read_bool()?;
                                     };
-                                } else if (v100.0 == 4) {
+                                } else if (v98.0 == 4) {
                                     let _ = {
-                                        let v116 = {
+                                        let v114 = {
                                             let id = r.read_varint()?;
                                             if id == 0 {
                                                 let _ = {
-                                                    let v117 = r.read_string()?;
-                                                    let v118 = if r.read_bool()? {
+                                                    let v115 = r.read_string()?;
+                                                    let v116 = if r.read_bool()? {
                                                         Some(r.read_f32()?)
                                                     } else {
                                                         None
@@ -8600,23 +8598,23 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 25) {
                 let _ = {
+                    let v117 = r.read_varint()?;
+                    let v118 = r.read_varint()?;
                     let v119 = r.read_varint()?;
                     let v120 = r.read_varint()?;
-                    let v121 = r.read_varint()?;
-                    let v122 = r.read_varint()?;
-                    let v123 = {
-                        let v124 = r.check_count(i64::from(v121), 1)?;
-                        for _ in 0..v124 {
+                    let v121 = {
+                        let v122 = r.check_count(i64::from(v119), 1)?;
+                        for _ in 0..v122 {
                             let _ = {
                                 crate::defs::p778::types::SlotComponent::skip(r)?;
                             };
                         }
                     };
-                    let v125 = {
-                        let v126 = r.check_count(i64::from(v122), 1)?;
-                        for _ in 0..v126 {
+                    let v123 = {
+                        let v124 = r.check_count(i64::from(v120), 1)?;
+                        for _ in 0..v124 {
                             let _ = {
-                                let v127 =
+                                let v125 =
                                     crate::defs::p778::types::SlotComponentType(r.read_varint()?);
                             };
                         }
@@ -8624,8 +8622,8 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 26) {
                 let _ = {
-                    let v128 = r.read_f32()?;
-                    let v129 = if r.read_bool()? {
+                    let v126 = r.read_f32()?;
+                    let v127 = if r.read_bool()? {
                         Some(r.read_string()?)
                     } else {
                         None
@@ -8633,28 +8631,28 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 27) {
                 let _ = {
-                    let v130 = {
+                    let v128 = {
                         HolderSet::skip(r)?;
                     };
                 };
             } else if (v1.0 == 28) {
                 let _ = {
-                    let v131 = {
-                        let v132 = {
+                    let v129 = {
+                        let v130 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 3)?
                         };
-                        for _ in 0..v132 {
+                        for _ in 0..v130 {
                             let _ = {
-                                let v133 = {
+                                let v131 = {
                                     HolderSet::skip(r)?;
                                 };
-                                let v134 = if r.read_bool()? {
+                                let v132 = if r.read_bool()? {
                                     Some(r.read_f32()?)
                                 } else {
                                     None
                                 };
-                                let v135 = if r.read_bool()? {
+                                let v133 = if r.read_bool()? {
                                     Some(r.read_bool()?)
                                 } else {
                                     None
@@ -8662,37 +8660,37 @@ impl SlotComponent {
                             };
                         }
                     };
-                    let v136 = r.read_f32()?;
-                    let v137 = r.read_varint()?;
-                    let v138 = r.read_bool()?;
+                    let v134 = r.read_f32()?;
+                    let v135 = r.read_varint()?;
+                    let v136 = r.read_bool()?;
                 };
             } else if (v1.0 == 29) {
                 let _ = {
-                    let v139 = r.read_varint()?;
-                    let v140 = r.read_f32()?;
+                    let v137 = r.read_varint()?;
+                    let v138 = r.read_f32()?;
                 };
             } else if (v1.0 == 30) {
                 let _ = {
+                    let v139 = r.read_f32()?;
+                    let v140 = r.read_f32()?;
                     let v141 = r.read_f32()?;
                     let v142 = r.read_f32()?;
                     let v143 = r.read_f32()?;
                     let v144 = r.read_f32()?;
-                    let v145 = r.read_f32()?;
-                    let v146 = r.read_f32()?;
                 };
             } else if (v1.0 == 31) {
                 let _ = r.read_varint()?;
             } else if (v1.0 == 32) {
                 let _ = {
-                    let v147 =
+                    let v145 =
                         crate::defs::p775::types::SlotComponentDataEquippableSlot(r.read_varint()?);
-                    let v148 = if r.read_bool()? {
+                    let v146 = if r.read_bool()? {
                         Some({
                             let id = r.read_varint()?;
                             if id == 0 {
                                 let _ = {
-                                    let v149 = r.read_string()?;
-                                    let v150 = if r.read_bool()? {
+                                    let v147 = r.read_string()?;
+                                    let v148 = if r.read_bool()? {
                                         Some(r.read_f32()?)
                                     } else {
                                         None
@@ -8703,35 +8701,35 @@ impl SlotComponent {
                     } else {
                         None
                     };
+                    let v149 = if r.read_bool()? {
+                        Some(r.read_string()?)
+                    } else {
+                        None
+                    };
+                    let v150 = if r.read_bool()? {
+                        Some(r.read_string()?)
+                    } else {
+                        None
+                    };
                     let v151 = if r.read_bool()? {
-                        Some(r.read_string()?)
-                    } else {
-                        None
-                    };
-                    let v152 = if r.read_bool()? {
-                        Some(r.read_string()?)
-                    } else {
-                        None
-                    };
-                    let v153 = if r.read_bool()? {
                         Some({
                             HolderSet::skip(r)?;
                         })
                     } else {
                         None
                     };
+                    let v152 = r.read_bool()?;
+                    let v153 = r.read_bool()?;
                     let v154 = r.read_bool()?;
                     let v155 = r.read_bool()?;
                     let v156 = r.read_bool()?;
-                    let v157 = r.read_bool()?;
-                    let v158 = r.read_bool()?;
-                    let v159 = if r.read_bool()? {
+                    let v157 = if r.read_bool()? {
                         Some({
                             let id = r.read_varint()?;
                             if id == 0 {
                                 let _ = {
-                                    let v160 = r.read_string()?;
-                                    let v161 = if r.read_bool()? {
+                                    let v158 = r.read_string()?;
+                                    let v159 = if r.read_bool()? {
                                         Some(r.read_f32()?)
                                     } else {
                                         None
@@ -8745,7 +8743,7 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 33) {
                 let _ = {
-                    let v162 = {
+                    let v160 = {
                         HolderSet::skip(r)?;
                     };
                 };
@@ -8755,33 +8753,33 @@ impl SlotComponent {
                 let _ = r.read_string()?;
             } else if (v1.0 == 36) {
                 let _ = {
-                    let v163 = {
-                        let v164 = {
+                    let v161 = {
+                        let v162 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 1)?
                         };
-                        for _ in 0..v164 {
+                        for _ in 0..v162 {
                             let _ = {
-                                let v165 = crate::defs::p775::types::ItemConsumeEffectType(
+                                let v163 = crate::defs::p775::types::ItemConsumeEffectType(
                                     r.read_varint()?,
                                 );
-                                let v166 = (if (v165.0 == 0) {
+                                let v164 = (if (v163.0 == 0) {
                                     let _ = {
-                                        let v167 = {
-                                            let v168 = {
+                                        let v165 = {
+                                            let v166 = {
                                                 let c = r.read_varint()?;
                                                 r.check_count(i64::from(c), 7)?
                                             };
-                                            for _ in 0..v168 {
+                                            for _ in 0..v166 {
                                                 let _ = {
-                                                    let v169 = r.read_varint()?;
-                                                    let v170 = {
-                                                        let v171 = r.read_varint()?;
-                                                        let v172 = r.read_varint()?;
+                                                    let v167 = r.read_varint()?;
+                                                    let v168 = {
+                                                        let v169 = r.read_varint()?;
+                                                        let v170 = r.read_varint()?;
+                                                        let v171 = r.read_bool()?;
+                                                        let v172 = r.read_bool()?;
                                                         let v173 = r.read_bool()?;
-                                                        let v174 = r.read_bool()?;
-                                                        let v175 = r.read_bool()?;
-                                                        let v176 = if r.read_bool()? {
+                                                        let v174 = if r.read_bool()? {
                                                             Some(Box::new({
                                                                 let _ = <crate::defs::p775::types::ItemEffectDetail as Decode>::decode(r)?;
                                                             }))
@@ -8792,29 +8790,29 @@ impl SlotComponent {
                                                 };
                                             }
                                         };
-                                        let v177 = r.read_f32()?;
+                                        let v175 = r.read_f32()?;
                                     };
-                                } else if (v165.0 == 1) {
+                                } else if (v163.0 == 1) {
                                     let _ = {
-                                        let v178 = {
+                                        let v176 = {
                                             HolderSet::skip(r)?;
                                         };
                                     };
-                                } else if (v165.0 == 2) {
+                                } else if (v163.0 == 2) {
                                     let _ = ();
-                                } else if (v165.0 == 3) {
+                                } else if (v163.0 == 3) {
                                     let _ = {
-                                        let v179 = r.read_f32()?;
-                                        let v180 = r.read_bool()?;
+                                        let v177 = r.read_f32()?;
+                                        let v178 = r.read_bool()?;
                                     };
-                                } else if (v165.0 == 4) {
+                                } else if (v163.0 == 4) {
                                     let _ = {
-                                        let v181 = {
+                                        let v179 = {
                                             let id = r.read_varint()?;
                                             if id == 0 {
                                                 let _ = {
-                                                    let v182 = r.read_string()?;
-                                                    let v183 = if r.read_bool()? {
+                                                    let v180 = r.read_string()?;
+                                                    let v181 = if r.read_bool()? {
                                                         Some(r.read_f32()?)
                                                     } else {
                                                         None
@@ -8832,15 +8830,15 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 38) {
                 let _ = {
-                    let v184 = r.read_bool()?;
-                    let v185 = r.read_bool()?;
-                    let v186 = if r.read_bool()? {
+                    let v182 = r.read_bool()?;
+                    let v183 = r.read_bool()?;
+                    let v184 = if r.read_bool()? {
                         Some({
                             let id = r.read_varint()?;
                             if id == 0 {
                                 let _ = {
-                                    let v187 = r.read_string()?;
-                                    let v188 = if r.read_bool()? {
+                                    let v185 = r.read_string()?;
+                                    let v186 = if r.read_bool()? {
                                         Some(r.read_f32()?)
                                     } else {
                                         None
@@ -8851,13 +8849,13 @@ impl SlotComponent {
                     } else {
                         None
                     };
-                    let v189 = if r.read_bool()? {
+                    let v187 = if r.read_bool()? {
                         Some({
                             let id = r.read_varint()?;
                             if id == 0 {
                                 let _ = {
-                                    let v190 = r.read_string()?;
-                                    let v191 = if r.read_bool()? {
+                                    let v188 = r.read_string()?;
+                                    let v189 = if r.read_bool()? {
                                         Some(r.read_f32()?)
                                     } else {
                                         None
@@ -8871,44 +8869,44 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 39) {
                 let _ = {
-                    let v192 = r.read_varint()?;
-                    let v193 = r.read_varint()?;
-                    let v194 = if r.read_bool()? {
+                    let v190 = r.read_varint()?;
+                    let v191 = r.read_varint()?;
+                    let v192 = if r.read_bool()? {
                         Some({
-                            let v195 = r.read_varint()?;
-                            let v196 = r.read_f32()?;
-                            let v197 = r.read_f32()?;
+                            let v193 = r.read_varint()?;
+                            let v194 = r.read_f32()?;
+                            let v195 = r.read_f32()?;
                         })
                     } else {
                         None
                     };
-                    let v198 = if r.read_bool()? {
+                    let v196 = if r.read_bool()? {
                         Some({
-                            let v199 = r.read_varint()?;
-                            let v200 = r.read_f32()?;
-                            let v201 = r.read_f32()?;
+                            let v197 = r.read_varint()?;
+                            let v198 = r.read_f32()?;
+                            let v199 = r.read_f32()?;
                         })
                     } else {
                         None
                     };
-                    let v202 = if r.read_bool()? {
+                    let v200 = if r.read_bool()? {
                         Some({
-                            let v203 = r.read_varint()?;
-                            let v204 = r.read_f32()?;
-                            let v205 = r.read_f32()?;
+                            let v201 = r.read_varint()?;
+                            let v202 = r.read_f32()?;
+                            let v203 = r.read_f32()?;
                         })
                     } else {
                         None
                     };
-                    let v206 = r.read_f32()?;
-                    let v207 = r.read_f32()?;
-                    let v208 = if r.read_bool()? {
+                    let v204 = r.read_f32()?;
+                    let v205 = r.read_f32()?;
+                    let v206 = if r.read_bool()? {
                         Some({
                             let id = r.read_varint()?;
                             if id == 0 {
                                 let _ = {
-                                    let v209 = r.read_string()?;
-                                    let v210 = if r.read_bool()? {
+                                    let v207 = r.read_string()?;
+                                    let v208 = if r.read_bool()? {
                                         Some(r.read_f32()?)
                                     } else {
                                         None
@@ -8919,13 +8917,13 @@ impl SlotComponent {
                     } else {
                         None
                     };
-                    let v211 = if r.read_bool()? {
+                    let v209 = if r.read_bool()? {
                         Some({
                             let id = r.read_varint()?;
                             if id == 0 {
                                 let _ = {
-                                    let v212 = r.read_string()?;
-                                    let v213 = if r.read_bool()? {
+                                    let v210 = r.read_string()?;
+                                    let v211 = if r.read_bool()? {
                                         Some(r.read_f32()?)
                                     } else {
                                         None
@@ -8953,30 +8951,30 @@ impl SlotComponent {
                 let _ = r.read_f32()?;
             } else if (v1.0 == 52) {
                 let _ = {
-                    let v214 = {
-                        let v215 = {
+                    let v212 = {
+                        let v213 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 4)?
                         };
-                        for _ in 0..v215 {
+                        for _ in 0..v213 {
                             let _ = {
+                                let v214 = r.read_varint()?;
+                                let v215 = r.read_varint()?;
                                 let v216 = r.read_varint()?;
                                 let v217 = r.read_varint()?;
-                                let v218 = r.read_varint()?;
-                                let v219 = r.read_varint()?;
-                                let v220 = {
-                                    let v221 = r.check_count(i64::from(v218), 1)?;
-                                    for _ in 0..v221 {
+                                let v218 = {
+                                    let v219 = r.check_count(i64::from(v216), 1)?;
+                                    for _ in 0..v219 {
                                         let _ = {
                                             crate::defs::p778::types::SlotComponent::skip(r)?;
                                         };
                                     }
                                 };
-                                let v222 = {
-                                    let v223 = r.check_count(i64::from(v219), 1)?;
-                                    for _ in 0..v223 {
+                                let v220 = {
+                                    let v221 = r.check_count(i64::from(v217), 1)?;
+                                    for _ in 0..v221 {
                                         let _ = {
-                                            let v224 = crate::defs::p778::types::SlotComponentType(
+                                            let v222 = crate::defs::p778::types::SlotComponentType(
                                                 r.read_varint()?,
                                             );
                                         };
@@ -8988,30 +8986,30 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 53) {
                 let _ = {
-                    let v225 = {
-                        let v226 = {
+                    let v223 = {
+                        let v224 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 4)?
                         };
-                        for _ in 0..v226 {
+                        for _ in 0..v224 {
                             let _ = {
+                                let v225 = r.read_varint()?;
+                                let v226 = r.read_varint()?;
                                 let v227 = r.read_varint()?;
                                 let v228 = r.read_varint()?;
-                                let v229 = r.read_varint()?;
-                                let v230 = r.read_varint()?;
-                                let v231 = {
-                                    let v232 = r.check_count(i64::from(v229), 1)?;
-                                    for _ in 0..v232 {
+                                let v229 = {
+                                    let v230 = r.check_count(i64::from(v227), 1)?;
+                                    for _ in 0..v230 {
                                         let _ = {
                                             crate::defs::p778::types::SlotComponent::skip(r)?;
                                         };
                                     }
                                 };
-                                let v233 = {
-                                    let v234 = r.check_count(i64::from(v230), 1)?;
-                                    for _ in 0..v234 {
+                                let v231 = {
+                                    let v232 = r.check_count(i64::from(v228), 1)?;
+                                    for _ in 0..v232 {
                                         let _ = {
-                                            let v235 = crate::defs::p778::types::SlotComponentType(
+                                            let v233 = crate::defs::p778::types::SlotComponentType(
                                                 r.read_varint()?,
                                             );
                                         };
@@ -9023,31 +9021,31 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 54) {
                 let _ = {
-                    let v236 = if r.read_bool()? {
+                    let v234 = if r.read_bool()? {
                         Some(r.read_varint()?)
                     } else {
                         None
                     };
-                    let v237 = if r.read_bool()? {
+                    let v235 = if r.read_bool()? {
                         Some(r.read_i32()?)
                     } else {
                         None
                     };
-                    let v238 = {
-                        let v239 = {
+                    let v236 = {
+                        let v237 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 7)?
                         };
-                        for _ in 0..v239 {
+                        for _ in 0..v237 {
                             let _ = {
-                                let v240 = r.read_varint()?;
-                                let v241 = {
-                                    let v242 = r.read_varint()?;
-                                    let v243 = r.read_varint()?;
+                                let v238 = r.read_varint()?;
+                                let v239 = {
+                                    let v240 = r.read_varint()?;
+                                    let v241 = r.read_varint()?;
+                                    let v242 = r.read_bool()?;
+                                    let v243 = r.read_bool()?;
                                     let v244 = r.read_bool()?;
-                                    let v245 = r.read_bool()?;
-                                    let v246 = r.read_bool()?;
-                                    let v247 = if r.read_bool()? {
+                                    let v245 = if r.read_bool()? {
                                         Some(Box::new({
                                             let _ = <crate::defs::p775::types::ItemEffectDetail as Decode>::decode(r)?;
                                         }))
@@ -9058,7 +9056,7 @@ impl SlotComponent {
                             };
                         }
                     };
-                    let v248 = if r.read_bool()? {
+                    let v246 = if r.read_bool()? {
                         Some(r.read_string()?)
                     } else {
                         None
@@ -9066,30 +9064,30 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 56) {
                 let _ = {
-                    let v249 = {
-                        let v250 = {
+                    let v247 = {
+                        let v248 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 2)?
                         };
-                        for _ in 0..v250 {
+                        for _ in 0..v248 {
                             let _ = {
-                                let v251 = r.read_varint()?;
-                                let v252 = r.read_varint()?;
+                                let v249 = r.read_varint()?;
+                                let v250 = r.read_varint()?;
                             };
                         }
                     };
                 };
             } else if (v1.0 == 57) {
                 let _ = {
-                    let v253 = {
-                        let v254 = {
+                    let v251 = {
+                        let v252 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 2)?
                         };
-                        for _ in 0..v254 {
+                        for _ in 0..v252 {
                             let _ = {
-                                let v255 = r.read_string()?;
-                                let v256 = if r.read_bool()? {
+                                let v253 = r.read_string()?;
+                                let v254 = if r.read_bool()? {
                                     Some(r.read_string()?)
                                 } else {
                                     None
@@ -9100,46 +9098,50 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 58) {
                 let _ = {
-                    let v257 = r.read_string()?;
-                    let v258 = if r.read_bool()? {
+                    let v255 = r.read_string()?;
+                    let v256 = if r.read_bool()? {
                         Some(r.read_string()?)
                     } else {
                         None
                     };
-                    let v259 = r.read_string()?;
-                    let v260 = r.read_varint()?;
-                    let v261 = {
-                        let v262 = {
+                    let v257 = r.read_string()?;
+                    let v258 = r.read_varint()?;
+                    let v259 = {
+                        let v260 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 2)?
                         };
-                        for _ in 0..v262 {
+                        for _ in 0..v260 {
                             let _ = {
-                                let v263 = AnonNbt::read(r)?;
-                                let v264 = AnonNbt::read_optional(r)?;
+                                let v261 = AnonNbt::read(r)?;
+                                let v262 = if r.read_bool()? {
+                                    Some(AnonNbt::read(r)?)
+                                } else {
+                                    None
+                                };
                             };
                         }
                     };
-                    let v265 = r.read_bool()?;
+                    let v263 = r.read_bool()?;
                 };
             } else if (v1.0 == 59) {
                 let _ = {
-                    let v266 = {
+                    let v264 = {
                         let id = r.read_varint()?;
                         if id == 0 {
                             let _ = {
-                                let v267 = r.read_string()?;
-                                let v268 = AnonNbt::read(r)?;
+                                let v265 = r.read_string()?;
+                                let v266 = AnonNbt::read(r)?;
                             };
                         }
                     };
-                    let v269 = {
+                    let v267 = {
                         let id = r.read_varint()?;
                         if id == 0 {
                             let _ = {
-                                let v270 = r.read_string()?;
-                                let v271 = AnonNbt::read(r)?;
-                                let v272 = r.read_bool()?;
+                                let v268 = r.read_string()?;
+                                let v269 = AnonNbt::read(r)?;
+                                let v270 = r.read_bool()?;
                             };
                         }
                     };
@@ -9148,13 +9150,13 @@ impl SlotComponent {
                 let _ = AnonNbt::read(r)?;
             } else if (v1.0 == 61) {
                 let _ = {
-                    let v273 = r.read_varint()?;
-                    let v274 = AnonNbt::read(r)?;
+                    let v271 = r.read_varint()?;
+                    let v272 = AnonNbt::read(r)?;
                 };
             } else if (v1.0 == 63) {
                 let _ = {
-                    let v275 = r.read_varint()?;
-                    let v276 = AnonNbt::read(r)?;
+                    let v273 = r.read_varint()?;
+                    let v274 = AnonNbt::read(r)?;
                 };
             } else if (v1.0 == 62) {
                 let _ = AnonNbt::read(r)?;
@@ -9163,12 +9165,12 @@ impl SlotComponent {
                     let id = r.read_varint()?;
                     if id == 0 {
                         let _ = {
-                            let v277 = {
+                            let v275 = {
                                 let id = r.read_varint()?;
                                 if id == 0 {
                                     let _ = {
-                                        let v278 = r.read_string()?;
-                                        let v279 = if r.read_bool()? {
+                                        let v276 = r.read_string()?;
+                                        let v277 = if r.read_bool()? {
                                             Some(r.read_f32()?)
                                         } else {
                                             None
@@ -9176,10 +9178,10 @@ impl SlotComponent {
                                     };
                                 }
                             };
-                            let v280 = r.read_f32()?;
-                            let v281 = r.read_f32()?;
-                            let v282 = r.read_varint()?;
-                            let v283 = AnonNbt::read(r)?;
+                            let v278 = r.read_f32()?;
+                            let v279 = r.read_f32()?;
+                            let v280 = r.read_varint()?;
+                            let v281 = AnonNbt::read(r)?;
                         };
                     }
                 };
@@ -9188,8 +9190,8 @@ impl SlotComponent {
                     let id = r.read_varint()?;
                     if id == 0 {
                         let _ = {
-                            let v284 = r.read_string()?;
-                            let v285 = AnonNbt::read(r)?;
+                            let v282 = r.read_string()?;
+                            let v283 = AnonNbt::read(r)?;
                         };
                     }
                 };
@@ -9200,12 +9202,12 @@ impl SlotComponent {
                     let id = r.read_varint()?;
                     if id == 0 {
                         let _ = {
-                            let v286 = {
+                            let v284 = {
                                 let id = r.read_varint()?;
                                 if id == 0 {
                                     let _ = {
-                                        let v287 = r.read_string()?;
-                                        let v288 = if r.read_bool()? {
+                                        let v285 = r.read_string()?;
+                                        let v286 = if r.read_bool()? {
                                             Some(r.read_f32()?)
                                         } else {
                                             None
@@ -9213,9 +9215,9 @@ impl SlotComponent {
                                     };
                                 }
                             };
-                            let v289 = AnonNbt::read(r)?;
-                            let v290 = r.read_f32()?;
-                            let v291 = r.read_varint()?;
+                            let v287 = AnonNbt::read(r)?;
+                            let v288 = r.read_f32()?;
+                            let v289 = r.read_varint()?;
                         };
                     }
                 };
@@ -9227,20 +9229,29 @@ impl SlotComponent {
                 let _ = AnonNbt::read(r)?;
             } else if (v1.0 == 70) {
                 let _ = {
-                    let v292 = if r.read_bool()? {
+                    let v290 = if r.read_bool()? {
                         Some({
-                            let v293 = r.read_string()?;
-                            let v294 = BlockPos::read(r, PositionLayout::Xzy)?;
+                            let v291 = r.read_string()?;
+                            let v292 = BlockPos::read(r, PositionLayout::Xzy)?;
                         })
                     } else {
                         None
                     };
-                    let v295 = r.read_bool()?;
+                    let v293 = r.read_bool()?;
                 };
             } else if (v1.0 == 71) {
                 let _ = {
-                    let v296 =
+                    let v294 =
                         crate::defs::p775::types::ItemFireworkExplosionShape(r.read_varint()?);
+                    let v295 = {
+                        let v296 = {
+                            let c = r.read_varint()?;
+                            r.check_count(i64::from(c), 4)?
+                        };
+                        for _ in 0..v296 {
+                            let _ = r.read_i32()?;
+                        }
+                    };
                     let v297 = {
                         let v298 = {
                             let c = r.read_varint()?;
@@ -9250,31 +9261,31 @@ impl SlotComponent {
                             let _ = r.read_i32()?;
                         }
                     };
-                    let v299 = {
-                        let v300 = {
-                            let c = r.read_varint()?;
-                            r.check_count(i64::from(c), 4)?
-                        };
-                        for _ in 0..v300 {
-                            let _ = r.read_i32()?;
-                        }
-                    };
-                    let v301 = r.read_bool()?;
-                    let v302 = r.read_bool()?;
+                    let v299 = r.read_bool()?;
+                    let v300 = r.read_bool()?;
                 };
             } else if (v1.0 == 72) {
                 let _ = {
-                    let v303 = r.read_varint()?;
-                    let v304 = {
-                        let v305 = {
+                    let v301 = r.read_varint()?;
+                    let v302 = {
+                        let v303 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 5)?
                         };
-                        for _ in 0..v305 {
+                        for _ in 0..v303 {
                             let _ = {
-                                let v306 = crate::defs::p775::types::ItemFireworkExplosionShape(
+                                let v304 = crate::defs::p775::types::ItemFireworkExplosionShape(
                                     r.read_varint()?,
                                 );
+                                let v305 = {
+                                    let v306 = {
+                                        let c = r.read_varint()?;
+                                        r.check_count(i64::from(c), 4)?
+                                    };
+                                    for _ in 0..v306 {
+                                        let _ = r.read_i32()?;
+                                    }
+                                };
                                 let v307 = {
                                     let v308 = {
                                         let c = r.read_varint()?;
@@ -9284,46 +9295,37 @@ impl SlotComponent {
                                         let _ = r.read_i32()?;
                                     }
                                 };
-                                let v309 = {
-                                    let v310 = {
-                                        let c = r.read_varint()?;
-                                        r.check_count(i64::from(c), 4)?
-                                    };
-                                    for _ in 0..v310 {
-                                        let _ = r.read_i32()?;
-                                    }
-                                };
-                                let v311 = r.read_bool()?;
-                                let v312 = r.read_bool()?;
+                                let v309 = r.read_bool()?;
+                                let v310 = r.read_bool()?;
                             };
                         }
                     };
                 };
             } else if (v1.0 == 73) {
                 let _ = {
-                    let v313 = crate::defs::p775::types::ResolvableProfileType(r.read_varint()?);
-                    let v314 = (if (v313.0 == 0) {
+                    let v311 = crate::defs::p775::types::ResolvableProfileType(r.read_varint()?);
+                    let v312 = (if (v311.0 == 0) {
                         let _ = {
-                            let v315 = if r.read_bool()? {
+                            let v313 = if r.read_bool()? {
                                 Some(r.read_string()?)
                             } else {
                                 None
                             };
-                            let v316 = if r.read_bool()? {
+                            let v314 = if r.read_bool()? {
                                 Some(r.read_uuid()?)
                             } else {
                                 None
                             };
-                            let v317 = {
-                                let v318 = {
+                            let v315 = {
+                                let v316 = {
                                     let c = r.read_varint()?;
                                     r.check_count(i64::from(c), 3)?
                                 };
-                                for _ in 0..v318 {
+                                for _ in 0..v316 {
                                     let _ = {
-                                        let v319 = r.read_string()?;
-                                        let v320 = r.read_string()?;
-                                        let v321 = if r.read_bool()? {
+                                        let v317 = r.read_string()?;
+                                        let v318 = r.read_string()?;
+                                        let v319 = if r.read_bool()? {
                                             Some(r.read_string()?)
                                         } else {
                                             None
@@ -9332,20 +9334,20 @@ impl SlotComponent {
                                 }
                             };
                         };
-                    } else if (v313.0 == 1) {
+                    } else if (v311.0 == 1) {
                         let _ = {
-                            let v322 = r.read_uuid()?;
-                            let v323 = r.read_string()?;
-                            let v324 = {
-                                let v325 = {
+                            let v320 = r.read_uuid()?;
+                            let v321 = r.read_string()?;
+                            let v322 = {
+                                let v323 = {
                                     let c = r.read_varint()?;
                                     r.check_count(i64::from(c), 3)?
                                 };
-                                for _ in 0..v325 {
+                                for _ in 0..v323 {
                                     let _ = {
-                                        let v326 = r.read_string()?;
-                                        let v327 = r.read_string()?;
-                                        let v328 = if r.read_bool()? {
+                                        let v324 = r.read_string()?;
+                                        let v325 = r.read_string()?;
+                                        let v326 = if r.read_bool()? {
                                             Some(r.read_string()?)
                                         } else {
                                             None
@@ -9357,23 +9359,23 @@ impl SlotComponent {
                     } else {
                         let _ = ();
                     });
-                    let v329 = {
+                    let v327 = {
+                        let v328 = if r.read_bool()? {
+                            Some(r.read_string()?)
+                        } else {
+                            None
+                        };
+                        let v329 = if r.read_bool()? {
+                            Some(r.read_string()?)
+                        } else {
+                            None
+                        };
                         let v330 = if r.read_bool()? {
                             Some(r.read_string()?)
                         } else {
                             None
                         };
                         let v331 = if r.read_bool()? {
-                            Some(r.read_string()?)
-                        } else {
-                            None
-                        };
-                        let v332 = if r.read_bool()? {
-                            Some(r.read_string()?)
-                        } else {
-                            None
-                        };
-                        let v333 = if r.read_bool()? {
                             Some(crate::defs::p775::types::PlayerSkinPatchModel(
                                 r.read_varint()?,
                             ))
@@ -9386,23 +9388,23 @@ impl SlotComponent {
                 let _ = r.read_string()?;
             } else if (v1.0 == 75) {
                 let _ = {
-                    let v334 = {
-                        let v335 = {
+                    let v332 = {
+                        let v333 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 2)?
                         };
-                        for _ in 0..v335 {
+                        for _ in 0..v333 {
                             let _ = {
-                                let v336 = {
+                                let v334 = {
                                     let id = r.read_varint()?;
                                     if id == 0 {
                                         let _ = {
-                                            let v337 = r.read_string()?;
-                                            let v338 = r.read_string()?;
+                                            let v335 = r.read_string()?;
+                                            let v336 = r.read_string()?;
                                         };
                                     }
                                 };
-                                let v339 = r.read_varint()?;
+                                let v337 = r.read_varint()?;
                             };
                         }
                     };
@@ -9411,25 +9413,25 @@ impl SlotComponent {
                 let _ = crate::defs::p775::types::DyeColor(r.read_varint()?);
             } else if (v1.0 == 77) {
                 let _ = {
-                    let v340 = if r.read_bool()? {
+                    let v338 = if r.read_bool()? {
                         Some({
+                            let v339 = r.read_varint()?;
+                            let v340 = r.read_varint()?;
                             let v341 = r.read_varint()?;
                             let v342 = r.read_varint()?;
-                            let v343 = r.read_varint()?;
-                            let v344 = r.read_varint()?;
+                            let v343 = {
+                                let v344 = r.check_count(i64::from(v341), 1)?;
+                                for _ in 0..v344 {
+                                    let _ = {
+                                        crate::defs::p778::types::SlotComponent::skip(r)?;
+                                    };
+                                }
+                            };
                             let v345 = {
-                                let v346 = r.check_count(i64::from(v343), 1)?;
+                                let v346 = r.check_count(i64::from(v342), 1)?;
                                 for _ in 0..v346 {
                                     let _ = {
-                                        crate::defs::p778::types::SlotComponent::skip(r)?;
-                                    };
-                                }
-                            };
-                            let v347 = {
-                                let v348 = r.check_count(i64::from(v344), 1)?;
-                                for _ in 0..v348 {
-                                    let _ = {
-                                        let v349 = crate::defs::p778::types::SlotComponentType(
+                                        let v347 = crate::defs::p778::types::SlotComponentType(
                                             r.read_varint()?,
                                         );
                                     };
@@ -9439,25 +9441,25 @@ impl SlotComponent {
                     } else {
                         None
                     };
-                    let v350 = if r.read_bool()? {
+                    let v348 = if r.read_bool()? {
                         Some({
+                            let v349 = r.read_varint()?;
+                            let v350 = r.read_varint()?;
                             let v351 = r.read_varint()?;
                             let v352 = r.read_varint()?;
-                            let v353 = r.read_varint()?;
-                            let v354 = r.read_varint()?;
+                            let v353 = {
+                                let v354 = r.check_count(i64::from(v351), 1)?;
+                                for _ in 0..v354 {
+                                    let _ = {
+                                        crate::defs::p778::types::SlotComponent::skip(r)?;
+                                    };
+                                }
+                            };
                             let v355 = {
-                                let v356 = r.check_count(i64::from(v353), 1)?;
+                                let v356 = r.check_count(i64::from(v352), 1)?;
                                 for _ in 0..v356 {
                                     let _ = {
-                                        crate::defs::p778::types::SlotComponent::skip(r)?;
-                                    };
-                                }
-                            };
-                            let v357 = {
-                                let v358 = r.check_count(i64::from(v354), 1)?;
-                                for _ in 0..v358 {
-                                    let _ = {
-                                        let v359 = crate::defs::p778::types::SlotComponentType(
+                                        let v357 = crate::defs::p778::types::SlotComponentType(
                                             r.read_varint()?,
                                         );
                                     };
@@ -9467,25 +9469,25 @@ impl SlotComponent {
                     } else {
                         None
                     };
-                    let v360 = if r.read_bool()? {
+                    let v358 = if r.read_bool()? {
                         Some({
+                            let v359 = r.read_varint()?;
+                            let v360 = r.read_varint()?;
                             let v361 = r.read_varint()?;
                             let v362 = r.read_varint()?;
-                            let v363 = r.read_varint()?;
-                            let v364 = r.read_varint()?;
-                            let v365 = {
-                                let v366 = r.check_count(i64::from(v363), 1)?;
-                                for _ in 0..v366 {
+                            let v363 = {
+                                let v364 = r.check_count(i64::from(v361), 1)?;
+                                for _ in 0..v364 {
                                     let _ = {
                                         crate::defs::p778::types::SlotComponent::skip(r)?;
                                     };
                                 }
                             };
-                            let v367 = {
-                                let v368 = r.check_count(i64::from(v364), 1)?;
-                                for _ in 0..v368 {
+                            let v365 = {
+                                let v366 = r.check_count(i64::from(v362), 1)?;
+                                for _ in 0..v366 {
                                     let _ = {
-                                        let v369 = crate::defs::p778::types::SlotComponentType(
+                                        let v367 = crate::defs::p778::types::SlotComponentType(
                                             r.read_varint()?,
                                         );
                                     };
@@ -9495,25 +9497,25 @@ impl SlotComponent {
                     } else {
                         None
                     };
-                    let v370 = if r.read_bool()? {
+                    let v368 = if r.read_bool()? {
                         Some({
+                            let v369 = r.read_varint()?;
+                            let v370 = r.read_varint()?;
                             let v371 = r.read_varint()?;
                             let v372 = r.read_varint()?;
-                            let v373 = r.read_varint()?;
-                            let v374 = r.read_varint()?;
-                            let v375 = {
-                                let v376 = r.check_count(i64::from(v373), 1)?;
-                                for _ in 0..v376 {
+                            let v373 = {
+                                let v374 = r.check_count(i64::from(v371), 1)?;
+                                for _ in 0..v374 {
                                     let _ = {
                                         crate::defs::p778::types::SlotComponent::skip(r)?;
                                     };
                                 }
                             };
-                            let v377 = {
-                                let v378 = r.check_count(i64::from(v374), 1)?;
-                                for _ in 0..v378 {
+                            let v375 = {
+                                let v376 = r.check_count(i64::from(v372), 1)?;
+                                for _ in 0..v376 {
                                     let _ = {
-                                        let v379 = crate::defs::p778::types::SlotComponentType(
+                                        let v377 = crate::defs::p778::types::SlotComponentType(
                                             r.read_varint()?,
                                         );
                                     };
@@ -9526,31 +9528,31 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 78) {
                 let _ = {
-                    let v380 = {
-                        let v381 = {
+                    let v378 = {
+                        let v379 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 1)?
                         };
-                        for _ in 0..v381 {
+                        for _ in 0..v379 {
                             let _ = if r.read_bool()? {
                                 Some({
+                                    let v380 = r.read_varint()?;
+                                    let v381 = r.read_varint()?;
                                     let v382 = r.read_varint()?;
                                     let v383 = r.read_varint()?;
-                                    let v384 = r.read_varint()?;
-                                    let v385 = r.read_varint()?;
-                                    let v386 = {
-                                        let v387 = r.check_count(i64::from(v384), 1)?;
-                                        for _ in 0..v387 {
+                                    let v384 = {
+                                        let v385 = r.check_count(i64::from(v382), 1)?;
+                                        for _ in 0..v385 {
                                             let _ = {
                                                 crate::defs::p778::types::SlotComponent::skip(r)?;
                                             };
                                         }
                                     };
-                                    let v388 = {
-                                        let v389 = r.check_count(i64::from(v385), 1)?;
-                                        for _ in 0..v389 {
+                                    let v386 = {
+                                        let v387 = r.check_count(i64::from(v383), 1)?;
+                                        for _ in 0..v387 {
                                             let _ = {
-                                                let v390 =
+                                                let v388 =
                                                     crate::defs::p778::types::SlotComponentType(
                                                         r.read_varint()?,
                                                     );
@@ -9566,32 +9568,32 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 79) {
                 let _ = {
-                    let v391 = {
-                        let v392 = {
+                    let v389 = {
+                        let v390 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 2)?
                         };
-                        for _ in 0..v392 {
+                        for _ in 0..v390 {
                             let _ = {
-                                let v393 = r.read_string()?;
-                                let v394 = r.read_string()?;
+                                let v391 = r.read_string()?;
+                                let v392 = r.read_string()?;
                             };
                         }
                     };
                 };
             } else if (v1.0 == 80) {
                 let _ = {
-                    let v395 = {
-                        let v396 = {
+                    let v393 = {
+                        let v394 = {
                             let c = r.read_varint()?;
                             r.check_count(i64::from(c), 4)?
                         };
-                        for _ in 0..v396 {
+                        for _ in 0..v394 {
                             let _ = {
+                                let v395 = r.read_varint()?;
+                                let v396 = AnonNbt::read(r)?;
                                 let v397 = r.read_varint()?;
-                                let v398 = AnonNbt::read(r)?;
-                                let v399 = r.read_varint()?;
-                                let v400 = r.read_varint()?;
+                                let v398 = r.read_varint()?;
                             };
                         }
                     };
@@ -9605,8 +9607,8 @@ impl SlotComponent {
                     let id = r.read_varint()?;
                     if id == 0 {
                         let _ = {
-                            let v401 = r.read_string()?;
-                            let v402 = if r.read_bool()? {
+                            let v399 = r.read_string()?;
+                            let v400 = if r.read_bool()? {
                                 Some(r.read_f32()?)
                             } else {
                                 None
@@ -9661,15 +9663,15 @@ impl SlotComponent {
                     let id = r.read_varint()?;
                     if id == 0 {
                         let _ = {
-                            let v403 = r.read_varint()?;
-                            let v404 = r.read_varint()?;
-                            let v405 = r.read_string()?;
-                            let v406 = if r.read_bool()? {
+                            let v401 = r.read_varint()?;
+                            let v402 = r.read_varint()?;
+                            let v403 = r.read_string()?;
+                            let v404 = if r.read_bool()? {
                                 Some(AnonNbt::read(r)?)
                             } else {
                                 None
                             };
-                            let v407 = if r.read_bool()? {
+                            let v405 = if r.read_bool()? {
                                 Some(AnonNbt::read(r)?)
                             } else {
                                 None
@@ -9693,23 +9695,23 @@ impl SlotComponent {
                 let _ = crate::defs::p775::types::DyeColor(r.read_varint()?);
             } else if (v1.0 == 81) {
                 let _ = {
+                    let v406 = r.read_varint()?;
+                    let v407 = r.read_varint()?;
                     let v408 = r.read_varint()?;
                     let v409 = r.read_varint()?;
-                    let v410 = r.read_varint()?;
-                    let v411 = r.read_varint()?;
-                    let v412 = {
-                        let v413 = r.check_count(i64::from(v410), 1)?;
-                        for _ in 0..v413 {
+                    let v410 = {
+                        let v411 = r.check_count(i64::from(v408), 1)?;
+                        for _ in 0..v411 {
                             let _ = {
                                 crate::defs::p778::types::SlotComponent::skip(r)?;
                             };
                         }
                     };
-                    let v414 = {
-                        let v415 = r.check_count(i64::from(v411), 1)?;
-                        for _ in 0..v415 {
+                    let v412 = {
+                        let v413 = r.check_count(i64::from(v409), 1)?;
+                        for _ in 0..v413 {
                             let _ = {
-                                let v416 =
+                                let v414 =
                                     crate::defs::p778::types::SlotComponentType(r.read_varint()?);
                             };
                         }
@@ -9717,17 +9719,17 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 40) {
                 let _ = {
-                    let v417 = crate::defs::p777::types::SlotComponentDataAttackAnimationType(
+                    let v415 = crate::defs::p777::types::SlotComponentDataAttackAnimationType(
                         r.read_varint()?,
                     );
-                    let v418 = r.read_varint()?;
+                    let v416 = r.read_varint()?;
                 };
             } else if (v1.0 == 41) {
                 let _ = {
-                    let v419 = crate::defs::p777::types::SlotComponentDataInteractAnimationType(
+                    let v417 = crate::defs::p777::types::SlotComponentDataInteractAnimationType(
                         r.read_varint()?,
                     );
-                    let v420 = r.read_varint()?;
+                    let v418 = r.read_varint()?;
                 };
             } else if (v1.0 == 43) {
                 let _ = r.read_varint()?;
@@ -9735,10 +9737,10 @@ impl SlotComponent {
                 let _ = r.read_varint()?;
             } else if (v1.0 == 85) {
                 let _ = {
-                    let v421 = r.read_bool()?;
-                    let v422 = (if v421 {
+                    let v419 = r.read_bool()?;
+                    let v420 = (if v419 {
                         let _ = r.read_i32()?;
-                    } else if (!v421) {
+                    } else if (!v419) {
                         let _ = r.read_string()?;
                     } else {
                         let _ = ();
@@ -9746,21 +9748,21 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 86) {
                 let _ = {
-                    let v423 = {
-                        let v424 = r.read_bool()?;
-                        let v425 = (if v424 {
+                    let v421 = {
+                        let v422 = r.read_bool()?;
+                        let v423 = (if v422 {
                             let _ = r.read_i32()?;
-                        } else if (!v424) {
+                        } else if (!v422) {
                             let _ = r.read_string()?;
                         } else {
                             let _ = ();
                         });
                     };
-                    let v426 = {
-                        let v427 = r.read_bool()?;
-                        let v428 = (if v427 {
+                    let v424 = {
+                        let v425 = r.read_bool()?;
+                        let v426 = (if v425 {
                             let _ = r.read_f32()?;
-                        } else if (!v427) {
+                        } else if (!v425) {
                             let _ = r.read_string()?;
                         } else {
                             let _ = ();
@@ -9769,21 +9771,21 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 87) {
                 let _ = {
-                    let v429 = {
-                        let v430 = r.read_bool()?;
-                        let v431 = (if v430 {
+                    let v427 = {
+                        let v428 = r.read_bool()?;
+                        let v429 = (if v428 {
                             let _ = r.read_i32()?;
-                        } else if (!v430) {
+                        } else if (!v428) {
                             let _ = r.read_string()?;
                         } else {
                             let _ = ();
                         });
                     };
-                    let v432 = {
-                        let v433 = r.read_bool()?;
-                        let v434 = (if v433 {
+                    let v430 = {
+                        let v431 = r.read_bool()?;
+                        let v432 = (if v431 {
                             let _ = r.read_f32()?;
-                        } else if (!v433) {
+                        } else if (!v431) {
                             let _ = r.read_string()?;
                         } else {
                             let _ = ();
@@ -9792,54 +9794,54 @@ impl SlotComponent {
                 };
             } else if (v1.0 == 88) {
                 let _ = {
-                    let v435 = {
+                    let v433 = {
                         HolderSet::skip(r)?;
                     };
-                    let v436 = r.read_f32()?;
+                    let v434 = r.read_f32()?;
                 };
             } else if (v1.0 == 118) {
                 let _ = r.read_varint()?;
             } else if (v1.0 == 119) {
                 let _ = {
-                    let v437 = {
+                    let v435 = {
+                        let v436 = AnonNbt::read(r)?;
+                        let v437 = AnonNbt::read(r)?;
                         let v438 = AnonNbt::read(r)?;
                         let v439 = AnonNbt::read(r)?;
-                        let v440 = AnonNbt::read(r)?;
-                        let v441 = AnonNbt::read(r)?;
                     };
-                    let v442 = if r.read_bool()? {
+                    let v440 = if r.read_bool()? {
                         Some({
+                            let v441 = AnonNbt::read(r)?;
+                            let v442 = AnonNbt::read(r)?;
                             let v443 = AnonNbt::read(r)?;
                             let v444 = AnonNbt::read(r)?;
-                            let v445 = AnonNbt::read(r)?;
-                            let v446 = AnonNbt::read(r)?;
                         })
                     } else {
                         None
                     };
-                    let v447 = crate::defs::p775::types::DyeColor(r.read_varint()?);
-                    let v448 = r.read_bool()?;
+                    let v445 = crate::defs::p775::types::DyeColor(r.read_varint()?);
+                    let v446 = r.read_bool()?;
                 };
             } else if (v1.0 == 120) {
                 let _ = {
-                    let v449 = {
+                    let v447 = {
+                        let v448 = AnonNbt::read(r)?;
+                        let v449 = AnonNbt::read(r)?;
                         let v450 = AnonNbt::read(r)?;
                         let v451 = AnonNbt::read(r)?;
-                        let v452 = AnonNbt::read(r)?;
-                        let v453 = AnonNbt::read(r)?;
                     };
-                    let v454 = if r.read_bool()? {
+                    let v452 = if r.read_bool()? {
                         Some({
+                            let v453 = AnonNbt::read(r)?;
+                            let v454 = AnonNbt::read(r)?;
                             let v455 = AnonNbt::read(r)?;
                             let v456 = AnonNbt::read(r)?;
-                            let v457 = AnonNbt::read(r)?;
-                            let v458 = AnonNbt::read(r)?;
                         })
                     } else {
                         None
                     };
-                    let v459 = crate::defs::p775::types::DyeColor(r.read_varint()?);
-                    let v460 = r.read_bool()?;
+                    let v457 = crate::defs::p775::types::DyeColor(r.read_varint()?);
+                    let v458 = r.read_bool()?;
                 };
             } else if (v1.0 == 121) {
                 let _ = ();

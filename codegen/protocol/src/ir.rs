@@ -41,6 +41,14 @@ pub enum Prim {
     /// `ByteBufCodecs.optionalTagCodec(..).apply(lengthPrefixed(65536))`). Not a protodef
     /// type: only the local patch layer uses it (`lengthPrefixedAnonOptionalNbt`).
     LengthPrefixedAnonOptionalNbt,
+    /// A bool, then the string if it is true; the absent string is the empty one (vanilla
+    /// `ByteBufCodecs.optional(STRING_UTF8)` where an empty string is never legal). Not a
+    /// protodef type: only the local patch layer uses it (`optionalStringOrEmpty`).
+    OptionalStringOrEmpty,
+    /// The partial matchers of a component predicate, kept as ids without their NBT (vanilla
+    /// `DataComponentPredicate.STREAM_CODEC`). Not a protodef type: only the local patch
+    /// layer uses it (`partialMatcherIds`).
+    PartialMatcherIds,
     /// Low-precision velocity vector (1.21.9+ `LpVec3`).
     LpVec3,
     /// Relative entity move of protocol 777+ (`EntityMoveDelta`: properties VarInt with
@@ -117,6 +125,9 @@ pub struct Container {
     pub fields: Vec<Field>,
     /// Scope id used for generator hints.
     pub id: usize,
+    /// A named root that contains itself and counts the levels when it is read, because the
+    /// input decides how deep it goes (set by [`mark_recursive`]).
+    pub recursive: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -563,6 +574,7 @@ impl<'a> Resolver<'a> {
                 shared: ctx.shared,
                 fields: vec![],
                 id: self.id(),
+                recursive: false,
             },
             other => panic!("{path}: root is not a container: {other:?}"),
         }
@@ -610,6 +622,8 @@ impl<'a> Resolver<'a> {
             "anonymousNbt" => Some(Prim::AnonNbt),
             "anonOptionalNbt" => Some(Prim::AnonOptionalNbt),
             "lengthPrefixedAnonOptionalNbt" => Some(Prim::LengthPrefixedAnonOptionalNbt),
+            "optionalStringOrEmpty" => Some(Prim::OptionalStringOrEmpty),
+            "partialMatcherIds" => Some(Prim::PartialMatcherIds),
             "lpVec3" => Some(Prim::LpVec3),
             "entityMoveDelta" => Some(Prim::EntityMoveDelta),
             "entityMoveDelta778" => Some(Prim::EntityMoveDelta778),
@@ -709,6 +723,7 @@ impl<'a> Resolver<'a> {
                     shared: ctx.shared,
                     fields,
                     id: self.id(),
+                    recursive: false,
                 }))
             }
             "switch" => {
@@ -951,7 +966,7 @@ pub fn box_cycles(roots: &mut [Container], shared: bool) {
     for c in roots.iter() {
         let mut out = Vec::new();
         for f in &c.fields {
-            direct_refs(&f.ty, shared, &mut |n| {
+            refs(&f.ty, shared, false, &mut |n| {
                 if let Some(i) = idx(n) {
                     out.push(i);
                 }
@@ -982,15 +997,70 @@ pub fn box_cycles(roots: &mut [Container], shared: bool) {
     }
 }
 
-fn direct_refs(t: &Ty, shared: bool, f: &mut dyn FnMut(&str)) {
+/// Sets [`Container::recursive`] on one root of every cycle of named types (directly, through
+/// other roots or through arrays), so that a level of nesting counts once: of the roots in a
+/// cycle always the one most others refer to, until no cycle is left without a marked root.
+pub fn mark_recursive(roots: &mut [Container], shared: bool) {
+    let names: Vec<String> = roots.iter().map(|c| c.rust_name.clone()).collect();
+    let mut edges: Vec<BTreeSet<usize>> = roots
+        .iter()
+        .map(|c| {
+            let mut out = BTreeSet::new();
+            for f in &c.fields {
+                refs(&f.ty, shared, true, &mut |n| {
+                    out.extend(names.iter().position(|x| x == n));
+                });
+            }
+            out
+        })
+        .collect();
+    loop {
+        let cyclic: Vec<usize> = (0..edges.len())
+            .filter(|&i| contains_itself(&edges, i))
+            .collect();
+        let users = |i: usize| cyclic.iter().filter(|&&c| edges[c].contains(&i)).count();
+        let Some(&most) = cyclic
+            .iter()
+            .max_by_key(|&&i| (users(i), std::cmp::Reverse(i)))
+        else {
+            break;
+        };
+        roots[most].recursive = true;
+        edges[most].clear();
+    }
+}
+
+fn contains_itself(edges: &[BTreeSet<usize>], root: usize) -> bool {
+    let mut seen = BTreeSet::new();
+    let mut stack = vec![root];
+    while let Some(n) = stack.pop() {
+        for &next in &edges[n] {
+            if next == root {
+                return true;
+            }
+            if seen.insert(next) {
+                stack.push(next);
+            }
+        }
+    }
+    false
+}
+
+/// Calls `f` with every named type `t` refers to; `arrays`: also the ones behind an array.
+fn refs(t: &Ty, shared: bool, arrays: bool, f: &mut dyn FnMut(&str)) {
     match t {
         Ty::Named(n, s) if *s == shared => f(n),
-        Ty::Container(c) => c.fields.iter().for_each(|x| direct_refs(&x.ty, shared, f)),
+        Ty::Container(c) => c.fields.iter().for_each(|x| refs(&x.ty, shared, arrays, f)),
         Ty::Switch(s) => {
-            s.cases.iter().for_each(|(_, x)| direct_refs(x, shared, f));
-            direct_refs(&s.default, shared, f);
+            s.cases.iter().for_each(|(_, x)| refs(x, shared, arrays, f));
+            refs(&s.default, shared, arrays, f);
         }
-        Ty::Option(e) | Ty::Holder(e) => direct_refs(e, shared, f),
+        Ty::Option(e) | Ty::Holder(e) | Ty::Boxed(e) => refs(e, shared, arrays, f),
+        Ty::Array { elem, .. } | Ty::MetaLoop { elem, .. } | Ty::TopBitArray { elem, .. }
+            if arrays =>
+        {
+            refs(elem, shared, arrays, f);
+        }
         _ => {}
     }
 }

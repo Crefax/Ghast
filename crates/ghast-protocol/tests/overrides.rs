@@ -231,3 +231,180 @@ fn painting_variant_size_is_varint() {
     v.encode(&mut w).unwrap();
     assert_eq!(&w[..], &want[..]);
 }
+
+/// Decodes one item component in all four 26.x versions: the wire bytes must be read to the
+/// end (by `Decode` and by the structural skip) and written back unchanged. `ids` are the
+/// component's type ids in 26.1 - 26.4; returns the value as 26.1 decodes it.
+#[cfg(all(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+fn component_in_every_26(
+    ids: [u8; 4],
+    body: &[u8],
+) -> ghast_protocol::defs::p775::types::SlotComponentData {
+    use ghast_protocol::Reader;
+    macro_rules! check {
+        ($p:ident, $id:expr) => {{
+            use ghast_protocol::defs::$p::types::SlotComponent;
+            let mut want = vec![$id];
+            want.extend_from_slice(body);
+            let bytes = Bytes::from(want.clone());
+            let mut r = Reader::new(&bytes);
+            SlotComponent::skip(&mut r).unwrap();
+            assert_eq!(r.remaining(), 0, "skip in {}", stringify!($p));
+            let v = decode_exact::<SlotComponent>(&bytes)
+                .unwrap_or_else(|e| panic!("{}: {e}", stringify!($p)));
+            let mut w = BytesMut::new();
+            v.encode(&mut w).unwrap();
+            assert_eq!(&w[..], &want[..], "encode in {}", stringify!($p));
+            v.data
+        }};
+    }
+    let v = check!(p775, ids[0]);
+    check!(p776, ids[1]);
+    check!(p777, ids[2]);
+    check!(p778, ids[3]);
+    v
+}
+
+/// `StatePropertiesPredicate.RangedMatcher`: both bounds of a property range are optional
+/// strings; an absent one is the empty string here.
+#[cfg(all(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+#[test]
+fn block_property_range_bounds_are_optional() {
+    use ghast_protocol::defs::p775::types::{ItemBlockPropertyValue, SlotComponentData};
+    for (wire, min, max) in [
+        (&b"\x01\x012\x01\x017"[..], "2", "7"),
+        (&b"\x01\x012\x00"[..], "2", ""),
+        (&b"\x00\x01\x017"[..], "", "7"),
+        (&b"\x00\x00"[..], "", ""),
+    ] {
+        // One predicate: any block, one property `age` with a range, no NBT, no components.
+        let mut body = b"\x01\x00\x01\x01\x03age\x00".to_vec();
+        body.extend_from_slice(wire);
+        body.extend_from_slice(&[0, 0, 0]);
+        let SlotComponentData::CanBreak(c) = component_in_every_26([15; 4], &body) else {
+            panic!("not can_break");
+        };
+        let property = &c.predicates[0].properties.as_ref().unwrap()[0];
+        let ItemBlockPropertyValue::False(range) = &property.value else {
+            panic!("not a range");
+        };
+        assert_eq!((&*range.min_value, &*range.max_value), (min, max));
+    }
+}
+
+/// `BlockPredicate`: the NBT of a block entity follows a presence bool.
+#[cfg(all(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+#[test]
+fn block_predicate_nbt_has_a_presence_bool() {
+    use ghast_protocol::defs::p775::types::SlotComponentData;
+    let body = b"\x01\x00\x00\x01\x0a\x01\x00\x01a\x05\x00\x00\x00";
+    let SlotComponentData::CanPlaceOn(c) = component_in_every_26([14; 4], body) else {
+        panic!("not can_place_on");
+    };
+    let nbt = c.predicates[0].nbt.as_ref().unwrap();
+    assert_eq!(&nbt.as_bytes()[..], b"\x0a\x01\x00\x01a\x05\x00");
+}
+
+/// `Filterable<Component>`: the filtered text of a written book page follows a presence bool.
+#[cfg(all(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+#[test]
+fn written_book_filtered_page_has_a_presence_bool() {
+    use ghast_protocol::defs::p775::types::SlotComponentData;
+    // Title `T`, no filtered title, author `A`, generation 0, two pages, resolved.
+    let body = b"\x01T\x00\x01A\x00\x02\x08\x00\x02hi\x01\x08\x00\x02**\x08\x00\x01x\x00\x01";
+    let SlotComponentData::WrittenBookContent(b) = component_in_every_26([55, 55, 57, 58], body)
+    else {
+        panic!("not written_book_content");
+    };
+    let filtered = b.pages[0].filtered_content.as_ref().unwrap();
+    assert_eq!(&filtered.as_bytes()[..], b"\x08\x00\x02**");
+    assert!(b.pages[1].filtered_content.is_none() && b.resolved);
+}
+
+/// `DataComponentPredicate`: each partial matcher is a bool (predicate type or component type),
+/// the id and the predicate as NBT. Only the ids are kept, a component type as `-1 - id`.
+#[cfg(all(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+#[test]
+fn partial_component_matchers_carry_a_kind_and_nbt() {
+    use ghast_protocol::defs::p775::types::{DataComponentMatchers, SlotComponentData};
+    use ghast_protocol::{EncodeError, Reader, defs::p775::types::SlotComponent};
+    // Any block, no properties, no NBT, no exact matcher, two "has the component" matchers
+    // (component types 3 and 0; their predicate is always the empty compound).
+    let body = b"\x01\x00\x00\x00\x00\x02\x00\x03\x0a\x00\x00\x00\x0a\x00";
+    let SlotComponentData::CanBreak(c) = component_in_every_26([15; 4], body) else {
+        panic!("not can_break");
+    };
+    assert_eq!(c.predicates[0].components.partial_matchers, [-4, -1]);
+
+    // Predicate type 1 with a value, then component type 2.
+    let wire = b"\x00\x02\x01\x01\x0a\x01\x00\x01a\x05\x00\x00\x02\x0a\x00";
+    let v = decode_exact::<DataComponentMatchers>(&Bytes::from_static(wire)).unwrap();
+    assert_eq!(v.partial_matchers, [1, -3]);
+    // The value is not kept, so writing it back is refused instead of sending another predicate.
+    assert_eq!(
+        v.encode(&mut BytesMut::new()),
+        Err(EncodeError::OutOfRange("partialMatchers"))
+    );
+    // The skip reads it all the same.
+    let mut item = b"\x0f\x01\x00\x00\x00".to_vec();
+    item.extend_from_slice(wire);
+    let item = Bytes::from(item);
+    let mut r = Reader::new(&item);
+    SlotComponent::skip(&mut r).unwrap();
+    assert_eq!(r.remaining(), 0);
+}
+
+/// Network ids of `ItemUseAnimation` and `EquipmentSlot`.
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+#[test]
+fn use_animation_and_equipment_slot_ids() {
+    use ghast_protocol::defs::p775::types::{
+        SlotComponentDataConsumableAnimation as Animation, SlotComponentDataEquippableSlot as Slot,
+    };
+    let names: Vec<_> = (0..13).map(|i| Animation(i).name()).collect();
+    assert_eq!(names[5], Some("trident"));
+    assert_eq!(names[11..], [Some("spear"), None]);
+    let slots = [
+        "main_hand",
+        "feet",
+        "legs",
+        "chest",
+        "head",
+        "off_hand",
+        "body",
+        "saddle",
+    ];
+    for (id, name) in (0..).zip(slots) {
+        assert_eq!(Slot(id).name(), Some(name));
+    }
+}

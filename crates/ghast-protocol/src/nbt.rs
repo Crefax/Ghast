@@ -20,7 +20,9 @@ use bytes::{BufMut, Bytes, BytesMut};
 use crate::codec::{Decode, DecodeResult, Encode, EncodeResult, Reader};
 use crate::error::{DecodeError, EncodeError};
 
-/// Maximum nesting depth of compounds and lists (same as vanilla).
+/// Maximum nesting depth of compounds and lists, the root being depth 0. 1.8.9 to 1.16.5 read
+/// that much too; a 26.x server takes one level less (512 containers in each other), so do not
+/// send it more.
 pub const MAX_DEPTH: usize = 512;
 
 /// NBT tag type ids.
@@ -117,6 +119,9 @@ impl RawNbt {
     }
 
     /// Parses the tree. Returns `None` for the "no compound" value.
+    ///
+    /// The tree can take some 40 times the memory of the encoded bytes; the size of the packet
+    /// bounds it.
     pub fn parse(&self) -> DecodeResult<Option<NamedTag>> {
         let mut r = Reader::new(&self.0);
         let ty = r.read_u8()?;
@@ -273,6 +278,9 @@ impl AnonNbt {
     pub(crate) const LENGTH_PREFIXED_MAX: usize = 65536;
 
     /// Parses the tree. Returns `None` for TAG_End.
+    ///
+    /// The tree can take some 40 times the memory of the encoded bytes; the size of the packet
+    /// bounds it.
     pub fn parse(&self) -> DecodeResult<Option<Tag>> {
         let mut r = Reader::new(&self.0);
         let ty = r.read_u8()?;
@@ -332,7 +340,7 @@ fn skip_payload(r: &mut Reader<'_>, ty: u8, depth: usize) -> DecodeResult<()> {
             r.skip(n)
         }
         tag::LIST => {
-            if depth >= MAX_DEPTH {
+            if depth > MAX_DEPTH {
                 return Err(DecodeError::NbtTooDeep(MAX_DEPTH));
             }
             let elem = r.read_u8()?;
@@ -352,7 +360,7 @@ fn skip_payload(r: &mut Reader<'_>, ty: u8, depth: usize) -> DecodeResult<()> {
             }
         }
         tag::COMPOUND => {
-            if depth >= MAX_DEPTH {
+            if depth > MAX_DEPTH {
                 return Err(DecodeError::NbtTooDeep(MAX_DEPTH));
             }
             loop {
@@ -513,7 +521,7 @@ fn read_payload(r: &mut Reader<'_>, ty: u8, depth: usize) -> DecodeResult<Tag> {
         }
         tag::STRING => Tag::String(read_mutf8(r)?),
         tag::LIST => {
-            if depth >= MAX_DEPTH {
+            if depth > MAX_DEPTH {
                 return Err(DecodeError::NbtTooDeep(MAX_DEPTH));
             }
             let elem = r.read_u8()?;
@@ -528,7 +536,7 @@ fn read_payload(r: &mut Reader<'_>, ty: u8, depth: usize) -> DecodeResult<Tag> {
             })
         }
         tag::COMPOUND => {
-            if depth >= MAX_DEPTH {
+            if depth > MAX_DEPTH {
                 return Err(DecodeError::NbtTooDeep(MAX_DEPTH));
             }
             let mut entries = Vec::new();
@@ -562,7 +570,7 @@ fn i32_len(n: usize) -> Result<i32, EncodeError> {
 }
 
 fn write_payload(w: &mut BytesMut, t: &Tag, depth: usize) -> EncodeResult {
-    if depth > MAX_DEPTH {
+    if depth > MAX_DEPTH && matches!(t, Tag::List(_) | Tag::Compound(_)) {
         return Err(EncodeError::Invalid("NBT nesting too deep"));
     }
     match t {
@@ -758,6 +766,33 @@ mod tests {
             RawNbt::from_bytes(b),
             Err(DecodeError::NbtTooDeep(MAX_DEPTH))
         );
+    }
+
+    /// Vanilla 1.8.9 to 1.16.5 reads 513 containers in each other (`depth > 512` from 0 on);
+    /// what is read can be written.
+    #[test]
+    fn deepest_nesting() {
+        let nested = |containers: usize| {
+            let mut v = vec![0x0a, 0x00, 0x00];
+            v.extend([0x0a, 0x00, 0x00].repeat(containers - 1));
+            // A value in the innermost one.
+            v.extend([0x01, 0x00, 0x00, 0x07]);
+            v.extend(vec![0x00; containers]);
+            Bytes::from(v)
+        };
+        let b = nested(513);
+        let raw = RawNbt::from_bytes(b.clone()).unwrap();
+        let tree = raw.parse().unwrap().unwrap();
+        assert_eq!(RawNbt::from_named(&tree).unwrap().as_bytes(), &b);
+        assert_eq!(
+            RawNbt::from_bytes(nested(514)),
+            Err(DecodeError::NbtTooDeep(MAX_DEPTH))
+        );
+        let deeper = NamedTag {
+            name: String::new(),
+            tag: Tag::Compound(Compound(vec![(String::new(), tree.tag)])),
+        };
+        assert!(RawNbt::from_named(&deeper).is_err());
     }
 
     #[test]

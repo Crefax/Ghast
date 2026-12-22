@@ -677,6 +677,12 @@ pub struct SlotDisplay {
 #[cfg(feature = "v26_4")]
 impl Decode for SlotDisplay {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
+        r.nested(Self::decode_level)
+    }
+}
+#[cfg(feature = "v26_4")]
+impl SlotDisplay {
+    fn decode_level(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
             let v1 = crate::defs::p775::play::clientbound::SlotDisplayType(r.read_varint()?);
             let v2 = (if (v1.0 == 0) {

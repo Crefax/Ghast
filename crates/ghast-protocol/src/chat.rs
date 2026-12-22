@@ -98,70 +98,190 @@ pub fn parse_language_json(
     serde_json::from_str(json)
 }
 
-/// Formats a translation template with its arguments as the vanilla client does
-/// (`TranslatableContents`): `%s` takes the next argument, `%n$s` argument `n`, `%%` is a
-/// percent sign. `None` for a template the client rejects (another conversion, a stray `%`,
-/// a missing argument); the client then shows the template itself.
-fn format_template(template: &str, args: &[String]) -> Option<String> {
-    let b = template.as_bytes();
-    let mut out = String::with_capacity(template.len());
-    let (mut next, mut i, mut lit) = (0usize, 0usize, 0usize);
-    while i < b.len() {
-        if b[i] != b'%' {
-            i += 1;
-            continue;
-        }
-        // `%(?:(\d+)\$)?([A-Za-z%]|$)` at `i`.
-        let mut j = i + 1;
-        let digits = j;
-        while j < b.len() && b[j].is_ascii_digit() {
-            j += 1;
-        }
-        let index = if j > digits && j < b.len() && b[j] == b'$' {
-            let n: usize = template[digits..j].parse().ok()?;
-            j += 1;
-            Some(n)
-        } else {
-            j = i + 1;
-            None
-        };
-        let conversion = b.get(j).copied();
-        if conversion.is_some_and(|c| !c.is_ascii_alphabetic() && c != b'%') {
-            // No match here: a stray `%`, which the client rejects.
-            return None;
-        }
-        out.push_str(&template[lit..i]);
-        match conversion {
-            Some(b'%') if index.is_none() => out.push('%'),
-            Some(b's') => {
-                let k = match index {
-                    Some(n) => n.checked_sub(1)?,
-                    None => {
-                        next += 1;
-                        next - 1
-                    }
-                };
-                out.push_str(args.get(k)?);
-            }
-            _ => return None,
-        }
-        i = (j + 1).min(b.len());
-        lit = i;
-    }
-    out.push_str(&template[lit..]);
-    Some(out)
+/// Most bytes of text one call writes through a language table, the arguments of its
+/// translations included. A template can show an argument several times, so translations in
+/// translations double the text at every level, and a server chooses both.
+const MAX_TRANSLATED: usize = 1 << 20;
+
+/// Renders one component through a language table.
+struct Renderer<'t, T: ?Sized> {
+    tr: &'t T,
+    /// Bytes that may still be written ([`MAX_TRANSLATED`] at the start).
+    left: usize,
 }
 
-/// A translated component: its key's template (or `fallback`, or the key itself) formatted
-/// with the arguments; the template unformatted when the client would reject it.
-fn translated(
-    key: &str,
-    fallback: Option<&str>,
-    args: &[String],
-    tr: &(impl Translate + ?Sized),
-) -> String {
-    let template = tr.translate(key).or(fallback).unwrap_or(key);
-    format_template(template, args).unwrap_or_else(|| template.to_owned())
+impl<'t, T: Translate + ?Sized> Renderer<'t, T> {
+    fn new(tr: &'t T) -> Self {
+        Renderer {
+            tr,
+            left: MAX_TRANSLATED,
+        }
+    }
+
+    /// Appends `s`, or the characters of it that still fit; nothing is written after a cut.
+    fn push(&mut self, out: &mut String, s: &str) {
+        if s.len() <= self.left {
+            self.left -= s.len();
+            out.push_str(s);
+        } else {
+            let mut n = self.left;
+            while !s.is_char_boundary(n) {
+                n -= 1;
+            }
+            out.push_str(&s[..n]);
+            self.left = 0;
+        }
+    }
+
+    /// Formats a translation template with its arguments as the vanilla client does
+    /// (`TranslatableContents`): `%s` takes the next argument, `%n$s` argument `n`, `%%` is a
+    /// percent sign. `None` for a template the client rejects (another conversion, a stray
+    /// `%`, a missing argument); the client then shows the template itself.
+    fn format_template(&mut self, template: &str, args: &[String]) -> Option<String> {
+        let b = template.as_bytes();
+        let mut out = String::with_capacity(template.len());
+        let (mut next, mut i, mut lit) = (0usize, 0usize, 0usize);
+        while i < b.len() {
+            if b[i] != b'%' {
+                i += 1;
+                continue;
+            }
+            // `%(?:(\d+)\$)?([A-Za-z%]|$)` at `i`.
+            let mut j = i + 1;
+            let digits = j;
+            while j < b.len() && b[j].is_ascii_digit() {
+                j += 1;
+            }
+            let index = if j > digits && j < b.len() && b[j] == b'$' {
+                let n: usize = template[digits..j].parse().ok()?;
+                j += 1;
+                Some(n)
+            } else {
+                j = i + 1;
+                None
+            };
+            let conversion = b.get(j).copied();
+            if conversion.is_some_and(|c| !c.is_ascii_alphabetic() && c != b'%') {
+                // No match here: a stray `%`, which the client rejects.
+                return None;
+            }
+            self.push(&mut out, &template[lit..i]);
+            match conversion {
+                Some(b'%') if index.is_none() => self.push(&mut out, "%"),
+                Some(b's') => {
+                    let k = match index {
+                        Some(n) => n.checked_sub(1)?,
+                        None => {
+                            next += 1;
+                            next - 1
+                        }
+                    };
+                    self.push(&mut out, args.get(k)?);
+                }
+                _ => return None,
+            }
+            i = (j + 1).min(b.len());
+            lit = i;
+        }
+        self.push(&mut out, &template[lit..]);
+        Some(out)
+    }
+
+    /// Appends a translated component: its key's template (or `fallback`, or the key itself)
+    /// formatted with the arguments; the template unformatted when the client would reject it.
+    fn translated(&mut self, out: &mut String, key: &str, fallback: Option<&str>, args: &[String]) {
+        let template = self.tr.translate(key).or(fallback).unwrap_or(key);
+        match self.format_template(template, args) {
+            // counted while it was formatted
+            Some(s) => out.push_str(&s),
+            None => self.push(out, template),
+        }
+    }
+
+    fn nbt_args(&mut self, c: &crate::nbt::Compound) -> Vec<String> {
+        match c.get("with") {
+            Some(Tag::List(with)) => with
+                .items
+                .iter()
+                .map(|w| {
+                    let mut s = String::new();
+                    self.walk_nbt(w, &mut s);
+                    s
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    fn walk_nbt(&mut self, t: &Tag, out: &mut String) {
+        match t {
+            Tag::String(s) => self.push(out, s),
+            Tag::List(l) => l.items.iter().for_each(|x| self.walk_nbt(x, out)),
+            Tag::Compound(c) => {
+                if let Some(t) = c.get("text").or_else(|| c.get("")) {
+                    self.walk_nbt(t, out);
+                }
+                if let Some(Tag::String(key)) = c.get("translate") {
+                    let fallback = match c.get("fallback") {
+                        Some(Tag::String(f)) => Some(f.as_str()),
+                        _ => None,
+                    };
+                    let args = self.nbt_args(c);
+                    self.translated(out, key, fallback, &args);
+                }
+                if let Some(e) = c.get("extra") {
+                    self.walk_nbt(e, out);
+                }
+            }
+            Tag::Byte(v) => self.push(out, &v.to_string()),
+            Tag::Short(v) => self.push(out, &v.to_string()),
+            Tag::Int(v) => self.push(out, &v.to_string()),
+            Tag::Long(v) => self.push(out, &v.to_string()),
+            Tag::Float(v) => self.push(out, &java_float(f64::from(*v))),
+            Tag::Double(v) => self.push(out, &java_float(*v)),
+            _ => {}
+        }
+    }
+
+    #[cfg(feature = "chat-json")]
+    fn json_args(&mut self, o: &serde_json::Value) -> Vec<String> {
+        match o.get("with") {
+            Some(serde_json::Value::Array(with)) => with
+                .iter()
+                .map(|w| {
+                    let mut s = String::new();
+                    self.walk_json(w, &mut s);
+                    s
+                })
+                .collect(),
+            _ => Vec::new(),
+        }
+    }
+
+    #[cfg(feature = "chat-json")]
+    fn walk_json(&mut self, v: &serde_json::Value, out: &mut String) {
+        use serde_json::Value;
+        match v {
+            Value::String(s) => self.push(out, s),
+            Value::Array(a) => a.iter().for_each(|x| self.walk_json(x, out)),
+            Value::Object(o) => {
+                if let Some(t) = o.get("text") {
+                    self.walk_json(t, out);
+                }
+                if let Some(Value::String(key)) = o.get("translate") {
+                    let fallback = o.get("fallback").and_then(Value::as_str);
+                    let args = self.json_args(v);
+                    self.translated(out, key, fallback, &args);
+                }
+                if let Some(e) = o.get("extra") {
+                    self.walk_json(e, out);
+                }
+            }
+            Value::Number(n) => self.push(out, &n.to_string()),
+            Value::Bool(b) => self.push(out, if *b { "true" } else { "false" }),
+            Value::Null => {}
+        }
+    }
 }
 
 /// Java's `String.valueOf` of a float / double: integral values keep a `.0`.
@@ -176,10 +296,14 @@ fn java_float(v: f64) -> String {
 /// [`nbt_to_plain_text`] with `translate` components rendered through a language table as the
 /// vanilla client shows them (`%s` / `%n$s` arguments, `fallback`, the key itself when the
 /// table lacks it). Undecodable NBT gives an empty string.
+///
+/// At most 1 MiB of text is written, counting the arguments of every translation once more:
+/// far beyond any real message, but a hostile one can double its text at every level. What
+/// does not fit is cut off.
 pub fn nbt_to_plain_text_with(nbt: &AnonNbt, tr: &(impl Translate + ?Sized)) -> String {
     let mut out = String::new();
     if let Ok(Some(t)) = nbt.parse() {
-        walk_nbt(&t, &mut out, tr);
+        Renderer::new(tr).walk_nbt(&t, &mut out);
     }
     out
 }
@@ -192,7 +316,7 @@ pub fn nbt_to_plain_text_with(nbt: &AnonNbt, tr: &(impl Translate + ?Sized)) -> 
 pub struct Translation {
     /// The translation key.
     pub key: String,
-    /// The arguments (`with`) as plain text.
+    /// The arguments (`with`) as plain text (1 MiB together, as [`nbt_to_plain_text_with`]).
     pub args: Vec<String>,
 }
 
@@ -207,62 +331,18 @@ pub fn nbt_translation(nbt: &AnonNbt, tr: &(impl Translate + ?Sized)) -> Option<
     };
     Some(Translation {
         key: key.clone(),
-        args: nbt_args(&c, tr),
+        args: Renderer::new(tr).nbt_args(&c),
     })
 }
 
-fn nbt_args(c: &crate::nbt::Compound, tr: &(impl Translate + ?Sized)) -> Vec<String> {
-    match c.get("with") {
-        Some(Tag::List(with)) => with
-            .items
-            .iter()
-            .map(|w| {
-                let mut s = String::new();
-                walk_nbt(w, &mut s, tr);
-                s
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-fn walk_nbt(t: &Tag, out: &mut String, tr: &(impl Translate + ?Sized)) {
-    match t {
-        Tag::String(s) => out.push_str(s),
-        Tag::List(l) => l.items.iter().for_each(|x| walk_nbt(x, out, tr)),
-        Tag::Compound(c) => {
-            if let Some(t) = c.get("text").or_else(|| c.get("")) {
-                walk_nbt(t, out, tr);
-            }
-            if let Some(Tag::String(key)) = c.get("translate") {
-                let fallback = match c.get("fallback") {
-                    Some(Tag::String(f)) => Some(f.as_str()),
-                    _ => None,
-                };
-                out.push_str(&translated(key, fallback, &nbt_args(c, tr), tr));
-            }
-            if let Some(e) = c.get("extra") {
-                walk_nbt(e, out, tr);
-            }
-        }
-        Tag::Byte(v) => out.push_str(&v.to_string()),
-        Tag::Short(v) => out.push_str(&v.to_string()),
-        Tag::Int(v) => out.push_str(&v.to_string()),
-        Tag::Long(v) => out.push_str(&v.to_string()),
-        Tag::Float(v) => out.push_str(&java_float(f64::from(*v))),
-        Tag::Double(v) => out.push_str(&java_float(*v)),
-        _ => {}
-    }
-}
-
 /// [`to_plain_text`] with `translate` components rendered through a language table, as
-/// [`nbt_to_plain_text_with`]. Invalid JSON is returned as-is.
+/// [`nbt_to_plain_text_with`] (with its limit of 1 MiB). Invalid JSON is returned as-is.
 #[cfg(feature = "chat-json")]
 pub fn to_plain_text_with(json: &str, tr: &(impl Translate + ?Sized)) -> String {
     match parse(json) {
         Ok(v) => {
             let mut out = String::new();
-            walk_json(&v, &mut out, tr);
+            Renderer::new(tr).walk_json(&v, &mut out);
             out
         }
         Err(_) => json.to_string(),
@@ -277,47 +357,8 @@ pub fn json_translation(json: &str, tr: &(impl Translate + ?Sized)) -> Option<Tr
     let key = v.get("translate")?.as_str()?.to_owned();
     Some(Translation {
         key,
-        args: json_args(&v, tr),
+        args: Renderer::new(tr).json_args(&v),
     })
-}
-
-#[cfg(feature = "chat-json")]
-fn json_args(o: &serde_json::Value, tr: &(impl Translate + ?Sized)) -> Vec<String> {
-    match o.get("with") {
-        Some(serde_json::Value::Array(with)) => with
-            .iter()
-            .map(|w| {
-                let mut s = String::new();
-                walk_json(w, &mut s, tr);
-                s
-            })
-            .collect(),
-        _ => Vec::new(),
-    }
-}
-
-#[cfg(feature = "chat-json")]
-fn walk_json(v: &serde_json::Value, out: &mut String, tr: &(impl Translate + ?Sized)) {
-    use serde_json::Value;
-    match v {
-        Value::String(s) => out.push_str(s),
-        Value::Array(a) => a.iter().for_each(|x| walk_json(x, out, tr)),
-        Value::Object(o) => {
-            if let Some(t) = o.get("text") {
-                walk_json(t, out, tr);
-            }
-            if let Some(Value::String(key)) = o.get("translate") {
-                let fallback = o.get("fallback").and_then(Value::as_str);
-                out.push_str(&translated(key, fallback, &json_args(v, tr), tr));
-            }
-            if let Some(e) = o.get("extra") {
-                walk_json(e, out, tr);
-            }
-        }
-        Value::Number(n) => out.push_str(&n.to_string()),
-        Value::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        Value::Null => {}
-    }
 }
 
 /// Removes legacy `§x` formatting codes from a string.
@@ -449,7 +490,12 @@ mod tests {
     fn templates_format_as_the_client_does() {
         let a = |v: &[&str]| v.iter().map(|s| (*s).to_owned()).collect::<Vec<_>>();
         let t = table();
-        let f = |k: &str, args: &[&str]| translated(k, None, &a(args), &t);
+        let translated = |k: &str, fallback: Option<&str>, args: &[&str]| {
+            let mut out = String::new();
+            Renderer::new(&t).translated(&mut out, k, fallback, &a(args));
+            out
+        };
+        let f = |k: &str, args: &[&str]| translated(k, None, args);
         assert_eq!(
             f("list", &["3", "20", "A, B, C"]),
             "There are 3 of 20 online: A, B, C"
@@ -462,10 +508,7 @@ mod tests {
         assert_eq!(f("short", &["x"]), "%s and %s");
         assert_eq!(f("end", &[]), "trailing %");
         // A missing key: the fallback, else the key (itself a template).
-        assert_eq!(
-            translated("nope", Some("got %s"), &a(&["it"]), &t),
-            "got it"
-        );
+        assert_eq!(translated("nope", Some("got %s"), &["it"]), "got it");
         assert_eq!(f("nope.key", &["x"]), "nope.key");
         assert_eq!(java_float(2.0), "2.0");
         assert_eq!(java_float(2.5), "2.5");
@@ -515,6 +558,76 @@ mod tests {
             nbt_translation(&AnonNbt::from_tag(&s("x")).unwrap(), &empty),
             None
         );
+    }
+
+    /// Every level shows its argument twice, so the text doubles: 24 levels are 32 MiB, 250
+    /// more than any memory. A test thread has the 2 MiB stack of a tokio worker.
+    #[test]
+    fn nbt_translations_in_translations_are_bounded() {
+        use crate::nbt::{Compound, List, tag};
+        let nested = |levels: usize| {
+            (0..levels).fold(Tag::String("ab".into()), |arg, _| {
+                Tag::Compound(Compound(vec![
+                    ("translate".into(), Tag::String("%1$s%1$s".into())),
+                    (
+                        "with".into(),
+                        Tag::List(List {
+                            elem_type: arg.type_id(),
+                            items: vec![arg],
+                        }),
+                    ),
+                ]))
+            })
+        };
+        let t = table();
+        let text = |n| nbt_to_plain_text_with(&AnonNbt::from_tag(&nested(n)).unwrap(), &t);
+        assert_eq!(text(10), "ab".repeat(1 << 10));
+        for levels in [24, 250] {
+            assert!(text(levels).len() <= MAX_TRANSLATED, "{levels} levels");
+            let nbt = AnonNbt::from_tag(&nested(levels)).unwrap();
+            let tr = nbt_translation(&nbt, &t).unwrap();
+            assert!(tr.args[0].len() <= MAX_TRANSLATED, "{levels} levels");
+        }
+        // Many of them side by side share the limit.
+        let wide = Tag::List(List {
+            elem_type: tag::COMPOUND,
+            items: vec![nested(24); 500],
+        });
+        let wide = AnonNbt::from_tag(&wide).unwrap();
+        assert!(nbt_to_plain_text_with(&wide, &t).len() <= MAX_TRANSLATED);
+    }
+
+    #[cfg(feature = "chat-json")]
+    #[test]
+    fn json_translations_in_translations_are_bounded() {
+        let nested = |levels: usize| {
+            (0..levels).fold(r#""ab""#.to_owned(), |arg, _| {
+                format!(r#"{{"translate":"no.key","fallback":"%s%1$s","with":[{arg}]}}"#)
+            })
+        };
+        let t = table();
+        assert_eq!(to_plain_text_with(&nested(10), &t), "ab".repeat(1 << 10));
+        for levels in [24, 60] {
+            let json = nested(levels);
+            let text = to_plain_text_with(&json, &t);
+            assert!(text.len() <= MAX_TRANSLATED, "{levels} levels");
+            let tr = json_translation(&json, &t).unwrap();
+            assert!(tr.args[0].len() <= MAX_TRANSLATED, "{levels} levels");
+        }
+    }
+
+    /// The text is cut between characters.
+    #[test]
+    fn the_limit_keeps_characters_whole() {
+        let mut out = String::new();
+        let mut r = Renderer {
+            tr: &table(),
+            left: 4,
+        };
+        r.push(&mut out, "a\u{e9}\u{e9}b");
+        assert_eq!(out, "a\u{e9}");
+        r.push(&mut out, "c");
+        assert_eq!(out, "a\u{e9}");
     }
 
     #[cfg(feature = "chat-json")]

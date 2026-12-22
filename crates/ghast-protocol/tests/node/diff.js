@@ -200,7 +200,8 @@ function makeGen (protocol, state, dir) {
         case 'varlong': return intField(name, -2147483648, 2147483647) // node's varlong is 32-bit
         case 'i8': return intField(name, -128, 127)
         case 'u8': return intField(name, 0, 255)
-        case 'i16': return intField(name, -32768, 32767)
+        // A slot is empty with any negative id (vanilla); minecraft-data knows only -1.
+        case 'i16': return intField(name, name === 'blockId' ? -1 : -32768, 32767)
         case 'u16': return intField(name, 0, 65535)
         case 'i64': return i64()
         case 'f32': return f32()

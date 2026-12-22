@@ -74,7 +74,7 @@ the client answers with `ConfigurationAcknowledged` before switching back.
 Each generated module has, per state and direction: one struct per packet (implementing
 `Packet`, `Decode`, `Encode`), an enum of all packets (`ClientboundPlayPacket`, …,
 implementing `PacketSet`), and `id::*` constants. `V1_8` / `V1_16_5` implement `Version`
-(protocol number, position layout, the seven packet-set enums), which is the hook for the
+(protocol number, position layout, the nine packet-set enums), which is the hook for the
 version-agnostic layer: write it generically over `V: Version`, or as one `From`/match per
 version mapping that version's enums to common events/actions.
 
@@ -85,7 +85,10 @@ inputs for every packet, NBT and the frame decoder):
 
 - every read is bounds-checked; lengths must be non-negative and fit the remaining input;
 - array counts are bounded by `remaining / min_element_size`, preallocation is capped at
-  4096 elements;
+  4096 elements; elements that can take no bytes (the rows of a 1.16.5 recipe of width 0) are
+  limited to 65536 a packet;
+- types that contain themselves (an item in a bundle in a bundle) are read 24 levels deep;
+- text rendered through a language table is limited to 1 MiB a component;
 - NBT nesting is limited to 512, `TAG_End` lists with elements are rejected;
 - frames: 3-byte length prefix (vanilla), max frame 2 MiB − 1, max declared uncompressed
   size 8 MiB (configurable), inflated size must match the declared size exactly;

@@ -322,12 +322,7 @@ impl Generate for crate::types::slot::legacy::Slot {
         if g.chance(25) {
             return Slot(None);
         }
-        let id = loop {
-            let id = g.int_in(i64::from(i16::MIN), i64::from(i16::MAX), &[1, 276]) as i16;
-            if id != -1 {
-                break id;
-            }
-        };
+        let id = g.int_in(0, i64::from(i16::MAX), &[1, 276]) as i16;
         Slot(Some(ItemStack {
             id,
             count: g.u64() as i8,
