@@ -654,6 +654,7 @@ fn reach_band<W: BlockSource>(w: &W, version: Version, half: f64) -> Goal {
 struct BandRun {
     status: FollowStatus,
     feet: [f64; 3],
+    ticks: u32,
     replans: u32,
     line: String,
 }
@@ -688,6 +689,7 @@ fn band_run<P: Physics, W: BlockSource>(
     BandRun {
         status,
         feet,
+        ticks: io.ticks,
         replans: s.replans,
         line: format!(
             "{version:?} from x {}: {status:?} at {feet:?} after {} ticks, {} plans, {} replans; \
@@ -1016,4 +1018,84 @@ fn busy_player_waits_then_goes_on() {
     let stone = ids_26_4().stone;
     w26.fill_raw([-32, 63, -32], [47, 63, 47], stone);
     check::<P264, _>(&w26, Version::V26_4);
+}
+
+/// A stone shore (y 63) with a pool 3 deep at x 3..=12 (water y 61..=63 on stone y 60) and
+/// a stone wall at x -4 with a ladder on its east side (x -3, y 64..=72).
+fn water_and_ladder_worlds() -> (
+    ghast_physics::v1_8::MemoryWorld,
+    ghast_physics::modern::MemoryWorld264,
+) {
+    fn course(stone: u16, water: u16, ladder: u16, fill: Fill<'_>) {
+        fill([-32, 60, -32], [47, 63, 47], stone);
+        fill([3, 61, -4], [12, 63, 4], water);
+        fill([-4, 64, -4], [-4, 73, 4], stone);
+        fill([-3, 64, 0], [-3, 72, 0], ladder);
+    }
+    let mut w18 = super::tests::flat(2);
+    course(1 << 4, 9 << 4, (65 << 4) | 5, &mut |a, b, r| {
+        w18.fill_raw(a, b, r);
+    });
+    let id = |s: &str| ghast_data::v26_4::BlockState::parse(s).unwrap().id();
+    let mut w26 = ghast_physics::modern::memory_world_26_4();
+    w26.load_chunks(-2, -2, 2, 2);
+    course(
+        id("stone"),
+        id("water"),
+        id("ladder[facing=east]"),
+        &mut |a, b, r| w26.fill_raw(a, b, r),
+    );
+    (w18, w26)
+}
+
+/// Runs `goal` from each start: the lines of the runs that did not report `Arrived` in the
+/// goal, on the first plan, within `limit` ticks.
+fn held_up_check(goal: &Goal, starts: &[[f64; 3]], limit: u32) -> Vec<String> {
+    let (w18, w26) = water_and_ladder_worlds();
+    let mut bad = Vec::new();
+    for &start in starts {
+        for r in [
+            band_run::<P18, _>(&w18, Version::V1_8, goal, start, 1500),
+            band_run::<P264, _>(&w26, Version::V26_4, goal, start, 1500),
+        ] {
+            eprintln!("{}", r.line);
+            let good = r.status == FollowStatus::Arrived
+                && goal.is_reached(Pathfinder::start_block(r.feet))
+                && r.replans == 0
+                && r.ticks < limit;
+            if !good {
+                bad.push(r.line);
+            }
+        }
+    }
+    bad
+}
+
+/// A goal in the water, reached swimming, is arrived at when the player is in it: nothing
+/// holds a swimmer up once the keys are released, so there is no resting point to wait for
+/// (before: the player was let sink out of the goal, and `Arrived` came on the bottom).
+#[test]
+fn block_arrival_in_water_is_reported_in_the_goal_block() {
+    let bad = held_up_check(&Goal::Block([6, 63, 0]), &[[0.5, 64.0, 0.5]], 100);
+    assert!(bad.is_empty(), "not arrived in the water block: {bad:#?}");
+}
+
+/// A swimmer deep under the goal swims up into it before `Arrived` (before: `Arrived` on the
+/// first tick from up to 2.5 blocks below).
+#[test]
+fn block_arrival_in_water_swims_up_first() {
+    let bad = held_up_check(
+        &Goal::Block([6, 63, 0]),
+        &[[6.5, 61.0, 0.5], [6.5, 61.6, 0.5], [6.5, 62.4, 0.5]],
+        100,
+    );
+    assert!(bad.is_empty(), "arrived below the goal: {bad:#?}");
+}
+
+/// A goal in the middle of a ladder is arrived at in its block, at once (before: from half a
+/// block below it).
+#[test]
+fn block_arrival_on_a_ladder_is_reported_at_once() {
+    let bad = held_up_check(&Goal::Block([-3, 68, 0]), &[[0.5, 64.0, 0.5]], 80);
+    assert!(bad.is_empty(), "not arrived on the ladder: {bad:#?}");
 }

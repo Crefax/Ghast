@@ -838,7 +838,10 @@ impl Pathfinder {
             .min(1.0 / c.swim_up_speed)
             .min(per_block)
             .max(1.0);
-        let fall = c.fall_ticks(24.0) / 24.0;
+        // A block of a fall takes the less time the deeper the fall is: the deepest allowed.
+        let deepest = f64::from(fall_blocks(self.cfg.max_fall.max(self.cfg.max_water_fall)));
+        let deepest = deepest.max(24.0);
+        let fall = c.fall_ticks(deepest) / deepest;
         let per_down = fall
             .min(1.0 / c.climb_down_speed)
             .min(1.0 / c.swim_down_speed);
@@ -1557,7 +1560,11 @@ impl Search {
                 // An end on a floor a little further is better; this one if there is none.
                 st.wet_end.get_or_insert((idx, f));
             }
-            if self.outside && idx != 0 && at_frontier(world, pos) {
+            if self.outside
+                && idx != 0
+                && !(sp.submerged && self.air.is_some())
+                && at_frontier(world, pos)
+            {
                 // The goal lies beyond the loaded terrain and this is the cheapest way out of
                 // it found so far (the lowest estimate of a whole path through here): a
                 // partial path to it, planned on once more terrain is loaded.
@@ -1868,8 +1875,14 @@ impl SearchState {
                 .open
                 .iter()
                 .filter(|o| !self.recs[o.idx as usize].closed)
-                .min_by(|a, b| a.f.total_cmp(&b.f).then(a.h.total_cmp(&b.h)))
-            {
+                // (one with the head out of the water, if there is any: the player waits there)
+                .min_by(|a, b| {
+                    let wet = |o: &Open| self.recs[o.idx as usize].spot.submerged;
+                    wet(a)
+                        .cmp(&wet(b))
+                        .then(a.f.total_cmp(&b.f))
+                        .then(a.h.total_cmp(&b.h))
+                }) {
                 Some(o) => (o.idx, true),
                 None => return Err(PlanError::NoPath),
             },
@@ -2339,7 +2352,7 @@ fn moves_from<S: BlockSource + ?Sized>(
             continue;
         }
         // Same level and drops.
-        let lowest = y - (cfg.max_fall.max(cfg.max_water_fall).ceil() as i32) - 1;
+        let lowest = y - fall_blocks(cfg.max_fall.max(cfg.max_water_fall).ceil()) - 1;
         let mut yt = y;
         while yt >= lowest.max(g.y_range().0 + 1) {
             if let Some(t) = spot(g, bx, yt, bz) {
@@ -2511,7 +2524,7 @@ fn moves_from<S: BlockSource + ?Sized>(
                 }
                 continue;
             }
-            if (t.kind == NodeKind::Swim) != swimming {
+            if (t.kind == NodeKind::Swim) != swimming || (t.kind == NodeKind::Climb && !cfg.climb) {
                 break;
             }
             let lo = t.floor.max(f0);
@@ -2574,6 +2587,12 @@ fn moves_from<S: BlockSource + ?Sized>(
             break;
         }
     }
+}
+
+/// A fall limit as a number of blocks, at most more than any world is high (the limits may be
+/// infinite).
+fn fall_blocks(limit: f64) -> i32 {
+    limit.min(8192.0) as i32
 }
 
 /// Room for a standing jump from `f0` in column (x, z) onto `t` in column (bx, bz).
@@ -2861,7 +2880,7 @@ fn overshoot<S: BlockSource + ?Sized>(
     (dx, dz): (i32, i32),
 ) -> Option<f64> {
     let (ox, oz) = (to[0] + dx, to[2] + dz);
-    let reach = cfg.max_fall.ceil() as i32 + 1;
+    let reach = fall_blocks(cfg.max_fall.ceil()) + 1;
     let lo = (to[1] - reach).max(g.y_range().0 + 1);
     // From the head's height down to the first place to stand (or the fall's reach).
     for y in (lo..=to[1] + 1).rev() {
@@ -3165,7 +3184,7 @@ fn dig_down<S: BlockSource + ?Sized>(
         return;
     };
     // Fall through the dug cell (feet there first) until a full floor carries the player.
-    let lowest = (y - cfg.max_fall.floor() as i32).max(g.y_range().0 + 1);
+    let lowest = (y - fall_blocks(cfg.max_fall.floor())).max(g.y_range().0 + 1);
     let mut yt = y - 1;
     while yt >= lowest {
         if yt < y - 1 {
@@ -3848,5 +3867,34 @@ mod legacy_limits_tests {
         let mut cfg = crate::Config::default().with_max_fall(5.0);
         Limits::of_v16(&r).apply(&mut cfg);
         assert_eq!(cfg.max_fall, 5.0);
+    }
+}
+
+#[cfg(all(test, feature = "v1_8"))]
+mod estimate_tests {
+    use super::{Config, Pathfinder};
+    use crate::Version;
+    use crate::cost::Costs;
+
+    /// However deep a fall the limits allow, the estimate of its blocks is not above its cost:
+    /// only then is the path found the cheapest one.
+    #[test]
+    fn a_fall_is_never_estimated_above_its_cost() {
+        let c = Costs::of(Version::V1_8);
+        for limit in [3.0, 16.0, 24.0, 40.0, 80.0, 250.0] {
+            let cfg = Config {
+                max_water_fall: limit,
+                ..Config::default()
+            };
+            let h = Pathfinder::new(cfg).heuristic(c);
+            for d in 1..=limit as i32 {
+                let d = f64::from(d);
+                let (est, cost) = (d * h.per_down, c.fall_ticks(d));
+                assert!(
+                    est <= cost + 1e-9,
+                    "limit {limit}, fall {d}: {est} > {cost}"
+                );
+            }
+        }
     }
 }

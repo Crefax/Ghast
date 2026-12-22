@@ -2181,6 +2181,19 @@ impl Follower {
         };
         let k = (c.reached() + 1).min(c.path().steps.len() - 1);
         let version = c.path().version;
+        // Standing at the leg's end, whose floor is another one by now (a carpet laid, snow
+        // fallen) than when the leg was planned: no path fits that end any more. Plan from
+        // where the player stands.
+        let end = &c.path().steps[k];
+        if c.progress() == Progress::Arrived
+            && path
+                .steps
+                .iter()
+                .any(|s| s.pos == end.pos && !same_node(s, end))
+        {
+            self.ctrl = None;
+            return;
+        }
         self.cut_leg(k);
         let start = self.ctrl.as_ref().expect("checked above").path().steps[k].pos;
         log::debug!("pathfinder: the plan went another way than the walk, joining it");
@@ -2562,6 +2575,14 @@ impl Follower {
                             Some((p, ex)) => return Ok(Work::Ready(self.ready(p, ex))),
                             None => return Err(e),
                         },
+                        // A repair that no longer reaches the goal: the path before it, which
+                        // does, after all.
+                        Some(Ok(path))
+                            if path.partial && last.as_ref().is_some_and(|(p, _)| !p.partial) =>
+                        {
+                            let (p, ex) = last.expect("checked above");
+                            return Ok(Work::Ready(self.ready(p, ex)));
+                        }
                         Some(Ok(path)) => {
                             if self.capped_without_progress(&path) {
                                 log::debug!(
@@ -2727,10 +2748,10 @@ impl Follower {
         let mut cfg = self.pf.config().clone();
         #[cfg(ghast_modern)]
         if let Some(p) = ctx.modern_player() {
-            cfg.limits = crate::plan::Limits::of(p);
+            crate::plan::Limits::of(p).apply(&mut cfg);
         }
         if let Some(l) = legacy_limits(ctx) {
-            cfg.limits = l;
+            l.apply(&mut cfg);
         }
         let holds = |b: usize| {
             let Some(s) = steps.get(b) else {
@@ -2934,15 +2955,15 @@ impl Follower {
         }
         if let Some(busy) = ctx.busy() {
             // In a vehicle, asleep or in a container window: stand with the keys released
-            // and the timers stopped, go on once it ends; a ride moves the player, so the way
-            // is planned again from where it gets off.
+            // and the timers stopped, go on once it ends; a ride (or the server) moves the
+            // player, so the way is planned again from where it is then.
             self.ticks = self.ticks.wrapping_sub(1);
             self.release(ctx);
             self.busy_ticks += 1;
             if self.busy_ticks == 1 {
                 log::debug!("follower: busy ({busy:?}), waiting");
             }
-            if busy == Busy::Vehicle {
+            if busy == Busy::Vehicle || ctx.moved_by_server() {
                 self.ctrl = None;
                 self.drop_plan();
                 self.top = f64::NEG_INFINITY;
@@ -8031,6 +8052,16 @@ mod tests_tools;
 ))]
 #[path = "follower_live_tests.rs"]
 mod tests_live;
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+#[path = "follower_edge_tests.rs"]
+mod tests_edge;
 
 #[cfg(all(
     test,

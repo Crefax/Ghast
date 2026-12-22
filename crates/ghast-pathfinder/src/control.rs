@@ -923,7 +923,8 @@ impl Controller {
         }
         let hi = (self.reached + 3).min(last);
         for k in (self.reached + 1..=hi).rev() {
-            if self.at(k, obs) && (k < last || self.arrived_at_end(obs)) {
+            if self.at(k, obs) && (k < last || (self.arrived_at_end(obs) && self.in_end_block(obs)))
+            {
                 // Never skip a step whose dig / place is still pending.
                 let skipped_job = (self.reached + 1..=k).any(|j| {
                     let s = &self.path.steps[j];
@@ -951,6 +952,9 @@ impl Controller {
             return;
         }
         if self.progress == Progress::Working {
+            // The work itself takes its time (`work_limit`), but a player knocked or carried
+            // away from it cannot reach it any more.
+            self.track_off_path(obs);
             return;
         }
         self.rewind(obs);
@@ -969,7 +973,14 @@ impl Controller {
         if self.hop.as_ref().is_some_and(|h| h.live) {
             // On the checked trajectory of a jump-up (it starts a step or two before its step).
             self.off = 0;
-        } else if self.off_path(obs) {
+        } else {
+            self.track_off_path(obs);
+        }
+    }
+
+    /// Counts the ticks in a row the player is off its path; too many end the walk.
+    fn track_off_path(&mut self, obs: &Observation) {
+        if self.off_path(obs) {
             self.off += 1;
             if self.off > self.cfg.off_path_ticks {
                 self.progress = Progress::OffPath;
@@ -1011,6 +1022,14 @@ impl Controller {
     fn arrived_at_end(&self, obs: &Observation) -> bool {
         let s = self.path.steps.last().expect("non-empty path");
         hdist(obs.pos, s.target()) <= self.cfg.arrive_radius
+    }
+
+    /// Swimming or climbing to the path's end: the feet are in its block ([`Controller::at`]
+    /// takes a swimmer up to 2.5 blocks below a step, enough to go on from it, not to end on
+    /// it). `true` for an end on a floor.
+    fn in_end_block(&self, obs: &Observation) -> bool {
+        let s = self.path.steps.last().expect("non-empty path");
+        s.node == NodeKind::Ground || Pathfinder::start_block(obs.pos)[1] == s.pos[1]
     }
 
     /// After the server answered the client's block predictions: the player still stands at
@@ -1078,8 +1097,9 @@ impl Controller {
     /// At the path's end: the feet where the player comes to rest on the ground with `first`
     /// pressed this tick and every key released after it (on ice, blue ice or after a landing
     /// that can be far from here). `None` when it does not come to rest on the ground within
-    /// [`COAST_TICKS`] (swimming, climbing, a slide off an edge into a long fall): no resting
-    /// point to judge.
+    /// [`COAST_TICKS`] (a slide off an edge into a long fall), and on a path that ends swimming
+    /// or climbing: the player sinks or slides down there once the keys are released, so there
+    /// is no resting point to judge.
     pub(crate) fn coast_rest<S: BlockSource + ?Sized>(
         &self,
         obs: &Observation,
@@ -1087,6 +1107,14 @@ impl Controller {
         world: &S,
         first: Keys,
     ) -> Option<[f64; 3]> {
+        if self
+            .path
+            .steps
+            .last()
+            .is_some_and(|s| s.node != NodeKind::Ground)
+        {
+            return None;
+        }
         match self.path.version {
             #[cfg(feature = "v1_8")]
             Version::V1_8 => self.coast_rest_as::<P18, S>(obs, look, world, first),
