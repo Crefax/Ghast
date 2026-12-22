@@ -8,6 +8,54 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+- `ghast-auth`: `MicrosoftAuth::with_proxy` sends the Microsoft and Mojang requests of an account
+  through the bot's SOCKS5 proxy. With `MicrosoftAuth::new` they still go out directly, also when
+  the bot itself plays through a proxy.
+- `ghast-viewer`: `Viewer::with_download_proxy` sends the viewer's own downloads (skins, capes, the
+  client jar) through a SOCKS5 proxy; without it they go out directly.
+- `ghast-viewer`: `BotView::block_entity_at` and `BotView::world_time`.
+
+### Fixed
+- `ghast-auth`:
+  - A proxy URL that does not parse, for example `host:port:user:pass`, no longer shows the password
+    in the error.
+  - A Microsoft sign-in survives an outage of the services behind it, a refresh answer without a new
+    token and a cache that cannot be written; waiting for the device code goes on after time-outs,
+    429 and 5xx.
+  - A `%` in a proxy password works for DNS-over-HTTPS too.
+- `ghast-client`:
+  - 26.x: a portal keeps the player's motion, look, sprint, pose and gliding, and a scaled player
+    its size.
+  - Every version: a new player looks along yaw -180 until the server says otherwise, as in vanilla.
+  - 26.x: digging follows the stack's own `tool` component. A rule for a block tag that vanilla's
+    tools do not use matches nothing.
+  - 26.x: the crosshair finds entities beyond 16 blocks when the server's reach attribute or the held
+    item's `attack_range` allows it.
+  - 1.16.5: conduit power speeds up digging, and a sword breaks bamboo at once.
+  - A motion from the server that is not finite or beyond 1000 blocks per tick is ignored; it could
+    block the thread.
+- `ghast-protocol`: 26.x: the names of the chat type parameters (0 sender, 1 target, 2 content) and
+  the flags of the serverbound `update_structure_block` (1, 2, 4, 8) are vanilla's.
+- `ghast-physics`, `ghast-world`, `ghast-inventory`: rounding a number beyond the `int` range wraps
+  like Java's; it panicked in builds with overflow checks.
+- `ghast-inventory`: a window that the server refreshes often no longer keeps old packets in
+  memory.
+- `ghast-plugins`: `AutoEat` eats the next golden apple only once the regeneration of the last one
+  is over.
+- `ghast-viewer`: heads and banners of 1.16.5 and 26.x sessions are drawn with their type, colour,
+  side and rotation, banners with their patterns and player heads with their skin; signs show
+  their text on 26.x.
+- `ghast-viewer`: 1.12.2, 1.16.5 and 26.x sessions show the server's time of day; the page showed a
+  random one.
+- `ghast-viewer`:
+  - A page that reconnects no longer keeps old entities and columns, and one that vanished without
+    closing is dropped after 150 seconds.
+  - A slow page holds its replay back instead of queueing it in memory, and a seek sends only the
+    world at its target; entities keep their flags and place.
+- Examples: they log out on SIGTERM, `chat` ends with its session, and `afk` and `swarm` obey Ctrl-C
+  and `--minutes` while the server is down; `online_chat` uses its `--proxy` for the sign-in too.
+
 ## 0.8.4 — 2026-12-22
 
 ### Added
