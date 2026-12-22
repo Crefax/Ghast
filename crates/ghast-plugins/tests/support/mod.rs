@@ -310,6 +310,12 @@ async fn serve(stream: TcpStream, setup: Setup, log: Shared) {
                 } else if let Some(h) = arg("/health") {
                     p.health = h;
                     c.send(&p.health()).await;
+                } else if text == "/uneffect" {
+                    c.send(&raw(&cb::RemoveEntityEffect {
+                        entity_id: 42,
+                        effect_id: 10,
+                    }))
+                    .await;
                 } else if text == "/die" {
                     p.health = 0.0;
                     p.eating = None;
@@ -431,6 +437,16 @@ async fn serve(stream: TcpStream, setup: Setup, log: Shared) {
                 }))
                 .await;
                 c.send(&p.health()).await;
+                if id == GOLDEN_APPLE {
+                    c.send(&raw(&cb::EntityEffect {
+                        entity_id: 42,
+                        effect_id: 10,
+                        amplifier: 1,
+                        duration: 100,
+                        hide_particles: false,
+                    }))
+                    .await;
+                }
             }
         }
     }

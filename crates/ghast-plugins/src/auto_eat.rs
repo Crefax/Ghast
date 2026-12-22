@@ -28,6 +28,9 @@ pub const DEFAULT_DENY: &[&str] = &[
 /// the enchanted golden apple is the golden apple with damage 1.
 pub const RESERVED: &[&str] = &["golden_apple", "enchanted_golden_apple"];
 
+/// The regeneration effect's id ([`ghast_client::common::ActiveEffect::id`]).
+const REGENERATION: i8 = 10;
+
 /// Names of items that are other items with a damage value on 1.8.9 / 1.12.2 (used when the
 /// name itself is unknown in the version).
 const LEGACY_ALIASES: &[(&str, &str, i16)] = &[
@@ -114,7 +117,8 @@ pub enum Decision {
 /// - **What**: from the hotbar and the main inventory, by hunger points: the most nourishing
 ///   food that fits without waste, else the one that wastes least (hotbar first on ties).
 ///   Never the foods in [`DEFAULT_DENY`]; golden apples ([`RESERVED`]) only at low health,
-///   then first. [`AutoEat::allow`] / [`AutoEat::deny`] change both lists (registry names of
+///   then first, and the next one only once the regeneration (level II or higher) of the last
+///   is over. [`AutoEat::allow`] / [`AutoEat::deny`] change both lists (registry names of
 ///   any version; names a version does not know are ignored there).
 /// - **Not**: in creative or spectator mode, while dead or asleep, or while
 ///   [paused](AutoEat::pause). Riding is no reason not to eat.
@@ -401,7 +405,7 @@ impl AutoEat {
                 diet.push(&mut foods, index, s, points);
             }
         }
-        self.cfg.decide(&foods, food, health, false)
+        self.cfg.decide(&foods, food, health, false, false)
     }
 
     fn lock_scan(&self) -> MutexGuard<'_, Scan> {
@@ -440,7 +444,7 @@ impl AutoEat {
             }
         }
         let h = ctx.health();
-        let d = self.cfg.decide(foods, h.food, h.health, force);
+        let d = (self.cfg).decide(foods, h.food, h.health, force, regenerates(ctx));
         let food = match d {
             Decision::Eat { index, .. } => foods.iter().find(|f| f.index == index).copied(),
             _ => None,
@@ -532,6 +536,10 @@ impl AutoEat {
             });
             let r = eat(&bot, &plan).await;
             drop(eating);
+            if plan.food.reserved {
+                // its effect arrives right behind the meal's end
+                bot.next_tick().await;
+            }
             if let Ok(Outcome::Ate) = r {
                 bot.emit(AutoEatEvent::Ate {
                     item,
@@ -601,6 +609,12 @@ impl Drop for RestoreSlot<'_> {
             self.bot.select_slot(slot);
         }
     }
+}
+
+/// Whether a golden apple's regeneration (level II or higher) runs.
+fn regenerates(ctx: &TickContext<'_>) -> bool {
+    let mut effects = ctx.effects().iter();
+    effects.any(|e| e.id == REGENERATION && e.full_amplifier != 0)
 }
 
 /// Whether a screen is open: a container, the inventory screen, a server's menu.
@@ -804,20 +818,24 @@ impl Plugin for AutoEat {
             let waiting = retry_at.is_some_and(|t| bot.tick() < t);
             // hungry but not standing (swimming, climbing, in the air): look again next tick
             let mut unsteady = false;
+            // a golden apple's effect runs: no watched change tells its end
+            let mut regenerating = false;
             if !waiting && !self.is_paused() {
                 let force = self.eat_now.load(Ordering::Relaxed);
                 let me = Arc::clone(&self);
                 // the session's end (Error::Disconnected) ends the task normally
-                let (decision, window, standing) = bot
+                let (decision, window, standing, regen) = bot
                     .with(move |ctx| {
                         (
                             me.evaluate(ctx, rescan, force).0,
                             window_open(ctx),
                             stands(ctx),
+                            regenerates(ctx),
                         )
                     })
                     .await?;
                 rescan = false;
+                regenerating = regen;
                 match decision {
                     // a window is open: eat once it is closed (at low health: now)
                     Decision::Eat { urgent: false, .. } if window => {}
@@ -874,7 +892,9 @@ impl Plugin for AutoEat {
             let ticks = if unsteady {
                 Some(1)
             } else {
-                retry_at.map(|t| t.saturating_sub(bot.tick()).max(1))
+                let retry = retry_at.map(|t| t.saturating_sub(bot.tick()).max(1));
+                let look = regenerating.then_some(20);
+                [retry, look].into_iter().flatten().min()
             };
             let why = self.wake.wait(&bot, ticks).await?;
             if why.intersects(Changes::INVENTORY | Changes::RESPAWNED) {
@@ -995,14 +1015,22 @@ impl Diet {
 
 impl Config {
     /// The decision over the foods it may eat (in index order).
-    fn decide(&self, foods: &[Food], food: i32, health: f32, force: bool) -> Decision {
+    /// `regenerates`: a golden apple's effect still runs, a second one would add nothing.
+    fn decide(
+        &self,
+        foods: &[Food],
+        food: i32,
+        health: f32,
+        force: bool,
+        regenerates: bool,
+    ) -> Decision {
         if health <= 0.0 {
             return Decision::NotHungry;
         }
         let low = health <= self.low_health;
         let room = 20 - food;
         // reserved foods only at low health; at a full bar only they are edible
-        let edible = |f: &&Food| (!f.reserved || low) && (room > 0 || f.reserved);
+        let edible = |f: &&Food| (!f.reserved || (low && !regenerates)) && (room > 0 || f.reserved);
         let best = foods
             .iter()
             .filter(edible)
@@ -1045,6 +1073,8 @@ impl Config {
                 index: f.index,
                 urgent: low,
             },
+            // the golden apples wait, they are not gone
+            None if low && regenerates && foods.iter().any(|f| f.reserved) => Decision::NotHungry,
             None if room > 0 => Decision::NoFood,
             None => Decision::NotHungry,
         }

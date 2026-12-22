@@ -182,6 +182,31 @@ async fn golden_apple_at_low_health() {
     assert_eq!(log.eaten, vec![GOLDEN_APPLE], "even at a full food bar");
 }
 
+/// The next golden apple waits until the regeneration of the last one is over: a second one
+/// would add nothing to it.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_golden_apple_per_regeneration() {
+    let setup = Setup::flat().item(40, GOLDEN_APPLE, 5);
+    let mut ext = Ext::new(|bot| async move {
+        let mut events = bot.subscribe::<AutoEatEvent>();
+        bot.wait_ticks(5).await;
+        bot.chat("/health 6");
+        ate(&bot, &mut events).await?;
+        // hungry too: the apples wait, "no food left" would be wrong
+        bot.chat("/hunger 10");
+        let quiet = bot.timeout(80, events.recv()).await;
+        assert!(matches!(quiet, Err(Error::Timeout)), "{quiet:?}");
+        // the health stays low without another health packet
+        bot.chat("/uneffect");
+        ate(&bot, &mut events).await?;
+        Ok(())
+    })
+    .plugin(AutoEat::new());
+    let (_, log) = support::run(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.eaten, vec![GOLDEN_APPLE; 2]);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn survives_death_and_reconnect() {
     let server = Server::start(Setup::flat().item(36, BREAD, 10)).await;
