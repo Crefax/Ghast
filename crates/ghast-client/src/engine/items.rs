@@ -357,7 +357,7 @@ fn hit_durability(c: &mut Core, target: i32) {
     if !matches!(
         v,
         ghast_inventory::Version::V1_8 | ghast_inventory::Version::V1_12
-    ) || enchant_level(s, 34, "minecraft:unbreaking") > 0
+    ) || enchant_level(s, 34, "unbreaking") > 0
     {
         return;
     }
@@ -940,17 +940,19 @@ pub(super) fn modern_attribute_value(a: &crate::common::AttributeUpdate) -> f64 
 
 /// Knockback enchantment level of a stack (see [`enchant_level`]).
 pub(super) fn knockback(s: &ghast_inventory::Stack) -> u8 {
-    enchant_level(s, 19, "minecraft:knockback")
+    enchant_level(s, 19, "knockback")
 }
 
 /// Efficiency level of a stack (see [`enchant_level`]).
 pub(super) fn efficiency(s: &ghast_inventory::Stack) -> u8 {
-    enchant_level(s, 32, "minecraft:efficiency")
+    enchant_level(s, 32, "efficiency")
 }
 
-/// An enchantment level from the stack NBT: the 1.8 `ench` list with numeric ids, or the 1.13+
-/// `Enchantments` list with names. Parsed only when the stack has NBT.
-pub(super) fn enchant_level(s: &ghast_inventory::Stack, id_1_8: i32, name: &str) -> u8 {
+/// An enchantment level from the stack NBT: the 1.8 `ench` list with numeric ids (`id_1_8`,
+/// negative: no such enchantment there), or the 1.13+ `Enchantments` list with names (`path`: the
+/// vanilla name without its namespace). Parsed only when the stack has NBT.
+pub(super) fn enchant_level(s: &ghast_inventory::Stack, id_1_8: i32, path: &str) -> u8 {
+    use crate::sim::{is_vanilla_id, nbt_int};
     use ghast_protocol::nbt::Tag;
     let Some(root) = s.nbt().and_then(|n| n.parse().ok().flatten()) else {
         return 0;
@@ -958,21 +960,16 @@ pub(super) fn enchant_level(s: &ghast_inventory::Stack, id_1_8: i32, name: &str)
     let Some(c) = root.tag.as_compound() else {
         return 0;
     };
-    let num = |t: Option<&Tag>| match t {
-        Some(Tag::Short(v)) => i32::from(*v),
-        Some(Tag::Int(v)) => *v,
-        Some(Tag::Byte(v)) => i32::from(*v),
-        _ => -1,
-    };
     for key in ["ench", "Enchantments"] {
         if let Some(Tag::List(l)) = c.get(key) {
             for e in l.items.iter().filter_map(Tag::as_compound) {
                 let hit = match e.get("id") {
-                    Some(Tag::String(n)) => n == name,
-                    other => num(other) == id_1_8,
+                    Some(Tag::String(n)) => is_vanilla_id(n, path),
+                    Some(n) => id_1_8 >= 0 && nbt_int(Some(n)) == id_1_8,
+                    None => false,
                 };
                 if hit {
-                    return u8::try_from(num(e.get("lvl")).clamp(0, 255)).unwrap_or(0);
+                    return u8::try_from(nbt_int(e.get("lvl")).clamp(0, 255)).unwrap_or(0);
                 }
             }
         }

@@ -174,15 +174,24 @@ impl ModernSim {
         })
     }
 
-    /// [`crate::sim::Sim::place_rules`] of 26.x: decides only a plain block item placement
+    /// [`crate::sim::Sim::place_rules`] of 26.x: decides a plain block item placement
     /// that an entity's box (the player's own included) is in the way of: `BlockItem.place`
-    /// answers `FAIL` (the packet is sent, no swing, no item use in the air).
+    /// answers `FAIL` (the packet is sent, no swing, no item use in the air); and a click beyond
+    /// the world border (`useItemOn` answers `FAIL` before its packet).
     #[cold]
     #[inline(never)]
     pub(super) fn modern_place_rules(
         &self,
         q: &crate::sim::predict::PlaceQuery<'_>,
     ) -> crate::sim::predict::PlaceRules {
+        if !crate::sim::Sim::in_border(self, q.pos) {
+            return crate::sim::predict::PlaceRules {
+                block_packet: Some(false),
+                used: Some(false),
+                ends: true,
+                ..crate::sim::predict::PlaceRules::default()
+            };
+        }
         let p = crate::sim::predict::PlaceSent {
             pos: q.pos,
             face: q.face,
@@ -280,7 +289,7 @@ fn plain_placement_rule(
         return None;
     }
     // useItemOn: the clicked position inside the world border.
-    if !crate::sim::predict::border_contains(border, p.pos) {
+    if !crate::sim::predict::modern_border_contains(border, p.pos) {
         return None;
     }
     // A full collision cube is never replaceable (BlockPlaceContext.replaceClicked is false):

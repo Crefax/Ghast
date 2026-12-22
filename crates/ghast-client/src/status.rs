@@ -390,7 +390,7 @@ pub async fn status_with(
     connector: &Connector,
     options: &StatusOptions,
 ) -> Result<ServerStatus, StatusError> {
-    let deadline = Instant::now() + options.timeout;
+    let deadline = crate::client::deadline(options.timeout);
     let first = async {
         let conn = connector.connect_server(address).await?;
         let (host, port) = crate::srv::status_address(address, &conn.address, options.protocol);

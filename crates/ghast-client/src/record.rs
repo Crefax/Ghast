@@ -23,9 +23,10 @@
 //! setup (`entity_id`: where the player ticks among the entities, which orders the pushes);
 //! boats and minecarts are noted.
 //!
-//! Limits: block changes after a column was first seen and explosion pushes are not
-//! representable (`ghast_note` lines). Teleports are written with the
-//! raw values and their `flags` byte (the oracle applies them like the client handler).
+//! Limits: block changes after a column was first seen (a column loaded again included), the
+//! new player of a respawn or another world, and explosion pushes are not representable
+//! (`ghast_note` lines). Teleports are written with the raw values and their `flags` byte (the
+//! oracle applies them like the client handler).
 
 // One build may include only some of the recorded versions.
 #![cfg_attr(
@@ -40,6 +41,8 @@
 
 use std::collections::BTreeMap;
 use std::io::Write as _;
+
+use ghast_protocol::BlockPos;
 
 #[cfg(feature = "v1_8")]
 use ghast_physics::v1_8::PlayerState;
@@ -416,6 +419,81 @@ impl Recorder {
                 self.chunks.insert((x, z), runs(x, z, self.rows, &block));
             }
         }
+    }
+
+    /// The server set the block at `pos` to the raw state `state`: noted when the recording has
+    /// another one there.
+    pub(crate) fn block_change(&mut self, pos: BlockPos, state: u32) {
+        const NOTE: &str = "block changes after a column was first seen not representable";
+        if self.noted.contains(&NOTE) {
+            return;
+        }
+        let Some(runs) = self.chunks.get(&(pos.x >> 4, pos.z >> 4)) else {
+            return;
+        };
+        // The runs are in (y, z, x) order; what none covers is air.
+        let at = runs.partition_point(|r| (r.1, r.2, r.3) < (pos.y, pos.z, pos.x));
+        let seen = runs
+            .get(at)
+            .filter(|r| (r.1, r.2) == (pos.y, pos.z) && r.0 <= pos.x)
+            .map_or(0, |r| r.4);
+        if seen != state {
+            self.note_once(NOTE);
+        }
+    }
+
+    /// [`Recorder::block_change`] for a `multi_block_change` of 1.8 – 1.12: column, then
+    /// `(x << 4 | z, y, state)`.
+    pub(crate) fn column_changes(
+        &mut self,
+        (cx, cz): (i32, i32),
+        records: impl Iterator<Item = (u8, u8, i32)>,
+    ) {
+        // (any column number may arrive: it wraps, as in Java)
+        let (bx, bz) = (cx.wrapping_mul(16), cz.wrapping_mul(16));
+        for (xz, y, state) in records {
+            let (x, z) = (i32::from(xz >> 4), i32::from(xz & 15));
+            self.block_change(BlockPos::new(bx + x, i32::from(y), bz + z), state as u32);
+        }
+    }
+
+    /// [`Recorder::block_change`] for a `multi_block_change` of 1.16+: the section's
+    /// coordinates (y as its 20 bits), then `state << 12 | x << 8 | z << 4 | y`.
+    pub(crate) fn section_changes(&mut self, (cx, cy, cz): (i32, i32, i32), records: &[i64]) {
+        let cy = (cy << 12) >> 12;
+        for &r in records {
+            let local = (r & 0xFFF) as i32;
+            let pos = BlockPos::new(
+                cx * 16 + (local >> 8),
+                cy * 16 + (local & 15),
+                cz * 16 + ((local >> 4) & 15),
+            );
+            self.block_change(pos, ((r as u64) >> 12) as u32);
+        }
+    }
+
+    /// The blocks an explosion of 1.8 – 1.16 removes: its centre and the offsets from it.
+    pub(crate) fn explosion(
+        &mut self,
+        [x, y, z]: [f32; 3],
+        offsets: impl Iterator<Item = [i8; 3]>,
+    ) {
+        for [dx, dy, dz] in offsets {
+            let at = |c: f32, d: i8| (c as i32).wrapping_add(i32::from(d));
+            self.block_change(BlockPos::new(at(x, dx), at(y, dy), at(z, dz)), 0);
+        }
+    }
+
+    /// The server sent the column `(x, z)`: noted when the recording has it from before.
+    pub(crate) fn column_sent(&mut self, x: i32, z: i32) {
+        if self.chunks.contains_key(&(x, z)) {
+            self.note_once("a column sent again keeps the blocks first seen");
+        }
+    }
+
+    /// A new client player (a respawn, another world).
+    pub(crate) fn new_player(&mut self) {
+        self.note_once("respawn or new world: the new player not representable");
     }
 
     /// A server teleport applied before the next step: the raw packet values (`raw_*`, with

@@ -1196,6 +1196,17 @@ mod tests_1_16_5;
 #[path = "tests/predict.rs"]
 mod tests_predict;
 
+/// Digs in adventure mode and at the world border (`tests/adventure.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "tests/adventure.rs"]
+mod tests_adventure;
+
 /// The server's look-at turn on 1.16.5 and 26.x (`tests/face.rs`).
 #[cfg(all(
     test,

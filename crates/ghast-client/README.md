@@ -1509,8 +1509,8 @@ the reply the client sent in `ghast_reply` on 1.8 – 1.16 — our velocity (26.
 abilities, effects, the speed attribute / 26.x attributes), plus ghast's own `state` and packets.
 Replay with `MC=<row> oracle/run.sh replay --in <file>` (row: 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3;
 sub-versions use their row) and compare with `oracle/cache/replay_compare.py`. Not representable
-(`ghast_note` once): block changes after a column was first seen, explosion pushes, gliding on
-1.12.2, entity collisions on 26.x, and pushes and collisions of entities that are not recorded
+(`ghast_note` once): block changes after a column was first seen (a column loaded again too), the
+new player of a respawn or another world, explosion pushes, gliding on 1.12.2, entity collisions on 26.x, and pushes and collisions of entities that are not recorded
 vehicles on 1.12.2. Riding is recorded for the vehicles whose spawn the session saw (26.x: mounts
 and boats; 1.16.5 / 1.12.2: living mounts): their packets from the spawn on as wire bytes
 (`entity_packet` events the oracle decodes and handles with the real classes; packets from

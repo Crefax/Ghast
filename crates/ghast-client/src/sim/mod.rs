@@ -15,6 +15,8 @@ use crate::version::DataSet;
 
 #[macro_use]
 mod shared;
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+mod adventure;
 
 #[cfg(test)]
 mod boxed;
@@ -71,7 +73,7 @@ pub(crate) use v26_4::Sim264;
 
 #[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
 use items::ACTIVATED_1_8;
-pub(crate) use items::{food_points, food_points_of, held_item_facts};
+pub(crate) use items::{food_points, food_points_of, held_item_facts, is_vanilla_id, nbt_int};
 
 /// The crosshair pick's inputs besides the world (vanilla `GameRenderer.updateTargetedEntity`).
 #[cfg_attr(
@@ -640,6 +642,32 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn place_suppressed(&self, pos: BlockPos, face: crate::common::Face, held: u16) -> bool {
         let _ = (pos, face, held);
         false
+    }
+    /// 1.12.2+: the player's hands are busy: in the last ride tick a movement key (left, right,
+    /// forward, back) paddled the boat it sits in (1.16.5 `ClientPlayerEntity.isRiding`, 26.x
+    /// `LocalPlayer.isHandsBusy`: only the boat's driver).
+    #[inline]
+    fn hands_busy(&self) -> bool {
+        false
+    }
+    /// Whether `held` may dig the block at `pos` in adventure mode (its `CanDestroy` tag, 26.x
+    /// its `can_break` component). `true` also where the client cannot decide it.
+    fn can_destroy(&self, held: &ghast_inventory::Stack, pos: BlockPos) -> bool;
+    /// Whether the block at `pos` is inside the world border (the clicks' check: 1.8.9 – 1.16.5
+    /// `WorldBorder.contains(BlockPos)`).
+    fn in_border(&self, pos: BlockPos) -> bool {
+        self.border().is_none_or(|b| {
+            let (center_x, center_z) = b.center();
+            let size = b.size();
+            predict::border_contains(
+                &ghast_physics::WorldBorder {
+                    center_x,
+                    center_z,
+                    size,
+                },
+                pos,
+            )
+        })
     }
     /// 1.8.9: the oracle-proven rules of a right click on a block (`ghast_data::v1_8::place`):
     /// whether the packet is written and the click taken, where they decide it.

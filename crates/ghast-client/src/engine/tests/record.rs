@@ -6,6 +6,7 @@
 use super::tests::{Script, join, opts};
 use super::*;
 use crate::sim::SimOptions;
+use ghast_protocol::RawPacket;
 
 fn sim_with(v: GameVersion, o: &SimOptions) -> Box<dyn Sim> {
     match v.instance() {
@@ -220,6 +221,158 @@ fn every_version_records_a_session() {
             "{v}: {events:?}"
         );
         assert!(!path.with_extension("part").exists(), "{v}");
+    }
+    let _ = std::fs::remove_dir_all(&tmp);
+}
+
+/// `block_change` of `pos` to the raw state `s`, or (`multi`) the same as a one-block
+/// `multi_block_change`.
+fn change(v: GameVersion, pos: ghast_protocol::BlockPos, s: u32, multi: bool) -> RawPacket {
+    macro_rules! single {
+        ($proto:ident) => {{
+            use ghast_protocol::$proto::play::clientbound as cb;
+            RawPacket::from_packet(&cb::BlockChange {
+                location: pos,
+                r#type: s as i32,
+            })
+        }};
+    }
+    macro_rules! legacy {
+        ($proto:ident) => {{
+            use ghast_protocol::$proto::play::clientbound as cb;
+            if !multi {
+                return single!($proto).unwrap();
+            }
+            RawPacket::from_packet(&cb::MultiBlockChange {
+                chunk_x: pos.x >> 4,
+                chunk_z: pos.z >> 4,
+                records: vec![cb::MultiBlockChangeRecords {
+                    horizontal_pos: ((pos.x & 15) << 4 | (pos.z & 15)) as u8,
+                    y: pos.y as u8,
+                    block_id: s as i32,
+                }],
+            })
+        }};
+    }
+    macro_rules! sections {
+        ($proto:ident $(, $edges:ident)?) => {{
+            use ghast_protocol::$proto::play::clientbound as cb;
+            if !multi {
+                return single!($proto).unwrap();
+            }
+            let local = (pos.x & 15) << 8 | (pos.z & 15) << 4 | (pos.y & 15);
+            RawPacket::from_packet(&cb::MultiBlockChange {
+                chunk_coordinates: cb::MultiBlockChangeChunkCoordinates {
+                    x: pos.x >> 4,
+                    z: pos.z >> 4,
+                    y: (pos.y >> 4) as _,
+                },
+                $($edges: false,)?
+                records: vec![i64::from(s) << 12 | i64::from(local)],
+            })
+        }};
+    }
+    match v.instance() {
+        GameVersion::V1_8_9 => legacy!(v1_8),
+        GameVersion::V1_12_2 => legacy!(v1_12_2),
+        GameVersion::V26_1 => sections!(v26_1),
+        #[cfg(feature = "v26_2")]
+        GameVersion::V26_2 => sections!(v26_2),
+        #[cfg(feature = "v26_3")]
+        GameVersion::V26_3 => sections!(v26_3),
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => sections!(v26_4),
+        _ => sections!(v1_16_5, not_trust_edges),
+    }
+    .unwrap()
+}
+
+/// What a recording cannot carry about the world after its columns were first seen is noted
+/// once each: changed blocks (not the ones sent again unchanged, nor far away), a column loaded
+/// again, a new player.
+#[test]
+fn world_changes_are_noted() {
+    const CHANGED: &str = "block changes after a column was first seen not representable";
+    const AGAIN: &str = "a column sent again keeps the blocks first seen";
+    const PLAYER: &str = "respawn or new world: the new player not representable";
+    type Act = fn(GameVersion, &mut Engine<Box<dyn Sim>>);
+    fn send_to(v: GameVersion, e: &mut Engine<Box<dyn Sim>>, x: i32, multi: bool, same: bool) {
+        let pos = ghast_protocol::BlockPos::new(x, 63, 4);
+        let now = e.sim.raw_block(x, 63, 4).unwrap_or(0);
+        let s = if same { now } else { now ^ 16 };
+        e.sim.world_packet(&change(v, pos, s, multi)).unwrap();
+    }
+    let cases: [(&str, Act, &[&str]); 7] = [
+        ("nothing", |_, _| {}, &[]),
+        (
+            "unchanged",
+            |v, e| {
+                send_to(v, e, 3, false, true);
+                send_to(v, e, 3, true, true);
+            },
+            &[],
+        ),
+        ("far away", |v, e| send_to(v, e, 5000, false, false), &[]),
+        (
+            "a block, twice",
+            |v, e| {
+                send_to(v, e, 3, false, false);
+                send_to(v, e, 7, false, false);
+            },
+            &[CHANGED],
+        ),
+        (
+            "a section",
+            |v, e| send_to(v, e, 3, true, false),
+            &[CHANGED],
+        ),
+        ("a column", |_, e| super::tests::load(e, 1, 0), &[AGAIN]),
+        (
+            "a respawn",
+            |_, e| {
+                e.handle(Inbound::Respawn {
+                    dimension: "0".into(),
+                    game_mode: crate::common::GameMode::Survival,
+                    keep: 0,
+                });
+            },
+            &[PLAYER],
+        ),
+    ];
+    let tmp = std::env::temp_dir().join(format!("ghast-record-notes-{}", std::process::id()));
+    for &v in GameVersion::ALL.iter().filter(|v| v.enabled()) {
+        for (what, act, want) in cases {
+            let path = tmp.join(format!("{v}.jsonl"));
+            let sim = sim_with(
+                v,
+                &SimOptions {
+                    record: Some(path.clone()),
+                    ..Default::default()
+                },
+            );
+            let mut e = Engine::new(opts(v), sim);
+            join(&mut e);
+            let t0 = Instant::now();
+            for i in 0..6 {
+                let now = t0 + Duration::from_millis(50 * i);
+                e.note_inbound(now);
+                if i == 3 {
+                    act(v, &mut e);
+                }
+                e.tick(&mut Idle, now);
+            }
+            drop(e);
+            let text = std::fs::read_to_string(&path).unwrap();
+            let notes: Vec<String> = text
+                .lines()
+                .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap())
+                .filter(|l| l["type"] == "ghast_note")
+                .map(|l| l["note"].as_str().unwrap().to_owned())
+                // 1.12.2 / 1.16.5: the hands known before the first step.
+                .filter(|n| !n.contains("from before the first movement step"))
+                .collect();
+            assert_eq!(notes, want, "{v}: {what}");
+        }
     }
     let _ = std::fs::remove_dir_all(&tmp);
 }

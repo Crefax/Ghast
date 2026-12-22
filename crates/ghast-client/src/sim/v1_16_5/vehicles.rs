@@ -48,6 +48,8 @@ impl Sim16 {
             &self.world,
             &mut self.packets,
         );
+        let k = &input.keys;
+        r.busy = k.left || k.right || k.forward || k.back;
         if !still {
             // Our own dismount: the passengers behind us tick after it and push us; the
             // client's list of the boat loses us (their seats change at once).
@@ -869,6 +871,7 @@ impl Sim16 {
                     self.ride = Some(Box::new(Ride16::Boat(BoatRide16 {
                         id: p.entity_id,
                         boat,
+                        busy: false,
                     })));
                 }
                 None => log::debug!(

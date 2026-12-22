@@ -135,3 +135,37 @@ impl Sim16 {
         }
     }
 }
+
+impl Sim16 {
+    /// Recording: what a packet changes in the world the recording has already taken.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn record_world(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let Some(r) = self.rec.as_mut() else {
+            return Ok(());
+        };
+        match raw.id {
+            cb::id::MAP_CHUNK => {
+                let p: cb::MapChunk = raw.decode_as()?;
+                r.column_sent(p.x, p.z);
+            }
+            cb::id::BLOCK_CHANGE => {
+                let p: cb::BlockChange = raw.decode_as()?;
+                r.block_change(p.location, p.r#type as u32);
+            }
+            cb::id::MULTI_BLOCK_CHANGE => {
+                let p: cb::MultiBlockChange = raw.decode_as()?;
+                let c = &p.chunk_coordinates;
+                r.section_changes((c.x, c.y as i32, c.z), &p.records);
+            }
+            cb::id::EXPLOSION => {
+                let p: cb::Explosion = raw.decode_as()?;
+                let offsets = p.affected_block_offsets.iter().map(|o| [o.x, o.y, o.z]);
+                r.explosion([p.x, p.y, p.z], offsets);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

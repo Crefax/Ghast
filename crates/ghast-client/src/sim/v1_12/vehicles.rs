@@ -63,6 +63,8 @@ impl Sim12 {
             &self.world,
             &mut self.packets,
         );
+        let k = &input.keys;
+        r.busy = k.left || k.right || k.forward || k.back;
         for &[x, y, z] in boat.broken_lily_pads() {
             self.world
                 .set_block_state(x, y, z, ghast_data::v1_12::BlockState::AIR);
@@ -141,6 +143,7 @@ impl Sim12 {
         let Some(Ride12 {
             id,
             seat: Seat12::Boat(b),
+            ..
         }) = self.ride.as_deref_mut()
         else {
             return Ok(());
@@ -190,6 +193,7 @@ impl Sim12 {
         let Some(Ride12 {
             id,
             seat: Seat12::Cart(c),
+            ..
         }) = self.ride.as_deref_mut()
         else {
             return Ok(());
@@ -316,6 +320,7 @@ impl Sim12 {
         if let Some(Ride12 {
             id: rid,
             seat: Seat12::Mount(m),
+            ..
         }) = self.ride.as_deref_mut()
             && *rid == id
         {
@@ -402,6 +407,7 @@ impl Sim12 {
         let Some(Ride12 {
             id,
             seat: Seat12::Mount(m),
+            ..
         }) = self.ride.as_deref_mut()
         else {
             return Ok(());
@@ -526,6 +532,7 @@ impl Sim12 {
         if let Some(Ride12 {
             id,
             seat: Seat12::Boat(b),
+            ..
         }) = self.ride.as_deref()
         {
             if let Some(n) = self.near.as_deref_mut()
@@ -549,6 +556,7 @@ impl Sim12 {
         if let Some(Ride12 {
             id,
             seat: Seat12::Mount(m),
+            ..
         }) = self.ride.as_deref()
             && let Some(n) = self.near.as_deref_mut()
         {
@@ -586,6 +594,7 @@ impl Sim12 {
             if let Some(Ride12 {
                 id: rid,
                 seat: Seat12::Mount(m),
+                ..
             }) = self.ride.as_deref_mut()
             {
                 let rid = *rid;
@@ -619,6 +628,7 @@ impl Sim12 {
             if let Some(Ride12 {
                 id: rid,
                 seat: Seat12::Boat(boat),
+                ..
             }) = self.ride.as_deref_mut()
                 && boat.controlled()
             {
@@ -687,6 +697,7 @@ impl Sim12 {
                 self.ride = Some(Box::new(Ride12 {
                     id: p.entity_id,
                     seat: Seat12::Cart(cart),
+                    busy: false,
                 }));
                 if let Some(n) = self.near.as_deref_mut() {
                     n.ridden = Some(p.entity_id);
@@ -710,6 +721,7 @@ impl Sim12 {
                 self.ride = Some(Box::new(Ride12 {
                     id: p.entity_id,
                     seat: Seat12::Mount(Box::new(m)),
+                    busy: false,
                 }));
                 if let Some(n) = self.near.as_deref_mut() {
                     n.ridden = Some(p.entity_id);
@@ -763,6 +775,7 @@ impl Sim12 {
                     self.ride = Some(Box::new(Ride12 {
                         id: p.entity_id,
                         seat: Seat12::Boat(boat),
+                        busy: false,
                     }));
                     if let Some(n) = self.near.as_deref_mut() {
                         n.ridden = Some(p.entity_id);

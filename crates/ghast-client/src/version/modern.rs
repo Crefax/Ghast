@@ -372,20 +372,7 @@ fn pack_offer(
 
 /// A disconnect reason as the JSON text component the session end reports.
 fn reason_json(nbt: &AnonNbt) -> ByteString {
-    let text = plain(nbt);
-    let mut s = String::with_capacity(text.len() + 12);
-    s.push_str("{\"text\":\"");
-    for c in text.chars() {
-        match c {
-            '"' => s.push_str("\\\""),
-            '\\' => s.push_str("\\\\"),
-            '\n' => s.push_str("\\n"),
-            c if (c as u32) < 0x20 => s.push_str(&format!("\\u{:04x}", c as u32)),
-            c => s.push(c),
-        }
-    }
-    s.push_str("\"}");
-    ByteString::from(s)
+    ByteString::from(crate::common::text_json(&plain(nbt)))
 }
 
 /// The vanilla en_us pattern of a chat type, with `%1` the sender and `%2` the content (and

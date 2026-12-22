@@ -108,6 +108,9 @@ impl Sim for Sim18 {
             use ghast_protocol::v1_8::play::clientbound::id;
             self.session.note(raw, id::LOGIN, id::RESPAWN);
         }
+        if self.rec.is_some() {
+            self.record_world(raw)?;
+        }
         if let Some(t) = &mut self.entities
             && t.wants(raw.id)
         {
@@ -256,6 +259,9 @@ impl Sim for Sim18 {
     }
 
     fn reset_player(&mut self) {
+        if let Some(r) = &mut self.rec {
+            r.new_player();
+        }
         // A fresh ClientPlayerEntity: at the origin, lastReported* zero; abilities and food are
         // re-sent by the server.
         let abilities = self.player.abilities;
@@ -718,6 +724,14 @@ impl Sim for Sim18 {
 
     fn food_level(&self) -> Option<i32> {
         Some(self.player.food_level)
+    }
+
+    fn can_destroy(&self, held: &ghast_inventory::Stack, pos: BlockPos) -> bool {
+        self.world.block_state(pos.x, pos.y, pos.z).is_none_or(|s| {
+            crate::sim::adventure::legacy(held, i32::from(s.block().id()), |n| {
+                ghast_data::v1_8::Block::from_name(n).map(|b| i32::from(b.id()))
+            })
+        })
     }
 
     fn place_rules(

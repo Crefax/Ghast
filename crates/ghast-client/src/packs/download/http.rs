@@ -87,8 +87,8 @@ pub(super) const fn is_redirect(status: u16) -> bool {
 const MAX_HEAD: usize = 64 * 1024;
 /// The largest chunk-size or trailer line read.
 const MAX_LINE: usize = 4096;
-/// The most interim `100 Continue` heads skipped before the response's own.
-const MAX_CONTINUES: usize = 5;
+/// The most interim (1xx) heads skipped before the response's own.
+const MAX_INTERIM: usize = 5;
 /// The most trailer lines after a chunked body.
 const MAX_TRAILERS: u16 = 100;
 
@@ -143,8 +143,8 @@ pub(super) async fn read_response(io: Box<dyn Io>) -> Result<Response, String> {
         start: 0,
         framing: Framing::Close,
     };
-    // Interim `100 Continue` heads skipped so far.
-    let mut continues = 0;
+    // Interim (1xx) heads skipped so far.
+    let mut interim = 0;
     // The start of `buf` searched for the head's end without finding it.
     let mut scanned = 0;
     loop {
@@ -170,11 +170,12 @@ pub(super) async fn read_response(io: Box<dyn Io>) -> Result<Response, String> {
         {
             httparse::Status::Complete(n) => {
                 let status = r.code.ok_or("bad response: no status")?;
-                if status == 100 {
-                    // `HttpClient` drops a `100 Continue` and reads the next head.
-                    continues += 1;
-                    if continues > MAX_CONTINUES {
-                        return Err("bad response: too many 100 Continue heads".to_owned());
+                if matches!(status, 100 | 102..=199) {
+                    // `HttpClient` drops an interim answer (`100 Continue`, `103 Early Hints`)
+                    // and reads the next head; 101 is not one.
+                    interim += 1;
+                    if interim > MAX_INTERIM {
+                        return Err("bad response: too many interim heads".to_owned());
                     }
                     body.buf.drain(..n);
                     scanned = 0;

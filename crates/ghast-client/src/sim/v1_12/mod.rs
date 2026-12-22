@@ -184,6 +184,8 @@ struct LeftBoat12 {
 struct Ride12 {
     id: i32,
     seat: Seat12,
+    /// A movement key paddled the boat in the last tick.
+    busy: bool,
 }
 
 /// The boat the client moves, the minecart the server moves, or a living mount (the client

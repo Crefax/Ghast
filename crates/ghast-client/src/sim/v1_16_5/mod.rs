@@ -301,6 +301,8 @@ fn mount_kind(e: &ghast_entity::Entity) -> Option<ghast_physics::v1_16_5::MountK
 struct BoatRide16 {
     id: i32,
     boat: ghast_physics::v1_16_5::Boat,
+    /// A movement key paddled it in the last tick.
+    busy: bool,
 }
 
 /// The vehicle the player rides (one box, so the sim's layout does not change with it): the boat
@@ -494,22 +496,16 @@ fn trident_nbt(s: &ghast_inventory::Stack) -> (u8, i32) {
     let Some(c) = root.tag.as_compound() else {
         return (0, 0);
     };
-    let num = |t: Option<&Tag>| match t {
-        Some(Tag::Short(v)) => i32::from(*v),
-        Some(Tag::Int(v)) => *v,
-        Some(Tag::Byte(v)) => i32::from(*v),
-        _ => 0,
-    };
     let mut level = 0;
     if let Some(Tag::List(l)) = c.get("Enchantments") {
         for e in l.items.iter().filter_map(Tag::as_compound) {
-            if matches!(e.get("id"), Some(Tag::String(n)) if n == "minecraft:riptide") {
-                level = u8::try_from(num(e.get("lvl")).clamp(0, 255)).unwrap_or(0);
+            if matches!(e.get("id"), Some(Tag::String(n)) if is_vanilla_id(n, "riptide")) {
+                level = u8::try_from(nbt_int(e.get("lvl")).clamp(0, 255)).unwrap_or(0);
                 break;
             }
         }
     }
-    (level, num(c.get("Damage")))
+    (level, nbt_int(c.get("Damage")))
 }
 
 /// The entities around the player this tick.

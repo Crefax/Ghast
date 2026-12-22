@@ -216,7 +216,9 @@ pub enum ResourcePackEvent {
         /// Where the body was saved (`PackDownload::save_to`), if it was.
         saved: Option<std::path::PathBuf>,
     },
-    /// A real download failed (feature `resource-pack-download`).
+    /// A real download failed (feature `resource-pack-download`). The server may still hear
+    /// "loaded": the 1.8 – 1.12 client does not notice an HTTP error (a 404) or a redirect to
+    /// another protocol, nor 1.8 a URL it cannot open.
     FetchFailed {
         /// The offer's number.
         offer: u32,
@@ -1004,9 +1006,13 @@ impl ServerPacks {
                         saved: f.saved,
                     });
                 }
-                Err(reason) => {
+                Err(download::FetchError { reason, unnoticed }) => {
                     log::info!("resource pack {offer} failed to download: {reason}");
-                    failed.push(offer);
+                    if unnoticed {
+                        ok.push(offer);
+                    } else {
+                        failed.push(offer);
+                    }
                     self.event(ResourcePackEvent::FetchFailed { offer, reason });
                 }
             }

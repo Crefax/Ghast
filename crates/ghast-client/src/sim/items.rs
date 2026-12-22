@@ -3,6 +3,30 @@
 
 use super::*;
 
+/// `NbtCompound.getInt` of a found tag: any number type, else 0.
+pub(crate) fn nbt_int(t: Option<&ghast_protocol::nbt::Tag>) -> i32 {
+    use ghast_protocol::nbt::Tag;
+    match t {
+        Some(Tag::Byte(v)) => i32::from(*v),
+        Some(Tag::Short(v)) => i32::from(*v),
+        Some(Tag::Int(v)) => *v,
+        Some(Tag::Long(v)) => *v as i32,
+        Some(Tag::Float(v)) => v.floor() as i32,
+        Some(Tag::Double(v)) => v.floor() as i32,
+        _ => 0,
+    }
+}
+
+/// Whether the identifier `id` of a server's NBT is the vanilla one `minecraft:<path>`: the
+/// namespace is optional there (`Identifier.tryParse`).
+pub(crate) fn is_vanilla_id(id: &str, path: &str) -> bool {
+    let id = id
+        .strip_prefix("minecraft:")
+        .or_else(|| id.strip_prefix(':'))
+        .unwrap_or(id);
+    id == path
+}
+
 /// 1.8 blocks whose client `Block.onUse` answers a right click.
 #[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
 pub(super) const ACTIVATED_1_8: &[u8] = &[

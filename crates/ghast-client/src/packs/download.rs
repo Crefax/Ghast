@@ -19,7 +19,12 @@ use crate::version::GameVersion;
 /// The HTTP request is the version's real client's byte for byte (`HttpURLConnection` on the
 /// Java runtime the version shipped with: header order, case and values, the same on every
 /// redirect hop), over HTTP/1.1 only; the TLS handshake of an `https` pack (rustls) does not
-/// look like Java's.
+/// look like Java's. An unusual URL (spaces or non-ASCII characters not escaped, a `\`, `%2e%2e`
+/// segments, a host in upper case) is sent in its normal form, where Java sends it as written.
+///
+/// What arrives is hashed, never opened: a body that is no resource pack (a web page answered
+/// with 200) counts as loaded unless the server announced a hash it fails. The 1.16 and 26.x
+/// clients report such a pack as failed.
 ///
 /// ```
 /// use std::time::Duration;
@@ -163,6 +168,17 @@ const fn vanilla_max_size(v: GameVersion) -> u64 {
 /// on the download alone and answers "loaded" anyway.
 const fn verifies_hash(v: GameVersion) -> bool {
     !matches!(
+        v,
+        GameVersion::V1_8_9 | GameVersion::V1_12_1 | GameVersion::V1_12_2
+    )
+}
+
+/// 1.8 – 1.12: `NetworkUtils.downloadResourcePack` logs the error page of an HTTP error and
+/// returns, and takes the body of a redirect it does not follow for the pack, so the handler
+/// answers "loaded" for both. Without any answer (no connection, too many redirects, a pack
+/// over the size cap) the logging itself fails on the missing page and the download with it.
+const fn ignores_error_answers(v: GameVersion) -> bool {
+    matches!(
         v,
         GameVersion::V1_8_9 | GameVersion::V1_12_1 | GameVersion::V1_12_2
     )
@@ -315,11 +331,35 @@ pub(crate) struct Fetched {
     pub(crate) saved: Option<PathBuf>,
 }
 
+/// Why a pack was not fetched.
+#[derive(Debug)]
+pub(crate) struct FetchError {
+    pub(crate) reason: String,
+    /// The version's client does not notice and reports the pack as loaded
+    /// ([`ignores_error_answers`]).
+    pub(crate) unnoticed: bool,
+}
+
+impl From<String> for FetchError {
+    fn from(reason: String) -> Self {
+        Self {
+            reason,
+            unnoticed: false,
+        }
+    }
+}
+
+impl From<&str> for FetchError {
+    fn from(reason: &str) -> Self {
+        reason.to_owned().into()
+    }
+}
+
 /// A batch's outcome, per offer in order.
 #[derive(Debug)]
 pub(crate) struct BatchResult {
     pub(crate) batch: Vec<u32>,
-    pub(crate) results: Vec<(u32, Result<Fetched, String>)>,
+    pub(crate) results: Vec<(u32, Result<Fetched, FetchError>)>,
 }
 
 /// What every download of a session needs.
@@ -348,7 +388,7 @@ impl DownloadCtx {
 }
 
 /// One pack's download future.
-type FetchFuture = std::pin::Pin<Box<dyn Future<Output = Result<Fetched, String>> + Send>>;
+type FetchFuture = std::pin::Pin<Box<dyn Future<Output = Result<Fetched, FetchError>> + Send>>;
 
 /// A running batch: its packs one after another, each its own future so a pack the server
 /// no longer wants can be dropped ([`Batch::cancel`]) without holding up the rest. The state
@@ -356,7 +396,7 @@ type FetchFuture = std::pin::Pin<Box<dyn Future<Output = Result<Fetched, String>
 pub(crate) struct Batch {
     jobs: std::collections::VecDeque<Job>,
     batch: Vec<u32>,
-    results: Vec<(u32, Result<Fetched, String>)>,
+    results: Vec<(u32, Result<Fetched, FetchError>)>,
     current: Option<(u32, FetchFuture)>,
 }
 
@@ -401,7 +441,7 @@ impl Batch {
                 let fut: FetchFuture = Box::pin(async move {
                     match tokio::time::timeout(ctx.config.timeout, fetch(&ctx, &job)).await {
                         Ok(r) => r,
-                        Err(_) => Err("timed out".to_owned()),
+                        Err(_) => Err("timed out".into()),
                     }
                 });
                 self.current = Some((offer, fut));
@@ -539,16 +579,20 @@ async fn direct(ctx: &DownloadCtx, target: &TargetAddr) -> Result<tokio::net::Tc
 }
 
 /// One pack: request (following redirects), size cap, SHA-1, optional save.
-async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, String> {
-    let mut url = url::Url::parse(&job.url).map_err(|e| format!("bad URL: {e}"))?;
+async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, FetchError> {
+    // 1.8 has no URL check: its download fails before there is a connection to ask for an
+    // error page, and ends as if it had worked. (1.12+ never gets here with such a URL.)
+    let unusable = |reason| FetchError {
+        reason,
+        unnoticed: ctx.version == GameVersion::V1_8_9,
+    };
+    let mut url = url::Url::parse(&job.url).map_err(|e| unusable(format!("bad URL: {e}")))?;
     if !matches!(url.scheme(), "http" | "https") {
-        return Err(format!("unsupported protocol {}", url.scheme()));
+        return Err(unusable(format!("unsupported protocol {}", url.scheme())));
     }
     let mut target = target_of(&url).ok_or("URL without a host")?;
     if refused(&ctx.config, &target) {
-        return Err(format!(
-            "{target} is a local host (PackDownload::allow_local is off)"
-        ));
+        return Err(format!("{target} is a local host (PackDownload::allow_local is off)").into());
     }
     let via_proxy = ctx
         .connector
@@ -581,26 +625,32 @@ async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, String> {
             break resp;
         };
         if requests >= 20 {
-            return Err("too many redirects".to_owned());
+            return Err("too many redirects".into());
         }
         let next = url
             .join(location)
             .map_err(|e| format!("bad redirect: {e}"))?;
         if next.scheme() != url.scheme() {
-            return Err("redirect to another protocol".to_owned());
+            return Err(FetchError {
+                reason: "redirect to another protocol".to_owned(),
+                unnoticed: ignores_error_answers(ctx.version),
+            });
         }
         let next_target = target_of(&next).ok_or("redirect without a host")?;
         if refused(&ctx.config, &next_target) {
-            return Err("redirect to a local host".to_owned());
+            return Err("redirect to a local host".into());
         }
         if ctx.connector.plan(&next_target) != Some(via_proxy) {
-            return Err("redirect to a host on another route".to_owned());
+            return Err("redirect to a host on another route".into());
         }
         url = next;
         target = next_target;
     };
     if !(200..300).contains(&resp.status) {
-        return Err(format!("HTTP {}", resp.status));
+        return Err(FetchError {
+            reason: format!("HTTP {}", resp.status),
+            unnoticed: ignores_error_answers(ctx.version),
+        });
     }
     let max = ctx
         .config
@@ -609,7 +659,7 @@ async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, String> {
     if let Some(len) = resp.length
         && len > max
     {
-        return Err(format!("size {len} over the limit {max}"));
+        return Err(format!("size {len} over the limit {max}").into());
     }
     // The temp file is this download's own (a name no other session or process uses,
     // created new) and goes away on every way out but the final rename, a time-out included.
@@ -634,7 +684,7 @@ async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, String> {
     while let Some(chunk) = resp.body.chunk().await? {
         size += chunk.len() as u64;
         if size > max {
-            return Err(format!("body over the limit {max}"));
+            return Err(format!("body over the limit {max}").into());
         }
         hasher.update(chunk);
         if let Some((f, _)) = &mut file {
@@ -646,7 +696,7 @@ async fn fetch(ctx: &DownloadCtx, job: &Job) -> Result<Fetched, String> {
         && let Some(want) = job.hash
         && want != sha1
     {
-        return Err("hash mismatch".to_owned());
+        return Err("hash mismatch".into());
     }
     let saved = match (file, &ctx.config.save_to) {
         (Some((mut f, mut tmp)), Some(dir)) => {

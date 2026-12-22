@@ -1441,6 +1441,99 @@ both!(
     resource_pack_cancel_stops_the_download
 );
 
+/// A real download the web server answers with an error page, or with a redirect to another
+/// protocol (which `HttpURLConnection` does not follow): on 1.8 – 1.12 vanilla's
+/// `NetworkUtils` logs it and ends normally, so the server hears "loaded"; the behaviour is
+/// still told that nothing was fetched. 1.16 answers "failed download". So does every version
+/// when no answer came at all, except that 1.8 calls a URL it cannot open loaded too.
+#[cfg(feature = "resource-pack-download")]
+async fn resource_pack_http_error<V: Fake>(v: GameVersion) {
+    use ghast_client::packs::ResourcePackEvent;
+    #[derive(Default)]
+    struct Failures(Vec<String>);
+    impl Behavior for Failures {
+        fn tick(&mut self, ctx: &mut TickContext<'_>) {
+            for e in ctx.events().resource_packs() {
+                match e {
+                    ResourcePackEvent::FetchFailed { reason, .. } => self.0.push(reason.clone()),
+                    ResourcePackEvent::Fetched { .. } => self.0.push("fetched".to_owned()),
+                    _ => {}
+                }
+            }
+        }
+    }
+    let http = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let port = http.local_addr().unwrap().port();
+    tokio::spawn(async move {
+        while let Ok((mut s, _)) = http.accept().await {
+            let mut req = Vec::new();
+            let mut buf = [0u8; 1024];
+            while !req.windows(4).any(|w| w == b"\r\n\r\n") {
+                match s.read(&mut buf).await {
+                    Ok(n) if n > 0 => req.extend_from_slice(&buf[..n]),
+                    _ => break,
+                }
+            }
+            let head = if req.starts_with(b"GET /missing") {
+                "404 Not Found"
+            } else {
+                "301 Moved Permanently\r\nLocation: https://127.0.0.1/pack.zip"
+            };
+            let answer =
+                format!("HTTP/1.1 {head}\r\nContent-Length: 4\r\nConnection: close\r\n\r\nnone");
+            let _ = s.write_all(answer.as_bytes()).await;
+            let _ = s.shutdown().await;
+        }
+    });
+    // A port nothing listens on.
+    let closed = {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        l.local_addr().unwrap().port()
+    };
+    let legacy = if V::PROTOCOL < 700 { 0 } else { 2 };
+    let mut offers = vec![
+        (format!("http://127.0.0.1:{port}/missing.zip"), legacy),
+        (format!("http://127.0.0.1:{port}/moved.zip"), legacy),
+        (format!("http://127.0.0.1:{closed}/gone.zip"), 2),
+    ];
+    if V::PROTOCOL == 47 {
+        offers.push(("no url at all".to_owned(), 0));
+        offers.push(("ftp://127.0.0.1/pack.zip".to_owned(), 0));
+    }
+    let count = offers.len();
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = accept(&l).await;
+        c.login::<V>("Tester", 128).await;
+        spawn::<V>(&mut c).await;
+        c.until::<V>("position_look").await;
+        for (url, last) in offers {
+            c.send(&V::pack_prompt(&url, "a")).await;
+            let mut got = Vec::new();
+            while got.len() < 2 {
+                let p = c.recv().await.expect("answer");
+                if V::sb_play_name(&p) == "resource_pack_receive" {
+                    got.push(V::pack_status(&p).1);
+                }
+            }
+            assert_eq!(got, [3, last], "{v:?} {url}");
+        }
+        // The last event reaches the behaviour with the next tick.
+        c.until::<V>("position_look").await;
+        c.send(&V::kick(r#"{"text":"done"}"#)).await;
+    };
+    let download = ghast_client::packs::PackDownload::new().allow_local(true);
+    let cl = client(addr, v, "Tester").download_resource_packs(Some(download));
+    let mut b = Failures::default();
+    let (end, ()) = tokio::join!(cl.run(&mut b), server);
+    assert!(matches!(end, Ok(SessionEnd::Kicked { .. })), "{end:?}");
+    assert_eq!(b.0.len(), count, "{:?}", b.0);
+    assert!(!b.0.contains(&"fetched".to_owned()), "{:?}", b.0);
+    assert!(b.0[0].contains("404"), "{:?}", b.0);
+}
+#[cfg(feature = "resource-pack-download")]
+both!(resource_pack_http_error, resource_pack_http_error);
+
 /// The auth-lobby case (1.8, dimension 1 = the End, no sky light): the first map_chunk for
 /// the player's column announces one section (bit mask 1, ground-up) but carries only the
 /// 256 biome bytes. The session goes on: keep-alives are answered, a later valid chunk (no

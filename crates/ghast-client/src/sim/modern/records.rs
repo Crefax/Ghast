@@ -214,3 +214,33 @@ impl ModernSim {
         );
     }
 }
+
+impl ModernSim {
+    /// Recording: what a packet changes in the world the recording has already taken.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn record_world(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use super::proto::play::clientbound as cb;
+        let Some(r) = self.rec.as_mut() else {
+            return Ok(());
+        };
+        match raw.id {
+            // The column's coordinates come first (the rest is not worth a second decode).
+            cb::id::MAP_CHUNK => {
+                let mut b = ghast_protocol::Reader::new(&raw.body);
+                r.column_sent(b.read_i32()?, b.read_i32()?);
+            }
+            cb::id::BLOCK_CHANGE => {
+                let p: cb::BlockChange = raw.decode_as()?;
+                r.block_change(p.location, p.r#type as u32);
+            }
+            cb::id::MULTI_BLOCK_CHANGE => {
+                let p: cb::MultiBlockChange = raw.decode_as()?;
+                let c = &p.chunk_coordinates;
+                r.section_changes((c.x, c.y as i32, c.z), &p.records);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

@@ -366,3 +366,50 @@ impl Sim18 {
 }
 
 sync_pose_fn!(sync_pose(p: ghast_physics::v1_8::PlayerState), y: p.bb.min_y, sneaking: sneaking);
+
+impl Sim18 {
+    /// Recording: what a packet changes in the world the recording has already taken.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn record_world(&mut self, raw: &RawPacket) -> Result<(), SimError> {
+        use ghast_protocol::v1_8::play::clientbound as cb;
+        let Some(r) = self.rec.as_mut() else {
+            return Ok(());
+        };
+        match raw.id {
+            // 1.8 unloads a column with an empty full one.
+            cb::id::MAP_CHUNK => {
+                let p: cb::MapChunk = raw.decode_as()?;
+                if !(p.ground_up && p.bit_map == 0) {
+                    r.column_sent(p.x, p.z);
+                }
+            }
+            cb::id::MAP_CHUNK_BULK => {
+                let p: cb::MapChunkBulk = raw.decode_as()?;
+                for m in &p.meta {
+                    r.column_sent(m.x, m.z);
+                }
+            }
+            cb::id::BLOCK_CHANGE => {
+                let p: cb::BlockChange = raw.decode_as()?;
+                r.block_change(p.location, p.r#type as u32);
+            }
+            cb::id::MULTI_BLOCK_CHANGE => {
+                let p: cb::MultiBlockChange = raw.decode_as()?;
+                r.column_changes(
+                    (p.chunk_x, p.chunk_z),
+                    p.records
+                        .iter()
+                        .map(|b| (b.horizontal_pos, b.y, b.block_id)),
+                );
+            }
+            cb::id::EXPLOSION => {
+                let p: cb::Explosion = raw.decode_as()?;
+                let offsets = p.affected_block_offsets.iter().map(|o| [o.x, o.y, o.z]);
+                r.explosion([p.x, p.y, p.z], offsets);
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+}

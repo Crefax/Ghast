@@ -134,6 +134,7 @@ impl Sim for Sim12 {
             self.nonliving_packet(raw)?;
         }
         if self.rec.is_some() {
+            self.record_world(raw)?;
             self.record_vehicle_packet(raw);
         }
         use ghast_protocol::v1_12_2::play::clientbound as cb;
@@ -316,6 +317,9 @@ impl Sim for Sim12 {
     }
 
     fn reset_player(&mut self) {
+        if let Some(r) = &mut self.rec {
+            r.new_player();
+        }
         let abilities = self.player.abilities;
         let food = self.player.food_level;
         self.player = fresh_player_1_12();
@@ -847,6 +851,17 @@ impl Sim for Sim12 {
     fn predict_air(&mut self, x: i32, y: i32, z: i32) {
         self.world
             .set_block_state(x, y, z, ghast_data::v1_12::BlockState::AIR);
+    }
+
+    fn hands_busy(&self) -> bool {
+        self.ride.as_deref().is_some_and(|r| r.busy)
+    }
+
+    fn can_destroy(&self, held: &ghast_inventory::Stack, pos: BlockPos) -> bool {
+        use crate::sim::adventure::{block_id_1_12, legacy};
+        self.world
+            .block_state(pos.x, pos.y, pos.z)
+            .is_none_or(|s| legacy(held, i32::from(s.block().id()), block_id_1_12))
     }
 
     fn place_rules(

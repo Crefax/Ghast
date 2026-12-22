@@ -473,7 +473,7 @@ fn boarding_a_ticked_boat_keeps_its_watched_status() {
         s.world_packet(&RawPacket::new(cb::id::SET_PASSENGERS, b.freeze()))
             .unwrap();
         match &s.riding {
-            Some(Riding::Boat { id: 9, boat }) => boat.status(),
+            Some(Riding::Boat { id: 9, boat, .. }) => boat.status(),
             other => panic!("not riding the boat: {other:?}"),
         }
     };

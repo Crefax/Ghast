@@ -592,7 +592,11 @@ pub struct BlockHit {
 /// Floor of a coordinate as vanilla's `MathHelper.floor`.
 fn floor(v: f64) -> i32 {
     let i = v as i32;
-    if v < f64::from(i) { i - 1 } else { i }
+    if v < f64::from(i) {
+        i.wrapping_sub(1)
+    } else {
+        i
+    }
 }
 
 /// `Vec3d.lerpForX` and friends: the point on the segment `a → b` whose `axis`
@@ -990,6 +994,9 @@ pub(crate) struct HandsIo<'a> {
     /// (`sends_punch`), its `CHANGE_DESTROY_DIRECTION` (`dig_change_direction`) and the
     /// 5-tick dig delay after a creative attack (`creative_attack_dig_delay`).
     pub caps: &'static crate::version::Capabilities,
+    /// 1.12.2+: the hands paddle a boat ([`crate::sim::Sim::hands_busy`]): presses neither attack
+    /// nor use anything (a held left button still digs).
+    pub busy: bool,
     /// Creative mode: a missed attack sets no miss delay (`hasLimitedAttackSpeed` /
     /// `hasMissTime` is false).
     pub creative: bool,
@@ -999,9 +1006,23 @@ pub(crate) struct HandsIo<'a> {
     /// 1.8.9 / 1.12.2: the client writes no `block_place` for this click with this block item
     /// ([`crate::sim::Sim::place_suppressed`]).
     pub place_blocked: &'a dyn Fn(BlockPos, Face, u16) -> bool,
+    /// Whether the client may dig the block, asked only for a dig, and for the entity of a right
+    /// click on 26.x ([`DigCheck`]).
+    pub may_dig: &'a dyn Fn(BlockPos, DigCheck) -> bool,
     /// The version's oracle-proven rules for a right click on a block (pos, face, the
     /// cursor as sent) and for a hand's item use in the air (1.9+).
     pub rules: &'a dyn RightRules,
+}
+
+/// The two checks of a dig, which vanilla does not always ask together.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum DigCheck {
+    /// The game mode and the held stack let the player break the block (`blockActionRestricted`
+    /// is false): not a spectator, in adventure mode a stack whose `CanDestroy` / `can_break`
+    /// names the block.
+    Break,
+    /// The block is inside the world border.
+    Border,
 }
 
 /// The version's oracle-proven rules of a right click, as the hands ask for them.
@@ -1447,7 +1468,7 @@ impl Hands {
     // Out of line: only ticks with a left click run it (the plain tick keeps `tick` small).
     #[inline(never)]
     fn click_mouse(&mut self, t: Option<BlockHit>, io: &mut HandsIo<'_>) {
-        if self.left_click_counter > 0 {
+        if self.left_click_counter > 0 || io.busy {
             return;
         }
         // 26.x: spectator mode, the attack charge and the piercing weapons come before the
@@ -1657,15 +1678,15 @@ impl Hands {
     }
 
     /// `attackBlock`: START (aborting a previous block), instant break when fast enough;
-    /// creative: START and the block breaks (not by a sword), the next one 5 ticks later. A
-    /// spectator digs nothing. Whether the click was taken (`attackBlock`'s result).
+    /// creative: START and the block breaks (not by a sword), the next one 5 ticks later. Nothing
+    /// (no packet, a dig elsewhere goes on) for a block the player may not break ([`DigCheck`]) or
+    /// beyond the world border. Whether the click was taken (`attackBlock`'s result).
     pub(crate) fn click_block(&mut self, pos: BlockPos, face: Face, io: &mut HandsIo<'_>) -> bool {
+        if !(io.may_dig)(pos, DigCheck::Break) || !(io.may_dig)(pos, DigCheck::Border) {
+            return false;
+        }
         if io.creative_dig {
             return self.creative_dig(pos, face, io);
-        }
-        if io.spectator {
-            // `shouldLimitWorldModification` / `blockActionRestricted` for a spectator: no packet.
-            return false;
         }
         if self.hitting && self.hitting_position(pos, io) {
             return true;
@@ -1723,10 +1744,11 @@ impl Hands {
             self.hit_delay -= 1;
             return true;
         }
-        if io.creative_dig {
+        if io.creative_dig && (io.may_dig)(pos, DigCheck::Border) {
             return self.creative_dig(pos, face, io);
         }
-        // A held button back on the last start's block goes on silently, even after an abort.
+        // A held button back on the last start's block goes on silently, even after an abort
+        // (and whatever the game mode and the border say now).
         if !self.breaking_at(pos, io) {
             return self.click_block(pos, face, io);
         }
@@ -1743,7 +1765,10 @@ impl Hands {
                 face,
             });
             self.dug = true;
-            self.destroyed(pos, io);
+            // `breakBlock` asks for the mode again (it may have changed since the start).
+            if (io.may_dig)(pos, DigCheck::Break) {
+                self.destroyed(pos, io);
+            }
             self.destroy_face = None;
             self.damage = 0.0;
             self.hit_delay = 5;
@@ -1821,6 +1846,9 @@ impl Hands {
             return;
         }
         self.right_click_delay = 4;
+        if io.busy {
+            return;
+        }
         if io.caps.combat_1_9 {
             self.right_click_modern(t, io);
             return;
@@ -1903,6 +1931,16 @@ impl Hands {
         let mut main_decided = true;
         // the clicked block's use passed for the main hand (26.x bell): so it does for the off hand
         let mut main_passes = false;
+        // 26.x startUseItem: an entity whose block is beyond the world border ends the key.
+        if let Some(e) = io.entity
+            && io.caps.item_model == crate::version::ItemModel::Components
+        {
+            let p = e.entity_pos;
+            let at = BlockPos::new(floor(p.x), floor(p.y), floor(p.z));
+            if !(io.may_dig)(at, DigCheck::Border) {
+                return;
+            }
+        }
         for off_hand in [false, true] {
             let (held, stack) = if off_hand {
                 (io.off_held, io.off_stack.clone())
@@ -1952,6 +1990,11 @@ impl Hands {
                             && rules.used.is_some()
                             && !rules.air_use_unknown;
                         main_passes = rules.block_passes;
+                    }
+                    // interactBlock / useItemOn fails before its packet (beyond the border):
+                    // the key ends, no item use, no off hand.
+                    if rules.ends && rules.block_packet == Some(false) {
+                        return;
                     }
                     true
                 }
@@ -2209,6 +2252,13 @@ mod tests {
     }
     use super::*;
 
+    /// Java's `int` wraps where the cast has already stopped at its smallest value.
+    #[test]
+    fn floor_wraps_like_java() {
+        assert_eq!([floor(-0.5), floor(-2.0), floor(2.9)], [-1, -2, 2]);
+        assert_eq!(floor(-1.0e300), i32::MAX);
+    }
+
     fn stone() -> BlockQuery {
         BlockQuery {
             exact: None,
@@ -2333,9 +2383,11 @@ mod tests {
                         placed: &mut placed,
                         spectator: false,
                         caps: test_caps(modern, true),
+                        busy: false,
                         creative,
                         creative_dig: creative,
                         place_blocked: &|_, _, _| false,
+                        may_dig: &|_, _| true,
                         rules: &NoRightRules,
                     };
                     h.tick(true, false, 0, &mut io);
@@ -2383,9 +2435,11 @@ mod tests {
                 placed: &mut placed,
                 spectator: false,
                 caps: test_caps(true, true),
+                busy: false,
                 creative: false,
                 creative_dig: false,
                 place_blocked: &|_, _, _| false,
+                may_dig: &|_, _| true,
                 rules: &NoRightRules,
             };
             h.tick(false, true, 0, &mut io);
@@ -2447,9 +2501,11 @@ mod tests {
                 placed: &mut placed,
                 spectator: false,
                 caps: test_caps(modern, true),
+                busy: false,
                 creative: false,
                 creative_dig: false,
                 place_blocked: &check,
+                may_dig: &|_, _| true,
                 rules: &NoRightRules,
             };
             h.tick(false, true, 0, &mut io);
@@ -2501,9 +2557,11 @@ mod tests {
                 placed: &mut placed,
                 spectator: true,
                 caps: test_caps(modern, swings),
+                busy: false,
                 creative: false,
                 creative_dig: false,
                 place_blocked: &|_, _, _| true,
+                may_dig: &|_, _| true,
                 rules: &NoRightRules,
             };
             h.tick(false, true, 0, &mut io);
@@ -2573,9 +2631,11 @@ mod tests {
                     placed: &mut placed,
                     spectator: false,
                     caps: test_caps(modern, true),
+                    busy: false,
                     creative: false,
                     creative_dig: false,
                     place_blocked: &|_, _, _| false,
+                    may_dig: &|_, _| true,
                     rules: &NoRightRules,
                 };
                 h.tick(true, false, 0, &mut io);
@@ -2631,9 +2691,11 @@ mod tests {
                 placed: &mut placed,
                 spectator: false,
                 caps: test_caps(modern, true),
+                busy: false,
                 creative: false,
                 creative_dig: false,
                 place_blocked: &|_, _, _| false,
+                may_dig: &|_, _| true,
                 rules: &NoRightRules,
             };
             h.click_mouse(hit, &mut io);
@@ -2690,9 +2752,11 @@ mod tests {
                 placed: &mut placed,
                 spectator: false,
                 caps: test_caps(false, true),
+                busy: false,
                 creative: false,
                 creative_dig: false,
                 place_blocked: &|_, _, _| false,
+                may_dig: &|_, _| true,
                 rules: &NoRightRules,
             };
             h.tick(true, false, 0, &mut io);

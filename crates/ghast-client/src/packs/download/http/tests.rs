@@ -101,6 +101,21 @@ async fn interim_100_heads_are_skipped_up_to_a_bound() {
 }
 
 #[tokio::test]
+async fn other_interim_heads_are_skipped_too() {
+    for head in ["102 Processing", "103 Early Hints", "199 Odd"] {
+        let raw = format!(
+            "HTTP/1.1 {head}\r\nLink: </a>\r\n\r\n\
+             HTTP/1.1 200 OK\r\nContent-Length: 4\r\n\r\npack"
+        );
+        let r = read(raw.as_bytes(), 1000).await.unwrap();
+        assert_eq!(r, (200, Some(4), b"pack".to_vec()), "{head}");
+    }
+    // A protocol switch nobody asked for is the answer itself.
+    let r = read(b"HTTP/1.1 101 Switching Protocols\r\n\r\n", 1000).await;
+    assert_eq!(r.unwrap().0, 101);
+}
+
+#[tokio::test]
 async fn header_bytes_outside_utf_8_are_latin_1() {
     // An unrelated header with a Latin-1 byte does not matter.
     let r = read(

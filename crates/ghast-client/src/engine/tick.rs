@@ -227,9 +227,9 @@ impl<S: Sim> Engine<S> {
                 let ench = |a: usize, id: i32, name: &str| {
                     c.inv.armor(a).map_or(0, |s| enchant_level(s, id, name))
                 };
-                let depth = ench(3, 8, "minecraft:depth_strider");
-                let soul = ench(3, -1, "minecraft:soul_speed");
-                c.aqua_affinity = ench(0, 6, "minecraft:aqua_affinity") > 0;
+                let depth = ench(3, 8, "depth_strider");
+                let soul = ench(3, -1, "soul_speed");
+                c.aqua_affinity = ench(0, 6, "aqua_affinity") > 0;
                 self.sim.boots(depth, soul);
                 self.sim.feet_item(c.inv.armor(3).map(|s| s.id()));
             }
@@ -438,9 +438,11 @@ impl<S: Sim> Engine<S> {
                 placed: &mut placed,
                 spectator: c.game_mode == GameMode::Spectator,
                 caps: c.opts.caps,
+                busy: (left || right || clicks != 0) && sim.hands_busy(),
                 creative,
                 creative_dig: creative && c.opts.caps.creative_instant_dig,
                 place_blocked: &blocked,
+                may_dig: &|p, check| may_dig(sim, &c.inv, c.game_mode, p, check),
                 rules,
             };
             c.hands.tick(left, right, clicks, &mut io);
@@ -1086,6 +1088,35 @@ impl<W: Sim + ?Sized> hands::RightRules for ClickRules<'_, W> {
             game_mode: self.game_mode,
             creative: self.creative,
         })
+    }
+}
+
+/// Whether the player may break the block at `pos` holding `stack` (`blockActionRestricted` is
+/// false).
+pub(super) fn may_break<W: Sim + ?Sized>(
+    sim: &W,
+    stack: Option<&ghast_inventory::Stack>,
+    mode: GameMode,
+    pos: ghast_protocol::BlockPos,
+) -> bool {
+    match mode {
+        GameMode::Adventure => stack.is_some_and(|s| sim.can_destroy(s, pos)),
+        GameMode::Spectator => false,
+        _ => true,
+    }
+}
+
+/// The hands' question about a dig ([`hands::DigCheck`]), for the held stack.
+pub(super) fn may_dig<W: Sim + ?Sized>(
+    sim: &W,
+    inv: &ghast_inventory::Inventory,
+    mode: GameMode,
+    pos: ghast_protocol::BlockPos,
+    check: hands::DigCheck,
+) -> bool {
+    match check {
+        hands::DigCheck::Break => may_break(sim, inv.held(), mode, pos),
+        hands::DigCheck::Border => sim.in_border(pos),
     }
 }
 

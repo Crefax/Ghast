@@ -474,8 +474,9 @@ fn theirs(p: &Value) -> Option<Value> {
     })
 }
 
-/// The tick's movement keys and the use key (right button).
-struct Keys(Controls, bool);
+/// The tick's movement keys and the use key (right button); then whether the key was pressed on a
+/// block beyond the world border.
+struct Keys(Controls, bool, bool);
 
 impl Behavior for Keys {
     fn name(&self) -> &str {
@@ -487,6 +488,10 @@ impl Behavior for Keys {
             left: false,
             right: self.1,
         });
+        // (outside adventure and spectator mode `can_dig` is the border alone)
+        let on = ctx.press_preview(crate::hands::Button::Right);
+        self.2 = self.1
+            && matches!(on, crate::hands::PressOutcome::Block(h) if !ctx.can_dig(h.pos, None));
     }
 }
 
@@ -783,6 +788,7 @@ pub(super) fn replay_file_with(
     let mut picked = 0;
     // Ticks whose block click passed on to the item (its block packet left out).
     let mut passed_on = 0;
+    let mut beyond = 0;
     let mut failed = Vec::new();
     while let Some(header) = lines.next() {
         let sc = &header;
@@ -1250,6 +1256,7 @@ pub(super) fn replay_file_with(
                     sprint: has("sprint"),
                 },
                 has("use"),
+                false,
             );
             e.core
                 .force_look((f32v(&input["yaw"]), f32v(&input["pitch"])));
@@ -1284,6 +1291,16 @@ pub(super) fn replay_file_with(
                 .iter()
                 .filter_map(theirs)
                 .collect();
+            // The same for a block beyond the world border: `interactBlock` fails without a
+            // packet and `doItemUse` ends there, no item use. The case ends too.
+            if b.2 && got != want {
+                let mut rest = want.clone();
+                rest.retain(|p| p[0] != "use_item");
+                if got == rest {
+                    beyond += 1;
+                    break;
+                }
+            }
             if got != want {
                 failed.push(format!(
                     "{name} tick {k}: got {got:?} want {want:?} (velocity {:?} want {})",
@@ -1374,7 +1391,7 @@ pub(super) fn replay_file_with(
         }
     }
     eprintln!(
-        "1.16.5 {} through the engine (tracking {tracking}, metadata {metadata}): {cases} cases ({skipped} skipped, {left} left the loaded columns, {picked} used an item on a block, {passed_on} block clicks passed on to the item), {ticks_done} ticks, {orders} tick orders, {packets} packets identical, {jumps} jump bar releases",
+        "1.16.5 {} through the engine (tracking {tracking}, metadata {metadata}): {cases} cases ({skipped} skipped, {left} left the loaded columns, {picked} used an item on a block, {passed_on} block clicks passed on to the item, {beyond} clicked a block beyond the border), {ticks_done} ticks, {orders} tick orders, {packets} packets identical, {jumps} jump bar releases",
         path.display()
     );
     assert!(
@@ -1931,4 +1948,62 @@ fn riptide_rain_and_spin_flag_1_16_5() {
     assert!(sim.test_ext().spin_attack);
     sim.world_packet(&living_flags_packet(1)).unwrap();
     assert!(!sim.test_ext().spin_attack);
+}
+
+/// `EnchantmentHelper.getLevel` reads an id as an `Identifier` (the namespace is optional) and
+/// any number type as the level: boots, tools and tridents of a server that writes
+/// `depth_strider`.
+#[test]
+fn enchantments_without_the_namespace() {
+    use crate::engine::items::{efficiency, enchant_level};
+    use ghast_protocol::nbt::{Compound, List, NamedTag, RawNbt, Tag};
+    let stack = |item: &str, id: &str, lvl: Tag| {
+        let entry = Tag::Compound(Compound(vec![
+            ("id".into(), Tag::String(id.into())),
+            ("lvl".into(), lvl),
+        ]));
+        let list = Tag::List(List {
+            elem_type: 10,
+            items: vec![entry],
+        });
+        let nbt = RawNbt::from_named(&NamedTag {
+            name: String::new(),
+            tag: Tag::Compound(Compound(vec![("Enchantments".into(), list)])),
+        });
+        let id = ghast_data::v1_16_5::Item::from_name(item).unwrap().id();
+        ghast_inventory::Stack::new(i32::from(id), 1, 0).with_nbt(Some(nbt.unwrap()))
+    };
+    for id in ["minecraft:depth_strider", "depth_strider", ":depth_strider"] {
+        let boots = stack("diamond_boots", id, Tag::Short(3));
+        assert_eq!(enchant_level(&boots, 8, "depth_strider"), 3);
+        assert_eq!(enchant_level(&boots, -1, "soul_speed"), 0);
+    }
+    for id in ["other:efficiency", "sharpness", ""] {
+        let pick = stack("diamond_pickaxe", id, Tag::Short(5));
+        assert_eq!(efficiency(&pick), 0, "{id}");
+    }
+    for lvl in [
+        Tag::Byte(5),
+        Tag::Int(5),
+        Tag::Long(5),
+        Tag::Float(5.5),
+        Tag::Double(5.5),
+    ] {
+        let pick = stack("diamond_pickaxe", "efficiency", lvl.clone());
+        assert_eq!(efficiency(&pick), 5, "{lvl:?}");
+    }
+    // Out of water and rain a riptide trident is not used.
+    let mut e = super::tests::engine(GameVersion::V1_16_5);
+    super::tests::join(&mut e);
+    let usable = |e: &Engine<Box<dyn Sim>>, id: &str| {
+        let held = crate::hands::HeldItem {
+            usable: true,
+            ..Default::default()
+        };
+        let s = stack("trident", id, Tag::Short(2));
+        e.sim.item_use_facts(&s, false, held).usable
+    };
+    assert!(usable(&e, "minecraft:loyalty"));
+    assert!(!usable(&e, "minecraft:riptide"));
+    assert!(!usable(&e, "riptide"));
 }

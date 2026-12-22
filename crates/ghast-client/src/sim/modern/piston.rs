@@ -303,7 +303,7 @@ impl ModernSim {
     #[inline(never)]
     fn lid_push_own_vehicle(&mut self) -> Option<i32> {
         let id = match self.riding.as_ref() {
-            Some(Riding::Boat { id, boat }) if boat.controlled() => *id,
+            Some(Riding::Boat { id, boat, .. }) if boat.controlled() => *id,
             Some(Riding::Mount { id, mount, .. }) if mount.controlled() => *id,
             _ => return None,
         };

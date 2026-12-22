@@ -271,6 +271,23 @@ pub fn chat_to_plain(json: &str) -> String {
     ghast_protocol::chat::strip_formatting(&ghast_protocol::chat::to_plain_text(json))
 }
 
+/// `text` as a JSON text component.
+pub(crate) fn text_json(text: &str) -> String {
+    let mut s = String::with_capacity(text.len() + 12);
+    s.push_str("{\"text\":\"");
+    for c in text.chars() {
+        match c {
+            '"' => s.push_str("\\\""),
+            '\\' => s.push_str("\\\\"),
+            '\n' => s.push_str("\\n"),
+            c if (c as u32) < 0x20 => s.push_str(&format!("\\u{:04x}", c as u32)),
+            c => s.push(c),
+        }
+    }
+    s.push_str("\"}");
+    s
+}
+
 /// Game mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum GameMode {
@@ -593,7 +610,11 @@ impl Clocks {
             let t = f64::from(c.partial_tick) + d as f64 * f64::from(c.rate);
             // Mth.floor(double) -> int
             let i = t as i32;
-            let whole = if t < f64::from(i) { i - 1 } else { i };
+            let whole = if t < f64::from(i) {
+                i.wrapping_sub(1)
+            } else {
+                i
+            };
             c.partial_tick = (t - f64::from(whole)) as f32;
             c.total_ticks = c.total_ticks.wrapping_add(i64::from(whole));
         }
@@ -2063,4 +2084,22 @@ pub enum UseEvent {
         /// Player ticks it lasted.
         ticks: u32,
     },
+}
+
+#[cfg(test)]
+mod clock_tests {
+    use super::{Clocks, TimeUpdate};
+
+    /// A world age far below the last one (another world of a proxy) moves the clocks by more
+    /// than an `int`: it wraps, and the sent state replaces it.
+    #[test]
+    fn a_huge_step_back_wraps() {
+        let mut c = Clocks::default();
+        c.apply(&TimeUpdate::legacy(1 << 40, 6000));
+        c.tick();
+        c.apply(&TimeUpdate::legacy(5, 18_000));
+        c.tick();
+        let t = c.world_time(Some(-1)).unwrap();
+        assert_eq!((t.age, t.day_time), (6, Some(18_001)));
+    }
 }

@@ -248,6 +248,7 @@ impl Sim for ModernSim {
             self.fishing_packet(raw)?;
         }
         if self.rec.is_some() {
+            self.record_world(raw)?;
             self.record_vehicle_packet(raw);
         }
         if raw.id == cb::id::ENTITY_VELOCITY && self.riding.is_some() {
@@ -521,6 +522,9 @@ impl Sim for ModernSim {
     }
 
     fn reset_player(&mut self) {
+        if let Some(r) = &mut self.rec {
+            r.new_player();
+        }
         // A fresh LocalPlayer; abilities and food are sent again by the server, the level
         // stays (attributes are re-sent too).
         let abilities = self.player.abilities;
@@ -1044,7 +1048,7 @@ impl Sim for ModernSim {
                     controlled: false,
                 })
             }
-            Riding::Boat { id, boat } => {
+            Riding::Boat { id, boat, .. } => {
                 let [x, y, z] = boat.pos();
                 Some(crate::common::Vehicle {
                     entity_id: *id,
@@ -1201,7 +1205,7 @@ impl Sim for ModernSim {
         }
         // 26.3 AbstractBoat.handleEntityEvent: BOAT_SINK (71) / BOAT_LAUNCH (72) move the boat
         // the client simulates (no earlier server sends these numbers).
-        if let (71 | 72, Some(Riding::Boat { id, boat })) = (status, &mut self.riding)
+        if let (71 | 72, Some(Riding::Boat { id, boat, .. })) = (status, &mut self.riding)
             && *id == entity_id
         {
             boat.bubble_column_event(status == 71);
@@ -1332,6 +1336,23 @@ impl Sim for ModernSim {
             self.predictions
                 .retain(pos, old, sequence, [player.x, player.y, player.z]);
         }
+    }
+
+    fn hands_busy(&self) -> bool {
+        matches!(self.riding, Some(Riding::Boat { busy: true, .. }))
+    }
+
+    fn can_destroy(&self, held: &ghast_inventory::Stack, pos: BlockPos) -> bool {
+        self.state(pos.x, pos.y, pos.z)
+            .is_none_or(|s| super::adventure::can_break(held, s))
+    }
+
+    /// `WorldBorder.isWithinBounds(BlockPos)`: the block's corner.
+    fn in_border(&self, pos: BlockPos) -> bool {
+        crate::sim::predict::modern_border_contains(
+            &ghast_physics::BlockView::world_border(&self.world),
+            pos,
+        )
     }
 
     fn place_rules(
@@ -1553,7 +1574,7 @@ impl Sim for ModernSim {
             sync_pose_26(pose, &self.player);
             return;
         }
-        if let Some(Riding::Boat { id, boat }) = &mut self.riding {
+        if let Some(Riding::Boat { id, boat, busy }) = &mut self.riding {
             // The boat ticks with its passenger (tickNonPassenger -> tickPassenger).
             let id = *id;
             let steers = boat.controlled();
@@ -1613,6 +1634,8 @@ impl Sim for ModernSim {
                 &view,
                 &mut self.packets,
             );
+            let k = &input.keys;
+            *busy = steers && (k.left || k.right || k.forward || k.back);
             if steers {
                 // The client moved it: the tracker's copy follows.
                 let t = match (&mut self.entities, &mut self.vehicles) {

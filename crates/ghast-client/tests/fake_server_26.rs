@@ -3,8 +3,8 @@
 //! `ghast-protocol/tests/fixtures`) and adds its own keep-alives, pings and reconfigurations:
 //! the echoed ids in play and in the configuration state, several keep-alives in one read, the
 //! keep-alive that arrives together with `start_configuration`, the read timeout between packets
-//! in the configuration state (vanilla's 30 s, also while a proxy holds the client there) and a
-//! shutdown during a reconfiguration.
+//! in the configuration state (vanilla's 30 s, also while a proxy holds the client there), and a
+//! shutdown, a kick or a close during a reconfiguration.
 //!
 //! The timeout tests run on tokio's paused clock: the 40 s they span pass without waiting.
 
@@ -28,6 +28,7 @@ struct Ids {
     cfg_cb_keep_alive: i32,
     cfg_cb_ping: i32,
     cfg_cb_finish: i32,
+    cfg_cb_disconnect: i32,
     cfg_sb_keep_alive: i32,
     cfg_sb_finish: i32,
     play_cb_keep_alive: i32,
@@ -50,6 +51,7 @@ macro_rules! ids {
             cfg_cb_keep_alive: configuration::clientbound::id::KEEP_ALIVE,
             cfg_cb_ping: configuration::clientbound::id::PING,
             cfg_cb_finish: configuration::clientbound::id::FINISH_CONFIGURATION,
+            cfg_cb_disconnect: configuration::clientbound::id::DISCONNECT,
             cfg_sb_keep_alive: configuration::serverbound::id::KEEP_ALIVE,
             cfg_sb_finish: configuration::serverbound::id::FINISH_CONFIGURATION,
             play_cb_keep_alive: play::clientbound::id::KEEP_ALIVE,
@@ -404,6 +406,75 @@ async fn shutdown_during_reconfiguration(ids: Ids) {
     assert_eq!(end.unwrap(), SessionEnd::Shutdown);
 }
 
+/// `Duration::MAX` as the read timeout means none, in the configuration state too.
+async fn no_read_timeout(ids: Ids) {
+    let recs = records(ids.fixture);
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = login(&l, &recs).await;
+        configuration(&mut c, &recs, &ids).await;
+        play(&mut c, &recs, &ids).await;
+    };
+    let cl = client(addr, &ids).read_timeout(Duration::MAX);
+    let mut idle = Idle;
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    assert_eq!(end.unwrap(), SessionEnd::ServerClosed);
+}
+
+/// A kick, or a close without a reason, while a running session is back in the configuration
+/// state (a proxy whose target server refuses the player) ends the session as in play: it is
+/// not a refused login. The same kick before the first play state still is one.
+async fn kick_or_close_during_reconfiguration(ids: Ids) {
+    // A network text component that is only a string: NBT tag 8 (no name), length, bytes.
+    const REASON: &str = "\u{a7}cfull \"today\"";
+    let reason = {
+        let mut b = BytesMut::new();
+        b.put_u8(8);
+        b.put_u16(u16::try_from(REASON.len()).unwrap());
+        b.put_slice(REASON.as_bytes());
+        b.freeze()
+    };
+    for kick in [true, false] {
+        let recs = records(ids.fixture);
+        let (l, addr) = listen().await;
+        let server = async {
+            let mut c = login(&l, &recs).await;
+            configuration(&mut c, &recs, &ids).await;
+            play(&mut c, &recs, &ids).await;
+            c.send(ids.play_cb_start_configuration, Bytes::new()).await;
+            let ack = ids.play_sb_configuration_acknowledged;
+            c.next_besides(|id| id != ack).await;
+            if kick {
+                c.send(ids.cfg_cb_disconnect, reason.clone()).await;
+            }
+        };
+        let mut idle = Idle;
+        let cl = client(addr, &ids);
+        let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+        let want = if kick {
+            SessionEnd::Kicked {
+                reason: "full \"today\"".to_owned(),
+                json: "{\"text\":\"\u{a7}cfull \\\"today\\\"\"}".to_owned(),
+            }
+        } else {
+            SessionEnd::ServerClosed
+        };
+        assert_eq!(end.unwrap(), want);
+    }
+
+    let recs = records(ids.fixture);
+    let (l, addr) = listen().await;
+    let server = async {
+        let mut c = login(&l, &recs).await;
+        c.send(ids.cfg_cb_disconnect, reason.clone()).await;
+        c.until_closed().await;
+    };
+    let mut idle = Idle;
+    let cl = client(addr, &ids);
+    let (end, ()) = tokio::join!(cl.run(&mut idle), server);
+    assert!(matches!(end, Err(ClientError::LoginRefused(_))), "{end:?}");
+}
+
 macro_rules! version {
     ($name:ident, $feature:literal, $proto:ident, $game:expr, $fixture:literal) => {
         #[cfg(feature = $feature)]
@@ -437,6 +508,16 @@ macro_rules! version {
             #[tokio::test]
             async fn shutdown_during_reconfiguration() {
                 super::shutdown_during_reconfiguration(ids()).await;
+            }
+
+            #[tokio::test]
+            async fn no_read_timeout() {
+                super::no_read_timeout(ids()).await;
+            }
+
+            #[tokio::test]
+            async fn kick_or_close_during_reconfiguration() {
+                super::kick_or_close_during_reconfiguration(ids()).await;
             }
         }
     };

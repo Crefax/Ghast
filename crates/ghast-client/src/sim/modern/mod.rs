@@ -22,6 +22,7 @@ use super::{
     inv_trident_strength, pick, pistons, proto,
 };
 
+mod adventure;
 mod air;
 mod blocks;
 mod elytra;
@@ -173,7 +174,12 @@ type SectionMove = (i32, (i32, u64), (u64, u64));
 #[derive(Debug)]
 enum Riding {
     /// A boat or raft: client-authoritative (`modern::tick_boat`).
-    Boat { id: i32, boat: Box<modern::Boat> },
+    Boat {
+        id: i32,
+        boat: Box<modern::Boat>,
+        /// We steer it and a movement key paddled it in the last tick.
+        busy: bool,
+    },
     /// A minecart: the server moves it, the player sits on it (`modern::tick_passenger`).
     Seat { id: i32 },
     /// A living mount (a horse): client-authoritative while the player controls it, else the

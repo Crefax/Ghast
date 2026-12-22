@@ -148,7 +148,7 @@ impl ModernSim {
                     mount.server_on_ground(on_ground);
                 }
             }
-            Some(Riding::Boat { id: v, boat })
+            Some(Riding::Boat { id: v, boat, .. })
                 if *v == id && (teleport.is_some() || !boat.controlled()) =>
             {
                 if let Some(t) = &teleport {
@@ -245,6 +245,7 @@ impl ModernSim {
                         Riding::Boat {
                             id: vehicle,
                             boat: Box::new(b),
+                            busy: false,
                         }
                     }
                     VehicleKind::Mount(k) => {
@@ -405,7 +406,7 @@ impl ModernSim {
             // The client moved a boat or a controlled mount: it stays where the player left it
             // (no server move follows) until the server moves it.
             let left = match self.riding.take() {
-                Some(Riding::Boat { id, boat }) => {
+                Some(Riding::Boat { id, boat, .. }) => {
                     Some((id, boat.pos(), boat.bounding_box(), false))
                 }
                 Some(Riding::Mount { id, mut mount, .. }) => {
@@ -446,7 +447,7 @@ impl ModernSim {
         let v = p.velocity.to_vec3();
         match &mut self.riding {
             Some(Riding::Mount { id, mount, .. }) if *id == p.entity_id => mount.server_motion(v),
-            Some(Riding::Boat { id, boat }) if *id == p.entity_id => boat.server_motion(v),
+            Some(Riding::Boat { id, boat, .. }) if *id == p.entity_id => boat.server_motion(v),
             _ => {}
         }
         Ok(())
@@ -467,7 +468,7 @@ impl ModernSim {
                 let v = add(mount.vel());
                 mount.server_motion(v);
             }
-            Some(Riding::Boat { id, boat }) if *id == entity_id => {
+            Some(Riding::Boat { id, boat, .. }) if *id == entity_id => {
                 let v = add(boat.vel());
                 boat.server_motion(v);
             }

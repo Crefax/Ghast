@@ -359,6 +359,17 @@ async fn slow_server_times_out() {
 }
 
 #[tokio::test]
+async fn no_timeout() {
+    let (addr, _server) = fake_server(Answer::Json(VANILLA_26_1), Pong::Echo).await;
+    let opts = StatusOptions::default().with_timeout(Duration::MAX);
+    let s = status_with(&TargetAddr::from(addr), &Connector::new(), &opts)
+        .await
+        .unwrap();
+    assert_eq!(s.protocol, Some(775));
+    assert!(s.latency.is_some());
+}
+
+#[tokio::test]
 async fn missing_pong_keeps_the_status() {
     let (addr, _server) = fake_server(Answer::Json(VANILLA_26_1), Pong::Hang).await;
     let opts = StatusOptions::default().with_timeout(Duration::from_millis(400));

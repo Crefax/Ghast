@@ -180,6 +180,7 @@ impl Sim for Sim16 {
             }
         }
         if self.rec.is_some() {
+            self.record_world(raw)?;
             self.record_vehicle_packet(raw);
         }
         use ghast_protocol::v1_16_5::play::clientbound as cb;
@@ -371,6 +372,9 @@ impl Sim for Sim16 {
     }
 
     fn reset_player(&mut self) {
+        if let Some(r) = &mut self.rec {
+            r.new_player();
+        }
         let abilities = self.player.abilities;
         let food = self.player.food_level;
         self.player = ghast_physics::v1_16_5::PlayerState::new([0.0; 3], 0.0, 0.0);
@@ -1033,6 +1037,16 @@ impl Sim for Sim16 {
             );
             self.world.set_block_state(pos.x, pos.y, pos.z, left);
         }
+    }
+
+    fn hands_busy(&self) -> bool {
+        matches!(self.ride.as_deref(), Some(Ride16::Boat(r)) if r.busy)
+    }
+
+    fn can_destroy(&self, held: &ghast_inventory::Stack, pos: BlockPos) -> bool {
+        self.world
+            .block_state(pos.x, pos.y, pos.z)
+            .is_none_or(|s| crate::sim::adventure::v1_16_5(held, s))
     }
 
     fn place_rules(

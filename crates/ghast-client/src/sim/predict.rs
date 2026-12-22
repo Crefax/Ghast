@@ -239,7 +239,15 @@ pub(crate) fn placing_uses_item(mode: crate::common::GameMode) -> bool {
     mode != crate::common::GameMode::Creative
 }
 
-/// `WorldBorder.isWithinBounds(BlockPos)` (1.16.5 `contains`) of a static border.
+/// 26.x `WorldBorder.isWithinBounds(BlockPos)`: the block's lower corner is inside.
+#[cfg(ghast_modern)]
+pub(crate) fn modern_border_contains(b: &ghast_physics::WorldBorder, pos: BlockPos) -> bool {
+    let h = b.size / 2.0;
+    let (x, z) = (f64::from(pos.x), f64::from(pos.z));
+    x >= b.center_x - h && x < b.center_x + h && z >= b.center_z - h && z < b.center_z + h
+}
+
+/// 1.8.9 – 1.16.5 `WorldBorder.contains(BlockPos)` of a static border.
 pub(crate) fn border_contains(b: &ghast_physics::WorldBorder, pos: BlockPos) -> bool {
     let h = b.size / 2.0;
     let (x, z) = (f64::from(pos.x), f64::from(pos.z));

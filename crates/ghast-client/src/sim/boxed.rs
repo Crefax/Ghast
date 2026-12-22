@@ -156,6 +156,15 @@ impl Sim for Box<dyn Sim> {
     fn place_suppressed(&self, pos: BlockPos, face: crate::common::Face, held: u16) -> bool {
         (**self).place_suppressed(pos, face, held)
     }
+    fn hands_busy(&self) -> bool {
+        (**self).hands_busy()
+    }
+    fn can_destroy(&self, held: &ghast_inventory::Stack, pos: BlockPos) -> bool {
+        (**self).can_destroy(held, pos)
+    }
+    fn in_border(&self, pos: BlockPos) -> bool {
+        (**self).in_border(pos)
+    }
     fn place_rules(&self, q: &predict::PlaceQuery<'_>) -> predict::PlaceRules {
         (**self).place_rules(q)
     }

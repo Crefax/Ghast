@@ -210,7 +210,7 @@ fn job(offer: u32, url: String) -> Job {
 async fn one(ctx: &Arc<DownloadCtx>, url: String) -> Result<Fetched, String> {
     let mut b = Batch::new(vec![job(0, url)]);
     let mut r = b.run(ctx).await;
-    r.results.pop().unwrap().1
+    r.results.pop().unwrap().1.map_err(|e| e.reason)
 }
 
 fn local() -> PackDownload {

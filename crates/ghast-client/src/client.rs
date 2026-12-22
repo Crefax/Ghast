@@ -377,7 +377,9 @@ impl Client {
     /// is overwritten by each session; `MC=<row> oracle/run.sh replay --in <file>` runs it in
     /// vanilla). For debugging anticheat flags against vanilla. What the format cannot carry is
     /// written as `ghast_note` lines (explosion pushes, block changes after a column was first
-    /// seen, gliding on 1.12.2, entity pushes and collisions, riding on 26.x).
+    /// seen, respawns and world changes, gliding on 1.12.2, entity pushes and collisions, riding
+    /// on 26.x). Best recorded in one world: a column of a second world at the same place keeps
+    /// the first one's blocks.
     #[must_use]
     pub fn record(mut self, path: impl Into<std::path::PathBuf>) -> Self {
         self.record = Some(path.into());
@@ -397,7 +399,7 @@ impl Client {
     /// store (see [`ghast_world::SharedChunks`]): bots in the same area then hold one copy of
     /// each identical section instead of one each. Reads stay as fast as without it; a block
     /// change copies only the section it touches, for this bot only. Opt-in (default: every
-    /// bot owns its sections). Used by the modern versions (26.1 – 26.3); the older versions
+    /// bot owns its sections). Used by the modern versions (26.1 – 26.4); the older versions
     /// ignore it.
     ///
     /// ```no_run
@@ -615,6 +617,14 @@ async fn flush<W: AsyncWrite + Unpin>(
         Ok(r) => Ok(r?),
         Err(_) => Err(ClientError::Timeout("the server stopped reading")),
     }
+}
+
+/// The instant `limit` from now. One no clock can hold (`Duration::MAX`) is years away, as in
+/// tokio's own `timeout`.
+pub(crate) fn deadline(limit: Duration) -> Instant {
+    const FAR: Duration = Duration::from_secs(86_400 * 365 * 30);
+    let now = Instant::now();
+    now.checked_add(limit).unwrap_or_else(|| now + FAR)
 }
 
 /// A connection that follows a server transfer: the target and what the transfer carries.
@@ -1223,7 +1233,7 @@ where
         // Vanilla's read timeout holds between packets in every state (a proxy or a queue may
         // keep the client here for minutes with keep-alives). Delayed pack answers and real
         // downloads go out meanwhile without ending the wait.
-        let read_by = Instant::now() + client.read_timeout;
+        let read_by = deadline(client.read_timeout);
         loop {
             let pack_wake = pack_clock.wake(packs.as_deref());
             let wake = tokio::select! {
@@ -1926,7 +1936,7 @@ where
     /// Play → configuration → play (1.20.2+ `start_configuration`): acknowledges, runs the
     /// configuration state (no ticks meanwhile, like vanilla without a level) and resumes play;
     /// the server then sends a new join game. Reads wait at most the read timeout each, like
-    /// play; `shutdown` ends the session meanwhile.
+    /// play; `shutdown` ends the session meanwhile, a kick or a close ends it as in play.
     async fn reconfigure_if_asked<B: Behavior, S: Future<Output = ()>>(
         &mut self,
         behavior: &mut B,
@@ -1964,12 +1974,23 @@ where
             },
         ));
         let end = tokio::select! {
-            r = config => Some(r?),
+            r = config => Some(r),
             () = shutdown => None,
         };
         let Some(end) = end else {
             self.close().await;
             return Ok(Some(SessionEnd::Shutdown));
+        };
+        let end = match end {
+            // The login is long over: a kick or a close here ends the session as in play.
+            Err(ClientError::LoginRefused(text)) => {
+                let json = crate::common::text_json(&text);
+                let reason = chat_to_plain(&json);
+                log::warn!("[{}] kicked: {reason}", self.engine.name());
+                return Ok(Some(SessionEnd::Kicked { reason, json }));
+            }
+            Err(ClientError::LoginClosed) => return Ok(Some(SessionEnd::ServerClosed)),
+            r => r?,
         };
         if let ConfigEnd::Transfer { host, port } = end {
             return Ok(Some(SessionEnd::Transferred { host, port }));

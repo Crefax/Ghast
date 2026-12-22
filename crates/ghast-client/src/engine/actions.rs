@@ -327,9 +327,11 @@ impl TickContext<'_> {
             placed: &mut placed,
             spectator: c.game_mode == GameMode::Spectator,
             caps: c.opts.caps,
+            busy: false,
             creative: c.game_mode == GameMode::Creative,
             creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
             place_blocked: &blocked,
+            may_dig: &|p, check| super::tick::may_dig(world, &c.inv, c.game_mode, p, check),
             rules: &rules,
         };
         let r = run(&mut c.hands, &mut io);
@@ -398,7 +400,7 @@ impl TickContext<'_> {
         self.core.hands.uses_finished
     }
 
-    /// 1.19+ (26.1 – 26.3): the block-prediction sequence number of the last predicting packet
+    /// 1.19+ (26.1 – 26.4): the block-prediction sequence number of the last predicting packet
     /// written so far (`block_dig` start / finish, `block_place`, `use_item` each take the
     /// next one; it restarts at 0 in a new level), the number the server's
     /// `block_changed_ack` answers with (the client then restores the blocks it broke in those
@@ -611,9 +613,34 @@ impl TickContext<'_> {
         })
     }
 
+    /// Whether the client starts a dig of the block at `pos` with `stack` in the hand (`None` =
+    /// empty hand), as vanilla decides it before it sends anything: never as a spectator, in
+    /// adventure mode only with a stack whose `CanDestroy` tag (26.x: `can_break` component)
+    /// names the block, never beyond the world border. A left button held on a block that
+    /// answers `false` swings once and digs nothing. Reach, hardness and spawn protection are not
+    /// part of it. What the client cannot decide itself counts as allowed (the server has the
+    /// last word): a block tag it has no data of, the data of a block entity.
+    ///
+    /// ```no_run
+    /// # fn f(ctx: &ghast_client::TickContext<'_>, pos: ghast_client::BlockPos) {
+    /// // A hotbar slot that may dig `pos`.
+    /// let slot = (0..9u8).find(|k| ctx.can_dig(pos, ctx.inventory().hotbar((*k).into())));
+    /// # }
+    /// ```
+    #[must_use]
+    pub fn can_dig(
+        &self,
+        pos: ghast_protocol::BlockPos,
+        stack: Option<&ghast_inventory::Stack>,
+    ) -> bool {
+        super::tick::may_break(self.world, stack, self.core.game_mode, pos)
+            && self.world.in_border(pos)
+    }
+
     /// Starts digging `pos` on `face` (`block_dig` start, then an arm swing), breaking it at
     /// once when it is instant for the held item. Refused (nothing sent, `false`) unless the
-    /// crosshair from the sent pose is on exactly that block face, and while the player is dead.
+    /// crosshair from the sent pose is on exactly that block face, while the player is dead, and
+    /// where the vanilla client starts no dig ([`TickContext::can_dig`] with the held stack).
     pub fn dig(&mut self, pos: ghast_protocol::BlockPos, face: crate::common::Face) -> bool {
         if self.core.dead
             || !self
@@ -625,9 +652,11 @@ impl TickContext<'_> {
         let c = &*self.core;
         let held_stack = c.inv.held().cloned();
         let factors = dig_factors(c, false);
-        self.with_hands(held_stack, factors, |hands, io| {
-            hands.click_block(pos, face, io);
-        });
+        if !self.with_hands(held_stack, factors, |hands, io| {
+            hands.click_block(pos, face, io)
+        }) {
+            return false;
+        }
         let c = &mut *self.core;
         c.out.push(attack_swing(c.opts.caps));
         true
@@ -637,7 +666,7 @@ impl TickContext<'_> {
     /// swing): places the held block or activates the block. Refused (nothing sent, `false`)
     /// while the player is dead (until the respawn the server would drop it without an answer,
     /// and vanilla's death screen takes the input), unless the crosshair from the sent pose is
-    /// on exactly that block face, and on 1.8.9 /
+    /// on exactly that block face, beyond the world border, and on 1.8.9 /
     /// 1.12.2 when the vanilla client would write no packet because the held block cannot go
     /// there (the spot next to the face is not replaceable, or the block would overlap the
     /// player).
