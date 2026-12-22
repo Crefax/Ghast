@@ -523,49 +523,62 @@ pub(crate) mod wire {
         let mut owners = vec![asked];
         let mut records = Vec::new();
         for _ in 0..answers {
-            let (owner, after_name) = read_name(msg, pos)?;
-            let owned = owners.contains(&canonical(&owner));
-            let rtype = u16_at(msg, after_name)?;
-            let class = u16_at(msg, after_name + 2)?;
-            let len = u16_at(msg, after_name + 8)? as usize;
-            let start = after_name + 10;
-            let end = start + len;
-            if end > msg.len() {
-                if truncated {
-                    // A truncated answer may end mid-record; the caller retries over TCP.
-                    break;
-                }
-                return Err(bad("record runs past the end"));
+            match read_record(msg, pos, &mut owners, &mut records) {
+                Ok(end) => pos = end,
+                // A truncated answer may end anywhere, also inside a record's header or before
+                // records it counts; the caller retries over TCP.
+                Err(_) if truncated => break,
+                Err(e) => return Err(e),
             }
-            if owned && rtype == TYPE_CNAME && class == CLASS_IN && owners.len() < MAX_CNAMES {
-                let (alias, alias_end) = read_name(msg, start)?;
-                if alias_end != end {
-                    return Err(bad("CNAME target does not fill the record"));
-                }
-                owners.push(canonical(&alias));
-            }
-            if owned && rtype == TYPE_SRV && class == CLASS_IN {
-                if len < 7 {
-                    return Err(bad("SRV record too short"));
-                }
-                let (target, target_end) = read_name(msg, start + 6)?;
-                if target_end != end {
-                    return Err(bad("SRV target does not fill the record"));
-                }
-                records.push(SrvRecord {
-                    priority: u16_at(msg, start)?,
-                    weight: u16_at(msg, start + 2)?,
-                    port: u16_at(msg, start + 4)?,
-                    target,
-                });
-            }
-            pos = end;
         }
         Ok(Answer {
             truncated,
             rcode,
             records,
         })
+    }
+
+    /// Reads the answer record at `pos` and gives the position after it: an SRV record of one of
+    /// `owners` goes to `records`, a CNAME of one adds its target to `owners`.
+    fn read_record(
+        msg: &[u8],
+        pos: usize,
+        owners: &mut Vec<String>,
+        records: &mut Vec<SrvRecord>,
+    ) -> io::Result<usize> {
+        let (owner, after_name) = read_name(msg, pos)?;
+        let owned = owners.contains(&canonical(&owner));
+        let rtype = u16_at(msg, after_name)?;
+        let class = u16_at(msg, after_name + 2)?;
+        let len = u16_at(msg, after_name + 8)? as usize;
+        let start = after_name + 10;
+        let end = start + len;
+        if end > msg.len() {
+            return Err(bad("record runs past the end"));
+        }
+        if owned && rtype == TYPE_CNAME && class == CLASS_IN && owners.len() < MAX_CNAMES {
+            let (alias, alias_end) = read_name(msg, start)?;
+            if alias_end != end {
+                return Err(bad("CNAME target does not fill the record"));
+            }
+            owners.push(canonical(&alias));
+        }
+        if owned && rtype == TYPE_SRV && class == CLASS_IN {
+            if len < 7 {
+                return Err(bad("SRV record too short"));
+            }
+            let (target, target_end) = read_name(msg, start + 6)?;
+            if target_end != end {
+                return Err(bad("SRV target does not fill the record"));
+            }
+            records.push(SrvRecord {
+                priority: u16_at(msg, start)?,
+                weight: u16_at(msg, start + 2)?,
+                port: u16_at(msg, start + 4)?,
+                target,
+            });
+        }
+        Ok(end)
     }
 
     /// Reads a (possibly compressed) name at `pos`: the absolute name with a trailing dot (`.`
@@ -741,6 +754,25 @@ mod tests {
         let r = records(&chain, Q).unwrap();
         assert_eq!(r.len(), 1);
         assert_eq!(r[0].port, 3);
+    }
+
+    /// With TC set the answer may be cut anywhere (the TCP retry follows); without it a cut
+    /// answer is malformed.
+    #[test]
+    fn truncated_answers_may_end_anywhere() {
+        let two = [
+            (Q, 33, srv(1, "a.example.net")),
+            (Q, 33, srv(2, "b.example.net")),
+        ];
+        let whole = message(Q, 33, &two);
+        let question = message(Q, 33, &[]).len();
+        for cut in question..whole.len() {
+            let mut m = whole[..cut].to_vec();
+            assert!(wire::parse(&m, 7, Q).is_err(), "cut at {cut}, no TC");
+            m[2] |= 0x02;
+            let answer = wire::parse(&m, 7, Q).expect("a truncated answer");
+            assert!(answer.truncated, "cut at {cut}");
+        }
     }
 
     #[test]
