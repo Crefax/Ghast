@@ -83,11 +83,14 @@ impl DigOptions {
     }
 }
 
-/// The hotbar slot that digs `pos` fastest (the held slot on a tie) and its speed.
+/// The hotbar slot that digs `pos` fastest (the held slot on a tie) and its speed; a stack that
+/// may not dig it ([`TickContext::can_dig`]) has speed 0.
 pub(crate) fn best_hotbar_tool(ctx: &TickContext<'_>, pos: BlockPos) -> (u8, f32) {
     let held = ctx.held_slot();
     let speed = |k: u8| {
-        ctx.dig_speed(pos, ctx.inventory().hotbar(usize::from(k)))
+        let stack = ctx.inventory().hotbar(usize::from(k));
+        ctx.dig_speed(pos, stack)
+            .filter(|_| ctx.can_dig(pos, stack))
             .unwrap_or(0.0)
     };
     let mut best = (held, speed(held));
@@ -205,7 +208,8 @@ impl Bot {
     /// releases it once the block is broken (a block that only changes its state meanwhile, like
     /// redstone ore that lights up, is dug on). The player should stand still meanwhile.
     ///
-    /// Fails with [`Error::NothingToDig`] (air), [`Error::Unbreakable`], [`Error::NotLoaded`],
+    /// Fails with [`Error::NothingToDig`] (air), [`Error::Unbreakable`],
+    /// [`Error::DigNotAllowed`] (adventure mode, the world border), [`Error::NotLoaded`],
     /// [`Error::OutOfReach`], [`Error::LostTarget`], [`Error::Teleported`] /
     /// [`Error::Died`] or [`Error::Timeout`]. The client predicts the broken block as air;
     /// if the server disagrees it sends the block back (see [`Bot::block_at`]).
@@ -274,19 +278,23 @@ impl Bot {
                 if q.air {
                     return Err(Error::NothingToDig(pos));
                 }
-                if ctx.game_mode() == GameMode::Creative {
-                    return Ok((raw, 1, ctx.broken()));
-                }
-                if q.hardness < 0.0 {
+                let creative = ctx.game_mode() == GameMode::Creative;
+                if !creative && q.hardness < 0.0 {
                     return Err(Error::Unbreakable(pos));
                 }
-                let speed = if opts.best_tool {
-                    let (slot, speed) = best_hotbar_tool(ctx, pos);
-                    ctx.select_slot(slot);
-                    speed
+                let (slot, speed) = if opts.best_tool && !creative {
+                    best_hotbar_tool(ctx, pos)
                 } else {
-                    ctx.dig_speed(pos, ctx.inventory().held()).unwrap_or(0.0)
+                    let speed = ctx.dig_speed(pos, ctx.inventory().held());
+                    (ctx.held_slot(), speed.unwrap_or(0.0))
                 };
+                if !ctx.can_dig(pos, ctx.inventory().hotbar(usize::from(slot))) {
+                    return Err(Error::DigNotAllowed(pos));
+                }
+                if creative {
+                    return Ok((raw, 1, ctx.broken()));
+                }
+                ctx.select_slot(slot);
                 if speed <= 0.0 {
                     return Err(Error::Unbreakable(pos));
                 }

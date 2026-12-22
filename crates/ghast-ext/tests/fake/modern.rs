@@ -233,9 +233,14 @@ macro_rules! modern {
                     match i {
                         Some((n, k)) => {
                             b.put_varint(i32::from(*k));
-                            b.put_varint(ghast_ext::item_id($game, n).unwrap());
+                            let name = n.trim_end_matches("{stone}");
+                            b.put_varint(ghast_ext::item_id($game, name).unwrap());
+                            b.put_varint(i32::from(name != *n));
                             b.put_varint(0);
-                            b.put_varint(0);
+                            if name != *n {
+                                // `can_break`: one predicate with the block list [stone]
+                                b.put_slice(&[15, 1, 1, 2, 1, 0, 0, 0, 0]);
+                            }
                         }
                         None => b.put_varint(0),
                     }
@@ -378,6 +383,17 @@ macro_rules! modern {
                     ghast_protocol::$proto::play::clientbound::id::SET_COOLDOWN,
                     b.freeze(),
                 ))
+            }
+
+            fn adventure() -> RawPacket {
+                use ghast_protocol::$proto::play::clientbound::{
+                    GameStateChange, GameStateChangeReason,
+                };
+                RawPacket::from_packet(&GameStateChange {
+                    reason: GameStateChangeReason(3),
+                    game_mode: 2.0,
+                })
+                .unwrap()
             }
 
             fn time(age: i64) -> RawPacket {

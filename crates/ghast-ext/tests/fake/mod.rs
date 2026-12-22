@@ -41,7 +41,8 @@ pub type Item = Option<(&'static str, i8)>;
 pub struct Setup {
     /// Blocks in y 48..=79 of chunks -1..=1 (x, z in -16..=31); everything else is air.
     pub blocks: HashMap<[i32; 3], &'static str>,
-    /// Window-0 slot -> (item, count): 9..=35 main, 36..=44 hotbar.
+    /// Window-0 slot -> (item, count): 9..=35 main, 36..=44 hotbar. `name{stone}`: the item may
+    /// break stone in adventure mode.
     pub inventory: Vec<(usize, &'static str, i8)>,
     /// A chest at this position opens a 27-slot window with these items (slot, item, count).
     pub chest: Option<Chest>,
@@ -66,6 +67,8 @@ pub struct Setup {
     pub dig_starts: Vec<([i32; 3], &'static str)>,
     /// What a broken block leaves (air when not listed).
     pub dig_leaves: Vec<([i32; 3], &'static str)>,
+    /// Adventure mode from right after the world on.
+    pub adventure: bool,
     /// The start of a dig unloads its chunk.
     pub unload_on_dig: bool,
     /// Placements and bucket uses are refused like a protected region's: the server sends the
@@ -111,6 +114,7 @@ impl Setup {
             time: None,
             dig_starts: Vec::new(),
             dig_leaves: Vec::new(),
+            adventure: false,
             unload_on_dig: false,
             refuse: false,
             seat_teleports: false,
@@ -282,6 +286,8 @@ pub trait Proto {
     fn cooldown(item: &str, ticks: i32) -> Option<RawPacket>;
     /// `update_health`.
     fn health(hp: f32, food: i32) -> RawPacket;
+    /// The game mode turns to adventure.
+    fn adventure() -> RawPacket;
     /// `update_time` with game time `age` (the day clock at noon, standing still).
     fn time(age: i64) -> RawPacket;
     /// A respawn into the same world (the client waits for chunks and a position again).
@@ -383,6 +389,9 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
     queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, 1);
     if setup.dead {
         c.queue(&P::health(0.0, 20));
+    }
+    if setup.adventure {
+        c.queue(&P::adventure());
     }
     let mut game_time = setup.time;
     let [sx, sy, sz] = setup.spawn;

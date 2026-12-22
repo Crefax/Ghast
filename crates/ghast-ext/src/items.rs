@@ -390,8 +390,9 @@ impl Bot {
                 let (slot, hot) = crate::actions::best_hotbar_tool(ctx, pos);
                 let main = (9..36)
                     .filter_map(|k| {
-                        let s = ctx.dig_speed(pos, ctx.inventory().player(k))?;
-                        (s > hot).then_some((k, s))
+                        let stack = ctx.inventory().player(k);
+                        let s = ctx.dig_speed(pos, stack)?;
+                        (s > hot && ctx.can_dig(pos, stack)).then_some((k, s))
                     })
                     .max_by(|a, b| a.1.total_cmp(&b.1))
                     .map(|(k, _)| k);

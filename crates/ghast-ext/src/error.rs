@@ -30,6 +30,11 @@ pub enum Error {
     /// The block cannot be broken (bedrock, barriers, ...).
     #[error("block {0:?} cannot be broken")]
     Unbreakable(BlockPos),
+    /// The client starts no dig there ([`ghast_client::TickContext::can_dig`]): adventure mode
+    /// without a tool whose `CanDestroy` / `can_break` names the block, spectator mode, or beyond
+    /// the world border.
+    #[error("digging block {0:?} is not allowed")]
+    DigNotAllowed(BlockPos),
     /// No face of the block can be reached with an unobstructed crosshair (reach 4.5).
     #[error("block {0:?} is out of reach or hidden")]
     OutOfReach(BlockPos),

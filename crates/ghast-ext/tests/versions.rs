@@ -1846,6 +1846,44 @@ async fn dig_ore_that_lights_up<P: Proto>() {
     );
 }
 
+/// Adventure mode: a dig without a tool for the block fails at once and sends nothing; of two
+/// tools the one that may dig it is taken, also from the main inventory, not the faster one.
+async fn dig_in_adventure_mode<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.timeout(
+            40,
+            bot.wait_until(|ctx| ctx.game_mode() == ghast_client::GameMode::Adventure),
+        )
+        .await??;
+        let (dirt, stone) = (BlockPos::new(8, 64, 6), BlockPos::new(8, 64, 10));
+        let start = bot.tick();
+        assert_eq!(bot.dig(dirt).await, Err(Error::DigNotAllowed(dirt)));
+        assert_eq!(bot.dig(stone).await, Err(Error::DigNotAllowed(stone)));
+        assert!(bot.tick() - start < 10, "{} ticks", bot.tick() - start);
+        let opts = ghast_ext::DigOptions::default().from_inventory(true);
+        bot.dig_with(stone, opts).await?;
+        let held = bot.held_item().await?.expect("held");
+        assert_eq!(
+            ghast_ext::item_name(bot.version(), held.id()),
+            "iron_pickaxe"
+        );
+        bot.dig(BlockPos::new(8, 65, 10)).await?;
+        Ok(())
+    });
+    let mut setup = Setup::flat()
+        .block([8, 64, 6], "dirt")
+        .block([8, 64, 10], "stone")
+        .block([8, 65, 10], "stone")
+        .item(20, "iron_pickaxe{stone}", 1)
+        .item(36, "diamond_pickaxe", 1)
+        .item(37, "diamond_pickaxe", 1);
+    setup.adventure = true;
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let dug = |z| log.digs.iter().any(|d| d.1.z == z);
+    assert!(!dug(6) && dug(10), "{:?}", log.digs);
+}
+
 /// A chunk that unloads under the dig is no broken block.
 async fn dig_in_a_chunk_that_unloads<P: Proto>() {
     let mut ext = Ext::new(|bot| async move {
@@ -2213,6 +2251,10 @@ macro_rules! version {
             #[tokio::test]
             async fn dig_ore_that_lights_up() {
                 super::dig_ore_that_lights_up::<P>().await;
+            }
+            #[tokio::test]
+            async fn dig_in_adventure_mode() {
+                super::dig_in_adventure_mode::<P>().await;
             }
             #[tokio::test]
             async fn dig_in_a_chunk_that_unloads() {

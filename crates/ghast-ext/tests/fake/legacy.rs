@@ -20,7 +20,24 @@ fn json(text: &str) -> ByteString {
 }
 
 fn item_id(game: GameVersion, name: &str) -> i32 {
+    let name = name.trim_end_matches("{stone}");
     ghast_ext::item_id(game, name).unwrap_or_else(|| panic!("no item {name}"))
+}
+
+/// `{CanDestroy: ["minecraft:stone"]}` for an item `name{stone}`.
+fn item_nbt(name: &str) -> Option<RawNbt> {
+    use ghast_protocol::nbt::{Compound, List, NamedTag, Tag};
+    let list = Tag::List(List {
+        elem_type: 8,
+        items: vec![Tag::String("minecraft:stone".into())],
+    });
+    name.ends_with("{stone}").then(|| {
+        RawNbt::from_named(&NamedTag {
+            name: String::new(),
+            tag: Tag::Compound(Compound(vec![("CanDestroy".into(), list)])),
+        })
+        .unwrap()
+    })
 }
 
 /// A mob's legacy network type (1.8 / 1.12: the old numeric mob ids).
@@ -167,7 +184,7 @@ impl Proto for P18 {
                         id: item_id(Self::GAME, n) as i16,
                         count: k,
                         damage: 0,
-                        nbt: None,
+                        nbt: item_nbt(n),
                     }))
                 })
                 .collect(),
@@ -319,6 +336,14 @@ impl Proto for P18 {
             health,
             food,
             food_saturation: 5.0,
+        })
+    }
+
+    fn adventure() -> RawPacket {
+        use ghast_protocol::v1_8::play::clientbound::{GameStateChange, GameStateChangeReason};
+        raw(&GameStateChange {
+            reason: GameStateChangeReason(3),
+            game_mode: 2.0,
         })
     }
 
@@ -669,7 +694,7 @@ impl Proto for P112 {
                         id: item_id(Self::GAME, n) as i16,
                         count: k,
                         damage: 0,
-                        nbt: None,
+                        nbt: item_nbt(n),
                     }))
                 })
                 .collect(),
@@ -823,6 +848,14 @@ impl Proto for P112 {
 
     fn health(health: f32, food: i32) -> RawPacket {
         health!(v1_12_2, health, food)
+    }
+
+    fn adventure() -> RawPacket {
+        use ghast_protocol::v1_12_2::play::clientbound::{GameStateChange, GameStateChangeReason};
+        raw(&GameStateChange {
+            reason: GameStateChangeReason(3),
+            game_mode: 2.0,
+        })
     }
 
     fn time(age: i64) -> RawPacket {
@@ -1000,7 +1033,7 @@ impl Proto for P116 {
                     Slot(i.map(|(n, k)| ItemStack {
                         id: item_id(Self::GAME, n),
                         count: k,
-                        nbt: None,
+                        nbt: item_nbt(n),
                     }))
                 })
                 .collect(),
@@ -1156,6 +1189,14 @@ impl Proto for P116 {
 
     fn health(health: f32, food: i32) -> RawPacket {
         health!(v1_16_5, health, food)
+    }
+
+    fn adventure() -> RawPacket {
+        use ghast_protocol::v1_16_5::play::clientbound::{GameStateChange, GameStateChangeReason};
+        raw(&GameStateChange {
+            reason: GameStateChangeReason(3),
+            game_mode: 2.0,
+        })
     }
 
     fn time(age: i64) -> RawPacket {
