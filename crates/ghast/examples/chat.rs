@@ -65,12 +65,11 @@ fn main() {
             }
         });
         let mut chat = Chat { lines: rx };
-        let shutdown = async {
-            let _ = tokio::signal::ctrl_c().await;
-        };
-        match client.run_until(&mut chat, shutdown).await {
+        match client.run_until(&mut chat, support::stop_signal()).await {
             Ok(e) => log::info!("session ended: {e:?}"),
             Err(e) => log::error!("session failed: {e}"),
         }
     });
+    // The runtime would wait for the read of stdin, that is until the next Enter.
+    rt.shutdown_background();
 }

@@ -205,10 +205,7 @@ fn main() {
             limit: opts.limit(),
             failed: None,
         };
-        let shutdown = async {
-            let _ = tokio::signal::ctrl_c().await;
-        };
-        let end = client.run_until(&mut bot, shutdown).await;
+        let end = client.run_until(&mut bot, support::stop_signal()).await;
         match &end {
             Ok(e) => log::info!("session ended: {e:?}"),
             Err(e) => log::error!("session failed: {e}"),

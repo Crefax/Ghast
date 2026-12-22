@@ -150,10 +150,7 @@ fn main() {
         .build()
         .expect("tokio runtime");
     rt.block_on(async {
-        let shutdown = async {
-            let _ = tokio::signal::ctrl_c().await;
-        };
-        match client.run_until(&mut bot, shutdown).await {
+        match client.run_until(&mut bot, support::stop_signal()).await {
             Ok(e) => log::info!("session ended: {e:?}"),
             Err(e) => log::error!("session failed: {e}"),
         }

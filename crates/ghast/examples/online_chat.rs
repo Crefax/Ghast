@@ -10,7 +10,8 @@
 //! ```
 //!
 //! The access token is `fake:<profile id>` and the profile id is derived from the name (what the
-//! stand-in accepts). Prints every chat line it receives.
+//! stand-in accepts). Prints every chat line it receives. With `--proxy` the requests to the
+//! session service go through the proxy too, as an account of a proxied bot should.
 
 mod support;
 
@@ -94,9 +95,11 @@ fn main() {
     // The profile id: a name-based UUID like the offline one, of "lab:<name>" (so it differs
     // from the offline id of the same name).
     let id = ghast::auth::offline::offline_uuid(&format!("lab:{}", opts.username));
-    let auth = MicrosoftAuth::new(
-        MicrosoftConfig::live("ghast-lab").with_endpoints(Endpoints::with_base_url(&base)),
-    )
+    let config = MicrosoftConfig::live("ghast-lab").with_endpoints(Endpoints::with_base_url(&base));
+    let auth = match &opts.proxy {
+        Some(proxy) => MicrosoftAuth::with_proxy(config, proxy),
+        None => MicrosoftAuth::new(config),
+    }
     .expect("http client");
     let session = MinecraftSession {
         access_token: SecretString::new(format!("fake:{}", id.simple())),
@@ -112,7 +115,11 @@ fn main() {
     };
     let address = ghast::connect::TargetAddr::new(&opts.host, opts.port).expect("address");
     let client = Client::new(address, opts.version, account)
-        .connector(ghast::connect::Connector::new().with_policy(opts.policy.clone()))
+        .connector(
+            ghast::connect::Connector::new()
+                .with_optional_proxy(opts.proxy.clone())
+                .with_policy(opts.policy.clone()),
+        )
         .signed_chat(signed);
     let mut bot = Online {
         started: Instant::now(),

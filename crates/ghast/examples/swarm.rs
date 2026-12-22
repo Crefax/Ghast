@@ -160,9 +160,8 @@ fn main() {
                 if done || !reconnect || bot.is_stopped() {
                     return end;
                 }
-                tokio::select! {
-                    () = tokio::time::sleep(Duration::from_secs(5)) => {}
-                    () = bot.stopped() => return end,
+                if !support::reconnect_pause(wander.started, limit, bot.stopped()).await {
+                    return end;
                 }
             }
         });
@@ -183,25 +182,9 @@ fn main() {
             }
         };
         tokio::pin!(wait_all);
-        // SIGTERM (`timeout`, service managers) stops the bots like Ctrl-C does.
-        let terminate = async {
-            #[cfg(unix)]
-            {
-                use tokio::signal::unix::{SignalKind, signal};
-                match signal(SignalKind::terminate()) {
-                    Ok(mut term) => {
-                        term.recv().await;
-                    }
-                    Err(_) => std::future::pending::<()>().await,
-                }
-            }
-            #[cfg(not(unix))]
-            std::future::pending::<()>().await;
-        };
         tokio::select! {
             () = &mut wait_all => return,
-            _ = tokio::signal::ctrl_c() => {}
-            () = terminate => {}
+            () = support::stop_signal() => {}
         }
         log::info!("swarm: stopping {} bots", swarm.bots());
         swarm.stop_all();

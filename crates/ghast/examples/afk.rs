@@ -121,10 +121,13 @@ fn main() {
         .enable_all()
         .build()
         .expect("tokio runtime");
-    rt.block_on(run(opts));
+    if !rt.block_on(run(opts)) {
+        std::process::exit(1);
+    }
 }
 
-async fn run(opts: support::Options) {
+/// `false`: the last session failed.
+async fn run(opts: support::Options) -> bool {
     let client = match opts.client() {
         Ok(c) => c,
         Err(e) => {
@@ -140,19 +143,30 @@ async fn run(opts: support::Options) {
         plugin_send: opts.plugin_send.clone(),
         server_channels_seen: 0,
     };
+    // One listener for all sessions and the pauses between them: no signal is missed.
+    let (tx, stopped) = tokio::sync::watch::channel(false);
+    tokio::spawn(async move {
+        support::stop_signal().await;
+        let _ = tx.send(true);
+    });
+    let stop = || {
+        let mut stopped = stopped.clone();
+        async move {
+            let _ = stopped.wait_for(|s| *s).await;
+        }
+    };
     loop {
-        let shutdown = async {
-            let _ = tokio::signal::ctrl_c().await;
-        };
-        let end = client.run_until(&mut afk, shutdown).await;
+        let end = client.run_until(&mut afk, stop()).await;
         match &end {
             Ok(e) => log::info!("session ended: {e:?}"),
             Err(e) => log::error!("session failed: {e}"),
         }
-        let stop = matches!(end, Ok(SessionEnd::Shutdown | SessionEnd::Quit(_)));
-        if stop || !opts.reconnect {
-            break;
+        let done = matches!(end, Ok(SessionEnd::Shutdown | SessionEnd::Quit(_)));
+        if done
+            || !opts.reconnect
+            || !support::reconnect_pause(afk.started, afk.limit, stop()).await
+        {
+            return end.is_ok();
         }
-        tokio::time::sleep(Duration::from_secs(5)).await;
     }
 }

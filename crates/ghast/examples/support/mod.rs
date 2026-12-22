@@ -2,7 +2,8 @@
 
 #![allow(dead_code)]
 
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::future::Future;
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use ghast::connect::{Connector, ProxyPolicy, Socks5Proxy, TargetAddr};
 use ghast::{Account, Client, GameVersion};
@@ -287,6 +288,42 @@ impl Options {
     /// The run-time limit, if any.
     pub fn limit(&self) -> Option<Duration> {
         self.minutes.map(|m| Duration::from_secs_f64(m * 60.0))
+    }
+}
+
+/// Completes on Ctrl-C or SIGTERM (`timeout`, service managers): the `shutdown` of
+/// [`Client::run_until`], so the bot logs out instead of dropping the connection.
+pub async fn stop_signal() {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        if let Ok(mut term) = signal(SignalKind::terminate()) {
+            tokio::select! {
+                _ = tokio::signal::ctrl_c() => {}
+                _ = term.recv() => {}
+            }
+            return;
+        }
+    }
+    let _ = tokio::signal::ctrl_c().await;
+}
+
+/// Waits before the next session of `--reconnect`. `false`: do not start one, because `stop`
+/// completed or the time limit (`--minutes`, counted from `started`) ends first. The behaviour
+/// checks the limit too, but it only runs while the server is up.
+pub async fn reconnect_pause(
+    started: Instant,
+    limit: Option<Duration>,
+    stop: impl Future<Output = ()>,
+) -> bool {
+    const PAUSE: Duration = Duration::from_secs(5);
+    if limit.is_some_and(|l| started.elapsed() + PAUSE >= l) {
+        log::info!("time limit reached");
+        return false;
+    }
+    tokio::select! {
+        () = tokio::time::sleep(PAUSE) => true,
+        () = stop => false,
     }
 }
 
