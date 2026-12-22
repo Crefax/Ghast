@@ -118,8 +118,9 @@ impl DashCam {
             if !(self.opts.active)() {
                 g.segments.clear();
             } else {
+                // (one that got too big ended by itself)
                 g.segments
-                    .retain(|(_, at)| now.duration_since(*at) < self.opts.life);
+                    .retain(|(r, at)| now.duration_since(*at) < self.opts.life && r.running());
                 let need = g
                     .segments
                     .last()
@@ -147,6 +148,7 @@ impl DashCam {
             c.until = c.until.max(now + self.opts.after);
             return Some(c.rec.meta().name);
         }
+        g.segments.retain(|(r, _)| r.running());
         if g.segments.is_empty() {
             // nothing buffered yet (buffering just began): record from now on
             if g.stopped || !(self.opts.active)() {
@@ -208,5 +210,36 @@ impl DashCam {
 impl Drop for DashCam {
     fn drop(&mut self) {
         self.stop();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A segment that ended by itself (too big) is no use for a clip, the next one is.
+    #[tokio::test]
+    async fn a_clip_skips_segments_that_ended() {
+        let dir = std::env::temp_dir().join(format!("ghast-dashcam-ended-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let viewer = Viewer::new_inline(crate::ViewerConfig::new("Bot"));
+        let cam = DashCam::start(&viewer, &dir, DashCamOptions::default());
+        let t = Instant::now();
+        cam.check(t);
+        cam.check(t + Duration::from_secs(120));
+        assert_eq!(cam.buffering(), 2);
+        cam.lock().segments[0].0.end();
+        assert!(cam.clip("test").is_some());
+        cam.stop();
+
+        // the check replaces an ended one at once
+        let cam = DashCam::start(&viewer, &dir, DashCamOptions::default());
+        cam.check(t);
+        cam.lock().segments[0].0.end();
+        cam.check(t + Duration::from_secs(1));
+        assert_eq!(cam.buffering(), 1);
+        assert!(cam.lock().segments[0].0.running());
+        cam.stop();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

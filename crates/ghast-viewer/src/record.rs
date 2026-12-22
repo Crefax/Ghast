@@ -14,7 +14,7 @@
 //! too; `end` is written when it stops. Names are the UTC start time: `YYYY-MM-DD_HH-MM[-n]`.
 
 use std::fs::File;
-use std::io::{BufWriter, Read as _, Write};
+use std::io::{BufWriter, ErrorKind, Read as _, Write};
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant, SystemTime};
@@ -31,6 +31,8 @@ use crate::protocol::s;
 use crate::stream::Out;
 
 const FLUSH_EVERY: Duration = Duration::from_secs(10);
+/// A recording without an end not written for this long was cut off (by a crash).
+const UNDER_WAY: Duration = Duration::from_secs(600);
 /// A runaway recording stops here (raw bytes).
 const MAX_RAW: u64 = 400 << 20;
 
@@ -52,6 +54,37 @@ pub struct ReplayMeta {
     /// Why it was kept (e.g. a dash cam trigger).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub note: Option<String>,
+}
+
+impl ReplayMeta {
+    /// Writes the meta file, whole or not at all (a crash leaves the last one).
+    fn store(&self, dir: &Path) {
+        if let Ok(j) = serde_json::to_vec(self) {
+            let tmp = dir.join(format!("{}.json.tmp", self.name));
+            let _ = std::fs::write(&tmp, j)
+                .and_then(|()| std::fs::rename(&tmp, dir.join(format!("{}.json", self.name))));
+        }
+    }
+
+    /// The meta of recording `name`: its meta file, or when that is missing or torn (a crash)
+    /// what the `.rec` file and its name tell.
+    fn load(dir: &Path, name: &str) -> Option<Self> {
+        let rec = std::fs::metadata(dir.join(format!("{name}.rec"))).ok()?;
+        let meta = std::fs::read(dir.join(format!("{name}.json")))
+            .ok()
+            .and_then(|j| serde_json::from_slice::<Self>(&j).ok())
+            .filter(|m| m.name == name);
+        Some(meta.unwrap_or_else(|| ReplayMeta {
+            name: name.to_string(),
+            account: String::new(),
+            start: stamp_ms(name),
+            end: None,
+            bytes: rec.len(),
+            raw: 0,
+            frames: 0,
+            note: None,
+        }))
+    }
 }
 
 /// Whether `name` is a recording name (`YYYY-MM-DD_HH-MM` with an optional `-n`).
@@ -102,6 +135,18 @@ pub fn stamp(ms: f64) -> String {
         rem / 3600,
         (rem % 3600) / 60
     )
+}
+
+/// The time a valid recording name stands for ([`stamp`] back to ms since the epoch).
+fn stamp_ms(name: &str) -> f64 {
+    let n = |r: std::ops::Range<usize>| name[r].parse::<i64>().unwrap_or(0);
+    let (y, m, d) = (n(0..4), n(5..7), n(8..10));
+    // days since 1970-01-01 of a civil date, the inverse of `stamp`'s
+    let y = y - i64::from(m <= 2);
+    let doy = (153 * ((m + 9) % 12) + 2) / 5 + d - 1;
+    let yoe = y.rem_euclid(400);
+    let days = y.div_euclid(400) * 146_097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719_468;
+    ((days * 24 + n(11..13)) * 60 + n(14..16)) as f64 * 60_000.0
 }
 
 /// A free recording name in `dir` for a start at `ms`.
@@ -232,9 +277,7 @@ impl RecState {
         if self.meta.name.is_empty() || !self.on_disk() && self.gz.is_some() {
             return;
         }
-        if let Ok(j) = serde_json::to_vec(&self.meta) {
-            let _ = std::fs::write(self.dir.join(format!("{}.json", self.meta.name)), j);
-        }
+        self.meta.store(&self.dir);
     }
 
     /// Puts the recording on disk from its start; returns its name ('' on failure).
@@ -247,8 +290,15 @@ impl RecState {
         }
         let start = self.meta.start;
         let opened = std::fs::create_dir_all(&self.dir).and_then(|()| {
-            let name = recording_name(start, &self.dir);
-            File::create(self.dir.join(format!("{name}.rec"))).map(|f| (name, f))
+            // Another bot may take the free name first: then the next one.
+            let mut tries = 0;
+            loop {
+                let name = recording_name(start, &self.dir);
+                match File::create_new(self.dir.join(format!("{name}.rec"))) {
+                    Err(e) if e.kind() == ErrorKind::AlreadyExists && tries < 100 => tries += 1,
+                    r => return r.map(|f| (name, f)),
+                }
+            }
         });
         let (name, f) = match opened {
             Ok(x) => x,
@@ -289,12 +339,7 @@ impl RecState {
                         let _ = f.flush();
                         let ok = f.into_inner().map(|f| f.sync_data()).is_ok();
                         let _ = ok;
-                        if let Ok(j) = serde_json::to_vec(&self.meta) {
-                            let _ = std::fs::write(
-                                self.dir.join(format!("{}.json", self.meta.name)),
-                                j,
-                            );
-                        }
+                        self.meta.store(&self.dir);
                     }
                 }
                 Err(e) => log::warn!("[record] {}: {e}", self.meta.name),
@@ -403,6 +448,12 @@ impl FeedRecorder {
         !lock(&self.state).closed
     }
 
+    /// Ends it as a full or failed one ends itself.
+    #[cfg(test)]
+    pub(crate) fn end(&self) {
+        lock(&self.state).close();
+    }
+
     /// Only in memory so far.
     #[must_use]
     pub fn in_memory_only(&self) -> bool {
@@ -440,16 +491,22 @@ pub fn list_recordings(dir: &Path) -> Vec<ReplayMeta> {
     };
     let mut out: Vec<ReplayMeta> = rd
         .flatten()
-        .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
-        .filter_map(|e| serde_json::from_slice::<ReplayMeta>(&std::fs::read(e.path()).ok()?).ok())
-        .filter(|m| valid_recording_name(&m.name) && dir.join(format!("{}.rec", m.name)).exists())
+        .filter_map(|e| {
+            let file = e.file_name();
+            let name = file.to_str()?.strip_suffix(".rec")?;
+            valid_recording_name(name)
+                .then(|| ReplayMeta::load(dir, name))
+                .flatten()
+        })
         .collect();
     out.sort_by(|a, b| b.start.total_cmp(&a.start));
     out
 }
 
 /// Removes the oldest recordings until the folder holds at most `max_bytes` and none is older
-/// than `max_age`; `keep` is never removed. Returns the removed names.
+/// than `max_age`; `keep` is never removed, nor is a recording under way (without an end and
+/// written within the last 10 minutes), such as another bot's in the same folder. Returns the
+/// removed names.
 pub fn prune_recordings(
     dir: &Path,
     max_bytes: u64,
@@ -464,15 +521,21 @@ pub fn prune_recordings(
         .unwrap_or_default()
         .as_millis() as f64;
     let cut = now - max_age.as_millis() as f64;
+    let under_way = |m: &ReplayMeta| {
+        m.end.is_none()
+            && std::fs::metadata(dir.join(format!("{}.rec", m.name)))
+                .and_then(|f| f.modified())
+                .is_ok_and(|t| t.elapsed().is_ok_and(|d| d < UNDER_WAY))
+    };
     let mut gone = Vec::new();
     for m in list {
         if Some(m.name.as_str()) == keep {
             continue;
         }
-        if total <= max_bytes && m.start >= cut {
+        if total <= max_bytes && m.start >= cut || under_way(&m) {
             continue;
         }
-        for ext in ["rec", "json"] {
+        for ext in ["rec", "json", "json.tmp"] {
             let _ = std::fs::remove_file(dir.join(format!("{}.{ext}", m.name)));
         }
         total = total.saturating_sub(m.bytes);
@@ -522,6 +585,8 @@ pub fn read_recording(file: &Path) -> std::io::Result<Vec<(u32, Bytes)>> {
 
 #[cfg(test)]
 mod tests {
+    use std::collections::HashSet;
+
     use super::*;
 
     #[test]
@@ -533,5 +598,87 @@ mod tests {
         assert!(!valid_recording_name("2026-11-05_14-03.rec"));
         assert_eq!(stamp(0.0), "1970-01-01_00-00");
         assert_eq!(stamp(1_762_351_380_000.0), "2025-11-05_14-03");
+        // a time every 61 days and 7 minutes over 50 years, leap days on the way
+        for i in 0..300 {
+            let ms = f64::from(i) * 61.0 * 86_400_000.0 + f64::from(i) * 420_000.0;
+            assert_eq!(stamp_ms(&stamp(ms)), ms);
+        }
+        assert_eq!(stamp(stamp_ms("2028-02-29_23-59-3")), "2028-02-29_23-59");
+    }
+
+    /// An empty folder of its own.
+    fn folder(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("ghast-record-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    fn viewer() -> Viewer {
+        Viewer::new_inline(crate::ViewerConfig::new("Bot"))
+    }
+
+    fn names_in(dir: &Path) -> Vec<String> {
+        list_recordings(dir).into_iter().map(|m| m.name).collect()
+    }
+
+    /// Sets the time the recording was last written.
+    fn written(dir: &Path, name: &str, ago: Duration) {
+        let f = File::options()
+            .write(true)
+            .open(dir.join(format!("{name}.rec")))
+            .unwrap();
+        f.set_modified(SystemTime::now() - ago).unwrap();
+    }
+
+    #[test]
+    fn a_recording_with_a_torn_or_missing_meta_is_listed_and_pruned() {
+        let dir = folder("torn");
+        let v = viewer();
+        let [torn, lost] = [(); 2].map(|()| FeedRecorder::start(&v, &dir).stop());
+        std::fs::write(dir.join(format!("{}.json", torn.name)), b"{\"name\":\"20").unwrap();
+        std::fs::remove_file(dir.join(format!("{}.json", lost.name))).unwrap();
+        let list = list_recordings(&dir);
+        assert_eq!(list.len(), 2, "{list:?}");
+        for m in &list {
+            assert_eq!(stamp(m.start), m.name[..16]);
+            assert!(m.bytes > 0);
+        }
+        for m in [&torn, &lost] {
+            written(&dir, &m.name, Duration::from_secs(3600));
+        }
+        assert_eq!(prune_recordings(&dir, 0, Duration::MAX, None).len(), 2);
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pruning_spares_recordings_under_way() {
+        let dir = folder("running");
+        let v = viewer();
+        let done = FeedRecorder::start(&v, &dir).stop();
+        let mut other = FeedRecorder::start(&v, &dir);
+        assert_eq!(
+            prune_recordings(&dir, 0, Duration::MAX, None),
+            [done.name.as_str()]
+        );
+        assert_eq!(names_in(&dir), [other.meta().name]);
+        // one a crash cut off is not written any more
+        written(&dir, &other.meta().name, Duration::from_secs(3600));
+        assert_eq!(prune_recordings(&dir, 0, Duration::MAX, None).len(), 1);
+        other.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn recordings_started_together_do_not_share_a_file() {
+        let dir = folder("together");
+        let names: HashSet<String> = std::thread::scope(|s| {
+            let runs: Vec<_> = (0..8)
+                .map(|_| s.spawn(|| FeedRecorder::start(&viewer(), &dir).stop().name))
+                .collect();
+            runs.into_iter().map(|r| r.join().unwrap()).collect()
+        });
+        assert_eq!(names.len(), 8, "{names:?}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

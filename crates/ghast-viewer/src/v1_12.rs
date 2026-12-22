@@ -12,6 +12,7 @@
 use ghast_data::v1_8 as d18;
 use ghast_data::v1_12 as d12;
 use ghast_entity::v1_12 as ent;
+use ghast_protocol::codec::decode_exact;
 use ghast_protocol::v1_12_2::play::clientbound::id as cb;
 
 /// The inventory version of this mapping.
@@ -343,6 +344,19 @@ fn item_entity(e: &ghast_entity::Entity) -> Option<(i32, i16, i32)> {
     e.item().map(|it| (it.id, it.damage, i32::from(it.count)))
 }
 
+/// The column of a chunk packet or of a block entity the page may draw (a sign's text …).
+fn column_of(id: i32, body: &bytes::Bytes) -> Option<(i32, i32)> {
+    use ghast_protocol::v1_12_2::play::clientbound::TileEntityData;
+    match id {
+        cb::MAP_CHUNK => crate::chunk_column(body),
+        cb::TILE_ENTITY_DATA => {
+            let at = decode_exact::<TileEntityData>(body).ok()?.location;
+            Some((at.x >> 4, at.z >> 4))
+        }
+        _ => None,
+    }
+}
+
 /// This version's mapping, for the session code.
 pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     block,
@@ -356,7 +370,13 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     legacy_types: true,
     height: (0, 256),
     inventory: INV,
-    fx_packets: &[cb::ANIMATION, cb::ENTITY_STATUS],
+    raw_packets: &[
+        cb::ANIMATION,
+        cb::ENTITY_STATUS,
+        cb::MAP_CHUNK,
+        cb::TILE_ENTITY_DATA,
+    ],
+    column_of,
     fx,
     game: "1.12.2",
 };

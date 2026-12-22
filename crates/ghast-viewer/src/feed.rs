@@ -17,7 +17,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use ghast_client::{GameVersion, Health, Pose, RawInbound};
-use ghast_entity::{Entities, Entity, EntityClass, Item, Metadata};
+use ghast_entity::{Entities, Entity, EntityClass, EntityType, Item, Metadata};
 use ghast_inventory::Stack;
 use ghast_protocol::BlockPos;
 use ghast_protocol::v1_8::play::clientbound as cb;
@@ -89,6 +89,11 @@ pub trait BotView {
     fn block_updates(&self) -> &[(BlockPos, u32)];
     /// Raw packets copied for the viewer since the last tick.
     fn raw(&self) -> &[RawInbound];
+    /// Some block changes or raw packets since the last tick were dropped (too many at once):
+    /// every column is read again.
+    fn updates_lost(&self) -> bool {
+        false
+    }
     /// A join game happened since the last tick.
     fn joined(&self) -> bool;
     /// A respawn happened since the last tick.
@@ -256,6 +261,7 @@ struct Known {
     label: String,
     size: (f32, f32),
     player: bool,
+    ty: EntityType,
     uuid: u128,
     /// 26.1: the `ENTITY` text message.
     text: Option<Vec<u8>>,
@@ -271,6 +277,9 @@ pub struct FeedConfig {
     /// No time budget for copying columns (tests: the same columns every run).
     pub unbudgeted: bool,
 }
+
+/// A block being broken (x, y, z) and its stage (0 to 9).
+type Crack = (i32, i32, i32, u8);
 
 /// The feed. See the module docs.
 pub struct Feed {
@@ -325,7 +334,8 @@ pub struct Feed {
     time_msg: Option<Vec<u8>>,
     swings: Option<u64>,
     broken: u64,
-    breaking: HashMap<i32, (i32, i32, i32, u8)>,
+    /// By miner: the block with its stage, and the tick of the packet.
+    breaking: HashMap<i32, (Crack, u64)>,
     events: Vec<(u32, u8)>,
     estate_dirty: HashSet<i32>,
     sleeping: HashSet<i32>,
@@ -588,6 +598,7 @@ impl Feed {
             }
             return;
         }
+        self.enter_world(v);
         for p in v.raw() {
             self.lasting(p);
         }
@@ -595,6 +606,20 @@ impl Feed {
         self.changed_cols.clear();
         self.versions.clear();
         self.cache.clear();
+    }
+
+    /// Before a tick's packets: in a new world the weather starts clear (the server only says
+    /// so when it rains).
+    fn enter_world(&mut self, v: &dyn BotView) {
+        let moved = v.dimension() != self.dimension;
+        if moved {
+            self.dimension = v.dimension().to_string();
+        }
+        if moved || v.joined() {
+            self.raining = false;
+            self.rain_level = 0.0;
+            self.thunder_level = 0.0;
+        }
     }
 
     /// The lasting-state part of a raw packet; returns false for packets it does not handle.
@@ -652,6 +677,16 @@ impl Feed {
         true
     }
 
+    /// A raw packet of a modern session (the ids are the version's own): a whole column or a
+    /// drawn block entity, else an entity event.
+    fn modern_packet(&mut self, m: &crate::ModernMap, id: i32, body: &Bytes) {
+        if let Some((cx, cz)) = (m.column_of)(id, body) {
+            self.column_dirty(cx, cz);
+        } else if let Some((id, ev)) = (m.fx)(id, body) {
+            self.event(id, ev);
+        }
+    }
+
     /// A column's content changed: forget its encoding (pages are told at the next tick).
     fn column_dirty(&mut self, cx: i32, cz: i32) {
         *self.versions.entry((cx, cz)).or_insert(0) += 1;
@@ -700,10 +735,7 @@ impl Feed {
 
         for raw in v.raw() {
             if let Some(m) = self.map {
-                // a modern session: only the entity events (the ids are the version's own)
-                if let Some((id, ev)) = (m.fx)(raw.id, &raw.body) {
-                    self.event(id, ev);
-                }
+                self.modern_packet(m, raw.id, &raw.body);
                 continue;
             }
             if !self.lasting(raw) {
@@ -712,6 +744,11 @@ impl Feed {
         }
         for &(pos, state) in v.block_updates() {
             self.block(pos.x, pos.y, pos.z, state);
+        }
+        if v.updates_lost() {
+            for (cx, cz) in self.loaded.clone() {
+                self.column_dirty(cx, cz);
+            }
         }
         self.scan_columns(v, &mut out.notices);
         for k in self.changed_cols.drain() {
@@ -723,6 +760,11 @@ impl Feed {
         self.entities(v);
         self.close_blocks();
         self.close_animation(v);
+        if self.ticks.is_multiple_of(20) {
+            // The client's own limit: nobody tells it that a miner left.
+            let now = self.ticks;
+            self.breaking.retain(|_, (_, at)| now - *at <= 400);
+        }
         self.cracks(v, false);
         if self.ticks.is_multiple_of(10) {
             self.skin_self(v.entities());
@@ -804,7 +846,7 @@ impl Feed {
             self.set_modern(v);
         }
         self.self_id = v.entity_id();
-        self.dimension = v.dimension().to_string();
+        self.enter_world(v);
         let d = self.dimension.as_str();
         self.has_sky = !(matches!(d, "-1" | "1") || d.contains("nether") || d.contains("the_end"));
         self.last_pose = None;
@@ -1049,7 +1091,7 @@ impl Feed {
     fn block(&mut self, x: i32, y: i32, z: i32, state: u32) {
         // a block that changed is not being broken any more
         self.breaking
-            .retain(|_, c| !(c.0 == x && c.1 == y && c.2 == z));
+            .retain(|_, (c, _)| !(c.0 == x && c.1 == y && c.2 == z));
         let Some(yy) = self.page_y(y) else { return };
         let st = self.page_state(state);
         self.blocks.push((x, yy, z, st));
@@ -1089,11 +1131,7 @@ impl Feed {
             let id = e.id();
             let mut respawn = false;
             match self.known.get_mut(&id) {
-                None => {
-                    self.spawn(e, ents, stamp);
-                    self.estate_dirty.insert(id);
-                }
-                Some(k) => {
+                Some(k) if k.ty == e.entity_type() && k.uuid == e.uuid().as_u128() => {
                     k.seen = stamp;
                     let p = e.position();
                     let p = [p[0], p[1] - lo, p[2]];
@@ -1163,6 +1201,14 @@ impl Feed {
                         }
                     }
                 }
+                // The id's first entity, or (removed and spawned within the tick) its next one.
+                other => {
+                    if other.is_some() {
+                        self.forget(&[id]);
+                    }
+                    self.spawn(e, ents, stamp);
+                    self.estate_dirty.insert(id);
+                }
             }
             if respawn {
                 self.spawn(e, ents, stamp);
@@ -1175,19 +1221,26 @@ impl Feed {
             .map(|(id, _)| *id)
             .collect();
         if !gone.is_empty() {
-            let at = self.reliable.begin(s::REMOVE);
-            self.reliable.u16(gone.len().min(0xffff) as u16);
-            for id in gone.iter().take(0xffff) {
-                self.reliable.u32(*id as u32);
+            self.forget(&gone);
+        }
+    }
+
+    /// Entities that are gone: tells the page and drops what is known about them.
+    fn forget(&mut self, gone: &[i32]) {
+        let at = self.reliable.begin(s::REMOVE);
+        self.reliable.u16(gone.len().min(0xffff) as u16);
+        for id in gone.iter().take(0xffff) {
+            self.reliable.u32(*id as u32);
+        }
+        self.reliable.end(at);
+        for id in gone {
+            if let Some(k) = self.known.remove(id).filter(|k| k.player) {
+                self.profiles.remove(&k.uuid);
             }
-            self.reliable.end(at);
-            for id in gone {
-                self.known.remove(&id);
-                self.moved.retain(|m| *m != id);
-                self.estate_dirty.remove(&id);
-                self.sleeping.remove(&id);
-                self.skin_sent.remove(&(id as u32));
-            }
+            self.moved.retain(|m| m != id);
+            self.estate_dirty.remove(id);
+            self.sleeping.remove(id);
+            self.skin_sent.remove(&(*id as u32));
         }
     }
 
@@ -1221,6 +1274,7 @@ impl Feed {
             label,
             size: size_of_entity_in(e, self.map),
             player,
+            ty: e.entity_type(),
             uuid: e.uuid().as_u128(),
             text: self.entity_text(e),
         };
@@ -1466,13 +1520,7 @@ impl Feed {
             }
             cb::id::BLOCK_BREAK_ANIMATION => {
                 if let Ok(b) = cb::BlockBreakAnimation::decode(&mut r) {
-                    let l = b.location;
-                    if (0..=9).contains(&b.destroy_stage) {
-                        self.breaking
-                            .insert(b.entity_id, (l.x, l.y, l.z, b.destroy_stage as u8));
-                    } else {
-                        self.breaking.remove(&b.entity_id);
-                    }
+                    self.crack(b.entity_id, b.location, b.destroy_stage);
                 }
             }
             cb::id::WORLD_PARTICLES => {
@@ -1798,8 +1846,18 @@ impl Feed {
         }
     }
 
+    /// `miner` broke the block at `l` up to `stage` (not 0 to 9: it stopped).
+    fn crack(&mut self, miner: i32, l: BlockPos, stage: i8) {
+        if (0..=9).contains(&stage) {
+            self.breaking
+                .insert(miner, ((l.x, l.y, l.z, stage as u8), self.ticks));
+        } else {
+            self.breaking.remove(&miner);
+        }
+    }
+
     fn cracks(&mut self, v: &dyn BotView, force: bool) {
-        let mut list: Vec<(i32, i32, i32, u8)> = self.breaking.values().copied().collect();
+        let mut list: Vec<Crack> = self.breaking.values().map(|c| c.0).collect();
         list.sort_unstable();
         if let Some((pos, progress)) = v.mining() {
             let stage = (progress * 10.0).floor() as i32 - 1;
@@ -2000,4 +2058,357 @@ fn write_chests(w: &mut Writer, list: &[(i32, i32, i32, u8)]) {
         w.i32(x).u8(y.clamp(0, 255) as u8).i32(z).u8(v);
     }
     w.end(at);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use ghast_client::Vec3;
+
+    /// A bot in an endless flat world.
+    struct Fake {
+        game: GameVersion,
+        entity_id: i32,
+        dimension: &'static str,
+        updates_lost: bool,
+        joined: bool,
+        entities: Option<Entities>,
+    }
+
+    impl Fake {
+        fn new(game: GameVersion) -> Self {
+            Fake {
+                game,
+                entity_id: 1,
+                dimension: "minecraft:overworld",
+                updates_lost: false,
+                joined: false,
+                entities: None,
+            }
+        }
+    }
+
+    impl BotView for Fake {
+        fn tick(&self) -> u64 {
+            0
+        }
+        fn version(&self) -> GameVersion {
+            self.game
+        }
+        fn pose(&self) -> Pose {
+            Pose {
+                pos: Vec3::new(8.5, 65.0, 8.5),
+                ..Pose::default()
+            }
+        }
+        fn entity_id(&self) -> i32 {
+            self.entity_id
+        }
+        fn health(&self) -> Health {
+            Health::default()
+        }
+        fn held_slot(&self) -> u8 {
+            0
+        }
+        fn hotbar(&self, _k: usize) -> Option<&Stack> {
+            None
+        }
+        fn armor(&self, _a: usize) -> Option<&Stack> {
+            None
+        }
+        fn mining(&self) -> Option<(BlockPos, f32)> {
+            None
+        }
+        fn broken(&self) -> u64 {
+            0
+        }
+        fn using_item(&self) -> bool {
+            false
+        }
+        fn dimension(&self) -> &str {
+            self.dimension
+        }
+        fn is_column_loaded(&self, _cx: i32, _cz: i32) -> bool {
+            true
+        }
+        fn raw_block(&self, _x: i32, y: i32, _z: i32) -> Option<u32> {
+            Some(if y < 64 { 1 << 4 } else { 0 })
+        }
+        fn entities(&self) -> Option<&Entities> {
+            self.entities.as_ref()
+        }
+        fn block_updates(&self) -> &[(BlockPos, u32)] {
+            &[]
+        }
+        fn raw(&self) -> &[RawInbound] {
+            &[]
+        }
+        fn updates_lost(&self) -> bool {
+            self.updates_lost
+        }
+        fn joined(&self) -> bool {
+            self.joined
+        }
+        fn respawned(&self) -> bool {
+            true
+        }
+    }
+
+    /// The bodies of the messages of type `ty` in a tick's reliable frame.
+    fn sent(f: &TickFrames, ty: u8) -> Vec<Vec<u8>> {
+        crate::protocol::messages(f.reliable.as_deref().unwrap_or_default())
+            .map(Result::unwrap)
+            .filter(|m| m.ty == ty)
+            .map(|m| m.body.to_vec())
+            .collect()
+    }
+
+    fn feed() -> Feed {
+        let cfg = FeedConfig {
+            account: "Bot".into(),
+            view_distance: 2,
+            unbudgeted: true,
+        };
+        Feed::new(cfg, Arc::clone(SkinStore::global()))
+    }
+
+    /// The versions drawn through a mapping.
+    fn mapped() -> Vec<GameVersion> {
+        [
+            GameVersion::V1_12_2,
+            GameVersion::V1_16_5,
+            GameVersion::V26_1,
+            GameVersion::V26_2,
+            GameVersion::V26_3,
+            GameVersion::V26_4,
+        ]
+        .into_iter()
+        .filter(|&v| crate::modern_map(v).is_some())
+        .collect()
+    }
+
+    /// A chunk packet for a column the page has (a big change, a plugin's resend, an unload and
+    /// a load within one tick) makes the page get that column again, on every version.
+    #[test]
+    fn a_resent_column_changes() {
+        for game in mapped() {
+            let (mut feed, bot) = (feed(), Fake::new(game));
+            feed.tick(&bot);
+            assert_eq!(feed.tick(&bot).notices, [], "{game:?}: nothing new");
+            let id = match game {
+                GameVersion::V1_12_2 => ghast_protocol::v1_12_2::play::clientbound::id::MAP_CHUNK,
+                GameVersion::V1_16_5 => ghast_protocol::v1_16_5::play::clientbound::id::MAP_CHUNK,
+                #[cfg(feature = "v26_1")]
+                GameVersion::V26_1 => ghast_protocol::v26_1::play::clientbound::id::MAP_CHUNK,
+                #[cfg(feature = "v26_2")]
+                GameVersion::V26_2 => ghast_protocol::v26_2::play::clientbound::id::MAP_CHUNK,
+                #[cfg(feature = "v26_3")]
+                GameVersion::V26_3 => ghast_protocol::v26_3::play::clientbound::id::MAP_CHUNK,
+                #[cfg(feature = "v26_4")]
+                GameVersion::V26_4 => ghast_protocol::v26_4::play::clientbound::id::MAP_CHUNK,
+                other => panic!("{other:?}"),
+            };
+            let map = crate::modern_map(game).unwrap();
+            assert!(map.raw_packets.contains(&id), "{game:?}: asked for");
+            // x 1, z -1, then whatever the version sends
+            let body = Bytes::from_static(&[0, 0, 0, 1, 0xff, 0xff, 0xff, 0xff, 1, 2, 3]);
+            feed.modern_packet(map, id, &body);
+            // cut off: ignored
+            feed.modern_packet(map, id, &body.slice(..7));
+            assert_eq!(
+                feed.tick(&bot).notices,
+                [Notice::ColumnChanged(1, -1)],
+                "{game:?}"
+            );
+        }
+    }
+
+    /// A sign edited after its column was sent.
+    #[test]
+    fn an_edited_block_entity_changes_its_column() {
+        use ghast_protocol::codec::encode_to_bytes;
+        let location = BlockPos::new(-3, 70, 20); // column (-1, 1)
+        let old = ghast_protocol::v1_12_2::play::clientbound::TileEntityData {
+            location,
+            action: 9,
+            nbt_data: None,
+        };
+        let new = ghast_protocol::v1_16_5::play::clientbound::TileEntityData {
+            location,
+            action: 9,
+            nbt_data: None,
+        };
+        for (game, id, body) in [
+            (
+                GameVersion::V1_12_2,
+                ghast_protocol::v1_12_2::play::clientbound::id::TILE_ENTITY_DATA,
+                encode_to_bytes(&old).unwrap().freeze(),
+            ),
+            (
+                GameVersion::V1_16_5,
+                ghast_protocol::v1_16_5::play::clientbound::id::TILE_ENTITY_DATA,
+                encode_to_bytes(&new).unwrap().freeze(),
+            ),
+        ] {
+            let (mut feed, bot) = (feed(), Fake::new(game));
+            feed.tick(&bot);
+            let map = crate::modern_map(game).unwrap();
+            assert!(map.raw_packets.contains(&id), "{game:?}: asked for");
+            feed.modern_packet(map, id, &body);
+            assert_eq!(
+                feed.tick(&bot).notices,
+                [Notice::ColumnChanged(-1, 1)],
+                "{game:?}"
+            );
+        }
+    }
+
+    /// Entity `id`, a 1.8 mob of `ty`, alone in the world.
+    fn mob(id: i32, ty: u8) -> Entities {
+        use ghast_protocol::v1_8::types::Vec3i16;
+        let mut t = ghast_entity::v1_8::Tracker::new(ghast_entity::Config::default());
+        let spawn = cb::SpawnEntityLiving {
+            entity_id: id,
+            r#type: ty,
+            x: 0,
+            y: 64 * 32,
+            z: 0,
+            yaw: 0,
+            pitch: 0,
+            head_pitch: 0,
+            velocity: Vec3i16 { x: 0, y: 0, z: 0 },
+            metadata: Vec::new(),
+        };
+        let body = ghast_protocol::codec::encode_to_bytes(&spawn).unwrap();
+        t.apply_body(cb::id::SPAWN_ENTITY_LIVING, &body.freeze())
+            .unwrap();
+        (*t).clone()
+    }
+
+    /// An entity removed and another one spawned with its id between two ticks.
+    #[test]
+    fn a_reused_entity_id_is_a_new_entity() {
+        let (mut feed, mut bot) = (feed(), Fake::new(GameVersion::V1_8_9));
+        bot.entities = Some(mob(7, 54));
+        assert_eq!(sent(&feed.tick(&bot), s::SPAWN).len(), 1);
+        let same = feed.tick(&bot);
+        assert!(sent(&same, s::SPAWN).is_empty() && sent(&same, s::REMOVE).is_empty());
+        feed.sleeping.insert(7);
+        bot.entities = Some(mob(7, 50));
+        let f = feed.tick(&bot);
+        let order: Vec<u8> = crate::protocol::messages(f.reliable.as_ref().unwrap())
+            .map(|m| m.unwrap().ty)
+            .filter(|t| [s::SPAWN, s::REMOVE].contains(t))
+            .collect();
+        assert_eq!(order, [s::REMOVE, s::SPAWN]);
+        let spawn = &sent(&f, s::SPAWN)[0];
+        assert!(spawn.windows(7).any(|w| w == b"Creeper"), "{spawn:?}");
+        assert!(feed.sleeping.is_empty(), "the old one's");
+    }
+
+    /// The skins of players that left are not kept (a session can last for weeks).
+    #[test]
+    fn profiles_go_with_their_players() {
+        use ghast_protocol::v1_8::play::clientbound::id;
+        let (mut feed, mut bot) = (feed(), Fake::new(GameVersion::V1_8_9));
+        let config = ghast_entity::Config::default().with_skins(true);
+        let mut t = ghast_entity::v1_8::Tracker::new(config);
+        let uuid = 0x1234_u128;
+        // add one player: name, one unsigned property, game mode, ping, no display name
+        let mut info = vec![0, 1];
+        info.extend(uuid.to_be_bytes());
+        info.extend(b"\x03Eve\x01\x08textures\x04e30=\x00\x00\x00\x00");
+        t.apply_body(id::PLAYER_INFO, &Bytes::from(info)).unwrap();
+        let mut spawn = vec![9];
+        spawn.extend(uuid.to_be_bytes());
+        // position, rotation, held item, no metadata
+        spawn.extend([0; 12]);
+        spawn.extend([0, 0, 0, 0, 0x7f]);
+        t.apply_body(id::NAMED_ENTITY_SPAWN, &Bytes::from(spawn))
+            .unwrap();
+        bot.entities = Some((*t).clone());
+        feed.tick(&bot);
+        assert_eq!(feed.profiles.len(), 1);
+        bot.entities = Some(Entities::default());
+        feed.tick(&bot);
+        assert!(feed.profiles.is_empty());
+    }
+
+    /// A miner that left sends no end: its cracks go after the client's 400 ticks.
+    #[test]
+    fn cracks_nobody_ends_go_away() {
+        let (mut feed, bot) = (feed(), Fake::new(GameVersion::V1_8_9));
+        feed.tick(&bot);
+        let (left, digs) = (BlockPos::new(1, 63, 2), BlockPos::new(3, 63, 4));
+        feed.crack(8, left, 4);
+        let count = |f: &TickFrames| sent(f, s::CRACKS).last().map(|m| m[0]);
+        assert_eq!(count(&feed.tick(&bot)), Some(1));
+        let mut gone = None;
+        for t in 1..=500 {
+            // (each packet starts its time again)
+            if t % 100 == 0 {
+                feed.crack(9, digs, 5);
+            }
+            let shown = count(&feed.tick(&bot));
+            if t > 100 && shown == Some(1) {
+                gone = Some(t);
+                break;
+            }
+        }
+        assert!(gone.is_some_and(|t| (400..=421).contains(&t)), "{gone:?}");
+        assert_eq!(feed.breaking.keys().copied().collect::<Vec<_>>(), [9]);
+    }
+
+    /// Rain belongs to a world: a server says when it rains, never that it does not.
+    #[test]
+    fn a_new_world_starts_dry() {
+        let rains = |feed: &mut Feed, bot: &Fake| {
+            let mut last = None;
+            for _ in 0..5 {
+                last = sent(&feed.tick(bot), s::WEATHER).pop().or(last);
+            }
+            last.map(|m| m[..4] != [0; 4])
+        };
+        for unwatched in [false, true] {
+            for reconnect in [false, true] {
+                let (mut feed, mut bot) = (feed(), Fake::new(GameVersion::V1_8_9));
+                feed.observe(&bot);
+                (feed.raining, feed.rain_level) = (true, 1.0);
+                assert_eq!(
+                    rains(&mut feed, &bot),
+                    Some(true),
+                    "seen before the page came"
+                );
+                if reconnect {
+                    bot.joined = true;
+                } else {
+                    bot.dimension = "-1";
+                }
+                if unwatched {
+                    feed.idle();
+                    feed.observe(&bot);
+                } else {
+                    feed.tick(&bot);
+                }
+                bot.joined = false;
+                let now = rains(&mut feed, &bot);
+                assert_ne!(now, Some(true), "{unwatched} {reconnect}");
+                assert!(!feed.raining && feed.rain_level == 0.0);
+            }
+        }
+    }
+
+    /// Dropped updates: every shown column is read again.
+    #[test]
+    fn lost_updates_change_every_column() {
+        for game in [GameVersion::V1_8_9, GameVersion::V1_12_2] {
+            let (mut feed, mut bot) = (feed(), Fake::new(game));
+            feed.tick(&bot);
+            bot.updates_lost = true;
+            let changed = feed.tick(&bot).notices;
+            assert_eq!(changed.len(), 9, "{game:?}: {changed:?}");
+            bot.updates_lost = false;
+            assert_eq!(feed.tick(&bot).notices, [], "{game:?}");
+        }
+    }
 }

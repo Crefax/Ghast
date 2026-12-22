@@ -10,11 +10,14 @@
 
 use ghast_data::v1_16_5 as d26;
 use ghast_entity::v1_16_5 as ent;
+use ghast_protocol::codec::decode_exact;
 
 /// The clientbound ids the mapping reads (1.16.5 has no `hurt_animation`: hurts are entity
 /// status 2).
 mod cb {
-    pub(super) use ghast_protocol::v1_16_5::play::clientbound::id::{ANIMATION, ENTITY_STATUS};
+    pub(super) use ghast_protocol::v1_16_5::play::clientbound::id::{
+        ANIMATION, ENTITY_STATUS, MAP_CHUNK, TILE_ENTITY_DATA,
+    };
     /// No such packet in 1.16.5 (an id no packet has).
     pub(super) const HURT_ANIMATION: i32 = i32::MIN;
 }
@@ -67,6 +70,19 @@ pub use imp::{
     stack_text,
 };
 
+/// The column of a chunk packet or of a block entity the page may draw (a sign's text …).
+fn column_of(id: i32, body: &bytes::Bytes) -> Option<(i32, i32)> {
+    use ghast_protocol::v1_16_5::play::clientbound::TileEntityData;
+    match id {
+        cb::MAP_CHUNK => crate::chunk_column(body),
+        cb::TILE_ENTITY_DATA => {
+            let at = decode_exact::<TileEntityData>(body).ok()?.location;
+            Some((at.x >> 4, at.z >> 4))
+        }
+        _ => None,
+    }
+}
+
 /// This version's mapping, for the session code.
 pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     block: imp::block,
@@ -80,7 +96,13 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     legacy_types: false,
     height: (0, 256),
     inventory: INV,
-    fx_packets: &[cb::ANIMATION, cb::ENTITY_STATUS],
+    raw_packets: &[
+        cb::ANIMATION,
+        cb::ENTITY_STATUS,
+        cb::MAP_CHUNK,
+        cb::TILE_ENTITY_DATA,
+    ],
+    column_of,
     fx: imp::fx,
     game: "1.16.5",
 };

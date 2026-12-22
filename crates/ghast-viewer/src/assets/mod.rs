@@ -48,6 +48,57 @@ fn gzip(b: &[u8]) -> Bytes {
     Bytes::from(e.finish().unwrap_or_default())
 }
 
+/// The data and pack built under `key`, from `<built>/<key>/` or by `build` (and kept there).
+fn cached(
+    built: &Path,
+    key: &str,
+    build: impl FnOnce() -> std::io::Result<(Vec<u8>, Vec<u8>)>,
+) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
+    let t0 = std::time::Instant::now();
+    let dir = built.join(key);
+    let sum = |d: &[u8], p: &[u8]| format!("{} {}", hash10(d), hash10(p));
+    if let (Ok(d), Ok(p)) = (
+        std::fs::read(dir.join("data.json")),
+        std::fs::read(dir.join("pack.bin")),
+    ) && std::fs::read_to_string(dir.join("sum")).is_ok_and(|s| s == sum(&d, &p))
+    {
+        return Ok((d, p));
+    }
+    // (a power cut can leave files that are missing, empty or cut short)
+    let _ = std::fs::remove_dir_all(&dir);
+    let (d, p) = build()?;
+    let tmp = built.join(format!("{key}.{}.tmp", std::process::id()));
+    let _ = std::fs::remove_dir_all(&tmp);
+    std::fs::create_dir_all(&tmp)?;
+    std::fs::write(tmp.join("data.json"), &d)?;
+    std::fs::write(tmp.join("pack.bin"), &p)?;
+    std::fs::write(tmp.join("sum"), sum(&d, &p))?;
+    // another bot process may have built it meanwhile: keep theirs
+    if dir.exists() || std::fs::rename(&tmp, &dir).is_err() {
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+    // older builds (not builds under way: `<key>.<pid>.tmp`, which take seconds)
+    let under_way = |e: &std::fs::DirEntry| {
+        let age = e.metadata().and_then(|m| m.modified()).map(|t| t.elapsed());
+        !matches!(age, Ok(Ok(d)) if d.as_secs() > 3600)
+    };
+    if let Ok(rd) = std::fs::read_dir(built) {
+        for e in rd.flatten() {
+            let n = e.file_name().to_string_lossy().into_owned();
+            if n != key && !(n.ends_with(".tmp") && under_way(&e)) {
+                let _ = std::fs::remove_dir_all(e.path());
+            }
+        }
+    }
+    log::info!(
+        "[viewer] built assets in {} ms (data {} KB, pack {} KB)",
+        t0.elapsed().as_millis(),
+        d.len() >> 10,
+        p.len() >> 10
+    );
+    Ok((d, p))
+}
+
 /// The extra images the page needs (from the web bundle).
 #[must_use]
 pub fn images() -> Vec<String> {
@@ -58,7 +109,6 @@ impl Assets {
     /// Builds (or reads from `cache`) the data and pack from the client jar (`jar`, or the
     /// cached download).
     pub fn load(cache: &Path, jar: Option<&Path>) -> std::io::Result<Assets> {
-        let t0 = std::time::Instant::now();
         let jar_path = jar::client_jar(cache, jar)?;
         let jar_sum = jar::sha1_file(&jar_path)?;
         let key: String = {
@@ -72,47 +122,11 @@ impl Assets {
                 .map(|x| format!("{x:02x}"))
                 .collect()
         };
-        let dir = cache.join("built").join(&key);
-        let (data, pack) = match (
-            std::fs::read(dir.join("data.json")),
-            std::fs::read(dir.join("pack.bin")),
-        ) {
-            (Ok(d), Ok(p)) => (d, p),
-            _ => {
-                let (d, p) = build(&jar_path)?;
-                let tmp = cache
-                    .join("built")
-                    .join(format!("{key}.{}.tmp", std::process::id()));
-                let _ = std::fs::remove_dir_all(&tmp);
-                std::fs::create_dir_all(&tmp)?;
-                std::fs::write(tmp.join("data.json"), &d)?;
-                std::fs::write(tmp.join("pack.bin"), &p)?;
-                // another bot process may have built it meanwhile: keep theirs
-                if dir.exists() || std::fs::rename(&tmp, &dir).is_err() {
-                    let _ = std::fs::remove_dir_all(&tmp);
-                }
-                // older builds (not builds under way: `<key>.<pid>.tmp`)
-                if let Ok(rd) = std::fs::read_dir(cache.join("built")) {
-                    for e in rd.flatten() {
-                        let n = e.file_name().to_string_lossy().into_owned();
-                        if n != key && !n.ends_with(".tmp") {
-                            let _ = std::fs::remove_dir_all(e.path());
-                        }
-                    }
-                }
-                log::info!(
-                    "[viewer] built assets in {} ms (data {} KB, pack {} KB)",
-                    t0.elapsed().as_millis(),
-                    d.len() >> 10,
-                    p.len() >> 10
-                );
-                (d, p)
-            }
-        };
+        let (data, pack) = cached(&cache.join("built"), &key, || build(&jar_path))?;
         Ok(Self::from_parts(data, pack))
     }
 
-    fn from_parts(data: Vec<u8>, pack: Vec<u8>) -> Assets {
+    pub(crate) fn from_parts(data: Vec<u8>, pack: Vec<u8>) -> Assets {
         let mut files = HashMap::new();
         let mut name =
             |stem: &str, ext: &str, body: Vec<u8>, ty: &'static str, gz: bool| -> String {
@@ -179,4 +193,58 @@ pub fn build(jar_path: &Path) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
     let json = serde_json::to_vec(&data).map_err(std::io::Error::other)?;
     let pack = models::build_pack(&data, &files);
     Ok((json, pack))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A build cut short by a crash or a power cut is made again, not served for good.
+    #[test]
+    fn a_damaged_build_is_not_used() {
+        let built = std::env::temp_dir().join(format!("ghast-assets-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&built);
+        let parts = || Ok((b"{}".to_vec(), b"pack".to_vec()));
+        let builds = std::cell::Cell::new(0);
+        let load = || {
+            cached(&built, "k", || {
+                builds.set(builds.get() + 1);
+                parts()
+            })
+            .unwrap()
+        };
+        assert_eq!((load(), load()), (parts().unwrap(), parts().unwrap()));
+        assert_eq!(builds.get(), 1, "cached");
+        for (file, body) in [("pack.bin", &b""[..]), ("data.json", b"{"), ("sum", b"")] {
+            std::fs::write(built.join("k").join(file), body).unwrap();
+            let before = builds.get();
+            assert_eq!(load(), parts().unwrap(), "{file}");
+            assert_eq!(load(), parts().unwrap());
+            assert_eq!(builds.get(), before + 1, "{file}: built again, once");
+        }
+        std::fs::remove_file(built.join("k").join("pack.bin")).unwrap();
+        let before = builds.get();
+        assert_eq!((load(), load()), (parts().unwrap(), parts().unwrap()));
+        assert_eq!(builds.get(), before + 1, "a missing file");
+        let _ = std::fs::remove_dir_all(&built);
+    }
+
+    /// What a killed process left behind goes; a build under way in another one stays.
+    #[cfg(unix)] // (the test sets a folder's time through a `File`)
+    #[test]
+    fn old_unfinished_builds_are_removed() {
+        use std::time::{Duration, SystemTime};
+        let built = std::env::temp_dir().join(format!("ghast-assets-tmp-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&built);
+        for (dir, ago) in [("k.1.tmp", 7200), ("k.2.tmp", 10)] {
+            std::fs::create_dir_all(built.join(dir)).unwrap();
+            let time = SystemTime::now() - Duration::from_secs(ago);
+            let f = std::fs::File::open(built.join(dir)).unwrap();
+            f.set_modified(time).unwrap();
+        }
+        cached(&built, "k", || Ok((Vec::new(), Vec::new()))).unwrap();
+        assert!(!built.join("k.1.tmp").exists());
+        assert!(built.join("k.2.tmp").exists());
+        let _ = std::fs::remove_dir_all(&built);
+    }
 }

@@ -9,11 +9,14 @@
 //! WS  /ws               the live stream; ?replay=<name>&t=<ms>&speed=<x>: a recording instead
 //! ```
 //!
+//! With a token every request must carry it. Without one, requests of other web sites are refused
+//! (`own_page`).
+//!
 //! The page may only send clock pings, flow-control ACKs and (on a recording) playback
 //! controls; nothing reaches the Minecraft connection.
 
 use std::collections::HashMap;
-use std::net::SocketAddr;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
@@ -22,12 +25,13 @@ use axum::Router;
 use axum::body::Body;
 use axum::extract::ws::{CloseFrame, Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{Path, Query, State};
+use axum::http::uri::Authority;
 use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use bytes::Bytes;
 use futures_util::{SinkExt as _, StreamExt as _};
-use tokio::sync::{Notify, mpsc};
+use tokio::sync::{mpsc, watch};
 
 use crate::Viewer;
 use crate::assets::Assets;
@@ -47,7 +51,7 @@ pub(crate) struct Control {
 #[derive(Default)]
 struct ControlState {
     addr: Option<SocketAddr>,
-    shutdown: Option<Arc<Notify>>,
+    shutdown: Option<Arc<watch::Sender<bool>>>,
     done: Option<tokio::task::JoinHandle<()>>,
 }
 
@@ -73,8 +77,7 @@ impl Control {
             (g.shutdown.take(), g.done.take())
         };
         if let Some(n) = n {
-            n.notify_waiters();
-            n.notify_one();
+            n.send_replace(true);
         }
         if let Some(d) = done {
             let _ = d.await;
@@ -109,8 +112,19 @@ async fn assets(v: &Viewer) -> std::io::Result<Arc<Assets>> {
 struct App {
     viewer: Viewer,
     assets: Arc<Assets>,
-    /// Shutdown signal for the WebSocket tasks.
-    quit: Arc<Notify>,
+    quit: Quit,
+}
+
+/// The shutdown signal of the server's tasks. It stays raised (unlike a `Notify`, which only
+/// wakes the tasks waiting at that moment), so a task that is busy or just starting sees it too.
+#[derive(Clone)]
+struct Quit(watch::Receiver<bool>);
+
+impl Quit {
+    async fn raised(&mut self) {
+        // an error: the sender is gone, and the server with it
+        let _ = self.0.wait_for(|q| *q).await;
+    }
 }
 
 pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
@@ -123,26 +137,18 @@ pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
     let cfg = v.config();
     let listener = tokio::net::TcpListener::bind((cfg.host, cfg.port)).await?;
     let addr = listener.local_addr()?;
-    let quit = Arc::new(Notify::new());
+    let (stop, quit) = watch::channel(false);
+    let (stop, quit) = (Arc::new(stop), Quit(quit));
     let app = App {
         viewer: v.clone(),
         assets,
-        quit: Arc::clone(&quit),
+        quit: quit.clone(),
     };
-    let router = Router::new()
-        .route("/", get(index))
-        .route("/index.html", get(index))
-        .route("/status", get(status))
-        .route("/replays", get(replays))
-        .route("/v2/{file}", get(v2))
-        .route("/skins/{file}", get(skin))
-        .route("/ws", get(ws))
-        .fallback(|| async { plain(StatusCode::NOT_FOUND, "not found") })
-        .with_state(app);
-    let q = Arc::clone(&quit);
+    let router = router(app);
+    let mut q = quit.clone();
     let server = tokio::spawn(async move {
         let r = axum::serve(listener, router)
-            .with_graceful_shutdown(async move { q.notified().await })
+            .with_graceful_shutdown(async move { q.raised().await })
             .await;
         if let Err(e) = r {
             log::warn!("[viewer] server: {e}");
@@ -151,14 +157,15 @@ pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
     // the idle stop: no page for `idle`
     let weak = Arc::downgrade(&v.inner);
     let idle = cfg.idle;
-    let q2 = Arc::clone(&quit);
+    let mut quit = quit;
+    let raise = Arc::clone(&stop);
     let done = tokio::spawn(async move {
         let mut quiet = Duration::ZERO;
         let step = Duration::from_millis(500);
         loop {
             tokio::select! {
                 () = tokio::time::sleep(step) => {}
-                () = q2.notified() => break,
+                () = quit.raised() => break,
             }
             let Some(inner) = weak.upgrade() else { break };
             let v = Viewer { inner };
@@ -173,18 +180,16 @@ pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
                 g.addr = None;
                 g.shutdown = None;
                 g.done = None;
-                drop(g);
-                q2.notify_waiters();
                 break;
             }
         }
-        q2.notify_waiters();
+        raise.send_replace(true);
         let _ = server.await;
     });
     {
         let mut g = ctl.lock();
         g.addr = Some(addr);
-        g.shutdown = Some(quit);
+        g.shutdown = Some(stop);
         g.done = Some(done);
     }
     log::info!(
@@ -194,11 +199,25 @@ pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
     Ok(addr)
 }
 
+fn router(app: App) -> Router {
+    Router::new()
+        .route("/", get(index))
+        .route("/index.html", get(index))
+        .route("/status", get(status))
+        .route("/replays", get(replays))
+        .route("/v2/{file}", get(v2))
+        .route("/skins/{file}", get(skin))
+        .route("/ws", get(ws))
+        .fallback(|| async { plain(StatusCode::NOT_FOUND, "not found") })
+        .with_state(app)
+}
+
 // ---- access ------------------------------------------------------------------------------------
 
 const COOKIE: &str = "ghast_viewer_token";
 
-/// Whether the request carries the token; the cookie to set when it came as a query parameter.
+/// Whether the request may be answered. With a token: it carries the token (`true`: as a query
+/// parameter, so the page gets the cookie). Without one: [`own_page`].
 #[allow(clippy::result_large_err)]
 fn authorized(
     app: &App,
@@ -206,7 +225,16 @@ fn authorized(
     query: &HashMap<String, String>,
 ) -> Result<bool, Response> {
     let Some(token) = app.viewer.config().token.as_deref() else {
-        return Ok(false);
+        // an unreadable header is an empty one, which `own_page` refuses
+        let text = |name| headers.get(name).map(|h| h.to_str().unwrap_or(""));
+        return if own_page(text(header::HOST), text(header::ORIGIN)) {
+            Ok(false)
+        } else {
+            Err(plain(
+                StatusCode::FORBIDDEN,
+                "refused: without a token, open the viewer by its IP address or as localhost",
+            ))
+        };
     };
     let eq = |a: &str| constant_eq(a.as_bytes(), token.as_bytes());
     if let Some(t) = query.get("token")
@@ -235,6 +263,35 @@ fn authorized(
         }
     }
     Err(plain(StatusCode::UNAUTHORIZED, "token required"))
+}
+
+/// Whether a request to a server without a token comes from the viewer's own page or from a
+/// native client, not from another web site open in the user's browser (a browser lets any page
+/// connect to `ws://127.0.0.1:<port>/ws`):
+///
+/// - `Host` must be an IP address or `localhost`. A site that points its own DNS name at this
+///   machine (DNS rebinding) has the same origin as the server, but its name in `Host`.
+/// - `Origin`, when there is one (browsers send it with every WebSocket), must be the server's.
+fn own_page(host: Option<&str>, origin: Option<&str>) -> bool {
+    let Some(host) = host else {
+        return origin.is_none(); // no browser: they always send Host
+    };
+    let Ok(at) = host.parse::<Authority>() else {
+        return false;
+    };
+    let name = at.host();
+    let ip = name
+        .strip_prefix('[')
+        .and_then(|n| n.strip_suffix(']'))
+        .unwrap_or(name);
+    if !name.eq_ignore_ascii_case("localhost") && ip.parse::<IpAddr>().is_err() {
+        return false;
+    }
+    origin.is_none_or(|o| {
+        o.strip_prefix("http://")
+            .or_else(|| o.strip_prefix("https://"))
+            .is_some_and(|o| o.eq_ignore_ascii_case(host))
+    })
 }
 
 fn constant_eq(a: &[u8], b: &[u8]) -> bool {
@@ -545,11 +602,11 @@ async fn live_socket(app: App, sock: WebSocket, mode: String) {
         "[viewer] page connected ({} watching)",
         app.viewer.status().viewers
     );
-    let quit = Arc::clone(&app.quit);
+    let mut quit = app.quit.clone();
     loop {
         let msg = tokio::select! {
             m = stream.next() => m,
-            () = quit.notified() => {
+            () = quit.raised() => {
                 let _ = tx.send(WsCmd::Close(1001, "server stopping"));
                 break;
             }
@@ -642,11 +699,11 @@ async fn replay_socket(
     let file = dir.join(format!("{name}.rec"));
     let player = ReplayStream::new(Box::new(out), meta, file, &mode, from, speed);
     let play = tokio::spawn(player.run(cmd_rx));
-    let quit = Arc::clone(&app.quit);
+    let mut quit = app.quit.clone();
     loop {
         let msg = tokio::select! {
             m = stream.next() => m,
-            () = quit.notified() => break,
+            () = quit.raised() => break,
         };
         let Some(Ok(msg)) = msg else { break };
         match msg {
@@ -691,4 +748,158 @@ async fn replay_socket(
     let _ = write.await;
     ctl.replays.fetch_sub(1, Ordering::Relaxed);
     log::info!("[viewer] replay {name} closed ({} KB sent)", bytes / 1024);
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ViewerConfig;
+    use std::io::{Read as _, Write as _};
+
+    /// A server without assets on a free loopback port, and its shutdown signal.
+    async fn serve(token: Option<&str>) -> (SocketAddr, watch::Sender<bool>) {
+        let mut cfg = ViewerConfig::new("Bot");
+        cfg.token = token.map(str::to_string);
+        let (stop, quit) = watch::channel(false);
+        let app = App {
+            viewer: Viewer::new_inline(cfg),
+            assets: Arc::new(Assets::from_parts(Vec::new(), Vec::new())),
+            quit: Quit(quit),
+        };
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, router(app)).await });
+        (addr, stop)
+    }
+
+    /// The status code of `GET path` with these header lines.
+    async fn get_code(addr: SocketAddr, path: &str, headers: &str) -> u16 {
+        let req = format!("GET {path} HTTP/1.1\r\n{headers}\r\n");
+        tokio::task::spawn_blocking(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+            s.write_all(req.as_bytes()).unwrap();
+            let mut head = [0u8; 12]; // "HTTP/1.1 200"
+            s.read_exact(&mut head).unwrap();
+            std::str::from_utf8(&head[9..]).unwrap().parse().unwrap()
+        })
+        .await
+        .unwrap()
+    }
+
+    const UPGRADE: &str = "Connection: Upgrade\r\nUpgrade: websocket\r\n\
+         Sec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+
+    #[test]
+    fn own_page_only() {
+        let ok = |h: &str, o: Option<&str>| own_page(Some(h), o);
+        // no Origin: a native client, or a browser opening the page
+        for h in [
+            "127.0.0.1:8090",
+            "localhost:8090",
+            "LocalHost",
+            "[::1]:8090",
+            "192.168.1.5:8090",
+        ] {
+            assert!(ok(h, None), "{h}");
+            assert!(ok(h, Some(&format!("http://{h}"))), "{h}");
+            assert!(ok(h, Some(&format!("https://{h}"))), "{h}");
+            assert!(!ok(h, Some("http://evil.example")), "{h}");
+            assert!(!ok(h, Some("null")), "{h}");
+            assert!(!ok(h, Some("")), "{h}");
+        }
+        assert!(own_page(None, None));
+        assert!(!own_page(None, Some("http://127.0.0.1:8090")));
+        // another program's page on the same machine
+        assert!(!ok("127.0.0.1:8090", Some("http://127.0.0.1:3000")));
+        assert!(!ok(
+            "127.0.0.1:8090",
+            Some("http://127.0.0.1:8090.evil.example")
+        ));
+        assert!(!ok("127.0.0.1:8090", Some("ftp://127.0.0.1:8090")));
+        // a DNS name pointed at this machine
+        for h in [
+            "evil.example:8090",
+            "localhost.evil.example:8090",
+            "127.0.0.1.evil.example",
+            "",
+            "a b",
+        ] {
+            assert!(!ok(h, None), "{h}");
+            assert!(!ok(h, Some(&format!("http://{h}"))), "{h}");
+        }
+    }
+
+    /// Without a token no web page of another site gets anything: not by its own name (`Origin`)
+    /// and not by a DNS name it points at this machine (`Host`).
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn other_sites_are_refused_without_a_token() {
+        let (addr, _stop) = serve(None).await;
+        let (evil, own) = ("http://evil.example", format!("http://{addr}"));
+        let port = addr.port();
+        for (path, host, origin, code) in [
+            ("/ws", addr.to_string(), None, 101),
+            ("/ws", addr.to_string(), Some(own.as_str()), 101),
+            ("/ws", addr.to_string(), Some(evil), 403),
+            ("/ws", format!("evil.example:{port}"), None, 403),
+            ("/status", addr.to_string(), None, 200),
+            ("/status", format!("localhost:{port}"), None, 200),
+            ("/status", addr.to_string(), Some(evil), 403),
+            ("/status", format!("evil.example:{port}"), None, 403),
+            ("/", format!("evil.example:{port}"), None, 403),
+            ("/replays", format!("evil.example:{port}"), None, 403),
+        ] {
+            let mut h = format!("Host: {host}\r\n");
+            if let Some(o) = origin {
+                h += &format!("Origin: {o}\r\n");
+            }
+            if path == "/ws" {
+                h += UPGRADE;
+            }
+            assert_eq!(
+                get_code(addr, path, &h).await,
+                code,
+                "{path} {host} {origin:?}"
+            );
+        }
+    }
+
+    /// With a token the token alone decides: a reverse proxy may rewrite `Host`.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_token_decides_alone() {
+        let (addr, _stop) = serve(Some("secret")).await;
+        let proxied = "Host: bots.example\r\nOrigin: https://www.example\r\n";
+        let bearer = format!("{proxied}Authorization: Bearer secret\r\n");
+        assert_eq!(get_code(addr, "/status", &bearer).await, 200);
+        assert_eq!(get_code(addr, "/ws", &(bearer + UPGRADE)).await, 101);
+        assert_eq!(
+            get_code(addr, "/status?token=secret", proxied).await,
+            200,
+            "query token"
+        );
+        assert_eq!(get_code(addr, "/status", proxied).await, 401);
+        let local = format!("Host: {addr}\r\n");
+        assert_eq!(get_code(addr, "/status", &local).await, 401);
+    }
+
+    /// A stop reaches a page whatever its task was doing at that moment.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_stop_is_never_missed() {
+        use tokio_tungstenite::tungstenite::Message as Msg;
+        let (addr, stop) = serve(None).await;
+        stop.send_replace(true);
+        let (mut page, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .unwrap();
+        let closed = async {
+            while let Some(m) = page.next().await {
+                if let Ok(Msg::Close(Some(f))) = m {
+                    return u16::from(f.code);
+                }
+            }
+            0
+        };
+        let code = tokio::time::timeout(Duration::from_secs(5), closed).await;
+        assert_eq!(code, Ok(1001));
+    }
 }

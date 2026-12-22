@@ -7,7 +7,7 @@ a dash cam that saves the last minutes when something happens. The full example 
 
 The viewer is read-only. It watches the bot's ticks and never writes to the game connection, and
 the page can only send clock pings, flow-control ACKs and playback controls. 1.8.9, 1.12.2, 1.16.5,
-26.1, 26.2 and 26.3 sessions are drawn; the versions after 1.8.9 through the 1.8.9 assets (see the
+26.1, 26.2, 26.3 and 26.4 sessions are drawn; the versions after 1.8.9 through the 1.8.9 assets (see the
 README).
 
 ## 1. Wrap the behaviour
@@ -68,6 +68,11 @@ client.run(&mut bot).await?;
     without the token keep working afterwards.
   - Programs send `Authorization: Bearer <token>`.
   - Without the token, the answer is `401`. The comparison runs in constant time.
+- **No token:** anyone who reaches the address may watch, except other web sites through your
+  browser. A request must name the server by IP address or as `localhost` (`Host`), and its
+  `Origin`, if it has one, must be the server's own; otherwise the answer is `403`. Native clients
+  send no `Origin` and need nothing. A proxy that serves the viewer under a DNS name, or another
+  page that opens `/ws` itself, needs a token; with one, `Host` and `Origin` are not looked at.
 - **Routes:**
   - `/` is the page. `?mode=fp|tp|free` picks the camera and `?replay=<name>` plays a recording.
   - `/status` returns `{running, port, viewers, inGame, account}` for a dashboard or hub.
@@ -179,8 +184,9 @@ start-up:
 ghast_viewer::prune_recordings(&replay_dir, 512 << 20, Duration::from_secs(14 * 86_400), None);
 ```
 
-It removes the oldest recordings until the folder fits both limits. Pass `Some(name)` to keep a
-recording in progress.
+It removes the oldest recordings until the folder fits both limits. Recordings in progress stay
+(also other bots' in the same folder), unless nothing was written to them for 10 minutes, e.g. while
+the bot is offline: pass `Some(name)` to keep one in any case.
 
 ## 8. Costs
 

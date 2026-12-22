@@ -149,12 +149,21 @@ pub(crate) struct ModernMap {
     /// The build height `(min_y, height)` when the world names none (fixed-height versions).
     pub(crate) height: (i32, i32),
     pub(crate) inventory: ghast_inventory::Version,
-    /// Clientbound ids copied raw while a page watches (hand swings, hurts, deaths).
-    pub(crate) fx_packets: &'static [i32],
+    /// Clientbound ids copied raw while a page watches: the ones [`fx`](Self::fx) and
+    /// [`column_of`](Self::column_of) read.
+    pub(crate) raw_packets: &'static [i32],
+    /// The column a packet (id, body) sends whole, or whose drawn block entities it changes.
+    pub(crate) column_of: fn(i32, &bytes::Bytes) -> Option<(i32, i32)>,
     /// The page event (`protocol::event`) of one of those packets (id, body): `(entity id, kind)`.
     pub(crate) fx: fn(i32, &bytes::Bytes) -> Option<(i32, u8)>,
     /// The game version name (`"26.1"`).
     pub(crate) game: &'static str,
+}
+
+/// The column of a chunk packet: every version's body begins with its x and z.
+pub(crate) fn chunk_column(body: &[u8]) -> Option<(i32, i32)> {
+    let int = |at: usize| Some(i32::from_be_bytes(body.get(at..at + 4)?.try_into().ok()?));
+    Some((int(0)?, int(4)?))
 }
 
 impl std::fmt::Debug for ModernMap {
@@ -206,7 +215,8 @@ use crate::skins::SkinStore;
 pub struct ViewerConfig {
     /// Shown on the page (the bot's name).
     pub account: String,
-    /// Listen address (default 127.0.0.1: put a proxy with access control in front for remote use).
+    /// Listen address (default 127.0.0.1). For remote use, put a proxy in front or bind another
+    /// address, and set a [`token`](ViewerConfig::token) either way.
     pub host: IpAddr,
     /// Port (0 = any free port).
     pub port: u16,
@@ -215,7 +225,10 @@ pub struct ViewerConfig {
     /// Stop the server after this long without a page (default 60 s).
     pub idle: Duration,
     /// Required on every request as `Authorization: Bearer <token>`, `?token=<token>` (the page
-    /// then keeps it in a cookie) or that cookie. `None`: no check (fine on 127.0.0.1).
+    /// then keeps it in a cookie) or that cookie. `None` (fine on 127.0.0.1): anyone who reaches
+    /// the address may watch, but not other web sites through the user's browser: a request must
+    /// name the server by IP address or as `localhost`, and its `Origin`, if any, must be the
+    /// server's own. A proxy that serves the viewer under a name therefore needs a token.
     pub token: Option<String>,
     /// Recordings folder (`/replays`, `?replay=`); `None`: no replays.
     pub replay_dir: Option<PathBuf>,

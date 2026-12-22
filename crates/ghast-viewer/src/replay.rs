@@ -29,7 +29,11 @@ struct Loaded {
 }
 
 static LOADED: Mutex<Option<HashMap<PathBuf, Loaded>>> = Mutex::new(None);
-const KEEP: Duration = Duration::from_secs(30);
+const KEEP: Duration = if cfg!(test) {
+    Duration::from_millis(200)
+} else {
+    Duration::from_secs(30)
+};
 
 /// The frames of a recording, shared between pages (read again when the file changed: a
 /// recording under way).
@@ -41,7 +45,7 @@ fn open_recording(file: &Path) -> std::io::Result<Frames> {
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner);
         let map = g.get_or_insert_with(HashMap::new);
-        map.retain(|_, l| Arc::strong_count(&l.frames) > 1 || l.last.elapsed() < KEEP);
+        forget_unused(map);
         if let Some(l) = map.get_mut(file)
             && l.key == key
         {
@@ -64,6 +68,33 @@ fn open_recording(file: &Path) -> std::io::Result<Frames> {
     Ok(frames)
 }
 
+/// Drops the recordings no page plays and none left within [`KEEP`].
+fn forget_unused(map: &mut HashMap<PathBuf, Loaded>) {
+    map.retain(|_, l| Arc::strong_count(&l.frames) > 1 || l.last.elapsed() < KEEP);
+}
+
+/// A page stopped playing `file` (and holds its frames no more): they go [`KEEP`] later unless
+/// a page plays them by then.
+fn left(file: &Path) {
+    let lock = || {
+        LOADED
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    };
+    if let Some(l) = lock().as_mut().and_then(|m| m.get_mut(file)) {
+        l.last = Instant::now();
+    }
+    // (without a runtime the next replay opened drops them)
+    if let Ok(rt) = tokio::runtime::Handle::try_current() {
+        rt.spawn(async move {
+            tokio::time::sleep(KEEP).await;
+            if let Some(m) = lock().as_mut() {
+                forget_unused(m);
+            }
+        });
+    }
+}
+
 /// The recording's game fields: from its first `HELLO`, or, for a recording started before the
 /// bot joined (its `HELLO` names no game), from the first `STATE` that names one.
 fn recorded_game(frames: &[(u32, Bytes)]) -> Option<serde_json::Value> {
@@ -77,6 +108,17 @@ fn recorded_game(frames: &[(u32, Bytes)]) -> Option<serde_json::Value> {
         })
     };
     first(s::HELLO, 16).or_else(|| first(s::STATE, usize::MAX))
+}
+
+/// When the recording started by the bot's clock in its frames (its meta file may be lost).
+fn recorded_start(frames: &[(u32, Bytes)]) -> Option<f64> {
+    frames.iter().find_map(|(ms, f)| {
+        crate::protocol::messages(f)
+            .filter_map(Result::ok)
+            .find(|m| m.ty == s::POSE || m.ty == s::TIME)
+            .and_then(|m| Some(f64::from_le_bytes(m.body.get(..8)?.try_into().ok()?)))
+            .map(|t| t - f64::from(*ms))
+    })
 }
 
 /// Message types a seek drops (one-off effects that would all play at once).
@@ -354,6 +396,13 @@ pub struct ReplayStream {
     closed: bool,
 }
 
+impl Drop for ReplayStream {
+    fn drop(&mut self) {
+        self.frames = Frames::default();
+        left(&self.file);
+    }
+}
+
 impl ReplayStream {
     /// A replay of `file` (described by `meta`) to `out`, starting at `from` ms at `speed`.
     #[must_use]
@@ -428,6 +477,12 @@ impl ReplayStream {
         };
         self.duration = frames.last().map_or(0.0, |f| f64::from(f.0));
         self.frames = frames;
+        // no meta file: the start known so far is the name's, to the minute
+        if self.meta.frames == 0
+            && let Some(t) = recorded_start(&self.frames)
+        {
+            self.meta.start = t;
+        }
         let mut w = Writer::with_capacity(256);
         let mut hello = serde_json::json!({
             "protocol": PROTOCOL, "version": "1.8.8", "account": self.meta.account, "mode": self.mode,
@@ -611,6 +666,62 @@ mod tests {
         f(&mut w);
         w.end(at);
         w.into_vec()
+    }
+
+    /// A page that takes everything.
+    struct Page;
+
+    impl Out for Page {
+        fn send(&mut self, _: Bytes) -> bool {
+            true
+        }
+        fn buffered(&self) -> usize {
+            0
+        }
+        fn is_open(&self) -> bool {
+            true
+        }
+        fn terminate(&mut self) {}
+    }
+
+    #[tokio::test]
+    async fn a_closed_replay_leaves_memory() {
+        let dir = std::env::temp_dir().join(format!("ghast-replay-cache-{}", std::process::id()));
+        let viewer = crate::Viewer::new_inline(crate::ViewerConfig::new("Bot"));
+        let meta = crate::record::FeedRecorder::start(&viewer, &dir).stop();
+        let file = dir.join(format!("{}.rec", meta.name));
+        let kept = || {
+            let g = LOADED.lock().unwrap();
+            g.as_ref().is_some_and(|m| m.contains_key(&file))
+        };
+        let (tx, rx) = mpsc::unbounded_channel();
+        let page = ReplayStream::new(Box::new(Page), meta, file.clone(), "fp", 0.0, 1.0);
+        let run = tokio::spawn(page.run(rx));
+        // watched for longer than the frames are kept after it
+        tokio::time::sleep(KEEP * 3).await;
+        assert!(kept());
+        tx.send(ReplayCmd::Close).unwrap();
+        run.await.unwrap();
+        assert!(kept(), "for the next page");
+        tokio::time::sleep(KEEP * 3).await;
+        assert!(!kept(), "no page came");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_start_is_in_the_frames() {
+        let pose = |t: f64| {
+            msg(s::POSE, |w| {
+                w.f64(t);
+            })
+        };
+        let hello = msg(s::HELLO, |w| {
+            w.u8(0);
+        });
+        let frames = [(0, hello), (40, pose(5040.0)), (90, pose(5090.0))];
+        let frames = frames.map(|(ms, f)| (ms, Bytes::from(f)));
+        assert_eq!(recorded_start(&frames), Some(5000.0));
+        assert_eq!(recorded_start(&frames[..1]), None);
     }
 
     #[test]

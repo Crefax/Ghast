@@ -45,7 +45,13 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     legacy_types: false,
     height: (-64, 384),
     inventory: INV,
-    fx_packets: &[cb::ANIMATION, cb::HURT_ANIMATION, cb::ENTITY_STATUS],
+    raw_packets: &[
+        cb::ANIMATION,
+        cb::HURT_ANIMATION,
+        cb::ENTITY_STATUS,
+        cb::MAP_CHUNK,
+    ],
+    column_of: |id, body| crate::chunk_column(body).filter(|_| id == cb::MAP_CHUNK),
     fx: imp::fx,
     game: "26.2",
 };

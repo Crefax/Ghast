@@ -151,9 +151,9 @@ impl Viewer {
                 RAW_ALWAYS_1_8
             }
         } else {
-            // modern sessions: only the entity events, only while a page watches
+            // modern sessions: entity events and whole columns, only while a page watches
             match crate::modern_map(version) {
-                Some(m) if active => m.fx_packets,
+                Some(m) if active => m.raw_packets,
                 _ => &[],
             }
         }
@@ -231,6 +231,10 @@ impl BotView for View<'_, '_> {
     }
     fn raw(&self) -> &[RawInbound] {
         &self.0.events().raw
+    }
+    fn updates_lost(&self) -> bool {
+        let e = self.0.events();
+        e.block_updates_dropped > 0 || e.raw_dropped > 0
     }
     fn joined(&self) -> bool {
         self.0.events().joined
