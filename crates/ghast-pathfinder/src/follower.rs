@@ -135,6 +135,12 @@ pub(crate) trait Io {
         let _ = block;
         None
     }
+    /// Whether the client may dig `block` with the held item (`any`: with any hotbar slot):
+    /// adventure mode and the world border forbid digs.
+    fn may_dig(&self, block: [i32; 3], any: bool) -> bool {
+        let _ = (block, any);
+        true
+    }
     /// Per hotbar slot, the blocks it holds that the follower may build with (the held slot
     /// if it holds a plain full cube, the others only with a `throwaway` name); `None`: not
     /// known (the caller keeps blocks in hand, no limit).
@@ -486,7 +492,9 @@ impl Io for TickContext<'_> {
         let pos = BlockPos::new(block[0], block[1], block[2]);
         let inv = self.inventory();
         let speed = |k: u8| {
-            self.dig_speed(pos, inv.hotbar(usize::from(k)))
+            let stack = inv.hotbar(usize::from(k));
+            self.dig_speed(pos, stack)
+                .filter(|_| self.can_dig(pos, stack))
                 .unwrap_or(0.0)
         };
         let held = TickContext::held_slot(self);
@@ -498,6 +506,16 @@ impl Io for TickContext<'_> {
             }
         }
         Some(best.0)
+    }
+
+    fn may_dig(&self, block: [i32; 3], any: bool) -> bool {
+        let pos = BlockPos::new(block[0], block[1], block[2]);
+        let inv = self.inventory();
+        if any {
+            (0..9).any(|k| self.can_dig(pos, inv.hotbar(k)))
+        } else {
+            self.can_dig(pos, inv.held())
+        }
     }
 
     fn build_slots(&self, version: Version, throwaway: &[String]) -> Option<[u32; 9]> {
@@ -2035,7 +2053,8 @@ impl Follower {
         self.hit_seen = delay;
     }
 
-    /// The server refused the dig or place at `block` [`MAX_WORK_TRIES`] times: the move
+    /// The server refused the dig or place at `block` [`MAX_WORK_TRIES`] times, or the client
+    /// may not dig it: the move
     /// that needs it is avoided and the path planned again.
     fn refused_work<I: Io + ?Sized>(
         &mut self,
@@ -2044,9 +2063,7 @@ impl Follower {
         block: [i32; 3],
     ) -> FollowStatus {
         let m = self.ctrl.as_ref().and_then(Controller::current_move);
-        log::debug!(
-            "pathfinder: the server keeps refusing the {what} at {block:?}, avoiding {m:?}"
-        );
+        log::debug!("pathfinder: the {what} at {block:?} is refused, avoiding {m:?}");
         if let Some(m) = m {
             self.banned.insert(m);
             self.refused_moves.insert(m);
@@ -3439,7 +3456,11 @@ impl Follower {
             // Nothing is being dug while the hit delay runs: a held button may stay held
             // (it counts the delay down like a player's, whatever block the crosshair is on).
             let waiting = held && ctx.hit_delay() > 0;
-            let switch = if fresh && self.cfg.tools && self.pf.config().dig.is_some() {
+            let tools = self.cfg.tools && self.pf.config().dig.is_some();
+            if fresh && !ctx.may_dig(d, tools) {
+                return self.refused_work(ctx, "dig", d);
+            }
+            let switch = if fresh && tools {
                 ctx.dig_slot(d).filter(|&k| k != ctx.held_slot())
             } else {
                 None
@@ -3603,6 +3624,8 @@ pub(crate) mod tests {
         /// A protected region: digs of these blocks are always refused (as [`SimIo::refuse`]),
         /// places into these cells are sent but nothing appears.
         pub(crate) protected: Vec<[i32; 3]>,
+        /// Blocks the client may not dig (adventure mode): a dig on them makes no progress.
+        pub(crate) forbidden: Vec<[i32; 3]>,
         /// After the dig numbered `.0`, the server teleports the player to `.2` `.1` ticks
         /// later.
         pub(crate) teleport: Option<(u32, u32, [f64; 3])>,
@@ -3765,6 +3788,7 @@ pub(crate) mod tests {
                 ack_delay: 0,
                 refuse: Vec::new(),
                 protected: Vec::new(),
+                forbidden: Vec::new(),
                 teleport: None,
                 digs: 0,
                 predicted: Vec::new(),
@@ -3804,6 +3828,9 @@ pub(crate) mod tests {
 
         /// Held ticks of progress `b` needs with the held item.
         fn dig_need(&self, b: [i32; 3]) -> u32 {
+            if self.forbidden.contains(&b) {
+                return u32::MAX;
+            }
             match &self.kit {
                 Some(k) => {
                     let raw = self.world.raw_block(b[0], b[1], b[2]).unwrap_or(0);
@@ -4216,6 +4243,10 @@ pub(crate) mod tests {
             let k = self.kit.as_ref()?;
             let raw = self.world.raw_block(block[0], block[1], block[2])?;
             k.best(raw).map(|b| b.0)
+        }
+
+        fn may_dig(&self, block: [i32; 3], _any: bool) -> bool {
+            !self.forbidden.contains(&block)
         }
 
         fn build_slots(&self, _version: Version, throwaway: &[String]) -> Option<[u32; 9]> {
@@ -5157,6 +5188,28 @@ pub(crate) mod tests {
         assert!(!pending);
         assert_eq!(Pathfinder::start_block(io.feet()), [0, 64, 0]);
         assert_eq!(io.digs, 7, "26.2: the refused block was not dug again");
+    }
+
+    /// A block the client may not dig (adventure mode): the follower goes around it at once
+    /// instead of holding the button until the move's time limit.
+    #[test]
+    fn a_forbidden_dig_replans_at_once() {
+        let new = || Follower::new(Pathfinder::new(dig_down_cfg()), FollowConfig::default());
+        let w = dig_down_18();
+        let goal = Goal::Block([0, 64, 0]);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 70.0, 0.5]);
+        let (s, plain, _) = run_acked(&mut io, &mut new(), goal.clone(), 2000);
+        assert_eq!(s, FollowStatus::Arrived);
+        let mut io = SimIo::<P18, _>::new(&w, [0.5, 70.0, 0.5]);
+        io.forbidden = vec![[0, 66, 0]];
+        let mut f = new();
+        let (s, ticks, _) = run_acked(&mut io, &mut f, goal, 2000);
+        assert_eq!(s, FollowStatus::Arrived, "{:?}", io.feet());
+        // (one for each move that needs the block)
+        assert!((1..=4).contains(&f.stats().refused), "{:?}", f.stats());
+        assert_eq!(io.world.raw_block(0, 66, 0), Some(3 << 4));
+        // The way around takes 7 more digs of about 32 ticks; one time limit alone is 400 ticks.
+        assert!(ticks < plain + 350, "{ticks} vs {plain} ticks");
     }
 
     /// A teleport arrives while the last dig waits for its answer: the follower plans again
