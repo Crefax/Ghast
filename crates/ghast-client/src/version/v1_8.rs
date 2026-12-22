@@ -281,6 +281,7 @@ impl ClientVersion for V1_8 {
                     entity_id: p.entity_id,
                     id: p.effect_id,
                     amplifier: p.amplifier,
+                    full_amplifier: p.amplifier.into(),
                     duration: p.duration,
                     flags: u8::from(p.hide_particles),
                 })
@@ -593,6 +594,8 @@ impl ClientVersion for V1_8 {
                 Some(sb::ServerboundPlayPacket::ClientCommand(p)) => enc.write_packet(&p),
                 // the trading screen's `MC|TrSel`
                 Some(sb::ServerboundPlayPacket::CustomPayload(p)) => enc.write_packet(&p),
+                // the enchanting table's button
+                Some(sb::ServerboundPlayPacket::EnchantItem(p)) => enc.write_packet(&p),
                 // the creative screen's `creative_inventory_action`s, in order
                 None => match o {
                     ghast_inventory::Outgoing::Creative(list) => {

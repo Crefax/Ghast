@@ -479,7 +479,7 @@ impl Sim for Sim18 {
         self.player.apply_speed_attribute(base, modifiers);
     }
 
-    fn status_effects(&mut self, effects: &std::collections::BTreeMap<i8, i8>) {
+    fn status_effects(&mut self, effects: &std::collections::BTreeMap<i8, i16>) {
         if let Some(r) = &mut self.rec {
             r.effects(effects);
         }

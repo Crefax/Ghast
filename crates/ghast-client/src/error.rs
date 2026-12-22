@@ -82,7 +82,7 @@ pub enum ClientError {
     #[cfg(feature = "microsoft")]
     #[error("session server: {0}")]
     Session(#[from] ghast_auth::microsoft::MicrosoftError),
-    /// No data from the server for too long.
+    /// No data from the server for too long, or it stopped reading ours.
     #[error("timed out: {0}")]
     Timeout(&'static str),
     /// The version's cargo feature is off in this build of the library.

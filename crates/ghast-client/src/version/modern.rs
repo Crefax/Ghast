@@ -1191,8 +1191,9 @@ impl ClientVersion for Marker {
                 // Registry ids are 0-based; the core uses the classic 1-based effect numbers.
                 Inbound::EffectApplied(crate::common::StatusEffect {
                     entity_id: p.entity_id,
-                    id: i8::try_from(p.effect_id + 1).unwrap_or(i8::MAX),
+                    id: i8::try_from(p.effect_id.saturating_add(1)).unwrap_or(i8::MAX),
                     amplifier: p.amplifier.clamp(0, 127) as i8,
+                    full_amplifier: p.amplifier.clamp(0, 255) as i16,
                     duration: p.duration,
                     flags: p.flags,
                 })
@@ -1201,7 +1202,7 @@ impl ClientVersion for Marker {
                 let p: cb::RemoveEntityEffect = raw.decode_as()?;
                 Inbound::EffectRemoved {
                     entity_id: p.entity_id,
-                    id: i8::try_from(p.effect_id + 1).unwrap_or(i8::MAX),
+                    id: i8::try_from(p.effect_id.saturating_add(1)).unwrap_or(i8::MAX),
                 }
             }
             cb::id::ENTITY_STATUS => {

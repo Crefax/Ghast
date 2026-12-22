@@ -826,6 +826,24 @@ pub(super) fn use_food_level(c: &Core) -> i32 {
     use_food_level_of(&c.abilities, c.opts.caps.invulnerable_eating, c.health.food)
 }
 
+/// [`DigFactors::haste`] of an amplifier: its level (at most 255). Before 26.x a server's 255
+/// arrives as −1, which speeds nothing up.
+#[inline]
+pub(super) fn haste_level(amplifier: i16) -> u8 {
+    u8::try_from((amplifier + 1).clamp(0, 255)).unwrap_or(0)
+}
+
+/// [`DigFactors::fatigue`] of an amplifier: its level (at most 255). Before 26.x a server's 255
+/// arrives as −1, which vanilla's `switch` takes as the strongest fatigue (its default case).
+#[inline]
+pub(super) fn fatigue_level(amplifier: i16) -> u8 {
+    if amplifier < 0 {
+        u8::MAX
+    } else {
+        haste_level(amplifier)
+    }
+}
+
 /// The player's mining speed modifiers now, with `in_water` from the caller (the eyes' block),
 /// for the behaviour's actions. The buttons' tick builds its own copy: sharing this one there
 /// cost instructions per tick.
@@ -834,8 +852,8 @@ pub(super) fn dig_factors(c: &Core, in_water: bool) -> DigFactors {
         on_ground: c.pose.on_ground,
         in_water,
         aqua_affinity: c.aqua_affinity,
-        haste: c.effects.get(&3).map_or(0, |a| (*a as u8).wrapping_add(1)),
-        fatigue: c.effects.get(&4).map_or(0, |a| (*a as u8).wrapping_add(1)),
+        haste: c.effects.get(&3).map_or(0, |a| haste_level(*a)),
+        fatigue: c.effects.get(&4).map_or(0, |a| fatigue_level(*a)),
     }
 }
 

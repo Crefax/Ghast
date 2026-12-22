@@ -356,7 +356,8 @@ impl Client {
 
     /// The session fails after this long without data from the server (default 30 s, like
     /// vanilla's read timeout). Holds in the play state and, on 1.20.2+, between the packets
-    /// of the configuration state (the first one and a reconfiguration).
+    /// of the configuration state (the first one and a reconfiguration). A write the server
+    /// does not take for this long (it stopped reading) fails the session too.
     #[must_use]
     pub fn read_timeout(mut self, d: Duration) -> Self {
         self.read_timeout = d;
@@ -592,13 +593,28 @@ async fn read_more<R: AsyncRead + Unpin>(
     Ok(n)
 }
 
-/// Writes everything the encoder has queued.
-async fn flush<W: AsyncWrite + Unpin>(wr: &mut W, enc: &mut FrameEncoder) -> std::io::Result<()> {
+/// Writes everything the encoder has queued. A peer that takes none of it for `limit` (it
+/// stopped reading while its own packets may go on, so the read timeout does not see it) fails
+/// the session.
+async fn flush<W: AsyncWrite + Unpin>(
+    wr: &mut W,
+    enc: &mut FrameEncoder,
+    limit: Duration,
+) -> Result<(), ClientError> {
     let out = enc.out_mut();
-    if !out.is_empty() {
-        wr.write_all_buf(out).await?;
+    if out.is_empty() {
+        return Ok(());
     }
-    Ok(())
+    let mut write = std::pin::pin!(wr.write_all_buf(out));
+    // Nearly every write fits the socket's buffer: done at the first poll, without a timer.
+    let first = std::future::poll_fn(|cx| std::task::Poll::Ready(write.as_mut().poll(cx))).await;
+    if let std::task::Poll::Ready(r) = first {
+        return Ok(r?);
+    }
+    match tokio::time::timeout(limit, write).await {
+        Ok(r) => Ok(r?),
+        Err(_) => Err(ClientError::Timeout("the server stopped reading")),
+    }
 }
 
 /// A connection that follows a server transfer: the target and what the transfer carries.
@@ -626,6 +642,9 @@ impl Carried {
 
 /// Most transfers followed in a row.
 const MAX_TRANSFERS: usize = 8;
+
+/// How long the end of a session waits for the server: to take the last packets, then to close.
+const CLOSE_WAIT: Duration = Duration::from_secs(1);
 
 /// One session, then the sessions of the transfers it follows.
 async fn sessions<V, B, S>(
@@ -921,7 +940,7 @@ where
         V::write_handshake_for(enc, client.version, host, port)?;
     }
     V::write_login_start(enc, client.account.name(), client.account.uuid())?;
-    flush(wr, enc).await?;
+    flush(wr, enc, client.read_timeout).await?;
     // 26.4: the keys and the compression threshold waiting for the server's switch.
     let mut pending = PendingSwitch::default();
     loop {
@@ -952,7 +971,7 @@ where
                     let how = if answer.is_some() { "" } else { "not " };
                     log::debug!("login plugin request {message_id} on {channel}: {how}understood");
                     V::write_plugin_answer(enc, message_id, answer)?;
-                    flush(wr, enc).await?;
+                    flush(wr, enc, client.read_timeout).await?;
                 }
                 Some(LoginInbound::EncryptionRequest {
                     server_id,
@@ -962,7 +981,7 @@ where
                     let secret =
                         encryption::<V>(client, enc, &server_id, &public_key, &verify_token)
                             .await?;
-                    flush(wr, enc).await?;
+                    flush(wr, enc, client.read_timeout).await?;
                     enc.enable_encryption(&secret);
                     dec.enable_encryption(&secret);
                     *encrypted = true;
@@ -983,14 +1002,14 @@ where
                         &resp.encrypted_shared_secret,
                         &resp.encrypted_verify_token,
                     )?;
-                    flush(wr, enc).await?;
+                    flush(wr, enc, client.read_timeout).await?;
                     enc.enable_encryption(resp.shared_secret.as_bytes());
                     dec.enable_encryption(resp.shared_secret.as_bytes());
                     *encrypted = true;
                 }
                 Some(LoginInbound::CookieRequest(key)) => {
                     V::write_login_cookie_response_from(enc, &key, wire)?;
-                    flush(wr, enc).await?;
+                    flush(wr, enc, client.read_timeout).await?;
                 }
                 Some(LoginInbound::KeyExchange {
                     salt,
@@ -1006,14 +1025,14 @@ where
                     };
                     let keys = key_exchange(client, &server).await?;
                     V::write_key_response(enc, keys.client_key(), keys.signature())?;
-                    flush(wr, enc).await?;
+                    flush(wr, enc, client.read_timeout).await?;
                     pending.keys = Some(keys);
                 }
                 Some(LoginInbound::SetupCompression(threshold)) => pending.threshold = threshold,
                 Some(LoginInbound::ApplyOptions(switch)) => {
                     pending.apply(dec, enc, switch, V::write_options_applied)?;
                     *encrypted |= switch.encryption;
-                    flush(wr, enc).await?;
+                    flush(wr, enc, client.read_timeout).await?;
                 }
                 Some(LoginInbound::Finished {
                     uuid,
@@ -1034,7 +1053,7 @@ where
                     let settings = ConfigOutbound::Settings(client.settings.clone());
                     V::write_configuration(enc, &settings, wire)?;
                     announce_channels::<V>(client, enc, wire)?;
-                    flush(wr, enc).await?;
+                    flush(wr, enc, client.read_timeout).await?;
                     return Ok(LoginEnd::Configure);
                 }
                 Some(LoginInbound::Success { uuid, username }) => {
@@ -1050,7 +1069,7 @@ where
                         let settings = ConfigOutbound::Settings(client.settings.clone());
                         V::write_configuration(enc, &settings, wire)?;
                         announce_channels::<V>(client, enc, wire)?;
-                        flush(wr, enc).await?;
+                        flush(wr, enc, client.read_timeout).await?;
                         return Ok(LoginEnd::Configure);
                     }
                     return Ok(LoginEnd::Play);
@@ -1123,7 +1142,7 @@ where
                     for a in reply {
                         V::write_configuration(enc, &ConfigOutbound::PluginMessage(a), wire)?;
                     }
-                    flush(wr, enc).await?;
+                    flush(wr, enc, client.read_timeout).await?;
                 }
                 continue;
             }
@@ -1138,7 +1157,7 @@ where
                 ConfigInbound::Ping(id) => vec![ConfigOutbound::Pong(id)],
                 ConfigInbound::Finish => {
                     V::write_configuration(enc, &ConfigOutbound::Finish, wire)?;
-                    flush(wr, enc).await?;
+                    flush(wr, enc, client.read_timeout).await?;
                     log::debug!("configuration done ({} registries)", registries.len());
                     return Ok(ConfigEnd::Play);
                 }
@@ -1199,7 +1218,7 @@ where
             for o in &reply {
                 V::write_configuration(enc, o, wire)?;
             }
-            flush(wr, enc).await?;
+            flush(wr, enc, client.read_timeout).await?;
         }
         // Vanilla's read timeout holds between packets in every state (a proxy or a queue may
         // keep the client here for minutes with keep-alives). Delayed pack answers and real
@@ -1241,7 +1260,7 @@ where
                 for o in &crate::packs::config_answers(p) {
                     V::write_configuration(enc, o, wire)?;
                 }
-                flush(wr, enc).await?;
+                flush(wr, enc, client.read_timeout).await?;
             }
         }
     }
@@ -1911,7 +1930,7 @@ where
     async fn reconfigure_if_asked<B: Behavior, S: Future<Output = ()>>(
         &mut self,
         behavior: &mut B,
-        shutdown: Pin<&mut S>,
+        mut shutdown: Pin<&mut S>,
     ) -> Result<Option<SessionEnd>, ClientError> {
         if !self.reconfigure {
             return Ok(None);
@@ -1921,7 +1940,9 @@ where
         self.encode_outbound()?;
         V::write_configuration_start_replies(&mut self.enc, &mut self.wire)?;
         V::write_configuration_acknowledged(&mut self.enc)?;
-        flush(&mut self.wr, &mut self.enc).await?;
+        if let Some(end) = self.flush_or_stop(shutdown.as_mut()).await? {
+            return Ok(Some(end));
+        }
         let play_filter = *self.dec.filter();
         self.dec.set_filter(PacketFilter::all());
         self.dec.set_detach_frames(true);
@@ -1969,8 +1990,28 @@ where
         Ok(None)
     }
 
+    /// Writes what is queued ([`flush`], at most the read timeout); a `shutdown` that completes
+    /// while the write waits ends the session.
+    async fn flush_or_stop<S: Future<Output = ()>>(
+        &mut self,
+        shutdown: Pin<&mut S>,
+    ) -> Result<Option<SessionEnd>, ClientError> {
+        // The write is polled first: when it does not wait, the shutdown is left for the loop.
+        tokio::select! {
+            biased;
+            r = flush(&mut self.wr, &mut self.enc, self.read_timeout) => {
+                r?;
+                return Ok(None);
+            }
+            () = shutdown => {}
+        }
+        self.close().await;
+        Ok(Some(SessionEnd::Shutdown))
+    }
+
     /// Ends the connection the way a client that keeps reading does: half-close (FIN), then
-    /// read and drop whatever the server still sends until it closes too (at most 1 s). Closing
+    /// read and drop whatever the server still sends until it closes too (at most
+    /// [`CLOSE_WAIT`]). Closing
     /// with unread bytes in the receive buffer makes the kernel answer with a reset, which the
     /// server logs as "Connection reset by peer" instead of a normal disconnect.
     async fn close(&mut self) {
@@ -1985,7 +2026,7 @@ where
                 }
             }
         };
-        let _ = tokio::time::timeout(Duration::from_secs(1), drain).await;
+        let _ = tokio::time::timeout(CLOSE_WAIT, drain).await;
     }
 
     /// Reads if data is available right now; `None` if the read would wait.
@@ -2020,7 +2061,9 @@ where
             return Ok(end);
         }
         self.encode_outbound()?;
-        flush(&mut self.wr, &mut self.enc).await?;
+        if let Some(end) = self.flush_or_stop(shutdown.as_mut()).await? {
+            return Ok(end);
+        }
 
         let mut ticker = tokio::time::interval_at(Instant::now() + TICK, TICK);
         // After a stall the missed ticks are skipped, never caught up: a burst of movement
@@ -2050,11 +2093,17 @@ where
                     }
                     self.engine.flush_packs();
                     self.encode_outbound()?;
-                    flush(&mut self.wr, &mut self.enc).await?;
+                    if let Some(end) = self.flush_or_stop(shutdown.as_mut()).await? {
+                        return Ok(end);
+                    }
                 }
                 Wake::Shutdown => {
                     self.encode_outbound()?;
-                    flush(&mut self.wr, &mut self.enc).await?;
+                    // What a server that stopped reading does not take within this time is lost.
+                    match flush(&mut self.wr, &mut self.enc, CLOSE_WAIT).await {
+                        Ok(()) | Err(ClientError::Timeout(_)) => {}
+                        Err(e) => return Err(e),
+                    }
                     self.close().await;
                     return Ok(SessionEnd::Shutdown);
                 }
@@ -2076,7 +2125,9 @@ where
                     // Replies (keep-alive, teleport, confirms) go out right away, like
                     // vanilla's per-frame packet handling.
                     self.encode_outbound()?;
-                    flush(&mut self.wr, &mut self.enc).await?;
+                    if let Some(end) = self.flush_or_stop(shutdown.as_mut()).await? {
+                        return Ok(end);
+                    }
                 }
                 Wake::Tick => {
                     // Apply what arrived since the last read first (inbound before the tick),
@@ -2120,7 +2171,9 @@ where
                     // or the answer to this tick's packets is dropped by the old one.
                     self.refilter_if_dirty();
                     self.encode_outbound()?;
-                    flush(&mut self.wr, &mut self.enc).await?;
+                    if let Some(end) = self.flush_or_stop(shutdown.as_mut()).await? {
+                        return Ok(end);
+                    }
                     if let Some(reason) = self.engine.quit_requested() {
                         let reason = reason.to_owned();
                         self.close().await;

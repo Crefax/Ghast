@@ -1150,6 +1150,63 @@ async fn shutdown_is_clean<V: Fake>(v: GameVersion) {
 }
 both!(shutdown_is_clean, shutdown_is_clean);
 
+/// Sends far more than the socket buffers hold.
+struct Flood;
+impl Behavior for Flood {
+    fn name(&self) -> &str {
+        "flood"
+    }
+    fn tick(&mut self, ctx: &mut TickContext<'_>) {
+        for _ in 0..8 {
+            ctx.send_raw(0x17, vec![0u8; 1 << 20]);
+        }
+    }
+}
+
+/// A server that joins the client and then sends keep-alives but reads nothing.
+async fn never_reads<V: Fake>(l: &TcpListener) {
+    let mut c = accept(l).await;
+    c.login::<V>("Tester", -1).await;
+    spawn::<V>(&mut c).await;
+    loop {
+        c.send(&V::keep_alive(1)).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+    }
+}
+
+/// A server that keeps sending but stops reading: the session fails after the read timeout
+/// instead of waiting on its write for ever.
+async fn server_stops_reading<V: Fake>(v: GameVersion) {
+    let (l, addr) = listen().await;
+    let cl = client(addr, v, "Tester").read_timeout(Duration::from_millis(600));
+    let mut b = Flood;
+    let end = tokio::select! {
+        end = tokio::time::timeout(Duration::from_secs(10), cl.run(&mut b)) => end,
+        () = never_reads::<V>(&l) => unreachable!(),
+    };
+    let end = end.expect("the session hangs on its write");
+    assert!(matches!(end, Err(ClientError::Timeout(_))), "{end:?}");
+}
+both!(server_stops_reading, server_stops_reading);
+
+/// The shutdown ends a session that waits on such a write.
+async fn shutdown_during_a_blocked_write<V: Fake>(v: GameVersion) {
+    let (l, addr) = listen().await;
+    let cl = client(addr, v, "Tester").read_timeout(Duration::from_secs(30));
+    let mut b = Flood;
+    let shutdown = tokio::time::sleep(Duration::from_secs(1));
+    let end = tokio::select! {
+        end = tokio::time::timeout(Duration::from_secs(10), cl.run_until(&mut b, shutdown)) => end,
+        () = never_reads::<V>(&l) => unreachable!(),
+    };
+    let end = end.expect("the shutdown waits for the write");
+    assert!(matches!(end, Ok(SessionEnd::Shutdown)), "{end:?}");
+}
+both!(
+    shutdown_during_a_blocked_write,
+    shutdown_during_a_blocked_write
+);
+
 async fn chat_reaches_the_behaviour<V: Fake>(v: GameVersion) {
     struct Listen(Vec<String>);
     impl Behavior for Listen {

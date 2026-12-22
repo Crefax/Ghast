@@ -266,7 +266,7 @@ impl TickContext<'_> {
             .sign
             .take()
             .ok_or(crate::sign::SignError::NotOpen)?;
-        self.core.rare = self.core.sleeping.is_some();
+        self.core.update_rare();
         self.core.out.push(Outbound::UpdateSign {
             pos: s.editor.pos,
             front: s.editor.front,

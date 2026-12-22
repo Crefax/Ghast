@@ -359,6 +359,7 @@ impl ClientVersion for V1_16_5 {
                     entity_id: p.entity_id,
                     id: p.effect_id,
                     amplifier: p.amplifier,
+                    full_amplifier: p.amplifier.into(),
                     duration: p.duration,
                     flags: p.hide_particles as u8,
                 })

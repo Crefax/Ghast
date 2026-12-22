@@ -771,7 +771,7 @@ impl Sim for ModernSim {
         }
     }
 
-    fn status_effects(&mut self, effects: &std::collections::BTreeMap<i8, i8>) {
+    fn status_effects(&mut self, effects: &std::collections::BTreeMap<i8, i16>) {
         // The engine keeps classic 1-based effect numbers (the version's `minecraft:mob_effect`
         // registry id + 1).
         if let Some(r) = &mut self.rec {

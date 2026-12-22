@@ -483,7 +483,9 @@ impl Swarm {
     /// Blocks the calling thread for at most `grace` plus, if bots had to be aborted, up to
     /// `max(grace, 1 s)` more; a worker still blocked then (a bot blocking its thread without
     /// awaiting) is left running detached and counted in
-    /// [`ShutdownReport::stuck_workers`]. From async code,
+    /// [`ShutdownReport::stuck_workers`]. Called from one of the swarm's own bots (which blocks
+    /// its worker meanwhile), it does not wait for the bots of that worker: they, and the caller,
+    /// get what is left of `grace` afterwards and are then aborted. From async code,
     /// call [`stop_all`](Swarm::stop_all) and await the handles instead, then drop the swarm.
     pub fn shutdown(mut self, grace: Duration) -> ShutdownReport {
         self.shutdown_inner(grace)
@@ -507,15 +509,29 @@ impl Swarm {
         let me = thread::current().id();
         let own = self.workers.iter().any(|w| w.thread_id == me);
         let target = usize::from(own);
-        let deadline = Instant::now() + grace;
+        let deadline = after(grace);
         let mut aborted = 0;
-        if !self.shared.wait_alive(target, deadline) {
+        let mut gone = self.shared.wait_alive(target, deadline);
+        if !gone {
             aborted = self.bots();
             self.shared.abort.fire();
             // The workers drop their bots at their next await point. A bot that blocks its
             // thread never gets there: do not wait for it forever.
             let again = grace.max(ABORT_WAIT_MIN);
-            self.shared.wait_alive(target, Instant::now() + again);
+            gone = self.shared.wait_alive(target, after(again));
+        } else if own {
+            // The bots next to the caller could not run while it blocked their thread: they get
+            // the rest of the grace time, then the abort, without us.
+            let shared = Arc::clone(&self.shared);
+            let reaper = move || {
+                if !shared.wait_alive(0, deadline) {
+                    shared.abort.fire();
+                }
+            };
+            let name = "ghast-swarm-stop".to_owned();
+            if thread::Builder::new().name(name).spawn(reaper).is_err() {
+                self.shared.abort.fire();
+            }
         }
         let mut stuck_workers = 0;
         for w in &mut self.workers {
@@ -523,7 +539,8 @@ impl Swarm {
                 if w.thread_id == me {
                     continue;
                 }
-                if t.is_finished() {
+                // (a worker that said goodbye may still need a moment to end its thread)
+                if gone || t.is_finished() {
                     let _ = t.join();
                 } else {
                     // Detached: it exits on its own once the blocking bot returns.
@@ -539,6 +556,13 @@ impl Swarm {
             stuck_workers,
         }
     }
+}
+
+/// The time `d` from now; far away when there is no such time (`Duration::MAX`: no limit).
+fn after(d: Duration) -> Instant {
+    const YEAR: Duration = Duration::from_secs(365 * 24 * 3600);
+    let now = Instant::now();
+    now.checked_add(d).unwrap_or(now + YEAR)
 }
 
 impl Drop for Swarm {
@@ -1028,5 +1052,39 @@ mod tests {
         tx.send(swarm).unwrap();
         assert_eq!(dropper.join_blocking(), Ok("dropped"));
         assert_eq!(other.join_blocking(), Ok(()));
+    }
+
+    /// A bot that ignores the stop, on the worker of the bot that drops the swarm, is aborted
+    /// after the grace time like any other (its thread was the one blocked in the drop).
+    #[test]
+    fn swarm_dropped_inside_a_bot_aborts_its_neighbour() {
+        let swarm = Swarm::builder()
+            .workers(1)
+            .drop_grace(Duration::from_millis(50))
+            .build()
+            .unwrap();
+        let neighbour = swarm.spawn(|_| std::future::pending::<()>());
+        let (tx, rx) = std_mpsc::channel::<Swarm>();
+        let dropper = swarm.spawn(move |_| async move { drop(rx.recv().unwrap()) });
+        tx.send(swarm).unwrap();
+        assert_eq!(dropper.join_blocking(), Ok(()));
+        let (done, ended) = std_mpsc::channel();
+        thread::spawn(move || done.send(neighbour.join_blocking()));
+        let end = ended.recv_timeout(Duration::from_secs(5));
+        assert_eq!(end, Ok(Err(BotError::Aborted)));
+    }
+
+    #[test]
+    fn shutdown_without_a_limit() {
+        let swarm = Swarm::builder().workers(1).build().unwrap();
+        let (started, wait_started) = std_mpsc::channel();
+        let bot = swarm.spawn(move |bot| async move {
+            started.send(()).unwrap();
+            bot.stopped().await;
+        });
+        wait_started.recv().unwrap();
+        let report = swarm.shutdown(Duration::MAX);
+        assert_eq!((report.aborted, report.stuck_workers), (0, 0));
+        assert_eq!(bot.join_blocking(), Ok(()));
     }
 }

@@ -272,6 +272,10 @@ impl<S: Sim> Engine<S> {
             }
         }
 
+        if self.state.done || self.state.failed {
+            drop_events(&mut self.core, &mut self.sim);
+        }
+
         let c = &mut self.core;
         // The turn: vanilla turns the player at frame time (1.8 / 1.12 `GameRenderer.render`
         // calling `Entity.increaseTransforms`, 1.16.5 `Mouse.updateMouse`, 26.x
@@ -425,8 +429,8 @@ impl<S: Sim> Engine<S> {
                     on_ground: c.pose.on_ground,
                     in_water,
                     aqua_affinity: c.aqua_affinity,
-                    haste: c.effects.get(&3).map_or(0, |a| (*a as u8).wrapping_add(1)),
-                    fatigue: c.effects.get(&4).map_or(0, |a| (*a as u8).wrapping_add(1)),
+                    haste: c.effects.get(&3).map_or(0, |a| haste_level(*a)),
+                    fatigue: c.effects.get(&4).map_or(0, |a| fatigue_level(*a)),
                 },
                 sneaking: c.pose.sneaking,
                 out: &mut c.out,
@@ -785,6 +789,26 @@ fn armed_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
         c.out.push(Outbound::HeldSlot(i16::from(c.sent_slot)));
     }
     c.slot_from_server = false;
+}
+
+/// The behaviour has ended while the session goes on: nobody reads the events any more, so the
+/// tick drops them (they would pile up for the rest of the session).
+#[cold]
+#[inline(never)]
+fn drop_events<S: Sim>(c: &mut Core, sim: &mut S) {
+    c.pending.clear();
+    c.dialogs_pending.clear();
+    c.hands.use_events.clear();
+    let _ = c.inv.drain_events();
+    if let Some(s) = sim.entities_mut() {
+        s.drain_events();
+    }
+    let more = c.pending.more();
+    if sim.fishing_news() {
+        sim.drain_fishing(&mut more.fishing);
+    }
+    sim.drain_block_updates(&mut c.pending.block_updates);
+    c.pending.clear();
 }
 
 /// `ClientPlayerEntity.tickMovement`'s flight toggle ([`armed::FLYING`]): told to the server

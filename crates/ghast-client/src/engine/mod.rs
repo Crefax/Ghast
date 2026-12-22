@@ -234,7 +234,7 @@ pub(crate) struct Core {
     /// The look changed in the last movement step (window clicks need a still player).
     turned: bool,
     /// Our active status effects: id → amplifier.
-    effects: std::collections::BTreeMap<i8, i8>,
+    effects: std::collections::BTreeMap<i8, i16>,
     /// Our active status effects with durations ([`TickContext::effects`]).
     active_effects: Vec<crate::common::ActiveEffect>,
     /// The world's spawn point (`spawn_position`).
@@ -1004,6 +1004,18 @@ mod tests_nonliving_legacy;
 ))]
 #[path = "tests/boxes_legacy.rs"]
 mod tests_boxes_legacy;
+
+/// A new client player and its state on every version (`tests/player.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2"
+))]
+#[path = "tests/player.rs"]
+mod tests_player;
 
 /// The player's own effects, absorption, spawn point, hurts and death (`tests/self.rs`).
 #[cfg(all(

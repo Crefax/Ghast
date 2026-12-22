@@ -512,7 +512,7 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// replaces the client's set with it).
     fn movement_speed(&mut self, base: f64, modifiers: &[(u128, f64, u8)]);
     /// Our active status effects (id → amplifier).
-    fn status_effects(&mut self, effects: &std::collections::BTreeMap<i8, i8>);
+    fn status_effects(&mut self, effects: &std::collections::BTreeMap<i8, i16>);
     /// Boots enchantments that change movement.
     fn boots(&mut self, depth_strider: u8, soul_speed: u8);
     /// The item id in the feet slot (1.17+ powder snow: leather boots).

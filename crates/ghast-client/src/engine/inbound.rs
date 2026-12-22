@@ -354,7 +354,16 @@ impl<S: Sim> Engine<S> {
                 c.dialog = None;
                 c.health = Health::default();
                 c.abilities = Abilities::default();
+                // A new player with default attributes and a new interaction manager: hotbar slot
+                // 0 on both sides.
+                c.attack_speed = 4.0;
+                c.attack_knockback = false;
+                c.attack_bases = (4.0, false);
+                c.sign = None;
                 c.reset_player("join game");
+                c.held_slot = 0;
+                c.sent_slot = 0;
+                c.slot_from_server = false;
                 if c.opts.caps.terrain_screen_keep_alive && c.opts.terrain_screen_keep_alive {
                     c.terrain_screen = Some(0);
                 }
@@ -382,6 +391,12 @@ impl<S: Sim> Engine<S> {
                 game_mode,
                 keep,
             } => {
+                // The loading screen (26.x: at every respawn; before it: in a new world) replaces
+                // a sign editor, which sends its lines then, and a dialog.
+                if dimension != c.dimension || c.opts.caps.configuration_state {
+                    close_sign_screen(c, Some(crate::sign::SignCloseReason::Replaced));
+                    c.dialog = None;
+                }
                 // a new client player: not asleep
                 c.sleeping = None;
                 c.update_rare();
@@ -408,6 +423,11 @@ impl<S: Sim> Engine<S> {
                     }
                 }
                 c.reset_player("respawn");
+                // The new inventory's slot; the server still has the old one and hears of it at
+                // the next slot sync (the interaction manager outlives the player).
+                c.held_slot = 0;
+                c.slot_from_server = true;
+                c.armed |= armed::SLOT;
                 c.respawned_unplaced = true;
                 // The new player's hunger (every version): a fresh `HungerManager` / `FoodData`,
                 // food 20 and saturation 5 until the server's health update, as the sims have it.
@@ -566,6 +586,12 @@ impl<S: Sim> Engine<S> {
                     c.rare = true;
                     c.pending.died = true;
                     log::info!("[{}] t{} died", c.opts.name, c.tick);
+                } else if h.health > 0.0 && was_dead {
+                    // Alive again without a respawn (a plugin healed the player): isAlive() is
+                    // the health, and the server ignores a respawn request now.
+                    c.dead = false;
+                    c.update_rare();
+                    log::info!("[{}] t{} alive again", c.opts.name, c.tick);
                 }
             }
             Inbound::Died { entity_id } => {
@@ -620,11 +646,12 @@ impl<S: Sim> Engine<S> {
             }
             Inbound::EffectApplied(e) => {
                 if e.entity_id == c.entity_id {
-                    c.effects.insert(e.id, e.amplifier);
+                    c.effects.insert(e.id, e.full_amplifier);
                     sim.status_effects(&c.effects);
                     let a = crate::common::ActiveEffect {
                         id: e.id,
                         amplifier: e.amplifier,
+                        full_amplifier: e.full_amplifier,
                         duration: e.duration,
                         flags: e.flags,
                         received_tick: c.tick + 1,
@@ -739,7 +766,7 @@ impl<S: Sim> Engine<S> {
                 amplifier,
             } => {
                 if entity_id == c.entity_id {
-                    c.effects.insert(id, amplifier);
+                    c.effects.insert(id, amplifier.into());
                     sim.status_effects(&c.effects);
                 }
             }
@@ -816,6 +843,8 @@ impl<S: Sim> Engine<S> {
                     h.reset(|e| push_hud(ev, e));
                 }
                 c.dialog = None;
+                // The play state is over: a sign editor's lines have nowhere to go.
+                c.sign = None;
                 c.reset_player("reconfiguration");
                 sim.drop_level();
             }
