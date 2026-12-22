@@ -85,3 +85,17 @@ fn replay(version: &str, min_biomes: usize) {
     assert!(biomes >= min_biomes);
     assert!(zooms >= 3000);
 }
+
+/// A sea level the server made up, and positions at the ints' limits: Java's ints wrap.
+#[test]
+fn extreme_numbers_wrap() {
+    let plains = Climate::vanilla("plains").unwrap();
+    for (sea, cold) in [(i32::MAX, true), (i32::MIN, true), (63, false)] {
+        let t = plains.temperature_at(0, 64, 0, sea);
+        assert_eq!(t < 0.15, cold, "{sea}: {t}");
+    }
+    assert_eq!(
+        zoom_cell(0, i32::MIN, 0, i32::MIN)[0].abs(),
+        (i32::MAX >> 2) + 1
+    );
+}

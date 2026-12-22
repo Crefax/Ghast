@@ -121,8 +121,8 @@ memory of typical terrain sections at the cost of a shift per lookup.
 - `multi_block_change` uses the 1.16.2+ format (`state << 12 | x << 8 | z << 4 | y`, 20-bit signed
   section Y). Explosion offsets are relative to `floor(x)`; `air`, `cave_air`, `void_air` stay.
 - `block_state` returns `void_air` for `y` outside `0..256` in loaded columns, like vanilla.
-- Respawn clears the world only when the world name changes. Heightmaps, block entities and
-  `update_light` are not stored.
+- Respawn clears the world only when the world name changes. Heightmaps and `update_light` are not
+  stored; block entities are only with `WorldConfig::block_entities` (below).
 
 World border (both versions): all six `world_border` actions; a lerp is advanced only by
 `advance_time(ms)` (deterministic); 1.8 computes progress in `float`, 1.16 in `double`. Login and
@@ -176,8 +176,9 @@ Malformed chunk data never panics and always returns a `WorldError` for logging.
   - Light and biome arrays are copied only whole and only while every earlier array was complete
     (`System.arraycopy` checks bounds first).
   - Seen on a real server: an End-dimension auth lobby sends a ground-up chunk with mask 1 and only
-    the 256 biome bytes. Vanilla, and now ghast, keep the column loaded, with the first 128 blocks
-    of section 0 decoded from those bytes.
+    the 256 biome bytes. Vanilla keeps the column loaded, with the first 128 blocks of section 0
+    decoded from those bytes. ghast loads it **empty**, which is what the server means: a deliberate
+    difference.
 - A short `map_chunk_bulk` applies nothing: vanilla fails it while decoding the packet.
 - A malformed 1.16 section unloads the column. Vanilla only stores a new column after decoding
   succeeds; for an already loaded column it would keep a half-updated chunk, which we do not

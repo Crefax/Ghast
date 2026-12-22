@@ -135,7 +135,7 @@ impl Climate {
         if self.frozen {
             t = frozen_modifier(x, z, t);
         }
-        let snow_level = sea_level + 17;
+        let snow_level = sea_level.wrapping_add(17);
         if y > snow_level {
             // TEMPERATURE_NOISE.getValue(x / 8.0F, z / 8.0F, false) * 8.0, as a float.
             let (fx, fz) = (x as f32 / 8.0, z as f32 / 8.0);
@@ -163,7 +163,7 @@ impl Climate {
 /// `z` has, for the level's zoom seed (the spawn info's hashed seed).
 #[must_use]
 pub fn zoom_cell(seed: i64, x: i32, y: i32, z: i32) -> [i32; 3] {
-    let (x, y, z) = (x - 2, y - 2, z - 2);
+    let [x, y, z] = [x, y, z].map(|c| c.wrapping_sub(2));
     let base = [x >> 2, y >> 2, z >> 2];
     let frac = [
         f64::from(x & 3) / 4.0,

@@ -63,8 +63,9 @@ use std::sync::{Mutex, MutexGuard, PoisonError, Weak};
 ///
 /// What is shared: the block states of non-uniform sections and the columns' section arrays.
 /// Uniform sections (all air, all stone) take no heap memory and are kept inline as before.
-/// Biomes (off by default in the client, at most 128 bytes per section) and block entities
-/// stay per world; the modern worlds do not keep light. Only the modern worlds (26.1 – 26.3)
+/// Biomes (off by default in the client, at most 128 bytes per section; 26.4 has one per
+/// block, so more) and block entities
+/// stay per world; the modern worlds do not keep light. Only the modern worlds (26.1 – 26.4)
 /// use the store: the 1.8.9, 1.12.2 and 1.16.5 worlds ignore it (their sections are
 /// byte-per-block and are not shared). Worlds of different protocols can share one handle;
 /// their sections never mix.

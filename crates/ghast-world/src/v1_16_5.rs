@@ -16,7 +16,8 @@
 //! null there and the container substitutes its default, air). A data array whose length differs
 //! from what `bits` requires is rejected (vanilla would silently keep stale storage).
 //!
-//! Heightmaps, block entities and light (`update_light`) are not stored.
+//! Heightmaps and light (`update_light`) are not stored, block entities only with
+//! [`WorldConfig::block_entities`].
 
 use ghast_data::v1_16_5::{Block, BlockState, STATE_COUNT};
 use ghast_protocol::v1_16_5::play::clientbound::{
