@@ -3,6 +3,14 @@
 
 use super::*;
 
+/// The uses two merged items have left, with the anvil's or grindstone's bonus of `percent` of
+/// `max` (Java `int`s: they wrap).
+pub(super) fn merged_uses(left: [i32; 2], max: i32, percent: i32) -> i32 {
+    left[0]
+        .wrapping_add(left[1])
+        .wrapping_add(max.wrapping_mul(percent) / 100)
+}
+
 impl Sim26<'_> {
     // ---------------------------------------------------------- menu result hooks
 
@@ -92,8 +100,8 @@ impl Sim26<'_> {
                     let max = |s: &Stack| v::max_damage(mv, s).unwrap_or(0);
                     let r1 = max(&input) - v::damage_value(mv, &input);
                     let r2 = max(add) - v::damage_value(mv, add);
-                    let remaining = r1 + r2 + max(&result) * 12 / 100;
-                    let rd = (max(&result) - remaining).max(0);
+                    let remaining = merged_uses([r1, r2], max(&result), 12);
+                    let rd = max(&result).wrapping_sub(remaining).max(0);
                     if rd < v::damage_value(mv, &result) {
                         set_damage(mv, &mut result, rd);
                         price += 2;
@@ -103,7 +111,7 @@ impl Sim26<'_> {
                 for (e, lvl) in enchantments_of(mv, add) {
                     let current = ench.iter().find(|x| x.0 == e).map_or(0, |x| x.1);
                     let mut level = if current == lvl {
-                        lvl + 1
+                        lvl.wrapping_add(1)
                     } else {
                         lvl.max(current)
                     };
@@ -294,7 +302,7 @@ impl Sim26<'_> {
         let durability = max(input).max(max(add));
         let r1 = max(input) - v::damage_value(mv, input);
         let r2 = max(add) - v::damage_value(mv, add);
-        let remaining = r1 + r2 + durability * 5 / 100;
+        let remaining = merged_uses([r1, r2], durability, 5);
         let mut count = 1;
         if !v::is_damageable(mv, input) {
             let same_stack = input.count == add.count && input.id == add.id && input.data_eq(add);
@@ -306,7 +314,7 @@ impl Sim26<'_> {
         let mut item = input.with_count(count);
         if v::is_damageable(mv, &item) {
             put_varint(mv, &mut item, c::MAX_DAMAGE, durability)?;
-            set_damage(mv, &mut item, (durability - remaining).max(0));
+            set_damage(mv, &mut item, durability.wrapping_sub(remaining).max(0));
         }
         // mergeEnchantsFrom: non-curses upgraded, curses only when missing
         let mut ench = enchantments_of(mv, &item);
@@ -516,12 +524,12 @@ impl Sim26<'_> {
         let hint = self.s.trade_hint;
         let mut o = self.recipe_for(a.as_ref(), b.as_ref(), hint)?;
         if o.is_none_or(|i| self.s.offers[i].uses >= self.s.offers[i].max_uses) {
-            self.s.trade_active = o;
+            self.s.trade_active = o.map(Active::Listed);
             o = self.recipe_for(b.as_ref(), a.as_ref(), hint)?;
         }
         match o {
             Some(i) if self.s.offers[i].uses < self.s.offers[i].max_uses => {
-                self.s.trade_active = Some(i);
+                self.s.trade_active = Some(Active::Listed(i));
                 let mut r = self.s.offers[i].result.clone();
                 if let Some(st) = &mut r {
                     // MerchantContainer.setItem: limitSize
@@ -547,20 +555,24 @@ impl Sim26<'_> {
         let n = self.s.offers.len();
         if hint > 0 && (hint as usize) < n {
             let i = hint as usize;
-            return Ok(self.satisfied(i, a, b)?.then_some(i));
+            return Ok(self.satisfied(&self.s.offers[i], a, b)?.then_some(i));
         }
-        for i in 0..n {
-            if self.satisfied(i, a, b)? {
+        for (i, o) in self.s.offers.iter().enumerate() {
+            if self.satisfied(o, a, b)? {
                 return Ok(Some(i));
             }
         }
         Ok(None)
     }
 
+    /// `MerchantContainer.getActiveOffer()`.
+    pub(super) fn active_offer(&self) -> Option<&Offer> {
+        self.s.trade_active.as_ref()?.get(&self.s.offers)
+    }
+
     /// `MerchantOffer.satisfiedBy`.
-    pub(super) fn satisfied(&self, i: usize, a: Option<&Stack>, b: Option<&Stack>) -> R<bool> {
+    pub(super) fn satisfied(&self, o: &Offer, a: Option<&Stack>, b: Option<&Stack>) -> R<bool> {
         let mv = self.mv;
-        let o = &self.s.offers[i];
         let Some(a) = a else { return Ok(false) };
         if !cost_test(mv, &o.cost_a, a)? || a.count < modified_cost(mv, o)? {
             return Ok(false);
@@ -576,21 +588,24 @@ impl Sim26<'_> {
 
     /// `MerchantResultSlot.onTake`.
     pub(super) fn trade_take(&mut self) -> R<()> {
-        let Some(i) = self.s.trade_active else {
+        let Some(o) = self.active_offer() else {
             return Ok(());
         };
         let mut a = self.c(0).cloned();
         let mut b = self.c(1).cloned();
-        let took = if self.offer_take(i, &mut a, &mut b)? {
+        let took = if self.offer_take(o, &mut a, &mut b)? {
             true
         } else {
-            self.offer_take(i, &mut b, &mut a)?
+            self.offer_take(o, &mut b, &mut a)?
         };
         if took {
-            // ClientSideMerchant.notifyTrade
-            self.s.offers[i].uses += 1;
-            if let Some(p) = self.s.offers_pub.get_mut(i) {
-                p.uses += 1;
+            // ClientSideMerchant.notifyTrade (a use of a replaced offer shows nowhere: setting
+            // the payment slots below forgets it)
+            if let Some(Active::Listed(i)) = self.s.trade_active {
+                self.s.offers[i].uses = self.s.offers[i].uses.wrapping_add(1);
+                if let Some(p) = self.s.offers_pub.get_mut(i) {
+                    p.uses = p.uses.wrapping_add(1);
+                }
             }
             self.c_set(0, a)?;
             self.c_set(1, b)?;
@@ -600,15 +615,14 @@ impl Sim26<'_> {
 
     pub(super) fn offer_take(
         &self,
-        i: usize,
+        o: &Offer,
         a: &mut Option<Stack>,
         b: &mut Option<Stack>,
     ) -> R<bool> {
         let mv = self.mv;
-        if !self.satisfied(i, a.as_ref(), b.as_ref())? {
+        if !self.satisfied(o, a.as_ref(), b.as_ref())? {
             return Ok(false);
         }
-        let o = &self.s.offers[i];
         let ca = modified_cost(mv, o)?;
         let _ = split(a, ca);
         if let Some(cb) = &o.cost_b {

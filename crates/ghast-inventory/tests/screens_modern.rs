@@ -45,6 +45,21 @@ mod modern_screens {
             .unwrap_or_else(|| panic!("menu {name}"))
     }
 
+    /// Every version has its own table of default components.
+    #[test]
+    fn item_defaults() {
+        for v in versions() {
+            let d = modern::defaults(v, id(v, "diamond_sword")).expect("defaults");
+            assert_eq!(
+                (d.name, d.max_stack_size, d.max_damage),
+                ("diamond_sword", 1, 1561),
+                "{v:?}"
+            );
+            assert!(modern::defaults(v, -1).is_none(), "{v:?}");
+            assert!(modern::defaults(v, modern::item_count(v) as i32).is_none());
+        }
+    }
+
     /// An inventory with window 1 of menu `name` open and its own slots set to `slots`.
     fn open(v: Version, name: &str, slots: &[Option<Stack>]) -> Inventory {
         let mut inv = Inventory::new(v).unwrap();
@@ -285,6 +300,68 @@ mod modern_screens {
             })
             .unwrap();
             assert_eq!(inv.trade_offers().unwrap()[0].uses, 3, "{v:?}");
+        }
+    }
+
+    /// `merchant_offers` for window 1: 1 emerald for each `(cost item, count)`.
+    fn emerald_offers(v: Version, costs: &[(&str, i32)]) -> bytes::Bytes {
+        let mut b = BytesMut::new();
+        varint(&mut b, 1);
+        varint(&mut b, costs.len() as i32);
+        for &(name, count) in costs {
+            cost(&mut b, id(v, name), count);
+            for x in [1, id(v, "emerald"), 0, 0] {
+                varint(&mut b, x);
+            }
+            b.put_u8(0); // no second cost
+            b.put_u8(0); // in stock
+            for x in [0, 12, 2, 0] {
+                b.put_i32(x);
+            }
+            b.put_f32(0.05);
+            b.put_i32(0);
+        }
+        b.freeze()
+    }
+
+    /// A new offer list while a trade is laid out: `MerchantContainer.activeOffer` is still the
+    /// old offer, so the output can be taken (26.3 asks that offer whether it is paid for).
+    /// Emptying the output slot looks the payment up in the new list before `onTake` charges,
+    /// so the new price is paid, or nothing when no new offer matches.
+    #[test]
+    fn trade_survives_a_new_offer_list() {
+        type Costs = &'static [(&'static str, i32)];
+        // the new list, the wheat left of 30, the uses counted in the new list
+        let cases: [(Costs, i32, &[i32]); 3] = [
+            (&[], 30, &[]),
+            (&[("dirt", 3)], 30, &[0]),
+            (&[("dirt", 3), ("wheat", 1)], 29, &[0, 1]),
+        ];
+        for v in versions() {
+            for (new, left, uses) in cases {
+                let mut inv = open(v, "merchant", &[None, None, None]);
+                inv.on_merchant_offers_modern(&emerald_offers(v, &[("bread", 1), ("wheat", 20)]));
+                let mut items = vec![Some(item(v, "wheat", 30)), None, None];
+                items.extend(std::iter::repeat_n(None, 36));
+                inv.on_window_items_modern(1, 2, items, None);
+                assert_eq!(inv.slot(2), Some(&item(v, "emerald", 1)), "{v:?} output");
+                inv.on_merchant_offers_modern(&emerald_offers(v, new));
+                inv.tick();
+                inv.click(Click::Pickup {
+                    slot: 2,
+                    right: false,
+                })
+                .unwrap();
+                assert_eq!(inv.cursor(), Some(&item(v, "emerald", 1)), "{v:?} {new:?}");
+                assert_eq!(inv.slot(0), Some(&item(v, "wheat", left)), "{v:?} {new:?}");
+                let counted: Vec<i32> = inv
+                    .trade_offers()
+                    .unwrap_or_default()
+                    .iter()
+                    .map(|o| o.uses)
+                    .collect();
+                assert_eq!(counted, uses, "{v:?} {new:?}");
+            }
         }
     }
 

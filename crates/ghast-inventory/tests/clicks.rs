@@ -1325,6 +1325,27 @@ fn click_timeout() {
     assert_eq!(inv.drain_events().clicks[0].outcome, ClickOutcome::TimedOut);
 }
 
+/// A respawn while a click waits for its confirm: the click still gets a result, and one that
+/// was not drained yet is not lost.
+#[test]
+fn respawn_ends_the_click_in_flight() {
+    for v in [Version::V1_8, Version::V1_12, Version::V1_16_5] {
+        let mut inv = player_inv(v, &[(9, s(STONE, 5))]);
+        let click = Click::Pickup {
+            slot: 9,
+            right: false,
+        };
+        inv.click(click).unwrap();
+        inv.drain_events();
+        inv.reset();
+        inv.reset();
+        assert!(!inv.pending());
+        let clicks = inv.drain_events().clicks;
+        assert_eq!(clicks.len(), 1, "{v:?}: {clicks:?}");
+        assert_eq!(clicks[0].outcome, ClickOutcome::TimedOut, "{v:?}");
+    }
+}
+
 #[test]
 fn screens_and_packet_order() {
     let mut inv = Inventory::new(Version::V1_8).unwrap();
@@ -1664,4 +1685,37 @@ fn v1_12_packets() {
         other => panic!("{other:?}"),
     }
     assert!(Outgoing::OpenInventory.to_v1_12_2().is_none());
+}
+
+/// A new offer list while a trade is laid out: the output still belongs to the old offer (the
+/// trading inventory remembers the offer, not its place in the list), so taking it pays the old
+/// price and counts no use in the new list.
+#[test]
+fn trade_survives_a_new_offer_list() {
+    use ghast_inventory::TradeOffer;
+    let offer = |first: Stack| TradeOffer::new(Some(first), None, Some(s(PLANKS, 1)), 0, 7);
+    for v in ALL {
+        for new in [
+            vec![],
+            vec![offer(s(DIRT, 3))],
+            vec![offer(s(DIRT, 3)), offer(s(STONE, 1))],
+        ] {
+            let mut inv = window_inv(v, WindowKind::Merchant, &[], &[]);
+            inv.on_trade_offers(1, vec![offer(s(DIRT, 1)), offer(s(STONE, 20))]);
+            inv.on_set_slot(1, 0, Some(s(STONE, 30)));
+            assert_eq!(inv.slot(2), Some(&s(PLANKS, 1)), "{v:?} output");
+            inv.on_trade_offers(1, new.clone());
+            inv.tick();
+            click(
+                &mut inv,
+                Click::Pickup {
+                    slot: 2,
+                    right: false,
+                },
+            );
+            assert_eq!(inv.cursor(), Some(&s(PLANKS, 1)), "{v:?} {new:?}");
+            assert_eq!(inv.slot(0), Some(&s(STONE, 10)), "{v:?} {new:?}");
+            assert_eq!(inv.trade_offers(), Some(&new[..]), "{v:?} {new:?}");
+        }
+    }
 }

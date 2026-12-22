@@ -89,6 +89,36 @@ impl TradeOffer {
     }
 }
 
+/// The offer a trading screen's output belongs to. Vanilla keeps the offer object itself, so a
+/// new list from the server does not change it: only the next slot change looks again.
+#[derive(Debug, Clone, PartialEq)]
+pub(crate) enum Active<O> {
+    /// The offer at this place of the current list.
+    Listed(usize),
+    /// An offer of a list the server has replaced since.
+    Replaced(Box<O>),
+}
+
+impl<O: Clone> Active<O> {
+    /// The offer itself (`offers`: the current list).
+    pub(crate) fn get<'a>(&'a self, offers: &'a [O]) -> Option<&'a O> {
+        match self {
+            Active::Listed(k) => offers.get(*k),
+            Active::Replaced(o) => Some(o),
+        }
+    }
+
+    /// Call before `offers` is replaced: the active offer stays the one it was.
+    pub(crate) fn keep(active: &mut Option<Active<O>>, offers: &[O]) {
+        if let Some(Active::Listed(k)) = *active {
+            *active = offers
+                .get(k)
+                .cloned()
+                .map(|o| Active::Replaced(Box::new(o)));
+        }
+    }
+}
+
 /// The open trading screen's state on the client: the server's offers, the selected offer and
 /// the offer the output slot currently belongs to.
 #[derive(Debug, Clone, Default, PartialEq)]
@@ -98,7 +128,18 @@ pub(crate) struct Merchant {
     /// The screen's selected offer (`setRecipeIndex`; 0 = the first offer that matches).
     pub index: i32,
     /// The offer of the last lookup (`tradeOffer`), which taking the output uses.
-    pub current: Option<usize>,
+    pub current: Option<Active<TradeOffer>>,
+}
+
+impl Merchant {
+    /// The server's new offers. The remembered offer stays (`tradeOffer` is an object).
+    pub(crate) fn set_offers(&mut self, offers: Vec<TradeOffer>) {
+        Active::keep(
+            &mut self.current,
+            self.offers.as_deref().unwrap_or_default(),
+        );
+        self.offers = Some(offers);
+    }
 }
 
 /// `TradeOffer`'s item test for one payment slot (`given`) against an offer's stack
@@ -228,7 +269,7 @@ pub(crate) fn update(v: Version, m: &mut Model) {
             Some(k) => Some(k),
             None => {
                 // a disabled first match stays the remembered offer unless the swap finds one
-                mer.current = t;
+                mer.current = t.map(Active::Listed);
                 usable(lookup(v, offers, b, a, idx))
             }
         }
@@ -241,7 +282,7 @@ pub(crate) fn update(v: Version, m: &mut Model) {
     };
     let out = match found {
         Some(k) => {
-            mer.current = Some(k);
+            mer.current = Some(Active::Listed(k));
             let mut r = offers[k].result.clone();
             crate::sim::clamp(&mut r);
             r
@@ -320,15 +361,18 @@ pub(crate) fn take_output(v: Version, m: &mut Model) {
     let Some(mer) = m.merchant.as_deref_mut() else {
         return;
     };
-    let (Some(k), Some(offers)) = (mer.current, mer.offers.as_mut()) else {
+    let offers = mer.offers.as_deref_mut().unwrap_or_default();
+    let Some(o) = mer.current.as_ref().and_then(|c| c.get(offers)).cloned() else {
         return;
     };
-    let o = offers[k].clone();
     let (mut a, mut b) = (m.container[0].clone(), m.container[1].clone());
     if !(deplete(v, &o, &mut a, &mut b) || deplete(v, &o, &mut b, &mut a)) {
         return;
     }
-    offers[k].uses = offers[k].uses.wrapping_add(1);
+    // a use of a replaced offer shows nowhere: `update` below forgets it
+    if let Some(Active::Listed(k)) = mer.current {
+        offers[k].uses = offers[k].uses.wrapping_add(1);
+    }
     let gone = |s: Option<Stack>| s.filter(|s| s.count > 0);
     m.container[0] = gone(a);
     m.container[1] = gone(b);

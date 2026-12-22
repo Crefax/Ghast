@@ -448,7 +448,8 @@ pub enum ClickOutcome {
     /// it). 26.x: one of its updates contradicted the prediction (already applied; see
     /// [`Inventory::set_click_settle_ticks`]).
     Rejected,
-    /// No confirm within the timeout (the server may not have had that window open).
+    /// No confirm within the timeout (the server may not have had that window open), or none
+    /// to come: the player was replaced meanwhile (a respawn, a join).
     TimedOut,
 }
 
@@ -795,8 +796,18 @@ impl Inventory {
 
     /// A new player entity (join, respawn, dimension change): everything is cleared,
     /// including the action counters; the server resends the inventory.
-    /// The selected hotbar slot restarts at 0 too (a new `PlayerInventory`).
+    /// The selected hotbar slot restarts at 0 too (a new `PlayerInventory`). A click still
+    /// waiting for its confirm ends as [`ClickOutcome::TimedOut`].
     pub fn reset(&mut self) {
+        // Results not drained yet stay: whoever clicked waits for them.
+        let mut clicks = std::mem::take(&mut self.events.clicks);
+        if let Some(p) = &self.pending {
+            clicks.push(ClickResult {
+                window_id: p.window_id,
+                action: p.action,
+                outcome: ClickOutcome::TimedOut,
+            });
+        }
         // the recipe book belongs to the connection, not to the player entity
         #[cfg(modern)]
         let reg26 = std::mem::take(&mut self.reg26);
@@ -827,6 +838,7 @@ impl Inventory {
             ..Inventory::empty(self.version)
         };
         self.events.player_changed = true;
+        self.events.clicks = clicks;
     }
 
     /// Call once at the start of every client tick: resets the per-tick packet-order guard

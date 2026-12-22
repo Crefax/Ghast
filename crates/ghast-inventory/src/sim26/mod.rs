@@ -19,6 +19,7 @@ use ghast_protocol::codec::{McWrite, Reader};
 
 use crate::data26::{Data26, Holders, Reg};
 use crate::item26::{self as v, Equip};
+use crate::merchant::Active;
 use crate::sim::{Loc, Model, OUTSIDE, Unpredictable};
 use crate::stack::{ItemData, Stack};
 use crate::tables::Mv;
@@ -460,7 +461,7 @@ pub(crate) struct Screen26 {
     /// kept in step with `offers` (uses counted on the client).
     pub offers_pub: Vec<crate::merchant::TradeOffer>,
     pub trade_hint: i32,
-    pub trade_active: Option<usize>,
+    pub trade_active: Option<Active<Offer>>,
     /// Mount: entity type registry id and `canUseSlot(SADDLE)` / `canUseSlot(BODY)`.
     pub mount_type: i32,
     pub mount_saddle: bool,

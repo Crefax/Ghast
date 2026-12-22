@@ -13,7 +13,7 @@ impl Inventory {
         if self.open_id() == window_id
             && let Some(mer) = self.m.merchant.as_deref_mut()
         {
-            mer.offers = Some(offers);
+            mer.set_offers(offers);
         }
     }
 

@@ -357,7 +357,8 @@ pub(super) fn cost_test(mv: Mv, cost: &Cost, s: &Stack) -> R<bool> {
 pub(super) fn modified_cost(mv: Mv, o: &Offer) -> R<i32> {
     let base = o.cost_a.count;
     let m = f32::from_bits(o.multiplier_bits);
-    let demand_diff = ((base * o.demand) as f32 * m).floor().max(0.0) as i32;
+    // (Java ints: they wrap)
+    let demand_diff = (base.wrapping_mul(o.demand) as f32 * m).floor().max(0.0) as i32;
     let mut st = Stack::new(o.cost_a.item, 1, 0);
     if !o.cost_a.components.is_empty() {
         let parts: Vec<(i32, &[u8])> = o
@@ -368,7 +369,8 @@ pub(super) fn modified_cost(mv: Mv, o: &Offer) -> R<i32> {
             .collect();
         st.data = ItemData::Components(Box::new(mv.patch_from_parts(&parts, &[])));
     }
-    Ok((base + demand_diff + o.special).clamp(1, max_size(mv, &st).max(1)))
+    let cost = base.wrapping_add(demand_diff).wrapping_add(o.special);
+    Ok(cost.clamp(1, max_size(mv, &st).max(1)))
 }
 
 /// The value of component `ty` (patch, else the item default for the types whose defaults are
@@ -443,7 +445,7 @@ pub(super) fn put_varint(mv: Mv, s: &mut Stack, ty: i32, v: i32) -> R<()> {
 
 /// `setDamageValue`: clamped to `0..=max_damage`.
 pub(super) fn set_damage(mv: Mv, s: &mut Stack, d: i32) {
-    let d = d.clamp(0, v::max_damage(mv, s).unwrap_or(0));
+    let d = v::clamp_damage(d, v::max_damage(mv, s).unwrap_or(0));
     let _ = put_varint(mv, s, c::DAMAGE, d);
 }
 

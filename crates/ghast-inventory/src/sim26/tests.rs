@@ -80,3 +80,54 @@ fn fastutil_small_maps() {
     assert_eq!(out.len(), 40);
     assert_eq!(out[0], 0);
 }
+
+/// A negative `max_damage` (only a server can send one) goes through `Mth.clamp`, which
+/// takes swapped bounds.
+#[test]
+fn negative_max_damage() {
+    let mv = Mv::ANY;
+    // the varint -1
+    let minus_one: &[u8] = &[0xff, 0xff, 0xff, 0xff, 0x0f];
+    let mut st = Stack::new(v::item_id(mv, "elytra").unwrap(), 1, 0).with_data(
+        crate::stack::ItemData::Components(Box::new(
+            mv.patch_from_parts(&[(mv.wire(c::MAX_DAMAGE), minus_one)], &[]),
+        )),
+    );
+    assert_eq!(v::max_damage(mv, &st), Some(-1));
+    assert_eq!(v::damage_value(mv, &st), -1);
+    // damage -1 >= max_damage - 1: the next damage breaks it
+    assert!(!v::can_glide_using(mv, &st, v::Equip::Chest));
+    for d in [5, -5] {
+        set_damage(mv, &mut st, d);
+        assert_eq!(v::damage_value(mv, &st), -1);
+    }
+}
+
+/// Numbers up to the ints' limits (custom items often have the highest `max_damage`) wrap as
+/// in Java.
+#[test]
+fn extreme_numbers_wrap() {
+    let uses = |a, b, max, percent| results::merged_uses([a, b], max, percent);
+    assert_eq!(uses(10, 20, 100, 12), 42);
+    assert_eq!(uses(i32::MAX, i32::MAX, i32::MAX, 5), -2 + 21_474_836);
+    let offer = |count, demand, special| Offer {
+        cost_a: Cost {
+            item: v::item_id(Mv::ANY, "emerald").unwrap(),
+            count,
+            components: Vec::new(),
+        },
+        cost_b: None,
+        result: None,
+        uses: 0,
+        max_uses: 1,
+        xp: 0,
+        special,
+        multiplier_bits: 0.05f32.to_bits(),
+        demand,
+    };
+    let cost = |o: &Offer| modified_cost(Mv::ANY, o).ok().unwrap();
+    assert_eq!(cost(&offer(20, 4, 3)), 27);
+    // 64 * i32::MAX = -64: no demand bonus
+    assert_eq!(cost(&offer(64, i32::MAX, 0)), 64);
+    assert_eq!(cost(&offer(64, 0, i32::MAX)), 1);
+}

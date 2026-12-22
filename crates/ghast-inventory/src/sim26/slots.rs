@@ -201,7 +201,7 @@ impl Sim26<'_> {
             },
             Ty::Fixed => false,
             // MerchantResultSlot.mayPickup (26.3): the active offer must still be paid for
-            Ty::TradeResult if mv.trade_pickup_checks_payment() => match self.s.trade_active {
+            Ty::TradeResult if mv.trade_pickup_checks_payment() => match self.active_offer() {
                 None => false,
                 Some(o) => {
                     let (a, b) = (self.c(0), self.c(1));

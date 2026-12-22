@@ -106,8 +106,10 @@ impl Inventory {
                 == Some(crate::sim26::Kind::Merchant)
         {
             let mv = self.mv();
-            self.s26[1].offers_pub = offers.iter().map(|o| o.public(mv)).collect();
-            self.s26[1].offers = offers;
+            let s = &mut self.s26[1];
+            crate::merchant::Active::keep(&mut s.trade_active, &s.offers);
+            s.offers_pub = offers.iter().map(|o| o.public(mv)).collect();
+            s.offers = offers;
         }
     }
 

@@ -14,6 +14,8 @@
 //! Adding a version: its generated `items_<v>.rs` / `menus_<v>.rs` (see `examples/`), one
 //! `Mv` variant and one arm per accessor below, and `Version` / `PACKET_IDS` rows.
 
+use std::sync::OnceLock;
+
 use bytes::Bytes;
 use ghast_protocol::DecodeError;
 use ghast_protocol::codec::Reader;
@@ -233,6 +235,27 @@ impl Mv {
             Mv::V26_3 => &g263::ITEM_ROWS,
             #[cfg(feature = "v26_4")]
             Mv::V26_4 => &g264::ITEM_ROWS,
+        }
+    }
+
+    /// Where [`crate::item26::defaults`] keeps this version's table.
+    pub(crate) fn defaults_cell(self) -> &'static OnceLock<Box<[crate::item26::ItemDefaults]>> {
+        // one static per arm: a new version does not compile without its own
+        macro_rules! cell {
+            () => {{
+                static CELL: OnceLock<Box<[crate::item26::ItemDefaults]>> = OnceLock::new();
+                &CELL
+            }};
+        }
+        match self {
+            #[cfg(feature = "v26_1")]
+            Mv::V26_1 => cell!(),
+            #[cfg(feature = "v26_2")]
+            Mv::V26_2 => cell!(),
+            #[cfg(feature = "v26_3")]
+            Mv::V26_3 => cell!(),
+            #[cfg(feature = "v26_4")]
+            Mv::V26_4 => cell!(),
         }
     }
 

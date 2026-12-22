@@ -179,8 +179,7 @@ impl Inventory {
             .iter()
             .flatten()
             .filter(|s| pred(s))
-            .map(|s| s.count)
-            .sum()
+            .fold(0, |n, s| n.saturating_add(s.count))
     }
 
     /// Whether the current screen's crafting result (window 0 slot 0, crafting table slot 0)
@@ -255,5 +254,21 @@ impl Inventory {
             return Err(ClickError::NoScreen);
         }
         Ok(())
+    }
+}
+
+#[cfg(all(test, feature = "v26_1"))]
+mod tests {
+    use super::*;
+    use crate::Version;
+
+    /// 26.x counts are ints: two huge stacks do not overflow the sum.
+    #[test]
+    fn counts_of_huge_stacks() {
+        let mut inv = Inventory::new(Version::V26_1).unwrap();
+        for k in [0, 1] {
+            inv.m.player[k] = Some(Stack::new(1, i32::MAX, 0));
+        }
+        assert_eq!(inv.count(|_| true), i32::MAX);
     }
 }

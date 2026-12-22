@@ -205,9 +205,7 @@ pub(crate) fn item_name(mv: Mv, id: i32) -> Option<&'static str> {
 /// The table of these is built on the first call (ghast itself reads its compact,
 /// relocation-free table; see [`item_name`] for the name alone).
 pub(crate) fn defaults(mv: Mv, id: i32) -> Option<&'static ItemDefaults> {
-    static TABLES: [std::sync::OnceLock<Box<[ItemDefaults]>>; 2] =
-        [const { std::sync::OnceLock::new() }; 2];
-    let table = TABLES[mv as usize].get_or_init(|| {
+    let table = mv.defaults_cell().get_or_init(|| {
         mv.item_rows()
             .iter()
             .map(|r| ItemDefaults {
@@ -339,7 +337,14 @@ pub(crate) fn is_damageable(mv: Mv, s: &Stack) -> bool {
 pub(crate) fn damage_value(mv: Mv, s: &Stack) -> i32 {
     let d = row(mv, s.id).and_then(|d| d.damage.then_some(0));
     let v = int_component(mv, s, component::DAMAGE, d).unwrap_or(0);
-    v.clamp(0, max_damage(mv, s).unwrap_or(0))
+    clamp_damage(v, max_damage(mv, s).unwrap_or(0))
+}
+
+/// `Mth.clamp(v, 0, max)`: `min(max(v, 0), max)`, so a negative `max_damage` (a server can send
+/// one) is the answer itself, where `i32::clamp` panics. (26.4 calls `Math.clamp`, which throws
+/// there; ghast keeps the older answer.)
+pub(crate) fn clamp_damage(v: i32, max: i32) -> i32 {
+    v.max(0).min(max)
 }
 
 /// The `map_id` component (no item has one by default).
@@ -413,7 +418,7 @@ pub(crate) fn glider(mv: Mv, s: &Stack) -> Option<Equip> {
 /// `unbreakable`) and `damage >= max_damage - 1`.
 #[must_use]
 pub(crate) fn next_damage_will_break(mv: Mv, s: &Stack) -> bool {
-    is_damageable(mv, s) && damage_value(mv, s) >= max_damage(mv, s).unwrap_or(0) - 1
+    is_damageable(mv, s) && damage_value(mv, s) >= max_damage(mv, s).unwrap_or(0).wrapping_sub(1)
 }
 
 /// `LivingEntity.canGlideUsing(stack, slot)`: the stack is a glider equipped in `slot` (see
