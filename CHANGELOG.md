@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.8.4 — 2026-12-22
+
 ### Added
 - `ghast-client`: `TickContext::can_dig`: whether the client may dig a block with a stack (adventure
   mode, spectator mode, the world border).

@@ -25,17 +25,17 @@ v26_3 = ["ghast-client/v26_3", "ghast-ext/v26_3"]
 v26_4 = ["ghast-client/v26_4", "ghast-ext/v26_4"]
 
 [dependencies]
-ghast-client = { path = "../ghast-client", version = "0.8.3", default-features = false }
-ghast-ext = { path = "../ghast-ext", version = "0.8.3", default-features = false, features = ["plugins"] }
+ghast-client = { path = "../ghast-client", version = "0.8.4", default-features = false }
+ghast-ext = { path = "../ghast-ext", version = "0.8.4", default-features = false, features = ["plugins"] }
 log = { workspace = true }
 
 [dev-dependencies]
-ghast-client = { path = "../ghast-client", version = "0.8.3" }
-ghast-ext = { path = "../ghast-ext", version = "0.8.3", features = ["plugins", "pathfinder"] }
+ghast-client = { path = "../ghast-client", version = "0.8.4" }
+ghast-ext = { path = "../ghast-ext", version = "0.8.4", features = ["plugins", "pathfinder"] }
 bytes = { workspace = true }
-ghast-auth = { path = "../ghast-auth", version = "0.8.3" }
-ghast-protocol = { path = "../ghast-protocol", version = "0.8.3" }
-ghast-viewer = { path = "../ghast-viewer", version = "0.8.3", default-features = false, features = ["plugin"] }
+ghast-auth = { path = "../ghast-auth", version = "0.8.4" }
+ghast-protocol = { path = "../ghast-protocol", version = "0.8.4" }
+ghast-viewer = { path = "../ghast-viewer", version = "0.8.4", default-features = false, features = ["plugin"] }
 tokio = { workspace = true, features = ["net", "io-util", "time", "macros", "rt", "rt-multi-thread"] }
 
 # The decision tables cover 1.8.9, 1.12.2, 1.16.5 and 26.4.
