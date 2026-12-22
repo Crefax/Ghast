@@ -42,7 +42,8 @@ impl Incoming for Option<Stack> {
         if same_slot(slot, &s) {
             false
         } else {
-            *slot = s;
+            // its data is a view into the packet: kept, it would hold the whole packet
+            *slot = s.map(Stack::detached);
             true
         }
     }

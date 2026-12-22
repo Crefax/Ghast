@@ -361,11 +361,15 @@ pub(crate) fn number(t: &Tag) -> Option<i64> {
         // NbtFloat/NbtDouble int and byte values are `MathHelper.floor(value)` (then `& 0xFF`).
         Tag::Float(v) => {
             let i = v as i32; // Java (int): saturating, NaN -> 0
-            i64::from(if v < i as f32 { i - 1 } else { i })
+            i64::from(if v < i as f32 { i.wrapping_sub(1) } else { i })
         }
         Tag::Double(v) => {
             let i = v as i32;
-            i64::from(if v < f64::from(i) { i - 1 } else { i })
+            i64::from(if v < f64::from(i) {
+                i.wrapping_sub(1)
+            } else {
+                i
+            })
         }
         _ => return None,
     })
@@ -463,6 +467,14 @@ mod tests {
     use super::*;
     use bytes::Bytes;
     use ghast_protocol::nbt::{Compound, NamedTag};
+
+    /// `NbtDouble.intValue` far below the smallest `int`: Java's floor wraps.
+    #[test]
+    fn numbers_floor_like_java() {
+        assert_eq!(number(&Tag::Double(-1.5)), Some(-2));
+        assert_eq!(number(&Tag::Double(-1.0e300)), Some(i64::from(i32::MAX)));
+        assert_eq!(number(&Tag::Float(-1.0e30)), Some(i64::from(i32::MAX)));
+    }
 
     fn raw(entries: Vec<(&str, Tag)>, root: &str) -> RawNbt {
         RawNbt::from_named(&NamedTag {

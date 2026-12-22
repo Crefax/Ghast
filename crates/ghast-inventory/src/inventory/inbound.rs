@@ -387,7 +387,7 @@ impl Inventory {
             }
         }
         if current {
-            self.on_set_cursor(carried);
+            self.on_set_cursor(carried.map(Stack::detached));
         }
     }
 
