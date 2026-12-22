@@ -8,6 +8,58 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+- `ghast-client`: `TickContext::can_dig`: whether the client may dig a block with a stack (adventure
+  mode, spectator mode, the world border).
+- `ghast-ext`: `Error::DigNotAllowed`.
+
+### Fixed
+- `ghast-protocol`:
+  - 26.x: an item nested in items deeper than 24 levels (a bundle in a bundle, an effect behind an
+    effect, a recipe display in a display) is a `DecodeError`. It overflowed the stack, which ends
+    the whole process: one packet from a hostile server was enough.
+  - Chat text rendered through a language table is limited to 1 MiB a message: translations in
+    translations could use up all memory.
+  - 1.16.5: a `declare_recipes` packet with recipes of width 0 no longer asks for gigabytes.
+  - 1.8.9 to 1.12.2: every negative item id is an empty slot, and up to 1.16.5 NBT is read as deep
+    as vanilla reads it (one level more).
+  - 26.x: items whose `can_break` / `can_place_on` has a property range, an NBT predicate or
+    component predicates, and written books with filtered pages, no longer misread the rest of the
+    packet. A component predicate's value is not kept, so such an item cannot be encoded.
+  - 26.x: the names and constants of the consumable animations (5 trident, 11 spear) and of the
+    equippable slots (feet 1 to head 4, off hand 5) are vanilla's; the raw numbers were right.
+- `ghast-inventory`:
+  - A 1.16.5 item name nested thousands of levels deep in an anvil no longer overflows the stack.
+  - A click with a bundle that weighs nothing (26.x, an item with a negative count) no longer
+    divides by zero; weights beyond vanilla's range are not predicted.
+  - 26.x: a right click no longer equips an item whose `equippable` is not swappable or not for
+    players, nor one that is consumed instead; an item made swappable is equipped.
+  - 1.8.9 to 1.16.5: very large repair costs, damage values and enchantment levels give vanilla's
+    result in the anvil and the grindstone (a build with overflow checks panicked).
+  - Anvil names made only of no-break spaces follow the rule of each version.
+- `ghast-client`:
+  - No digs in adventure mode without a matching `CanDestroy` / `can_break`, nor beyond the world
+    border.
+  - Right clicks beyond the world border use no item on 1.16.5 and send nothing on 26.x.
+  - 1.12.2 and later: no attacks or item uses while the player paddles a boat.
+  - 1.16.5: enchantments written without `minecraft:` count for movement, digging and tridents.
+  - 1.8.9 to 1.12.2: a resource pack download that ends in an HTTP error is answered as "loaded", as
+    vanilla does; the behaviour still gets `FetchFailed`. Interim HTTP answers (103) are skipped.
+  - 26.x: a kick or a close while a proxy moves the player to another server ends the session as
+    `Kicked` / `ServerClosed`, not as a refused login.
+  - `Duration::MAX` as a read or status time-out means none; it panicked.
+  - Recordings note block changes, resent columns and new worlds, which a replay cannot show.
+- `ghast-ext`: `Bot::dig` fails at once on a block the player may not dig instead of holding the
+  button until its time limit, and the tool choice skips tools that may not dig it.
+- `ghast-pathfinder`: the follower goes around a block the player may not dig at once, and picks a
+  tool that may dig. It stood there for the time limit of every move.
+- `ghast-viewer`:
+  - Infested stone is no longer invisible (kept asset builds are made again once).
+  - 1.16.5 and 26.x: falling blocks, lit TNT and the blocks in minecarts are drawn.
+  - 1.16.5 and 26.x: soul and copper wall torches hang on their wall; pumpkins, filled cauldrons,
+    lanterns, chains, attached stems and deepslate copper ore look like themselves or the nearest
+    1.8 block.
+
 ## 0.8.3 — 2026-12-22
 
 Fixes from a full audit of the library. No API breaks.
