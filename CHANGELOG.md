@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.8.3 — 2026-12-22
+
 Fixes from a full audit of the library. No API breaks.
 
 ### Changed
