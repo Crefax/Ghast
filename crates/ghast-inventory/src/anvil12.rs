@@ -1102,7 +1102,7 @@ fn damageable(v: Version, id: i32, t: Option<&Compound>) -> bool {
 }
 
 fn blank(s: Option<&str>) -> bool {
-    s.is_none_or(|s| s.chars().all(char::is_whitespace))
+    s.is_none_or(crate::java::is_blank)
 }
 
 struct Outcome {
@@ -1134,8 +1134,9 @@ fn update_result(
     let mut t2 = ta.clone();
     let mut dmg = i32::from(a.damage);
     let mut map = enchantments(v, a, ta.as_ref())?;
+    // Java's int arithmetic: the server's numbers may be anything
     let mut i = 0i32;
-    let j = n::repair_cost(ta.as_ref()) + b.map_or(0, |_| n::repair_cost(tb.as_ref()));
+    let j = n::repair_cost(ta.as_ref()).wrapping_add(b.map_or(0, |_| n::repair_cost(tb.as_ref())));
     let mut k = 0;
     let mut usage = 0;
     if let Some(b) = b {
@@ -1163,8 +1164,8 @@ fn update_result(
             if damageable(v, a.id, t2.as_ref()) && !book {
                 let o = max - i32::from(a.damage);
                 let p = v.max_durability(b.id).unwrap_or(0) - i32::from(b.damage);
-                let q = p + max * 12 / 100;
-                let s = (max - (o + q)).max(0);
+                let q = p.wrapping_add(max * 12 / 100);
+                let s = max.wrapping_sub(o.wrapping_add(q)).max(0);
                 if s < dmg {
                     dmg = s;
                     i += 2;
@@ -1174,12 +1175,16 @@ fn update_result(
             let mut any_bad = false;
             for (e, lvl) in enchantments(v, b, tb.as_ref())? {
                 let t = map.iter().find(|x| x.0 == e).map_or(0, |x| x.1);
-                let mut u = if t == lvl { lvl + 1 } else { lvl.max(t) };
+                let mut u = if t == lvl {
+                    lvl.wrapping_add(1)
+                } else {
+                    lvl.max(t)
+                };
                 let mut ok = acceptable(v, e, a) || creative || a.id == 403;
                 for &(e2, _) in &map {
                     if e2 != e && !can_combine(v, e, e2) {
                         ok = false;
-                        i += 1;
+                        i = i.wrapping_add(1);
                     }
                 }
                 if !ok {
@@ -1193,7 +1198,7 @@ fn update_result(
                         None => map.push((e, u)),
                     }
                     let w = if book { (weight / 2).max(1) } else { weight };
-                    i += w * u;
+                    i = i.wrapping_add(w.wrapping_mul(u));
                     // (1.12: a stack of several items can only be renamed)
                     if a.count > 1 && v == Version::V1_12 {
                         i = 40;
@@ -1209,7 +1214,7 @@ fn update_result(
     if blank(name) {
         if custom_name(ta.as_ref()).is_some() {
             k = 1;
-            i += 1;
+            i = i.wrapping_add(1);
             // removeCustomName
             if let Some(c) = &mut t2
                 && let Some(Tag::Compound(d)) =
@@ -1232,7 +1237,7 @@ fn update_result(
         // getCustomName(): the custom name, or the translated item name (taken as different)
         if shown_name(ta.as_ref(), v == Version::V1_12)?.as_deref() != Some(name) {
             k = 1;
-            i += 1;
+            i = i.wrapping_add(1);
             let c = t2.get_or_insert_with(Compound::default);
             let mut d = match last(c, "display") {
                 Some(Tag::Compound(d)) => d.clone(),
@@ -1242,7 +1247,7 @@ fn update_result(
             n::put(c, "display", Tag::Compound(d));
         }
     }
-    let mut cost = j + i;
+    let mut cost = j.wrapping_add(i);
     let mut keep = i > 0;
     if k == i && k > 0 && cost >= 40 {
         cost = 39;
@@ -1257,7 +1262,7 @@ fn update_result(
         }
         // (1.8: the prior work penalty grows on every use)
         if k != i || k == 0 || v == Version::V1_8 {
-            w = w * 2 + 1;
+            w = w.wrapping_mul(2).wrapping_add(1);
         }
         n::put(
             t2.get_or_insert_with(Compound::default),
@@ -1388,6 +1393,48 @@ impl Sim<'_> {
 #[cfg(all(test, feature = "v1_8", feature = "v1_12"))]
 mod tests {
     use super::*;
+
+    fn sword(cost: i32) -> Stack {
+        let t = Compound(vec![("RepairCost".into(), Tag::Int(cost))]);
+        n::with_tree(276, 1, Some(t)).unwrap()
+    }
+
+    /// The numbers are the server's; Java's ints wrap where a debug build would panic.
+    #[test]
+    fn numbers_wrap_as_in_java() {
+        let kept = |o: &Outcome| {
+            let t = n::tree(o.out.as_ref().unwrap()).unwrap();
+            n::repair_cost(t.as_ref())
+        };
+        let max = sword(i32::MAX);
+        for v in [Version::V1_8, Version::V1_12] {
+            let o = update_result(v, Some(&max), None, Some("x"), false).unwrap();
+            assert_eq!(o.cost, i32::MIN, "{v:?}");
+            // 1.8 raises it for a name too
+            let want = if v == Version::V1_8 { -1 } else { i32::MAX };
+            assert_eq!(kept(&o), want, "{v:?}");
+            let used = max.clone().with_damage(9);
+            let o = update_result(v, Some(&used), Some(&max), None, false).unwrap();
+            assert_eq!((o.cost, kept(&o)), (0, -1), "{v:?}");
+        }
+    }
+
+    /// `StringUtils.isBlank`: a no-break space is a name.
+    #[test]
+    fn a_no_break_space_is_a_name() {
+        for v in [Version::V1_8, Version::V1_12] {
+            let named = |name: &str| {
+                let o = update_result(v, Some(&sword(0)), None, Some(name), false).unwrap();
+                o.out.is_some()
+            };
+            for name in ["\u{a0}", "\u{2007}", "\u{202f}", "\u{85}", " x "] {
+                assert!(named(name), "{v:?} {name:?}");
+            }
+            for name in ["", "  ", "\u{2003}", "\u{3000} ", "\u{180e}"] {
+                assert!(!named(name), "{v:?} {name:?}");
+            }
+        }
+    }
 
     /// The tables as the jar has them (the anvil facts lines of the goldens).
     #[test]

@@ -174,7 +174,7 @@ impl Sim26<'_> {
             if primary && other.is_some() {
                 let other = other.unwrap_or_else(|| carried.clone());
                 if fact(mv, other.id, v::FITS_CONTAINER) {
-                    let max = b.max_to_add(weight(mv, &other, 0)?);
+                    let max = b.max_to_add(weight(mv, &other, 0)?)?;
                     let mut taken = self.safe_take(i, other.count, max)?;
                     b.try_insert(&mut taken)?;
                 }

@@ -463,6 +463,68 @@ fn patched_equip(mv: Mv, b: &Bytes) -> Option<Equip> {
     equip_of_slot(slot)
 }
 
+/// The armor slot a right click with the stack equips (`Item.use`, the same on 26.1 – 26.4): a
+/// `consumable` is consumed instead, an `equippable` equips when it is `swappable` and a player is
+/// among its `allowed_entities`. `None`: it does not equip, or that is not known here (a tag of
+/// entities, the hand and animal slots). The flags left (`dispensable`, `damage_on_hurt`,
+/// `equip_on_interact`, `can_be_sheared`) do not matter for it.
+pub(crate) fn use_equip(mv: Mv, s: &Stack) -> Option<u8> {
+    let d = row(mv, s.id);
+    if has_component(
+        mv,
+        s,
+        component::CONSUMABLE,
+        d.is_some_and(|d| d.consumable.is_some()),
+    ) {
+        return None;
+    }
+    let slot = match patched(mv, s, component::EQUIPPABLE) {
+        Some(b) => patched_use_equip(mv, &b?)?,
+        None => {
+            let d = d?;
+            // the items with `Properties.equippableUnswappable`, and the carved pumpkin
+            let n = d.name(mv);
+            if d.equip_restricted
+                || n == "carved_pumpkin"
+                || n.ends_with("_skull")
+                || n.ends_with("_head")
+            {
+                return None;
+            }
+            d.equip
+        }
+    };
+    slot.armor_index()
+}
+
+/// The slot of a patched `equippable` that a player's right click equips.
+fn patched_use_equip(mv: Mv, b: &Bytes) -> Option<Equip> {
+    let mut r = Reader::new(b);
+    let slot = r.read_varint().ok()?;
+    skip_equip_sound(mv, &mut r)?;
+    for _ in 0..2 {
+        // asset_id, camera_overlay
+        if r.read_bool().ok()? {
+            r.read_string().ok()?;
+        }
+    }
+    if r.read_bool().ok()? {
+        // allowed_entities: 0 and a tag (its entities are not known here), or n + 1 ids
+        let n = r.read_varint().ok()?;
+        let player = entity_type_id(mv, "player")?;
+        let mut allowed = false;
+        for _ in 1..n {
+            allowed |= r.read_varint().ok()? == player;
+        }
+        if !allowed {
+            return None;
+        }
+    }
+    let _dispensable = r.read_bool().ok()?;
+    let swappable = r.read_bool().ok()?;
+    swappable.then(|| equip_of_slot(slot)).flatten()
+}
+
 /// Whether the stack has the `bundle_contents` component (a bundle: some clicks with it run
 /// the bundle's own rules, `BundleItem.overrideStackedOnOther` / `overrideOtherStackedOnMe`).
 pub(crate) fn overrides_clicks(mv: Mv, s: &Stack) -> bool {

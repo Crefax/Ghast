@@ -156,7 +156,7 @@ impl Sim26<'_> {
             }
         }
         match self.s.anvil_name.clone() {
-            Some(n) if !n.trim().is_empty() => {
+            Some(n) if !crate::java::is_blank_26(&n) => {
                 if hover_name(mv, &input).as_deref() != Some(n.as_str()) {
                     naming = 1;
                     price += 1;

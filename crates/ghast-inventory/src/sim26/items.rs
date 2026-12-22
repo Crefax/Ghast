@@ -185,7 +185,7 @@ pub(super) fn weight(mv: Mv, s: &Stack, depth: u32) -> R<Frac> {
         return Err(Unpredictable);
     }
     if let Some(items) = bundle_items(mv, s)? {
-        return Ok(items_weight(mv, &items, depth + 1)?.add(Frac::new(1, 16)));
+        return items_weight(mv, &items, depth + 1)?.add(Frac::new(1, 16)?);
     }
     let bees = match v::patched(mv, s, c::BEES) {
         Some(Some(b)) => Reader::new(&b).read_varint().map_err(|_| Unpredictable)? > 0,
@@ -194,13 +194,13 @@ pub(super) fn weight(mv: Mv, s: &Stack, depth: u32) -> R<Frac> {
     if bees {
         return Ok(Frac::ONE);
     }
-    Ok(Frac::new(1, i64::from(max_size(mv, s).max(1))))
+    Frac::new(1, i64::from(max_size(mv, s).max(1)))
 }
 
 pub(super) fn items_weight(mv: Mv, items: &[Stack], depth: u32) -> R<Frac> {
     let mut w = Frac::ZERO;
     for s in items {
-        w = w.add(weight(mv, s, depth)?.mul(i64::from(s.count)));
+        w = w.add(weight(mv, s, depth)?.mul(s.count)?)?;
     }
     Ok(w)
 }
@@ -221,8 +221,8 @@ impl Bundle {
         Ok(Some(Bundle { items, weight, mv }))
     }
 
-    pub(super) fn max_to_add(&self, w: Frac) -> i32 {
-        Frac::ONE.sub(self.weight).div_int(w).max(0) as i32
+    pub(super) fn max_to_add(&self, w: Frac) -> R<i32> {
+        Ok(Frac::ONE.sub(self.weight)?.div_int(w)?.max(0))
     }
 
     /// `tryInsert`: moves what fits off `add`; returns the amount.
@@ -233,11 +233,11 @@ impl Bundle {
             return Ok(0);
         }
         let w = weight(mv, st, 0)?;
-        let n = st.count.min(self.max_to_add(w));
+        let n = st.count.min(self.max_to_add(w)?);
         if n == 0 {
             return Ok(0);
         }
-        self.weight = self.weight.add(w.mul(i64::from(n)));
+        self.weight = self.weight.add(w.mul(n)?)?;
         let idx = if stackable(mv, st) {
             self.items.iter().position(|x| same(x, st))
         } else {
@@ -246,7 +246,7 @@ impl Bundle {
         match idx {
             Some(i) => {
                 let old = self.items.remove(i);
-                let merged = old.with_count(old.count + n);
+                let merged = old.with_count(old.count.wrapping_add(n));
                 let _ = split(add, n);
                 self.items.insert(0, merged);
             }
@@ -265,7 +265,7 @@ impl Bundle {
             return Ok(None);
         }
         let s = self.items.remove(0);
-        self.weight = self.weight.sub(weight(mv, &s, 0)?.mul(i64::from(s.count)));
+        self.weight = self.weight.sub(weight(mv, &s, 0)?.mul(s.count)?)?;
         Ok(Some(s))
     }
 

@@ -314,8 +314,10 @@ impl Stack {
         v.is_damageable(self)
     }
 
-    /// Damage taken (0 when not damageable; 1.8 / 1.12 items with variants use the damage field
-    /// as the variant, not as damage).
+    /// Damage taken, as the server sent it (vanilla's `getDamage`): up to 1.16.5 it may be set on
+    /// an item that is not damageable, negative or above the maximum; 26.x keeps it within 0 and
+    /// the maximum damage. 0 for the 1.8 / 1.12 items with variants, whose damage field is the
+    /// variant. See [`Stack::is_damageable`].
     #[must_use]
     pub fn damage_value(&self, v: Version) -> i32 {
         match v {

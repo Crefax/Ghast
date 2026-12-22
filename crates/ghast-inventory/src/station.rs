@@ -657,10 +657,11 @@ fn grindstone_result(v: Version, a: Option<&Stack>, b: Option<&Stack>) -> R<Opti
                 return Ok(None);
             }
             let max = v.max_durability(a.id).unwrap_or(0);
-            let j = max - n::damage(ta.as_ref());
-            let k = max - n::damage(tb.as_ref());
-            let l = j + k + max * 5 / 100;
-            let m = (max - l).max(0);
+            // (Java's int arithmetic: the server's damage may be anything)
+            let j = max.wrapping_sub(n::damage(ta.as_ref()));
+            let k = max.wrapping_sub(n::damage(tb.as_ref()));
+            let l = j.wrapping_add(k).wrapping_add(max * 5 / 100);
+            let m = max.wrapping_sub(l).max(0);
             // transferEnchantments(a, b): b's enchantments added to a copy of a, curses only
             // where a has none of them
             let mut t = ta.clone();
@@ -755,6 +756,25 @@ fn grindstone_result(v: Version, a: Option<&Stack>, b: Option<&Stack>) -> R<Opti
 #[cfg(all(test, feature = "v1_16_5"))]
 mod tests {
     use super::*;
+
+    /// The damage is the server's; Java's ints wrap where a debug build would panic.
+    #[test]
+    fn grindstone_numbers_wrap_as_in_java() {
+        let v = Version::V1_16_5;
+        let id = (1..2000).find(|&i| v.name(i) == "diamond_sword").unwrap();
+        let sword = |d: i32| {
+            let t = Compound(vec![("Damage".into(), Tag::Int(d))]);
+            nbt16::with_tree(id, 1, Some(t)).unwrap()
+        };
+        let damage = |a: i32, b: i32| {
+            let out = grindstone_result(v, Some(&sword(a)), Some(&sword(b))).unwrap();
+            nbt16::damage(nbt16::tree(&out.unwrap()).unwrap().as_ref())
+        };
+        // 1561 - ((1561 - a) + (1561 - b) + 78), at least 0
+        assert_eq!(damage(1000, 1000), 361);
+        assert_eq!(damage(i32::MIN, 0), 2_147_482_009);
+        assert_eq!(damage(i32::MAX, i32::MAX), 0);
+    }
 
     /// The loom's data as the jar has it: pattern ids and which come from items, the banner,
     /// dye and pattern items with their colour / pattern.

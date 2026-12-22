@@ -436,6 +436,125 @@ mod modern_screens {
         }
     }
 
+    /// The player's id in the entity type registry.
+    const PLAYER: [(Version, i32); 4] = [
+        (Version::V26_1, 155),
+        (Version::V26_2, 156),
+        (Version::V26_3, 159),
+        (Version::V26_4, 161),
+    ];
+
+    /// `equippable` for the head: `allowed_entities` as given, then `swappable` and the flags.
+    fn hat(v: Version, allowed: &[u8], swappable: bool) -> Vec<u8> {
+        let mut b = vec![4]; // slot: head
+        let sound = |b: &mut Vec<u8>| {
+            if v == Version::V26_4 {
+                b.push(1);
+            }
+            b.push(1); // registry id 0
+        };
+        sound(&mut b);
+        b.extend([0, 0]); // no asset, no camera overlay
+        b.extend(allowed);
+        b.extend([1, u8::from(swappable), 1, 0, 0]);
+        sound(&mut b);
+        b
+    }
+
+    fn patched(v: Version, name: &str, parts: &[(&str, &[u8])], removed: &[&str]) -> Stack {
+        let kind = |n: &str| modern::component_id(v, n).expect(n);
+        let mut b = BytesMut::new();
+        varint(&mut b, 1);
+        varint(&mut b, id(v, name));
+        varint(&mut b, parts.len() as i32);
+        varint(&mut b, removed.len() as i32);
+        for (n, value) in parts {
+            varint(&mut b, kind(n));
+            b.extend_from_slice(value);
+        }
+        for n in removed {
+            varint(&mut b, kind(n));
+        }
+        let b = b.freeze();
+        let mut r = ghast_protocol::Reader::new(&b);
+        use ghast_protocol::types::slot::v775::ItemStack;
+        let s = match v {
+            #[cfg(feature = "v26_1")]
+            Version::V26_1 => ItemStack::read(&mut r),
+            #[cfg(feature = "v26_2")]
+            Version::V26_2 => ItemStack::read_776(&mut r),
+            #[cfg(feature = "v26_3")]
+            Version::V26_3 => ItemStack::read_777(&mut r),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => ItemStack::read_778(&mut r),
+            _ => unreachable!("not in this build"),
+        };
+        assert_eq!(r.position(), b.len(), "{v:?}: the whole stack is read");
+        Stack::from_v775(s.expect("a stack").expect("not empty"))
+    }
+
+    /// `Item.use` equips a patched `equippable` only when it is swappable, a player may wear it
+    /// and the item is not consumed instead.
+    #[test]
+    fn right_click_equips_patched_items() {
+        for v in versions() {
+            let equips = |s: Stack| {
+                let mut inv = Inventory::new(v).unwrap();
+                let mut slots = vec![None; 46];
+                slots[36] = Some(s.clone());
+                inv.on_window_items_modern(0, 1, slots, None);
+                let equips = inv.use_equips(false, false);
+                assert_eq!(inv.equip_from_hand(false, false), equips, "{v:?}");
+                assert_eq!(inv.held().is_none(), equips, "{v:?}");
+                assert_eq!(inv.armor(0).is_some(), equips, "{v:?}");
+                equips
+            };
+            let with = |item: &str, value: &[u8]| patched(v, item, &[("equippable", value)], &[]);
+            let anyone: &[u8] = &[0];
+            assert!(equips(with("paper", &hat(v, anyone, true))), "{v:?}");
+            assert!(!equips(with("paper", &hat(v, anyone, false))), "{v:?}");
+            assert!(!equips(with("diamond_helmet", &hat(v, anyone, false))));
+            // the patch decides, not the item: a carved pumpkin is not swappable by default
+            assert!(!equips(item(v, "carved_pumpkin", 1)), "{v:?}");
+            assert!(equips(with("carved_pumpkin", &hat(v, anyone, true))));
+            assert!(!equips(patched(v, "diamond_helmet", &[], &["equippable"])));
+            // allowed_entities: the player's id, another one, a tag
+            let list = |id: i32| {
+                let mut b = BytesMut::new();
+                b.extend_from_slice(&[1, 2]);
+                varint(&mut b, id);
+                b.to_vec()
+            };
+            let player = PLAYER.iter().find(|p| p.0 == v).unwrap().1;
+            assert!(equips(with("paper", &hat(v, &list(player), true))), "{v:?}");
+            assert!(!equips(with("paper", &hat(v, &list(player), false))));
+            assert!(!equips(with("paper", &hat(v, &list(0), true))), "{v:?}");
+            let tag = b"\x01\x00\x10minecraft:undead";
+            assert!(!equips(with("paper", &hat(v, tag, true))), "{v:?}");
+            // food is eaten first
+            assert!(!equips(with("apple", &hat(v, anyone, true))), "{v:?}");
+        }
+    }
+
+    /// `StringUtil.isBlank`: every kind of space, but not U+0085.
+    #[test]
+    fn anvil_names_of_spaces() {
+        for v in versions() {
+            let named = |name: &str| {
+                let sword = item(v, "diamond_sword", 1);
+                let mut inv = open(v, "anvil", &[Some(sword), None, None]);
+                inv.anvil_rename_modern(name).unwrap();
+                inv.anvil_cost() == Some(1)
+            };
+            for name in ["x", "\u{85}", "\u{a0}x"] {
+                assert!(named(name), "{v:?} {name:?}");
+            }
+            for name in [" ", "\u{a0}", "\u{2007}", "\u{202f}", "\u{3000}"] {
+                assert!(!named(name), "{v:?} {name:?}");
+            }
+        }
+    }
+
     /// The creative inventory screen open with an empty inventory.
     fn creative(v: Version) -> Inventory {
         let mut inv = Inventory::new(v).unwrap();

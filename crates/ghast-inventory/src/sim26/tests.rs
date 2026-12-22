@@ -5,13 +5,44 @@ use super::*;
 
 #[test]
 fn fractions() {
-    let w = Frac::new(1, 64).mul(64);
-    assert_eq!(w, Frac::ONE);
-    assert_eq!(
-        Frac::ONE.sub(Frac::new(3, 16)).div_int(Frac::new(1, 16)),
-        13
-    );
-    assert_eq!(Frac::ONE.sub(Frac::new(1, 3)).div_int(Frac::new(1, 64)), 42);
+    let f = |n, d| Frac::new(n, d).unwrap();
+    assert_eq!(f(1, 64).mul(64).unwrap(), Frac::ONE);
+    let room = |used: Frac, item| Frac::ONE.sub(used).unwrap().div_int(item);
+    assert_eq!(room(f(3, 16), f(1, 16)).unwrap(), 13);
+    assert_eq!(room(f(1, 3), f(1, 64)).unwrap(), 42);
+    assert_eq!(room(f(0, 1), f(-1, 64)).unwrap(), -64);
+    assert!(room(f(0, 1), Frac::ZERO).is_err());
+    let max = f(i64::from(i32::MAX), 1);
+    assert!(max.add(max).is_err());
+    let min = f(i64::from(i32::MIN), 1);
+    assert!(min.add(min).is_err() && min.mul(i32::MIN).is_err());
+}
+
+/// A bundle of one item with count -4 weighs nothing, and a server can send it: dividing the
+/// room by that weight has no answer (vanilla's `Fraction` throws), nor has a sum beyond `int`.
+#[cfg(feature = "v26_4")]
+#[test]
+fn a_weightless_bundle_is_unpredictable() {
+    let mv = Mv::V26_4;
+    let id = |n: &str| v::item_id(mv, n).unwrap();
+    let bundle = |items: &[Stack]| {
+        let mut w = BytesMut::new();
+        w.put_varint(items.len() as i32);
+        for s in items {
+            write_template(s, &mut w);
+        }
+        let patch = mv.patch_from_parts(&[(mv.wire(c::BUNDLE_CONTENTS), &w[..])], &[]);
+        Stack::new(id("bundle"), 1, 0).with_data(ItemData::Components(Box::new(patch)))
+    };
+    let mut empty = Bundle::of(mv, &bundle(&[])).unwrap().unwrap();
+    let stone = |n| Stack::new(id("stone"), n, 0);
+    assert_eq!(empty.try_insert(&mut Some(bundle(&[stone(8)]))).unwrap(), 1);
+    let mut weightless = Some(bundle(&[stone(-4)]));
+    assert!(empty.try_insert(&mut weightless).is_err());
+    let mut heavy = Some(bundle(&[stone(i32::MAX), stone(i32::MAX), stone(i32::MAX)]));
+    assert!(empty.try_insert(&mut heavy).is_err());
+    let nested = bundle(&vec![bundle(&[stone(i32::MAX)]); 100]);
+    assert!(empty.try_insert(&mut Some(nested)).is_err());
 }
 
 /// 26.3: fuel and brewing fuel are the stack's components (a patch adds or removes them),

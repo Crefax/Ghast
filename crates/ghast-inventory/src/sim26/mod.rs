@@ -600,31 +600,49 @@ pub(crate) struct Sim26<'a> {
 }
 
 /// Fraction arithmetic of `org.apache.commons.lang3.math.Fraction` (reduced, positive
-/// denominators), for bundle weights.
+/// denominators), for bundle weights. Where that class throws (a result beyond `int`, a
+/// division by zero) there is no prediction.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
-struct Frac(i64, i64);
+struct Frac(i32, i32);
 
 impl Frac {
     const ZERO: Frac = Frac(0, 1);
     const ONE: Frac = Frac(1, 1);
-    fn new(n: i64, d: i64) -> Frac {
-        let g = gcd(n.abs(), d.abs()).max(1);
-        let (n, d) = (n / g, d / g);
-        if d < 0 { Frac(-n, -d) } else { Frac(n, d) }
+    fn new(n: i64, d: i64) -> R<Frac> {
+        if d == 0 {
+            return Err(Unpredictable);
+        }
+        let g = gcd(n.abs(), d.abs()) * d.signum();
+        match (i32::try_from(n / g), i32::try_from(d / g)) {
+            (Ok(n), Ok(d)) => Ok(Frac(n, d)),
+            _ => Err(Unpredictable),
+        }
     }
-    fn add(self, o: Frac) -> Frac {
-        Frac::new(self.0 * o.1 + o.0 * self.1, self.1 * o.1)
+    /// `n / d + sign * (n2 / d2)`: products of two `i32` and their sum stay inside `i128`.
+    fn sum(self, o: Frac, sign: i128) -> R<Frac> {
+        let wide = |a: i32, b: i32| i128::from(a) * i128::from(b);
+        let n = wide(self.0, o.1) + sign * wide(o.0, self.1);
+        match i64::try_from(n) {
+            Ok(n) => Frac::new(n, i64::from(self.1) * i64::from(o.1)),
+            Err(_) => Err(Unpredictable),
+        }
     }
-    fn sub(self, o: Frac) -> Frac {
-        Frac::new(self.0 * o.1 - o.0 * self.1, self.1 * o.1)
+    fn add(self, o: Frac) -> R<Frac> {
+        self.sum(o, 1)
     }
-    fn mul(self, k: i64) -> Frac {
-        Frac::new(self.0 * k, self.1)
+    fn sub(self, o: Frac) -> R<Frac> {
+        self.sum(o, -1)
+    }
+    fn mul(self, k: i32) -> R<Frac> {
+        Frac::new(i64::from(self.0) * i64::from(k), i64::from(self.1))
     }
     /// `divideBy(o).intValue()` (truncates toward zero).
-    fn div_int(self, o: Frac) -> i64 {
-        let f = Frac::new(self.0 * o.1, self.1 * o.0);
-        f.0 / f.1
+    fn div_int(self, o: Frac) -> R<i32> {
+        let f = Frac::new(
+            i64::from(self.0) * i64::from(o.1),
+            i64::from(self.1) * i64::from(o.0),
+        )?;
+        Ok(f.0 / f.1)
     }
 }
 

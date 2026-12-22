@@ -73,6 +73,7 @@ mod inventory;
 mod item;
 #[cfg(modern)]
 mod item26;
+mod java;
 mod menus;
 mod merchant;
 #[cfg(modern)]

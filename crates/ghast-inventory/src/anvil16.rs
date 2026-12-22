@@ -227,7 +227,7 @@ pub(crate) struct Anvil {
 
 /// `StringUtils.isBlank`.
 fn blank(s: Option<&str>) -> bool {
-    s.is_none_or(|s| s.chars().all(char::is_whitespace))
+    s.is_none_or(crate::java::is_blank)
 }
 
 /// `Text.getString()` of a custom name's JSON: plain strings, `text` with `extra`; anything
@@ -373,8 +373,9 @@ fn update_result(
     let max = v.max_durability(a.id).unwrap_or(0);
     let mut t2 = ta.clone();
     let mut map = n::enchantments(v, a, ta.as_ref());
+    // Java's int arithmetic: the server's numbers may be anything
     let mut i = 0i32;
-    let j = n::repair_cost(ta.as_ref()) + b.map_or(0, |_| n::repair_cost(tb.as_ref()));
+    let j = n::repair_cost(ta.as_ref()).wrapping_add(b.map_or(0, |_| n::repair_cost(tb.as_ref())));
     let mut k = 0;
     let mut usage = 0;
     if let Some(b) = b {
@@ -401,10 +402,11 @@ fn update_result(
                 return Ok(empty(0));
             }
             if damageable(v, a.id, t2.as_ref()) && !book {
-                let o = max - n::damage(ta.as_ref());
-                let p = v.max_durability(b.id).unwrap_or(0) - n::damage(tb.as_ref());
-                let q = p + max * 12 / 100;
-                let s = (max - (o + q)).max(0);
+                let o = max.wrapping_sub(n::damage(ta.as_ref()));
+                let max_b = v.max_durability(b.id).unwrap_or(0);
+                let p = max_b.wrapping_sub(n::damage(tb.as_ref()));
+                let q = p.wrapping_add(max * 12 / 100);
+                let s = max.wrapping_sub(o.wrapping_add(q)).max(0);
                 if s < n::damage(t2.as_ref()) {
                     set_damage(&mut t2, durable, s);
                     i += 2;
@@ -414,12 +416,16 @@ fn update_result(
             let mut any_bad = false;
             for (e, lvl) in n::enchantments(v, b, tb.as_ref()) {
                 let t = map.iter().find(|x| x.0 == e).map_or(0, |x| x.1);
-                let mut u = if t == lvl { lvl + 1 } else { lvl.max(t) };
+                let mut u = if t == lvl {
+                    lvl.wrapping_add(1)
+                } else {
+                    lvl.max(t)
+                };
                 let mut ok = acceptable(e, a.id) || creative || v.name(a.id) == "enchanted_book";
                 for &(e2, _) in &map {
                     if e2 != e && !can_combine(e, e2) {
                         ok = false;
-                        i += 1;
+                        i = i.wrapping_add(1);
                     }
                 }
                 if !ok {
@@ -433,7 +439,7 @@ fn update_result(
                         None => map.push((e, u)),
                     }
                     let w = if book { (weight / 2).max(1) } else { weight };
-                    i += w * u;
+                    i = i.wrapping_add(w.wrapping_mul(u));
                     if a.count > 1 {
                         i = 40;
                     }
@@ -447,7 +453,7 @@ fn update_result(
     if blank(name) {
         if custom_name(ta.as_ref()).is_some() {
             k = 1;
-            i += 1;
+            i = i.wrapping_add(1);
             // removeCustomName
             if let Some(c) = &mut t2
                 && let Some(Tag::Compound(d)) =
@@ -471,7 +477,7 @@ fn update_result(
         // different from what was typed)
         if custom_plain(ta.as_ref())?.as_deref() != Some(name) {
             k = 1;
-            i += 1;
+            i = i.wrapping_add(1);
             let json = literal_json(name)?;
             let c = n::create(&mut t2, durable);
             let mut d = match last(c, "display") {
@@ -482,7 +488,7 @@ fn update_result(
             n::put(c, "display", Tag::Compound(d));
         }
     }
-    let mut cost = j + i;
+    let mut cost = j.wrapping_add(i);
     let mut keep = i > 0;
     if k == i && k > 0 && cost >= 40 {
         cost = 39;
@@ -496,7 +502,7 @@ fn update_result(
             w = n::repair_cost(tb.as_ref());
         }
         if k != i || k == 0 {
-            w = w * 2 + 1;
+            w = w.wrapping_mul(2).wrapping_add(1);
         }
         n::put(n::create(&mut t2, durable), "RepairCost", Tag::Int(w));
         // EnchantmentHelper.set(map, stack)
@@ -672,6 +678,7 @@ mod json {
         let mut p = P {
             s: s.as_bytes(),
             i: 0,
+            depth: 0,
         };
         let v = p.value()?;
         p.ws();
@@ -681,7 +688,12 @@ mod json {
     struct P<'a> {
         s: &'a [u8],
         i: usize,
+        /// Arrays and objects open around the current value.
+        depth: usize,
     }
+
+    /// Deeper names are not modelled: reading, walking and dropping one is recursive.
+    const MAX_DEPTH: usize = 64;
 
     impl P<'_> {
         fn ws(&mut self) {
@@ -691,6 +703,16 @@ mod json {
         }
 
         fn value(&mut self) -> Option<Value> {
+            if self.depth > MAX_DEPTH {
+                return None;
+            }
+            self.depth += 1;
+            let v = self.value_here();
+            self.depth -= 1;
+            v
+        }
+
+        fn value_here(&mut self) -> Option<Value> {
             self.ws();
             match *self.s.get(self.i)? {
                 b'{' => {
@@ -818,6 +840,62 @@ mod json {
 mod tests {
     use super::*;
 
+    const V: Version = Version::V1_16_5;
+
+    fn sword(tag: &[(&str, Tag)]) -> Stack {
+        let id = (1..2000).find(|&i| V.name(i) == "diamond_sword").unwrap();
+        let t = tag.iter().map(|(k, v)| ((*k).to_owned(), v.clone()));
+        n::with_tree(id, 1, Some(Compound(t.collect()))).unwrap()
+    }
+
+    fn int(s: Option<&Stack>, key: &str) -> i32 {
+        n::get_int(&n::tree(s.unwrap()).unwrap().unwrap(), key)
+    }
+
+    /// The numbers are the server's; Java's ints wrap where a debug build would panic.
+    #[test]
+    fn numbers_wrap_as_in_java() {
+        let max = sword(&[("RepairCost", Tag::Int(i32::MAX)), ("Damage", Tag::Int(9))]);
+        let o = update_result(V, Some(&max), None, Some("x"), false).unwrap();
+        assert_eq!(o.cost, i32::MIN);
+        assert_eq!(int(o.out.as_ref(), "RepairCost"), i32::MAX);
+        // both costs: -2, and 2 for the repair
+        let o = update_result(V, Some(&max), Some(&max), None, false).unwrap();
+        assert_eq!(o.cost, 0);
+        assert_eq!(int(o.out.as_ref(), "RepairCost"), -1);
+        assert_eq!(int(o.out.as_ref(), "Damage"), 0);
+
+        let min = sword(&[("Damage", Tag::Int(i32::MIN))]);
+        let o = update_result(V, Some(&max), Some(&min), Some("x"), false).unwrap();
+        assert_eq!(int(o.out.as_ref(), "Damage"), 9);
+        let o = update_result(V, Some(&min), Some(&max), Some("x"), false).unwrap();
+        assert_eq!(int(o.out.as_ref(), "Damage"), i32::MIN);
+
+        // sharpness (weight 1): MAX + 1 is MIN, below the maximum level
+        let sharp = Compound(vec![
+            ("id".into(), Tag::String("minecraft:sharpness".into())),
+            ("lvl".into(), Tag::Int(i32::MAX)),
+        ]);
+        let sharp = sword(&[("Enchantments", n::list_tag(vec![sharp]))]);
+        let o = update_result(V, Some(&sharp), Some(&sharp), None, false).unwrap();
+        assert_eq!((o.out, o.cost), (None, i32::MIN));
+    }
+
+    /// `StringUtils.isBlank`: a no-break space is a name.
+    #[test]
+    fn a_no_break_space_is_a_name() {
+        let named = |name: &str| {
+            let o = update_result(V, Some(&sword(&[])), None, Some(name), false).unwrap();
+            o.out.is_some()
+        };
+        for name in ["\u{a0}", "\u{2007}", "\u{202f}", "\u{85}", " x "] {
+            assert!(named(name), "{name:?}");
+        }
+        for name in ["", "  ", "\u{2003}", "\u{3000} ", "\u{180e}"] {
+            assert!(!named(name), "{name:?}");
+        }
+    }
+
     /// The tables as the jar has them (the anvil facts line of the golden).
     #[test]
     fn anvil_facts_1_16_5() {
@@ -889,5 +967,22 @@ mod tests {
         );
         assert!(plain(r#"{"translate":"x"}"#).is_err());
         assert_eq!(literal_json("a\"b").unwrap(), r#"{"text":"a\"b"}"#);
+    }
+
+    /// The server chooses how deep a name nests; a stack overflow would end the process.
+    #[test]
+    fn a_deeply_nested_name_is_not_read() {
+        let read = |depth: usize| {
+            let name = format!("{}\"a\"{}", "[".repeat(depth), "]".repeat(depth));
+            std::thread::Builder::new()
+                .stack_size(2 << 20)
+                .spawn(move || plain(&name).ok())
+                .unwrap()
+                .join()
+                .unwrap()
+        };
+        assert_eq!(read(20).as_deref(), Some("a"));
+        // As long as an NBT string can be.
+        assert_eq!(read(32_000), None);
     }
 }
