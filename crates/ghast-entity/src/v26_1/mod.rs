@@ -353,7 +353,8 @@ pub fn health(e: &Entity) -> Option<f32> {
 /// for other entities and before any health arrived. Kept with and without [`Config::metadata`].
 #[must_use]
 pub fn alive(e: &Entity) -> bool {
-    if !living(e) {
+    // (`living` goes by the registry type, which the bot's own entity does not have)
+    if !e.living {
         return true;
     }
     match health(e) {

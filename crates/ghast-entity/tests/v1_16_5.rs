@@ -769,3 +769,115 @@ fn framed_map_id() {
         assert_eq!(t.get(12).unwrap().frame_rotation(), full.then_some(6));
     }
 }
+
+/// The bot dies and respawns: `is_alive` follows, with and without metadata tracking, also when
+/// a health above 0 arrives without a respawn (a revive).
+#[test]
+fn own_death_ends_with_the_respawn() {
+    for keep in [true, false] {
+        let mut t = tracker(Config::default().with_metadata(keep));
+        let die = || W::new().i32(SELF).i8(3).raw(id::ENTITY_STATUS);
+        t.apply(&die()).unwrap();
+        assert!(!t.me().unwrap().is_alive(), "metadata {keep}: dead");
+        t.apply(&respawn("minecraft:overworld")).unwrap();
+        assert!(t.me().unwrap().is_alive(), "metadata {keep}: same world");
+        t.apply(&die()).unwrap();
+        t.apply(&respawn("minecraft:the_nether")).unwrap();
+        assert!(t.me().unwrap().is_alive(), "metadata {keep}: other world");
+    }
+    let mut t = tracker(Config::default());
+    t.apply(&W::new().i32(SELF).i8(3).raw(id::ENTITY_STATUS))
+        .unwrap();
+    t.apply(
+        &W::new()
+            .varint(SELF)
+            .u8(8)
+            .varint(2)
+            .f32(20.0)
+            .u8(0xFF)
+            .raw(id::ENTITY_METADATA),
+    )
+    .unwrap();
+    assert!(t.me().unwrap().is_alive(), "health 20 without a respawn");
+}
+
+/// `set_passengers` tells who got on and who got off (not who stays); so does the vehicle's
+/// removal.
+#[test]
+fn mount_events() {
+    let mut t = tracker(Config::default().with_events(true));
+    for id in [20, 21, 22] {
+        spawn_living(&mut t, id, 65, [0.0; 3], [0; 3]);
+    }
+    let mut mounts = |p: &ghast_protocol::RawPacket| -> Vec<(i32, Option<i32>)> {
+        t.store_mut().drain_events().for_each(drop);
+        t.apply(p).unwrap();
+        t.store_mut()
+            .drain_events()
+            .filter_map(|e| match e {
+                ghast_entity::Event::Mounted { id, vehicle } => Some((id, vehicle)),
+                _ => None,
+            })
+            .collect()
+    };
+    let pass = |v: i32, ids: &[i32]| {
+        let w = W::new().varint(v).varint(ids.len() as i32);
+        ids.iter()
+            .fold(w, |w, &i| w.varint(i))
+            .raw(id::SET_PASSENGERS)
+    };
+    assert_eq!(mounts(&pass(20, &[21])), [(21, Some(20))]);
+    assert_eq!(mounts(&pass(20, &[21, SELF])), [(SELF, Some(20))]);
+    assert_eq!(mounts(&pass(20, &[SELF, 21])), [], "only the order");
+    assert_eq!(mounts(&pass(20, &[SELF])), [(21, None)]);
+    assert_eq!(mounts(&pass(20, &[21])), [(SELF, None), (21, Some(20))]);
+    // to another vehicle: one change
+    assert_eq!(mounts(&pass(22, &[21])), [(21, Some(22))]);
+    assert_eq!(
+        mounts(&W::new().varint(1).varint(22).raw(id::ENTITY_DESTROY)),
+        [(21, None)],
+        "the vehicle is gone"
+    );
+    assert_eq!(mounts(&pass(20, &[21])), [(21, Some(20))]);
+    assert_eq!(mounts(&pass(20, &[])), [(21, None)]);
+}
+
+/// A pickup of the bot itself (no real server sends one) leaves it in the client view too.
+#[test]
+fn collecting_the_bot_changes_nothing() {
+    let mut t = tracker(Config::default().with_client_motion(true));
+    spawn_living(&mut t, 7, 102, [0.0; 3], [0; 3]);
+    assert!(t.client_tick_rank(SELF).is_some());
+    let w = W::new().varint(SELF).varint(7).varint(1);
+    t.apply(&w.raw(id::COLLECT)).unwrap();
+    assert!(t.me().is_some());
+    assert!(t.client_tick_rank(SELF).is_some());
+}
+
+/// A player that is not in the tab list has no client entity, nor that of the entity whose id
+/// it takes over.
+#[test]
+fn an_unlisted_player_does_not_move_like_the_last_entity() {
+    let mut t = tracker(Config::default().with_client_motion(true));
+    spawn_living(&mut t, 7, 102, [1.0, 64.0, 1.0], [0; 3]);
+    assert!(t.client_position(7).is_some());
+    let w = W::new().varint(7).uuid(99);
+    let w = w.f64(50.0).f64(64.0).f64(50.0).i8(0).i8(0);
+    t.apply(&w.raw(id::NAMED_ENTITY_SPAWN)).unwrap();
+    assert_eq!(t.get(7).unwrap().position(), [50.0, 64.0, 50.0]);
+    assert_eq!(t.client_position(7), None);
+}
+
+/// Counts no real server sends do not panic.
+#[test]
+fn collecting_from_a_negative_stack() {
+    let mut t = tracker(Config::default());
+    spawn_object(&mut t, 10, 37, [0.0; 3], 0, [0; 3]);
+    let item = W::new().bool(true).varint(1).i8(-128).u8(0);
+    let w = W::new().varint(10).u8(7).varint(6).bytes(&item.0).u8(0xFF);
+    t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+    assert_eq!(v1_16_5::item(t.get(10).unwrap()).unwrap().count, -128);
+    let w = W::new().varint(10).varint(SELF).varint(i32::MAX);
+    t.apply(&w.raw(id::COLLECT)).unwrap();
+    assert!(t.get(10).is_none());
+}

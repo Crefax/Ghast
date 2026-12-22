@@ -1185,7 +1185,6 @@ impl Tracker {
                     Some(e) => {
                         // LivingEntity.handleEntityEvent(3): setHealth(0), die.
                         if status == 3 && e.living {
-                            e.mark_dead();
                             e.m.set_flag(st::DEAD, true);
                             if keep {
                                 e.meta.set(meta::HEALTH, MetaValue::Float(0.0));
@@ -1439,6 +1438,7 @@ impl Tracker {
                     me.equipment = None;
                     if p.copy_metadata & 2 == 0 {
                         me.meta.clear();
+                        me.m.set_flag(st::DEAD, false);
                     }
                 }
                 let me = s.self_id;

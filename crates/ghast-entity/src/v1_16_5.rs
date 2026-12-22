@@ -560,9 +560,11 @@ impl Tracker {
                     Some(e) => {
                         // LivingEntity.handleEntityEvent(3): setHealth(0), die.
                         if status == 3 && e.living {
-                            e.mark_dead();
+                            // Kept as the health, which the server may raise again.
                             if keep {
                                 e.meta.set(meta::HEALTH, MetaValue::Float(0.0));
+                            } else {
+                                e.mark_dead();
                             }
                         }
                         true
@@ -593,6 +595,11 @@ impl Tracker {
                 s.spawn(e);
                 if listed {
                     client_spawned(s, client, eid, name);
+                } else if let Some(c) = client
+                    && Some(eid) != s.self_id
+                {
+                    // Nor does the entity it replaced live on in the client view.
+                    c.remove(eid);
                 }
                 true
             }
@@ -723,11 +730,12 @@ impl Tracker {
                             true
                         };
                         s.picked_up(collected, collector, Some(amount), held, gone);
-                        if gone {
-                            s.remove(collected);
-                            if let Some(c) = client {
-                                c.remove(collected);
-                            }
+                        // (the bot itself stays)
+                        if gone
+                            && s.remove(collected)
+                            && let Some(c) = client
+                        {
+                            c.remove(collected);
                         }
                         true
                     }
@@ -837,6 +845,7 @@ impl Tracker {
                 // A new player entity: effects reset, metadata is copied over by vanilla.
                 if let Some(me) = s.self_id.and_then(|i| s.map.get_mut(&i)) {
                     me.clear_effects();
+                    me.revive(meta::HEALTH);
                     me.equipment = None;
                 }
                 if *p.world_name != *self.world_name {
@@ -944,7 +953,7 @@ fn shrink_item(e: &mut Entity, amount: i32) -> bool {
     else {
         return true;
     };
-    let left = i32::from(it.count) - amount.max(0);
+    let left = i32::from(it.count).saturating_sub(amount.max(0));
     if left <= 0 {
         return true;
     }

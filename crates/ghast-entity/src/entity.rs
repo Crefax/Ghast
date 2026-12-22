@@ -174,6 +174,14 @@ impl Metadata {
         }
     }
 
+    /// Forgets the value at `index`.
+    #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+    pub(crate) fn remove(&mut self, index: u8) {
+        let mut v = std::mem::take(&mut self.entries).into_vec();
+        v.retain(|(i, _)| *i != index);
+        self.entries = v.into_boxed_slice();
+    }
+
     /// Appends a new index (the block grows by exactly one entry).
     #[cold]
     #[inline(never)]
@@ -459,6 +467,7 @@ impl Entity {
     }
 
     pub(crate) const RIDES: u8 = 1;
+    /// A living entity died (set only without metadata tracking, and only before 26.x).
     pub(crate) const DEAD: u8 = 2;
     /// The client ran the entity's own tick (1.16 tracker's `client_simulated`): `pos` is the
     /// client's position, the tracked (packet) position is kept in `traced` as `f64` bits.
@@ -475,11 +484,24 @@ impl Entity {
         self.bits & Self::RIDES != 0
     }
 
-    /// A living entity's death event arrived ([`Entity::is_alive`]).
+    /// A living entity's death event arrived and no metadata is kept to say so (before 26.x;
+    /// [`Entity::is_alive`]).
+    #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
     #[inline]
     pub(crate) fn mark_dead(&mut self) {
         if self.living {
             self.bits |= Self::DEAD;
+        }
+    }
+
+    /// The bot respawned (before 26.x): its new player lives. The dead one's health (metadata
+    /// `health`) is dropped, also where the client copies the metadata over; the server sends
+    /// the new health.
+    #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+    pub(crate) fn revive(&mut self, health: u8) {
+        self.bits &= !Self::DEAD;
+        if !self.is_alive() {
+            self.meta.remove(health);
         }
     }
 

@@ -1021,3 +1021,67 @@ fn framed_map_id() {
     t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
     assert_eq!(t.get(12).unwrap().framed_map(), None);
 }
+
+/// The bot dies and respawns: `is_alive` follows, with and without metadata tracking, also when
+/// a health above 0 arrives without a respawn (a revive).
+#[test]
+fn own_death_ends_with_the_respawn() {
+    for keep in [true, false] {
+        let mut t = tracker(Config::default().with_metadata(keep));
+        let respawn = |dim: i32| {
+            W::new()
+                .i32(dim)
+                .u8(0)
+                .u8(0)
+                .str("default")
+                .raw(id::RESPAWN)
+        };
+        let die = || W::new().i32(SELF).i8(3).raw(id::ENTITY_STATUS);
+        t.apply(&die()).unwrap();
+        assert!(!t.me().unwrap().is_alive(), "metadata {keep}: dead");
+        t.apply(&respawn(0)).unwrap();
+        assert!(t.me().unwrap().is_alive(), "metadata {keep}: same world");
+        t.apply(&die()).unwrap();
+        t.apply(&respawn(-1)).unwrap();
+        assert!(t.me().unwrap().is_alive(), "metadata {keep}: other world");
+    }
+    let mut t = tracker(Config::default());
+    t.apply(&W::new().i32(SELF).i8(3).raw(id::ENTITY_STATUS))
+        .unwrap();
+    t.apply(
+        &W::new()
+            .varint(SELF)
+            .u8((3 << 5) | 6)
+            .f32(20.0)
+            .u8(0x7F)
+            .raw(id::ENTITY_METADATA),
+    )
+    .unwrap();
+    assert!(t.me().unwrap().is_alive(), "health 20 without a respawn");
+}
+
+/// `attach_entity` tells who got on and who got off, also the rider another one replaces.
+#[test]
+fn mount_events() {
+    let mut t = tracker(Config::default().with_events(true));
+    for id in [20, 21] {
+        spawn_zombie(&mut t, id, 0, 0, 0, [0; 3], no_meta());
+    }
+    let mut mounts = |rider: i32, vehicle: i32| -> Vec<(i32, Option<i32>)> {
+        t.store_mut().drain_events().for_each(drop);
+        let w = W::new().i32(rider).i32(vehicle).u8(0);
+        t.apply(&w.raw(id::ATTACH_ENTITY)).unwrap();
+        t.store_mut()
+            .drain_events()
+            .filter_map(|e| match e {
+                ghast_entity::Event::Mounted { id, vehicle } => Some((id, vehicle)),
+                _ => None,
+            })
+            .collect()
+    };
+    assert_eq!(mounts(21, 20), [(21, Some(20))]);
+    assert_eq!(mounts(21, 20), [], "rides it already");
+    assert_eq!(mounts(SELF, 20), [(21, None), (SELF, Some(20))]);
+    assert_eq!(mounts(SELF, -1), [(SELF, None)]);
+    assert_eq!(mounts(SELF, -1), [], "rode nothing");
+}

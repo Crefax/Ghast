@@ -358,9 +358,11 @@ impl Tracker {
                     Some(e) => {
                         // LivingEntity.handleEntityEvent(3): setHealth(0), die.
                         if status == 3 && e.living {
-                            e.mark_dead();
+                            // Kept as the health, which the server may raise again.
                             if keep {
                                 e.meta.set(meta::HEALTH, MetaValue::Float(0.0));
+                            } else {
+                                e.mark_dead();
                             }
                         }
                         true
@@ -551,6 +553,7 @@ impl Tracker {
                 // copied over from the old one (as in 1.16).
                 if let Some(me) = s.self_id.and_then(|i| s.map.get_mut(&i)) {
                     me.clear_effects();
+                    me.revive(meta::HEALTH);
                     me.equipment = None;
                 }
                 if dim != self.dimension {

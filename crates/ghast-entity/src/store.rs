@@ -196,7 +196,9 @@ pub enum Event {
     Equipment(i32),
     /// Effects changed.
     Effects(i32),
-    /// Riding changed: `id` now rides `vehicle`.
+    /// Riding changed: `id` now rides `vehicle`. Getting off is told on every version, also when
+    /// the vehicle is removed (then before its [`Event::Removed`]) or the world changes, but not
+    /// for a rider that is removed itself; a move to another vehicle is one event.
     Mounted {
         /// Rider.
         id: i32,
@@ -796,6 +798,11 @@ impl Entities {
     pub fn clear(&mut self) {
         if self.config.events {
             let me = self.self_id;
+            if let Some(id) = me
+                && self.map.get(&id).is_some_and(Entity::rides)
+            {
+                self.events.push(Event::Mounted { id, vehicle: None });
+            }
             self.events.extend(
                 self.map
                     .values()
@@ -1329,8 +1336,10 @@ impl Entities {
             if let Some(p) = self.map.get_mut(&p)
                 && p.vehicle() == Some(id)
             {
+                let id = p.id;
                 p.set_vehicle(None);
                 self.riders = self.riders.saturating_sub(1);
+                self.event(Event::Mounted { id, vehicle: None });
             }
         }
         if self.any_leash {
@@ -1439,8 +1448,10 @@ impl Entities {
                 if let Some(p) = self.map.get_mut(&p)
                     && p.rides()
                 {
+                    let id = p.id;
                     p.set_vehicle(None);
                     self.riders = self.riders.saturating_sub(1);
+                    self.event(Event::Mounted { id, vehicle: None });
                 }
             }
             if let Some(ve) = self.map.get_mut(&v) {
@@ -1451,7 +1462,9 @@ impl Entities {
                 self.riders += 1;
             }
         }
-        self.event(Event::Mounted { id: rider, vehicle });
+        if old != vehicle {
+            self.event(Event::Mounted { id: rider, vehicle });
+        }
         true
     }
 
@@ -1461,12 +1474,15 @@ impl Entities {
             return false;
         };
         let old = v.take_passengers();
+        let first = self.events.len();
         for p in &old {
             if let Some(p) = self.map.get_mut(p)
                 && p.vehicle() == Some(vehicle)
             {
+                let id = p.id;
                 p.set_vehicle(None);
                 self.riders = self.riders.saturating_sub(1);
+                self.event(Event::Mounted { id, vehicle: None });
             }
         }
         // Reuse the old buffer for the new list (no allocation in steady state).
@@ -1476,7 +1492,15 @@ impl Entities {
             v.set_passengers(old);
         }
         for id in ids {
-            self.mount(id, Some(vehicle), false);
+            let left = Event::Mounted { id, vehicle: None };
+            let left = self.events[first..].iter().position(|e| *e == left);
+            if self.mount(id, Some(vehicle), false)
+                && let Some(i) = left
+            {
+                // It only stayed: neither got off nor on.
+                self.events.pop();
+                self.events.remove(first + i);
+            }
         }
         true
     }
@@ -1561,8 +1585,14 @@ mod tests {
         s.spawn(Entity::new(9, EntityType::Registry(1))); // ignored: own id
         assert_eq!(s.get(9).unwrap().entity_type(), EntityType::Player);
         assert!(!s.remove(9));
+        assert!(s.set_passengers(4, [9].into_iter()));
         s.drain_events().for_each(drop);
         s.clear();
+        let off = Event::Mounted {
+            id: 9,
+            vehicle: None,
+        };
+        assert_eq!(s.events.remove(0), off);
         assert_eq!(s.len(), 1);
         assert!(s.me().is_some());
         assert_eq!(s.drain_events().count(), 4);
