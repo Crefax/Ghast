@@ -240,7 +240,6 @@ pub const NO_BLOCKSTATES: &[&str] = &[
     "ender_chest",
     "standing_sign",
     "wall_sign",
-    "monster_egg",
     "end_portal",
     "skull",
     "barrier",

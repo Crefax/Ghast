@@ -132,9 +132,24 @@ const LOOKALIKES: &[(&str, &str)] = &[
     ("resin_bricks", "bricks"),
     ("red_shrub", "dead_bush"),
     ("shelf_mushroom", "brown_mushroom"),
+    // 1.8's pumpkin is the carved one
+    ("pumpkin", "carved_pumpkin"),
+    // 1.17 split the cauldron by its content
+    ("water_cauldron", "cauldron"),
+    ("lava_cauldron", "cauldron"),
+    ("powder_snow_cauldron", "cauldron"),
+    // 1.8 stems turn to their fruit by themselves
+    ("attached_melon_stem", "melon_stem"),
+    ("attached_pumpkin_stem", "pumpkin_stem"),
+    ("big_dripleaf_stem", "sugar_cane"),
+    ("lantern", "glowstone"),
+    // 1.16.5's name of the iron chain
+    ("chain", "iron_bars"),
+    ("deepslate_copper_ore", "iron_ore"),
 ];
 
-/// Name endings: a 1.8 block of the same shape (properties are matched by name).
+/// Name endings: a 1.8 block of the same shape (properties are matched by name). The first one
+/// that matches counts: longer endings come first.
 const SHAPES: &[(&str, &str)] = &[
     ("_wall_hanging_sign", "oak_wall_sign"),
     ("_hanging_sign", "oak_sign"),
@@ -171,8 +186,8 @@ const SHAPES: &[(&str, &str)] = &[
     ("_chain", "iron_bars"),
     ("_lantern", "glowstone"),
     ("_rail", "rail"),
-    ("_torch", "torch"),
     ("_wall_torch", "wall_torch"),
+    ("_torch", "torch"),
 ];
 
 /// The flattened name of the legacy table, as this version calls it (a rename only when the
@@ -271,6 +286,7 @@ fn alternatives(name: &str) -> Vec<String> {
             s if s.ends_with("_slab") => "brick_slab".into(),
             s if s.ends_with("_bulb") => "redstone_lamp".into(),
             s if s.ends_with("_bars") || s.ends_with("_chain") => "iron_bars".into(),
+            s if s.ends_with("_wall_torch") => "wall_torch".into(),
             s if s.ends_with("_lantern") || s.ends_with("_torch") => "torch".into(),
             _ => "orange_terracotta".into(),
         };
@@ -304,7 +320,11 @@ fn lookalike(s: BlockState) -> Option<u16> {
         let Some(list) = candidates().get(&b.id()) else {
             continue;
         };
-        let mine: Vec<(Property, &str)> = s.properties().collect();
+        let mut mine: Vec<(Property, &str)> = s.properties().collect();
+        if s.block().name().starts_with("attached_") {
+            // a stem at its fruit is fully grown
+            mine.extend(Property::from_name("age").map(|p| (p, "7")));
+        }
         let mut best: Option<(usize, u16)> = None;
         for (raw, props) in list {
             let score = props.iter().filter(|p| mine.contains(p)).count();
@@ -736,6 +756,15 @@ mod tests {
         assert_eq!(b("red_wool"), 35 << 4 | 14);
         assert_eq!(b("oak_log[axis=x]"), 17 << 4 | 4);
         assert_eq!(b("ladder[facing=north]"), 65 << 4 | 2);
+    }
+
+    /// An ending never comes after a shorter one that also matches (it would not be reached).
+    #[test]
+    fn shapes_are_reachable() {
+        for (i, (late, _)) in SHAPES.iter().enumerate() {
+            let early = SHAPES[..i].iter().find(|s| late.ends_with(s.0));
+            assert_eq!(early, None, "{late}");
+        }
     }
 
     #[test]

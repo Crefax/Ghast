@@ -17,7 +17,7 @@ const WORKER: &[u8] = include_bytes!("../../web/dist/worker.js");
 const PAGE: &str = include_str!("../../web/dist/page.html");
 const IMAGES: &str = include_str!("../../web/dist/images.json");
 /// Bumped when the builder's output changes (invalidates cached builds).
-const BUILDER: u32 = 1;
+const BUILDER: u32 = 2;
 
 /// One served file.
 #[derive(Debug, Clone)]
@@ -46,6 +46,19 @@ fn gzip(b: &[u8]) -> Bytes {
     let mut e = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::best());
     let _ = e.write_all(b);
     Bytes::from(e.finish().unwrap_or_default())
+}
+
+/// The folder name of a build: another jar, image list, release or [`BUILDER`] is another build.
+fn build_key(jar_sum: &str, builder: u32) -> String {
+    let mut h = sha1::Sha1::new();
+    h.update(jar_sum.as_bytes());
+    h.update(IMAGES.as_bytes());
+    h.update(env!("CARGO_PKG_VERSION").as_bytes());
+    h.update(builder.to_le_bytes());
+    h.finalize()[..8]
+        .iter()
+        .map(|x| format!("{x:02x}"))
+        .collect()
 }
 
 /// The data and pack built under `key`, from `<built>/<key>/` or by `build` (and kept there).
@@ -111,17 +124,7 @@ impl Assets {
     pub fn load(cache: &Path, jar: Option<&Path>) -> std::io::Result<Assets> {
         let jar_path = jar::client_jar(cache, jar)?;
         let jar_sum = jar::sha1_file(&jar_path)?;
-        let key: String = {
-            let mut h = sha1::Sha1::new();
-            h.update(jar_sum.as_bytes());
-            h.update(IMAGES.as_bytes());
-            h.update(env!("CARGO_PKG_VERSION").as_bytes());
-            h.update(BUILDER.to_le_bytes());
-            h.finalize()[..8]
-                .iter()
-                .map(|x| format!("{x:02x}"))
-                .collect()
-        };
+        let key = build_key(&jar_sum, BUILDER);
         let (data, pack) = cached(&cache.join("built"), &key, || build(&jar_path))?;
         Ok(Self::from_parts(data, pack))
     }
@@ -199,6 +202,32 @@ pub fn build(jar_path: &Path) -> std::io::Result<(Vec<u8>, Vec<u8>)> {
 mod tests {
     use super::*;
 
+    /// The six kinds of infested stone have no blockstates file of their own name in the jar.
+    #[test]
+    fn infested_stone_has_models() {
+        let kinds = [
+            "stone",
+            "cobblestone",
+            "stonebrick_normal",
+            "stonebrick_mossy",
+            "stonebrick_cracked",
+            "stonebrick_chiseled",
+        ];
+        let model = br##"{"elements": [{"from": [0, 0, 0], "to": [16, 16, 16],
+            "faces": {"up": {"texture": "#all"}}}], "textures": {"all": "blocks/stone"}}"##;
+        let files: models::Files = kinds
+            .iter()
+            .map(|k| (format!("models/block/{k}.json"), model.to_vec()))
+            .chain([("textures/blocks/stone.png".to_string(), Vec::new())])
+            .collect();
+        let (data, _) = models::build(&files, &[]);
+        let block = data.blocks[97].as_ref().unwrap();
+        assert_eq!(block.name, "monster_egg");
+        let keys: Vec<&str> = block.variants.keys().map(String::as_str).collect();
+        let want: Vec<String> = (0..6).map(|i| format!("v={i},normal")).collect();
+        assert_eq!(keys, want);
+    }
+
     /// A build cut short by a crash or a power cut is made again, not served for good.
     #[test]
     fn a_damaged_build_is_not_used() {
@@ -226,6 +255,24 @@ mod tests {
         let before = builds.get();
         assert_eq!((load(), load()), (parts().unwrap(), parts().unwrap()));
         assert_eq!(builds.get(), before + 1, "a missing file");
+        let _ = std::fs::remove_dir_all(&built);
+    }
+
+    /// What an older builder made of the same jar is built again, and its folder removed.
+    #[test]
+    fn a_build_of_an_older_builder_is_not_used() {
+        let built = std::env::temp_dir().join(format!("ghast-assets-old-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&built);
+        let load = |builder: u32, data: &[u8]| {
+            let parts = (data.to_vec(), Vec::new());
+            cached(&built, &build_key("jar", builder), || Ok(parts))
+                .unwrap()
+                .0
+        };
+        assert_eq!(load(BUILDER - 1, b"old"), b"old");
+        assert_eq!(load(BUILDER - 1, b"-"), b"old", "cached");
+        assert_eq!(load(BUILDER, b"new"), b"new");
+        assert!(!built.join(build_key("jar", BUILDER - 1)).exists());
         let _ = std::fs::remove_dir_all(&built);
     }
 

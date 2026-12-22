@@ -263,6 +263,16 @@ pub(crate) fn stack_of_in(e: &Entity, m: Option<&ModernMap>) -> (u16, u16) {
             _ => {}
         }
     }
+    if let (EntityClass::Object, Some(m)) = (e.class(), modern(e, m)) {
+        match (m.info)(e.entity_type()).map_or("", |i| i.name) {
+            "falling_block" => {
+                let raw = (m.block)(e.data() as u32);
+                return (raw >> 4, raw & 15);
+            }
+            "tnt" => return (46, 0),
+            _ => {}
+        }
+    }
     e.equipment(0)
         .filter(|it| it.id > 0)
         .map_or((0, 0), |it| page_item(e, m, it.id, it.damage))
@@ -335,8 +345,13 @@ pub fn variant_of(e: &Entity) -> u16 {
 /// [`variant_of`] with the session's mapping: types read through it keep the plain model (their
 /// metadata indices are not 1.8's), minecarts their class's block.
 pub(crate) fn variant_of_in(e: &Entity, m: Option<&ModernMap>) -> u16 {
-    if modern(e, m).is_some() {
-        return object_info(e).map_or(0, |o| cart_block(&o.name));
+    if let Some(m) = modern(e, m) {
+        if let Some(o) = object_info(e) {
+            return cart_block(&o.name);
+        }
+        return (m.info)(e.entity_type())
+            .filter(|i| i.name.ends_with("_minecart"))
+            .map_or(0, |i| cart_block(&(m.entity_name)(i.name)));
     }
     variant_of(e)
 }
@@ -482,6 +497,89 @@ pub(crate) fn estate_flags_in(e: &Entity, m: Option<&ModernMap>, sleeping: bool)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// The entity a `spawn_entity` packet of 1.16.5 or 26.x makes.
+    fn spawned(game: ghast_client::GameVersion, name: &str, data: i32) -> Entity {
+        let varint = |b: &mut Vec<u8>, mut v: u32| {
+            while v >= 0x80 {
+                b.push(v as u8 | 0x80);
+                v >>= 7;
+            }
+            b.push(v as u8);
+        };
+        let map = crate::modern_map(game).unwrap();
+        let ty = (0..400)
+            .find(|&i| (map.info)(EntityType::Registry(i)).is_some_and(|x| x.name == name))
+            .unwrap();
+        let mut b = vec![7];
+        b.extend([1; 16]);
+        varint(&mut b, u32::from(ty));
+        b.extend([0; 24]);
+        let config = ghast_entity::Config::default();
+        macro_rules! spawn {
+            ($v:ident) => {{
+                let mut t = ghast_entity::$v::Tracker::new(config);
+                let id = ghast_protocol::$v::play::clientbound::id::SPAWN_ENTITY;
+                t.apply_body(id, &b.into()).unwrap();
+                t.get(7).unwrap().clone()
+            }};
+        }
+        if game == ghast_client::GameVersion::V1_16_5 {
+            // pitch, yaw, data, velocity
+            b.extend([0; 2]);
+            b.extend(data.to_be_bytes());
+            b.extend([0; 6]);
+            return spawn!(v1_16_5);
+        }
+        // no velocity, pitch, yaw, head yaw, data
+        b.extend([0; 4]);
+        varint(&mut b, data as u32);
+        match game {
+            #[cfg(feature = "v26_1")]
+            ghast_client::GameVersion::V26_1 => spawn!(v26_1),
+            #[cfg(feature = "v26_2")]
+            ghast_client::GameVersion::V26_2 => spawn!(v26_2),
+            #[cfg(feature = "v26_3")]
+            ghast_client::GameVersion::V26_3 => spawn!(v26_3),
+            #[cfg(feature = "v26_4")]
+            ghast_client::GameVersion::V26_4 => spawn!(v26_4),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Falling blocks, lit TNT and what a minecart carries, by registry type.
+    #[test]
+    fn blocks_of_modern_entities() {
+        use ghast_client::GameVersion as G;
+        for game in [G::V1_16_5, G::V26_1, G::V26_2, G::V26_3, G::V26_4] {
+            let Some(map) = crate::modern_map(game) else {
+                continue;
+            };
+            let m = Some(map);
+            let stack = |name, data| stack_of_in(&spawned(game, name, data), m);
+            // the first state drawn as red sand (12:1)
+            let sand = (0..40_000)
+                .find(|&s| (map.block)(s) == 12 << 4 | 1)
+                .unwrap();
+            assert_eq!(stack("falling_block", sand as i32), (12, 1), "{game:?}");
+            assert_eq!(stack("tnt", 0), (46, 0), "{game:?}");
+            assert_eq!(stack("arrow", 5), (0, 0), "{game:?}");
+            for (name, block) in [
+                ("minecart", 0),
+                ("chest_minecart", 54 << 4 | 2),
+                ("furnace_minecart", 61 << 4 | 2),
+                ("tnt_minecart", 46 << 4),
+                ("spawner_minecart", 52 << 4),
+                ("hopper_minecart", 154 << 4),
+                ("command_block_minecart", 137 << 4),
+                ("falling_block", 0),
+                ("zombie", 0),
+            ] {
+                let e = spawned(game, name, 0);
+                assert_eq!(variant_of_in(&e, m), block, "{game:?} {name}");
+            }
+        }
+    }
 
     #[test]
     fn angles_match_the_page_convention() {

@@ -754,33 +754,30 @@ pub fn build(files: &Files, images: &[String]) -> (ModelData, HashMap<String, St
             let raw = files
                 .get(&format!("blockstates/{file}.json"))
                 .and_then(|f| serde_json::from_slice::<Value>(f).ok());
-            if let Some(raw_vars) = raw.as_ref().and_then(|r| r["variants"].as_object()) {
-                if let Some(rules) = variants(name) {
-                    for (i, rule) in rules.iter().enumerate() {
-                        match rule {
-                            Rule::Model(m) => {
-                                let r =
-                                    b.refs(&serde_json::json!({ "model": m }), &|m| m.to_string());
-                                if !r.is_empty() {
-                                    vs.insert(format!("v={i},normal"), r);
-                                }
-                            }
-                            Rule::Rename(rn) => {
-                                for (k, val) in raw_vars {
-                                    let r = b.refs(val, &|m| rn.apply(m));
-                                    if !r.is_empty() {
-                                        vs.insert(format!("v={i},{k}"), r);
-                                    }
-                                }
+            // (infested stone has no file: its rules name the models themselves)
+            let raw_vars = raw.as_ref().and_then(|r| r["variants"].as_object());
+            for (i, rule) in variants(name).iter().flatten().enumerate() {
+                match rule {
+                    Rule::Model(m) => {
+                        let r = b.refs(&serde_json::json!({ "model": m }), &|m| m.to_string());
+                        if !r.is_empty() {
+                            vs.insert(format!("v={i},normal"), r);
+                        }
+                    }
+                    Rule::Rename(rn) => {
+                        for (k, val) in raw_vars.into_iter().flatten() {
+                            let r = b.refs(val, &|m| rn.apply(m));
+                            if !r.is_empty() {
+                                vs.insert(format!("v={i},{k}"), r);
                             }
                         }
                     }
                 }
-                for (k, val) in raw_vars {
-                    let r = b.refs(val, &|m| m.to_string());
-                    if !r.is_empty() {
-                        vs.insert(k.clone(), r);
-                    }
+            }
+            for (k, val) in raw_vars.into_iter().flatten() {
+                let r = b.refs(val, &|m| m.to_string());
+                if !r.is_empty() {
+                    vs.insert(k.clone(), r);
                 }
             }
         }
