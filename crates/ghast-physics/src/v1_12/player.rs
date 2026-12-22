@@ -1878,7 +1878,11 @@ const STONE: BlockState = ghast_data::v1_12::Block::STONE.default_state();
 #[inline]
 fn ceil(v: f64) -> i32 {
     let i = v as i32;
-    if v > f64::from(i) { i + 1 } else { i }
+    if v > f64::from(i) {
+        i.wrapping_add(1)
+    } else {
+        i
+    }
 }
 
 /// Entity position from its box (vanilla `updateSubmergedInWaterState` / resetPositionToBB).

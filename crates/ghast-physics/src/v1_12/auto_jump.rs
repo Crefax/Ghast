@@ -251,7 +251,11 @@ fn gather<W: BlockView<State = BlockState>>(
 
 fn ceil(v: f64) -> i32 {
     let i = v as i32;
-    if v > f64::from(i) { i + 1 } else { i }
+    if v > f64::from(i) {
+        i.wrapping_add(1)
+    } else {
+        i
+    }
 }
 
 #[cfg(test)]

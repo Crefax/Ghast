@@ -105,7 +105,11 @@ pub fn sqrt_f(v: f32) -> f32 {
 #[must_use]
 pub fn ceil(v: f64) -> i32 {
     let i = v as i32;
-    if v > f64::from(i) { i + 1 } else { i }
+    if v > f64::from(i) {
+        i.wrapping_add(1)
+    } else {
+        i
+    }
 }
 
 /// `Mth.clamp(double, double, double)` (`Math.min(Math.max(v, lo), hi)` semantics for NaN: a NaN
@@ -129,7 +133,7 @@ pub fn frac(v: f64) -> f64 {
 #[must_use]
 pub fn lfloor(v: f64) -> i64 {
     let i = v as i64;
-    if v < i as f64 { i - 1 } else { i }
+    if v < i as f64 { i.wrapping_sub(1) } else { i }
 }
 
 /// `Mth.sign(double)`.
@@ -586,6 +590,13 @@ pub fn acos(x: f64) -> f64 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Beyond the smallest and the largest integer Java's arithmetic wraps.
+    #[test]
+    fn rounding_wraps_like_java() {
+        assert_eq!([ceil(0.5), ceil(-0.5), ceil(1.0e300)], [1, 0, i32::MIN]);
+        assert_eq!([lfloor(-0.5), lfloor(-1.0e300)], [-1, i64::MAX]);
+    }
 
     /// FNV-1a over the table bits, sign-extended like a Java `long ^ int`. The constant was
     /// printed by a JDK 25 building the table with `(float) Math.sin(i / 10430.378350470453)`.

@@ -494,7 +494,7 @@ impl World {
 /// Java `MathHelper.floor(float)`.
 fn floor(v: f32) -> i32 {
     let i = v as i32;
-    if v < i as f32 { i - 1 } else { i }
+    if v < i as f32 { i.wrapping_sub(1) } else { i }
 }
 
 #[inline]

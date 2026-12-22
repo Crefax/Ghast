@@ -256,7 +256,11 @@ fn height_at<W: BlockView<State = BlockState>>(w: &W, x: i32, y: i32, z: i32, f:
 #[inline]
 pub(crate) fn ceil(v: f64) -> i32 {
     let i = v as i32;
-    if v > f64::from(i) { i + 1 } else { i }
+    if v > f64::from(i) {
+        i.wrapping_add(1)
+    } else {
+        i
+    }
 }
 
 /// The fluid in the block containing a point (vanilla `world.getFluidState(new BlockPos(..))`).

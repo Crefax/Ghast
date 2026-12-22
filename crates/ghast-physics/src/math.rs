@@ -147,7 +147,11 @@ pub fn sqrt_f64_as_f32(v: f64) -> f32 {
 #[must_use]
 pub fn floor(v: f64) -> i32 {
     let i = v as i32;
-    if v < f64::from(i) { i - 1 } else { i }
+    if v < f64::from(i) {
+        i.wrapping_sub(1)
+    } else {
+        i
+    }
 }
 
 /// Java `Math.min(double, double)`: NaN wins, and `-0.0` is smaller than `0.0`.
@@ -396,6 +400,13 @@ impl Vec3 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// Below the smallest `int` Java's subtraction wraps (no panic with overflow checks).
+    #[test]
+    fn floor_wraps_like_java() {
+        assert_eq!([floor(-0.5), floor(-2.0), floor(2.9)], [-1, -2, 2]);
+        assert_eq!([floor(-1.0e300), floor(f64::NAN)], [i32::MAX, 0]);
+    }
 
     /// FNV-1a-style hash of the table bits, sign-extended like a Java `long ^ int`. The constant
     /// was printed by a JDK 21 building the table with `(float) Math.sin(...)` (and with

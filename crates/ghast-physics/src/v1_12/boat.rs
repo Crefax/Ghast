@@ -836,7 +836,11 @@ fn update_paddles(b: &mut Boat) {
 #[inline]
 fn ceil(v: f64) -> i32 {
     let i = v as i32;
-    if v > f64::from(i) { i + 1 } else { i }
+    if v > f64::from(i) {
+        i.wrapping_add(1)
+    } else {
+        i
+    }
 }
 
 /// `World.doesBoxCollide` for the boat: the block boxes intersecting `query` (1.9+ scan: one

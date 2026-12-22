@@ -18,7 +18,11 @@ use crate::world::BlockView;
 #[inline]
 fn ceil(v: f64) -> i32 {
     let i = v as i32;
-    if v > f64::from(i) { i + 1 } else { i }
+    if v > f64::from(i) {
+        i.wrapping_add(1)
+    } else {
+        i
+    }
 }
 
 /// Height of the liquid surface below the block top, as a fraction (`float`): levels 8+ (falling)

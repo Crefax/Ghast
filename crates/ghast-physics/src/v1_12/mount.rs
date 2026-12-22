@@ -184,7 +184,7 @@ fn wrap_degrees_f64(d: f64) -> f64 {
 /// `MathHelper.floor(float)`.
 fn floor_f32(v: f32) -> i32 {
     let i = v as i32;
-    if v < i as f32 { i - 1 } else { i }
+    if v < i as f32 { i.wrapping_sub(1) } else { i }
 }
 
 /// A living mount the local player rides (as its first passenger). Create it from the spawn
