@@ -128,12 +128,32 @@ pub fn effective_tool(held: Option<u16>, block: u16) -> bool {
     !requires_tool(block) || held.is_some_and(|i| is_effective(i, block))
 }
 
-/// `AbstractBlock.calcBlockBreakingDelta`: the fraction of the block broken per tick.
+/// The item is a `SwordItem`.
+fn is_sword(item: u16) -> bool {
+    use super::Item;
+    matches!(
+        Item(item),
+        Item::WOODEN_SWORD
+            | Item::STONE_SWORD
+            | Item::GOLDEN_SWORD
+            | Item::IRON_SWORD
+            | Item::DIAMOND_SWORD
+            | Item::NETHERITE_SWORD
+    )
+}
+
+/// `AbstractBlock.calcBlockBreakingDelta`: the fraction of the block broken per tick. The two
+/// overrides, `BambooBlock` and `BambooSaplingBlock`: a sword breaks them at once.
 #[must_use]
 pub fn destroy_progress(held: Option<u16>, block: u16, c: &DigConditions) -> f32 {
     let f = strength(block);
     if f == -1.0 {
         return 0.0;
+    }
+    if (block == super::Block::BAMBOO.id() || block == super::Block::BAMBOO_SAPLING.id())
+        && held.is_some_and(is_sword)
+    {
+        return 1.0;
     }
     let i = if effective_tool(held, block) { 30 } else { 100 };
     mining_speed(held, block, c) / f / i as f32

@@ -398,3 +398,36 @@ fn scaffolding_select() {
     assert!(!top.select(64.999_995, 64, false).0.is_empty());
     assert!(top.select(64.999_98, 64, false).0.is_empty());
 }
+
+/// `BambooBlock.calcBlockBreakingDelta` and `BambooSaplingBlock.calcBlockBreakingDelta`: a sword
+/// breaks them at once; any other item takes the normal time.
+#[test]
+fn a_sword_breaks_bamboo_at_once() {
+    use ghast_data::v1_16_5::dig::{DigConditions, destroy_progress};
+    let c = DigConditions::default();
+    // whatever slows the player down
+    let slow = DigConditions {
+        mining_fatigue: Some(3),
+        on_ground: false,
+        ..c
+    };
+    let progress = |i: Option<Item>, b: Block, c| destroy_progress(i.map(Item::id), b.id(), c);
+    for b in [Block::BAMBOO, Block::BAMBOO_SAPLING] {
+        for sword in [
+            Item::WOODEN_SWORD,
+            Item::STONE_SWORD,
+            Item::GOLDEN_SWORD,
+            Item::IRON_SWORD,
+            Item::DIAMOND_SWORD,
+            Item::NETHERITE_SWORD,
+        ] {
+            assert_eq!(progress(Some(sword), b, &c), 1.0, "{sword:?} {b:?}");
+            assert_eq!(progress(Some(sword), b, &slow), 1.0, "{sword:?} {b:?}");
+        }
+        for other in [None, Some(Item::DIAMOND_AXE), Some(Item::BAMBOO)] {
+            assert!(progress(other, b, &c) < 1.0, "{other:?} {b:?}");
+        }
+    }
+    let p = progress(Some(Item::DIAMOND_SWORD), Block::OAK_PLANKS, &c);
+    assert!(p < 1.0, "{p}");
+}
