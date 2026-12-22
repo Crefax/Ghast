@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       oracle:
-        description: "Also regenerate the golden vectors with the vanilla oracle and compare, all six versions (needs network; 1.x ~5 min, 26.x longer)"
+        description: "Also regenerate the golden vectors with the vanilla oracle and compare, all seven versions (needs network; 1.x ~5 min, 26.x longer)"
         type: boolean
         default: false
 
@@ -101,7 +101,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        mc: ["1.8.9", "1.12.2", "1.16.5", "26.1", "26.2", "26.3"]
+        mc: ["1.8.9", "1.12.2", "1.16.5", "26.1", "26.2", "26.3", "26.4"]
     steps:
       - uses: actions/checkout@v4
       # Gradle 8.5 runs on JDK 21. The 26.x jars are Java 25 class files: their harness is

@@ -13,7 +13,7 @@ Website: [ghast.rs](https://ghast.rs)
 - **Light:** packets a bot does not ask for are dropped before they are decoded; one bot is one
   thread and a few MB of memory.
 
-Status: early (0.6, on crates.io). APIs will still change; see CONTRIBUTING.md for the versioning policy.
+Status: early (0.x, on crates.io). APIs will still change; see CONTRIBUTING.md for the versioning policy.
 
 Guide: [`docs/book/`](docs/book/src/SUMMARY.md) (an mdBook: getting started, the tick model,
 versions and features, interests, plugins, the Grim-vs-vanilla cases, the oracle; `mdbook build docs/book`
@@ -185,7 +185,7 @@ their own protocol number (the "1.12.2" and "1.16.5" columns below apply to them
 
 | | 1.8.9 | 1.12.2 | 1.16.5 | 26.1, 26.2, 26.3 and 26.4 (see below) |
 |---|---|---|---|---|
-| login: offline, online (Microsoft, feature `microsoft`), compression, encryption, SOCKS5 | yes | yes | yes | offline and compression lab-tested; online mode lab-tested against a local stand-in of the account services (not with a real account) |
+| login: offline, online (Microsoft, feature `microsoft`), compression, encryption, SOCKS5 | yes | yes | yes | offline and compression lab-tested; online mode lab-tested against a local stand-in of the account services and tried with a real account |
 | configuration state (known packs, registries, resource packs, cookies, reconfiguration) | – | – | – | yes (reconfiguration lab-tested through a Velocity proxy) |
 | server resource packs (policy, vanilla timing steps with delays, optional real download through the proxy, events) | yes | yes | yes | yes |
 | keep-alive, teleports, respawn, chat, vanilla join packets | yes | yes | yes | yes (signed chat and commands oracle-verified, server transfers lab-tested) |

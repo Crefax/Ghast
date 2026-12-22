@@ -8,6 +8,94 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+Fixes from a full audit of the library. No API breaks.
+
+### Changed
+- `ghast-viewer`: a viewer **without a token** answers only requests that name it by IP address or
+  as `localhost`, and refuses pages of other origins: any web site open in the user's browser
+  could read the bot's screen before (also through DNS rebinding). A viewer reached under a host
+  name, directly or through a proxy, needs `ViewerConfig::token` now.
+- `ghast-ext`: `Bot::place` and `Bot::fill_bucket` return once the server has answered, about a
+  round trip later than before: they took the client's own prediction for the server's change
+  and returned `Ok` for a placement the server refused. A server that never answers makes them
+  fail after 5 s (`Error::NotPlaced`, `Error::CannotUse`).
+
+### Added
+- `ghast-client`: `full_amplifier` on `ActiveEffect` and `StatusEffect`: the whole amplifier (26.x
+  sends up to 255, which `amplifier: i8` cannot hold).
+- `ghast-viewer`: `BotView::updates_lost` (default `false`): some updates of the tick were dropped,
+  every column is read again.
+
+### Fixed
+- `ghast-client`:
+  - The enchanting table's button is sent on 1.8.9 and 1.12.2 (the click was dropped).
+  - A respawn and a join start at hotbar slot 0 and tell the server so, as vanilla does.
+  - Mining fatigue with amplifier 255 is the strongest fatigue before 26.x, not none; effect
+    amplifiers above 127 reach the physics on 26.x.
+  - A new world closes the sign editor and the dialog, health above 0 without a respawn makes the
+    player alive again, and a join resets the attack attributes.
+  - The events of a behaviour that has finished no longer pile up in memory.
+  - A server that stops reading no longer hangs the session, its shutdown or
+    `Swarm::shutdown`. `Swarm::shutdown` takes `Duration::MAX` and counts no worker that has just
+    ended as stuck; a swarm dropped inside one of its bots ends that worker's other bots after
+    the grace time.
+- `ghast-auth`: a DNS answer cut inside a record header is asked again over TCP.
+- `ghast-pathfinder`:
+  - A path that ends in water or on a ladder arrives in its goal block.
+  - With slow falling, a drop deeper than `max_fall` no longer plans again and again.
+  - A player knocked away while it digs or places goes back at once instead of standing there
+    until the work's time limit; a teleport while a window is open plans from the new place.
+  - A floor that changes under a player waiting for a long plan no longer makes the follower
+    search for ever.
+  - A partial path does not end under water at the edge of the loaded terrain, and a repair that
+    no longer reaches the goal does not replace a path that does.
+  - Infinite fall limits, and falls deeper than 24 blocks in the estimate; no diagonal step onto
+    a ladder with climbing off.
+- `ghast-ext`:
+  - `Bot::dig` ends when the block is broken, not when it changes (redstone ore lights up on the
+    first hit); a chunk that unloads meanwhile is `Error::NotLoaded`.
+  - `Bot::mount` returns the ride when the server teleports the player onto the seat.
+  - `Bot::find_blocks` searches the whole build height (it stopped at y 0 and 255), and a huge
+    distance costs no more than the loaded columns.
+  - `Bot::right_click` returns after its own click, also when called several times in a row.
+  - A task aborted right after `spawn` never runs; `wait_ticks`, `sleep` and `timeout` accept the
+    longest values.
+  - `Bot::toss` ends when the server gives the items back, and does not count them.
+  - An item helper dropped halfway (a timeout, an abort) closes the inventory screen it opened
+    and puts the stack it carried back; `Bot::move_items` also puts it back when the server
+    refuses the last click.
+  - The item helpers fail with `Error::Died` while the player is dead, not with
+    `Error::Timeout` after 5 s.
+  - `Bot::dismount` holds the sneak through a lag spike of the server.
+  - `Bot::reel_in` no longer casts a new line when the bobber went away while it waited.
+  - `Bot::boost` and `Bot::edit_book` release the right button when dropped halfway.
+  - The keys a failed plugin pressed are let go, and the container it opened is closed.
+- `ghast-plugins`: `AutoEat::is_eating` is false after a session that ended during a meal, and the
+  held tool returns to the hand when a food took its place in a full hotbar.
+- `ghast-inventory`:
+  - A click in flight at a respawn or a join ends as `ClickOutcome::TimedOut`; it got no result.
+  - A new offer list from the server keeps the active trade, as vanilla does.
+  - Negative or extreme `max_damage`, trade and count values no longer panic on 26.x;
+    `modern::defaults` works on 26.3 and 26.4.
+- `ghast-entity`:
+  - The bot's own entity is alive again after a respawn.
+  - `Event::Mounted` tells a dismount on every version, and only real changes (a rider named
+    again by the server is no event).
+  - 1.16.5: the client view keeps the bot on a pickup of its own id, and drops an entity replaced
+    by a player that is not in the tab list.
+- `ghast-world`: an extreme sea level no longer panics the biome temperature.
+- `ghast-viewer`:
+  - Columns the server sends again, and edited block entities, are redrawn on 1.12.2, 1.16.5 and
+    26.x.
+  - Stopping the server always reaches every open page.
+  - Rain ends with its world, the cracks of a miner that left disappear, and an entity that takes
+    over the id of a removed one is drawn as itself.
+  - Closed replays and the skins of players that left are freed.
+  - Recordings whose meta file was lost are listed and pruned, pruning spares recordings still
+    being written, and two started at the same moment get files of their own.
+  - A dash cam segment that ended by itself no longer blocks clips, and a damaged asset cache is
+    built again.
+
 ## 0.8.2 — 2026-12-21
 
 Small follow-ups to 0.8.1: a path that ends on ice arrives only where the player comes to rest

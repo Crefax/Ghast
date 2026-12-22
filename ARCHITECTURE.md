@@ -5,8 +5,8 @@ crate's README.
 
 ## Goals
 
-1. **Old and popular versions first.** 1.8.9 first, then 1.16.5 and 1.12.2 (the first member
-   of a 1.9 – 1.12 family); 1.21 / latest later. One repository, multi-version by design.
+1. **Old and popular versions first.** 1.8.9, 1.12.2, 1.16.5 and 26.1 – 26.4 are in; the
+   versions between them follow one at a time. One repository, multi-version by design.
 2. **Vanilla-exact behaviour, proven.** Movement, collisions, the crosshair and window clicks
    are checked bit for bit against the real vanilla code running as an oracle.
 3. **Light.** CPU first (many bots on a small machine such as a Raspberry Pi 5), then
@@ -25,6 +25,10 @@ crates/
   ghast-inventory   windows, click prediction, the window confirm protocol, item stacks
   ghast-entity      entity tracking (opt-in)
   ghast-client      connection, fixed 50 ms tick loop, Behavior / TickContext bot API
+  ghast-ext         sequential async helpers (`Bot`) on top of the tick model
+  ghast-pathfinder  path planning and following, judged with the exact physics
+  ghast-plugins     ready-made plugins (experimental)
+  ghast-viewer      live 3D view of the bot's world in the browser, recordings, replays
   ghast             facade re-exporting the rest
 codegen/            minecraft-data -> Rust generators (packets, game data); not published
 oracle/             Java harness that runs the real vanilla code (see oracle/README.md)
@@ -45,7 +49,7 @@ Dependencies point one way: the protocol crate knows nothing about the layers ab
   tick) does no I/O and can be driven by tests directly.
 - **Two-layer versioning.** At the bottom, version-specific packet types are generated per
   version. On top, a version-agnostic "common" layer of inbound events and outbound actions.
-  The bot API only sees the common layer, so one behaviour runs on 1.8.9, 1.12.2 and 1.16.5.
+  The bot API only sees the common layer, so one behaviour runs on every supported version.
   Version dispatch happens once per session and is monomorphised: version differences are
   checked at compile time.
 - **Decode only what is needed.** The play-state packet filter is built from the core's needs
@@ -60,7 +64,7 @@ Dependencies point one way: the protocol crate knows nothing about the layers ab
 
 ## Tick model
 
-The tick mirrors 1.8.9 `MinecraftClient.tick` (and the corresponding 1.16.5 order), verified with
+The tick mirrors 1.8.9 `MinecraftClient.tick` (and the corresponding later orders), verified with
 packet traces:
 
 1. Inbound packets are applied on arrival (keep-alives, teleports and window confirms are
