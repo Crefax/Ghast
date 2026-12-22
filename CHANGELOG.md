@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.8.5 — 2026-12-22
+
 ### Added
 - `ghast-auth`: `MicrosoftAuth::with_proxy` sends the Microsoft and Mojang requests of an account
   through the bot's SOCKS5 proxy. With `MicrosoftAuth::new` they still go out directly, also when
