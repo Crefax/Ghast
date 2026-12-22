@@ -4,7 +4,8 @@ use ghast_client::BlockPos;
 use ghast_client::inventory::ClickError;
 
 /// Why a helper gave up. Nothing was left half-done: buttons are released and a window the
-/// helper opened is closed again.
+/// helper opened is closed again (a container the server opens only after
+/// [`Bot::open_container`](crate::Bot::open_container) gave up stays open).
 #[derive(Debug, Clone, PartialEq, thiserror::Error)]
 #[non_exhaustive]
 pub enum Error {

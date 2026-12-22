@@ -1584,3 +1584,33 @@ async fn equip_yields_before_it_waits_for_the_windows() {
     );
     assert!(log.at("plugin done") <= log.at("main equipped"), "{l:?}");
 }
+
+/// reel_in: the bobber goes away while another owner holds the hands: no click follows (it
+/// would cast a new line).
+#[tokio::test]
+async fn reel_in_does_not_cast_when_the_bobber_went_away() {
+    let mut ext = Ext::new(move |bot| async move {
+        bot.equip("fishing_rod").await?;
+        bot.cast().await?;
+        bot.emit(Go(1));
+        bot.wait_ticks(3).await;
+        assert_eq!(bot.reel_in().await, Err(Error::NoBobber));
+        bot.wait_ticks(5).await;
+        assert!(bot.bobber().await?.is_none());
+        Ok(())
+    })
+    .interests(ghast_client::Interests::ENTITIES)
+    .plugin(Other::new(Priority::HIGH, move |bot| async move {
+        let mut go = bot.subscribe::<Go>();
+        wait_go(&mut go, 1).await;
+        let hands = bot.acquire(Control::HANDS).await?;
+        bot.wait_until(|ctx| ctx.fishing().is_none()).await?;
+        drop(hands);
+        Ok(())
+    }));
+    let mut setup = Setup::flat().item(36, "fishing_rod", 1);
+    setup.catches = vec![fake::Catch::Lost(1500)];
+    let (_, wire) = fake::run::<P18>(setup, &mut ext, 40).await;
+    ok(&ext);
+    assert!(wire.reeled.is_empty(), "{:?}", wire.reeled);
+}

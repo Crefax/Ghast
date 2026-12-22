@@ -57,7 +57,8 @@
 //! Helpers fail with [`Error`] when the world changes under them: a teleport / setback or a
 //! death interrupts what is running ([`Ext::interrupt_on_teleport`]), and the end of the
 //! session drops (cancels) every task. Dropping a helper's future releases the buttons and
-//! keys it held.
+//! keys it held, closes the inventory screen it opened and puts a stack it carried on the
+//! cursor back.
 //!
 //! # Owners and control leases
 //!

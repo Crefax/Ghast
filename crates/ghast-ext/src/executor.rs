@@ -15,7 +15,7 @@ use std::sync::{Arc, Mutex, MutexGuard, Weak};
 use std::task::{Context, Poll, Wake, Waker};
 
 use ghast_client::{
-    Behavior, GameMode, GameVersion, Health, Interests, Pose, TickContext, TickView, Vec3,
+    Behavior, BlockPos, GameMode, GameVersion, Health, Interests, Pose, TickContext, TickView, Vec3,
 };
 
 use crate::Error;
@@ -164,6 +164,10 @@ pub(crate) struct Shared {
     /// Change watches ([`Bot::watch`]).
     #[cfg(feature = "plugins")]
     pub(crate) watches: crate::notify::Watches,
+    /// What dropped helpers left half done ([`Bot::leave`]).
+    leftovers: Vec<(OwnerId, Leftover)>,
+    /// Blocks a helper waits for the server's word on ([`Bot::watch_blocks`]).
+    block_watches: Vec<WatchedBlocks>,
     /// Owners already warned about raw writes to controls another owner held.
     #[cfg(debug_assertions)]
     raw_warned: Vec<OwnerId>,
@@ -179,6 +183,97 @@ fn entity_id_set(ctx: &TickContext<'_>) -> Option<HashSet<i32>> {
             .filter(|id| Some(*id) != me)
             .collect(),
     )
+}
+
+/// What an item helper that was dropped halfway (a timeout, an abort) or a failed plugin
+/// leaves behind.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Leftover {
+    /// The inventory screen it opened.
+    Screen,
+    /// The container a failed plugin opened (its window id).
+    Container(i32),
+    /// A stack on the cursor, from slot `from` of `window` (`None`: the inventory screen).
+    Cursor { window: Option<i32>, from: i16 },
+}
+
+impl Leftover {
+    /// Puts it right; `false`: not possible in this tick (a click in flight, the player is
+    /// turning).
+    fn done(self, ctx: &mut TickContext<'_>) -> bool {
+        use ghast_client::ClickRefused as No;
+        use ghast_client::inventory::{Click, ClickError};
+        let r = match self {
+            Leftover::Screen => {
+                if !ctx.inventory().inventory_open() {
+                    return true;
+                }
+                ctx.close_window()
+            }
+            Leftover::Container(id) => {
+                if ctx.open_window() != Some(id) {
+                    return true;
+                }
+                ctx.close_window()
+            }
+            Leftover::Cursor { window, from } => {
+                if ctx.inventory().cursor().is_none() || ctx.open_window() != window {
+                    return true;
+                }
+                let back = Click::Pickup {
+                    slot: from,
+                    right: false,
+                };
+                ctx.click(back).map(|_| ())
+            }
+        };
+        !matches!(
+            r,
+            Err(No::Turning | No::Inventory(ClickError::SameTick | ClickError::Pending))
+        )
+    }
+}
+
+/// The blocks of a [`BlockWatch`] and whether the server sent each of them.
+struct WatchedBlocks {
+    id: u64,
+    blocks: Vec<(BlockPos, bool)>,
+}
+
+/// Notes the block updates the server sends for a few positions ([`Bot::watch_blocks`]),
+/// changed or not: they tell the server's answer from the client's own prediction on the
+/// versions that do not acknowledge a placement. Ends when dropped.
+pub(crate) struct BlockWatch {
+    bot: Bot,
+    id: u64,
+}
+
+impl BlockWatch {
+    /// Forgets the updates so far.
+    pub(crate) fn clear(&self) {
+        self.blocks(|b| b.iter_mut().for_each(|b| b.1 = false));
+    }
+
+    /// Whether the server sent each block since (the order of the positions).
+    pub(crate) fn seen(&self) -> Vec<bool> {
+        let mut seen = Vec::new();
+        self.blocks(|b| seen.extend(b.iter().map(|b| b.1)));
+        seen
+    }
+
+    fn blocks(&self, f: impl FnOnce(&mut Vec<(BlockPos, bool)>)) {
+        let mut s = self.bot.lock();
+        if let Some(w) = s.block_watches.iter_mut().find(|w| w.id == self.id) {
+            f(&mut w.blocks);
+        }
+    }
+}
+
+impl Drop for BlockWatch {
+    fn drop(&mut self) {
+        let id = self.id;
+        self.bot.lock().block_watches.retain(|w| w.id != id);
+    }
 }
 
 /// The right button of [`Bot::activate_item`] / [`Bot::deactivate_item`]. Vanilla counts a
@@ -197,11 +292,28 @@ impl Shared {
     /// Presses (`down`) or releases the right button now, or in a later tick when it
     /// already changed in this one.
     pub(crate) fn set_right(&mut self, ctx: &mut TickContext<'_>, down: bool) {
-        if self.right.changed == Some(self.tick) || !self.right.queue.is_empty() {
-            self.right.queue.push_back(down);
-        } else {
+        if self.right_free() {
             self.apply_right(ctx, down);
+        } else {
+            self.right.queue.push_back(down);
         }
+    }
+
+    /// One click of the right button: down now, up at the start of the next tick, whatever
+    /// happens to the caller. `false`: the button is busy with a click before (nothing done,
+    /// try in the next tick).
+    pub(crate) fn click_right(&mut self, ctx: &mut TickContext<'_>) -> bool {
+        let free = self.right_free();
+        if free {
+            self.set_right(ctx, true);
+            self.set_right(ctx, false);
+        }
+        free
+    }
+
+    /// Whether the right button may change in this tick: it did not yet, and no change waits.
+    pub(crate) fn right_free(&self) -> bool {
+        self.right.changed != Some(self.tick) && self.right.queue.is_empty()
     }
 
     /// Sets the buttons (a release lets go of both); whether the right one changed.
@@ -262,8 +374,34 @@ impl Shared {
             owner_names: vec!["main".to_owned()],
             #[cfg(feature = "plugins")]
             watches: crate::notify::Watches::default(),
+            leftovers: Vec::new(),
+            block_watches: Vec::new(),
             #[cfg(debug_assertions)]
             raw_warned: Vec::new(),
+        }
+    }
+
+    /// Tidies up what dropped helpers left, as far as the click rules allow it in this tick.
+    /// While another owner holds the windows it waits.
+    fn tidy(&mut self, ctx: &mut TickContext<'_>) {
+        let holder = self.arb.holder(crate::control::Control::WINDOW);
+        self.leftovers
+            .retain(|(owner, l)| holder.is_some_and(|h| h != *owner) || !l.done(ctx));
+    }
+
+    /// The caller goes on with the inventory screen a dropped helper left open (and closes
+    /// it): `false` when there is none.
+    pub(crate) fn take_screen_over(&mut self) -> bool {
+        let n = self.leftovers.len();
+        self.leftovers.retain(|l| l.1 != Leftover::Screen);
+        self.leftovers.len() < n
+    }
+
+    /// Marks the watched blocks the server sent since the last tick.
+    fn note_block_updates(&mut self, ev: &ghast_client::TickEvents) {
+        for (at, seen) in self.block_watches.iter_mut().flat_map(|w| &mut w.blocks) {
+            // dropped: too many arrived, this one may be among them
+            *seen |= ev.block_updates_dropped > 0 || ev.block_updates.iter().any(|(p, _)| p == at);
         }
     }
 
@@ -447,8 +585,9 @@ impl Shared {
         }
     }
 
-    /// Turns this tick's events into [`Event`]s for the subscribers.
-    fn publish(&mut self, ctx: &TickContext<'_>) {
+    /// Turns this tick's events into [`Event`]s for the subscribers. `blocks`: the block
+    /// updates are the session's (it asked for them), not only a [`BlockWatch`]'s.
+    fn publish(&mut self, ctx: &TickContext<'_>, blocks: bool) {
         self.subs.retain(|s| s.strong_count() > 0);
         if self.subs.is_empty() {
             self.entity_ids = None;
@@ -489,7 +628,7 @@ impl Shared {
         for c in &ev.inventory.clicks {
             out.push(Event::Click(*c));
         }
-        for (pos, raw) in &ev.block_updates {
+        for (pos, raw) in ev.block_updates.iter().filter(|_| blocks) {
             out.push(Event::BlockUpdate {
                 pos: *pos,
                 raw: *raw,
@@ -993,7 +1132,7 @@ impl Bot {
         WaitTicks {
             bot: self.clone(),
             session: s.session,
-            until: s.tick + n,
+            until: s.tick.saturating_add(n),
         }
     }
 
@@ -1132,6 +1271,38 @@ impl Bot {
     pub fn require(&self, interests: Interests) {
         let mut s = self.lock();
         s.extra_interests |= interests;
+    }
+
+    /// A helper of this owner was dropped halfway and left `l`: put right in this tick, or as
+    /// soon as the click rules allow it.
+    pub(crate) fn leave(&self, l: Leftover) {
+        let mut s = self.lock();
+        if s.closed.is_some() {
+            return;
+        }
+        s.leftovers.push((self.owner, l));
+        let weak = s.me.clone();
+        s.requests.push_back(Box::new(move |ctx| {
+            if let Some(sh) = weak.upgrade() {
+                lock(&sh).tidy(ctx);
+            }
+        }));
+    }
+
+    /// Watches for the server's block updates at `blocks` (it collects the session's block
+    /// updates meanwhile).
+    pub(crate) fn watch_blocks(&self, blocks: impl IntoIterator<Item = BlockPos>) -> BlockWatch {
+        let mut s = self.lock();
+        let id = s.next_task;
+        s.next_task += 1;
+        s.block_watches.push(WatchedBlocks {
+            id,
+            blocks: blocks.into_iter().map(|p| (p, false)).collect(),
+        });
+        BlockWatch {
+            bot: self.clone(),
+            id,
+        }
     }
 
     /// Respawns so far in this session (a walk paused meanwhile fails like its follower).
@@ -1799,6 +1970,7 @@ impl Ext {
             s.lease_wakers.clear();
             s.deferred.clear();
             s.standing.clear();
+            s.leftovers.clear();
             // subscriptions made between two sessions belong to none
             s.typed.clear();
             #[cfg(feature = "plugins")]
@@ -1848,7 +2020,19 @@ impl Ext {
         self.tasks.clear();
     }
 
-    /// A plugin's task failed: its other tasks go, its leases are released (keys too).
+    /// The interests of the session's own parts: the builder, the plugins and
+    /// [`Bot::require`] (`extra`).
+    fn asked_interests(&self, extra: Interests) -> Interests {
+        let i = self.interests | extra;
+        if self.plugins.is_empty() {
+            i
+        } else {
+            i | self.plugins.interests()
+        }
+    }
+
+    /// A plugin's task failed: its other tasks go, its leases are released, the keys it
+    /// pressed last go up (also without a lease) and the container it opened is closed.
     fn drop_owner(&mut self, owner: OwnerId, ctx: &mut TickContext<'_>) {
         // dropped outside the lock (their guards lock it)
         let mine: Vec<Task> = {
@@ -1885,10 +2069,16 @@ impl Ext {
                 None
             }
         };
+        let container = window.as_ref().map(|(id, _)| *id);
         drop(window);
         let mut s = self.bot.lock();
+        if let Some(id) = container {
+            s.leftovers.push((owner, Leftover::Container(id)));
+        }
         let now = s.tick;
         s.arb.remove_owner(owner, now);
+        let keys = s.arb.written_by(owner);
+        crate::control::reset_keys(ctx, &mut s, keys);
         s.forget_keys(owner);
         s.arb_changed_now(ctx);
     }
@@ -1904,9 +2094,6 @@ impl Ext {
                     std::mem::take(&mut s.aborted),
                 )
             };
-            if !aborted.is_empty() {
-                self.tasks.retain(|t| !aborted.contains(&t.id));
-            }
             for (id, owner, fut, on_panic) in spawned {
                 let waker = Waker::from(Arc::new(TaskWaker {
                     id,
@@ -1920,6 +2107,10 @@ impl Ext {
                     on_panic: Some(on_panic),
                 });
                 lock(&self.ready).push(id);
+            }
+            // after the new ones: a task may be aborted right after its spawn
+            if !aborted.is_empty() {
+                self.tasks.retain(|t| !aborted.contains(&t.id));
             }
             let mut ready = std::mem::take(&mut *lock(&self.ready));
             ready.sort_unstable();
@@ -1995,12 +2186,16 @@ impl Behavior for Ext {
     }
 
     fn interests(&self) -> Interests {
-        let i = self.interests | self.bot.lock().extra_interests;
-        if self.plugins.is_empty() {
-            i
-        } else {
-            i | self.plugins.interests()
-        }
+        let (extra, watch) = {
+            let s = self.bot.lock();
+            let watch = if s.block_watches.is_empty() {
+                Interests::NONE
+            } else {
+                Interests::BLOCK_UPDATES
+            };
+            (s.extra_interests, watch)
+        };
+        self.asked_interests(extra) | watch
     }
 
     fn raw_packets(&self, version: GameVersion) -> std::borrow::Cow<'static, [i32]> {
@@ -2048,6 +2243,9 @@ impl Behavior for Ext {
             if ev.respawned {
                 s.respawns += 1;
             }
+            if !s.block_watches.is_empty() {
+                s.note_block_updates(ev);
+            }
             // lease waiters fail on a death / teleport; holders asked too long lose
             if (ev.died || !ev.teleports.is_empty()) && !s.lease_wakers.is_empty() {
                 s.wake_leases();
@@ -2067,7 +2265,14 @@ impl Behavior for Ext {
                 }
                 s.arb_changed_now(ctx);
             }
-            s.publish(ctx);
+            let blocks = s.block_watches.is_empty()
+                || self
+                    .asked_interests(s.extra_interests)
+                    .contains(Interests::BLOCK_UPDATES);
+            s.publish(ctx, blocks);
+            if !s.leftovers.is_empty() {
+                s.tidy(ctx);
+            }
             #[cfg(feature = "plugins")]
             if !s.watches.is_empty() {
                 s.watches.tick(ctx);

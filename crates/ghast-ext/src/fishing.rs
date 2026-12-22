@@ -123,16 +123,25 @@ impl Bot {
         let Some(b) = self.bobber().await? else {
             return Err(Error::NoBobber);
         };
+        let id = b.id;
         {
             let h = self.hold(Control::HANDS).await?;
             retry!(h, {
-                match self.with(|ctx| rod_held(ctx)).await {
+                let r = self
+                    .with(move |ctx| {
+                        // gone while the hands were waited for: the click would cast again
+                        if ctx.fishing().is_none_or(|b| b.id != id) {
+                            return Err(Error::NoBobber);
+                        }
+                        rod_held(ctx)
+                    })
+                    .await;
+                match r {
                     Ok(Ok(())) => self.rod_click(&h).await,
                     Ok(Err(e)) | Err(e) => Err(e),
                 }
             })?;
         }
-        let id = b.id;
         let wait = async {
             loop {
                 if self.bobber().await?.is_none_or(|b| b.id != id) {
@@ -182,7 +191,11 @@ impl Bot {
                 }
                 // the outer timeout ends the wait
                 match self.wait_for_bite(ticks).await {
-                    Ok(()) => return self.reel_in().await,
+                    Ok(()) => match self.reel_in().await {
+                        // it went away before the click: cast again
+                        Err(Error::NoBobber) => {}
+                        r => return r,
+                    },
                     Err(Error::NoBobber) => {}
                     Err(e) => return Err(e),
                 }

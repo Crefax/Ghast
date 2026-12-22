@@ -274,16 +274,18 @@ impl Bot {
             for _ in 0..60 {
                 pressed = h.with(move |ctx| mount_step(ctx, id)).await??;
                 self.next_tick().await;
-                self.check(mark)?;
                 if pressed {
                     break;
                 }
+                self.check(mark)?;
                 h.point(true).await?;
             }
             if !pressed {
                 return Err(Error::EntityOutOfReach(id));
             }
-            // the press and its release are one click; the seat is waited for with reads
+            // The press and its release are one click; the seat is waited for with reads. The
+            // server places the player as it seats it: a teleport interrupts only without a
+            // seat.
             h.act(|ctx| ctx.set_buttons(Buttons::default()));
             for _ in 0..SEAT_TICKS {
                 if let Some(r) = self
@@ -294,8 +296,9 @@ impl Bot {
                     return Ok(r);
                 }
                 self.next_tick().await;
-                self.check(mark)?;
+                self.check_alive(mark)?;
             }
+            self.check(mark)?;
         }
         Err(Error::NotSeated(id))
     }
@@ -322,27 +325,26 @@ impl Bot {
     /// [`Bot::dismount`] inside a hold on MOVE and HANDS: the sneak is held until the
     /// player is off (no safe moment; a forced loss starts it over).
     async fn dismount_in(&self, h: &Hold, mark: Mark) -> Result<(), Error> {
-        let riding = h
-            .with(|ctx| {
-                let on = ctx.is_riding();
-                if on {
-                    ctx.set_buttons(Buttons::default());
-                    ctx.set_controls(Controls {
-                        sneak: true,
-                        ..Controls::NONE
-                    });
-                }
-                on
-            })
-            .await?;
-        if !riding {
+        // every tick: the client lets go of the keys when the server falls silent for a while
+        let sneak = |ctx: &mut TickContext<'_>| {
+            let on = ctx.is_riding();
+            if on {
+                ctx.set_buttons(Buttons::default());
+                ctx.set_controls(Controls {
+                    sneak: true,
+                    ..Controls::NONE
+                });
+            }
+            on
+        };
+        if !h.with(sneak).await? {
             return Ok(());
         }
         let _keys = release_all(h);
         for _ in 0..DISMOUNT_TICKS {
             self.next_tick().await;
             self.check_alive(mark)?;
-            if !h.with(|ctx| ctx.is_riding()).await? {
+            if !h.with(sneak).await? {
                 return Ok(());
             }
         }
@@ -445,38 +447,39 @@ impl Bot {
     }
 
     async fn boost_in(&self, h: &Hold, mark: Mark) -> Result<(), Error> {
-        h.with(|ctx| -> Result<(), Error> {
-            if !ctx.is_riding() {
-                return Err(Error::NotRiding);
-            }
-            let v = ctx.version();
-            let stick = |s: Option<&ghast_client::inventory::Stack>| {
-                s.is_some_and(|s| {
-                    matches!(
-                        crate::item_name(v, s.id()),
-                        "carrot_on_a_stick" | "warped_fungus_on_a_stick"
-                    )
-                })
+        loop {
+            let bot = self.clone();
+            let press = move |ctx: &mut TickContext<'_>| -> Result<bool, Error> {
+                if !ctx.is_riding() {
+                    return Err(Error::NotRiding);
+                }
+                let v = ctx.version();
+                let stick = |s: Option<&ghast_client::inventory::Stack>| {
+                    s.is_some_and(|s| {
+                        matches!(
+                            crate::item_name(v, s.id()),
+                            "carrot_on_a_stick" | "warped_fungus_on_a_stick"
+                        )
+                    })
+                };
+                if !stick(ctx.inventory().held()) && !stick(ctx.inventory().offhand()) {
+                    return Err(Error::NoSuchItem("carrot_on_a_stick".into()));
+                }
+                let press = ctx.press_preview(ghast_client::hands::Button::Right);
+                if press != PressOutcome::Item {
+                    log::debug!("boost: a right press would act on {press:?}");
+                    return Err(Error::CannotUse);
+                }
+                Ok(bot.lock().click_right(ctx))
             };
-            if !stick(ctx.inventory().held()) && !stick(ctx.inventory().offhand()) {
-                return Err(Error::NoSuchItem("carrot_on_a_stick".into()));
+            let pressed = h.with(press).await??;
+            self.next_tick().await;
+            self.check(mark)?;
+            if pressed {
+                return Ok(());
             }
-            let press = ctx.press_preview(ghast_client::hands::Button::Right);
-            if press != PressOutcome::Item {
-                log::debug!("boost: a right press would act on {press:?}");
-                return Err(Error::CannotUse);
-            }
-            ctx.set_buttons(Buttons {
-                left: false,
-                right: true,
-            });
-            Ok(())
-        })
-        .await??;
-        self.next_tick().await;
-        // the release of the click (no-op after a forced loss: the hand-over released it)
-        h.act(|ctx| ctx.set_buttons(Buttons::default()));
-        self.check(mark)
+            h.point(true).await?;
+        }
     }
 }
 

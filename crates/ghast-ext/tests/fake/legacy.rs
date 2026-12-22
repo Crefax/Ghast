@@ -196,6 +196,17 @@ impl Proto for P18 {
         })
     }
 
+    fn unload(x: i32, z: i32) -> RawPacket {
+        // a full chunk without sections
+        raw(&ghast_protocol::v1_8::play::clientbound::MapChunk {
+            x,
+            z,
+            ground_up: true,
+            bit_map: 0,
+            chunk_data: Bytes::new(),
+        })
+    }
+
     fn block_change(location: BlockPos, state: u32) -> RawPacket {
         raw(&ghast_protocol::v1_8::play::clientbound::BlockChange {
             location,
@@ -690,6 +701,10 @@ impl Proto for P112 {
         })
     }
 
+    fn unload(chunk_x: i32, chunk_z: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_12_2::play::clientbound::UnloadChunk { chunk_x, chunk_z })
+    }
+
     fn block_change(location: BlockPos, state: u32) -> RawPacket {
         raw(&ghast_protocol::v1_12_2::play::clientbound::BlockChange {
             location,
@@ -916,12 +931,20 @@ impl Proto for P116 {
         if name == "air" {
             return 0;
         }
-        u32::from(
-            ghast_data::v1_16_5::Block::from_name(name)
-                .unwrap()
-                .default_state()
-                .id(),
-        )
+        use ghast_data::v1_16_5::{Block, Property};
+        // `block` or `block[property=value]`
+        let (name, prop) = match name.split_once('[') {
+            Some((n, p)) => (n, p.trim_end_matches(']').split_once('=')),
+            None => (name, None),
+        };
+        let block = Block::from_name(name).unwrap();
+        let state = match prop {
+            Some((k, v)) => block
+                .state_with(&[(Property::from_name(k).unwrap(), v)])
+                .unwrap(),
+            None => block.default_state(),
+        };
+        u32::from(state.id())
     }
 
     async fn login(c: &mut Conn) -> String {
@@ -1008,6 +1031,10 @@ impl Proto for P116 {
             position: 0,
             sender: Uuid::nil(),
         })
+    }
+
+    fn unload(chunk_x: i32, chunk_z: i32) -> RawPacket {
+        raw(&ghast_protocol::v1_16_5::play::clientbound::UnloadChunk { chunk_x, chunk_z })
     }
 
     fn block_change(location: BlockPos, state: u32) -> RawPacket {

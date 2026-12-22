@@ -26,6 +26,7 @@ pub const COBBLESTONE: i16 = 4;
 pub const DIAMOND_PICKAXE: i16 = 278;
 pub const BREAD: i16 = 297;
 pub const CARROT_ON_A_STICK: i16 = 398;
+pub const WRITABLE_BOOK: i16 = 386;
 
 /// A chest's position and its items (slot, id, count).
 pub type Chest = ([i32; 3], Vec<(i16, i16, i8)>);
@@ -48,6 +49,15 @@ pub struct Setup {
     /// A pig (entity id, position) spawned after the join: an interact seats the player
     /// (`attach_entity`), a sneaking `steer_vehicle` takes them off again.
     pub pig: Option<(i32, [f64; 3])>,
+    /// The server takes the drop key's clicks and gives the stack back at once (a protection
+    /// plugin that cancels the drop).
+    pub keeps_drops: bool,
+    /// The pig lets the player off only 2.5 s after the first sneak, and the server says
+    /// nothing for the first 2 s of that (a lag spike).
+    pub slow_dismount: bool,
+    /// The player inventory's n-th click (from 1) is refused: nothing moved, the stack the
+    /// click before picked up stays on the cursor.
+    pub refused_click: Option<usize>,
 }
 
 impl Setup {
@@ -67,6 +77,9 @@ impl Setup {
             orbs: Vec::new(),
             zombie: None,
             pig: None,
+            keeps_drops: false,
+            slow_dismount: false,
+            refused_click: None,
         }
     }
 
@@ -285,6 +298,7 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
         .await;
     }
     let mut riding = false;
+    let mut first_sneak: Option<std::time::Instant> = None;
     let mut zombie_hits = 0u32;
     let mut zombie_died: Option<std::time::Instant> = None;
     let mut held = 0i16;
@@ -512,6 +526,16 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
                 }
             }
             Sb::SteerVehicle(v) if riding && v.jump & 2 != 0 => {
+                if setup.slow_dismount {
+                    let first = first_sneak.is_none();
+                    let since = *first_sneak.get_or_insert_with(std::time::Instant::now);
+                    if first {
+                        tokio::time::sleep(Duration::from_secs(2)).await;
+                    }
+                    if since.elapsed() < Duration::from_millis(2500) {
+                        continue;
+                    }
+                }
                 riding = false;
                 log.rides.push(-1);
                 c.send(&raw(&cb::AttachEntity {
@@ -528,12 +552,37 @@ async fn serve(l: TcpListener, setup: Setup) -> Log {
             Sb::WindowClick(w) => {
                 log.clicks
                     .push((w.window_id, w.slot, w.mouse_button, w.mode));
+                let refused = setup.refused_click == Some(log.clicks.len());
                 c.send(&raw(&cb::Transaction {
                     window_id: w.window_id as i8,
                     action: w.action,
-                    accepted: true,
+                    accepted: !refused,
                 }))
                 .await;
+                if refused {
+                    let from = log.clicks[log.clicks.len() - 2].1 as usize;
+                    let mut items = inv.clone();
+                    let cursor = std::mem::take(&mut items[from]);
+                    c.send(&raw(&cb::WindowItems {
+                        window_id: 0,
+                        items,
+                    }))
+                    .await;
+                    c.send(&raw(&cb::SetSlot {
+                        window_id: -1,
+                        slot: -1,
+                        item: cursor,
+                    }))
+                    .await;
+                }
+                if setup.keeps_drops && w.mode == 4 && w.window_id == 0 {
+                    c.send(&raw(&cb::SetSlot {
+                        window_id: 0,
+                        slot: w.slot,
+                        item: inv[w.slot as usize].clone(),
+                    }))
+                    .await;
+                }
             }
             Sb::Position(m) => log.pos = [m.x, m.y, m.z],
             Sb::PositionLook(m) => {

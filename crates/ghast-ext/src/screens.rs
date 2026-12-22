@@ -122,11 +122,14 @@ impl Bot {
         // Vanilla opens the book screen with a right click (the item-use packet goes out;
         // anticheats such as Grim expect it before an edit), then the player types. (An off
         // hand book opens when the main hand's item does nothing on a right click.)
-        let bot = self.clone();
-        h.act(move |ctx| bot.lock().set_right(ctx, true));
-        self.next_tick().await;
-        let bot = self.clone();
-        h.act(move |ctx| bot.lock().set_right(ctx, false));
+        loop {
+            let bot = self.clone();
+            let pressed = h.with(move |ctx| bot.lock().click_right(ctx)).await?;
+            self.next_tick().await;
+            if pressed {
+                break;
+            }
+        }
         self.wait_ticks(5).await;
         h.with(move |ctx| {
             let p: Vec<&str> = pages.iter().map(String::as_str).collect();

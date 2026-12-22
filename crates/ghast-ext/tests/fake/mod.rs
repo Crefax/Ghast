@@ -62,6 +62,19 @@ pub struct Setup {
     /// Game time of the `update_time` the server sends with every keep-alive beat (+5 per
     /// beat, as if the server ran 20 ticks a second); `None`: no time updates.
     pub time: Option<i64>,
+    /// What a block turns into when a dig on it starts (redstone ore lights up).
+    pub dig_starts: Vec<([i32; 3], &'static str)>,
+    /// What a broken block leaves (air when not listed).
+    pub dig_leaves: Vec<([i32; 3], &'static str)>,
+    /// The start of a dig unloads its chunk.
+    pub unload_on_dig: bool,
+    /// Placements and bucket uses are refused like a protected region's: the server sends the
+    /// blocks and the inventory as they were.
+    pub refuse: bool,
+    /// A boarding teleports the player first, as real servers do.
+    pub seat_teleports: bool,
+    /// Wall time before the server answers a placement or an item use.
+    pub lag: Duration,
 }
 
 /// The fate of a cast bobber, after the given milliseconds of wall time.
@@ -96,6 +109,12 @@ impl Setup {
             route: None,
             dead: false,
             time: None,
+            dig_starts: Vec::new(),
+            dig_leaves: Vec::new(),
+            unload_on_dig: false,
+            refuse: false,
+            seat_teleports: false,
+            lag: Duration::ZERO,
         }
     }
 
@@ -239,6 +258,8 @@ pub trait Proto {
     fn keep_alive(id: i32) -> RawPacket;
     fn chat(text: &str) -> RawPacket;
     fn block_change(pos: BlockPos, state: u32) -> RawPacket;
+    /// A chunk column goes.
+    fn unload(cx: i32, cz: i32) -> RawPacket;
     /// The 26.x answer to a block action's sequence.
     fn ack(_seq: i32) -> Option<RawPacket> {
         None
@@ -541,14 +562,38 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             In::Dig { status, pos, seq } => {
                 log.digs.push((status, pos));
                 seq_ack(seq, &mut c, &mut log);
+                let at = [pos.x, pos.y, pos.z];
+                if status == 0 {
+                    if let Some(&(_, lit)) = setup.dig_starts.iter().find(|d| d.0 == at) {
+                        blocks.insert(at, lit);
+                        c.queue(&P::block_change(pos, P::state(lit)));
+                    }
+                    if setup.unload_on_dig {
+                        c.queue(&P::unload(pos.x >> 4, pos.z >> 4));
+                    }
+                }
                 if status == 2 || (status == 0 && seq.is_some() && instant(&blocks, pos)) {
-                    blocks.insert([pos.x, pos.y, pos.z], "air");
-                    c.queue(&P::block_change(pos, 0));
+                    let left = setup.dig_leaves.iter().find(|d| d.0 == at);
+                    let left = left.map_or("air", |d| d.1);
+                    blocks.insert(at, left);
+                    c.queue(&P::block_change(pos, P::state(left)));
                 }
                 c.flush().await;
             }
             In::Place { pos, face, seq } => {
                 log.places.push((pos, face));
+                tokio::time::sleep(setup.lag).await;
+                if setup.refuse {
+                    // vanilla sends both blocks after every click on a block
+                    for p in [pos, offset(pos, face)] {
+                        let name = blocks.get(&[p.x, p.y, p.z]).unwrap_or(&"air");
+                        c.queue(&P::block_change(p, P::state(name)));
+                    }
+                    seq_ack(seq, &mut c, &mut log);
+                    c.queue(&P::items(0, &inv));
+                    c.flush().await;
+                    continue;
+                }
                 seq_ack(seq, &mut c, &mut log);
                 let held_item = inv[36 + held as usize].map(|(n, _)| n);
                 let (sign_item, sign_block) = P::sign_names();
@@ -592,6 +637,19 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             }
             In::UseItem { seq } => {
                 log.uses += 1;
+                tokio::time::sleep(setup.lag).await;
+                if setup.refuse {
+                    for (&[x, y, z], name) in &blocks {
+                        if *name == "water" {
+                            let p = BlockPos::new(x, y, z);
+                            c.queue(&P::block_change(p, P::state(name)));
+                        }
+                    }
+                    seq_ack(seq, &mut c, &mut log);
+                    c.queue(&P::items(0, &inv));
+                    c.flush().await;
+                    continue;
+                }
                 seq_ack(seq, &mut c, &mut log);
                 if inv[36 + held as usize].is_some_and(|(n, _)| n == "bucket") {
                     // vanilla's bucket traces the liquid from the look; here: always water
@@ -648,6 +706,11 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                 if mount && seat.is_none() {
                     seat = Some(target);
                     log.rides.push(target);
+                    if setup.seat_teleports {
+                        teleport += 1;
+                        c.send(&P::position(log.pos, 0.0, teleport)).await;
+                        tokio::time::sleep(Duration::from_millis(120)).await;
+                    }
                     c.send(&P::seat(Some(target), target)).await;
                 }
             }

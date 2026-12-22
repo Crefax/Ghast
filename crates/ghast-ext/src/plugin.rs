@@ -35,8 +35,9 @@ type BoxFuture<T> = Pin<Box<dyn Future<Output = T> + Send>>;
 /// without breaking plugins. The plugin value is shared (`Arc`) between its task, the
 /// executor and [`Bot::get`] callers: keep mutable state behind a `Mutex` or atomics.
 ///
-/// A plugin whose task returns an error or panics is logged; its tasks are dropped and its
-/// leases released, and the rest of the bot goes on. [`Error::Disconnected`] is not a failure:
+/// A plugin whose task returns an error or panics is logged; its tasks are dropped, its
+/// leases released, the keys it pressed let go and the container it opened closed, and the
+/// rest of the bot goes on. [`Error::Disconnected`] is not a failure:
 /// a task that returns it (e.g. through `?` on a helper or a [`crate::Notify::wait`] once the
 /// session ended) has ended normally, like one that returns `Ok(())`. Plugins never keep a
 /// session alive after the main task with [`crate::WhenDone::Disconnect`]; with

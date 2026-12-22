@@ -1795,6 +1795,211 @@ async fn teleport_kinds<P: Proto>(history: bool) {
     ok(&ext);
 }
 
+/// `find_blocks` searches the whole build height (26.x: y -64 to 319), and a huge distance
+/// costs no more than the loaded world.
+async fn find_blocks_over_the_build_height<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        let mut want = vec![BlockPos::new(8, 64, 12)];
+        if modern::<P>() {
+            want.extend([BlockPos::new(8, -10, 8), BlockPos::new(8, 300, 8)]);
+        }
+        assert_eq!(bot.find_blocks("dirt", 250.0, 10).await?, want);
+        assert_eq!(bot.find_blocks("dirt", 1e9, 10).await?, want);
+        assert_eq!(bot.find_blocks("dirt", f64::INFINITY, 10).await?, want);
+        assert_eq!(bot.find_block("diamond_ore", 1e9).await?, None);
+        Ok(())
+    });
+    let mut setup = Setup::flat().block([8, 64, 12], "dirt");
+    if modern::<P>() {
+        setup = setup.block([8, -10, 8], "dirt").block([8, 300, 8], "dirt");
+    }
+    fake::run::<P>(setup, &mut ext, 20).await;
+    ok(&ext);
+}
+
+/// Redstone ore lights up when it is hit (another id on 1.8 / 1.12, a property after): the dig
+/// goes on until the ore is broken.
+async fn dig_ore_that_lights_up<P: Proto>() {
+    use ghast_client::GameVersion::{V1_8_9, V1_12_2};
+    let mut ext = Ext::new(|bot| async move {
+        let pos = BlockPos::new(8, 64, 10);
+        bot.dig(pos).await?;
+        let b = bot.block_at(pos).await?.expect("loaded");
+        assert!(b.is_air(), "{}", b.name());
+        Ok(())
+    });
+    let lit = if matches!(P::GAME, V1_8_9 | V1_12_2) {
+        "lit_redstone_ore"
+    } else {
+        "redstone_ore[lit=true]"
+    };
+    let mut setup = Setup::flat()
+        .block([8, 64, 10], "redstone_ore")
+        .item(36, "diamond_pickaxe", 1);
+    setup.dig_starts.push(([8, 64, 10], lit));
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert!(
+        log.digs.contains(&(2, BlockPos::new(8, 64, 10))),
+        "{:?}",
+        log.digs
+    );
+}
+
+/// A chunk that unloads under the dig is no broken block.
+async fn dig_in_a_chunk_that_unloads<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        // another chunk than the player's (which stays loaded)
+        let pos = BlockPos::new(8, 64, 16);
+        bot.walk_straight_to(Vec3::new(8.5, 64.0, 13.5), 0.4)
+            .await?;
+        assert_eq!(bot.dig(pos).await, Err(Error::NotLoaded(pos)));
+        let buttons = bot.with(|ctx| ctx.buttons()).await?;
+        assert_eq!(buttons, ghast_client::Buttons::default());
+        Ok(())
+    });
+    let mut setup = Setup::flat().block([8, 64, 16], "stone");
+    setup.unload_on_dig = true;
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
+/// What the server puts in the place of a broken block (water from ice, a mine that refills
+/// itself) does not turn the break into a failure, and is not dug.
+async fn dig_a_block_that_leaves_another<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        for z in [10, 6] {
+            bot.timeout(200, bot.dig(BlockPos::new(8, 64, z))).await??;
+        }
+        bot.wait_ticks(5).await;
+        let b = bot.block_at(BlockPos::new(8, 64, 6)).await?.unwrap();
+        assert_eq!(b.name(), "bedrock");
+        Ok(())
+    });
+    let mut setup = Setup::flat()
+        .block([8, 64, 10], "ice")
+        .block([8, 64, 6], "dirt");
+    setup.dig_leaves = vec![([8, 64, 10], "water"), ([8, 64, 6], "bedrock")];
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let finished = log.digs.iter().filter(|d| d.0 == 2).count();
+    assert_eq!(finished, 2, "{:?}", log.digs);
+}
+
+/// The position packet a server sends with the seat does not interrupt `mount`.
+async fn mount_with_a_teleport<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        assert_eq!(bot.mount(77).await?.entity_id, 77);
+        bot.dismount().await
+    })
+    .interests(Interests::ENTITIES);
+    let mut setup = Setup::flat().mob(77, "pig", [8.5, 64.0, 10.0], 10);
+    setup.seat_teleports = true;
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.rides, vec![77, -1]);
+}
+
+/// `place` waits for the server's answer, not for the client's own prediction of the block:
+/// refused is `NotPlaced`, accepted returns as soon as the answer is there.
+async fn place_answered_late<P: Proto>(refuse: bool) {
+    let mut ext = Ext::new(move |bot| async move {
+        let mut events = bot.events();
+        bot.wait_ticks(3).await;
+        bot.equip("cobblestone").await?;
+        let (against, at) = (BlockPos::new(9, 63, 10), BlockPos::new(9, 64, 10));
+        bot.look_at_block(against, Some(Face::Up)).await?;
+        let start = bot.tick();
+        let r = bot.place(against, Face::Up).await;
+        let took = bot.tick() - start;
+        let name = bot.block_at(at).await?.expect("loaded").name();
+        if refuse {
+            assert_eq!((r, name), (Err(Error::NotPlaced(at)), "air"));
+        } else {
+            assert_eq!((r, name), (Ok(()), "cobblestone"));
+            // 8 ticks of lag and the round trip
+            assert!((7..=14).contains(&took), "{took} ticks");
+        }
+        // the updates `place` waits for are its own: this session did not ask for them
+        bot.next_tick().await;
+        while let Some(e) = events.try_next() {
+            assert!(!matches!(e, Event::BlockUpdate { .. }), "{e:?}");
+        }
+        Ok(())
+    });
+    let mut setup = Setup::flat().item(38, "cobblestone", 64);
+    setup.refuse = refuse;
+    setup.lag = std::time::Duration::from_millis(400);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.places.len(), 1, "{:?}", log.places);
+}
+
+async fn place_accepted_late<P: Proto>() {
+    place_answered_late::<P>(false).await;
+}
+
+async fn place_refused_late<P: Proto>() {
+    place_answered_late::<P>(true).await;
+}
+
+/// The same for `fill_bucket`: the client fills the bucket itself before the server does.
+async fn fill_bucket_answered_late<P: Proto>(refuse: bool) {
+    let mut ext = Ext::new(move |bot| async move {
+        bot.wait_ticks(3).await;
+        let r = bot.fill_bucket(BlockPos::new(8, 63, 10)).await;
+        let held = bot.held_item().await?.expect("held");
+        let name = ghast_ext::item_name(bot.version(), held.id());
+        if refuse {
+            assert_eq!((r, name), (Err(Error::CannotUse), "bucket"));
+        } else {
+            assert_eq!((r, name), (Ok(()), "water_bucket"));
+        }
+        Ok(())
+    });
+    let mut setup = Setup::flat()
+        .block([8, 63, 10], "water")
+        .item(36, "bucket", 1);
+    setup.refuse = refuse;
+    setup.lag = std::time::Duration::from_millis(400);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.uses, 1, "{:?}", log.packets);
+}
+
+async fn fill_bucket_accepted_late<P: Proto>() {
+    fill_bucket_answered_late::<P>(false).await;
+}
+
+async fn fill_bucket_refused_late<P: Proto>() {
+    fill_bucket_answered_late::<P>(true).await;
+}
+
+/// `right_click` in a row: every call returns once its own click is out, so what follows does
+/// not change what the clicks do.
+async fn right_clicks_in_a_row<P: Proto>() {
+    use ghast_client::hands::PressOutcome;
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/mark clicks");
+        for _ in 0..3 {
+            assert!(matches!(bot.right_click().await?, PressOutcome::Item));
+        }
+        bot.chat("/mark after");
+        bot.wait_ticks(8).await;
+        Ok(())
+    });
+    let setup = Setup::flat().item(36, "stick", 1);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    let clicks = after_mark(&log, "/mark clicks");
+    assert_eq!(uses(&clicks), 3, "{clicks:?}");
+    let after = after_mark(&log, "/mark after");
+    assert_eq!(uses(&after), 0, "{after:?}");
+}
+
 macro_rules! version {
     ($m:ident, $feature:literal, $p:ty) => {
         #[cfg(feature = $feature)]
@@ -2000,6 +2205,46 @@ macro_rules! version {
             #[tokio::test]
             async fn follow_path_around_a_wall() {
                 super::follow_path_around_a_wall::<P>().await;
+            }
+            #[tokio::test]
+            async fn find_blocks_over_the_build_height() {
+                super::find_blocks_over_the_build_height::<P>().await;
+            }
+            #[tokio::test]
+            async fn dig_ore_that_lights_up() {
+                super::dig_ore_that_lights_up::<P>().await;
+            }
+            #[tokio::test]
+            async fn dig_in_a_chunk_that_unloads() {
+                super::dig_in_a_chunk_that_unloads::<P>().await;
+            }
+            #[tokio::test]
+            async fn dig_a_block_that_leaves_another() {
+                super::dig_a_block_that_leaves_another::<P>().await;
+            }
+            #[tokio::test]
+            async fn mount_with_a_teleport() {
+                super::mount_with_a_teleport::<P>().await;
+            }
+            #[tokio::test]
+            async fn place_accepted_late() {
+                super::place_accepted_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn place_refused_late() {
+                super::place_refused_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn fill_bucket_accepted_late() {
+                super::fill_bucket_accepted_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn fill_bucket_refused_late() {
+                super::fill_bucket_refused_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn right_clicks_in_a_row() {
+                super::right_clicks_in_a_row::<P>().await;
             }
         }
     };

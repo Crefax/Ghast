@@ -626,3 +626,234 @@ async fn tab_complete_and_title() {
     assert!(matches!(end, SessionEnd::Quit(_)), "{end:?}");
     assert!(log.chats.contains(&"tab /ti".to_owned()), "{:?}", log.chats);
 }
+
+/// An abort right after the spawn: the task never starts.
+#[tokio::test]
+async fn abort_right_after_spawn_stops_the_task() {
+    use std::sync::atomic::{AtomicU32, Ordering};
+    let runs = Arc::new(AtomicU32::new(0));
+    let counter = runs.clone();
+    let mut ext = Ext::new(move |bot| {
+        let counter = counter.clone();
+        async move {
+            let b = bot.clone();
+            let h = bot.spawn(async move {
+                loop {
+                    counter.fetch_add(1, Ordering::Relaxed);
+                    b.next_tick().await;
+                }
+            });
+            h.abort();
+            bot.wait_ticks(3).await;
+            assert!(h.is_finished());
+            assert_eq!(h.await, Err::<(), _>(Error::Cancelled));
+            Ok(())
+        }
+    });
+    support::run(Setup::flat(), &mut ext, 20).await;
+    ok(&ext);
+    assert_eq!(runs.load(Ordering::Relaxed), 0);
+}
+
+/// The longest waits mean "forever": they do not overflow the tick count.
+#[tokio::test]
+async fn endless_waits_do_not_overflow() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(2).await;
+        bot.timeout(u64::MAX, bot.next_tick()).await?;
+        for forever in [
+            bot.wait_ticks(u64::MAX),
+            bot.sleep(std::time::Duration::MAX),
+        ] {
+            assert_eq!(bot.timeout(3, forever).await, Err(Error::Timeout));
+        }
+        Ok(())
+    });
+    support::run(Setup::flat(), &mut ext, 20).await;
+    ok(&ext);
+}
+
+/// A server that gives every dropped stack back: `toss` clicks each stack once and ends.
+#[tokio::test]
+async fn toss_ends_when_the_server_keeps_the_items() {
+    let mut ext = Ext::new(|bot| async move {
+        assert_eq!(bot.toss("bread").await?, 0, "nothing left the inventory");
+        assert_eq!(bot.count("bread").await?, 8);
+        assert!(!bot.with(|ctx| ctx.inventory().gui_open()).await?);
+        Ok(())
+    });
+    let mut setup = Setup::flat().item(20, BREAD, 5).item(37, BREAD, 3);
+    setup.keeps_drops = true;
+    let (_, log) = support::run(setup, &mut ext, 20).await;
+    ok(&ext);
+    assert_eq!(log.clicks, [(0, 37, 1, 4), (0, 20, 1, 4)]);
+}
+
+/// The item helpers fail at once with `Died` while the player is dead.
+#[tokio::test]
+async fn item_helpers_fail_with_died() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.chat("/die");
+        bot.wait_until(|ctx| ctx.is_dead()).await?;
+        let start = bot.tick();
+        assert_eq!(bot.toss("bread").await, Err(Error::Died));
+        assert_eq!(bot.drop_slot(20, true).await, Err(Error::Died));
+        assert_eq!(bot.swap_to_hotbar(20, 0).await, Err(Error::Died));
+        assert_eq!(bot.equip("bread").await, Err(Error::Died));
+        assert!(bot.tick() - start <= 4, "{} ticks", bot.tick() - start);
+        Ok(())
+    });
+    support::run(Setup::flat().item(20, BREAD, 5), &mut ext, 30).await;
+    ok(&ext);
+}
+
+/// `move_items` of a whole stack whose second click the server refuses: the stack goes back
+/// into its slot instead of staying on the cursor.
+#[tokio::test]
+async fn move_items_puts_a_refused_stack_back() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.with(|ctx| ctx.open_inventory()).await?.expect("screen");
+        bot.next_tick().await;
+        assert_eq!(bot.move_items(20, 21, 5).await, Err(Error::ClickRejected));
+        let (cursor, from) = bot
+            .with(|ctx| {
+                let inv = ctx.inventory();
+                (
+                    inv.cursor().is_some(),
+                    inv.slot(20).map(ghast_client::inventory::Stack::count),
+                )
+            })
+            .await?;
+        assert_eq!((cursor, from), (false, Some(5)));
+        bot.close_window().await
+    });
+    let mut setup = Setup::flat().item(20, BREAD, 5);
+    setup.refused_click = Some(2);
+    support::run(setup, &mut ext, 20).await;
+    ok(&ext);
+}
+
+/// An item helper that is dropped halfway (a timeout) leaves no screen open: what comes next
+/// finds the player as before.
+#[tokio::test]
+async fn a_dropped_equip_closes_its_screen() {
+    for ticks in 1..=2 {
+        let mut ext = Ext::new(move |bot| async move {
+            bot.wait_ticks(3).await;
+            let r = bot.timeout(ticks, bot.equip("bread")).await;
+            assert_eq!(r, Err(Error::Timeout), "after {ticks}");
+            bot.wait_ticks(4).await;
+            assert!(!bot.with(|ctx| ctx.inventory().gui_open()).await?);
+            bot.right_click().await?;
+            // the next helper opens and closes its own
+            bot.equip("bread").await?;
+            assert!(!bot.with(|ctx| ctx.inventory().gui_open()).await?);
+            Ok(())
+        });
+        let (_, log) = support::run(Setup::flat().item(20, BREAD, 5), &mut ext, 20).await;
+        ok(&ext);
+        assert!(log.packets.contains(&"close_window"), "{:?}", log.packets);
+    }
+}
+
+/// A dropped helper's screen is still open when the next helper starts in the same tick: it
+/// takes the screen over and closes it at its end.
+#[tokio::test]
+async fn the_next_helper_takes_a_dropped_ones_screen_over() {
+    let mut ext = Ext::new(move |bot| async move {
+        bot.wait_ticks(3).await;
+        let r = bot.timeout(2, bot.equip("bread")).await;
+        assert_eq!(r, Err(Error::Timeout));
+        bot.swap_to_hotbar(21, 3).await?;
+        assert!(!bot.with(|ctx| ctx.inventory().gui_open()).await?);
+        let k = bot.find_item("diamond_pickaxe").await?.map(|(k, _)| k);
+        assert_eq!(k, Some(3));
+        Ok(())
+    });
+    let setup = Setup::flat()
+        .item(20, BREAD, 5)
+        .item(21, DIAMOND_PICKAXE, 1);
+    support::run(setup, &mut ext, 20).await;
+    ok(&ext);
+}
+
+/// A dropped `move_items` puts the stack on the cursor back into its slot.
+#[tokio::test]
+async fn a_dropped_move_items_puts_its_stack_back() {
+    for ticks in 1..=6 {
+        let mut ext = Ext::new(move |bot| async move {
+            bot.with(|ctx| ctx.open_inventory()).await?.expect("screen");
+            bot.next_tick().await;
+            let r = bot.timeout(ticks, bot.move_items(20, 21, 5)).await;
+            assert_eq!(r, Err(Error::Timeout), "after {ticks}");
+            bot.wait_ticks(6).await;
+            let (cursor, count) = bot
+                .with(|ctx| {
+                    let inv = ctx.inventory();
+                    let n = |i| inv.slot(i).map_or(0, |s| s.count());
+                    (inv.cursor().is_some(), n(20) + n(21))
+                })
+                .await?;
+            assert_eq!((cursor, count), (false, 8), "after {ticks}");
+            bot.close_window().await
+        });
+        support::run(Setup::flat().item(20, BREAD, 8), &mut ext, 20).await;
+        ok(&ext);
+    }
+}
+
+/// The client lets go of the keys while the server is silent: `dismount` holds the sneak
+/// again afterwards.
+#[tokio::test]
+async fn dismount_sneaks_again_after_a_silent_server() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        bot.mount(77).await?;
+        bot.dismount().await
+    })
+    .interests(Interests::ENTITIES);
+    let mut setup = Setup::flat();
+    setup.pig = Some((77, [8.5, 64.0, 10.0]));
+    setup.slow_dismount = true;
+    let (_, log) = support::run(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.rides, [77, -1]);
+}
+
+/// A click aborted in the tick of its press does not leave the button down.
+#[tokio::test]
+async fn an_aborted_click_releases_the_button() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        bot.mount(77).await?;
+        bot.look(0.0, -60.0).await?;
+        for book in [false, true] {
+            bot.select_slot(u8::from(book));
+            bot.wait_ticks(2).await;
+            let b = bot.clone();
+            let click = bot.spawn(async move {
+                if book {
+                    b.edit_book(false, &["page"], None).await
+                } else {
+                    b.boost().await
+                }
+            });
+            // the rounds of one tick, until the press is out
+            let t = bot.tick();
+            while !bot.with(|ctx| ctx.buttons().right).await? {}
+            assert_eq!(bot.tick(), t);
+            click.abort();
+            bot.wait_ticks(3).await;
+            assert!(!bot.with(|ctx| ctx.buttons().right).await?, "book: {book}");
+        }
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let mut setup =
+        Setup::flat()
+            .item(36, CARROT_ON_A_STICK, 1)
+            .item(37, support::WRITABLE_BOOK, 1);
+    setup.pig = Some((77, [8.5, 64.0, 10.0]));
+    support::run(setup, &mut ext, 30).await;
+    ok(&ext);
+}

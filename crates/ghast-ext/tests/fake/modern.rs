@@ -284,6 +284,14 @@ macro_rules! modern {
                 .unwrap()
             }
 
+            fn unload(chunk_x: i32, chunk_z: i32) -> RawPacket {
+                RawPacket::from_packet(&ghast_protocol::$proto::play::clientbound::UnloadChunk {
+                    chunk_z,
+                    chunk_x,
+                })
+                .unwrap()
+            }
+
             fn ack(seq: i32) -> Option<RawPacket> {
                 Some(
                     RawPacket::from_packet(

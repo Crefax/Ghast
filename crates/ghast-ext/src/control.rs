@@ -344,6 +344,14 @@ impl Arbiter {
         }
     }
 
+    /// The controls `owner` wrote last.
+    pub(crate) fn written_by(&self, owner: OwnerId) -> Control {
+        Control::ALL
+            .bits()
+            .filter(|&b| self.writer[b] == Some(owner))
+            .fold(Control::NONE, |c, b| c | Control(1 << b))
+    }
+
     /// No lease exists.
     #[cfg(test)]
     fn is_empty(&self) -> bool {

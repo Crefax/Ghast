@@ -114,6 +114,71 @@ fn dig_ticks(speed: f32) -> u64 {
     n
 }
 
+/// Ticks a placement or a bucket waits for the server's change once nothing on the client says
+/// it was accepted.
+const CHANGE_TICKS: u32 = 20;
+
+/// Ticks they wait for the server's answer while only the client's own prediction shows the
+/// change (5 s: a lagging server).
+const ANSWER_TICKS: u32 = 100;
+
+/// What a dig sees of its block in a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum DigLook {
+    /// The block's column is gone.
+    Unloaded,
+    /// The block is broken.
+    Broken,
+    /// It still stands (its state), the crosshair is on it or not.
+    Digging { raw: u32, on: bool },
+}
+
+/// Whether the block at `pos` is broken: air or a liquid (a waterlogged block, ice) is there,
+/// or something else than the block had been (`seen`: its states) after the client broke it
+/// (`broken`: [`TickContext::broken`] at the start), or something that cannot be dug (a server
+/// that broke it early and put bedrock there). Any other change is still a block to dig: ore
+/// that lit up, grass that turned to dirt.
+fn dig_look(ctx: &TickContext<'_>, pos: BlockPos, seen: &[u32], broken: u64) -> DigLook {
+    let w = ctx.world();
+    let (Some(raw), Some(q)) = (
+        w.raw_block(pos.x, pos.y, pos.z),
+        w.block_query(pos.x, pos.y, pos.z),
+    ) else {
+        return DigLook::Unloaded;
+    };
+    let block = crate::Block::new(ctx.version(), raw);
+    let empty = q.air || block.is_liquid() || block.name() == "bubble_column";
+    let replaced = !seen.contains(&raw) && (ctx.broken() > broken || q.hardness < 0.0);
+    if empty || replaced {
+        return DigLook::Broken;
+    }
+    DigLook::Digging {
+        raw,
+        on: ctx.target().is_some_and(|t| t.pos == pos),
+    }
+}
+
+/// The blocks (and their states) a look from the eyes toward `to` passes within reach.
+fn blocks_toward(ctx: &TickContext<'_>, to: ghast_client::Vec3) -> Vec<(BlockPos, Option<u32>)> {
+    /// The longest reach of a hand (creative).
+    const REACH: f64 = 5.0;
+    /// Steps per block: fine enough to miss no more than a clipped edge.
+    const STEPS: f64 = 50.0;
+    let from = ctx.eyes(ctx.pose());
+    let d = [to.x - from.x, to.y - from.y, to.z - from.z];
+    let len = d.iter().map(|c| c * c).sum::<f64>().sqrt().max(1e-6);
+    let mut out: Vec<(BlockPos, Option<u32>)> = Vec::new();
+    for i in 0..=(REACH * STEPS) as u32 {
+        let t = f64::from(i) / STEPS / len;
+        let at = |from: f64, d: f64| (from + d * t).floor() as i32;
+        let p = BlockPos::new(at(from.x, d[0]), at(from.y, d[1]), at(from.z, d[2]));
+        if out.last().is_none_or(|l| l.0 != p) {
+            out.push((p, ctx.world().raw_block(p.x, p.y, p.z)));
+        }
+    }
+    out
+}
+
 /// The last item use step of a tick, as [`Bot::consume`] reads it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum UseEnd {
@@ -137,9 +202,10 @@ impl Bot {
     /// Digs the block at `pos`: selects the fastest hotbar tool, turns until the server
     /// has the crosshair on the block (aim first), then holds the left button for the
     /// vanilla dig time (tool, efficiency, haste / fatigue, water, not on ground) and
-    /// releases it once the block is gone. The player should stand still meanwhile.
+    /// releases it once the block is broken (a block that only changes its state meanwhile, like
+    /// redstone ore that lights up, is dug on). The player should stand still meanwhile.
     ///
-    /// Fails with [`Error::NothingToDig`] (air), [`Error::Unbreakable`],
+    /// Fails with [`Error::NothingToDig`] (air), [`Error::Unbreakable`], [`Error::NotLoaded`],
     /// [`Error::OutOfReach`], [`Error::LostTarget`], [`Error::Teleported`] /
     /// [`Error::Died`] or [`Error::Timeout`]. The client predicts the broken block as air;
     /// if the server disagrees it sends the block back (see [`Bot::block_at`]).
@@ -174,7 +240,7 @@ impl Bot {
         let h = self.hold(controls).await?;
         // After a loss the dig starts over: the tool (the other owner may have changed the
         // held slot), the aim and the progress.
-        let mut screen = false;
+        let mut screen = crate::items::OwnScreen::new(self);
         retry!(
             h,
             self.dig_in(&h, pos, opts, window, mark, &mut screen).await
@@ -188,15 +254,15 @@ impl Bot {
         opts: DigOptions,
         window: bool,
         mark: Mark,
-        screen: &mut bool,
+        screen: &mut crate::items::OwnScreen,
     ) -> Result<(), Error> {
         if window {
             // Errors (not loaded) are the same as the checks below give.
             self.equip_for_block_in(h, pos, screen).await?;
         }
         // Check and pick the tool.
-        let (original, ticks) = h
-            .with(move |ctx| -> Result<(u32, u64), Error> {
+        let (original, ticks, before) = h
+            .with(move |ctx| -> Result<(u32, u64, u64), Error> {
                 let raw = ctx
                     .world()
                     .raw_block(pos.x, pos.y, pos.z)
@@ -209,7 +275,7 @@ impl Bot {
                     return Err(Error::NothingToDig(pos));
                 }
                 if ctx.game_mode() == GameMode::Creative {
-                    return Ok((raw, 1));
+                    return Ok((raw, 1, ctx.broken()));
                 }
                 if q.hardness < 0.0 {
                     return Err(Error::Unbreakable(pos));
@@ -224,7 +290,7 @@ impl Bot {
                 if speed <= 0.0 {
                     return Err(Error::Unbreakable(pos));
                 }
-                Ok((raw, dig_ticks(speed)))
+                Ok((raw, dig_ticks(speed), ctx.broken()))
             })
             .await??;
         let limit = opts
@@ -232,31 +298,33 @@ impl Bot {
             .unwrap_or_else(|| ticks.saturating_mul(2).saturating_add(40));
         // Aim first: the server judges the dig with the sent look.
         self.look_at_block_in(h, pos, opts.face, mark).await?;
-        // Hold left until the block changes.
+        // Hold left until the block is broken.
         let mut release = Release::buttons(h);
         let start = self.tick();
         let mut off_ticks = 0u32;
+        // The states it had before it broke: a block changes under the dig too (redstone ore
+        // lights up when hit, crops grow).
+        let mut seen = vec![original];
         loop {
-            let state = h
+            let known = seen.clone();
+            let look = h
                 .with(move |ctx| {
-                    let now = ctx.world().raw_block(pos.x, pos.y, pos.z);
-                    if now != Some(original) {
-                        ctx.set_buttons(Buttons::default());
-                        return Some(true);
-                    }
-                    let on = ctx.target().is_some_and(|t| t.pos == pos);
+                    let look = dig_look(ctx, pos, &known, before);
                     ctx.set_buttons(Buttons {
-                        left: on,
+                        left: matches!(look, DigLook::Digging { on: true, .. }),
                         right: false,
                     });
-                    on.then_some(false)
+                    look
                 })
                 .await?;
-            match state {
-                Some(true) => break,
-                Some(false) => off_ticks = 0,
-                None => {
-                    off_ticks += 1;
+            match look {
+                DigLook::Unloaded => return Err(Error::NotLoaded(pos)),
+                DigLook::Broken => break,
+                DigLook::Digging { raw, on } => {
+                    if !seen.contains(&raw) {
+                        seen.push(raw);
+                    }
+                    off_ticks = if on { 0 } else { off_ticks + 1 };
                     if off_ticks > 10 {
                         return Err(Error::LostTarget(pos));
                     }
@@ -276,7 +344,8 @@ impl Bot {
 
     /// Places the held block against `against`'s `face` (the new block goes to
     /// `face.offset(against)`): turns until the server has the crosshair on that face, sends
-    /// the right click at the crosshair's hit point, and waits until the block appears. A
+    /// the right click at the crosshair's hit point, and waits until the server put the block
+    /// there (the client shows it a round trip earlier: that is not waited for alone). A
     /// block that takes more of itself in place (a slab on a slab of its kind, candles, sea
     /// pickles, snow layers, turtle eggs) may merge into `against` instead, as in vanilla: a
     /// change there counts as placed too (and an occupied target is no error then).
@@ -284,7 +353,8 @@ impl Bot {
     /// Fails with [`Error::NoSupport`] (air), [`Error::Occupied`] (the target is not air /
     /// liquid, or the player stands in it), [`Error::WouldActivate`] (a chest, door, ... :
     /// the click would use it), [`Error::NothingHeld`], [`Error::OutOfReach`],
-    /// [`Error::NotPlaced`] (the server refused) and the usual interrupts.
+    /// [`Error::NotPlaced`] (the server refused, or did not answer for 5 s) and the usual
+    /// interrupts.
     ///
     /// ```no_run
     /// use ghast_client::{BlockPos, Face};
@@ -361,23 +431,41 @@ impl Bot {
             })
             .await??;
         let hit = self.look_at_block_in(h, against, Some(face), mark).await?;
+        // The client puts the block into its own world with the click. The server's word on it:
+        // 26.x acknowledges the click, older servers send both blocks after every click on a
+        // block, changed or not.
+        let blocks = [(target, before), (against, before_against)];
+        let acks = self.version().caps().block_sequence;
+        let watch = (!acks).then(|| self.watch_blocks([target, against]));
         self.click_face(h, against, face, hit, mark).await?;
-        // Wait for the server's block change (in the target, or in `against` when the
-        // placement merged into it). Only reads: the click is out, nothing starts over now.
-        for _ in 0..20 {
+        if let Some(w) = &watch {
+            w.clear();
+        }
+        // The block appears in the target, or in `against` when the placement merged into it.
+        // Only reads: the click is out, nothing starts over now.
+        for n in 0..ANSWER_TICKS {
             self.next_tick().await;
             self.check(mark)?;
-            let now = self
+            let (changed, pending) = self
                 .with(move |ctx| {
                     let w = ctx.world();
-                    (
-                        w.raw_block(target.x, target.y, target.z),
-                        w.raw_block(against.x, against.y, against.z),
-                    )
+                    let changed = blocks.map(|(p, before)| {
+                        let now = w.raw_block(p.x, p.y, p.z);
+                        now.is_some() && now != before
+                    });
+                    (changed, acks && ctx.predictions_pending())
                 })
                 .await?;
-            if now.0 != before || now.1 != before_against {
+            let answered = match &watch {
+                Some(w) => w.seen().iter().zip(changed).any(|(&s, c)| s && c),
+                None => !pending,
+            };
+            let changed = changed.contains(&true);
+            if changed && answered {
                 return Ok(());
+            }
+            if !changed && !pending && n + 1 >= CHANGE_TICKS {
+                break;
             }
         }
         Err(Error::NotPlaced(target))
@@ -575,7 +663,8 @@ impl Bot {
     /// the held item is used into the air (throw a snowball, fill a bucket, cast a rod). Aim
     /// first ([`Bot::look`] / [`Bot::look_at`]): the server judges the click with the sent
     /// look. Returns in the tick after the click, once its packets went out; what the server
-    /// makes of it is not waited for.
+    /// makes of it is not waited for. A click right after another one waits a tick for the
+    /// button to be up again.
     ///
     /// A right button held by [`Bot::activate_item`] is released by it (no new click then).
     /// Fails with [`Error::Died`] while dead and [`Error::Click`]
@@ -598,9 +687,9 @@ impl Bot {
 
     /// [`Bot::right_click`] inside a hold on HANDS.
     async fn right_click_in(&self, h: &Hold) -> Result<PressOutcome, Error> {
-        let bot = self.clone();
-        let outcome = h
-            .with(move |ctx| -> Result<PressOutcome, Error> {
+        let outcome = loop {
+            let bot = self.clone();
+            let press = move |ctx: &mut TickContext<'_>| {
                 if ctx.is_dead() {
                     return Err(Error::Died);
                 }
@@ -613,22 +702,25 @@ impl Bot {
                     ));
                 }
                 let o = ctx.press_preview(Button::Right);
-                let mut s = bot.lock();
-                s.set_right(ctx, true);
-                s.set_right(ctx, false);
-                Ok(o)
-            })
-            .await??;
+                Ok(bot.lock().click_right(ctx).then_some(o))
+            };
+            if let Some(o) = h.with(press).await?? {
+                break o;
+            }
+            self.next_tick().await;
+            h.point(true).await?;
+        };
         self.next_tick().await;
         Ok(outcome)
     }
 
     /// Fills the held empty bucket from the liquid at `pos` (a source block of water or lava):
     /// turns to the middle of the block, right-clicks once ([`Bot::right_click`]) and waits
-    /// up to 20 ticks for the held stack to change (the filled bucket, or one bucket less of
-    /// a stack). The server traces the liquid itself from the sent look, as vanilla does; a
-    /// flowing (non-source) block or one out of reach leaves the bucket empty:
-    /// [`Error::CannotUse`].
+    /// until the server filled it: the held stack changed (the filled bucket, or one bucket less
+    /// of a stack) and not only on the client, which fills it a round trip earlier. The server
+    /// traces the liquid itself from the sent look, as vanilla does; a flowing (non-source)
+    /// block or one out of reach leaves the bucket empty: [`Error::CannotUse`] (also when the
+    /// server refuses, or does not answer for 5 s).
     ///
     /// Also fails with [`Error::NotLoaded`], [`Error::NoBlock`] (no liquid there),
     /// [`Error::NothingHeld`] / [`Error::NoSuchItem`] (no empty bucket held: `equip` one
@@ -685,15 +777,49 @@ impl Bot {
             _ => Ok(()),
         })
         .await??;
+        // The client fills the bucket and drains the block itself. The server's word on it: 26.x
+        // acknowledges the click; older servers send the block they drained (the first source on
+        // the way: one of the blocks the look passes) or the whole inventory.
+        let acks = self.version().caps().block_sequence;
+        let (watch, blocks) = if acks {
+            (None, Vec::new())
+        } else {
+            let blocks = self.with(move |ctx| blocks_toward(ctx, center)).await?;
+            (Some(self.watch_blocks(blocks.iter().map(|b| b.0))), blocks)
+        };
+        let blocks = std::sync::Arc::new(blocks);
         self.right_click_in(h).await?;
+        let mut synced = false;
         // Only reads from here: the click is out, nothing starts over now.
-        for _ in 0..20 {
+        for n in 0..ANSWER_TICKS {
             self.check(mark)?;
-            let now = self
-                .with(|ctx| ctx.inventory().held().map(|s| (s.id(), s.count())))
+            let blocks = blocks.clone();
+            let (filled, pending, sync, drained) = self
+                .with(move |ctx| {
+                    let held = ctx.inventory().held().map(|s| (s.id(), s.count()));
+                    let w = ctx.world();
+                    let drained: Vec<bool> = blocks
+                        .iter()
+                        .map(|&(p, before)| w.raw_block(p.x, p.y, p.z) != before)
+                        .collect();
+                    (
+                        held != Some(before),
+                        acks && ctx.predictions_pending(),
+                        ctx.events().inventory.player_synced,
+                        drained,
+                    )
+                })
                 .await?;
-            if now != Some(before) {
+            synced |= sync;
+            let answered = match &watch {
+                Some(w) => synced || w.seen().iter().zip(drained).any(|(&s, d)| s && d),
+                None => !pending,
+            };
+            if filled && answered {
                 return Ok(());
+            }
+            if !filled && !pending && n + 1 >= CHANGE_TICKS {
+                break;
             }
             self.next_tick().await;
         }

@@ -2,7 +2,7 @@
 
 use ghast_client::entity::{EntityClass, EntityType};
 use ghast_client::version::DataSet;
-use ghast_client::{BlockPos, GameVersion, TickContext, Vec3};
+use ghast_client::{BlockPos, GameVersion, TickContext, Vec3, WorldView};
 
 use crate::{Bot, Error};
 
@@ -321,6 +321,40 @@ impl<F: Fn(Block) -> bool + Send + Sync + 'static> From<F> for BlockMatch {
     }
 }
 
+/// The loaded columns of a square (first and last column per axis), by x, then z. Looked for
+/// from its middle `(mx, mz)` outwards until every loaded column was met, so a huge square costs no more
+/// than the loaded world.
+fn loaded_columns(
+    w: &dyn WorldView,
+    (mx, mz): (i32, i32),
+    x: (i32, i32),
+    z: (i32, i32),
+) -> Vec<(i32, i32)> {
+    let far = |m: i32, (a, b): (i32, i32)| (m - a).max(b - m);
+    let rings = far(mx, x).max(far(mz, z));
+    let mut left = w.loaded_columns();
+    let mut found = Vec::new();
+    for k in 0..=rings {
+        if left == 0 {
+            break;
+        }
+        for cx in mx - k..=mx + k {
+            // the ring's sides at its first and last x, else only its two ends
+            let step = if (cx - mx).abs() == k { 1 } else { 2 * k };
+            for cz in (mz - k..=mz + k).step_by(step.max(1) as usize) {
+                if w.is_column_loaded(cx, cz) {
+                    left = left.saturating_sub(1);
+                    if (x.0..=x.1).contains(&cx) && (z.0..=z.1).contains(&cz) {
+                        found.push((cx, cz));
+                    }
+                }
+            }
+        }
+    }
+    found.sort_unstable();
+    found
+}
+
 /// Matching blocks within `max_distance` of `center` (block centres, Euclidean), nearest
 /// first, at most `count`. Unloaded columns are skipped; all-air sections are skipped
 /// unless air matches. The predicate runs once per distinct state.
@@ -345,44 +379,42 @@ pub(crate) fn find_blocks(
         memo[i] == 2
     };
     let air_matches = test(0);
+    // The dimension's build height (26.x: the overworld is -64..320), 0..256 before 1.18.
+    let (floor, height) = w.build_height().unwrap_or((0, 256));
     let (min_y, max_y) = (
-        ((center.y - r).floor() as i32).max(0),
-        ((center.y + r).floor() as i32).min(255),
+        ((center.y - r).floor() as i32).max(floor),
+        ((center.y + r).floor() as i32).min(floor + height - 1),
     );
     let (x0, x1) = ((center.x - r).floor() as i32, (center.x + r).floor() as i32);
     let (z0, z1) = ((center.z - r).floor() as i32, (center.z + r).floor() as i32);
+    let mid = (center.x.floor() as i32 >> 4, center.z.floor() as i32 >> 4);
     let mut found: Vec<(f64, BlockPos)> = Vec::new();
-    for cx in (x0 >> 4)..=(x1 >> 4) {
-        for cz in (z0 >> 4)..=(z1 >> 4) {
-            if !w.is_column_loaded(cx, cz) {
-                continue;
+    for (cx, cz) in loaded_columns(w, mid, (x0 >> 4, x1 >> 4), (z0 >> 4, z1 >> 4)) {
+        let col = w.column(cx, cz);
+        for sy in (min_y >> 4)..=(max_y >> 4) {
+            let section = col.map(|c| c.section(sy as usize));
+            if matches!(section, Some(None)) && !air_matches {
+                continue; // all air
             }
-            let col = w.column(cx, cz);
-            for sy in (min_y >> 4)..=(max_y >> 4) {
-                let section = col.map(|c| c.section(sy as usize));
-                if matches!(section, Some(None)) && !air_matches {
-                    continue; // all air
-                }
-                for y in (sy << 4).max(min_y)..=((sy << 4) + 15).min(max_y) {
-                    let dy = f64::from(y) + 0.5 - center.y;
-                    for z in ((cz << 4).max(z0))..=(((cz << 4) + 15).min(z1)) {
-                        let dz = f64::from(z) + 0.5 - center.z;
-                        for x in ((cx << 4).max(x0))..=(((cx << 4) + 15).min(x1)) {
-                            let dx = f64::from(x) + 0.5 - center.x;
-                            let d2 = dx * dx + dy * dy + dz * dz;
-                            if d2 > r2 {
-                                continue;
-                            }
-                            let raw = match col {
-                                Some(c) => u32::from(c.raw(x, y, z)),
-                                None => match w.raw_block(x, y, z) {
-                                    Some(r) => r,
-                                    None => continue,
-                                },
-                            };
-                            if test(raw) {
-                                found.push((d2, BlockPos::new(x, y, z)));
-                            }
+            for y in (sy << 4).max(min_y)..=((sy << 4) + 15).min(max_y) {
+                let dy = f64::from(y) + 0.5 - center.y;
+                for z in ((cz << 4).max(z0))..=(((cz << 4) + 15).min(z1)) {
+                    let dz = f64::from(z) + 0.5 - center.z;
+                    for x in ((cx << 4).max(x0))..=(((cx << 4) + 15).min(x1)) {
+                        let dx = f64::from(x) + 0.5 - center.x;
+                        let d2 = dx * dx + dy * dy + dz * dz;
+                        if d2 > r2 {
+                            continue;
+                        }
+                        let raw = match col {
+                            Some(c) => u32::from(c.raw(x, y, z)),
+                            None => match w.raw_block(x, y, z) {
+                                Some(r) => r,
+                                None => continue,
+                            },
+                        };
+                        if test(raw) {
+                            found.push((d2, BlockPos::new(x, y, z)));
                         }
                     }
                 }
@@ -516,7 +548,7 @@ impl Bot {
     }
 
     /// Up to `count` blocks matching `what` within `max_distance` of the eyes, nearest first
-    /// (loaded columns only). `what` is a name, an array of names or a predicate on
+    /// (loaded columns only, over the dimension's whole build height). `what` is a name, an array of names or a predicate on
     /// [`Block`]. The search runs inside one tick: keep `max_distance` modest (32 blocks is
     /// ~270k positions; all-air sections are skipped).
     ///

@@ -16,7 +16,7 @@ documentation = "https://docs.rs/ghast-ext"
 [features]
 default = ["pathfinder", "v1_8", "v1_12_2", "v1_16_5", "v26_1", "v26_2", "v26_3", "v26_4"]
 # `Bot::goto`: physics-validated path finding and following (ghast-pathfinder; 1.8.9, 1.12.2,
-# 1.16.5, 26.1, 26.2 and 26.3).
+# 1.16.5, 26.1, 26.2, 26.3 and 26.4).
 pathfinder = ["dep:ghast-pathfinder"]
 # Experimental: plugins (`Ext::plugin`, `Plugin`, `Bot::get`, typed events) and control leases
 # between them and the main task (`Bot::acquire`, `Lease`). Off by default.

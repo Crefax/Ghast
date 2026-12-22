@@ -865,3 +865,38 @@ async fn a_plugin_ending_with_disconnected_has_not_failed() {
     assert!(a >= 10, "the normally ended plugin's task ran {a} ticks");
     assert!(b <= 3, "the failed plugin's task ran {b} ticks");
 }
+
+/// A plugin that fails leaves nothing behind: the keys it pressed without a lease go up, and
+/// the container it opened is closed.
+#[tokio::test]
+async fn a_failed_plugins_keys_and_container_go() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_until(|ctx| ctx.inventory().window().is_some())
+            .await?;
+        bot.wait_until(|ctx| ctx.controls().sneak).await?;
+        bot.emit(Go(1));
+        bot.wait_ticks(6).await;
+        let (controls, window) = bot
+            .with(|ctx| (ctx.controls(), ctx.inventory().window().is_some()))
+            .await?;
+        assert_eq!((controls, window), (Controls::NONE, false));
+        bot.right_click().await?;
+        Ok(())
+    })
+    .plugin(PluginA::new(Priority::NORMAL, |bot| async move {
+        let mut go = bot.subscribe::<Go>();
+        bot.wait_ticks(3).await;
+        bot.open_container(ghast_client::BlockPos::new(8, 64, 10))
+            .await?;
+        bot.set_controls(Controls {
+            sneak: true,
+            ..Controls::NONE
+        });
+        go.recv().await;
+        Err(Error::CannotUse)
+    }));
+    let mut setup = Setup::flat().block([8, 64, 10], support::CHEST);
+    setup.chest = Some(([8, 64, 10], Vec::new()));
+    support::run(setup, &mut ext, 20).await;
+    ok(&ext);
+}

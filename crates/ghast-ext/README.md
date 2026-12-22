@@ -44,7 +44,8 @@ is in flight; rotation is whole mouse counts. Nothing runs between ticks, the si
 guard holds everything, and there is no `unsafe`.
 
 Helpers fail with `Error` when the world changes under them (teleport / setback, death), and
-dropping a helper's future releases the keys and buttons it held. One task should own the
+dropping a helper's future releases the keys and buttons it held, closes the inventory screen
+it opened and puts a stack it carried on the cursor back. One task should own the
 look and the movement keys at a time.
 
 ## Plugins, owners and leases (feature `plugins`, experimental)
