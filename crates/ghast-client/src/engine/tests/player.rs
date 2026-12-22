@@ -182,7 +182,8 @@ fn effect(id: i8, amplifier: i16) -> Inbound {
 }
 
 /// Mining fatigue 255 (servers stop players from breaking blocks with it) arrives as the byte
-/// -1 on the legacy versions: the strongest fatigue, not none. Haste -1 is no haste.
+/// -1 on the legacy versions: the strongest fatigue, not none. Haste -1 is no haste, but on
+/// 1.16.5 the first level (`StatusEffectUtil.getHasteAmplifier`: at least 0).
 #[test]
 fn amplifier_255_mining_levels() {
     for v in [
@@ -195,8 +196,67 @@ fn amplifier_255_mining_levels() {
         e.handle(effect(3, -1));
         let f = items::dig_factors(&e.core, false);
         assert!(f.fatigue >= 4, "{v:?}: {f:?}");
-        assert_eq!(f.haste, 0, "{v:?}: {f:?}");
+        let haste = u8::from(v == GameVersion::V1_16_5);
+        assert_eq!(f.haste, haste, "{v:?}: {f:?}");
     }
+}
+
+/// 1.16.5 `StatusEffectUtil.hasHaste` / `getHasteAmplifier`: conduit power (29) digs like haste,
+/// the larger amplifier counts. 1.8.9 and 1.12.2 have no such effect.
+#[test]
+fn conduit_power_digs_like_haste_1_16_5() {
+    for (v, effects, want) in [
+        (GameVersion::V1_16_5, vec![(29, 1)], 2),
+        (GameVersion::V1_16_5, vec![(3, 0), (29, 1)], 2),
+        (GameVersion::V1_16_5, vec![(3, 2), (29, 1)], 3),
+        (GameVersion::V1_16_5, vec![(3, -1), (29, 0)], 1),
+        (GameVersion::V1_16_5, vec![(2, 1)], 0),
+        (GameVersion::V1_12_2, vec![(3, 0), (29, 1)], 1),
+        (GameVersion::V1_8_9, vec![(29, 1)], 0),
+    ] {
+        let mut e = joined(v);
+        for (id, amplifier) in &effects {
+            e.handle(effect(*id, *amplifier));
+        }
+        let f = items::dig_factors(&e.core, false);
+        assert_eq!(f.haste, want, "{v:?} {effects:?}");
+    }
+}
+
+/// The held left button digs with it too: the block breaks after fewer ticks.
+#[test]
+fn a_held_dig_uses_conduit_power_1_16_5() {
+    let ticks = |effects: &[(i8, i16)]| {
+        let mut e = joined(GameVersion::V1_16_5);
+        let floor =
+            RawPacket::from_packet(&ghast_protocol::v1_16_5::play::clientbound::BlockChange {
+                location: ghast_protocol::BlockPos::new(8, 63, 8),
+                r#type: 1, // stone (the test chunks are empty)
+            });
+        e.sim.world_packet(&floor.unwrap()).unwrap();
+        place(&mut e);
+        for (id, amplifier) in effects {
+            e.handle(effect(*id, *amplifier));
+        }
+        let finish = crate::common::DigStatus::Finish;
+        (1..400)
+            .find(|_| {
+                tick(&mut e, |ctx| {
+                    ctx.set_aim(90.0, 90.0);
+                    ctx.set_buttons(Buttons {
+                        left: true,
+                        right: false,
+                    });
+                })
+                .iter()
+                .any(|o| matches!(o, Outbound::Dig { status, .. } if *status == finish))
+            })
+            .expect("the block breaks")
+    };
+    let plain = ticks(&[]);
+    let conduit = ticks(&[(29, 4)]);
+    assert!(conduit < plain, "{conduit} / {plain}");
+    assert_eq!(conduit, ticks(&[(3, 4)]));
 }
 
 /// 26.x takes amplifiers up to 255 (`MobEffectInstance`): from the packet to the physics.
@@ -376,4 +436,236 @@ fn a_finished_behaviour_keeps_no_events() {
         e.tick(&mut Done, now);
     }
     assert!(e.core.pending.more().effects.len() <= 40);
+}
+
+/// Every version of the engine tests, the newest ones included.
+fn all_versions() -> Vec<GameVersion> {
+    let mut v = VERSIONS.to_vec();
+    #[cfg(feature = "v26_3")]
+    v.push(GameVersion::V26_3);
+    #[cfg(feature = "v26_4")]
+    v.push(GameVersion::V26_4);
+    v
+}
+
+fn respawn_keep(e: &mut Engine<Box<dyn Sim>>, keep: u8) {
+    e.handle(Inbound::Respawn {
+        dimension: "-1".into(),
+        game_mode: GameMode::Survival,
+        keep,
+    });
+}
+
+/// A teleport to (8.5, 64, 8.5) with the look and the motion relative (bits 3 – 7, what a nether
+/// portal sends) and `more` relative bits.
+fn portal(yaw: f32, more: u32) -> Inbound {
+    let relative = 0b1111_1000 | more;
+    Inbound::Teleport(crate::common::Teleport {
+        x: 8.5,
+        y: 64.0,
+        z: 8.5,
+        yaw,
+        flags: (relative & 0x1f) as i8,
+        relative,
+        teleport_id: Some(9),
+        ..Default::default()
+    })
+}
+
+/// 26.x `ClientPacketListener.handleRespawn` with `KEEP_ENTITY_DATA` (a portal): the new player
+/// takes the old one's entity data (sprinting, swimming, gliding, the pose, the spin), motion and
+/// look; the portal's teleport is relative to them. Without it the player is new.
+#[test]
+fn a_portal_keeps_the_motion_and_the_look() {
+    use ghast_physics::modern::{PlayerExt, PlayerState, Pose as BodyPose};
+    const VEL: [f64; 3] = [0.25, -0.125, 0.5];
+    for v in all_versions() {
+        if !v.caps().configuration_state {
+            continue;
+        }
+        let start = |keep: u8| {
+            let mut e = joined(v);
+            let mut p = PlayerState::new([8.5, 64.0, 8.5], 90.0, 30.0);
+            p.vel = VEL;
+            p.set_sprinting(true);
+            p.swimming = true;
+            p.set_pose(BodyPose::Swimming);
+            let mut x = PlayerExt::default();
+            x.fall_flying = true;
+            x.spin_attack = true;
+            e.sim.test_set_modern(p, x);
+            (e.core.pose.yaw, e.core.pose.pitch) = (90.0, 30.0);
+            respawn_keep(&mut e, keep);
+            e
+        };
+        let body = |e: &Engine<Box<dyn Sim>>| {
+            let p = e.sim.modern_player().unwrap();
+            (p.sprinting, p.swimming, e.sim.gliding(), p.pose)
+        };
+        for keep in [2, 3] {
+            let mut e = start(keep);
+            e.handle(portal(0.0, 0));
+            assert_eq!(e.sim.modern_player().unwrap().vel, VEL, "{v:?} keep {keep}");
+            assert_eq!((e.core.pose.yaw, e.core.pose.pitch), (90.0, 30.0), "{v:?}");
+            let want = (true, true, true, BodyPose::Swimming);
+            assert_eq!(body(&e), want, "{v:?} keep {keep}");
+
+            // a portal across the other axis: the look turns and the motion with it
+            let mut e = start(keep);
+            e.handle(portal(90.0, 1 << 8));
+            assert_eq!((e.core.pose.yaw, e.core.pose.pitch), (180.0, 30.0), "{v:?}");
+            let vel = e.sim.modern_player().unwrap().vel;
+            for (got, want) in vel.iter().zip([-VEL[2], VEL[1], VEL[0]]) {
+                assert!((got - want).abs() < 1e-3, "{v:?}: {vel:?}");
+            }
+
+            // an absolute teleport replaces both, the entity data stays
+            let mut e = start(keep);
+            place(&mut e);
+            assert_eq!(e.sim.modern_player().unwrap().vel, [0.0; 3], "{v:?}");
+            assert_eq!((e.core.pose.yaw, e.core.pose.pitch), (0.0, 0.0), "{v:?}");
+            assert_eq!(body(&e), want, "{v:?} keep {keep}");
+        }
+        for keep in [0, 1] {
+            let mut e = start(keep);
+            e.handle(portal(0.0, 0));
+            assert_eq!(e.sim.modern_player().unwrap().vel, [0.0; 3], "{v:?}");
+            let want = (false, false, false, BodyPose::Standing);
+            assert_eq!(body(&e), want, "{v:?} keep {keep}");
+        }
+    }
+}
+
+/// The new player of a join and of a respawn looks along yaw -180, pitch 0 until the server's
+/// position (1.8.9 / 1.12.2 `ClientPlayerInteractionManager.flipPlayer`, 1.16.5
+/// `onGameJoin` / `onPlayerRespawn`, 26.x `handleLogin` / `handleRespawn` without
+/// `KEEP_ENTITY_DATA`): a relative turn starts there.
+#[test]
+fn a_new_player_looks_along_minus_180() {
+    for v in all_versions() {
+        let mut e = engine(v);
+        join(&mut e);
+        (e.core.pose.yaw, e.core.pose.pitch) = (45.0, 30.0);
+        respawn_keep(&mut e, 0);
+        assert_eq!((e.core.pose.yaw, e.core.pose.pitch), (-180.0, 0.0), "{v:?}");
+        e.handle(portal(10.0, 0));
+        assert_eq!(e.core.pose.yaw, -170.0, "{v:?}");
+        e.handle(Inbound::JoinGame(JoinGame {
+            entity_id: 7,
+            game_mode: GameMode::Survival,
+            dimension: "0".into(),
+            hardcore: false,
+            dimension_nbt: None,
+            respawn_screen: true,
+        }));
+        assert_eq!((e.core.pose.yaw, e.core.pose.pitch), (-180.0, 0.0), "{v:?}");
+    }
+}
+
+/// 26.x `AttributeMap.assignAllValues` / `assignBaseValues` of a respawn mark the attributes
+/// changed: the new player's box takes the `scale` of the old one in its first tick
+/// (`refreshDirtyAttributes`), in the kept pose too.
+#[test]
+fn a_respawn_keeps_the_scaled_box() {
+    use ghast_physics::modern::{AttributeKind, PlayerExt, PlayerState};
+    for v in all_versions() {
+        if !v.caps().configuration_state {
+            continue;
+        }
+        for keep in [0, 1, 2, 3] {
+            let mut e = joined(v);
+            let mut p = PlayerState::new([8.5, 64.0, 8.5], 0.0, 0.0);
+            p.apply_attribute(AttributeKind::Scale, 2.0, &[]);
+            e.sim.test_set_modern(p, PlayerExt::default());
+            respawn_keep(&mut e, keep);
+            place(&mut e);
+            tick(&mut e, |_| {});
+            let p = e.sim.modern_player().unwrap();
+            let size = [p.bb.max_x - p.bb.min_x, p.bb.max_y - p.bb.min_y];
+            for (got, want) in size.iter().zip([1.2, 3.6]) {
+                assert!((got - want).abs() < 1e-4, "{v:?} keep {keep}: {size:?}");
+            }
+        }
+    }
+}
+
+/// A motion no server means (not finite, or thousands of blocks per tick on two axes, whose sweep
+/// would hold the thread) is ignored: the player keeps its own and the tick goes on. What a
+/// cannon can do stays. The packets that carry one: the explosion's floats before 26.x (their
+/// velocity packet ends at 4.1), on 26.x every motion packet and the teleport's delta.
+#[test]
+fn a_wild_motion_is_ignored() {
+    let push = |e: &mut Engine<Box<dyn Sim>>, m: Vec3| e.handle(Inbound::ExplosionPush(m));
+    let set = |e: &mut Engine<Box<dyn Sim>>, motion: Vec3| {
+        e.handle(Inbound::Velocity {
+            entity_id: 7,
+            motion,
+        });
+    };
+    let add = |e: &mut Engine<Box<dyn Sim>>, impulse: Vec3| {
+        e.handle(Inbound::AddVelocity {
+            entity_id: 7,
+            impulse,
+        });
+    };
+    let teleport = |e: &mut Engine<Box<dyn Sim>>, delta: Vec3| {
+        let Inbound::Teleport(t) = portal(0.0, 0) else {
+            unreachable!()
+        };
+        e.handle(Inbound::Teleport(crate::common::Teleport { delta, ..t }));
+    };
+    // an absolute motion, with ROTATE_DELTA
+    let teleport_to = |e: &mut Engine<Box<dyn Sim>>, delta: Vec3| {
+        let Inbound::Teleport(t) = portal(0.0, 0) else {
+            unreachable!()
+        };
+        e.handle(Inbound::Teleport(crate::common::Teleport {
+            delta,
+            yaw: 90.0,
+            relative: t.relative & 0x1f | 1 << 8,
+            ..t
+        }));
+    };
+    for v in all_versions() {
+        let modern = v.caps().configuration_state;
+        type Way<'a> = &'a dyn Fn(&mut Engine<Box<dyn Sim>>, Vec3);
+        let ways: &[(&str, Way<'_>)] = if modern {
+            &[
+                ("push", &push),
+                ("set", &set),
+                ("add", &add),
+                ("teleport", &teleport),
+                ("teleport to", &teleport_to),
+            ]
+        } else {
+            &[("push", &push), ("set", &set)]
+        };
+        for (name, send) in ways {
+            let mut e = joined(v);
+            place(&mut e);
+            set(&mut e, Vec3::new(0.1, 0.2, 0.3));
+            let before = e.sim.velocity_now();
+            for m in [
+                Vec3::new(1e9, 0.0, 1e9),
+                Vec3::new(5e3, 0.0, -5e3),
+                Vec3::new(0.0, 2e4, 0.0),
+                Vec3::new(f64::NAN, 0.0, 0.0),
+                Vec3::new(0.0, f64::NEG_INFINITY, 0.0),
+            ] {
+                send(&mut e, m);
+                assert_eq!(e.sim.velocity_now(), before, "{v:?} {name} {m:?}");
+            }
+            // many pushes add up: no more than one of them could bring
+            for _ in 0..100 {
+                push(&mut e, Vec3::new(150.0, 0.0, 150.0));
+            }
+            let far = e.sim.velocity_now();
+            assert!(far.x > 150.0 && far.x < 1e4, "{v:?} {name}: {far:?}");
+            let start = Instant::now();
+            for _ in 0..5 {
+                tick(&mut e, |_| {});
+            }
+            assert!(start.elapsed().as_secs() < 5, "{v:?} {name}: too slow");
+        }
+    }
 }

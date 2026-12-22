@@ -1552,3 +1552,75 @@ fn spear_attack_stabs_like_the_attack_key() {
         assert!(!sprinting, "{v}: the sword hit ended the sprint");
     }
 }
+
+/// 26.x: `entity_interaction_range` and an item's `attack_range` go up to 64 blocks
+/// (`RangedAttribute(3.0, 0.0, 64.0)`, `AttackRange`'s codec): a press reaches a player 30 blocks
+/// away when one of them does, and only then.
+#[test]
+fn a_long_reach_picks_far_entities_26() {
+    use ghast_protocol::types::slot::v775::ComponentPatch;
+    let t0 = Instant::now();
+    for v in modern_versions() {
+        let run = |range: Option<f64>, reach: Option<f32>| {
+            let mut e = facing(v, (90.0, 0.0), t0);
+            let s = e.core.pose.pos;
+            // (the near one of `facing` goes out of the way)
+            e.sim.world_packet(&destroy(v, 50)).unwrap();
+            put(&mut e, 50, Kind::Player, Vec3::new(s.x - 30.0, s.y, s.z));
+            if let Some(base) = range {
+                e.handle(Inbound::Attributes {
+                    entity_id: 7,
+                    attributes: vec![crate::common::AttributeUpdate {
+                        name: "entity_interaction_range",
+                        base,
+                        modifiers: Vec::new(),
+                    }],
+                });
+            }
+            if let Some(max) = reach {
+                type FromParts = fn(&[(i32, &[u8])], &[i32]) -> ComponentPatch;
+                let (iv, patch): (_, FromParts) = match v {
+                    #[cfg(feature = "v26_4")]
+                    GameVersion::V26_4 => (
+                        ghast_inventory::Version::V26_4,
+                        ComponentPatch::from_parts_778,
+                    ),
+                    #[cfg(feature = "v26_3")]
+                    GameVersion::V26_3 => (
+                        ghast_inventory::Version::V26_3,
+                        ComponentPatch::from_parts_777,
+                    ),
+                    GameVersion::V26_1 => {
+                        (ghast_inventory::Version::V26_1, ComponentPatch::from_parts)
+                    }
+                    _ => (
+                        ghast_inventory::Version::V26_2,
+                        ComponentPatch::from_parts_776,
+                    ),
+                };
+                let ty = ghast_inventory::modern::component_id(iv, "attack_range").unwrap();
+                let body: Vec<u8> = [0.0, max, 0.0, max, 0.0, 1.0f32]
+                    .iter()
+                    .flat_map(|f| f.to_be_bytes())
+                    .collect();
+                let data = ghast_inventory::ItemData::Components(Box::new(patch(
+                    &[(ty, body.as_slice())],
+                    &[],
+                )));
+                let stick = ghast_inventory::Stack::new(modern_item(v, "stick"), 1, 0);
+                e.inventory_mut()
+                    .on_set_slot(0, 36, Some(stick.with_data(data)));
+            }
+            for _ in 0..4 {
+                tick(&mut e, t0, |_| {});
+            }
+            let out = press_tick(&mut e, t0, 1, |_| {});
+            hand_order(&out).contains(&"attack")
+        };
+        assert!(!run(None, None), "{v}: 3 blocks");
+        assert!(run(Some(40.0), None), "{v}: the attribute");
+        assert!(!run(Some(20.0), None), "{v}: an attribute too short");
+        assert!(run(None, Some(40.0)), "{v}: the held item");
+        assert!(!run(None, Some(20.0)), "{v}: an item too short");
+    }
+}

@@ -220,6 +220,10 @@ pub struct HeldItem {
     /// 1.20.5+: the item id for the exact destroy progress (`ghast_data::v26_1`).
     #[cfg_attr(not(ghast_modern), allow(dead_code))]
     pub(crate) modern_item: Option<u16>,
+    /// 26.x: the stack's own `tool` component, by its place in the version's table
+    /// (`sim/modern/tool.rs`); it replaces the item's.
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
+    pub(crate) own_tool: Option<std::num::NonZeroU16>,
     /// Using the item succeeds on the client and swings the arm (26.1: a firework rocket while
     /// gliding, `FireworkRocketItem.use`).
     pub(crate) swing_on_use: bool,
@@ -321,6 +325,7 @@ impl HeldItem {
     pub const fn new(id: u16) -> Self {
         HeldItem {
             modern_item: None,
+            own_tool: None,
             swing_on_use: false,
             equips: false,
             equip_swings: false,

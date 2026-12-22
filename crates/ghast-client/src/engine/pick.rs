@@ -67,15 +67,22 @@ pub(super) struct PickList {
 }
 
 impl PickList {
-    /// Fills the list: tracked entities within 16 blocks of `eyes` (vanilla's search box only
-    /// drops entities the ray cannot hit, so this radius loses none) that the version's pick can
-    /// hit ([`Sim::pick_margin`]), not ourselves.
-    pub(super) fn fill(&mut self, w: &(impl Sim + ?Sized), caps: &Capabilities, eyes: Vec3) {
+    /// Fills the list: tracked entities within the entity reach (at least 3 blocks; 26.x:
+    /// `reach`, up to 64, see [`super::items::entity_reach`]) and 13 blocks of `eyes` (vanilla's
+    /// search box only drops entities the ray cannot hit; the 13 blocks are for the entity's own
+    /// size) that the version's pick can hit ([`Sim::pick_margin`]), not ourselves.
+    pub(super) fn fill(
+        &mut self,
+        w: &(impl Sim + ?Sized),
+        caps: &Capabilities,
+        eyes: Vec3,
+        reach: f64,
+    ) {
         self.entities.clear();
         self.ids.clear();
         self.order.clear();
         if let Some(ents) = w.entities() {
-            self.fill_from(w, ents, caps, eyes);
+            self.fill_from(w, ents, caps, eyes, reach);
         }
     }
 
@@ -86,8 +93,12 @@ impl PickList {
         ents: &ghast_entity::Entities,
         caps: &Capabilities,
         eyes: Vec3,
+        reach: f64,
     ) {
         use ghast_entity::Entity;
+        // (16 blocks unless the server raised the reach; a NaN counts as 3)
+        let radius = reach.max(3.0) + 13.0;
+        let radius = radius * radius;
         let me = ents.self_id();
         let root = |mut id: i32| {
             for _ in 0..16 {
@@ -105,7 +116,7 @@ impl PickList {
             // tracker's client view, else the server position).
             let p = e.drawn_position();
             let d = [p[0] - eyes.x, p[1] - eyes.y, p[2] - eyes.z];
-            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > 16.0 * 16.0 {
+            if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > radius {
                 continue;
             }
             let Some(pick_radius) = w.pick_margin(e) else {

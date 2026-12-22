@@ -36,6 +36,17 @@ fn active_attack_range(c: &Core) -> Option<(f32, f32, f32)> {
     }
 }
 
+/// How far the crosshair of the key handling can hit an entity: 26.x's `entity_interaction_range`
+/// or the active item's longer `attack_range`; 3 before and without tracked entities (nothing to
+/// hit). Only asked on ticks with a button down.
+pub(super) fn entity_reach(c: &Core, sim: &(impl Sim + ?Sized)) -> f64 {
+    if c.opts.caps.item_model != crate::version::ItemModel::Components || sim.entities().is_none() {
+        return 3.0;
+    }
+    let range = sim.entity_interaction_range();
+    active_attack_range(c).map_or(range, |(_, max, _)| range.max(f64::from(max)))
+}
+
 /// 26.x `LocalPlayer.raycastHitResult` after the normal pick `normal` of query `q` (computed
 /// first, on every version): the active item's attack range picks first and wins unless it
 /// misses. Returns the crosshair the key handling acts on and the crosshair itself: a right
@@ -833,6 +844,27 @@ pub(super) fn haste_level(amplifier: i16) -> u8 {
     u8::try_from((amplifier + 1).clamp(0, 255)).unwrap_or(0)
 }
 
+/// [`DigFactors::haste`] of the active effects.
+#[inline]
+pub(super) fn dig_haste(c: &Core) -> u8 {
+    if c.opts.caps.conduit_power_haste {
+        return dig_haste_1_16(&c.effects);
+    }
+    c.effects.get(&3).map_or(0, |a| haste_level(*a))
+}
+
+/// 1.16.5 `StatusEffectUtil.hasHaste` / `getHasteAmplifier`: haste or conduit power (29), the
+/// larger amplifier, at least 0 (a server's 255 arrives as −1).
+#[inline(never)]
+fn dig_haste_1_16(effects: &std::collections::BTreeMap<i8, i16>) -> u8 {
+    [3, 29]
+        .iter()
+        .filter_map(|id| effects.get(id))
+        .map(|a| haste_level((*a).max(0)))
+        .max()
+        .unwrap_or(0)
+}
+
 /// [`DigFactors::fatigue`] of an amplifier: its level (at most 255). Before 26.x a server's 255
 /// arrives as −1, which vanilla's `switch` takes as the strongest fatigue (its default case).
 #[inline]
@@ -852,7 +884,7 @@ pub(super) fn dig_factors(c: &Core, in_water: bool) -> DigFactors {
         on_ground: c.pose.on_ground,
         in_water,
         aqua_affinity: c.aqua_affinity,
-        haste: c.effects.get(&3).map_or(0, |a| haste_level(*a)),
+        haste: dig_haste(c),
         fatigue: c.effects.get(&4).map_or(0, |a| fatigue_level(*a)),
     }
 }

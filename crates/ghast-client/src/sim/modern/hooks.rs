@@ -428,6 +428,9 @@ impl Sim for ModernSim {
             held.food = u.food.is_some();
             held.always_edible = u.food.is_some_and(|f| f.can_always_eat);
         }
+        if !off_hand {
+            super::stack_tool(stack, &mut held);
+        }
         // FireworkRocketItem.use: SUCCESS (the server spawns the boosting rocket) only while
         // gliding; otherwise PASS.
         // TridentItem.use: with riptide only in water or rain (else FAIL: no use state).
@@ -557,19 +560,40 @@ impl Sim for ModernSim {
 
     fn respawn_player(&mut self, keep: u8) {
         // ClientPacketListener.handleRespawn: KEEP_ATTRIBUTE_MODIFIERS (1) keeps the attributes,
-        // KEEP_ENTITY_DATA (2) the last sent input and sprinting.
+        // KEEP_ENTITY_DATA (2) the last sent input and sprinting, the entity data (the shared and
+        // living flags, the pose, the air, the absorption) and the motion; the engine keeps the
+        // look. The rest is a new player.
         let old = self.player;
         let old_mining = self.mining;
         let old_ranges = self.ranges;
         let old_moves = (self.ext.attributes, self.movement_attributes);
-        let old_flags = (self.server_flags, self.absorption);
+        let old_flags = (self.server_flags, self.absorption, self.air);
+        let old_data = (self.ext.fall_flying, self.ext.spin_attack);
         self.reset_player();
         // The new LocalPlayer's FoodData starts full (20) whatever is kept; the server's health
         // update brings the real level (as on the legacy versions, oracle
         // `respawn_hungry_sprinting`).
         self.player.food_level = 20;
+        if keep & 2 != 0 {
+            let p = &mut self.player;
+            p.sent.input = old.sent.input;
+            p.sent.sprinting = old.sent.sprinting;
+            // The flag only: the sprint modifier is an attribute's (keep bit 1).
+            p.sprinting = old.sprinting;
+            p.swimming = old.swimming;
+            p.vel = old.vel;
+            // Before the attributes, as in vanilla: at the default scale until the next tick.
+            p.set_pose(old.pose);
+            (self.ext.fall_flying, self.ext.spin_attack) = old_data;
+            self.ext_active |= old_data.0 || old_data.1;
+            (self.server_flags, self.absorption, self.air) = old_flags;
+            self.absorption_dirty = true;
+        }
         if keep & 1 != 0 {
             self.player.attributes = old.attributes;
+            // `assignAllValues` marks them changed: the next tick sizes the box by the scale (a
+            // server that never sent one has no instance to mark).
+            self.player.scale_dirty = self.player.scale() != 1.0;
             (self.ext.attributes, self.movement_attributes) = old_moves;
             self.ext_active |= self.movement_attributes;
             self.mining = old_mining;
@@ -610,12 +634,6 @@ impl Sim for ModernSim {
             for (a, o) in self.ranges.iter_mut().zip(&old_ranges) {
                 a.set_base(o.base());
             }
-        }
-        if keep & 2 != 0 {
-            self.player.sent.input = old.sent.input;
-            self.player.sent.sprinting = old.sent.sprinting;
-            (self.server_flags, self.absorption) = old_flags;
-            self.absorption_dirty = true;
         }
     }
 

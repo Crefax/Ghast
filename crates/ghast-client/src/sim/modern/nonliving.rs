@@ -621,7 +621,7 @@ impl ModernSim {
 /// unseeded (a bobber's bobbing, an orb's hop in lava differ between two clients); here it is
 /// seeded with the entity id.
 fn build(kind: Kind, e: &ghast_entity::Entity) -> State {
-    let (pos, vel) = (e.position(), e.velocity());
+    let (pos, vel) = (e.position(), sane_or_still(e.velocity()));
     let seed = i64::from(e.id());
     match kind {
         Kind::Projectile(k) => {
@@ -657,7 +657,7 @@ fn take_packets_p(p: &mut Projectile, e: &ghast_entity::Entity) {
     if !same(p.pos(), e.position()) {
         p.set_pos(e.position());
     }
-    if !same(p.vel(), e.velocity()) {
+    if !same(p.vel(), e.velocity()) && sane_motion(e.velocity()) {
         p.set_vel(e.velocity());
     }
     if p.yaw().to_bits() != e.yaw().to_bits() || p.pitch().to_bits() != e.pitch().to_bits() {
@@ -672,7 +672,7 @@ fn take_packets_d(d: &mut Drop, e: &ghast_entity::Entity) {
     if !same(d.pos(), e.position()) {
         d.set_pos(e.position());
     }
-    if !same(d.vel(), e.velocity()) {
+    if !same(d.vel(), e.velocity()) && sane_motion(e.velocity()) {
         d.set_vel(e.velocity());
     }
     if d.on_ground() != e.on_ground() {

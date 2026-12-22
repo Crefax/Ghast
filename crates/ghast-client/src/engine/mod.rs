@@ -523,12 +523,16 @@ impl Core {
         self.rare = self.sign.is_some() || self.sleeping.is_some() || self.dead;
     }
 
-    /// A new client player entity (join, respawn): `lastReported*` zero, nothing held down,
-    /// waiting for the server's position.
+    /// A new client player entity (join, respawn): `lastReported*` zero, looking along yaw -180
+    /// (every version sets it: `flipPlayer`, `setYRot`), nothing held down, waiting for the
+    /// server's position.
     fn reset_player(&mut self, why: &str) {
         self.teleported_once = false;
         self.ready = false;
-        self.pose = Pose::default();
+        self.pose = Pose {
+            yaw: -180.0,
+            ..Pose::default()
+        };
         self.sent = Pose::default();
         self.controls = Controls::default();
         self.aimed = false;
@@ -1195,6 +1199,17 @@ mod tests_1_16_5;
 ))]
 #[path = "tests/predict.rs"]
 mod tests_predict;
+
+/// 26.x: a stack's own `tool` component (`tests/stack_tool.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "tests/stack_tool.rs"]
+mod tests_stack_tool;
 
 /// Digs in adventure mode and at the world border (`tests/adventure.rs`).
 #[cfg(all(

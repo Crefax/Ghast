@@ -211,6 +211,10 @@ pub struct Capabilities {
     /// player's data tracker on every respawn (1.8.9 `MinecraftClient` respawn, 1.16.5
     /// `ClientPlayNetworkHandler.onPlayerRespawn`): the old health stays.
     pub respawn_resets_health: bool,
+    /// Conduit power digs like haste, the larger amplifier counts (at least 0): 1.16.5
+    /// `StatusEffectUtil.getHasteAmplifier`. 1.8.9 and 1.12.2 have no such effect; the 26.x
+    /// worlds keep it themselves (`false`).
+    pub conduit_power_haste: bool,
     /// Putting armor on with a right click swings the arm: 1.16.5 `ArmorItem.use` answers
     /// `success(…, isClient)` (SUCCESS swings) and 26.x `Equippable.swapWithEquipmentSlot`
     /// SUCCESS (a client swing); 1.12.2 `ArmorItem.use` SUCCESS swings nothing, 1.8
@@ -352,6 +356,7 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     attack_knockback_enchantment: true,
     respawn_keeps_attribute_bases: false,
     respawn_resets_health: false,
+    conduit_power_haste: false,
     use_equip_swings: false,
     use_stop: UseStop::HeldReplaced,
     creative_instant_dig: true,
@@ -410,6 +415,7 @@ pub(crate) const V1_16_5: Capabilities = Capabilities {
     immediate_respawn_rule: true,
     client_entity_push: true,
     drop_prediction: true,
+    conduit_power_haste: true,
     use_equip_swings: true,
     invulnerable_eating: InvulnerableEating::Always,
     use_stop: UseStop::HeldItemChanged,
@@ -424,6 +430,7 @@ pub(crate) const V1_16_5: Capabilities = Capabilities {
 
 /// 26.1 – 26.1.2 (protocol 775).
 pub(crate) const V26_1: Capabilities = Capabilities {
+    conduit_power_haste: false,
     version: GameVersion::V26_1,
     protocol: 775,
     own_inventory_passes_keys: false,

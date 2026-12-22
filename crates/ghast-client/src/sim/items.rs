@@ -94,12 +94,39 @@ pub(crate) fn food_points_of(data: DataSet, stack: &ghast_inventory::Stack) -> O
     None
 }
 
+/// [`held_item_facts`] of a stack: on 26.x with its own tool component.
+pub(crate) fn stack_facts(
+    data: DataSet,
+    stack: &ghast_inventory::Stack,
+    id: u16,
+    count: u8,
+    efficiency: u8,
+) -> HeldItem {
+    #[cfg_attr(not(ghast_modern), allow(unused_mut))]
+    let mut held = held_item_facts(data, id, count, efficiency);
+    match data {
+        #[cfg(feature = "v26_1")]
+        DataSet::V26_1 => v26_1::stack_tool(stack, &mut held),
+        #[cfg(feature = "v26_2")]
+        DataSet::V26_2 => v26_2::stack_tool(stack, &mut held),
+        #[cfg(feature = "v26_3")]
+        DataSet::V26_3 => v26_3::stack_tool(stack, &mut held),
+        #[cfg(feature = "v26_4")]
+        DataSet::V26_4 => v26_4::stack_tool(stack, &mut held),
+        _ => {
+            let _ = stack;
+        }
+    }
+    held
+}
+
 /// A held item's version facts (tool speeds, block item, usable) from its id.
 pub(crate) fn held_item_facts(data: DataSet, id: u16, count: u8, efficiency: u8) -> HeldItem {
     match data {
         #[cfg(feature = "v1_8")]
         DataSet::V1_8 => HeldItem {
             modern_item: None,
+            own_tool: None,
             swing_on_use: false,
             equips: false,
             equip_swings: false,
@@ -117,6 +144,7 @@ pub(crate) fn held_item_facts(data: DataSet, id: u16, count: u8, efficiency: u8)
         #[cfg(feature = "v1_12_2")]
         DataSet::V1_12 => HeldItem {
             modern_item: None,
+            own_tool: None,
             swing_on_use: false,
             equips: false,
             equip_swings: false,
@@ -134,6 +162,7 @@ pub(crate) fn held_item_facts(data: DataSet, id: u16, count: u8, efficiency: u8)
         #[cfg(feature = "v1_16_5")]
         DataSet::V1_16_5 => HeldItem {
             modern_item: None,
+            own_tool: None,
             // SUCCESS on the client with a swing (`TypedActionResult.success(stack,
             // world.isClient)`): thrown items, the fishing rod, the empty map.
             swing_on_use: ghast_data::v1_16_5::Item::from_id(id).is_some_and(|i| {
@@ -188,6 +217,7 @@ pub(crate) fn held_item_facts(data: DataSet, id: u16, count: u8, efficiency: u8)
         #[allow(unreachable_patterns)]
         _ => HeldItem {
             modern_item: None,
+            own_tool: None,
             swing_on_use: false,
             equips: false,
             equip_swings: false,

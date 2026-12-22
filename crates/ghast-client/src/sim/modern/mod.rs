@@ -34,7 +34,10 @@ mod piston;
 mod records;
 #[cfg(test)]
 mod tests;
+mod tool;
 mod vehicles;
+
+pub(crate) use tool::stack_tool;
 
 /// A modern version's chunk store and vanilla-exact modern physics.
 pub(crate) struct ModernSim {
@@ -1118,6 +1121,7 @@ pub(crate) fn held_item_facts(id: u16, count: u8, efficiency: u8) -> HeldItem {
         // The modern destroy progress reads the item itself.
         tool_speed: None,
         modern_item: item.map(|_| id),
+        own_tool: None,
         // (the thrown items' SUCCESS: set for a right click, `engine::items::use_equips`)
         swing_on_use: false,
         equips: false,
@@ -1141,7 +1145,6 @@ pub(crate) fn dig_progress(
     let Some(state) = BlockState::from_id(m.state) else {
         return 0.0;
     };
-    let item = held.and_then(|h| h.modern_item).and_then(Item::from_id);
     let c = dig::DigConditions {
         mining_efficiency: m.mining_efficiency,
         block_break_speed: m.block_break_speed,
@@ -1152,6 +1155,11 @@ pub(crate) fn dig_progress(
         eye_in_water: f.in_water,
         on_ground: f.on_ground,
     };
+    if let Some(tool) = held.and_then(|h| h.own_tool) {
+        let (speed, correct) = tool::on_block(tool, state.block());
+        return dig::destroy_progress(state, speed, correct, &c);
+    }
+    let item = held.and_then(|h| h.modern_item).and_then(Item::from_id);
     dig::destroy_progress_with(state, item, &c)
 }
 

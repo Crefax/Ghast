@@ -93,7 +93,7 @@ impl TickContext<'_> {
         let eye = pick_eye_height(self.world, v, s.sneaking);
         let eyes = Vec3::new(s.pos.x, s.pos.y + eye, s.pos.z);
         let mut list = PickList::default();
-        list.fill(self.world, v, eyes);
+        list.fill(self.world, v, eyes, self.world.entity_interaction_range());
         let t = self.world.crosshair_target(&PickQuery {
             eyes,
             rotation: (s.yaw, s.pitch),
@@ -170,7 +170,8 @@ impl TickContext<'_> {
         let eye = pick_eye_height(self.world, caps, c.pose.sneaking);
         let eyes = Vec3::new(c.pose.pos.x, c.pose.pos.y + eye, c.pose.pos.z);
         let mut list = PickList::default();
-        list.fill(self.world, caps, eyes);
+        let reach = super::items::entity_reach(c, self.world);
+        list.fill(self.world, caps, eyes, reach);
         let (mut yaw, pitch) = self.planned_look();
         if (c.opts.caps.pick_head_yaw || self.world.pick_with_head_yaw())
             && let Some(y) = c.head_yaw
@@ -491,8 +492,9 @@ impl TickContext<'_> {
     pub fn item_facts(&self, stack: &ghast_inventory::Stack) -> Option<hands::HeldItem> {
         let id = u16::try_from(stack.id()).ok()?;
         let count = u8::try_from(stack.count().clamp(0, 255)).unwrap_or(0);
-        Some(crate::sim::held_item_facts(
+        Some(crate::sim::stack_facts(
             self.core.opts.caps.data,
+            stack,
             id,
             count,
             efficiency(stack),

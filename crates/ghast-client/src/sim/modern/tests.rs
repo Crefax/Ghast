@@ -491,6 +491,49 @@ fn boarding_a_ticked_boat_keeps_its_watched_status() {
     }
 }
 
+/// The motion packet of a ridden boat: one no server means (the wire form reaches 1.7e10) leaves
+/// the boat's motion alone, a real one sets it. The same for a boat boarded after such a packet.
+#[test]
+fn a_ridden_boat_ignores_a_wild_motion() {
+    use super::super::proto::play::clientbound as cb;
+    use ghast_protocol::codec::McWrite;
+    use ghast_protocol::types::LpVec3;
+    let motion = |v: [f64; 3]| {
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(9);
+        LpVec3::from_vec3(v).write(&mut b);
+        RawPacket::new(cb::id::ENTITY_VELOCITY, b.freeze())
+    };
+    let board = || {
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(9);
+        b.put_varint(1);
+        b.put_varint(7);
+        RawPacket::new(cb::id::SET_PASSENGERS, b.freeze())
+    };
+    let vel = |s: &ModernSim| match &s.riding {
+        Some(Riding::Boat { id: 9, boat, .. }) => boat.vel(),
+        other => panic!("not riding the boat: {other:?}"),
+    };
+    let wild = [1.0e9, 0.0, 1.0e9];
+    for wild_first in [false, true] {
+        let mut s = ModernSim::test_overworld();
+        s.own.id = 7;
+        s.world_packet(&spawn_raw(9, 9, "oak_boat", [0.5, 70.0, 0.5]))
+            .unwrap();
+        if wild_first {
+            s.world_packet(&motion(wild)).unwrap();
+        }
+        s.world_packet(&board()).unwrap();
+        assert!(vel(&s)[0].abs() < 1.0, "boarded: {:?}", vel(&s));
+        s.world_packet(&motion([0.5, 0.0, -0.5])).unwrap();
+        let real = vel(&s);
+        assert!((real[0] - 0.5).abs() < 1.0e-3, "{real:?}");
+        s.world_packet(&motion(wild)).unwrap();
+        assert_eq!(vel(&s), real);
+    }
+}
+
 /// Boarding a horse-family mount turns the player to the mount's view
 /// (`AbstractHorse.addPassenger`: its `yHeadRotO` / `xRotO`, here the spawn's 135 / 0): the
 /// engine takes that look once before its next turn, and the step rides along it; a boat

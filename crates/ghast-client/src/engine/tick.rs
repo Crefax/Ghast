@@ -348,7 +348,8 @@ impl<S: Sim> Engine<S> {
                 let pick_rot = pick_rotation(c, sim);
                 let look = hands::look_vector(pick_rot.0, pick_rot.1);
                 let held_id = c.inv.held().and_then(|s| u16::try_from(s.id()).ok());
-                c.pick.fill(sim, c.opts.caps, eyes);
+                let reach = items::entity_reach(c, sim);
+                c.pick.fill(sim, c.opts.caps, eyes, reach);
                 let q = PickQuery {
                     eyes,
                     rotation: pick_rot,
@@ -429,7 +430,7 @@ impl<S: Sim> Engine<S> {
                     on_ground: c.pose.on_ground,
                     in_water,
                     aqua_affinity: c.aqua_affinity,
-                    haste: c.effects.get(&3).map_or(0, |a| haste_level(*a)),
+                    haste: dig_haste(c),
                     fatigue: c.effects.get(&4).map_or(0, |a| fatigue_level(*a)),
                 },
                 sneaking: c.pose.sneaking,

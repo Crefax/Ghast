@@ -3,6 +3,7 @@
 //! resource packs, rotation, dialogs) and the HUD's cold paths.
 
 use super::*;
+use crate::sim::sane_motion;
 
 /// Queues a HUD event for the behaviour's next tick.
 pub(super) fn push_hud(ev: &mut TickEvents, e: crate::hud::HudEvent) {
@@ -164,6 +165,29 @@ fn knockback(c: &mut Core, motion: Vec3, explosion: bool) {
         m.knockback
             .push(crate::common::Knockback { motion, explosion });
     }
+}
+
+/// [`sane_motion`] of the player's motion with a push added.
+fn sane_push(sim: &(impl Sim + ?Sized), push: Vec3) -> bool {
+    let v = sim.velocity_now();
+    sane_motion([v.x + push.x, v.y + push.y, v.z + push.z])
+}
+
+/// [`sane_motion`] of the motion a teleport sets (26.x; an axis relative with bits 5 – 7).
+fn sane_delta(sim: &(impl Sim + ?Sized), t: &crate::common::Teleport) -> bool {
+    let v = sim.velocity_now();
+    let axis = |bit: u32, now: f64, d: f64| {
+        if t.relative & (1 << bit) != 0 {
+            now + d
+        } else {
+            d
+        }
+    };
+    sane_motion([
+        axis(5, v.x, t.delta.x),
+        axis(6, v.y, t.delta.y),
+        axis(7, v.z, t.delta.z),
+    ])
 }
 
 fn push_sign(c: &mut Core, e: crate::sign::SignEvent) {
@@ -422,7 +446,15 @@ impl<S: Sim> Engine<S> {
                         c.attack_bases = (4.0, false);
                     }
                 }
+                let old = c.pose;
                 c.reset_player("respawn");
+                // 26.x with KEEP_ENTITY_DATA (a portal): the old look and motion, which the
+                // server's teleport is then relative to.
+                if keep & 2 != 0 {
+                    c.pose.yaw = old.yaw;
+                    c.pose.pitch = old.pitch;
+                    c.pose.motion = old.motion;
+                }
                 // The new inventory's slot; the server still has the old one and hears of it at
                 // the next slot sync (the interaction manager outlives the player).
                 c.held_slot = 0;
@@ -447,7 +479,13 @@ impl<S: Sim> Engine<S> {
                 c.abilities = Abilities::default();
                 game_mode_abilities(c, sim);
             }
-            Inbound::Teleport(t) => {
+            Inbound::Teleport(mut t) => {
+                if t.delta != Vec3::default() && !sane_delta(sim, &t) {
+                    // The position counts; the motion stays as it is (`setDeltaMovement` drops one
+                    // that is not finite): relative axes with nothing added, not turned.
+                    t.delta = Vec3::default();
+                    t.relative = t.relative & !(1 << 8) | 0b1110_0000;
+                }
                 if c.teleported_once {
                     log::debug!(
                         "[{}] t{} teleport {:?} {:?} {:?} yaw {:?} pitch {:?} flags {}; we had sent \
@@ -715,19 +753,21 @@ impl<S: Sim> Engine<S> {
             Inbound::OpenWindow(id) => c.open_window = id,
             Inbound::CloseWindow(_) => c.open_window = 0,
             Inbound::Velocity { entity_id, motion } => {
-                if entity_id == c.entity_id {
+                if entity_id == c.entity_id && sane_motion([motion.x, motion.y, motion.z]) {
                     sim.velocity(motion, false);
                     knockback(c, motion, false);
                 }
             }
             Inbound::ExplosionPush(motion) => {
-                sim.velocity(motion, true);
-                knockback(c, motion, true);
+                if sane_push(sim, motion) {
+                    sim.velocity(motion, true);
+                    knockback(c, motion, true);
+                }
             }
             // 26.4 handleAddEntityMotion: `lerpMotion(getDeltaMovement().add(impulse))` (the
             // vehicle the player rides gets it in the sim's world packet hook).
             Inbound::AddVelocity { entity_id, impulse } => {
-                if entity_id == c.entity_id {
+                if entity_id == c.entity_id && sane_push(sim, impulse) {
                     sim.velocity(impulse, true);
                     knockback(c, impulse, true);
                 }

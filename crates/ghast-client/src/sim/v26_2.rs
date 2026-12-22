@@ -98,7 +98,7 @@ pub(crate) mod inv {
 #[path = "modern/mod.rs"]
 mod imp;
 
-pub(crate) use imp::{ModernSim as Sim262, dig_progress, held_item_facts};
+pub(crate) use imp::{ModernSim as Sim262, dig_progress, held_item_facts, stack_tool};
 
 /// The exact destroy progress of this version.
 pub(crate) fn exact_dig(m: crate::hands::ModernDig) -> crate::hands::ExactDig {

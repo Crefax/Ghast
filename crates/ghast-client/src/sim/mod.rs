@@ -73,7 +73,9 @@ pub(crate) use v26_4::Sim264;
 
 #[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
 use items::ACTIVATED_1_8;
-pub(crate) use items::{food_points, food_points_of, held_item_facts, is_vanilla_id, nbt_int};
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+pub(crate) use items::held_item_facts;
+pub(crate) use items::{food_points, food_points_of, is_vanilla_id, nbt_int, stack_facts};
 
 /// The crosshair pick's inputs besides the world (vanilla `GameRenderer.updateTargetedEntity`).
 #[cfg_attr(
@@ -982,6 +984,35 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn velocity_now(&self) -> Vec3 {
         Vec3::default()
     }
+}
+
+/// The most blocks per tick on one axis, and the most blocks in the box a motion sweeps, that a
+/// motion from the server may ask for ([`sane_motion`]). A vanilla server takes about 10 blocks per
+/// tick from a player before it sets it back.
+const MOTION_LIMIT: f64 = 1.0e3;
+const SWEEP_LIMIT: f64 = 4.0e6;
+
+/// Whether a motion the server sets (or the sum with the one it pushes) is one to move by. The
+/// collision sweep visits every block of the box around the move, also in vanilla: a hostile or
+/// broken server could hold the thread, and with it every bot on it, for hours. The first one
+/// refused is logged as a warning.
+pub(crate) fn sane_motion(v: [f64; 3]) -> bool {
+    static WARNED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    // (a NaN is in no range)
+    let cells: f64 = v.iter().map(|c| c.abs() + 2.0).product();
+    if v.iter().all(|c| c.abs() <= MOTION_LIMIT) && cells <= SWEEP_LIMIT {
+        return true;
+    }
+    if !WARNED.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log::warn!("ignored a motion of {v:?} blocks per tick from the server (warned once)");
+    }
+    false
+}
+
+/// `v`, or no motion when it is not a [`sane_motion`].
+#[cfg(ghast_modern)]
+pub(crate) fn sane_or_still(v: [f64; 3]) -> [f64; 3] {
+    if sane_motion(v) { v } else { [0.0; 3] }
 }
 
 /// `velocity *= (0.6, 1, 0.6)` and `setSprinting(false)` when an attack has knockback:

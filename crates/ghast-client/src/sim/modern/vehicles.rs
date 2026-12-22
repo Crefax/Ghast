@@ -139,6 +139,11 @@ impl ModernSim {
                 // position is interpolated); relative moves of it are only the packet base.
                 if let Some(t) = &teleport {
                     let (delta, to) = teleport_values(t, mount.vel(), mount.pos());
+                    let delta = if sane_motion(delta) {
+                        delta
+                    } else {
+                        mount.vel()
+                    };
                     mount.server_teleport(delta, t.on_ground);
                     if far(mount.pos(), to) {
                         mount.server_snap(to, t.yaw, t.pitch);
@@ -153,6 +158,11 @@ impl ModernSim {
             {
                 if let Some(t) = &teleport {
                     let (delta, to) = teleport_values(t, boat.vel(), boat.pos());
+                    let delta = if sane_motion(delta) {
+                        delta
+                    } else {
+                        boat.vel()
+                    };
                     boat.server_teleport(delta, t.on_ground);
                     if far(boat.pos(), to) {
                         boat.server_snap(to, t.yaw, t.pitch);
@@ -232,7 +242,7 @@ impl ModernSim {
                         // A motion packet since the boat's last tick (an unridden boat's tick
                         // zeroes it) and the last position packet's ground flag.
                         b.set_watched_state(
-                            t.client_motion(vehicle).unwrap_or([0.0; 3]),
+                            sane_or_still(t.client_motion(vehicle).unwrap_or([0.0; 3])),
                             e.on_ground(),
                         );
                         // The client ticked it since its spawn (`AbstractBoat.tick` took its
@@ -261,7 +271,7 @@ impl ModernSim {
                             // The client copy's own motion and the last position packet's
                             // ground flag: the first ridden tick starts from them.
                             m.set_watched_state(
-                                t.client_motion(vehicle).unwrap_or([0.0; 3]),
+                                sane_or_still(t.client_motion(vehicle).unwrap_or([0.0; 3])),
                                 e.on_ground(),
                             );
                             m
@@ -446,8 +456,12 @@ impl ModernSim {
         let p: cb::EntityVelocity = raw.decode_as()?;
         let v = p.velocity.to_vec3();
         match &mut self.riding {
-            Some(Riding::Mount { id, mount, .. }) if *id == p.entity_id => mount.server_motion(v),
-            Some(Riding::Boat { id, boat, .. }) if *id == p.entity_id => boat.server_motion(v),
+            Some(Riding::Mount { id, mount, .. }) if *id == p.entity_id && sane_motion(v) => {
+                mount.server_motion(v);
+            }
+            Some(Riding::Boat { id, boat, .. }) if *id == p.entity_id && sane_motion(v) => {
+                boat.server_motion(v);
+            }
             _ => {}
         }
         Ok(())
@@ -466,11 +480,15 @@ impl ModernSim {
         match &mut self.riding {
             Some(Riding::Mount { id, mount, .. }) if *id == entity_id => {
                 let v = add(mount.vel());
-                mount.server_motion(v);
+                if sane_motion(v) {
+                    mount.server_motion(v);
+                }
             }
             Some(Riding::Boat { id, boat, .. }) if *id == entity_id => {
                 let v = add(boat.vel());
-                boat.server_motion(v);
+                if sane_motion(v) {
+                    boat.server_motion(v);
+                }
             }
             _ => {}
         }
