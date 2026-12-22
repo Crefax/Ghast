@@ -408,3 +408,28 @@ fn use_animation_and_equipment_slot_ids() {
         assert_eq!(Slot(id).name(), Some(name));
     }
 }
+
+/// `ChatTypeDecoration.Parameter` and the bits of `ServerboundSetStructureBlockPacket`.
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+#[test]
+fn chat_parameter_and_structure_block_ids() {
+    use ghast_protocol::defs::p775::play::clientbound::ChatTypeParameterType as Parameter;
+    use ghast_protocol::defs::p775::play::serverbound::UpdateStructureBlockFlags as Flags;
+    let names: Vec<_> = (0..4).map(|i| Parameter(i).name()).collect();
+    assert_eq!(
+        names,
+        [Some("sender"), Some("target"), Some("content"), None]
+    );
+    let flags = [
+        Flags::IGNORE_ENTITIES,
+        Flags::SHOW_AIR,
+        Flags::SHOW_BOUNDING_BOX,
+        Flags::STRICT,
+    ];
+    assert_eq!(flags.map(|f| f.0), [1, 2, 4, 8]);
+}

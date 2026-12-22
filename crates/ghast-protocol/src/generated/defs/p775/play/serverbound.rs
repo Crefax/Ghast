@@ -3531,20 +3531,20 @@ pub struct UpdateStructureBlockFlags(pub u8);
 ))]
 impl UpdateStructureBlockFlags {
     /// `ignore_entities`
-    pub const IGNORE_ENTITIES: Self = Self(0);
+    pub const IGNORE_ENTITIES: Self = Self(1);
     /// `show_air`
-    pub const SHOW_AIR: Self = Self(1);
+    pub const SHOW_AIR: Self = Self(2);
     /// `show_bounding_box`
-    pub const SHOW_BOUNDING_BOX: Self = Self(2);
+    pub const SHOW_BOUNDING_BOX: Self = Self(4);
     /// `strict`
-    pub const STRICT: Self = Self(3);
+    pub const STRICT: Self = Self(8);
     /// minecraft-data name of the value, if known.
     pub const fn name(self) -> Option<&'static str> {
         match self.0 {
-            0 => Some("ignore_entities"),
-            1 => Some("show_air"),
-            2 => Some("show_bounding_box"),
-            3 => Some("strict"),
+            1 => Some("ignore_entities"),
+            2 => Some("show_air"),
+            4 => Some("show_bounding_box"),
+            8 => Some("strict"),
             _ => None,
         }
     }
@@ -3707,7 +3707,7 @@ impl<const V: i32> Generate for UpdateStructureBlock<V> {
             let v16 = crate::defs::p775::play::serverbound::UpdateStructureBlockFlags(g.int_in(
                 0,
                 255,
-                &[0, 1, 2, 3],
+                &[1, 2, 4, 8],
             )
                 as u8);
             Self {

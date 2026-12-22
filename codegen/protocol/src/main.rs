@@ -583,6 +583,22 @@ pub const PATCHES: &[Patch] = &[
         why: "EquipmentSlot.STREAM_CODEC maps by the id field, not by the ordinal: OFFHAND is 5, \
           the armour slots are 1 to 4 (26.1.2 to 26.4 alike)",
     },
+    Patch {
+        data_key: "26.1",
+        pointer: "/play/toClient/types/ChatTypeParameterType/1/mappings",
+        expect: r#"{"0": "content", "1": "sender", "2": "target"}"#,
+        replace: r#"{"0": "sender", "1": "target", "2": "content"}"#,
+        why: "ChatTypeDecoration.Parameter: SENDER is 0, TARGET 1, CONTENT 2 (26.1.2 to 26.4 \
+          alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/play/toServer/types/packet_update_structure_block/1/15/type/1/mappings",
+        expect: r#"{"0": "ignore_entities", "1": "show_air", "2": "show_bounding_box", "3": "strict"}"#,
+        replace: r#"{"1": "ignore_entities", "2": "show_air", "4": "show_bounding_box", "8": "strict"}"#,
+        why: "ServerboundSetStructureBlockPacket writes the flags as the bits 1, 2, 4 and 8 \
+          (26.1.2 to 26.4 alike)",
+    },
 ];
 
 /// Applies the [`PATCHES`] of one minecraft-data version.

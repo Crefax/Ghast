@@ -41,18 +41,18 @@ pub struct ChatTypeParameterType(pub i32);
     feature = "v26_4"
 ))]
 impl ChatTypeParameterType {
-    /// `content`
-    pub const CONTENT: Self = Self(0);
     /// `sender`
-    pub const SENDER: Self = Self(1);
+    pub const SENDER: Self = Self(0);
     /// `target`
-    pub const TARGET: Self = Self(2);
+    pub const TARGET: Self = Self(1);
+    /// `content`
+    pub const CONTENT: Self = Self(2);
     /// minecraft-data name of the value, if known.
     pub const fn name(self) -> Option<&'static str> {
         match self.0 {
-            0 => Some("content"),
-            1 => Some("sender"),
-            2 => Some("target"),
+            0 => Some("sender"),
+            1 => Some("target"),
+            2 => Some("content"),
             _ => None,
         }
     }
