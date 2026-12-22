@@ -17,7 +17,7 @@
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -95,9 +95,9 @@ async fn assets(v: &Viewer) -> std::io::Result<Arc<Assets>> {
     {
         return Ok(a);
     }
-    let cfg = v.config().clone();
+    let (cfg, proxy) = (v.config().clone(), v.download_proxy().cloned());
     let a = tokio::task::spawn_blocking(move || {
-        Assets::load(&cfg.cache_dir, cfg.client_jar.as_deref())
+        Assets::load_via(&cfg.cache_dir, cfg.client_jar.as_deref(), proxy.as_ref())
     })
     .await
     .map_err(std::io::Error::other)??;
@@ -501,68 +501,148 @@ async fn ws(
 
 // ---- sockets -----------------------------------------------------------------------------------
 
+/// A page nothing was heard of for this long is gone. A page pings every second, in a background
+/// tab about once a minute, and any browser answers [`ASK_AFTER`]'s ping by itself.
+const GONE_AFTER: Duration = Duration::from_secs(150);
+/// A silent page is asked for a sign of life this often.
+const ASK_AFTER: Duration = Duration::from_secs(50);
+/// How long a page that is left may take for what is queued (the close message at its end).
+const LAST_WORDS: Duration = Duration::from_secs(5);
+
 enum WsCmd {
     Frame(Bytes),
+    /// A WebSocket ping: the browser answers it, the page's script never sees it.
+    Ask,
     Close(u16, &'static str),
     Terminate,
 }
 
+/// What the two tasks of a page socket and its [`WsOut`] share.
+struct Link {
+    /// Bytes given to the writer and not written yet.
+    queued: AtomicUsize,
+    /// Lowered once, by whoever finds the page gone or too slow.
+    open: watch::Sender<bool>,
+}
+
+impl Link {
+    fn is_open(&self) -> bool {
+        *self.open.borrow()
+    }
+    fn close(&self) {
+        self.open.send_replace(false);
+    }
+}
+
 /// A page socket as a stream output: frames go to the writer task, which counts what is queued.
+#[derive(Clone)]
 struct WsOut {
     tx: mpsc::UnboundedSender<WsCmd>,
-    queued: Arc<AtomicUsize>,
-    open: Arc<AtomicBool>,
+    link: Arc<Link>,
 }
 
 impl Out for WsOut {
     fn send(&mut self, frame: Bytes) -> bool {
-        if !self.open.load(Ordering::Relaxed) {
+        if !self.link.is_open() {
             return false;
         }
-        self.queued.fetch_add(frame.len(), Ordering::Relaxed);
+        self.link.queued.fetch_add(frame.len(), Ordering::Relaxed);
         self.tx.send(WsCmd::Frame(frame)).is_ok()
     }
     fn buffered(&self) -> usize {
-        self.queued.load(Ordering::Relaxed)
+        self.link.queued.load(Ordering::Relaxed)
     }
     fn is_open(&self) -> bool {
-        self.open.load(Ordering::Relaxed)
+        self.link.is_open()
     }
     fn terminate(&mut self) {
-        self.open.store(false, Ordering::Relaxed);
+        self.link.close();
         let _ = self.tx.send(WsCmd::Terminate);
     }
 }
 
-fn ws_out() -> (WsOut, mpsc::UnboundedReceiver<WsCmd>) {
-    let (tx, rx) = mpsc::unbounded_channel();
-    (
-        WsOut {
+/// The server's end of a page socket: what the page sends, and the writer task.
+struct PageSocket {
+    stream: futures_util::stream::SplitStream<WebSocket>,
+    tx: mpsc::UnboundedSender<WsCmd>,
+    link: Arc<Link>,
+    closed: watch::Receiver<bool>,
+    write: tokio::task::JoinHandle<()>,
+}
+
+impl PageSocket {
+    fn new(sock: WebSocket) -> (Self, WsOut) {
+        let (sink, stream) = sock.split();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let (open, closed) = watch::channel(true);
+        let link = Arc::new(Link {
+            queued: AtomicUsize::new(0),
+            open,
+        });
+        let out = WsOut {
+            tx: tx.clone(),
+            link: Arc::clone(&link),
+        };
+        let page = PageSocket {
+            stream,
             tx,
-            queued: Arc::new(AtomicUsize::new(0)),
-            open: Arc::new(AtomicBool::new(true)),
-        },
-        rx,
-    )
+            write: tokio::spawn(writer(sink, rx, Arc::clone(&link))),
+            link,
+            closed,
+        };
+        (page, out)
+    }
+
+    /// The next message of the page; `None` once it left, is gone or was cut off.
+    async fn next(&mut self) -> Option<Message> {
+        let mut silent = Duration::ZERO;
+        loop {
+            tokio::select! {
+                m = self.stream.next() => return m?.ok(),
+                _ = self.closed.wait_for(|open| !*open) => return None,
+                () = tokio::time::sleep(ASK_AFTER) => {
+                    silent += ASK_AFTER;
+                    if silent >= GONE_AFTER {
+                        log::info!("[viewer] page gone without a word, closing");
+                        return None;
+                    }
+                    let _ = self.tx.send(WsCmd::Ask);
+                }
+            }
+        }
+    }
+
+    fn close(&self, code: u16, reason: &'static str) {
+        let _ = self.tx.send(WsCmd::Close(code, reason));
+    }
+
+    /// Ends the socket: what is queued still goes out, but nobody waits for a page that does not
+    /// take it.
+    async fn leave(mut self) {
+        self.link.close();
+        let _ = self.tx.send(WsCmd::Terminate);
+        if tokio::time::timeout(LAST_WORDS, &mut self.write)
+            .await
+            .is_err()
+        {
+            self.write.abort();
+        }
+    }
 }
 
 /// Writes queued frames to the socket until closed.
 async fn writer(
     mut sink: futures_util::stream::SplitSink<WebSocket, Message>,
     mut rx: mpsc::UnboundedReceiver<WsCmd>,
-    queued: Arc<AtomicUsize>,
-    open: Arc<AtomicBool>,
+    link: Arc<Link>,
 ) {
     while let Some(cmd) = rx.recv().await {
-        match cmd {
+        let (msg, n) = match cmd {
             WsCmd::Frame(b) => {
                 let n = b.len();
-                let ok = sink.send(Message::Binary(b)).await.is_ok();
-                queued.fetch_sub(n, Ordering::Relaxed);
-                if !ok {
-                    break;
-                }
+                (Message::Binary(b), n)
             }
+            WsCmd::Ask => (Message::Ping(Bytes::new()), 0),
             WsCmd::Close(code, reason) => {
                 let _ = sink
                     .send(Message::Close(Some(CloseFrame {
@@ -573,10 +653,16 @@ async fn writer(
                 break;
             }
             WsCmd::Terminate => break,
+        };
+        // a page that takes not even one frame in that time is gone, whatever it still sends
+        let sent = tokio::time::timeout(GONE_AFTER, sink.send(msg)).await;
+        link.queued.fetch_sub(n, Ordering::Relaxed);
+        if !matches!(sent, Ok(Ok(()))) {
+            break;
         }
     }
-    open.store(false, Ordering::Relaxed);
-    let _ = sink.close().await;
+    link.close();
+    let _ = tokio::time::timeout(LAST_WORDS, sink.close()).await;
 }
 
 fn pong(client: f64) -> Bytes {
@@ -588,14 +674,8 @@ fn pong(client: f64) -> Bytes {
 }
 
 async fn live_socket(app: App, sock: WebSocket, mode: String) {
-    let (sink, mut stream) = sock.split();
-    let (out, rx) = ws_out();
-    let (tx, queued, open) = (
-        out.tx.clone(),
-        Arc::clone(&out.queued),
-        Arc::clone(&out.open),
-    );
-    let write = tokio::spawn(writer(sink, rx, Arc::clone(&queued), Arc::clone(&open)));
+    let (mut page, mut pongs) = PageSocket::new(sock);
+    let out = pongs.clone();
     let hub = Arc::clone(app.viewer.hub());
     let id = hub.add(Box::new(out), &mode, DEFAULT_WINDOW, true);
     log::info!(
@@ -605,30 +685,28 @@ async fn live_socket(app: App, sock: WebSocket, mode: String) {
     let mut quit = app.quit.clone();
     loop {
         let msg = tokio::select! {
-            m = stream.next() => m,
+            m = page.next() => m,
             () = quit.raised() => {
-                let _ = tx.send(WsCmd::Close(1001, "server stopping"));
+                page.close(1001, "server stopping");
                 break;
             }
         };
-        let Some(Ok(msg)) = msg else { break };
+        let Some(msg) = msg else { break };
         match msg {
             Message::Binary(b) => {
                 if b.is_empty() || b.len() > 64 {
-                    let _ = tx.send(WsCmd::Close(1003, "unexpected message"));
+                    page.close(1003, "unexpected message");
                     break;
                 }
                 let mut r = Reader::new(&b);
                 let ty = r.u8().unwrap_or(0);
                 match (ty, r.f64()) {
                     (c::PING, Ok(t)) => {
-                        let p = pong(t);
-                        queued.fetch_add(p.len(), Ordering::Relaxed);
-                        let _ = tx.send(WsCmd::Frame(p));
+                        pongs.send(pong(t));
                     }
                     (c::ACK, Ok(n)) => hub.ack(id, n),
                     _ => {
-                        let _ = tx.send(WsCmd::Close(1003, "unexpected message"));
+                        page.close(1003, "unexpected message");
                         break;
                     }
                 }
@@ -636,18 +714,13 @@ async fn live_socket(app: App, sock: WebSocket, mode: String) {
             Message::Close(_) => break,
             Message::Ping(_) | Message::Pong(_) => {}
             Message::Text(_) => {
-                let _ = tx.send(WsCmd::Close(1003, "unexpected message"));
+                page.close(1003, "unexpected message");
                 break;
             }
         }
-        if !open.load(Ordering::Relaxed) {
-            break;
-        }
     }
-    open.store(false, Ordering::Relaxed);
     let bytes = hub.remove(id, true);
-    let _ = tx.send(WsCmd::Terminate);
-    let _ = write.await;
+    page.leave().await;
     log::info!(
         "[viewer] page left ({} watching, {} KB sent)",
         app.viewer.status().viewers,
@@ -663,14 +736,7 @@ async fn replay_socket(
     from: f64,
     speed: f64,
 ) {
-    let (sink, mut stream) = sock.split();
-    let (out, rx) = ws_out();
-    let (tx, queued, open) = (
-        out.tx.clone(),
-        Arc::clone(&out.queued),
-        Arc::clone(&out.open),
-    );
-    let write = tokio::spawn(writer(sink, rx, Arc::clone(&queued), Arc::clone(&open)));
+    let (mut page, out) = PageSocket::new(sock);
     let ctl = app.viewer.control();
     let meta = match &app.viewer.config().replay_dir {
         Some(dir) if crate::record::valid_recording_name(&name) => {
@@ -689,8 +755,8 @@ async fn replay_socket(
         _ => None,
     };
     let Some((meta, dir)) = meta else {
-        let _ = tx.send(WsCmd::Close(4004, "recording not found"));
-        let _ = write.await;
+        page.close(4004, "recording not found");
+        page.leave().await;
         return;
     };
     ctl.replays.fetch_add(1, Ordering::Relaxed);
@@ -702,14 +768,14 @@ async fn replay_socket(
     let mut quit = app.quit.clone();
     loop {
         let msg = tokio::select! {
-            m = stream.next() => m,
+            m = page.next() => m,
             () = quit.raised() => break,
         };
-        let Some(Ok(msg)) = msg else { break };
+        let Some(msg) = msg else { break };
         match msg {
             Message::Binary(b) => {
                 if b.is_empty() || b.len() > 64 {
-                    let _ = tx.send(WsCmd::Close(1003, "unexpected message"));
+                    page.close(1003, "unexpected message");
                     break;
                 }
                 let mut r = Reader::new(&b);
@@ -726,26 +792,22 @@ async fn replay_socket(
                         }
                     }
                     _ => {
-                        let _ = tx.send(WsCmd::Close(1003, "unexpected message"));
+                        page.close(1003, "unexpected message");
                         break;
                     }
                 }
             }
             Message::Close(_) => break,
             Message::Text(_) => {
-                let _ = tx.send(WsCmd::Close(1003, "unexpected message"));
+                page.close(1003, "unexpected message");
                 break;
             }
             _ => {}
         }
-        if !open.load(Ordering::Relaxed) {
-            break;
-        }
     }
     let _ = cmd_tx.send(ReplayCmd::Close);
     let bytes = play.await.unwrap_or(0);
-    let _ = tx.send(WsCmd::Terminate);
-    let _ = write.await;
+    page.leave().await;
     ctl.replays.fetch_sub(1, Ordering::Relaxed);
     log::info!("[viewer] replay {name} closed ({} KB sent)", bytes / 1024);
 }
@@ -760,9 +822,13 @@ mod tests {
     async fn serve(token: Option<&str>) -> (SocketAddr, watch::Sender<bool>) {
         let mut cfg = ViewerConfig::new("Bot");
         cfg.token = token.map(str::to_string);
+        serve_viewer(&Viewer::new_inline(cfg)).await
+    }
+
+    async fn serve_viewer(viewer: &Viewer) -> (SocketAddr, watch::Sender<bool>) {
         let (stop, quit) = watch::channel(false);
         let app = App {
-            viewer: Viewer::new_inline(cfg),
+            viewer: viewer.clone(),
             assets: Arc::new(Assets::from_parts(Vec::new(), Vec::new())),
             quit: Quit(quit),
         };
@@ -901,5 +967,102 @@ mod tests {
         };
         let code = tokio::time::timeout(Duration::from_secs(5), closed).await;
         assert_eq!(code, Ok(1001));
+    }
+
+    type PageSocket = tokio_tungstenite::WebSocketStream<
+        tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
+    >;
+
+    /// A page on `viewer`'s live stream (the clock is paused: `pass` lets the sockets work).
+    async fn watch_page(viewer: &Viewer, addr: SocketAddr) -> PageSocket {
+        let (page, _) = tokio_tungstenite::connect_async(format!("ws://{addr}/ws"))
+            .await
+            .unwrap();
+        while viewer.hub().streams() == 0 {
+            pass(1).await;
+        }
+        page
+    }
+
+    /// Lets `secs` go by on the paused clock, in steps short enough for the sockets to keep up.
+    async fn pass(secs: u32) {
+        for _ in 0..secs * 10 {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+        }
+    }
+
+    /// A page that is gone without a word (a sleeping laptop, a lost Wi-Fi) stays for a while,
+    /// not until TCP gives up.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_page_is_dropped() {
+        let viewer = Viewer::new_inline(ViewerConfig::new("Bot"));
+        let (addr, _stop) = serve_viewer(&viewer).await;
+        let page = watch_page(&viewer, addr).await;
+        // longer than a throttled background tab is silent
+        pass(120).await;
+        assert_eq!(viewer.hub().streams(), 1);
+        pass(60).await;
+        assert_eq!(viewer.hub().streams(), 0);
+        assert_eq!(viewer.status().viewers, 0);
+        drop(page);
+    }
+
+    /// A page that sends nothing of its own but is there (its browser answers) stays.
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_only_reads_stays() {
+        let viewer = Viewer::new_inline(ViewerConfig::new("Bot"));
+        let (addr, _stop) = serve_viewer(&viewer).await;
+        let mut page = watch_page(&viewer, addr).await;
+        let read = tokio::spawn(async move { while let Some(Ok(_)) = page.next().await {} });
+        pass(600).await;
+        assert_eq!(viewer.hub().streams(), 1);
+        read.abort();
+    }
+
+    /// A page that takes nothing any more is cut off at the queue's limit, and its socket and its
+    /// queue go with it.
+    #[tokio::test(start_paused = true)]
+    async fn a_page_that_stops_reading_is_dropped() {
+        let viewer = Viewer::new_inline(ViewerConfig::new("Bot"));
+        let (addr, _stop) = serve_viewer(&viewer).await;
+        let handles = || Arc::strong_count(&viewer.inner);
+        // what the server holds after a page that left as it should (its routes hold some)
+        let mut page = watch_page(&viewer, addr).await;
+        page.close(None).await.unwrap();
+        pass(10).await;
+        let before = handles();
+        let page = watch_page(&viewer, addr).await;
+        assert!(handles() > before);
+        // more than the socket's buffers and the queue's limit
+        for i in 0..40 {
+            viewer.set_status("", &format!("{i}{}", "x".repeat(1 << 20)));
+            pass(1).await;
+        }
+        assert_eq!(viewer.hub().streams(), 0);
+        pass(10).await;
+        assert_eq!(handles(), before, "its tasks ended");
+        drop(page);
+    }
+
+    /// The same on a replay's socket.
+    #[tokio::test(start_paused = true)]
+    async fn a_silent_replay_page_is_dropped() {
+        let dir = std::env::temp_dir().join(format!("ghast-replay-gone-{}", std::process::id()));
+        let viewer = Viewer::new_inline(ViewerConfig::new("Bot").replay_dir(&dir));
+        let name = crate::record::FeedRecorder::start(&viewer, &dir)
+            .stop()
+            .name;
+        let (addr, _stop) = serve_viewer(&viewer).await;
+        let url = format!("ws://{addr}/ws?replay={name}");
+        let (page, _) = tokio_tungstenite::connect_async(url).await.unwrap();
+        while viewer.status().viewers == 0 {
+            pass(1).await;
+        }
+        pass(120).await;
+        assert_eq!(viewer.status().viewers, 1);
+        pass(60).await;
+        assert_eq!(viewer.status().viewers, 0);
+        drop(page);
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -20,6 +20,7 @@ use super::{INV, ent};
 use ghast_data::v1_8 as d18;
 
 use crate::legacy_table;
+use crate::protocol::TileKind;
 
 /// Names that changed between the flattening (1.13, the legacy table's names) and 26.1.
 const RENAMED: &[(&str, &str)] = &[
@@ -175,6 +176,10 @@ const SHAPES: &[(&str, &str)] = &[
     ("_bed", "red_bed"),
     ("_wall_banner", "white_wall_banner"),
     ("_banner", "white_banner"),
+    ("_wall_skull", "skeleton_wall_skull"),
+    ("_wall_head", "skeleton_wall_skull"),
+    ("_skull", "skeleton_skull"),
+    ("_head", "skeleton_skull"),
     ("_ore", "stone"),
     ("_bricks", "stone_bricks"),
     ("_tiles", "stone_bricks"),
@@ -389,6 +394,36 @@ pub fn block_is_stand_in(state: u32) -> bool {
     block_entry(state) & STAND_IN != 0
 }
 
+/// The head or banner of a state: its type or colour, and a head's rotation on the floor (the
+/// wall side and a banner's rotation are in the 1.8 state). Heads 1.8 does not have get the
+/// nearest one: the dragon's the dark wither skeleton's, the piglin's the zombie's.
+pub(crate) fn tile(state: u32) -> Option<TileKind> {
+    let s = BlockState::from_id(u16::try_from(state).ok()?)?;
+    let name = s.block().name();
+    let before = |endings: [&str; 2]| endings.iter().find_map(|e| name.strip_suffix(e));
+    if let Some(colour) = before(["_wall_banner", "_banner"]) {
+        return Some(TileKind::Banner {
+            base: crate::tiles::dye_damage(colour)?,
+            patterns: Vec::new(),
+        });
+    }
+    let head = before(["_wall_head", "_head"]).or_else(|| before(["_wall_skull", "_skull"]))?;
+    let skull = match head {
+        "piston" => return None,
+        "wither_skeleton" | "dragon" => 1,
+        "zombie" | "piglin" => 2,
+        "player" => 3,
+        "creeper" => 4,
+        _ => 0,
+    };
+    let rot = Property::from_name("rotation").and_then(|p| s.get(p));
+    Some(TileKind::Skull {
+        skull,
+        rot: rot.and_then(|r| r.parse().ok()).unwrap_or(0),
+        skin: String::new(),
+    })
+}
+
 /// The page event of an `animate` / `hurt_animation` / `entity_event` / `swing_animation`
 /// packet: `(entity id, protocol::event kind)` (render-only; the tracker keeps no state of it).
 pub(crate) fn fx(id: i32, body: &bytes::Bytes) -> Option<(i32, u8)> {
@@ -438,6 +473,7 @@ const ITEM_LOOKALIKES: &[(&str, &str)] = &[
     ("totem_of_undying", "gold_ingot"),
     ("spyglass", "stick"),
     ("elytra", "leather_chestplate"),
+    ("piglin_head", "zombie_head"),
 ];
 
 /// An item name with newer material prefixes swapped for 1.8 ones (netherite tools and armour

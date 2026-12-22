@@ -377,6 +377,8 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
         cb::TILE_ENTITY_DATA,
     ],
     column_of,
+    tile_at: |_, _| None,
+    tile: None,
     fx,
     game: "1.12.2",
 };

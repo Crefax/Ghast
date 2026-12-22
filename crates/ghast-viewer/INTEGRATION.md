@@ -108,6 +108,36 @@ crate. On first start the viewer downloads the jar from Mojang's servers (SHA-1 
 - Offline machines: `.client_jar(path)` points at a local copy. The download needs the default
   `download` feature.
 
+### What goes out, and through which proxy
+
+A bot that plays through a SOCKS5 proxy does not make its viewer use that proxy. Built with
+`Viewer::new`, the viewer sends these requests **directly, from the machine's own address**:
+
+- the client jar and its two manifests (`piston-meta.mojang.com` and the host the manifest
+  names), once per cache folder, when `viewer.start()` finds no jar;
+- the skins and capes of players and player heads in sight (`textures.minecraft.net`), while a
+  page, a recording or a dash cam runs.
+
+Give the viewer the bot's proxy to send them through it:
+
+```rust
+use ghast_client::connect::Socks5Proxy;
+
+let proxy: Socks5Proxy = "socks5h://user:pass@proxy.example:1080".parse()?;
+let viewer = Viewer::with_download_proxy(ViewerConfig::new("ViewerBot").port(8090), proxy);
+```
+
+- The proxy resolves the host names. If it does not work there are no skins (and no jar), never
+  a direct request. Its credentials do not appear in logs or errors.
+- Bots in one process share the downloaded files. What several of them need is fetched once, by
+  the first viewer that asks and the way that viewer is set up: give every viewer a proxy if
+  none of them may go out directly.
+- Without `Viewer::with_download_proxy`, the proxy variables of the environment (`ALL_PROXY`,
+  `HTTPS_PROXY`, `HTTP_PROXY`) apply, if they are set.
+- To send nothing at all, build without the `download` feature and set `.client_jar(path)`;
+  players then have the default skins.
+- The page itself loads only from the viewer.
+
 ## 5. Recordings
 
 A recording is exactly what a page would have received:

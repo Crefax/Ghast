@@ -5,6 +5,7 @@ use std::collections::HashMap;
 use std::io::Read as _;
 use std::path::{Path, PathBuf};
 
+use ghast_client::connect::Socks5Proxy;
 use sha1::Digest as _;
 
 /// The version whose assets the page draws.
@@ -35,6 +36,15 @@ pub fn sha1_file(path: &Path) -> std::io::Result<String> {
 
 /// The client jar: `configured` when given, else the cached copy, downloaded first if needed.
 pub fn client_jar(cache: &Path, configured: Option<&Path>) -> std::io::Result<PathBuf> {
+    client_jar_via(cache, configured, None)
+}
+
+/// [`client_jar`], downloaded through `proxy`.
+pub(crate) fn client_jar_via(
+    cache: &Path,
+    configured: Option<&Path>,
+    proxy: Option<&Socks5Proxy>,
+) -> std::io::Result<PathBuf> {
     if let Some(p) = configured {
         let sum = sha1_file(p)?;
         if sum != CLIENT_SHA1 {
@@ -49,14 +59,16 @@ pub fn client_jar(cache: &Path, configured: Option<&Path>) -> std::io::Result<Pa
     if path.exists() && sha1_file(&path)? == CLIENT_SHA1 {
         return Ok(path);
     }
-    download(&path)?;
+    download(&path, proxy)?;
     Ok(path)
 }
 
 #[cfg(feature = "download")]
-fn download(path: &Path) -> std::io::Result<()> {
+fn download(path: &Path, proxy: Option<&Socks5Proxy>) -> std::io::Result<()> {
+    let agent = crate::download::agent(ureq::Agent::config_builder(), proxy).map_err(other)?;
     let get_json = |url: &str| -> std::io::Result<serde_json::Value> {
-        let body = ureq::get(url)
+        let body = agent
+            .get(url)
             .call()
             .map_err(other)?
             .into_body()
@@ -80,7 +92,8 @@ fn download(path: &Path) -> std::io::Result<()> {
     if client["sha1"].as_str() != Some(CLIENT_SHA1) {
         return Err(other("the manifest's client jar has an unexpected SHA-1"));
     }
-    let body = ureq::get(jar_url)
+    let body = agent
+        .get(jar_url)
         .call()
         .map_err(other)?
         .into_body()
@@ -104,7 +117,7 @@ fn download(path: &Path) -> std::io::Result<()> {
 }
 
 #[cfg(not(feature = "download"))]
-fn download(path: &Path) -> std::io::Result<()> {
+fn download(path: &Path, _proxy: Option<&Socks5Proxy>) -> std::io::Result<()> {
     Err(other(format!(
         "no client jar at {} (built without the download feature: set ViewerConfig::client_jar)",
         path.display()

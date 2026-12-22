@@ -1,7 +1,8 @@
 //! Block entities the page draws: sign text, skulls, banners and flower pots, converted from the
 //! block entities ghast keeps per column (`WorldConfig::with_block_entities(true)`).
 
-use ghast_protocol::nbt::{Compound, RawNbt, Tag};
+use ghast_protocol::chat::nbt_to_plain_text;
+use ghast_protocol::nbt::{AnonNbt, Compound, RawNbt, Tag};
 
 use crate::protocol::{SignText, Tile, TileKind};
 use crate::skins::parse_textures;
@@ -77,6 +78,179 @@ pub fn column_tiles(
         }
     }
     (signs, tiles)
+}
+
+/// Whether a page state (1.8) is a head or a banner.
+pub(crate) const fn is_head_or_banner(page: u16) -> bool {
+    matches!(page >> 4, 144 | 176 | 177)
+}
+
+/// Whether the page draws a block (its 1.8 state) with what its block entity holds: a head, a
+/// banner or a sign.
+pub(crate) const fn draws_block_entity(page: u16) -> bool {
+    matches!(page >> 4, 63 | 68) || is_head_or_banner(page)
+}
+
+/// The 1.8 dye damage of a colour name (1.13+ numbers them the other way round).
+pub(crate) fn dye_damage(colour: &str) -> Option<u8> {
+    const DYES: [&str; 16] = [
+        "black",
+        "red",
+        "green",
+        "brown",
+        "blue",
+        "purple",
+        "cyan",
+        "light_gray",
+        "gray",
+        "pink",
+        "lime",
+        "yellow",
+        "light_blue",
+        "magenta",
+        "orange",
+        "white",
+    ];
+    DYES.iter().position(|d| *d == colour).map(|i| i as u8)
+}
+
+/// 26.x banner pattern names → the codes 1.8 has for them (later patterns are left out).
+const PATTERNS: [(&str, &str); 38] = [
+    ("square_bottom_left", "bl"),
+    ("square_bottom_right", "br"),
+    ("square_top_left", "tl"),
+    ("square_top_right", "tr"),
+    ("stripe_bottom", "bs"),
+    ("stripe_top", "ts"),
+    ("stripe_left", "ls"),
+    ("stripe_right", "rs"),
+    ("stripe_center", "cs"),
+    ("stripe_middle", "ms"),
+    ("stripe_downright", "drs"),
+    ("stripe_downleft", "dls"),
+    ("small_stripes", "ss"),
+    ("cross", "cr"),
+    ("straight_cross", "sc"),
+    ("triangle_bottom", "bt"),
+    ("triangle_top", "tt"),
+    ("triangles_bottom", "bts"),
+    ("triangles_top", "tts"),
+    ("diagonal_left", "ld"),
+    ("diagonal_up_right", "rd"),
+    ("diagonal_up_left", "lud"),
+    ("diagonal_right", "rud"),
+    ("circle", "mc"),
+    ("rhombus", "mr"),
+    ("half_vertical", "vh"),
+    ("half_horizontal", "hh"),
+    ("half_vertical_right", "vhr"),
+    ("half_horizontal_bottom", "hhb"),
+    ("border", "bo"),
+    ("curly_border", "cbo"),
+    ("gradient", "gra"),
+    ("gradient_up", "gru"),
+    ("bricks", "bri"),
+    ("creeper", "cre"),
+    ("skull", "sku"),
+    ("flower", "flo"),
+    ("mojang", "moj"),
+];
+
+/// Adds to a head or banner read from its block state what only the block entity has: a
+/// banner's patterns and a player head's skin. `named`: the NBT root has a name (before 1.20.2).
+pub(crate) fn add_block_entity(
+    kind: &mut TileKind,
+    be: &BlockEntity,
+    named: bool,
+    skin: impl FnOnce(&str) -> String,
+) {
+    if !matches!(
+        kind,
+        TileKind::Banner { .. } | TileKind::Skull { skull: 3, .. }
+    ) {
+        return;
+    }
+    let root = root(be, named);
+    let Some(c) = root.as_ref().and_then(Tag::as_compound) else {
+        return;
+    };
+    match kind {
+        TileKind::Banner { patterns, .. } => *patterns = state_banner_patterns(c),
+        TileKind::Skull { skin: path, .. } => {
+            if let Some(url) = state_head_url(c) {
+                *path = skin(&url);
+            }
+        }
+        TileKind::Pot { .. } => {}
+    }
+}
+
+/// The root tag of a block entity's NBT.
+fn root(be: &BlockEntity, named: bool) -> Option<Tag> {
+    let BlockEntity::Nbt { nbt, .. } = be else {
+        return None;
+    };
+    if named {
+        let nbt = RawNbt::from_bytes(nbt.clone()).and_then(|n| n.parse());
+        nbt.ok().flatten().map(|n| n.tag)
+    } else {
+        let nbt = AnonNbt::from_bytes(nbt.clone()).and_then(|n| n.parse());
+        nbt.ok().flatten()
+    }
+}
+
+/// The lines of a sign (plain text): 1.16.5 `Text1` … `Text4` (JSON), 26.x the front's
+/// `messages` (components; the page draws one side). `None` without any text. `named` as in
+/// [`add_block_entity`].
+pub(crate) fn sign_lines(be: &BlockEntity, named: bool) -> Option<[String; 4]> {
+    let root = root(be, named)?;
+    let c = root.as_compound()?;
+    let lines = if named {
+        ["Text1", "Text2", "Text3", "Text4"]
+            .map(|k| string(c.get(k)).map(chat_text).unwrap_or_default())
+    } else {
+        let messages = list(c.get("front_text")?.as_compound()?.get("messages"));
+        std::array::from_fn(|i| {
+            let line = messages.get(i).and_then(|m| AnonNbt::from_tag(m).ok());
+            line.map_or_else(String::new, |l| strip_codes(&nbt_to_plain_text(&l)))
+        })
+    };
+    lines.iter().any(|l| !l.is_empty()).then_some(lines)
+}
+
+/// A banner's patterns as 1.8 codes and dye damages: 1.16.5 `Patterns` (the codes, colours
+/// numbered from white) or 26.x `patterns` (names).
+fn state_banner_patterns(c: &Compound) -> Vec<(String, u8)> {
+    let old = list(c.get("Patterns"))
+        .iter()
+        .filter_map(Tag::as_compound)
+        .filter_map(|p| {
+            let code = string(p.get("Pattern"))?;
+            Some((code.to_string(), 15 - (num(p.get("Color")) & 15) as u8))
+        });
+    let new = list(c.get("patterns"))
+        .iter()
+        .filter_map(Tag::as_compound)
+        .filter_map(|p| {
+            let name = string(p.get("pattern"))?;
+            let name = name.strip_prefix("minecraft:").unwrap_or(name);
+            let code = PATTERNS.iter().find(|k| k.0 == name)?.1;
+            Some((code.to_string(), dye_damage(string(p.get("color"))?)?))
+        });
+    old.chain(new).collect()
+}
+
+/// The skin URL of a player head: 1.16.5 `SkullOwner` (as 1.8's `Owner`), 26.x `profile`.
+fn state_head_url(c: &Compound) -> Option<String> {
+    if let Some(owner) = c.get("SkullOwner") {
+        return owner_url(owner.as_compound()?);
+    }
+    let profile = c.get("profile")?.as_compound()?;
+    list(profile.get("properties"))
+        .iter()
+        .filter_map(Tag::as_compound)
+        .filter(|p| string(p.get("name")) == Some("textures"))
+        .find_map(|p| parse_textures(string(p.get("value"))?)?.skin)
 }
 
 /// Plain text of a 1.8 sign line (a chat component as JSON, or plain), formatting codes removed.
@@ -202,7 +376,11 @@ fn list(t: Option<&Tag>) -> &[Tag] {
 
 /// The skin URL of a player skull's `Owner.Properties.textures`.
 fn skull_url(c: &Compound) -> Option<String> {
-    let owner = c.get("Owner")?.as_compound()?;
+    owner_url(c.get("Owner")?.as_compound()?)
+}
+
+/// The skin URL in a game profile compound (`Properties.textures`).
+fn owner_url(owner: &Compound) -> Option<String> {
     let props = owner.get("Properties")?.as_compound()?;
     list(props.get("textures"))
         .iter()
@@ -278,6 +456,99 @@ mod tests {
         assert_eq!(chat_text("\"plain\""), "plain");
         assert_eq!(chat_text("not json §cred"), "not json red");
         assert_eq!(chat_text(r#"{"extra":[{"text":"a"}],"text":""}"#), "a");
+    }
+
+    /// Only the block entity has a banner's patterns and a player head's skin: 1.16.5 (named
+    /// root) and 26.x (unnamed root) formats. `{"textures":{"SKIN":{"url":"http://t/1"}}}`.
+    #[test]
+    fn state_tiles_take_patterns_and_skins_from_the_block_entity() {
+        use ghast_protocol::nbt::{List, NamedTag};
+        const TEXTURES: &str = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90LzEifX19";
+        let text = |s: &str| Tag::String(s.into());
+        let map = |l: Vec<(&str, Tag)>| {
+            Tag::Compound(Compound(
+                l.into_iter().map(|(k, v)| (k.to_string(), v)).collect(),
+            ))
+        };
+        let many = |l: Vec<Tag>| {
+            Tag::List(List {
+                elem_type: 10,
+                items: l,
+            })
+        };
+        let read = |mut kind: TileKind, tag: Tag, named: bool| {
+            let nbt = if named {
+                let root = NamedTag {
+                    name: String::new(),
+                    tag,
+                };
+                RawNbt::from_named(&root).unwrap().as_bytes().clone()
+            } else {
+                AnonNbt::from_tag(&tag).unwrap().as_bytes().clone()
+            };
+            let be = BlockEntity::Nbt { action: 0, nbt };
+            add_block_entity(&mut kind, &be, named, |url| format!("served {url}"));
+            kind
+        };
+        let banner = |patterns: &[(&str, u8)]| TileKind::Banner {
+            base: 4,
+            patterns: patterns.iter().map(|p| (p.0.to_string(), p.1)).collect(),
+        };
+        let head = |skull: u8, skin: &str| TileKind::Skull {
+            skull,
+            rot: 7,
+            skin: skin.into(),
+        };
+
+        // 1.16.5: 0 is white, 14 red
+        let layer = |code: &str, colour: i32| {
+            map(vec![("Pattern", text(code)), ("Color", Tag::Int(colour))])
+        };
+        let nbt = map(vec![(
+            "Patterns",
+            many(vec![layer("cre", 0), layer("bo", 14)]),
+        )]);
+        assert_eq!(
+            read(banner(&[]), nbt, true),
+            banner(&[("cre", 15), ("bo", 1)])
+        );
+        let owner = |value: Tag| map(vec![("Properties", map(vec![("textures", value)]))]);
+        let nbt = map(vec![(
+            "SkullOwner",
+            owner(many(vec![map(vec![("Value", text(TEXTURES))])])),
+        )]);
+        assert_eq!(
+            read(head(3, ""), nbt.clone(), true),
+            head(3, "served http://t/1")
+        );
+        // no other head has an owner
+        assert_eq!(read(head(4, ""), nbt, true), head(4, ""));
+
+        // 26.x: names; one 1.8 does not have is left out
+        let layer =
+            |name: &str, colour: &str| map(vec![("pattern", text(name)), ("color", text(colour))]);
+        let nbt = map(vec![(
+            "patterns",
+            many(vec![
+                layer("minecraft:creeper", "white"),
+                layer("minecraft:guster", "red"),
+                layer("minecraft:border", "light_blue"),
+            ]),
+        )]);
+        assert_eq!(
+            read(banner(&[]), nbt, false),
+            banner(&[("cre", 15), ("bo", 12)])
+        );
+        let property = map(vec![("name", text("textures")), ("value", text(TEXTURES))]);
+        let nbt = map(vec![(
+            "profile",
+            map(vec![("properties", many(vec![property]))]),
+        )]);
+        assert_eq!(read(head(3, ""), nbt, false), head(3, "served http://t/1"));
+        assert_eq!(
+            read(head(3, ""), map(vec![("profile", text("name"))]), false),
+            head(3, "")
+        );
     }
 
     #[test]

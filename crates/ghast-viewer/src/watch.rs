@@ -214,6 +214,9 @@ impl BotView for View<'_, '_> {
     fn dimension(&self) -> &str {
         self.0.dimension()
     }
+    fn world_time(&self) -> Option<ghast_client::WorldTime> {
+        self.0.world_time()
+    }
     fn is_column_loaded(&self, cx: i32, cz: i32) -> bool {
         self.0.world().is_column_loaded(cx, cz)
     }
@@ -222,6 +225,9 @@ impl BotView for View<'_, '_> {
     }
     fn column(&self, cx: i32, cz: i32) -> Option<&ghast_world::Column> {
         self.0.world().column(cx, cz)
+    }
+    fn block_entity_at(&self, x: i32, y: i32, z: i32) -> Option<&ghast_world::BlockEntity> {
+        self.0.world().block_entity_at(x, y, z)
     }
     fn entities(&self) -> Option<&Entities> {
         self.0.entities()

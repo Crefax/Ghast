@@ -10,6 +10,7 @@ use std::io::Write as _;
 use std::path::Path;
 
 use bytes::Bytes;
+use ghast_client::connect::Socks5Proxy;
 use sha1::Digest as _;
 
 const APP: &[u8] = include_bytes!("../../web/dist/app.js");
@@ -122,7 +123,16 @@ impl Assets {
     /// Builds (or reads from `cache`) the data and pack from the client jar (`jar`, or the
     /// cached download).
     pub fn load(cache: &Path, jar: Option<&Path>) -> std::io::Result<Assets> {
-        let jar_path = jar::client_jar(cache, jar)?;
+        Self::load_via(cache, jar, None)
+    }
+
+    /// [`Assets::load`], with the download through `proxy`.
+    pub(crate) fn load_via(
+        cache: &Path,
+        jar: Option<&Path>,
+        proxy: Option<&Socks5Proxy>,
+    ) -> std::io::Result<Assets> {
+        let jar_path = jar::client_jar_via(cache, jar, proxy)?;
         let jar_sum = jar::sha1_file(&jar_path)?;
         let key = build_key(&jar_sum, BUILDER);
         let (data, pack) = cached(&cache.join("built"), &key, || build(&jar_path))?;

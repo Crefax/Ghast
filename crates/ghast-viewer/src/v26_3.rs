@@ -51,8 +51,11 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
         cb::ENTITY_STATUS,
         cb::SWING_ANIMATION,
         cb::MAP_CHUNK,
+        cb::TILE_ENTITY_DATA,
     ],
     column_of: |id, body| crate::chunk_column(body).filter(|_| id == cb::MAP_CHUNK),
+    tile_at,
+    tile: Some(imp::tile),
     fx: imp::fx,
     game: "26.3",
 };

@@ -23,8 +23,9 @@ dash cam and replays on the same page.
   `ghast_viewer::v1_12`); 1.16.5 uses the 26.x rules (`ghast_viewer::v1_16_5`). Their worlds
   are 256 rows high and shown whole; signs show their text; other entities' hand swings, hurts
   and deaths are shown, while chest lids, particles, weather, experience and other players'
-  block cracks are 1.8-only, as on 26.x, and 1.16.5 banners are drawn white with their
-  patterns. The page draws with the 1.8.9 assets: a 26.x world is mapped onto them (blocks and items
+  block cracks are 1.8-only, as on 26.x. Heads and banners of 1.16.5 and 26.x keep their type,
+  colour, side and rotation, a banner its patterns and a player head its skin (a dragon's head is
+  drawn as a wither skeleton's, a piglin's as a zombie's; patterns 1.8 lacks are left out); signs of 26.x show the text of their front. The page draws with the 1.8.9 assets: a 26.x world is mapped onto them (blocks and items
   1.8 has keep their state, newer ones become a look-alike, see `ghast_viewer::v26_1`, `v26_2` and `v26_3`; 26.3's poplar is drawn as birch, every new 26.3 item has an icon, and `poplar_shelf` is shape-only like the other shelves), and
   the page shows the 256 rows of the dimension around the bot (it moves the window and redraws
   when the bot leaves it). Entities are listed from the 26.x tracker (mob models where 1.8 has

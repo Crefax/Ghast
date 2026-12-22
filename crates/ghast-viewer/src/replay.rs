@@ -18,7 +18,7 @@ use tokio::sync::mpsc;
 use crate::feed::now_ms;
 use crate::protocol::{PROTOCOL, Writer, s};
 use crate::record::{ReplayMeta, read_recording};
-use crate::stream::Out;
+use crate::stream::{Out, SOFT_BUFFER};
 
 type Frames = Arc<Vec<(u32, Bytes)>>;
 
@@ -133,13 +133,16 @@ const MOVE_BYTES: usize = 40;
 const BLOCK_BYTES: usize = 11;
 
 /// The page's lasting state after a run of recorded frames, in few bytes. Kept in order: every
-/// message that holds state (columns, inventory, skins …). Compacted: block changes (the last
-/// state per block; a newer column drops the older changes in it), entities spawned and gone
-/// again (no SPAWN; their REMOVE only when the page may hold an older one), MOVES (each entity's
-/// last), POSE and TIME (the last). Dropped: one-off effects. RESET and STATE are barriers: what
-/// was gathered before them goes out first.
+/// message that holds state (inventory, skins …). Compacted: columns (the last CHUNK of each),
+/// block changes (the last state per block; a newer column drops the older changes in it),
+/// entities spawned and gone again (no SPAWN; their REMOVE only when the page may hold an older
+/// one), MOVES (each entity's last), POSE and TIME (the last). Dropped: one-off effects, and the
+/// world before a RESET. RESET and STATE are barriers: what else was gathered before them goes
+/// out first.
 pub struct SeekCompactor {
     out: Vec<Bytes>,
+    /// Where in `out` the CHUNK of a column is.
+    columns: HashMap<(i32, i32), usize>,
     blocks: HashMap<(i32, i32), HashMap<u32, u16>>,
     block_order: Vec<(i32, i32)>,
     moves: HashMap<u32, Bytes>,
@@ -174,6 +177,7 @@ impl SeekCompactor {
     pub fn new(page_empty: bool) -> Self {
         SeekCompactor {
             out: Vec::new(),
+            columns: HashMap::new(),
             blocks: HashMap::new(),
             block_order: Vec::new(),
             moves: HashMap::new(),
@@ -205,6 +209,9 @@ impl SeekCompactor {
                 continue;
             }
             if ty == s::RESET || ty == s::STATE {
+                if ty == s::RESET {
+                    self.drop_world();
+                }
                 self.flush();
                 self.out.push(msg);
                 self.page_empty = ty == s::RESET || !state_in_game(&frame[body..end]);
@@ -231,12 +238,25 @@ impl SeekCompactor {
                 s::CHUNK | s::UNLOAD if len >= 8 => {
                     let k = (le_i32(frame, body), le_i32(frame, body + 4));
                     self.blocks.remove(&k);
+                    if let Some(before) = self.columns.remove(&k) {
+                        self.out[before] = Bytes::new();
+                    }
+                    if ty == s::CHUNK {
+                        self.columns.insert(k, self.out.len());
+                    }
                     self.out.push(msg);
                 }
                 s::SPAWN if len >= 4 => {
                     let id = le_u32(frame, body);
+                    self.moves.remove(&id);
                     if let Some(&before) = self.spawned.get(&id) {
-                        self.out[before] = Bytes::new();
+                        // Spawned again (a new variant): the page keeps its flags and nothing
+                        // else, so the new SPAWN goes where the old one was, before them.
+                        for j in self.extras.remove(&id).unwrap_or_default() {
+                            self.out[j] = Bytes::new();
+                        }
+                        self.out[before] = msg;
+                        continue;
                     }
                     if self.removed_set.remove(&id) {
                         self.removed.retain(|r| *r != id);
@@ -294,10 +314,39 @@ impl SeekCompactor {
     /// compactor.
     pub fn take(&mut self) -> Vec<Bytes> {
         self.flush();
+        self.columns.clear();
         std::mem::take(&mut self.out)
             .into_iter()
             .filter(|m| !m.is_empty())
             .collect()
+    }
+
+    /// A RESET comes: what was gathered of the world before it is not worth sending. What the
+    /// page keeps (inventory, weather, the bot's own looks …) stays.
+    fn drop_world(&mut self) {
+        // (a message of `flush` starts with one of these and holds only these)
+        self.out.retain(|m| {
+            !matches!(
+                m.first(),
+                None | Some(
+                    &(s::CHUNK
+                        | s::UNLOAD
+                        | s::BLOCKS
+                        | s::SPAWN
+                        | s::MOVES
+                        | s::REMOVE
+                        | s::EQUIP
+                        | s::ESTATE
+                        | s::ENTITY
+                        | s::CHESTS
+                        | s::CRACKS)
+                )
+            )
+        });
+        self.columns.clear();
+        self.blocks.clear();
+        self.moves.clear();
+        self.removed.clear();
     }
 
     fn flush(&mut self) {
@@ -391,6 +440,8 @@ pub struct ReplayStream {
     cursor: f64,
     anchor_wall: f64,
     anchor_rec: f64,
+    /// Where the page asked to go (its last wish), not done yet.
+    wanted: Option<f64>,
     status_at: f64,
     bytes: u64,
     closed: bool,
@@ -431,6 +482,7 @@ impl ReplayStream {
             cursor: 0.0,
             anchor_wall: 0.0,
             anchor_rec: 0.0,
+            wanted: None,
             status_at: 0.0,
             bytes: 0,
             closed: false,
@@ -507,7 +559,7 @@ impl ReplayStream {
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
-                _ = tick.tick() => self.pump(),
+                _ = tick.tick() => self.pump().await,
                 c = cmds.recv() => match c {
                     None | Some(ReplayCmd::Close) => break,
                     Some(ReplayCmd::Ping(t)) => {
@@ -523,10 +575,12 @@ impl ReplayStream {
                             self.speed = speed.clamp(0.0, 32.0);
                             self.anchor(rec.min(self.duration));
                         }
+                        // the next pump seeks, once the page took what is queued
                         if seek.is_finite() && seek >= 0.0 {
-                            self.seek(seek.min(self.duration)).await;
+                            self.wanted = Some(seek.min(self.duration));
+                        } else {
+                            self.status(true);
                         }
-                        self.status(true);
                     }
                 },
             }
@@ -572,7 +626,7 @@ impl ReplayStream {
                 m
             };
             part.extend_from_slice(&m);
-            if part.len() > 1 << 20 {
+            if part.len() > SOFT_BUFFER {
                 self.send(Bytes::from(std::mem::take(&mut part)));
             }
         }
@@ -582,23 +636,50 @@ impl ReplayStream {
         self.status(true);
     }
 
-    fn pump(&mut self) {
+    /// Whether the page has enough to take for now.
+    fn congested(&self, more: usize) -> bool {
+        self.out.buffered() + more > SOFT_BUFFER
+    }
+
+    async fn pump(&mut self) {
         if self.closed {
             return;
         }
-        let t = self.duration.min(self.rec_now());
+        if let Some(to) = self.wanted {
+            // (the clock does not matter meanwhile: the seek sets it)
+            if !self.congested(0) {
+                self.wanted = None;
+                self.seek(to).await;
+            }
+            return;
+        }
+        let mut t = self.duration.min(self.rec_now());
         let mut out: Vec<u8> = Vec::new();
-        while self.next < self.frames.len() && f64::from(self.frames[self.next].0) <= t {
-            let f = self.frames[self.next].1.clone();
-            if let Some(b) = self.rewrite(&f) {
+        let mut held = false;
+        while let Some((ms, f)) = self.frames.get(self.next)
+            && f64::from(*ms) <= t
+        {
+            if self.congested(out.len()) {
+                held = true;
+                break;
+            }
+            if let Some(b) = self.rewrite(f) {
                 out.extend_from_slice(&b);
             }
             self.next += 1;
         }
-        self.cursor = t;
+        if held {
+            // a slow page: the recording waits for it instead of piling up in memory
+            t = self.cursor.max(f64::from(self.frames[self.next].0));
+        }
         if !out.is_empty() {
             self.send(Bytes::from(out));
         }
+        if held {
+            self.anchor(t);
+            return;
+        }
+        self.cursor = t;
         if t >= self.duration && self.speed > 0.0 {
             // the end: stand still there
             self.anchor_rec = self.duration;
@@ -708,6 +789,114 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    /// A page on a link that takes only what the test lets through.
+    #[derive(Clone, Default)]
+    struct SlowPage(Arc<Mutex<Vec<Bytes>>>);
+
+    impl SlowPage {
+        /// Lets everything queued through.
+        fn take(&self) -> Vec<Bytes> {
+            std::mem::take(&mut *self.0.lock().unwrap())
+        }
+    }
+
+    impl Out for SlowPage {
+        fn send(&mut self, b: Bytes) -> bool {
+            self.0.lock().unwrap().push(b);
+            true
+        }
+        fn buffered(&self) -> usize {
+            self.0.lock().unwrap().iter().map(Bytes::len).sum()
+        }
+        fn is_open(&self) -> bool {
+            true
+        }
+        fn terminate(&mut self) {}
+    }
+
+    /// A slow page holds the replay back instead of having the rest of it queued, and of the
+    /// seeks it asked for meanwhile only the last one is made. Nothing is lost by it.
+    #[tokio::test]
+    async fn a_slow_page_holds_the_replay() {
+        use std::io::Write as _;
+        const FRAME: usize = 10_000;
+        // 8 s, 8 MB: every frame an unknown message with its number
+        let dir = std::env::temp_dir().join(format!("ghast-replay-slow-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("2026-01-01_00-00.rec");
+        let mut gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&file).unwrap(),
+            flate2::Compression::fast(),
+        );
+        for i in 0..800u32 {
+            let f = msg(0xf0, |w| {
+                w.u32(i).bytes(&[0; FRAME - 9]);
+            });
+            gz.write_all(&(i * 10).to_le_bytes()).unwrap();
+            gz.write_all(&(f.len() as u32).to_le_bytes()).unwrap();
+            gz.write_all(&f).unwrap();
+        }
+        gz.finish().unwrap();
+        let meta = ReplayMeta {
+            name: "2026-01-01_00-00".into(),
+            account: "Bot".into(),
+            start: 0.0,
+            end: None,
+            bytes: 0,
+            raw: 0,
+            frames: 800,
+            note: None,
+        };
+        /// The numbers of the frames, and the position last told.
+        fn read(got: &[Bytes]) -> (Vec<u32>, f64) {
+            let (mut n, mut at) = (Vec::new(), -1.0);
+            for m in got.iter().flat_map(|b| messages(b)).map(Result::unwrap) {
+                match m.ty {
+                    0xf0 => n.push(le_u32(m.body, 0)),
+                    s::REPLAY => at = f64::from_le_bytes(m.body[..8].try_into().unwrap()),
+                    s::RESET => n.clear(),
+                    _ => {}
+                }
+            }
+            (n, at)
+        }
+        let wait = |ms| tokio::time::sleep(Duration::from_millis(ms));
+
+        let page = SlowPage::default();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let run = ReplayStream::new(Box::new(page.clone()), meta, file, "fp", 0.0, 32.0).run(rx);
+        let run = tokio::spawn(run);
+        wait(800).await;
+        let queued = page.buffered();
+        assert!(queued > 0 && queued < 2 << 20, "{queued} bytes queued");
+
+        // back to 2 s (2 MB of state), again and again, last to 1 s
+        for i in 0..20 {
+            let seek = if i == 19 { 1000.0 } else { 2000.0 };
+            tx.send(ReplayCmd::Control { speed: 32.0, seek }).unwrap();
+            wait(5).await;
+        }
+        wait(200).await;
+        let queued = page.buffered();
+        assert!(queued < 2 << 20, "{queued} bytes queued by seeks");
+
+        // the page catches up: the last seek, then the rest up to the end
+        page.take();
+        let mut got = Vec::new();
+        let end = Instant::now() + Duration::from_secs(20);
+        while read(&got).1 < 7990.0 && Instant::now() < end {
+            wait(20).await;
+            got.extend(page.take());
+        }
+        let resets = got.iter().flat_map(|b| messages(b));
+        let resets = resets.filter(|m| m.as_ref().is_ok_and(|m| m.ty == s::RESET));
+        assert_eq!(resets.count(), 1);
+        assert_eq!(read(&got).0, (0..800).collect::<Vec<_>>());
+        tx.send(ReplayCmd::Close).unwrap();
+        run.await.unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_start_is_in_the_frames() {
         let pose = |t: f64| {
@@ -722,6 +911,245 @@ mod tests {
         let frames = frames.map(|(ms, f)| (ms, Bytes::from(f)));
         assert_eq!(recorded_start(&frames), Some(5000.0));
         assert_eq!(recorded_start(&frames[..1]), None);
+    }
+
+    /// What the page holds of an entity: its SPAWN, then what came since (a new SPAWN keeps
+    /// only the flags).
+    #[derive(Debug, Clone, Default, PartialEq)]
+    struct Being {
+        spawn: Vec<u8>,
+        moved: Vec<u8>,
+        estate: Vec<u8>,
+        since: HashMap<u8, Vec<u8>>,
+    }
+
+    /// A column's CHUNK and the blocks changed since.
+    type Column = (Vec<u8>, HashMap<Vec<u8>, u16>);
+
+    /// The lasting state of the page (web/src/main.ts).
+    #[derive(Debug, Clone, Default, PartialEq)]
+    struct World {
+        columns: HashMap<(i32, i32), Column>,
+        entities: HashMap<u32, Being>,
+        texts: HashMap<u32, Vec<u8>>,
+        lids: HashMap<Vec<u8>, u8>,
+        cracks: Vec<u8>,
+        /// The last STATE, INVENTORY, WEATHER.
+        last: HashMap<u8, Vec<u8>>,
+    }
+
+    impl World {
+        fn play(&mut self, frame: &[u8]) {
+            for m in messages(frame).map(Result::unwrap) {
+                let b = m.body;
+                let items = |n: usize| b[2..].chunks_exact(n);
+                match m.ty {
+                    s::RESET => {
+                        let last = std::mem::take(&mut self.last);
+                        *self = World {
+                            last,
+                            ..World::default()
+                        };
+                    }
+                    s::CHUNK => {
+                        let k = (le_i32(b, 0), le_i32(b, 4));
+                        self.columns.insert(k, (b.to_vec(), HashMap::new()));
+                    }
+                    s::UNLOAD => {
+                        self.columns.remove(&(le_i32(b, 0), le_i32(b, 4)));
+                    }
+                    s::BLOCKS => {
+                        for i in items(BLOCK_BYTES) {
+                            let k = (le_i32(i, 0) >> 4, le_i32(i, 5) >> 4);
+                            if let Some(c) = self.columns.get_mut(&k) {
+                                let state = u16::from_le_bytes([i[9], i[10]]);
+                                c.1.insert(i[..9].to_vec(), state);
+                            }
+                        }
+                    }
+                    s::SPAWN => {
+                        let e = self.entities.entry(le_u32(b, 0)).or_default();
+                        let estate = std::mem::take(&mut e.estate);
+                        *e = Being {
+                            spawn: b.to_vec(),
+                            estate,
+                            ..Being::default()
+                        };
+                    }
+                    s::MOVES => {
+                        for i in items(MOVE_BYTES) {
+                            if let Some(e) = self.entities.get_mut(&le_u32(i, 0)) {
+                                e.moved = i.to_vec();
+                            }
+                        }
+                    }
+                    s::ESTATE => {
+                        for i in items(9) {
+                            if let Some(e) = self.entities.get_mut(&le_u32(i, 0)) {
+                                e.estate = i.to_vec();
+                            }
+                        }
+                    }
+                    s::REMOVE => {
+                        for i in items(4) {
+                            self.entities.remove(&le_u32(i, 0));
+                            self.texts.remove(&le_u32(i, 0));
+                        }
+                    }
+                    s::EQUIP | s::SKIN | s::LOOKS => {
+                        if let Some(e) = self.entities.get_mut(&le_u32(b, 0)) {
+                            e.since.insert(m.ty, b.to_vec());
+                        }
+                    }
+                    s::ENTITY => {
+                        let j: serde_json::Value = serde_json::from_slice(b).unwrap();
+                        let id = j["id"].as_u64().unwrap() as u32;
+                        self.texts.insert(id, b.to_vec());
+                    }
+                    s::CHESTS => {
+                        for i in items(10) {
+                            self.lids.insert(i[..9].to_vec(), i[9]);
+                        }
+                    }
+                    s::CRACKS => self.cracks = b.to_vec(),
+                    ty => {
+                        self.last.insert(ty, b.to_vec());
+                    }
+                }
+            }
+        }
+    }
+
+    /// Made-up sessions on a few columns and entities, as the feed would record them.
+    fn sessions(seed: u64, frames: u16) -> Vec<Bytes> {
+        let mut rng = seed;
+        let mut roll = move |n: u64| {
+            rng = rng
+                .wrapping_mul(6_364_136_223_846_793_005)
+                .wrapping_add(1_442_695_040_888_963_407);
+            (rng >> 33) % n
+        };
+        let mut known = HashSet::new();
+        let mut out = Vec::new();
+        for i in 0..frames {
+            let id = roll(5) as u32;
+            let (cx, cz) = (roll(3) as i32 - 1, roll(2) as i32);
+            let spawn = |known: &mut HashSet<u32>| {
+                let mut f = msg(s::SPAWN, |w| {
+                    w.u32(id).u16(i);
+                });
+                f.extend(msg(s::ENTITY, |w| {
+                    w.bytes(format!(r#"{{"id":{id},"n":{i}}}"#).as_bytes());
+                }));
+                // the first one of an id tells its flags too
+                if known.insert(id) {
+                    f.extend(msg(s::ESTATE, |w| {
+                        w.u16(1).u32(id).u8(0).u32(u32::from(i));
+                    }));
+                }
+                f
+            };
+            let being = known.contains(&id);
+            out.push(match roll(40) {
+                0 => {
+                    known.clear();
+                    msg(s::RESET, |_| {})
+                }
+                1 => msg(s::STATE, |w| {
+                    w.bytes(format!(r#"{{"inGame":true,"n":{i}}}"#).as_bytes());
+                }),
+                2..=8 => msg(s::CHUNK, |w| {
+                    w.i32(cx).i32(cz).u16(i);
+                }),
+                9 | 10 => msg(s::UNLOAD, |w| {
+                    w.i32(cx).i32(cz);
+                }),
+                11..=17 => msg(s::BLOCKS, |w| {
+                    let x = cx * 16 + roll(2) as i32;
+                    w.u16(1).i32(x).u8(64).i32(cz * 16).u16(i);
+                }),
+                18..=21 => spawn(&mut known),
+                22 | 23 if being => {
+                    known.remove(&id);
+                    let mut f = msg(s::REMOVE, |w| {
+                        w.u16(1).u32(id);
+                    });
+                    // the id's next entity, within the tick
+                    if roll(2) == 0 {
+                        f.extend(spawn(&mut known));
+                    }
+                    f
+                }
+                24..=28 if being => msg(s::MOVES, |w| {
+                    w.u16(1).u32(id).bytes(&[i as u8; MOVE_BYTES - 4]);
+                }),
+                29 if being => msg(s::EQUIP, |w| {
+                    w.u32(id).u16(i).u16(0);
+                }),
+                30 if being => msg(s::SKIN, |w| {
+                    w.u32(id).u16(i);
+                }),
+                31 if being => msg(s::LOOKS, |w| {
+                    w.u32(id).u16(i);
+                }),
+                32 if being => msg(s::ESTATE, |w| {
+                    w.u16(1).u32(id).u8(1).u32(u32::from(i));
+                }),
+                33 if being => msg(s::ENTITY, |w| {
+                    w.bytes(format!(r#"{{"id":{id},"n":{i}}}"#).as_bytes());
+                }),
+                34 => msg(s::CHESTS, |w| {
+                    w.u16(1).i32(cx).u8(64).i32(cz).u8(i as u8);
+                }),
+                35 => msg(s::CRACKS, |w| {
+                    w.u16(i);
+                }),
+                36 => msg(s::INVENTORY, |w| {
+                    w.u16(i);
+                }),
+                _ => msg(s::WEATHER, |w| {
+                    w.u16(i);
+                }),
+            });
+        }
+        out.into_iter().map(Bytes::from).collect()
+    }
+
+    /// A seek, back or ahead, leaves the page as playing the frames would, and sends no column
+    /// that is not there in the end, nor an older version of one.
+    #[test]
+    fn a_seek_is_the_full_playback() {
+        for seed in 0..400 {
+            let frames = sessions(seed, 300);
+            for from in [0, 150] {
+                let mut played = World::default();
+                frames[..from].iter().for_each(|f| played.play(f));
+                let mut sought = played.clone();
+                let mut c = SeekCompactor::new(from == 0);
+                for f in &frames[from..] {
+                    played.play(f);
+                    c.add(f);
+                }
+                let sent = c.take().concat();
+                sought.play(&sent);
+                // (the page looks up the texts of the entities it has, and each SPAWN brings a
+                // new one: one left of an entity that is gone never shows)
+                for w in [&mut sought, &mut played] {
+                    w.texts.retain(|id, _| w.entities.contains_key(id));
+                }
+                assert_eq!(sought, played, "seed {seed} from {from}");
+                let chunks = messages(&sent).map(Result::unwrap);
+                let chunks: Vec<_> = chunks.filter(|m| m.ty == s::CHUNK).collect();
+                for m in &chunks {
+                    let k = (le_i32(m.body, 0), le_i32(m.body, 4));
+                    let live = played.columns.get(&k).map(|c| &c.0[..]);
+                    assert_eq!(live, Some(m.body), "seed {seed} from {from}: old {k:?}");
+                }
+                if from == 0 {
+                    assert_eq!(chunks.len(), played.columns.len());
+                }
+            }
+        }
     }
 
     #[test]

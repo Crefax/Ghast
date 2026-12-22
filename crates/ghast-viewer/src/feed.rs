@@ -16,6 +16,7 @@ use std::sync::Arc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
+use ghast_client::connect::Socks5Proxy;
 use ghast_client::{GameVersion, Health, Pose, RawInbound};
 use ghast_entity::{Entities, Entity, EntityClass, EntityType, Item, Metadata};
 use ghast_inventory::Stack;
@@ -27,11 +28,13 @@ use crate::entities::{
     object_info, pitch_rad, size_of_entity_in, stack_of_in, variant_of_in, yaw_rad,
 };
 use crate::protocol::{
-    Explosion, FX_EVENT, Looks, NO_COLOR, PROTOCOL, Particle, SELF, SectionIn, Sky, Writer, event,
-    pose, s, skin_flag, write_explosion, write_looks, write_particles,
+    Explosion, FX_EVENT, Looks, NO_COLOR, PROTOCOL, Particle, SELF, SectionIn, SignText, Sky, Tile,
+    Writer, event, pose, s, skin_flag, write_explosion, write_looks, write_particles,
 };
 use crate::skins::{SkinStore, Textures, slim_by_uuid};
-use crate::tiles::column_tiles;
+use crate::tiles::{
+    add_block_entity, column_tiles, draws_block_entity, is_head_or_banner, sign_lines,
+};
 use crate::window::Window;
 
 /// Wall clock in ms since the Unix epoch (the page's clock sync compares against it).
@@ -73,6 +76,11 @@ pub trait BotView {
     fn using_item(&self) -> bool;
     /// Dimension name as the client keeps it.
     fn dimension(&self) -> &str;
+    /// The world's time as the client counts it, for the page's daylight (1.8.9 sessions: read
+    /// from the packets instead).
+    fn world_time(&self) -> Option<ghast_client::WorldTime> {
+        None
+    }
     /// Whether a column is loaded.
     fn is_column_loaded(&self, cx: i32, cz: i32) -> bool;
     /// Raw block state (1.8 `id << 4 | meta`); `None` when not loaded.
@@ -82,6 +90,11 @@ pub trait BotView {
     fn column(&self, cx: i32, cz: i32) -> Option<&ghast_world::Column> {
         let _ = (cx, cz);
         None
+    }
+    /// The block entity at a block position as the server sent it (a banner's patterns, a player
+    /// head's skin, a sign's text), when the client keeps them.
+    fn block_entity_at(&self, x: i32, y: i32, z: i32) -> Option<&ghast_world::BlockEntity> {
+        self.column(x >> 4, z >> 4)?.block_entity(x, y, z)
     }
     /// Tracked entities (`None` without entity tracking).
     fn entities(&self) -> Option<&Entities>;
@@ -174,7 +187,7 @@ pub struct ColumnJob {
     pub light: Vec<Option<SectionLight>>,
     pub biomes: Option<Box<[u8; 256]>>,
     pub has_sky: bool,
-    pub signs: Vec<crate::protocol::SignText>,
+    pub signs: Vec<SignText>,
     pub tiles: Vec<crate::protocol::Tile>,
 }
 
@@ -285,6 +298,8 @@ type Crack = (i32, i32, i32, u8);
 pub struct Feed {
     cfg: FeedConfig,
     skins: Arc<SkinStore>,
+    /// What skins are downloaded through.
+    pub(crate) skin_proxy: Option<Socks5Proxy>,
     in_game: bool,
     /// A session is running (ticks arrive) even when the feed has not bound to it yet.
     live: bool,
@@ -368,6 +383,7 @@ impl Feed {
         Feed {
             cfg,
             skins,
+            skin_proxy: None,
             in_game: false,
             live: false,
             message: String::new(),
@@ -679,9 +695,14 @@ impl Feed {
 
     /// A raw packet of a modern session (the ids are the version's own): a whole column or a
     /// drawn block entity, else an entity event.
-    fn modern_packet(&mut self, m: &crate::ModernMap, id: i32, body: &Bytes) {
+    fn modern_packet(&mut self, m: &crate::ModernMap, id: i32, body: &Bytes, v: &dyn BotView) {
         if let Some((cx, cz)) = (m.column_of)(id, body) {
             self.column_dirty(cx, cz);
+        } else if let Some(at) = (m.tile_at)(id, body) {
+            let state = v.raw_block(at.x, at.y, at.z).unwrap_or(0);
+            if draws_block_entity((m.block)(state)) {
+                self.column_dirty(at.x >> 4, at.z >> 4);
+            }
         } else if let Some((id, ev)) = (m.fx)(id, body) {
             self.event(id, ev);
         }
@@ -735,7 +756,7 @@ impl Feed {
 
         for raw in v.raw() {
             if let Some(m) = self.map {
-                self.modern_packet(m, raw.id, &raw.body);
+                self.modern_packet(m, raw.id, &raw.body, v);
                 continue;
             }
             if !self.lasting(raw) {
@@ -772,7 +793,8 @@ impl Feed {
             self.self_looks(v, false);
             self.vitals(v, false);
         }
-        if self.ticks.is_multiple_of(20) {
+        if self.ticks.is_multiple_of(20) || self.time.is_none() {
+            self.world_clock(v);
             self.time_message();
         }
         if self.ticks.is_multiple_of(5) {
@@ -971,6 +993,8 @@ impl Feed {
         let mut states: Vec<Option<Box<[u16; 4096]>>> = vec![None; 16];
         let mut light = vec![None; 16];
         let mut biomes = None;
+        // heads, banners and signs (page y, z, x as in a section's index) and their own states
+        let mut drawn: Vec<(usize, u32)> = Vec::new();
         if let Some(col) = v.column(cx, cz) {
             // 1.8.9 states are the page's; 1.12.2 / 1.16.5 ones are mapped onto them
             let map = self.map;
@@ -979,7 +1003,12 @@ impl Feed {
                 let mut st = Box::new([0u16; 4096]);
                 match map {
                     None => sec.for_each(|i, s| st[i] = s),
-                    Some(m) => sec.for_each(|i, s| st[i] = (m.block)(u32::from(s))),
+                    Some(m) => sec.for_each(|i, s| {
+                        st[i] = (m.block)(u32::from(s));
+                        if draws_block_entity(st[i]) {
+                            drawn.push((y << 12 | i, u32::from(s)));
+                        }
+                    }),
                 }
                 *slot = Some(st);
             }
@@ -1030,9 +1059,13 @@ impl Feed {
                         (sy * 16 + (i >> 8)) as i32 + self.lo,
                         z0 + ((i >> 4) & 15) as i32,
                     );
-                    let raw = self.page_state(v.raw_block(x, y, z).unwrap_or(0));
+                    let own = v.raw_block(x, y, z).unwrap_or(0);
+                    let raw = self.page_state(own);
                     any |= raw != 0;
                     *s = raw;
+                    if draws_block_entity(raw) {
+                        drawn.push((sy << 12 | i, own));
+                    }
                 }
                 if any {
                     *slot = Some(st);
@@ -1047,18 +1080,38 @@ impl Feed {
                 .and_then(ghast_data::v1_8::Block::from_id)
                 .map(ghast_data::v1_8::Block::name)
         };
-        let (signs, tiles) = match v.column(cx, cz) {
-            Some(col) => column_tiles(col, block_name, |url| {
-                if let Some(p) = skins.ready(url) {
-                    return p;
-                }
-                if skins.load(url, false) {
-                    waits.push(url.to_string());
-                }
-                String::new()
-            }),
-            None => (Vec::new(), Vec::new()),
+        let mut skin = |url: &str| {
+            if let Some(p) = skins.ready(url) {
+                return p;
+            }
+            if skins.load_via(url, false, self.skin_proxy.as_ref()) {
+                waits.push(url.to_string());
+            }
+            String::new()
         };
+        let column = v.column(cx, cz);
+        let (mut signs, mut tiles) = (Vec::new(), Vec::new());
+        if let Some(tile) = self.map.and_then(|m| m.tile) {
+            // the state says what stands there, the block entity only adds to it
+            for (i, own) in drawn {
+                let (x, y, z) = (i & 15, i >> 8, (i >> 4) & 15);
+                let at = (cx * 16 + x as i32, y as i32 + self.lo, cz * 16 + z as i32);
+                let be = v.block_entity_at(at.0, at.1, at.2);
+                let (x, y, z) = (x as u8, y as u8, z as u8);
+                // before 1.20.2 (the versions with a `column`) the NBT root has a name
+                let named = column.is_some();
+                if let Some(mut kind) = tile(own) {
+                    if let Some(be) = be {
+                        add_block_entity(&mut kind, be, named, &mut skin);
+                    }
+                    tiles.push(Tile { x, y, z, kind });
+                } else if let Some(lines) = be.and_then(|be| sign_lines(be, named)) {
+                    signs.push(SignText { x, y, z, lines });
+                }
+            }
+        } else if let Some(col) = column {
+            (signs, tiles) = column_tiles(col, block_name, &mut skin);
+        }
         for u in waits {
             let list = self.skull_waits.entry(u).or_default();
             if !list.contains(&(cx, cz)) {
@@ -1096,6 +1149,11 @@ impl Feed {
         let st = self.page_state(state);
         self.blocks.push((x, yy, z, st));
         let k = (x >> 4, z >> 4);
+        if is_head_or_banner(st) && self.map.is_some_and(|m| m.tile.is_some()) {
+            // what it is goes with the column (before 1.13 a block entity packet follows)
+            self.column_dirty(k.0, k.1);
+            return;
+        }
         *self.versions.entry(k).or_insert(0) += 1;
         self.cache.remove(&k);
     }
@@ -1327,7 +1385,7 @@ impl Feed {
             if let Some(p) = self.skins.ready(url) {
                 return p;
             }
-            if self.skins.load(url, cape) {
+            if (self.skins).load_via(url, cape, self.skin_proxy.as_ref()) {
                 self.skin_waits.insert(url.clone());
             }
             String::new()
@@ -1918,6 +1976,16 @@ impl Feed {
         self.last_weather = Some(m);
     }
 
+    /// The time of a version whose packets the feed does not read itself.
+    fn world_clock(&mut self, v: &dyn BotView) {
+        if self.map.is_none() {
+            return;
+        }
+        let Some(t) = v.world_time() else { return };
+        let tod = page_time(t.time_of_day(), t.day_rate);
+        self.time = Some((now_ms(), t.age as f64, tod));
+    }
+
     fn time_message(&mut self) {
         let Some((at_ms, age, tod)) = self.time else {
             return;
@@ -2060,6 +2128,15 @@ fn write_chests(w: &mut Writer, list: &[(i32, i32, i32, u8)]) {
     w.end(at);
 }
 
+/// The time of day as the page (and 1.8's packet) has it: negative while the day stands still,
+/// noon in a dimension without a day.
+fn page_time(day: Option<i64>, rate: f32) -> f64 {
+    match day {
+        Some(day) if rate != 0.0 => day as f64,
+        day => -(day.unwrap_or(6000).max(1) as f64),
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2073,6 +2150,8 @@ mod tests {
         updates_lost: bool,
         joined: bool,
         entities: Option<Entities>,
+        /// The state below y 64.
+        ground: u32,
     }
 
     impl Fake {
@@ -2084,6 +2163,7 @@ mod tests {
                 updates_lost: false,
                 joined: false,
                 entities: None,
+                ground: 1 << 4,
             }
         }
     }
@@ -2132,7 +2212,7 @@ mod tests {
             true
         }
         fn raw_block(&self, _x: i32, y: i32, _z: i32) -> Option<u32> {
-            Some(if y < 64 { 1 << 4 } else { 0 })
+            Some(if y < 64 { self.ground } else { 0 })
         }
         fn entities(&self) -> Option<&Entities> {
             self.entities.as_ref()
@@ -2161,6 +2241,15 @@ mod tests {
             .filter(|m| m.ty == ty)
             .map(|m| m.body.to_vec())
             .collect()
+    }
+
+    #[test]
+    fn a_day_that_stands_still_is_negative() {
+        assert_eq!(page_time(Some(1000), 1.0), 1000.0);
+        assert_eq!(page_time(Some(1000), 0.0), -1000.0);
+        // 0 has no sign; the nether has no day
+        assert_eq!(page_time(Some(0), 0.0), -1.0);
+        assert_eq!(page_time(None, 0.0), -6000.0);
     }
 
     fn feed() -> Feed {
@@ -2212,9 +2301,9 @@ mod tests {
             assert!(map.raw_packets.contains(&id), "{game:?}: asked for");
             // x 1, z -1, then whatever the version sends
             let body = Bytes::from_static(&[0, 0, 0, 1, 0xff, 0xff, 0xff, 0xff, 1, 2, 3]);
-            feed.modern_packet(map, id, &body);
+            feed.modern_packet(map, id, &body, &bot);
             // cut off: ignored
-            feed.modern_packet(map, id, &body.slice(..7));
+            feed.modern_packet(map, id, &body.slice(..7), &bot);
             assert_eq!(
                 feed.tick(&bot).notices,
                 [Notice::ColumnChanged(1, -1)],
@@ -2254,12 +2343,45 @@ mod tests {
             feed.tick(&bot);
             let map = crate::modern_map(game).unwrap();
             assert!(map.raw_packets.contains(&id), "{game:?}: asked for");
-            feed.modern_packet(map, id, &body);
+            feed.modern_packet(map, id, &body, &bot);
             assert_eq!(
                 feed.tick(&bot).notices,
                 [Notice::ColumnChanged(-1, 1)],
                 "{game:?}"
             );
+        }
+    }
+
+    /// 26.x: a banner's, head's or sign's block entity sends its column again; those
+    /// the page does not draw (a spawner's, a campfire's) do not.
+    #[test]
+    fn a_banner_block_entity_changes_its_column() {
+        for game in mapped() {
+            let map = crate::modern_map(game).unwrap();
+            // (block entity packets of 1.12.2 and 1.16.5: the test above)
+            let at = BlockPos::new(-3, 60, 20); // column (-1, 1)
+            let packed = at.pack(ghast_protocol::types::PositionLayout::Xzy).unwrap();
+            let body = Bytes::copy_from_slice(&packed.to_be_bytes());
+            let Some(&id) =
+                (map.raw_packets.iter()).find(|&&id| (map.tile_at)(id, &body).is_some())
+            else {
+                assert!(map.legacy_types || map.height == (0, 256), "{game:?}");
+                continue;
+            };
+            assert_eq!((map.tile_at)(id, &body), Some(at), "{game:?}");
+            let state = |drawn: u16| (1..).find(|&s| (map.block)(s) >> 4 == drawn).unwrap();
+            for (ground, sent) in [(176, true), (144, true), (63, true), (68, true), (1, false)] {
+                let (mut feed, mut bot) = (feed(), Fake::new(game));
+                bot.ground = state(ground);
+                feed.tick(&bot);
+                feed.modern_packet(map, id, &body, &bot);
+                let want = sent.then_some(Notice::ColumnChanged(-1, 1));
+                assert_eq!(
+                    feed.tick(&bot).notices,
+                    Vec::from_iter(want),
+                    "{game:?} {ground}"
+                );
+            }
         }
     }
 

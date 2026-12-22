@@ -41,6 +41,8 @@
 pub mod assets;
 pub mod blocks18;
 pub mod dashcam;
+#[cfg(feature = "download")]
+mod download;
 pub mod entities;
 pub mod feed;
 pub mod hub;
@@ -101,6 +103,15 @@ macro_rules! hooks_26 {
             ent::item_stack(e).map(|s| (s.id, 0, i32::from(s.count)))
         }
 
+        /// The block whose block entity a packet changes.
+        fn tile_at(id: i32, body: &bytes::Bytes) -> Option<ghast_protocol::BlockPos> {
+            if id != cb::TILE_ENTITY_DATA {
+                return None;
+            }
+            let mut r = ghast_protocol::Reader::new(body);
+            ghast_protocol::BlockPos::read(&mut r, ghast_protocol::types::PositionLayout::Xzy).ok()
+        }
+
         /// Hurts come as `hurt_animation`, not as entity status 2.
         const HURT_BY_STATUS: bool = false;
 
@@ -154,6 +165,12 @@ pub(crate) struct ModernMap {
     pub(crate) raw_packets: &'static [i32],
     /// The column a packet (id, body) sends whole, or whose drawn block entities it changes.
     pub(crate) column_of: fn(i32, &bytes::Bytes) -> Option<(i32, i32)>,
+    /// The block whose block entity a packet (id, body) changes, for versions whose
+    /// [`column_of`](Self::column_of) leaves those out: only a head, banner or sign is drawn.
+    pub(crate) tile_at: fn(i32, &bytes::Bytes) -> Option<ghast_protocol::BlockPos>,
+    /// The head or banner of a block state, for versions that keep its type, colour and
+    /// rotation there (`None`: in the block entity, as 1.8).
+    pub(crate) tile: Option<fn(u32) -> Option<protocol::TileKind>>,
     /// The page event (`protocol::event`) of one of those packets (id, body): `(entity id, kind)`.
     pub(crate) fx: fn(i32, &bytes::Bytes) -> Option<(i32, u8)>,
     /// The game version name (`"26.1"`).
@@ -206,6 +223,8 @@ pub use feed::{BotView, now_ms};
 pub use record::{FeedRecorder, ReplayMeta, list_recordings, prune_recordings};
 pub use watch::Watched;
 
+use ghast_client::connect::Socks5Proxy;
+
 use crate::feed::FeedConfig;
 use crate::hub::Hub;
 use crate::skins::SkinStore;
@@ -235,7 +254,8 @@ pub struct ViewerConfig {
     /// Cache folder for the client jar, extracted textures and built assets
     /// (default `.cache/ghast-viewer`).
     pub cache_dir: PathBuf,
-    /// A local vanilla 1.8.9 client jar; `None`: downloaded from Mojang into the cache.
+    /// A local vanilla 1.8.9 client jar; `None`: downloaded from Mojang into the cache
+    /// (directly, or see [`Viewer::with_download_proxy`]).
     pub client_jar: Option<PathBuf>,
     /// When to track entities, the tab list and skins for the page (default
     /// [`EntityTracking::Always`]).
@@ -372,6 +392,7 @@ struct Inner {
     cfg: ViewerConfig,
     hub: Arc<Hub>,
     server: server::Control,
+    download_proxy: Option<Socks5Proxy>,
 }
 
 /// The bot screen of one bot. Cheap to clone (a handle).
@@ -393,27 +414,58 @@ impl Viewer {
     /// A viewer (no server yet: see [`Viewer::start`]).
     #[must_use]
     pub fn new(cfg: ViewerConfig) -> Self {
-        Self::with_options(cfg, false)
+        Self::with_options(cfg, false, None)
+    }
+
+    /// [`Viewer::new`] for a bot behind a SOCKS5 proxy: what the viewer itself fetches (player
+    /// skins and capes while someone watches or records, the client jar when it is neither
+    /// configured nor cached) goes through `proxy`, host names included. A proxy that does not
+    /// work means no skins and no jar, never a direct connection. Its credentials are not
+    /// logged and not part of any error.
+    ///
+    /// Without it these downloads go out directly from this machine, also when the bot itself
+    /// plays through a proxy. The bots of one process share the downloaded files: what several
+    /// of them need is fetched once, through the proxy of the first that asks.
+    ///
+    /// ```
+    /// use ghast_client::connect::{Connector, Socks5Proxy};
+    /// use ghast_viewer::{Viewer, ViewerConfig};
+    ///
+    /// let proxy: Socks5Proxy = "socks5h://user:secret@proxy.example:1080".parse()?;
+    /// let connector = Connector::new().with_proxy(proxy.clone()); // the bot's connection
+    /// let viewer = Viewer::with_download_proxy(ViewerConfig::new("Steve"), proxy);
+    /// # let _ = (connector, viewer);
+    /// # Ok::<(), Box<dyn std::error::Error>>(())
+    /// ```
+    #[must_use]
+    pub fn with_download_proxy(cfg: ViewerConfig, proxy: Socks5Proxy) -> Self {
+        Self::with_options(cfg, false, Some(proxy))
     }
 
     /// Tests: encode columns on the tick thread.
     #[doc(hidden)]
     #[must_use]
     pub fn new_inline(cfg: ViewerConfig) -> Self {
-        Self::with_options(cfg, true)
+        Self::with_options(cfg, true, None)
     }
 
-    fn with_options(cfg: ViewerConfig, inline: bool) -> Self {
+    fn with_options(cfg: ViewerConfig, inline: bool, proxy: Option<Socks5Proxy>) -> Self {
         let mut feed = cfg.feed();
         feed.unbudgeted = inline;
         let hub = Hub::new(feed, Arc::clone(SkinStore::global()), inline);
+        hub.lock().feed.skin_proxy.clone_from(&proxy);
         Viewer {
             inner: Arc::new(Inner {
                 cfg,
                 hub,
                 server: server::Control::default(),
+                download_proxy: proxy,
             }),
         }
+    }
+
+    pub(crate) fn download_proxy(&self) -> Option<&Socks5Proxy> {
+        self.inner.download_proxy.as_ref()
     }
 
     /// The configuration.

@@ -277,7 +277,8 @@ async function main(): Promise<void> {
 
   function onMessage(type: number, r: Reader, frameAt: number): void {
     switch (type) {
-      case S.HELLO: { const h = readJson(r); account = h.account; viewDistance = h.viewDistance ?? 8; game = gameLine(h); worldMinY = h.worldMinY ?? 0; hud.setItemText(null); entityText.clear(); break; }
+      // the first message of a connection: its stream does not know what an earlier one left here
+      case S.HELLO: { const h = readJson(r); account = h.account; viewDistance = h.viewDistance ?? 8; game = gameLine(h); worldMinY = h.worldMinY ?? 0; hud.setItemText(null); clearWorld(); break; }
       case S.ITEMS: hud.setItemText(readJson<Items>(r)); break;
       case S.ENTITY: { const t = readJson<EntityText>(r); entityText.set(t.id, t); break; }
       case S.STATE: {

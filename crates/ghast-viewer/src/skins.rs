@@ -13,6 +13,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use base64::Engine as _;
+use ghast_client::connect::Socks5Proxy;
 use sha2::Digest as _;
 
 /// Textures of a profile.
@@ -129,7 +130,8 @@ struct Inner {
     files: HashMap<String, Arc<[u8]>>,
     pending: HashSet<String>,
     failed: HashMap<String, Instant>,
-    queue: VecDeque<(String, bool)>,
+    /// url, whether it is a cape, what to download it through.
+    queue: VecDeque<(String, bool, Option<Socks5Proxy>)>,
     worker: bool,
 }
 
@@ -216,6 +218,16 @@ impl SkinStore {
     /// Starts downloading `url` unless it is here, queued, invalid or failed recently.
     /// Returns whether a result may still come (poll [`SkinStore::ready`]).
     pub fn load(self: &Arc<Self>, url: &str, cape: bool) -> bool {
+        self.load_via(url, cape, None)
+    }
+
+    /// [`SkinStore::load`] through `proxy`: the download it starts, not one already on its way.
+    pub(crate) fn load_via(
+        self: &Arc<Self>,
+        url: &str,
+        cape: bool,
+        proxy: Option<&Socks5Proxy>,
+    ) -> bool {
         if !texture_url_ok(url, &self.hosts) {
             return false;
         }
@@ -230,7 +242,7 @@ impl SkinStore {
             return false;
         }
         g.pending.insert(url.to_string());
-        g.queue.push_back((url.to_string(), cape));
+        g.queue.push_back((url.to_string(), cape, proxy.cloned()));
         if !g.worker {
             g.worker = true;
             let me = Arc::clone(self);
@@ -283,8 +295,8 @@ impl SkinStore {
                     }
                 }
             };
-            let (url, cape) = next;
-            let got = self.download(&url, cape);
+            let (url, cape, proxy) = next;
+            let got = self.download(&url, cape, proxy.as_ref());
             match got {
                 Ok(png) => {
                     self.put(&url, png);
@@ -306,13 +318,17 @@ impl SkinStore {
     }
 
     #[cfg(feature = "download")]
-    fn download(&self, url: &str, cape: bool) -> Result<Vec<u8>, String> {
+    fn download(
+        &self,
+        url: &str,
+        cape: bool,
+        proxy: Option<&Socks5Proxy>,
+    ) -> Result<Vec<u8>, String> {
         use std::io::Read as _;
-        let agent: ureq::Agent = ureq::Agent::config_builder()
+        let config = ureq::Agent::config_builder()
             .timeout_global(Some(self.timeout))
-            .max_redirects(0)
-            .build()
-            .into();
+            .max_redirects(0);
+        let agent = crate::download::agent(config, proxy)?;
         let res = agent.get(url).call().map_err(|e| e.to_string())?;
         let mut body = Vec::new();
         res.into_body()
@@ -330,7 +346,12 @@ impl SkinStore {
     }
 
     #[cfg(not(feature = "download"))]
-    fn download(&self, _url: &str, _cape: bool) -> Result<Vec<u8>, String> {
+    fn download(
+        &self,
+        _url: &str,
+        _cape: bool,
+        _proxy: Option<&Socks5Proxy>,
+    ) -> Result<Vec<u8>, String> {
         Err("built without the download feature".into())
     }
 }

@@ -65,7 +65,8 @@ Types used below:
 
 A page connects and gets `HELLO`, `STATE` and a snapshot: the inventory, vitals, time, weather,
 every known entity with its `SKIN`/`LOOKS`, and the pose. The columns follow nearest first.
-After that it gets tick frames.
+After that it gets tick frames. `HELLO` is the first message of every connection: a page that
+connects again drops the world it holds there, as at a `RESET`.
 
 ## Page → server
 
@@ -90,7 +91,9 @@ The tick frame has two parts:
 - The volatile part (`POSE`, `MOVES`) is dropped while more than 256 KiB wait in the socket.
   Once the page catches up, it gets every entity's position again.
 
-A page with more than 8 MiB waiting is disconnected.
+A page with more than 8 MiB waiting is disconnected. So is one nothing was heard of for 150 s:
+the page pings every second (a browser slows that to about once a minute in a background tab),
+and after 50 s of silence the server sends WebSocket pings, which any client answers by itself.
 
 ## Column body
 
@@ -121,5 +124,7 @@ A recording (`<name>.rec`) is a gzip stream of records `u32 ms, u32 length, fram
 from the bot's first in-game frame; frames before it are stamped 0. The frames are exactly what a
 page would have received, so playback rewrites only the clock fields of `POSE` and `TIME` onto
 the playback clock, and blanks the recorded `HELLO`. Seeking compacts the frames up to the
-target (the last state per block and entity, no one-off effects) and sends them at once. Seeking
-backwards sends `RESET` first.
+target (the last state per column, block and entity, nothing of the worlds before the last
+`RESET`, no one-off effects) and sends them at once. Seeking
+backwards sends `RESET` first. While more than 256 KiB wait in the page's socket the recording
+stands still, and a seek is made once they are gone (only the last one asked for).
