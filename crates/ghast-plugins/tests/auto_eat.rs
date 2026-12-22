@@ -573,3 +573,61 @@ async fn low_health_closes_the_window_in_the_middle_of_a_deposit() {
         "each shift-click moved one stack, the rest stayed"
     );
 }
+
+/// A session that ends in the middle of a meal: `is_eating` does not stay true.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_session_ending_in_a_meal_ends_the_meal() {
+    let eat: Arc<std::sync::Mutex<Option<Arc<AutoEat>>>> = Arc::default();
+    let out = eat.clone();
+    let mut ext = Ext::new(move |bot| {
+        let out = out.clone();
+        async move {
+            let mut events = bot.subscribe::<AutoEatEvent>();
+            let eat = bot.get::<AutoEat>().unwrap();
+            *out.lock().unwrap() = Some(eat.clone());
+            bot.wait_ticks(5).await;
+            bot.chat("/hunger 10");
+            let e = next(&bot, &mut events, 100).await?;
+            assert!(matches!(e, AutoEatEvent::Started { .. }), "{e:?}");
+            bot.wait_ticks(5).await;
+            assert!(eat.is_eating());
+            Ok(())
+        }
+    })
+    .plugin(AutoEat::new());
+    support::run(Setup::flat().item(36, BREAD, 3), &mut ext, 30).await;
+    ok(&ext);
+    assert!(!eat.lock().unwrap().as_ref().unwrap().is_eating());
+}
+
+/// A full hotbar and food only in the main inventory: the held tool makes room for the food,
+/// and is back in the hand after the meal.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_full_hotbar_gets_its_held_tool_back() {
+    let mut setup = Setup::flat().item(36, STONE_SWORD, 1).item(20, BREAD, 3);
+    for slot in 37..45 {
+        setup = setup.item(slot, ROTTEN_FLESH, 1);
+    }
+    let mut ext = Ext::new(|bot| async move {
+        let mut events = bot.subscribe::<AutoEatEvent>();
+        bot.wait_ticks(5).await;
+        bot.chat("/hunger 15");
+        assert_eq!(ate(&bot, &mut events).await?, ("bread", 20));
+        // the main task gets the hands once the plugin is done
+        let hands = bot.acquire(ghast_ext::Control::HANDS).await?;
+        let held = hands
+            .with(|ctx| {
+                ctx.inventory()
+                    .held()
+                    .map(ghast_client::inventory::Stack::id)
+            })
+            .await?;
+        assert_eq!(held, Some(i32::from(STONE_SWORD)));
+        assert!(bot.open_window().is_none());
+        assert_eq!(bot.count("bread").await?, 2);
+        Ok(())
+    })
+    .plugin(AutoEat::new());
+    support::run(setup, &mut ext, 30).await;
+    ok(&ext);
+}

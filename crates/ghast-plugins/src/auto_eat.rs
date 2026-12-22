@@ -102,7 +102,8 @@ pub enum Decision {
 ///
 /// When the food level gets low it takes all four controls (eating slows the player, so it
 /// never eats on the move: a walk of the main task pauses and goes on afterwards), holds the
-/// best food, eats it, selects the hotbar slot that was selected before and gives the
+/// best food, eats it, selects the hotbar slot that was selected before (with the item that
+/// was in it, when a food from the main inventory had to take its place) and gives the
 /// controls back. It takes them only when it is going to eat, never while idle.
 ///
 /// - **When**: at a food level of [`AutoEat::start_at`] or lower; by default as soon as the
@@ -473,6 +474,7 @@ impl AutoEat {
             bot: &bot,
             slot: Some(bot.held_slot()),
         };
+        let tool = lease.with(|ctx| ctx.inventory().held().cloned()).await?;
         // the aim it found (a look away from a chest is turned back afterwards)
         let aim = {
             let s = bot.sent();
@@ -523,13 +525,13 @@ impl AutoEat {
             };
             force = false;
             let item = ghast_ext::item_name(bot.version(), plan.food.key.id);
-            self.eating.store(true, Ordering::Relaxed);
+            let eating = Eating::start(&self.eating);
             bot.emit(AutoEatEvent::Started {
                 item,
                 points: plan.food.points,
             });
             let r = eat(&bot, &plan).await;
-            self.eating.store(false, Ordering::Relaxed);
+            drop(eating);
             if let Ok(Outcome::Ate) = r {
                 bot.emit(AutoEatEvent::Ate {
                     item,
@@ -554,9 +556,32 @@ impl AutoEat {
             bot.select_slot(slot);
             bot.next_tick().await;
         }
+        if alive
+            && let (Some(slot), Some(tool)) = (slot, tool)
+            && let Err(e) = give_back(&bot, slot, tool).await
+        {
+            log::debug!("auto-eat: the held item stays in the main inventory: {e}");
+        }
         drop(restore);
         drop(lease);
         outcome
+    }
+}
+
+/// [`AutoEat::is_eating`] during a meal; false again also when the meal's future is dropped
+/// (the session ended).
+struct Eating<'a>(&'a AtomicBool);
+
+impl<'a> Eating<'a> {
+    fn start(flag: &'a AtomicBool) -> Self {
+        flag.store(true, Ordering::Relaxed);
+        Eating(flag)
+    }
+}
+
+impl Drop for Eating<'_> {
+    fn drop(&mut self) {
+        self.0.store(false, Ordering::Relaxed);
     }
 }
 
@@ -690,6 +715,27 @@ impl AutoEat {
 async fn close_for_eating(bot: &Bot) -> Result<(), Error> {
     bot.stow_cursor().await?;
     bot.close_window().await
+}
+
+/// With a full hotbar, a food from the main inventory changes places with the held stack
+/// ([`Bot::equip`]): puts `tool` back into hotbar slot `slot`, unless it is still there.
+async fn give_back(bot: &Bot, slot: u8, tool: Stack) -> Result<(), Error> {
+    let from = bot
+        .with(move |ctx| {
+            let inv = ctx.inventory();
+            let is_tool = |s: Option<&Stack>| {
+                s.is_some_and(|s| s.same_item(&tool) && s.count() == tool.count())
+            };
+            if is_tool(inv.hotbar(usize::from(slot))) {
+                return None;
+            }
+            (9..36).find(|&k| is_tool(inv.player(k)))
+        })
+        .await?;
+    match from {
+        Some(k) => bot.swap_to_hotbar(k, slot).await,
+        None => Ok(()),
+    }
 }
 
 /// Holds and eats the planned food.
