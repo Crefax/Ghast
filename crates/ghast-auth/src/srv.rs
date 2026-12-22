@@ -355,15 +355,8 @@ mod doh {
                 .timeout(DEFAULT_DOH_TIMEOUT)
                 .redirect(reqwest::redirect::Policy::none());
             if let Some(proxy) = proxy {
-                let mut url = reqwest::Url::parse(&format!("socks5h://{}", proxy.addr()))
-                    .map_err(|e| invalid(format!("proxy address: {e}")))?;
-                if let Some(auth) = proxy.auth() {
-                    url.set_username(auth.username())
-                        .and_then(|()| url.set_password(Some(auth.password().expose())))
-                        .map_err(|()| invalid("proxy credentials".to_owned()))?;
-                }
-                let proxy = reqwest::Proxy::all(url).map_err(|e| invalid(format!("proxy: {e}")))?;
-                b = b.proxy(proxy);
+                let proxy = proxy.to_reqwest();
+                b = b.proxy(proxy.map_err(|e| invalid(format!("proxy: {e}")))?);
             }
             let client = b.build().map_err(io::Error::other)?;
             Ok(Self { client, endpoint })

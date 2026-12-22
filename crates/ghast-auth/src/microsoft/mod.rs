@@ -26,9 +26,11 @@
 //!
 //! # Proxies
 //!
-//! All requests use the [`reqwest::Client`] passed to [`MicrosoftAuth::with_http_client`]. To send
-//! them through the bot's SOCKS5 proxy, build that client with `reqwest::Proxy::all("socks5h://…")`
-//! (this needs reqwest's `socks` feature in the application).
+//! The proxy of the game connection ([`crate::connect::Connector`]) does not cover these requests:
+//! with [`MicrosoftAuth::new`] the sign-in, the session-server `join` and the profile keys go out
+//! directly, so they show this machine's own address while the game shows the proxy's. For a bot
+//! behind a proxy use [`MicrosoftAuth::with_proxy`] with the same [`Socks5Proxy`]. Anything else
+//! (custom TLS, another kind of proxy) goes through [`MicrosoftAuth::with_http_client`].
 //!
 //! # Example
 //!
@@ -65,6 +67,7 @@ use thiserror::Error;
 use uuid::Uuid;
 
 use crate::SecretString;
+use crate::socks5::Socks5Proxy;
 
 pub use cache::{CacheError, CachedAccount, TokenCache};
 
@@ -606,21 +609,37 @@ struct MojangError {
 }
 
 impl MicrosoftAuth {
-    /// A client with its own HTTPS client (rustls, 10 s connect / 30 s request timeouts).
+    /// A client with its own HTTPS client (rustls, 10 s connect / 30 s request timeouts). Its
+    /// requests do not use the bot's proxy: see [`MicrosoftAuth::with_proxy`].
     pub fn new(config: MicrosoftConfig) -> Result<Self, MicrosoftError> {
-        let http = reqwest::Client::builder()
-            .user_agent(concat!("ghast-auth/", env!("CARGO_PKG_VERSION")))
-            .connect_timeout(Duration::from_secs(10))
-            .timeout(Duration::from_secs(30))
-            .build()?;
-        Ok(Self {
-            http,
-            config,
-            certificates: None,
-        })
+        Ok(Self::with_http_client(config, http_builder().build()?))
     }
 
-    /// A client using the given HTTP client (for proxies or custom TLS settings).
+    /// Like [`MicrosoftAuth::new`], with every request through `proxy` (with its credentials; the
+    /// proxy resolves the host names). Nothing goes out directly when the proxy fails, and the
+    /// environment's proxy variables are ignored.
+    ///
+    /// ```
+    /// use ghast_auth::connect::Connector;
+    /// use ghast_auth::microsoft::{MicrosoftAuth, MicrosoftConfig};
+    /// use ghast_auth::socks5::Socks5Proxy;
+    ///
+    /// # fn main() -> Result<(), Box<dyn std::error::Error>> {
+    /// let proxy: Socks5Proxy = "socks5h://user:pass@proxy.example:1080".parse()?;
+    /// let auth = MicrosoftAuth::with_proxy(MicrosoftConfig::live("your-client-id"), &proxy)?;
+    /// let connector = Connector::new().with_proxy(proxy);
+    /// # let _ = (auth, connector);
+    /// # Ok(()) }
+    /// ```
+    pub fn with_proxy(
+        config: MicrosoftConfig,
+        proxy: &Socks5Proxy,
+    ) -> Result<Self, MicrosoftError> {
+        let http = http_builder().no_proxy().proxy(proxy.to_reqwest()?);
+        Ok(Self::with_http_client(config, http.build()?))
+    }
+
+    /// A client using the given HTTP client (for custom TLS settings or other kinds of proxies).
     pub fn with_http_client(config: MicrosoftConfig, http: reqwest::Client) -> Self {
         Self {
             http,
@@ -658,11 +677,16 @@ impl MicrosoftAuth {
 
     /// Full login: reuse a cached Minecraft token if it is valid for at least five more minutes,
     /// else refresh the Microsoft token, else run the device-code flow (calling `on_code` with
-    /// the code to show the user). The result is written back to `cache`.
+    /// the code to show the user). The result is written back to `cache`, the refresh token as
+    /// soon as Microsoft has issued it.
     ///
-    /// A missing or unreadable (corrupt) cache file counts as empty. A rejected refresh token
-    /// falls back to the device-code flow; other errors (network, rate limits, ...) are returned
-    /// so that a temporary outage does not prompt the user for a new sign-in.
+    /// A missing or unreadable (corrupt) cache file counts as empty. A cache that cannot be
+    /// written is logged as a warning, the session is returned all the same. A rejected refresh
+    /// token falls back to the device-code flow; other errors (network, rate limits, ...) are
+    /// returned so that a temporary outage does not prompt the user for a new sign-in: the next
+    /// call goes on from the stored refresh token. Only the token of an account that Xbox Live or
+    /// Minecraft refuse and that never logged in before is dropped, so the user can sign in with
+    /// another account.
     pub async fn authenticate(
         &self,
         cache: Option<&TokenCache>,
@@ -678,7 +702,7 @@ impl MicrosoftAuth {
         }
         .filter(|account| account.client_id == self.config.client_id);
 
-        if let Some(account) = &cached {
+        if let Some(account) = cached {
             if let Some(session) = &account.minecraft
                 && session.is_valid_for(MIN_REMAINING)
             {
@@ -686,7 +710,7 @@ impl MicrosoftAuth {
             }
             if let Some(refresh) = &account.microsoft_refresh_token {
                 match self.refresh(refresh).await {
-                    Ok(token) => return self.finish(cache, token).await,
+                    Ok(token) => return self.finish(cache, token, Some(account)).await,
                     Err(MicrosoftError::RefreshTokenRejected) => {}
                     Err(e) => return Err(e),
                 }
@@ -696,25 +720,49 @@ impl MicrosoftAuth {
         let code = self.request_device_code().await?;
         on_code(&code);
         let token = self.poll_device_code(&code).await?;
-        self.finish(cache, token).await
+        self.finish(cache, token, None).await
     }
 
+    /// The chain after the Microsoft token. `previous` is the cached account whose refresh token
+    /// was used, `None` after a new sign-in.
     async fn finish(
         &self,
         cache: Option<&TokenCache>,
         token: MicrosoftToken,
+        previous: Option<CachedAccount>,
     ) -> Result<MinecraftSession, MicrosoftError> {
-        let session = self.login_with_microsoft_token(&token.access_token).await?;
-        if let Some(cache) = cache {
-            let account = CachedAccount {
-                version: CachedAccount::VERSION,
-                client_id: self.config.client_id.clone(),
-                microsoft_refresh_token: token.refresh_token,
-                minecraft: Some(session.clone()),
-            };
-            cache.save(&account).await?;
+        let (old_refresh, old_session) =
+            previous.map_or((None, None), |a| (a.microsoft_refresh_token, a.minecraft));
+        let rotated = token.refresh_token.is_some();
+        let mut account = CachedAccount {
+            version: CachedAccount::VERSION,
+            client_id: self.config.client_id.clone(),
+            // RFC 6749 section 6: without a new refresh token the old one stays valid.
+            microsoft_refresh_token: token.refresh_token.or(old_refresh),
+            minecraft: old_session,
+        };
+        // Now, not after the chain: when a later service is down the sign-in must not be lost.
+        if rotated {
+            store(cache, &account).await;
         }
-        Ok(session)
+        match self.login_with_microsoft_token(&token.access_token).await {
+            Ok(session) => {
+                account.minecraft = Some(session.clone());
+                store(cache, &account).await;
+                Ok(session)
+            }
+            Err(e) => {
+                let refused = matches!(
+                    e,
+                    MicrosoftError::Xbox(_) | MicrosoftError::NoMinecraftLicense
+                );
+                if refused && account.minecraft.is_none() {
+                    account.microsoft_refresh_token = None;
+                    store(cache, &account).await;
+                }
+                Err(e)
+            }
+        }
     }
 
     /// Xbox Live, XSTS, Minecraft login and profile, starting from a Microsoft access token.
@@ -767,22 +815,37 @@ impl MicrosoftAuth {
 
     /// Step 1b: polls until the user has signed in, the code expires or the user declines.
     ///
-    /// Waits [`DeviceCode::interval`] before each poll and grows it on `slow_down`.
+    /// Waits [`DeviceCode::interval`] before each poll and grows it on `slow_down`. A poll that
+    /// fails for a passing reason (time-out, connection error, HTTP 429 or 5xx) is logged and
+    /// tried again after a longer wait (at least the `Retry-After` of a 429) until the code
+    /// expires.
     pub async fn poll_device_code(
         &self,
         code: &DeviceCode,
     ) -> Result<MicrosoftToken, MicrosoftError> {
         let mut interval = code.interval;
+        let mut wait = interval;
         loop {
-            if Instant::now() >= code.deadline {
+            let left = code.deadline.saturating_duration_since(Instant::now());
+            if left.is_zero() {
                 return Err(MicrosoftError::DeviceCodeExpired);
             }
-            tokio::time::sleep(interval).await;
-            match self.poll_device_code_once(code).await? {
-                DevicePoll::Pending => {}
-                DevicePoll::SlowDown => interval += SLOW_DOWN_STEP,
-                DevicePoll::Complete(token) => return Ok(token),
-            }
+            tokio::time::sleep(wait.min(left)).await;
+            wait = match self.poll_device_code_once(code).await {
+                Ok(DevicePoll::Pending) => interval,
+                Ok(DevicePoll::SlowDown) => {
+                    interval += SLOW_DOWN_STEP;
+                    interval
+                }
+                Ok(DevicePoll::Complete(token)) => return Ok(token),
+                Err(e) => {
+                    let Some(least) = passing_failure(&e) else {
+                        return Err(e);
+                    };
+                    log::warn!("waiting for the sign-in, trying again: {e}");
+                    (interval + SLOW_DOWN_STEP).max(least)
+                }
+            };
         }
     }
 
@@ -851,7 +914,10 @@ impl MicrosoftAuth {
         }
         let body = read_body(resp, stage).await?;
         if !status.is_success() {
-            if let Ok(err) = serde_json::from_slice::<OAuthErrorResponse>(&body) {
+            // A 5xx is an outage, whatever its body says.
+            if !status.is_server_error()
+                && let Ok(err) = serde_json::from_slice::<OAuthErrorResponse>(&body)
+            {
                 return Err(MicrosoftError::OAuth {
                     error: err.error,
                     description: err.error_description,
@@ -1102,6 +1168,13 @@ impl MicrosoftAuth {
     }
 }
 
+fn http_builder() -> reqwest::ClientBuilder {
+    reqwest::Client::builder()
+        .user_agent(concat!("ghast-auth/", env!("CARGO_PKG_VERSION")))
+        .connect_timeout(Duration::from_secs(10))
+        .timeout(Duration::from_secs(30))
+}
+
 /// `now + expires_in`, truncated to whole seconds (the precision the cache stores).
 fn expires_at(expires_in_secs: u64) -> SystemTime {
     let now_secs = SystemTime::now()
@@ -1167,6 +1240,25 @@ fn parse_instant(s: &str) -> Option<SystemTime> {
     } else {
         base.checked_sub(Duration::from_secs(secs.unsigned_abs()))?
             .checked_add(Duration::from_nanos(nanos as u64))
+    }
+}
+
+/// Whether the same request can succeed later, and the least time to wait before it.
+fn passing_failure(e: &MicrosoftError) -> Option<Duration> {
+    match e {
+        MicrosoftError::Http(e) if !e.is_builder() && !e.is_redirect() => Some(Duration::ZERO),
+        MicrosoftError::RateLimited { retry_after, .. } => Some(retry_after.unwrap_or_default()),
+        MicrosoftError::Status { status, .. } if *status >= 500 => Some(Duration::ZERO),
+        _ => None,
+    }
+}
+
+/// Writes the cache; a failure costs the next run a sign-in, not this one its session.
+async fn store(cache: Option<&TokenCache>, account: &CachedAccount) {
+    if let Some(cache) = cache
+        && let Err(e) = cache.save(account).await
+    {
+        log::warn!("the account's tokens are not saved: {e}");
     }
 }
 

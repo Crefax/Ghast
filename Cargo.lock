@@ -882,6 +882,7 @@ version = "0.8.4"
 dependencies = [
  "hkdf",
  "hmac",
+ "log",
  "md-5",
  "rand_core 0.6.4",
  "reqwest",

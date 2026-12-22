@@ -102,6 +102,21 @@ let client = Client::new("mc.example.net:25565".parse()?, GameVersion::V1_8_9, A
 # Ok(()) }
 ```
 
+The connector covers the game connection only. With a Microsoft account (cargo feature
+`microsoft`) the client also talks to the account services: sign-in, the session-server `join` of
+every online-mode login, the chat keys. `MicrosoftAuth::new` sends those requests directly, from
+your own address, whatever the connector's policy says; give the same proxy to
+`MicrosoftAuth::with_proxy`:
+
+```rust,ignore
+use ghast::auth::microsoft::{MicrosoftAuth, MicrosoftConfig};
+use ghast::connect::{Connector, Socks5Proxy};
+
+let proxy: Socks5Proxy = "socks5h://user:pass@proxy:1080".parse()?;
+let auth = MicrosoftAuth::with_proxy(MicrosoftConfig::azure_ad("your-client-id"), &proxy)?;
+let connector = Connector::new().with_proxy(proxy);
+```
+
 ## SRV records (joining by the name players type)
 
 Many servers are reachable only through a `_minecraft._tcp` SRV record: players type

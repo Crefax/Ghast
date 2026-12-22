@@ -75,9 +75,14 @@ if [ -z "${PACKAGES:-}" ]; then
       -p ghast --no-default-features --features "$v,plugins,pathfinder,viewer"
   done
   # The optional network features: alone on ghast-auth, with one legacy and one modern version
-  # on the client, together on the facade.
-  check "ghast-auth --all-targets --features dns-over-https" \
-    -p ghast-auth --all-targets --features dns-over-https
+  # on the client (Microsoft accounts: on the facade, with the example), together on the facade.
+  for f in dns-over-https microsoft; do
+    check "ghast-auth --all-targets --features $f" -p ghast-auth --all-targets --features "$f"
+  done
+  for v in v1_8 v26_4; do
+    check "ghast --all-targets --features $v,microsoft" \
+      -p ghast --all-targets --no-default-features --features "$v,microsoft"
+  done
   for v in v1_8 v26_4; do
     for f in resource-pack-download dns-over-https; do
       check "ghast-client --all-targets --features $v,$f" \

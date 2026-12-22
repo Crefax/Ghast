@@ -22,7 +22,10 @@ takes over a socket:
   AES keys and IVs, the integrity signature and the session-server join digest, as the vanilla
   26.4 client derives them.
 - **Microsoft accounts** (feature `microsoft`, off by default): OAuth device-code flow, Xbox
-  Live, XSTS, Minecraft services, a token cache, and the session-server `join` call.
+  Live, XSTS, Minecraft services, a token cache, and the session-server `join` call. These
+  requests do not use the `Connector`'s proxy: build the client with
+  `MicrosoftAuth::with_proxy` to send them through the same SOCKS5 proxy, otherwise they show
+  the machine's own address.
 
 ```rust,no_run
 use ghast_auth::connect::{Connector, ProxyPolicy, TargetAddr};
@@ -41,6 +44,7 @@ let stream = connector.connect(&target).await?; // tokio TcpStream, ready for th
 Examples: `cargo run -p ghast-auth --example offline_socks5`, `cargo run -p ghast-auth
 --features microsoft --example microsoft_device_code`.
 
-Secrets (`SecretString`: proxy passwords, tokens) are never printed by `Debug` / `Display`.
+Secrets (`SecretString`: proxy passwords, tokens) are never printed by `Debug` / `Display`, and
+a proxy URL that does not parse is not repeated in the error.
 
 Licensed under MIT OR Apache-2.0.

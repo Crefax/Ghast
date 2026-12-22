@@ -101,7 +101,7 @@ pub enum CredentialsError {
 /// Percent-encoding (`%40` for `@`, ...) is decoded in the username and password. The port
 /// defaults to [`DEFAULT_SOCKS_PORT`]. A URL without a scheme (`host:port`) is accepted too.
 ///
-/// `Debug` and `Display` never show the password.
+/// `Debug` and `Display` never show the password, and neither does a parse error.
 #[derive(Clone, PartialEq, Eq)]
 pub struct Socks5Proxy {
     addr: TargetAddr,
@@ -129,6 +129,21 @@ impl Socks5Proxy {
     /// The credentials, if any.
     pub fn auth(&self) -> Option<&Socks5Auth> {
         self.auth.as_ref()
+    }
+
+    /// This proxy for the HTTPS client: every request, remote DNS. The address is parsed without
+    /// the credentials, so no error can quote them.
+    #[cfg(any(feature = "microsoft", feature = "dns-over-https"))]
+    pub(crate) fn to_reqwest(&self) -> reqwest::Result<reqwest::Proxy> {
+        let proxy = reqwest::Proxy::all(format!("socks5h://{}", self.addr))?;
+        Ok(match &self.auth {
+            Some(a) => {
+                // reqwest keeps them in a URL and escapes all but '%'.
+                let escape = |s: &str| s.replace('%', "%25");
+                proxy.basic_auth(&escape(&a.username), &escape(a.password.expose()))
+            }
+            None => proxy,
+        })
     }
 }
 
@@ -162,6 +177,14 @@ pub enum ProxyUrlError {
     /// The URL has a path, query or fragment.
     #[error("proxy URL must not have a path, query or fragment")]
     TrailingData,
+    /// The text is not `[socks5h://][user:pass@]host[:port]`: for example the list format
+    /// `host:port:user:pass`, or a port that is no number in `0..=65535`. The text itself is
+    /// left out, any part of it may be the password.
+    #[error(
+        "not a proxy URL: expected [socks5h://][user:pass@]host[:port] \
+         (the input is not shown, it may contain a password)"
+    )]
+    Format,
     /// A percent escape is malformed or does not decode to UTF-8.
     #[error("invalid percent-encoding in proxy credentials")]
     PercentEncoding,
@@ -186,7 +209,14 @@ impl FromStr for Socks5Proxy {
                 if !(scheme.eq_ignore_ascii_case("socks5")
                     || scheme.eq_ignore_ascii_case("socks5h"))
                 {
-                    return Err(ProxyUrlError::Scheme(scheme.to_owned()));
+                    // Only a text that can be a scheme is shown; with a ':' in it, it is the
+                    // start of `user:password`.
+                    let is_scheme = |c: char| c.is_ascii_alphanumeric() || "+-.".contains(c);
+                    return Err(if scheme.chars().all(is_scheme) {
+                        ProxyUrlError::Scheme(scheme.to_owned())
+                    } else {
+                        ProxyUrlError::Format
+                    });
                 }
                 rest
             }
@@ -200,7 +230,16 @@ impl FromStr for Socks5Proxy {
             Some((u, h)) => (Some(u), h),
             None => (None, rest),
         };
-        let addr = TargetAddr::parse_with_default_port(hostport, DEFAULT_SOCKS_PORT)?;
+        let addr = TargetAddr::parse_with_default_port(hostport, DEFAULT_SOCKS_PORT).map_err(
+            |e| match e {
+                // These two quote the input, which may be the password in the wrong place. A ':'
+                // in the host is `host:port:user:pass` with a number as the password.
+                AddrError::InvalidPort(_)
+                | AddrError::InvalidIpv6(_)
+                | AddrError::InvalidDomainChar(':') => ProxyUrlError::Format,
+                e => ProxyUrlError::Addr(e),
+            },
+        )?;
         let mut proxy = Socks5Proxy::new(addr);
         if let Some(userinfo) = userinfo {
             let (user, pass) = userinfo
@@ -581,6 +620,39 @@ mod tests {
         let dbg = format!("{p:?}");
         assert!(!dbg.contains("topsecret"), "{dbg}");
         assert!(dbg.contains("bob"), "{dbg}");
+    }
+
+    #[test]
+    fn parse_errors_never_show_the_password() {
+        for bad in [
+            // The list format of many proxy sellers.
+            "h:1080:user:topsecret",
+            "socks5h://h:1080:user:topsecret",
+            "user:topsecret",
+            "socks5://user:topsecret/",
+            // The two halves swapped, or credentials after an IPv6 address.
+            "h:1080@user:topsecret",
+            "[::1]:1080:user:topsecret",
+            "[::1]user:topsecret",
+            "[topsecret",
+            "[topsecret]:1",
+            // "://" inside the password: what precedes it is no scheme.
+            "h:1080:user:topsecret://x",
+            "user:topsecret://x@h:1080",
+            // A real URL with a mistyped port.
+            "socks5h://user:topsecret@h:99999",
+            "socks5h://user:topsecret@h:topsecret",
+        ] {
+            let e = bad.parse::<Socks5Proxy>().unwrap_err();
+            let shown = format!("{e} {e:?}");
+            assert!(!shown.contains("topsecret"), "{bad}: {shown}");
+            assert!(shown.contains("user:pass@"), "{bad}: {shown}");
+        }
+        // A number as the password reads as a port; the answer is the same.
+        assert_eq!(
+            "h:1080:user:12345".parse::<Socks5Proxy>(),
+            Err(ProxyUrlError::Format)
+        );
     }
 
     #[test]

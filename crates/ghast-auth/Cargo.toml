@@ -16,10 +16,11 @@ readme = "README.md"
 [features]
 default = []
 # Microsoft account login (device code -> Xbox Live -> XSTS -> Minecraft) and the session-server
-# `join` call for online-mode servers. Pulls in an HTTPS client (reqwest + rustls/ring).
-microsoft = ["dep:reqwest", "dep:serde", "dep:serde_json", "tokio/fs", "uuid/serde"]
+# `join` call for online-mode servers, optionally through the SOCKS5 proxy. Pulls in an HTTPS
+# client (reqwest + rustls/ring).
+microsoft = ["dep:reqwest", "dep:serde", "dep:serde_json", "dep:log", "reqwest/socks", "tokio/fs", "uuid/serde"]
 # `srv::DohSrvResolver`: SRV lookups over DNS-over-HTTPS, optionally through the SOCKS5 proxy
-# (the same reqwest + rustls stack as `microsoft`, plus reqwest's SOCKS support).
+# (the same reqwest + rustls stack as `microsoft`).
 dns-over-https = ["dep:reqwest", "reqwest/socks"]
 
 [dependencies]
@@ -38,6 +39,7 @@ hmac = { workspace = true }
 reqwest = { workspace = true, optional = true }
 serde = { workspace = true, optional = true }
 serde_json = { workspace = true, optional = true }
+log = { workspace = true, optional = true }
 
 [dev-dependencies]
 tokio = { workspace = true, features = ["macros", "rt", "rt-multi-thread", "net", "io-util", "time", "fs"] }

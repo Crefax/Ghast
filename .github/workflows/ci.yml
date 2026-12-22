@@ -67,11 +67,13 @@ jobs:
       - name: doc tests with plugins
         if: matrix.rust == 'stable'
         run: cargo test -p ghast --doc --features plugins,pathfinder
-      # The resource pack download and the DNS-over-HTTPS resolver are off by default.
+      # Microsoft accounts, the resource pack download and the DNS-over-HTTPS resolver are off by
+      # default. The tests talk to local fakes only.
       - name: tests of the optional network features
         if: matrix.rust == 'stable'
         run: |
           cargo test -p ghast-auth --features dns-over-https
+          cargo test -p ghast-auth --features microsoft
           cargo test -p ghast-client --features resource-pack-download,dns-over-https --lib packs
           cargo test -p ghast-client --features resource-pack-download,dns-over-https --test resource_packs --test srv --test fake_server
       - name: doc
