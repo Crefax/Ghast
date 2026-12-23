@@ -379,6 +379,15 @@ impl Tracker {
         self.client.as_ref()?.motion.get(&id).map(|m| m.bb)
     }
 
+    /// [`Tracker::client_position`] and [`Tracker::client_box`] in one lookup. Not part of the
+    /// API.
+    #[doc(hidden)]
+    #[must_use]
+    #[inline]
+    pub fn client_pose(&self, id: i32) -> Option<([f64; 3], [f64; 6])> {
+        self.client.as_ref()?.motion.get(&id).map(|m| (m.pos, m.bb))
+    }
+
     /// A shulker sitting on its attached block, as the client view animates it: its attached
     /// face (`Direction` id) and its `openProgress` after and before its last client tick (an
     /// opening shell moves what is in its box by the growth). `None` for other entities and

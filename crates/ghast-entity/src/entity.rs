@@ -953,6 +953,33 @@ impl Entity {
         Some([b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z])
     }
 
+    /// 26.x: `true` when the centred dimensions box ([`Entity::bounding_box`]) lies wholly
+    /// outside `lo` – `hi` (touching is not outside), the same sums compared axis by axis, so a
+    /// scan drops a far entity after one or two of them. `false` for an entity without such a
+    /// box: test [`Entity::bounding_box`] then. Not part of the API.
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
+    #[doc(hidden)]
+    #[must_use]
+    #[inline]
+    pub fn plain_box_misses(&self, lo: &[f64; 3], hi: &[f64; 3]) -> bool {
+        let [x, y, z] = self.pos;
+        let Some(d) = self.m.dims().filter(|_| self.sizer.is_some()) else {
+            return false;
+        };
+        let half = f64::from(d.width / 2.0);
+        x + half < lo[0]
+            || x - half > hi[0]
+            || z + half < lo[2]
+            || z - half > hi[2]
+            || y + f64::from(d.height) < lo[1]
+            || y > hi[1]
+    }
+
     /// `true` for players.
     #[must_use]
     pub fn is_player(&self) -> bool {
