@@ -1553,12 +1553,43 @@ fn spear_attack_stabs_like_the_attack_key() {
     }
 }
 
+/// A stick with an `attack_range` component: `min`, `max` (the creative pair too) and the hitbox
+/// margin.
+fn reaching_stick(v: GameVersion, [min, max, margin]: [f32; 3]) -> ghast_inventory::Stack {
+    use ghast_protocol::types::slot::v775::ComponentPatch;
+    type FromParts = fn(&[(i32, &[u8])], &[i32]) -> ComponentPatch;
+    let (iv, patch): (_, FromParts) = match v {
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => (
+            ghast_inventory::Version::V26_4,
+            ComponentPatch::from_parts_778,
+        ),
+        #[cfg(feature = "v26_3")]
+        GameVersion::V26_3 => (
+            ghast_inventory::Version::V26_3,
+            ComponentPatch::from_parts_777,
+        ),
+        GameVersion::V26_1 => (ghast_inventory::Version::V26_1, ComponentPatch::from_parts),
+        _ => (
+            ghast_inventory::Version::V26_2,
+            ComponentPatch::from_parts_776,
+        ),
+    };
+    let ty = ghast_inventory::modern::component_id(iv, "attack_range").unwrap();
+    let body: Vec<u8> = [min, max, min, max, margin, 1.0f32]
+        .iter()
+        .flat_map(|f| f.to_be_bytes())
+        .collect();
+    let data =
+        ghast_inventory::ItemData::Components(Box::new(patch(&[(ty, body.as_slice())], &[])));
+    ghast_inventory::Stack::new(modern_item(v, "stick"), 1, 0).with_data(data)
+}
+
 /// 26.x: `entity_interaction_range` and an item's `attack_range` go up to 64 blocks
 /// (`RangedAttribute(3.0, 0.0, 64.0)`, `AttackRange`'s codec): a press reaches a player 30 blocks
 /// away when one of them does, and only then.
 #[test]
 fn a_long_reach_picks_far_entities_26() {
-    use ghast_protocol::types::slot::v775::ComponentPatch;
     let t0 = Instant::now();
     for v in modern_versions() {
         let run = |range: Option<f64>, reach: Option<f32>| {
@@ -1578,38 +1609,8 @@ fn a_long_reach_picks_far_entities_26() {
                 });
             }
             if let Some(max) = reach {
-                type FromParts = fn(&[(i32, &[u8])], &[i32]) -> ComponentPatch;
-                let (iv, patch): (_, FromParts) = match v {
-                    #[cfg(feature = "v26_4")]
-                    GameVersion::V26_4 => (
-                        ghast_inventory::Version::V26_4,
-                        ComponentPatch::from_parts_778,
-                    ),
-                    #[cfg(feature = "v26_3")]
-                    GameVersion::V26_3 => (
-                        ghast_inventory::Version::V26_3,
-                        ComponentPatch::from_parts_777,
-                    ),
-                    GameVersion::V26_1 => {
-                        (ghast_inventory::Version::V26_1, ComponentPatch::from_parts)
-                    }
-                    _ => (
-                        ghast_inventory::Version::V26_2,
-                        ComponentPatch::from_parts_776,
-                    ),
-                };
-                let ty = ghast_inventory::modern::component_id(iv, "attack_range").unwrap();
-                let body: Vec<u8> = [0.0, max, 0.0, max, 0.0, 1.0f32]
-                    .iter()
-                    .flat_map(|f| f.to_be_bytes())
-                    .collect();
-                let data = ghast_inventory::ItemData::Components(Box::new(patch(
-                    &[(ty, body.as_slice())],
-                    &[],
-                )));
-                let stick = ghast_inventory::Stack::new(modern_item(v, "stick"), 1, 0);
                 e.inventory_mut()
-                    .on_set_slot(0, 36, Some(stick.with_data(data)));
+                    .on_set_slot(0, 36, Some(reaching_stick(v, [0.0, max, 1.0])));
             }
             for _ in 0..4 {
                 tick(&mut e, t0, |_| {});
@@ -1622,5 +1623,186 @@ fn a_long_reach_picks_far_entities_26() {
         assert!(!run(Some(20.0), None), "{v}: an attribute too short");
         assert!(run(None, Some(40.0)), "{v}: the held item");
         assert!(!run(None, Some(20.0)), "{v}: an item too short");
+    }
+}
+
+/// The crosshair picks read a list without the entities outside the pick's search box
+/// (`PickAim::area`). Random crowds, looks, reaches and game modes on every version, with an
+/// attack-range item in hand (26.x), without the client view and with an entity whose search
+/// order is unknown (1.16.5): `target` / `target_entity`, `press_preview` and the key handling
+/// find the same block, entity and hit point as with the whole list, and send the same.
+#[test]
+fn the_pick_area_changes_no_pick() {
+    use super::pick::{LEFT_OUT, WHOLE_LISTS};
+    fn whole<T>(f: impl FnOnce() -> T) -> T {
+        WHOLE_LISTS.set(true);
+        let r = f();
+        WHOLE_LISTS.set(false);
+        r
+    }
+    let t0 = Instant::now();
+    let mut seed = 0x9E37_79B9_7F4A_7C15u64;
+    let mut rnd = move |lo: f64, hi: f64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        lo + (seed >> 11) as f64 / (1u64 << 53) as f64 * (hi - lo)
+    };
+    let mut versions = vec![
+        GameVersion::V1_8_9,
+        GameVersion::V1_12_2,
+        GameVersion::V1_16_5,
+    ];
+    versions.extend(modern_versions());
+    for v in versions {
+        let modern = v.caps().configuration_state;
+        // Entities picked: by the sent pose, by the key handling, by an item's own ray; lists
+        // that lost entities.
+        let (mut sent, mut keys, mut item, mut shorter) = (0, 0, 0, 0);
+        for round in 0..80 {
+            // 0 / 1: plain; 2: creative; 3: long ranges (26.x); 4: an attack-range item (26.x).
+            let kind = round % 5;
+            let view = round % 4 != 3;
+            let drop_order = v == GameVersion::V1_16_5 && round % 3 == 1;
+            let ranges = [rnd(1.0, 40.0), rnd(1.0, 40.0)];
+            let stick = [
+                rnd(0.0, 2.0) as f32,
+                rnd(2.0, 12.0) as f32,
+                rnd(0.0, 1.0) as f32,
+            ];
+            let crowd: Vec<(Kind, Vec3)> = (0..40)
+                .map(|k| {
+                    let r = if k < 4 { 0.5 } else { 7.0 };
+                    let far = if k % 8 == 7 { 3.0 } else { 1.0 };
+                    (
+                        if k % 3 == 0 {
+                            Kind::Player
+                        } else {
+                            Kind::Zombie
+                        },
+                        Vec3::new(
+                            8.5 + rnd(-r, r) * far,
+                            64.0 + rnd(-r, r) * 0.4 * far,
+                            8.5 + rnd(-r, r) * far,
+                        ),
+                    )
+                })
+                .collect();
+            let mut engines = [(); 2].map(|()| {
+                let mut e = setup(v);
+                e.sim.set_entities(Some(
+                    ghast_entity::Config::default()
+                        .with_metadata(true)
+                        .with_client_motion(view),
+                ));
+                e.core.record_hits = true;
+                if kind == 2 {
+                    e.handle(Inbound::GameState {
+                        reason: 3,
+                        value: 1.0,
+                    });
+                }
+                if modern && kind == 3 {
+                    let attribute = |name, base| crate::common::AttributeUpdate {
+                        name,
+                        base,
+                        modifiers: Vec::new(),
+                    };
+                    e.handle(Inbound::Attributes {
+                        entity_id: 7,
+                        attributes: vec![
+                            attribute("entity_interaction_range", ranges[0]),
+                            attribute("block_interaction_range", ranges[1]),
+                        ],
+                    });
+                }
+                if modern && kind == 4 {
+                    e.inventory_mut()
+                        .on_set_slot(0, 36, Some(reaching_stick(v, stick)));
+                }
+                for (k, (kind, p)) in crowd.iter().enumerate() {
+                    put(&mut e, 50 + k as i32, *kind, *p);
+                }
+                if drop_order {
+                    e.sim.test_drop_search_order(50 + round);
+                }
+                e
+            });
+            for _ in 0..12 {
+                let at = Vec3::new(rnd(7.5, 9.5), rnd(64.0, 65.0), rnd(7.5, 9.5));
+                // Half of the looks go at an entity.
+                let look = if rnd(0.0, 1.0) < 0.5 {
+                    let p = crowd[rnd(0.0, 40.0) as usize].1;
+                    let d = [p.x - at.x, p.y + 0.9 - (at.y + 1.62), p.z - at.z];
+                    let flat = (d[0] * d[0] + d[2] * d[2]).sqrt();
+                    (
+                        (-d[0]).atan2(d[2]).to_degrees() as f32,
+                        -d[1].atan2(flat).to_degrees() as f32,
+                    )
+                } else {
+                    (rnd(-900.0, 900.0) as f32, rnd(-90.0, 90.0) as f32)
+                };
+                let buttons = Buttons {
+                    left: rnd(0.0, 1.0) < 0.6,
+                    right: rnd(0.0, 1.0) < 0.3,
+                };
+                let mut seen = Vec::new();
+                for (n, e) in engines.iter_mut().enumerate() {
+                    e.handle(Inbound::Teleport(crate::common::Teleport {
+                        x: at.x,
+                        y: at.y,
+                        z: at.z,
+                        yaw: look.0,
+                        pitch: look.1,
+                        teleport_id: Some(3),
+                        ..Default::default()
+                    }));
+                    e.core.force_look(look);
+                    let mut picks = (None, None);
+                    let mut run = || {
+                        press_tick(e, t0, 1, |ctx| {
+                            ctx.set_buttons(buttons);
+                            let before = LEFT_OUT.get();
+                            let s = ctx.pick_sent();
+                            WHOLE_LISTS.set(false);
+                            let short = [
+                                ctx.press_preview(hands::Button::Left),
+                                ctx.press_preview(hands::Button::Right),
+                            ];
+                            let s2 = ctx.pick_sent();
+                            shorter += u32::from(LEFT_OUT.get() > before);
+                            let full = whole(|| {
+                                (
+                                    ctx.pick_sent(),
+                                    [
+                                        ctx.press_preview(hands::Button::Left),
+                                        ctx.press_preview(hands::Button::Right),
+                                    ],
+                                )
+                            });
+                            WHOLE_LISTS.set(n == 1);
+                            assert_eq!((s2, short), full, "{v} round {round}: {look:?}");
+                            assert_eq!(s, s2);
+                            picks = s;
+                        })
+                    };
+                    let out = if n == 1 { whole(run) } else { run() };
+                    sent += u32::from(picks.1.is_some());
+                    let hit = e.core.test_hit.take().map(|c| match c {
+                        Crosshair::Entity { index, hit } => {
+                            keys += 1;
+                            item += u32::from(modern && kind == 4);
+                            (e.core.pick.ids[index].0, Some(hit), None)
+                        }
+                        Crosshair::Block(b) => (-1, None, b),
+                    });
+                    seen.push((format!("{out:?}"), hit, picks));
+                }
+                assert_eq!(seen[0], seen[1], "{v} round {round}: {look:?} from {at:?}");
+            }
+        }
+        println!("{v}: {sent} sent, {keys} keys, {item} item, {shorter} shorter");
+        assert!(sent > 200 && keys > 200 && shorter > 1000, "{v}");
+        assert!(!modern || item > 50, "{v}");
     }
 }

@@ -260,15 +260,39 @@ pub(crate) fn v26_4_sections(x: i32, z: i32, sections: usize, stone_at: usize) -
 #[cfg(feature = "v1_16_5")]
 /// A 1.16.5 full chunk without sections (all air).
 pub(crate) fn v1_16_5(x: i32, z: i32) -> RawPacket {
+    v1_16_5_sections(x, z, 0, Bytes::new())
+}
+
+#[cfg(feature = "v1_16_5")]
+/// A 1.16.5 full chunk with one section (y 48–63) whose top layer (y = 63) is stone.
+pub(crate) fn v1_16_5_ground(x: i32, z: i32) -> RawPacket {
+    let stone = ghast_data::v1_16_5::Block::STONE.default_state().id();
+    let mut d = BytesMut::new();
+    d.put_u16(256); // blocks that are not air
+    d.put_u8(4); // bits per block: linear palette
+    d.put_u8(2); // palette length (VarInt)
+    d.put_u8(0); // air
+    d.put_u8(u8::try_from(stone).unwrap()); // (one byte VarInt)
+    d.put_u8(0x80); // data length 256 (VarInt)
+    d.put_u8(0x02);
+    for w in 0..256 {
+        // 16 values of 4 bits per word; words 240.. hold y = 15 (index >> 8 == 15).
+        d.put_u64(if w >= 240 { 0x1111_1111_1111_1111 } else { 0 });
+    }
+    v1_16_5_sections(x, z, 1 << 3, d.freeze())
+}
+
+#[cfg(feature = "v1_16_5")]
+fn v1_16_5_sections(x: i32, z: i32, bit_map: i32, chunk_data: Bytes) -> RawPacket {
     RawPacket::from_packet(&ghast_protocol::v1_16_5::play::clientbound::MapChunk {
         x,
         z,
         ground_up: true,
-        bit_map: 0,
+        bit_map,
         heightmaps: ghast_protocol::nbt::RawNbt::from_bytes(Bytes::from_static(&[10, 0, 0, 0]))
             .unwrap(),
         biomes: Some(vec![1; 1024]),
-        chunk_data: Bytes::new(),
+        chunk_data,
         block_entities: Vec::new(),
     })
     .unwrap()

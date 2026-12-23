@@ -348,8 +348,16 @@ impl<S: Sim> Engine<S> {
                 let pick_rot = pick_rotation(c, sim);
                 let look = hands::look_vector(pick_rot.0, pick_rot.1);
                 let held_id = c.inv.held().and_then(|s| u16::try_from(s.id()).ok());
-                let reach = items::entity_reach(c, sim);
-                c.pick.fill(sim, c.opts.caps, eyes, reach);
+                let player_bb = pick_box(c.pose.pos);
+                let (reach, item_ray) = items::entity_reach(c, sim);
+                c.pick.fill(sim, c.opts.caps, || PickAim {
+                    eyes,
+                    rotation: pick_rot,
+                    look,
+                    player_bb,
+                    reach,
+                    item_ray,
+                });
                 let q = PickQuery {
                     eyes,
                     rotation: pick_rot,
@@ -357,7 +365,7 @@ impl<S: Sim> Engine<S> {
                     held: held_id,
                     now: true,
                     creative: c.game_mode == GameMode::Creative,
-                    player_bb: pick_box(c.pose.pos),
+                    player_bb,
                     entities: &c.pick.entities,
                 };
                 let mut crosshair = sim.crosshair_target(&q);

@@ -262,6 +262,8 @@ pub(crate) struct Core {
     broken_now: Vec<ghast_protocol::BlockPos>,
     /// The crosshair pick's entity list (kept to reuse the allocation).
     pick: PickList,
+    /// The entity list of the behaviour's picks (`target`, `press_preview`), kept likewise.
+    spare_pick: std::cell::RefCell<PickList>,
     /// Flight wanted by the behaviour this tick ([`TickContext::set_flying`]).
     want_flying: Option<bool>,
     /// Turns held back because they would have moved the crosshair off a clicked block.
@@ -473,6 +475,7 @@ impl Core {
             aqua_affinity: false,
             broken_now: Vec::new(),
             pick: PickList::default(),
+            spare_pick: Default::default(),
             want_flying: None,
             held_turns: 0,
             swings: 0,
@@ -652,6 +655,18 @@ impl Core {
 }
 
 impl<S: Sim> Engine<S> {
+    /// Where the player is (for `engine_bench`).
+    #[cfg(all(
+        test,
+        feature = "v1_8",
+        feature = "v1_12_2",
+        feature = "v1_16_5",
+        feature = "v26_1"
+    ))]
+    pub(crate) fn test_position(&self) -> crate::common::Vec3 {
+        self.core.pose.pos
+    }
+
     pub(crate) fn new(opts: CoreOptions, mut sim: S) -> Self {
         sim.set_entity_push(opts.entity_push);
         Engine {

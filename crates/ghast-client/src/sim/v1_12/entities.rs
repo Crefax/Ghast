@@ -264,6 +264,8 @@ pub(super) struct Client12 {
     /// The chunk entity list it is filed in (chunk x, section y, chunk z) and its place there
     /// (`World.getEntitiesIn` order).
     pub(super) section: [i32; 3],
+    /// The position `section` was computed from ([`section_of`]).
+    filed_at: [f64; 3],
     pub(super) list_seq: u64,
     /// A piston moved it since its last tick (a shulker sits back on its block at its tick,
     /// after its own pushes).
@@ -583,6 +585,7 @@ impl Near12 {
                         carry: Default::default(),
                         // `World.spawnEntity`: into its chunk's list at once.
                         section: section_of(pos),
+                        filed_at: pos,
                         list_seq: {
                             self.list_seq += 1;
                             self.list_seq
@@ -873,12 +876,17 @@ impl Near12 {
                     .push((c.seq * 4, c.bb, c.shell.face, c.shell.open, c.shell.prev));
             }
             // `updateEntityWithOptionalForce`: a new chunk entity list after its tick.
-            let sec = section_of(c.at);
-            if sec != c.section {
-                list_seq += 1;
-                c.section = sec;
-                c.list_seq = list_seq;
+            // (an entity that stands still keeps its section)
+            if c.at != c.filed_at {
+                c.filed_at = c.at;
+                let sec = section_of(c.at);
+                if sec != c.section {
+                    list_seq += 1;
+                    c.section = sec;
+                    c.list_seq = list_seq;
+                }
             }
+            debug_assert_eq!(c.section, section_of(c.at));
             if c.class == Class12::Boat
                 && c.scanned != Some((c.bb, version))
                 && !far(&c.bb, p, [LILY_PAD_REACH; 3])

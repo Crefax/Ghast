@@ -56,6 +56,72 @@ pub(crate) fn legacy_pick_margin(
     (collidable(e) && !spectator).then(|| e.targeting_margin())
 }
 
+/// The pick a list is filled for, as far as it bounds the entities the ray can meet: the
+/// fields of the [`PickQuery`] that follows.
+pub(super) struct PickAim {
+    /// The eyes.
+    pub(super) eyes: Vec3,
+    /// The pick's `(yaw, pitch)`.
+    pub(super) rotation: (f32, f32),
+    /// The look vector of `rotation`.
+    pub(super) look: Vec3,
+    /// The player's box ([`pick_box`]).
+    pub(super) player_bb: ghast_physics::math::Aabb,
+    /// How far an entity can be hit ([`super::items::entity_reach`]).
+    pub(super) reach: f64,
+    /// An item's own ray ([`Sim::attack_range_crosshair`]: another start, look and length)
+    /// may read the list too: it keeps every entity in the radius.
+    pub(super) item_ray: bool,
+}
+
+impl PickAim {
+    /// A box around the entity search box of every version's pick (vanilla
+    /// `getBoundingBox().expandTowards(look * reach).inflate(1.0)`): each version's own look
+    /// vector and reach stay inside it. The versions' look vectors come from the same float
+    /// sine table by slightly different sums, less than 0.001 apart in the yaws and pitches
+    /// allowed here; any other look (NaN too) has no box.
+    fn area(&self, w: &(impl Sim + ?Sized)) -> Option<ghast_physics::math::Aabb> {
+        let (yaw, pitch) = self.rotation;
+        if self.item_ray || !(yaw.abs() <= 1e5 && pitch.abs() <= 1e3) {
+            return None;
+        }
+        // Creative picks entities to 6 blocks before 1.20.5; the ray runs to the longer of the
+        // two ranges.
+        let d = self.reach.max(w.block_interaction_range()).max(6.0);
+        let m = 0.01 + d * 0.001;
+        let l = self.look;
+        let b = ghast_physics::pick::search_box(&self.player_bb, [l.x * d, l.y * d, l.z * d]);
+        Some(ghast_physics::math::Aabb::new(
+            b.min_x - m,
+            b.min_y - m,
+            b.min_z - m,
+            b.max_x + m,
+            b.max_y + m,
+            b.max_z + m,
+        ))
+    }
+}
+
+/// Whether the box `b` meets `area` (`Box.intersects`, as the picks test their search box: a
+/// NaN never meets it).
+#[inline]
+fn meets(b: &[f64; 6], area: &ghast_physics::math::Aabb) -> bool {
+    b[0] < area.max_x
+        && b[3] > area.min_x
+        && b[1] < area.max_y
+        && b[4] > area.min_y
+        && b[2] < area.max_z
+        && b[5] > area.min_z
+}
+
+#[cfg(test)]
+thread_local! {
+    /// Test switch: lists keep every entity in the radius (the reference of the area test).
+    pub(super) static WHOLE_LISTS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// Test count: entities in the radius left out for the area.
+    pub(super) static LEFT_OUT: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+}
+
 /// The pickable entities near the eyes as the oracle-proven crosshair pick takes them, with
 /// each one's id and position alongside (empty without an entity tracker).
 #[derive(Debug, Default)]
@@ -70,19 +136,22 @@ impl PickList {
     /// Fills the list: tracked entities within the entity reach (at least 3 blocks; 26.x:
     /// `reach`, up to 64, see [`super::items::entity_reach`]) and 13 blocks of `eyes` (vanilla's
     /// search box only drops entities the ray cannot hit; the 13 blocks are for the entity's own
-    /// size) that the version's pick can hit ([`Sim::pick_margin`]), not ourselves.
+    /// size) that the version's pick can hit ([`Sim::pick_margin`]), not ourselves. Of those,
+    /// only the ones whose box meets the pick's entity search box ([`PickAim::area`]): every
+    /// version's pick begins by skipping the others. `aim` is only built with an entity
+    /// tracker.
+    #[inline]
     pub(super) fn fill(
         &mut self,
         w: &(impl Sim + ?Sized),
         caps: &Capabilities,
-        eyes: Vec3,
-        reach: f64,
+        aim: impl FnOnce() -> PickAim,
     ) {
         self.entities.clear();
         self.ids.clear();
         self.order.clear();
         if let Some(ents) = w.entities() {
-            self.fill_from(w, ents, caps, eyes, reach);
+            self.fill_from(w, ents, caps, &aim());
         }
     }
 
@@ -92,13 +161,21 @@ impl PickList {
         w: &(impl Sim + ?Sized),
         ents: &ghast_entity::Entities,
         caps: &Capabilities,
-        eyes: Vec3,
-        reach: f64,
+        aim: &PickAim,
     ) {
         use ghast_entity::Entity;
+        let eyes = aim.eyes;
         // (16 blocks unless the server raised the reach; a NaN counts as 3)
-        let radius = reach.max(3.0) + 13.0;
+        let radius = aim.reach.max(3.0) + 13.0;
         let radius = radius * radius;
+        let area = aim.area(w);
+        #[cfg(test)]
+        let area = area.filter(|_| !WHOLE_LISTS.get());
+        // A pickable entity without a search order was left out: the list stays unsorted, as
+        // it does with that entity in it.
+        let mut unordered = false;
+        #[cfg(test)]
+        let mut left_out = 0;
         let me = ents.self_id();
         let root = |mut id: i32| {
             for _ in 0..16 {
@@ -119,10 +196,20 @@ impl PickList {
             if d[0] * d[0] + d[1] * d[1] + d[2] * d[2] > radius {
                 continue;
             }
-            let Some(pick_radius) = w.pick_margin(e) else {
+            let Some(b) = e.drawn_bounding_box() else {
                 continue;
             };
-            let Some(b) = e.drawn_bounding_box() else {
+            if let Some(a) = &area
+                && !meets(&b, a)
+            {
+                unordered = unordered || w.search_order(e).is_none() && w.pick_margin(e).is_some();
+                #[cfg(test)]
+                {
+                    left_out += 1;
+                }
+                continue;
+            }
+            let Some(pick_radius) = w.pick_margin(e) else {
                 continue;
             };
             // 1.8: the vehicle we sit on; 1.9+: anything with our root vehicle.
@@ -141,9 +228,11 @@ impl PickList {
                 self.order.push(o);
             }
         }
+        #[cfg(test)]
+        LEFT_OUT.set(LEFT_OUT.get() + left_out);
         // The vanilla search order (chunks, sections, list order), not the store's: an eye
         // inside one box and a ray through another pick by it.
-        if self.entities.len() > 1 && self.order.len() == self.entities.len() {
+        if self.entities.len() > 1 && self.order.len() == self.entities.len() && !unordered {
             self.sort();
         }
     }

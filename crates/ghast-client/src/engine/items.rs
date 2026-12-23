@@ -38,13 +38,16 @@ fn active_attack_range(c: &Core) -> Option<(f32, f32, f32)> {
 
 /// How far the crosshair of the key handling can hit an entity: 26.x's `entity_interaction_range`
 /// or the active item's longer `attack_range`; 3 before and without tracked entities (nothing to
-/// hit). Only asked on ticks with a button down.
-pub(super) fn entity_reach(c: &Core, sim: &(impl Sim + ?Sized)) -> f64 {
+/// hit). Only asked on ticks with a button down. And whether the active item has an attack
+/// range, whose own ray then reads the pick's entities too ([`modern_crosshair`]).
+pub(super) fn entity_reach(c: &Core, sim: &(impl Sim + ?Sized)) -> (f64, bool) {
     if c.opts.caps.item_model != crate::version::ItemModel::Components || sim.entities().is_none() {
-        return 3.0;
+        return (3.0, false);
     }
     let range = sim.entity_interaction_range();
-    active_attack_range(c).map_or(range, |(_, max, _)| range.max(f64::from(max)))
+    active_attack_range(c).map_or((range, false), |(_, max, _)| {
+        (range.max(f64::from(max)), true)
+    })
 }
 
 /// 26.x `LocalPlayer.raycastHitResult` after the normal pick `normal` of query `q` (computed

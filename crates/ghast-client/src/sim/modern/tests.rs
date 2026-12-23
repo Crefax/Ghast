@@ -196,6 +196,62 @@ fn dead_shulkers_do_not_collide() {
     }
 }
 
+/// [`Near::rules_out`] drops an entity exactly when it has a plain box and the full test drops
+/// that box, for random crowds of every kind of box; the parked vehicle is never ruled out.
+#[test]
+fn far_entities_are_ruled_out_like_the_full_test() {
+    let mut seed = 0x51_7C_C1_B7_27_22_0A_95u64;
+    let mut rnd = move |lo: f64, hi: f64| {
+        seed ^= seed << 13;
+        seed ^= seed >> 7;
+        seed ^= seed << 17;
+        lo + (seed >> 11) as f64 / (1u64 << 53) as f64 * (hi - lo)
+    };
+    let types = [
+        "cow",
+        "oak_boat",
+        "shulker",
+        "slime",
+        "ghast",
+        "item",
+        "item_frame",
+        "armor_stand",
+        "interaction",
+        "minecart",
+    ];
+    let mut s = ModernSim::test_overworld();
+    s.set_entities(Some(ghast_entity::Config::default()));
+    for k in 0..400i32 {
+        let ty = types[k as usize % types.len()];
+        let p = [rnd(-8.0, 8.0), rnd(-6.0, 6.0), rnd(-8.0, 8.0)];
+        s.world_packet(&spawn_raw(100 + k, 0x1000 + k as u128, ty, p))
+            .unwrap();
+    }
+    let t = s.entities.as_ref().unwrap();
+    // Ruled out, kept near, and far but left to the full test (no plain box).
+    let mut n = [0u32; 3];
+    for _ in 0..50 {
+        let at = [rnd(-4.0, 4.0), rnd(-4.0, 4.0), rnd(-4.0, 4.0)];
+        let player = modern::PlayerState::new(at, 0.0, 0.0);
+        let near = Near::new(&player.bb, [rnd(0.0, 4.0), rnd(0.0, 4.0), rnd(0.0, 4.0)]);
+        for e in t.iter() {
+            let far = entity_box(e).is_none_or(|(_, b)| near.misses(&b));
+            let out = near.rules_out(None, e);
+            assert_eq!(out, far && e.size().is_some(), "{:?}", e.entity_type());
+            n[if out { 0 } else { 1 + usize::from(far) }] += 1;
+            let parked = Parked {
+                id: e.id(),
+                pos: at,
+                bb: [0.0; 6],
+                tracked: Some(e.position()),
+                living: false,
+            };
+            assert!(!near.rules_out(Some(&parked), e));
+        }
+    }
+    assert!(n.iter().all(|&c| c > 1000), "{n:?}");
+}
+
 /// `Entity.push`: a spectator player (noPhysics) pushes nothing, a survival one does, and a
 /// dying mob still does (its aiStep runs until it is removed).
 #[test]

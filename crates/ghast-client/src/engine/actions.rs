@@ -87,21 +87,31 @@ impl TickContext<'_> {
         *self.crosshair.get_or_init(|| self.pick_sent())
     }
 
-    fn pick_sent(&self) -> (Option<BlockHit>, Option<hands::EntityHit>) {
+    pub(super) fn pick_sent(&self) -> (Option<BlockHit>, Option<hands::EntityHit>) {
         let s = &self.core.sent;
         let v = self.core.opts.caps;
         let eye = pick_eye_height(self.world, v, s.sneaking);
         let eyes = Vec3::new(s.pos.x, s.pos.y + eye, s.pos.z);
-        let mut list = PickList::default();
-        list.fill(self.world, v, eyes, self.world.entity_interaction_range());
+        let rotation = (s.yaw, s.pitch);
+        let look = hands::look_vector(s.yaw, s.pitch);
+        let player_bb = pick_box(s.pos);
+        let mut list = self.core.spare_pick.borrow_mut();
+        list.fill(self.world, v, || PickAim {
+            eyes,
+            rotation,
+            look,
+            player_bb,
+            reach: self.world.entity_interaction_range(),
+            item_ray: false,
+        });
         let t = self.world.crosshair_target(&PickQuery {
             eyes,
-            rotation: (s.yaw, s.pitch),
-            look: hands::look_vector(s.yaw, s.pitch),
+            rotation,
+            look,
             held: None,
             now: false,
             creative: self.core.game_mode == GameMode::Creative,
-            player_bb: pick_box(s.pos),
+            player_bb,
             entities: &list.entities,
         });
         list.split(t, eyes)
@@ -169,23 +179,35 @@ impl TickContext<'_> {
         let caps = c.opts.caps;
         let eye = pick_eye_height(self.world, caps, c.pose.sneaking);
         let eyes = Vec3::new(c.pose.pos.x, c.pose.pos.y + eye, c.pose.pos.z);
-        let mut list = PickList::default();
-        let reach = super::items::entity_reach(c, self.world);
-        list.fill(self.world, caps, eyes, reach);
         let (mut yaw, pitch) = self.planned_look();
         if (c.opts.caps.pick_head_yaw || self.world.pick_with_head_yaw())
             && let Some(y) = c.head_yaw
         {
             yaw = y;
         }
+        let rotation = (yaw, pitch);
+        let look = hands::look_vector(yaw, pitch);
+        let player_bb = pick_box(c.pose.pos);
+        let mut list = c.spare_pick.borrow_mut();
+        list.fill(self.world, caps, || {
+            let (reach, item_ray) = super::items::entity_reach(c, self.world);
+            PickAim {
+                eyes,
+                rotation,
+                look,
+                player_bb,
+                reach,
+                item_ray,
+            }
+        });
         let q = PickQuery {
             eyes,
-            rotation: (yaw, pitch),
-            look: hands::look_vector(yaw, pitch),
+            rotation,
+            look,
             held: c.inv.held().and_then(|s| u16::try_from(s.id()).ok()),
             now: true,
             creative: c.game_mode == GameMode::Creative,
-            player_bb: pick_box(c.pose.pos),
+            player_bb,
             entities: &list.entities,
         };
         let mut t = self.world.crosshair_target(&q);

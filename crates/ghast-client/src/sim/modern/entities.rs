@@ -367,8 +367,13 @@ impl ModernSim {
                 None,
             ));
         }
+        // Boats reach 0.2 farther; nothing else can touch the player.
+        let near = Near::new(&p.bb, [0.25; 3]);
         for e in self.entities.iter().flat_map(|t| t.iter()) {
             let t = self.entities.as_ref().unwrap();
+            if near.rules_out(parked, e) {
+                continue;
+            }
             // Those that tick before the player pushed it before its tick.
             if before != (!a.pre.is_empty() && a.pre.contains(&e.id())) {
                 continue;
@@ -380,15 +385,7 @@ impl ModernSim {
             let Some((pos, b)) = Parked::of(parked, e).or_else(|| entity_box(e)) else {
                 continue;
             };
-            // Boats reach 0.2 farther; nothing else can touch the player.
-            let m = 0.25;
-            if b[3] < p.bb.min_x - m
-                || b[0] > p.bb.max_x + m
-                || b[4] < p.bb.min_y - m
-                || b[1] > p.bb.max_y + m
-                || b[5] < p.bb.min_z - m
-                || b[2] > p.bb.max_z + m
-            {
+            if near.misses(&b) {
                 continue;
             }
             // Only ticking entities push (their column is loaded).

@@ -26,12 +26,20 @@ fn client_view() -> bool {
 /// Walks a square, turns, sneaks now and then, holds the left button some of the time.
 /// `active` (GHAST_BENCH_ACTIVE=1, identity checks): looks down at the ground, digs with the
 /// left button, right-clicks with an empty hand and asks for the target every tick.
+/// `stand` (GHAST_BENCH_STAND=1): no keys, no turn and no button (`active` has no effect).
 struct Walker {
     active: bool,
+    stand: bool,
 }
 
 impl Behavior for Walker {
     fn tick(&mut self, ctx: &mut TickContext<'_>) {
+        if self.stand {
+            for m in &ctx.events().chat {
+                std::hint::black_box(m.position);
+            }
+            return;
+        }
         let t = ctx.tick();
         let leg = (t / 40) % 4;
         let pitch = if self.active { 50.0 } else { 0.0 };
@@ -113,7 +121,7 @@ fn run<S: Sim>(
             GameVersion::V26_3 => crate::sim::test_chunks::v26_3(x, z),
             #[cfg(feature = "v26_4")]
             GameVersion::V26_4 => crate::sim::test_chunks::v26_4(x, z),
-            _ => crate::sim::test_chunks::v1_16_5(x, z),
+            _ => crate::sim::test_chunks::v1_16_5_ground(x, z),
         };
         e.sim.world_packet(&raw).unwrap();
     };
@@ -328,6 +336,51 @@ fn run<S: Sim>(
             e.sim.world_packet(&raw).unwrap();
         }
     }
+    // GHAST_BENCH_ENTITIES=N on 1.16.5: the 1.12.2 crowd as 1.16.5 spawn packets (`engine_bench`
+    // turned the tracking on and gave the tracker our login).
+    #[cfg(feature = "v1_16_5")]
+    if version == GameVersion::V1_16_5
+        && let Some(n) = bench_entities
+    {
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let ty = |name| i32::from(ghast_data::v1_16_5::entity_by_name(name).unwrap().id);
+        let (cow, boat_ty) = (ty("cow"), ty("boat"));
+        for k in 0..n {
+            let a = f64::from(k) * 2.399;
+            let r = 1.0 + f64::from(k % 7);
+            let mut b: Vec<u8> = Vec::new();
+            let varint = |b: &mut Vec<u8>, v: i32| {
+                let mut u = v as u32;
+                loop {
+                    if u < 0x80 {
+                        b.push(u as u8);
+                        break;
+                    }
+                    b.push((u as u8 & 0x7f) | 0x80);
+                    u >>= 7;
+                }
+            };
+            varint(&mut b, 1000 + k);
+            b.extend_from_slice(&0x6265_6e63_u64.to_be_bytes());
+            b.extend_from_slice(&(k as u64).to_be_bytes());
+            let boat = k % 5 == 4;
+            varint(&mut b, if boat { boat_ty } else { cow });
+            for v in [8.5 + r * a.cos(), 64.0, 8.5 + r * a.sin()] {
+                b.extend_from_slice(&v.to_be_bytes());
+            }
+            // boat: pitch, yaw, object data, velocity; cow: yaw, pitch, head pitch, velocity
+            b.extend_from_slice(&[0; 12][..if boat { 12 } else { 9 }]);
+            let raw = ghast_protocol::RawPacket {
+                id: if boat {
+                    cb::id::SPAWN_ENTITY
+                } else {
+                    cb::id::SPAWN_ENTITY_LIVING
+                },
+                body: bytes::Bytes::from(b),
+            };
+            e.sim.world_packet(&raw).unwrap();
+        }
+    }
     let _ = bench_entities;
     let chat = ChatMessage {
         rendered: None,
@@ -343,6 +396,7 @@ fn run<S: Sim>(
     let step = Duration::from_millis(50);
     let mut b = Walker {
         active: std::env::var_os("GHAST_BENCH_ACTIVE").is_some(),
+        stand: std::env::var_os("GHAST_BENCH_STAND").is_some(),
     };
     let mut sent = 0u64;
     // GHAST_BENCH_DIGEST=1: print a digest of every outbound packet (identity checks).
@@ -367,6 +421,8 @@ fn run<S: Sim>(
             }));
         }
         if i % 200 == 199 {
+            let y = e.test_position().y;
+            assert!(y >= home.y, "{}: fell to {y}", version.name());
             e.handle(Inbound::Teleport(home));
         }
         e.tick(&mut b, now);
@@ -408,7 +464,20 @@ fn engine_bench() {
         total += run(GameVersion::V1_12_2, crate::sim::Sim12::new(), ticks, None);
     }
     if want(GameVersion::V1_16_5) {
-        total += run(GameVersion::V1_16_5, crate::sim::Sim16::new(), ticks, None);
+        let mut sim = crate::sim::Sim16::new();
+        if std::env::var_os("GHAST_BENCH_ENTITIES").is_some() {
+            sim.set_entities(Some(
+                ghast_entity::Config::default()
+                    .with_metadata(true)
+                    .with_equipment(false)
+                    .with_effects(false)
+                    .with_events(false)
+                    .with_client_motion(client_view()),
+            ));
+            // The client view orders the entities' ticks around our own.
+            sim.test_tracker_login(7);
+        }
+        total += run(GameVersion::V1_16_5, sim, ticks, None);
     }
     // GHAST_BENCH_SHARED=1 (modern): the world shares its sections through a store.
     let shared = std::env::var_os("GHAST_BENCH_SHARED")

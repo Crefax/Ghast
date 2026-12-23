@@ -265,6 +265,45 @@ struct Around {
     others: Vec<modern::OtherEntity>,
 }
 
+/// The box around the player that an entity's box must reach to matter in a scan.
+struct Near {
+    lo: [f64; 3],
+    hi: [f64; 3],
+}
+
+impl Near {
+    /// `bb` grown by `m` on each axis.
+    fn new(bb: &ghast_physics::math::Aabb, m: [f64; 3]) -> Near {
+        Near {
+            lo: [bb.min_x - m[0], bb.min_y - m[1], bb.min_z - m[2]],
+            hi: [bb.max_x + m[0], bb.max_y + m[1], bb.max_z + m[2]],
+        }
+    }
+
+    /// The box `b` lies wholly outside.
+    fn misses(&self, b: &[f64; 6]) -> bool {
+        b[3] < self.lo[0]
+            || b[0] > self.hi[0]
+            || b[4] < self.lo[1]
+            || b[1] > self.hi[1]
+            || b[5] < self.lo[2]
+            || b[2] > self.hi[2]
+    }
+
+    /// [`Near::misses`] of `e`'s own box, before the box is built: `true` only for entities
+    /// the full test drops. The parked vehicle (it may be elsewhere) and entities without a
+    /// plain box always go on to the full test.
+    #[inline]
+    fn rules_out(&self, parked: Option<&Parked>, e: &ghast_entity::Entity) -> bool {
+        let out = parked.is_none_or(|k| k.id != e.id()) && e.plain_box_misses(&self.lo, &self.hi);
+        debug_assert!(
+            !out || entity_box(e).is_none_or(|(_, b)| self.misses(&b)),
+            "an entity the full test keeps"
+        );
+        out
+    }
+}
+
 /// Per entity type: the player collides with it (the version's `collides`).
 const COLLIDES: u8 = 1;
 /// Per entity type: its tick pushes the player like a living entity.
@@ -336,6 +375,7 @@ fn collect_colliders(
     let ghasts = mounts.iter().any(|m| m.ty == ghast_ty);
     let on_ghast =
         ghasts && vehicle.is_some_and(|v| mounts.iter().any(|m| m.id == v && m.ty == ghast_ty));
+    let near = Near::new(&p.bb, [rx, ry, rz]);
     for e in t.into_iter().flat_map(|t| t.iter()) {
         let bits = entity_bits(e);
         let living =
@@ -353,16 +393,13 @@ fn collect_colliders(
         if Some(e.id()) == vehicle {
             continue;
         }
+        if near.rules_out(parked, e) {
+            continue;
+        }
         let Some((pos, b)) = Parked::of(parked, e).or_else(|| entity_box(e)) else {
             continue;
         };
-        if b[3] < p.bb.min_x - rx
-            || b[0] > p.bb.max_x + rx
-            || b[4] < p.bb.min_y - ry
-            || b[1] > p.bb.max_y + ry
-            || b[5] < p.bb.min_z - rz
-            || b[2] > p.bb.max_z + rz
-        {
+        if near.misses(&b) {
             continue;
         }
         // isAlive: a dying shulker (health not above 0, NaN included) no longer collides.

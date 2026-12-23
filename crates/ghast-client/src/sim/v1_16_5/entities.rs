@@ -287,15 +287,14 @@ impl Sim16 {
             {
                 a.riders.push((e.id(), e.vehicle().unwrap_or(0), q, b));
             }
-            if bits & COLLIDES == 0 || t.ticks_before_self(e.id()) || vehicle == Some(e.id()) {
+            if bits & COLLIDES == 0 || vehicle == Some(e.id()) {
                 continue;
             }
-            let (vp, vb) = view(t, parked, e.id());
-            if let Some(b) = vb
+            if let Some((q, b)) = pose_of(t, parked, e.id())
                 && near(&b, &at, m)
+                && !t.ticks_before_self(e.id())
                 && t.client_alive(e.id())
-                && vp
-                    .is_some_and(|q| loaded((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4))
+                && loaded((q[0].floor() as i32) >> 4, (q[2].floor() as i32) >> 4)
             {
                 a.boxes.push(aabb(b));
             }
@@ -349,13 +348,19 @@ impl Sim16 {
                 continue;
             }
             let id = e.id();
-            let before = t.ticks_before_self(id);
-            let (Some(pos), Some(b)) = view(t, parked, id) else {
-                continue;
-            };
             if vehicle == Some(id) {
                 continue;
             }
+            let Some((pos, b)) = pose_of(t, parked, id) else {
+                continue;
+            };
+            // Every test below asks for a box near `at` (which holds the player's box) within
+            // `m` (at least 3) or less; only a shulker may push with another box.
+            if !near(&b, &at, m) && !shulkers.iter().any(|s| s.0 == id) {
+                debug_assert!(!near(&b, &p.bb, [0.25; 3]));
+                continue;
+            }
+            let before = t.ticks_before_self(id);
             if bits & COLLIDES != 0
                 && before
                 && near(&b, &at, m)
@@ -531,6 +536,20 @@ impl Sim16 {
         self.update_slow();
         Ok(())
     }
+}
+
+/// [`view`] when both parts are known, in one lookup for all but the parked vehicle.
+#[inline]
+fn pose_of(
+    t: &ghast_entity::v1_16_5::Tracker,
+    parked: Option<Parked16>,
+    id: i32,
+) -> Option<([f64; 3], [f64; 6])> {
+    if parked.is_some_and(|k| k.id == id) {
+        let (p, b) = view(t, parked, id);
+        return Some((p?, b?));
+    }
+    t.client_pose(id)
 }
 
 /// The opening shulkers of one side of the player's tick ([`Around16::opens`]).
