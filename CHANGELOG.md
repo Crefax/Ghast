@@ -8,6 +8,24 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+Less CPU for the same behaviour; nothing in the API changed.
+
+### Changed
+- `ghast-physics`: collision on 1.16.5 and 26.x reads only the blocks that can touch the player's
+  box, the 1.16.5 push out of blocks only its own column, and a player at rest tests its standing
+  pose once a tick.
+- `ghast-client`: with many entities around, the crosshair and the entity collisions pass over the
+  far ones early.
+- `ghast-protocol`: small packets that the filter drops are skipped inside the receive buffer.
+- `ghast-pathfinder`:
+  - Following a path runs the physics ahead only for the key presses that can matter: none on flat
+    open ground, few before jumps and drops.
+  - A search for a goal that cannot be reached (in the air, inside stone, in a closed room) ends as
+    soon as its answer is final, with the same path to the closest place. `Search::exhausted` is
+    `true` then too, so following such a goal fails with `NoPath` where it could first run out of
+    `max_nodes` and plan again.
+- `ghast-world`: the 1.16.5 worlds of one thread share a decoding table.
+
 ## 0.8.5 — 2026-12-22
 
 ### Added
