@@ -4,6 +4,7 @@
 use ghast_physics::{BlockView, Keys, Packets, TickInput, WorldBorder};
 
 use crate::Version;
+use crate::glide::Cut;
 use crate::world::BlockSource;
 
 /// What the follower observes of the player (the client's `Pose`, version-free).
@@ -81,6 +82,43 @@ macro_rules! legacy_live {
     };
 }
 
+/// 1.8 – 1.16: [`Physics::walker_speed`] of the live state `$t` (the rebuilt state takes only its
+/// movement speed, effects and boots enchantments), `$plain` its effects being harmless ones.
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+macro_rules! legacy_walker {
+    ($o:expr, $t:expr, |$e:ident| $plain:expr) => {{
+        if !(1.0..=253.0).contains(&$o.pos[1]) {
+            return None;
+        }
+        match $t {
+            Some(t) => {
+                let $e = &t.effects;
+                let v = t.speed_modifiers.value(t.movement_speed_base);
+                let sprint = t
+                    .speed_modifiers
+                    .contains(ghast_physics::attribute::SPRINT_UUID);
+                $plain.then_some(if sprint { v } else { v * SPRINT_FACTOR })
+            }
+            None => Some(f64::from(0.1f32) * SPRINT_FACTOR),
+        }
+    }};
+}
+
+/// 1.8 – 1.16: the conditions of [`Physics::coasts`] these versions share.
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+macro_rules! legacy_coasts {
+    ($s:expr) => {
+        !$s.spectator
+            && !$s.no_clip
+            && !$s.abilities.flying
+            && !$s.removed
+            && (3.0..=250.0).contains(&$s.pos[1])
+    };
+}
+
+/// What sprinting multiplies the movement speed by, rounded up.
+const SPRINT_FACTOR: f64 = 1.300_001;
+
 /// The legacy client state carried from one tick to the next (see [`Live::carried`]): the
 /// sprint double-tap timer, the movement input and the horizontal collision of the last tick.
 #[derive(Clone, Copy, Debug, Default)]
@@ -149,6 +187,8 @@ pub(crate) trait Physics: 'static {
     type State: Copy;
     type Block: Copy;
     const VERSION: Version;
+    /// Below which speed a tick starts from rest.
+    const CUT: Cut;
 
     /// A player standing still at `pos` (settled: on ground if a floor is right below).
     fn new_state(pos: [f64; 3], yaw: f32, pitch: f32) -> Self::State;
@@ -190,6 +230,15 @@ pub(crate) trait Physics: 'static {
     }
     /// The observation of a state.
     fn observe(s: &Self::State) -> Observation;
+    /// The most ground speed (the movement speed attribute, sprinting) of the next tick, when
+    /// the player [`Physics::from_observation`] builds is an ordinary walker: standing, in no
+    /// flight, held by no block, under ordinary gravity (no levitation or slow falling), inside
+    /// the build height, not about to jump by itself. `None`: anything else, or not sure.
+    fn walker_speed(o: &Observation, live: &Live) -> Option<f64>;
+    /// Whether `s`, with no keys pressed, slides and falls as [`crate::glide`] has it wherever
+    /// there is nothing but ordinary floors: no flight, no effect on gravity, held by no block,
+    /// no taller or wider than a standing player and stepping no higher, inside the build height.
+    fn coasts(s: &Self::State) -> bool;
     /// One tick.
     fn tick<W: BlockView<State = Self::Block>>(
         s: &mut Self::State,
@@ -228,6 +277,7 @@ impl Physics for P18 {
     type State = ghast_physics::v1_8::PlayerState;
     type Block = ghast_data::v1_8::BlockState;
     const VERSION: Version = Version::V1_8;
+    const CUT: Cut = Cut::Axis(0.005);
 
     fn new_state(pos: [f64; 3], yaw: f32, pitch: f32) -> Self::State {
         let mut s = ghast_physics::v1_8::PlayerState::new(pos, yaw, pitch);
@@ -268,6 +318,14 @@ impl Physics for P18 {
 
     fn carry(live: &mut Live, s: &Self::State) {
         live.carried = Carried::V18(s.sprint_toggle_timer, s.input, s.horizontal_collision);
+    }
+
+    fn walker_speed(o: &Observation, live: &Live) -> Option<f64> {
+        legacy_walker!(o, live.v18.as_deref(), |_e| true)
+    }
+
+    fn coasts(s: &Self::State) -> bool {
+        legacy_coasts!(s) && !s.in_web
     }
 
     fn feed(live: &mut Live, s: &Self::State) {
@@ -327,6 +385,7 @@ impl Physics for P12 {
     type State = ghast_physics::v1_12::PlayerState;
     type Block = ghast_data::v1_12::BlockState;
     const VERSION: Version = Version::V1_12;
+    const CUT: Cut = Cut::Axis(0.003);
 
     fn new_state(pos: [f64; 3], yaw: f32, pitch: f32) -> Self::State {
         let mut s = ghast_physics::v1_12::PlayerState::new(pos, yaw, pitch);
@@ -367,6 +426,18 @@ impl Physics for P12 {
 
     fn carry(live: &mut Live, s: &Self::State) {
         live.carried = Carried::V12(s.sprint_toggle_timer, s.input, s.horizontal_collision);
+    }
+
+    fn walker_speed(o: &Observation, live: &Live) -> Option<f64> {
+        legacy_walker!(o, live.v12.as_deref(), |e| e.levitation.is_none())
+    }
+
+    fn coasts(s: &Self::State) -> bool {
+        legacy_coasts!(s)
+            && !s.in_web
+            && s.width == 0.6
+            && s.height <= 1.8
+            && s.effects.levitation.is_none()
     }
 
     fn feed(live: &mut Live, s: &Self::State) {
@@ -426,6 +497,7 @@ impl Physics for P16 {
     type State = ghast_physics::v1_16_5::PlayerState;
     type Block = ghast_data::v1_16_5::BlockState;
     const VERSION: Version = Version::V1_16_5;
+    const CUT: Cut = Cut::Axis(0.003);
 
     fn new_state(pos: [f64; 3], yaw: f32, pitch: f32) -> Self::State {
         let mut s = ghast_physics::v1_16_5::PlayerState::new(pos, yaw, pitch);
@@ -468,6 +540,23 @@ impl Physics for P16 {
 
     fn carry(live: &mut Live, s: &Self::State) {
         live.carried = Carried::V16(s.sprint_toggle_timer, s.input, s.horizontal_collision);
+    }
+
+    fn walker_speed(o: &Observation, live: &Live) -> Option<f64> {
+        legacy_walker!(o, live.v16.as_deref(), |e| e.levitation.is_none()
+            && !e.slow_falling)
+    }
+
+    fn coasts(s: &Self::State) -> bool {
+        use ghast_physics::v1_16_5::Pose;
+        legacy_coasts!(s)
+            && matches!(s.pose, Pose::Standing | Pose::Crouching)
+            && !s.swimming
+            && s.movement_multiplier == [0.0; 3]
+            && !s.auto_jump_enabled
+            && s.ticks_to_next_autojump <= 0
+            && s.effects.levitation.is_none()
+            && !s.effects.slow_falling
     }
 
     fn feed(live: &mut Live, s: &Self::State) {
@@ -523,6 +612,94 @@ impl Physics for P16 {
     }
 }
 
+/// [`Physics::walker_speed`] of the modern versions, from the whole live state.
+#[cfg(ghast_modern)]
+fn modern_walker_speed(
+    o: &Observation,
+    live: Option<&ghast_physics::modern::PlayerState>,
+) -> Option<f64> {
+    let y = o.pos[1];
+    let Some(t) = live else {
+        // Vanilla defaults: the overworld's build height.
+        return (-63.0..=317.0)
+            .contains(&y)
+            .then_some(f64::from(0.1f32) * SPRINT_FACTOR);
+    };
+    let near = |a: f64, b: f64| (a - b).abs() < 1e-6;
+    let (min_y, top) = (
+        f64::from(t.level.min_y),
+        f64::from(t.level.min_y) + f64::from(t.level.height),
+    );
+    // The state's own box is used only where its position is the observed one.
+    let boxed = t.pos != o.pos
+        || (t.bb.min_y == y
+            && near(t.bb.max_y - y, 1.8)
+            && near(o.pos[0] - t.bb.min_x, 0.3)
+            && near(t.bb.max_x - o.pos[0], 0.3)
+            && near(o.pos[2] - t.bb.min_z, 0.3)
+            && near(t.bb.max_z - o.pos[2], 0.3));
+    // The friction of the first tick is the supporting block's: one under the box.
+    let supported = t.supporting_block.is_none_or(|b| {
+        f64::from(b[1]) == y - 1.0
+            && (f64::from(b[0]) + 0.5 - o.pos[0]).abs() <= 0.8
+            && (f64::from(b[2]) + 0.5 - o.pos[2]).abs() <= 0.8
+    });
+    let g = t.attributes.gravity.value();
+    let plain = (min_y + 1.0..=top - 3.0).contains(&y)
+        && boxed
+        && supported
+        && t.pose == ghast_physics::modern::Pose::Standing
+        && t.dims.width == 0.6
+        && t.dims.height == 1.8
+        && !t.scale_dirty
+        && !t.spectator
+        && !t.no_physics
+        && !t.swimming
+        && !t.abilities.flying
+        && t.stuck_multiplier == [0.0; 3]
+        && !t.auto_jump_enabled
+        && t.auto_jump_time <= 0
+        && t.effects.levitation.is_none()
+        && !t.effects.slow_falling
+        && (0.05..=0.5).contains(&g);
+    let v = t.attributes.movement_speed.value();
+    let sprint = t
+        .attributes
+        .movement_speed
+        .contains(ghast_physics::modern::sprinting_id());
+    plain.then_some(if sprint { v } else { v * SPRINT_FACTOR })
+}
+
+/// [`Physics::coasts`] of the modern versions.
+#[cfg(ghast_modern)]
+fn modern_coasts(s: &ghast_physics::modern::PlayerState) -> bool {
+    use ghast_physics::modern::Pose;
+    let (y, min_y) = (s.pos[1], f64::from(s.level.min_y));
+    (min_y + 3.0..=min_y + f64::from(s.level.height) - 6.0).contains(&y)
+        && matches!(s.pose, Pose::Standing | Pose::Crouching)
+        && s.dims.width == 0.6
+        && s.dims.height <= 1.8
+        && !s.scale_dirty
+        && !s.spectator
+        && !s.no_physics
+        && !s.swimming
+        && !s.abilities.flying
+        && s.stuck_multiplier == [0.0; 3]
+        && !s.auto_jump_enabled
+        && s.auto_jump_time <= 0
+        && s.effects.levitation.is_none()
+        && !s.effects.slow_falling
+        && s.attributes.gravity.value() == crate::glide::GRAVITY
+        && s.attributes.step_height.value() <= 0.6 + 1e-6
+        // The friction of the next tick is the supporting block's: one under the box.
+        && (!s.on_ground
+            || s.supporting_block.is_none_or(|b| {
+                f64::from(b[1]) == y - 1.0
+                    && (f64::from(b[0]) + 0.5 - s.pos[0]).abs() <= 0.8
+                    && (f64::from(b[2]) + 0.5 - s.pos[2]).abs() <= 0.8
+            }))
+}
+
 /// The movement rules of a modern version: the shared modern core with the version's rule set
 /// and block states (one row per version).
 #[cfg(ghast_modern)]
@@ -532,6 +709,7 @@ macro_rules! modern_physics {
             type State = ghast_physics::modern::PlayerState;
             type Block = $block;
             const VERSION: Version = $version;
+            const CUT: Cut = Cut::Plane(0.003);
 
             fn new_state(pos: [f64; 3], yaw: f32, pitch: f32) -> Self::State {
                 let mut s = ghast_physics::modern::PlayerState::new(pos, yaw, pitch);
@@ -589,6 +767,14 @@ macro_rules! modern_physics {
                 }
                 s.food_level = o.food;
                 s
+            }
+
+            fn walker_speed(o: &Observation, live: &Live) -> Option<f64> {
+                modern_walker_speed(o, live.modern.as_deref())
+            }
+
+            fn coasts(s: &Self::State) -> bool {
+                modern_coasts(s)
             }
 
             fn feed(live: &mut Live, s: &Self::State) {

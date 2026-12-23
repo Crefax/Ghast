@@ -20,6 +20,7 @@ use ghast_physics::Keys;
 use crate::Version;
 use crate::class::{Class, Table, flag, table};
 use crate::door;
+use crate::glide::{self, CLOSE, Cells, Glide};
 use crate::jump::{self, Frame, Jumps, Key, Mode};
 use crate::moves::{MoveKind, NodeKind};
 #[cfg(feature = "v1_12_2")]
@@ -207,10 +208,16 @@ struct Hop {
 }
 
 /// A key sequence of the landing steer ([`Controller::steer_scored`]) run so far: the
-/// physics state, its observation, and what happened on the way.
+/// physics state and what happened on the way.
 #[derive(Clone, Copy)]
 struct Landing<T: Copy> {
     s: T,
+    m: Mark,
+}
+
+/// Where a key sequence of the landing steer has come to, and what happened on the way.
+#[derive(Clone, Copy, Debug)]
+struct Mark {
     o: Observation,
     /// Left the floor (or is in the water it swims into).
     left: bool,
@@ -220,6 +227,350 @@ struct Landing<T: Copy> {
     hurt: bool,
     /// Touched a block sideways (counted only for a clean landing).
     touched: bool,
+}
+
+/// What a tick of a landing steer's sequence did, besides where it went.
+#[derive(Clone, Copy)]
+struct Tick {
+    /// Fall distance before it.
+    fall: f32,
+    /// The box is in a hazard cell beside the path.
+    hazard: bool,
+    /// Ran into something sideways.
+    collided: bool,
+    /// The sequence's keys are let go by now.
+    released: bool,
+}
+
+/// What a landing steer aims for ([`Controller::steer_scored`]).
+struct Aim<'a> {
+    /// The step to land on, and the one the player comes from.
+    t: &'a Step,
+    from: &'a Step,
+    clean: bool,
+    far: Option<[f64; 3]>,
+    /// Largest fall distance a landing may have.
+    fall_limit: f32,
+    /// Feet higher than this on a floor have stepped up above both floors.
+    top_y: f64,
+    /// The step is higher than the take-off floor.
+    up: bool,
+}
+
+impl Aim<'_> {
+    /// Takes in the tick `k` that ended at `o`; `true` once the sequence has ended, landed or at
+    /// rest.
+    fn follow(&self, m: &mut Mark, o: Observation, k: Tick) -> bool {
+        let (t, from_y) = (self.t, self.from.feet_y);
+        m.o = o;
+        m.hurt |= o.on_ground && (k.fall > self.fall_limit || o.pos[1] > self.top_y);
+        // The box in a hazard cell beside the path (a cactus by the landing) hurts too.
+        m.hurt |= k.hazard;
+        m.touched |= self.clean && k.collided;
+        let swim_in = t.node == NodeKind::Swim && o.pos[1] < f64::from(t.pos[1]) + 0.9;
+        let on_target = (o.pos[1] - t.feet_y).abs() < 0.02;
+        if !o.on_ground && !swim_in {
+            m.left = true;
+        } else if m.left && !swim_in && !on_target && (o.pos[1] - from_y).abs() < 0.02 {
+            // Back on the take-off floor (stepped down onto it): keep going.
+            m.left = false;
+        } else if m.left || swim_in {
+            m.left = true;
+            return true;
+        } else if k.released && o.vel[0].hypot(o.vel[2]) < 0.003 {
+            m.rested = true;
+            return true;
+        }
+        false
+    }
+
+    /// The score of a sequence that ended at `m` (less is better): below 100 it lands on the step
+    /// cleanly, below 1000 it has not left the floor.
+    fn score(&self, m: &Mark) -> f64 {
+        let (o, t, from) = (&m.o, self.t, self.from);
+        let fb = Pathfinder::start_block(o.pos);
+        let d = hdist(o.pos, t.target());
+        let in_col = fb[0] == t.pos[0] && fb[2] == t.pos[2];
+        // Up onto the step with the centre still over the take-off column: the box stands
+        // on the step's floor (a head bump under a low ceiling cuts the jump short before
+        // the centre gets over), and the step counts as reached (`at`).
+        let edge = self.up
+            && o.on_ground
+            && (o.pos[1] - t.feet_y).abs() < 0.02
+            && fb[0] == from.pos[0]
+            && fb[2] == from.pos[2]
+            && over(o.pos, t.pos, 0.3 - MIN_STEP_OVERLAP);
+        if m.hurt || (m.touched && m.left && !m.rested) {
+            1000.0 + d
+        } else if !m.left || m.rested {
+            100.0 + d
+        } else if edge
+            || (in_col && (t.node != NodeKind::Ground || (o.pos[1] - t.feet_y).abs() < 0.3))
+        {
+            self.far.map_or(d, |q| hdist(o.pos, q))
+        } else {
+            1000.0 + d
+        }
+    }
+
+    /// The score the sequence at `m` (fall distance and motion in `g`) ends with when its keys
+    /// are let go for the `ticks` ticks it has left, without the physics: to [`glide::SLACK`] when
+    /// it is below 100 (lands cleanly on the step), else some score of 100 and more. `None`: not
+    /// sure.
+    fn foresee<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        cells: &mut Cells<'_, '_, P, S>,
+        mut m: Mark,
+        mut g: Glide,
+        ticks: u32,
+    ) -> Option<f64> {
+        for _ in 0..ticks {
+            let fall = g.fall;
+            if !cells.glide(&mut g) {
+                return None;
+            }
+            // Where the fall damage or the end of the slide is decided by a hair: not sure.
+            let speed = g.vel[0].hypot(g.vel[2]);
+            if (g.on_ground && (fall - f64::from(self.fall_limit)).abs() < 1e-3)
+                || (speed - 0.003).abs() < 1e-7
+            {
+                return None;
+            }
+            if g.pos[1] < self.t.feet_y - 1.0 && !g.on_ground {
+                // Below the step, out of reach of a step up.
+                return Some(1000.0);
+            }
+            let o = Observation {
+                pos: g.pos,
+                vel: g.vel,
+                on_ground: g.on_ground,
+                ..m.o
+            };
+            let k = Tick {
+                fall: fall as f32,
+                hazard: false,
+                collided: false,
+                released: true,
+            };
+            if self.follow(&mut m, o, k) {
+                break;
+            }
+        }
+        // The column under the player, unless it stands on the line between two.
+        [0, 2]
+            .into_iter()
+            .all(|a| (g.pos[a] - g.pos[a].round()).abs() > glide::SLACK)
+            .then(|| self.score(&m))
+    }
+}
+
+/// The key taps of [`Controller::inch`]: one tick of keys (or a tick of sneaking and one of
+/// keys), then nothing until at rest.
+struct Taps<'a, 'v, P: Physics, S: ?Sized> {
+    view: &'a SourceView<'v, P, S>,
+    look: (f32, f32),
+    /// The floor to stay on.
+    y: f64,
+    /// How far from the wanted spot a resting point is (less is better).
+    score: &'a dyn Fn([f64; 3]) -> f64,
+    /// The distance (blocks) that makes a score of 1, the shorter one of the two axes.
+    half: f64,
+}
+
+/// A tap: the keys of its first tick, and of its second if it has one.
+type Tap = (Keys, Option<Keys>);
+
+/// Most ticks of a tap until at rest.
+const TAP_TICKS: u32 = 20;
+
+/// The crouch before a sneaking tap.
+const CROUCH: Keys = Keys {
+    sneak: true,
+    ..Keys::NONE
+};
+
+impl<P: Physics, S: BlockSource + ?Sized> Taps<'_, '_, P, S> {
+    /// Every tap, in order: nothing, sneaking (at once, and after a tick of crouching), walking.
+    fn all() -> impl Iterator<Item = Tap> {
+        let dirs = |sneak: bool| {
+            [
+                (true, false, false, false),
+                (false, true, false, false),
+                (false, false, true, false),
+                (false, false, false, true),
+                (true, false, true, false),
+                (true, false, false, true),
+                (false, true, true, false),
+                (false, true, false, true),
+            ]
+            .into_iter()
+            .map(move |(forward, back, left, right)| Keys {
+                forward,
+                back,
+                left,
+                right,
+                sneak,
+                ..Keys::NONE
+            })
+        };
+        std::iter::once((Keys::NONE, None))
+            .chain(dirs(true).flat_map(|k| [(k, None), (CROUCH, Some(k))]))
+            .chain(dirs(false).map(|k| (k, None)))
+    }
+
+    /// Tick `i` of a tap with `keys`, from `s`: whether it goes on (`true`), or has come to rest
+    /// (`false`); `None` once it leaves the floor.
+    fn tick(&self, s: &mut P::State, keys: Keys, i: u32) -> Option<bool> {
+        P::tick(s, keys, self.look.0, self.look.1, self.view);
+        let o = P::observe(s);
+        if !o.on_ground || (o.pos[1] - self.y).abs() > 1e-6 {
+            return None;
+        }
+        Some(!(i > 0 && o.vel[0].hypot(o.vel[2]) < jump::REST))
+    }
+
+    /// The score of the resting point of the player `s` with nothing pressed from tick `i` on;
+    /// `None` when it leaves the floor.
+    fn rest(&self, mut s: P::State, i: u32) -> Option<f64> {
+        for i in i..TAP_TICKS {
+            if !self.tick(&mut s, Keys::NONE, i)? {
+                break;
+            }
+        }
+        Some((self.score)(P::observe(&s).pos))
+    }
+
+    /// [`Taps::rest`] without the physics, to [`Taps::slack`]; `Err`: not sure.
+    fn foresee(
+        &self,
+        cells: &mut Cells<'_, '_, P, S>,
+        s: &P::State,
+        i: u32,
+    ) -> Result<Option<f64>, ()> {
+        let mut g = Glide::of::<P>(s).ok_or(())?;
+        for i in i..TAP_TICKS {
+            if !cells.glide(&mut g) {
+                return Err(());
+            }
+            if !g.on_ground || (g.pos[1] - self.y).abs() > 1e-6 {
+                return Ok(None);
+            }
+            let speed = g.vel[0].hypot(g.vel[2]);
+            if (speed - jump::REST).abs() < 1e-7 {
+                return Err(());
+            }
+            if i > 0 && speed < jump::REST {
+                break;
+            }
+        }
+        Ok(Some((self.score)(g.pos)))
+    }
+
+    /// How far a foreseen score near `score` may be from the real one, many times over.
+    fn slack(&self, score: f64) -> f64 {
+        1e-5 * (1.0 + score.sqrt() / self.half)
+    }
+
+    /// The best tap by running every one in the physics: its first keys, and those of its
+    /// second tick.
+    fn run(&self, start: &P::State) -> Tap {
+        let mut best = (f64::INFINITY, (Keys::NONE, None));
+        for (first, then) in Self::all() {
+            let mut s = *start;
+            let at_rest = |s: &mut P::State| -> Option<f64> {
+                self.tick(s, first, 0)?;
+                match then {
+                    // (Slow enough after the second tick is at rest too.)
+                    Some(k) if !self.tick(s, k, 1)? => Some((self.score)(P::observe(s).pos)),
+                    Some(_) => self.rest(*s, 2),
+                    None => self.rest(*s, 1),
+                }
+            };
+            if let Some(sc) = at_rest(&mut s)
+                && sc < best.0 - 1e-9
+            {
+                best = (sc, (first, then));
+            }
+        }
+        best.1
+    }
+
+    /// [`Taps::run`] with the physics only for the ticks with keys and for the taps that can be
+    /// the best: where the others come to rest is foreseen ([`crate::glide`]). `None` where that
+    /// is not certain.
+    fn foreseen(&self, start: &P::State) -> Option<Tap> {
+        // (Written so that a NaN fails.)
+        if !(self.half > 1e-3 && P::coasts(start)) {
+            return None;
+        }
+        let mut cells = Cells::<P, S>::new(self.view, P::observe(start).pos, self.y)?;
+        // The taps that can still win, in order: the state their end was foreseen from, the
+        // tick there, and the score (`best`: the least so far, right to the slack).
+        let mut best = f64::INFINITY;
+        let mut close: Vec<(Tap, P::State, u32, f64)> = Vec::new();
+        let apart = |more: f64, less: f64| more - self.slack(more) > less + self.slack(less);
+        // The tick of crouching, the same for every tap after one.
+        let mut crouched = None;
+        for (first, then) in Self::all() {
+            let mut s = *start;
+            let mut i = 0;
+            if first != Keys::NONE {
+                if then.is_some() {
+                    let (c, on) = *crouched.get_or_insert_with(|| {
+                        let mut c = *start;
+                        let on = self.tick(&mut c, CROUCH, 0).is_some();
+                        (c, on)
+                    });
+                    if !on {
+                        continue;
+                    }
+                    s = c;
+                } else if self.tick(&mut s, first, 0).is_none() {
+                    continue;
+                }
+                i = 1;
+            }
+            if let Some(k) = then {
+                match self.tick(&mut s, k, 1) {
+                    None => continue,
+                    Some(true) => i = 2,
+                    Some(false) => i = TAP_TICKS,
+                }
+            }
+            let sc = match self.foresee(&mut cells, &s, i) {
+                Ok(sc) => sc,
+                Err(()) => self.rest(s, i),
+            };
+            let Some(sc) = sc else { continue };
+            if best.is_finite() && apart(sc, best) {
+                continue;
+            }
+            if best.is_finite() && apart(best, sc) {
+                close.clear();
+            }
+            best = best.min(sc);
+            close.push(((first, then), s, i, sc));
+        }
+        let mut found = (f64::INFINITY, (Keys::NONE, None));
+        for (tap, s, i, foreseen) in close {
+            if apart(foreseen, best) {
+                continue;
+            }
+            let sc = self.rest(s, i);
+            if sc.is_none_or(|sc| (sc - foreseen).abs() > self.slack(foreseen)) {
+                if cfg!(test) {
+                    panic!("{:?}: {sc:?}, foreseen {foreseen}", P::VERSION);
+                }
+                return None;
+            }
+            if let Some(sc) = sc
+                && sc < found.0 - 1e-9
+            {
+                found = (sc, tap);
+            }
+        }
+        Some(found.1)
+    }
 }
 
 /// Result of running the physics ahead with fixed keys.
@@ -2116,73 +2467,19 @@ impl Controller {
         offsets: &dyn Fn([f64; 3]) -> (f64, f64),
         (mid, half): (f64, f64),
     ) -> (Keys, Option<Keys>) {
-        let crouch = Keys {
-            sneak: true,
-            ..Keys::NONE
+        let score = |p: [f64; 3]| {
+            let (a, l) = offsets(p);
+            ((a - mid) / half).powi(2) + (l / jump::LATERAL).powi(2)
         };
-        let rest = |first: Keys, then: Option<Keys>| -> Option<f64> {
-            let mut s = P::from_observation(obs, &self.live);
-            let mut o = *obs;
-            for i in 0..20 {
-                P::tick(
-                    &mut s,
-                    match (i, then) {
-                        (0, _) => first,
-                        (1, Some(k)) => k,
-                        _ => Keys::NONE,
-                    },
-                    look.0,
-                    look.1,
-                    view,
-                );
-                o = P::observe(&s);
-                if !o.on_ground || (o.pos[1] - f.feet_y).abs() > 1e-6 {
-                    return None;
-                }
-                if i > 0 && o.vel[0].hypot(o.vel[2]) < jump::REST {
-                    break;
-                }
-            }
-            let (a, l) = offsets(o.pos);
-            Some(((a - mid) / half).powi(2) + (l / jump::LATERAL).powi(2))
+        let start = P::from_observation(obs, &self.live);
+        let tap = Taps::<P, S> {
+            view,
+            look,
+            y: f.feet_y,
+            score: &score,
+            half: half.min(jump::LATERAL),
         };
-        let mut best = (
-            rest(Keys::NONE, None).unwrap_or(f64::INFINITY),
-            (Keys::NONE, None),
-        );
-        for sneak in [true, false] {
-            for (fw, bk, lf, rt) in [
-                (true, false, false, false),
-                (false, true, false, false),
-                (false, false, true, false),
-                (false, false, false, true),
-                (true, false, true, false),
-                (true, false, false, true),
-                (false, true, true, false),
-                (false, true, false, true),
-            ] {
-                let k = Keys {
-                    forward: fw,
-                    back: bk,
-                    left: lf,
-                    right: rt,
-                    sneak,
-                    ..Keys::NONE
-                };
-                if let Some(sc) = rest(k, None)
-                    && sc < best.0 - 1e-9
-                {
-                    best = (sc, (k, None));
-                }
-                if sneak
-                    && let Some(sc) = rest(crouch, Some(k))
-                    && sc < best.0 - 1e-9
-                {
-                    best = (sc, (crouch, Some(k)));
-                }
-            }
-        }
-        best.1
+        tap.foreseen(&start).unwrap_or_else(|| tap.run(&start))
     }
 
     /// A place that needs the player to move meanwhile: bridging (a side face) or towering.
@@ -2415,118 +2712,204 @@ impl Controller {
         clean: bool,
         far: Option<[f64; 3]>,
     ) -> (Keys, f64) {
-        let goal = t.target();
-        let from_y = self.path.steps[self.reached].feet_y;
-        // A landing may fall as far as the plan drops, and never into fall damage (above 3)
-        // otherwise; nor may the player step up above both floors: drifting sideways onto a
-        // higher neighbour (a slab) turns a planned 3-block drop into a damaging one.
-        let fall_limit = ((from_y - t.feet_y).max(3.0) + 1e-3) as f32;
-        let top_y = from_y.max(t.feet_y) + 0.02;
-        let up = t.node == NodeKind::Ground && t.feet_y > from_y + 0.02;
+        let aim = self.steer_aim(t, clean, far);
+        let start = Landing {
+            s: P::from_observation(obs, &self.live),
+            m: Mark {
+                o: *obs,
+                left: !obs.on_ground,
+                rested: false,
+                hurt: false,
+                touched: false,
+            },
+        };
+        self.steer_foreseen::<P, S>(view, &start, look, &aim, primaries)
+            .unwrap_or_else(|| self.steer_run::<P, S>(view, &start, look, &aim, primaries))
+    }
+
+    /// What [`Controller::steer_scored`] aims for.
+    fn steer_aim<'a>(&'a self, t: &'a Step, clean: bool, far: Option<[f64; 3]>) -> Aim<'a> {
+        let from = &self.path.steps[self.reached];
+        let from_y = from.feet_y;
+        Aim {
+            t,
+            from,
+            clean,
+            far,
+            // A landing may fall as far as the plan drops, and never into fall damage (above 3)
+            // otherwise; nor may the player step up above both floors: drifting sideways onto a
+            // higher neighbour (a slab) turns a planned 3-block drop into a damaging one.
+            fall_limit: ((from_y - t.feet_y).max(3.0) + 1e-3) as f32,
+            top_y: from_y.max(t.feet_y) + 0.02,
+            up: t.node == NodeKind::Ground && t.feet_y > from_y + 0.02,
+        }
+    }
+
+    /// The key sequences of [`Controller::steer_scored`], in their order: keys to hold, for how
+    /// many ticks at least and at most (then nothing).
+    fn steer_families(
+        primaries: &[Keys],
+        air: bool,
+    ) -> impl Iterator<Item = (Keys, std::ops::RangeInclusive<u32>)> {
         let back = Keys {
             back: true,
             ..Keys::NONE
         };
-        // One tick of a sequence with `k` held (`released`: its keys are let go by now);
-        // `true` once the sequence has ended, landed or at rest.
-        let step = |r: &mut Landing<P::State>, k: Keys, released: bool| -> bool {
-            let fall = P::fall_distance(&r.s);
-            P::tick(&mut r.s, k, look.0, look.1, view);
-            let o = P::observe(&r.s);
-            r.o = o;
-            r.hurt |= o.on_ground && (fall > fall_limit || o.pos[1] > top_y);
-            // The box in a hazard cell beside the path (a cactus by the landing) hurts too.
-            r.hurt |= self.beside_hazard(view, o.pos);
-            r.touched |= clean && P::horizontal_collision(&r.s);
-            let swim_in = t.node == NodeKind::Swim && o.pos[1] < f64::from(t.pos[1]) + 0.9;
-            let on_target = (o.pos[1] - t.feet_y).abs() < 0.02;
-            if !o.on_ground && !swim_in {
-                r.left = true;
-            } else if r.left && !swim_in && !on_target && (o.pos[1] - from_y).abs() < 0.02 {
-                // Back on the take-off floor (stepped down onto it): keep going.
-                r.left = false;
-            } else if r.left || swim_in {
-                r.left = true;
-                return true;
-            } else if released && o.vel[0].hypot(o.vel[2]) < 0.003 {
-                r.rested = true;
-                return true;
-            }
-            false
+        std::iter::once((Keys::NONE, 0..=0))
+            .chain(primaries.iter().map(|&k| (k, 1..=10)))
+            .chain(air.then_some((back, 1..=6)))
+    }
+
+    /// One tick of a landing steer's sequence with `k` held; `true` once it has ended.
+    fn steer_tick<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        aim: &Aim<'_>,
+        r: &mut Landing<P::State>,
+        k: Keys,
+        look: (f32, f32),
+        released: bool,
+    ) -> bool {
+        let fall = P::fall_distance(&r.s);
+        P::tick(&mut r.s, k, look.0, look.1, view);
+        let o = P::observe(&r.s);
+        let tick = Tick {
+            fall,
+            hazard: self.beside_hazard(view, o.pos),
+            collided: P::horizontal_collision(&r.s),
+            released,
         };
-        let score = |r: &Landing<P::State>| -> f64 {
-            let o = &r.o;
-            let fb = Pathfinder::start_block(o.pos);
-            let d = hdist(o.pos, goal);
-            let in_col = fb[0] == t.pos[0] && fb[2] == t.pos[2];
-            // Up onto the step with the centre still over the take-off column: the box stands
-            // on the step's floor (a head bump under a low ceiling cuts the jump short before
-            // the centre gets over), and the step counts as reached (`at`).
-            let from = &self.path.steps[self.reached];
-            let edge = up
-                && o.on_ground
-                && (o.pos[1] - t.feet_y).abs() < 0.02
-                && fb[0] == from.pos[0]
-                && fb[2] == from.pos[2]
-                && over(o.pos, t.pos, 0.3 - MIN_STEP_OVERLAP);
-            if r.hurt || (r.touched && r.left && !r.rested) {
-                1000.0 + d
-            } else if !r.left || r.rested {
-                100.0 + d
-            } else if edge
-                || (in_col && (t.node != NodeKind::Ground || (o.pos[1] - t.feet_y).abs() < 0.3))
-            {
-                far.map_or(d, |q| hdist(o.pos, q))
-            } else {
-                1000.0 + d
-            }
-        };
-        let start = Landing {
-            s: P::from_observation(obs, &self.live),
-            o: *obs,
-            left: !obs.on_ground,
-            rested: false,
-            hurt: false,
-            touched: false,
-        };
+        aim.follow(&mut r.m, o, tick)
+    }
+
+    /// [`Controller::steer_scored`] by running every sequence in the physics.
+    fn steer_run<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        start: &Landing<P::State>,
+        look: (f32, f32),
+        aim: &Aim<'_>,
+        primaries: &[Keys],
+    ) -> (Keys, f64) {
         let mut best = (f64::INFINITY, Keys::NONE);
-        // `first` held for each of `holds` ticks, then nothing, 48 ticks at most. The held
-        // ticks are run once and every release goes on from them: tick for tick what running
-        // each sequence from the start gives, for a third of the physics.
-        let mut family = |first: Keys, holds: std::ops::RangeInclusive<u32>| {
-            let mut held = start;
+        // The held ticks are run once and every release goes on from them: tick for tick what
+        // running each sequence from the start gives, for a third of the physics.
+        for (first, holds) in Self::steer_families(primaries, !start.m.o.on_ground) {
+            let mut held = *start;
             let (mut ticks, mut ended) = (0, false);
             for n in holds {
                 while ticks < n && !ended {
-                    ended = step(&mut held, first, false);
+                    ended = self.steer_tick::<P, S>(view, aim, &mut held, first, look, false);
                     ticks += 1;
                 }
                 let mut r = held;
                 if !ended {
-                    for _ in ticks..48 {
-                        if step(&mut r, Keys::NONE, true) {
+                    for _ in ticks..STEER_LIMIT {
+                        if self.steer_tick::<P, S>(view, aim, &mut r, Keys::NONE, look, true) {
                             break;
                         }
                     }
                 }
-                let sc = score(&r);
+                let sc = aim.score(&r.m);
                 if sc < best.0 {
-                    best = (sc, if n == 0 { Keys::NONE } else { first });
+                    best = (sc, first);
                 }
                 if ended {
                     // Landed while the keys were still held: a longer hold is this same run.
                     break;
                 }
             }
-        };
-        family(Keys::NONE, 0..=0);
-        for &primary in primaries {
-            family(primary, 1..=10);
-        }
-        if !obs.on_ground {
-            family(back, 1..=6);
         }
         (best.1, best.0)
+    }
+
+    /// [`Controller::steer_run`] with the physics only for the keys held and for the sequences
+    /// that can be the best: the ends of the others are foreseen ([`crate::glide`]). The same
+    /// keys and score. `None` where that is not certain, or where no sequence lands cleanly on
+    /// the step (then the others' scores matter too).
+    fn steer_foreseen<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        start: &Landing<P::State>,
+        look: (f32, f32),
+        aim: &Aim<'_>,
+        primaries: &[Keys],
+    ) -> Option<(Keys, f64)> {
+        if aim.up || aim.t.node != NodeKind::Ground || !P::coasts(&start.s) {
+            return None;
+        }
+        let mut cells = Cells::<P, S>::new(view, start.m.o.pos, aim.t.feet_y)?;
+        // The sequences that can still win, in order: the least score known so far (`best`, right
+        // to the slack) and those as close to it as makes no difference, each at the point its
+        // end was foreseen from, with the ticks it has left (0: run to its end).
+        let mut best = f64::INFINITY;
+        let mut close: Vec<(Keys, Landing<P::State>, u32, f64)> = Vec::new();
+        for (first, holds) in Self::steer_families(primaries, !start.m.o.on_ground) {
+            let mut held = *start;
+            let (mut ticks, mut ended) = (0, false);
+            for n in holds {
+                while ticks < n && !ended {
+                    ended = self.steer_tick::<P, S>(view, aim, &mut held, first, look, false);
+                    ticks += 1;
+                }
+                if held.m.hurt || held.m.touched {
+                    // No clean landing any more, however long the keys are held.
+                    break;
+                }
+                let mut r = held;
+                let mut left = if ended { 0 } else { STEER_LIMIT - ticks };
+                let mut score = None;
+                while left > 0 {
+                    score = Glide::of::<P>(&r.s)
+                        .and_then(|g| aim.foresee::<P, S>(&mut cells, r.m, g, left));
+                    if score.is_some() {
+                        break;
+                    }
+                    // Not plain ground just here: a tick of physics, then look again.
+                    left -= 1;
+                    if self.steer_tick::<P, S>(view, aim, &mut r, Keys::NONE, look, true) {
+                        left = 0;
+                    }
+                    if r.m.hurt || r.m.touched {
+                        score = Some(1000.0);
+                        break;
+                    }
+                }
+                let sc = score.unwrap_or_else(|| aim.score(&r.m));
+                if sc < 100.0 && sc <= best + CLOSE {
+                    if sc < best - CLOSE {
+                        close.clear();
+                    }
+                    best = best.min(sc);
+                    close.push((first, r, left, sc));
+                }
+                if ended {
+                    break;
+                }
+            }
+        }
+        let mut found = None;
+        for (keys, mut r, left, foreseen) in close {
+            if foreseen > best + CLOSE {
+                continue;
+            }
+            for _ in 0..left {
+                if self.steer_tick::<P, S>(view, aim, &mut r, Keys::NONE, look, true) {
+                    break;
+                }
+            }
+            let sc = aim.score(&r.m);
+            if (sc - foreseen).abs() > CLOSE / 4.0 {
+                if cfg!(test) {
+                    panic!("{:?}: {sc}, foreseen {foreseen}", P::VERSION);
+                }
+                return None;
+            }
+            if found.is_none_or(|(_, b)| sc < b) {
+                found = Some((keys, sc));
+            }
+        }
+        found
     }
 
     /// Whether a feet position is in a column of the current move (or the next one).
@@ -2772,6 +3155,22 @@ impl Controller {
         keys: Keys,
         look: (f32, f32),
     ) -> (bool, bool) {
+        if open_ground::<P, S>(view, obs, &self.live, keys, look) {
+            return (true, true);
+        }
+        self.safe_run::<P, S>(view, obs, keys, look, true)
+    }
+
+    /// [`Controller::safe`] by running the physics, with `foresee` only until the rest is
+    /// certain ([`stays`]).
+    fn safe_run<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        obs: &Observation,
+        keys: Keys,
+        look: (f32, f32),
+        foresee: bool,
+    ) -> (bool, bool) {
         let mut s = P::from_observation(obs, &self.live);
         let mut clear = true;
         // In the air with the centre outside the move's columns: fine only if the box lands
@@ -2780,6 +3179,10 @@ impl Controller {
         // A hazard is no graze to give way to: a hard limit like leaving the floor.
         let watch = !self.beside_hazard(view, obs.pos);
         for i in 0..12 {
+            if foresee && i == 1 && P::observe(&s).on_ground && stays::<P, S>(view, &s, 11) {
+                // On plain floors to the end: nothing more can happen.
+                break;
+            }
             let k = if i == 0 { keys } else { Keys::NONE };
             P::tick(&mut s, k, look.0, look.1, view);
             let o = P::observe(&s);
@@ -2934,6 +3337,9 @@ impl Controller {
 /// reached while the centre is still over the previous step at another height.
 const MIN_STEP_OVERLAP: f64 = 0.1;
 
+/// Most ticks of a landing steer's sequence.
+const STEER_LIMIT: u32 = 48;
+
 /// Ticks the movement-only steering looks ahead per key direction.
 const STEER_TICKS: u32 = 3;
 
@@ -3073,6 +3479,121 @@ fn rollout<P: Physics, S: BlockSource + ?Sized>(
         on_ground: o.on_ground,
         collided,
     }
+}
+
+/// Whether the player `s` with nothing pressed stays on its floor for `ticks` ticks, touching
+/// nothing sideways and in no hazard ([`crate::glide`]). `false`: not sure.
+fn stays<P: Physics, S: BlockSource + ?Sized>(
+    view: &SourceView<'_, P, S>,
+    s: &P::State,
+    ticks: u32,
+) -> bool {
+    let Some(mut g) = Glide::of::<P>(s) else {
+        return false;
+    };
+    let Some(mut cells) = Cells::<P, S>::new(view, g.pos, g.pos[1]) else {
+        return false;
+    };
+    for _ in 0..ticks {
+        if !(cells.glide(&mut g) && g.on_ground) {
+            return false;
+        }
+        if g.vel[0] == 0.0 && g.vel[2] == 0.0 {
+            // At rest.
+            break;
+        }
+    }
+    true
+}
+
+/// Whether `keys` for a tick and then nothing keep an ordinary walker on flat open ground until
+/// it has stopped: it stands on a whole height, and the box it can sweep (this tick's motion and
+/// acceleration, then the slide over ordinary floors) is over [`flag::FIRM`] floors only, with
+/// nothing in the two cells above them that collides, holds, hurts or flows. Such a player is on
+/// the ground after every tick (it falls onto a floor that is there) and touches nothing, so the
+/// physics need not be run. `false`: not sure.
+fn open_ground<P: Physics, S: BlockSource + ?Sized>(
+    view: &SourceView<'_, P, S>,
+    obs: &Observation,
+    live: &Live,
+    keys: Keys,
+    look: (f32, f32),
+) -> bool {
+    let [x, y, z] = obs.pos;
+    // Standing: a vertical speed that presses onto the floor (at rest it is that of one tick
+    // of gravity, and one too small would be cut to nothing and leave the ground for a tick).
+    if !(obs.on_ground
+        && y.floor() == y
+        && obs.vel[1] < -0.01
+        && obs.vel[1] > -1.0
+        && x.abs() < 2.9e7
+        && z.abs() < 2.9e7
+        && !keys.jump
+        && !keys.sneak)
+    {
+        return false;
+    }
+    let Some(speed) = P::walker_speed(obs, live).filter(|v| *v < 1.0) else {
+        return false;
+    };
+    // The keys' acceleration, at most `speed` long (the input is no longer than 1): along the
+    // look, `strafe` to its left.
+    let axis = |a: bool, b: bool| f64::from(i8::from(a) - i8::from(b));
+    let (f, s) = (axis(keys.forward, keys.back), axis(keys.left, keys.right));
+    let k = if f != 0.0 && s != 0.0 {
+        speed * std::f64::consts::FRAC_1_SQRT_2
+    } else {
+        speed
+    };
+    let (sin, cos) = f64::from(look.0).to_radians().sin_cos();
+    let acc = [(s * cos - f * sin) * k, (f * cos + s * sin) * k];
+    // The first tick moves by the velocity plus none to all of the acceleration; every tick
+    // after it by 0.6 * 0.91 of the one before: 1 / (1 - 0.546) = 2.2027 times the first in
+    // all. The margin covers the client's sine table and rounding.
+    let range = |p: f64, v: f64, a: f64| {
+        let (lo, hi) = (v.min(v + a).min(0.0), v.max(v + a).max(0.0));
+        (p - 0.302 + lo * 2.205, p + 0.302 + hi * 2.205)
+    };
+    let (x0, x1) = range(x, obs.vel[0], acc[0]);
+    let (z0, z1) = range(z, obs.vel[2], acc[1]);
+    // (Written so that a NaN fails.)
+    if !(x1 - x0 < 4.0 && z1 - z0 < 4.0) {
+        return false;
+    }
+    if let Some(b) = view.src.world_border()
+        && !(x0 > b.west() + 1.0
+            && x1 < b.east() - 1.0
+            && z0 > b.north() + 1.0
+            && z1 < b.south() - 1.0)
+    {
+        return false;
+    }
+    let tbl = table(P::VERSION);
+    let class = |x: i32, y: i32, z: i32| {
+        view.raw(x, y, z)
+            .map(|r| &tbl.classes[tbl.index(r) as usize])
+    };
+    let y = y as i32;
+    // The cells the box can be in, and those a shape reaching out of its cell (by a quarter
+    // block at most) could touch it from.
+    let cell = |v: f64| v.floor() as i32;
+    let (cx, cz) = (cell(x0)..=cell(x1), cell(z0)..=cell(z1));
+    (cell(x0 - 0.25)..=cell(x1 + 0.25)).all(|x| {
+        (cell(z0 - 0.25)..=cell(z1 + 0.25)).all(|z| {
+            let within = |c: &Class| !c.has(flag::JUTS);
+            match (cx.contains(&x), cz.contains(&z)) {
+                (true, true) => {
+                    class(x, y - 1, z).is_some_and(|c| c.has(flag::FIRM))
+                        && class(x, y, z).is_some_and(Class::is_open)
+                        && class(x, y + 1, z).is_some_and(Class::is_open)
+                        && class(x, y + 2, z).is_some_and(within)
+                }
+                // Shapes reach out along one axis: not round a corner.
+                (false, false) => true,
+                _ => class(x, y, z).is_some_and(within) && class(x, y + 1, z).is_some_and(within),
+            }
+        })
+    })
 }
 
 /// `MathHelper.wrapDegrees` for `f32`.
@@ -3265,6 +3786,14 @@ fn boundary_dist(p: [f64; 3], from: [i32; 3], dx: i32, dz: i32) -> f64 {
     }
     if d.is_infinite() { 0.0 } else { d }
 }
+
+#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[path = "control_open_tests.rs"]
+pub(crate) mod open_tests;
+
+#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+#[path = "control_glide_tests.rs"]
+mod glide_tests;
 
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
 mod tests {

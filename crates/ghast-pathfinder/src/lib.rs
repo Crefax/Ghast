@@ -61,6 +61,7 @@ mod cost;
 mod door;
 #[cfg(feature = "client")]
 mod follower;
+mod glide;
 mod goal;
 mod jump;
 mod moves;

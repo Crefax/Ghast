@@ -151,7 +151,7 @@ impl PartialEq for Goal {
 
 /// The feet blocks of [`Goal::GetToBlock`]: beside the block (feet level and one below, the
 /// head beside it) and on top.
-fn beside(b: [i32; 3]) -> [[i32; 3]; 9] {
+pub(crate) fn beside(b: [i32; 3]) -> [[i32; 3]; 9] {
     let [x, y, z] = b;
     [
         [x + 1, y, z],

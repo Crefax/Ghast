@@ -40,6 +40,7 @@ use ghast_physics::Keys;
 
 use crate::Version;
 use crate::class::{Class, flag};
+use crate::glide::{self, CLOSE, Cells, Glide};
 use crate::physics::{Physics, SourceView};
 use crate::world::BlockSource;
 
@@ -137,6 +138,9 @@ pub(crate) const MAX_SIDE: u8 = 2;
     feature = "v26_2"
 ))]
 pub(crate) const MAX_DIAGONAL_GAP: u8 = 4;
+/// No jump of the tables lands further from its start block along an axis (the start of the
+/// run-up).
+pub(crate) const REACH: i32 = 5;
 /// Height changes measured (landing floor minus take-off floor).
 pub(crate) const DYS: [i8; 4] = [1, 0, -1, -2];
 
@@ -774,6 +778,189 @@ pub(crate) struct Landed {
     pub(crate) probe: Option<[f64; 3]>,
 }
 
+/// Most ticks of a flight.
+const FLIGHT_LIMIT: u32 = 60;
+
+/// A flight of [`attempt_onto`] after its jump tick, to its landing or its end.
+#[derive(Clone)]
+struct Air<St> {
+    trace: Vec<[f64; 3]>,
+    state: St,
+    landed: bool,
+    fall: f32,
+    ticks: u32,
+}
+
+/// A release that may be the best one: the ticks the keys are held, its score, and its flight if
+/// the physics ran it already.
+type Close<St> = (u32, f64, Option<Air<St>>);
+
+/// The flights of [`attempt_onto`]: the run keys held for some ticks, then nothing.
+struct Flight<'a, 'v, P: Physics, S: ?Sized> {
+    view: &'a SourceView<'v, P, S>,
+    keys: Keys,
+    yaw: f32,
+    land: [i32; 3],
+}
+
+/// The best release of a flight: the ticks the keys stay held, and the flight.
+type Release<St> = Option<(u32, Air<St>)>;
+
+impl<P: Physics, S: BlockSource + ?Sized> Flight<'_, '_, P, S> {
+    /// The flight from `s`, `limit` ticks at most, with the keys held for `n` ticks; `each` sees
+    /// the state before every tick.
+    fn air(
+        &self,
+        s: &P::State,
+        limit: u32,
+        n: u32,
+        mut each: impl FnMut(&P::State),
+    ) -> Air<P::State> {
+        let land_y = f64::from(self.land[1]);
+        let mut state = *s;
+        let mut trace = Vec::with_capacity(24);
+        let (mut landed, mut fall) = (false, 0.0);
+        for i in 0..limit {
+            each(&state);
+            let k = if i < n { self.keys } else { Keys::NONE };
+            let before = P::fall_distance(&state);
+            P::tick(&mut state, k, self.yaw, 0.0, self.view);
+            let o = P::observe(&state);
+            trace.push(o.pos);
+            if P::horizontal_collision(&state) || o.pos[1] < land_y - 3.0 {
+                break;
+            }
+            if o.on_ground {
+                (landed, fall) = (true, before);
+                break;
+            }
+        }
+        Air {
+            ticks: trace.len() as u32,
+            trace,
+            state,
+            landed,
+            fall,
+        }
+    }
+
+    /// The flight with the keys held for `n` ticks, from the states `held` of the flight `full`
+    /// that holds them to its end.
+    fn released(&self, full: &Air<P::State>, held: &[P::State], n: u32) -> Air<P::State> {
+        if n == full.ticks {
+            return full.clone();
+        }
+        let mut r = self.air(&held[n as usize], FLIGHT_LIMIT - n, 0, |_| {});
+        r.trace
+            .splice(0..0, full.trace[..n as usize].iter().copied());
+        r.ticks += n;
+        r
+    }
+
+    /// How far from the landing block's centre a landing at `p` is; 1000 and more off the block.
+    fn score(&self, landed: bool, p: [f64; 3]) -> f64 {
+        let l = self.land;
+        let d = (p[0] - (f64::from(l[0]) + 0.5)).hypot(p[2] - (f64::from(l[2]) + 0.5));
+        let in_col = p[0].floor() as i32 == l[0] && p[2].floor() as i32 == l[2];
+        if landed && in_col && (p[1] - f64::from(l[1])).abs() < 0.3 {
+            d
+        } else {
+            1000.0 + d
+        }
+    }
+
+    /// The release whose landing is nearest the block's centre (the longest hold of equals), by
+    /// running each in the physics; `None` when none lands on it.
+    fn best_run(&self, full: &Air<P::State>, held: &[P::State]) -> Release<P::State> {
+        let mut best: Option<(f64, u32, Air<P::State>)> = None;
+        for n in (0..=full.ticks).rev() {
+            let r = self.released(full, held, n);
+            let Some(&end) = r.trace.last() else { continue };
+            let score = self.score(r.landed, end);
+            if score < 1000.0 && best.as_ref().is_none_or(|b| score < b.0) {
+                best = Some((score, n, r));
+            }
+        }
+        best.map(|(_, n, r)| (n, r))
+    }
+
+    /// [`Flight::score`] of the flight that lets go at `s`, without the physics: to
+    /// [`glide::SLACK`] below 1000, else some score of 1000 and more. `None`: not sure.
+    fn foresee(&self, cells: &mut Cells<'_, '_, P, S>, s: &P::State, ticks: u32) -> Option<f64> {
+        let mut g = Glide::of::<P>(s)?;
+        for _ in 0..ticks {
+            if !cells.glide(&mut g) {
+                return None;
+            }
+            if g.on_ground {
+                // (On the line between two columns: not sure.)
+                return [0, 2]
+                    .into_iter()
+                    .all(|a| (g.pos[a] - g.pos[a].round()).abs() > glide::SLACK)
+                    .then(|| self.score(true, g.pos));
+            }
+            if g.pos[1] < f64::from(self.land[1]) - 1.0 {
+                // Below the block, out of reach of a step up.
+                return Some(1000.0);
+            }
+        }
+        Some(1000.0)
+    }
+
+    /// [`Flight::best_run`] with the physics only for the releases that can be the best: where
+    /// the others land is foreseen ([`crate::glide`]). The outer `None`: not certain.
+    fn best_foreseen(&self, full: &Air<P::State>, held: &[P::State]) -> Option<Release<P::State>> {
+        let (a, l) = (P::observe(held.first()?).pos, self.land);
+        let middle = [
+            (a[0] + f64::from(l[0]) + 0.5) / 2.0,
+            a[1],
+            (a[2] + f64::from(l[2]) + 0.5) / 2.0,
+        ];
+        let mut cells = Cells::<P, S>::new(self.view, middle, f64::from(l[1]).min(a[1]))?;
+        // The releases that can still win, longest hold first, with their scores (`best`: the
+        // least so far, right to the slack).
+        let mut best = f64::INFINITY;
+        let mut close: Vec<Close<P::State>> = Vec::new();
+        for n in (0..=full.ticks).rev() {
+            let mut run = None;
+            let foreseen = (n < full.ticks)
+                .then(|| self.foresee(&mut cells, &held[n as usize], FLIGHT_LIMIT - n))
+                .flatten();
+            let sc = match foreseen {
+                Some(sc) => sc,
+                None => {
+                    let r = self.released(full, held, n);
+                    let sc = self.score(r.landed, *r.trace.last()?);
+                    run = Some(r);
+                    sc
+                }
+            };
+            if sc < 1000.0 && sc <= best + CLOSE {
+                best = best.min(sc);
+                close.push((n, sc, run));
+            }
+        }
+        let mut found: Option<(f64, u32, Air<P::State>)> = None;
+        for (n, foreseen, run) in close {
+            if foreseen > best + CLOSE {
+                continue;
+            }
+            let r = run.unwrap_or_else(|| self.released(full, held, n));
+            let sc = self.score(r.landed, *r.trace.last()?);
+            if (sc - foreseen).abs() > CLOSE / 4.0 {
+                if cfg!(test) {
+                    panic!("{:?}: {sc}, foreseen {foreseen}", P::VERSION);
+                }
+                return None;
+            }
+            if found.as_ref().is_none_or(|b| sc < b.0) {
+                found = Some((sc, n, r));
+            }
+        }
+        Some(found.map(|(_, n, r)| (n, r)))
+    }
+}
+
 /// Runs the [policy](self#policy) in the physics: from `start` (standing on the take-off
 /// block), toward (`dx`, `dz`) with the yaw fixed at `yaw`, onto the landing block whose feet
 /// block is `land` (floor at its bottom). `Some` only when the run lands on that block
@@ -801,7 +988,6 @@ pub(crate) fn attempt_onto<P: Physics, S: BlockSource + ?Sized>(
     then: Option<([i32; 3], f64)>,
 ) -> Option<Landed> {
     let land_y = f64::from(land[1]);
-    let goal = [f64::from(land[0]) + 0.5, f64::from(land[2]) + 0.5];
     let in_col = |p: &[f64; 3]| p[0].floor() as i32 == land[0] && p[2].floor() as i32 == land[2];
     let keys = mode.keys();
     let mut s = start;
@@ -813,19 +999,21 @@ pub(crate) fn attempt_onto<P: Physics, S: BlockSource + ?Sized>(
         if ticks > 40 || !P::observe(&s).on_ground {
             return None;
         }
-        let leave = mode.at_once() || {
+        // The tick without a jump: when it leaves the floor, the jump is pressed instead.
+        let mut leave = mode.at_once();
+        if !leave {
             let mut probe = s;
             P::tick(&mut probe, keys, yaw, 0.0, view);
             let o = P::observe(&probe);
             probe_at = Some(o.pos);
-            !o.on_ground
-        };
-        let k = if leave {
-            Keys { jump: true, ..keys }
-        } else {
-            keys
-        };
-        P::tick(&mut s, k, yaw, 0.0, view);
+            leave = !o.on_ground;
+            if !leave {
+                s = probe;
+            }
+        }
+        if leave {
+            P::tick(&mut s, Keys { jump: true, ..keys }, yaw, 0.0, view);
+        }
         ticks += 1;
         if P::horizontal_collision(&s) {
             return None;
@@ -836,67 +1024,20 @@ pub(crate) fn attempt_onto<P: Physics, S: BlockSource + ?Sized>(
         }
     }
     // In the air: the keys for `n` more ticks, then none.
-    struct Air<St> {
-        trace: Vec<[f64; 3]>,
-        state: St,
-        landed: bool,
-        fall: f32,
-        ticks: u32,
-    }
-    let air = |n: u32| {
-        let mut st = s;
-        let mut tr = Vec::with_capacity(24);
-        for i in 0..60u32 {
-            let k = if i < n { keys } else { Keys::NONE };
-            let before = P::fall_distance(&st);
-            P::tick(&mut st, k, yaw, 0.0, view);
-            let o = P::observe(&st);
-            tr.push(o.pos);
-            if P::horizontal_collision(&st) || o.pos[1] < land_y - 3.0 {
-                break;
-            }
-            if o.on_ground {
-                return Air {
-                    trace: tr,
-                    state: st,
-                    landed: true,
-                    fall: before,
-                    ticks: i + 1,
-                };
-            }
-        }
-        let ticks = tr.len() as u32;
-        Air {
-            trace: tr,
-            state: st,
-            landed: false,
-            fall: 0.0,
-            ticks,
-        }
+    let fly = Flight::<P, S> {
+        view,
+        keys,
+        yaw,
+        land,
     };
-    // Keys held for the whole flight first: no later release changes anything.
-    let full = air(60);
-    let mut best: Option<(f64, u32)> = None;
-    for n in (0..=full.ticks).rev() {
-        let r = if n == full.ticks { None } else { Some(air(n)) };
-        let r = r.as_ref().unwrap_or(&full);
-        let Some(end) = r.trace.last() else { continue };
-        let d = (end[0] - goal[0]).hypot(end[2] - goal[1]);
-        let score = if r.landed && in_col(end) && (end[1] - land_y).abs() < 0.3 {
-            d
-        } else {
-            1000.0 + d
-        };
-        if best.is_none_or(|(b, _)| score < b) {
-            best = Some((score, n));
-        }
-    }
-    let (score, n) = best?;
-    if score >= 1000.0 {
-        return None;
-    }
+    // Keys held for the whole flight first: no later release changes anything. The other
+    // flights go on from it where they let go.
+    let mut held = Vec::with_capacity(16);
+    let full = fly.air(&s, FLIGHT_LIMIT, FLIGHT_LIMIT, |st| held.push(*st));
+    let (n, r) = fly
+        .best_foreseen(&full, &held)
+        .unwrap_or_else(|| fly.best_run(&full, &held))?;
     let run_ticks = ticks;
-    let r = if n == full.ticks { full } else { air(n) };
     let mut st = r.state;
     if (P::observe(&st).pos[1] - land_y).abs() > 1e-6 {
         return None;
@@ -2267,5 +2408,111 @@ mod index_tests {
             // Both answers occur often.
             assert!(found.iter().all(|&n| n > 1000), "{v:?} {found:?}");
         }
+    }
+}
+
+/// Gap-jump releases foreseen ([`crate::glide`]) against running each in the physics.
+#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+mod flight_tests {
+    use super::*;
+    use crate::control::open_tests::{Limited, Rng};
+    use crate::glide::tests::{Hills, moving, per_version};
+    #[cfg(feature = "v26_1")]
+    use crate::physics::P26;
+    #[cfg(feature = "v26_2")]
+    use crate::physics::P262;
+    #[cfg(feature = "v26_3")]
+    use crate::physics::P263;
+    #[cfg(feature = "v26_4")]
+    use crate::physics::P264;
+    use crate::physics::{Live, P12, P16, P18};
+
+    /// Jumps from random places on random ground toward a block a few away.
+    fn flights<P: Physics>(rounds: u64) {
+        let v = P::VERSION;
+        let (mut all, mut quick, mut lands) = (0u32, 0u32, 0u32);
+        for round in 0..rounds {
+            let mut r = Rng((round + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+            let hills = Hills::new(v, &mut r);
+            let view = SourceView::<P, Limited>::new(&hills.world);
+            for _ in 0..12 {
+                let pos = hills.spot(&mut r, 3.0);
+                let obs = moving(&mut r, pos);
+                let yaw = obs.yaw;
+                let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+                let far = r.range(1.0, 4.2);
+                let to = [obs.pos[0] - sin * far, obs.pos[2] + cos * far];
+                let land = [
+                    to[0].floor() as i32,
+                    hills.top(to[0], to[1]) as i32,
+                    to[1].floor() as i32,
+                ];
+                let keys = Keys {
+                    forward: true,
+                    sprint: r.one_in(2),
+                    ..Keys::NONE
+                };
+                let mut s = P::from_observation(&obs, &Live::default());
+                for _ in 0..r.below(4) {
+                    P::tick(&mut s, keys, yaw, 0.0, &view);
+                }
+                P::tick(&mut s, Keys { jump: true, ..keys }, yaw, 0.0, &view);
+                let fly = Flight::<P, _> {
+                    view: &view,
+                    keys,
+                    yaw,
+                    land,
+                };
+                let mut held = Vec::new();
+                let full = fly.air(&s, FLIGHT_LIMIT, FLIGHT_LIMIT, |st| held.push(*st));
+                let slow = fly.best_run(&full, &held);
+                all += 1;
+                lands += u32::from(slow.is_some());
+                let Some(fast) = fly.best_foreseen(&full, &held) else {
+                    continue;
+                };
+                quick += 1;
+                let bits = |r: &Release<P::State>| {
+                    r.as_ref().map(|(n, a)| {
+                        let o = P::observe(&a.state);
+                        let trace: Vec<_> = a.trace.iter().map(|p| p.map(f64::to_bits)).collect();
+                        let vel = o.vel.map(f64::to_bits);
+                        (
+                            *n,
+                            trace,
+                            vel,
+                            o.on_ground,
+                            a.landed,
+                            a.fall.to_bits(),
+                            a.ticks,
+                        )
+                    })
+                };
+                assert_eq!(
+                    bits(&fast),
+                    bits(&slow),
+                    "{v:?} {round}: {land:?} from {obs:?}"
+                );
+            }
+        }
+        println!("{v:?}: {all} flights, {lands} land, {quick} foreseen");
+        assert!(
+            quick * 10 > all * 8 && lands * 8 > all,
+            "{v:?}: {quick}, {lands} of {all}"
+        );
+    }
+
+    per_version! { flights, 40, 2000;
+        flights_1_8, flights_long_1_8: P18;
+        flights_1_12, flights_long_1_12: P12;
+        flights_1_16, flights_long_1_16: P16;
+        #[cfg(feature = "v26_1")]
+        flights_26_1, flights_long_26_1: P26;
+        #[cfg(feature = "v26_2")]
+        flights_26_2, flights_long_26_2: P262;
+        #[cfg(feature = "v26_3")]
+        flights_26_3, flights_long_26_3: P263;
+        #[cfg(feature = "v26_4")]
+        flights_26_4, flights_long_26_4: P264;
     }
 }

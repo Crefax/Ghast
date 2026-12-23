@@ -19,6 +19,9 @@ use crate::moves::{
 use crate::sim::{SimOutcome, SimReport, simulate};
 use crate::world::{BlockSource, BuildKeyHasher, Grid, Sections};
 
+mod settled;
+use settled::{Looks, settled};
+
 /// Digging through blocks (off by default): cost per block in ticks
 /// `base + ticks_per_hardness * hardness`, blocks harder than `max_hardness` are never dug.
 /// With break ticks per block state ([`Search::with_dig_ticks`]; the follower passes its
@@ -748,6 +751,7 @@ impl Pathfinder {
             place_budget: None,
             air: self.cfg.air.then_some((MAX_AIR, MAX_AIR)),
             start_feet: None,
+            looks: Looks::default(),
         }
     }
 
@@ -1036,6 +1040,8 @@ struct SearchState {
     /// The start breaks a no-step rule ([`Config::constraints`]): moves may stand on no-step
     /// cells, at [`ESCAPE_TICKS`] each, until the first node off them is expanded.
     rule_escape: bool,
+    /// Nodes expanded when the search next looks whether its answer is final ([`settled`]).
+    look_at: usize,
 }
 
 /// How much more a path may cost to end standing on a floor instead of swimming or on a
@@ -1169,6 +1175,8 @@ pub struct Search {
     air: Option<(i32, i32)>,
     /// The player's real feet in the start block ([`Search::with_start_feet`]).
     start_feet: Option<[f64; 3]>,
+    /// When to look for an early end ([`settled`]).
+    looks: Looks,
 }
 
 /// The chunk columns a [`Goal::Near`] sphere of `radius` round `pos` reaches into (just the
@@ -1413,10 +1421,10 @@ impl Search {
     }
 
     /// Whether the search ended because every node reachable from the start through known
-    /// (loaded) terrain was expanded, not because of the node budget
-    /// ([`Config::max_nodes`]). A partial result of an exhausted search is final for the
-    /// world as it is: no path to the goal exists through the loaded terrain, and the path
-    /// ends at the reachable node closest to the goal.
+    /// (loaded) terrain was expanded, or because the ones left could not change its result, not
+    /// because of the node budget ([`Config::max_nodes`]). A partial result of an exhausted
+    /// search is final for the world as it is: no path to the goal exists through the loaded
+    /// terrain, and the path ends at the reachable node closest to the goal.
     #[must_use]
     pub fn exhausted(&self) -> bool {
         self.exhausted
@@ -1481,6 +1489,7 @@ impl Search {
                 escape,
                 wet_end: None,
                 rule_escape: false,
+                look_at: self.looks.first,
             };
             if let Some(r) = &self.rules {
                 st.rule_escape = r.steps_on(&mut g, self.from, false);
@@ -1510,9 +1519,32 @@ impl Search {
         let mut n = 0usize;
         // `Some(found)` once the search ends.
         let mut end: Option<Option<u32>> = None;
+        // The next `n` to stop at: the limit, or a look whether the answer is final by now.
+        let early = self.cfg.dig.is_none()
+            && self.cfg.place.is_none()
+            && self.rules.is_none()
+            && !self.outside;
+        let stop_at = |st: &SearchState, n: usize| {
+            if early {
+                limit.min(n.saturating_add(st.look_at.saturating_sub(st.expanded)))
+            } else {
+                limit
+            }
+        };
+        let mut stop = stop_at(st, 0);
         loop {
-            if n >= limit {
-                break;
+            if n >= stop {
+                if n >= limit {
+                    break;
+                }
+                st.look_at = st.expanded.saturating_mul(2);
+                stop = stop_at(st, n);
+                if settled(&mut g, &self.cfg, (&self.goal, &self.heur), self.looks, st) {
+                    // Expanding the rest would change nothing.
+                    self.exhausted = true;
+                    end = Some(None);
+                    break;
+                }
             }
             if n % 64 == 63
                 && let (Some(t0), Some(max)) = (started, budget.time)
@@ -1593,6 +1625,12 @@ impl Search {
                 pos,
                 &sp,
                 &mut st.edges,
+            );
+            debug_assert!(
+                self.cfg.dig.is_some()
+                    || self.cfg.place.is_some()
+                    || st.edges.iter().all(|e| within_moves(&self.cfg, pos, e.to)),
+                "a move beyond `within_moves` from {pos:?}"
             );
             if matches!(kind, MoveKind::Walk | MoveKind::Ascend) {
                 // A jump-up is priced by the move before it ([`ASCEND_TICKS`]).
@@ -1854,6 +1892,7 @@ impl Search {
                 escape: Vec::new(),
                 wet_end: None,
                 rule_escape: false,
+                look_at: usize::MAX,
             });
         }
     }
@@ -2165,6 +2204,23 @@ pub(crate) fn successors<S: BlockSource + ?Sized>(
     }
 }
 
+/// Whether a move may lead from feet block `p` to `q`, as far as where they lie tells: a gap
+/// jump (every other move to a neighbouring column or in the same one lies within the same
+/// bounds), or a drop from one column into the next. No edge of [`successors`] without digging
+/// and placing leads elsewhere ([`Search::step`] checks each in debug builds), and [`settled`]
+/// builds on that: **a new kind of move that leads further has to widen this and
+/// `Look::sources`**.
+fn within_moves(cfg: &Config, p: [i32; 3], q: [i32; 3]) -> bool {
+    let (dx, dy, dz) = ((q[0] - p[0]).abs(), q[1] - p[1], (q[2] - p[2]).abs());
+    (dx.max(dz) <= jump::REACH && (-2..=1).contains(&dy))
+        || (dx + dz == 1 && (-deepest_move(cfg)..=0).contains(&dy))
+}
+
+/// Most blocks a move leads down.
+fn deepest_move(cfg: &Config) -> i32 {
+    fall_blocks(cfg.max_fall.max(cfg.max_water_fall).ceil()) + 1
+}
+
 /// [`successors`] before the door checks.
 fn moves_from<S: BlockSource + ?Sized>(
     g: &mut Grid<'_, S>,
@@ -2352,7 +2408,7 @@ fn moves_from<S: BlockSource + ?Sized>(
             continue;
         }
         // Same level and drops.
-        let lowest = y - fall_blocks(cfg.max_fall.max(cfg.max_water_fall).ceil()) - 1;
+        let lowest = y - deepest_move(cfg);
         let mut yt = y;
         while yt >= lowest.max(g.y_range().0 + 1) {
             if let Some(t) = spot(g, bx, yt, bz) {

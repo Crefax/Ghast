@@ -72,6 +72,12 @@ pub(crate) mod flag {
     /// A redstone trigger the body sets off (tripwire, pressure plates): harmless itself, but
     /// it may fire a trap, open a door or run a farm. Passable at a cost; never replaced.
     pub(crate) const TRIGGER: u32 = 1 << 25;
+    /// A floor nothing can go wrong on: solid up to exactly the cell's top over its whole area,
+    /// ordinary friction and speed, no effect on the player ([`super::Class`] of every state).
+    pub(crate) const FIRM: u32 = 1 << 26;
+    /// A collision box reaches out of the cell sideways or downwards (the arm of a piston head),
+    /// or may do so ([`IRREGULAR`] shapes).
+    pub(crate) const JUTS: u32 = 1 << 27;
     /// Floor flag of a planned step only: its floor is a block the path places (bridging,
     /// towering, a filled hole), a full cube the grid does not know yet.
     pub(crate) const PLACED: u32 = 1 << 31;
@@ -109,6 +115,21 @@ impl Class {
     #[inline]
     pub(crate) fn has(&self, f: u32) -> bool {
         self.flags & f != 0
+    }
+
+    /// Nothing in the cell that collides, holds, hurts or flows: a body in it moves as in air.
+    #[inline]
+    pub(crate) fn is_open(&self) -> bool {
+        !self.has(
+            flag::SOLID
+                | flag::WATER
+                | flag::LAVA
+                | flag::CLIMB
+                | flag::AVOID
+                | flag::SLOW
+                | flag::SLIPPERY
+                | flag::BOUNCY,
+        )
     }
 
     /// Blocks the body of a player passing through the cell between `lo` and `hi` (cell-local
@@ -465,6 +486,28 @@ fn classify(f: &Facts<'_>) -> Class {
         && flags & (AVOID | CLIMB | OPENABLE | TRIGGER) == 0
     {
         flags |= REPLACEABLE;
+    }
+    if flags & IRREGULAR != 0
+        || f.boxes.iter().any(|b| {
+            b.min_x < 0.0 || b.max_x > 1.0 || b.min_z < 0.0 || b.max_z > 1.0 || b.min_y < 0.0
+        })
+    {
+        flags |= JUTS;
+    }
+    // One box over the whole cell area up to the top (a full cube, a top slab).
+    let cover = f.boxes.iter().any(|b| {
+        b.min_x <= 0.0 && b.max_x >= 1.0 && b.min_z <= 0.0 && b.max_z >= 1.0 && b.max_y == 1.0
+    });
+    if cover
+        && f.boxes.iter().all(|b| b.max_y <= 1.0)
+        && f.dependency == ShapeDependency::None
+        && (f.slipperiness - 0.6).abs() < 1e-6
+        && f.speed_factor == 1.0
+        && flags
+            & (WATER | LAVA | CLIMB | AVOID | AVOID_FLOOR | SLOW | SLIPPERY | BOUNCY | IRREGULAR)
+            == 0
+    {
+        flags |= FIRM;
     }
     if flags & SUPPORT == 0 {
         top = 0.0;

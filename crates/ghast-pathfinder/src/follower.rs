@@ -6261,13 +6261,14 @@ mod tests_walk {
     }
 
     /// An unreachable goal (sealed in) on a large world: the player walks toward the closest
-    /// place while the search floods the world, instead of standing until it gives up.
+    /// place while the search floods the world, instead of standing until it gives up. A search
+    /// that ends early (`AllOf`: a kind of goal none does for) takes it to the same place.
     #[test]
     fn unreachable_goal_walks_meanwhile() {
         let mut w = flat(6);
         w.fill_raw([48, 64, -2], [52, 68, 2], STONE18);
         w.fill_raw([50, 64, 0], [50, 65, 0], 0);
-        let go = |walk| {
+        let go = |walk, goal| {
             let cfg = FollowConfig::default()
                 .with_budget(Budget::nodes(2000))
                 .with_walk_while_planning(walk);
@@ -6276,23 +6277,36 @@ mod tests_walk {
                 [0.5, 64.0, 0.5],
                 Config::default(),
                 cfg,
-                Goal::Block([50, 64, 0]),
+                goal,
                 4000,
                 0,
                 |_, _, _| {},
             )
         };
-        let (on, off) = (go(true), go(false));
-        for r in [&on, &off] {
+        let block = Goal::Block([50, 64, 0]);
+        let slow = Goal::AllOf(vec![block.clone()]);
+        let (on, off) = (go(true, slow.clone()), go(false, slow));
+        let early = go(false, block);
+        for r in [&on, &off, &early] {
             assert_eq!(
                 r.status,
                 FollowStatus::Failed(FollowError::Plan(PlanError::NoPath)),
+                "{r:?}"
+            );
+            assert_eq!(r.stats.plans, 1, "{r:?}");
+            assert_eq!(
+                Pathfinder::start_block(r.end),
+                Pathfinder::start_block(off.end),
                 "{r:?}"
             );
         }
         assert!(off.first_move.unwrap() > 20, "{off:?}");
         assert!(on.first_move.unwrap() <= 3, "{on:?}");
         assert!(on.ticks < off.ticks, "on {on:?}\noff {off:?}");
+        assert!(
+            early.stats.expanded * 4 < off.stats.expanded,
+            "early {early:?}\noff {off:?}"
+        );
     }
 
     /// A trench to jump on the way: while the plan is not final the player walks only plain
@@ -7818,7 +7832,9 @@ mod tests_review {
     fn idle_after_unreachable<P: Physics, W: BlockSource>(w: &W, version: Version) {
         let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
         let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
-        let d = super::tests::drive_io(&mut io, &mut f, Goal::Block([0, 60, 0]), 20_000);
+        // (`AllOf`: a kind of goal no search ends early for.)
+        let goal = Goal::AllOf(vec![Goal::Block([0, 60, 0])]);
+        let d = super::tests::drive_io(&mut io, &mut f, goal, 20_000);
         assert_eq!(
             d.status,
             FollowStatus::Failed(super::FollowError::Plan(crate::PlanError::NoPath)),

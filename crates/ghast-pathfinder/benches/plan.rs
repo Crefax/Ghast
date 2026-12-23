@@ -2,7 +2,11 @@
 //!
 //! Worlds: a flat stone plain, and rolling terrain (heights 0..=3, slabs, soul sand, holes)
 //! with a wall that forces a detour. Paths of 60-100 blocks. The same worlds in 1.8.9, 1.16.5
-//! and 26.1 (`plan/<case>/<version>`, ...).
+//! and 26.1 (`plan/<case>/<version>`, ...), and 26.4 for the fixed runs below.
+//!
+//! `GHAST_BENCH_SIM=<case>/<version>` with `GHAST_BENCH_N=<n>` simulates that path `n` times and
+//! ends, without criterion: for counting instructions. `GHAST_BENCH_PLAN` does the same with the
+//! planning (and has the case `goal_in_the_air`, which nobody can get to).
 
 use std::hint::black_box;
 
@@ -18,6 +22,8 @@ enum World {
     V16(ghast_physics::v1_16_5::MemoryWorld),
     #[cfg(feature = "v26_1")]
     V26(ghast_physics::modern::MemoryWorld26),
+    #[cfg(feature = "v26_4")]
+    V264(ghast_physics::modern::MemoryWorld264),
 }
 
 impl BlockSource for World {
@@ -28,6 +34,8 @@ impl BlockSource for World {
             World::V16(w) => w.raw_block(x, y, z),
             #[cfg(feature = "v26_1")]
             World::V26(w) => w.raw_block(x, y, z),
+            #[cfg(feature = "v26_4")]
+            World::V264(w) => w.raw_block(x, y, z),
         }
     }
 
@@ -37,6 +45,8 @@ impl BlockSource for World {
             World::V16(w) => w.is_column_loaded(cx, cz),
             #[cfg(feature = "v26_1")]
             World::V26(w) => w.is_column_loaded(cx, cz),
+            #[cfg(feature = "v26_4")]
+            World::V264(w) => w.is_column_loaded(cx, cz),
         }
     }
 }
@@ -48,6 +58,16 @@ fn ids(v: Version) -> (u16, u16, u16) {
         #[cfg(feature = "v26_1")]
         Version::V26_1 => {
             use ghast_data::v26_1::BlockState;
+            let id = |s: &str| BlockState::parse(s).unwrap().id();
+            (
+                id("stone"),
+                id("smooth_stone_slab[type=bottom]"),
+                id("soul_sand"),
+            )
+        }
+        #[cfg(feature = "v26_4")]
+        Version::V26_4 => {
+            use ghast_data::v26_4::BlockState;
             let id = |s: &str| BlockState::parse(s).unwrap().id();
             (
                 id("stone"),
@@ -72,6 +92,8 @@ impl World {
             Version::V1_8 => World::V18(ghast_physics::v1_8::memory_world()),
             #[cfg(feature = "v26_1")]
             Version::V26_1 => World::V26(ghast_physics::modern::memory_world_26_1()),
+            #[cfg(feature = "v26_4")]
+            Version::V26_4 => World::V264(ghast_physics::modern::memory_world_26_4()),
             _ => World::V16(ghast_physics::v1_16_5::memory_world()),
         }
     }
@@ -82,6 +104,8 @@ impl World {
             World::V16(_) => Version::V1_16_5,
             #[cfg(feature = "v26_1")]
             World::V26(_) => Version::V26_1,
+            #[cfg(feature = "v26_4")]
+            World::V264(_) => Version::V26_4,
         }
     }
 
@@ -91,6 +115,8 @@ impl World {
             World::V16(w) => w.load_chunks(-r, -r, r, r),
             #[cfg(feature = "v26_1")]
             World::V26(w) => w.load_chunks(-r, -r, r, r),
+            #[cfg(feature = "v26_4")]
+            World::V264(w) => w.load_chunks(-r, -r, r, r),
         }
     }
 
@@ -100,6 +126,8 @@ impl World {
             World::V16(w) => w.fill_raw(a, b, raw),
             #[cfg(feature = "v26_1")]
             World::V26(w) => w.fill_raw(a, b, raw),
+            #[cfg(feature = "v26_4")]
+            World::V264(w) => w.fill_raw(a, b, raw),
         }
     }
 
@@ -164,7 +192,66 @@ fn versions() -> Vec<(Version, &'static str)> {
     ]
 }
 
+/// `n` simulations of one path (`<case>/<version>`), or plans of it, nothing else measured.
+fn fixed(which: &str, n: u32, planning: bool) {
+    let (case, vname) = which.split_once('/').expect("<case>/<version>");
+    let v = match vname {
+        "1.8.9" => Version::V1_8,
+        "1.16.5" => Version::V1_16_5,
+        #[cfg(feature = "v26_1")]
+        "26.1" => Version::V26_1,
+        #[cfg(feature = "v26_4")]
+        "26.4" => Version::V26_4,
+        _ => panic!("no version {vname}"),
+    };
+    let (w, to) = match case {
+        "flat_100_straight" => (flat(v), [100, 64, 0]),
+        "flat_70_diagonal" => (flat(v), [50, 64, 50]),
+        "rolling_detour" => (rolling(v), [80, 64, 60]),
+        "goal_in_the_air" => (flat(v), [60, 74, 20]),
+        _ => panic!("no case {case}"),
+    };
+    let pf = Pathfinder::new(Config::default());
+    let p = w.plan(&pf, to);
+    if planning {
+        for _ in 0..n {
+            black_box(w.plan(&pf, black_box(to)));
+        }
+        let end = p.steps.last().map(|s| s.pos);
+        println!(
+            "{which}: {} nodes, partial {}, {} steps to {end:?}, cost {:016x}",
+            p.expanded,
+            p.partial,
+            p.steps.len(),
+            p.cost.to_bits()
+        );
+        return;
+    }
+    let cfg = ControllerConfig::default();
+    let r = simulate(&p, &w, &cfg);
+    for _ in 0..n {
+        black_box(simulate(black_box(&p), &w, &cfg));
+    }
+    // The trace's hash: the same before and after a change that must not alter behaviour.
+    let hash = r.trace.iter().flatten().fold(0u64, |h, x| {
+        (h ^ x.to_bits())
+            .wrapping_mul(0x100_0000_01b3)
+            .rotate_left(23)
+    });
+    println!(
+        "{which}: {:?} ticks {} trace {hash:016x}",
+        r.outcome, r.ticks
+    );
+}
+
 fn bench(c: &mut Criterion) {
+    for (var, planning) in [("GHAST_BENCH_SIM", false), ("GHAST_BENCH_PLAN", true)] {
+        if let Ok(which) = std::env::var(var) {
+            let n = std::env::var("GHAST_BENCH_N").map_or(1, |n| n.parse().expect("GHAST_BENCH_N"));
+            fixed(&which, n, planning);
+            return;
+        }
+    }
     let pf = Pathfinder::new(Config::default());
     for (v, vname) in versions() {
         let flat = flat(v);
