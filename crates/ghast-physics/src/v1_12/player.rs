@@ -814,7 +814,7 @@ impl<const CLIMB: bool> Extra for MountCtx<CLIMB> {
 pub(super) fn mount_base_tick<W: BlockView<State = BlockState>>(body: &mut PlayerState, world: &W) {
     // Its own world type, so the plain tick's block helpers keep their inlining.
     let world = &Apart(world);
-    let cache = TickCache::new(
+    let cache = TickCache::legacy(
         world,
         floor(body.pos[0]),
         floor(body.pos[1]),
@@ -848,7 +848,7 @@ pub(super) fn mount_travel<W: BlockView<State = BlockState>>(
 ) {
     // Its own world type, so the plain tick's block helpers keep their inlining.
     let world = &Apart(world);
-    let cache = TickCache::new(
+    let cache = TickCache::legacy(
         world,
         floor(body.pos[0]),
         floor(body.pos[1]),
@@ -959,7 +959,7 @@ fn tick_solid<W: BlockView<State = BlockState>, E: Solids, X: Extra>(
     if !is_valid_pos(floor(p.pos[0]), 0, floor(p.pos[2])) {
         return;
     }
-    let cache = TickCache::new(world, floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2]));
+    let cache = TickCache::legacy(world, floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2]));
     let mut cx = Ctx {
         p,
         w: &cache,

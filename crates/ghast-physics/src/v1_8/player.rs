@@ -516,7 +516,7 @@ fn tick_in_mode<W: BlockView<State = BlockState>, M: Mode>(
     if !is_valid_pos(floor(p.pos[0]), 0, floor(p.pos[2])) {
         return;
     }
-    let cache = TickCache::new(world, floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2]));
+    let cache = TickCache::legacy(world, floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2]));
     let mut cx = Ctx {
         p,
         w: &cache,

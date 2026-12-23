@@ -140,6 +140,22 @@ impl Modifiers {
     /// The attribute value for a base value, clamped to vanilla's movement speed range `0..=1024`.
     #[must_use]
     pub fn value(&self, base: f64) -> f64 {
+        // The order only matters from two modifiers on.
+        let e = match self.as_slice() {
+            [] => base,
+            [m] => match m.operation {
+                0 => base + m.amount,
+                1 => base + base * m.amount,
+                2 => base * (1.0 + m.amount),
+                _ => base,
+            },
+            _ => self.fold(base),
+        };
+        e.clamp(0.0, 1024.0)
+    }
+
+    /// Every modifier applied to `base` in vanilla's order, before the clamp.
+    fn fold(&self, base: f64) -> f64 {
         let mut d = base;
         for m in self.ordered(0) {
             d += m.amount;
@@ -151,7 +167,7 @@ impl Modifiers {
         for m in self.ordered(2) {
             e *= 1.0 + m.amount;
         }
-        e.clamp(0.0, 1024.0)
+        e
     }
 }
 
@@ -176,5 +192,55 @@ mod tests {
         assert_eq!(m.value(0.1), 0.1 * (1.0 + SPRINT_AMOUNT));
         m.set_sprint(false);
         assert_eq!(m.value(0.1), 0.1);
+    }
+
+    /// The direct path for none and one modifier gives the general path's bits.
+    #[test]
+    fn short_lists_equal_the_general_path() {
+        let mut seed = 0x2545_f491_4f6c_dd1d_u64;
+        let mut next = move || {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            seed
+        };
+        let special = [
+            0.0,
+            -0.0,
+            -1.0,
+            0.1,
+            f64::from(0.1f32),
+            SPRINT_AMOUNT,
+            1024.0,
+            2000.0,
+            f64::MIN_POSITIVE,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            f64::NAN,
+        ];
+        let mut number = || match next() % 4 {
+            0 => special[(next() % special.len() as u64) as usize],
+            // Any bit pattern, then the usual size.
+            1 => f64::from_bits(next()),
+            _ => (next() >> 11) as f64 / (1u64 << 52) as f64 - 1.0,
+        };
+        let same = |m: &Modifiers, base: f64| {
+            let (got, want) = (m.value(base), m.fold(base).clamp(0.0, 1024.0));
+            assert!(
+                got.to_bits() == want.to_bits() || got.is_nan() && want.is_nan(),
+                "{base:?} with {:?}: {got:?}, not {want:?}",
+                m.as_slice()
+            );
+        };
+        for _ in 0..100_000 {
+            let base = number();
+            same(&Modifiers::NONE, base);
+            for operation in [0, 1, 2, 3, 77, 255] {
+                let mut m = Modifiers::NONE;
+                m.insert(SPRINT_UUID, number(), operation);
+                assert_eq!(m.as_slice().len(), 1);
+                same(&m, base);
+            }
+        }
     }
 }

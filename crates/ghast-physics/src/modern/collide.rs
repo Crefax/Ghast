@@ -12,6 +12,7 @@ use super::moving::{Grid, MovingShapes, Part};
 use super::entity::OtherEntity;
 use super::math::{V3, bx, expand_towards, floor, hi, intersects, java_max, java_min, lo, mv};
 use super::rules::Rules;
+use crate::margins::Near;
 use crate::math::Aabb;
 use crate::voxel::{EPSILON, Points, VoxelShape};
 use crate::world::{BlockView, WorldBorder};
@@ -977,97 +978,146 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> World<'_, R, W, E> {
         let z0 = floor(query.min_z - EPSILON) - 1;
         let z1 = floor(query.max_z + EPSILON) + 1;
         // Rows of the cursor outside the build height hold only air.
-        let (ya, yb) = (y0.max(self.min_y), y1.min(self.max_y));
-        for z in z0..=z1 {
+        let (mut ya, mut yb) = (y0.max(self.min_y), y1.min(self.max_y));
+        let (mut za, mut zb) = (z0, z1);
+        // A margin cell counts only with a large shape or as a moving piston (the filters below).
+        // The tick's memo knows where such blocks are; without one every cell is visited.
+        let near = self.look([x0, y0, z0], [x1, y1, z1]);
+        if near.is_some_and(|n| !n.any) {
+            (ya, yb) = (ya.max(y0 + 1), yb.min(y1 - 1));
+            (za, zb) = (z0 + 1, z1 - 1);
+        }
+        for z in za..=zb {
             let ez = u8::from(z == z0 || z == z1);
             let mut chunk = (i32::MIN, false);
             for y in ya..=yb {
                 let ey = u8::from(y == y0 || y == y1);
-                for x in x0..=x1 {
-                    let edges = u8::from(x == x0 || x == x1) + ey + ez;
-                    if edges == 3 {
-                        continue;
-                    }
-                    let cx = x >> 4;
-                    if chunk.0 != cx {
-                        chunk = (cx, self.w.is_chunk_loaded(cx, z >> 4));
-                    }
-                    if !chunk.1 {
-                        continue;
-                    }
-                    let s = self.w.block(x, y, z);
-                    let p = R::phys(s);
-                    let fl = p.flags();
-                    if (only_suffocating && fl & sf::SUFFOCATING == 0)
-                        || (edges == 1 && fl & sf::LARGE == 0)
-                        || (edges == 2 && fl & sf::MOVING_PISTON == 0)
-                    {
-                        continue;
-                    }
-                    if E::MOVING && fl & sf::MOVING_PISTON != 0 {
-                        // `MovingPistonBlock.getCollisionShape`: the block entity's shape (none
-                        // without one).
-                        let o = [f64::from(x), f64::from(y), f64::from(z)];
-                        let go = self.ext.moving([x, y, z], o, &mut |shape| {
-                            !placed_intersects(&shape, query) || f(x, y, z, shape)
-                        });
-                        if !go {
-                            return;
+                // The cells of the row to visit, up to 64 at a time: bit 0 is `base`.
+                let mut base = x0;
+                while base <= x1 {
+                    let left = x1.wrapping_sub(base) as u32;
+                    let last = left.min(63);
+                    let mut row = u64::MAX >> (63 - last);
+                    if let Some(n) = &near {
+                        // The memo's cube is narrower than 64: one round, the whole row.
+                        let inside = (row >> 1) & !1;
+                        row &= n.row(y - y0, z - z0);
+                        if ey + ez == 0 {
+                            row |= inside;
                         }
-                        continue;
                     }
-                    if E::MOVING
-                        && fl & sf::LARGE != 0
-                        && let Some((shape, suffocates)) = self
-                            .ext
-                            .lid([x, y, z], [f64::from(x), f64::from(y), f64::from(z)])
-                    {
-                        // `ShulkerBoxBlock.getShape`: the block entity's box (only a closed lid
-                        // suffocates).
-                        if only_suffocating && !suffocates {
+                    if ey + ez == 2 {
+                        // The cursor skips its corners.
+                        row &= !u64::from(base == x0);
+                        if left == last {
+                            row &= !(1 << last);
+                        }
+                    }
+                    while row != 0 {
+                        let x = base + row.trailing_zeros() as i32;
+                        row &= row - 1;
+                        let edges = u8::from(x == x0 || x == x1) + ey + ez;
+                        let cx = x >> 4;
+                        if chunk.0 != cx {
+                            chunk = (cx, self.w.is_chunk_loaded(cx, z >> 4));
+                        }
+                        if !chunk.1 {
                             continue;
                         }
-                        if placed_intersects(&shape, query) && !f(x, y, z, shape) {
-                            return;
-                        }
-                        continue;
-                    }
-                    // Empty context-free shapes never collide (context / offset shapes are
-                    // resolved below).
-                    if fl & (sf::EMPTY | sf::CONTEXT) == sf::EMPTY {
-                        if E::MOUNT
-                            && self.ext.mount().lava_walker
-                            && let Some(c) = ctx
-                            && super::mount::stands_on_lava(self, p.fluid(), x, y, z, c.feet_y)
+                        let s = self.w.block(x, y, z);
+                        let p = R::phys(s);
+                        let fl = p.flags();
+                        if (only_suffocating && fl & sf::SUFFOCATING == 0)
+                            || (edges == 1 && fl & sf::LARGE == 0)
+                            || (edges == 2 && fl & sf::MOVING_PISTON == 0)
                         {
-                            let shape = Placed::Shape(
-                                &super::mount::LIQUID_STABLE,
-                                None,
-                                [f64::from(x), f64::from(y), f64::from(z)],
-                            );
-                            if placed_intersects(&shape, query) && !f(x, y, z, shape.widen()) {
+                            continue;
+                        }
+                        if E::MOVING && fl & sf::MOVING_PISTON != 0 {
+                            // `MovingPistonBlock.getCollisionShape`: the block entity's shape (none
+                            // without one).
+                            let o = [f64::from(x), f64::from(y), f64::from(z)];
+                            let go = self.ext.moving([x, y, z], o, &mut |shape| {
+                                !placed_intersects(&shape, query) || f(x, y, z, shape)
+                            });
+                            if !go {
                                 return;
                             }
+                            continue;
                         }
-                        continue;
-                    }
-                    let Some(shape) = self.shape_of_state(s, x, y, z, ctx) else {
-                        continue;
-                    };
-                    let hit = match shape {
-                        Placed::Cube(o) => {
-                            intersects(query, o[0], o[1], o[2], o[0] + 1.0, o[1] + 1.0, o[2] + 1.0)
+                        if E::MOVING
+                            && fl & sf::LARGE != 0
+                            && let Some((shape, suffocates)) = self
+                                .ext
+                                .lid([x, y, z], [f64::from(x), f64::from(y), f64::from(z)])
+                        {
+                            // `ShulkerBoxBlock.getShape`: the block entity's box (only a closed lid
+                            // suffocates).
+                            if only_suffocating && !suffocates {
+                                continue;
+                            }
+                            if placed_intersects(&shape, query) && !f(x, y, z, shape) {
+                                return;
+                            }
+                            continue;
                         }
-                        Placed::Shape(r, sh, o) => shape_intersects(r, sh, o, query),
-                        Placed::Border => false,
-                        Placed::Moving(n, _) => match n {},
-                    };
-                    if hit && !f(x, y, z, shape.widen()) {
-                        return;
+                        // Empty context-free shapes never collide (context / offset shapes are
+                        // resolved below).
+                        if fl & (sf::EMPTY | sf::CONTEXT) == sf::EMPTY {
+                            if E::MOUNT
+                                && self.ext.mount().lava_walker
+                                && let Some(c) = ctx
+                                && super::mount::stands_on_lava(self, p.fluid(), x, y, z, c.feet_y)
+                            {
+                                let shape = Placed::Shape(
+                                    &super::mount::LIQUID_STABLE,
+                                    None,
+                                    [f64::from(x), f64::from(y), f64::from(z)],
+                                );
+                                if placed_intersects(&shape, query) && !f(x, y, z, shape.widen()) {
+                                    return;
+                                }
+                            }
+                            continue;
+                        }
+                        let Some(shape) = self.shape_of_state(s, x, y, z, ctx) else {
+                            continue;
+                        };
+                        let hit = match shape {
+                            Placed::Cube(o) => intersects(
+                                query,
+                                o[0],
+                                o[1],
+                                o[2],
+                                o[0] + 1.0,
+                                o[1] + 1.0,
+                                o[2] + 1.0,
+                            ),
+                            Placed::Shape(r, sh, o) => shape_intersects(r, sh, o, query),
+                            Placed::Border => false,
+                            Placed::Moving(n, _) => match n {},
+                        };
+                        if hit && !f(x, y, z, shape.widen()) {
+                            return;
+                        }
                     }
+                    let Some(next) = base.checked_add(64) else {
+                        break;
+                    };
+                    base = next;
                 }
             }
         }
+    }
+
+    /// What the tick's memo knows about the margin cells of the cursor `lo..=hi`: which blocks
+    /// can collide from one. `None` without a memo or when the cursor leaves its cube.
+    #[inline]
+    fn look(&self, lo: [i32; 3], hi: [i32; 3]) -> Option<Near<'_>> {
+        let ys = (self.min_y, self.max_y);
+        self.w.tick_margins()?.look(lo, hi, ys, |x, y, z| {
+            R::phys(self.w.block(x, y, z)).flags() & (sf::LARGE | sf::MOVING_PISTON) != 0
+        })
     }
 
     /// `collidesWithSuffocatingBlock(box)` for the client push-out probe of one block column.
@@ -1561,3 +1611,7 @@ pub(crate) fn make_box(width: f32, height: f32, x: f64, y: f64, z: f64) -> Aabb 
     let w = f64::from(width / 2.0);
     bx(x - w, y, z - w, x + w, y + f64::from(height), z + w)
 }
+
+#[cfg(all(test, any(feature = "v26_1", feature = "v26_4")))]
+#[path = "collide_tests.rs"]
+mod tests;

@@ -431,3 +431,36 @@ fn a_sword_breaks_bamboo_at_once() {
     let p = progress(Some(Item::DIAMOND_SWORD), Block::OAK_PLANKS, &c);
     assert!(p < 1.0, "{p}");
 }
+
+/// The 1.16.5 push-out probe of the physics reads only the cells of the probed column: no
+/// suffocating state may have a shape that leaves its own cube or depends on anything but the
+/// state, and a moving piston (whose shape is dynamic) must not suffocate. If a data change
+/// breaks this, the physics shortcut must go.
+#[test]
+fn suffocating_shapes_stay_in_their_cube() {
+    let (mut n, mut exceeding) = (0, 0);
+    for id in 0..v1_16_5::STATE_COUNT as u16 {
+        let s = BlockState::from_id(id).unwrap();
+        if !s.should_suffocate() {
+            continue;
+        }
+        n += 1;
+        assert!(s.block() != Block::MOVING_PISTON, "{s}");
+        assert!(
+            s.block() != Block::SCAFFOLDING && s.block() != Block::BAMBOO,
+            "{s}"
+        );
+        if s.exceeds_cube() {
+            exceeding += 1;
+            assert!(s.block().name().ends_with("shulker_box"), "{s}");
+        }
+        let v = s.voxel_shape();
+        if v.empty {
+            continue;
+        }
+        for pts in [v.xs, v.ys, v.zs] {
+            assert!(pts.iter().all(|p| (0.0..=1.0).contains(p)), "{s}: {pts:?}");
+        }
+    }
+    assert_eq!((n, exceeding), (1785, 102));
+}

@@ -2458,6 +2458,58 @@ impl<W: BlockView<State = BlockState>> PushCx<'_, '_, '_, '_, W> {
     }
 }
 
+/// Adds what the client may know of the block `s` at `p` to random test shapes: mostly a lid in
+/// any stage for a shulker box, a moving stone for a moving piston, nothing for other blocks.
+#[cfg(test)]
+pub(super) fn test_shapes(
+    shapes: &mut MovingShapes,
+    p: [i32; 3],
+    s: BlockState,
+    rnd: &mut impl FnMut(u64) -> u64,
+) {
+    if super::blocks::is_shulker_box(s) && rnd(3) != 0 {
+        // Every stage a real animation reaches, the closing's last tick included.
+        let mut anim = Anim::CLOSED;
+        anim.viewers(1);
+        let (open, close) = (rnd(14), rnd(14));
+        for k in 0..open + close {
+            if k == open {
+                anim.viewers(0);
+            }
+            if anim.begin_tick() {
+                anim.finish_open();
+            }
+        }
+        // Sometimes the lid of another block that stood there.
+        let block = if rnd(8) == 0 {
+            Block::SHULKER_BOX
+        } else {
+            s.block()
+        };
+        shapes.add_lids(&[Lid {
+            pos: p,
+            block,
+            anim,
+        }]);
+    } else if s.block() == Block::MOVING_PISTON {
+        let progress = [0.0, 0.5, 1.0][rnd(3) as usize];
+        shapes.add_block(
+            &MovingBlock {
+                pos: p,
+                pushed: Block::STONE.default_state(),
+                facing: rnd(6) as Facing,
+                extending: rnd(2) == 0,
+                source: false,
+                progress,
+                last_progress: progress,
+                hold: 0,
+                removed: false,
+            },
+            None,
+        );
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2640,5 +2692,162 @@ mod tests {
             n += 1;
         }
         assert!(n > 700);
+    }
+
+    /// The push-out probe of a column, which reads the column's own cells only, against the
+    /// whole collision cursor: random small worlds of suffocating blocks, shulker boxes with
+    /// lids in every stage, moving pistons, fences, slabs and arbitrary states, across chunk
+    /// borders with unloaded neighbours, at the build limits and at the world border.
+    #[test]
+    fn column_probe_equals_the_whole_cursor() {
+        let mut seed = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut rnd = move |n: u64| {
+            seed ^= seed << 13;
+            seed ^= seed >> 7;
+            seed ^= seed << 17;
+            (seed >> 16) % n
+        };
+        let states: Vec<BlockState> = (0..ghast_data::v1_16_5::STATE_COUNT as u16)
+            .map(|i| BlockState::from_id(i).unwrap())
+            .collect();
+        let pick = |f: &dyn Fn(BlockState) -> bool| -> Vec<BlockState> {
+            states.iter().copied().filter(|&s| f(s)).collect()
+        };
+        let pools = [
+            pick(&|s| s.should_suffocate()),
+            pick(&super::super::blocks::is_shulker_box),
+            pick(&|s| s.block() == Block::MOVING_PISTON),
+            pick(&|s| s.block().name().ends_with("fence") || s.block().name().ends_with("wall")),
+            pick(&|s| s.block().name().ends_with("slab")),
+            pick(&|s| s.exceeds_cube()),
+            states.clone(),
+        ];
+        // Block positions of the corner of the 5×5×5 region (chunk corners included).
+        let corners = [
+            [-2, 62, -2],
+            [14, 253, 30],
+            [-19, -2, 100],
+            [29_999_982, 70, 5],
+        ];
+        let (mut blocked, mut free, mut lids_out, mut unloaded, mut at_border) = (0, 0, 0, 0, 0);
+        for round in 0..60_000 {
+            let c = corners[rnd(4) as usize];
+            let mut w = crate::world::MemoryWorld::new(|r| BlockState::from_id(r).unwrap());
+            for cx in 0..2 {
+                for cz in 0..2 {
+                    let (x, z) = ((c[0] >> 4) + cx, (c[2] >> 4) + cz);
+                    if rnd(5) != 0 {
+                        w.load_chunks(x, z, x, z);
+                    }
+                }
+            }
+            let mut shapes = MovingShapes::default();
+            let density = 1 + rnd(4);
+            for i in 0..125 {
+                if rnd(6) >= density {
+                    continue;
+                }
+                let p = [c[0] + i % 5, c[1] + i / 25, c[2] + i / 5 % 5];
+                let pool = &pools[rnd(pools.len() as u64) as usize];
+                let s = pool[rnd(pool.len() as u64) as usize];
+                w.set_raw(p[0], p[1], p[2], s.id());
+                test_shapes(&mut shapes, p, s, &mut rnd);
+            }
+            let mut coord = |a: usize| {
+                let frac = match rnd(4) {
+                    0 => [0.0, 0.3, 0.5, 0.7][rnd(4) as usize],
+                    1 => 1.0e-7 * rnd(4) as f64,
+                    _ => rnd(1 << 30) as f64 / f64::from(1 << 30),
+                };
+                f64::from(c[a] + 1 + rnd(2) as i32) + frac
+            };
+            let pos = [coord(0), coord(1), coord(2)];
+            let h = [f64::from(1.8f32), 1.5, f64::from(0.6f32)][rnd(3) as usize];
+            let half = f64::from(0.6f32) / 2.0;
+            let bb = Aabb::new(
+                pos[0] - half,
+                pos[1],
+                pos[2] - half,
+                pos[0] + half,
+                pos[1] + h,
+                pos[2] + half,
+            );
+            // Now and then a border whose east side touches the player or lies next to it.
+            let border = if rnd(4) == 0 {
+                let e = bb.max_x.ceil() + [-1.0, 0.0, 1.0][rnd(3) as usize];
+                let bb_touch = rnd(2) == 0;
+                crate::WorldBorder {
+                    center_x: if bb_touch { bb.max_x } else { e } - 50.0,
+                    center_z: pos[2],
+                    size: 100.0,
+                }
+            } else {
+                crate::WorldBorder::default()
+            };
+            let border = BorderShape::new(&border);
+            let ctx = ShapeCtx {
+                min_y: pos[1],
+                descending: rnd(2) == 0,
+            };
+            let (x, z) = (
+                crate::math::floor(pos[0]) + rnd(3) as i32 - 1,
+                crate::math::floor(pos[2]) + rnd(3) as i32 - 1,
+            );
+            let moving = Collider {
+                w: &w,
+                border: &border,
+                ctx,
+                entities: WithMoving {
+                    ents: &[],
+                    shapes: &shapes,
+                },
+            };
+            let plain = Collider {
+                w: &w,
+                border: &border,
+                ctx,
+                entities: super::super::collide::NoEntities,
+            };
+            let q = Collider::<crate::world::MemoryWorld<BlockState>, WithMoving<'_>>::column_probe(
+                &bb, x, z,
+            );
+            let want = !moving.is_block_space_empty(&bb, &q);
+            assert_eq!(moving.suffocates_in_column(&bb, &q), want, "round {round}");
+            let want_plain = !plain.is_block_space_empty(&bb, &q);
+            assert_eq!(
+                plain.suffocates_in_column(&bb, &q),
+                want_plain,
+                "round {round}"
+            );
+            if want {
+                blocked += 1;
+            } else {
+                free += 1;
+            }
+            // Only a lid can make the two worlds differ.
+            lids_out += u32::from(want != want_plain);
+            unloaded += u32::from(!w.is_chunk_loaded(x >> 4, z >> 4));
+            // Without blocks, only the border can answer "blocked".
+            let empty = Cells(std::collections::HashMap::new());
+            let bare = Collider {
+                w: &empty,
+                border: &border,
+                ctx,
+                entities: super::super::collide::NoEntities,
+            };
+            let touches = bare.suffocates_in_column(&bb, &q);
+            assert_eq!(
+                touches,
+                !bare.is_block_space_empty(&bb, &q),
+                "round {round}"
+            );
+            at_border += u32::from(touches);
+        }
+        eprintln!(
+            "{blocked} blocked, {free} free, {lids_out} by a lid, {unloaded} unloaded, \
+             {at_border} at the border"
+        );
+        assert!(blocked > 5000 && free > 5000 && unloaded > 1000);
+        assert!(lids_out > 100 && at_border > 100);
     }
 }

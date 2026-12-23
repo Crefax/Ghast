@@ -5,11 +5,13 @@
 use ghast_data::v1_16_5::BlockState;
 
 use super::blocks::{
-    Shape, ShapeCtx, class, collision_class, collision_shape, exceeds_cube, state_at,
+    Shape, ShapeCtx, class, class_in, collision_class, collision_classes, collision_shape,
+    exceeds_cube, should_suffocate, state_at, state_in_height,
 };
 use super::entity::{collision_hit, cuboid_max_distance};
 use super::fluid::V3;
 use super::piston::facing_of;
+use crate::margins::Near;
 use crate::math::{Aabb, floor, java_max, java_min};
 use crate::voxel::{EPSILON, Points, VoxelShape};
 use crate::world::{BlockView, WorldBorder};
@@ -82,6 +84,13 @@ pub(crate) fn stretch(b: &Aabb, v: V3) -> Aabb {
 #[inline]
 fn intersects(b: &Aabb, x0: f64, y0: f64, z0: f64, x1: f64, y1: f64, z1: f64) -> bool {
     b.min_x < x1 && b.max_x > x0 && b.min_y < y1 && b.max_y > y0 && b.min_z < z1 && b.max_z > z0
+}
+
+/// The blocks that can collide from a margin cell of the cursor: a shape that leaves its cube, a
+/// moving piston, a shulker box (its lid).
+#[inline]
+fn reaches_out(c: u8) -> bool {
+    c & (class::EXCEEDS | class::MOVING_PISTON | class::SHULKER_BOX) != 0
 }
 
 /// The world border as a collision shape: everything outside the (block-rounded) border.
@@ -226,6 +235,18 @@ pub(crate) struct Collider<'w, W, E> {
 }
 
 impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
+    /// The border shape takes part in the block collisions of an entity whose box is `entity_box`:
+    /// the box touches the border from the inside.
+    #[inline(always)]
+    fn border_collides(&self, entity_box: &Aabb) -> bool {
+        if self.border.contains(entity_box) {
+            return false;
+        }
+        let s = self.border.shape();
+        !s.intersects(&contract(entity_box, EPSILON), None)
+            && s.intersects(&expand(entity_box, EPSILON), None)
+    }
+
     /// Vanilla `BlockCollisionSpliterator` for the player whose box is `entity_box`: the border
     /// shape (when the player is near it) and every block shape overlapping `query`, in order.
     /// `pred` filters blocks (`isBlockSpaceEmpty`); `f` returns `false` to stop. `SUFFOCATION`:
@@ -237,14 +258,8 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
         pred: impl Fn(BlockState) -> bool,
         mut f: impl FnMut(Placed<'s>) -> bool,
     ) {
-        if !self.border.contains(entity_box) {
-            let s = self.border.shape();
-            if !s.intersects(&contract(entity_box, EPSILON), None)
-                && s.intersects(&expand(entity_box, EPSILON), None)
-                && !f(Placed::Border(self.border))
-            {
-                return;
-            }
+        if self.border_collides(entity_box) && !f(Placed::Border(self.border)) {
+            return;
         }
         let x0 = floor(query.min_x - EPSILON) - 1;
         let x1 = floor(query.max_x + EPSILON) + 1;
@@ -252,108 +267,148 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
         let y1 = floor(query.max_y + EPSILON) + 1;
         let z0 = floor(query.min_z - EPSILON) - 1;
         let z1 = floor(query.max_z + EPSILON) + 1;
+        // A margin cell counts only for the blocks of `reaches_out` (the filters below). The tick's
+        // memo knows where such blocks are; without one every cell is visited.
+        // Rows outside the build height hold only void air, which has no shape.
+        let (mut ya, mut yb, mut za, mut zb) = (y0.max(0), y1.min(255), z0, z1);
+        let near = self.look([x0, y0, z0], [x1, y1, z1]);
+        if near.is_some_and(|n| !n.any) {
+            (ya, yb) = (ya.max(y0 + 1), yb.min(y1 - 1));
+            (za, zb) = (z0 + 1, z1 - 1);
+        }
+        let classes = collision_classes();
         // Vanilla's cuboid iteration order: x fastest, then y, then z.
-        const ROW: usize = 64;
-        let row = (x1 - x0 + 1) as usize;
-        let mut loaded = [false; ROW];
-        for z in z0..=z1 {
-            if row <= ROW {
-                for (i, l) in loaded[..row].iter_mut().enumerate() {
-                    *l = self.w.is_chunk_loaded((x0 + i as i32) >> 4, z >> 4);
-                }
-            }
-            for y in y0..=y1 {
-                for x in x0..=x1 {
-                    let column_loaded = if row <= ROW {
-                        loaded[(x - x0) as usize]
-                    } else {
-                        self.w.is_chunk_loaded(x >> 4, z >> 4)
-                    };
-                    if !column_loaded {
-                        continue;
+        for z in za..=zb {
+            let ez = u8::from(z == z0 || z == z1);
+            let mut chunk = (i32::MIN, false);
+            for y in ya..=yb {
+                let ey = u8::from(y == y0 || y == y1);
+                // The cells of the row to visit, up to 64 at a time: bit 0 is `base`.
+                let mut base = x0;
+                while base <= x1 {
+                    let left = x1.wrapping_sub(base) as u32;
+                    let last = left.min(63);
+                    let mut row = u64::MAX >> (63 - last);
+                    if let Some(n) = &near {
+                        // The memo's cube is narrower than 64: one round, the whole row.
+                        let inside = (row >> 1) & !1;
+                        row &= n.row(y - y0, z - z0);
+                        if ey + ez == 0 {
+                            row |= inside;
+                        }
                     }
-                    let edges = u8::from(x == x0 || x == x1)
-                        + u8::from(y == y0 || y == y1)
-                        + u8::from(z == z0 || z == z1);
-                    if edges == 3 {
-                        continue;
+                    if ey + ez == 2 {
+                        // The cursor skips its corners.
+                        row &= !u64::from(base == x0);
+                        if left == last {
+                            row &= !(1 << last);
+                        }
                     }
-                    let s = state_at(self.w, x, y, z);
-                    let c = collision_class(s);
-                    if E::MOVING
-                        && c & class::MOVING_PISTON != 0
-                        && let Some(m) = self.entities.moving()
-                    {
-                        // `PistonBlockEntity.getCollisionShape` (moving pistons pass the edge
-                        // filters: their shape is dynamic, so it "exceeds" the cube).
-                        if pred(s) {
-                            let o = [f64::from(x), f64::from(y), f64::from(z)];
-                            for (shape, full) in m.at([x, y, z]) {
-                                let hit = if full {
-                                    intersects(
-                                        query,
-                                        o[0],
-                                        o[1],
-                                        o[2],
-                                        o[0] + 1.0,
-                                        o[1] + 1.0,
-                                        o[2] + 1.0,
-                                    )
-                                } else {
-                                    shape.intersects(query, Some(o))
-                                };
-                                if hit && !f(Placed::Block(shape, o)) {
-                                    return;
+                    while row != 0 {
+                        let x = base + row.trailing_zeros() as i32;
+                        row &= row - 1;
+                        let edges = u8::from(x == x0 || x == x1) + ey + ez;
+                        let cx = x >> 4;
+                        if chunk.0 != cx {
+                            chunk = (cx, self.w.is_chunk_loaded(cx, z >> 4));
+                        }
+                        if !chunk.1 {
+                            continue;
+                        }
+                        let s = state_in_height(self.w, x, y, z);
+                        let c = class_in(classes, s);
+                        if E::MOVING
+                            && c & class::MOVING_PISTON != 0
+                            && let Some(m) = self.entities.moving()
+                        {
+                            // `PistonBlockEntity.getCollisionShape` (moving pistons pass the edge
+                            // filters: their shape is dynamic, so it "exceeds" the cube).
+                            if pred(s) {
+                                let o = [f64::from(x), f64::from(y), f64::from(z)];
+                                for (shape, full) in m.at([x, y, z]) {
+                                    let hit = if full {
+                                        intersects(
+                                            query,
+                                            o[0],
+                                            o[1],
+                                            o[2],
+                                            o[0] + 1.0,
+                                            o[1] + 1.0,
+                                            o[2] + 1.0,
+                                        )
+                                    } else {
+                                        shape.intersects(query, Some(o))
+                                    };
+                                    if hit && !f(Placed::Block(shape, o)) {
+                                        return;
+                                    }
                                 }
                             }
-                        }
-                        continue;
-                    }
-                    if E::MOVING
-                        && c & class::SHULKER_BOX != 0
-                        && let Some(lid) = self.entities.moving().and_then(|m| m.lid_at([x, y, z]))
-                        && lid.block == s.block()
-                    {
-                        // `ShulkerBoxBlock.getOutlineShape`: the block entity's stretched box.
-                        if edges == 2 || !pred(s) || (SUFFOCATION && !lid.suffocates) {
                             continue;
                         }
-                        if let Some(shape) = facing_of(s).and_then(|k| lid.shape(k)) {
-                            let o = [f64::from(x), f64::from(y), f64::from(z)];
-                            if shape.intersects(query, Some(o)) && !f(Placed::Block(shape, o)) {
-                                return;
+                        if E::MOVING
+                            && c & class::SHULKER_BOX != 0
+                            && let Some(lid) =
+                                self.entities.moving().and_then(|m| m.lid_at([x, y, z]))
+                            && lid.block == s.block()
+                        {
+                            // `ShulkerBoxBlock.getOutlineShape`: the block entity's stretched box.
+                            if edges == 2 || !pred(s) || (SUFFOCATION && !lid.suffocates) {
+                                continue;
                             }
+                            if let Some(shape) = facing_of(s).and_then(|k| lid.shape(k)) {
+                                let o = [f64::from(x), f64::from(y), f64::from(z)];
+                                if shape.intersects(query, Some(o)) && !f(Placed::Block(shape, o)) {
+                                    return;
+                                }
+                                continue;
+                            }
+                        }
+                        // An empty shape never collides whatever the other filters say.
+                        if c & class::NONEMPTY == 0
+                            || (edges == 1 && c & class::EXCEEDS == 0)
+                            || (edges == 2 && c & class::MOVING_PISTON == 0)
+                            || !pred(s)
+                        {
                             continue;
                         }
-                    }
-                    // An empty shape never collides whatever the other filters say.
-                    if c & class::NONEMPTY == 0
-                        || (edges == 1 && c & class::EXCEEDS == 0)
-                        || (edges == 2 && c & class::MOVING_PISTON == 0)
-                        || !pred(s)
-                    {
-                        continue;
-                    }
-                    let (shape, full_cube) = if c & class::FULL_CUBE != 0 {
-                        (VoxelShape::FULL_CUBE, true)
-                    } else {
-                        match collision_shape(s, x, y, z, Some(&self.ctx)) {
-                            Shape::Grid { shape, full_cube } => (shape, full_cube),
-                            Shape::Empty => continue,
+                        let (shape, full_cube) = if c & class::FULL_CUBE != 0 {
+                            (VoxelShape::FULL_CUBE, true)
+                        } else {
+                            match collision_shape(s, x, y, z, Some(&self.ctx)) {
+                                Shape::Grid { shape, full_cube } => (shape, full_cube),
+                                Shape::Empty => continue,
+                            }
+                        };
+                        let o = [f64::from(x), f64::from(y), f64::from(z)];
+                        let hit = if full_cube {
+                            intersects(query, o[0], o[1], o[2], o[0] + 1.0, o[1] + 1.0, o[2] + 1.0)
+                        } else {
+                            shape.intersects(query, Some(o))
+                        };
+                        if hit && !f(Placed::Block(shape, o)) {
+                            return;
                         }
-                    };
-                    let o = [f64::from(x), f64::from(y), f64::from(z)];
-                    let hit = if full_cube {
-                        intersects(query, o[0], o[1], o[2], o[0] + 1.0, o[1] + 1.0, o[2] + 1.0)
-                    } else {
-                        shape.intersects(query, Some(o))
-                    };
-                    if hit && !f(Placed::Block(shape, o)) {
-                        return;
                     }
+                    let Some(next) = base.checked_add(64) else {
+                        break;
+                    };
+                    base = next;
                 }
             }
         }
+    }
+
+    /// What the tick's memo knows about the margin cells of the cursor `lo..=hi`: which blocks
+    /// can collide from one ([`reaches_out`]). `None` without a memo or when the cursor leaves its
+    /// cube.
+    #[inline]
+    fn look(&self, lo: [i32; 3], hi: [i32; 3]) -> Option<Near<'_>> {
+        let m = self.w.tick_margins()?;
+        let classes = collision_classes();
+        m.look(lo, hi, (0, 255), |x, y, z| {
+            reaches_out(class_in(classes, state_in_height(self.w, x, y, z)))
+        })
     }
 
     /// Every block shape vanilla's `getCollisions(entity, box)` yields, in order, as
@@ -393,19 +448,87 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
     }
 
     /// Vanilla `isBlockSpaceEmpty(entity, box, predicate)` with `shouldSuffocate` as the
-    /// predicate (`pred`: its block-state part; a shulker box with a lid out never suffocates).
-    pub(crate) fn is_block_space_empty(
-        &self,
-        entity_box: &Aabb,
-        query: &Aabb,
-        pred: impl Fn(BlockState) -> bool,
-    ) -> bool {
+    /// predicate, over the whole cursor: what [`Self::suffocates_in_column`] is tested against.
+    #[cfg(test)]
+    pub(crate) fn is_block_space_empty(&self, entity_box: &Aabb, query: &Aabb) -> bool {
         let mut empty = true;
-        self.each_collision::<true>(entity_box, query, pred, |_| {
+        self.each_collision::<true>(entity_box, query, should_suffocate, |_| {
             empty = false;
             false
         });
         empty
+    }
+
+    /// The box the client's push-out probes for the block column `(x, z)`.
+    #[inline]
+    pub(crate) fn column_probe(entity_box: &Aabb, x: i32, z: i32) -> Aabb {
+        contract(
+            &bx(
+                f64::from(x),
+                entity_box.min_y,
+                f64::from(z),
+                f64::from(x) + 1.0,
+                entity_box.max_y,
+                f64::from(z) + 1.0,
+            ),
+            1.0e-7,
+        )
+    }
+
+    /// `!isBlockSpaceEmpty(entity, box, shouldSuffocate)` for the client's push-out probe of one
+    /// block column ([`Self::column_probe`]).
+    ///
+    /// Only the cursor's interior cells are read. A margin cell could count only for a
+    /// suffocating state whose shape leaves its own cube, and there is none: the static shapes
+    /// stay inside (`ghast-data` test `suffocating_shapes_stay_in_their_cube`), a shulker box
+    /// suffocates only while its lid is closed (the plain cube), a moving piston never does.
+    pub(crate) fn suffocates_in_column(&self, entity_box: &Aabb, query: &Aabb) -> bool {
+        if self.border_collides(entity_box) {
+            return true;
+        }
+        let x0 = floor(query.min_x - EPSILON);
+        let x1 = floor(query.max_x + EPSILON);
+        let y0 = floor(query.min_y - EPSILON);
+        let y1 = floor(query.max_y + EPSILON);
+        let z0 = floor(query.min_z - EPSILON);
+        let z1 = floor(query.max_z + EPSILON);
+        for z in z0..=z1 {
+            for x in x0..=x1 {
+                if !self.w.is_chunk_loaded(x >> 4, z >> 4) {
+                    continue;
+                }
+                for y in y0..=y1 {
+                    let s = state_at(self.w, x, y, z);
+                    if !should_suffocate(s) {
+                        continue;
+                    }
+                    let c = collision_class(s);
+                    if E::MOVING
+                        && c & class::SHULKER_BOX != 0
+                        && let Some(lid) = self.entities.moving().and_then(|m| m.lid_at([x, y, z]))
+                        && lid.block == s.block()
+                    {
+                        if !lid.suffocates {
+                            continue;
+                        }
+                        debug_assert!(lid.shape(0).is_none(), "a closed lid is the plain cube");
+                    }
+                    let o = [f64::from(x), f64::from(y), f64::from(z)];
+                    let hit = if c & class::FULL_CUBE != 0 {
+                        intersects(query, o[0], o[1], o[2], o[0] + 1.0, o[1] + 1.0, o[2] + 1.0)
+                    } else {
+                        match collision_shape(s, x, y, z, Some(&self.ctx)) {
+                            Shape::Grid { shape, .. } => shape.intersects(query, Some(o)),
+                            Shape::Empty => false,
+                        }
+                    };
+                    if hit {
+                        return true;
+                    }
+                }
+            }
+        }
+        false
     }
 
     /// Vanilla `Entity.adjustMovementForCollisions(movement)` including step-up.
@@ -649,14 +772,25 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
         let mut n = clamp(initial);
         let step = if positive { 1 } else { -1 };
         let mut initial = initial;
+        // The margin of the two other axes counts only for the blocks of `reaches_out`, as in
+        // `each_collision` (`n` only moves towards `m`, so the cells stay the ones looked at).
+        let (mut lo, mut hi) = ([0i32; 3], [0i32; 3]);
+        (lo[axis], hi[axis]) = (m.min(n), m.max(n));
+        (lo[a1], hi[a1], lo[a2], hi[a2]) = (i, j, k, l);
+        let near = self.look(lo, hi);
+        let skip = i32::from(near.is_some_and(|n| !n.any));
+        let stride = [axis, a1, a2].map(|a| Near::STRIDE[a]);
         let mut p = m;
         while if positive { p <= n } else { p >= n } {
-            for q in i..=j {
-                for r in k..=l {
-                    let edges = u8::from(q == i || q == j)
-                        + u8::from(r == k || r == l)
-                        + u8::from(p == m || p == n);
+            for q in i + skip..=j - skip {
+                let row = (p - lo[axis]) * stride[0] + (q - i) * stride[1];
+                for r in k + skip..=l - skip {
+                    let side = u8::from(q == i || q == j) + u8::from(r == k || r == l);
+                    let edges = side + u8::from(p == m || p == n);
                     if edges >= 3 {
+                        continue;
+                    }
+                    if side != 0 && near.is_some_and(|n| !n.wide(row + (r - k) * stride[2])) {
                         continue;
                     }
                     let mut c = [0i32; 3];
@@ -726,3 +860,7 @@ impl<'w, W: BlockView<State = BlockState>, E: EntityBoxes> Collider<'w, W, E> {
 pub(crate) fn horizontal_sq(v: V3) -> f64 {
     v.x * v.x + v.z * v.z
 }
+
+#[cfg(test)]
+#[path = "collide_tests.rs"]
+mod tests;

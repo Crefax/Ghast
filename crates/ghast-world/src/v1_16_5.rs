@@ -19,6 +19,8 @@
 //! Heightmaps and light (`update_light`) are not stored, block entities only with
 //! [`WorldConfig::block_entities`].
 
+use std::cell::RefCell;
+
 use ghast_data::v1_16_5::{Block, BlockState, STATE_COUNT};
 use ghast_protocol::v1_16_5::play::clientbound::{
     self as cb, BlockChange, ClientboundPlayPacket, Explosion, Login, MapChunk, MultiBlockChange,
@@ -84,13 +86,18 @@ impl ViewWindow {
     }
 }
 
+thread_local! {
+    /// The section builder: scratch space within one chunk packet (its table is all 0 between two
+    /// sections), two bytes per block state, so one per thread instead of one per world.
+    static BUILDER: RefCell<SectionBuilder> = RefCell::new(SectionBuilder::new(STATE_COUNT));
+}
+
 /// The client-side world of a 1.16.5 connection.
 pub struct World {
     columns: ColumnMap,
     config: WorldConfig,
     world_name: String,
     view: ViewWindow,
-    builder: SectionBuilder,
     border: Border,
 }
 
@@ -120,7 +127,6 @@ impl World {
             config,
             world_name: String::new(),
             view: ViewWindow::default(),
-            builder: SectionBuilder::new(STATE_COUNT),
             border: Border::new(LerpMath::Double),
         }
     }
@@ -398,7 +404,9 @@ impl World {
         // (no section is 0 bytes long), as on 1.8 and 1.12.
         let mask = if full && data.is_empty() { 0 } else { mask };
         let mut sections: [Option<crate::Section>; SECTIONS] = Default::default();
-        if let Err(e) = decode_sections(&mut self.builder, x, z, mask, data, &mut sections) {
+        if let Err(e) =
+            BUILDER.with_borrow_mut(|b| decode_sections(b, x, z, mask, data, &mut sections))
+        {
             self.columns.remove(x, z);
             return Err(e);
         }

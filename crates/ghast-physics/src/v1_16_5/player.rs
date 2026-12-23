@@ -11,7 +11,7 @@ use ghast_data::v1_16_5::{Block, BlockState};
 
 use super::blocks::{
     ShapeCtx, bamboo_box, collision_boxes, flags, is_bed, is_climbable_at, jump_multiplier,
-    should_suffocate, slipperiness, state_at, velocity_multiplier,
+    slipperiness, state_at, velocity_multiplier,
 };
 use super::collide::{
     BorderShape, Collider, EntityBoxes, NoEntities, WithMoving, bx, contract, offset,
@@ -917,6 +917,20 @@ impl<W, E, X: Extra> Ctx<'_, W, E, X> {
     }
 }
 
+/// See [`Ctx::fit_key`].
+#[derive(Clone, Copy, PartialEq)]
+struct FitKey {
+    pos: [u64; 3],
+    bb: [u64; 6],
+    sneaking: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many ticks of this thread answered their second standing-pose test from the first.
+    pub(super) static STILL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 struct Ctx<'a, W, E, X> {
     p: &'a mut PlayerState,
     w: &'a W,
@@ -959,7 +973,7 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
         }
         self.p.submerged_in_water = self.p.eye_fluid == Some(FluidKind::Water);
         self.base_tick();
-        self.movement(keys, using_item, out);
+        let stood = self.movement(keys, using_item, out);
         let p = &mut *self.p;
         let x = p.pos[0].clamp(-POSITION_LIMIT, POSITION_LIMIT);
         let z = p.pos[2].clamp(-POSITION_LIMIT, POSITION_LIMIT);
@@ -967,7 +981,7 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
             let y = p.pos[1];
             p.set_position(x, y, z);
         }
-        self.update_pose();
+        self.update_pose(stood);
     }
 
     fn base_tick(&mut self) {
@@ -1074,7 +1088,27 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
         self.collider().is_space_empty(&self.p.bb, &b)
     }
 
-    fn update_pose(&mut self) {
+    /// Whether this tick probably leaves the player where it is, so that its answers are worth
+    /// remembering. Only a guess: [`Self::fit_key`] decides whether an answer still holds.
+    #[inline]
+    fn at_rest(&self) -> bool {
+        self.p.on_ground && self.p.vel[0] == 0.0 && self.p.vel[2] == 0.0
+    }
+
+    /// What [`Self::pose_fits`] reads besides the world, its border and the entities, which stay
+    /// the same for the whole tick.
+    fn fit_key(&self) -> FitKey {
+        let b = &self.p.bb;
+        FitKey {
+            pos: self.p.pos.map(f64::to_bits),
+            bb: [b.min_x, b.min_y, b.min_z, b.max_x, b.max_y, b.max_z].map(f64::to_bits),
+            sneaking: self.p.input.sneaking,
+        }
+    }
+
+    /// `stood`: the standing pose fit with this key earlier in the tick; a player that has not
+    /// moved since need not ask again.
+    fn update_pose(&mut self, stood: Option<FitKey>) {
         let glide = X::ON && self.x.ext().fall_flying;
         let wanted = if glide {
             Pose::FallFlying
@@ -1090,6 +1124,11 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
         } else {
             Pose::Standing
         };
+        let still = wanted == Pose::Standing
+            && stood.is_some_and(|k| k.pos == self.p.pos.map(f64::to_bits) && k == self.fit_key());
+        #[cfg(test)]
+        STILL.with(|c| c.set(c.get() + u32::from(still)));
+        debug_assert!(!still || self.pose_fits(Pose::Standing));
         // Vanilla asks "does the swimming box fit" first, then the wanted pose, then crouching.
         // The pose boxes are nested (same feet and width, heights 0.6 < 1.5 < 1.8), so a fitting
         // larger box answers the smaller ones: the common case costs one query instead of two.
@@ -1098,7 +1137,7 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
                 return;
             }
             wanted
-        } else if self.pose_fits(wanted) {
+        } else if still || self.pose_fits(wanted) {
             wanted
         } else if wanted == Pose::Swimming
             || (X::ON && wanted == Pose::FallFlying)
@@ -1153,7 +1192,10 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
         }
     }
 
-    fn movement(&mut self, keys: &Keys, using_item: bool, out: &mut Packets) {
+    /// `ClientPlayerEntity.tickMovement`. Returns the key of its "does the standing pose fit" test
+    /// when it does and the player is at rest.
+    fn movement(&mut self, keys: &Keys, using_item: bool, out: &mut Packets) -> Option<FitKey> {
+        let mut stood = None;
         let riding = self.riding();
         let p = &mut *self.p;
         p.ticks_since_sprinting_changed += 1;
@@ -1168,6 +1210,7 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
         let sneak_pose = if self.p.abilities.flying || self.p.is_swimming() {
             false
         } else if self.pose_fits(Pose::Standing) {
+            stood = self.at_rest().then(|| self.fit_key());
             self.p.input.sneaking
         } else {
             self.pose_fits(Pose::Crouching)
@@ -1311,6 +1354,7 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
             p.abilities.flying = false;
             out.push(Packet::Abilities(p.abilities));
         }
+        stood
     }
 
     /// The elytra start (`ClientPlayerEntity.tickMovement` → `checkFallFlying`): the client sets
@@ -1370,20 +1414,8 @@ impl<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra> Ctx<'_, W, E, X
 
     fn would_collide_at(&self, x: i32, z: i32) -> bool {
         let b = self.p.bb;
-        let q = contract(
-            &bx(
-                f64::from(x),
-                b.min_y,
-                f64::from(z),
-                f64::from(x) + 1.0,
-                b.max_y,
-                f64::from(z) + 1.0,
-            ),
-            1.0e-7,
-        );
-        !self
-            .collider()
-            .is_block_space_empty(&b, &q, should_suffocate)
+        let q = Collider::<W, E>::column_probe(&b, x, z);
+        self.collider().suffocates_in_column(&b, &q)
     }
 
     fn living_movement(&mut self) {

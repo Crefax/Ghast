@@ -1353,6 +1353,22 @@ pub fn in_water_or_rain<R: Rules, W: BlockView<State = R::State>>(
     open(floor(p.pos[1])) || open(floor(p.bb.max_y))
 }
 
+/// See [`Ctx::fit_key`].
+#[derive(Clone, Copy, PartialEq)]
+struct FitKey {
+    pos: [u64; 3],
+    fall_distance: u64,
+    scale: u32,
+    descending: bool,
+    leather_boots: bool,
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How many ticks of this thread answered their second standing-pose test from the first.
+    pub(super) static STILL: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+}
+
 pub(super) struct Ctx<'a, 'b, R: Rules, W, E: Extra> {
     pub(super) p: &'a mut PlayerState,
     pub(super) x: Glide,
@@ -1406,7 +1422,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         // LivingEntity.tick -> Entity.baseTick
         self.base_tick();
         // (updatingUsingItem: the caller tracks item use.)
-        self.ai_step(keys, out);
+        let stood = self.ai_step(keys, out);
         // refreshDirtyAttributes: a scale change rebuilds the box from the position.
         if self.p.scale_dirty {
             self.p.scale_dirty = false;
@@ -1419,7 +1435,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             let y = self.p.pos[1];
             self.p.set_pos(x, y, z);
         }
-        self.update_pose();
+        self.update_pose(stood);
         if R::SEND_AFTER_ENTITIES && E::MOVING {
             // 26.3 among moving blocks: `sendChanges` runs after the pistons moved the player
             // (`send_changes`, called by the piston module).
@@ -1586,7 +1602,29 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         self.w.no_collision(self.p.pos, &b, &self.ctx())
     }
 
-    fn ai_step(&mut self, keys: &Keys, out: &mut Packets) {
+    /// Whether this tick probably leaves the player where it is, so that its answers are worth
+    /// remembering. Only a guess: [`Self::fit_key`] decides whether an answer still holds.
+    #[inline]
+    fn at_rest(&self) -> bool {
+        self.p.on_ground && self.p.vel[0] == 0.0 && self.p.vel[2] == 0.0
+    }
+
+    /// What [`Self::fits`] reads besides the world and the surroundings, which stay the same for
+    /// the whole tick.
+    fn fit_key(&self) -> FitKey {
+        FitKey {
+            pos: self.p.pos.map(f64::to_bits),
+            fall_distance: self.p.fall_distance.to_bits(),
+            scale: self.p.scale().to_bits(),
+            descending: self.p.shift(),
+            leather_boots: self.p.leather_boots,
+        }
+    }
+
+    /// `LocalPlayer.aiStep`. Returns the key of its "does the standing pose fit" test when it
+    /// does and the player is at rest.
+    fn ai_step(&mut self, keys: &Keys, out: &mut Packets) -> Option<FitKey> {
+        let mut stood = None;
         let p = &mut *self.p;
         if p.sprint_trigger_time > 0 {
             p.sprint_trigger_time -= 1;
@@ -1600,6 +1638,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         let crouching = if p.abilities.flying || p.is_swimming() || self.riding() {
             false
         } else if self.fits(Pose::Standing) {
+            stood = self.at_rest().then(|| self.fit_key());
             self.p.shift()
         } else {
             self.fits(Pose::Crouching)
@@ -1717,6 +1756,7 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
             p.abilities.flying = false;
             out.push(Packet::Abilities(p.abilities));
         }
+        stood
     }
 
     /// `LocalPlayer.aiStep`'s jump bar of a jumpable vehicle: charged while the jump key is held,
@@ -3487,8 +3527,9 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         self.p.set_pos(x, y, z);
     }
 
-    /// `Player.updatePlayerPose`.
-    fn update_pose(&mut self) {
+    /// `Player.updatePlayerPose`. `stood`: the standing pose fit with this key earlier in the tick;
+    /// a player that has not moved since need not ask again.
+    fn update_pose(&mut self, stood: Option<FitKey>) {
         let p = &self.p;
         let desired = if E::ON && self.x.sleeping {
             Pose::Sleeping
@@ -3506,7 +3547,12 @@ impl<R: Rules, W: BlockView<State = R::State>, E: Extra> Ctx<'_, '_, R, W, E> {
         // Vanilla asks "does the swimming box fit", then the desired pose, then crouching. At one
         // scale the boxes are nested (same feet and width, heights 0.6 < 1.5 < 1.8), so a fitting
         // standing box answers all of them: the common case costs one query instead of two.
-        let actual = if self.fits(Pose::Standing) {
+        let still =
+            stood.is_some_and(|k| k.pos == self.p.pos.map(f64::to_bits) && k == self.fit_key());
+        #[cfg(test)]
+        STILL.with(|c| c.set(c.get() + u32::from(still)));
+        debug_assert!(!still || self.fits(Pose::Standing));
+        let actual = if still || self.fits(Pose::Standing) {
             desired
         } else if !self.fits(Pose::Swimming) {
             return;

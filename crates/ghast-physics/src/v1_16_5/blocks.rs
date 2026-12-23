@@ -84,7 +84,20 @@ static CLASS: std::sync::LazyLock<Box<[u8]>> = std::sync::LazyLock::new(|| {
 /// The collision summary byte of a state (see [`class`]).
 #[inline]
 pub(crate) fn collision_class(s: BlockState) -> u8 {
-    CLASS.get(s.id() as usize).copied().unwrap_or(0)
+    class_in(&CLASS, s)
+}
+
+/// The table behind [`collision_class`], for loops over many cells (each use of the lazy static
+/// checks that it is built).
+#[inline]
+pub(crate) fn collision_classes() -> &'static [u8] {
+    &CLASS
+}
+
+/// [`collision_class`] with the table at hand.
+#[inline]
+pub(crate) fn class_in(classes: &[u8], s: BlockState) -> u8 {
+    classes.get(s.id() as usize).copied().unwrap_or(0)
 }
 
 /// What a block's collision may depend on from the colliding player.
@@ -302,6 +315,22 @@ pub(crate) fn state_at<W: BlockView<State = BlockState>>(
     z: i32,
 ) -> BlockState {
     if is_valid_pos(x, y, z) {
+        w.block(x, y, z)
+    } else {
+        Block::VOID_AIR.default_state()
+    }
+}
+
+/// [`state_at`] for a `y` in `0..256`.
+#[inline]
+pub(crate) fn state_in_height<W: BlockView<State = BlockState>>(
+    w: &W,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> BlockState {
+    debug_assert!((0..256).contains(&y));
+    if is_valid_pos(x, 0, z) {
         w.block(x, y, z)
     } else {
         Block::VOID_AIR.default_state()

@@ -2,6 +2,8 @@
 
 use std::collections::HashMap;
 
+use crate::margins::{Margins, Memo};
+
 /// Read access to the blocks around a player, implemented by the world crate.
 ///
 /// The physics only calls [`BlockView::block`] for valid positions: `|x|, |z| < 30_000_000` and
@@ -26,6 +28,13 @@ pub trait BlockView {
     fn world_border(&self) -> WorldBorder {
         WorldBorder::default()
     }
+
+    /// Internal: the memo of the tick's block cache (`None` for every world). Do not implement it.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn tick_margins(&self) -> Option<&Margins> {
+        None
+    }
 }
 
 impl<W: BlockView + ?Sized> BlockView for &W {
@@ -44,6 +53,11 @@ impl<W: BlockView + ?Sized> BlockView for &W {
     #[inline]
     fn world_border(&self) -> WorldBorder {
         (**self).world_border()
+    }
+
+    #[inline(always)]
+    fn tick_margins(&self) -> Option<&Margins> {
+        (**self).tick_margins()
     }
 }
 
@@ -230,13 +244,15 @@ impl<S: Copy> BlockView for MemoryWorld<S> {
     )),
     allow(dead_code)
 )]
-const CACHE_SIDE: i32 = 8;
+pub(crate) const CACHE_SIDE: i32 = 8;
 
 /// A per-tick memo of block lookups in an 8×8×8 cube around the player.
 ///
 /// One tick asks for the same few dozen positions many times (pose checks, push-out probes, the
 /// collision sweeps, step-up retries); the cache turns the repeats into an array read. Anything
 /// outside the cube goes straight to the world. Purely an optimisation: results are identical.
+/// `M`: with the margin memo of the 1.14+ collision cursor ([`TickCache::new`]) or without
+/// ([`TickCache::legacy`]).
 #[cfg_attr(
     not(any(
         feature = "v1_8",
@@ -246,13 +262,36 @@ const CACHE_SIDE: i32 = 8;
     )),
     allow(dead_code)
 )]
-pub(crate) struct TickCache<'w, W: BlockView> {
+pub(crate) struct TickCache<'w, W: BlockView, M = Margins> {
     world: &'w W,
     origin: [i32; 3],
     /// Chunk-loaded answers for the 3×3 chunks around the origin's chunk (0 unknown, 1 no, 2 yes).
     loaded: [std::cell::Cell<u8>; 9],
     chunk: [i32; 2],
+    margins: M,
     cells: [std::cell::Cell<Option<W::State>>; (CACHE_SIDE * CACHE_SIDE * CACHE_SIDE) as usize],
+}
+
+#[cfg(any(
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+impl<'w, W: BlockView> TickCache<'w, W> {
+    /// A cache centred on block `(x, y, z)`.
+    pub(crate) fn new(world: &'w W, x: i32, y: i32, z: i32) -> Self {
+        TickCache::with_memo(world, x, y, z)
+    }
+}
+
+#[cfg(any(feature = "v1_8", feature = "v1_12"))]
+impl<'w, W: BlockView> TickCache<'w, W, crate::margins::NoMargins> {
+    /// A cache centred on block `(x, y, z)` for the versions whose collision reads no margin.
+    pub(crate) fn legacy(world: &'w W, x: i32, y: i32, z: i32) -> Self {
+        TickCache::with_memo(world, x, y, z)
+    }
 }
 
 #[cfg_attr(
@@ -264,13 +303,15 @@ pub(crate) struct TickCache<'w, W: BlockView> {
     )),
     allow(dead_code)
 )]
-impl<'w, W: BlockView> TickCache<'w, W> {
-    /// A cache centred on block `(x, y, z)`.
-    pub(crate) fn new(world: &'w W, x: i32, y: i32, z: i32) -> Self {
+impl<'w, W: BlockView, M: Memo> TickCache<'w, W, M> {
+    #[inline(always)]
+    fn with_memo(world: &'w W, x: i32, y: i32, z: i32) -> Self {
         let h = CACHE_SIDE / 2;
+        let origin = [x - h, y - h + 1, z - h];
         TickCache {
             world,
-            origin: [x - h, y - h + 1, z - h],
+            origin,
+            margins: M::new(origin),
             loaded: [const { std::cell::Cell::new(0) }; 9],
             chunk: [x >> 4, z >> 4],
             cells: [const { std::cell::Cell::new(None) };
@@ -279,7 +320,7 @@ impl<'w, W: BlockView> TickCache<'w, W> {
     }
 }
 
-impl<W: BlockView> BlockView for TickCache<'_, W> {
+impl<W: BlockView, M: Memo> BlockView for TickCache<'_, W, M> {
     type State = W::State;
 
     // Always inlined: the hottest call of every tick. Left to the size heuristic, a world
@@ -330,5 +371,10 @@ impl<W: BlockView> BlockView for TickCache<'_, W> {
     #[inline]
     fn world_border(&self) -> WorldBorder {
         self.world.world_border()
+    }
+
+    #[inline(always)]
+    fn tick_margins(&self) -> Option<&Margins> {
+        self.margins.get()
     }
 }

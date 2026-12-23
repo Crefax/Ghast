@@ -57,6 +57,17 @@ mod input;
     feature = "v26_4"
 ))]
 mod jdk_trig;
+#[cfg_attr(
+    not(any(
+        feature = "v1_16_5",
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    )),
+    allow(dead_code)
+)]
+mod margins;
 pub mod math;
 #[cfg(any(
     feature = "v26_1",
