@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.8.6 — 2026-12-23
+
 Less CPU for the same behaviour; nothing in the API changed.
 
 ### Changed
