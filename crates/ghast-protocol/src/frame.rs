@@ -109,6 +109,9 @@ pub struct FrameDecoder {
     filter: PacketFilter,
     limits: FrameLimits,
     stats: DecoderStats,
+    /// Frames whose id was read in place.
+    #[cfg(test)]
+    in_place: u64,
 }
 
 impl std::fmt::Debug for FrameDecoder {
@@ -141,6 +144,8 @@ impl FrameDecoder {
             filter: PacketFilter::all(),
             limits: FrameLimits::default(),
             stats: DecoderStats::default(),
+            #[cfg(test)]
+            in_place: 0,
         }
     }
 
@@ -292,10 +297,31 @@ impl FrameDecoder {
     /// connection (the stream position is lost).
     pub fn next_packet(&mut self) -> Result<Option<RawPacket>, FrameError> {
         loop {
-            let Some(frame) = self.next_frame()? else {
+            let Some((n, len)) = self.frame_head()? else {
                 return Ok(None);
             };
             self.stats.frames += 1;
+            if let Some((start, id)) = self.small_frame_id(n, len) {
+                // The id is read in place: a dropped frame is only stepped over, a kept one
+                // makes a single view of the buffer.
+                #[cfg(test)]
+                {
+                    self.in_place += 1;
+                }
+                if !self.filter.contains(id) {
+                    self.buf.advance(n + len);
+                    self.note_frame(n + len);
+                    self.stats.skipped += 1;
+                    continue;
+                }
+                self.buf.advance(start);
+                let body = self.take_front(n + len - start);
+                self.note_frame(n + len);
+                return Ok(Some(RawPacket::new(id, body)));
+            }
+            self.buf.advance(n);
+            let frame = self.take_front(len);
+            self.note_frame(n + len);
             if let Some(p) = self.unpack(frame)? {
                 return Ok(Some(p));
             }
@@ -303,8 +329,9 @@ impl FrameDecoder {
         }
     }
 
-    /// Splits off the next raw frame (length prefix removed).
-    fn next_frame(&mut self) -> Result<Option<Bytes>, FrameError> {
+    /// The next frame's prefix length and frame length, once the whole frame is buffered.
+    #[inline]
+    fn frame_head(&mut self) -> Result<Option<(usize, usize)>, FrameError> {
         let head = &self.buf[..self.buf.len().min(3)];
         let (len, n) = match read_varint_prefix(head) {
             Ok(Some(v)) => v,
@@ -327,27 +354,57 @@ impl FrameDecoder {
             self.note_growth();
             return Ok(None);
         }
-        self.buf.advance(n);
-        let frame = if self.detach {
+        Ok(Some((n, len)))
+    }
+
+    /// Where the body starts in the buffer and the packet id, for a frame whose data is not
+    /// compressed. `None` = not such a frame, or malformed: [`FrameDecoder::unpack`] decides.
+    #[inline]
+    fn small_frame_id(&self, n: usize, len: usize) -> Option<(usize, i32)> {
+        let mut start = n;
+        if self.compression {
+            if self.buf[n] != 0 {
+                return None;
+            }
+            start += 1;
+        }
+        let (id, id_len) = read_varint_prefix(&self.buf[start..n + len]).ok()??;
+        Some((start + id_len, id))
+    }
+
+    /// Splits `len` bytes off the front of the buffer.
+    #[inline]
+    fn take_front(&mut self, len: usize) -> Bytes {
+        if len == 0 {
+            // An empty view would still keep the buffer alive.
+            return Bytes::new();
+        }
+        if self.detach {
             let f = Bytes::copy_from_slice(&self.buf[..len]);
             self.buf.advance(len);
             f
         } else {
             self.buf.split_to(len).freeze()
-        };
-        if self.grown {
-            if n + len > READ_BUF {
-                self.fitting = 0;
-            } else {
-                self.fitting = self.fitting.saturating_add(1);
-                if self.fitting >= SHRINK_AFTER && self.buf.len() <= READ_BUF / 2 {
-                    // Large frames have stopped: the grown allocation goes with the last
-                    // packets that still share it; what follows uses a standard buffer.
-                    self.rehome();
-                }
+        }
+    }
+
+    /// A frame of `total` bytes (with its prefix) left the buffer: shrinks a grown buffer once
+    /// large frames have stopped.
+    #[inline]
+    fn note_frame(&mut self, total: usize) {
+        if !self.grown {
+            return;
+        }
+        if total > READ_BUF {
+            self.fitting = 0;
+        } else {
+            self.fitting = self.fitting.saturating_add(1);
+            if self.fitting >= SHRINK_AFTER && self.buf.len() <= READ_BUF / 2 {
+                // Large frames have stopped: the grown allocation goes with the last
+                // packets that still share it; what follows uses a standard buffer.
+                self.rehome();
             }
         }
-        Ok(Some(frame))
     }
 
     /// Turns a frame into a packet, or `None` if the filter drops it.
@@ -981,5 +1038,254 @@ mod tests {
         let rest: Vec<_> = std::iter::from_fn(|| dec.next_packet().unwrap()).collect();
         assert_eq!(rest.len(), 2);
         assert_eq!(a.body, b"registry entry"[..]);
+    }
+
+    /// The decoder before small frames were read in place: every frame is split off first.
+    /// The reference of [`small_frames_in_place_match_the_reference`].
+    impl FrameDecoder {
+        /// Splits off the next packet that passes the filter.
+        ///
+        /// Returns `Ok(None)` when more bytes are needed. Errors are fatal for the
+        /// connection (the stream position is lost).
+        fn reference_next_packet(&mut self) -> Result<Option<RawPacket>, FrameError> {
+            loop {
+                let Some(frame) = self.reference_next_frame()? else {
+                    return Ok(None);
+                };
+                self.stats.frames += 1;
+                if let Some(p) = self.unpack(frame)? {
+                    return Ok(Some(p));
+                }
+                self.stats.skipped += 1;
+            }
+        }
+
+        /// Splits off the next raw frame (length prefix removed).
+        fn reference_next_frame(&mut self) -> Result<Option<Bytes>, FrameError> {
+            let head = &self.buf[..self.buf.len().min(3)];
+            let (len, n) = match read_varint_prefix(head) {
+                Ok(Some(v)) => v,
+                Ok(None) if head.len() < 3 => return Ok(None),
+                _ => return Err(FrameError::BadLength),
+            };
+            if len <= 0 {
+                return Err(FrameError::BadLength);
+            }
+            let len = len as usize;
+            if len > self.limits.max_frame_len {
+                return Err(FrameError::FrameTooLarge {
+                    len,
+                    max: self.limits.max_frame_len,
+                });
+            }
+            if self.buf.len() < n + len {
+                // Make room for the whole frame up front (one allocation).
+                self.buf.reserve(n + len - self.buf.len());
+                self.note_growth();
+                return Ok(None);
+            }
+            self.buf.advance(n);
+            let frame = if self.detach {
+                let f = Bytes::copy_from_slice(&self.buf[..len]);
+                self.buf.advance(len);
+                f
+            } else {
+                self.buf.split_to(len).freeze()
+            };
+            if self.grown {
+                if n + len > READ_BUF {
+                    self.fitting = 0;
+                } else {
+                    self.fitting = self.fitting.saturating_add(1);
+                    if self.fitting >= SHRINK_AFTER && self.buf.len() <= READ_BUF / 2 {
+                        // Large frames have stopped: the grown allocation goes with the last
+                        // packets that still share it; what follows uses a standard buffer.
+                        self.rehome();
+                    }
+                }
+            }
+            Ok(Some(frame))
+        }
+    }
+
+    /// xorshift64.
+    struct Rng(u64);
+
+    impl Rng {
+        fn below(&mut self, n: usize) -> usize {
+            self.0 ^= self.0 << 13;
+            self.0 ^= self.0 >> 7;
+            self.0 ^= self.0 << 17;
+            (self.0 >> 11) as usize % n
+        }
+    }
+
+    /// One frame of a random kind; the last kinds are malformed.
+    fn random_frame(r: &mut Rng, compression: bool, broken: bool, wire: &mut BytesMut) {
+        let id = [r.below(8) as i32, 200, 300, -1][r.below(20).saturating_sub(16)];
+        let size = match r.below(40) {
+            0 => 9_000 + r.below(30_000),
+            1..=4 => 200 + r.below(3_000),
+            5..=9 => 0,
+            _ => r.below(40),
+        };
+        let mut data = BytesMut::new();
+        data.put_varint(id);
+        data.extend((0..size).map(|i| (i / 3) as u8));
+        let mut frame = BytesMut::new();
+        let kind = if broken { r.below(8) } else { 9 };
+        match kind {
+            // Bad frame lengths: zero, more than three bytes, over the limit of the test.
+            0 => return wire.put_slice(&[0]),
+            1 => return wire.put_slice(&[0xff, 0xff, 0xff, 0x01]),
+            2 => return wire.put_varint(60_000),
+            // No id, an id that is cut off, an id that is too long.
+            3 if compression => frame.put_u8(0),
+            3 | 4 => {
+                if compression {
+                    frame.put_u8(0);
+                }
+                frame.put_slice(&[0x80, 0x80]);
+            }
+            5 => {
+                if compression {
+                    frame.put_u8(0);
+                }
+                frame.put_slice(&[0xff; 7]);
+            }
+            // Negative and too large data lengths, a cut off one, garbage for zlib.
+            6 => {
+                frame.put_varint([-1, 9 << 20, 1 << 30][r.below(3)]);
+                frame.put_slice(&data);
+            }
+            7 => {
+                frame.put_varint(5);
+                frame.put_slice(&[1, 2, 3, 4]);
+            }
+            _ if !compression => frame.put_slice(&data),
+            _ if size > 256 || r.below(10) == 0 => {
+                let mut z = Compress::new(Compression::fast(), true);
+                let mut c = Vec::with_capacity(data.len() + 100);
+                z.compress_vec(&data, &mut c, FlushCompress::Finish)
+                    .unwrap();
+                frame.put_varint(data.len() as i32);
+                frame.put_slice(&c);
+            }
+            // Zero written in two bytes is a zero too.
+            _ if r.below(30) == 0 => {
+                frame.put_slice(&[0x80, 0x00]);
+                frame.put_slice(&data);
+            }
+            _ => {
+                frame.put_u8(0);
+                frame.put_slice(&data);
+            }
+        }
+        wire.put_varint(frame.len() as i32);
+        wire.put_slice(&frame);
+    }
+
+    /// Random streams (small, large, compressed and broken frames, random filters, splits at
+    /// random points, with and without encryption and detaching): the decoder gives what the
+    /// one that splits every frame off first gives, and is in the same state after each call.
+    #[test]
+    fn small_frames_in_place_match_the_reference() {
+        let mut r = Rng(0x9e37_79b9_7f4a_7c15);
+        let (mut in_place, mut general, mut dropped, mut kept) = (0, 0, 0, 0);
+        let (mut shrunk, mut errors) = (0, std::collections::BTreeMap::new());
+        for case in 0..500 {
+            let compression = r.below(4) != 0;
+            let key = (r.below(4) == 0).then_some([case as u8; 16]);
+            let filter = match r.below(4) {
+                0 => PacketFilter::all(),
+                1 => PacketFilter::none(),
+                _ => (0..8)
+                    .filter(|_| r.below(2) == 0)
+                    .fold(PacketFilter::none(), PacketFilter::with),
+            };
+            let mut wire = BytesMut::new();
+            let frames = 1 + r.below(200);
+            for _ in 0..frames {
+                random_frame(&mut r, compression, false, &mut wire);
+            }
+            if r.below(2) == 0 {
+                random_frame(&mut r, compression, true, &mut wire);
+                random_frame(&mut r, compression, false, &mut wire);
+            }
+            if let Some(k) = &key {
+                Cfb8Encryptor::new(k).encrypt(&mut wire);
+            }
+            let mut new = FrameDecoder::new();
+            let mut old = FrameDecoder::new();
+            for d in [&mut new, &mut old] {
+                d.set_compression(if compression { 256 } else { -1 });
+                d.set_filter(filter);
+                d.set_limits(FrameLimits {
+                    max_frame_len: 50_000,
+                    ..FrameLimits::default()
+                });
+                if let Some(k) = &key {
+                    d.enable_encryption(k);
+                }
+            }
+            let detach = r.below(8) == 0;
+            new.set_detach_frames(detach);
+            old.set_detach_frames(detach);
+            let max_piece = [3, 60, 1500, 20_000][r.below(4)];
+            // Some callers keep the packets, so the buffer stays shared.
+            let keep = r.below(2) == 0;
+            let mut held = Vec::new();
+            let mut rest = &wire[..];
+            'stream: while !rest.is_empty() {
+                let (piece, tail) = rest.split_at((1 + r.below(max_piece)).min(rest.len()));
+                rest = tail;
+                for d in [&mut new, &mut old] {
+                    let buf = d.reserve_read();
+                    let start = buf.len();
+                    buf.extend_from_slice(piece);
+                    d.commit(start);
+                }
+                loop {
+                    let was_grown = new.grown;
+                    let (a, b) = (new.next_packet(), old.reference_next_packet());
+                    assert_eq!(format!("{a:?}"), format!("{b:?}"), "case {case}");
+                    assert_eq!(new.stats, old.stats, "case {case}");
+                    assert_eq!(new.buf, old.buf, "case {case}");
+                    assert_eq!(
+                        (new.grown, new.fitting),
+                        (old.grown, old.fitting),
+                        "case {case}"
+                    );
+                    assert_eq!(new.needed(), old.needed(), "case {case}");
+                    shrunk += usize::from(was_grown && !new.grown);
+                    match (a, b) {
+                        (Ok(Some(a)), Ok(Some(b))) => {
+                            kept += 1;
+                            assert_eq!(a.body.is_unique(), b.body.is_unique(), "case {case}");
+                            if keep {
+                                held.push((a, b));
+                            }
+                        }
+                        (Ok(None), _) => break,
+                        (Err(e), _) => {
+                            *errors.entry(e.to_string()).or_insert(0) += 1;
+                            break 'stream;
+                        }
+                        _ => unreachable!(),
+                    }
+                }
+            }
+            for (a, b) in &held {
+                assert_eq!(a, b, "case {case}: a kept packet changed");
+            }
+            in_place += new.in_place;
+            general += new.stats.frames - new.in_place;
+            dropped += new.stats.skipped - new.stats.skipped_compressed;
+        }
+        assert!(in_place > 15_000, "{in_place}");
+        assert!(general > 1_500, "{general}");
+        assert!(dropped > 8_000 && kept > 8_000, "{dropped} {kept}");
+        assert!(shrunk > 15, "{shrunk}");
+        assert!(errors.len() >= 8, "{errors:?}");
     }
 }

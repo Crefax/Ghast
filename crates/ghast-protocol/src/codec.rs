@@ -388,6 +388,11 @@ fn varint_slow(rest: &[u8]) -> DecodeResult<(i32, usize)> {
 /// Returns `Ok(None)` when the slice ends before the VarInt does.
 #[inline]
 pub fn read_varint_prefix(buf: &[u8]) -> DecodeResult<Option<(i32, usize)>> {
+    if let Some(&b) = buf.first()
+        && b < 0x80
+    {
+        return Ok(Some((i32::from(b), 1)));
+    }
     match varint_slow(buf) {
         Ok(v) => Ok(Some(v)),
         Err(DecodeError::UnexpectedEof { .. }) => Ok(None),
@@ -537,6 +542,25 @@ mod tests {
         let v = r.read_varint()?;
         r.finish()?;
         Ok(v)
+    }
+
+    #[test]
+    fn varint_prefix_matches_the_loop() {
+        let check = |b: &[u8]| match (read_varint_prefix(b), varint_slow(b)) {
+            (Ok(Some(a)), Ok(b)) => assert_eq!(a, b),
+            (Ok(None), Err(DecodeError::UnexpectedEof { .. })) => {}
+            (Err(a), Err(b)) => assert_eq!(a, b),
+            (a, c) => panic!("{b:?}: {a:?} / {c:?}"),
+        };
+        check(&[]);
+        for a in 0..=255u8 {
+            check(&[a]);
+            for b in 0..=255u8 {
+                check(&[a, b]);
+                check(&[a, b, 0xff, 0x80, 0x0f, 1]);
+                check(&[a, b, 0xff, 0xff, 0xff, 1]);
+            }
+        }
     }
 
     #[test]

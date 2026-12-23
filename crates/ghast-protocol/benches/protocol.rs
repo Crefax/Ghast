@@ -273,6 +273,44 @@ fn bench_frames(c: &mut Criterion) {
             BatchSize::SmallInput,
         )
     });
+    // The same stream over and over through one decoder, in reads of a TCP segment like a
+    // connection: every frame dropped by the filter, and every frame kept (then dropped by the
+    // caller). One iteration is long enough to count instructions with `--test`.
+    const PASSES: u64 = 20;
+    g.throughput(Throughput::Elements(1000 * PASSES));
+    for (label, filter, want) in [
+        ("stream_small_dropped", PacketFilter::none(), 0),
+        ("stream_small_kept", PacketFilter::all(), 1000 * PASSES),
+        (
+            "stream_small_1_of_8_kept",
+            (0..0x40)
+                .step_by(8)
+                .fold(PacketFilter::none(), |f, id| f.with(id)),
+            125 * PASSES,
+        ),
+    ] {
+        g.bench_function(label, |b| {
+            let mut d = FrameDecoder::new();
+            d.set_compression(256);
+            d.set_filter(filter);
+            b.iter(|| {
+                let mut n = 0;
+                for _ in 0..PASSES {
+                    for segment in wire_c.chunks(1448) {
+                        let buf = d.reserve_read();
+                        let old = buf.len();
+                        buf.extend_from_slice(segment);
+                        d.commit(old);
+                        while let Some(p) = d.next_packet().unwrap() {
+                            black_box(&p);
+                            n += 1;
+                        }
+                    }
+                }
+                assert_eq!(n, want);
+            })
+        });
+    }
     g.finish();
 }
 
