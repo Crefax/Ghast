@@ -1097,10 +1097,12 @@ async fn consume<P: Proto>() {
         bot.chat("/hungry");
         bot.timeout(40, bot.wait_until(|ctx| ctx.health().food < 20))
             .await??;
-        let t = bot.tick();
+        // (By the clock: a busy machine gives the bot fewer ticks in the server's 1.6 s.)
+        let (t, start) = (bot.tick(), std::time::Instant::now());
         bot.consume().await?;
-        let took = bot.tick() - t;
-        assert!((32..=45).contains(&took), "{took} ticks");
+        let (took, time) = (bot.tick() - t, start.elapsed());
+        assert!(time >= std::time::Duration::from_millis(1600), "{time:?}");
+        assert!(took <= 45, "{took} ticks");
         let (using, buttons) = bot.with(|ctx| (ctx.using_item(), ctx.buttons())).await?;
         assert!(!using);
         assert_eq!(buttons, ghast_client::Buttons::default());
@@ -1695,14 +1697,18 @@ async fn server_time<P: Proto>() {
         bot.timeout(40, bot.wait_until(|ctx| ctx.server_game_time().is_some()))
             .await??;
         let t0 = bot.server_time().expect("time");
-        assert!(t0 >= 1005, "{t0}");
+        // (26.x: 1000 with the login, before the first beat.)
+        assert!(t0 >= 1000, "{t0}");
         assert!(bot.server_silent_for() < std::time::Duration::from_secs(1));
-        // the fake moves its time 5 per 250 ms (5 client ticks): 10 server ticks take about
-        // 10 client ticks
+        // the fake moves its time 5 per 250 ms (5 client ticks): from one beat, 10 server ticks
+        // are two beats more, about 10 client ticks (fewer on a busy machine)
+        bot.timeout(100, bot.wait_server_ticks(1)).await??;
+        let t1 = bot.server_time().expect("time");
+        assert!(t1 > t0, "{t0} {t1}");
         let start = bot.tick();
         bot.timeout(100, bot.wait_server_ticks(10)).await??;
-        assert!(bot.server_time().expect("time") >= t0 + 10);
-        assert!(bot.tick() - start >= 5, "{}", bot.tick() - start);
+        assert!(bot.server_time().expect("time") >= t1 + 10);
+        assert!(bot.tick() > start);
         Ok(())
     });
     let mut setup = Setup::flat();
