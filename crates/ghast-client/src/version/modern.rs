@@ -1179,8 +1179,7 @@ impl ClientVersion for Marker {
                 Inbound::EffectApplied(crate::common::StatusEffect {
                     entity_id: p.entity_id,
                     id: i8::try_from(p.effect_id.saturating_add(1)).unwrap_or(i8::MAX),
-                    amplifier: p.amplifier.clamp(0, 127) as i8,
-                    full_amplifier: p.amplifier.clamp(0, 255) as i16,
+                    amplifier: p.amplifier.clamp(0, 255) as i16,
                     duration: p.duration,
                     flags: p.flags,
                 })

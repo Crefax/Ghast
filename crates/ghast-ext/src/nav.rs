@@ -171,16 +171,6 @@ impl Bot {
         }
     }
 
-    /// Follows entity `id` in a straight line: the same as [`Bot::follow_straight`].
-    #[deprecated(
-        since = "0.5.3",
-        note = "the name hides that it walks a straight line: use `follow_straight`, or \
-                `follow_path` (feature `pathfinder`) to follow along planned paths"
-    )]
-    pub async fn follow(&self, id: i32, range: f64) -> Result<(), Error> {
-        self.follow_straight(id, range).await
-    }
-
     /// Sets the movement keys (kept until changed) in this tick.
     ///
     /// ```no_run

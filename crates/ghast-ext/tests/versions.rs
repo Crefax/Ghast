@@ -1400,8 +1400,8 @@ async fn wait_near(bot: &ghast_ext::Bot, p: [f64; 3], range: f64, ticks: u64) ->
 }
 
 /// `follow_straight` keeps within range of a mob that walks away (the server's entity
-/// teleports, 3 blocks a second), runs until cancelled and releases the keys; the deprecated
-/// `follow` ends with `NoSuchEntity` once the mob is gone.
+/// teleports, 3 blocks a second), runs until cancelled and releases the keys; it ends
+/// with `NoSuchEntity` once the mob is gone.
 async fn follow_straight_a_walking_mob<P: Proto>() {
     const END: [f64; 3] = [20.5, 64.0, 12.5];
     let mut ext = Ext::new(|bot| async move {
@@ -1424,8 +1424,7 @@ async fn follow_straight_a_walking_mob<P: Proto>() {
         let c = bot.with(|ctx| ctx.controls()).await?;
         assert_eq!(c, ghast_client::Controls::NONE);
         bot.chat("/vanish");
-        #[allow(deprecated)]
-        let gone = bot.timeout(40, bot.follow(77, 2.0)).await;
+        let gone = bot.timeout(40, bot.follow_straight(77, 2.0)).await;
         assert_eq!(gone, Ok(Err(Error::NoSuchEntity(77))));
         Ok(())
     })

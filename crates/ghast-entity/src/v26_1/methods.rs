@@ -1351,7 +1351,7 @@ impl Tracker {
                 }
                 let effect = Effect {
                     id: r.read_varint()? as u8,
-                    amplifier: r.read_varint()?.clamp(-128, 127) as i8,
+                    amplifier: r.read_varint()?.clamp(0, 255) as i16,
                     duration: r.read_varint()?,
                     flags: r.read_u8()?,
                 };

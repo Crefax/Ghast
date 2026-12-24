@@ -667,7 +667,6 @@ pub struct Inventory {
     creative16: Option<Box<creative_legacy::CreativeLegacy>>,
 }
 
-mod aliases;
 mod click;
 mod creative_legacy;
 mod hands;

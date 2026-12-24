@@ -280,8 +280,7 @@ impl ClientVersion for V1_8 {
                 Inbound::EffectApplied(StatusEffect {
                     entity_id: p.entity_id,
                     id: p.effect_id,
-                    amplifier: p.amplifier,
-                    full_amplifier: p.amplifier.into(),
+                    amplifier: p.amplifier.into(),
                     duration: p.duration,
                     flags: u8::from(p.hide_particles),
                 })

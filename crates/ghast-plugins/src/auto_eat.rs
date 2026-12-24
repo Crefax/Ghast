@@ -614,7 +614,7 @@ impl Drop for RestoreSlot<'_> {
 /// Whether a golden apple's regeneration (level II or higher) runs.
 fn regenerates(ctx: &TickContext<'_>) -> bool {
     let mut effects = ctx.effects().iter();
-    effects.any(|e| e.id == REGENERATION && e.full_amplifier != 0)
+    effects.any(|e| e.id == REGENERATION && e.amplifier != 0)
 }
 
 /// Whether a screen is open: a container, the inventory screen, a server's menu.

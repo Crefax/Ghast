@@ -60,11 +60,13 @@ pub struct Item {
 
 /// An active status effect as the server reported it.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Effect {
     /// Effect id (1 = speed, 8 = jump boost, ...).
     pub id: u8,
-    /// Amplifier (level - 1).
-    pub amplifier: i8,
+    /// Amplifier (level - 1): 26.x takes 0 to 255; before it, the signed byte of the packet, as
+    /// those clients read it (the server's 255 is -1).
+    pub amplifier: i16,
     /// Duration in ticks at the time of the packet (not counted down here).
     pub duration: i32,
     /// 1.8: bit 0 = hide particles. 1.12: bit 0 ambient, bit 1 show particles. 1.16: bit 0 ambient,

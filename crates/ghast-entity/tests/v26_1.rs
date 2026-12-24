@@ -627,6 +627,18 @@ fn equipment_on_keeps_every_type() {
         Ok(Applied::Changed)
     );
     assert!(t.get(12).unwrap().effect(13).is_some());
+    // Amplifiers run from 0 to 255 (`MobEffectInstance`).
+    for (sent, want) in [(127, 127), (128, 128), (255, 255), (300, 255), (-1, 0)] {
+        let effect = W::new()
+            .varint(12)
+            .varint(13)
+            .varint(sent)
+            .varint(200)
+            .u8(0);
+        t.apply(&effect.raw(id::ENTITY_EFFECT)).unwrap();
+        let e = t.get(12).unwrap().effect(13).unwrap();
+        assert_eq!(e.amplifier, want, "{sent}");
+    }
 }
 
 /// `Config::motion_types`: the client copy's own motion (`LivingEntity.aiStep` of a copy the

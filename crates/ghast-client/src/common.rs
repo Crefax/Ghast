@@ -1875,11 +1875,9 @@ pub struct ActiveEffect {
     /// Effect id in the classic 1-based numbering (1 speed, 5 strength, 10 regeneration, 11
     /// resistance, 22 absorption …; 26.x: the registry id + 1, the same numbers).
     pub id: i8,
-    /// Amplifier (level − 1), at most 127 (see [`ActiveEffect::full_amplifier`]).
-    pub amplifier: i8,
-    /// Amplifier (level − 1) in full: 26.x takes 0 to 255; before it, the signed byte of the
-    /// packet, as those clients read it (the server's 255 is −1).
-    pub full_amplifier: i16,
+    /// Amplifier (level − 1): 26.x takes 0 to 255; before it, the signed byte of the packet,
+    /// as those clients read it (the server's 255 is −1).
+    pub amplifier: i16,
     /// Duration in ticks when the packet arrived (−1: infinite, 1.19.4+).
     pub duration: i32,
     /// The flags as sent: 1.8 bit 0 = hide particles; 1.9+ bit 0 ambient, bit 1 show
@@ -1928,10 +1926,8 @@ pub struct StatusEffect {
     pub entity_id: i32,
     /// Effect id (classic 1-based numbering).
     pub id: i8,
-    /// Amplifier (level − 1), at most 127 (see [`ActiveEffect::full_amplifier`]).
-    pub amplifier: i8,
-    /// Amplifier (level − 1) in full ([`ActiveEffect::full_amplifier`]).
-    pub full_amplifier: i16,
+    /// Amplifier (level − 1; see [`ActiveEffect::amplifier`]).
+    pub amplifier: i16,
     /// Duration in ticks (−1: infinite).
     pub duration: i32,
     /// Flags as sent.

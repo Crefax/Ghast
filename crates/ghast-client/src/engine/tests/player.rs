@@ -174,8 +174,7 @@ fn effect(id: i8, amplifier: i16) -> Inbound {
     Inbound::EffectApplied(crate::common::StatusEffect {
         entity_id: 7,
         id,
-        amplifier: amplifier.clamp(-128, 127) as i8,
-        full_amplifier: amplifier,
+        amplifier,
         duration: 600,
         flags: 0,
     })
@@ -259,33 +258,62 @@ fn a_held_dig_uses_conduit_power_1_16_5() {
     assert_eq!(conduit, ticks(&[(3, 4)]));
 }
 
-/// 26.x takes amplifiers up to 255 (`MobEffectInstance`): from the packet to the physics.
-#[test]
-fn amplifier_255_on_26() {
-    use ghast_protocol::v26_1::play::clientbound as cb;
-    let raw = RawPacket::from_packet(&cb::EntityEffect {
-        entity_id: 7,
-        effect_id: 7, // jump boost
-        amplifier: 300,
-        duration: 600,
-        flags: 0,
-    })
-    .unwrap();
-    let mut wire = V26_1::wire_for(GameVersion::V26_1);
-    let p = V26_1::decode_play(&raw, &mut wire).unwrap().unwrap();
-    let mut e = joined(GameVersion::V26_1);
+/// `entity_effect` (jump boost, amplifier `sent`) from the packet to the behaviour's view and
+/// the engine's own table.
+fn jump_boost_seen<V: ClientVersion>(
+    v: GameVersion,
+    raw: &RawPacket,
+) -> (i16, Engine<Box<dyn Sim>>) {
+    let mut wire = V::wire_for(v);
+    let p = V::decode_play(raw, &mut wire).unwrap().unwrap();
+    let mut e = joined(v);
     e.handle(p);
     let mut seen = Vec::new();
     tick(&mut e, |ctx| {
-        seen = ctx
-            .effects()
-            .iter()
-            .map(|a| (a.id, a.amplifier, a.full_amplifier))
-            .collect();
+        seen = ctx.effects().iter().map(|a| (a.id, a.amplifier)).collect();
     });
-    assert_eq!(seen, [(8, 127, 255)]);
-    let jump = e.sim.modern_player().unwrap().effects.jump_boost;
-    assert_eq!(jump, Some(255));
+    assert_eq!(seen.len(), 1);
+    assert_eq!(seen[0].0, 8);
+    assert_eq!(e.core.effects.get(&8), Some(&seen[0].1));
+    (seen[0].1, e)
+}
+
+/// 26.x takes amplifiers up to 255 (`MobEffectInstance`): from the packet to the physics.
+#[test]
+fn high_amplifiers_on_26() {
+    use ghast_protocol::v26_1::play::clientbound as cb;
+    for (sent, want) in [(127, 127), (128, 128), (255, 255), (300, 255), (-1, 0)] {
+        let raw = RawPacket::from_packet(&cb::EntityEffect {
+            entity_id: 7,
+            effect_id: 7, // jump boost
+            amplifier: sent,
+            duration: 600,
+            flags: 0,
+        })
+        .unwrap();
+        let (seen, e) = jump_boost_seen::<V26_1>(GameVersion::V26_1, &raw);
+        assert_eq!(seen, want, "{sent}");
+        let jump = e.sim.modern_player().unwrap().effects.jump_boost;
+        assert_eq!(jump, Some(want.into()), "{sent}");
+    }
+}
+
+/// 1.8.9 reads the packet's byte signed: a server's 128 is -128 and its 255 is -1.
+#[test]
+fn high_amplifiers_on_1_8() {
+    use ghast_protocol::v1_8::play::clientbound as cb;
+    for (sent, want) in [(127u8, 127), (128, -128), (255, -1)] {
+        let raw = RawPacket::from_packet(&cb::EntityEffect {
+            entity_id: 7,
+            effect_id: 8,
+            amplifier: sent as i8,
+            duration: 600,
+            hide_particles: false,
+        })
+        .unwrap();
+        let (seen, _) = jump_boost_seen::<V1_8>(GameVersion::V1_8_9, &raw);
+        assert_eq!(seen, want, "{sent}");
+    }
 }
 
 fn open_sign(e: &mut Engine<Box<dyn Sim>>) {

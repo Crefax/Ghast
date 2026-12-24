@@ -390,6 +390,14 @@ fn metadata_equipment_effects() {
         .unwrap();
     assert!(t.get(7).unwrap().effect(1).is_none());
     assert!(t.get(7).unwrap().effect(8).is_some());
+
+    // The amplifier is the packet's byte, read signed.
+    for (sent, want) in [(127u8, 127), (128, -128), (255, -1)] {
+        let w = W::new().varint(7).i8(8).i8(sent as i8).varint(20);
+        t.apply(&w.bool(false).raw(id::ENTITY_EFFECT)).unwrap();
+        let e = t.get(7).unwrap().effect(8).unwrap();
+        assert_eq!(e.amplifier, want, "{sent}");
+    }
 }
 
 #[test]

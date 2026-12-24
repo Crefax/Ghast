@@ -282,9 +282,8 @@ protocol (the generated packet types differ).
 The version-neutral API dispatches on the inventory's version: `Inventory::apply_raw_modern`,
 `encode_modern` / `encode_creative_modern` (raw id + body), `on_open_screen_modern`,
 `on_registry_data_modern`, … and the free functions of `ghast_inventory::modern`, which take a
-`Version`. The 0.4.1 names (`apply_raw_v26_1`, `on_open_screen_26_1`, `v26_1::item_name`, …) are
-kept: the methods are aliases of the `_modern` ones (deprecated since 0.5.3), the `v26_1`
-functions fix the version to 26.1.
+`Version`. `apply_raw_v26_1` (one per version) and the functions of `ghast_inventory::v26_1` fix
+the version to 26.1.
 
 **Adding a modern version** (e.g. 26.3) is a table row, plus whatever the game changed:
 1. `src/generated/items_<v>.rs`: `cargo run -p ghast-inventory --example gen_items_26_1 --

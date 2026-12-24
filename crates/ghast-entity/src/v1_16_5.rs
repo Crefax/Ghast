@@ -823,7 +823,7 @@ impl Tracker {
                 let eid = r.read_varint()?;
                 let effect = Effect {
                     id: r.read_i8()? as u8,
-                    amplifier: r.read_i8()?,
+                    amplifier: r.read_i8()?.into(),
                     duration: r.read_varint()?,
                     flags: r.read_i8()? as u8,
                 };

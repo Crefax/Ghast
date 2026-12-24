@@ -119,8 +119,7 @@ rules for plugin authors and a worked example.
   click until the server seats the player), `dismount` (sneak until off), `ride_jump` /
   `dash` (the jump bar: horse family jump, camel and nautilus dash), `boost` (carrot / warped
   fungus on a stick). Every version; lab-checked under Grim with `lab/mounts.sh`.
-- Moving: `walk_straight_to`, `follow_straight` (straight line; the old name `follow` is
-  deprecated), `set_controls`; `goto` / `goto_with`, `goto_follower` (hands the follower
+- Moving: `walk_straight_to`, `follow_straight` (straight line), `set_controls`; `goto` / `goto_with`, `goto_follower` (hands the follower
   back: why it failed, `Follower::stats`), `follow_path` / `follow_path_with` (feature
   `pathfinder`, on by default: ghast-pathfinder's planner and follower, re-exported as
   `ghast_ext::pathfinder`).
@@ -160,7 +159,7 @@ server ends the use), the sign editor (`sign_editor`, `wait_sign_editor`, `write
 (`sleep_in`, `sleeping`, `leave_bed`), bites (`wait_for_bite`, `fish` with a bobber lost
 without a bite and a timeout; the splash sound on 1.8.9 / 1.12.2, the biting flag after),
 `dash` on a saddled horse (26.x: camel, with its cooldown) and following a mob the server
-walks away (`follow_straight`, `follow`, `follow_path` around a wall, `goto_with`), the
+walks away (`follow_straight`, `follow_path` around a wall, `goto_with`), the
 drop key and single right clicks (`drop_held`, `right_click`: into the air and on a block),
 `fill_bucket`, `move_items` / `put_item` (the exact click lists and the refusals), dig with a
 tool from the main inventory, a login while dead (`Died` at once), the server's clock

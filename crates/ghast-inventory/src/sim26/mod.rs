@@ -447,7 +447,7 @@ pub(crate) struct Screen26 {
     pub anvil_cost: i32,
     /// Crafter: locked slots (data slots 0..9 = 1).
     pub crafter_locked: u16,
-    /// Anvil: `itemName` (set by [`crate::Inventory::anvil_rename_26_1`]).
+    /// Anvil: `itemName` (set by [`crate::Inventory::anvil_rename_modern`]).
     pub anvil_name: Option<String>,
     /// Anvil: `repairItemCountCost` and `onlyRenaming` of the last `createResult`.
     pub anvil_repair_count: i32,

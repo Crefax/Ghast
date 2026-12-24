@@ -684,12 +684,11 @@ impl<S: Sim> Engine<S> {
             }
             Inbound::EffectApplied(e) => {
                 if e.entity_id == c.entity_id {
-                    c.effects.insert(e.id, e.full_amplifier);
+                    c.effects.insert(e.id, e.amplifier);
                     sim.status_effects(&c.effects);
                     let a = crate::common::ActiveEffect {
                         id: e.id,
                         amplifier: e.amplifier,
-                        full_amplifier: e.full_amplifier,
                         duration: e.duration,
                         flags: e.flags,
                         received_tick: c.tick + 1,
