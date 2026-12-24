@@ -196,9 +196,10 @@ impl Version {
     /// heads). Used by window 0's shift-click.
     pub(crate) fn armor_target(self, s: &Stack) -> Option<ArmorIndex> {
         match self {
-            Version::V1_8 => (298..=317)
-                .contains(&s.id)
-                .then(|| ((s.id - 298) % 4) as u8),
+            Version::V1_8 => match s.id {
+                id @ 298..=317 => Some(((id - 298) % 4) as u8),
+                _ => None,
+            },
             Version::V1_12 => equipment_1_12(s.id).filter(|&e| e < 4),
             Version::V1_16_5 => self.equipment_1_16(s.id).filter(|&e| e < 4),
             Version::V26_1 | Version::V26_2 | Version::V26_3 | Version::V26_4 => {

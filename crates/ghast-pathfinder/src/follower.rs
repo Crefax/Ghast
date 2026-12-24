@@ -2340,7 +2340,7 @@ impl Follower {
                     class_at(t, &world, [s.pos[0], y, s.pos[2]]).is_some_and(|c| c.has(flag::WATER))
                 })
         };
-        while leg_path.steps.len() > leg_left + 1 && !leg_path.steps.last().is_some_and(&rests) {
+        while leg_path.steps.len() > leg_left + 1 && !leg_path.steps.last().is_some_and(rests) {
             leg_path.steps.pop();
         }
         if leg_path.steps.len() - 1 < leg_left + MIN_OFFER {
