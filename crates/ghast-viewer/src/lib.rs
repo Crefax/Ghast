@@ -33,37 +33,61 @@
 //!
 //! Wire protocol: `docs/protocol.md`. 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4 (features
 //! `v26_1`, `v26_2`, `v26_3`, `v26_4`) sessions are drawn; the versions after 1.8.9 are mapped onto the
-//! 1.8.9 assets (see [`v1_12`], [`v1_16_5`] and `v26_1`).
+//! 1.8.9 assets (the README says how).
 
 #![forbid(unsafe_code)]
 #![warn(rust_2018_idioms)]
 
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 pub mod assets;
-pub mod blocks18;
-pub mod dashcam;
+mod blocks18;
+mod dashcam;
 #[cfg(feature = "download")]
 mod download;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 pub mod entities;
-pub mod feed;
+mod feed;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 pub mod hub;
 mod legacy_table;
 #[cfg(feature = "plugin")]
 mod plugin;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 pub mod protocol;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 pub mod record;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 pub mod replay;
 mod server;
-pub mod skins;
+mod skins;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 pub mod stream;
-pub mod tiles;
-pub mod v1_12;
+mod tiles;
+mod v1_12;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 pub mod v1_16_5;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 #[cfg(feature = "v26_1")]
 pub mod v26_1;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 #[cfg(feature = "v26_2")]
 pub mod v26_2;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 #[cfg(feature = "v26_3")]
 pub mod v26_3;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 #[cfg(feature = "v26_4")]
 pub mod v26_4;
 mod watch;
@@ -219,6 +243,8 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use dashcam::{DashCam, DashCamOptions};
+/// Internal: not public API, open only for this workspace's tests.
+#[doc(hidden)]
 pub use feed::{BotView, now_ms};
 pub use record::{FeedRecorder, ReplayMeta, list_recordings, prune_recordings};
 pub use watch::Watched;
@@ -231,6 +257,7 @@ use crate::skins::SkinStore;
 
 /// Viewer options.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct ViewerConfig {
     /// Shown on the page (the bot's name).
     pub account: String,
@@ -476,7 +503,8 @@ impl Viewer {
         &self.inner.cfg
     }
 
-    /// The hub (feed and streams).
+    /// Internal: the feed and its streams. Not public API, open only for this workspace's tests.
+    #[doc(hidden)]
     #[must_use]
     pub fn hub(&self) -> &Arc<Hub> {
         &self.inner.hub

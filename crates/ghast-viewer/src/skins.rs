@@ -116,11 +116,13 @@ pub fn png_size(b: &[u8]) -> Option<(u32, u32)> {
 
 /// Skins are 64×64 or 64×32; capes 64×32.
 #[must_use]
+#[cfg(feature = "download")]
 pub fn skin_size_ok(size: Option<(u32, u32)>, cape: bool) -> bool {
     matches!(size, Some((64, 32))) || (!cape && matches!(size, Some((64, 64))))
 }
 
 /// Largest PNG accepted.
+#[cfg(feature = "download")]
 pub const MAX_SKIN_BYTES: usize = 64 * 1024;
 
 #[derive(Default)]

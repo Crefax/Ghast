@@ -78,12 +78,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         let cam = DashCam::start(
             &viewer,
             &dir,
-            DashCamOptions {
-                active: Box::new(move || v.status().in_game),
-                max_bytes: 256 << 20,
-                max_age: Duration::from_secs(7 * 86_400),
-                ..DashCamOptions::default()
-            },
+            DashCamOptions::default()
+                .active(move || v.status().in_game)
+                .max_bytes(256 << 20)
+                .max_age(Duration::from_secs(7 * 86_400)),
         );
         let (tx, mut rx) = mpsc::unbounded_channel::<String>();
         let saver = Arc::clone(&cam);

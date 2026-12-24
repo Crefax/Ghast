@@ -390,6 +390,7 @@ impl Resolve for SystemResolver {
 
 /// Timeouts used by the [`Connector`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Timeouts {
     /// Local DNS resolution (proxy host name or direct target).
     pub resolve: Duration,
@@ -406,6 +407,26 @@ impl Default for Timeouts {
             connect: Duration::from_secs(10),
             handshake: Duration::from_secs(15),
         }
+    }
+}
+
+impl Timeouts {
+    /// Sets the time for local DNS resolution.
+    pub fn with_resolve(mut self, resolve: Duration) -> Self {
+        self.resolve = resolve;
+        self
+    }
+
+    /// Sets the time for each TCP connection attempt.
+    pub fn with_connect(mut self, connect: Duration) -> Self {
+        self.connect = connect;
+        self
+    }
+
+    /// Sets the time for the whole SOCKS5 negotiation.
+    pub fn with_handshake(mut self, handshake: Duration) -> Self {
+        self.handshake = handshake;
+        self
     }
 }
 

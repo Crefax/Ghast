@@ -739,10 +739,7 @@ async fn handshake_timeout() {
     });
     let connector = Connector::new()
         .with_proxy(Socks5Proxy::new(addr.into()))
-        .with_timeouts(Timeouts {
-            handshake: Duration::from_millis(200),
-            ..Timeouts::default()
-        });
+        .with_timeouts(Timeouts::default().with_handshake(Duration::from_millis(200)));
     let started = std::time::Instant::now();
     let err = connector.connect(&domain("a.b", 1)).await.unwrap_err();
     assert!(

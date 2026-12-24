@@ -178,14 +178,14 @@ took damage, a staff message arrived) without recording all day.
 use ghast_viewer::{DashCam, DashCamOptions};
 
 let v = viewer.clone();
-let cam = DashCam::start(&viewer, &replay_dir, DashCamOptions {
-    active: Box::new(move || v.status().in_game /* && !paused */),
-    every: Duration::from_secs(120), // a new in-memory segment this often
-    life: Duration::from_secs(240),  // … each kept this long: ≥ 2 min before the trigger
-    after: Duration::from_secs(60),  // keep recording this long after the trigger
-    max_bytes: 256 << 20,            // folder limits, applied after each clip
-    max_age: Duration::from_secs(7 * 86_400),
-});
+let options = DashCamOptions::default()
+    .active(move || v.status().in_game /* && !paused */)
+    .every(Duration::from_secs(120)) // a new in-memory segment this often
+    .life(Duration::from_secs(240)) // … each kept this long: ≥ 2 min before the trigger
+    .after(Duration::from_secs(60)) // keep recording this long after the trigger
+    .max_bytes(256 << 20) // folder limits, applied after each clip
+    .max_age(Duration::from_secs(7 * 86_400));
+let cam = DashCam::start(&viewer, &replay_dir, options);
 // later, on an event:
 if let Some(name) = cam.clip("player near: Alex") { /* link /?replay=<name> */ }
 ```

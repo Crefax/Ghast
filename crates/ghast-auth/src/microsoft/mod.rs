@@ -113,6 +113,7 @@ impl OAuthFlavor {
 
 /// The URLs of every service in the chain. Override them to talk to a mock server.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Endpoints {
     /// Live device-code endpoint.
     pub live_device_code: String,
@@ -171,10 +172,66 @@ impl Endpoints {
             session_join: format!("{base}/session/minecraft/join"),
         }
     }
+
+    /// Sets the Live device-code endpoint.
+    pub fn with_live_device_code(mut self, url: impl Into<String>) -> Self {
+        self.live_device_code = url.into();
+        self
+    }
+
+    /// Sets the Live token endpoint.
+    pub fn with_live_token(mut self, url: impl Into<String>) -> Self {
+        self.live_token = url.into();
+        self
+    }
+
+    /// Sets the Azure AD device-code endpoint.
+    pub fn with_azure_device_code(mut self, url: impl Into<String>) -> Self {
+        self.azure_device_code = url.into();
+        self
+    }
+
+    /// Sets the Azure AD token endpoint.
+    pub fn with_azure_token(mut self, url: impl Into<String>) -> Self {
+        self.azure_token = url.into();
+        self
+    }
+
+    /// Sets the Xbox Live user authentication endpoint.
+    pub fn with_xbox_user_auth(mut self, url: impl Into<String>) -> Self {
+        self.xbox_user_auth = url.into();
+        self
+    }
+
+    /// Sets the XSTS authorization endpoint.
+    pub fn with_xsts_authorize(mut self, url: impl Into<String>) -> Self {
+        self.xsts_authorize = url.into();
+        self
+    }
+
+    /// Sets the Minecraft services `login_with_xbox` endpoint.
+    pub fn with_minecraft_login(mut self, url: impl Into<String>) -> Self {
+        self.minecraft_login = url.into();
+        self
+    }
+
+    /// Sets the Minecraft services profile endpoint.
+    pub fn with_minecraft_profile(mut self, url: impl Into<String>) -> Self {
+        self.minecraft_profile = url.into();
+        self
+    }
+
+    /// Sets the session server `join` endpoint.
+    pub fn with_session_join(mut self, url: impl Into<String>) -> Self {
+        self.session_join = url.into();
+        self
+    }
 }
 
-/// Configuration of [`MicrosoftAuth`].
+/// Configuration of [`MicrosoftAuth`]: [`azure_ad`](Self::azure_ad) or [`live`](Self::live) by
+/// the kind of client id, then [`with_endpoints`](Self::with_endpoints).
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct MicrosoftConfig {
     /// The OAuth client id.
     pub client_id: String,

@@ -16,6 +16,7 @@ use crate::Viewer;
 use crate::record::{FeedRecorder, prune_recordings};
 
 /// Dash cam options.
+#[non_exhaustive]
 pub struct DashCamOptions {
     /// A new segment this often (default 2 min).
     pub every: Duration,
@@ -40,6 +41,50 @@ impl Default for DashCamOptions {
             max_age: Duration::from_secs(14 * 86_400),
             active: Box::new(|| true),
         }
+    }
+}
+
+impl DashCamOptions {
+    /// How often a new segment starts.
+    #[must_use]
+    pub fn every(mut self, every: Duration) -> Self {
+        self.every = every;
+        self
+    }
+
+    /// How long a segment lives.
+    #[must_use]
+    pub fn life(mut self, life: Duration) -> Self {
+        self.life = life;
+        self
+    }
+
+    /// How long a clip goes on after the trigger.
+    #[must_use]
+    pub fn after(mut self, after: Duration) -> Self {
+        self.after = after;
+        self
+    }
+
+    /// The folder limit in bytes, applied after each clip.
+    #[must_use]
+    pub fn max_bytes(mut self, max_bytes: u64) -> Self {
+        self.max_bytes = max_bytes;
+        self
+    }
+
+    /// The age limit of the recordings in the folder, applied after each clip.
+    #[must_use]
+    pub fn max_age(mut self, max_age: Duration) -> Self {
+        self.max_age = max_age;
+        self
+    }
+
+    /// Buffer only while `active` holds.
+    #[must_use]
+    pub fn active(mut self, active: impl Fn() -> bool + Send + Sync + 'static) -> Self {
+        self.active = Box::new(active);
+        self
     }
 }
 

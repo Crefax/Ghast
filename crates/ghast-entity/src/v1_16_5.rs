@@ -730,9 +730,7 @@ impl Tracker {
                     None => false,
                     Some(e) => {
                         let is_item = e.ty == EntityType::Registry(ty::ITEM);
-                        let held = is_item
-                            .then(|| item(e).map(|i| (i.id, i.count)))
-                            .flatten();
+                        let held = is_item.then(|| item(e).map(|i| (i.id, i.count))).flatten();
                         let gone = if is_item {
                             shrink_item(e, amount)
                         } else {
