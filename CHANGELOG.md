@@ -8,7 +8,7 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
-## 0.9.0 — 2026-12-24
+## 0.9.0 — 2026-12-25
 
 Bots on 1.8.9, 1.12.2 and 1.16.5 need 4 to 7 MB less memory each on ordinary terrain at view distance
 10. This release collects the breaking changes that were waiting, so that the releases up to 1.0 can
