@@ -99,7 +99,7 @@ impl World {
         self.columns.contains(chunk_x, chunk_z)
     }
 
-    /// A loaded column (read blocks of one column without re-hashing:
+    /// A loaded column (read blocks of one column without looking it up again:
     /// `BlockState::from_raw_vanilla(column.raw(x, y, z))`).
     #[must_use]
     pub fn column(&self, chunk_x: i32, chunk_z: i32) -> Option<&Column> {

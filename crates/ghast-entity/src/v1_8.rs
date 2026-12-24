@@ -372,7 +372,7 @@ impl Tracker {
                 let item = s
                     .map
                     .get(&collected)
-                    .and_then(|e| e.item().map(|i| (i.id, i32::from(i.count))));
+                    .and_then(|e| e.item().map(|i| (i.id, i.count)));
                 let known = s.map.contains_key(&collected);
                 if known {
                     s.picked_up(collected, collector, None, item, true);

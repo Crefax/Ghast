@@ -121,7 +121,7 @@ fn chunk_1_8(ids: &[u16]) -> (u16, Vec<u8>) {
 fn chunk_1_12(ids: &[u16]) -> (i32, Vec<u8>) {
     let mut data = Vec::new();
     let mut mask = 0;
-    for (j, ids) in ids.chunks_exact(4096).enumerate() {
+    for (j, ids) in ids.as_chunks::<4096>().0.iter().enumerate() {
         if ids.iter().all(|&b| b == 0) {
             continue;
         }

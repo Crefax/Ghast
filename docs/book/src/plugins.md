@@ -21,7 +21,7 @@ Turn on the facade's `plugins` feature (it implies `ext`):
 
 ```toml
 [dependencies]
-ghast = { version = "0.8", features = ["plugins"] }
+ghast = { version = "0.9", features = ["plugins"] }
 tokio = { version = "1", features = ["rt", "macros"] }
 ```
 

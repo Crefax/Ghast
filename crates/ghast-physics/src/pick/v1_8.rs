@@ -10,7 +10,7 @@ use super::legacy::{Shape, target, trace};
 pub use super::legacy::{eye_position, look_vector, ray_end};
 use super::{BlockHit, PickEntity};
 use crate::math::Aabb;
-use crate::v1_8::{RayShape, ray_shape};
+use crate::v1_8::{RayShape, ray_shape_of, state_at};
 use crate::world::BlockView;
 
 /// Survival block reach.
@@ -21,9 +21,10 @@ pub const CREATIVE_REACH: f64 = 5.0;
 /// What the ray sees at a block.
 #[must_use]
 pub fn shape<W: BlockView<State = BlockState>>(world: &W, pos: [i32; 3], liquids: bool) -> Shape {
-    let r = ray_shape(world, pos[0], pos[1], pos[2], liquids);
+    let s = state_at(world, pos[0], pos[1], pos[2]);
+    let r = ray_shape_of(world, s, pos[0], pos[1], pos[2], liquids);
     // The moving piston's rayTrace returns null: the ray considers it but never hits it.
-    if r != RayShape::None && world.block(pos[0], pos[1], pos[2]).block().id() == 36 {
+    if r != RayShape::None && s.block().id() == 36 {
         return Shape::Never;
     }
     match r {

@@ -8,6 +8,85 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.0 — 2026-12-24
+
+Bots on 1.8.9, 1.12.2 and 1.16.5 need 4 to 7 MB less memory each on ordinary terrain at view distance
+10. This release collects the breaking changes that were waiting, so that the releases up to 1.0 can
+stay additive. Most bots only need the first entries of "Migration".
+
+### Changed
+- `ghast-world`: 1.8.9, 1.12.2 and 1.16.5 keep block sections packed at 1 to 8 bits per block, as the
+  26.x worlds do. Chunks of 1.12.2 and 1.16.5 decode in about half the time. `Column::raw` costs
+  slightly more.
+- `ghast-world`: every version finds a column in a small grid instead of a hash table, so
+  `World::block_state` is faster. `ColumnMap::iter` gives the columns in another order (it never
+  promised one).
+- `ghast-client`, `ghast-entity`: a status effect has one numbering (speed is 1) and one level on
+  every version.
+
+### Added
+- `ghast-world`: `World::view` of the 1.8.9, 1.12.2 and 1.16.5 worlds, `Column::non_air`,
+  `Section::any_state`.
+- `ghast-protocol`: 26.x: the component predicates of `can_break` and `can_place_on` keep their value
+  (`types::ComponentPredicate`) and can be encoded.
+- `ghast-auth`: setters for `Timeouts` and every address of `Endpoints`; constructors for
+  `CachedAccount`, `MinecraftSession`, `MinecraftProfile` and `XboxToken`.
+- `ghast-pathfinder`: `Path::new`, `Step::new`. `ghast-entity`: `Item::new`. `ghast-physics`:
+  `v1_8::Options::with_history_shapes`, and `v1_8::ray_shape_of` for a block that was read already.
+  `ghast-viewer`: setters for `DashCamOptions`.
+
+### Fixed
+- `ghast-protocol`, 26.x: `move_minecart` with steps in it decodes (servers with the
+  `minecart_improvements` experiment), a negative structure block seed is sent as it is, and the goal
+  selectors of a debug event are a list.
+- `ghast-entity`, 26.x: effect ids above 255 no longer turn into other effects, levels above 127 and
+  equipment counts above 127 are no longer cut.
+
+### Removed
+- `ghast-inventory`: the `*_26_1` method names deprecated since 0.5.3 (use `*_modern`) and
+  `PACKET_IDS_26_1` (`modern::packet_ids(version)`).
+- `ghast-ext`: `Bot::follow` (`Bot::follow_straight`, or `Bot::follow_path` around obstacles).
+- `ghast-physics`: `v1_16_5::follows_neighbours`, `v1_16_5::edits_need_shape_updates` and the 1.16.5
+  `Pistons::untracked_near` (`Pistons::take_unmodelled`).
+- `ghast-client`: `Inbound::Effect` (`EffectApplied`) and `Inbound::Died` (`Death`), which no decoder
+  made any more.
+- `ghast-viewer`: the modules behind the page (`feed`, `skins`, `tiles`, `blocks18`, `dashcam`,
+  `v1_12`) are private; `assets`, `entities`, `hub`, `protocol`, `record`, `replay`, `stream`,
+  `v1_16_5`, `v26_*`, `BotView` and `Viewer::hub` are still reachable but hidden and not public API.
+  `DashCam`, `DashCamOptions`, `FeedRecorder`, `ReplayMeta` and the recording functions stay at the root.
+
+### Migration
+- **Effect ids of tracked entities on 26.x.** `Entity::effect(id)` and `Effect::id` of `ghast-entity`
+  counted from 0 on 26.x and now count from 1 as everywhere else: weakness is 18, no longer 17. The
+  compiler does not notice a literal here.
+- Effects: `full_amplifier` is gone and `amplifier` is the full level (`i16`; it was cut to 127). Ids are
+  `i32` in `ActiveEffect`, `StatusEffect`, `EffectEvent::Removed` and `ghast_entity::Effect`.
+- `ghast_entity::Item::count` is `i32`; build items with `Item::new`.
+- Option structs are built with their constructor and setters, no longer as literals: `Timeouts`,
+  `Endpoints`, `MicrosoftConfig`, `ViewerConfig`, `DashCamOptions`, the physics `Options`.
+- Types the library hands out are `#[non_exhaustive]`; a pattern needs `..`, a literal the constructor
+  where there is one: `CachedAccount`, `MinecraftSession`, `MinecraftProfile`, `MicrosoftToken`,
+  `XboxToken`, `EncryptionResponse`, `StreamKey`, `MoveStep`, `ClickTicket`, `ghast_entity::Effect` and
+  `Item`, `Path`, `Step`, `Costs`, `ViewerStatus`, `ReplayMeta`.
+- A `match` needs a `_` arm for `Route`, `ProxyPolicy`, `TimeoutStage`, `OAuthFlavor`, `XboxError`,
+  `JoinRejection`, `UsernameError`, `CredentialsError`, `EntityTracking`, both physics `Pose`s,
+  `v1_8::MountKind`, `v1_8::HistoryShapes`, `voxel::Points` and `ghast_world::Section`.
+- `ghast_world::Section` is `paletted::Section`; `Indexed` and `Direct` are gone (`Section::get`,
+  `for_each`). `Section::non_air()` is `Column::non_air(index)`, `Section::set` returns the old state,
+  and `Section::single` is `Column::set_raw` on an empty column.
+- `v1_8::StairsPasses::skipped` is private (`boxes()`).
+- 26.x packets: `MoveMinecartSteps` has `Vec3f64` position and velocity and `i8` angles
+  (`types::angle_to_degrees`); `UpdateStructureBlock::seed` is `i64`;
+  `BlockBreakAnimation::destroy_stage` is `u8` ("no crack" is any value above 9);
+  `DataComponentMatchers::partial_matchers` is `Vec<ComponentPredicate>`: an id `>= 0` was
+  `ComponentPredicateKind::Predicate(id)`, `-1 - id` was `HasComponent(id)`;
+  `DebugSubscriptionEventValueGoalSelectors` holds `goals`.
+- 26.x names now follow vanilla: slot display `Dyed` (`DyedSlotDemo`), command parser
+  `NbtCompoundTag` (`Nbt`), the 26.1 particles `TRIAL_SPAWNER_DETECTION` and
+  `TRIAL_SPAWNER_DETECTION_OMINOUS` (`..._DETECTED_PLAYER`, `..._DETECTED_PLAYER_OMINOUS`), and `NodeType`: `FIRE`, `FIRE_IN_NEIGHBOR`, `DAMAGING`,
+  `DAMAGING_IN_NEIGHBOR`, `ON_TOP_OF_POWDER_SNOW`, `ON_TOP_OF_TRAPDOOR` (`DAMAGE_FIRE`, `DANGER_FIRE`,
+  `DAMAGE_OTHER`, `DANGER_OTHER`, `DANGER_POWDER_SNOW`, `DANGER_TRAPDOOR`).
+
 ## 0.8.6 — 2026-12-23
 
 Less CPU for the same behaviour; nothing in the API changed.

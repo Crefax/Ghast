@@ -16,9 +16,9 @@
 //!   column, partial chunks for unloaded columns are ignored, block changes in unloaded columns
 //!   are ignored, respawn into the same dimension keeps the world, ...). See each method.
 //! - **Small and cheap to read.** Sections are packed at 1 to 8 bits per block with a palette (see
-//!   [`paletted`]); all-air sections are not stored in the older worlds. A block lookup is one
-//!   hash of the column position plus two array reads; a world's `view` reads around one place
-//!   without the hash.
+//!   [`paletted`]); all-air sections are not stored in the older worlds. A block lookup finds
+//!   the column in a grid of positions and reads two arrays; a world's `view` finds each column
+//!   around one place once.
 //! - **Never panics on server data.** Malformed chunk data returns a [`WorldError`]. A 1.8 chunk
 //!   shorter than its mask is applied as far as the vanilla client gets before its copy fails
 //!   (a ground-up chunk still loads its column, as vanilla does); a malformed 1.16 section

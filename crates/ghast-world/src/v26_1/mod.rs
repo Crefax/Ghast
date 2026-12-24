@@ -33,9 +33,9 @@
 //!
 //! ## Reads
 //!
-//! [`World::block_state`] hashes the column position. Hot loops (the physics) should take a
+//! [`World::block_state`] looks the column up. Hot loops (the physics) should take a
 //! [`View`] around the player once per tick: a 3×3 column snapshot with O(1) reads and no
-//! hashing inside it.
+//! lookup inside it.
 //!
 //! Layout: this file holds the types ([`World`], [`Column`], [`View`], the registries and
 //! dimensions); `access.rs` the world's accessors and reads, `apply.rs` the packets,
@@ -581,7 +581,7 @@ fn same_block(a: u16, b: u16) -> bool {
 }
 
 /// A 3×3-column snapshot of a [`World`] for fast reads in a small box (see [`World::view`]).
-/// Reads outside the snapshot fall back to the world's hash map.
+/// Reads outside the snapshot fall back to the world's column table.
 #[derive(Clone, Copy)]
 pub struct View<'w> {
     world: &'w World,

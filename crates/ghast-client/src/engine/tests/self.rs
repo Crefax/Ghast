@@ -164,8 +164,11 @@ fn tick_with(e: &mut Engine<Box<dyn Sim>>, f: impl FnMut(&mut TickContext<'_>)) 
     e.tick(&mut b, Instant::now());
 }
 
+/// Applies a packet to a tracker and gives the effect ids it then has.
+type EffectIds = Box<dyn FnMut(&RawPacket) -> Vec<i32>>;
+
 /// A zombie with our id, spawned in an entity tracker of the version.
-fn tracked_zombie(v: GameVersion) -> Box<dyn FnMut(&RawPacket) -> Vec<i32>> {
+fn tracked_zombie(v: GameVersion) -> EffectIds {
     let mut b = bytes::BytesMut::new();
     b.put_varint(ME);
     if v != GameVersion::V1_8_9 {

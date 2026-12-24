@@ -21,9 +21,15 @@ fn arr(b: &ghast_physics::math::Aabb) -> [f64; 6] {
 /// The 1.8 ray shape at a position (ghast-physics: vanilla's bounds after
 /// `Block.setBoundingBox`, neighbour-dependent shapes and the stairs passes):
 /// `(selection, stairs passes)`.
-fn ray_1_8(w: &ghast_world::v1_8::View<'_>, x: i32, y: i32, z: i32) -> RayBox {
+fn ray_1_8(
+    w: &ghast_world::v1_8::World,
+    s: ghast_data::v1_8::BlockState,
+    x: i32,
+    y: i32,
+    z: i32,
+) -> RayBox {
     use ghast_physics::v1_8::RayShape;
-    match ghast_physics::v1_8::ray_shape(w, x, y, z, false) {
+    match ghast_physics::v1_8::ray_shape_of(w, s, x, y, z, false) {
         RayShape::None => (None, None),
         RayShape::Bounds(b) => (Some(arr(&b)), None),
         RayShape::Stairs(p) => (None, Some(p.boxes().map(|b| b.as_ref().map(arr)))),

@@ -503,3 +503,27 @@ fn picks_match_vanilla_cached() {
         );
     }
 }
+
+/// A ray below the world and above it never asks the world for a block there: `BlockView::block`
+/// is only defined inside the build height.
+#[cfg(feature = "v1_8")]
+#[test]
+fn a_1_8_9_ray_outside_the_build_height_reads_nothing() {
+    use ghast_physics::pick::v1_8::{item_ray, pick};
+    use ghast_physics::v1_8::{RayShape, memory_world, ray_shape};
+    let mut w = memory_world();
+    w.load_chunks(-1, -1, 1, 1);
+    w.set_raw(0, 0, 0, 1 << 4);
+    w.set_raw(0, 255, 0, 1 << 4);
+    for y in [-2, -1, 256, 257] {
+        assert_eq!(ray_shape(&w, 0, y, 0, true), RayShape::None);
+    }
+    let (down, up) = ([0.0, -1.0, 0.0], [0.0, 1.0, 0.0]);
+    let block = |h: Option<ghast_physics::pick::BlockHit>| h.map(|h| (h.pos, h.kind));
+    let hit = |y| Some(([0, y, 0], HitKind::Block));
+    // Out of the world, back into it, and past its edge from inside.
+    assert_eq!(block(pick(&w, [0.5, -2.0, 0.5], up, 4.5)), hit(0));
+    assert_eq!(block(pick(&w, [0.5, 258.0, 0.5], down, 4.5)), hit(255));
+    assert_ne!(block(pick(&w, [2.5, 1.5, 0.5], down, 4.5)), hit(0));
+    assert_eq!(item_ray(&w, [2.5, 1.5, 0.5], down, true, false), None);
+}

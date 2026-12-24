@@ -2,8 +2,6 @@
 
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 use std::cell::Cell;
-use std::collections::HashMap;
-use std::hash::{BuildHasherDefault, Hasher};
 
 use crate::paletted::Section;
 use crate::section::{Counted, block_index};
@@ -382,31 +380,6 @@ impl Column {
     }
 }
 
-/// Hasher for packed chunk positions: one multiply plus a fold, so both halves reach the low
-/// bits that pick the bucket.
-#[derive(Default, Clone, Copy)]
-pub(crate) struct ChunkHasher(u64);
-
-impl Hasher for ChunkHasher {
-    #[inline]
-    fn finish(&self) -> u64 {
-        let h = (self.0 ^ (self.0 >> 29)).wrapping_mul(0xbf58_476d_1ce4_e5b9);
-        h ^ (h >> 32)
-    }
-
-    #[inline]
-    fn write(&mut self, bytes: &[u8]) {
-        for &b in bytes {
-            self.0 = (self.0 << 8) | u64::from(b);
-        }
-    }
-
-    #[inline]
-    fn write_u64(&mut self, v: u64) {
-        self.0 = v;
-    }
-}
-
 #[inline]
 fn key(x: i32, z: i32) -> u64 {
     u64::from(x as u32) | (u64::from(z as u32) << 32)
@@ -422,43 +395,153 @@ fn pos(key: u64) -> ChunkPos {
 /// type (the legacy [`Column`] by default; the modern worlds use their own).
 #[derive(Clone, Debug)]
 pub struct ColumnMap<C = Column> {
-    /// By packed position ([`key`]); the table holds nothing else per column, so a slot is the
-    /// key plus the column.
-    map: HashMap<u64, C, BuildHasherDefault<ChunkHasher>>,
+    /// The columns with their packed position ([`key`]), in no particular order.
+    slots: Vec<(u64, C)>,
+    /// Indices into `slots` by position, [`EMPTY`] where there is none: a grid that repeats every
+    /// `x_mask + 1` columns in x. The columns around a player are a square, so nearly all of them
+    /// sit at their own place and a lookup is one compare; the others take the next free place.
+    /// A power of two long, at least twice `slots`, so a search always ends. Never empty.
+    grid: Box<[u32]>,
+    x_mask: u32,
+    x_bits: u32,
 }
+
+/// No column at this place of the grid. No index into `slots` reaches it.
+const EMPTY: u32 = u32::MAX;
 
 impl<C> Default for ColumnMap<C> {
     fn default() -> Self {
         ColumnMap {
-            map: HashMap::default(),
+            slots: Vec::new(),
+            grid: Box::new([EMPTY; 2]),
+            x_mask: 0,
+            x_bits: 0,
         }
     }
 }
 
 impl<C> ColumnMap<C> {
+    /// Where the column of `key` belongs in the grid; to be masked with the grid's length.
+    #[inline]
+    fn home(&self, key: u64) -> usize {
+        let (x, z) = (key as u32, (key >> 32) as u32);
+        ((z << self.x_bits) | (x & self.x_mask)) as usize
+    }
+
+    /// The column of `key` and its index in `slots`.
+    #[inline]
+    fn find(&self, key: u64) -> Option<(usize, &C)> {
+        let mask = self.grid.len() - 1;
+        let mut at = self.home(key);
+        loop {
+            let i = self.grid[at & mask] as usize;
+            // `EMPTY` is past the end.
+            let (k, c) = self.slots.get(i)?;
+            if *k == key {
+                return Some((i, c));
+            }
+            at += 1;
+        }
+    }
+
+    /// The place in the grid that holds index `i`, the slot of `key`.
+    fn place(&self, key: u64, i: usize) -> usize {
+        let mask = self.grid.len() - 1;
+        let mut at = self.home(key) & mask;
+        while self.grid[at] as usize != i {
+            at = (at + 1) & mask;
+        }
+        at
+    }
+
+    /// Enters slot `i` into the grid, which has room.
+    fn enter(&mut self, i: usize) {
+        let mask = self.grid.len() - 1;
+        let mut at = self.home(self.slots[i].0) & mask;
+        while self.grid[at] != EMPTY {
+            at = (at + 1) & mask;
+        }
+        self.grid[at] = i as u32;
+    }
+
+    /// Enters every slot into a grid of `len` places.
+    fn rebuild(&mut self, len: usize) {
+        if self.grid.len() == len {
+            self.grid.fill(EMPTY);
+        } else {
+            self.grid = vec![EMPTY; len].into_boxed_slice();
+            self.x_bits = len.trailing_zeros().div_ceil(2);
+            self.x_mask = (1 << self.x_bits) - 1;
+        }
+        for i in 0..self.slots.len() {
+            self.enter(i);
+        }
+    }
+
     /// The column at `(cx, cz)` if loaded.
     #[inline]
     #[must_use]
     pub fn get(&self, cx: i32, cz: i32) -> Option<&C> {
-        self.map.get(&key(cx, cz))
+        self.find(key(cx, cz)).map(|(_, c)| c)
     }
 
     /// Mutable access to a loaded column.
     #[inline]
     pub fn get_mut(&mut self, cx: i32, cz: i32) -> Option<&mut C> {
-        self.map.get_mut(&key(cx, cz))
+        let (i, _) = self.find(key(cx, cz))?;
+        Some(&mut self.slots[i].1)
     }
 
     /// `true` when the column has been received and not unloaded.
     #[inline]
     #[must_use]
     pub fn contains(&self, cx: i32, cz: i32) -> bool {
-        self.map.contains_key(&key(cx, cz))
+        self.find(key(cx, cz)).is_some()
     }
 
     /// Inserts (replaces) a column.
     pub fn insert(&mut self, cx: i32, cz: i32, column: C) {
-        self.map.insert(key(cx, cz), column);
+        self.put(key(cx, cz), column);
+    }
+
+    fn put(&mut self, key: u64, column: C) -> Option<C> {
+        if let Some((i, _)) = self.find(key) {
+            return Some(std::mem::replace(&mut self.slots[i].1, column));
+        }
+        self.slots.push((key, column));
+        if self.slots.len() * 2 > self.grid.len() {
+            self.rebuild(self.grid.len() * 2);
+        } else {
+            self.enter(self.slots.len() - 1);
+        }
+        None
+    }
+
+    fn pull(&mut self, key: u64) -> Option<C> {
+        let (i, _) = self.find(key)?;
+        let mask = self.grid.len() - 1;
+        let mut hole = self.place(key, i);
+        let last = self.slots.len() - 1;
+        if i != last {
+            let moved = self.place(self.slots[last].0, last);
+            self.grid[moved] = i as u32;
+        }
+        let (_, column) = self.slots.swap_remove(i);
+        // Close the gap: a later column of the run moves up unless it would pass its home.
+        let mut at = hole;
+        loop {
+            at = (at + 1) & mask;
+            let Some((k, _)) = self.slots.get(self.grid[at] as usize) else {
+                break;
+            };
+            let from_home = at.wrapping_sub(self.home(*k)) & mask;
+            if from_home >= at.wrapping_sub(hole) & mask {
+                self.grid[hole] = self.grid[at];
+                hole = at;
+            }
+        }
+        self.grid[hole] = EMPTY;
+        Some(column)
     }
 
     /// Inserts a column and returns the one it replaced.
@@ -469,7 +552,7 @@ impl<C> ColumnMap<C> {
         feature = "v26_4"
     ))]
     pub(crate) fn replace(&mut self, cx: i32, cz: i32, column: C) -> Option<C> {
-        self.map.insert(key(cx, cz), column)
+        self.put(key(cx, cz), column)
     }
 
     /// Removes and returns a column.
@@ -480,7 +563,7 @@ impl<C> ColumnMap<C> {
         feature = "v26_4"
     ))]
     pub(crate) fn take(&mut self, cx: i32, cz: i32) -> Option<C> {
-        self.map.remove(&key(cx, cz))
+        self.pull(key(cx, cz))
     }
 
     /// Removes and returns every column.
@@ -491,7 +574,8 @@ impl<C> ColumnMap<C> {
         feature = "v26_4"
     ))]
     pub(crate) fn drain(&mut self) -> impl Iterator<Item = C> + '_ {
-        self.map.drain().map(|(_, c)| c)
+        self.grid.fill(EMPTY);
+        self.slots.drain(..).map(|(_, c)| c)
     }
 
     /// Removes and returns the columns for which `keep` returns `false`.
@@ -505,60 +589,59 @@ impl<C> ColumnMap<C> {
         &mut self,
         mut keep: impl FnMut(ChunkPos) -> bool,
     ) -> impl Iterator<Item = C> {
-        self.map
-            .extract_if(move |k, _| !keep(pos(*k)))
-            .map(|(_, c)| c)
+        let gone: Vec<(u64, C)> = self.slots.extract_if(.., |(k, _)| !keep(pos(*k))).collect();
+        if !gone.is_empty() {
+            self.rebuild(self.grid.len());
+        }
+        gone.into_iter().map(|(_, c)| c)
     }
 
     /// Removes a column; `true` if it was loaded.
     pub fn remove(&mut self, cx: i32, cz: i32) -> bool {
-        self.map.remove(&key(cx, cz)).is_some()
+        self.pull(key(cx, cz)).is_some()
     }
 
     /// Unloads everything.
     pub fn clear(&mut self) {
-        self.map.clear();
+        self.slots.clear();
+        self.grid.fill(EMPTY);
     }
 
     /// Keeps only the columns for which `keep` returns `true`.
     pub fn retain(&mut self, mut keep: impl FnMut(ChunkPos) -> bool) {
-        self.map.retain(|k, _| keep(pos(*k)));
+        let before = self.slots.len();
+        self.slots.retain(|(k, _)| keep(pos(*k)));
+        if self.slots.len() != before {
+            self.rebuild(self.grid.len());
+        }
     }
 
     /// Number of loaded columns.
     #[must_use]
     pub fn len(&self) -> usize {
-        self.map.len()
+        self.slots.len()
     }
 
     /// `true` when no column is loaded.
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        self.map.is_empty()
+        self.slots.is_empty()
     }
 
     /// Iterates the loaded columns (arbitrary order).
     pub fn iter(&self) -> impl Iterator<Item = (ChunkPos, &C)> {
-        self.map.iter().map(|(k, c)| (pos(*k), c))
+        self.slots.iter().map(|(k, c)| (pos(*k), c))
     }
 
     /// Iterates the loaded columns mutably (arbitrary order).
     pub fn iter_mut(&mut self) -> impl Iterator<Item = (ChunkPos, &mut C)> {
-        self.map.iter_mut().map(|(k, c)| (pos(*k), c))
+        self.slots.iter_mut().map(|(k, c)| (pos(*k), c))
     }
 
-    /// Heap bytes of the hash table itself (entries included, column contents excluded).
+    /// Heap bytes of the table itself (entries included, column contents excluded).
     #[must_use]
     pub fn table_bytes(&self) -> usize {
-        // The table has a power of two of buckets and fills at most 7/8 of them (`capacity`
-        // is that usable part); each bucket is a slot plus a control byte.
-        let capacity = self.map.capacity();
-        let buckets = if capacity == 0 {
-            0
-        } else {
-            (capacity * 8 / 7).next_power_of_two()
-        };
-        buckets * (size_of::<(u64, C)>() + 1)
+        self.slots.capacity() * size_of::<(u64, C)>() + size_of_val(&*self.grid)
     }
 }
 
@@ -570,16 +653,21 @@ impl ColumnMap<Column> {
         self.get(x >> 4, z >> 4).map(|c| c.raw(x, y, z))
     }
 
-    /// Approximate heap bytes: columns plus the hash table.
+    /// Approximate heap bytes: columns plus the table.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
-        self.table_bytes() + self.map.values().map(Column::heap_bytes).sum::<usize>()
+        self.table_bytes()
+            + self
+                .slots
+                .iter()
+                .map(|(_, c)| c.heap_bytes())
+                .sum::<usize>()
     }
 }
 
 /// The four columns around a block (it is at least 8 blocks from their outer edge), each looked
-/// up at its first read: further reads near the block need no hashing. What the version worlds'
-/// `View`s are made of.
+/// up at its first read: further reads near the block do not search the table. What the `View`s of
+/// the version worlds are made of.
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 pub(crate) struct Near<'w> {
     map: &'w ColumnMap,
@@ -643,12 +731,12 @@ impl<'w> Near<'w> {
 /// `View` of a version's `World` and `World::view`. `$read` is the version's block read in a
 /// loaded column, `$unloaded` what the physics reads in a column that is not loaded. `$inline` is
 /// the physics read's: inlined where a tick reads the world often (1.12.2, 1.16.5), a call on
-/// 1.8.9, whose tick reads few blocks in many places.
+/// 1.8.9, whose tick reads few blocks in many places (its crosshair reads the world directly).
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 macro_rules! near_view {
     (read: $read:path, unloaded: $unloaded:expr, #[$inline:meta]) => {
         /// A [`World`] seen from one block, for many reads in a small box around it (the
-        /// physics): reads up to 8 blocks away need no hashing, others read the world. See
+        /// physics): reads up to 8 blocks away look a column up once, others read the world. See
         /// [`World::view`].
         pub struct View<'w> {
             world: &'w World,
@@ -663,7 +751,7 @@ macro_rules! near_view {
 
         impl World {
             /// A view around block `(x, z)` for many reads in a small box (the physics): reads
-            /// inside it need no hashing. Valid until the world changes.
+            /// inside it look a column up once. Valid until the world changes.
             #[inline]
             #[must_use]
             pub fn view(&self, x: i32, z: i32) -> View<'_> {
@@ -769,6 +857,101 @@ mod tests {
         assert_eq!(m.raw(0, 0, 0), None);
         assert!(m.contains(-1, -1));
         assert!(!m.contains(-1, 0));
+    }
+
+    /// Everything the table answers, against a `BTreeMap` with the same content.
+    fn same(m: &ColumnMap<u32>, model: &std::collections::BTreeMap<(i32, i32), u32>, side: i32) {
+        assert_eq!(m.len(), model.len());
+        assert!(m.grid.len() >= 2 * m.slots.len());
+        assert_eq!(
+            m.grid.iter().filter(|&&i| i != EMPTY).count(),
+            m.slots.len()
+        );
+        let mut all: Vec<_> = m.iter().map(|(p, c)| ((p.x, p.z), *c)).collect();
+        all.sort_unstable();
+        assert!(all.iter().copied().eq(model.iter().map(|(k, v)| (*k, *v))));
+        for x in -side..side {
+            for z in -side..side {
+                assert_eq!(m.get(x, z), model.get(&(x, z)), "({x}, {z})");
+            }
+        }
+    }
+
+    #[test]
+    fn the_table_against_a_model() {
+        let mut rng = 0x9e37_79b9_7f4a_7c15_u64;
+        let mut below = |n: u64| {
+            rng ^= rng << 13;
+            rng ^= rng >> 7;
+            rng ^= rng << 17;
+            (rng >> 8) % n
+        };
+        // Positions `step` apart: 1 = an area as around a player, the others share grid places.
+        for (side, step) in [(3, 1), (12, 1), (6, 16), (6, 32), (5, 1024)] {
+            let mut m = ColumnMap::<u32>::default();
+            let mut model = std::collections::BTreeMap::<(i32, i32), u32>::new();
+            let mut next = 0;
+            for round in 0..6000 {
+                let mut at = || (below(2 * side as u64) as i32 - side) * step;
+                let (x, z) = (at(), at());
+                next += 1;
+                match below(100) {
+                    0 => {
+                        let far = below(side as u64) as i32 * step;
+                        m.retain(|p| p.x.abs() <= far);
+                        model.retain(|k, _| k.0.abs() <= far);
+                    }
+                    1 if round % 5 == 0 => {
+                        m.clear();
+                        model.clear();
+                    }
+                    2..45 => assert_eq!(m.remove(x, z), model.remove(&(x, z)).is_some()),
+                    45..50 => {
+                        if let Some(c) = m.get_mut(x, z) {
+                            *c = next;
+                        }
+                        model.entry((x, z)).and_modify(|c| *c = next);
+                    }
+                    _ => {
+                        m.insert(x, z, next);
+                        model.insert((x, z), next);
+                    }
+                }
+                assert_eq!(m.contains(x, z), model.contains_key(&(x, z)));
+                if round % 16 == 0 {
+                    let mut near = ColumnMap::<u32>::default();
+                    for (p, c) in m.iter() {
+                        near.insert(p.x / step, p.z / step, *c);
+                    }
+                    let scaled = model
+                        .iter()
+                        .map(|(k, v): (&(i32, i32), &u32)| ((k.0 / step, k.1 / step), *v))
+                        .collect();
+                    same(&near, &scaled, side + 1);
+                    assert!(model.iter().all(|(k, v)| m.get(k.0, k.1) == Some(v)));
+                    assert_eq!(m.len(), model.len());
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_table_at_the_ends_of_the_range() {
+        let mut m = ColumnMap::<u32>::default();
+        let ends = [i32::MIN, i32::MIN + 1, -1, 0, 1, i32::MAX - 1, i32::MAX];
+        for (i, &x) in ends.iter().enumerate() {
+            for (j, &z) in ends.iter().enumerate() {
+                m.insert(x, z, (i * 10 + j) as u32);
+            }
+        }
+        for (i, &x) in ends.iter().enumerate() {
+            for (j, &z) in ends.iter().enumerate() {
+                assert_eq!(m.get(x, z), Some(&((i * 10 + j) as u32)));
+                assert!(m.remove(x, z));
+                assert!(!m.contains(x, z));
+            }
+        }
+        assert!(m.is_empty() && m.grid.iter().all(|&i| i == EMPTY));
     }
 
     /// A column section and a plain array changed the same way, step by step.

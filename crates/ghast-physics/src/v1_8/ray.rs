@@ -5,8 +5,8 @@
 use ghast_data::v1_8::BlockState;
 
 use super::blocks::{
-    BoxList, BoxSink, HistoryShapes, ShapeKind, add_collision_boxes, fence_links, pane_links,
-    shape_kind, state_at, wall_links,
+    BoxList, BoxSink, HistoryShapes, ShapeKind, add_collision_boxes, fence_links, is_valid_pos,
+    pane_links, shape_kind, state_at, wall_links,
 };
 use crate::math::Aabb;
 use crate::world::BlockView;
@@ -74,7 +74,22 @@ pub fn ray_shape<W: BlockView<State = BlockState>>(
     z: i32,
     liquids: bool,
 ) -> RayShape {
-    let s = state_at(w, x, y, z);
+    ray_shape_of(w, state_at(w, x, y, z), x, y, z, liquids)
+}
+
+/// [`ray_shape`] for a caller that has read the block: `s` is what `w` has at `(x, y, z)`.
+pub fn ray_shape_of<W: BlockView<State = BlockState>>(
+    w: &W,
+    s: BlockState,
+    x: i32,
+    y: i32,
+    z: i32,
+    liquids: bool,
+) -> RayShape {
+    // Air there, whatever the world says.
+    if !is_valid_pos(x, y, z) {
+        return RayShape::None;
+    }
     let sel = s.selection();
     let collides = if liquids {
         sel.can_collide_liquid

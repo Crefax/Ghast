@@ -44,7 +44,7 @@ raw fields for callers that do not build packet structs.
   `border()`, `dimension()` (1.8) / `world_name()`, `view_distance()`, `view_center()` (1.16),
   `heap_bytes()`; mutation `set_block_state` (client-side prediction), `advance_time(ms)`
   (moves a lerping world border; call once per tick with 50), `clear()`.
-- `Column`: `raw(x, y, z) -> u16` (column-local x/z low bits, world y; no hashing),
+- `Column`: `raw(x, y, z) -> u16` (column-local x/z low bits, world y; no column lookup),
   `set_raw`, `section(i)` (`None` = all air), `non_air(i)`, `biomes()`, `block_light` /
   `sky_light` (1.8, when kept),
   `section_count()`, `heap_bytes()`.
@@ -53,7 +53,7 @@ raw fields for callers that do not build packet structs.
   process that receive the same keys share one list), `biome_climate(id)`, `registries()`.
 - `ColumnMap`: version-independent map of loaded columns (`get`, `raw`, `contains`, `iter`, ...).
 - `World::view(x, z) -> View`: the world around one place, for many reads in a small box (what the
-  physics ticks and the crosshair use). Reads up to 8 blocks away hash each column once.
+  physics ticks and the crosshair use). Reads up to 8 blocks away look each column up once.
 - `Section` (`Uniform`, `Bits1` … `Bits8`, `Direct`, see below), `block_index(x, y, z)`.
 - `Border`: centre, `size()` (interpolated), `target_size()`, warning fields.
 - `WorldConfig` (`#[non_exhaustive]`; build it with
@@ -250,9 +250,9 @@ terrain column = 5 non-empty sections (bedrock, stone with ores/caves/water, dir
 | decode 1.12.2 / 1.16.5 terrain column (4-bit sections: copied) | ~16 µs |
 | decode 1.12.2 / 1.16.5 full 16-section column | ~33 µs |
 | decode 1.12.2 / 1.16.5 full column of 5-bit sections | 105–130 µs |
-| `World::block_state`, 3×4×3 box pattern | ~4 ns / block |
+| `World::block_state`, 3×4×3 box pattern | ~3 ns / block |
 | `View::block_state`, the same boxes (as the physics reads) | ~3 ns / block |
-| `World::block_state`, random positions over 441 columns (cache misses) | 8–9 ns / block |
+| `World::block_state`, random positions over 441 columns (cache misses) | 6 – 7 ns / block |
 | `Column::raw` (column already fetched) | ~1.4 ns / block |
 
 Memory, 441 loaded terrain columns (view distance 10): 1.8 ≈ 4.7 MiB (≈ 11 KiB per column),

@@ -270,7 +270,7 @@ impl World {
     }
 
     /// A 3×3-column view around block `(x, z)` for many reads in a small box (the physics):
-    /// reads inside it need no hashing. Valid until the world changes.
+    /// reads inside it do not search the table. Valid until the world changes.
     #[must_use]
     pub fn view(&self, x: i32, z: i32) -> View<'_> {
         let (cx, cz) = (x >> 4, z >> 4);

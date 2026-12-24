@@ -25,6 +25,7 @@ mod ray;
 pub use crate::nonliving::Side;
 
 pub use blocks::HistoryShapes;
+pub(crate) use blocks::state_at;
 pub use boat::{
     BOAT_HEIGHT, BOAT_WIDTH, Boat, JavaTrig, StdTrig, boat_item_fits, tick_boat, tick_boat_with,
 };
@@ -42,7 +43,9 @@ pub use player::{
     Effects, HEIGHT, MovementInput, Options, PlayerState, SLEEP_SIZE, STEP_HEIGHT, SentState,
     WIDTH, box_at, is_climbing, is_touching_lava, sleeping_box_at, tick, tick_asleep, tick_with,
 };
-pub use ray::{RayShape, StairsPasses, no_collision_box, no_collision_box_at, ray_shape};
+pub use ray::{
+    RayShape, StairsPasses, no_collision_box, no_collision_box_at, ray_shape, ray_shape_of,
+};
 
 /// The 1.8 block state the world view returns (re-exported from `ghast-data`).
 pub use ghast_data::v1_8::BlockState;

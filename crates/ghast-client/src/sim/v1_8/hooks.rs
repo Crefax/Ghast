@@ -35,11 +35,10 @@ impl WorldView for Sim18 {
     }
 
     fn block_query(&self, x: i32, y: i32, z: i32) -> Option<BlockQuery> {
-        let w = self.world.view(x, z);
-        let s = w.block_state(x, y, z)?;
+        let s = self.world.block_state(x, y, z)?;
         let b = s.block();
         let info = b.info();
-        let ray = ray_1_8(&w, x, y, z);
+        let ray = ray_1_8(&self.world, s, x, y, z);
         Some(BlockQuery {
             exact: Some(crate::hands::ExactDig::V1_8),
             air: s.is_air(),
@@ -77,12 +76,7 @@ impl WorldView for Sim18 {
         // Entity.rayTrace with the float look vector).
         use ghast_physics::pick::v1_8 as pick;
         let eye = [eyes.x, eyes.y, eyes.z];
-        let hit = pick::pick(
-            &self.world.view(eye[0] as i32, eye[2] as i32),
-            eye,
-            pick::look_vector(yaw, pitch),
-            reach,
-        )?;
+        let hit = pick::pick(&self.world, eye, pick::look_vector(yaw, pitch), reach)?;
         block_hit(&hit, eye)
     }
 }
@@ -102,23 +96,10 @@ impl Sim for Sim18 {
                 pick::REACH
             };
             return Crosshair::Block(
-                pick::pick(
-                    &self.world.view(eye[0] as i32, eye[2] as i32),
-                    eye,
-                    look,
-                    reach,
-                )
-                .and_then(|h| block_hit(&h, eye)),
+                pick::pick(&self.world, eye, look, reach).and_then(|h| block_hit(&h, eye)),
             );
         }
-        let t = pick::pick_target(
-            &self.world.view(eye[0] as i32, eye[2] as i32),
-            eye,
-            look,
-            q.creative,
-            &q.player_bb,
-            q.entities,
-        );
+        let t = pick::pick_target(&self.world, eye, look, q.creative, &q.player_bb, q.entities);
         legacy_crosshair(t, eye)
     }
 
