@@ -2,7 +2,7 @@
 //! the one-shot results, and every slice stays within its budget.
 
 use std::collections::HashSet;
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ghast_pathfinder::{
     Budget, Config, ControllerConfig, Goal, Path, Pathfinder, PlanError, Simulation, Version,
@@ -141,25 +141,15 @@ fn sliced_search_respects_the_time_budget() {
     let w = rough();
     let goal = Goal::Block([50, 64, 30]);
     let one = pf.plan(Version::V1_8, &w, [0, 64, 0], &goal).unwrap();
-    let budget = Budget::nodes(usize::MAX).with_time(Duration::from_millis(1));
-    let mut s = pf.search(Version::V1_8, [0, 64, 0], goal, HashSet::new());
-    let mut slowest = Duration::ZERO;
-    let mut slices = 0;
-    let r = loop {
-        let t = Instant::now();
-        let r = s.step(&w, budget);
-        slowest = slowest.max(t.elapsed());
-        slices += 1;
-        if let Some(r) = r {
-            break r;
-        }
-    };
+    // The clock is read every 64 nodes, so with no time at all a slice is at most 64 nodes. (How
+    // long a slice takes says nothing: the system can pause the thread in the middle of one.)
+    let budget = Budget::nodes(usize::MAX).with_time(Duration::ZERO);
+    let (r, slices) = sliced(&pf, &w, [0, 64, 0], &goal, budget);
     assert_eq!(r.unwrap(), one);
-    assert!(slices > 1, "the search should not fit in 1 ms");
-    // The clock is read every 64 nodes: a slice overshoots by at most that much work.
     assert!(
-        slowest < Duration::from_millis(20),
-        "slowest slice {slowest:?}"
+        slices >= one.expanded.div_ceil(64),
+        "{slices} slices for {} nodes",
+        one.expanded
     );
 }
 

@@ -587,13 +587,21 @@ macro_rules! version {
                 let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
                 let replay = ReplayStream::new(Box::new(out.clone()), meta, file, "fp", 0.0, 1.0);
                 let run = tokio::spawn(replay.run(rx));
-                tokio::time::sleep(Duration::from_millis(600)).await;
+                // the whole recording is out when the page looks the same (a busy machine is slow)
+                let mut replayed = Page::default();
+                for _ in 0..300 {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                    replayed.read(&out);
+                    if replayed.tiles == page.tiles && replayed.states == page.states {
+                        break;
+                    }
+                }
                 tx.send(ReplayCmd::Close).unwrap();
                 tokio::time::timeout(Duration::from_secs(5), run)
                     .await
                     .expect("the replay ended")
                     .unwrap();
-                let replayed = Page::of(&out);
+                replayed.read(&out);
                 assert_eq!(replayed.tiles, page.tiles);
                 assert_eq!(replayed.states, page.states);
                 let _ = std::fs::remove_dir_all(&dir);

@@ -195,8 +195,17 @@ async fn record_and_replay(game: GameVersion, label: &str, id: fn(&str) -> u32, 
     let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
     let replay = ReplayStream::new(Box::new(page.clone()), meta.clone(), file, "fp", 0.0, 1.0);
     let run = tokio::spawn(replay.run(rx));
-    // the recording spans a few ms: a few pump intervals (50 ms) play all of it
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    // the recording spans a few ms: a few pump intervals (50 ms) play all of it. On a busy
+    // machine that takes longer: wait for the column, then until nothing more comes.
+    let mut seen = 0;
+    for _ in 0..75 {
+        tokio::time::sleep(Duration::from_millis(400)).await;
+        let msgs = page.messages();
+        if msgs.len() == seen && msgs.iter().any(|m| m.0 == s::CHUNK) {
+            break;
+        }
+        seen = msgs.len();
+    }
     tx.send(ReplayCmd::Close).unwrap();
     let sent = tokio::time::timeout(Duration::from_secs(5), run)
         .await
