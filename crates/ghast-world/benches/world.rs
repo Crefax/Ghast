@@ -8,7 +8,9 @@ use std::hint::black_box;
 
 #[path = "../tests/common/mod.rs"]
 mod common;
-use common::{LegacySection, Palette16, Rng, encode_1_8, encode_section_1_16, put_varint};
+use common::{
+    LegacySection, Palette16, Rng, encode_1_8, encode_section_1_16, put_varint, put_words,
+};
 use ghast_world::packed::pack_spanning;
 
 /// Synthetic overworld terrain as `[y][z][x]` raw ids of a few roles, for both versions.
@@ -167,6 +169,23 @@ fn chunk_1_16(ids: &[u16]) -> (i32, Vec<u8>) {
     (mask, data)
 }
 
+/// 16 sections of 10 states without air, whose palettes start with air all the same (as a server
+/// sends the underground: its containers begin as air).
+fn underground_1_16(rng: &mut Rng) -> (i32, Vec<u8>) {
+    let mut data = Vec::new();
+    for _ in 0..16 {
+        data.extend_from_slice(&4096i16.to_be_bytes());
+        data.push(4);
+        put_varint(&mut data, 11);
+        for s in 0..11 {
+            put_varint(&mut data, s);
+        }
+        let idx: Vec<u32> = (0..4096).map(|_| 1 + rng.below(10) as u32).collect();
+        put_words(&mut data, 4, &idx);
+    }
+    (0xFFFF, data)
+}
+
 fn benches(c: &mut Criterion) {
     let mut rng = Rng(0x5EED);
     let t = terrain(&mut rng);
@@ -193,6 +212,8 @@ fn benches(c: &mut Criterion) {
     let (xm8, xd8) = chunk_1_8(&mixed8);
     let (xm12, xd12) = chunk_1_12(&mixed8);
     let (xm16, xd16) = chunk_1_16(&mixed);
+
+    let (um16, ud16) = underground_1_16(&mut rng);
 
     // Memory per loaded column (21 x 21 view, the default view distance 10).
     {
@@ -276,6 +297,12 @@ fn benches(c: &mut Criterion) {
                 .unwrap()
         })
     });
+    g.bench_function("1.16.5 full column, air in the palette only", |b| {
+        b.iter(|| {
+            w16.apply_chunk_data(0, 0, true, um16, Some(&biomes), black_box(&ud16))
+                .unwrap()
+        })
+    });
     g.bench_function("1.16.5 full column, 24 states per section", |b| {
         b.iter(|| {
             w16.apply_chunk_data(0, 0, true, xm16, Some(&biomes), black_box(&xd16))
@@ -320,6 +347,23 @@ fn benches(c: &mut Criterion) {
                     for z in pz - 1..=pz + 1 {
                         for y in py - 1..=py + 2 {
                             acc += u32::from(w.block_state(x, y, z).map_or(0, |s| s.raw()));
+                        }
+                    }
+                }
+            }
+            acc
+        })
+    });
+    // The same boxes as the client reads them: through a view of the place.
+    g.bench_function("1.8 view box 3x4x3", |b| {
+        b.iter(|| {
+            let mut acc = 0u32;
+            for &(px, py, pz) in &pts[..114] {
+                let v = w.view(px, pz);
+                for x in px - 1..=px + 1 {
+                    for z in pz - 1..=pz + 1 {
+                        for y in py - 1..=py + 2 {
+                            acc += u32::from(v.block_state(x, y, z).map_or(0, |s| s.raw()));
                         }
                     }
                 }

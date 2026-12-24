@@ -770,4 +770,193 @@ mod tests {
         assert!(m.contains(-1, -1));
         assert!(!m.contains(-1, 0));
     }
+
+    /// A column section and a plain array changed the same way, step by step.
+    struct Model {
+        col: Column,
+        /// The section under test.
+        j: usize,
+        states: Vec<u16>,
+        /// States the section held since it was last built or empty.
+        seen: std::collections::HashSet<u16>,
+        builder: crate::section::SectionBuilder,
+        rng: u64,
+    }
+
+    impl Model {
+        fn below(&mut self, n: usize) -> usize {
+            self.rng ^= self.rng << 13;
+            self.rng ^= self.rng >> 7;
+            self.rng ^= self.rng << 17;
+            (self.rng >> 20) as usize % n
+        }
+
+        fn set(&mut self, i: usize, s: u16) {
+            let (x, y, z) = (i & 15, self.j << 4 | i >> 8, (i >> 4) & 15);
+            self.col.set_raw(x as i32, y as i32, z as i32, s);
+            self.states[i] = s;
+            self.seen.insert(s);
+            if self.states.iter().all(|&s| s == 0) {
+                self.seen = [0].into(); // the next section starts from air
+            }
+        }
+
+        fn decode(&mut self, states: Vec<u16>) {
+            let built = self.builder.build(states.as_slice().try_into().unwrap());
+            self.col.sections.put(self.j, built);
+            self.states = states;
+            self.seen = self.states.iter().copied().collect();
+        }
+
+        fn check(&self) {
+            let non_air = self.states.iter().filter(|&&s| s != 0).count();
+            assert_eq!(usize::from(self.col.non_air(self.j)), non_air);
+            assert_eq!(self.col.section_count(), usize::from(non_air != 0));
+            for (i, &s) in self.states.iter().enumerate() {
+                let (x, y, z) = (i & 15, self.j << 4 | i >> 8, (i >> 4) & 15);
+                assert_eq!(self.col.raw(x as i32, y as i32, z as i32), s, "index {i}");
+            }
+            let Some(section) = self.col.section(self.j) else {
+                assert_eq!(non_air, 0);
+                return;
+            };
+            assert_ne!(non_air, 0, "an all-air section is dropped");
+            let mut next = 0;
+            section.for_each(|i, s| {
+                assert_eq!((i, s), (next, self.states[i]));
+                next += 1;
+            });
+            assert_eq!(next, 4096);
+            for &s in &self.states {
+                assert!(section.any_state(|q| q == s));
+            }
+            assert!(
+                !section.any_state(|q| !self.seen.contains(&q)),
+                "only states the section held"
+            );
+        }
+    }
+
+    /// Random block changes, fills, decodes and clearings, with pools of states on both sides
+    /// of every palette size.
+    #[test]
+    fn sections_match_a_plain_array() {
+        for (round, pool) in [2, 3, 4, 5, 6, 16, 17, 18, 40, 256, 257, 258, 1000, 4000]
+            .into_iter()
+            .cycle()
+            .take(42)
+            .enumerate()
+        {
+            let mut m = Model {
+                col: Column::empty(),
+                j: round % 16,
+                states: vec![0; 4096],
+                seen: [0].into(),
+                builder: crate::section::SectionBuilder::new(4096),
+                rng: 0x9E37_79B9_7F4A_7C15 ^ (round as u64) << 7,
+            };
+            for _ in 0..40 {
+                match m.below(8) {
+                    // one block, also in an empty section
+                    0 | 1 => {
+                        let (i, s) = (m.below(4096), m.below(pool) as u16);
+                        m.set(i, s);
+                    }
+                    2 | 3 => {
+                        for _ in 0..m.below(900) {
+                            let (i, s) = (m.below(4096), m.below(pool) as u16);
+                            m.set(i, s);
+                        }
+                    }
+                    // many states through one block: stale palette entries
+                    4 => {
+                        let i = m.below(4096);
+                        for _ in 0..m.below(600) {
+                            let s = m.below(4096) as u16;
+                            m.set(i, s);
+                        }
+                    }
+                    // all blocks one state, air too
+                    5 => {
+                        let s = if m.below(2) == 0 {
+                            0
+                        } else {
+                            m.below(pool) as u16
+                        };
+                        let from = m.below(4096);
+                        for i in 0..4096 {
+                            m.set((i + from) % 4096, s);
+                        }
+                    }
+                    6 => {
+                        let states = (0..4096).map(|_| m.below(pool) as u16).collect();
+                        m.decode(states);
+                    }
+                    // a few states over a whole section
+                    _ => {
+                        let base = m.below(4000);
+                        let states = (0..4096).map(|_| (base + m.below(3)) as u16).collect();
+                        m.decode(states);
+                    }
+                }
+                m.check();
+            }
+        }
+    }
+
+    /// The width follows the distinct states exactly while a section fills, and a full palette
+    /// with an entry no block uses makes room instead of widening.
+    #[test]
+    fn section_widths_at_the_borders() {
+        let mut c = Column::empty();
+        for n in 1..=300usize {
+            // block n - 1 gets state n; the rest is air: n + 1 distinct states
+            let i = n - 1;
+            c.set_raw(
+                (i & 15) as i32,
+                (i >> 8) as i32,
+                ((i >> 4) & 15) as i32,
+                n as u16,
+            );
+            let bits = match n + 1 {
+                2 => 1,
+                3..=4 => 2,
+                5..=16 => 4,
+                17..=256 => 8,
+                _ => 16,
+            };
+            assert_eq!(c.section(0).unwrap().bits(), bits, "{} states", n + 1);
+            assert_eq!(usize::from(c.non_air(0)), n);
+        }
+        for full in [2usize, 4, 16, 256] {
+            let mut b = crate::section::SectionBuilder::new(4096);
+            let mut c = Column::empty();
+            // the last state is in one block only
+            let states: Vec<u16> = (0..4096)
+                .map(|i| if i == 77 { full } else { 1 + i % (full - 1) } as u16)
+                .collect();
+            c.sections
+                .put(0, b.build(states.as_slice().try_into().unwrap()));
+            let bits = c.section(0).unwrap().bits();
+            assert_eq!(1 << bits, full);
+            c.set_raw(77 & 15, 0, 77 >> 4, 1);
+            assert!(
+                c.section(0).unwrap().any_state(|s| s as usize == full),
+                "still listed"
+            );
+            c.set_raw(77 & 15, 0, 77 >> 4, 2000);
+            assert_eq!(c.section(0).unwrap().bits(), bits, "{full} states");
+            assert!(
+                !c.section(0).unwrap().any_state(|s| s as usize == full),
+                "dropped"
+            );
+            for (i, &s) in states.iter().enumerate() {
+                let want = if i == 77 { 2000 } else { s };
+                assert_eq!(c.section(0).unwrap().get(i), want);
+            }
+            c.set_raw(0, 0, 0, 3000);
+            c.set_raw(0, 0, 0, 1);
+            assert!(c.section(0).unwrap().bits() > bits, "{} states", full + 1);
+        }
+    }
 }

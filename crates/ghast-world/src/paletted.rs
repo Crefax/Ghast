@@ -1,5 +1,5 @@
-//! Compact chunk sections for the modern (1.18+, 26.x) worlds: block states kept packed with a
-//! small palette, at the smallest power-of-two width that holds the section's distinct states.
+//! Compact chunk sections, the storage of every world: block states kept packed with a small
+//! palette, at the smallest power-of-two width that holds the section's distinct states.
 //!
 //! | variant | distinct states | heap bytes | lookup |
 //! |---|---|---|---|
@@ -13,8 +13,10 @@
 //! Power-of-two widths keep every lookup to shifts and masks (no division). The widths match the
 //! wire for the common case (vanilla sends 4-bit sections for up to 16 states), so decoding such a
 //! section is a byte-swapping copy. Measured on a default-generated 26.1.2 world (see the crate
-//! README): 18.6 KB of block storage per overworld chunk, against 38.8 KB for the byte-per-block
-//! representation the older worlds use.
+//! README): 18.6 KB of block storage per overworld chunk, against 38.8 KB with a byte per block.
+//!
+//! The 1.8.9, 1.12.2 and 1.16.5 worlds store no all-air section ([`crate::Column::section`] is
+//! `None` there) and never use the `Shared*` variants.
 //!
 //! With a [`crate::SharedChunks`] store, a world keeps the packed storage of a section it shares
 //! with other worlds in the `Shared*` variants ([`Section::Shared4`], ...): the same layout and
@@ -247,6 +249,17 @@ impl<const B: u32, const W: usize, const P: usize> Packed<B, W, P> {
         None
     }
 
+    /// Storage of ready words and the palette they index (every index below `palette.len()`).
+    pub(crate) fn from_words(words: impl Iterator<Item = u64>, palette: &[u16]) -> Box<Self> {
+        let mut q = Self::zeroed();
+        for (dst, w) in q.words.iter_mut().zip(words) {
+            *dst = w;
+        }
+        q.palette[..palette.len()].copy_from_slice(palette);
+        q.len = palette.len() as u16;
+        q
+    }
+
     /// Calls `f(i, palette index)` for every block.
     fn for_each_index(&self, mut f: impl FnMut(usize, usize)) {
         let per = 1usize << Self::PER_WORD_LOG2;
@@ -267,8 +280,8 @@ impl<const B: u32, const W: usize, const P: usize> Packed<B, W, P> {
     }
 }
 
-/// A chunk section of the modern worlds (see the module docs). Raw states are global palette
-/// ids, already validated by the decoder.
+/// A chunk section (see the module docs). Raw states are global palette ids (1.8.9 and 1.12.2:
+/// `id << 4 | meta`), already validated by the decoder.
 #[derive(Clone)]
 #[non_exhaustive]
 pub enum Section {

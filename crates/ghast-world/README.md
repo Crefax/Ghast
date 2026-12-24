@@ -16,9 +16,9 @@ loaded and unloaded columns explicitly apart.
 | `v26_4` | `v26_4` | the `v26_1` world over the 26.4 block-state ids and packets; one biome per block (16×16×16 biome containers, no client-side biome zoom) |
 | — | `physics` (default) | `ghast_physics::BlockView` for every world |
 
-All features are on by default; any subset builds. The 26.x worlds store sections in the compact
-power-of-two `paletted::Section` and can share identical sections between many worlds in one
-process through an opt-in `SharedChunks` store (copy on write; see its rustdoc).
+All features are on by default; any subset builds. Every world stores sections in the compact
+power-of-two `Section` (module `paletted`). The 26.x worlds can share identical sections between
+many worlds in one process through an opt-in `SharedChunks` store (copy on write; see its rustdoc).
 
 ```rust
 use ghast_world::{Applied, WorldConfig, v1_8::World};
@@ -45,13 +45,16 @@ raw fields for callers that do not build packet structs.
   `heap_bytes()`; mutation `set_block_state` (client-side prediction), `advance_time(ms)`
   (moves a lerping world border; call once per tick with 50), `clear()`.
 - `Column`: `raw(x, y, z) -> u16` (column-local x/z low bits, world y; no hashing),
-  `set_raw`, `section(i)`, `biomes()`, `block_light` / `sky_light` (1.8, when kept),
+  `set_raw`, `section(i)` (`None` = all air), `non_air(i)`, `biomes()`, `block_light` /
+  `sky_light` (1.8, when kept),
   `section_count()`, `heap_bytes()`.
 - Modern worlds (`v26_1` … `v26_4`): `biome_at(x, y, z)` (registry id, the client's zoom
   before 26.4), `biome_name(id)` (the registry key, e.g. `minecraft:plains`; worlds in one
   process that receive the same keys share one list), `biome_climate(id)`, `registries()`.
 - `ColumnMap`: version-independent map of loaded columns (`get`, `raw`, `contains`, `iter`, ...).
-- `Section` (`Uniform` / indexed / direct, see below), `block_index(x, y, z)`.
+- `World::view(x, z) -> View`: the world around one place, for many reads in a small box (what the
+  physics ticks and the crosshair use). Reads up to 8 blocks away hash each column once.
+- `Section` (`Uniform`, `Bits1` … `Bits8`, `Direct`, see below), `block_index(x, y, z)`.
 - `Border`: centre, `size()` (interpolated), `target_size()`, warning fields.
 - `WorldConfig` (`#[non_exhaustive]`; build it with
   `WorldConfig::default().with_biomes(..).with_light(..).with_block_entities(..)`): `biomes`
@@ -67,21 +70,23 @@ raw fields for callers that do not build packet structs.
 ## Representation
 
 Columns live in a `HashMap` keyed by the packed chunk position with a one-multiply hasher. A
-column is 16 optional sections (all-air sections are not stored). A section is one of:
+column of 1.8.9, 1.12.2 and 1.16.5 is 16 optional sections (all-air sections are not stored) with
+their non-air counts; a 26.x column has the dimension's number of sections. A section is one of:
 
-| variant | when | heap | lookup |
+| variant | distinct states | heap | lookup |
 |---|---|---|---|
-| `Uniform(state)` | one non-air state everywhere | 0 | 1 match |
-| indexed | ≤ 256 distinct states | 4.6 KiB (`u8` per block + 256-entry palette) | 2 loads, no bounds checks |
-| direct | > 256 distinct states | 8 KiB (`u16` per block) | 1 load |
+| `Uniform(state)` | 1 | 0 | 1 match |
+| `Bits1` | 2 | 0.5 KiB | word load, shift, palette load |
+| `Bits2` | 3 – 4 | 1 KiB | same |
+| `Bits4` | 5 – 16 (almost all generated terrain) | 2 KiB | same |
+| `Bits8` | 17 – 256 | 4.5 KiB | same |
+| `Direct` | > 256 | 8 KiB (`u16` per block) | 1 load |
 
 States are stored as raw `u16` already mapped the way vanilla reads them, so a lookup never
-validates anything. Block changes go uniform → indexed → (palette compaction) → direct, and a
-section that becomes all air is dropped. 1.16.5 has the same 0..256 height, so both versions
-share the 16-section column; 1.17+ variable heights will need the section count per world.
-
-A possible further step (not done): 4-bit indices for sections with ≤ 16 states would halve the
-memory of typical terrain sections at the cost of a shift per lookup.
+validates anything. A decoded section gets the smallest width that fits. A block change that finds
+the palette full first drops the entries no block uses, then goes to the next width; in the older
+worlds a section that becomes all air is dropped. 1.8.9, 1.12.2 and 1.16.5 have the same 0..256
+height and share the 16-section column.
 
 ## Vanilla behaviour reproduced
 
@@ -191,7 +196,8 @@ cargo test -p ghast-world
 cargo bench -p ghast-world
 ```
 
-- `src/**`: section representation transitions and palette compaction, compact-array known
+- `src/**`: section widths and palette compaction (random changes, fills and decodes of a column
+  section against a plain array, on both sides of every palette size), compact-array known
   answers (hand-computed words for bits 4, 5, 14, 15; padding ignored) and round trips for
   every width 1..=32, word counts per width, world border actions and float-vs-double lerp.
 - `tests/v1_8.rs`: decode round trips against a test-side encoder of the vanilla layout (random
@@ -204,6 +210,9 @@ cargo bench -p ghast-world
   4..=8 and 15 (which block each bit field lands in), out-of-palette indices / non-state ids /
   oversized array palette / oversized hash palette / trailing bytes, full vs partial, view window,
   section-position multi block change (incl. negative section Y), explosion floor, respawn.
+- `tests/legacy_packed.rs`: the sections of 1.8.9, 1.12.2 and 1.16.5 against the wire data read one
+  bit at a time: every header width, repeated / unregistered / unused palette entries, indices
+  past the palette, truncated data; and every read of a `View` against its world.
 - Block entities: signs, tile data with actions, same-block vs other-block changes, ground-up
   vs partial chunks (both versions), 1.16 chunk lists (including entries without coordinates),
   the off switch; a proptest of random sign / tile / block-change / partial-chunk sequences with
@@ -236,14 +245,16 @@ terrain column = 5 non-empty sections (bedrock, stone with ores/caves/water, dir
 
 | | time |
 |---|---|
-| decode 1.8 terrain column (61.7 KB of chunk data) | 30–43 µs |
-| decode 1.8 full 16-section column (random mix) | 97–118 µs |
-| decode 1.16.5 terrain column (10.3 KB) | 30–32 µs |
-| decode 1.16.5 full 16-section column | 87–94 µs |
-| `block_state`, 3×4×3 box pattern (physics-like) | ~4 ns / block |
-| `block_state`, random positions over 441 columns (cache misses) | 10–12 ns / block |
-| `Column::raw` (column already fetched) | ~1.5 ns / block |
+| decode 1.8 terrain column (61.7 KB of chunk data) | 29–37 µs |
+| decode 1.8 full 16-section column (random mix) | 91–110 µs |
+| decode 1.12.2 / 1.16.5 terrain column (4-bit sections: copied) | ~16 µs |
+| decode 1.12.2 / 1.16.5 full 16-section column | ~33 µs |
+| decode 1.12.2 / 1.16.5 full column of 5-bit sections | 105–130 µs |
+| `World::block_state`, 3×4×3 box pattern | ~4 ns / block |
+| `View::block_state`, the same boxes (as the physics reads) | ~3 ns / block |
+| `World::block_state`, random positions over 441 columns (cache misses) | 8–9 ns / block |
+| `Column::raw` (column already fetched) | ~1.4 ns / block |
 
-Memory, 441 loaded terrain columns (view distance 10): 1.8 ≈ 10 MiB (≈ 23 KiB per column),
-1.8 with light ≈ 19 MiB, 1.16.5 ≈ 11 MiB (≈ 25 KiB per column incl. 2 KiB biomes).
+Memory, 441 loaded terrain columns (view distance 10): 1.8 ≈ 4.7 MiB (≈ 11 KiB per column),
+1.8 with light ≈ 13.4 MiB, 1.16.5 ≈ 5.4 MiB (≈ 13 KiB per column incl. 2 KiB biomes).
 A Pi 5 is expected to be roughly 2× slower per operation; not measured there yet.

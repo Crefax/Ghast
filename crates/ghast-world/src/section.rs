@@ -111,6 +111,11 @@ impl SectionBuilder {
         spanning: bool,
     ) -> Option<Counted> {
         debug_assert!((4..=8).contains(&bits));
+        if bits == 4
+            && let Some(decided) = self.build_nibbles(remap, data)
+        {
+            return decided;
+        }
         let reachable = 1usize << bits;
         // Deduplicate the reachable palette entries (plus air for indices past the palette).
         let mut palette = [0u16; 256];
@@ -171,6 +176,76 @@ impl SectionBuilder {
             }
         }
         Some((paletted::build_from_buffer(&palette[..n], &idx), non_air))
+    }
+
+    /// [`SectionBuilder::build_packed_layout`] for 4 bits per value, where both layouts are the
+    /// same and are the packing we keep: with 5 to 16 distinct states in use the words are
+    /// copied, renumbered when the wire palette has unused or repeated entries. `None`: 2 to 4
+    /// distinct states, not decided here.
+    #[cfg_attr(not(any(feature = "v1_12", feature = "v1_16_5")), allow(dead_code))]
+    fn build_nibbles(&self, remap: &[u16], data: &[u8]) -> Option<Option<Counted>> {
+        let words = || {
+            let words = data.as_chunks::<8>().0.iter().take(SECTION_VOLUME / 16);
+            words.map(|b| u64::from_be_bytes(*b))
+        };
+        // Blocks per wire value, counted two values at a time.
+        let mut pairs = [0u16; 256];
+        for w in words() {
+            for b in w.to_ne_bytes() {
+                pairs[usize::from(b)] += 1;
+            }
+        }
+        let mut count = [0u16; 16];
+        for (b, &n) in pairs.iter().enumerate() {
+            count[b & 15] += n;
+            count[b >> 4] += n;
+        }
+        // The states in use, each once, and the wire values' places among them.
+        let mut palette = [0u16; 16];
+        let mut len = 0usize;
+        let mut place = [0u8; 16];
+        let mut non_air = 0u16;
+        let mut same = true;
+        for (v, &n) in count.iter().enumerate() {
+            if n == 0 {
+                continue;
+            }
+            let s = remap.get(v).copied().unwrap_or(0);
+            let s = if usize::from(s) < self.lookup.len() {
+                s
+            } else {
+                0
+            };
+            if s != 0 {
+                non_air += n;
+            }
+            let p = match palette[..len].iter().position(|&q| q == s) {
+                Some(p) => p,
+                None => {
+                    palette[len] = s;
+                    len += 1;
+                    len - 1
+                }
+            };
+            place[v] = p as u8;
+            same &= p == v;
+        }
+        if non_air == 0 {
+            return Some(None);
+        }
+        let palette = &palette[..len];
+        let section = match len {
+            1 => Section::Uniform(palette[0]),
+            2..=4 => return None,
+            _ if same => Section::Bits4(paletted::Packed::from_words(words(), palette)),
+            _ => {
+                let pair: [u8; 256] = std::array::from_fn(|b| place[b & 15] | place[b >> 4] << 4);
+                let words = words()
+                    .map(|w| u64::from_ne_bytes(w.to_ne_bytes().map(|b| pair[usize::from(b)])));
+                Section::Bits4(paletted::Packed::from_words(words, palette))
+            }
+        };
+        Some(Some((section, non_air)))
     }
 
     fn reset(&mut self, palette: &[u16]) {

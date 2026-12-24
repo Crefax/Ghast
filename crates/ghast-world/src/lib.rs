@@ -15,8 +15,10 @@
 //!   all read as air. Packet handling follows the vanilla client (ground-up chunks replace the
 //!   column, partial chunks for unloaded columns are ignored, block changes in unloaded columns
 //!   are ignored, respawn into the same dimension keeps the world, ...). See each method.
-//! - **Cheap lookups.** A block lookup is one hash of the column position plus one or two array
-//!   reads; all-air sections are not stored.
+//! - **Small and cheap to read.** Sections are packed at 1 to 8 bits per block with a palette (see
+//!   [`paletted`]); all-air sections are not stored in the older worlds. A block lookup is one
+//!   hash of the column position plus two array reads; a world's `view` reads around one place
+//!   without the hash.
 //! - **Never panics on server data.** Malformed chunk data returns a [`WorldError`]. A 1.8 chunk
 //!   shorter than its mask is applied as far as the vanilla client gets before its copy fails
 //!   (a ground-up chunk still loads its column, as vanilla does); a malformed 1.16 section
@@ -61,7 +63,7 @@ mod column;
 mod error;
 mod helpers;
 pub mod packed;
-// The parts for the wire containers and the shared storage are used by the modern worlds only.
+// The wire containers and the shared storage are the modern worlds'.
 #[cfg_attr(
     not(any(
         feature = "v26_1",
