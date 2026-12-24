@@ -179,11 +179,8 @@ fn conv_1_8(v: &ghast_protocol::v1_8::types::EntityMetadataValue) -> MetaValue {
         V::Int(b) => MetaValue::Int(*b),
         V::Float(f) => MetaValue::Float(*f),
         V::String(s) => MetaValue::String(Box::from(&**s)),
-        V::Slot(s) => MetaValue::Item(s.0.as_ref().map(|i| ghast_entity::Item {
-            id: i32::from(i.id),
-            count: i.count,
-            damage: i.damage,
-            nbt: nbt_copy(&i.nbt),
+        V::Slot(s) => MetaValue::Item(s.0.as_ref().map(|i| {
+            ghast_entity::Item::new(i32::from(i.id), i.count, i.damage, nbt_copy(&i.nbt))
         })),
         V::BlockPos(p) => MetaValue::BlockPos([p.x, p.y, p.z]),
         V::Rotation(r) => MetaValue::Rotation([r.pitch, r.yaw, r.roll]),
@@ -201,12 +198,10 @@ fn conv_1_16(v: &ghast_protocol::v1_16_5::types::EntityMetadataValue) -> MetaVal
         V::String(x) => MetaValue::String(s(x)),
         V::Chat(x) => MetaValue::Chat(s(x)),
         V::OptChat(x) => MetaValue::OptChat(x.as_ref().map(s)),
-        V::Slot(sl) => MetaValue::Item(sl.0.as_ref().map(|i| ghast_entity::Item {
-            id: i.id,
-            count: i.count,
-            damage: 0,
-            nbt: nbt_copy(&i.nbt),
-        })),
+        V::Slot(sl) => MetaValue::Item(
+            sl.0.as_ref()
+                .map(|i| ghast_entity::Item::new(i.id, i.count, 0, nbt_copy(&i.nbt))),
+        ),
         V::Boolean(b) => MetaValue::Bool(*b),
         V::Rotation(r) => MetaValue::Rotation([r.pitch, r.yaw, r.roll]),
         V::Position(p) => MetaValue::BlockPos([p.x, p.y, p.z]),
@@ -234,11 +229,8 @@ fn conv_1_12(v: &ghast_protocol::v1_12_2::types::EntityMetadataValue) -> MetaVal
         V::Float(f) => MetaValue::Float(*f),
         V::String(x) => MetaValue::String(s(x)),
         V::Chat(x) => MetaValue::Chat(s(x)),
-        V::Slot(sl) => MetaValue::Item(sl.0.as_ref().map(|i| ghast_entity::Item {
-            id: i32::from(i.id),
-            count: i.count,
-            damage: i.damage,
-            nbt: nbt_copy(&i.nbt),
+        V::Slot(sl) => MetaValue::Item(sl.0.as_ref().map(|i| {
+            ghast_entity::Item::new(i32::from(i.id), i.count, i.damage, nbt_copy(&i.nbt))
         })),
         V::Boolean(b) => MetaValue::Bool(*b),
         V::Rotation(r) => MetaValue::Rotation([r.pitch, r.yaw, r.roll]),

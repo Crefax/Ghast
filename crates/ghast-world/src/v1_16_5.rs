@@ -515,7 +515,7 @@ fn read(c: &Column, x: i32, y: i32, z: i32) -> BlockState {
     }
 }
 
-crate::column::near_view!(read: read, unloaded: void_air());
+crate::column::near_view!(read: read, unloaded: void_air(), #[inline(always)]);
 
 /// `Block.STATE_IDS.get` with null as air.
 #[inline]

@@ -150,6 +150,7 @@ impl fmt::Debug for ServerPublicKey {
 
 /// Everything the client needs after an Encryption Request.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct EncryptionResponse {
     /// The fresh secret. Key AES-128-CFB8 with it once the response is sent.
     pub shared_secret: SharedSecret,

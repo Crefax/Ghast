@@ -101,14 +101,11 @@ fn main() {
         None => MicrosoftAuth::new(config),
     }
     .expect("http client");
-    let session = MinecraftSession {
-        access_token: SecretString::new(format!("fake:{}", id.simple())),
-        expires_at: SystemTime::now() + Duration::from_secs(3600),
-        profile: MinecraftProfile {
-            id,
-            name: opts.username.clone(),
-        },
-    };
+    let session = MinecraftSession::new(
+        SecretString::new(format!("fake:{}", id.simple())),
+        SystemTime::now() + Duration::from_secs(3600),
+        MinecraftProfile::new(id, opts.username.clone()),
+    );
     let account = Account::Microsoft {
         session,
         auth: Arc::new(auth),

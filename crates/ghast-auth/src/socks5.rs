@@ -85,6 +85,7 @@ impl fmt::Debug for Socks5Auth {
 
 /// Credentials that violate the RFC 1929 limits.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum CredentialsError {
     /// The username is empty or longer than 255 bytes.
     #[error("SOCKS5 username must be 1 to 255 bytes long, got {0}")]

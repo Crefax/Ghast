@@ -38,6 +38,7 @@ const MAX_RAW: u64 = 400 << 20;
 
 /// A recording's meta file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct ReplayMeta {
     pub name: String,
     pub account: String,

@@ -18,6 +18,7 @@ use sha2::Digest as _;
 
 /// Textures of a profile.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Textures {
     pub skin: Option<String>,
     pub slim: bool,

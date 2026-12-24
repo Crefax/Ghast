@@ -556,7 +556,7 @@ fn read(c: &Column, x: i32, y: i32, z: i32) -> BlockState {
     state(c.raw(x, y, z))
 }
 
-crate::column::near_view!(read: read, unloaded: BlockState::AIR);
+crate::column::near_view!(read: read, unloaded: BlockState::AIR, #[inline(never)]);
 
 /// A decoded chunk packet, ready to commit.
 struct Decoded {

@@ -91,7 +91,7 @@ impl WorldView for Sim16 {
         use ghast_physics::pick::v1_16_5 as pick;
         let eye = [eyes.x, eyes.y, eyes.z];
         let hit = pick::pick(
-            &self.world,
+            &self.world.view(eye[0] as i32, eye[2] as i32),
             eye,
             pick::rotation_vector(yaw, pitch),
             reach,
@@ -129,11 +129,17 @@ impl Sim for Sim16 {
             } else {
                 pick::REACH
             };
-            let hit = pick::pick(&self.world, eye, look, reach, held_block);
+            let hit = pick::pick(
+                &self.world.view(eye[0] as i32, eye[2] as i32),
+                eye,
+                look,
+                reach,
+                held_block,
+            );
             return Crosshair::Block(block_hit(&hit, eye));
         }
         let t = pick::pick_target(
-            &self.world,
+            &self.world.view(eye[0] as i32, eye[2] as i32),
             &q.player_bb,
             eye,
             look,
@@ -157,7 +163,7 @@ impl Sim for Sim16 {
             .and_then(|i| ghast_data::v1_16_5::Block::from_name(i.info().name));
         let eye = [eyes.x, eyes.y, eyes.z];
         let hit = pick::pick(
-            &self.world,
+            &self.world.view(eye[0] as i32, eye[2] as i32),
             eye,
             pick::rotation_vector(yaw, pitch),
             crate::hands::REACH,
@@ -1176,7 +1182,7 @@ impl Sim for Sim16 {
             self.slow_tick(&input, out);
         } else {
             let at = self.player.pos;
-            let view = self.world.view(at[0].floor() as i32, at[2].floor() as i32);
+            let view = self.world.view(at[0] as i32, at[2] as i32);
             ghast_physics::v1_16_5::tick(&mut self.player, &input, &view, &mut self.packets);
         }
         // ClientWorld.checkEntityChunkPos after the player's tick.

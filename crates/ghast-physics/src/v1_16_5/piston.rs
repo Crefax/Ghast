@@ -85,58 +85,6 @@ fn step(p: [i32; 3], f: Facing, n: i32) -> [i32; 3] {
 
 const FACING_NAMES: [&str; 6] = ["down", "up", "north", "south", "west", "east"];
 
-/// `true` for a block whose state follows its neighbours through shape updates
-/// (`getStateForNeighborUpdate` changing a property: fences, panes, iron bars, walls, stairs,
-/// fence gates in walls, snowy grass, chests, vines, redstone wire, rails, ...), or turns into
-/// air without support (carpets, snow layers).
-#[deprecated(
-    since = "0.4.9",
-    note = "the client's shape updates are modelled; see `Pistons::take_unmodelled`"
-)]
-#[must_use]
-pub fn follows_neighbours(b: Block) -> bool {
-    const SHAPED: [&str; 10] = [
-        "north", "east", "south", "west", "up", "down", "shape", "in_wall", "snowy", "type",
-    ];
-    // Blocks that turn into air without support (`canPlaceAt` in their neighbour update).
-    let name = b.name();
-    name.ends_with("_carpet")
-        || name == "snow"
-        || name.ends_with("rail")
-        || b.properties().any(|d| {
-            let n = d.property.name();
-            SHAPED.contains(&n) && (n != "type" || d.values.contains(&"left"))
-        })
-}
-
-/// `true` when applying `edits` on top of `world` would make the client run shape updates
-/// this model does not: a placed block that follows its neighbours, or a write next to one
-/// (vanilla `setBlockState` flag 3 updates the neighbours' shapes on the client too, and a
-/// finished move places `Block.postProcessState` of the pushed state). The client's world may
-/// then hold other states than this model's until the server's block updates arrive.
-///
-/// Since 0.4.9 the edits a block event or tick returns include the client's shape updates; what
-/// the model does not cover is reported by [`Pistons::take_unmodelled`].
-#[deprecated(
-    since = "0.4.9",
-    note = "the edits include the client's shape updates; use `Pistons::take_unmodelled`"
-)]
-#[allow(deprecated)]
-#[must_use]
-pub fn edits_need_shape_updates<W: BlockView<State = BlockState>>(
-    world: &W,
-    edits: &[([i32; 3], BlockState)],
-) -> bool {
-    let v = Layered { w: world, edits };
-    edits.iter().any(|&(p, s)| {
-        follows_neighbours(s.block())
-            || (0..6).any(|f| {
-                let q = step(p, f, 1);
-                follows_neighbours(v.block(q[0], q[1], q[2]).block())
-            })
-    })
-}
-
 fn prop(name: &str) -> Property {
     Property::from_name(name).expect("1.16.5 property")
 }
@@ -447,18 +395,6 @@ impl Pistons {
                 f64::from(m.pos[2]) + 2.0,
             ))
         })
-    }
-
-    /// Always `false` since 0.4.9. It flagged moving stairs / trapdoors next to the player,
-    /// whose pushes differed from vanilla in rare cases: moved multi-box blocks now collide with
-    /// vanilla's re-simplified union grid, which closed those cases.
-    #[deprecated(
-        since = "0.4.9",
-        note = "moving multi-box blocks are modelled; always false"
-    )]
-    #[must_use]
-    pub fn untracked_near(&self, _bb: &Aabb) -> bool {
-        false
     }
 
     /// The live moving block at a position.

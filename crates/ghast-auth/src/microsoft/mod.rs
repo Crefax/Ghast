@@ -86,6 +86,7 @@ const DEVICE_CODE_GRANT: &str = "urn:ietf:params:oauth:grant-type:device_code";
 
 /// Which Microsoft OAuth endpoint family the client id belongs to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub enum OAuthFlavor {
     /// `login.live.com` with the `MBI_SSL` scope; the Xbox ticket is the bare access token.
     Live,
@@ -262,6 +263,7 @@ impl fmt::Display for Stage {
 
 /// XSTS refusals (the `XErr` codes of a 401 response).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum XboxError {
     /// `2148916233`: the Microsoft account has no Xbox profile yet (sign in on xbox.com once).
     NoXboxAccount,
@@ -304,6 +306,7 @@ impl fmt::Display for XboxError {
 
 /// Why the session server refused a `join`.
 #[derive(Debug, Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum JoinRejection {
     /// `ForbiddenOperationException`: the access token is invalid or expired (log in again).
     InvalidToken,
@@ -440,6 +443,7 @@ pub enum DevicePoll {
 
 /// A Microsoft OAuth token pair.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct MicrosoftToken {
     /// The access token (used for Xbox Live authentication).
     pub access_token: SecretString,
@@ -451,6 +455,7 @@ pub struct MicrosoftToken {
 
 /// An Xbox Live or XSTS token with its user hash.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub struct XboxToken {
     /// The token.
     pub token: SecretString,
@@ -458,8 +463,19 @@ pub struct XboxToken {
     pub user_hash: String,
 }
 
+impl XboxToken {
+    /// A token with the user hash it was issued with.
+    pub fn new(token: SecretString, user_hash: impl Into<String>) -> Self {
+        Self {
+            token,
+            user_hash: user_hash.into(),
+        }
+    }
+}
+
 /// A Minecraft profile.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct MinecraftProfile {
     /// The player UUID.
     pub id: Uuid,
@@ -467,8 +483,19 @@ pub struct MinecraftProfile {
     pub name: String,
 }
 
+impl MinecraftProfile {
+    /// The profile of the player `name` with this UUID.
+    pub fn new(id: Uuid, name: impl Into<String>) -> Self {
+        Self {
+            id,
+            name: name.into(),
+        }
+    }
+}
+
 /// A logged-in Minecraft account: what the client needs to join online-mode servers.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct MinecraftSession {
     /// The Minecraft access token (for [`MicrosoftAuth::join_server`]).
     pub access_token: SecretString,
@@ -480,6 +507,19 @@ pub struct MinecraftSession {
 }
 
 impl MinecraftSession {
+    /// A session from a token obtained elsewhere (another launcher, a stored one).
+    pub fn new(
+        access_token: SecretString,
+        expires_at: SystemTime,
+        profile: MinecraftProfile,
+    ) -> Self {
+        Self {
+            access_token,
+            expires_at,
+            profile,
+        }
+    }
+
     /// Returns `true` if the token is still valid for at least `margin`.
     pub fn is_valid_for(&self, margin: Duration) -> bool {
         SystemTime::now()

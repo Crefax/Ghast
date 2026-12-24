@@ -264,19 +264,17 @@ async fn azure_flow_uses_d_prefixed_ticket() {
 }
 
 fn cached(client_id: &str, valid_for: Option<Duration>, refresh: Option<&str>) -> CachedAccount {
-    CachedAccount {
-        version: CachedAccount::VERSION,
-        client_id: client_id.into(),
-        microsoft_refresh_token: refresh.map(SecretString::from),
-        minecraft: valid_for.map(|d| MinecraftSession {
-            access_token: "cached-mc-token".into(),
-            expires_at: SystemTime::now() + d,
-            profile: MinecraftProfile {
-                id: profile_uuid(),
-                name: "Cached".into(),
-            },
+    CachedAccount::new(
+        client_id,
+        refresh.map(SecretString::from),
+        valid_for.map(|d| {
+            MinecraftSession::new(
+                "cached-mc-token".into(),
+                SystemTime::now() + d,
+                MinecraftProfile::new(profile_uuid(), "Cached"),
+            )
         }),
-    }
+    )
 }
 
 #[tokio::test]
@@ -819,10 +817,7 @@ async fn rate_limit_and_unapproved_app() {
         .mount(&server)
         .await;
     let auth = auth_for(&server, false);
-    let xsts = |token: &str| ghast_auth::microsoft::XboxToken {
-        token: token.into(),
-        user_hash: "u".into(),
-    };
+    let xsts = |token: &str| ghast_auth::microsoft::XboxToken::new(token.into(), "u");
     let err = auth.minecraft_login(&xsts("limited")).await.unwrap_err();
     assert!(
         matches!(
@@ -1100,14 +1095,11 @@ async fn cache_clear_and_missing_file() {
 
 #[test]
 fn errors_do_not_leak_tokens() {
-    let session = MinecraftSession {
-        access_token: "super-secret-token".into(),
-        expires_at: SystemTime::now(),
-        profile: MinecraftProfile {
-            id: Uuid::nil(),
-            name: "x".into(),
-        },
-    };
+    let session = MinecraftSession::new(
+        "super-secret-token".into(),
+        SystemTime::now(),
+        MinecraftProfile::new(Uuid::nil(), "x"),
+    );
     assert!(!format!("{session:?}").contains("super-secret-token"));
 }
 

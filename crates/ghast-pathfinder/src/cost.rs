@@ -24,6 +24,7 @@ use crate::physics::{Physics, SourceView};
 
 /// Measured movement facts of one version (ticks and blocks per tick).
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Costs {
     /// Steady walking speed on stone (blocks per tick).
     pub walk_speed: f64,

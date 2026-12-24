@@ -167,6 +167,7 @@ pub enum Notice {
 
 /// The output of one tick.
 #[derive(Debug, Default)]
+#[non_exhaustive]
 pub struct TickFrames {
     /// Must reach every page (spawns, blocks, inventory …).
     pub reliable: Option<Bytes>,

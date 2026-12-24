@@ -106,6 +106,7 @@ fn pose_name(p: Pose) -> &'static str {
         Pose::SpinAttack => "spin_attack",
         Pose::Sleeping => "sleeping",
         Pose::Dying => "dying",
+        other => panic!("a pose this harness has no name for: {other:?}"),
     }
 }
 

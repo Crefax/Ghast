@@ -29,7 +29,7 @@ fn activates_1_12(id: u8) -> bool {
 /// The 1.12 ray box of a block: the oracle's selection bounds for static shapes; for shapes that
 /// follow the neighbours the union of the actual collision boxes (an approximation of vanilla's
 /// per-state outline, as for 1.16.5).
-fn ray_1_12(w: &ghast_world::v1_12::World, x: i32, y: i32, z: i32) -> Option<[f64; 6]> {
+fn ray_1_12(w: &ghast_world::v1_12::View<'_>, x: i32, y: i32, z: i32) -> Option<[f64; 6]> {
     let s = w.block_state(x, y, z)?;
     let sel = s.selection();
     if !sel.can_collide {

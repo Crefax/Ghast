@@ -36,7 +36,8 @@ impl WorldView for Sim12 {
     }
 
     fn block_query(&self, x: i32, y: i32, z: i32) -> Option<BlockQuery> {
-        let s = self.world.block_state(x, y, z)?;
+        let w = self.world.view(x, z);
+        let s = w.block_state(x, y, z)?;
         let b = s.block();
         let info = b.info();
         Some(BlockQuery {
@@ -47,7 +48,7 @@ impl WorldView for Sim12 {
             hardness: info.hardness.unwrap_or(-1.0),
             dig_material: info.material,
             harvest_tools: info.harvest_tools,
-            selection: ray_1_12(&self.world, x, y, z),
+            selection: ray_1_12(&w, x, y, z),
             stairs: None,
             activates: activates_1_12(b.id()),
         })
@@ -76,7 +77,12 @@ impl WorldView for Sim12 {
         // Entity.rayTrace with the float look vector).
         use ghast_physics::pick::v1_12 as pick;
         let eye = [eyes.x, eyes.y, eyes.z];
-        let hit = pick::pick(&self.world, eye, pick::look_vector(yaw, pitch), reach)?;
+        let hit = pick::pick(
+            &self.world.view(eye[0] as i32, eye[2] as i32),
+            eye,
+            pick::look_vector(yaw, pitch),
+            reach,
+        )?;
         block_hit(&hit, eye)
     }
 }
@@ -96,10 +102,23 @@ impl Sim for Sim12 {
                 pick::REACH
             };
             return Crosshair::Block(
-                pick::pick(&self.world, eye, look, reach).and_then(|h| block_hit(&h, eye)),
+                pick::pick(
+                    &self.world.view(eye[0] as i32, eye[2] as i32),
+                    eye,
+                    look,
+                    reach,
+                )
+                .and_then(|h| block_hit(&h, eye)),
             );
         }
-        let t = pick::pick_target(&self.world, eye, look, q.creative, &q.player_bb, q.entities);
+        let t = pick::pick_target(
+            &self.world.view(eye[0] as i32, eye[2] as i32),
+            eye,
+            look,
+            q.creative,
+            &q.player_bb,
+            q.entities,
+        );
         legacy_crosshair(t, eye)
     }
 
@@ -1043,7 +1062,7 @@ impl Sim for Sim12 {
                 using_item,
             };
             let at = self.player.pos;
-            let view = self.world.view(at[0].floor() as i32, at[2].floor() as i32);
+            let view = self.world.view(at[0] as i32, at[2] as i32);
             ghast_physics::v1_12::tick(&mut self.player, &input, &view, &mut self.packets);
         }
         if self.force_step_position != ForceStepPosition::Off && !riding {

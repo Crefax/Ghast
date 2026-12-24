@@ -35,6 +35,7 @@ const POSITION_LIMIT: f64 = 2.9999999e7;
 
 /// Entity pose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Pose {
     /// Standing (1.8 high).
     #[default]

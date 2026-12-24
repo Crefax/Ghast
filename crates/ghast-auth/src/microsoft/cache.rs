@@ -13,6 +13,7 @@ use crate::SecretString;
 
 /// What [`TokenCache`] stores for one account.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[non_exhaustive]
 pub struct CachedAccount {
     /// File format version, currently [`CachedAccount::VERSION`].
     pub version: u32,
@@ -28,6 +29,20 @@ pub struct CachedAccount {
 impl CachedAccount {
     /// The current file format version.
     pub const VERSION: u32 = 1;
+
+    /// An account in the current file format.
+    pub fn new(
+        client_id: impl Into<String>,
+        microsoft_refresh_token: Option<SecretString>,
+        minecraft: Option<MinecraftSession>,
+    ) -> Self {
+        Self {
+            version: Self::VERSION,
+            client_id: client_id.into(),
+            microsoft_refresh_token,
+            minecraft,
+        }
+    }
 }
 
 /// Errors from [`TokenCache`].

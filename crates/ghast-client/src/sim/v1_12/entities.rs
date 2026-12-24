@@ -19,10 +19,11 @@ impl Sim12 {
             return;
         };
         n.solids(t, &self.world, &self.player);
+        let at = self.player.pos;
         ghast_physics::v1_12::tick_in(
             &mut self.player,
             &input,
-            &self.world,
+            &self.world.view(at[0] as i32, at[2] as i32),
             &ghast_physics::v1_12::Options::default(),
             &n.solids,
             &mut self.packets,

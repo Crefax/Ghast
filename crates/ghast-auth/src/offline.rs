@@ -40,6 +40,7 @@ pub fn offline_uuid(name: &str) -> Uuid {
 
 /// Why a username was rejected.
 #[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[non_exhaustive]
 pub enum UsernameError {
     /// The name is empty.
     #[error("username is empty")]

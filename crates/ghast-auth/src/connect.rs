@@ -306,6 +306,7 @@ fn is_local_v4(v4: Ipv4Addr) -> bool {
 
 /// How a single connection should be routed. Returned by a [`ProxyPolicy`].
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum Route {
     /// Connect through the configured proxy; fail with [`ConnectError::ProxyRequired`] if none
     /// is configured.
@@ -321,6 +322,7 @@ pub type RouteFn = dyn Fn(&TargetAddr) -> Route + Send + Sync;
 
 /// Decides, per target, whether a connection must, may or must not use the proxy.
 #[derive(Clone, Default)]
+#[non_exhaustive]
 pub enum ProxyPolicy {
     /// Use the proxy when one is configured, otherwise connect directly. ([`Route::PreferProxy`]
     /// for every target.)
@@ -409,6 +411,7 @@ impl Default for Timeouts {
 
 /// Which step of [`Connector::connect`] timed out.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum TimeoutStage {
     /// Local DNS resolution.
     Resolve,

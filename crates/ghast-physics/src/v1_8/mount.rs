@@ -43,6 +43,7 @@ pub const HORSE_REARING: i32 = 64;
 
 /// What kind of living mount it is (the 1.8 horse kinds share one class).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub enum MountKind {
     /// Horse, donkey, mule, zombie or skeleton horse (spawn-mob type 100), adult.
     Horse,

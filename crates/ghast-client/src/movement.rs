@@ -25,6 +25,7 @@ pub struct MovementSender {
 
 /// The packets of one movement step, in send order.
 #[derive(Debug, Clone, Copy, PartialEq)]
+#[non_exhaustive]
 pub struct MoveStep {
     /// Sprint change (`entity_action`), sent first.
     pub sprint: Option<EntityAction>,

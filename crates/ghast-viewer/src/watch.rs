@@ -133,7 +133,7 @@ impl Viewer {
             crate::EntityTracking::WhileWatched if watched => {
                 i |= Interests::ENTITIES | Interests::PLAYER_LIST | Interests::PLAYER_SKINS;
             }
-            _ => {}
+            crate::EntityTracking::WhileWatched | crate::EntityTracking::Off => {}
         }
         if watched {
             i |= Interests::BLOCK_UPDATES;

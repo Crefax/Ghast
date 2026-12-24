@@ -45,6 +45,7 @@ fn pose_name(p: Pose, glide: bool) -> &'static str {
         Pose::FallFlying if glide => "fall_flying",
         Pose::FallFlying => "spin_attack",
         Pose::Sleeping => "sleeping",
+        other => panic!("a pose this harness has no name for: {other:?}"),
     }
 }
 

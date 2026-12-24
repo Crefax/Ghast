@@ -26,6 +26,7 @@ use crate::world::{BlockView, TickCache};
 
 /// Entity pose.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum Pose {
     /// Standing (0.6 x 1.8, eyes 1.62).
     #[default]

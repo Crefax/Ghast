@@ -164,6 +164,7 @@ impl std::error::Error for ClickRefused {}
 /// A click that was sent: match it with [`TickEvents::inventory`]'s `clicks` on a later tick
 /// (window id and action number, as the server's confirm carries them).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct ClickTicket {
     /// Window id the click was sent for; -1 when no [`ghast_inventory::ClickResult`] will
     /// follow (the 26.x creative inventory screen, whose packets the server applies as sent).

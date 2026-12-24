@@ -40,8 +40,6 @@ pub use piston::{
     Edits, Facing, MovingBlock, PistonCarry, PistonEntity, Pistons, PlayerPlace, ShulkerLid,
     push_by_opening_shulker, search_finds, tick_player_among_pistons, tick_with_pistons,
 };
-#[allow(deprecated)]
-pub use piston::{edits_need_shape_updates, follows_neighbours};
 pub use player::{
     Effects, Enchantments, MovementInput, PlayerState, Pose, STEP_HEIGHT, SentState,
     SpeedModifiers, WIDTH, box_at, in_water_or_rain, is_climbing, riptide, rocket_boost, tick,

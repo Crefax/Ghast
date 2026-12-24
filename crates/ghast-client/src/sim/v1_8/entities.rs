@@ -95,10 +95,11 @@ impl Sim18 {
         {
             r.note_once("boats near the player not representable");
         }
+        let at = self.player.pos;
         ghast_physics::v1_8::tick_in(
             &mut self.player,
             input,
-            &self.world,
+            &self.world.view(at[0] as i32, at[2] as i32),
             &ghast_physics::v1_8::Options::default(),
             &self.boat_boxes,
             &mut self.packets,

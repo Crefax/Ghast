@@ -112,6 +112,7 @@ pub struct ServerKey<'a> {
 
 /// An AES-128-CFB8 key and IV for one direction. `Debug` does not print the bytes.
 #[derive(Clone, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct StreamKey {
     /// The AES-128 key.
     pub key: [u8; 16],

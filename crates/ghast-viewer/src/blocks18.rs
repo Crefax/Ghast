@@ -26,6 +26,7 @@ pub const WOODS: [&str; 6] = ["oak", "spruce", "birch", "jungle", "acacia", "dar
 
 /// How one metadata variant gets its models.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Rule {
     /// One model replaces the whole block: the entry `"v=<n>,normal"`.
     Model(String),
@@ -35,6 +36,7 @@ pub enum Rule {
 
 /// A model rename.
 #[derive(Debug, Clone)]
+#[non_exhaustive]
 pub enum Rename {
     /// Unchanged.
     Same,

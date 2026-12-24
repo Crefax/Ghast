@@ -65,6 +65,7 @@ pub(crate) enum ShapeKind {
 /// same type left behind (for example the crosshair ray trace); collision itself never recomputes
 /// them. See `oracle/README.md`, "History-dependent shapes".
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub enum HistoryShapes {
     /// The shape the block's own update computes from its state and neighbours (anvil by facing,
     /// chest by double-chest connection). This is what Grim models and what a real client has had

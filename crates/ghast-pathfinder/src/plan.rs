@@ -458,6 +458,7 @@ impl Place {
 
 /// One step of a path: the feet block to reach and how.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Step {
     /// Feet block.
     pub pos: [i32; 3],
@@ -474,6 +475,19 @@ pub struct Step {
 }
 
 impl Step {
+    /// A step that digs and places nothing (set [`Step::dig`] and [`Step::place`] after).
+    #[must_use]
+    pub fn new(pos: [i32; 3], feet_y: f64, kind: MoveKind, node: NodeKind) -> Self {
+        Step {
+            pos,
+            feet_y,
+            kind,
+            node,
+            dig: Vec::new(),
+            place: None,
+        }
+    }
+
     /// Centre of the step at feet height.
     #[must_use]
     pub fn target(&self) -> [f64; 3] {
@@ -487,6 +501,7 @@ impl Step {
 
 /// A planned path.
 #[derive(Clone, Debug, PartialEq)]
+#[non_exhaustive]
 pub struct Path {
     /// `steps[0]` is the start; the last step reaches the goal (or the best node found).
     pub steps: Vec<Step>,
@@ -503,6 +518,21 @@ pub struct Path {
     pub expanded: usize,
     /// The version the path was planned for.
     pub version: Version,
+}
+
+impl Path {
+    /// A complete path made by hand (cost 0, nothing expanded); `steps[0]` is the start. The
+    /// planner's rules are not checked.
+    #[must_use]
+    pub fn new(version: Version, steps: Vec<Step>) -> Self {
+        Path {
+            steps,
+            cost: 0.0,
+            partial: false,
+            expanded: 0,
+            version,
+        }
+    }
 }
 
 /// Why planning failed.

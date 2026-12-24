@@ -47,6 +47,7 @@ pub enum EntityClass {
 /// `damage` is the 1.8 damage/metadata value (always 0 in 1.13+, where damage lives in NBT).
 /// `nbt` is a private copy of the raw NBT bytes (never a view into a packet buffer).
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[non_exhaustive]
 pub struct Item {
     /// Item id.
     pub id: i32,
@@ -56,6 +57,19 @@ pub struct Item {
     pub damage: i16,
     /// Raw NBT (`None` = no tag).
     pub nbt: Option<Bytes>,
+}
+
+impl Item {
+    /// A stack (`damage` is 0 where the version has none, `nbt` `None` for no tag).
+    #[must_use]
+    pub fn new(id: i32, count: i8, damage: i16, nbt: Option<Bytes>) -> Self {
+        Item {
+            id,
+            count,
+            damage,
+            nbt,
+        }
+    }
 }
 
 /// An active status effect as the server reported it.

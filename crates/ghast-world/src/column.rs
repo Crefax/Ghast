@@ -586,8 +586,8 @@ pub(crate) struct Near<'w> {
     /// The lower chunk position of the four.
     cx0: i32,
     cz0: i32,
-    /// `None` = not looked up yet, `Some(None)` = not loaded.
-    columns: [Cell<Option<Option<&'w Column>>>; 4],
+    /// `None` = not looked up yet or not loaded.
+    columns: [Cell<Option<&'w Column>>; 4],
 }
 
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
@@ -602,41 +602,51 @@ impl<'w> Near<'w> {
         }
     }
 
+    /// The column when it is one of the four and was looked up before.
     #[inline(always)]
-    pub(crate) fn column(&self, cx: i32, cz: i32) -> Option<&'w Column> {
+    pub(crate) fn seen(&self, cx: i32, cz: i32) -> Option<&'w Column> {
         let (dx, dz) = (
             cx.wrapping_sub(self.cx0) as u32,
             cz.wrapping_sub(self.cz0) as u32,
         );
-        if dx < 2
-            && dz < 2
-            && let Some(c) = self.columns[(dz * 2 + dx) as usize].get()
-        {
-            return c;
+        if dx < 2 && dz < 2 {
+            self.columns[(dz * 2 + dx) as usize].get()
+        } else {
+            None
         }
-        self.look_up(cx, cz)
+    }
+
+    /// Any column of the map.
+    #[inline(always)]
+    pub(crate) fn column(&self, cx: i32, cz: i32) -> Option<&'w Column> {
+        match self.seen(cx, cz) {
+            Some(c) => Some(c),
+            None => self.look_up(cx, cz),
+        }
     }
 
     #[cold]
     #[inline(never)]
-    fn look_up(&self, cx: i32, cz: i32) -> Option<&'w Column> {
+    pub(crate) fn look_up(&self, cx: i32, cz: i32) -> Option<&'w Column> {
         let c = self.map.get(cx, cz);
         let (dx, dz) = (
             cx.wrapping_sub(self.cx0) as u32,
             cz.wrapping_sub(self.cz0) as u32,
         );
         if dx < 2 && dz < 2 {
-            self.columns[(dz * 2 + dx) as usize].set(Some(c));
+            self.columns[(dz * 2 + dx) as usize].set(c);
         }
         c
     }
 }
 
 /// `View` of a version's `World` and `World::view`. `$read` is the version's block read in a
-/// loaded column, `$unloaded` what the physics reads in a column that is not loaded.
+/// loaded column, `$unloaded` what the physics reads in a column that is not loaded. `$inline` is
+/// the physics read's: inlined where a tick reads the world often (1.12.2, 1.16.5), a call on
+/// 1.8.9, whose tick reads few blocks in many places.
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 macro_rules! near_view {
-    (read: $read:path, unloaded: $unloaded:expr) => {
+    (read: $read:path, unloaded: $unloaded:expr, #[$inline:meta]) => {
         /// A [`World`] seen from one block, for many reads in a small box around it (the
         /// physics): reads up to 8 blocks away need no hashing, others read the world. See
         /// [`World::view`].
@@ -687,12 +697,29 @@ macro_rules! near_view {
         }
 
         #[cfg(feature = "physics")]
+        impl View<'_> {
+            /// `block` in a column that was not read before: the last thing `block` does, so its
+            /// usual path keeps nothing across a call.
+            #[cold]
+            #[inline(never)]
+            fn first_block(&self, x: i32, y: i32, z: i32) -> BlockState {
+                match self.near.look_up(x >> 4, z >> 4) {
+                    Some(c) => $read(c, x, y, z),
+                    None => $unloaded,
+                }
+            }
+        }
+
+        #[cfg(feature = "physics")]
         impl ghast_physics::BlockView for View<'_> {
             type State = BlockState;
 
-            #[inline(always)]
+            #[$inline]
             fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
-                self.block_state(x, y, z).unwrap_or($unloaded)
+                match self.near.seen(x >> 4, z >> 4) {
+                    Some(c) => $read(c, x, y, z),
+                    None => self.first_block(x, y, z),
+                }
             }
 
             #[inline]

@@ -355,6 +355,7 @@ impl ViewerConfig {
 /// When the viewer has ghast track entities (`Interests::ENTITIES`, `PLAYER_LIST`,
 /// `PLAYER_SKINS`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
 pub enum EntityTracking {
     /// For the whole session: a page opened later shows every entity at once.
     #[default]
@@ -380,6 +381,7 @@ pub fn world_config() -> ghast_world::WorldConfig {
 
 /// Viewer state.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[non_exhaustive]
 pub struct ViewerStatus {
     pub running: bool,
     pub port: Option<u16>,

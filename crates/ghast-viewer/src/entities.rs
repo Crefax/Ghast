@@ -62,6 +62,7 @@ const MINECARTS: [&str; 7] = [
 
 /// A 1.8 object's name and size.
 #[derive(Debug, Clone, PartialEq)]
+#[non_exhaustive]
 pub struct ObjectInfo {
     pub name: String,
     pub width: f32,

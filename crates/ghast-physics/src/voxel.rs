@@ -13,6 +13,7 @@ pub const EPSILON: f64 = 1.0e-7;
 
 /// Cell boundaries along one axis.
 #[derive(Clone, Copy, Debug, PartialEq)]
+#[non_exhaustive]
 pub enum Points<'a> {
     /// `n` equal cells: boundary `i` is `i / n`.
     Fractional(u32),
