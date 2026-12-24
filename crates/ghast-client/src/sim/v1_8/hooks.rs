@@ -883,7 +883,9 @@ impl Sim for Sim18 {
             } else if !self.boats.is_empty() {
                 self.step_beside_boats(&input);
             } else {
-                ghast_physics::v1_8::tick(&mut self.player, &input, &self.world, &mut self.packets);
+                let at = self.player.pos;
+                let view = self.world.view(at[0].floor() as i32, at[2].floor() as i32);
+                ghast_physics::v1_8::tick(&mut self.player, &input, &view, &mut self.packets);
             }
         } else {
             self.step_pistons(&input);

@@ -177,7 +177,8 @@ fn block_changes_match_model() {
                 .iter()
                 .filter(|&&v| v != 0)
                 .count();
-            assert_eq!(col.section(j).map_or(0, |s| usize::from(s.non_air())), n);
+            assert_eq!(usize::from(col.non_air(j)), n);
+            assert_eq!(col.section(j).is_some(), n != 0);
         }
     }
 }

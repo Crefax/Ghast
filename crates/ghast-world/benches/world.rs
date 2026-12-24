@@ -8,7 +8,8 @@ use std::hint::black_box;
 
 #[path = "../tests/common/mod.rs"]
 mod common;
-use common::{LegacySection, Palette16, Rng, encode_1_8, encode_section_1_16};
+use common::{LegacySection, Palette16, Rng, encode_1_8, encode_section_1_16, put_varint};
+use ghast_world::packed::pack_spanning;
 
 /// Synthetic overworld terrain as `[y][z][x]` raw ids of a few roles, for both versions.
 #[derive(Clone, Copy)]
@@ -94,12 +95,17 @@ fn id_1_16(r: Role) -> u16 {
     b.default_state().id()
 }
 
-fn chunk_1_8(t: &[Role]) -> (u16, Vec<u8>) {
+fn raw_1_8(t: &[Role]) -> Vec<u16> {
+    t.iter().map(|&r| id_1_8(r)).collect()
+}
+
+fn raw_1_16(t: &[Role]) -> Vec<u16> {
+    t.iter().map(|&r| id_1_16(r)).collect()
+}
+
+fn chunk_1_8(ids: &[u16]) -> (u16, Vec<u8>) {
     let secs: [Option<LegacySection>; 16] = std::array::from_fn(|j| {
-        let blocks: Vec<u16> = t[j * 4096..(j + 1) * 4096]
-            .iter()
-            .map(|&r| id_1_8(r))
-            .collect();
+        let blocks = ids[j * 4096..(j + 1) * 4096].to_vec();
         blocks.iter().any(|&b| b != 0).then(|| LegacySection {
             blocks,
             block_light: vec![0; 2048],
@@ -109,14 +115,45 @@ fn chunk_1_8(t: &[Role]) -> (u16, Vec<u8>) {
     encode_1_8(&secs, true, Some(&[1; 256]))
 }
 
-fn chunk_1_16(t: &[Role]) -> (i32, Vec<u8>) {
+/// A 1.12.2 column (values may span two longs) from the 65536 raw states of `ids`.
+fn chunk_1_12(ids: &[u16]) -> (i32, Vec<u8>) {
+    let mut data = Vec::new();
+    let mut mask = 0;
+    for (j, ids) in ids.chunks_exact(4096).enumerate() {
+        if ids.iter().all(|&b| b == 0) {
+            continue;
+        }
+        mask |= 1 << j;
+        let mut palette = ids.to_vec();
+        palette.sort_unstable();
+        palette.dedup();
+        let bits = (usize::BITS - (palette.len() - 1).leading_zeros()).max(4);
+        data.push(bits as u8);
+        put_varint(&mut data, palette.len() as i32);
+        for &s in &palette {
+            put_varint(&mut data, i32::from(s));
+        }
+        let idx: Vec<u32> = ids
+            .iter()
+            .map(|s| palette.binary_search(s).unwrap() as u32)
+            .collect();
+        let words = pack_spanning(bits, &idx);
+        put_varint(&mut data, words.len() as i32);
+        for w in words {
+            data.extend_from_slice(&w.to_be_bytes());
+        }
+        data.extend_from_slice(&[0; 2048]);
+        data.extend_from_slice(&[0xFF; 2048]);
+    }
+    data.extend_from_slice(&[1; 256]);
+    (mask, data)
+}
+
+fn chunk_1_16(ids: &[u16]) -> (i32, Vec<u8>) {
     let mut data = Vec::new();
     let mut mask = 0;
     for j in 0..16 {
-        let ids: Vec<u16> = t[j * 4096..(j + 1) * 4096]
-            .iter()
-            .map(|&r| id_1_16(r))
-            .collect();
+        let ids: Vec<u16> = ids[j * 4096..(j + 1) * 4096].to_vec();
         if ids.iter().all(|&b| b == 0) {
             continue;
         }
@@ -133,8 +170,8 @@ fn chunk_1_16(t: &[Role]) -> (i32, Vec<u8>) {
 fn benches(c: &mut Criterion) {
     let mut rng = Rng(0x5EED);
     let t = terrain(&mut rng);
-    let (m8, d8) = chunk_1_8(&t);
-    let (m16, d16) = chunk_1_16(&t);
+    let (m8, d8) = chunk_1_8(&raw_1_8(&t));
+    let (m16, d16) = chunk_1_16(&raw_1_16(&t));
 
     // A full 16-section 1.8 column (worst case: every section present, varied).
     let full8: Vec<Role> = (0..65536)
@@ -145,8 +182,17 @@ fn benches(c: &mut Criterion) {
             _ => Role::Stone,
         })
         .collect();
-    let (fm8, fd8) = chunk_1_8(&full8);
-    let (fm16, fd16) = chunk_1_16(&full8);
+    let (fm8, fd8) = chunk_1_8(&raw_1_8(&full8));
+    let (fm16, fd16) = chunk_1_16(&raw_1_16(&full8));
+
+    let (m12, d12) = chunk_1_12(&raw_1_8(&t));
+    let (fm12, fd12) = chunk_1_12(&raw_1_8(&full8));
+    // 16 sections of 24 states each: above the 16 states of a 4-bit palette.
+    let mixed: Vec<u16> = (0..65536).map(|_| 1 + rng.below(24) as u16).collect();
+    let mixed8: Vec<u16> = mixed.iter().map(|s| s << 4).collect();
+    let (xm8, xd8) = chunk_1_8(&mixed8);
+    let (xm12, xd12) = chunk_1_12(&mixed8);
+    let (xm16, xd16) = chunk_1_16(&mixed);
 
     // Memory per loaded column (21 x 21 view, the default view distance 10).
     {
@@ -161,10 +207,10 @@ fn benches(c: &mut Criterion) {
         for cx in -10..=10 {
             for cz in -10..=10 {
                 let t = terrain(&mut rng);
-                let (m, d) = chunk_1_8(&t);
+                let (m, d) = chunk_1_8(&raw_1_8(&t));
                 w.apply_chunk_data(cx, cz, true, m, &d).unwrap();
                 wl.apply_chunk_data(cx, cz, true, m, &d).unwrap();
-                let (m, d) = chunk_1_16(&t);
+                let (m, d) = chunk_1_16(&raw_1_16(&t));
                 w16.apply_chunk_data(cx, cz, true, m, Some(&[1; 1024]), &d)
                     .unwrap();
             }
@@ -197,6 +243,25 @@ fn benches(c: &mut Criterion) {
                 .unwrap()
         })
     });
+    g.bench_function("1.8 full column, 24 states per section", |b| {
+        b.iter(|| {
+            w8.apply_chunk_data(0, 0, true, xm8, black_box(&xd8))
+                .unwrap()
+        })
+    });
+    let mut w12 = ghast_world::v1_12::World::new(WorldConfig::default());
+    for (name, mask, data) in [
+        ("1.12.2 terrain column", m12, &d12),
+        ("1.12.2 full 16-section column", fm12, &fd12),
+        ("1.12.2 full column, 24 states per section", xm12, &xd12),
+    ] {
+        g.bench_function(name, |b| {
+            b.iter(|| {
+                w12.apply_chunk_data(0, 0, true, mask, black_box(data))
+                    .unwrap()
+            })
+        });
+    }
     let mut w16 = ghast_world::v1_16_5::World::new(WorldConfig::default());
     let biomes = vec![1i32; 1024];
     g.bench_function("1.16.5 terrain column", |b| {
@@ -208,6 +273,12 @@ fn benches(c: &mut Criterion) {
     g.bench_function("1.16.5 full 16-section column", |b| {
         b.iter(|| {
             w16.apply_chunk_data(0, 0, true, fm16, Some(&biomes), black_box(&fd16))
+                .unwrap()
+        })
+    });
+    g.bench_function("1.16.5 full column, 24 states per section", |b| {
+        b.iter(|| {
+            w16.apply_chunk_data(0, 0, true, xm16, Some(&biomes), black_box(&xd16))
                 .unwrap()
         })
     });

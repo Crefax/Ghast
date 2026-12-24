@@ -1042,7 +1042,9 @@ impl Sim for Sim12 {
                 pitch: pose.pitch,
                 using_item,
             };
-            ghast_physics::v1_12::tick(&mut self.player, &input, &self.world, &mut self.packets);
+            let at = self.player.pos;
+            let view = self.world.view(at[0].floor() as i32, at[2].floor() as i32);
+            ghast_physics::v1_12::tick(&mut self.player, &input, &view, &mut self.packets);
         }
         if self.force_step_position != ForceStepPosition::Off && !riding {
             let p = &mut self.player;

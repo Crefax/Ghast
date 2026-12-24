@@ -90,9 +90,9 @@ impl Behavior for Observer {
     }
 }
 
-/// The world types are nameable too (opaque section storage).
+/// The world types are nameable too.
 #[allow(dead_code)]
-fn world_types_are_nameable(_: Option<&ghast::world::Indexed>, _: Option<&ghast::world::Direct>) {}
+fn world_types_are_nameable(_: Option<&ghast::world::Section>) {}
 
 // ---- a minimal 1.8 server ---------------------------------------------------------------
 

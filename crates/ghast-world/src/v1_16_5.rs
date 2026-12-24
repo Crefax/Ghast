@@ -28,10 +28,10 @@ use ghast_protocol::v1_16_5::play::clientbound::{
 };
 
 use crate::border::{Border, LerpMath, border_packet};
-use crate::column::{Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS};
+use crate::column::{Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, Sections};
 use crate::helpers::{changed, raw_state_or_air};
 use crate::packed::{unpack_be, words_needed};
-use crate::section::{SECTION_VOLUME, SectionBuilder};
+use crate::section::{Counted, SECTION_VOLUME, SectionBuilder};
 use crate::{Applied, ChunkPos, WorldConfig, WorldError};
 
 /// Bits per block of the global palette: `ceil(log2(STATE_COUNT))` (15 for 1.16.5).
@@ -136,12 +136,7 @@ impl World {
     #[inline]
     #[must_use]
     pub fn block_state(&self, x: i32, y: i32, z: i32) -> Option<BlockState> {
-        let c = self.columns.get(x >> 4, z >> 4)?;
-        Some(if (0..MAX_Y).contains(&y) {
-            state(c.raw(x, y, z))
-        } else {
-            void_air()
-        })
+        Some(read(self.columns.get(x >> 4, z >> 4)?, x, y, z))
     }
 
     /// `true` when the column `(chunk_x, chunk_z)` is loaded.
@@ -403,7 +398,7 @@ impl World {
         // A ground-up chunk without any section data is an empty column whatever its mask says
         // (no section is 0 bytes long), as on 1.8 and 1.12.
         let mask = if full && data.is_empty() { 0 } else { mask };
-        let mut sections: [Option<crate::Section>; SECTIONS] = Default::default();
+        let mut sections = Sections::default();
         if let Err(e) =
             BUILDER.with_borrow_mut(|b| decode_sections(b, x, z, mask, data, &mut sections))
         {
@@ -434,9 +429,9 @@ impl World {
         } else if let Some(col) = self.columns.get_mut(x, z) {
             // Vanilla drops the block entities of the replaced sections.
             col.remove_block_entities_in(mask as u32 & 0xFFFF);
-            for (j, s) in sections.iter_mut().enumerate() {
+            for j in 0..SECTIONS {
                 if mask & (1 << j) != 0 {
-                    col.sections[j] = s.take();
+                    col.sections.take_from(&mut sections, j);
                 }
             }
         }
@@ -510,6 +505,18 @@ fn state(raw: u16) -> BlockState {
     BlockState::from_id(raw).unwrap_or(BlockState::AIR)
 }
 
+/// A block of a loaded column (`void_air` outside the build height).
+#[inline(always)]
+fn read(c: &Column, x: i32, y: i32, z: i32) -> BlockState {
+    if (0..MAX_Y).contains(&y) {
+        state(c.raw(x, y, z))
+    } else {
+        void_air()
+    }
+}
+
+crate::column::near_view!(read: read, unloaded: void_air());
+
 /// `Block.STATE_IDS.get` with null as air.
 #[inline]
 fn raw_from_wire(v: i64) -> u16 {
@@ -571,10 +578,10 @@ fn decode_sections(
     z: i32,
     mask: i32,
     data: &[u8],
-    out: &mut [Option<crate::Section>; SECTIONS],
+    out: &mut Sections,
 ) -> Result<(), WorldError> {
     let mut c = Cursor { buf: data };
-    for (j, slot) in out.iter_mut().enumerate() {
+    for j in 0..SECTIONS {
         if mask & (1 << j) == 0 {
             continue;
         }
@@ -583,7 +590,7 @@ fn decode_sections(
             section: j as u8,
             reason,
         };
-        *slot = decode_section(builder, &mut c).map_err(err)?;
+        out.put(j, decode_section(builder, &mut c).map_err(err)?);
     }
     Ok(())
 }
@@ -591,7 +598,7 @@ fn decode_sections(
 fn decode_section(
     builder: &mut SectionBuilder,
     c: &mut Cursor<'_>,
-) -> Result<Option<crate::Section>, &'static str> {
+) -> Result<Option<Counted>, &'static str> {
     const EOF: &str = "truncated";
     c.take(2).ok_or(EOF)?; // non-air count, recomputed
     let sent = c.u8().ok_or(EOF)? as i8;

@@ -1,6 +1,6 @@
 //! [`SharedChunks`]: one copy of identical chunk sections for many worlds in one process.
 
-use std::sync::Arc;
+use std::sync::{Arc, Weak};
 
 #[cfg(any(
     feature = "v26_1",
@@ -29,7 +29,7 @@ use std::hash::{BuildHasher, BuildHasherDefault, Hasher, RandomState};
     feature = "v26_3",
     feature = "v26_4"
 ))]
-use std::sync::{Mutex, MutexGuard, PoisonError, Weak};
+use std::sync::{Mutex, MutexGuard, PoisonError};
 
 /// A process-wide store that lets the worlds of many bots hold **one** copy of each identical
 /// chunk section (16×16×16 blocks) instead of one copy per bot.
@@ -910,6 +910,15 @@ pub(crate) fn forget(cache: &Weak<Inner>, key: u128) {
     drop(t);
     drop(inner);
 }
+
+/// Without a modern world nothing is ever shared.
+#[cfg(not(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+)))]
+pub(crate) fn forget(_: &Weak<Inner>, _: u128) {}
 
 #[cfg(all(
     test,

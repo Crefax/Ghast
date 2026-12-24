@@ -27,10 +27,12 @@ use ghast_protocol::v1_12_2::play::clientbound::{
 };
 
 use crate::border::{Border, LerpMath, border_packet};
-use crate::column::{Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, SectionLight};
+use crate::column::{
+    Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, SectionLight, Sections,
+};
 use crate::helpers::{LIGHT_BYTES, changed, nibbles, same_block_id as same_block};
 use crate::packed::{unpack_spanning_be, words_needed_spanning};
-use crate::section::{SECTION_VOLUME, SectionBuilder};
+use crate::section::{Counted, SECTION_VOLUME, SectionBuilder};
 use crate::{Applied, ChunkPos, WorldConfig, WorldError};
 
 /// Bits per block of the 1.12.2 global palette (`log2DeBruijn` of the 5365 registered states).
@@ -343,7 +345,7 @@ impl World {
             let mut col_light = col_light;
             for j in 0..SECTIONS {
                 if mask & (1 << j) != 0 {
-                    col.sections[j] = sections[j].take();
+                    col.sections.take_from(&mut sections, j);
                     if let Some(l) = col_light.as_deref_mut() {
                         l[j] = light[j].take();
                     }
@@ -428,9 +430,17 @@ fn set_block(columns: &mut ColumnMap, x: i32, y: i32, z: i32, raw: u16) -> bool 
     }
 }
 
+/// A block of a loaded column.
+#[inline(always)]
+fn read(c: &Column, x: i32, y: i32, z: i32) -> BlockState {
+    state(c.raw(x, y, z))
+}
+
+crate::column::near_view!(read: read, unloaded: BlockState::AIR);
+
 /// A decoded chunk packet, ready to commit.
 struct Decoded {
-    sections: [Option<crate::Section>; SECTIONS],
+    sections: Sections,
     light: [Option<SectionLight>; SECTIONS],
     biomes: Biomes,
 }
@@ -481,7 +491,7 @@ fn decode(
     has_sky: bool,
 ) -> Result<Decoded, WorldError> {
     let mut out = Decoded {
-        sections: Default::default(),
+        sections: Sections::default(),
         light: Default::default(),
         biomes: Biomes::None,
     };
@@ -495,7 +505,8 @@ fn decode(
             section: j as u8,
             reason,
         };
-        out.sections[j] = decode_section(builder, &mut c).map_err(err)?;
+        out.sections
+            .put(j, decode_section(builder, &mut c).map_err(err)?);
         let block = c.take(LIGHT_BYTES).ok_or("truncated light").map_err(err)?;
         let sky = if has_sky {
             Some(
@@ -531,7 +542,7 @@ fn decode(
 fn decode_section(
     builder: &mut SectionBuilder,
     c: &mut Cursor<'_>,
-) -> Result<Option<crate::Section>, &'static str> {
+) -> Result<Option<Counted>, &'static str> {
     const EOF: &str = "truncated";
     let sent = c.u8().ok_or(EOF)? as i8;
     let bits: u32 = match sent {

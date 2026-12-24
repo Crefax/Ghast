@@ -1,9 +1,12 @@
 //! Chunk columns and the column map.
 
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+use std::cell::Cell;
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
-use crate::section::{Section, block_index};
+use crate::paletted::Section;
+use crate::section::{Counted, block_index};
 
 /// Number of sections in a column (both 1.8 and 1.16.5 have a fixed 0..256 build height).
 pub const SECTIONS: usize = 16;
@@ -69,10 +72,61 @@ impl SectionLight {
     }
 }
 
+/// The sections of a column with their non-air counts.
+#[derive(Clone, Debug, Default)]
+pub(crate) struct Sections {
+    /// `None` = all air.
+    slots: [Option<Section>; SECTIONS],
+    /// Blocks of each section that are not raw state 0 (0 exactly where the slot is `None`).
+    non_air: [u16; SECTIONS],
+}
+
+#[cfg_attr(
+    not(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5")),
+    allow(dead_code)
+)]
+impl Sections {
+    /// Stores a decoded section (`None` = all air).
+    pub(crate) fn put(&mut self, index: usize, section: Option<Counted>) {
+        let (section, non_air) = match section {
+            Some((s, n)) => (Some(s), n),
+            None => (None, 0),
+        };
+        self.slots[index] = section;
+        self.non_air[index] = non_air;
+    }
+
+    /// Moves section `index` of `from` here.
+    pub(crate) fn take_from(&mut self, from: &mut Sections, index: usize) {
+        self.slots[index] = from.slots[index].take();
+        self.non_air[index] = std::mem::take(&mut from.non_air[index]);
+    }
+
+    /// The section at `index` (`None` = all air).
+    pub(crate) fn get(&self, index: usize) -> Option<&Section> {
+        self.slots.get(index)?.as_ref()
+    }
+
+    /// Sets block `i` of section `index`; a section whose last block became air is dropped.
+    fn set(&mut self, index: usize, i: usize, state: u16) {
+        let slot = &mut self.slots[index];
+        let old = match slot {
+            Some(s) => s.set(i, state),
+            None if state == 0 => return,
+            None => slot.insert(Section::Uniform(0)).set(i, state),
+        };
+        let n = &mut self.non_air[index];
+        *n = *n + u16::from(state != 0) - u16::from(old != 0);
+        if *n == 0 {
+            *slot = None;
+        }
+    }
+}
+
 /// A loaded chunk column: 16 sections (`None` = all air), biomes and optional light.
 #[derive(Clone, Debug, Default)]
 pub struct Column {
-    pub(crate) sections: [Option<Section>; SECTIONS],
+    pub(crate) sections: Sections,
     pub(crate) biomes: Biomes,
     pub(crate) light: Option<Box<[Option<SectionLight>; SECTIONS]>>,
     /// Block entities by [`be_key`] (only with [`crate::WorldConfig::block_entities`]).
@@ -150,8 +204,8 @@ impl Column {
         if !(MIN_Y..MAX_Y).contains(&y) {
             return 0;
         }
-        match &self.sections[(y >> 4) as usize & (SECTIONS - 1)] {
-            Some(s) => s.get(block_index(x, y, z)),
+        match &self.sections.slots[(y >> 4) as usize & (SECTIONS - 1)] {
+            Some(s) => s.get_legacy(x, y, z),
             None => 0,
         }
     }
@@ -161,16 +215,8 @@ impl Column {
         if !(MIN_Y..MAX_Y).contains(&y) {
             return;
         }
-        let slot = &mut self.sections[(y >> 4) as usize & (SECTIONS - 1)];
-        let i = block_index(x, y, z);
-        match slot {
-            Some(s) => {
-                if !s.set(i, state) {
-                    *slot = None;
-                }
-            }
-            None => *slot = Section::single(i, state),
-        }
+        let index = (y >> 4) as usize & (SECTIONS - 1);
+        self.sections.set(index, block_index(x, y, z), state);
     }
 
     /// Block entities as `([x, y, z] column-local, data)`, in arrival order. Empty unless
@@ -254,7 +300,14 @@ impl Column {
     /// The section at index `0..16` (`y >> 4`); `None` when it is all air.
     #[must_use]
     pub fn section(&self, index: usize) -> Option<&Section> {
-        self.sections.get(index)?.as_ref()
+        self.sections.get(index)
+    }
+
+    /// Number of blocks in the section at index `0..16` (`y >> 4`) that are not raw state 0;
+    /// 0 when it is all air.
+    #[must_use]
+    pub fn non_air(&self, index: usize) -> u16 {
+        self.sections.non_air.get(index).copied().unwrap_or(0)
     }
 
     /// Biomes as received.
@@ -291,7 +344,7 @@ impl Column {
     /// Number of non-empty sections.
     #[must_use]
     pub fn section_count(&self) -> usize {
-        self.sections.iter().filter(|s| s.is_some()).count()
+        self.sections.slots.iter().filter(|s| s.is_some()).count()
     }
 
     /// Heap bytes owned by this column (sections, biomes, light), excluding the map entry.
@@ -299,6 +352,7 @@ impl Column {
     pub fn heap_bytes(&self) -> usize {
         let sections: usize = self
             .sections
+            .slots
             .iter()
             .flatten()
             .map(Section::heap_bytes)
@@ -522,6 +576,138 @@ impl ColumnMap<Column> {
         self.table_bytes() + self.map.values().map(Column::heap_bytes).sum::<usize>()
     }
 }
+
+/// The four columns around a block (it is at least 8 blocks from their outer edge), each looked
+/// up at its first read: further reads near the block need no hashing. What the version worlds'
+/// `View`s are made of.
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+pub(crate) struct Near<'w> {
+    map: &'w ColumnMap,
+    /// The lower chunk position of the four.
+    cx0: i32,
+    cz0: i32,
+    /// `None` = not looked up yet, `Some(None)` = not loaded.
+    columns: [Cell<Option<Option<&'w Column>>>; 4],
+}
+
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+impl<'w> Near<'w> {
+    #[inline]
+    pub(crate) fn new(map: &'w ColumnMap, x: i32, z: i32) -> Self {
+        Near {
+            map,
+            cx0: x.wrapping_sub(8) >> 4,
+            cz0: z.wrapping_sub(8) >> 4,
+            columns: [const { Cell::new(None) }; 4],
+        }
+    }
+
+    #[inline(always)]
+    pub(crate) fn column(&self, cx: i32, cz: i32) -> Option<&'w Column> {
+        let (dx, dz) = (
+            cx.wrapping_sub(self.cx0) as u32,
+            cz.wrapping_sub(self.cz0) as u32,
+        );
+        if dx < 2
+            && dz < 2
+            && let Some(c) = self.columns[(dz * 2 + dx) as usize].get()
+        {
+            return c;
+        }
+        self.look_up(cx, cz)
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn look_up(&self, cx: i32, cz: i32) -> Option<&'w Column> {
+        let c = self.map.get(cx, cz);
+        let (dx, dz) = (
+            cx.wrapping_sub(self.cx0) as u32,
+            cz.wrapping_sub(self.cz0) as u32,
+        );
+        if dx < 2 && dz < 2 {
+            self.columns[(dz * 2 + dx) as usize].set(Some(c));
+        }
+        c
+    }
+}
+
+/// `View` of a version's `World` and `World::view`. `$read` is the version's block read in a
+/// loaded column, `$unloaded` what the physics reads in a column that is not loaded.
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+macro_rules! near_view {
+    (read: $read:path, unloaded: $unloaded:expr) => {
+        /// A [`World`] seen from one block, for many reads in a small box around it (the
+        /// physics): reads up to 8 blocks away need no hashing, others read the world. See
+        /// [`World::view`].
+        pub struct View<'w> {
+            world: &'w World,
+            near: crate::column::Near<'w>,
+        }
+
+        impl std::fmt::Debug for View<'_> {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.debug_struct("View").finish_non_exhaustive()
+            }
+        }
+
+        impl World {
+            /// A view around block `(x, z)` for many reads in a small box (the physics): reads
+            /// inside it need no hashing. Valid until the world changes.
+            #[inline]
+            #[must_use]
+            pub fn view(&self, x: i32, z: i32) -> View<'_> {
+                View {
+                    world: self,
+                    near: crate::column::Near::new(&self.columns, x, z),
+                }
+            }
+        }
+
+        impl<'w> View<'w> {
+            /// Like [`World::block_state`].
+            #[inline(always)]
+            #[must_use]
+            pub fn block_state(&self, x: i32, y: i32, z: i32) -> Option<BlockState> {
+                Some($read(self.near.column(x >> 4, z >> 4)?, x, y, z))
+            }
+
+            /// Like [`World::is_column_loaded`].
+            #[inline]
+            #[must_use]
+            pub fn is_column_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
+                self.near.column(chunk_x, chunk_z).is_some()
+            }
+
+            /// The world the view was taken from.
+            #[must_use]
+            pub fn world(&self) -> &'w World {
+                self.world
+            }
+        }
+
+        #[cfg(feature = "physics")]
+        impl ghast_physics::BlockView for View<'_> {
+            type State = BlockState;
+
+            #[inline(always)]
+            fn block(&self, x: i32, y: i32, z: i32) -> BlockState {
+                self.block_state(x, y, z).unwrap_or($unloaded)
+            }
+
+            #[inline]
+            fn is_chunk_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
+                self.is_column_loaded(chunk_x, chunk_z)
+            }
+
+            fn world_border(&self) -> ghast_physics::WorldBorder {
+                crate::helpers::physics_border(&self.world.border)
+            }
+        }
+    };
+}
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+pub(crate) use near_view;
 
 #[cfg(test)]
 mod tests {

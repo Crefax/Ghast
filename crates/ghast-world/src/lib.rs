@@ -61,12 +61,16 @@ mod column;
 mod error;
 mod helpers;
 pub mod packed;
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
+// The parts for the wire containers and the shared storage are used by the modern worlds only.
+#[cfg_attr(
+    not(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    )),
+    allow(dead_code)
+)]
 pub mod paletted;
 mod section;
 mod shared;
@@ -174,7 +178,8 @@ pub use column::{
     Biomes, BlockEntity, ChunkPos, Column, ColumnMap, MAX_Y, MIN_Y, SECTIONS, SectionLight,
 };
 pub use error::WorldError;
-pub use section::{Direct, Indexed, SECTION_VOLUME, Section, block_index};
+pub use paletted::Section;
+pub use section::{SECTION_VOLUME, block_index};
 pub use shared::SharedChunks;
 
 /// What a world keeps besides block states.

@@ -18,7 +18,9 @@ use ghast_protocol::v1_8::play::clientbound::{
 };
 
 use crate::border::{Border, LerpMath, border_packet};
-use crate::column::{Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, SectionLight};
+use crate::column::{
+    Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, SectionLight, Sections,
+};
 use crate::helpers::{LIGHT_BYTES, changed, nibbles, same_block_id as same_block};
 use crate::section::{SECTION_VOLUME, SectionBuilder};
 use crate::{Applied, ChunkPos, WorldConfig, WorldError};
@@ -345,21 +347,21 @@ impl World {
         };
         let len = data.len();
         let mut k = 0usize;
-        for (j, section) in col.sections.iter_mut().enumerate() {
+        for j in 0..SECTIONS {
             if mask & (1 << j) == 0 {
                 continue;
             }
             let start = k * BLOCK_BYTES;
             let count = (len.saturating_sub(start) / 2).min(SECTION_VOLUME);
             let mut states = [0u16; SECTION_VOLUME];
-            if let Some(old) = section {
+            if let Some(old) = col.sections.get(j) {
                 old.for_each(|i, s| states[i] = s);
             }
             let bytes = &data[start.min(len)..];
             for (s, pair) in states[..count].iter_mut().zip(bytes.as_chunks::<2>().0) {
                 *s = BlockState::from_raw_vanilla(u16::from_le_bytes(*pair)).raw();
             }
-            *section = self.builder.build(&states);
+            col.sections.put(j, self.builder.build(&states));
             if count < SECTION_VOLUME {
                 return;
             }
@@ -512,7 +514,7 @@ impl World {
         let mut light = light;
         for j in 0..SECTIONS {
             if d.mask & (1 << j) != 0 {
-                col.sections[j] = sections[j].take();
+                col.sections.take_from(&mut sections, j);
                 if let Some(l) = light.as_deref_mut() {
                     l[j] = new_light[j].take();
                 }
@@ -548,10 +550,18 @@ fn set_block(columns: &mut ColumnMap, x: i32, y: i32, z: i32, raw: u16) -> bool 
     }
 }
 
+/// A block of a loaded column.
+#[inline(always)]
+fn read(c: &Column, x: i32, y: i32, z: i32) -> BlockState {
+    state(c.raw(x, y, z))
+}
+
+crate::column::near_view!(read: read, unloaded: BlockState::AIR);
+
 /// A decoded chunk packet, ready to commit.
 struct Decoded {
     mask: u16,
-    sections: [Option<crate::Section>; SECTIONS],
+    sections: Sections,
     light: [Option<SectionLight>; SECTIONS],
     biomes: Biomes,
 }
@@ -593,7 +603,7 @@ fn decode(
 
     let mut out = Decoded {
         mask,
-        sections: Default::default(),
+        sections: Sections::default(),
         light: Default::default(),
         biomes: Biomes::None,
     };
@@ -607,7 +617,7 @@ fn decode(
         for (s, pair) in states.iter_mut().zip(b.as_chunks::<2>().0) {
             *s = BlockState::from_raw_vanilla(u16::from_le_bytes(*pair)).raw();
         }
-        out.sections[j] = builder.build(&states);
+        out.sections.put(j, builder.build(&states));
         if config.light {
             let bl = blocks + k * LIGHT_BYTES;
             let block = nibbles(&data[bl..bl + LIGHT_BYTES]);

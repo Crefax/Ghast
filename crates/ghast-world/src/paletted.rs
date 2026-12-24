@@ -367,6 +367,23 @@ impl Section {
         }
     }
 
+    /// [`Section::get_at`] for the worlds without shared storage (1.8.9, 1.12.2, 1.16.5): the
+    /// 4-bit storage of almost every terrain section inline, the other widths one call away, so
+    /// the read stays small enough to be inlined where blocks are read.
+    #[inline(always)]
+    pub(crate) fn get_legacy(&self, x: i32, y: i32, z: i32) -> u16 {
+        match self {
+            Section::Bits4(p) => p.get(block_index(x, y, z)),
+            Section::Uniform(s) => *s,
+            _ => self.get_other(block_index(x, y, z)),
+        }
+    }
+
+    #[inline(never)]
+    fn get_other(&self, i: usize) -> u16 {
+        self.get(i)
+    }
+
     /// Bits per block in memory (0 for uniform, 16 for direct).
     #[must_use]
     pub fn bits(&self) -> u32 {
@@ -417,6 +434,26 @@ impl Section {
             Section::Bits8(_) => size_of::<Packed8>(),
             Section::Direct(_) => size_of::<[u16; VOLUME]>(),
         }
+    }
+
+    /// `true` when `f` holds for a raw state this section may hold: the uniform state, a
+    /// palette entry (an entry no block uses any more counts too) or a direct block. Cheap for
+    /// paletted sections (at most 256 entries).
+    pub fn any_state(&self, f: impl Fn(u16) -> bool) -> bool {
+        let states = match self {
+            Section::Uniform(s) => std::slice::from_ref(s),
+            Section::Bits1(p) => p.palette(),
+            Section::Bits2(p) => p.palette(),
+            Section::Bits4(p) => p.palette(),
+            Section::Bits8(p) => p.palette(),
+            Section::Direct(d) => &d[..],
+            Section::Shared1(p) => p.palette(),
+            Section::Shared2(p) => p.palette(),
+            Section::Shared4(p) => p.palette(),
+            Section::Shared8(p) => p.palette(),
+            Section::SharedDirect(d) => &d[..],
+        };
+        states.iter().any(|&s| f(s))
     }
 
     /// Calls `f(index, raw_state)` for every block, in index order.
@@ -677,7 +714,7 @@ fn repack<
 }
 
 /// Builds the smallest section for `palette` (at most 256 distinct states) from palette indices.
-fn build_from_buffer(palette: &[u16], idx: &[u8; VOLUME]) -> Section {
+pub(crate) fn build_from_buffer(palette: &[u16], idx: &[u8; VOLUME]) -> Section {
     fn mk<const B: u32, const W: usize, const P: usize>(
         palette: &[u16],
         idx: &[u8; VOLUME],

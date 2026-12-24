@@ -1175,7 +1175,9 @@ impl Sim for Sim16 {
         if self.slow || using_item || !self.pistons.is_empty() {
             self.slow_tick(&input, out);
         } else {
-            ghast_physics::v1_16_5::tick(&mut self.player, &input, &self.world, &mut self.packets);
+            let at = self.player.pos;
+            let view = self.world.view(at[0].floor() as i32, at[2].floor() as i32);
+            ghast_physics::v1_16_5::tick(&mut self.player, &input, &view, &mut self.packets);
         }
         // ClientWorld.checkEntityChunkPos after the player's tick.
         self.filed_pos = self.player.pos;

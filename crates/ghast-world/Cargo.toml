@@ -59,7 +59,7 @@ serde_json = { workspace = true }
 [[bench]]
 name = "world"
 harness = false
-required-features = ["v1_8", "v1_16_5"]
+required-features = ["v1_8", "v1_12", "v1_16_5"]
 
 [[bench]]
 name = "world_26_1"

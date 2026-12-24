@@ -110,8 +110,15 @@ fn run<S: Sim>(
     shared: Option<&ghast_world::SharedChunks>,
 ) -> u64 {
     let mut e = Engine::new(opts(version), sim);
+    // GHAST_BENCH_NATURAL=1 (1.8.9, 1.12.2, 1.16.5): the ground and the air above it are sections
+    // of 5 to 16 distinct states, as in generated terrain, instead of one stone layer in air
+    // (two states) with no section above it.
+    let natural = std::env::var_os("GHAST_BENCH_NATURAL").is_some();
     let load = |e: &mut Engine<S>, x: i32, z: i32| {
         let raw = match version {
+            GameVersion::V1_8_9 if natural => crate::sim::test_chunks::v1_8_natural(x, z),
+            GameVersion::V1_12_2 if natural => crate::sim::test_chunks::v1_12_2_natural(x, z),
+            GameVersion::V1_16_5 if natural => crate::sim::test_chunks::v1_16_5_natural(x, z),
             GameVersion::V1_8_9 => crate::sim::test_chunks::v1_8(x, z),
             GameVersion::V1_12_2 => crate::sim::test_chunks::v1_12_2(x, z),
             GameVersion::V26_1 => crate::sim::test_chunks::v26_1(x, z),
