@@ -19,6 +19,13 @@ pub use holder::{Holder, HolderSet};
 pub use lpvec3::LpVec3;
 pub use move_delta::{EntityMoveDelta, EntityMoveDelta778, MovePath, MoveStep};
 pub use position::{BlockPos, PositionLayout};
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+pub use predicate::{ComponentPredicate, ComponentPredicateKind};
 pub use uuid::Uuid;
 
 /// Converts a protocol angle byte (1/256 of a full turn) to degrees in `[-180, 180)`.

@@ -3602,7 +3602,7 @@ pub struct UpdateStructureBlock<const V: i32> {
     /// `integrity`
     pub integrity: f32,
     /// `seed`
-    pub seed: i32,
+    pub seed: i64,
     /// `flags`
     pub flags: crate::defs::p775::play::serverbound::UpdateStructureBlockFlags,
 }
@@ -3629,7 +3629,7 @@ impl<const V: i32> Decode for UpdateStructureBlock<V> {
             let v12 = r.read_varint()?;
             let v13 = r.read_string()?;
             let v14 = r.read_f32()?;
-            let v15 = r.read_varint()?;
+            let v15 = r.read_varlong()?;
             let v16 = crate::defs::p775::play::serverbound::UpdateStructureBlockFlags(r.read_u8()?);
             Self {
                 location: v1,
@@ -3674,7 +3674,7 @@ impl<const V: i32> Encode for UpdateStructureBlock<V> {
         w.put_varint((*self).rotation);
         w.put_string(&(*self).metadata)?;
         w.put_f32((*self).integrity);
-        w.put_varint((*self).seed);
+        w.put_varlong((*self).seed);
         w.put_u8((*self).flags.0);
         Ok(())
     }
@@ -3703,7 +3703,7 @@ impl<const V: i32> Generate for UpdateStructureBlock<V> {
             let v12 = (g.int_in(-2147483648, 2147483647, &[]) as i32);
             let v13 = g.string();
             let v14 = g.f32();
-            let v15 = (g.int_in(-2147483648, 2147483647, &[]) as i32);
+            let v15 = g.varlong();
             let v16 = crate::defs::p775::play::serverbound::UpdateStructureBlockFlags(g.int_in(
                 0,
                 255,

@@ -548,13 +548,7 @@ impl<const V: i32> Generate for AcknowledgePlayerDigging<V> {
     }
 }
 
-#[cfg(any(
-    feature = "v1_16_5",
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
+#[cfg(feature = "v1_16_5")]
 /// `block_break_animation` (clientbound play).
 #[derive(Debug, Clone, PartialEq)]
 pub struct BlockBreakAnimation<const V: i32> {
@@ -565,13 +559,7 @@ pub struct BlockBreakAnimation<const V: i32> {
     /// `destroyStage`
     pub destroy_stage: i8,
 }
-#[cfg(any(
-    feature = "v1_16_5",
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
+#[cfg(feature = "v1_16_5")]
 impl<const V: i32> Decode for BlockBreakAnimation<V> {
     fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
         Ok({
@@ -586,13 +574,7 @@ impl<const V: i32> Decode for BlockBreakAnimation<V> {
         })
     }
 }
-#[cfg(any(
-    feature = "v1_16_5",
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
+#[cfg(feature = "v1_16_5")]
 impl<const V: i32> Encode for BlockBreakAnimation<V> {
     fn encode(&self, w: &mut BytesMut) -> EncodeResult {
         w.put_varint((*self).entity_id);
@@ -601,13 +583,7 @@ impl<const V: i32> Encode for BlockBreakAnimation<V> {
         Ok(())
     }
 }
-#[cfg(any(
-    feature = "v1_16_5",
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
+#[cfg(feature = "v1_16_5")]
 #[cfg(feature = "testgen")]
 impl<const V: i32> Generate for BlockBreakAnimation<V> {
     fn generate(g: &mut Gen) -> Self {

@@ -166,6 +166,16 @@ impl AnonNbt {
     /// The single TAG_End byte.
     pub const END: AnonNbt = AnonNbt(Bytes::from_static(&[0]));
 
+    /// A compound without entries.
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
+    pub(crate) const EMPTY_COMPOUND: AnonNbt =
+        AnonNbt(Bytes::from_static(&[tag::COMPOUND, tag::END]));
+
     /// The raw bytes, exactly as they appear on the wire.
     #[inline]
     pub fn as_bytes(&self) -> &Bytes {

@@ -342,7 +342,7 @@ fn written_book_filtered_page_has_a_presence_bool() {
 }
 
 /// `DataComponentPredicate`: each partial matcher is a bool (predicate type or component type),
-/// the id and the predicate as NBT. Only the ids are kept, a component type as `-1 - id`.
+/// the id and the predicate as NBT, which is kept and written back.
 #[cfg(all(
     feature = "v26_1",
     feature = "v26_2",
@@ -351,32 +351,49 @@ fn written_book_filtered_page_has_a_presence_bool() {
 ))]
 #[test]
 fn partial_component_matchers_carry_a_kind_and_nbt() {
-    use ghast_protocol::defs::p775::types::{DataComponentMatchers, SlotComponentData};
-    use ghast_protocol::{EncodeError, Reader, defs::p775::types::SlotComponent};
-    // Any block, no properties, no NBT, no exact matcher, two "has the component" matchers
-    // (component types 3 and 0; their predicate is always the empty compound).
-    let body = b"\x01\x00\x00\x00\x00\x02\x00\x03\x0a\x00\x00\x00\x0a\x00";
-    let SlotComponentData::CanBreak(c) = component_in_every_26([15; 4], body) else {
+    use ghast_protocol::defs::p775::types::SlotComponentData;
+    use ghast_protocol::types::{ComponentPredicate, ComponentPredicateKind as Kind};
+    // Any block, no properties, no NBT, no exact matcher, then the matchers: "has component 3",
+    // predicate type 1 with a compound, predicate type 200 with a list, "has component 0".
+    let head = b"\x01\x00\x00\x00\x00";
+    let compound = b"\x0a\x01\x00\x01a\x05\x00";
+    let list = b"\x09\x03\x00\x00\x00\x01\x00\x00\x00\x07";
+    let body = [
+        &head[..],
+        b"\x04\x00\x03\x0a\x00\x01\x01",
+        compound,
+        b"\x01\xc8\x01",
+        list,
+        b"\x00\x00\x0a\x00",
+    ]
+    .concat();
+    let SlotComponentData::CanBreak(c) = component_in_every_26([15; 4], &body) else {
         panic!("not can_break");
     };
-    assert_eq!(c.predicates[0].components.partial_matchers, [-4, -1]);
+    let m = &c.predicates[0].components.partial_matchers;
+    assert_eq!(m.len(), 4);
+    assert_eq!(m[0], ComponentPredicate::has_component(3));
+    assert_eq!(m[1].kind, Kind::Predicate(1));
+    assert_eq!(&m[1].value.as_bytes()[..], compound);
+    assert_eq!(m[2].kind, Kind::Predicate(200));
+    assert_eq!(&m[2].value.as_bytes()[..], list);
+    assert_eq!(m[3], ComponentPredicate::has_component(0));
 
-    // Predicate type 1 with a value, then component type 2.
-    let wire = b"\x00\x02\x01\x01\x0a\x01\x00\x01a\x05\x00\x00\x02\x0a\x00";
-    let v = decode_exact::<DataComponentMatchers>(&Bytes::from_static(wire)).unwrap();
-    assert_eq!(v.partial_matchers, [1, -3]);
-    // The value is not kept, so writing it back is refused instead of sending another predicate.
-    assert_eq!(
-        v.encode(&mut BytesMut::new()),
-        Err(EncodeError::OutOfRange("partialMatchers"))
-    );
-    // The skip reads it all the same.
-    let mut item = b"\x0f\x01\x00\x00\x00".to_vec();
-    item.extend_from_slice(wire);
-    let item = Bytes::from(item);
-    let mut r = Reader::new(&item);
-    SlotComponent::skip(&mut r).unwrap();
-    assert_eq!(r.remaining(), 0);
+    // Cut short anywhere, or with a count no packet can hold: an error, for the skip too.
+    let mut forged = head.to_vec();
+    forged.extend_from_slice(&[0xff, 0xff, 0xff, 0xff, 0x07]);
+    forged.extend_from_slice(&body[6..]);
+    for bad in (0..body.len()).map(|n| &body[..n]).chain([&forged[..]]) {
+        let bytes = Bytes::from([&[15][..], bad].concat());
+        macro_rules! refused {
+            ($($p:ident)*) => {$({
+                use ghast_protocol::defs::$p::types::SlotComponent;
+                assert!(decode_exact::<SlotComponent>(&bytes).is_err());
+                assert!(SlotComponent::skip(&mut ghast_protocol::Reader::new(&bytes)).is_err());
+            })*};
+        }
+        refused!(p775 p776 p777 p778);
+    }
 }
 
 /// Network ids of `ItemUseAnimation` and `EquipmentSlot`.

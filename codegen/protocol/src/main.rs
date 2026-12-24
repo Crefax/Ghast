@@ -561,7 +561,7 @@ pub const PATCHES: &[Patch] = &[
         data_key: "26.1",
         pointer: "/types/DataComponentMatchers/1/1/type",
         expect: r#"["array", {"countType": "varint", "type": "varint"}]"#,
-        replace: r#""partialMatcherIds""#,
+        replace: r#"["array", {"countType": "varint", "type": "componentPredicate"}]"#,
         why: "DataComponentPredicate.STREAM_CODEC lists singles, each \
           ByteBufCodecs.either(predicate type, component type) and then the predicate through \
           fromCodecWithRegistries (one tag); minecraft-data has the bare ids (26.1.2 to 26.4 \
@@ -599,9 +599,102 @@ pub const PATCHES: &[Patch] = &[
         why: "ServerboundSetStructureBlockPacket writes the flags as the bits 1, 2, 4 and 8 \
           (26.1.2 to 26.4 alike)",
     },
+    Patch {
+        data_key: "26.1",
+        pointer: "/play/toClient/types/packet_move_minecart/1/1/type/1/type",
+        expect: r#"["container", [{"name": "position", "type": "vec3f"}, {"name": "velocity", "type": "vec3f"}, {"name": "yaw", "type": "f32"}, {"name": "pitch", "type": "f32"}, {"name": "weight", "type": "f32"}]]"#,
+        replace: r#"["container", [{"name": "position", "type": "vec3f64"}, {"name": "velocity", "type": "vec3f64"}, {"name": "yaw", "type": "i8"}, {"name": "pitch", "type": "i8"}, {"name": "weight", "type": "f32"}]]"#,
+        why: "NewMinecartBehavior.MinecartStep.STREAM_CODEC: two Vec3.STREAM_CODEC (three doubles each), two \
+          ByteBufCodecs.ROTATION_BYTE (yaw, pitch), one float (26.1.2 to 26.4 alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/play/toServer/types/packet_update_structure_block/1/14/type",
+        expect: r#""varint""#,
+        replace: r#""varlong""#,
+        why: "ServerboundSetStructureBlockPacket writes the seed with writeVarLong (26.1.2 to 26.4 alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/DebugSubscriptionEvent/1/1/type/1/fields/GoalSelectors",
+        expect: r#"["container", [{"name": "priority", "type": "varint"}, {"name": "running", "type": "bool"}, {"name": "name", "type": "string"}]]"#,
+        replace: r#"["container", [{"name": "goals", "type": ["array", {"countType": "varint", "type": ["container", [{"name": "priority", "type": "varint"}, {"name": "running", "type": "bool"}, {"name": "name", "type": "string"}]]}]}]]"#,
+        why: "DebugGoalInfo.STREAM_CODEC is a list of goals with its count; minecraft-data has the list in \
+          DebugSubscriptionUpdate only (26.1.2 to 26.4 alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/Particle/1/0/type/1/mappings/108",
+        expect: r#""trial_spawner_detected_player""#,
+        replace: r#""trial_spawner_detection""#,
+        why: "the particle type registry calls it trial_spawner_detection (26.1.2 ParticleTypes)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/Particle/1/0/type/1/mappings/109",
+        expect: r#""trial_spawner_detected_player_ominous""#,
+        replace: r#""trial_spawner_detection_ominous""#,
+        why: "the particle type registry calls it trial_spawner_detection_ominous (26.1.2 ParticleTypes)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/command_node/1/3/type/1/fields/2/1/1/type/1/mappings/21",
+        expect: r#""minecraft:nbt""#,
+        replace: r#""minecraft:nbt_compound_tag""#,
+        why: "ArgumentTypeInfos registers nbt_compound_tag (26.1.2 to 26.4 alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/play/toClient/types/SlotDisplay/1/0/type/1/mappings/7",
+        expect: r#""dyed_slot_demo""#,
+        replace: r#""dyed""#,
+        why: "SlotDisplays registers dyed (26.1.2 to 26.4 alike)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/types/Node/1/4/type/1/mappings",
+        expect: r#"{"0": "blocked", "1": "open", "2": "walkable", "3": "walkable_door", "4": "trapdoor", "5": "powder_snow", "6": "danger_powder_snow", "7": "fence", "8": "lava", "9": "water", "10": "water_border", "11": "rail", "12": "unpassable_rail", "13": "danger_fire", "14": "damage_fire", "15": "danger_other", "16": "damage_other", "17": "door_open", "18": "door_wood_closed", "19": "door_iron_closed", "20": "breach", "21": "leaves", "22": "sticky_honey", "23": "cocoa", "24": "damage_cautious", "25": "danger_trapdoor"}"#,
+        replace: r#"{"0": "blocked", "1": "open", "2": "walkable", "3": "walkable_door", "4": "trapdoor", "5": "powder_snow", "6": "on_top_of_powder_snow", "7": "fence", "8": "lava", "9": "water", "10": "water_border", "11": "rail", "12": "unpassable_rail", "13": "fire_in_neighbor", "14": "fire", "15": "damaging_in_neighbor", "16": "damaging", "17": "door_open", "18": "door_wood_closed", "19": "door_iron_closed", "20": "breach", "21": "leaves", "22": "sticky_honey", "23": "cocoa", "24": "damage_cautious", "25": "on_top_of_trapdoor", "26": "big_mobs_close_to_danger"}"#,
+        why: "PathType: the names of 6, 13 to 16 and 25, and BIG_MOBS_CLOSE_TO_DANGER is 26 (26.1.2 to \
+          26.3; 26.4 renames some more, delta 778)",
+    },
+    Patch {
+        data_key: "26.1",
+        pointer: "/play/toClient/types/packet_block_break_animation/1/2/type",
+        expect: r#""i8""#,
+        replace: r#""u8""#,
+        why: "ClientboundBlockDestructionPacket reads the progress with readUnsignedByte (26.1.2 to 26.4 \
+          alike)",
+    },
 ];
 
-/// Applies the [`PATCHES`] of one minecraft-data version.
+/// A switch case whose name follows a value name corrected in [`PATCHES`]. Same rules: the
+/// generator panics once `from` is gone.
+pub struct CaseRename {
+    /// minecraft-data version key (`VersionSpec::data_key`).
+    pub data_key: &'static str,
+    /// JSON pointer to the switch's `fields`.
+    pub pointer: &'static str,
+    pub from: &'static str,
+    pub to: &'static str,
+}
+
+pub const CASE_RENAMES: &[CaseRename] = &[
+    CaseRename {
+        data_key: "26.1",
+        pointer: "/types/command_node/1/3/type/1/fields/2/1/2/type/1/fields",
+        from: "minecraft:nbt",
+        to: "minecraft:nbt_compound_tag",
+    },
+    CaseRename {
+        data_key: "26.1",
+        pointer: "/play/toClient/types/SlotDisplay/1/1/type/1/fields",
+        from: "dyed_slot_demo",
+        to: "dyed",
+    },
+];
+
+/// Applies the [`PATCHES`] and [`CASE_RENAMES`] of one minecraft-data version.
 pub fn apply_patches(data_key: &str, proto: &mut Value) {
     for p in PATCHES.iter().filter(|p| p.data_key == data_key) {
         let target = proto.pointer_mut(p.pointer).unwrap_or_else(|| {
@@ -618,6 +711,29 @@ pub fn apply_patches(data_key: &str, proto: &mut Value) {
             p.pointer
         );
         *target = serde_json::from_str(p.replace).unwrap();
+    }
+    for c in CASE_RENAMES.iter().filter(|c| c.data_key == data_key) {
+        let fields = proto
+            .pointer_mut(c.pointer)
+            .and_then(Value::as_object_mut)
+            .unwrap_or_else(|| {
+                panic!(
+                    "case rename {data_key}: {} is gone from minecraft-data",
+                    c.pointer
+                )
+            });
+        assert!(
+            fields.contains_key(c.from) && !fields.contains_key(c.to),
+            "stale case rename {data_key} {}: {} -> {} (fixed upstream? then remove it)",
+            c.pointer,
+            c.from,
+            c.to
+        );
+        // (in place: the order of the cases is the order of the generated variants)
+        *fields = std::mem::take(fields)
+            .into_iter()
+            .map(|(k, v)| (if k == c.from { c.to.to_string() } else { k }, v))
+            .collect();
     }
 }
 
@@ -1881,13 +1997,14 @@ mod tests {
             for (a, w) in attrs.iter().zip(&want) {
                 assert_eq!(a.rsplit('.').next().unwrap(), w);
             }
-            // Parser labels: minecraft-data calls nbt_compound_tag `minecraft:nbt`.
-            let parsers = mapping("/types/command_node/1/3/type/1/fields/2/1/1/type/1/mappings");
-            let want = ids("minecraft:command_argument_type");
-            assert_eq!(parsers.len(), want.len());
-            for (a, w) in parsers.iter().zip(&want) {
-                assert!(a == w || (a == "minecraft:nbt" && w == "minecraft:nbt_compound_tag"));
-            }
+            assert_eq!(
+                mapping("/types/command_node/1/3/type/1/fields/2/1/1/type/1/mappings"),
+                ids("minecraft:command_argument_type")
+            );
+            assert_eq!(
+                mapping("/play/toClient/types/SlotDisplay/1/0/type/1/mappings"),
+                bare(ids("minecraft:slot_display"))
+            );
             if spec.protocol >= 777 {
                 // EntityDataSerializers registers DYE_COLOR last (id 43); 26.4 adds none.
                 let ser = mapping("/types/entityMetadataEntry/1/1/type/1/mappings");

@@ -392,7 +392,7 @@ pub use crate::defs::p778::play::clientbound::RecipeDisplayDataSmithing;
 pub use crate::defs::p778::play::clientbound::RecipeDisplayDataStonecutter;
 pub use crate::defs::p778::play::clientbound::SlotDisplay;
 pub use crate::defs::p778::play::clientbound::SlotDisplayData;
-pub use crate::defs::p778::play::clientbound::SlotDisplayDataDyedSlotDemo;
+pub use crate::defs::p778::play::clientbound::SlotDisplayDataDyed;
 pub use crate::defs::p778::play::clientbound::SlotDisplayDataOnlyWithComponent;
 pub use crate::defs::p778::play::clientbound::SlotDisplayDataSmithingTrim;
 pub use crate::defs::p778::play::clientbound::SlotDisplayDataWithAnyPotion;
@@ -492,7 +492,7 @@ impl From<AcknowledgePlayerDigging> for ClientboundPlayPacket {
 }
 
 /// `block_break_animation` (clientbound play, id 0x06).
-pub type BlockBreakAnimation = crate::defs::p754::play::clientbound::BlockBreakAnimation<778>;
+pub type BlockBreakAnimation = crate::defs::p775::play::clientbound::BlockBreakAnimation<778>;
 impl crate::packet::Packet for BlockBreakAnimation {
     const ID: i32 = id::BLOCK_BREAK_ANIMATION;
     const NAME: &'static str = "block_break_animation";

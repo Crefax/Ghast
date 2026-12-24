@@ -939,8 +939,8 @@ impl SlotDisplayType {
     pub const ITEM_STACK: Self = Self(5);
     /// `tag`
     pub const TAG: Self = Self(6);
-    /// `dyed_slot_demo`
-    pub const DYED_SLOT_DEMO: Self = Self(7);
+    /// `dyed`
+    pub const DYED: Self = Self(7);
     /// `smithing_trim`
     pub const SMITHING_TRIM: Self = Self(8);
     /// `with_remainder`
@@ -957,7 +957,7 @@ impl SlotDisplayType {
             4 => Some("item"),
             5 => Some("item_stack"),
             6 => Some("tag"),
-            7 => Some("dyed_slot_demo"),
+            7 => Some("dyed"),
             8 => Some("smithing_trim"),
             9 => Some("with_remainder"),
             10 => Some("composite"),
@@ -1001,7 +1001,7 @@ pub struct SlotDisplayDataOnlyWithComponent {
 #[cfg(feature = "v26_1")]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
-pub struct SlotDisplayDataDyedSlotDemo {
+pub struct SlotDisplayDataDyed {
     /// `dye`
     pub dye: Box<crate::defs::p775::play::clientbound::SlotDisplay>,
     /// `target`
@@ -1048,8 +1048,8 @@ pub enum SlotDisplayData {
     ItemStack(crate::defs::p775::types::ItemStackTemplate),
     /// Case(s) `tag`.
     Tag(ByteString),
-    /// Case(s) `dyed_slot_demo`.
-    DyedSlotDemo(crate::defs::p775::play::clientbound::SlotDisplayDataDyedSlotDemo),
+    /// Case(s) `dyed`.
+    Dyed(crate::defs::p775::play::clientbound::SlotDisplayDataDyed),
     /// Case(s) `smithing_trim`.
     SmithingTrim(crate::defs::p775::play::clientbound::SlotDisplayDataSmithingTrim),
     /// Case(s) `with_remainder`.
@@ -1111,14 +1111,14 @@ impl SlotDisplay {
             } else if (v1.0 == 6) {
                 crate::defs::p775::play::clientbound::SlotDisplayData::Tag(r.read_string()?)
             } else if (v1.0 == 7) {
-                crate::defs::p775::play::clientbound::SlotDisplayData::DyedSlotDemo({
+                crate::defs::p775::play::clientbound::SlotDisplayData::Dyed({
                     let v6 = Box::new(
                         <crate::defs::p775::play::clientbound::SlotDisplay as Decode>::decode(r)?,
                     );
                     let v7 = Box::new(
                         <crate::defs::p775::play::clientbound::SlotDisplay as Decode>::decode(r)?,
                     );
-                    crate::defs::p775::play::clientbound::SlotDisplayDataDyedSlotDemo {
+                    crate::defs::p775::play::clientbound::SlotDisplayDataDyed {
                         dye: v6,
                         target: v7,
                     }
@@ -1246,7 +1246,7 @@ impl Encode for SlotDisplay {
                 }
                 w.put_string(&(*v5))?;
             }
-            crate::defs::p775::play::clientbound::SlotDisplayData::DyedSlotDemo(v6) => {
+            crate::defs::p775::play::clientbound::SlotDisplayData::Dyed(v6) => {
                 if !((*self).r#type.0 == 7) {
                     return Err(EncodeError::SwitchMismatch(
                         "play.clientbound.SlotDisplay.data",
@@ -1378,7 +1378,7 @@ impl Generate for SlotDisplay {
             } else if (v1.0 == 6) {
                 crate::defs::p775::play::clientbound::SlotDisplayData::Tag(g.string())
             } else if (v1.0 == 7) {
-                crate::defs::p775::play::clientbound::SlotDisplayData::DyedSlotDemo({
+                crate::defs::p775::play::clientbound::SlotDisplayData::Dyed({
                     let v6 = Box::new(
                         <crate::defs::p775::play::clientbound::SlotDisplay as Generate>::generate(
                             g,
@@ -1389,7 +1389,7 @@ impl Generate for SlotDisplay {
                             g,
                         ),
                     );
-                    crate::defs::p775::play::clientbound::SlotDisplayDataDyedSlotDemo {
+                    crate::defs::p775::play::clientbound::SlotDisplayDataDyed {
                         dye: v6,
                         target: v7,
                     }
@@ -1837,6 +1837,78 @@ impl<const V: i32> Generate for AcknowledgePlayerDigging<V> {
         {
             let v1 = (g.int_in(-2147483648, 2147483647, &[]) as i32);
             Self { sequence_id: v1 }
+        }
+    }
+}
+
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+/// `block_break_animation` (clientbound play).
+#[derive(Debug, Clone, PartialEq)]
+pub struct BlockBreakAnimation<const V: i32> {
+    /// `entityId`
+    pub entity_id: i32,
+    /// `location`
+    pub location: BlockPos,
+    /// `destroyStage`
+    pub destroy_stage: u8,
+}
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+impl<const V: i32> Decode for BlockBreakAnimation<V> {
+    fn decode(r: &mut Reader<'_>) -> DecodeResult<Self> {
+        Ok({
+            let v1 = r.read_varint()?;
+            let v2 = BlockPos::read(r, PositionLayout::Xzy)?;
+            let v3 = r.read_u8()?;
+            Self {
+                entity_id: v1,
+                location: v2,
+                destroy_stage: v3,
+            }
+        })
+    }
+}
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+impl<const V: i32> Encode for BlockBreakAnimation<V> {
+    fn encode(&self, w: &mut BytesMut) -> EncodeResult {
+        w.put_varint((*self).entity_id);
+        (*self).location.write(w, PositionLayout::Xzy)?;
+        w.put_u8((*self).destroy_stage);
+        Ok(())
+    }
+}
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+#[cfg(feature = "testgen")]
+impl<const V: i32> Generate for BlockBreakAnimation<V> {
+    fn generate(g: &mut Gen) -> Self {
+        {
+            let v1 = (g.int_in(-2147483648, 2147483647, &[]) as i32);
+            let v2 = g.position();
+            let v3 = (g.int_in(0, 255, &[]) as u8);
+            Self {
+                entity_id: v1,
+                location: v2,
+                destroy_stage: v3,
+            }
         }
     }
 }
@@ -6009,13 +6081,13 @@ impl<const V: i32> Generate for TradeList<V> {
 #[derive(Debug, Clone, PartialEq)]
 pub struct MoveMinecartSteps {
     /// `position`
-    pub position: crate::defs::p775::types::Vec3f,
+    pub position: crate::defs::p775::types::Vec3f64,
     /// `velocity`
-    pub velocity: crate::defs::p775::types::Vec3f,
+    pub velocity: crate::defs::p775::types::Vec3f64,
     /// `yaw`
-    pub yaw: f32,
+    pub yaw: i8,
     /// `pitch`
-    pub pitch: f32,
+    pub pitch: i8,
     /// `weight`
     pub weight: f32,
 }
@@ -6047,15 +6119,15 @@ impl<const V: i32> Decode for MoveMinecart<V> {
             let v2 = {
                 let v3 = {
                     let c = r.read_varint()?;
-                    r.check_count(i64::from(c), 36)?
+                    r.check_count(i64::from(c), 54)?
                 };
                 let mut v4 = Vec::with_capacity(v3.min(crate::codec::PREALLOC_LIMIT));
                 for _ in 0..v3 {
                     v4.push({
-                        let v5 = <crate::defs::p775::types::Vec3f as Decode>::decode(r)?;
-                        let v6 = <crate::defs::p775::types::Vec3f as Decode>::decode(r)?;
-                        let v7 = r.read_f32()?;
-                        let v8 = r.read_f32()?;
+                        let v5 = <crate::defs::p775::types::Vec3f64 as Decode>::decode(r)?;
+                        let v6 = <crate::defs::p775::types::Vec3f64 as Decode>::decode(r)?;
+                        let v7 = r.read_i8()?;
+                        let v8 = r.read_i8()?;
                         let v9 = r.read_f32()?;
                         crate::defs::p775::play::clientbound::MoveMinecartSteps {
                             position: v5,
@@ -6088,8 +6160,8 @@ impl<const V: i32> Encode for MoveMinecart<V> {
         for v1 in (*self).steps.iter() {
             (*v1).position.encode(w)?;
             (*v1).velocity.encode(w)?;
-            w.put_f32((*v1).yaw);
-            w.put_f32((*v1).pitch);
+            w.put_i8((*v1).yaw);
+            w.put_i8((*v1).pitch);
             w.put_f32((*v1).weight);
         }
         Ok(())
@@ -6111,10 +6183,10 @@ impl<const V: i32> Generate for MoveMinecart<V> {
                 let mut v4 = Vec::with_capacity(v3.min(crate::codec::PREALLOC_LIMIT));
                 for _ in 0..v3 {
                     v4.push({
-                        let v5 = <crate::defs::p775::types::Vec3f as Generate>::generate(g);
-                        let v6 = <crate::defs::p775::types::Vec3f as Generate>::generate(g);
-                        let v7 = g.f32();
-                        let v8 = g.f32();
+                        let v5 = <crate::defs::p775::types::Vec3f64 as Generate>::generate(g);
+                        let v6 = <crate::defs::p775::types::Vec3f64 as Generate>::generate(g);
+                        let v7 = (g.int_in(-128, 127, &[]) as i8);
+                        let v8 = (g.int_in(-128, 127, &[]) as i8);
                         let v9 = g.f32();
                         crate::defs::p775::play::clientbound::MoveMinecartSteps {
                             position: v5,

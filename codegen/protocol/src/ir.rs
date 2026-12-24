@@ -45,10 +45,10 @@ pub enum Prim {
     /// `ByteBufCodecs.optional(STRING_UTF8)` where an empty string is never legal). Not a
     /// protodef type: only the local patch layer uses it (`optionalStringOrEmpty`).
     OptionalStringOrEmpty,
-    /// The partial matchers of a component predicate, kept as ids without their NBT (vanilla
-    /// `DataComponentPredicate.STREAM_CODEC`). Not a protodef type: only the local patch
-    /// layer uses it (`partialMatcherIds`).
-    PartialMatcherIds,
+    /// One predicate on an item's components (`ComponentPredicate`; vanilla
+    /// `DataComponentPredicate.SINGLE_STREAM_CODEC`): a bool, an id and unnamed NBT. Not a
+    /// protodef type: only the local patch layer uses it (`componentPredicate`).
+    ComponentPredicate,
     /// Low-precision velocity vector (1.21.9+ `LpVec3`).
     LpVec3,
     /// Relative entity move of protocol 777+ (`EntityMoveDelta`: properties VarInt with
@@ -623,7 +623,7 @@ impl<'a> Resolver<'a> {
             "anonOptionalNbt" => Some(Prim::AnonOptionalNbt),
             "lengthPrefixedAnonOptionalNbt" => Some(Prim::LengthPrefixedAnonOptionalNbt),
             "optionalStringOrEmpty" => Some(Prim::OptionalStringOrEmpty),
-            "partialMatcherIds" => Some(Prim::PartialMatcherIds),
+            "componentPredicate" => Some(Prim::ComponentPredicate),
             "lpVec3" => Some(Prim::LpVec3),
             "entityMoveDelta" => Some(Prim::EntityMoveDelta),
             "entityMoveDelta778" => Some(Prim::EntityMoveDelta778),

@@ -57,6 +57,7 @@ pub use crate::defs::p775::types::DebugSubscriptionEventValueEntityPaths;
 pub use crate::defs::p775::types::DebugSubscriptionEventValueGameEventListeners;
 pub use crate::defs::p775::types::DebugSubscriptionEventValueGameEvents;
 pub use crate::defs::p775::types::DebugSubscriptionEventValueGoalSelectors;
+pub use crate::defs::p775::types::DebugSubscriptionEventValueGoalSelectorsGoals;
 pub use crate::defs::p775::types::DebugSubscriptionEventValueNeighborUpdates;
 pub use crate::defs::p775::types::DebugSubscriptionEventValuePois;
 pub use crate::defs::p775::types::DebugSubscriptionEventValueRaids;

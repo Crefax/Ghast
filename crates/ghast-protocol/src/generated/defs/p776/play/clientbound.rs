@@ -605,7 +605,7 @@ pub struct SlotDisplayDataOnlyWithComponent {
 #[cfg(feature = "v26_2")]
 /// Nested container.
 #[derive(Debug, Clone, PartialEq)]
-pub struct SlotDisplayDataDyedSlotDemo {
+pub struct SlotDisplayDataDyed {
     /// `dye`
     pub dye: Box<crate::defs::p776::play::clientbound::SlotDisplay>,
     /// `target`
@@ -653,8 +653,8 @@ pub enum SlotDisplayData {
     ItemStack(crate::defs::p776::types::ItemStackTemplate),
     /// Case(s) `tag`.
     Tag(ByteString),
-    /// Case(s) `dyed_slot_demo`.
-    DyedSlotDemo(crate::defs::p776::play::clientbound::SlotDisplayDataDyedSlotDemo),
+    /// Case(s) `dyed`.
+    Dyed(crate::defs::p776::play::clientbound::SlotDisplayDataDyed),
     /// Case(s) `smithing_trim`.
     SmithingTrim(crate::defs::p776::play::clientbound::SlotDisplayDataSmithingTrim),
     /// Case(s) `with_remainder`.
@@ -716,14 +716,14 @@ impl SlotDisplay {
             } else if (v1.0 == 6) {
                 crate::defs::p776::play::clientbound::SlotDisplayData::Tag(r.read_string()?)
             } else if (v1.0 == 7) {
-                crate::defs::p776::play::clientbound::SlotDisplayData::DyedSlotDemo({
+                crate::defs::p776::play::clientbound::SlotDisplayData::Dyed({
                     let v6 = Box::new(
                         <crate::defs::p776::play::clientbound::SlotDisplay as Decode>::decode(r)?,
                     );
                     let v7 = Box::new(
                         <crate::defs::p776::play::clientbound::SlotDisplay as Decode>::decode(r)?,
                     );
-                    crate::defs::p776::play::clientbound::SlotDisplayDataDyedSlotDemo {
+                    crate::defs::p776::play::clientbound::SlotDisplayDataDyed {
                         dye: v6,
                         target: v7,
                     }
@@ -851,7 +851,7 @@ impl Encode for SlotDisplay {
                 }
                 w.put_string(&(*v5))?;
             }
-            crate::defs::p776::play::clientbound::SlotDisplayData::DyedSlotDemo(v6) => {
+            crate::defs::p776::play::clientbound::SlotDisplayData::Dyed(v6) => {
                 if !((*self).r#type.0 == 7) {
                     return Err(EncodeError::SwitchMismatch(
                         "play.clientbound.SlotDisplay.data",
@@ -983,7 +983,7 @@ impl Generate for SlotDisplay {
             } else if (v1.0 == 6) {
                 crate::defs::p776::play::clientbound::SlotDisplayData::Tag(g.string())
             } else if (v1.0 == 7) {
-                crate::defs::p776::play::clientbound::SlotDisplayData::DyedSlotDemo({
+                crate::defs::p776::play::clientbound::SlotDisplayData::Dyed({
                     let v6 = Box::new(
                         <crate::defs::p776::play::clientbound::SlotDisplay as Generate>::generate(
                             g,
@@ -994,7 +994,7 @@ impl Generate for SlotDisplay {
                             g,
                         ),
                     );
-                    crate::defs::p776::play::clientbound::SlotDisplayDataDyedSlotDemo {
+                    crate::defs::p776::play::clientbound::SlotDisplayDataDyed {
                         dye: v6,
                         target: v7,
                     }
