@@ -24,7 +24,7 @@ pub(crate) const INVENTORY: ghast_inventory::Version = ghast_inventory::Version:
 /// Every play packet the inventory reads.
 #[inline(always)]
 pub(crate) fn inventory_packet_ids() -> &'static [i32] {
-    ghast_inventory::PACKET_IDS_26_1
+    ghast_inventory::modern::packet_ids(INVENTORY)
 }
 /// The oracle goldens of this version's wire (`tests/golden/<dir>/`).
 #[cfg(test)]

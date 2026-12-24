@@ -19,15 +19,7 @@ use crate::math::Aabb;
 use crate::pick::{BlockHit, Cells, Direction, HitKind};
 use crate::world::BlockView;
 
-/// Which game's tick runs: the server's (what really happens) or a client's (what a vanilla
-/// client shows between two server updates of the entity).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Side {
-    /// The server's tick (`Level.isClientSide()` false; the entity is authoritative there).
-    Server,
-    /// A client's tick of an entity the server owns.
-    Client,
-}
+pub use crate::side::Side;
 
 // ---------------------------------------------------------------------------------------------
 // The entity random

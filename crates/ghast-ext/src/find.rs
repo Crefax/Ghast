@@ -491,7 +491,7 @@ pub(crate) fn entity_info(ctx: &TickContext<'_>, id: i32) -> Option<EntityInfo> 
 /// version's own accessor.
 fn item_of(version: GameVersion, e: &ghast_client::entity::Entity) -> Option<(i32, i32)> {
     if let Some(i) = e.item() {
-        return Some((i.id, i32::from(i.count)));
+        return Some((i.id, i.count));
     }
     // Only 26.x builds have component stacks; without a 26.x version there is nothing to ask.
     #[cfg(any(

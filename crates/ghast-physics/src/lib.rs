@@ -90,6 +90,16 @@ pub mod rotation;
     feature = "v26_4"
 ))]
 mod shulker_lid;
+#[cfg(any(
+    feature = "v1_8",
+    feature = "v1_12",
+    feature = "v1_16_5",
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+mod side;
 #[cfg(feature = "v1_12")]
 pub mod v1_12;
 #[cfg(feature = "v1_16_5")]

@@ -334,7 +334,7 @@ impl ClientVersion for V1_12_2 {
                 let p: cb::EntityEffect = raw.decode_as()?;
                 Inbound::EffectApplied(StatusEffect {
                     entity_id: p.entity_id,
-                    id: p.effect_id,
+                    id: i32::from(p.effect_id as u8),
                     amplifier: p.amplifier.into(),
                     duration: p.duration,
                     flags: p.hide_particles as u8,
@@ -344,7 +344,7 @@ impl ClientVersion for V1_12_2 {
                 let p: cb::RemoveEntityEffect = raw.decode_as()?;
                 Inbound::EffectRemoved {
                     entity_id: p.entity_id,
-                    id: p.effect_id,
+                    id: i32::from(p.effect_id as u8),
                 }
             }
             cb::id::ENTITY_STATUS => {

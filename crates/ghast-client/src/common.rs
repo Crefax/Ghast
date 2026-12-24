@@ -991,21 +991,10 @@ pub enum Inbound {
         attack_speed: Option<LegacyAttribute>,
     },
     /// A status effect was applied to an entity.
-    Effect {
-        /// The entity.
-        entity_id: i32,
-        /// Effect id.
-        id: i8,
-        /// Amplifier (level − 1).
-        amplifier: i8,
-    },
-    /// A status effect was applied, with its duration and flags (replaces [`Inbound::Effect`]
-    /// in the decoders since 0.4.8; the engine still accepts both).
     EffectApplied(StatusEffect),
     /// The world's spawn point.
     SpawnPoint(SpawnPoint),
-    /// A player death with its killer and message (replaces [`Inbound::Died`] in the decoders
-    /// since 0.4.8; the engine still accepts both).
+    /// A player died (1.8 – 1.16 `combat_event` "entity dead", 1.17+ `player_combat_kill`).
     Death(Death),
     /// 26.x `damage_event`: an entity was hurt (with the damage source).
     Damage(Hurt),
@@ -1023,8 +1012,8 @@ pub enum Inbound {
     EffectRemoved {
         /// The entity.
         entity_id: i32,
-        /// Effect id.
-        id: i8,
+        /// Effect id (classic numbering, see [`ActiveEffect::id`]).
+        id: i32,
     },
     /// Entity status (e.g. 9 = our item use finished).
     EntityStatus {
@@ -1040,11 +1029,6 @@ pub enum Inbound {
         key: crate::cooldown::CooldownKey,
         /// Its length in ticks (0: removed).
         ticks: i32,
-    },
-    /// An entity (the player, if it is our id) died (1.16 `combat_event` "entity dead").
-    Died {
-        /// The dead player's entity id.
-        entity_id: i32,
     },
     /// Movement attributes of an entity (1.20.5+ registry attributes; only the ones movement
     /// reads are kept).
@@ -1873,8 +1857,9 @@ pub enum Outbound {
 #[non_exhaustive]
 pub struct ActiveEffect {
     /// Effect id in the classic 1-based numbering (1 speed, 5 strength, 10 regeneration, 11
-    /// resistance, 22 absorption …; 26.x: the registry id + 1, the same numbers).
-    pub id: i8,
+    /// resistance, 22 absorption …; 26.x: the registry id + 1, the same numbers; also in
+    /// [`ghast_entity::Effect::id`]).
+    pub id: i32,
     /// Amplifier (level − 1): 26.x takes 0 to 255; before it, the signed byte of the packet,
     /// as those clients read it (the server's 255 is −1).
     pub amplifier: i16,
@@ -1913,7 +1898,7 @@ pub enum EffectEvent {
     /// An effect was applied (new, upgraded, refreshed or re-sent).
     Applied(ActiveEffect),
     /// The server removed the effect with this id.
-    Removed(i8),
+    Removed(i32),
     /// Every effect ended with the player entity (respawn, dimension change, join).
     Cleared,
 }
@@ -1925,7 +1910,7 @@ pub struct StatusEffect {
     /// The entity.
     pub entity_id: i32,
     /// Effect id (classic 1-based numbering).
-    pub id: i8,
+    pub id: i32,
     /// Amplifier (level − 1; see [`ActiveEffect::amplifier`]).
     pub amplifier: i16,
     /// Duration in ticks (−1: infinite).

@@ -791,9 +791,8 @@ pub fn replay(case: &Case) -> Result<usize, Mismatch> {
             using_item,
         };
         // The oracle's harness never settles anvil / chest bounds.
-        let options = v1_8::Options {
-            history_shapes: v1_8::HistoryShapes::Constructor,
-        };
+        let options =
+            v1_8::Options::default().with_history_shapes(v1_8::HistoryShapes::Constructor);
         if let Some(m) = mount.as_mut() {
             if riding {
                 v1_8::tick_mount(&mut p, m, &mut bar, &ti, &world, &options, &mut out);

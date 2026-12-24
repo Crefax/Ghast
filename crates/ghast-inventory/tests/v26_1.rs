@@ -296,7 +296,10 @@ fn lazy_and_generated_paths_agree_on_captured_items() {
     let mut typed = Inventory::new(Version::V26_1).unwrap();
     let mut seen_components = std::collections::BTreeSet::new();
     for (state, dir, raw) in records(CAPTURE) {
-        if state != 4 || dir != 0 || !ghast_inventory::PACKET_IDS_26_1.contains(&raw.id) {
+        if state != 4
+            || dir != 0
+            || !ghast_inventory::modern::packet_ids(Version::V26_1).contains(&raw.id)
+        {
             continue;
         }
         lazy.apply_raw_v26_1(&raw).unwrap();

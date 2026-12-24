@@ -1318,7 +1318,7 @@ impl Tracker {
                     let b = r.read_u8()?;
                     let item = read_stack(r)?.map(|i| Item {
                         id: i.id,
-                        count: i.count.clamp(0, 127) as i8,
+                        count: i.count,
                         damage: 0,
                         nbt: None,
                     });
@@ -1350,7 +1350,7 @@ impl Tracker {
                     return Ok(Applied::Ignored);
                 }
                 let effect = Effect {
-                    id: r.read_varint()? as u8,
+                    id: r.read_varint()?.saturating_add(1),
                     amplifier: r.read_varint()?.clamp(0, 255) as i16,
                     duration: r.read_varint()?,
                     flags: r.read_u8()?,
@@ -1362,7 +1362,7 @@ impl Tracker {
                 if !s.config.effects && !kept(s, eid) {
                     return Ok(Applied::Ignored);
                 }
-                let eff = r.read_varint()? as u8;
+                let eff = r.read_varint()?.saturating_add(1);
                 remove_effect(s, eid, eff)
             }
             id::PLAYER_INFO => {

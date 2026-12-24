@@ -55,6 +55,7 @@ pub struct V1_16_5;
 
 /// 1.16.5 has no rule options yet.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Options {}
 
 impl crate::Ruleset for V1_16_5 {

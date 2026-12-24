@@ -92,6 +92,7 @@ use crate::world::BlockView;
 
 /// Options of the modern rule sets (none yet).
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Options {}
 
 #[cfg(feature = "v26_1")]

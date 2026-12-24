@@ -170,7 +170,7 @@ fn enchant_button_is_written() {
     );
 }
 
-fn effect(id: i8, amplifier: i16) -> Inbound {
+fn effect(id: i32, amplifier: i16) -> Inbound {
     Inbound::EffectApplied(crate::common::StatusEffect {
         entity_id: 7,
         id,
@@ -225,7 +225,7 @@ fn conduit_power_digs_like_haste_1_16_5() {
 /// The held left button digs with it too: the block breaks after fewer ticks.
 #[test]
 fn a_held_dig_uses_conduit_power_1_16_5() {
-    let ticks = |effects: &[(i8, i16)]| {
+    let ticks = |effects: &[(i32, i16)]| {
         let mut e = joined(GameVersion::V1_16_5);
         let floor =
             RawPacket::from_packet(&ghast_protocol::v1_16_5::play::clientbound::BlockChange {

@@ -58,13 +58,13 @@ pub(crate) mod meta {
 /// The effects movement and digging read, as the engine's classic 1-based numbers (26.2
 /// registries report: `minecraft:mob_effect` protocol id + 1).
 pub(crate) mod effects {
-    pub(crate) const JUMP_BOOST: i8 = 8;
-    pub(crate) const BLINDNESS: i8 = 15;
-    pub(crate) const LEVITATION: i8 = 25;
-    pub(crate) const SLOW_FALLING: i8 = 28;
-    pub(crate) const CONDUIT_POWER: i8 = 29;
-    pub(crate) const DOLPHINS_GRACE: i8 = 30;
-    pub(crate) const WEAVING: i8 = 37;
+    pub(crate) const JUMP_BOOST: i32 = 8;
+    pub(crate) const BLINDNESS: i32 = 15;
+    pub(crate) const LEVITATION: i32 = 25;
+    pub(crate) const SLOW_FALLING: i32 = 28;
+    pub(crate) const CONDUIT_POWER: i32 = 29;
+    pub(crate) const DOLPHINS_GRACE: i32 = 30;
+    pub(crate) const WEAVING: i32 = 37;
 }
 
 /// This version's modern item functions (`ghast_inventory::modern` with the version fixed).

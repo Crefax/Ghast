@@ -422,7 +422,7 @@ impl Tracker {
             id::ENTITY_EFFECT => {
                 let eid = r.read_varint()?;
                 let effect = Effect {
-                    id: r.read_i8()? as u8,
+                    id: r.read_u8()?.into(),
                     amplifier: r.read_i8()?.into(),
                     duration: r.read_varint()?,
                     flags: u8::from(r.read_bool()?),
@@ -431,7 +431,7 @@ impl Tracker {
             }
             id::REMOVE_ENTITY_EFFECT => {
                 let eid = r.read_varint()?;
-                let eff = r.read_i8()? as u8;
+                let eff = r.read_u8()?.into();
                 remove_effect(s, eid, eff)
             }
             id::PLAYER_INFO => {

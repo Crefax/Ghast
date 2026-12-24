@@ -455,7 +455,7 @@ impl Tracker {
                 let item = s
                     .map
                     .get(&collected)
-                    .and_then(|e| e.item().map(|i| (i.id, i32::from(i.count))));
+                    .and_then(|e| e.item().map(|i| (i.id, i.count)));
                 let known = s.map.contains_key(&collected);
                 if known {
                     s.picked_up(collected, collector, Some(count), item, true);
@@ -515,7 +515,7 @@ impl Tracker {
             id::ENTITY_EFFECT => {
                 let eid = r.read_varint()?;
                 let effect = Effect {
-                    id: r.read_i8()? as u8,
+                    id: r.read_u8()?.into(),
                     amplifier: r.read_i8()?.into(),
                     duration: r.read_varint()?,
                     flags: r.read_i8()? as u8,
@@ -528,7 +528,7 @@ impl Tracker {
             }
             id::REMOVE_ENTITY_EFFECT => {
                 let eid = r.read_varint()?;
-                let eff = r.read_i8()? as u8;
+                let eff = r.read_u8()?.into();
                 match s.map.get(&eid) {
                     Some(e) if e.living => remove_effect(s, eid, eff),
                     _ => false,

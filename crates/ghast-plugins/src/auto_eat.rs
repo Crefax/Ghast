@@ -29,7 +29,7 @@ pub const DEFAULT_DENY: &[&str] = &[
 pub const RESERVED: &[&str] = &["golden_apple", "enchanted_golden_apple"];
 
 /// The regeneration effect's id ([`ghast_client::common::ActiveEffect::id`]).
-const REGENERATION: i8 = 10;
+const REGENERATION: i32 = 10;
 
 /// Names of items that are other items with a damage value on 1.8.9 / 1.12.2 (used when the
 /// name itself is unknown in the version).

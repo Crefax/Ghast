@@ -23,7 +23,7 @@ pub(crate) fn own_nbt(n: Option<RawNbt>) -> Option<Bytes> {
 pub(crate) fn legacy_item(s: ghast_protocol::types::slot::legacy::Slot) -> Option<Item> {
     s.0.map(|i| Item {
         id: i32::from(i.id),
-        count: i.count,
+        count: i.count.into(),
         damage: i.damage,
         nbt: own_nbt(i.nbt),
     })
@@ -32,7 +32,7 @@ pub(crate) fn legacy_item(s: ghast_protocol::types::slot::legacy::Slot) -> Optio
 pub(crate) fn modern_item(s: ghast_protocol::types::slot::modern::Slot) -> Option<Item> {
     s.0.map(|i| Item {
         id: i.id,
-        count: i.count,
+        count: i.count.into(),
         damage: 0,
         nbt: own_nbt(i.nbt),
     })
@@ -220,7 +220,7 @@ pub(crate) fn set_effect(s: &mut Entities, eid: i32, effect: Effect) -> bool {
 }
 
 /// Removes a status effect of a tracked entity.
-pub(crate) fn remove_effect(s: &mut Entities, eid: i32, effect: u8) -> bool {
+pub(crate) fn remove_effect(s: &mut Entities, eid: i32, effect: i32) -> bool {
     match s.map.get_mut(&eid) {
         Some(e) => {
             if let Some(l) = &mut e.links {

@@ -279,7 +279,7 @@ impl ClientVersion for V1_8 {
                 let p: cb::EntityEffect = raw.decode_as()?;
                 Inbound::EffectApplied(StatusEffect {
                     entity_id: p.entity_id,
-                    id: p.effect_id,
+                    id: i32::from(p.effect_id as u8),
                     amplifier: p.amplifier.into(),
                     duration: p.duration,
                     flags: u8::from(p.hide_particles),
@@ -289,7 +289,7 @@ impl ClientVersion for V1_8 {
                 let p: cb::RemoveEntityEffect = raw.decode_as()?;
                 Inbound::EffectRemoved {
                     entity_id: p.entity_id,
-                    id: p.effect_id,
+                    id: i32::from(p.effect_id as u8),
                 }
             }
             cb::id::SPAWN_POSITION => Inbound::SpawnPoint(SpawnPoint {

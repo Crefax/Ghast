@@ -632,12 +632,6 @@ impl<S: Sim> Engine<S> {
                     log::info!("[{}] t{} alive again", c.opts.name, c.tick);
                 }
             }
-            Inbound::Died { entity_id } => {
-                if entity_id == c.entity_id && !c.respawn_screen {
-                    // 1.16 immediate respawn: the client respawns without a death screen.
-                    c.out.push(Outbound::Respawn);
-                }
-            }
             Inbound::Death(d) => {
                 if d.entity_id == c.entity_id && !c.respawn_screen {
                     // 1.16 immediate respawn: the client respawns without a death screen.
@@ -797,16 +791,6 @@ impl<S: Sim> Engine<S> {
                         c.attack_speed = m.value(base);
                         c.hands.attack_speed = c.attack_speed;
                     }
-                }
-            }
-            Inbound::Effect {
-                entity_id,
-                id,
-                amplifier,
-            } => {
-                if entity_id == c.entity_id {
-                    c.effects.insert(id, amplifier.into());
-                    sim.status_effects(&c.effects);
                 }
             }
             Inbound::EffectRemoved { entity_id, id } => {

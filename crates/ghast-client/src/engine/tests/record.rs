@@ -87,11 +87,13 @@ fn every_version_records_a_session() {
             // Server events the recording carries: an effect, a teleport, a velocity, the speed
             // attribute.
             match i {
-                8 => e.handle(Inbound::Effect {
+                8 => e.handle(Inbound::EffectApplied(crate::common::StatusEffect {
                     entity_id: 7,
                     id: 8,
                     amplifier: 1,
-                }),
+                    duration: 600,
+                    flags: 0,
+                })),
                 15 => e.handle(Inbound::Teleport(crate::common::Teleport {
                     x: 9.5,
                     y: 64.0,

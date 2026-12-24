@@ -591,11 +591,11 @@ fn kept_types_keep_equipment_and_effects() {
         t.apply(&effect(11).raw(id::ENTITY_EFFECT)),
         Ok(Applied::Ignored)
     );
-    assert!(t.get(10).unwrap().effect(17).is_some());
-    assert!(t.get(11).unwrap().effect(17).is_none());
+    assert!(t.get(10).unwrap().effect(18).is_some());
+    assert!(t.get(11).unwrap().effect(18).is_none());
     let remove = W::new().varint(10).varint(17);
     t.apply(&remove.raw(id::REMOVE_ENTITY_EFFECT)).unwrap();
-    assert!(t.get(10).unwrap().effect(17).is_none());
+    assert!(t.get(10).unwrap().effect(18).is_none());
     // Without kept types the packets do not reach the tracker at all.
     let plain = Tracker::new(Config::default().with_equipment(false).with_effects(false));
     assert!(!plain.wants(id::ENTITY_EQUIPMENT));
@@ -621,12 +621,16 @@ fn equipment_on_keeps_every_type() {
     );
     let head = t.get(12).unwrap().equipment(5).expect("helmet kept");
     assert_eq!((head.id, head.count), (7, 1));
+    // Counts are the packet's VarInt, over a byte too.
+    let equip = W::new().varint(12).u8(5).varint(300).varint(7).u8(0).u8(0);
+    t.apply(&equip.raw(id::ENTITY_EQUIPMENT)).unwrap();
+    assert_eq!(t.get(12).unwrap().equipment(5).unwrap().count, 300);
     let effect = W::new().varint(12).varint(13).varint(1).varint(200).u8(0);
     assert_eq!(
         t.apply(&effect.raw(id::ENTITY_EFFECT)),
         Ok(Applied::Changed)
     );
-    assert!(t.get(12).unwrap().effect(13).is_some());
+    assert!(t.get(12).unwrap().effect(14).is_some());
     // Amplifiers run from 0 to 255 (`MobEffectInstance`).
     for (sent, want) in [(127, 127), (128, 128), (255, 255), (300, 255), (-1, 0)] {
         let effect = W::new()
@@ -636,9 +640,25 @@ fn equipment_on_keeps_every_type() {
             .varint(200)
             .u8(0);
         t.apply(&effect.raw(id::ENTITY_EFFECT)).unwrap();
-        let e = t.get(12).unwrap().effect(13).unwrap();
+        let e = t.get(12).unwrap().effect(14).unwrap();
         assert_eq!(e.amplifier, want, "{sent}");
     }
+    // The id is the registry id + 1, not cut to a byte: 256 is not speed (0).
+    for sent in [0, 127, 255, 256] {
+        let effect = W::new().varint(12).varint(sent).varint(0).varint(200);
+        t.apply(&effect.u8(0).raw(id::ENTITY_EFFECT)).unwrap();
+    }
+    let ids: Vec<i32> = t.get(12).unwrap().effects().iter().map(|e| e.id).collect();
+    assert_eq!(ids, [14, 1, 128, 256, 257]);
+    t.apply(
+        &W::new()
+            .varint(12)
+            .varint(256)
+            .raw(id::REMOVE_ENTITY_EFFECT),
+    )
+    .unwrap();
+    let e = t.get(12).unwrap();
+    assert!(e.effect(257).is_none() && e.effect(1).is_some());
 }
 
 /// `Config::motion_types`: the client copy's own motion (`LivingEntity.aiStep` of a copy the

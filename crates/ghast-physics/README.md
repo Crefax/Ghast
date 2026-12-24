@@ -558,7 +558,7 @@ instead of its physics; `tests/golden/1.8.9/nonliving_tracking.jsonl.gz`).
   half reads the other half's metadata).
 - **History-dependent shapes are an option.** 1.8.9 anvils, chests and trapped chests collide
   with whatever bounds the last shape update of any block of that type left behind.
-  `v1_8::Options { history_shapes }` selects `HistoryShapes::Settled` (default, project policy:
+  `v1_8::Options::with_history_shapes` selects `HistoryShapes::Settled` (default, project policy:
   anvil by facing, chest extended towards the first same-kind chest north/south/west/east — what
   Grim models) or `Constructor` (anvil full cube, single-chest inset — what a fresh client and the
   oracle's movement harness have). `tick` uses the default; `tick_with` takes options. The golden

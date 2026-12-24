@@ -853,8 +853,8 @@ pub(crate) enum InteractEffect {
     Receive {
         /// Raw item id.
         item: u16,
-        /// Count (the entity's equipment count).
-        count: i8,
+        /// Count (the entity's equipment count, at most 255: over every stack size).
+        count: u8,
     },
 }
 

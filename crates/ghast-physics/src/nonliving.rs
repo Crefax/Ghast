@@ -3,15 +3,7 @@
 //! the rotation helpers of projectiles. Everything here is plain functions on plain data, so the
 //! per-version modules call it with no indirection.
 
-/// Which game's tick runs: the server's (what really happens) or a client's (what a vanilla
-/// client shows between two server updates of the entity).
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Side {
-    /// The server's tick (`World.isClient` false).
-    Server,
-    /// A client's tick of an entity the server owns.
-    Client,
-}
+pub use crate::side::Side;
 
 /// The entity a fishing bobber is hooked to, as the bobber's tick reads it (1.12.2 `caughtEntity`,
 /// 1.16.5 `hookedEntity`; set from the synced hooked-entity id).

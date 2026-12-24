@@ -731,7 +731,7 @@ impl Tracker {
                     Some(e) => {
                         let is_item = e.ty == EntityType::Registry(ty::ITEM);
                         let held = is_item
-                            .then(|| item(e).map(|i| (i.id, i32::from(i.count))))
+                            .then(|| item(e).map(|i| (i.id, i.count)))
                             .flatten();
                         let gone = if is_item {
                             shrink_item(e, amount)
@@ -822,7 +822,7 @@ impl Tracker {
             id::ENTITY_EFFECT => {
                 let eid = r.read_varint()?;
                 let effect = Effect {
-                    id: r.read_i8()? as u8,
+                    id: r.read_u8()?.into(),
                     amplifier: r.read_i8()?.into(),
                     duration: r.read_varint()?,
                     flags: r.read_i8()? as u8,
@@ -831,7 +831,7 @@ impl Tracker {
             }
             id::REMOVE_ENTITY_EFFECT => {
                 let eid = r.read_varint()?;
-                let eff = r.read_i8()? as u8;
+                let eff = r.read_u8()?.into();
                 remove_effect(s, eid, eff)
             }
             id::PLAYER_INFO => {
@@ -962,11 +962,11 @@ fn shrink_item(e: &mut Entity, amount: i32) -> bool {
     else {
         return true;
     };
-    let left = i32::from(it.count).saturating_sub(amount.max(0));
+    let left = it.count.saturating_sub(amount.max(0));
     if left <= 0 {
         return true;
     }
-    it.count = left as i8;
+    it.count = left;
     false
 }
 

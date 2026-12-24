@@ -354,9 +354,19 @@ pub fn tick<W: BlockView<State = BlockState>>(
 
 /// Rule options that select between vanilla behaviours which depend on client history.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Options {
     /// Bounds of anvils and chests (default: [`HistoryShapes::Settled`]).
     pub history_shapes: HistoryShapes,
+}
+
+impl Options {
+    /// Which bounds anvils and chests collide with.
+    #[must_use]
+    pub const fn with_history_shapes(mut self, shapes: HistoryShapes) -> Self {
+        self.history_shapes = shapes;
+        self
+    }
 }
 
 /// [`tick`] with explicit [`Options`].

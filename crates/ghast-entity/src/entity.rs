@@ -52,7 +52,7 @@ pub struct Item {
     /// Item id.
     pub id: i32,
     /// Stack size.
-    pub count: i8,
+    pub count: i32,
     /// 1.8 damage / metadata.
     pub damage: i16,
     /// Raw NBT (`None` = no tag).
@@ -62,7 +62,7 @@ pub struct Item {
 impl Item {
     /// A stack (`damage` is 0 where the version has none, `nbt` `None` for no tag).
     #[must_use]
-    pub fn new(id: i32, count: i8, damage: i16, nbt: Option<Bytes>) -> Self {
+    pub fn new(id: i32, count: i32, damage: i16, nbt: Option<Bytes>) -> Self {
         Item {
             id,
             count,
@@ -76,8 +76,9 @@ impl Item {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub struct Effect {
-    /// Effect id (1 = speed, 8 = jump boost, ...).
-    pub id: u8,
+    /// Effect id in the classic 1-based numbering on every version (1 speed, 8 jump boost, 10
+    /// regeneration, ...); 26.x: the `minecraft:mob_effect` registry id + 1, the same numbers.
+    pub id: i32,
     /// Amplifier (level - 1): 26.x takes 0 to 255; before it, the signed byte of the packet, as
     /// those clients read it (the server's 255 is -1).
     pub amplifier: i16,
@@ -1283,9 +1284,9 @@ impl Entity {
         self.links.as_ref().map_or(&[], |l| &l.effects)
     }
 
-    /// The effect with this id, if active.
+    /// The effect with this id (classic numbering, see [`Effect::id`]), if active.
     #[must_use]
-    pub fn effect(&self, id: u8) -> Option<&Effect> {
+    pub fn effect(&self, id: i32) -> Option<&Effect> {
         self.effects().iter().find(|e| e.id == id)
     }
 }

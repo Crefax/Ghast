@@ -70,7 +70,8 @@ pub(crate) enum Dim {
     /// The leash holder: 0 none (or not loaded), 1 the player, 2 another entity, 3 another
     /// player.
     Leash,
-    /// The effect (`minecraft:mob_effect` registry id) is active.
+    /// The effect is active: its `minecraft:mob_effect` registry id, as the oracle lists it (one
+    /// less than [`ghast_entity::Effect::id`]).
     Effect(u8),
 }
 
@@ -344,7 +345,7 @@ fn read(
                 Some(_) => 2,
             },
         },
-        Dim::Effect(id) => usize::from(e.effect(id).is_some()),
+        Dim::Effect(id) => usize::from(e.effect(i32::from(id) + 1).is_some()),
     }
 }
 
@@ -378,6 +379,56 @@ pub(super) fn outcome(
         (o.kind, fx)
     };
     [one(0), one(1)]
+}
+
+/// The one row that reads an effect: a golden apple cures a zombie villager under weakness.
+#[cfg(all(test, feature = "v26_1"))]
+mod weakness {
+    use super::{Fx, kept_types};
+    use bytes::BufMut;
+    use ghast_protocol::RawPacket;
+    use ghast_protocol::codec::McWrite;
+    use ghast_protocol::v26_1::play::clientbound::id;
+
+    /// What a golden apple in the main hand does to the hand's stack, with the effect of this
+    /// `minecraft:mob_effect` registry id on the zombie villager.
+    fn cure(effect: Option<i32>) -> Fx {
+        // The tracker as the client runs it without the equipment interest.
+        let config = ghast_entity::Config::default()
+            .with_equipment(false)
+            .with_effects(false)
+            .with_kept_types(kept_types(775));
+        let mut t = ghast_entity::v26_1::Tracker::new(config);
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(9);
+        b.put_u128(1);
+        b.put_varint(153); // zombie villager
+        b.put_slice(&[0; 29]);
+        t.apply(&RawPacket::new(id::SPAWN_ENTITY, b.freeze()))
+            .unwrap();
+        if let Some(effect) = effect {
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(9);
+            b.put_varint(effect);
+            b.put_varint(0);
+            b.put_varint(600);
+            b.put_u8(0);
+            t.apply(&RawPacket::new(id::ENTITY_EFFECT, b.freeze()))
+                .unwrap();
+        }
+        let apple = ghast_data::v26_1::Item::from_name("golden_apple").unwrap();
+        let items = [Some((apple.id(), 0)), None];
+        let hands = [false; 2];
+        super::super::outcome(&t, 775, 9, "Bot", false, false, false, items, hands)[0].1
+    }
+
+    #[test]
+    fn a_golden_apple_cures_only_under_weakness() {
+        assert_eq!(cure(None), Fx::None);
+        assert_eq!(cure(Some(17)), Fx::Take); // weakness
+        assert_eq!(cure(Some(16)), Fx::None);
+        assert_eq!(cure(Some(18)), Fx::None);
+    }
 }
 
 /// The generated tables (`modern/v26_*.rs`) are the golden tables rendered: this test fails when

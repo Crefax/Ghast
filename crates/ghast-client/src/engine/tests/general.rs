@@ -705,7 +705,15 @@ fn immediate_respawn_1_16() {
         reason: 11,
         value: 1.0,
     });
-    e.handle(Inbound::Died { entity_id: 7 });
+    e.handle(Inbound::Death(crate::common::Death {
+        entity_id: 7,
+        killer_id: None,
+        message: crate::common::ChatMessage::from_text(
+            "Steve died".into(),
+            ChatPosition::System,
+            None,
+        ),
+    }));
     assert_eq!(e.outbound().as_slice(), [Outbound::Respawn]);
 }
 

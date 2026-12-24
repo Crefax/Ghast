@@ -572,13 +572,13 @@ impl Recorder {
     }
 
     /// Our status effects after a change (id → amplifier), as the full set.
-    pub(crate) fn effects(&mut self, effects: &std::collections::BTreeMap<i8, i16>) {
+    pub(crate) fn effects(&mut self, effects: &std::collections::BTreeMap<i32, i16>) {
         if self.started() {
             // 26.x: the oracle takes the `mob_effect` registry id (the engine's number - 1).
-            let shift = i16::from(matches!(self.ver, Some(Ver::Modern(_))));
+            let shift = i32::from(matches!(self.ver, Some(Ver::Modern(_))));
             let e: Vec<String> = effects
                 .iter()
-                .map(|(id, a)| format!("[{},{a}]", i16::from(*id) - shift))
+                .map(|(id, a)| format!("[{},{a}]", id - shift))
                 .collect();
             self.events.push(format!(
                 r#"{{"type":"effects","effects":[{}]}}"#,

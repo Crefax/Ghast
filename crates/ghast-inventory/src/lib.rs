@@ -105,8 +105,6 @@ pub use inventory::{
 pub use item::{Enchantment, EnchantmentId, ItemKind, ItemText};
 pub use merchant::TradeOffer;
 pub use mount::{MountArmor, MountRules};
-#[cfg(feature = "v26_1")]
-pub use packets::PACKET_IDS_26_1;
 pub use rules::{Version, VersionNotEnabled};
 pub use sim::OUTSIDE;
 pub use stack::{

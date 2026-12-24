@@ -341,7 +341,7 @@ pub fn entity_name(name: &str) -> String {
 
 /// A dropped item's `(id, damage, count)`.
 fn item_entity(e: &ghast_entity::Entity) -> Option<(i32, i16, i32)> {
-    e.item().map(|it| (it.id, it.damage, i32::from(it.count)))
+    e.item().map(|it| (it.id, it.damage, it.count))
 }
 
 /// The column of a chunk packet or of a block entity the page may draw (a sign's text …).

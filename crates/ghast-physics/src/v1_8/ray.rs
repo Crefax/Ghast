@@ -29,7 +29,7 @@ pub enum RayShape {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct StairsPasses {
     /// The two skipped pass indices.
-    pub skipped: [u8; 2],
+    skipped: [u8; 2],
 }
 
 impl StairsPasses {

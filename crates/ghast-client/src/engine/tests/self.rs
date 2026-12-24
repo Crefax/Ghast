@@ -97,15 +97,20 @@ fn modern(v: GameVersion) -> bool {
 
 /// `entity_effect` for us: speed (1) II for `duration` ticks.
 fn effect(v: GameVersion, amplifier: i8, duration: i32) -> RawPacket {
+    effect_of(v, 1, amplifier, duration)
+}
+
+/// `entity_effect` for us with the effect `id` in the classic numbering.
+fn effect_of(v: GameVersion, id: i32, amplifier: i8, duration: i32) -> RawPacket {
     let mut b = bytes::BytesMut::new();
     b.put_varint(ME);
     if modern(v) {
-        b.put_varint(0); // registry id 0 = speed
+        b.put_varint(id - 1); // the registry id: 0 = speed
         b.put_varint(i32::from(amplifier));
         b.put_varint(duration);
         b.put_u8(0x06);
     } else {
-        b.put_i8(1);
+        b.put_u8(u8::try_from(id).unwrap());
         b.put_i8(amplifier);
         b.put_varint(duration);
         b.put_u8(if v == GameVersion::V1_8_9 { 1 } else { 0x06 });
@@ -114,12 +119,16 @@ fn effect(v: GameVersion, amplifier: i8, duration: i32) -> RawPacket {
 }
 
 fn remove_effect(v: GameVersion) -> RawPacket {
+    remove_effect_of(v, 1)
+}
+
+fn remove_effect_of(v: GameVersion, id: i32) -> RawPacket {
     let mut b = bytes::BytesMut::new();
     b.put_varint(ME);
     if modern(v) {
-        b.put_varint(0);
+        b.put_varint(id - 1);
     } else {
-        b.put_i8(1);
+        b.put_u8(u8::try_from(id).unwrap());
     }
     RawPacket::new(pid(v, "remove_effect"), b.freeze())
 }
@@ -153,6 +162,95 @@ fn absorption(v: GameVersion, a: f32) -> RawPacket {
 fn tick_with(e: &mut Engine<Box<dyn Sim>>, f: impl FnMut(&mut TickContext<'_>)) {
     let mut b = Script(f);
     e.tick(&mut b, Instant::now());
+}
+
+/// A zombie with our id, spawned in an entity tracker of the version.
+fn tracked_zombie(v: GameVersion) -> Box<dyn FnMut(&RawPacket) -> Vec<i32>> {
+    let mut b = bytes::BytesMut::new();
+    b.put_varint(ME);
+    if v != GameVersion::V1_8_9 {
+        b.put_u128(1);
+    }
+    macro_rules! tracker {
+        ($m:ident, $p:ident, $spawn:ident) => {{
+            use ghast_entity::$m::Tracker;
+            let mut t = Tracker::new(ghast_entity::Config::default());
+            let id = ghast_protocol::$p::play::clientbound::id::$spawn;
+            t.apply(&RawPacket::new(id, b.freeze())).unwrap();
+            Box::new(move |raw| {
+                assert_eq!(t.apply(raw), Ok(ghast_entity::Applied::Changed));
+                let e = t.get(ME).unwrap();
+                let ids: Vec<i32> = e.effects().iter().map(|x| x.id).collect();
+                assert!(ids.iter().all(|&id| e.effect(id).unwrap().id == id));
+                ids
+            })
+        }};
+    }
+    match v {
+        GameVersion::V1_8_9 => {
+            b.put_u8(54);
+            b.put_slice(&[0; 21]);
+            b.put_u8(0x7f);
+            tracker!(v1_8, v1_8, SPAWN_ENTITY_LIVING)
+        }
+        GameVersion::V1_12_2 => {
+            b.put_varint(54);
+            b.put_slice(&[0; 33]);
+            b.put_u8(0xff);
+            tracker!(v1_12, v1_12_2, SPAWN_ENTITY_LIVING)
+        }
+        GameVersion::V1_16_5 => {
+            b.put_varint(107);
+            b.put_slice(&[0; 33]);
+            tracker!(v1_16_5, v1_16_5, SPAWN_ENTITY_LIVING)
+        }
+        GameVersion::V26_1 => {
+            b.put_varint(150);
+            b.put_slice(&[0; 29]);
+            tracker!(v26_1, v26_1, SPAWN_ENTITY)
+        }
+        _ => unreachable!("{v:?}"),
+    }
+}
+
+/// The client and the entity tracker give one effect the same id, the classic 1-based one, from
+/// the same packet; an id over a byte (26.x) or over 127 stays itself, and its removal finds it.
+#[test]
+fn effect_ids_agree_with_the_tracker() {
+    for v in [
+        GameVersion::V1_8_9,
+        GameVersion::V1_12_2,
+        GameVersion::V1_16_5,
+        GameVersion::V26_1,
+    ] {
+        let mut e = engine(v);
+        join(&mut e);
+        let mut tracker = tracked_zombie(v);
+        let mut ids = vec![1, 8, 10, 18, 126, 127, 128, 129, 200, 255];
+        if modern(v) {
+            ids.extend([256, 257, 264, 100_000]);
+        }
+        for (n, &id) in ids.iter().enumerate() {
+            let raw = effect_of(v, id, 0, 600);
+            feed(&mut e, &raw);
+            let client: Vec<i32> = e.core.active_effects.iter().map(|a| a.id).collect();
+            assert_eq!(client, ids[..=n], "{v:?}");
+            assert!(e.core.effects.contains_key(&id), "{v:?} {id}");
+            assert_eq!(tracker(&raw), ids[..=n], "{v:?}");
+        }
+        while !ids.is_empty() {
+            let id = ids.remove(0);
+            let raw = remove_effect_of(v, id);
+            feed(&mut e, &raw);
+            let client: Vec<i32> = e.core.active_effects.iter().map(|a| a.id).collect();
+            assert_eq!(client, ids, "{v:?}");
+            assert!(!e.core.effects.contains_key(&id), "{v:?} {id}");
+            assert!(
+                matches!(e.core.pending.effects().last(), Some(EffectEvent::Removed(x)) if *x == id)
+            );
+            assert_eq!(tracker(&raw), ids, "{v:?}");
+        }
+    }
 }
 
 /// Effects keep their duration and the tick the behaviour first saw them; every packet is an

@@ -769,10 +769,6 @@ pub(crate) const fn packet_ids_modern(mv: Mv) -> &'static [i32] {
     }
 }
 
-/// Clientbound 26.1 play packet ids [`Inventory::apply_raw_v26_1`] handles.
-#[cfg(feature = "v26_1")]
-pub const PACKET_IDS_26_1: &[i32] = m775::PACKET_IDS;
-
 #[cfg(feature = "v26_1")]
 pub(crate) use m775::hashed_slot as hashed_775;
 

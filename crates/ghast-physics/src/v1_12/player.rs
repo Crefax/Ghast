@@ -387,6 +387,7 @@ pub fn tick<W: BlockView<State = BlockState>>(
 /// Rule options (none yet in 1.12: no history-dependent shapes). Kept for the [`crate::Ruleset`]
 /// shape and future additions.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Hash)]
+#[non_exhaustive]
 pub struct Options {}
 
 /// [`tick`] with explicit [`Options`].

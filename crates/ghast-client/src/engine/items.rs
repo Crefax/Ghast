@@ -593,7 +593,7 @@ pub(super) fn entity_click(
                 Some(it) => match u16::try_from(it.id) {
                     Ok(item) => hands::InteractEffect::Receive {
                         item,
-                        count: it.count,
+                        count: it.count.clamp(0, 255) as u8,
                     },
                     Err(_) => hands::InteractEffect::None,
                 },
@@ -859,7 +859,7 @@ pub(super) fn dig_haste(c: &Core) -> u8 {
 /// 1.16.5 `StatusEffectUtil.hasHaste` / `getHasteAmplifier`: haste or conduit power (29), the
 /// larger amplifier, at least 0 (a server's 255 arrives as −1).
 #[inline(never)]
-fn dig_haste_1_16(effects: &std::collections::BTreeMap<i8, i16>) -> u8 {
+fn dig_haste_1_16(effects: &std::collections::BTreeMap<i32, i16>) -> u8 {
     [3, 29]
         .iter()
         .filter_map(|id| effects.get(id))

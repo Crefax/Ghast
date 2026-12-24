@@ -1049,11 +1049,11 @@ pub(super) fn replay_file_with(
                 .any(|r| r[0] <= cx && cx <= r[2] && r[1] <= cz && cz <= r[3])
         };
         // The player's effects as the server set them (an `effects` event replaces the set).
-        let mut effects: Vec<i8> = setup["effects"]
+        let mut effects: Vec<i32> = setup["effects"]
             .as_array()
             .unwrap()
             .iter()
-            .map(|e| e[0].as_i64().unwrap() as i8)
+            .map(|e| e[0].as_i64().unwrap() as i32)
             .collect();
         for (k, rec) in ticks.iter().enumerate().skip(1) {
             if !column_loaded(&ticks[k - 1]["state"]) {
@@ -1119,11 +1119,11 @@ pub(super) fn replay_file_with(
                         });
                     }
                     "effects" => {
-                        let list: Vec<(i8, i8)> = ev["effects"]
+                        let list: Vec<(i32, i16)> = ev["effects"]
                             .as_array()
                             .unwrap()
                             .iter()
-                            .map(|f| (f[0].as_i64().unwrap() as i8, f[1].as_i64().unwrap() as i8))
+                            .map(|f| (f[0].as_i64().unwrap() as i32, f[1].as_i64().unwrap() as i16))
                             .collect();
                         for id in effects.clone() {
                             if !list.iter().any(|f| f.0 == id) {
@@ -1131,11 +1131,13 @@ pub(super) fn replay_file_with(
                             }
                         }
                         for &(id, amplifier) in &list {
-                            e.handle(Inbound::Effect {
+                            e.handle(Inbound::EffectApplied(crate::common::StatusEffect {
                                 entity_id: 1,
                                 id,
                                 amplifier,
-                            });
+                                duration: 600,
+                                flags: 0,
+                            }));
                         }
                         effects = list.iter().map(|f| f.0).collect();
                     }

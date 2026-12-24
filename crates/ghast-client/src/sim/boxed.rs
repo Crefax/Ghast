@@ -189,7 +189,7 @@ impl Sim for Box<dyn Sim> {
     fn movement_speed(&mut self, base: f64, modifiers: &[(u128, f64, u8)]) {
         (**self).movement_speed(base, modifiers);
     }
-    fn status_effects(&mut self, effects: &std::collections::BTreeMap<i8, i16>) {
+    fn status_effects(&mut self, effects: &std::collections::BTreeMap<i32, i16>) {
         (**self).status_effects(effects);
     }
     fn boots(&mut self, depth_strider: u8, soul_speed: u8) {

@@ -234,7 +234,7 @@ pub(crate) struct Core {
     /// The look changed in the last movement step (window clicks need a still player).
     turned: bool,
     /// Our active status effects: id → amplifier.
-    effects: std::collections::BTreeMap<i8, i16>,
+    effects: std::collections::BTreeMap<i32, i16>,
     /// Our active status effects with durations ([`TickContext::effects`]).
     active_effects: Vec<crate::common::ActiveEffect>,
     /// The world's spawn point (`spawn_position`).
