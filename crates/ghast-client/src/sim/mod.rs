@@ -28,6 +28,8 @@ mod place116;
 #[cfg(feature = "v1_8")]
 mod place18;
 pub(crate) mod predict;
+#[cfg(all(test, any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5")))]
+mod shared_chunks_tests;
 #[cfg(any(ghast_modern, feature = "v1_12_2", feature = "v1_16_5"))]
 mod teams;
 #[cfg(test)]
@@ -1038,7 +1040,7 @@ pub(crate) struct SimOptions {
     pub entities: Option<ghast_entity::Config>,
     /// What the world keeps besides block states (default: nothing, see [`config`]).
     pub world: Option<WorldConfig>,
-    /// Share section storage through this store (modern versions; the others ignore it).
+    /// Share section storage through this store.
     pub shared_chunks: Option<ghast_world::SharedChunks>,
     /// The player's scoreboard name (team membership for entity pushes, 1.12.2, 1.16.5 and
     /// 26.1+).

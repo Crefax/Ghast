@@ -275,7 +275,7 @@ impl Sim18 {
 impl Sim18 {
     pub(crate) fn new() -> Self {
         Sim18 {
-            world: ghast_world::v1_8::World::new(config()),
+            world: new_world!(v1_8, config()),
             player: ghast_physics::v1_8::PlayerState::new([0.0; 3], 0.0, 0.0),
             packets: ghast_physics::Packets::new(),
             rec: None,
@@ -355,11 +355,11 @@ impl Sim18 {
         s.force_step_position = opts.force_step_position;
         s.entities = opts.entities.map(ghast_entity::v1_8::Tracker::new);
         if let Some(c) = opts.world {
-            s.world = ghast_world::v1_8::World::new(c);
+            s.world = new_world!(v1_8, c);
             s.block_entities = c.block_entities;
         }
-        if opts.shared_chunks.is_some() {
-            log::debug!("shared chunks are not used on 1.8.9; every section stays owned");
+        if let Some(cache) = &opts.shared_chunks {
+            s.world.set_shared_chunks(Some(cache.clone()));
         }
         if let Some(p) = opts.record.as_deref() {
             match crate::record::Recorder::create(p) {

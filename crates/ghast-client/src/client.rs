@@ -397,10 +397,10 @@ impl Client {
 
     /// Share the block storage of chunk sections with every other client given the same
     /// store (see [`ghast_world::SharedChunks`]): bots in the same area then hold one copy of
-    /// each identical section instead of one each. Reads stay as fast as without it; a block
-    /// change copies only the section it touches, for this bot only. Opt-in (default: every
-    /// bot owns its sections). Used by the modern versions (26.1 – 26.4); the older versions
-    /// ignore it.
+    /// each identical section instead of one each. Reads take no lock; a block change copies
+    /// only the section it touches, for this bot only. Opt-in (default: every bot owns its
+    /// sections). Works on every version; bots on different versions can use the same store, but
+    /// only bots on the same one share sections.
     ///
     /// ```no_run
     /// use ghast_client::{Account, Client, GameVersion, world::SharedChunks};

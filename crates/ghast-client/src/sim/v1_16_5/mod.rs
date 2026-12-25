@@ -766,7 +766,7 @@ impl Sim16 {
 
     pub(crate) fn new() -> Self {
         Sim16 {
-            world: ghast_world::v1_16_5::World::new(config()),
+            world: new_world!(v1_16_5, config()),
             player: ghast_physics::v1_16_5::PlayerState::new([0.0; 3], 0.0, 0.0),
             packets: ghast_physics::Packets::new(),
             rec: None,
@@ -819,11 +819,11 @@ impl Sim16 {
             s.profile_name = n.as_str().into();
         }
         if let Some(c) = opts.world {
-            s.world = ghast_world::v1_16_5::World::new(c);
+            s.world = new_world!(v1_16_5, c);
             s.block_entities = c.block_entities;
         }
-        if opts.shared_chunks.is_some() {
-            log::debug!("shared chunks are not used on 1.16.5; every section stays owned");
+        if let Some(cache) = &opts.shared_chunks {
+            s.world.set_shared_chunks(Some(cache.clone()));
         }
         s.update_slow();
         if let Some(p) = opts.record.as_deref() {

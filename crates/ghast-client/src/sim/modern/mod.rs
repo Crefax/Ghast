@@ -892,16 +892,12 @@ fn glider_equipped(inv: &ghast_inventory::Inventory) -> bool {
         .any(|(s, slot)| s.is_some_and(|s| can_glide_using(s, slot)))
 }
 
-/// A world with `c`. Tests: `GHAST_TEST_SHARED=1` gives every world of the test binary one
-/// shared section store, so the whole suite can be replayed with sharing on.
+/// A world with `c` (tests: see `test_store`).
 fn new_world(c: ghast_world::WorldConfig) -> super::world::World {
     #[cfg_attr(not(test), allow(unused_mut))]
     let mut w = super::world::World::new(c);
     #[cfg(test)]
-    if std::env::var_os("GHAST_TEST_SHARED").is_some() {
-        static STORE: std::sync::OnceLock<ghast_world::SharedChunks> = std::sync::OnceLock::new();
-        w.set_shared_chunks(Some(STORE.get_or_init(Default::default).clone()));
-    }
+    w.set_shared_chunks(crate::sim::shared::test_store());
     w
 }
 

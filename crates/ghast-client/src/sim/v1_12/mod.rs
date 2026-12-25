@@ -317,7 +317,7 @@ impl Sim12 {
 
     pub(crate) fn new() -> Self {
         Sim12 {
-            world: ghast_world::v1_12::World::new(config()),
+            world: new_world!(v1_12, config()),
             player: fresh_player_1_12(),
             packets: ghast_physics::Packets::new(),
             force_step_position: ForceStepPosition::Off,
@@ -441,11 +441,11 @@ impl Sim12 {
             s.profile_name = n.as_str().into();
         }
         if let Some(c) = opts.world {
-            s.world = ghast_world::v1_12::World::new(c);
+            s.world = new_world!(v1_12, c);
             s.block_entities = c.block_entities;
         }
-        if opts.shared_chunks.is_some() {
-            log::debug!("shared chunks are not used on 1.12.2; every section stays owned");
+        if let Some(cache) = &opts.shared_chunks {
+            s.world.set_shared_chunks(Some(cache.clone()));
         }
         if let Some(p) = opts.record.as_deref() {
             match crate::record::Recorder::create(p) {

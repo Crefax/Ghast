@@ -38,6 +38,27 @@ macro_rules! world_view_forwards {
     };
 }
 
+/// Tests: with `GHAST_TEST_SHARED=1` every world of the test binary uses this one section store,
+/// so the whole suite can be replayed with sharing on.
+#[cfg(test)]
+pub(super) fn test_store() -> Option<ghast_world::SharedChunks> {
+    static STORE: std::sync::OnceLock<ghast_world::SharedChunks> = std::sync::OnceLock::new();
+    std::env::var_os("GHAST_TEST_SHARED").map(|_| STORE.get_or_init(Default::default).clone())
+}
+
+/// A world of `ghast-world`'s module `$version` with the configuration `$config` (tests: see
+/// [`test_store`]).
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+macro_rules! new_world {
+    ($version:ident, $config:expr) => {{
+        #[cfg_attr(not(test), allow(unused_mut))]
+        let mut w = ghast_world::$version::World::new($config);
+        #[cfg(test)]
+        w.set_shared_chunks(crate::sim::shared::test_store());
+        w
+    }};
+}
+
 /// The typed world reads of the 1.8.9 – 1.16.5 views over their shared column store: border,
 /// block entities, biome names from `$data` (the version's `ghast-data` module) and, with
 /// `column_biomes_and_light`, the per-(x, z) biomes and the kept light of 1.8.9 / 1.12.2.
