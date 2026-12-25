@@ -8,6 +8,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.1 — 2026-12-25
+
+Bots of a `Swarm` that stand in the same area need much less memory, on every version. No code changes
+are needed.
+
 ### Added
 - `SharedChunks` works on 1.8.9, 1.12.2 and 1.16.5 too: bots in the same area hold one copy of
   identical chunk sections. `Client::shared_chunks` was ignored there before. New in `ghast-world`:
