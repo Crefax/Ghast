@@ -17,14 +17,18 @@ use ghast_protocol::v1_8::play::clientbound::{
     MultiBlockChange, Respawn, TileEntityData, UpdateSign,
 };
 
+use crate::Section;
 use crate::border::{Border, LerpMath, border_packet};
 use crate::column::{
-    Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, SectionLight, Sections,
+    Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, SectionLight, Sections, Store,
+    clear_blocks,
 };
 use crate::helpers::{LIGHT_BYTES, changed, nibbles, same_block_id as same_block};
-use crate::section::{SECTION_VOLUME, SectionBuilder};
-use crate::{Applied, ChunkPos, WorldConfig, WorldError};
+use crate::section::{Counted, SECTION_VOLUME, SectionBuilder};
+use crate::{Applied, ChunkPos, SharedChunks, WorldConfig, WorldError};
 
+/// Protocol number (keeps the sections of different block-id tables apart in a store).
+const PROTOCOL: u16 = 47;
 /// Bytes of block states per section.
 const BLOCK_BYTES: usize = 4096 * 2;
 /// Biome bytes of a ground-up chunk.
@@ -59,6 +63,8 @@ pub struct World {
     dimension: i32,
     builder: SectionBuilder,
     border: Border,
+    /// Where non-uniform sections are shared with other worlds.
+    shared: Option<SharedChunks>,
 }
 
 impl std::fmt::Debug for World {
@@ -81,6 +87,7 @@ impl World {
             dimension: 0,
             builder: SectionBuilder::new(STATE_SPACE),
             border: Border::new(LerpMath::Float),
+            shared: None,
         }
     }
 
@@ -118,6 +125,19 @@ impl World {
         self.dimension
     }
 
+    /// Shares the block storage of the sections this world decodes or changes from now on through
+    /// `cache` (see [`SharedChunks`]), or stops sharing (`None`). Columns already loaded keep the
+    /// storage they have. Without a store (the default) every section is this world's own.
+    pub fn set_shared_chunks(&mut self, cache: Option<SharedChunks>) {
+        self.shared = cache;
+    }
+
+    /// The store this world shares sections through, if any.
+    #[must_use]
+    pub fn shared_chunks(&self) -> Option<&SharedChunks> {
+        self.shared.as_ref()
+    }
+
     /// The configuration.
     #[must_use]
     pub fn config(&self) -> WorldConfig {
@@ -134,13 +154,22 @@ impl World {
     /// block before the server confirms). Returns `false` and does nothing when the column is not
     /// loaded or the position is outside the world.
     pub fn set_block_state(&mut self, x: i32, y: i32, z: i32, s: BlockState) -> bool {
-        set_block(
-            &mut self.columns,
-            x,
-            y,
-            z,
-            BlockState::from_raw_vanilla(s.raw()).raw(),
-        )
+        self.set_block(x, y, z, BlockState::from_raw_vanilla(s.raw()).raw())
+    }
+
+    /// `false`: the column is not loaded or the position is outside the world.
+    fn set_block(&mut self, x: i32, y: i32, z: i32, raw: u16) -> bool {
+        if self.shared.is_none() {
+            return set_block(&mut self.columns, x, y, z, raw);
+        }
+        if !in_world(x, y, z) {
+            return false;
+        }
+        let Some(c) = self.columns.get_mut(x >> 4, z >> 4) else {
+            return false;
+        };
+        c.change_block((x, y, z), raw, same_block, store(&self.shared));
+        true
     }
 
     /// The world border.
@@ -301,6 +330,7 @@ impl World {
         let has_sky = self.dimension == 0;
         match decode(
             &mut self.builder,
+            self.shared.as_ref(),
             self.config,
             x,
             z,
@@ -353,19 +383,24 @@ impl World {
             }
             let start = k * BLOCK_BYTES;
             let count = (len.saturating_sub(start) / 2).min(SECTION_VOLUME);
+            if count == SECTION_VOLUME {
+                let b = &data[start..start + BLOCK_BYTES];
+                let section = load_section(&mut self.builder, self.shared.as_ref(), b);
+                col.sections.put(j, section);
+                k += 1;
+                continue;
+            }
+            // The cut section stays this world's own.
             let mut states = [0u16; SECTION_VOLUME];
             if let Some(old) = col.sections.get(j) {
                 old.for_each(|i, s| states[i] = s);
             }
             let bytes = &data[start.min(len)..];
             for (s, pair) in states[..count].iter_mut().zip(bytes.as_chunks::<2>().0) {
-                *s = BlockState::from_raw_vanilla(u16::from_le_bytes(*pair)).raw();
+                *s = read_state(*pair);
             }
             col.sections.put(j, self.builder.build(&states));
-            if count < SECTION_VOLUME {
-                return;
-            }
-            k += 1;
+            return;
         }
         // Every block array was complete: whole light arrays, then biomes, while they fit.
         let n = k;
@@ -431,6 +466,7 @@ impl World {
             off += len;
             let d = decode(
                 &mut self.builder,
+                self.shared.as_ref(),
                 self.config,
                 m.x,
                 m.z,
@@ -448,13 +484,7 @@ impl World {
     /// map); unloaded columns and positions outside the world are ignored.
     pub fn apply_block_change(&mut self, p: &BlockChange) -> Applied {
         let s = raw_from_wire(p.r#type);
-        changed(set_block(
-            &mut self.columns,
-            p.location.x,
-            p.location.y,
-            p.location.z,
-            s,
-        ))
+        changed(self.set_block(p.location.x, p.location.y, p.location.z, s))
     }
 
     /// `multi_block_change` (records `x << 4 | z`, `y`, state).
@@ -462,11 +492,12 @@ impl World {
         let Some(col) = self.columns.get_mut(p.chunk_x, p.chunk_z) else {
             return Applied::Ignored;
         };
-        for r in &p.records {
+        let blocks = p.records.iter().map(|r| {
             let x = i32::from(r.horizontal_pos >> 4);
             let z = i32::from(r.horizontal_pos & 15);
-            col.set_raw_with(x, i32::from(r.y), z, raw_from_wire(r.block_id), same_block);
-        }
+            (x, i32::from(r.y), z, raw_from_wire(r.block_id))
+        });
+        col.change_blocks(blocks, same_block, store(&self.shared));
         Applied::Changed
     }
 
@@ -477,6 +508,8 @@ impl World {
         let by = f64::from(p.y) as i32;
         let bz = f64::from(p.z) as i32;
         let mut any = false;
+        // With a store: cleared section by section below.
+        let mut cleared = Vec::new();
         for o in &p.affected_block_offsets {
             let (x, y, z) = (
                 bx.wrapping_add(i32::from(o.x)),
@@ -484,8 +517,16 @@ impl World {
                 bz.wrapping_add(i32::from(o.z)),
             );
             if self.columns.raw(x, y, z).is_some_and(|s| s >> 4 != 0) {
-                any |= set_block(&mut self.columns, x, y, z, 0);
+                if self.shared.is_none() {
+                    any |= set_block(&mut self.columns, x, y, z, 0);
+                } else if in_world(x, y, z) {
+                    cleared.push((x, y, z));
+                }
             }
+        }
+        if !cleared.is_empty() {
+            clear_blocks(&mut self.columns, &cleared, same_block, store(&self.shared));
+            any = true;
         }
         changed(any)
     }
@@ -534,11 +575,19 @@ fn raw_from_wire(v: i32) -> u16 {
     u16::try_from(v).map_or(0, |r| BlockState::from_raw_vanilla(r).raw())
 }
 
+/// Vanilla's `World.isValidPos`.
+fn in_world(x: i32, y: i32, z: i32) -> bool {
+    (0..MAX_Y).contains(&y) && (-MAX_XZ..MAX_XZ).contains(&x) && (-MAX_XZ..MAX_XZ).contains(&z)
+}
+
+/// The store of `shared` as this version's columns use it.
+#[inline]
+fn store(shared: &Option<SharedChunks>) -> Store<'_> {
+    shared.as_ref().map(|cache| (cache, PROTOCOL))
+}
+
 fn set_block(columns: &mut ColumnMap, x: i32, y: i32, z: i32, raw: u16) -> bool {
-    if !(0..MAX_Y).contains(&y)
-        || !(-MAX_XZ..MAX_XZ).contains(&x)
-        || !(-MAX_XZ..MAX_XZ).contains(&z)
-    {
+    if !in_world(x, y, z) {
         return false;
     }
     match columns.get_mut(x >> 4, z >> 4) {
@@ -566,9 +615,45 @@ struct Decoded {
     biomes: Biomes,
 }
 
+/// The section of [`BLOCK_BYTES`] bytes of block states, through the store when there is one.
+fn load_section(
+    builder: &mut SectionBuilder,
+    shared: Option<&SharedChunks>,
+    b: &[u8],
+) -> Option<Counted> {
+    let Some(cache) = shared else {
+        return decode_section(builder, b);
+    };
+    if b[2..] == b[..b.len() - 2] {
+        // One value everywhere: nothing to share.
+        return match read_state([b[0], b[1]]) {
+            0 => None,
+            s => Some((Section::Uniform(s), SECTION_VOLUME as u16)),
+        };
+    }
+    let decode = || Ok::<_, std::convert::Infallible>(decode_section(builder, b));
+    let Ok(section) = cache.load(PROTOCOL, b, decode);
+    section
+}
+
+/// A block state of the wire (unknown values are air).
+#[inline(always)]
+fn read_state(pair: [u8; 2]) -> u16 {
+    BlockState::from_raw_vanilla(u16::from_le_bytes(pair)).raw()
+}
+
+fn decode_section(builder: &mut SectionBuilder, b: &[u8]) -> Option<Counted> {
+    let mut states = [0u16; SECTION_VOLUME];
+    for (s, pair) in states.iter_mut().zip(b.as_chunks::<2>().0) {
+        *s = read_state(*pair);
+    }
+    builder.build(&states)
+}
+
 #[allow(clippy::too_many_arguments)]
 fn decode(
     builder: &mut SectionBuilder,
+    shared: Option<&SharedChunks>,
     config: WorldConfig,
     x: i32,
     z: i32,
@@ -612,12 +697,8 @@ fn decode(
         if mask & (1 << j) == 0 {
             continue;
         }
-        let mut states = [0u16; SECTION_VOLUME];
         let b = &data[k * BLOCK_BYTES..(k + 1) * BLOCK_BYTES];
-        for (s, pair) in states.iter_mut().zip(b.as_chunks::<2>().0) {
-            *s = BlockState::from_raw_vanilla(u16::from_le_bytes(*pair)).raw();
-        }
-        out.sections.put(j, builder.build(&states));
+        out.sections.put(j, load_section(builder, shared, b));
         if config.light {
             let bl = blocks + k * LIGHT_BYTES;
             let block = nibbles(&data[bl..bl + LIGHT_BYTES]);

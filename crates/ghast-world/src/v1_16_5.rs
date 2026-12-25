@@ -28,14 +28,26 @@ use ghast_protocol::v1_16_5::play::clientbound::{
 };
 
 use crate::border::{Border, LerpMath, border_packet};
-use crate::column::{Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, Sections};
-use crate::helpers::{changed, raw_state_or_air};
+use crate::column::{
+    Biomes, BlockEntity, Column, ColumnMap, MAX_Y, SECTIONS, Sections, Store, clear_blocks,
+};
+use crate::helpers::{ContainerLayout, Cursor, changed, raw_state_or_air, shareable_len};
 use crate::packed::{unpack_be, words_needed};
 use crate::section::{Counted, SECTION_VOLUME, SectionBuilder};
-use crate::{Applied, ChunkPos, WorldConfig, WorldError};
+use crate::{Applied, ChunkPos, SharedChunks, WorldConfig, WorldError};
 
 /// Bits per block of the global palette: `ceil(log2(STATE_COUNT))` (15 for 1.16.5).
 pub const GLOBAL_BITS: u32 = usize::BITS - (STATE_COUNT - 1).leading_zeros();
+
+/// Protocol number (keeps the sections of different block-id tables apart in a store).
+const PROTOCOL: u16 = 754;
+
+/// The block container of a section.
+const CONTAINER: ContainerLayout = ContainerLayout {
+    global_bits: GLOBAL_BITS,
+    global_len: false,
+    longs: words_needed,
+};
 
 /// Clientbound play packet ids this world consumes (for a `PacketFilter`).
 pub const PACKET_IDS: &[i32] = &[
@@ -99,6 +111,8 @@ pub struct World {
     world_name: String,
     view: ViewWindow,
     border: Border,
+    /// Where non-uniform sections are shared with other worlds.
+    shared: Option<SharedChunks>,
 }
 
 impl std::fmt::Debug for World {
@@ -128,6 +142,7 @@ impl World {
             world_name: String::new(),
             view: ViewWindow::default(),
             border: Border::new(LerpMath::Double),
+            shared: None,
         }
     }
 
@@ -176,6 +191,19 @@ impl World {
         self.view.center.map(|(x, z)| ChunkPos::new(x, z))
     }
 
+    /// Shares the block storage of the sections this world decodes or changes from now on through
+    /// `cache` (see [`SharedChunks`]), or stops sharing (`None`). Columns already loaded keep the
+    /// storage they have. Without a store (the default) every section is this world's own.
+    pub fn set_shared_chunks(&mut self, cache: Option<SharedChunks>) {
+        self.shared = cache;
+    }
+
+    /// The store this world shares sections through, if any.
+    #[must_use]
+    pub fn shared_chunks(&self) -> Option<&SharedChunks> {
+        self.shared.as_ref()
+    }
+
     /// The configuration.
     #[must_use]
     pub fn config(&self) -> WorldConfig {
@@ -191,7 +219,22 @@ impl World {
     /// Sets a block locally (client-side prediction). Returns `false` and does nothing when the
     /// column is not loaded or `y` is outside `0..256`.
     pub fn set_block_state(&mut self, x: i32, y: i32, z: i32, s: BlockState) -> bool {
-        set_block(&mut self.columns, x, y, z, s.id())
+        self.set_block(x, y, z, s.id())
+    }
+
+    /// `false`: the column is not loaded or the position is outside the world.
+    fn set_block(&mut self, x: i32, y: i32, z: i32, raw: u16) -> bool {
+        if self.shared.is_none() {
+            return set_block(&mut self.columns, x, y, z, raw);
+        }
+        if !(0..MAX_Y).contains(&y) {
+            return false;
+        }
+        let Some(c) = self.columns.get_mut(x >> 4, z >> 4) else {
+            return false;
+        };
+        c.change_block((x, y, z), raw, same_block, store(&self.shared));
+        true
     }
 
     /// The world border.
@@ -399,8 +442,9 @@ impl World {
         // (no section is 0 bytes long), as on 1.8 and 1.12.
         let mask = if full && data.is_empty() { 0 } else { mask };
         let mut sections = Sections::default();
+        let shared = self.shared.as_ref();
         if let Err(e) =
-            BUILDER.with_borrow_mut(|b| decode_sections(b, x, z, mask, data, &mut sections))
+            BUILDER.with_borrow_mut(|b| decode_sections(b, shared, x, z, mask, data, &mut sections))
         {
             self.columns.remove(x, z);
             return Err(e);
@@ -440,8 +484,7 @@ impl World {
 
     /// `block_change`. Unknown state ids read as air; unloaded columns are ignored.
     pub fn apply_block_change(&mut self, p: &BlockChange) -> Applied {
-        changed(set_block(
-            &mut self.columns,
+        changed(self.set_block(
             p.location.x,
             p.location.y,
             p.location.z,
@@ -457,17 +500,13 @@ impl World {
         let Some(col) = self.columns.get_mut(c.x, c.z) else {
             return Applied::Ignored;
         };
-        for &r in &p.records {
+        let blocks = p.records.iter().map(|&r| {
             let local = (r & 0xFFF) as i32;
             let y = sy.wrapping_mul(16).wrapping_add(local & 15);
-            col.set_raw_with(
-                (local >> 8) & 15,
-                y,
-                (local >> 4) & 15,
-                raw_from_wire(((r as u64) >> 12) as i64),
-                same_block,
-            );
-        }
+            let state = raw_from_wire(((r as u64) >> 12) as i64);
+            ((local >> 8) & 15, y, (local >> 4) & 15, state)
+        });
+        col.change_blocks(blocks, same_block, store(&self.shared));
         Applied::Changed
     }
 
@@ -476,6 +515,8 @@ impl World {
     pub fn apply_explosion(&mut self, p: &Explosion) -> Applied {
         let (bx, by, bz) = (floor(p.x), floor(p.y), floor(p.z));
         let mut any = false;
+        // With a store: cleared section by section below.
+        let mut cleared = Vec::new();
         for o in &p.affected_block_offsets {
             let (x, y, z) = (
                 bx.wrapping_add(i32::from(o.x)),
@@ -487,8 +528,16 @@ impl World {
                 .raw(x, y, z)
                 .is_some_and(|s| !state(s).is_air())
             {
-                any |= set_block(&mut self.columns, x, y, z, 0);
+                if self.shared.is_none() {
+                    any |= set_block(&mut self.columns, x, y, z, 0);
+                } else if (0..MAX_Y).contains(&y) {
+                    cleared.push((x, y, z));
+                }
             }
+        }
+        if !cleared.is_empty() {
+            clear_blocks(&mut self.columns, &cleared, same_block, store(&self.shared));
+            any = true;
         }
         changed(any)
     }
@@ -523,6 +572,12 @@ fn raw_from_wire(v: i64) -> u16 {
     raw_state_or_air::<STATE_COUNT>(v)
 }
 
+/// The store of `shared` as this version's columns use it.
+#[inline]
+fn store(shared: &Option<SharedChunks>) -> Store<'_> {
+    shared.as_ref().map(|cache| (cache, PROTOCOL))
+}
+
 fn set_block(columns: &mut ColumnMap, x: i32, y: i32, z: i32, raw: u16) -> bool {
     if !(0..MAX_Y).contains(&y) {
         return false;
@@ -536,44 +591,11 @@ fn set_block(columns: &mut ColumnMap, x: i32, y: i32, z: i32, raw: u16) -> bool 
     }
 }
 
-/// Minimal cursor over section data.
-struct Cursor<'a> {
-    buf: &'a [u8],
-}
-
-impl<'a> Cursor<'a> {
-    fn u8(&mut self) -> Option<u8> {
-        let (&b, rest) = self.buf.split_first()?;
-        self.buf = rest;
-        Some(b)
-    }
-
-    fn take(&mut self, n: usize) -> Option<&'a [u8]> {
-        if self.buf.len() < n {
-            return None;
-        }
-        let (a, b) = self.buf.split_at(n);
-        self.buf = b;
-        Some(a)
-    }
-
-    fn varint(&mut self) -> Option<i32> {
-        let mut v: u32 = 0;
-        for i in 0..5 {
-            let b = self.u8()?;
-            v |= u32::from(b & 0x7F) << (7 * i);
-            if b & 0x80 == 0 {
-                return Some(v as i32);
-            }
-        }
-        None
-    }
-}
-
 /// Decodes the masked sections of `data` into `out` (sections outside the mask stay `None`).
 /// Mask bits above section 15 are ignored, as in vanilla; trailing bytes are ignored.
 fn decode_sections(
     builder: &mut SectionBuilder,
+    shared: Option<&SharedChunks>,
     x: i32,
     z: i32,
     mask: i32,
@@ -590,17 +612,35 @@ fn decode_sections(
             section: j as u8,
             reason,
         };
-        out.put(j, decode_section(builder, &mut c).map_err(err)?);
+        // The non-air count is recomputed.
+        c.take(2).ok_or("truncated").map_err(err)?;
+        out.put(j, load_section(builder, shared, &mut c).map_err(err)?);
     }
     Ok(())
 }
 
+/// Reads one section's block container, through the store when there is one.
+fn load_section(
+    builder: &mut SectionBuilder,
+    shared: Option<&SharedChunks>,
+    c: &mut Cursor<'_>,
+) -> Result<Option<Counted>, &'static str> {
+    if let Some(cache) = shared
+        && let Some(len) = shareable_len(c.buf, &CONTAINER)
+        && let Some(b) = c.take(len)
+    {
+        let mut whole = Cursor { buf: b };
+        return cache.load(PROTOCOL, b, || decode_section(builder, &mut whole));
+    }
+    decode_section(builder, c)
+}
+
+/// Reads one section's block container.
 fn decode_section(
     builder: &mut SectionBuilder,
     c: &mut Cursor<'_>,
 ) -> Result<Option<Counted>, &'static str> {
     const EOF: &str = "truncated";
-    c.take(2).ok_or(EOF)?; // non-air count, recomputed
     let sent = c.u8().ok_or(EOF)? as i8;
     let bits: u32 = match sent {
         i8::MIN..=4 => 4,

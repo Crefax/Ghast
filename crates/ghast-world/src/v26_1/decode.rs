@@ -113,7 +113,7 @@ pub(super) fn decode_sections_shared(
                 .map_err(|_| "truncated")
                 .and_then(|()| read_section(b, &mut r));
             match s {
-                Ok(s) => cache.insert(key, s),
+                Ok(s) => cache.insert(key, s, 0),
                 Err(reason) => {
                     err = Some((j, reason));
                     Section::Uniform(0)

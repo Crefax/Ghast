@@ -16,7 +16,7 @@
 //! README): 18.6 KB of block storage per overworld chunk, against 38.8 KB with a byte per block.
 //!
 //! The 1.8.9, 1.12.2 and 1.16.5 worlds store no all-air section ([`crate::Column::section`] is
-//! `None` there) and never use the `Shared*` variants.
+//! `None` there).
 //!
 //! With a [`crate::SharedChunks`] store, a world keeps the packed storage of a section it shares
 //! with other worlds in the `Shared*` variants ([`Section::Shared4`], ...): the same layout and
@@ -114,35 +114,50 @@ fn share<T>(
     (Shared(a), w)
 }
 
-/// A store entry: a weak reference to one shared storage.
+/// A store entry: a weak reference to one shared storage and, for storage decoded by a world
+/// that counts them (1.8.9, 1.12.2, 1.16.5), its number of blocks that are not raw state 0 (else
+/// 0). The count sits in what would be padding, so it takes no memory.
 pub(crate) enum WeakSection {
-    Bits1(Weak<Node<Packed1>>),
-    Bits2(Weak<Node<Packed2>>),
-    Bits4(Weak<Node<Packed4>>),
-    Bits8(Weak<Node<Packed8>>),
-    Direct(Weak<Node<[u16; VOLUME]>>),
+    Bits1(Weak<Node<Packed1>>, u16),
+    Bits2(Weak<Node<Packed2>>, u16),
+    Bits4(Weak<Node<Packed4>>, u16),
+    Bits8(Weak<Node<Packed8>>, u16),
+    Direct(Weak<Node<[u16; VOLUME]>>, u16),
 }
 
 impl WeakSection {
+    /// The count of [`WeakSection`]; right for storage found under a wire key of its world.
+    pub(crate) fn non_air(&self) -> u16 {
+        match *self {
+            WeakSection::Bits1(_, n)
+            | WeakSection::Bits2(_, n)
+            | WeakSection::Bits4(_, n)
+            | WeakSection::Bits8(_, n)
+            | WeakSection::Direct(_, n) => n,
+        }
+    }
+
     /// The live section, if any world still holds it.
     pub(crate) fn upgrade(&self) -> Option<Section> {
         Some(match self {
-            WeakSection::Bits1(w) => Section::Shared1(Shared(w.upgrade()?)),
-            WeakSection::Bits2(w) => Section::Shared2(Shared(w.upgrade()?)),
-            WeakSection::Bits4(w) => Section::Shared4(Shared(w.upgrade()?)),
-            WeakSection::Bits8(w) => Section::Shared8(Shared(w.upgrade()?)),
-            WeakSection::Direct(w) => Section::SharedDirect(Shared(w.upgrade()?)),
+            WeakSection::Bits1(w, _) => Section::Shared1(Shared(w.upgrade()?)),
+            WeakSection::Bits2(w, _) => Section::Shared2(Shared(w.upgrade()?)),
+            WeakSection::Bits4(w, _) => Section::Shared4(Shared(w.upgrade()?)),
+            WeakSection::Bits8(w, _) => Section::Shared8(Shared(w.upgrade()?)),
+            WeakSection::Direct(w, _) => Section::SharedDirect(Shared(w.upgrade()?)),
         })
     }
 
     /// `true` when this entry is the storage of `section`.
     pub(crate) fn points_to(&self, section: &Section) -> bool {
         match (self, section) {
-            (WeakSection::Bits1(w), Section::Shared1(s)) => w.as_ptr() == Arc::as_ptr(&s.0),
-            (WeakSection::Bits2(w), Section::Shared2(s)) => w.as_ptr() == Arc::as_ptr(&s.0),
-            (WeakSection::Bits4(w), Section::Shared4(s)) => w.as_ptr() == Arc::as_ptr(&s.0),
-            (WeakSection::Bits8(w), Section::Shared8(s)) => w.as_ptr() == Arc::as_ptr(&s.0),
-            (WeakSection::Direct(w), Section::SharedDirect(s)) => w.as_ptr() == Arc::as_ptr(&s.0),
+            (WeakSection::Bits1(w, _), Section::Shared1(s)) => w.as_ptr() == Arc::as_ptr(&s.0),
+            (WeakSection::Bits2(w, _), Section::Shared2(s)) => w.as_ptr() == Arc::as_ptr(&s.0),
+            (WeakSection::Bits4(w, _), Section::Shared4(s)) => w.as_ptr() == Arc::as_ptr(&s.0),
+            (WeakSection::Bits8(w, _), Section::Shared8(s)) => w.as_ptr() == Arc::as_ptr(&s.0),
+            (WeakSection::Direct(w, _), Section::SharedDirect(s)) => {
+                w.as_ptr() == Arc::as_ptr(&s.0)
+            }
             _ => false,
         }
     }
@@ -150,11 +165,11 @@ impl WeakSection {
     /// `true` when no world holds the storage any more.
     pub(crate) fn is_dead(&self) -> bool {
         match self {
-            WeakSection::Bits1(w) => w.strong_count() == 0,
-            WeakSection::Bits2(w) => w.strong_count() == 0,
-            WeakSection::Bits4(w) => w.strong_count() == 0,
-            WeakSection::Bits8(w) => w.strong_count() == 0,
-            WeakSection::Direct(w) => w.strong_count() == 0,
+            WeakSection::Bits1(w, _) => w.strong_count() == 0,
+            WeakSection::Bits2(w, _) => w.strong_count() == 0,
+            WeakSection::Bits4(w, _) => w.strong_count() == 0,
+            WeakSection::Bits8(w, _) => w.strong_count() == 0,
+            WeakSection::Direct(w, _) => w.strong_count() == 0,
         }
     }
 
@@ -166,11 +181,11 @@ impl WeakSection {
             + size_of::<OnceLock<u128>>()
             + size_of::<usize>();
         head + match self {
-            WeakSection::Bits1(_) => size_of::<Packed1>(),
-            WeakSection::Bits2(_) => size_of::<Packed2>(),
-            WeakSection::Bits4(_) => size_of::<Packed4>(),
-            WeakSection::Bits8(_) => size_of::<Packed8>(),
-            WeakSection::Direct(_) => size_of::<[u16; VOLUME]>(),
+            WeakSection::Bits1(..) => size_of::<Packed1>(),
+            WeakSection::Bits2(..) => size_of::<Packed2>(),
+            WeakSection::Bits4(..) => size_of::<Packed4>(),
+            WeakSection::Bits8(..) => size_of::<Packed8>(),
+            WeakSection::Direct(..) => size_of::<[u16; VOLUME]>(),
         }
     }
 }
@@ -380,9 +395,9 @@ impl Section {
         }
     }
 
-    /// [`Section::get_at`] for the worlds without shared storage (1.8.9, 1.12.2, 1.16.5): the
-    /// 4-bit storage of almost every terrain section inline, the other widths one call away, so
-    /// the read stays small enough to be inlined where blocks are read.
+    /// [`Section::get_at`] for the 1.8.9, 1.12.2 and 1.16.5 worlds: the owned 4-bit storage of
+    /// almost every terrain section inline, the other widths and shared storage one call away,
+    /// so the read stays small enough to be inlined where blocks are read.
     #[inline(always)]
     pub(crate) fn get_legacy(&self, x: i32, y: i32, z: i32) -> u16 {
         match self {
@@ -486,33 +501,35 @@ impl Section {
         }
     }
 
-    /// Moves boxed storage behind an `Arc` for a store; a uniform section is handed back.
+    /// Moves boxed storage behind an `Arc` for a store (`non_air`: see [`WeakSection`]); a
+    /// uniform section is handed back.
     pub(crate) fn into_shared(
         self,
         key: u128,
         content: Option<u128>,
+        non_air: u16,
         cache: Weak<crate::shared::Inner>,
     ) -> Result<(Section, WeakSection), Section> {
         Ok(match self {
             Section::Bits1(b) => {
                 let (s, w) = share(*b, key, content, &cache);
-                (Section::Shared1(s), WeakSection::Bits1(w))
+                (Section::Shared1(s), WeakSection::Bits1(w, non_air))
             }
             Section::Bits2(b) => {
                 let (s, w) = share(*b, key, content, &cache);
-                (Section::Shared2(s), WeakSection::Bits2(w))
+                (Section::Shared2(s), WeakSection::Bits2(w, non_air))
             }
             Section::Bits4(b) => {
                 let (s, w) = share(*b, key, content, &cache);
-                (Section::Shared4(s), WeakSection::Bits4(w))
+                (Section::Shared4(s), WeakSection::Bits4(w, non_air))
             }
             Section::Bits8(b) => {
                 let (s, w) = share(*b, key, content, &cache);
-                (Section::Shared8(s), WeakSection::Bits8(w))
+                (Section::Shared8(s), WeakSection::Bits8(w, non_air))
             }
             Section::Direct(b) => {
                 let (s, w) = share(*b, key, content, &cache);
-                (Section::SharedDirect(s), WeakSection::Direct(w))
+                (Section::SharedDirect(s), WeakSection::Direct(w, non_air))
             }
             other => return Err(other),
         })
@@ -582,7 +599,7 @@ impl Section {
                 n.data.set_index(i, k);
                 n.key = key;
                 n.content = OnceLock::from(key);
-                Some(WeakSection::$v(Arc::downgrade(&$p.0)))
+                Some(WeakSection::$v(Arc::downgrade(&$p.0), 0))
             }};
         }
         match self {
@@ -595,7 +612,7 @@ impl Section {
                 n.data[i] = state;
                 n.key = key;
                 n.content = OnceLock::from(key);
-                Some(WeakSection::Direct(Arc::downgrade(&p.0)))
+                Some(WeakSection::Direct(Arc::downgrade(&p.0), 0))
             }
             _ => None,
         }

@@ -5,6 +5,8 @@ use std::cell::Cell;
 
 use crate::paletted::Section;
 use crate::section::{Counted, block_index};
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+use crate::shared::SharedChunks;
 
 /// Number of sections in a column (both 1.8 and 1.16.5 have a fixed 0..256 build height).
 pub const SECTIONS: usize = 16;
@@ -69,6 +71,10 @@ impl SectionLight {
         if i & 1 == 0 { b & 15 } else { b >> 4 }
     }
 }
+
+/// The store a world shares its sections through (if any) and the world's protocol number.
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+pub(crate) type Store<'a> = Option<(&'a SharedChunks, u16)>;
 
 /// The sections of a column with their non-air counts.
 #[derive(Clone, Debug, Default)]
@@ -662,6 +668,113 @@ impl ColumnMap<Column> {
                 .iter()
                 .map(|(_, c)| c.heap_bytes())
                 .sum::<usize>()
+    }
+}
+
+/// Block changes of a world that may share its sections: the same result as
+/// [`Column::set_raw_with`] block by block.
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+impl Column {
+    /// Sets one block of a world with a store.
+    pub(crate) fn change_block(
+        &mut self,
+        (x, y, z): (i32, i32, i32),
+        state: u16,
+        same_block: fn(u16, u16) -> bool,
+        store: Store<'_>,
+    ) {
+        if (MIN_Y..MAX_Y).contains(&y) && self.raw(x, y, z) != state {
+            let recs = std::iter::once((block_index(x, y, z), state));
+            self.change_section((y >> 4) as usize, recs, same_block, store);
+        }
+    }
+
+    /// Sets the blocks `(x, y, z, state)` in order. With a store the changes to one section are
+    /// one step (blocks of different sections do not depend on each other), so the worlds that
+    /// receive the same packet share the section again, and it is copied at most once.
+    pub(crate) fn change_blocks(
+        &mut self,
+        blocks: impl Iterator<Item = (i32, i32, i32, u16)> + Clone,
+        same_block: fn(u16, u16) -> bool,
+        store: Store<'_>,
+    ) {
+        if store.is_none() {
+            for (x, y, z, state) in blocks {
+                self.set_raw_with(x, y, z, state, same_block);
+            }
+            return;
+        }
+        let blocks = blocks.filter(|b| (MIN_Y..MAX_Y).contains(&b.1));
+        let touched = blocks.clone().fold(0u16, |m, b| m | 1 << (b.1 >> 4));
+        for j in (0..SECTIONS).filter(|j| touched & (1 << j) != 0) {
+            let recs = blocks
+                .clone()
+                .filter(|b| (b.1 >> 4) as usize == j)
+                .map(|(x, y, z, state)| (block_index(x, y, z), state));
+            self.change_section(j, recs, same_block, store);
+        }
+    }
+
+    /// Sets blocks `(index, state)` of section `j` in order.
+    fn change_section(
+        &mut self,
+        j: usize,
+        recs: impl Iterator<Item = (usize, u16)> + Clone,
+        same_block: fn(u16, u16) -> bool,
+        store: Store<'_>,
+    ) {
+        if let Some((cache, protocol)) = store {
+            let block_entities = &mut self.block_entities;
+            let has_block_entities = !block_entities.is_empty();
+            let mut drop_block_entity = |i: usize, old: u16, new: u16| {
+                if !same_block(old, new) {
+                    // `be_key` of the block.
+                    let k = (j << 12 | i) as u16;
+                    block_entities.retain(|(key, _)| *key != k);
+                }
+            };
+            let Sections { slots, non_air } = &mut self.sections;
+            if cache.update_slot(
+                protocol,
+                &mut slots[j],
+                &mut non_air[j],
+                recs.clone(),
+                has_block_entities.then_some(&mut drop_block_entity),
+            ) {
+                return;
+            }
+        }
+        // Owned storage (from before the world had this store) is changed in place.
+        for (i, state) in recs {
+            let (x, y, z) = (i & 15, j << 4 | i >> 8, (i >> 4) & 15);
+            self.set_raw_with(x as i32, y as i32, z as i32, state, same_block);
+        }
+    }
+}
+
+/// Makes the blocks at `blocks` (in loaded columns, `y` in `0..256`) air in a world with a store:
+/// the changes to one section are one step.
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+pub(crate) fn clear_blocks(
+    columns: &mut ColumnMap,
+    blocks: &[(i32, i32, i32)],
+    same_block: fn(u16, u16) -> bool,
+    store: Store<'_>,
+) {
+    let mut at: Vec<(ChunkPos, usize, usize)> = blocks
+        .iter()
+        .map(|&(x, y, z)| {
+            let j = (y >> 4) as usize & (SECTIONS - 1);
+            (ChunkPos::of_block(x, z), j, block_index(x, y, z))
+        })
+        .collect();
+    at.sort_unstable();
+    at.dedup();
+    for section in at.chunk_by(|a, b| (a.0, a.1) == (b.0, b.1)) {
+        let (p, j, _) = section[0];
+        if let Some(col) = columns.get_mut(p.x, p.z) {
+            col.change_section(j, section.iter().map(|b| (b.2, 0)), same_block, store);
+        }
     }
 }
 

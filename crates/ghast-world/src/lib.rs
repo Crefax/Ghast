@@ -63,7 +63,7 @@ mod column;
 mod error;
 mod helpers;
 pub mod packed;
-// The wire containers and the shared storage are the modern worlds'.
+// The wire containers are the modern worlds'.
 #[cfg_attr(
     not(any(
         feature = "v26_1",
@@ -75,7 +75,22 @@ pub mod packed;
 )]
 pub mod paletted;
 mod section;
+// Some of it is only for the older worlds, some only for the modern ones.
+#[cfg_attr(
+    not(all(
+        any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"),
+        any(
+            feature = "v26_1",
+            feature = "v26_2",
+            feature = "v26_3",
+            feature = "v26_4"
+        )
+    )),
+    allow(dead_code)
+)]
 mod shared;
+#[cfg(all(test, any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5")))]
+mod shared_legacy_tests;
 
 #[cfg(feature = "v1_12")]
 pub mod v1_12;

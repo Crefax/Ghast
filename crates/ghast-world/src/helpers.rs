@@ -80,3 +80,89 @@ pub(crate) fn physics_border(b: &crate::Border) -> ghast_physics::WorldBorder {
         size: b.size(),
     }
 }
+
+/// Minimal cursor over section data.
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+pub(crate) struct Cursor<'a> {
+    pub(crate) buf: &'a [u8],
+}
+
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+impl<'a> Cursor<'a> {
+    #[inline]
+    pub(crate) fn u8(&mut self) -> Option<u8> {
+        let (&b, rest) = self.buf.split_first()?;
+        self.buf = rest;
+        Some(b)
+    }
+
+    #[inline]
+    pub(crate) fn take(&mut self, n: usize) -> Option<&'a [u8]> {
+        if self.buf.len() < n {
+            return None;
+        }
+        let (a, b) = self.buf.split_at(n);
+        self.buf = b;
+        Some(a)
+    }
+
+    #[inline]
+    pub(crate) fn varint(&mut self) -> Option<i32> {
+        let mut v: u32 = 0;
+        for i in 0..5 {
+            let b = self.u8()?;
+            v |= u32::from(b & 0x7F) << (7 * i);
+            if b & 0x80 == 0 {
+                return Some(v as i32);
+            }
+        }
+        None
+    }
+}
+
+/// How a version writes the block container of a section (1.9 – 1.17: bits per block, palette,
+/// long array).
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+pub(crate) struct ContainerLayout {
+    /// Bits per block of the global palette.
+    pub(crate) global_bits: u32,
+    /// The global palette comes with a (meaningless) length too.
+    pub(crate) global_len: bool,
+    /// Longs for so many values of so many bits.
+    pub(crate) longs: fn(u32, usize) -> usize,
+}
+
+/// Length of the block container at the start of `buf` when it is worth looking up in a
+/// [`crate::SharedChunks`] store: `None` when it is malformed (the decoder then reports the
+/// error) and when every block is seen to have the same value (nothing on the heap).
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+pub(crate) fn shareable_len(buf: &[u8], layout: &ContainerLayout) -> Option<usize> {
+    let mut c = Cursor { buf };
+    let bits = match c.u8()? as i8 {
+        i8::MIN..=4 => 4,
+        sent @ 5..=8 => sent as u32,
+        _ => layout.global_bits,
+    };
+    if bits <= 8 {
+        let len = usize::try_from(c.varint()?).ok()?;
+        if (bits == 4 && len > 16) || len > c.buf.len() {
+            return None;
+        }
+        for _ in 0..len {
+            c.varint()?;
+        }
+    } else if layout.global_len {
+        c.varint()?;
+    }
+    let need = (layout.longs)(bits, crate::section::SECTION_VOLUME);
+    if usize::try_from(c.varint()?).ok()? != need {
+        return None;
+    }
+    let data = c.take(need * 8)?;
+    let first = data[0];
+    let one_value = first == 0 || bits == 8 || (bits == 4 && first >> 4 == first & 15);
+    if one_value && data[1..] == data[..data.len() - 1] {
+        return None;
+    }
+    Some(buf.len() - c.buf.len())
+}

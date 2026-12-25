@@ -1,35 +1,11 @@
 //! [`SharedChunks`]: one copy of identical chunk sections for many worlds in one process.
 
-use std::sync::{Arc, Weak};
-
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
-use crate::paletted::{Ident, Section, VOLUME, WeakSection};
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 use std::collections::HashMap;
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 use std::hash::{BuildHasher, BuildHasherDefault, Hasher, RandomState};
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
+
+use crate::paletted::{Ident, Section, VOLUME, WeakSection};
+use crate::section::Counted;
 
 /// A process-wide store that lets the worlds of many bots hold **one** copy of each identical
 /// chunk section (16×16×16 blocks) instead of one copy per bot.
@@ -37,8 +13,8 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 /// Bots standing in the same area receive the same chunks, and at view distance 10 a world's
 /// section storage is almost all of a bot's memory. Give the same handle to every
 /// [`Client`](https://docs.rs/ghast-client/latest/ghast_client/struct.Client.html) (its
-/// `shared_chunks` option) or to every world ([`v26_1::World::set_shared_chunks`]) and the
-/// section storage is held once per distinct section.
+/// `shared_chunks` option) or to every world ([`v26_1::World::set_shared_chunks`], the same on
+/// every version's world) and the section storage is held once per distinct section.
 ///
 /// - **Opt-in.** A world without a handle stores its sections exactly as before.
 /// - **Per section, copy on write, and shared again.** A shared section is immutable and
@@ -48,27 +24,25 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 ///   only copied when no world holds it yet. So bots that receive the same block updates keep
 ///   holding one copy, and no world ever sees another world's packets: every world reads
 ///   exactly the blocks its own packets produced.
-/// - **Whole columns too.** The per-column array of section handles is shared the same way
-///   between worlds whose columns hold the same sections.
-/// - **Reads do not change.** A block read is the same match and the same pointer hops as an
-///   unshared section: no lock, no atomic, no extra indirection. The handle's lock is taken
-///   while a chunk packet is applied (once per column that is already in the store), for a
-///   block change in a shared section, and when the last holder of a section drops it.
-/// - **Decoded once.** A section's key is a 128-bit keyed hash of its exact bytes in the chunk
-///   packet, found with a cheap skip pass; on a hit the section is not decoded at all.
+/// - **Whole columns too** (26.x). The per-column array of section handles is shared the same
+///   way between worlds whose columns hold the same sections.
+/// - **Reads take no lock.** A block read follows the same pointers as in an unshared section:
+///   no lock, no atomic, no extra indirection. The handle's lock is taken while a chunk packet
+///   is applied (26.x: once per column that is already in the store; older versions: once per
+///   section), for a block change in a shared section, and when the last holder of a section
+///   drops it.
+/// - **Decoded once.** A section's key is a 128-bit keyed hash of its exact block bytes in the
+///   chunk packet; on a hit the section is not decoded at all.
 /// - **Freed with the last holder.** The store holds weak references only: when the last
 ///   world unloads a section (chunk unload, a later full chunk for the same column, a
 ///   dimension change, a dropped world, a block change) its memory is freed and its entry is
 ///   removed at once.
 ///
-/// What is shared: the block states of non-uniform sections and the columns' section arrays.
-/// Uniform sections (all air, all stone) take no heap memory and are kept inline as before.
-/// Biomes (off by default in the client, at most 128 bytes per section; 26.4 has one per
-/// block, so more) and block entities
-/// stay per world; the modern worlds do not keep light. Only the modern worlds (26.1 – 26.4)
-/// use the store: the 1.8.9, 1.12.2 and 1.16.5 worlds ignore it (their sections are not
-/// shared). Worlds of different protocols can share one handle;
-/// their sections never mix.
+/// What is shared: the block states of non-uniform sections and, on 26.x, the columns' section
+/// arrays. Uniform sections (all air, all stone) take no heap memory and are kept inline as
+/// before. Biomes and light (both off by default in the client) and block entities stay per
+/// world. Every version's world can use the store (1.8.9, 1.12.2, 1.16.5 and 26.1 – 26.4), and
+/// worlds of different protocols can share one handle; their sections never mix.
 ///
 /// A section that changed is found again by its *content*: its key is the XOR, over the 4096
 /// blocks, of a keyed 128-bit hash of (protocol, block index, state), so a block change moves
@@ -111,40 +85,13 @@ pub struct SharedChunks {
 ///
 /// The table of section arrays needs no such argument: its 64-bit hash only finds a candidate,
 /// which is then compared handle by handle (uniform value or section key).
-#[cfg_attr(
-    not(any(
-        feature = "v26_1",
-        feature = "v26_2",
-        feature = "v26_3",
-        feature = "v26_4"
-    )),
-    derive(Default)
-)]
 pub(crate) struct Inner {
-    #[cfg(any(
-        feature = "v26_1",
-        feature = "v26_2",
-        feature = "v26_3",
-        feature = "v26_4"
-    ))]
     key: [u64; 2],
-    #[cfg(any(
-        feature = "v26_1",
-        feature = "v26_2",
-        feature = "v26_3",
-        feature = "v26_4"
-    ))]
     tables: Mutex<Tables>,
 }
 
 /// What the store's lock guards. Nothing that can be the last handle to a section or to a
 /// section array is ever dropped while the lock is held (the last drop of a section takes it).
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 #[derive(Default)]
 pub(crate) struct Tables {
     /// Shared section storage by wire key or content key.
@@ -159,12 +106,6 @@ pub(crate) struct Tables {
     uniform: HashMap<u32, u128, BuildHasherDefault<KeyHasher>>,
 }
 
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 impl Default for Inner {
     fn default() -> Self {
         let rs = RandomState::new();
@@ -177,12 +118,6 @@ impl Default for Inner {
 
 /// SipHash-c-d (Aumasson and Bernstein's reference algorithm), 128-bit output when `WIDE`,
 /// else the 64-bit one (in the low half).
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 fn siphash<const C: usize, const D: usize, const WIDE: bool>(k0: u64, k1: u64, m: &[u8]) -> u128 {
     #[inline(always)]
     fn round(v: &mut [u64; 4]) {
@@ -236,21 +171,9 @@ fn siphash<const C: usize, const D: usize, const WIDE: bool>(k0: u64, k1: u64, m
 }
 
 /// The keys are already uniformly random: use their low bits.
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 #[derive(Default)]
 pub(crate) struct KeyHasher(u64);
 
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 impl Hasher for KeyHasher {
     #[inline]
     fn finish(&self) -> u64 {
@@ -298,52 +221,22 @@ impl SharedChunks {
     /// Number of distinct sections currently held by at least one world.
     #[must_use]
     pub fn sections(&self) -> usize {
-        #[cfg(any(
-            feature = "v26_1",
-            feature = "v26_2",
-            feature = "v26_3",
-            feature = "v26_4"
-        ))]
-        {
-            self.lock()
-                .sections
-                .values()
-                .filter(|w| !w.is_dead())
-                .count()
-        }
-        #[cfg(not(any(
-            feature = "v26_1",
-            feature = "v26_2",
-            feature = "v26_3",
-            feature = "v26_4"
-        )))]
-        0
+        self.lock()
+            .sections
+            .values()
+            .filter(|w| !w.is_dead())
+            .count()
     }
 
     /// Number of distinct section arrays (one per column whose sections are all uniform or
     /// shared) currently held by at least one world.
     #[must_use]
     pub fn columns(&self) -> usize {
-        #[cfg(any(
-            feature = "v26_1",
-            feature = "v26_2",
-            feature = "v26_3",
-            feature = "v26_4"
-        ))]
-        {
-            self.lock()
-                .columns
-                .values()
-                .filter(|w| w.strong_count() > 0)
-                .count()
-        }
-        #[cfg(not(any(
-            feature = "v26_1",
-            feature = "v26_2",
-            feature = "v26_3",
-            feature = "v26_4"
-        )))]
-        0
+        self.lock()
+            .columns
+            .values()
+            .filter(|w| w.strong_count() > 0)
+            .count()
     }
 
     /// Heap bytes of the shared section storage and the shared section arrays (each distinct
@@ -351,35 +244,20 @@ impl SharedChunks {
     /// [`heap_bytes`](crate::v26_1::World::heap_bytes) does not count what it shares.
     #[must_use]
     pub fn heap_bytes(&self) -> usize {
-        #[cfg(any(
-            feature = "v26_1",
-            feature = "v26_2",
-            feature = "v26_3",
-            feature = "v26_4"
-        ))]
-        {
-            let t = self.lock();
-            let sections = t.sections.capacity() * (size_of::<(u128, WeakSection)>() + 1)
-                + t.sections
-                    .values()
-                    .filter(|w| !w.is_dead())
-                    .map(WeakSection::storage_bytes)
-                    .sum::<usize>();
-            let columns = t.columns.capacity() * (size_of::<(u64, Weak<[Section]>)>() + 1)
-                + t.columns
-                    .values()
-                    .filter(|w| w.strong_count() > 0)
-                    .map(|w| 2 * size_of::<usize>() + w.as_ptr().len() * size_of::<Section>())
-                    .sum::<usize>();
-            sections + columns + t.uniform.capacity() * (size_of::<(u32, u128)>() + 1)
-        }
-        #[cfg(not(any(
-            feature = "v26_1",
-            feature = "v26_2",
-            feature = "v26_3",
-            feature = "v26_4"
-        )))]
-        0
+        let t = self.lock();
+        let sections = t.sections.capacity() * (size_of::<(u128, WeakSection)>() + 1)
+            + t.sections
+                .values()
+                .filter(|w| !w.is_dead())
+                .map(WeakSection::storage_bytes)
+                .sum::<usize>();
+        let columns = t.columns.capacity() * (size_of::<(u64, Weak<[Section]>)>() + 1)
+            + t.columns
+                .values()
+                .filter(|w| w.strong_count() > 0)
+                .map(|w| 2 * size_of::<usize>() + w.as_ptr().len() * size_of::<Section>())
+                .sum::<usize>();
+        sections + columns + t.uniform.capacity() * (size_of::<(u32, u128)>() + 1)
     }
 
     /// `true` when both handles are the same store.
@@ -390,12 +268,6 @@ impl SharedChunks {
 }
 
 /// What a call collected to drop once the store's lock is released (see [`Tables`]).
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 #[derive(Default)]
 struct Trash {
     sections: [Option<Section>; 2],
@@ -403,22 +275,20 @@ struct Trash {
 }
 
 /// `true` when `entry` is the store entry of `arr`.
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 fn is_entry_of(entry: &Weak<[Section]>, arr: &Arc<[Section]>) -> bool {
     std::ptr::addr_eq(entry.as_ptr(), Arc::as_ptr(arr))
 }
 
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
+/// What block changes make of a section.
+struct Change {
+    /// The content key of the result.
+    key: u128,
+    /// The only block that changes, when it is one.
+    single: Option<(usize, u16)>,
+    /// The result, when it had to be built to find the key.
+    built: Option<Section>,
+}
+
 impl Tables {
     /// Stores `arr` under `hash` unless a live array is there (then `arr` stays unshared).
     fn register_column(&mut self, hash: u64, arr: &Arc<[Section]>) {
@@ -447,12 +317,6 @@ impl Tables {
     }
 }
 
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 impl SharedChunks {
     fn lock(&self) -> MutexGuard<'_, Tables> {
         self.inner
@@ -577,8 +441,11 @@ impl SharedChunks {
     /// Stores a freshly decoded section under `key` and returns the shared section to keep. A
     /// uniform section is returned as it is (it owns no heap memory). When another thread
     /// stored the same key meanwhile, its section is returned and `section` is dropped.
-    pub(crate) fn insert(&self, key: u128, section: Section) -> Section {
-        let (shared, weak) = match section.into_shared(key, None, Arc::downgrade(&self.inner)) {
+    /// `non_air` is the section's number of blocks that are not raw state 0, 0 from a world that
+    /// keeps no such count.
+    pub(crate) fn insert(&self, key: u128, section: Section, non_air: u16) -> Section {
+        let cache = Arc::downgrade(&self.inner);
+        let (shared, weak) = match section.into_shared(key, None, non_air, cache) {
             Ok(s) => s,
             Err(uniform) => return uniform,
         };
@@ -594,6 +461,28 @@ impl SharedChunks {
         };
         // `shared` is dropped outside the lock (its last drop takes the lock).
         existing.unwrap_or(shared)
+    }
+
+    /// The section of the block data `bytes` with its count: from the store when a world holds
+    /// it, else decoded by `decode` and stored (not when that fails). What `decode` returns
+    /// depends on `protocol` and `bytes` alone.
+    pub(crate) fn load<E>(
+        &self,
+        protocol: u16,
+        bytes: &[u8],
+        decode: impl FnOnce() -> Result<Option<Counted>, E>,
+    ) -> Result<Option<Counted>, E> {
+        let key = self.key(protocol, bytes);
+        let held = {
+            let t = self.lock();
+            let entry = t.sections.get(&key);
+            entry.and_then(|w| Some((w.upgrade()?, w.non_air())))
+        };
+        if held.is_some() {
+            return Ok(held);
+        }
+        let decoded = decode()?;
+        Ok(decoded.map(|(section, n)| (self.insert(key, section, n), n)))
     }
 
     /// The shared section array whose handles are exactly `idents` (in a chunk packet: the
@@ -673,7 +562,7 @@ impl SharedChunks {
         arr: &mut Arc<[Section]>,
         j: usize,
         recs: I,
-        mut on_change: Option<&mut dyn FnMut(usize, u16, u16)>,
+        on_change: Option<&mut dyn FnMut(usize, u16, u16)>,
     ) -> bool
     where
         I: Iterator<Item = (usize, u16)> + Clone,
@@ -684,6 +573,56 @@ impl SharedChunks {
         let Some(old_key) = self.content_key(protocol, section) else {
             return false;
         };
+        let Some(mut change) = self.change(protocol, section, old_key, &recs, on_change) else {
+            return true;
+        };
+        let key = change.key;
+        // The array's hash now and with the new section, which will be stored under `key`.
+        let hashes = self.hashes_with(arr, j, Ident::Keyed(key));
+        // Declared before the lock guard: dropped after it.
+        let mut trash = Trash::default();
+        loop {
+            let mut t = self.lock();
+            let live = t.sections.get(&key).and_then(WeakSection::upgrade);
+            let new = match (live, change.built.take()) {
+                (Some(live), _) => live,
+                (None, Some(owned)) => self.store_content(&mut t, key, owned),
+                (None, None) => {
+                    if let Some(single) = change.single
+                        && self.set_in_place(&mut t, arr, hashes, j, single, key)
+                    {
+                        return true;
+                    }
+                    drop(t);
+                    // Copy and apply outside the lock, then look again.
+                    let mut owned = arr[j].to_owned_storage();
+                    for (i, s) in recs.clone() {
+                        owned.set(i, s);
+                    }
+                    change.built = Some(owned);
+                    continue;
+                }
+            };
+            self.replace_section(&mut t, arr, hashes, j, new, &mut trash);
+            return true;
+        }
+    }
+
+    /// The first half of [`SharedChunks::update`] and [`SharedChunks::update_slot`]: what `recs`
+    /// make of `section`, whose content key is `old_key` (`None`: nothing changes). Calls
+    /// `on_change` for every record; writes nothing.
+    #[inline(always)]
+    fn change<I>(
+        &self,
+        protocol: u16,
+        section: &Section,
+        old_key: u128,
+        recs: &I,
+        mut on_change: Option<&mut dyn FnMut(usize, u16, u16)>,
+    ) -> Option<Change>
+    where
+        I: Iterator<Item = (usize, u16)> + Clone,
+    {
         // The new key without touching the storage, when no block is named twice.
         let mut key = old_key;
         let mut changes = 0usize;
@@ -733,7 +672,7 @@ impl SharedChunks {
                 }
             }
             if key == old_key {
-                return true;
+                return None;
             }
             built = Some(owned);
             changes = usize::MAX;
@@ -744,44 +683,119 @@ impl SharedChunks {
                 }
             }
             if changes == 0 {
-                return true;
+                return None;
             }
         }
-        // The array's hash now and with the new section, which will be stored under `key`.
-        let hashes = self.hashes_with(arr, j, Ident::Keyed(key));
-        // Declared before the lock guard: dropped after it.
-        let mut trash = Trash::default();
+        Some(Change {
+            key,
+            single: (changes == 1).then_some(single),
+            built,
+        })
+    }
+
+    /// Stores a section made by block changes under its content key, which has no live entry.
+    fn store_content(&self, t: &mut Tables, key: u128, owned: Section) -> Section {
+        match owned.into_shared(key, Some(key), 0, Arc::downgrade(&self.inner)) {
+            Ok((shared, weak)) => {
+                t.sections.insert(key, weak);
+                shared
+            }
+            Err(uniform) => uniform,
+        }
+    }
+
+    /// [`SharedChunks::update`] for a section that is not in a section array: the slot of a
+    /// 1.8.9, 1.12.2 or 1.16.5 column (`None` = all air) and its number of blocks that are not
+    /// raw state 0. The same guarantees; the slot becomes `None` with its last block.
+    pub(crate) fn update_slot<I>(
+        &self,
+        protocol: u16,
+        slot: &mut Option<Section>,
+        non_air: &mut u16,
+        recs: I,
+        mut on_change: Option<&mut dyn FnMut(usize, u16, u16)>,
+    ) -> bool
+    where
+        I: Iterator<Item = (usize, u16)> + Clone,
+    {
+        let air = Section::Uniform(0);
+        let section = slot.as_ref().unwrap_or(&air);
+        let Some(old_key) = self.content_key(protocol, section) else {
+            return false;
+        };
+        let mut n = *non_air;
+        let mut count = |i: usize, old: u16, new: u16| {
+            n = n + u16::from(new != 0) - u16::from(old != 0);
+            if let Some(f) = on_change.as_mut() {
+                f(i, old, new);
+            }
+        };
+        let change = self.change(protocol, section, old_key, &recs, Some(&mut count));
+        let Some(mut change) = change else {
+            return true;
+        };
+        let key = change.key;
+        *non_air = n;
+        if n == 0 {
+            *slot = None;
+            return true;
+        }
         loop {
             let mut t = self.lock();
             let live = t.sections.get(&key).and_then(WeakSection::upgrade);
-            let new = match (live, built.take()) {
+            let new = match (live, change.built.take()) {
                 (Some(live), _) => live,
-                (None, Some(owned)) => {
-                    match owned.into_shared(key, Some(key), Arc::downgrade(&self.inner)) {
-                        Ok((shared, weak)) => {
-                            t.sections.insert(key, weak);
-                            shared
-                        }
-                        Err(uniform) => uniform,
-                    }
-                }
+                (None, Some(owned)) => self.store_content(&mut t, key, owned),
                 (None, None) => {
-                    if changes == 1 && self.set_in_place(&mut t, arr, hashes, j, single, key) {
+                    // The only holder changes the block in the storage itself. No handle can
+                    // appear meanwhile: see `set_in_place`.
+                    if let (Some(single), Some(s)) = (change.single, slot.as_mut())
+                        && s.shared_holders() == Some(1)
+                        && self.move_sole(&mut t, s, single, key)
+                    {
                         return true;
                     }
                     drop(t);
                     // Copy and apply outside the lock, then look again.
-                    let mut owned = arr[j].to_owned_storage();
+                    let mut owned = slot.as_ref().unwrap_or(&air).to_owned_storage();
                     for (i, s) in recs.clone() {
                         owned.set(i, s);
                     }
-                    built = Some(owned);
+                    change.built = Some(owned);
                     continue;
                 }
             };
-            self.replace_section(&mut t, arr, hashes, j, new, &mut trash);
+            // The old section may be the last handle: dropped outside the lock.
+            drop(t);
+            *slot = Some(new);
             return true;
         }
+    }
+
+    /// Changes one block in storage that has one handle and moves the storage to its new key,
+    /// which has no live entry. `false` when the change does not fit the storage (then at most
+    /// the section's entry was removed).
+    fn move_sole(
+        &self,
+        t: &mut Tables,
+        section: &mut Section,
+        (i, state): (usize, u16),
+        key: u128,
+    ) -> bool {
+        let Some(Ident::Keyed(old_key)) = section.ident(self.id()) else {
+            return false;
+        };
+        if t.sections
+            .get(&old_key)
+            .is_some_and(|w| w.points_to(section))
+        {
+            t.sections.remove(&old_key);
+        }
+        let Some(weak) = section.set_sole(i, state, key) else {
+            return false;
+        };
+        t.sections.insert(key, weak);
+        true
     }
 
     /// The sole-holder path of [`SharedChunks::update`]: when this world is the only holder of
@@ -795,7 +809,7 @@ impl SharedChunks {
         arr: &mut Arc<[Section]>,
         hashes: Option<(u64, u64)>,
         j: usize,
-        (i, state): (usize, u16),
+        single: (usize, u16),
         key: u128,
     ) -> bool {
         // Under the lock no handle can be made from a store entry, and every other way to a
@@ -803,24 +817,14 @@ impl SharedChunks {
         if Arc::strong_count(arr) != 1 || arr[j].shared_holders() != Some(1) {
             return false;
         }
-        let Some(Ident::Keyed(old_key)) = arr[j].ident(self.id()) else {
-            return false;
-        };
         t.unregister_column(hashes.map(|h| h.0), arr);
         let Some(slots) = Arc::get_mut(arr) else {
             return false;
         };
-        if t.sections
-            .get(&old_key)
-            .is_some_and(|w| w.points_to(&slots[j]))
-        {
-            t.sections.remove(&old_key);
-        }
-        let Some(weak) = slots[j].set_sole(i, state, key) else {
-            return false;
-        };
         // `key` had no live entry (the caller looked under this lock).
-        t.sections.insert(key, weak);
+        if !self.move_sole(t, &mut slots[j], single, key) {
+            return false;
+        }
         if let Some((_, hash)) = hashes {
             t.register_column(hash, arr);
         }
@@ -893,12 +897,6 @@ impl SharedChunks {
 
 /// Called by a shared section's storage when its last holder dropped it: removes the dead
 /// entry (unless the key was stored again meanwhile).
-#[cfg(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-))]
 pub(crate) fn forget(cache: &Weak<Inner>, key: u128) {
     let Some(inner) = cache.upgrade() else {
         return;
@@ -911,24 +909,7 @@ pub(crate) fn forget(cache: &Weak<Inner>, key: u128) {
     drop(inner);
 }
 
-/// Without a modern world nothing is ever shared.
-#[cfg(not(any(
-    feature = "v26_1",
-    feature = "v26_2",
-    feature = "v26_3",
-    feature = "v26_4"
-)))]
-pub(crate) fn forget(_: &Weak<Inner>, _: u128) {}
-
-#[cfg(all(
-    test,
-    any(
-        feature = "v26_1",
-        feature = "v26_2",
-        feature = "v26_3",
-        feature = "v26_4"
-    )
-))]
+#[cfg(test)]
 mod tests {
     use super::siphash;
 

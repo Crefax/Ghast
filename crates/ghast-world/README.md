@@ -17,8 +17,8 @@ loaded and unloaded columns explicitly apart.
 | — | `physics` (default) | `ghast_physics::BlockView` for every world |
 
 All features are on by default; any subset builds. Every world stores sections in the compact
-power-of-two `Section` (module `paletted`). The 26.x worlds can share identical sections between
-many worlds in one process through an opt-in `SharedChunks` store (copy on write; see its rustdoc).
+power-of-two `Section` (module `paletted`). Many worlds in one process can share identical
+sections through an opt-in `SharedChunks` store (copy on write; see its rustdoc).
 
 ```rust
 use ghast_world::{Applied, WorldConfig, v1_8::World};
