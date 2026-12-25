@@ -4,12 +4,14 @@
 //! session. The swarm owns N worker OS threads, each with its own current-thread tokio
 //! runtime and a [`LocalSet`](tokio::task::LocalSet); a bot is placed on the least-loaded
 //! worker when it is spawned and stays there. Bots on one worker share that thread
-//! cooperatively, bots on different workers run in parallel. Nothing is shared between bots,
-//! so they may join different servers with different versions.
+//! cooperatively, bots on different workers run in parallel. The bots share the memory of identical
+//! chunk sections ([`SwarmBuilder::shared_chunks`]) and nothing else, so they may join different
+//! servers with different versions.
 //!
 //! [`Client`]: crate::Client
 
 use std::any::Any;
+use std::cell::RefCell;
 use std::fmt;
 use std::future::Future;
 use std::pin::Pin;
@@ -18,6 +20,7 @@ use std::sync::{Arc, Condvar, Mutex, PoisonError};
 use std::thread::{self, ThreadId};
 use std::time::{Duration, Instant};
 
+use ghast_world::SharedChunks;
 use tokio::sync::{Notify, mpsc, oneshot};
 
 /// One bot's start-up work, sent to its worker thread.
@@ -122,6 +125,8 @@ pub struct SwarmBuilder {
     join_delay: Duration,
     thread_name: String,
     drop_grace: Duration,
+    /// `None`: a new store for each swarm.
+    shared_chunks: Option<Option<SharedChunks>>,
 }
 
 impl Default for SwarmBuilder {
@@ -131,6 +136,7 @@ impl Default for SwarmBuilder {
             join_delay: Duration::ZERO,
             thread_name: DEFAULT_THREAD_NAME.to_owned(),
             drop_grace: DEFAULT_DROP_GRACE,
+            shared_chunks: None,
         }
     }
 }
@@ -174,6 +180,20 @@ impl SwarmBuilder {
         self
     }
 
+    /// The store through which the swarm's bots hold one copy of identical chunk sections (see
+    /// [`SharedChunks`]; default: a store of the swarm's own). It is used by every
+    /// [`Client`](crate::Client) that runs on a worker thread and was not given a store itself
+    /// ([`Client::shared_chunks`](crate::Client::shared_chunks)).
+    ///
+    /// Every bot reads exactly the blocks its own packets produced, with or without a store.
+    /// `None` turns sharing off: it saves nothing when the bots are far apart, and a block change
+    /// costs a little more with it. Pass a store to share with bots outside the swarm.
+    #[must_use]
+    pub fn shared_chunks(mut self, cache: Option<SharedChunks>) -> Self {
+        self.shared_chunks = Some(cache);
+        self
+    }
+
     /// Starts the worker threads.
     ///
     /// # Errors
@@ -181,6 +201,9 @@ impl SwarmBuilder {
     /// Creating a runtime or a thread failed (the threads started so far are stopped again).
     pub fn build(self) -> std::io::Result<Swarm> {
         let n = self.workers.unwrap_or(1);
+        let chunks = self
+            .shared_chunks
+            .unwrap_or_else(|| Some(SharedChunks::new()));
         let shared = Arc::new(Shared {
             stop: Signal::default(),
             abort: Signal::default(),
@@ -195,6 +218,7 @@ impl SwarmBuilder {
             workers: Vec::with_capacity(n),
             cursor: Mutex::new(0),
             drop_grace: self.drop_grace,
+            shared_chunks: chunks.clone(),
             done: false,
         };
         for i in 0..n {
@@ -205,9 +229,13 @@ impl SwarmBuilder {
             let (tx, rx) = mpsc::unbounded_channel();
             *shared.alive.lock().unwrap_or_else(PoisonError::into_inner) += 1;
             let worker_shared = Arc::clone(&shared);
+            let cache = chunks.clone();
             let spawned = thread::Builder::new()
                 .name(format!("{}-{i}", self.thread_name))
-                .spawn(move || worker_main(rt, rx, worker_shared));
+                .spawn(move || {
+                    WORKER_CHUNKS.set(cache);
+                    worker_main(rt, rx, worker_shared);
+                });
             let thread = match spawned {
                 Ok(t) => t,
                 Err(e) => {
@@ -224,6 +252,16 @@ impl SwarmBuilder {
         }
         Ok(swarm)
     }
+}
+
+thread_local! {
+    /// The store of the swarm this thread works for.
+    static WORKER_CHUNKS: RefCell<Option<SharedChunks>> = const { RefCell::new(None) };
+}
+
+/// The store a client running on this thread uses when it was given none: its swarm's.
+pub(crate) fn worker_chunks() -> Option<SharedChunks> {
+    WORKER_CHUNKS.with_borrow(Clone::clone)
 }
 
 /// Marks a worker thread as gone when it exits (also by a panic).
@@ -353,6 +391,7 @@ pub struct Swarm {
     /// counting the bot on it one step.
     cursor: Mutex<usize>,
     drop_grace: Duration,
+    shared_chunks: Option<SharedChunks>,
     /// Set once the workers are shut down.
     done: bool,
 }
@@ -388,6 +427,12 @@ impl Swarm {
     #[must_use]
     pub fn workers(&self) -> usize {
         self.workers.len()
+    }
+
+    /// The store the bots share chunk sections through ([`SwarmBuilder::shared_chunks`]).
+    #[must_use]
+    pub fn shared_chunks(&self) -> Option<&SharedChunks> {
+        self.shared_chunks.as_ref()
     }
 
     /// Bots that were spawned and have not ended yet (including those waiting for their start
@@ -769,6 +814,49 @@ impl<T> BotHandle<T> {
 mod tests {
     use super::*;
     use std::sync::mpsc as std_mpsc;
+
+    /// Which store a client uses in a swarm: its own, else the swarm's.
+    #[test]
+    fn bots_use_the_store_of_their_swarm() {
+        let client = || {
+            let addr = "localhost:25565".parse().unwrap();
+            let account = crate::Account::offline("Bot").unwrap();
+            crate::Client::new(addr, crate::GameVersion::ALL[0], account)
+        };
+        let same = |a: &Option<SharedChunks>, b: &SharedChunks| {
+            a.as_ref().is_some_and(|a| a.same_store(b))
+        };
+        let stores = |swarm: &Swarm| -> Vec<Option<SharedChunks>> {
+            let bots: Vec<_> = (0..2 * swarm.workers())
+                .map(|_| swarm.spawn(move |_| async move { client().chunk_store() }))
+                .collect();
+            bots.into_iter()
+                .map(|b| b.join_blocking().unwrap())
+                .collect()
+        };
+
+        let builder = Swarm::builder().workers(2);
+        let swarm = builder.clone().build().unwrap();
+        let cache = swarm.shared_chunks().expect("on by default").clone();
+        assert!(stores(&swarm).iter().all(|s| same(s, &cache)));
+        // The builder can be used again: the next swarm has its own store.
+        let other = builder.clone().build().unwrap();
+        assert!(!same(&other.shared_chunks().cloned(), &cache));
+
+        let given = SharedChunks::new();
+        let swarm = builder.clone().shared_chunks(Some(given.clone())).build();
+        assert!(stores(&swarm.unwrap()).iter().all(|s| same(s, &given)));
+        let off = builder.shared_chunks(None).build().unwrap();
+        assert!(off.shared_chunks().is_none());
+        assert!(stores(&off).iter().all(Option::is_none));
+
+        // The client's own store wins; outside a swarm there is none.
+        let own = SharedChunks::new();
+        let bot = client().shared_chunks(&own);
+        let used = other.spawn(move |_| async move { bot.chunk_store() });
+        assert!(same(&used.join_blocking().unwrap(), &own));
+        assert!(client().chunk_store().is_none());
+    }
 
     #[test]
     fn assignment_spreads_over_workers() {

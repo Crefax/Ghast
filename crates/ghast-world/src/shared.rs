@@ -16,7 +16,8 @@ use crate::section::Counted;
 /// `shared_chunks` option) or to every world ([`v26_1::World::set_shared_chunks`], the same on
 /// every version's world) and the section storage is held once per distinct section.
 ///
-/// - **Opt-in.** A world without a handle stores its sections exactly as before.
+/// - **Optional.** A world without a handle stores its sections exactly as before. The clients of
+///   a `Swarm` get a common handle by default.
 /// - **Per section, copy on write, and shared again.** A shared section is immutable and
 ///   reference counted. A block change (a server block update or a local
 ///   [`set_block_state`]) never touches storage another world can read: the changing world

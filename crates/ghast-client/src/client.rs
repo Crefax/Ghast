@@ -398,9 +398,10 @@ impl Client {
     /// Share the block storage of chunk sections with every other client given the same
     /// store (see [`ghast_world::SharedChunks`]): bots in the same area then hold one copy of
     /// each identical section instead of one each. Reads take no lock; a block change copies
-    /// only the section it touches, for this bot only. Opt-in (default: every bot owns its
-    /// sections). Works on every version; bots on different versions can use the same store, but
-    /// only bots on the same one share sections.
+    /// only the section it touches, for this bot only. Default: the store of the
+    /// [`Swarm`](crate::Swarm) the client runs in; outside a swarm every bot owns its sections.
+    /// Works on every version; bots on different versions can use the same store, but only bots
+    /// on the same one share sections.
     ///
     /// ```no_run
     /// use ghast_client::{Account, Client, GameVersion, world::SharedChunks};
@@ -424,6 +425,12 @@ impl Client {
     pub fn shared_chunks(mut self, cache: &ghast_world::SharedChunks) -> Self {
         self.shared_chunks = Some(cache.clone());
         self
+    }
+
+    /// The store a session of this client uses: its own, else that of the swarm it runs in.
+    pub(crate) fn chunk_store(&self) -> Option<ghast_world::SharedChunks> {
+        let own = self.shared_chunks.clone();
+        own.or_else(crate::swarm::worker_chunks)
     }
 
     /// Keep the look still on a tick whose behaviour dug or placed when this tick's turn would
@@ -847,7 +854,7 @@ where
                 force_step_position: client.force_step_position,
                 entities: entity_config(behavior.interests(), V::GAME.caps()),
                 world: client.world_config,
-                shared_chunks: client.shared_chunks.clone(),
+                shared_chunks: client.chunk_store(),
                 profile_name: Some(client.account.name().to_string()),
             }),
         ),

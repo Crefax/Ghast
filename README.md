@@ -148,9 +148,10 @@ The `swarm` example runs N wandering bots: `cargo run -p ghast --release --examp
 nothing from the library.
 
 Bots that stand in the same area receive the same chunks, and at view distance 10 the block
-storage of those chunks is most of a bot's memory. Give every client one `world::SharedChunks`
-store (`Client::shared_chunks(&cache)`, opt-in) and each identical 16×16×16 section is held
-once for all of them. Reads take no lock and find a section as they do without it; a block
+storage of those chunks is most of a bot's memory. The bots of a `Swarm` hold each identical
+16×16×16 section once for all of them, through a `world::SharedChunks` store
+(`SwarmBuilder::shared_chunks(None)` turns it off; without a `Swarm`, give every client the same
+store with `Client::shared_chunks(&cache)`). Reads take no lock and find a section as they do without it; a block
 change moves only that bot to the section with the new content, which bots that receive the same
 update then share again; memory is freed with the last bot that holds a section. A block change
 costs more with a store than without (a store lookup instead of a write in place), which only

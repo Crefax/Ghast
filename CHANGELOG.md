@@ -12,6 +12,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - `SharedChunks` works on 1.8.9, 1.12.2 and 1.16.5 too: bots in the same area hold one copy of
   identical chunk sections. `Client::shared_chunks` was ignored there before. New in `ghast-world`:
   `set_shared_chunks` and `shared_chunks` on these three `World`s.
+- `SwarmBuilder::shared_chunks` and `Swarm::shared_chunks`: the store of a swarm's bots.
+
+### Changed
+- The bots of a `Swarm` share identical chunk sections by default, on every version: bots in the
+  same area need much less memory. Every bot still reads exactly the blocks its own packets
+  produced. `Swarm::builder().shared_chunks(None)` turns it off. A `Client` outside a swarm is
+  unchanged.
 
 ## 0.9.0 — 2026-12-25
 

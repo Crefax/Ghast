@@ -201,7 +201,8 @@ task freezes the whole session), so blocking work goes to another thread.
 One bot: a `current_thread` tokio runtime, as above (a multi-thread runtime gains nothing for a
 single bot and costs CPU in thread wake-ups). Many bots in one process: `ghast::Swarm` runs them
 on worker threads (default one), each with its own current-thread runtime; a bot that panics or
-fails ends only itself. Bots that stand in the same area can share identical chunk sections
-through one `world::SharedChunks` store (`Client::shared_chunks`). Running each bot in its
+fails ends only itself. The bots of a swarm hold identical chunk sections once, which is most of
+the memory of bots that stand in the same area (`SwarmBuilder::shared_chunks` changes it;
+outside a swarm: `Client::shared_chunks`). Running each bot in its
 own process needs nothing from the library. The root README has the `Swarm` example and the
 recommended release profile.
