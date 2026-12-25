@@ -3,7 +3,7 @@
 //! `cargo bench -p ghast-world` — memory figures are printed before the timings.
 
 use criterion::{Criterion, criterion_group, criterion_main};
-use ghast_world::WorldConfig;
+use ghast_world::{SharedChunks, WorldConfig};
 use std::hint::black_box;
 
 #[path = "../tests/common/mod.rs"]
@@ -309,6 +309,114 @@ fn benches(c: &mut Criterion) {
                 .unwrap()
         })
     });
+    // With a store: nothing in it (hash, decode, store), or another world holds every section
+    // (hash, take).
+    macro_rules! shared_decode {
+        ($version:ident, $($label:literal $chunk:expr),*) => {$(
+            let cache = SharedChunks::new();
+            let mut w = ghast_world::$version::World::new(WorldConfig::default());
+            w.set_shared_chunks(Some(cache.clone()));
+            let mut keeper = ghast_world::$version::World::new(WorldConfig::default());
+            keeper.set_shared_chunks(Some(cache));
+            g.bench_function(concat!($label, ", shared (cold store)"), |b| {
+                b.iter(|| {
+                    w.clear();
+                    $chunk(&mut w)
+                })
+            });
+            $chunk(&mut keeper);
+            g.bench_function(concat!($label, ", shared (warm store)"), |b| {
+                b.iter(|| {
+                    w.clear();
+                    $chunk(&mut w)
+                })
+            });
+        )*};
+    }
+    type World12 = ghast_world::v1_12::World;
+    type World16 = ghast_world::v1_16_5::World;
+    let load8 = |w: &mut ghast_world::v1_8::World, mask, data: &[u8]| {
+        w.apply_chunk_data(0, 0, true, mask, black_box(data))
+            .unwrap();
+    };
+    let load12 = |w: &mut World12, mask, data: &[u8]| {
+        w.apply_chunk_data(0, 0, true, mask, black_box(data))
+            .unwrap();
+    };
+    let load16 = |w: &mut World16, mask, data: &[u8]| {
+        w.apply_chunk_data(0, 0, true, mask, Some(&biomes), black_box(data))
+            .unwrap();
+    };
+    shared_decode!(v1_8,
+        "1.8 terrain column" |w: &mut _| load8(w, m8, &d8),
+        "1.8 full column, 24 states per section" |w: &mut _| load8(w, xm8, &xd8));
+    shared_decode!(v1_12,
+        "1.12.2 terrain column" |w: &mut _| load12(w, m12, &d12),
+        "1.12.2 full column, 24 states per section" |w: &mut _| load12(w, xm12, &xd12));
+    shared_decode!(v1_16_5,
+        "1.16.5 terrain column" |w: &mut _| load16(w, m16, &d16),
+        "1.16.5 full column, 24 states per section" |w: &mut _| load16(w, xm16, &xd16));
+    g.finish();
+
+    // Block changes near the surface of one column: two states in turn at 35 places.
+    macro_rules! change {
+        ($w:expr, $s:expr) => {{
+            let states = $s;
+            let mut k = 0usize;
+            move |w: &mut [_]| {
+                let (x, z) = ((k % 7) as i32, ((k / 7) % 5) as i32);
+                let s = states[(k / 35) % 2];
+                k += 1;
+                for w in w {
+                    black_box($w(w, x, z, s));
+                }
+            }
+        }};
+    }
+    let mut change8 = change!(
+        |w: &mut ghast_world::v1_8::World, x, z, s| w.set_block_state(x, 60, z, s),
+        [16, 32].map(ghast_data::v1_8::BlockState::from_raw_vanilla)
+    );
+    let mut change16 = change!(
+        |w: &mut ghast_world::v1_16_5::World, x, z, s| w.set_block_state(x, 60, z, s),
+        [1, 10].map(|id| ghast_data::v1_16_5::BlockState::from_id(id).unwrap())
+    );
+    w8.apply_chunk_data(0, 0, true, m8, &d8).unwrap();
+    w16.apply_chunk_data(0, 0, true, m16, None, &d16).unwrap();
+    let mut g = c.benchmark_group("change");
+    g.bench_function("1.8 set_block_state", |b| {
+        b.iter(|| change8(std::slice::from_mut(&mut w8)))
+    });
+    g.bench_function("1.16.5 set_block_state", |b| {
+        b.iter(|| change16(std::slice::from_mut(&mut w16)))
+    });
+    macro_rules! shared_changes {
+        ($version:ident, $label:literal, $change:ident, $chunk:expr) => {
+            for (n, worlds) in [(1, "one world"), (4, "four worlds")] {
+                let cache = SharedChunks::new();
+                let mut ws: Vec<_> = (0..n)
+                    .map(|_| {
+                        let mut w = ghast_world::$version::World::new(WorldConfig::default());
+                        w.set_shared_chunks(Some(cache.clone()));
+                        $chunk(&mut w);
+                        w
+                    })
+                    .collect();
+                g.bench_function(
+                    format!("{} set_block_state, shared ({worlds})", $label),
+                    |b| b.iter(|| $change(&mut ws)),
+                );
+            }
+        };
+    }
+    let chunk8 = |w: &mut ghast_world::v1_8::World| {
+        w.apply_chunk_data(0, 0, true, m8, &d8).unwrap();
+    };
+    let chunk16 = |w: &mut ghast_world::v1_16_5::World| {
+        w.apply_chunk_data(0, 0, true, m16, None, &d16).unwrap();
+    };
+    shared_changes!(v1_8, "1.8", change8, chunk8);
+    shared_changes!(v1_16_5, "1.16.5", change16, chunk16);
     g.finish();
 
     // Lookups: 441 loaded terrain columns, random positions around the surface.
@@ -371,16 +479,37 @@ fn benches(c: &mut Criterion) {
             acc
         })
     });
-    let col = w.column(0, 0).unwrap();
-    g.bench_function("1.8 Column::raw (no hash)", |b| {
+    let mut shared = ghast_world::v1_8::World::new(WorldConfig::default());
+    shared.set_shared_chunks(Some(SharedChunks::new()));
+    for cx in -10..=10 {
+        for cz in -10..=10 {
+            shared.apply_chunk_data(cx, cz, true, m8, &d8).unwrap();
+        }
+    }
+    g.bench_function("1.8 block_state random, shared", |b| {
         b.iter(|| {
             let mut acc = 0u32;
             for &(x, y, z) in &pts {
-                acc += u32::from(col.raw(x, y, z));
+                acc += u32::from(shared.block_state(x, y, z).map_or(0, |s| s.raw()));
             }
             acc
         })
     });
+    for (name, w) in [
+        ("1.8 Column::raw (no hash)", &w),
+        ("1.8 Column::raw, shared", &shared),
+    ] {
+        let col = w.column(0, 0).unwrap();
+        g.bench_function(name, |b| {
+            b.iter(|| {
+                let mut acc = 0u32;
+                for &(x, y, z) in &pts {
+                    acc += u32::from(col.raw(x, y, z));
+                }
+                acc
+            })
+        });
+    }
     g.finish();
 }
 
