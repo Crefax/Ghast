@@ -8,6 +8,11 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+- `SharedChunks` works on 1.8.9, 1.12.2 and 1.16.5 too: bots in the same area hold one copy of
+  identical chunk sections. `Client::shared_chunks` was ignored there before. New in `ghast-world`:
+  `set_shared_chunks` and `shared_chunks` on these three `World`s.
+
 ## 0.9.0 — 2026-12-25
 
 Bots on 1.8.9, 1.12.2 and 1.16.5 need 4 to 7 MB less memory each on ordinary terrain at view distance

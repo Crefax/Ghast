@@ -202,6 +202,6 @@ One bot: a `current_thread` tokio runtime, as above (a multi-thread runtime gain
 single bot and costs CPU in thread wake-ups). Many bots in one process: `ghast::Swarm` runs them
 on worker threads (default one), each with its own current-thread runtime; a bot that panics or
 fails ends only itself. Bots that stand in the same area can share identical chunk sections
-through one `world::SharedChunks` store (`Client::shared_chunks`, 26.x). Running each bot in its
+through one `world::SharedChunks` store (`Client::shared_chunks`). Running each bot in its
 own process needs nothing from the library. The root README has the `Swarm` example and the
 recommended release profile.
