@@ -573,7 +573,7 @@ pub(super) fn entity_click(
         |s: Option<&ghast_inventory::Stack>| s.is_some_and(|s| s.custom_name(inv_v).is_some());
     let mut out = crate::interact::outcome(
         ents,
-        c.opts.caps.protocol,
+        c.opts.caps.data,
         id,
         &c.opts.name,
         c.game_mode == GameMode::Spectator,

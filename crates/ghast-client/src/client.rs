@@ -952,7 +952,7 @@ where
     W: AsyncWrite + Unpin,
 {
     if transfer {
-        V::write_transfer_handshake(enc, host, port)?;
+        V::write_transfer_handshake_for(enc, client.version, host, port)?;
     } else {
         V::write_handshake_for(enc, client.version, host, port)?;
     }
@@ -1144,7 +1144,8 @@ where
     W: AsyncWrite + Unpin,
     B: Behavior,
 {
-    let family = V::GAME.protocol_info().game_versions;
+    // Of the session's version, not of `V`: a 26.4.1 server names its packs 26.4.1.
+    let family = client.version.protocol_info().game_versions;
     // Pack timers count client ticks from the wall clock here (no tick loop in this state).
     let mut pack_clock = crate::packs::PackClock::new();
     loop {
@@ -1528,7 +1529,7 @@ pub(crate) fn entity_config(
             .with_effects(equipment)
             // Except what a right click on an entity reads (26.x: a saddle, horse armor, an
             // allay's item, a zombie villager's weakness): those types' equipment and effects.
-            .with_kept_types(crate::interact::kept_types(caps.protocol))
+            .with_kept_types(crate::interact::kept_types(caps.data))
             .with_player_list(list)
             // Without the tab list, still each player's name and game mode where the client
             // pushes the player itself: pushes are judged by the pusher's team under its

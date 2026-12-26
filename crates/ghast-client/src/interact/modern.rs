@@ -21,6 +21,7 @@
 //! known. Without entity tracking nothing is picked, so there is no entity click.
 
 use super::{Fx, Interact};
+use crate::version::DataSet;
 use ghast_entity::{Entities, Entity, EntityType, MetaValue};
 
 #[cfg(feature = "v26_1")]
@@ -145,46 +146,46 @@ pub(crate) struct Held {
     pub named: bool,
 }
 
-/// The table of the version with protocol `protocol`, if it is a 26.x one built in.
-pub(crate) fn table(protocol: i32) -> Option<&'static Table> {
-    match protocol {
+/// The table of a data set, if it is a 26.x one built in.
+pub(crate) fn table(data: DataSet) -> Option<&'static Table> {
+    match data {
         #[cfg(feature = "v26_1")]
-        775 => Some(&v26_1::TABLE),
+        DataSet::V26_1 => Some(&v26_1::TABLE),
         #[cfg(feature = "v26_2")]
-        776 => Some(&v26_2::TABLE),
+        DataSet::V26_2 => Some(&v26_2::TABLE),
         #[cfg(feature = "v26_3")]
-        777 => Some(&v26_3::TABLE),
+        DataSet::V26_3 => Some(&v26_3::TABLE),
         #[cfg(feature = "v26_4")]
-        778 => Some(&v26_4::TABLE),
+        DataSet::V26_4 => Some(&v26_4::TABLE),
         _ => None,
     }
 }
 
-/// The entity types whose equipment or effects a click of version `protocol` reads (the
-/// tracker keeps those of these types even with equipment and effects decoding off).
-pub(crate) fn kept_types(protocol: i32) -> &'static [u16] {
+/// The entity types whose equipment or effects a click of a version with this data set reads
+/// (the tracker keeps those of these types even with equipment and effects decoding off).
+pub(crate) fn kept_types(data: DataSet) -> &'static [u16] {
     use std::sync::OnceLock;
     fn of(t: &'static Table, k: &'static OnceLock<Box<[u16]>>) -> &'static [u16] {
         k.get_or_init(|| t.kept_types())
     }
-    match protocol {
+    match data {
         #[cfg(feature = "v26_1")]
-        775 => {
+        DataSet::V26_1 => {
             static K: OnceLock<Box<[u16]>> = OnceLock::new();
             of(&v26_1::TABLE, &K)
         }
         #[cfg(feature = "v26_2")]
-        776 => {
+        DataSet::V26_2 => {
             static K: OnceLock<Box<[u16]>> = OnceLock::new();
             of(&v26_2::TABLE, &K)
         }
         #[cfg(feature = "v26_3")]
-        777 => {
+        DataSet::V26_3 => {
             static K: OnceLock<Box<[u16]>> = OnceLock::new();
             of(&v26_3::TABLE, &K)
         }
         #[cfg(feature = "v26_4")]
-        778 => {
+        DataSet::V26_4 => {
             static K: OnceLock<Box<[u16]>> = OnceLock::new();
             of(&v26_4::TABLE, &K)
         }
@@ -384,7 +385,7 @@ pub(super) fn outcome(
 /// The one row that reads an effect: a golden apple cures a zombie villager under weakness.
 #[cfg(all(test, feature = "v26_1"))]
 mod weakness {
-    use super::{Fx, kept_types};
+    use super::{DataSet, Fx, kept_types};
     use bytes::BufMut;
     use ghast_protocol::RawPacket;
     use ghast_protocol::codec::McWrite;
@@ -397,7 +398,7 @@ mod weakness {
         let config = ghast_entity::Config::default()
             .with_equipment(false)
             .with_effects(false)
-            .with_kept_types(kept_types(775));
+            .with_kept_types(kept_types(DataSet::V26_1));
         let mut t = ghast_entity::v26_1::Tracker::new(config);
         let mut b = bytes::BytesMut::new();
         b.put_varint(9);
@@ -419,7 +420,8 @@ mod weakness {
         let apple = ghast_data::v26_1::Item::from_name("golden_apple").unwrap();
         let items = [Some((apple.id(), 0)), None];
         let hands = [false; 2];
-        super::super::outcome(&t, 775, 9, "Bot", false, false, false, items, hands)[0].1
+        let data = DataSet::V26_1;
+        super::super::outcome(&t, data, 9, "Bot", false, false, false, items, hands)[0].1
     }
 
     #[test]

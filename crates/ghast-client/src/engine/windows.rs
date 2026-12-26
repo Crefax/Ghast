@@ -163,7 +163,7 @@ impl TickContext<'_> {
                     })
                 };
             }
-            let r = match self.version() {
+            let r = match self.version().instance() {
                 #[cfg(feature = "v26_1")]
                 GameVersion::V26_1 => place!(v26_1),
                 #[cfg(feature = "v26_2")]
@@ -371,7 +371,7 @@ impl TickContext<'_> {
                 // Done updates the held book's content; Sign leaves it to the server
                 #[cfg(ghast_modern)]
                 let after = if title.is_none() {
-                    crate::book::modern_stack(&held, &pages, c.opts.caps.protocol)
+                    crate::book::modern_stack(&held, &pages, c.opts.caps.data)
                 } else {
                     None
                 };

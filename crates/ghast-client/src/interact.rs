@@ -4,6 +4,7 @@
 //! table ([`modern`]).
 
 use crate::hands::{Interact, InteractEffect as Fx};
+use crate::version::DataSet;
 #[cfg(ghast_modern)]
 pub(crate) mod modern;
 use ghast_entity::Entities;
@@ -12,18 +13,18 @@ use ghast_entity::{Entity, EntityType};
 
 /// The entity types whose equipment or effects the version's click answers read (26.x; the
 /// tracker keeps them even with equipment and effects decoding off). Empty elsewhere.
-pub(crate) fn kept_types(protocol: i32) -> &'static [u16] {
+pub(crate) fn kept_types(data: DataSet) -> &'static [u16] {
     #[cfg(ghast_modern)]
-    return modern::kept_types(protocol);
+    return modern::kept_types(data);
     #[cfg(not(ghast_modern))]
     {
-        let _ = protocol;
+        let _ = data;
         &[]
     }
 }
 
-/// The outcome for the main hand and the off hand on the version with protocol `protocol`
-/// (its family: 1.8, 1.12, 1.16, 26.x), with what the click does to that hand's stack on the
+/// The outcome for the main hand and the off hand on a version with the data set `data` (a
+/// sub-version answers with its row's), with what the click does to that hand's stack on the
 /// client. `items`: the raw item ids and damage values in the hands; `named`: the stacks have
 /// a custom name (26.x name tags); `name`: the player's profile name (26.x: its tab list uuid
 /// is the owner of its tamed animals). Unknown entities: not handled. `creative`: the stack
@@ -33,7 +34,7 @@ pub(crate) fn kept_types(protocol: i32) -> &'static [u16] {
 #[inline(never)]
 pub(crate) fn outcome(
     ents: &Entities,
-    protocol: i32,
+    data: DataSet,
     id: i32,
     name: &str,
     spectator: bool,
@@ -46,7 +47,7 @@ pub(crate) fn outcome(
         return [(Interact::NotHandled, Fx::None); 2];
     };
     #[cfg(ghast_modern)]
-    if let Some(t) = modern::table(protocol) {
+    if let Some(t) = modern::table(data) {
         let held = |k: usize| {
             items[k].map(|(id, _)| modern::Held {
                 id,
@@ -67,15 +68,15 @@ pub(crate) fn outcome(
     let _ = name;
     let one = |held: Option<(u16, i16)>, named: bool| {
         let item = held.map(|h| h.0);
-        let (kind, fx) = match protocol {
+        let (kind, fx) = match data {
             #[cfg(feature = "v1_8")]
-            47 => mob_1_8(ents, e, spectator, sneaking, held, named)
+            DataSet::V1_8 => mob_1_8(ents, e, spectator, sneaking, held, named)
                 .unwrap_or((legacy_1_8(ents, e, spectator), Fx::None)),
             #[cfg(feature = "v1_12_2")]
-            335..=340 => mob_1_12(ents, e, spectator, sneaking, held, named)
+            DataSet::V1_12 => mob_1_12(ents, e, spectator, sneaking, held, named)
                 .unwrap_or((legacy_1_12(e, spectator, sneaking, item), Fx::None)),
             #[cfg(feature = "v1_16_5")]
-            735..=754 => mob_1_16(e, spectator, item)
+            DataSet::V1_16_5 => mob_1_16(e, spectator, item)
                 .unwrap_or((v1_16_5(e, spectator, sneaking, item), Fx::None)),
             _ => {
                 let _ = (e, spectator, sneaking, item, held, named);

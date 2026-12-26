@@ -259,15 +259,23 @@ pub(crate) fn nbt_stack(
 /// 26.x Done: the held stack with its `writable_book_content` set to `pages`
 /// (`updateLocalCopy`; each page a `Filterable.passThrough`).
 #[cfg(ghast_modern)]
-pub(crate) fn modern_stack(held: &Stack, pages: &[String], protocol: i32) -> Option<Stack> {
+pub(crate) fn modern_stack(
+    held: &Stack,
+    pages: &[String],
+    data: crate::version::DataSet,
+) -> Option<Stack> {
+    use crate::version::DataSet;
     use bytes::BufMut;
     use ghast_protocol::types::slot::v775::ComponentPatch;
-    // the component type's id per protocol (26.3 inserted two types before it, 26.4
-    // `dispense_behavior`)
-    let ty = match protocol {
-        ..=776 => 54,
-        777 => 56,
-        _ => 57,
+    // the component type's id per data set (26.3 inserted two types before it, 26.4
+    // `dispense_behavior`) and the patch in that data set's type ids
+    type FromParts = fn(&[(i32, &[u8])], &[i32]) -> ComponentPatch;
+    let (ty, from_parts): (i32, FromParts) = match data {
+        DataSet::V26_1 => (54, ComponentPatch::from_parts),
+        DataSet::V26_2 => (54, ComponentPatch::from_parts_776),
+        DataSet::V26_3 => (56, ComponentPatch::from_parts_777),
+        DataSet::V26_4 => (57, ComponentPatch::from_parts_778),
+        DataSet::V1_8 | DataSet::V1_12 | DataSet::V1_16_5 => return None,
     };
     let mut v = bytes::BytesMut::new();
     let varint = |v: &mut bytes::BytesMut, mut n: u32| loop {
@@ -293,12 +301,7 @@ pub(crate) fn modern_stack(held: &Stack, pages: &[String], protocol: i32) -> Opt
         .map(|c| c.removed().filter(|t| *t != ty).collect())
         .unwrap_or_default();
     let parts: Vec<(i32, &[u8])> = added.iter().map(|(t, b)| (*t, &b[..])).collect();
-    let patch = match protocol {
-        775 => ComponentPatch::from_parts(&parts, &removed),
-        776 => ComponentPatch::from_parts_776(&parts, &removed),
-        777 => ComponentPatch::from_parts_777(&parts, &removed),
-        _ => ComponentPatch::from_parts_778(&parts, &removed),
-    };
+    let patch = from_parts(&parts, &removed);
     Some(
         held.clone()
             .with_data(ghast_inventory::ItemData::Components(Box::new(patch))),
