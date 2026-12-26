@@ -6,8 +6,8 @@ Website: [ghast.rs](https://ghast.rs)
 
 - **Old and popular versions first, current ones too:** 1.8.9 (protocol 47), 1.12.2 (protocol
   340), 1.16.5 (protocol 754), 26.1 – 26.1.2 (protocol 775), 26.2 (protocol 776), 26.3 (protocol
-  777) and 26.4 (protocol 778), in one workspace with a version-agnostic bot API on top. A bot
-  written once runs on all of them.
+  777), 26.4 (protocol 778) and 26.4.1 (protocol 779), in one workspace with a version-agnostic bot
+  API on top. A bot written once runs on all of them.
 - **Vanilla-exact physics, proven:** player movement is compared bit for bit with the real
   vanilla client code, run headless as an *oracle*. Not "close enough".
 - **Light:** packets a bot does not ask for are dropped before they are decoded; one bot is one
@@ -30,7 +30,7 @@ renders it). The API reference is the rustdoc of each crate.
 | Player physics vs the vanilla 26.4 client (the 26.3 mechanics with the 26.4 rule changes: the rounded sine table, one current per liquid, the new fall-distance flow, liquid jumps, explosion knockback, mounts, experience orbs) | **0 diffs** over 21.2 million ticks | 189,000 randomized cases plus 14,000 projectile cases |
 | Window clicks vs vanilla's client-side prediction | **0 diffs** over ~154,000 random clicks per version (1.8.9 – 1.16.5) and 237,292 each on 26.1 and 26.2, 493,900 on 26.3, 538,221 on 26.4 (every menu, byte-identical packets) | incl. crafting results |
 | Protocol codecs | byte-exact against node-minecraft-protocol | both directions, every packet of every version round-trips |
-| Lab sessions against Paper + [Grim](https://github.com/GrimAnticheat/Grim) anticheat (30 min mixed walk / sprint / jump / dig / place / clicks, per version) | **0 Grim flags** | see `crates/ghast-client/README.md` for the documented Grim-vs-vanilla cases, in each of which the real client sends the same packets (one of them: a 26.2 idle fall onto slime whose landing moves less than the position threshold, Simulation ≈ 0.0417; it reproduces on 26.3 as on 26.2); 26.4 has no anticheat build yet, so its lab runs are on the vanilla server (0 movement complaints) |
+| Lab sessions against Paper + [Grim](https://github.com/GrimAnticheat/Grim) anticheat (30 min mixed walk / sprint / jump / dig / place / clicks, per version) | **0 Grim flags** | see `crates/ghast-client/README.md` for the documented Grim-vs-vanilla cases, in each of which the real client sends the same packets (one of them: a 26.2 idle fall onto slime whose landing moves less than the position threshold, Simulation ≈ 0.0417; it reproduces on 26.3 as on 26.2); Grim's support for 26.4 and 26.4.1 is still alpha, so their lab runs are on the vanilla server (0 movement complaints) |
 
 All measurements are dated and described with their method in the crate READMEs and
 `lab/README.md`.
@@ -172,15 +172,16 @@ on the same one.
 | 26.1, 26.1.1, 26.1.2 | 775 | oracle-verified (physics, crosshair, block breaking), lab-tested (Paper 26.1.2 + Grim 2.3.74) |
 | 26.2 | 776 | oracle-verified (physics incl. collision restitution, crosshair, block breaking, clicks), lab-tested (Paper 26.2 + Grim 2.3.74) |
 | 26.3 | 777 | oracle-verified (physics, crosshair, block breaking, clicks), lab-tested (Paper 26.3 + Grim 2.3.74) |
-| 26.4 | 778 | oracle-verified (physics, crosshair, block breaking, clicks), lab-tested on the vanilla 26.4 server (no anticheat run yet: no Grim build supports 26.4) |
+| 26.4 | 778 | oracle-verified (physics, crosshair, block breaking, clicks), lab-tested on the vanilla 26.4 server (no anticheat run yet: Grim's 26.4 support is still alpha) |
+| 26.4.1 | 779 | oracle-verified (the 26.4 row: same records; the login keys, which depend on the protocol number, against that jar), lab-tested on the vanilla 26.4.1 server (no anticheat run yet, as 26.4) |
 
 *Oracle-verified*: the behaviour is replayed against the real client code of that version
 (26.1, 26.1.1 and 26.1.2 share one protocol number and give identical oracle records, so they
-are one row; 1.8.2 – 1.8.8, 1.12.1 and 1.16.2 – 1.16.4 give the records of their row on their
-own jars, so they run its code). *Lab-tested*: sessions on a local Paper server with the Grim
-anticheat, 0 flags (26.4: on Mojang's own server, which only checks movement itself, 0 complaints). Name the exact version you connect with (`GameVersion`, `"26.1.2".parse()`); versions sharing a
-protocol are served by the same code, and 1.12.1 / 1.16.2 / 1.16.3 by their row's code with
-their own protocol number (the "1.12.2" and "1.16.5" columns below apply to them).
+are one row; 1.8.2 – 1.8.8, 1.12.1, 1.16.2 – 1.16.4 and 26.4.1 give the records of their row on
+their own jars, so they run its code). *Lab-tested*: sessions on a local Paper server with the Grim
+anticheat, 0 flags (26.4 and 26.4.1: on Mojang's own server, which only checks movement itself, 0 complaints). Name the exact version you connect with (`GameVersion`, `"26.1.2".parse()`); versions sharing a
+protocol are served by the same code, and 1.12.1 / 1.16.2 / 1.16.3 / 26.4.1 by their row's code
+with their own protocol number (the "1.12.2", "1.16.5" and "26.x" columns below apply to them).
 
 ## Features per version
 
@@ -213,7 +214,11 @@ and dimension), a join through a SOCKS5 proxy (username / password, host name re
 proxy), two followed `/transfer`s, the riding helpers (`lab/mounts.sh 26.4`: horse, pig,
 strider, camel, happy ghast, nautilus and boat courses, the boat and minecart regressions; 0
 setbacks, 0 vehicle corrections) and the HUD (`lab/hud.sh 26.4`: boss bars, titles with the
-29-tick countdown, action bar, tab completion). Every run: 0 movement complaints.
+29-tick countdown, action bar, tab completion). Every run: 0 movement complaints. 26.4.1 runs the
+same code; on its own vanilla server were run: 100 s standing, the movement course, dig / place,
+chest clicks, two followed `/transfer`s, the HUD, the answers of the server to the helpers, the path
+finding course (0 failed legs) and online mode with signed chat (`lab/online-26.1.sh`, local
+stand-in of the account services), with 0 setbacks and 0 movement complaints.
 
 Planned: more versions from 1.8 up, family by family, each verified the same way. Not
 planned for now: a game client with its own window (`ghast-viewer` only draws the bot's view

@@ -3,8 +3,8 @@
 Headless Minecraft Java Edition client for the ghast library: connection, login, the fixed
 50 ms tick loop and a version-agnostic bot API. Supports **1.8.9** (protocol 47),
 **1.12.2** (protocol 340), **1.16.5** (protocol 754), **26.1 – 26.1.2** (protocol 775), **26.2**
-(protocol 776), **26.3** (protocol 777) and **26.4** (protocol 778), plus the sub-versions 1.12.1 (338), 1.16.2 (751) and 1.16.3 (753), which run
-the 1.12.2 / 1.16.5 code with their own protocol number (and 1.12.1's VarInt keep-alive ids).
+(protocol 776), **26.3** (protocol 777) and **26.4** (protocol 778), plus the sub-versions 1.12.1 (338), 1.16.2 (751), 1.16.3 (753) and 26.4.1 (779), which run
+the 1.12.2 / 1.16.5 / 26.4 code with their own protocol number (and 1.12.1's VarInt keep-alive ids).
 Each version is a cargo feature (`v1_8`, `v1_12_2`, `v1_16_5`, `v26_1`, `v26_2`, `v26_3`, `v26_4`; default: all;
 a sub-version comes with its row's feature) and builds alone; what a version can do is its `version::Capabilities` row (`GameVersion::caps()`), which
 the core reads instead of comparing version numbers.
@@ -146,6 +146,12 @@ are a registry of their own; a right click on an entity with a cooling item pass
 rounded sine table turns teleport deltas, mount boosts, passenger positions and throw
 predictions; an orb in lava jumps with its synchronized random. The 26.4 tick and packet order
 (`Minecraft.tick`, `LocalPlayer`) is 26.3's.
+
+26.4.1 (protocol 779, `GameVersion::V26_4_1`) runs this code. A session names its own version
+where the real client does: the number in the handshake (also after a followed transfer) and in
+the login's key exchange, the version of the known data packs, the resource pack headers.
+`TickContext::version` says `V26_4_1`, so a `match` on it needs both arms where 26.4 is meant;
+`caps()` gives the data set and the rules, which are 26.4's.
 
 ## 26.3 (protocol 777)
 
@@ -1590,7 +1596,7 @@ cargo test -p ghast-client
 
 ## Live results: 26.4 (vanilla 26.4 server, local WSL, 2026-12-09/10)
 
-No Grim build supports 26.4 yet (Paper 26.4 is alpha), so 26.4 ran on Mojang's own server
+Grim's 26.4 support and Paper 26.4 were alpha builds, so 26.4 ran on Mojang's own server
 (`lab/start.sh 26.4`), whose movement check ("moved wrongly / too quickly") is the only judge:
 a 2.5-minute movement course ending at the server's `data get entity` position bit for bit, 0
 complaints; again through the lab scripts (2 minutes, seed 7): bit for bit, 0 complaints; dig /

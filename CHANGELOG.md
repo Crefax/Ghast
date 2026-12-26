@@ -8,6 +8,23 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+Minecraft 26.4.1 (protocol 779). No code changes are needed: name the version you connect with. Code
+that matches on `GameVersion::V26_4` may want `V26_4_1` beside it.
+
+### Added
+- `GameVersion::V26_4_1` (`"26.4.1"`, `"779"`), feature `v26_4`. 26.4.1 changed no movement, block,
+  item or entity code of the client, so it runs on the 26.4 code with its own protocol number, as
+  1.16.2 and 1.16.3 do on the 1.16.5 code. Everything that works on 26.4 works there: the path
+  finder, `ghast-ext` and the viewer too.
+- `ghast-protocol`: the row of protocol 779 in `versions`, and `v26_4_1::SetGameRule`, the only packet
+  whose layout differs from 26.4 (an operator's `set_game_rule` names a rule by its registry id).
+
+### Changed
+- The status ping names the newest supported version by default, now 26.4.1 (779) instead of 26.4. A
+  proxy that answers with the number it was asked for is then reported as `V26_4_1`.
+- `ghast-viewer`: the page shows the session's own version for 1.12.1, 1.16.2 and 1.16.3 instead of
+  1.12.2 and 1.16.5.
+
 ## 0.9.1 — 2026-12-25
 
 Bots of a `Swarm` that stand in the same area need much less memory, on every version. No code changes

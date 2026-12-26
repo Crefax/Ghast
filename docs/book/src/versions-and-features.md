@@ -15,11 +15,12 @@
 | 26.2 | 776 | oracle-verified, lab-tested |
 | 26.3 | 777 | oracle-verified, lab-tested |
 | 26.4 | 778 | oracle-verified, lab-tested on the vanilla server (no anticheat run yet) |
+| 26.4.1 | 779 | oracle-verified (the 26.4 row, own handshake number), lab-tested on the vanilla server (no anticheat run yet) |
 
 *Oracle-verified*: the behaviour is replayed against the real client code of that version.
-*Lab-tested*: sessions on a local Paper server with the Grim anticheat, 0 flags. No Grim build
-supports 26.4 yet, so 26.4 was lab-tested on Mojang's own server, whose movement check
-complained 0 times. The root README's "Features per version" table says, mechanic by mechanic,
+*Lab-tested*: sessions on a local Paper server with the Grim anticheat, 0 flags. Grim's support
+for 26.4 and 26.4.1 is still alpha (December 2026), so these were lab-tested on Mojang's own
+server, whose movement check complained 0 times. The root README's "Features per version" table says, mechanic by mechanic,
 which of the two applies.
 
 ## A version is a row
@@ -28,7 +29,10 @@ A `GameVersion` names the exact version you connect with. Inside, it maps to a *
 protocol module, a data set and a physics rule set. What a version can do is its capability row
 (`GameVersion::caps()`), which the client core reads instead of comparing version numbers.
 Sub-versions whose oracle records equal their row's (1.8.2 – 1.8.8, 1.12.1, 1.16.2 – 1.16.4,
-26.1.1, 26.1.2) run the row's code with their own protocol number.
+26.1.1, 26.1.2) run the row's code with their own protocol number. So does 26.4.1, on 26.4's row:
+the release changed nothing the client does with movement, blocks, items or entities. One packet
+differs, the operator's `set_game_rule`; its 26.4.1 layout is
+`ghast::protocol::v26_4_1::SetGameRule`.
 
 Rows are grouped by layer, not globally:
 

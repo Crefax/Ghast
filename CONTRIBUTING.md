@@ -122,8 +122,8 @@ Order of work that 26.3 and 26.4 followed (each step gated before the next):
 3. data from oracle dumps and the server's reports; then the world;
 4. physics: the version's rule row (0 diffs on the goldens and the cached fuzz);
 5. entity, inventory, then the client capabilities and row modules above;
-6. ext, pathfinder and viewer; last, the lab against Paper + Grim (while no Grim build supports
-   a new version, against the vanilla server: `lab/start.sh 26.4` shows how).
+6. ext, pathfinder and viewer; last, the lab against Paper + Grim (while no stable Grim build
+   supports a new version, against the vanilla server: `lab/start.sh 26.4` shows how).
 
 ## Rules (these keep the project publishable)
 

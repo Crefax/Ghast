@@ -14,7 +14,7 @@
 //! | `pathfinder` (feature `pathfinder`) | `ghast-pathfinder` | physics-validated A* path planning and following |
 //! | `viewer` (feature `viewer`) | `ghast-viewer` | bot screen: live 3D view in the browser, recordings, replays |
 //!
-//! Supported versions: 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4. See the `afk` and `chat` examples:
+//! Supported versions: 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3, 26.4 and 26.4.1. See the `afk` and `chat` examples:
 //!
 //! ```text
 //! cargo run -p ghast --example afk -- --host localhost --port 25565 --username Bot --version 1.8.9
