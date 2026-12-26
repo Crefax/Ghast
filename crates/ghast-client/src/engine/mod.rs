@@ -814,13 +814,13 @@ impl<S: Sim> Engine<S> {
     }
 }
 
-/// Test helper: the clientbound packet id `$name` of a modern version (26.2 for any version
-/// that is neither 26.1 nor 26.3).
+/// Test helper: the clientbound packet id `$name` of a modern version (a sub-version's: its
+/// row's; 26.2's for any other version).
 #[cfg(test)]
 #[allow(unused_macros)]
 macro_rules! modern_cb_id {
     ($v:expr, $name:ident) => {
-        match $v {
+        match $v.instance() {
             crate::version::GameVersion::V26_1 => {
                 ghast_protocol::v26_1::play::clientbound::id::$name
             }
@@ -842,7 +842,7 @@ macro_rules! modern_cb_id {
 #[allow(unused_macros)]
 macro_rules! modern_entity_type {
     ($v:expr, $name:expr) => {
-        match $v {
+        match $v.instance() {
             crate::version::GameVersion::V26_1 => {
                 ghast_data::v26_1::entity_by_name($name).unwrap().id
             }

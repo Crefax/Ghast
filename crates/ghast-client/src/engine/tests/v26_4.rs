@@ -39,6 +39,39 @@ mod entity_clicks;
 #[path = "modern_nonliving.rs"]
 mod nonliving;
 
+/// `edit_book` without a title (Done) leaves the pages in the held book as 26.4's
+/// `writable_book_content`, on 26.4 and on 26.4.1 (whose component ids are 26.4's); signing
+/// leaves the held book to the server.
+#[test]
+fn a_written_book_holds_the_component_of_26_4() {
+    let ty = ghast_inventory::modern::component_id(INVENTORY, "writable_book_content").unwrap();
+    let book = data::Item::from_name("writable_book").unwrap().id();
+    for v in [GameVersion::V26_4, GameVersion::V26_4_1] {
+        let mut e = engine(v);
+        join(&mut e);
+        let stack = ghast_inventory::Stack::new(i32::from(book), 1, 0);
+        e.core.inv.set_hand(false, Some(stack));
+        let mut edit = |pages: &[&str], title: Option<&str>| {
+            let mut r = None;
+            e.note_inbound(Instant::now());
+            e.tick(
+                &mut Script(|ctx: &mut TickContext<'_>| {
+                    r = Some(ctx.edit_book(false, pages, title));
+                }),
+                Instant::now(),
+            );
+            assert_eq!(r, Some(Ok(())), "{v}");
+            e.core.inv.held().cloned().unwrap()
+        };
+        let held = edit(&["Hi"], None);
+        let c = held.components().expect("components");
+        assert_eq!(c.protocol(), 778, "{v}");
+        // one page: the length, the text, no filtered text
+        assert_eq!(c.get(ty).as_deref(), Some(&b"\x01\x02Hi\x00"[..]), "{v}");
+        assert_eq!(edit(&["Signed"], Some("T")), held, "{v}");
+    }
+}
+
 /// The idle slime and bed drops (6 – 30 blocks, the bounce tail to its end, incl. the 20-block
 /// drop's sub-threshold landing that sends only `flying(on_ground)`) through the whole engine:
 /// every packet equals the real 26.4 client's.

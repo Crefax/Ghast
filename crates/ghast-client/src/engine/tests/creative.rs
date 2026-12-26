@@ -466,7 +466,9 @@ fn modern_place_recipe_all() {
     #[cfg(feature = "v26_4")]
     {
         use ghast_protocol::v26_4::play::serverbound::id;
-        modern_place_recipe::<crate::version::V26_4>(GameVersion::V26_4, id::CRAFT_RECIPE_REQUEST);
+        for v in [GameVersion::V26_4, GameVersion::V26_4_1] {
+            modern_place_recipe::<crate::version::V26_4>(v, id::CRAFT_RECIPE_REQUEST);
+        }
     }
 }
 

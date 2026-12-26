@@ -811,6 +811,25 @@ async fn the_request_head_is_the_real_clients_on_26_4() {
     }
 }
 
+/// 26.4.1 sends 26.4's head with its own version name; the pack format is the same.
+#[test]
+fn the_headers_of_26_4_1_name_26_4_1() {
+    let headers = |v| headers_drawn(v, "Packs", uuid::Uuid::nil(), 7);
+    let named = |v: String| v.replace("26.4", "26.4.1");
+    let of_26_4 = headers(GameVersion::V26_4).into_iter();
+    let want: Vec<_> = of_26_4.map(|(k, v)| (k, named(v))).collect();
+    let got = headers(GameVersion::V26_4_1);
+    assert_eq!(got, want);
+    for (key, value) in [
+        ("X-Minecraft-Version", "26.4.1"),
+        ("X-Minecraft-Version-ID", "26.4.1"),
+        ("X-Minecraft-Pack-Format", "104.0"),
+        ("User-Agent", "Minecraft Java/26.4.1"),
+    ] {
+        assert!(got.contains(&(key, value.to_owned())), "{key}: {got:?}");
+    }
+}
+
 /// DNS rebinding: a public-looking name that resolves to a local address is refused on a
 /// direct route (any local address among the answers), before a connection; with
 /// `allow_local` the download connects to the address the check saw.

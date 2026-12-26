@@ -208,14 +208,15 @@ type Replayed = (
 
 /// The tracker configuration of a replay: the full one, or the one a client with these
 /// interests runs (`client::entity_config`: equipment and effects only of the kept types).
-fn entity_config(interests: Option<Interests>) -> ghast_entity::Config {
+fn entity_config(game: GameVersion, interests: Option<Interests>) -> ghast_entity::Config {
     match interests {
         None => ghast_entity::Config::default().with_events(false),
-        Some(i) => crate::client::entity_config(i, GAME.caps()).expect("entity tracking"),
+        Some(i) => crate::client::entity_config(i, game.caps()).expect("entity tracking"),
     }
 }
 
-fn replay_with(case: &Value, interests: Option<Interests>) -> Replayed {
+/// `game`: this module's version or one its code serves.
+fn replay_with(game: GameVersion, case: &Value, interests: Option<Interests>) -> Replayed {
     let f32v = |v: &Value| f32::from_bits(u32::from_str_radix(v[1].as_str().unwrap(), 16).unwrap());
     let mode = match case["mode"].as_str().unwrap() {
         "creative" => GameMode::Creative,
@@ -223,11 +224,11 @@ fn replay_with(case: &Value, interests: Option<Interests>) -> Replayed {
         "spectator" => GameMode::Spectator,
         _ => GameMode::Survival,
     };
-    let mut o = opts(GAME);
+    let mut o = opts(game);
     o.inventory = INVENTORY;
     o.name = "oracle".into();
     let mut e: Engine<Box<dyn Sim>> = Engine::new(o, Box::new(ModernSim::test_overworld()));
-    e.sim.set_entities(Some(entity_config(interests)));
+    e.sim.set_entities(Some(entity_config(game, interests)));
     e.handle(Inbound::JoinGame(JoinGame {
         entity_id: 1,
         game_mode: mode,
@@ -318,8 +319,13 @@ fn replay_with(case: &Value, interests: Option<Interests>) -> Replayed {
     (got, have, out)
 }
 
-fn one(case: &Value, verbose: bool, interests: Option<Interests>) -> Result<usize, (Diff, String)> {
-    let (got, have, out) = replay_with(case, interests);
+fn one(
+    game: GameVersion,
+    case: &Value,
+    verbose: bool,
+    interests: Option<Interests>,
+) -> Result<usize, (Diff, String)> {
+    let (got, have, out) = replay_with(game, case, interests);
     let want: Vec<(String, String)> = case["sent"]
         .as_array()
         .unwrap()
@@ -370,7 +376,10 @@ fn one(case: &Value, verbose: bool, interests: Option<Interests>) -> Result<usiz
 }
 
 /// Replays `entity_clicks.jsonl.gz` (`GHAST_CLICK_CASE=<k>`: that case alone, printed).
-pub(super) fn entity_clicks_replay(interests: Option<Interests>) -> ClickSummary {
+pub(super) fn entity_clicks_replay(
+    game: GameVersion,
+    interests: Option<Interests>,
+) -> ClickSummary {
     let path = format!(
         "{}/../../tests/golden/{GOLDEN}/entity_clicks.jsonl.gz",
         env!("CARGO_MANIFEST_DIR")
@@ -392,7 +401,7 @@ pub(super) fn entity_clicks_replay(interests: Option<Interests>) -> ClickSummary
         if sent.len() == 1 {
             sum.consumed += 1;
         }
-        match one(&case, only.is_some(), interests) {
+        match one(game, &case, only.is_some(), interests) {
             Ok(n) => sum.packets += n,
             Err((kind, d)) => {
                 let line = format!(
@@ -416,14 +425,24 @@ pub(super) fn entity_clicks_replay(interests: Option<Interests>) -> ClickSummary
 /// Every entity click case of the version through the engine: 0 differences.
 #[test]
 fn entity_clicks_match_the_oracle() {
-    check_clicks(None);
+    check_clicks(GAME, None);
+}
+
+/// A release this version's code serves (26.4.1 by 26.4's) answers every case the same, with the
+/// tracker a default client runs: the click tables and the kept types are its row's.
+#[test]
+fn entity_clicks_of_the_served_releases() {
+    let served = |v: &&GameVersion| **v != GAME && v.instance() == GAME;
+    for &v in GameVersion::ALL.iter().filter(served) {
+        check_clicks(v, Some(Interests::ENTITIES));
+    }
 }
 
 /// The same cases with the tracker a default client runs (`Interests::ENTITIES`: metadata, the
 /// names-only tab list, equipment and effects only of the types the table reads them for).
 #[test]
 fn entity_clicks_match_the_oracle_default_client() {
-    check_clicks(Some(Interests::ENTITIES));
+    check_clicks(GAME, Some(Interests::ENTITIES));
 }
 
 /// The same cases with lean tracking (`Interests::ENTITY_TRACKING`: no metadata store). Only
@@ -431,7 +450,7 @@ fn entity_clicks_match_the_oracle_default_client() {
 /// rest must match.
 #[test]
 fn entity_clicks_lean_tracking() {
-    let s = entity_clicks_replay(Some(Interests::ENTITY_TRACKING));
+    let s = entity_clicks_replay(GAME, Some(Interests::ENTITY_TRACKING));
     eprintln!(
         "entity_clicks {GOLDEN} lean: {} cases, {} differ in the entity's answer (entity data \
          unknown), {} pick, {} item use",
@@ -471,8 +490,8 @@ fn entity_clicks_lean_tracking() {
     assert!(first.is_empty(), "{} unexplained: {first:#?}", first.len());
 }
 
-fn check_clicks(interests: Option<Interests>) {
-    let s = entity_clicks_replay(interests);
+fn check_clicks(game: GameVersion, interests: Option<Interests>) {
+    let s = entity_clicks_replay(game, interests);
     if std::env::var_os("GHAST_CLICK_LIST").is_some() {
         for f in &s.failed {
             eprintln!("FAIL {GOLDEN} {f}");
@@ -486,7 +505,7 @@ fn check_clicks(interests: Option<Interests>) {
     }
     let first: Vec<&String> = s.failed.iter().take(6).collect();
     eprintln!(
-        "entity_clicks {GOLDEN}: {} cases ({} consumed by the main hand), {} packets, {} failed; \
+        "entity_clicks {GOLDEN} as {game}: {} cases ({} consumed by the main hand), {} packets, {} failed; \
          outside the entity's answer: {} pick, {} item use in the air",
         s.cases,
         s.consumed,
@@ -572,7 +591,7 @@ fn saddled_pig_with_a_stick_is_boarded_without_an_item_use() {
         Some(Interests::ENTITIES),
         Some(Interests::ENTITY_TRACKING),
     ] {
-        let (got, hands, out) = replay_with(&case, interests);
+        let (got, hands, out) = replay_with(GAME, &case, interests);
         let names: Vec<&str> = got.iter().map(|g| g.0.as_str()).collect();
         assert_eq!(names, want, "{interests:?}: {out:?}");
         assert_eq!(hands, [Some((i32::from(stick), 1)), None]);
