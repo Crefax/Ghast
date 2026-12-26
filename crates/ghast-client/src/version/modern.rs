@@ -456,6 +456,24 @@ fn attribute_name(label: Option<&'static str>) -> Option<&'static str> {
     MOVEMENT_ATTRIBUTES.iter().copied().find(|&n| n == name)
 }
 
+/// The handshake with the protocol number of `version`: this row's or a release it serves
+/// (26.4.1 by 26.4's).
+fn write_intention(
+    enc: &mut FrameEncoder,
+    version: GameVersion,
+    host: &str,
+    port: u16,
+    next_state: i32,
+) -> Result<(), EncodeError> {
+    debug_assert!(version.instance() == super::GAME);
+    enc.write_packet(&handshaking::serverbound::SetProtocol {
+        protocol_version: version.protocol(),
+        server_host: ByteString::from(host),
+        server_port: port,
+        next_state,
+    })
+}
+
 impl ClientVersion for Marker {
     const GAME: GameVersion = super::GAME;
     const CHAT_LIMIT: usize = super::GAME.caps().chat_limit;
@@ -464,12 +482,16 @@ impl ClientVersion for Marker {
     type Wire = Wire;
 
     fn write_handshake(enc: &mut FrameEncoder, host: &str, port: u16) -> Result<(), EncodeError> {
-        enc.write_packet(&handshaking::serverbound::SetProtocol {
-            protocol_version: <Marker as ghast_protocol::Version>::PROTOCOL,
-            server_host: ByteString::from(host),
-            server_port: port,
-            next_state: 2,
-        })
+        write_intention(enc, super::GAME, host, port, 2)
+    }
+
+    fn write_handshake_for(
+        enc: &mut FrameEncoder,
+        version: GameVersion,
+        host: &str,
+        port: u16,
+    ) -> Result<(), EncodeError> {
+        write_intention(enc, version, host, port, 2)
     }
 
     fn write_login_start(
@@ -536,13 +558,17 @@ impl ClientVersion for Marker {
         host: &str,
         port: u16,
     ) -> Result<(), EncodeError> {
+        Self::write_transfer_handshake_for(enc, super::GAME, host, port)
+    }
+
+    fn write_transfer_handshake_for(
+        enc: &mut FrameEncoder,
+        version: GameVersion,
+        host: &str,
+        port: u16,
+    ) -> Result<(), EncodeError> {
         // ClientIntent.TRANSFER.
-        enc.write_packet(&handshaking::serverbound::SetProtocol {
-            protocol_version: <Marker as ghast_protocol::Version>::PROTOCOL,
-            server_host: ByteString::from(host),
-            server_port: port,
-            next_state: 3,
-        })
+        write_intention(enc, version, host, port, 3)
     }
 
     fn take_cookies(wire: &mut Wire) -> Vec<(ByteString, Bytes)> {
@@ -2174,24 +2200,38 @@ mod tests {
         }
     }
 
-    /// A transfer reconnects with `ClientIntent.TRANSFER` (3).
+    /// A login says `ClientIntent.LOGIN` (2), a transfer reconnects with
+    /// `ClientIntent.TRANSFER` (3), both with the number of the session's version: this row's or
+    /// a release it serves.
     #[test]
-    fn transfer_handshake_has_the_transfer_intent() {
-        let mut enc = FrameEncoder::new();
-        Marker::write_transfer_handshake(&mut enc, "example.org", 25566).unwrap();
-        let out = enc.out_mut().split().freeze();
-        // length, id 0, protocol (varint), host, port, next state.
+    fn handshakes_have_the_versions_number_and_the_intent() {
         let host = b"example.org";
-        let mut want = vec![0x00];
-        let mut v = BytesMut::new();
-        v.put_varint(<Marker as ghast_protocol::Version>::PROTOCOL);
-        want.extend_from_slice(&v);
-        want.push(host.len() as u8);
-        want.extend_from_slice(host);
-        want.extend_from_slice(&25566u16.to_be_bytes());
-        want.push(3);
-        assert_eq!(out[0] as usize, want.len());
-        assert_eq!(&out[1..], &want[..]);
+        let want = |protocol: i32, next_state: u8| {
+            // length, id 0, protocol (varint), host, port, next state.
+            let mut want = vec![0x00];
+            let mut v = BytesMut::new();
+            v.put_varint(protocol);
+            want.extend_from_slice(&v);
+            want.push(host.len() as u8);
+            want.extend_from_slice(host);
+            want.extend_from_slice(&25566u16.to_be_bytes());
+            want.push(next_state);
+            want.insert(0, want.len() as u8);
+            want
+        };
+        let mut enc = FrameEncoder::new();
+        let own = <Marker as ghast_protocol::Version>::PROTOCOL;
+        Marker::write_handshake(&mut enc, "example.org", 25566).unwrap();
+        assert_eq!(enc.take()[..], want(own, 2));
+        Marker::write_transfer_handshake(&mut enc, "example.org", 25566).unwrap();
+        assert_eq!(enc.take()[..], want(own, 3));
+        let served = |v: &&GameVersion| v.instance() == super::super::GAME;
+        for &v in GameVersion::ALL.iter().filter(served) {
+            Marker::write_handshake_for(&mut enc, v, "example.org", 25566).unwrap();
+            assert_eq!(enc.take()[..], want(v.protocol(), 2), "{v}");
+            Marker::write_transfer_handshake_for(&mut enc, v, "example.org", 25566).unwrap();
+            assert_eq!(enc.take()[..], want(v.protocol(), 3), "{v}");
+        }
     }
 
     #[test]

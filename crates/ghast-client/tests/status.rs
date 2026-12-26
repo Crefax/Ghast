@@ -248,7 +248,11 @@ async fn vanilla_26_default_protocol() {
 
 #[tokio::test]
 async fn proxy_echoes_requested_protocol() {
-    for version in [GameVersion::V1_12_2, GameVersion::V26_4] {
+    for version in [
+        GameVersion::V1_12_2,
+        GameVersion::V26_4,
+        GameVersion::V26_4_1,
+    ] {
         let (addr, server) = fake_server(Answer::Json(PROXY), Pong::Echo).await;
         let opts = StatusOptions::default().with_version(version);
         let s = status_with(&TargetAddr::from(addr), &Connector::new(), &opts)
@@ -531,7 +535,8 @@ fn from_protocol_round_trips() {
     assert_eq!(GameVersion::from_protocol(754), Some(GameVersion::V1_16_5));
     assert_eq!(GameVersion::from_protocol(775), Some(GameVersion::V26_1));
     assert_eq!(GameVersion::from_protocol(778), Some(GameVersion::V26_4));
-    for unknown in [-1, 0, 5, 107, 339, 752, 763, 774, 779] {
+    assert_eq!(GameVersion::from_protocol(779), Some(GameVersion::V26_4_1));
+    for unknown in [-1, 0, 5, 107, 339, 752, 763, 774, 780] {
         assert_eq!(GameVersion::from_protocol(unknown), None, "{unknown}");
     }
     const V: Option<GameVersion> = GameVersion::from_protocol(340);

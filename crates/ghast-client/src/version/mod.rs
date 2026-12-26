@@ -88,6 +88,11 @@ pub enum GameVersion {
     V26_3,
     /// 26.4 (protocol 778).
     V26_4,
+    /// 26.4.1 (protocol 779). Served by the 26.4 code (feature `v26_4`) with its own handshake
+    /// number: the client game code and the layouts of every packet this client sends or reads
+    /// are the same. The one packet that differs, the operator's `set_game_rule`, is
+    /// `ghast_protocol::v26_4_1::SetGameRule`.
+    V26_4_1,
 }
 
 impl GameVersion {
@@ -104,6 +109,7 @@ impl GameVersion {
         GameVersion::V26_2,
         GameVersion::V26_3,
         GameVersion::V26_4,
+        GameVersion::V26_4_1,
     ];
 
     /// What this version can do (the row the client core reads instead of comparing
@@ -121,17 +127,19 @@ impl GameVersion {
             Self::V1_12_1 => &caps::V1_12_1,
             Self::V1_16_2 => &caps::V1_16_2,
             Self::V1_16_3 => &caps::V1_16_3,
+            Self::V26_4_1 => &caps::V26_4_1,
         }
     }
 
     /// The version whose code serves this one: itself, or for a release that differs from
-    /// another only in its handshake number (1.16.2, 1.16.3) or its keep-alive width
+    /// another only in its handshake number (1.16.2, 1.16.3, 26.4.1) or its keep-alive width
     /// (1.12.1), that release. The session runs that version's monomorphised instance with
     /// this version's capability row.
     pub(crate) const fn instance(self) -> GameVersion {
         match self {
             Self::V1_12_1 => Self::V1_12_2,
             Self::V1_16_2 | Self::V1_16_3 => Self::V1_16_5,
+            Self::V26_4_1 => Self::V26_4,
             v => v,
         }
     }
@@ -146,7 +154,7 @@ impl GameVersion {
             Self::V26_1 => cfg!(feature = "v26_1"),
             Self::V26_2 => cfg!(feature = "v26_2"),
             Self::V26_3 => cfg!(feature = "v26_3"),
-            Self::V26_4 => cfg!(feature = "v26_4"),
+            Self::V26_4 | Self::V26_4_1 => cfg!(feature = "v26_4"),
             Self::V1_12_1 => cfg!(feature = "v1_12_2"),
             Self::V1_16_2 | Self::V1_16_3 => cfg!(feature = "v1_16_5"),
         }
@@ -199,6 +207,7 @@ impl GameVersion {
             Self::V1_12_1 => "1.12.1",
             Self::V1_16_2 => "1.16.2",
             Self::V1_16_3 => "1.16.3",
+            Self::V26_4_1 => "26.4.1",
         }
     }
 
@@ -232,7 +241,7 @@ impl fmt::Display for GameVersion {
 /// Error parsing a [`GameVersion`].
 #[derive(Debug, Clone, PartialEq, Eq, thiserror::Error)]
 #[error(
-    "unsupported Minecraft version `{0}` (supported: 1.8 - 1.8.9, 1.12.1, 1.12.2, 1.16.2 - 1.16.5, 26.1 - 26.1.2, 26.2, 26.3, 26.4)"
+    "unsupported Minecraft version `{0}` (supported: 1.8 - 1.8.9, 1.12.1, 1.12.2, 1.16.2 - 1.16.5, 26.1 - 26.1.2, 26.2, 26.3, 26.4, 26.4.1)"
 )]
 pub struct UnknownVersion(pub String);
 
@@ -241,7 +250,7 @@ impl FromStr for GameVersion {
 
     /// Accepts `1.8`, `1.8.x`, `47`, `1.12.1`, `338`, `1.12.2`, `340`, `1.16.2`, `751`,
     /// `1.16.3`, `753`, `1.16.4`, `1.16.5`, `754`, `26.1`, `26.1.1`, `26.1.2`, `775`, `26.2`,
-    /// `776`, `26.3`, `777`, `26.4` and `778`.
+    /// `776`, `26.3`, `777`, `26.4`, `778`, `26.4.1` and `779`.
     fn from_str(s: &str) -> Result<Self, Self::Err> {
         match s.trim() {
             "1.8" | "1.8.0" | "1.8.1" | "1.8.2" | "1.8.3" | "1.8.4" | "1.8.5" | "1.8.6"
@@ -255,6 +264,7 @@ impl FromStr for GameVersion {
             "26.2" | "26.2.0" | "776" => Ok(Self::V26_2),
             "26.3" | "26.3.0" | "777" => Ok(Self::V26_3),
             "26.4" | "26.4.0" | "778" => Ok(Self::V26_4),
+            "26.4.1" | "779" => Ok(Self::V26_4_1),
             other => Err(UnknownVersion(other.to_owned())),
         }
     }
@@ -359,6 +369,17 @@ pub trait ClientVersion: Version + sealed::Sealed {
         port: u16,
     ) -> Result<(), EncodeError> {
         Self::write_handshake(enc, host, port)
+    }
+    /// [`ClientVersion::write_transfer_handshake`] with the number of `version`, a release this
+    /// version's code serves (as [`ClientVersion::write_handshake_for`]).
+    #[doc(hidden)]
+    fn write_transfer_handshake_for(
+        enc: &mut FrameEncoder,
+        version: GameVersion,
+        host: &str,
+        port: u16,
+    ) -> Result<(), EncodeError> {
+        Self::write_handshake_for(enc, version, host, port)
     }
     /// The cookies the server stored (carried to a transfer target, vanilla `TransferState`).
     fn take_cookies(
@@ -879,10 +900,16 @@ mod tests {
             ("1.16.3", GameVersion::V1_16_3, 753),
             ("753", GameVersion::V1_16_3, 753),
             ("1.16.4", GameVersion::V1_16_5, 754),
+            ("26.4", GameVersion::V26_4, 778),
+            ("26.4.1", GameVersion::V26_4_1, 779),
+            ("779", GameVersion::V26_4_1, 779),
         ] {
             assert_eq!(s.parse::<GameVersion>().unwrap(), v, "{s}");
             assert_eq!(v.protocol(), p);
         }
+        assert_eq!(GameVersion::V26_4_1.to_string(), "26.4.1");
+        let unknown = "26.4.2".parse::<GameVersion>().unwrap_err().to_string();
+        assert!(unknown.contains("26.4.1)"), "{unknown}");
         assert_eq!(GameVersion::V1_8_9.protocol(), 47);
         assert_eq!(GameVersion::V1_12_2.protocol(), 340);
         assert_eq!(GameVersion::V1_16_5.protocol(), 754);

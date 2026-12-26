@@ -322,6 +322,14 @@ pub(crate) const V1_16_3: Capabilities = Capabilities {
     ..V1_16_5
 };
 
+/// 26.4.1 (protocol 779): the 26.4 row with its own number (no class of the client's movement,
+/// world, item or entity code differs in the jars).
+pub(crate) const V26_4_1: Capabilities = Capabilities {
+    version: GameVersion::V26_4_1,
+    protocol: 779,
+    ..V26_4
+};
+
 /// 1.8 – 1.8.9 (protocol 47).
 pub(crate) const V1_8_9: Capabilities = Capabilities {
     version: GameVersion::V1_8_9,

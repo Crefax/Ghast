@@ -192,7 +192,7 @@ const fn pack_format(v: GameVersion) -> Option<&'static str> {
         GameVersion::V26_1 => Some("84.0"),
         GameVersion::V26_2 => Some("88.0"),
         GameVersion::V26_3 => Some("97.1"),
-        GameVersion::V26_4 => Some("104.0"),
+        GameVersion::V26_4 | GameVersion::V26_4_1 => Some("104.0"),
     }
 }
 
