@@ -1704,6 +1704,22 @@ MC=26.1.2 oracle/run.sh replay --in "$PWD/tests/golden/26.1/fuzz_extras_seed1.js
 
 26.2 (protocol 776) has its own row (see "26.2" below).
 
+### 26.4.1 (protocol 779): served by the 26.4 row
+
+`versions/26.4.1.properties` runs the 26.4 harness on the 26.4.1 jar with `harness.label=26.4`.
+Result (2026-12-26): of the 64 files of the golden set, 63 are content-identical to
+`tests/golden/26.4/`. The one that differs, `net_crypto.jsonl.gz`, has to: the login key exchange
+mixes the protocol number into the stream keys and the integrity digest, so every case has other
+keys, IVs and cipher bytes under 779 than under 778 (`session_digest` and the shared secret are the
+same). With the version object of the 26.4.1 jar answering 778, its classes write the 26.4 file byte
+for byte. The properties file names the file in `harness.differs`, and
+`oracle/check-sub-versions.sh 26.4.1` accepts exactly this difference (`verify` alone reports it and
+exits 1).
+
+A normalized bytecode comparison of the two client jars backs it: 56 classes changed and one was
+added (a world data fixer); none of them is movement, collision, entity, block or item code.
+Mojang's data generator writes the same reports and data for both servers.
+
 ### Sub-versions of the legacy rows (1.8.2 - 1.8.8, 1.12.1, 1.16.2 - 1.16.4)
 
 `versions/<mc>.properties` of these releases run their row's harness (`harness.sourceSet`) with
