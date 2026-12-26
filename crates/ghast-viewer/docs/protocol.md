@@ -33,7 +33,7 @@ Types used below:
 
 | type | name | payload |
 |---|---|---|
-| 1 | HELLO | json `{protocol, version, account, mode, viewDistance, now, replay?}`. `replay` = `{name, start, duration}` on a recording's socket. A 1.12.2, 1.16.5 or 26.x session adds `game` (`"1.12.2"`, `"1.16.5"`, `"26.1"`, `"26.2"` or `"26.3"`), `drawnWith: "1.8.9"` and `worldMinY` (0 for 1.12.2 / 1.16.5) (page `y` = world `y − worldMinY`; blocks and items are drawn with 1.8 stand-ins where 1.8 has none, see `ITEMS` / `ENTITY` for the real names) |
+| 1 | HELLO | json `{protocol, version, account, mode, viewDistance, now, replay?}`. `replay` = `{name, start, duration}` on a recording's socket. A 1.12.2, 1.16.5 or 26.x session adds `game` (the session's version name: `"1.12.2"`, `"1.16.3"`, `"26.1"`, `"26.4.1"`, …), `drawnWith: "1.8.9"` and `worldMinY` (0 for 1.12.2 / 1.16.5) (page `y` = world `y − worldMinY`; blocks and items are drawn with 1.8 stand-ins where 1.8 has none, see `ITEMS` / `ENTITY` for the real names) |
 | 2 | STATE | json `{inGame, message, status, account}`; a 1.12.2, 1.16.5 or 26.x session adds `game`, `drawnWith`, `worldMinY` (as in `HELLO`; a recording started before the join has them only here, its replay's `HELLO` takes them from the first such `STATE`) |
 | 3 | CHUNK | `i32 cx, i32 cz, u8 deflated`, then a column body (below), deflate-raw when `deflated = 1` |
 | 4 | UNLOAD | `i32 cx, i32 cz` |

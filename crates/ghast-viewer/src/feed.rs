@@ -816,7 +816,7 @@ impl Feed {
         self.map = crate::modern_map(v.version());
         self.modern = self.map.is_some();
         if let Some(m) = self.map {
-            self.game = m.game;
+            self.game = v.version().name();
             let h = v.build_height().unwrap_or(m.height);
             self.lo = Window::around(v.pose().pos.y, h).lo;
         }
@@ -2271,10 +2271,24 @@ mod tests {
             GameVersion::V26_2,
             GameVersion::V26_3,
             GameVersion::V26_4,
+            GameVersion::V26_4_1,
         ]
         .into_iter()
         .filter(|&v| crate::modern_map(v).is_some())
         .collect()
+    }
+
+    /// The page names the session's own version, also one another version's mapping draws, and
+    /// every 26.4.1 session has 26.4's mapping.
+    #[test]
+    fn the_page_names_the_sessions_version() {
+        for game in mapped().into_iter().chain([GameVersion::V1_16_3]) {
+            let mut feed = feed();
+            feed.tick(&Fake::new(game));
+            assert_eq!(feed.state_json()["game"], game.name());
+        }
+        let map = |v| crate::modern_map(v).map(std::ptr::from_ref);
+        assert_eq!(map(GameVersion::V26_4_1), map(GameVersion::V26_4));
     }
 
     /// A chunk packet for a column the page has (a big change, a plugin's resend, an unload and
@@ -2295,7 +2309,9 @@ mod tests {
                 #[cfg(feature = "v26_3")]
                 GameVersion::V26_3 => ghast_protocol::v26_3::play::clientbound::id::MAP_CHUNK,
                 #[cfg(feature = "v26_4")]
-                GameVersion::V26_4 => ghast_protocol::v26_4::play::clientbound::id::MAP_CHUNK,
+                GameVersion::V26_4 | GameVersion::V26_4_1 => {
+                    ghast_protocol::v26_4::play::clientbound::id::MAP_CHUNK
+                }
                 other => panic!("{other:?}"),
             };
             let map = crate::modern_map(game).unwrap();

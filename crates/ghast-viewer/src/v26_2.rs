@@ -56,5 +56,4 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     tile_at,
     tile: Some(imp::tile),
     fx: imp::fx,
-    game: "26.2",
 };

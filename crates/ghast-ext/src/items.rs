@@ -1416,18 +1416,20 @@ mod tests_26_4 {
     /// 26.4 renumbered items and blocks: the helpers read 26.4's own tables.
     #[test]
     fn new_items_and_blocks_resolve() {
-        let v = GameVersion::V26_4;
-        for name in ["packed_ice_bricks", "icicle", "diamond_pickaxe", "stone"] {
-            let id = item_id(v, name).unwrap_or_else(|| panic!("{name}: no 26.4 item"));
-            assert_eq!(item_name(v, id), name);
-            assert_eq!(
-                id,
-                i32::from(ghast_data::v26_4::Item::from_name(name).unwrap().id())
-            );
-        }
-        for spec in ["packed_ice_bricks", "calcite_slab", "poplar_door", "stone"] {
-            let s = ghast_data::v26_4::BlockState::parse(spec).expect(spec);
-            assert_eq!(crate::Block::new(v, u32::from(s.id())).name(), spec);
+        // 26.4.1 has 26.4's tables.
+        for v in [GameVersion::V26_4, GameVersion::V26_4_1] {
+            for name in ["packed_ice_bricks", "icicle", "diamond_pickaxe", "stone"] {
+                let id = item_id(v, name).unwrap_or_else(|| panic!("{name}: no {v} item"));
+                assert_eq!(item_name(v, id), name);
+                assert_eq!(
+                    id,
+                    i32::from(ghast_data::v26_4::Item::from_name(name).unwrap().id())
+                );
+            }
+            for spec in ["packed_ice_bricks", "calcite_slab", "poplar_door", "stone"] {
+                let s = ghast_data::v26_4::BlockState::parse(spec).expect(spec);
+                assert_eq!(crate::Block::new(v, u32::from(s.id())).name(), spec);
+            }
         }
     }
 }

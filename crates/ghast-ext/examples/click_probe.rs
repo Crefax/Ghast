@@ -245,7 +245,8 @@ fn main() {
         Some("26.2") => GameVersion::V26_2,
         Some("26.3") => GameVersion::V26_3,
         None | Some("26.4") => GameVersion::V26_4,
-        Some(v) => panic!("version {v}: 26.1, 26.2, 26.3 or 26.4"),
+        Some("26.4.1") => GameVersion::V26_4_1,
+        Some(v) => panic!("version {v}: 26.1, 26.2, 26.3, 26.4 or 26.4.1"),
     };
     let bad = Arc::new(AtomicU32::new(0));
     let b2 = bad.clone();

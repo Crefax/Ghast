@@ -862,14 +862,14 @@ mod tests {
         );
         println!(
             "{}: states {} exact {exact} look-alike {alike} shape-only {shape} ({} blocks: {})",
-            super::super::MAP.game,
+            module_path!(),
             d26::STATE_COUNT,
             shaped.len(),
             shaped.join(" "),
         );
         println!(
             "{}: items {} exact {} look-alike {} paper {} ({})",
-            super::super::MAP.game,
+            module_path!(),
             all.len(),
             items.0,
             items.1,

@@ -380,7 +380,6 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     tile_at: |_, _| None,
     tile: None,
     fx,
-    game: "1.12.2",
 };
 
 #[cfg(test)]

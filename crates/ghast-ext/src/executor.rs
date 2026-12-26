@@ -1866,7 +1866,7 @@ impl Ext {
     ///     Ok(())
     /// })
     /// .raw_packet_ids(|v| match v {
-    ///     GameVersion::V26_4 => vec![RECIPE_BOOK_ADD],
+    ///     GameVersion::V26_4 | GameVersion::V26_4_1 => vec![RECIPE_BOOK_ADD],
     ///     _ => Vec::new(),
     /// });
     /// ```

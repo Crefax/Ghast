@@ -244,6 +244,8 @@ pub const VERSIONS: &[ghast_client::GameVersion] = &[
     ghast_client::GameVersion::V26_3,
     #[cfg(feature = "v26_4")]
     ghast_client::GameVersion::V26_4,
+    #[cfg(feature = "v26_4")]
+    ghast_client::GameVersion::V26_4_1,
 ];
 
 /// The README's Rust code blocks, checked by `cargo test --doc` (they use the path finder).

@@ -106,7 +106,6 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     tile_at: |_, _| None,
     tile: Some(imp::tile),
     fx: imp::fx,
-    game: "1.16.5",
 };
 
 #[cfg(test)]

@@ -364,8 +364,8 @@ fn display_of(body: &bytes::Bytes, item: i32) -> Option<i32> {
 }
 
 async fn recipe(bot: &Bot, bad: &AtomicU32) -> Result<(), Error> {
-    if bot.version() != GameVersion::V26_4 {
-        println!("recipe: 26.4 only");
+    if !matches!(bot.version(), GameVersion::V26_4 | GameVersion::V26_4_1) {
+        println!("recipe: 26.4 and 26.4.1 only");
         return Ok(());
     }
     cmd(bot, "/clear").await;
@@ -446,7 +446,8 @@ fn main() {
         Some("26.2") => GameVersion::V26_2,
         Some("26.3") => GameVersion::V26_3,
         None | Some("26.4") => GameVersion::V26_4,
-        Some(v) => panic!("version {v}: 26.1, 26.2, 26.3 or 26.4"),
+        Some("26.4.1") => GameVersion::V26_4_1,
+        Some(v) => panic!("version {v}: 26.1, 26.2, 26.3, 26.4 or 26.4.1"),
     };
     let bad = Arc::new(AtomicU32::new(0));
     let b2 = bad.clone();
@@ -489,7 +490,9 @@ fn main() {
     .auto_respawn(true)
     .interests(Interests::CHAT.union(Interests::ENTITIES))
     .raw_packet_ids(|v| match v {
-        GameVersion::V26_4 => vec![ghast_protocol::v26_4::play::clientbound::id::RECIPE_BOOK_ADD],
+        GameVersion::V26_4 | GameVersion::V26_4_1 => {
+            vec![ghast_protocol::v26_4::play::clientbound::id::RECIPE_BOOK_ADD]
+        }
         _ => Vec::new(),
     })
     .when_done(WhenDone::Disconnect);

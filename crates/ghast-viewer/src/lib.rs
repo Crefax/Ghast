@@ -31,7 +31,7 @@
 //! # }
 //! ```
 //!
-//! Wire protocol: `docs/protocol.md`. 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4 (features
+//! Wire protocol: `docs/protocol.md`. 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4 / 26.4.1 (features
 //! `v26_1`, `v26_2`, `v26_3`, `v26_4`) sessions are drawn; the versions after 1.8.9 are mapped onto the
 //! 1.8.9 assets (the README says how).
 
@@ -197,8 +197,6 @@ pub(crate) struct ModernMap {
     pub(crate) tile: Option<fn(u32) -> Option<protocol::TileKind>>,
     /// The page event (`protocol::event`) of one of those packets (id, body): `(entity id, kind)`.
     pub(crate) fx: fn(i32, &bytes::Bytes) -> Option<(i32, u8)>,
-    /// The game version name (`"26.1"`).
-    pub(crate) game: &'static str,
 }
 
 /// The column of a chunk packet: every version's body begins with its x and z.
@@ -232,7 +230,7 @@ pub(crate) fn modern_map(v: ghast_client::GameVersion) -> Option<&'static Modern
         #[cfg(feature = "v26_3")]
         ghast_client::GameVersion::V26_3 => Some(&v26_3::MAP),
         #[cfg(feature = "v26_4")]
-        ghast_client::GameVersion::V26_4 => Some(&v26_4::MAP),
+        ghast_client::GameVersion::V26_4 | ghast_client::GameVersion::V26_4_1 => Some(&v26_4::MAP),
         _ => None,
     }
 }

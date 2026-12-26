@@ -196,7 +196,8 @@ fn main() {
         "26.2" => GameVersion::V26_2,
         "26.3" => GameVersion::V26_3,
         "26.4" => GameVersion::V26_4,
-        v => panic!("version {v}: 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 or 26.4"),
+        "26.4.1" => GameVersion::V26_4_1,
+        v => panic!("version {v}: 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3, 26.4 or 26.4.1"),
     };
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()

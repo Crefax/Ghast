@@ -111,9 +111,9 @@ pub enum Version {
     /// blocking flow), live player state as for 26.1.
     #[cfg(feature = "v26_3")]
     V26_3,
-    /// 26.4 (protocol 778): the modern core with the `V26_4` rule set (26.3 plus the 26.4 rule
-    /// items: rounded sin / cos table, one current per liquid, the new fall-distance flow),
-    /// live player state as for 26.1.
+    /// 26.4 (protocol 778) and 26.4.1 (protocol 779): the modern core with the `V26_4` rule set
+    /// (26.3 plus the 26.4 rule items: rounded sin / cos table, one current per liquid, the new
+    /// fall-distance flow), live player state as for 26.1.
     #[cfg(feature = "v26_4")]
     V26_4,
 }
@@ -279,6 +279,11 @@ mod from_game_tests {
         assert_eq!(
             Version::from_game(GameVersion::V1_16_3),
             Some(Version::V1_16_5)
+        );
+        #[cfg(feature = "v26_4")]
+        assert_eq!(
+            Version::from_game(GameVersion::V26_4_1),
+            Some(Version::V26_4)
         );
     }
 }
