@@ -333,12 +333,19 @@ const VERSIONS: &[VersionSpec] = &[
     },
 ];
 
-/// A protocol number whose wire layout is identical to another row's in every packet, so it
-/// gets a table row but no module of its own: its `module` and `feature` are that row's.
-/// Checked against the vanilla jars, not only minecraft-data (which gives 1.16.2 - 1.16.5 one
-/// `protocol.json`): every network class of 1.16.2 / 1.16.3 equals 1.16.5's in bytecode except
-/// the login encryption refactor (same bytes on the wire) and `BookUpdateC2SPacket`, whose last
-/// VarInt is the hand there and the hotbar slot since 1.16.4.
+/// A protocol number whose wire layout is another row's, so it gets a table row but no
+/// generated module of its own: its `module` and `feature` are that row's. Checked against the
+/// vanilla jars, not only minecraft-data (which gives 1.16.2 - 1.16.5 one `protocol.json` and
+/// does not have 26.4.1). Each row's exceptions, all of them:
+///
+/// - 1.16.2 / 1.16.3: every network class equals 1.16.5's in bytecode except the login
+///   encryption refactor (same bytes on the wire) and `BookUpdateC2SPacket`, whose last VarInt
+///   is the hand there and the hotbar slot since 1.16.4.
+/// - 26.4.1: the packet ids are 26.4's (`GameProtocols` is unchanged) and so is every layout
+///   but `ServerboundSetGameRulePacket`'s, which names a rule by its registry id instead of its
+///   key. That packet is written by hand in `crates/ghast-protocol/src/v26_4_1.rs`. The other
+///   changed network classes (`Identifier`, `PropertyMap`, `ModListPayload`) only gained size
+///   limits.
 pub struct AliasRow {
     pub protocol: i32,
     /// Newest release speaking it (`ProtocolVersion::name`).
@@ -357,6 +364,11 @@ pub const ALIAS_ROWS: &[AliasRow] = &[
         protocol: 753,
         name: "1.16.3",
         module: "v1_16_5",
+    },
+    AliasRow {
+        protocol: 779,
+        name: "26.4.1",
+        module: "v26_4",
     },
 ];
 
@@ -1771,7 +1783,7 @@ fn game_versions(pv: &Value, protocol: i32) -> Vec<String> {
 
 /// Release names of protocols newer than the pinned minecraft-data's `protocolVersions.json`
 /// (from Mojang's version manifest).
-const RELEASES_AFTER_PIN: &[(i32, &[&str])] = &[(778, &["26.4"])];
+const RELEASES_AFTER_PIN: &[(i32, &[&str])] = &[(778, &["26.4"]), (779, &["26.4.1"])];
 
 /// One row of the protocol table: `(protocol, module, feature, name, layout, configuration)`.
 type TableRow = (

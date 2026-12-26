@@ -110,4 +110,14 @@ pub const TABLE: &[ProtocolVersion] = &[
         configuration: true,
         enabled: cfg!(feature = "v26_4"),
     },
+    ProtocolVersion {
+        protocol: 779,
+        module: "v26_4",
+        feature: "v26_4",
+        name: "26.4.1",
+        game_versions: &["26.4.1"],
+        position_layout: PositionLayout::Xzy,
+        configuration: true,
+        enabled: cfg!(feature = "v26_4"),
+    },
 ];

@@ -13,7 +13,9 @@
 //!   and direction, and id constants. The definitions themselves live once in [`defs`]
 //!   and are shared by every version whose code for them is identical. A [`Version`]
 //!   marker type ties a version's packet sets together so a version-agnostic layer can be
-//!   written generically; [`versions`] is the table of known protocol numbers.
+//!   written generically; [`versions`] is the table of known protocol numbers. 1.16.2 (751),
+//!   1.16.3 (753) and 26.4.1 (779) have a row there but no generated module: they are spoken
+//!   with `v1_16_5` and `v26_4`; `v26_4_1` holds the one packet that differs from 26.4.
 //! - [`frame`]: length framing, zlib compression with partial inflation, the
 //!   AES-128-CFB8 hook ([`crypto`]), and the per-id [`PacketFilter`] that drops unwanted
 //!   packets before they are decoded.
@@ -90,6 +92,9 @@ pub mod v26_3;
 #[cfg(feature = "v26_4")]
 #[path = "generated/v26_4/mod.rs"]
 pub mod v26_4;
+// 26.4.1 rides on the 26.4 feature: only its one own packet, written by hand.
+#[cfg(feature = "v26_4")]
+pub mod v26_4_1;
 
 pub use codec::{Decode, Encode, McWrite, Reader};
 pub use error::{DecodeError, EncodeError, FrameError};

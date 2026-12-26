@@ -2,10 +2,12 @@
 //!
 //! A row is the protocol layer's view of a version: its number, the generated module, the
 //! game versions that speak it (e.g. 775 = 26.1, 26.1.1 and 26.1.2) and the few wire facts
-//! that differ between versions outside the packet definitions. A number whose wire layout
-//! equals another row's in every packet has a row of its own but that row's module (751 =
-//! 1.16.2 and 753 = 1.16.3 are served by `v1_16_5`, written with their own number in the
-//! handshake). Rows of versions whose Cargo feature is off stay in the table with
+//! that differ between versions outside the packet definitions. A number that shares another
+//! row's wire layout has a row of its own but that row's module (751 = 1.16.2 and 753 = 1.16.3
+//! are served by `v1_16_5`, 779 = 26.4.1 by `v26_4`, written with their own number in the
+//! handshake). One packet each is an exception: the last VarInt of the serverbound `edit_book`
+//! is the hand on 1.16.2 / 1.16.3 and the hotbar slot on 1.16.4+, and 26.4.1's serverbound
+//! `set_game_rule` is `v26_4_1::SetGameRule`. Rows of versions whose Cargo feature is off stay in the table with
 //! `enabled == false`, so a caller can tell "unknown" from "not compiled in".
 //!
 //! Layers above (data sets, physics rules) keep their own columns keyed by the protocol
@@ -21,7 +23,8 @@ pub struct ProtocolVersion {
     /// Protocol number sent in the handshake.
     pub protocol: i32,
     /// Name of the generated module (`"v1_8"`, `"v26_1"`); for a number without a module of
-    /// its own, the module of the row with the identical layout (751 -> `"v1_16_5"`).
+    /// its own, the module of the row whose layout it shares (751 -> `"v1_16_5"`, 779 ->
+    /// `"v26_4"`).
     pub module: &'static str,
     /// Cargo feature that compiles the module in.
     pub feature: &'static str,
@@ -88,6 +91,19 @@ mod tests {
             let row = by_game_version(g).unwrap();
             assert_eq!((row.protocol, row.module, row.name), (p, "v1_16_5", g));
         }
+        // So has 26.4.1, with 26.4's module; everything but the identity is 26.4's row.
+        let (row, base) = (by_protocol(779).unwrap(), by_protocol(778).unwrap());
+        assert_eq!((row.name, row.game_versions), ("26.4.1", &["26.4.1"][..]));
+        assert_eq!(base.game_versions, ["26.4"]);
+        assert_eq!(
+            *row,
+            ProtocolVersion {
+                protocol: 779,
+                name: row.name,
+                game_versions: row.game_versions,
+                ..*base
+            }
+        );
         let row = by_game_version("1.12.1").unwrap();
         assert_eq!(
             (row.protocol, row.module, row.feature),

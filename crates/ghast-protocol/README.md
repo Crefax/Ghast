@@ -12,7 +12,8 @@ types per protocol version, framing, compression, encryption, NBT. No game logic
 | `v26_1` (feature `v26_1`) | Protocol 775 (26.1 – 26.1.2), with the configuration state |
 | `v26_2` (feature `v26_2`) | Protocol 776 (26.2) |
 | `v26_3` (feature `v26_3`) | Protocol 777 (26.3) |
-| `v26_4` (feature `v26_4`) | Protocol 778 (26.4) |
+| `v26_4` (feature `v26_4`) | Protocol 778 (26.4); also the layout of 779 (26.4.1), which has a table row but no generated module: write the handshake with 779 |
+| `v26_4_1` (feature `v26_4`) | the one packet of 26.4.1 that differs from 26.4: serverbound `set_game_rule` (rules by registry id, size limits) |
 | `login` | the 26.4 login: where encryption and compression switch on (`apply_options` / `options_applied`, `login_finished` / `login_acknowledged`), handshake host properties (`HostProperties`) |
 | `defs` | every generated definition once, shared by the versions whose code for it is identical (see below) |
 | `versions` | the protocol table: number → module, feature, game versions, layout, configuration state |
