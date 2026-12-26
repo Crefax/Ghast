@@ -192,24 +192,37 @@ fn signed_chat_matches_the_real_client() {
 
 /// Login encryption against the real classes: `tests/golden/<version>/net_crypto.jsonl.gz`
 /// (oracle `net-crypto`), one case at a time through the version's login delta
-/// (`delta::login_crypto_case`: 26.1 – 26.3 the RSA key packet, 26.4 the X25519 exchange).
+/// (`delta::login_crypto_case`: 26.1 – 26.3 the RSA key packet, 26.4 the X25519 exchange). A
+/// release this row serves (26.4.1 by 26.4's) has its own file: its protocol number is part of
+/// the keys.
 #[test]
 fn login_encryption_matches_the_real_client() {
-    let path = format!(
-        "{}/../../tests/golden/{}/net_crypto.jsonl.gz",
-        env!("CARGO_MANIFEST_DIR"),
-        super::super::GOLDEN_DIR
-    );
-    let mut text = String::new();
-    flate2::read::GzDecoder::new(std::fs::File::open(&path).expect("golden file"))
-        .read_to_string(&mut text)
-        .expect("gzip");
-    let mut n = 0;
-    for line in text.lines() {
-        let c: Value = serde_json::from_str(line).unwrap();
-        let at = format!("case {}", c["index"]);
-        super::super::delta::login_crypto_case(&c, &at);
-        n += 1;
+    let row = super::super::GAME;
+    for version in GameVersion::ALL.iter().filter(|v| v.instance() == row) {
+        let dir = if *version == row {
+            super::super::GOLDEN_DIR.to_string()
+        } else {
+            version.to_string()
+        };
+        let path = format!(
+            "{}/../../tests/golden/{dir}/net_crypto.jsonl.gz",
+            env!("CARGO_MANIFEST_DIR"),
+        );
+        let mut text = String::new();
+        flate2::read::GzDecoder::new(std::fs::File::open(&path).expect("golden file"))
+            .read_to_string(&mut text)
+            .expect("gzip");
+        let mut n = 0;
+        for line in text.lines() {
+            let c: Value = serde_json::from_str(line).unwrap();
+            let at = format!("{dir} case {}", c["index"]);
+            // The RSA login (26.1 – 26.3) has no protocol number in its cases.
+            if let Some(p) = c.get("protocol") {
+                assert_eq!(p.as_i64(), Some(version.protocol().into()), "{at}");
+            }
+            super::super::delta::login_crypto_case(&c, &at);
+            n += 1;
+        }
+        assert!(n >= 12, "{dir}: {n} cases");
     }
-    assert!(n >= 12, "{n} cases");
 }

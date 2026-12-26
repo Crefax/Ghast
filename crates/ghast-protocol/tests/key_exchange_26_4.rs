@@ -1,6 +1,7 @@
-//! The 26.4 (protocol 778) login key exchange against the real classes:
-//! `tests/golden/26.4/net_crypto.jsonl.gz` (oracle `net-crypto` on the 26.4 jar, 12 cases with
-//! empty and long names, both `should_authenticate` values). Per case: `ghast-auth`'s
+//! The login key exchange of 26.4 (protocol 778) and 26.4.1 (779) against the real classes:
+//! `tests/golden/<version>/net_crypto.jsonl.gz` (oracle `net-crypto` on that version's jar, 12
+//! cases with empty and long names, both `should_authenticate` values). The protocol number is
+//! part of the keys, so the two files differ in every case. Per case: `ghast-auth`'s
 //! `key_exchange` with the case's X25519 keys gives the vanilla integrity signature, session
 //! join digest, stream keys and IVs; both `key` packet bodies decode with the generated v26_4
 //! types and re-encode byte-identically (ours carries the same key and signature as the real
@@ -52,9 +53,18 @@ fn encode<T: Encode>(v: &T) -> Vec<u8> {
 
 #[test]
 fn key_exchange_matches_the_real_26_4_classes() {
-    let path = concat!(
-        env!("CARGO_MANIFEST_DIR"),
-        "/../../tests/golden/26.4/net_crypto.jsonl.gz"
+    replay("26.4", 778);
+}
+
+#[test]
+fn key_exchange_matches_the_real_26_4_1_classes() {
+    replay("26.4.1", 779);
+}
+
+fn replay(version: &str, protocol: i32) {
+    let path = format!(
+        "{}/../../tests/golden/{version}/net_crypto.jsonl.gz",
+        env!("CARGO_MANIFEST_DIR")
     );
     let mut text = String::new();
     flate2::read::GzDecoder::new(std::fs::File::open(path).expect("golden file"))
@@ -65,7 +75,7 @@ fn key_exchange_matches_the_real_26_4_classes() {
         let c: Value = serde_json::from_str(line).unwrap();
         let at = format!("case {}", c["index"]);
         let s = |k: &str| c[k].as_str().unwrap().to_string();
-        assert_eq!(c["protocol"].as_i64(), Some(778), "{at}");
+        assert_eq!(c["protocol"].as_i64(), Some(protocol.into()), "{at}");
         let server_der = b64(&s("server_public_x509"));
         // Java's PKCS#8 X25519 private key: a 16-byte header, then the 32 scalar bytes.
         let client_pkcs8 = b64(&s("client_private_pkcs8"));
@@ -95,7 +105,7 @@ fn key_exchange_matches_the_real_26_4_classes() {
             server_key: &key.server_key,
             should_authenticate: key.should_authenticate,
         };
-        let r = respond_with_key_pair(&server, &s("client_name"), 778, &client).unwrap();
+        let r = respond_with_key_pair(&server, &s("client_name"), protocol, &client).unwrap();
         assert_eq!(r.signature().to_vec(), hex(&s("integrity_digest")), "{at}");
         assert_eq!(r.join_digest(), s("session_digest"), "{at}");
         assert_eq!(r.inbound().key.to_vec(), hex(&s("key_a_to_b")), "{at}");

@@ -194,19 +194,25 @@ pub(super) fn write_mod_list(enc: &mut FrameEncoder) -> Result<(), EncodeError> 
     })
 }
 
-/// One `net_crypto.jsonl.gz` case of 26.4 through the client's login path: the server's `key`
-/// packet decodes to the exchange's fields, the answer the client writes from them (with the
-/// case's client key pair) is byte-identical to the real client's `key` packet, and the keys
-/// and IVs both directions switch to are the real ones.
+/// One `net_crypto.jsonl.gz` case of 26.4 or 26.4.1 through the client's login path: the
+/// server's `key` packet decodes to the exchange's fields, the answer the client writes from
+/// them (with the case's client key pair) is byte-identical to the real client's `key` packet,
+/// and the keys and IVs both directions switch to are the real ones. The protocol number that
+/// goes into the keys is the one of the version of this row the case was made with.
 #[cfg(test)]
 pub(super) fn login_crypto_case(c: &serde_json::Value, at: &str) {
     use super::Marker;
     use super::imp::chat_golden::{b64, frames, hex};
-    use crate::version::ClientVersion;
+    use crate::version::{ClientVersion, GameVersion};
     use ghast_auth::key_exchange::{ClientKeyPair, ServerKey, respond_with_key_pair};
 
     let s = |k: &str| c[k].as_str().unwrap();
-    assert_eq!(c["protocol"].as_i64(), Some(778), "{at}");
+    let version = GameVersion::ALL
+        .iter()
+        .find(|v| {
+            v.instance() == super::GAME && c["protocol"].as_i64() == Some(v.protocol().into())
+        })
+        .unwrap_or_else(|| panic!("{at}: protocol {} is not of this row", c["protocol"]));
     // Java's PKCS#8 X25519 private key: a 16-byte header, then the 32 scalar bytes.
     let pkcs8 = b64(&c["client_private_pkcs8"]);
     let scalar: [u8; 32] = pkcs8[pkcs8.len() - 32..].try_into().unwrap();
@@ -238,7 +244,7 @@ pub(super) fn login_crypto_case(c: &serde_json::Value, at: &str) {
         server_key: &server_key,
         should_authenticate,
     };
-    let r = respond_with_key_pair(&server, s("client_name"), 778, &client).unwrap();
+    let r = respond_with_key_pair(&server, s("client_name"), version.protocol(), &client).unwrap();
     assert_eq!(r.join_digest(), s("session_digest"), "{at}");
     assert_eq!(r.inbound().key.to_vec(), hex(s("key_a_to_b")), "{at}");
     assert_eq!(r.outbound().key.to_vec(), hex(s("key_b_to_a")), "{at}");

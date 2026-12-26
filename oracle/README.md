@@ -1712,9 +1712,10 @@ Result (2026-12-26): of the 64 files of the golden set, 63 are content-identical
 mixes the protocol number into the stream keys and the integrity digest, so every case has other
 keys, IVs and cipher bytes under 779 than under 778 (`session_digest` and the shared secret are the
 same). With the version object of the 26.4.1 jar answering 778, its classes write the 26.4 file byte
-for byte. The properties file names the file in `harness.differs`, and
-`oracle/check-sub-versions.sh 26.4.1` accepts exactly this difference (`verify` alone reports it and
-exits 1).
+for byte. 26.4.1's own vectors are committed as `tests/golden/26.4.1/net_crypto.jsonl.gz`, the only
+file there; the Rust tests replay both files. The properties file names the file in
+`harness.differs`, and `oracle/check-sub-versions.sh 26.4.1` accepts exactly this difference, with
+the regenerated file equal to the committed one (`verify` alone reports it and exits 1).
 
 A normalized bytecode comparison of the two client jars backs it: 56 classes changed and one was
 added (a world data fixer); none of them is movement, collision, entity, block or item code.
