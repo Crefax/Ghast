@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
-# Start a local lab server (idempotent): ./start.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4>
+# Start a local lab server (idempotent): ./start.sh <1.8|1.12|1.16|26.1|26.2|26.3|26.4> (or a sub-version lab
+# of common.sh: 1.12.1, 1.16.2, 1.16.3, 1.16.4, 26.4.1)
 # First run downloads Paper + GrimAC into lab/servers/ (git-ignored), builds the lab /fly plugin,
-# (26.4: Mojang's vanilla server only, no plugins),
+# (26.4 and 26.4.1: Mojang's vanilla server only, no plugins),
 # writes eula/ops/properties, starts the server in the background and waits for "Done".
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
@@ -20,7 +21,7 @@ if [ -n "${VANILLA_SERVER_SHA1:-}" ] && [ ! -f "$DIR/cache/mojang_$GAME.jar" ]; 
   echo "$VANILLA_SERVER_SHA1  $DIR/cache/mojang_$GAME.jar.part" | sha1sum -c --quiet
   mv "$DIR/cache/mojang_$GAME.jar.part" "$DIR/cache/mojang_$GAME.jar"
 fi
-# A vanilla lab (26.4) loads no plugins: no Grim, no lab /fly plugin.
+# A vanilla lab (26.4, 26.4.1) loads no plugins: no Grim, no lab /fly plugin.
 if ! is_vanilla; then
 # LAB_GRIM_JAR=<file in lab/servers/dl>: run that Grim build instead of the pinned one (cross-checks
 # against a newer build); exactly one Grim jar is left in plugins/.
@@ -71,7 +72,8 @@ cp "$here/templates/server-$FAMILY.properties" "$DIR/server.properties"
 sed -i "s/^server-port=.*/server-port=$PORT/" "$DIR/server.properties"
 # A sub-version server of a family: its own motd.
 if [ "$FAMILY" != "$VER" ]; then
-  sed -i "s/^motd=.*/motd=ghast lab $GAME (Paper + GrimAC)/" "$DIR/server.properties"
+  if is_vanilla; then kind=vanilla; else kind="Paper + GrimAC"; fi
+  sed -i "s/^motd=.*/motd=ghast lab $GAME ($kind)/" "$DIR/server.properties"
 fi
 # LAB_PROPS="key=value ...": per-run overrides of the template (e.g. spawn-protection=16).
 for kv in ${LAB_PROPS:-}; do

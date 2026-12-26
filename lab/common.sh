@@ -16,8 +16,8 @@ GRIM_JAR=grimac-bukkit-2.3.73.jar
 GRIM_URL=https://cdn.modrinth.com/data/LJNGWSvH/versions/1FIGlM6Q/grimac-bukkit-2.3.73.jar
 GRIM_SHA=a095331a8ba47286b27bdb9b51f0d35ae4a227632a2c50b25cedba85439f1810
 
-# lab_select <1.8|1.12|1.16|26.1|26.2|26.3|26.4|1.12.1|1.16.2|1.16.3|1.16.4>: sets VER, GAME (the client's
-# version name), FAMILY, DIR, PORT, SERVER_KIND (paper|vanilla), PAPER_JAR, PAPER_URL, PAPER_SHA, JAVA, GRIM_*
+# lab_select <1.8|1.12|1.16|26.1|26.2|26.3|26.4|1.12.1|1.16.2|1.16.3|1.16.4|26.4.1>: sets VER, GAME (the
+# client's version name), FAMILY, DIR, PORT, SERVER_KIND (paper|vanilla), PAPER_JAR, PAPER_URL, PAPER_SHA, JAVA, GRIM_*
 lab_select() {
   VANILLA_SERVER_SHA1=""; PATCHED_JAR=""; SERVER_KIND=paper
   case "${1:-}" in
@@ -86,7 +86,8 @@ lab_select() {
       GRIM_SHA=3ac71c0b6ef8ab586c1dd3ab4c0b3254394ef39d048e4985efb2898b9fef628c ;;
     26.4|264)
       # Protocol 778 (26.4): the VANILLA server from Mojang (Java 25), no anticheat and no lab
-      # plugin (no Grim build knows 26.4 yet; Paper 26.4 is alpha). No /fly: the auto-fly
+      # plugin: the labs run no unstable builds, and Grim for 26.4.x is alpha, Paper 26.4 alpha
+      # (both exist since December 2026). No /fly: the auto-fly
       # accounts cannot fly here. Every "0 Grim flags" result on this lab is vacuous; the
       # server's own "moved wrongly / too quickly" lines are the movement check.
       VER=26.4; PORT=25638; JAVA_MAJOR=25; JAVA_FLAGS=""; SERVER_KIND=vanilla
@@ -94,7 +95,16 @@ lab_select() {
       PAPER_SHA=1b7108022d738aa558ae4834cc361f9fc0082f63b9d4962f21b191866e62465d
       PAPER_URL=https://piston-data.mojang.com/v1/objects/61082a6d523bb729ae1e775a0c3c74bdee576c27/server.jar
       GRIM_JAR=""; GRIM_URL=""; GRIM_SHA="" ;;
-    *) echo "usage: $(basename "$0") <1.8|1.12|1.16|26.1|26.2|26.3|26.4|1.12.1|1.16.2|1.16.3|1.16.4> ..." >&2; exit 2 ;;
+    26.4.1|2641)
+      # Protocol 779 (GameVersion::V26_4_1), served by the 26.4 code: Mojang's VANILLA server like
+      # the 26.4 lab, for the same reason (no unstable builds: Grim for 26.4.x is alpha, Paper
+      # 26.4.1 beta).
+      VER=26.4.1; PORT=25641; JAVA_MAJOR=25; JAVA_FLAGS=""; SERVER_KIND=vanilla
+      PAPER_JAR=minecraft_server-26.4.1.jar
+      PAPER_SHA=ca9ff6a1b27e603d4abb3660eb00884019675471f8cfe99a4f4659d2c79ffa96
+      PAPER_URL=https://piston-data.mojang.com/v1/objects/20079a472e74225dc17f924ae69eb7710b372f58/server.jar
+      GRIM_JAR=""; GRIM_URL=""; GRIM_SHA="" ;;
+    *) echo "usage: $(basename "$0") <1.8|1.12|1.16|26.1|26.2|26.3|26.4|1.12.1|1.16.2|1.16.3|1.16.4|26.4.1> ..." >&2; exit 2 ;;
   esac
   # PAPER_JAR / PAPER_URL / PAPER_SHA name the server jar, also for a vanilla lab (SERVER_KIND=vanilla).
   [ "$SERVER_KIND" = vanilla ] || PAPER_URL="https://fill-data.papermc.io/v1/objects/$PAPER_SHA/$PAPER_JAR"
@@ -104,7 +114,24 @@ lab_select() {
   PORT=${LAB_PORT:-$PORT}
   case "$VER" in 1.8) GAME=1.8.9 ;; 1.12) GAME=1.12.2 ;; 1.16) GAME=1.16.5 ;; *) GAME=$VER ;; esac
   # The lab family whose server template and field commands this server takes.
-  case "$VER" in 1.12.*) FAMILY=1.12 ;; 1.16.*) FAMILY=1.16 ;; *) FAMILY=$VER ;; esac
+  case "$VER" in 1.12.*) FAMILY=1.12 ;; 1.16.*) FAMILY=1.16 ;; 26.4.*) FAMILY=26.4 ;; *) FAMILY=$VER ;; esac
+}
+
+# when_joined <bot> <console command>...: waits (30 s at most) until the server's log says that the bot
+# logged in after this call, then runs the commands. A give or tp to a player who is not online yet does
+# nothing, and how long a join takes depends on the load of the machine. (Every server logs this line;
+# "joined the game" is missing from the Paper logs of 1.8 and 1.12.)
+when_joined() {
+  local bot=$1 log="$DIR/logs/latest.log" from i; shift
+  from=$(wc -l < "$log")
+  for ((i = 0; i < 150; i++)); do
+    # not `tail | grep -q`: with pipefail the SIGPIPE of tail on a long log would hide the match
+    if grep -aq "$bot\[.*logged in with entity id" < <(tail -n +"$((from + 1))" "$log"); then
+      "$LAB_ROOT/console.sh" "$VER" "$@" >/dev/null; return
+    fi
+    sleep 0.2
+  done
+  echo "$bot did not log in within 30 s: not run: $*" >&2; return 1
 }
 
 is_modern() { # the selected lab runs a 26.x server

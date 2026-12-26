@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Live check of ghast-pathfinder's gap jumps and maze solving on the local 1.8, 1.12, 1.16, 26.1, 26.2, 26.3
-# or 26.4 lab:
+# or 26.4 lab (or a sub-version lab of one of them, e.g. 26.4.1):
 #   ./pathfinder-course.sh 1.8 build    build the course (below) and summon the armor stand
 #   ./pathfinder-course.sh 1.8 tp NAME  teleport NAME to the corridor start (62.5 4 0.5)
 #   ./pathfinder-course.sh 1.8 follow   move the armor stand through the maze (every 15 s, ~2 min)
@@ -18,7 +18,7 @@ here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
 lab_select "${1:-}"; shift || true
 cmd=${1:-build}
 GRASS=minecraft:grass
-case "$VER" in
+case "$FAMILY" in
   1.8) STAND=ArmorStand ;;
   1.12) STAND=armor_stand ;;
   1.16) STAND=armor_stand; GRASS=minecraft:grass_block ;;
@@ -94,7 +94,7 @@ PY
 
 case "$cmd" in
   build)
-    if is_modern || [ "$VER" = 1.16 ]; then
+    if is_modern || [ "$FAMILY" = 1.16 ]; then
       # 26.x keeps no spawn chunks loaded (and 1.16 not all of the course): force-load the
       # course area, give it a moment.
       echo "forceload add 16 -16 127 95" | console
@@ -103,7 +103,7 @@ case "$cmd" in
     course minecraft:stone | console ;;
   clear)
     course minecraft:air | console
-    { is_modern || [ "$VER" = 1.16 ]; } && echo "forceload remove all" | console ;;
+    { is_modern || [ "$FAMILY" = 1.16 ]; } && echo "forceload remove all" | console ;;
   tp) printf 'tp %s 62.5 4 0.5\n' "${2:?name}" | console ;;
   follow)
     # Maze cells (feet blocks): x = 21 + 2i, z = 61 + 2j; one waypoint hangs 5 blocks up in

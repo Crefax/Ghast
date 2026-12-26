@@ -12,6 +12,6 @@ stop_one() {
   rm -f "$DIR/server.pid"
 }
 case "${1:-all}" in
-  all) stop_one 1.8; stop_one 1.12; stop_one 1.16; stop_one 26.1; stop_one 26.2; stop_one 26.3; stop_one 26.4 ;;
+  all) for v in 1.8 1.12 1.12.1 1.16 1.16.2 1.16.3 1.16.4 26.1 26.2 26.3 26.4 26.4.1; do stop_one "$v"; done ;;
   *) stop_one "$1" ;;
 esac

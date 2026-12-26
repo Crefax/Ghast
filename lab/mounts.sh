@@ -66,7 +66,7 @@ case "$FAMILY" in
         recall() { echo "tp @e[type=$1,$(new_near "$2")] $2"; }
         players=world/playerdata ;;
   26.*) all="horse step pig strider camel ghast nautilus boat regress"; others='@e[type=!player]'
-        case "$VER" in 26.3) fix=0x3a ;; 26.4) fix=0x3b ;; *) fix=0x39 ;; esac
+        case "$FAMILY" in 26.3) fix=0x3a ;; 26.4) fix=0x3b ;; *) fix=0x39 ;; esac
         saddle() { echo "item replace entity @e[type=$1,limit=1] saddle with minecraft:saddle"; }
         horse() { echo "summon minecraft:horse $1 {Tame:1b}"; saddle horse; }
         pig() { echo "summon minecraft:pig $1"; saddle pig; }

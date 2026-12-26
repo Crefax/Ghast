@@ -120,9 +120,9 @@ their first argument.
 
 **26.4 lab (vanilla)**: `26.4` is Mojang's own 26.4 server (`minecraft_server-26.4.jar`, fetched from
 Mojang's download server and sha256-pinned) on `127.0.0.1:25638`, Java 25, the same template and pad.
-There is no anticheat (no GrimAC build supports 26.4 yet; Paper 26.4 is still alpha) and no lab
-plugin, so `/fly` and auto-fly do not exist there. The scripts accept `26.4` (or `LAB_VER=26.4`) like
-the other 26.x labs, except `proxy-switch.sh` and `online-26.1.sh` (Paper only). On this lab
+There is no anticheat and no lab plugin: the labs run no unstable builds, and GrimAC for 26.4.x is
+alpha, Paper 26.4 alpha (December 2026). So `/fly` and auto-fly do not exist there. The scripts accept `26.4` (or `LAB_VER=26.4`) like
+the other 26.x labs, except `proxy-switch.sh` (Paper only). On this lab
 `alerts.sh --count` counts the vanilla server's own "moved wrongly / too quickly" complaints instead
 of Grim flags, so a script's "0 flags" is the vanilla movement check, not an anticheat run.
 Checked on it: `movement_course` (2 min, seed 7: final pose equal to the server's `data get entity`
@@ -130,6 +130,14 @@ bit for bit, 0 complaints) and the pathfinder course (`pathfinder-course.sh 26.4
 0 failed legs, 0 setbacks, 0 complaints), `dimension_tour` (5 stops OK), a SOCKS5 join,
 `transfer.sh` (2 transfers followed), `hud.sh` and `mounts.sh` (every 26.x scene and `regress`;
 `regress` also needs the `entity_probe` example): all PASS, 0 setbacks, 0 complaints.
+
+**Sub-version labs**: `1.12.1` (`:25611`), `1.16.2` (`:25642`), `1.16.3` (`:25643`), `1.16.4`
+(`:25644`; Paper + Grim) and `26.4.1` (`:25641`, protocol 779; Mojang's vanilla server like the 26.4
+lab, sha256-pinned: Grim for 26.4.x is alpha, Paper 26.4.1 beta). Each takes the template and the
+field commands of its family (`FAMILY` in `common.sh`), so most scripts that accept the family accept it
+(`26.4.1` too with `LAB_VER=26.4.1`; not `predict.sh` with `1.12.1` and `elytra-legacy-check.sh`). `./subversion-check.sh <version>` runs four phases (afk,
+movement course, dig and place, chest clicks); on the vanilla lab setbacks and the server's own
+movement complaints take the place of Grim flags.
 
 SOCKS5 join (any lab): `socks5-proxy.py` is a minimal local proxy with username / password that
 logs each CONNECT. The examples connect to local targets directly by default (`--policy
@@ -161,7 +169,7 @@ refuse to start while another lab JVM runs and stop their servers by PID at the 
   Paper 26.1.2 + Grim 2.3.74, `SWITCH_HEAP` (default 512M) each. The `server_switch` example walks,
   sends `/server a|b`, logs each backend's floor and its resident memory. PASS = every switch done,
   0 Grim flags on both backends, memory not growing by more than 15 % from the 2nd join to the last.
-- `online-26.1.sh` — `servers/online-26.1/` (`LAB_VER=26.2` / `26.3`: `servers/online-26.2/` / `online-26.3/`) on `127.0.0.1:25627`: Paper 26.1.2 + Grim with
+- `online-26.1.sh` — `servers/online-26.1/` (`LAB_VER=26.2`, `26.3`, `26.4`, `26.4.1`: `servers/online-<version>/`) on `127.0.0.1:25627`: Paper 26.1.2 + Grim (26.4 and 26.4.1: the vanilla server) with
   `online-mode=true` and `enforce-secure-profile=true`; its account services are
   `fake-session-server.py` on `127.0.0.1:25700` (authlib's `-Dminecraft.api.session.host`,
   `services.host`, `profiles.host` up to 26.2; 26.3's authlib only reads

@@ -7,12 +7,12 @@
 #   ./online-26.1.sh
 # Runs the bot twice: signed (must pass: no kick, chat logged as secure, 0 Grim flags) and with
 # --unsigned (control: the server must refuse its chat). Everything lives in the git-ignored
-# lab/servers/online-<26.1|26.2|26.3>/ (LAB_VER=26.2 / 26.3); the server and the stand-in are stopped by PID at the end.
+# lab/servers/online-<version>/ (LAB_VER=26.2, 26.3, 26.4 or 26.4.1); the server and the stand-in are stopped by PID at the end.
+# 26.4 and 26.4.1 are Mojang's vanilla server: no Grim there, the login, the chat and the server's own checks count.
 # Needs: cargo build -p ghast --release --features microsoft --example online_chat
 set -euo pipefail
 here="$(cd "$(dirname "$0")" && pwd)"; . "$here/common.sh"
-lab_select "${LAB_VER:-26.1}"   # LAB_VER=26.2 / 26.3: Paper 26.2 / 26.3
-is_vanilla && { echo "online-26.1.sh: Paper labs only (26.1, 26.2, 26.3)" >&2; exit 2; }
+lab_select "${LAB_VER:-26.1}"   # LAB_VER=26.2 / 26.3: Paper 26.2 / 26.3; 26.4 / 26.4.1: the vanilla server
 LAB26="$DIR"
 D="$SERVERS/online-$VER"
 PORT=25627; SVC=25700
@@ -20,28 +20,28 @@ BOT=${BOT:-GhastBot}
 HEAP=${ONLINE_HEAP:-640M}
 bin="$EXAMPLES/online_chat"
 [ -x "$bin" ] || { echo "build it first: cargo build -p ghast --release --features microsoft --example online_chat" >&2; exit 2; }
-if ps -eo args | grep -E '[j]ava .*(paper-|velocity-)' >/dev/null; then
+if ps -eo args | grep -E '[j]ava .*(paper-|velocity-|minecraft_server-)' >/dev/null; then
   echo "another lab server is running; stop it first" >&2; exit 3
 fi
 python3 -c 'import cryptography' 2>/dev/null || { echo "python3 cryptography module missing" >&2; exit 2; }
 
 JAVA="$(java_home "$JAVA_MAJOR")/bin/java"
 fetch "$PAPER_URL" "$DL/$PAPER_JAR" "$PAPER_SHA"
-fetch "$GRIM_URL" "$DL/$GRIM_JAR" "$GRIM_SHA"
+is_vanilla || fetch "$GRIM_URL" "$DL/$GRIM_JAR" "$GRIM_SHA"
 mkdir -p "$D/plugins" "$D/config"
 ln -sf "$DL/$PAPER_JAR" "$D/$PAPER_JAR"
 for x in versions libraries cache; do
   if [ -d "$LAB26/$x" ] && [ ! -e "$D/$x" ]; then ln -s "$LAB26/$x" "$D/$x"; fi
 done
-cp -f "$DL/$GRIM_JAR" "$D/plugins/$GRIM_JAR"
-if [ -f "$LAB26/plugins/GrimAC/config.yml" ] && [ ! -f "$D/plugins/GrimAC/config.yml" ]; then
+is_vanilla || cp -f "$DL/$GRIM_JAR" "$D/plugins/$GRIM_JAR"
+if ! is_vanilla && [ -f "$LAB26/plugins/GrimAC/config.yml" ] && [ ! -f "$D/plugins/GrimAC/config.yml" ]; then
   mkdir -p "$D/plugins/GrimAC"; cp "$LAB26/plugins/GrimAC/config.yml" "$D/plugins/GrimAC/"
 fi
 echo "eula=true" > "$D/eula.txt"
 sed -e "s/^server-port=.*/server-port=$PORT/" -e "s/^online-mode=.*/online-mode=true/" \
     -e "s/^enforce-secure-profile=.*/enforce-secure-profile=true/" \
     -e "s/^motd=.*/motd=ghast lab $GAME online mode (local account stand-in)/" \
-    "$here/templates/server-$VER.properties" > "$D/server.properties"
+    "$here/templates/server-$FAMILY.properties" > "$D/server.properties"
 # The bot's profile id (online_chat: offline-style UUID of "lab:<name>"), opped for /say.
 printf '[{"uuid":"%s","name":"%s","level":4,"bypassesPlayerLimit":false}]\n' "$(offline_uuid "lab:$BOT")" "$BOT" > "$D/ops.json"
 
@@ -102,5 +102,5 @@ echo "$uns_log" | grep -aE "$BOT" | sed 's/^/  [server] /' || true
 if echo "$uns_log" | grep -aq "<$BOT> hello from a signed chat session"; then
   echo "FAIL (control): the server accepted unsigned chat"; fail=1
 fi
-[ "$fail" = 0 ] && echo "PASS: online-mode login, signed chat + commands accepted with enforce-secure-profile, unsigned chat refused, 0 Grim flags"
+[ "$fail" = 0 ] && echo "PASS: online-mode login, signed chat + commands accepted with enforce-secure-profile, unsigned chat refused, $(is_vanilla && echo "vanilla server (no Grim)" || echo "0 Grim flags")"
 exit "$fail"
