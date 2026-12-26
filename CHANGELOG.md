@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.2 — 2026-12-26
+
 Minecraft 26.4.1 (protocol 779). No code changes are needed: name the version you connect with. Code
 that matches on `GameVersion::V26_4` may want `V26_4_1` beside it.
 
