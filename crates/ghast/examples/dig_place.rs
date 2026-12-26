@@ -24,6 +24,10 @@ enum Phase {
     Dig,
     /// Turn to the dirt below and place.
     Place(u32),
+    /// Wait after a place. Vanilla may dig in the next tick, but on 1.12 the standing client sends
+    /// no packet in between, and Grim, which applies a placement at the next movement or confirm
+    /// packet, then calls the dig AirLiquidBreak.
+    Placed(u32),
 }
 
 struct DigPlace {
@@ -127,7 +131,7 @@ impl Behavior for DigPlace {
                 if n > 2 && ctx.place(support, Face::Up, hit) {
                     self.placed += 1;
                     log::info!("placed #{} at tick {}", self.placed, ctx.tick());
-                    self.phase = Phase::Dig;
+                    self.phase = Phase::Placed(0);
                 } else if n > 200 {
                     log::warn!("could not place");
                     self.phase = Phase::Dig;
@@ -135,6 +139,8 @@ impl Behavior for DigPlace {
                     self.phase = Phase::Place(n + 1);
                 }
             }
+            Phase::Placed(n) if n < 2 => self.phase = Phase::Placed(n + 1),
+            Phase::Placed(_) => self.phase = Phase::Dig,
         }
     }
 }
