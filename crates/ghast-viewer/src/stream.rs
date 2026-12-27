@@ -5,9 +5,11 @@
 //! never buried under a queue that delays the pose. The tick frame (shared with every stream)
 //! always carries the reliable part (blocks, spawns, inventory …); its volatile part (pose,
 //! moves) is dropped while the socket is backed up, and the page gets every entity's position
-//! again once it caught up.
+//! again once it caught up. One that is still further behind gets nothing more until it has read
+//! what waits, and then everything as it is by then instead of all that happened since.
 
 use std::collections::{HashSet, VecDeque};
+use std::time::{Duration, Instant};
 
 use bytes::Bytes;
 
@@ -17,6 +19,11 @@ use crate::protocol2::{self as p2, channel};
 
 /// Socket buffer above which the volatile part is dropped.
 pub const SOFT_BUFFER: usize = 256 * 1024;
+/// Socket buffer, besides a snapshot, above which a page of revision 2 gets nothing more until it
+/// is below [`SOFT_BUFFER`] again, and then a new snapshot.
+const BEHIND_BUFFER: usize = 1024 * 1024;
+/// A page that is behind for this long is cut off.
+const BEHIND_FOR: Duration = Duration::from_secs(150);
 /// Socket buffer above which the page is cut off.
 pub const HARD_BUFFER: usize = 8 * 1024 * 1024;
 /// Columns being encoded for one stream at once. They are handed out once per client tick, so
@@ -58,6 +65,10 @@ pub struct PageStream {
     acked: u64,
     window: u64,
     dropped: bool,
+    /// Bytes of the last snapshot: they may wait without the page being behind.
+    snapshot: usize,
+    /// Since when the page is behind: it gets nothing until it caught up.
+    pub(crate) behind: Option<Instant>,
     closed: bool,
     started: bool,
     /// `COLUMNS_DONE` was sent (once per RESET).
@@ -86,6 +97,8 @@ impl PageStream {
             acked: 0,
             window,
             dropped: false,
+            snapshot: 0,
+            behind: None,
             closed: false,
             started: false,
             done: false,
@@ -129,6 +142,36 @@ impl PageStream {
         let hello = feed.hello(&self.mode);
         self.send(hello);
         let snap = feed.snapshot();
+        self.snapshot = snap.len();
+        self.send(snap);
+        self.pump(feed);
+    }
+
+    /// Ends the stream: a page connects again.
+    pub(crate) fn end(&mut self) {
+        self.closed = true;
+        self.out.terminate();
+    }
+
+    /// Ends the wait of a page that was behind once it has read what it had: it gets a `RESET` and
+    /// everything as it is now. One that takes too long is cut off.
+    pub(crate) fn catch_up(&mut self, feed: &mut Feed) {
+        let Some(since) = self.behind.filter(|_| !self.closed()) else {
+            return;
+        };
+        if self.out.buffered() >= SOFT_BUFFER {
+            if since.elapsed() > BEHIND_FOR {
+                log::info!("[viewer] page does not catch up, closing");
+                self.end();
+            }
+            return;
+        }
+        self.behind = None;
+        self.dropped = false;
+        self.fresh = 0; // (the snapshot has all of them)
+        self.reset();
+        let snap = feed.snapshot_of(self.want);
+        self.snapshot = snap.len();
         self.send(snap);
         self.pump(feed);
     }
@@ -141,6 +184,9 @@ impl PageStream {
 
     /// A notice from the feed.
     pub fn notice(&mut self, n: Notice, feed: &mut Feed) {
+        if self.behind.is_some() {
+            return; // (it begins from nothing)
+        }
         match n {
             Notice::Reset => self.reset(),
             Notice::ColumnChanged(cx, cz) => self.column_changed(cx, cz, feed),
@@ -171,8 +217,23 @@ impl PageStream {
         let buffered = self.out.buffered();
         if buffered > HARD_BUFFER {
             log::info!("[viewer] page too slow, closing");
-            self.closed = true;
-            self.out.terminate();
+            self.end();
+            return;
+        }
+        if buffered < SOFT_BUFFER {
+            self.snapshot = 0; // (read)
+        }
+        // (a recording has no window: it gets all there is)
+        if self.behind.is_none()
+            && buffered > BEHIND_BUFFER + self.snapshot
+            && self.window != u64::MAX
+            && feed.revision() >= p2::PROTOCOL
+        {
+            self.behind = Some(Instant::now());
+        }
+        if self.behind.is_some() {
+            // (what this tick changed is in the snapshot)
+            self.catch_up(feed);
             return;
         }
         let congested = buffered > SOFT_BUFFER;
@@ -287,6 +348,9 @@ impl PageStream {
 
     /// Sends what can go now (after an ACK, a tick or a finished encoding).
     pub fn pump(&mut self, feed: &mut Feed) {
+        if self.behind.is_some() {
+            return;
+        }
         self.follow(feed);
         loop {
             self.drain(feed);

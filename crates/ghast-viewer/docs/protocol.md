@@ -82,12 +82,14 @@ A `y` in these is the world's in revision 2 and the page's (see `worldMinY`) in 
 
 ## Revision 2
 
-`HELLO` is `{protocol: 2, game, assets, account, mode, viewDistance, now, replay?}` and `STATE`
+`HELLO` is `{protocol: 2, game, assets, account, mode, viewDistance, now, build?, replay?}` and `STATE`
 `{inGame, message, status, account, game, assets}`. `game` is the session's version (`"1.8.9"`,
 `"1.16.3"`, `"26.4.1"`, …), `assets` `{id, manifest}` the files to draw it with (the manifest and the
 files it names: `web/src/shared/data.ts`). Both are missing before the bot has joined for the first
 time: then the first `STATE` that has them counts. `replay` = `{name, start, duration}` on a
-recording's socket.
+recording's socket. `build` (from 0.9.4 on) names the script and worker the server serves; the page it
+serves has the same in `window.__VIEWER.build`. A page that connects again and finds another one was
+open while the bot was updated: it is to be loaded again.
 
 Block states are the session version's own ids (1.8.9 and 1.12.2: `id << 4 | meta`) and every `y` is
 the world's. A `pos` is `i32 x, i16 y, i32 z`.
@@ -253,13 +255,34 @@ A *patch* is a json object with what changed since the last message of its type:
 - `clear: true` forgets everything first. Every connection and every new session begins with it;
 - the payload `null` makes the whole state `null`.
 
-`RESET` does not touch these messages: they are about the bot, not its world.
+`RESET` does not touch these messages: they are about the bot, not its world. (`DRAW` below is the
+exception.)
 
 1.8.9 has no boss bars of its own: `BOSSBARS` has the wither or dragon in view under the key `boss`.
 
 What the panels show of others (`TEAMS`, `SCORES`, `BOSSBARS`, `TITLE`, `ACTIONBAR`, the header and footer in
 `TABLIST`) and `CHAT` depend on the viewer's options `panels` and `chat`: a server says most of it once, at
 the join, and a bot that did not listen then has nothing to tell.
+
+### What the bot's program draws
+
+| type | name | payload |
+|---|---|---|
+| 60 | DRAW | patch `{layers: {name: {label?, color?, line?, done?, boxes?, marks?}}}` (from 0.9.4 on): lines, boxes and marks the program shows in the world (`Viewer::draw`), such as the path the bot is going to walk |
+
+| field | |
+|---|---|
+| `label` | what the layer is, for people; else its name |
+| `color` | `0xRRGGBB`; without one the page picks it |
+| `line` | `[x, y, z, x, y, z, …]`: one line through these points of the world |
+| `done` | so many of its points are behind the bot |
+| `boxes` | `[x0, y0, z0, x1, y1, z1, …]`: two opposite corners each |
+| `marks` | `[{at: [x, y, z], text?}, …]` |
+
+`layers` is a table: a layer replaces the one of its name as a whole. The layers belong to the world:
+other than the panels, `RESET` drops them. They come with the tick after they changed (one of more than 256
+points, boxes and marks at most every 10 ticks), all of them in the snapshot, and not at all when the
+program draws nothing. They are in every page's stream (no channel) and in recordings.
 
 ### Channels
 
@@ -293,6 +316,7 @@ A server can send texts of megabytes. The bot cuts what no screen shows before i
 | chat | the last 100 lines |
 | an explosion | 4096 broken blocks |
 | the json of a particle | 64 KB: one over it is left out |
+| drawn layers | 16, each with 4096 points, 512 boxes and 256 marks; 128 characters of a name or label, 80 of a mark's text |
 | registry data in `WORLD` | 4096 biomes; a biome's `data` 16 KB, all of them 512 KB; `typeData` 64 KB. What is over it is left out |
 
 ## Revision 1
@@ -374,9 +398,18 @@ The tick frame has two parts:
 - The volatile part (`POSE`, `MOVES`) is dropped while more than 256 KiB wait in the socket.
   Once the page catches up, it gets every entity's position again.
 
-A page with more than 8 MiB waiting is disconnected. So is one nothing was heard of for 150 s:
+A page of revision 2 with more than 1 MiB waiting (besides a snapshot it was just sent) gets nothing more
+until less than 256 KiB wait, and then a `RESET` with a new snapshot and the columns, instead of all
+that happened meanwhile.
+
+A page with more than 8 MiB waiting is disconnected, and one that is behind like that for 150 s. So is
+one nothing was heard of for 150 s:
 the page pings every second (a browser slows that to about once a minute in a background tab),
 and after 50 s of silence the server sends WebSocket pings, which any client answers by itself.
+
+How a page goes decides how long the server waits before its idle stop: after a WebSocket `Close` with
+the code 1000 or 1001, or without one, for `ViewerConfig::idle`; after any other code, a broken
+connection or silence for at least 30 minutes, for the page will want to connect again.
 
 ## Recordings
 

@@ -50,7 +50,18 @@ A bot built on ghast-ext's `Ext` can install the viewer as a plugin instead (fea
 experimental; the facade's `plugins` feature turns it on): `.plugin(viewer.clone())` in place
 of `viewer.watch(..)`. It is fed the same way and takes no control of the player.
 
-The integration guide ([INTEGRATION.md](INTEGRATION.md)) covers ports, tokens, recordings, the
+The program can show on the page what the bot is up to: a status line (`viewer.set_status(..)`) and
+lines, boxes and marks in the world, such as the path it walks:
+
+```rust,ignore
+viewer.draw("path", Layer::new().line(path.steps.iter().map(|s| s.target())));
+```
+
+The server stops a minute (`ViewerConfig::idle`) after the last page was closed; the next
+`viewer.start()` brings it back. A page that only vanished, because the phone was locked or the
+connection broke, is waited for: at least 30 minutes, so that it can go on when it wakes up.
+
+The integration guide ([INTEGRATION.md](INTEGRATION.md)) covers ports, tokens, drawing, recordings, the
 dash cam and costs. The wire protocol between server and page is in
 [docs/protocol.md](docs/protocol.md).
 

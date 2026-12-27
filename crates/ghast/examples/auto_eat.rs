@@ -1,6 +1,7 @@
 //! A bot with two plugins (experimental API): `AutoEat` and the viewer. It walks back and forth
 //! between two points with `goto`; when it gets hungry, AutoEat takes the controls, the walk
-//! pauses, the bot eats and the walk goes on. The viewer shows it in the browser.
+//! pauses, the bot eats and the walk goes on. The viewer shows it in the browser, with the path the
+//! bot walks, where it goes to (`Viewer::draw`) and a status line (`Viewer::set_status`).
 //!
 //! Own options (before the common ones): `--from X,Z` and `--to X,Z` (default: where the bot
 //! spawns and 12 blocks east of it), `--viewer-port N` (default 8080, 0 = no viewer),
@@ -18,11 +19,11 @@ mod support;
 use std::time::Instant;
 
 use ghast::BlockPos;
-use ghast::ext::pathfinder::Goal;
-use ghast::ext::{Error, Ext, WhenDone};
+use ghast::ext::pathfinder::{Config, Goal, Pathfinder, Version};
+use ghast::ext::{Bot, Error, Ext, WhenDone};
 use ghast::plugins::AutoEat;
 use ghast::plugins::auto_eat::AutoEatEvent;
-use ghast::viewer::{Viewer, ViewerConfig};
+use ghast::viewer::{Layer, Viewer, ViewerConfig};
 
 /// `X,Z` as block coordinates.
 fn point(s: &str) -> Result<(i32, i32), String> {
@@ -31,6 +32,51 @@ fn point(s: &str) -> Result<(i32, i32), String> {
         .ok_or_else(|| format!("{s}: expected X,Z"))?;
     let n = |v: &str| v.trim().parse::<i32>().map_err(|e| format!("{s}: {e}"));
     Ok((n(x)?, n(z)?))
+}
+
+/// `goto` with the way on the page: the planned path with what lies behind the bot darker, and the
+/// place it goes to. (`goto` checks its path in the physics too, so its own may differ a little.)
+async fn walk(bot: &Bot, viewer: &Viewer, x: i32, z: i32) -> Result<(), Error> {
+    let goal = Goal::Xz { x, z };
+    let wanted = goal.clone();
+    let path = bot
+        .with(move |ctx| {
+            let p = ctx.pose().pos;
+            let from = Pathfinder::start_block([p.x, p.y, p.z]);
+            let version = Version::from_game(ctx.version())?;
+            // (few nodes: this plans within the tick; what it does not reach is not drawn)
+            let planner = Pathfinder::new(Config::default().with_max_nodes(2000));
+            planner.plan(version, ctx.world(), from, &wanted).ok()
+        })
+        .await?;
+    let points: Vec<[f64; 3]> = path
+        .iter()
+        .flat_map(|p| p.steps.iter().map(|s| s.target()))
+        .collect();
+    viewer.set_status(&format!("walking to {x}, {z}"), "");
+    if let Some(&end) = points.last() {
+        // (the drawn path may end before it: its height is the best guess)
+        let at = [f64::from(x) + 0.5, end[1], f64::from(z) + 0.5];
+        viewer.draw("goal", Layer::new().mark(at, format!("{x}, {z}")));
+    }
+    let mut done = 0;
+    let mut going = std::pin::pin!(bot.goto(goal));
+    let result = loop {
+        let layer = Layer::new().label("path").line(points.iter().copied());
+        viewer.draw("path", layer.done(done));
+        tokio::select! {
+            r = &mut going => break r,
+            () = bot.wait_ticks(5) => {}
+        }
+        let p = bot.pose().pos;
+        let near = |q: &[f64; 3]| (q[0] - p.x).hypot(q[2] - p.z) < 1.0;
+        if let Some(i) = points.iter().rposition(near) {
+            done = done.max(i + 1);
+        }
+    };
+    viewer.erase_all();
+    viewer.set_status("", "");
+    result
 }
 
 #[derive(Clone, Copy)]
@@ -100,8 +146,10 @@ fn main() {
     let limit = opts.limit();
     let flat = opts.version.protocol() >= 393;
     let viewer = Viewer::new(ViewerConfig::new(name.clone()).port(own.viewer_port));
+    let screen = viewer.clone();
     let mut ext = Ext::new(move |bot| {
         let name = name.clone();
+        let screen = screen.clone();
         async move {
             let started = Instant::now();
             bot.wait_ticks(20).await;
@@ -167,7 +215,7 @@ fn main() {
             loop {
                 for (x, z) in [b, a] {
                     let t = Instant::now();
-                    let r = bot.goto(Goal::Xz { x, z }).await;
+                    let r = walk(&bot, &screen, x, z).await;
                     let p = bot.pose().pos;
                     match &r {
                         Ok(()) => log::info!(

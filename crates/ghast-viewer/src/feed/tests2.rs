@@ -457,9 +457,8 @@ fn lids_events_and_cracks() {
     assert_eq!(marks(&of(&bot.tick_of(&mut feed), p2::s::CRACKS2)[0]), []);
 }
 
-/// A head whose skin arrives later: its tile again, not its column.
-#[test]
-fn a_heads_skin_comes_later() {
+/// A bot in front of a player's head at (17, 1, 3), whose skin is `http://t/1`.
+fn bot_and_head() -> Bot<ghast_world::v1_8::World> {
     // {"textures":{"SKIN":{"url":"http://t/1"}}}
     const TEXTURES: &str = "eyJ0ZXh0dXJlcyI6eyJTS0lOIjp7InVybCI6Imh0dHA6Ly90LzEifX19";
     let map = |l: Vec<(&str, Tag)>| {
@@ -476,21 +475,147 @@ fn a_heads_skin_comes_later() {
         name: String::new(),
         tag: map(vec![("SkullType", Tag::Byte(3)), ("Owner", owner)]),
     };
-    let (mut feed, mut bot) = (feed(2), old_bot());
-    let at = [17, 1, 3];
-    bot.set(at, 144 << 4 | 1);
+    let mut bot = old_bot();
+    bot.set([17, 1, 3], 144 << 4 | 1);
     bot.land.apply_tile_entity_data(&cb::TileEntityData {
-        location: BlockPos::new(at[0], at[1], at[2]),
+        location: BlockPos::new(17, 1, 3),
         action: 4,
         nbt_data: Some(ghast_protocol::nbt::RawNbt::from_named(&nbt).unwrap()),
     });
-    let head = |skin: Option<&str>| {
-        let mut j = json!({"kind": "head", "type": "player", "rot": 0});
-        if let Some(s) = skin {
-            j["skin"] = s.into();
-        }
-        Some(j)
+    bot
+}
+
+fn head(skin: Option<&str>) -> Option<Value> {
+    let mut j = json!({"kind": "head", "type": "player", "rot": 0});
+    if let Some(s) = skin {
+        j["skin"] = s.into();
+    }
+    Some(j)
+}
+
+/// A head whose skin could not be downloaded is made again when it may be tried again.
+#[test]
+fn a_heads_skin_is_tried_again() {
+    let (mut feed, mut bot, at) = (feed(2), bot_and_head(), [17, 1, 3]);
+    assert_eq!(tiles(&bot.tick_of(&mut feed)), [(at, head(None))]);
+    // (as if its download had just failed; the next one would do)
+    feed.wait_for_heads([("http://t/1".to_string(), at)]);
+    assert!(tiles(&bot.tick_of(&mut feed)).is_empty());
+    let path = feed.skins.put("http://t/1", vec![1, 2, 3]);
+    let mut told = Vec::new();
+    for _ in 0..400 {
+        told.extend(tiles(&bot.tick_of(&mut feed)));
+    }
+    assert_eq!(told, [(at, head(Some(&path)))]);
+
+    // one far behind is not kept
+    feed.wait_for_heads([("http://t/2".to_string(), at)]);
+    bot.tick_of(&mut feed);
+    assert_eq!(feed.head_fails.len(), 1);
+    feed.center = Some((100, 0));
+    feed.prune_far();
+    assert!(feed.head_fails.is_empty());
+}
+
+/// A server can put any number of heads with one skin into the world: noting them again and again
+/// must not hold the bot's tick up. (No look through all of them for each.)
+#[test]
+fn many_heads_with_one_skin() {
+    let (mut feed, mut bot) = (feed(2), old_bot());
+    bot.tick_of(&mut feed);
+    let start = std::time::Instant::now();
+    for _ in 0..3 {
+        let all = (0..200_000).map(|i| ("http://t/1".to_string(), [i & 511, 0, i >> 9]));
+        feed.wait_for_heads(all);
+        // (it failed at once: they go on to the other list)
+        feed.poll_skins(None, &mut Vec::new());
+    }
+    assert_eq!(feed.head_fails["http://t/1"].len(), 200_000);
+    let took = start.elapsed();
+    assert!(took < std::time::Duration::from_secs(10), "{took:?}");
+}
+
+/// Lids go with the columns the bot no longer has, and come again with those it only left behind.
+#[test]
+fn lids_go_with_their_columns() {
+    let (mut feed, mut bot) = (feed(2), old_bot());
+    let chest = [17, 1, 3];
+    bot.set(chest, CHEST);
+    bot.tick_of(&mut feed);
+    let open = |bot: &Bot<_>, feed: &mut Feed| {
+        let pos = BlockPos::new(17, 1, 3).pack(ghast_protocol::types::PositionLayout::Xyz);
+        let mut body = pos.unwrap().to_be_bytes().to_vec();
+        body.extend([1, 2, 54]);
+        assert!(feed.world_packet(cb::id::BLOCK_ACTION, &body.into(), bot));
     };
+    let lids = |f: &TickFrames| -> Vec<(Pos, u8)> {
+        let all = of(f, p2::s::LIDS);
+        all.iter()
+            .flat_map(|b| p2::read_marks(&mut Reader::new(b)).unwrap())
+            .collect()
+    };
+    open(&bot, &mut feed);
+    assert_eq!(lids(&bot.tick_of(&mut feed)), [(chest, 2)]);
+    // out of view (the page drops it with its column) and back
+    bot.pos.x += 100.0;
+    assert_eq!(lids(&bot.tick_of(&mut feed)), []);
+    bot.pos.x -= 100.0;
+    assert_eq!(lids(&bot.tick_of(&mut feed)), [(chest, 2)]);
+    // the server takes the column away while the bot is elsewhere
+    bot.pos.x += 100.0;
+    bot.tick_of(&mut feed);
+    let world = std::mem::replace(
+        &mut bot.land,
+        ghast_world::v1_8::World::new(WorldConfig::default()),
+    );
+    bot.tick_of(&mut feed);
+    bot.land = world;
+    bot.pos.x -= 100.0;
+    assert_eq!(lids(&bot.tick_of(&mut feed)), []);
+    assert!(feed.chests.is_empty());
+    open(&bot, &mut feed);
+    assert_eq!(lids(&bot.tick_of(&mut feed)), [(chest, 2)], "opened again");
+}
+
+/// A column whose encoding panics is as good as not loaded, until it changes; the others come.
+#[test]
+fn a_column_that_panics_is_left_out() {
+    let (mut feed, mut bot) = (feed(2), old_bot());
+    bot.tick_of(&mut feed);
+    assert!(matches!(feed.column(1, 0), ColumnSlot::Pending));
+    let job = feed.take_jobs(&bot).pop().unwrap();
+    assert!(feed.finish(job.broken().encode()), "pages go on");
+    assert!(matches!(feed.column(1, 0), ColumnSlot::Missing));
+    assert!(feed.take_jobs(&bot).is_empty(), "not again and again");
+    encoded(&mut feed, &bot, 2, 0);
+    bot.set([17, 5, 3], 1 << 4);
+    bot.tick_of(&mut feed);
+    encoded(&mut feed, &bot, 1, 0);
+
+    // a column at the end of the numbers
+    feed.column_dirty(i32::MIN, i32::MAX);
+    feed.prune_far();
+    assert!(!feed.versions.contains_key(&(i32::MIN, i32::MAX)));
+    bot.pos.x = f64::from(i32::MAX) * 16.0;
+    bot.pos.z = f64::NEG_INFINITY;
+    bot.tick_of(&mut feed);
+}
+
+/// A skin that came is one reason to read the items again, not one for every tick (a bot that does
+/// not track entities).
+#[test]
+fn items_are_read_again_once() {
+    let (mut feed, mut bot) = (feed(2), old_bot());
+    bot.tick_of(&mut feed);
+    feed.items_again = true;
+    bot.tick_of(&mut feed);
+    assert!(!feed.items_again);
+}
+
+/// A head whose skin arrives later: its tile again, not its column.
+#[test]
+fn a_heads_skin_comes_later() {
+    let (mut feed, mut bot, at) = (feed(2), bot_and_head(), [17, 1, 3]);
     assert_eq!(tiles(&bot.tick_of(&mut feed)), [(at, head(None))]);
     let without = encoded(&mut feed, &bot, 1, 0);
     // (as if the download had begun: this store asks nobody)

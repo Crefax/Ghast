@@ -57,6 +57,8 @@ pub mod s {
     pub const PARTICLES2: u8 = 57;
     pub const WORLDEVENT: u8 = 58;
     pub const BLAST: u8 = 59;
+    /// What the bot's program shows in the world: a patch, but gone with the world at a `RESET`.
+    pub const DRAW: u8 = 60;
 }
 
 /// What a page can do without, as bits of the page's `WANT`. The world, the entities and the pose

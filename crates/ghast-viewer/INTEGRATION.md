@@ -80,9 +80,44 @@ client.run(&mut bot).await?;
   - `/replays` lists the recordings.
 - **Idle stop:** the server stops itself after `.idle(..)` (default 60 s) with no page
   open, and it costs nothing while stopped. Call `viewer.start().await` again when someone asks
-  for the screen. It is idempotent and returns the running address.
+  for the screen. It is idempotent and returns the running address. A browser says when a page is
+  closed; one that vanished without that (a locked phone, a sleeping laptop, a broken connection) is
+  waited for at least 30 minutes, so that it finds the server when it wakes up.
 - **Status line:** `viewer.set_status(status, message)` sets the line under the bot's name, and
   the message shown while the bot is not in a world (e.g. "reconnecting in 30 s").
+
+### Showing what the bot plans
+
+`viewer.draw(name, layer)` shows a layer in the world: one line, boxes and marks with a text. Call it from
+the behaviour or from any other thread. The next `draw` of the same name replaces the layer,
+`viewer.erase(name)` and `viewer.erase_all()` take it away. A behaviour that walks with a
+ghast-pathfinder `Follower` shows its path like this, in its `tick`:
+
+```rust
+use ghast_viewer::Layer;
+
+self.follower.tick(ctx);
+match self.follower.path() {
+    Some(path) => self.viewer.draw("path", Layer::new().line(path.steps.iter().map(|s| s.target()))),
+    None => self.viewer.erase("path"),
+}
+self.viewer.draw("chest", Layer::new().color(0xffc040).block(chest).mark(chest, "sell here"));
+```
+
+- Points are `[f64; 3]` or `Vec3`, or a block's `[i32; 3]` or `BlockPos`: then the middle of its floor.
+  `.done(n)` draws the first `n` points of the line darker: the bot has been there.
+- The same layer again costs a comparison and sends nothing. A changed one reaches the pages within half
+  a second, as a whole: a small one with the next tick, one of more than 256 points, boxes and marks at
+  most twice a second. A long path that changes all the time is dear all the same (4096 points are
+  about 100 KB each time, for every page and in recordings): draw the part that is near, or draw it less
+  often. While nobody watches a layer is only kept, so a page that opens later shows it.
+- Layers belong to the world: in another dimension, on another server and after the end of the session they
+  are gone. What the behaviour draws in its first tick in the new world stays, and what is drawn before
+  the join waits for it. A death leaves them: erase what no longer holds.
+- Recordings, clips and replays have them, too.
+- At most 16 layers, each with 4096 points, 512 boxes and 256 marks; what is over that is left out.
+
+The example `auto_eat` of the crate `ghast` draws its path and goal and sets the status line.
 
 ## 3. Entities
 
@@ -200,6 +235,13 @@ let meta = rec.stop(); // also on drop
 - A crash leaves a playable file: the data is flushed every 10 s, and only the `end` time is
   missing.
 - A runaway recording stops at 400 MB of raw frames.
+- The bot's tick only hands the frames over; a thread of the recording compresses and writes them.
+  `stop()` (and the drop) waits until the file is complete and on the disk: call it off the tick thread.
+- When the disk is full, or so slow that more than 32 MB wait for it, the recording ends by itself with a
+  warning in the log. What it has up to there plays.
+- A replay holds the whole recording in the bot's memory while a page plays it. One that needs more than
+  half of the free memory is refused, and the page says why (on Linux; elsewhere the free memory is not
+  known and nothing is refused).
 
 To record only part of the time (e.g. while the bot works in a certain area), start a
 `FeedRecorder` when entering and `stop()` it when leaving. Check the condition every second or
@@ -220,7 +262,7 @@ let options = DashCamOptions::default()
     .every(Duration::from_secs(120)) // a new in-memory segment this often
     .life(Duration::from_secs(240)) // … each kept this long: ≥ 2 min before the trigger
     .after(Duration::from_secs(60)) // keep recording this long after the trigger
-    .max_bytes(256 << 20) // folder limits, applied after each clip
+    .max_bytes(256 << 20) // folder limits, applied before and after each clip
     .max_age(Duration::from_secs(7 * 86_400));
 let cam = DashCam::start(&viewer, &replay_dir, options);
 // later, on an event:
@@ -233,7 +275,8 @@ if let Some(name) = cam.clip("player near: Alex") { /* link /?replay=<name> */ }
   debounce for correctness, only to keep logs quiet.
 - `clip()` writes the buffered minutes to disk, typically a few MB. Call it off the tick thread:
   have the behaviour send the note over a channel to a task that calls it inside
-  `spawn_blocking`, as the example does.
+  `spawn_blocking`, as the example does. It returns `None` when nothing could be kept, also when the
+  disk is full: then no file stays behind.
 - `active` gates the buffer. Outside it (not in a world, bot paused) nothing is buffered and
   nothing costs. While active, the dash cam costs about what a recording costs.
 - **A trigger for "a player came near"** (from the example): every tick, look at
@@ -243,7 +286,7 @@ if let Some(name) = cam.clip("player near: Alex") { /* link /?replay=<name> */ }
 
 ## 7. Pruning
 
-The dash cam prunes its folder after every clip (`max_bytes`, `max_age`, never the clip just
+The dash cam prunes its folder before and after every clip (`max_bytes`, `max_age`, never the clip just
 saved). For `FeedRecorder` recordings, call it yourself, e.g. when a recording stops and once at
 start-up:
 
@@ -281,4 +324,9 @@ While nobody watches and nothing records, the viewer builds no frames and copies
 work is what the client keeps for a page that comes later: the panels with `PanelTracking::Always`,
 the entities with `EntityTracking::Always`. Column encoding runs off the tick thread, and each
 column is encoded once for all pages. A page that falls behind gets its column stream paused
-by the flow-control window and its per-tick extras dropped, never queued without bound.
+by the flow-control window and its per-tick extras dropped, never queued without bound; one that falls
+far behind (1 MiB) starts over with the world as it is once it can.
+
+A panic inside the viewer never reaches the bot: it is logged, the pages and recordings end, and pages
+connect again to a viewer that starts anew after a pause. (Not in a program built with
+`panic = "abort"`: there every panic ends the process.)

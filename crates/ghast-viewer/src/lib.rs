@@ -44,6 +44,7 @@ pub mod assets;
 mod dashcam;
 #[cfg(feature = "download")]
 mod download;
+mod draw;
 // Internal: not public API, open only for this workspace's tests and examples.
 #[doc(hidden)]
 pub mod entities;
@@ -248,6 +249,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 pub use dashcam::{DashCam, DashCamOptions};
+pub use draw::{Layer, Point};
 /// Internal: not public API, open only for this workspace's tests.
 #[doc(hidden)]
 pub use feed::{BotView, now_ms};
@@ -274,6 +276,11 @@ pub struct ViewerConfig {
     /// Columns sent around the bot: a (2d − 1)² square, 1..=12 (default 8 → 15×15).
     pub view_distance: u8,
     /// Stop the server after this long without a page (default 60 s).
+    ///
+    /// A page that is closed says so; one that only vanished (a locked phone, a sleeping laptop, a
+    /// lost connection) will want to go on when it wakes up. After such a one the server waits for
+    /// at least 30 minutes, unless the same browser came back meanwhile. A page counts as open until
+    /// its connection breaks or it was silent for 150 s.
     pub idle: Duration,
     /// Required on every request as `Authorization: Bearer <token>`, `?token=<token>` (the page
     /// then keeps it in a cookie) or that cookie. `None` (fine on 127.0.0.1): anyone who reaches
@@ -424,7 +431,7 @@ impl ViewerConfig {
         self
     }
 
-    /// Sets the idle timeout.
+    /// Sets the idle timeout (see [`ViewerConfig::idle`](field@ViewerConfig::idle)).
     #[must_use]
     pub fn idle(mut self, d: Duration) -> Self {
         self.idle = d;
@@ -650,6 +657,47 @@ impl Viewer {
     /// is not in game (empty: the default).
     pub fn set_status(&self, status: &str, message: &str) {
         self.inner.hub.set_status(status, message);
+    }
+
+    /// Shows a layer of lines, boxes and marks in the world, in place of the one of this name: what
+    /// the bot plans, for the people who watch it. In recordings, too.
+    ///
+    /// Call it from the behaviour or from any other thread. A layer that is the same as before costs a
+    /// comparison. A changed one reaches the pages within half a second, as a whole: a small one
+    /// with the next tick, one of more than 256 points, boxes and marks at most twice a second. A long
+    /// path that changes all the time is dear all the same (4096 points are about 100 KB each time,
+    /// for every page and in recordings): draw the part that is near, or draw it less often. Without
+    /// a page a layer is only kept, for one that comes. At most 16 layers.
+    ///
+    /// The layers belong to the world the bot is in. In a new one (another dimension or server) and
+    /// at the end of the session they are gone; what a behaviour draws in its first tick in the new
+    /// world stays, and so does what is drawn before the bot has joined. A death leaves them.
+    ///
+    /// The path a ghast-pathfinder `Follower` walks, from the behaviour that ticks it:
+    ///
+    /// ```
+    /// use ghast_viewer::{Layer, Viewer, ViewerConfig};
+    /// # struct Step([f64; 3]);
+    /// # impl Step { fn target(&self) -> [f64; 3] { self.0 } }
+    /// # struct Path { steps: Vec<Step> }
+    /// # let path = Path { steps: vec![Step([0.5, 64.0, 0.5]), Step([1.5, 64.0, 0.5])] };
+    /// let viewer = Viewer::new(ViewerConfig::new("Steve"));
+    /// // let Some(path) = follower.path() …
+    /// viewer.draw("path", Layer::new().line(path.steps.iter().map(|s| s.target())));
+    /// viewer.erase("path"); // there
+    /// ```
+    pub fn draw(&self, name: &str, layer: Layer) {
+        self.inner.hub.board.draw(name, layer);
+    }
+
+    /// Takes the layer of this name away.
+    pub fn erase(&self, name: &str) {
+        self.inner.hub.board.erase(Some(name));
+    }
+
+    /// Takes all layers away.
+    pub fn erase_all(&self) {
+        self.inner.hub.board.erase(None);
     }
 
     /// Running, port, pages watching, in game.

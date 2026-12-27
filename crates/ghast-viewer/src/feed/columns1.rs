@@ -152,7 +152,7 @@ impl Feed {
             if let Some(p) = skins.ready(url) {
                 return p;
             }
-            if skins.load_via(url, false, self.skin_proxy.as_ref()) {
+            if skins.wait_for(url, self.skin_proxy.as_ref()) {
                 waits.push(url.to_string());
             }
             String::new()

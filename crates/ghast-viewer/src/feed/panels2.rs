@@ -16,6 +16,7 @@ use ghast_protocol::chat::Component;
 use serde_json::{Map, Value, json};
 
 use super::beings::Reader;
+use super::entities::People;
 use super::{BotView, Feed};
 use crate::ChatLog;
 use crate::items2::effect_name;
@@ -311,6 +312,7 @@ impl Feed {
         self.tab_list(v);
         let p = &mut self.panels;
         let w = &mut self.social;
+        let people = &self.people;
         let teams = v.teams();
         let revision = (teams.map_or(0, Teams::revision), p.crowd);
         // (servers that animate names change them on every tick)
@@ -318,7 +320,7 @@ impl Feed {
             && p.seen.teams != Some(revision)
         {
             p.seen.teams = Some(revision);
-            let state = teams.map_or_else(|| json!({}), |t| p.teams_state(t, v));
+            let state = teams.map_or_else(|| json!({}), |t| p.teams_state(t, v, people));
             p.teams.set(w, state);
         }
         let board = v.scoreboard();
@@ -333,7 +335,8 @@ impl Feed {
             p.seen.scores = Some(revision);
             let me = self.cfg.account.as_str();
             let plain = version.legacy;
-            let state = board.map_or_else(|| json!({}), |b| p.scores_state(b, teams, me, plain, v));
+            let state = |b| p.scores_state(b, teams, me, plain, v, people);
+            let state = board.map_or_else(|| json!({}), state);
             p.scores.set(w, state);
         }
     }
@@ -394,9 +397,9 @@ impl Feed {
     /// The served path of the skin in the tab list.
     fn face(&mut self, uuid: u128, info: &PlayerInfo) -> Option<String> {
         let raw = info.textures.as_deref()?;
-        let known = self.profiles.get(&uuid).filter(|(old, _)| **old == *raw);
+        let known = (self.people.get(&uuid)).filter(|p| p.raw.as_deref() == Some(raw));
         let url = match known {
-            Some((_, t)) => t.skin.clone(),
+            Some(p) => p.textures.skin.clone(),
             None => crate::skins::parse_textures(raw)?.skin,
         }?;
         let path = self.skins.ready(&url);
@@ -744,10 +747,17 @@ impl Panels {
     }
 
     /// Everybody whose name can be on the screen: the listed players, and the entities around.
-    fn around<'a>(&'a self, v: &'a dyn BotView) -> impl Iterator<Item = String> + 'a {
+    pub(super) fn around<'a>(
+        &'a self,
+        v: &'a dyn BotView,
+        people: &'a People,
+    ) -> impl Iterator<Item = String> + 'a {
         let ents = v.entities();
         let near = ents.into_iter().flat_map(Entities::iter).map(move |e| {
-            match ents.and_then(|all| all.player_name(e.id())) {
+            let listed = ents.and_then(|all| all.player_name(e.id()));
+            // (one that is not in the list any more)
+            let person = || people.get(&e.uuid().as_u128()).filter(|_| e.is_player());
+            match listed.or_else(|| person().map(|p| &*p.name)) {
                 Some(name) => name.to_string(),
                 None => e.uuid().to_string(),
             }
@@ -756,14 +766,14 @@ impl Panels {
     }
 
     /// The teams of whoever is on the screen: a big server has thousands more.
-    fn teams_state(&self, teams: &Teams, v: &dyn BotView) -> Value {
+    fn teams_state(&self, teams: &Teams, v: &dyn BotView, people: &People) -> Value {
         let (mut rows, mut members) = (Map::new(), Map::new());
         if teams.is_empty() {
             return json!({"teams": rows, "members": members});
         }
         let mut budget = Budget::new();
         let mut left_out = HashSet::new();
-        for name in self.around(v) {
+        for name in self.around(v, people) {
             let Some(team) = teams.team_of(&name) else {
                 continue;
             };
@@ -791,6 +801,7 @@ impl Panels {
         me: &str,
         plain: bool,
         v: &dyn BotView,
+        people: &People,
     ) -> Value {
         let mut state = Map::new();
         let colour = teams.and_then(|t| t.team_of(me)).and_then(|t| t.color);
@@ -817,7 +828,7 @@ impl Panels {
             let o = board.displayed(slot)?;
             let mut budget = Budget::new();
             let mut rows = Map::new();
-            for name in self.around(v) {
+            for name in self.around(v, people) {
                 let row = (o.score(&name)).map(|s| number(o, s).unwrap_or_else(|| "".into()));
                 if let Some(row) = row.filter(|r| rows.len() < limits::SCORES && budget.fits(r)) {
                     rows.insert(limits::name(&name).into(), row);

@@ -85,8 +85,19 @@ impl Page {
                 p2::s::STATUS | p2::s::TITLE | p2::s::ACTIONBAR => {
                     self.last.insert(m.ty, m.body.to_vec());
                 }
+                s::RESET => {
+                    self.spawns.clear();
+                    self.meta.retain(|&id, _| id == SELF);
+                    self.worn.retain(|&id, _| id == SELF);
+                    self.estate.retain(|&id, _| id == SELF);
+                    self.skins.retain(|&id, _| id == SELF);
+                    self.panels.remove(&p2::s::DRAW);
+                }
                 _ => {}
             }
+        }
+        if (self.panels.get(&p2::s::DRAW)).is_some_and(|d| d["layers"] == json!({})) {
+            self.panels.remove(&p2::s::DRAW);
         }
         // (a mob without clothes has no message, an undressed one an empty one)
         self.worn.retain(|&id, w| id == SELF || w != &json!({}));
@@ -1050,6 +1061,193 @@ fn a_face_is_only_about_the_list() {
         w.tick(&mut bot);
     }
     assert_eq!(row(&w)["skin"], path);
+}
+
+/// Player 7 of [`Player::spawn_player`] as an NPC: a tab entry with a skin, which the server takes
+/// away again.
+struct Npc {
+    bot: Player,
+    skins: Arc<SkinStore>,
+    /// The served path of its skin.
+    path: String,
+    entry: (i32, Vec<u8>),
+    gone: (i32, Vec<u8>),
+}
+
+impl Npc {
+    fn new(game: GameVersion) -> Self {
+        use base64::Engine as _;
+        let host = "127.0.0.1:1";
+        let url = format!("http://{host}/texture/a");
+        let skins = Arc::new(SkinStore::new(vec![host.to_string()]));
+        let path = skins.put(&url, vec![1]);
+        let mut bot = Player::new(game);
+        let config = Config::default().with_skins(true);
+        let textures = json!({"textures": {"SKIN": {"url": url}}}).to_string();
+        let textures = base64::engine::general_purpose::STANDARD.encode(textures);
+        let mut entry = vec![u8::from(modern(game)), 1];
+        entry.extend([7; 16]);
+        entry.extend(b"\x03Eve\x01\x08textures");
+        varint(&mut entry, textures.len() as i32);
+        entry.extend(textures.as_bytes());
+        // no signature; up to 1.16.5 then survival, ping 0, no name of its own
+        entry.extend(vec![0; if modern(game) { 1 } else { 4 }]);
+        let mut gone = if modern(game) { vec![1] } else { vec![4, 1] };
+        gone.extend([7; 16]);
+        let (add, remove);
+        (bot.tracker, add, remove) = match game {
+            GameVersion::V1_8_9 => {
+                let id = ghast_protocol::v1_8::play::clientbound::id::PLAYER_INFO;
+                let t = ghast_entity::v1_8::Tracker::new(config);
+                (Box::new(t) as Box<dyn Track>, id, id)
+            }
+            GameVersion::V1_16_5 => {
+                let id = ghast_protocol::v1_16_5::play::clientbound::id::PLAYER_INFO;
+                let t = ghast_entity::v1_16_5::Tracker::new(config);
+                (Box::new(t) as Box<dyn Track>, id, id)
+            }
+            #[cfg(feature = "v26_4")]
+            GameVersion::V26_4_1 => {
+                use ghast_protocol::v26_4::play::clientbound::id;
+                let t = ghast_entity::v26_4::Tracker::new(config);
+                let t = Box::new(t) as Box<dyn Track>;
+                (t, id::PLAYER_INFO, id::PLAYER_REMOVE)
+            }
+            other => panic!("{other:?}"),
+        };
+        Npc {
+            bot,
+            skins,
+            path,
+            entry: (add, entry),
+            gone: (remove, gone),
+        }
+    }
+
+    fn list(&mut self) {
+        self.bot.tracker.apply(self.entry.0, self.entry.1.clone());
+    }
+
+    fn unlist(&mut self) {
+        self.bot.tracker.apply(self.gone.0, self.gone.1.clone());
+        let uuid = self.bot.entities().unwrap().get(7).unwrap().uuid();
+        assert!(self.bot.entities().unwrap().player_info(&uuid).is_none());
+    }
+
+    fn check(&self, page: &Page, what: &str) {
+        let game = self.bot.game;
+        assert_eq!(page.meta[&7]["name"], "Eve", "{game:?} {what}");
+        let skin = String::from_utf8_lossy(&page.skins[&7]);
+        assert!(skin.contains(&self.path), "{game:?} {what}: {skin}");
+    }
+}
+
+/// Servers list an NPC, spawn it and take it from the list again: the client keeps what it looked
+/// up first.
+#[test]
+fn an_npc_keeps_its_skin_and_name() {
+    let all = [
+        GameVersion::V1_8_9,
+        GameVersion::V1_16_5,
+        GameVersion::V26_4_1,
+    ];
+    for game in all.into_iter().filter(|v| versions().contains(v)) {
+        let mut npc = Npc::new(game);
+        let mut w = Watcher {
+            feed: feed_with(Arc::clone(&npc.skins)),
+            page: Page::default(),
+        };
+        npc.list();
+        npc.bot.spawn_player(7);
+        w.tick(&mut npc.bot);
+        npc.check(&w.page, "listed");
+        npc.unlist();
+        // (its metadata is told anew)
+        npc.bot.flags(7, 2);
+        for _ in 0..30 {
+            w.tick(&mut npc.bot);
+        }
+        npc.check(&w.page, "not listed");
+        let names: Vec<String> = (w.feed.panels.around(&npc.bot, &w.feed.people)).collect();
+        assert_eq!(names, ["Eve"], "{game:?}: its team goes by its name");
+        npc.bot.remove(7);
+        w.tick(&mut npc.bot);
+        assert!(w.feed.people.is_empty(), "{game:?}");
+
+        // nobody watched while it was in the list
+        let mut npc = Npc::new(game);
+        let mut w = Watcher {
+            feed: feed_with(Arc::clone(&npc.skins)),
+            page: Page::default(),
+        };
+        npc.list();
+        npc.bot.spawn_player(7);
+        for tick in 0..40 {
+            if tick == 20 {
+                npc.unlist();
+            }
+            npc.bot.tick += 1;
+            w.feed.observe(&npc.bot);
+        }
+        w.tick(&mut npc.bot);
+        npc.check(&w.page, "a page that came later");
+        // the page leaves, and another one comes
+        w.feed.idle();
+        for _ in 0..10 {
+            npc.bot.tick += 1;
+            w.feed.observe(&npc.bot);
+        }
+        w.page = Page::default();
+        w.tick(&mut npc.bot);
+        npc.check(&w.page, "the second page");
+    }
+}
+
+/// While nothing happens to the players nobody looks for their skins, and what is no player does
+/// not have the teams told again.
+#[test]
+fn a_crowd_costs_little() {
+    let mut npc = Npc::new(GameVersion::V1_8_9);
+    let mut w = Watcher {
+        feed: feed_with(Arc::clone(&npc.skins)),
+        page: Page::default(),
+    };
+    npc.list();
+    npc.bot.spawn_player(7);
+    for _ in 0..3 {
+        w.tick(&mut npc.bot);
+    }
+    let (before, crowd) = (npc.skins.uses(), w.feed.panels.crowd);
+    for _ in 0..200 {
+        w.tick(&mut npc.bot);
+    }
+    let uses = npc.skins.uses() - before;
+    assert!((1..=20).contains(&uses), "{uses} times in 200 ticks");
+    npc.bot.spawn_object(9, 2, "item", 1);
+    w.tick(&mut npc.bot);
+    assert_eq!(w.feed.panels.crowd, crowd);
+    npc.bot.spawn_player(8);
+    w.tick(&mut npc.bot);
+    assert_eq!(w.feed.panels.crowd, crowd + 1);
+}
+
+/// The skin of a head among the items that could not be downloaded is asked for again some time,
+/// not in every tick.
+#[test]
+fn an_items_skin_is_tried_again() {
+    let mut w = Watcher::new();
+    let mut bot = Player::new(versions()[0]);
+    w.tick(&mut bot);
+    // (as if its download had just failed)
+    w.feed.item_waits.insert("http://t/1".into());
+    w.tick(&mut bot);
+    assert!(w.feed.item_waits.is_empty() && !w.feed.items_again);
+    assert_eq!(w.feed.item_fails.len(), 1);
+    while !w.feed.ticks.is_multiple_of(200) {
+        assert_eq!(w.feed.item_fails.len(), 1);
+        w.tick(&mut bot);
+    }
+    assert!(w.feed.item_fails.is_empty(), "read again");
 }
 
 /// A server that sends far more than anybody can see.

@@ -32,6 +32,13 @@ const APP: &[u8] = include_bytes!("../../web/dist/app.js");
 const WORKER: &[u8] = include_bytes!("../../web/dist/worker.js");
 const PAGE: &str = include_str!("../../web/dist/page.html");
 
+/// Says which script and worker a page runs: `HELLO` has it, and the page itself
+/// (`window.__VIEWER.build`). One that stayed open over an update of the bot sees that it is old.
+pub fn page_build() -> &'static str {
+    static BUILD: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    BUILD.get_or_init(|| hash10(&[hash10(APP), hash10(WORKER)].concat().into_bytes()))
+}
+
 /// One served file.
 #[derive(Debug, Clone)]
 pub struct Asset {
@@ -93,9 +100,11 @@ impl Assets {
             files.insert(name.clone(), asset);
             format!("v2/{name}")
         };
-        let page = PAGE
-            .replace("%APP%", &script("app", APP))
-            .replace("%WORKER%", &script("worker", WORKER));
+        let worker = script("worker", WORKER);
+        let page = PAGE.replace("%APP%", &script("app", APP)).replace(
+            "'%WORKER%'",
+            &format!("'{worker}', build: '{}'", page_build()),
+        );
         Assets { files, page }
     }
 
@@ -124,6 +133,11 @@ mod tests {
         for name in a.files.keys() {
             assert!(a.page().contains(&format!("v2/{name}")), "{name}");
         }
+        let viewer = a.page().split("window.__VIEWER = {").nth(1).unwrap();
+        let viewer = viewer.split('}').next().unwrap();
+        let build = format!("build: '{}'", page_build());
+        assert!(viewer.contains("worker: 'v2/worker.") && viewer.contains(&build));
+        assert_eq!(page_build().len(), 10);
     }
 
     /// The folders of earlier releases go, those of the versions' data sets stay.

@@ -9,11 +9,12 @@
 //! the bot paused) no segment runs.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use crate::Viewer;
-use crate::record::{FeedRecorder, prune_recordings};
+use crate::record::{FeedRecorder, lock, prune_recordings};
 
 /// Dash cam options.
 #[non_exhaustive]
@@ -96,6 +97,8 @@ struct Clip {
 struct State {
     segments: Vec<(FeedRecorder, Instant)>,
     clip: Option<Clip>,
+    /// The threads that finish clips.
+    ending: Vec<JoinHandle<()>>,
     stopped: bool,
 }
 
@@ -105,6 +108,8 @@ pub struct DashCam {
     dir: PathBuf,
     opts: DashCamOptions,
     state: Mutex<State>,
+    /// Held while a clip goes to disk; taken before `state`.
+    clipping: Mutex<()>,
 }
 
 impl DashCam {
@@ -117,8 +122,10 @@ impl DashCam {
             state: Mutex::new(State {
                 segments: Vec::new(),
                 clip: None,
+                ending: Vec::new(),
                 stopped: false,
             }),
+            clipping: Mutex::new(()),
         });
         let weak = Arc::downgrade(&cam);
         tokio::spawn(async move {
@@ -134,10 +141,8 @@ impl DashCam {
         cam
     }
 
-    fn lock(&self) -> std::sync::MutexGuard<'_, State> {
-        self.state
-            .lock()
-            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    fn lock(&self) -> MutexGuard<'_, State> {
+        lock(&self.state)
     }
 
     /// Segments buffering now.
@@ -148,61 +153,66 @@ impl DashCam {
 
     /// One check (the task calls it every second); false once stopped.
     pub fn check(&self, now: Instant) -> bool {
-        let mut ended = None;
-        {
-            let mut g = self.lock();
-            if g.stopped {
-                return false;
-            }
-            if g.clip
-                .as_ref()
-                .is_some_and(|c| now >= c.until || !c.rec.running())
-            {
-                ended = g.clip.take();
-            }
-            if !(self.opts.active)() {
-                g.segments.clear();
-            } else {
-                // (one that got too big ended by itself)
-                g.segments
-                    .retain(|(r, at)| now.duration_since(*at) < self.opts.life && r.running());
-                let need = g
-                    .segments
-                    .last()
-                    .is_none_or(|(_, at)| now.duration_since(*at) >= self.opts.every);
-                if need {
-                    let rec = FeedRecorder::in_memory(&self.viewer, &self.dir);
-                    g.segments.push((rec, now));
-                }
-            }
+        let mut g = self.lock();
+        if g.stopped {
+            return false;
         }
-        if let Some(c) = ended {
-            self.end_clip(c);
+        if g.clip
+            .as_ref()
+            .is_some_and(|c| now >= c.until || !c.rec.running())
+            && let Some(c) = g.clip.take()
+        {
+            self.end_clip(&mut g, c);
+        }
+        if !(self.opts.active)() {
+            g.segments.clear();
+        } else {
+            // (one that got too big ended by itself)
+            g.segments
+                .retain(|(r, at)| now.duration_since(*at) < self.opts.life && r.running());
+            let need = g
+                .segments
+                .last()
+                .is_none_or(|(_, at)| now.duration_since(*at) >= self.opts.every);
+            if need {
+                let rec = FeedRecorder::in_memory(&self.viewer, &self.dir);
+                g.segments.push((rec, now));
+            }
         }
         true
     }
 
     /// Keeps what the buffer holds (from its oldest segment on) plus `after`. Returns the
-    /// recording's name, `None` when nothing was buffering or it could not be written.
+    /// recording's name once the buffer is on disk, `None` when nothing was buffering or it could
+    /// not be written (the disk is full).
     pub fn clip(&self, note: &str) -> Option<String> {
         let now = Instant::now();
-        let mut g = self.lock();
-        if let Some(c) = g.clip.as_mut()
-            && c.rec.running()
-        {
-            c.until = c.until.max(now + self.opts.after);
-            return Some(c.rec.meta().name);
-        }
-        g.segments.retain(|(r, _)| r.running());
-        if g.segments.is_empty() {
-            // nothing buffered yet (buffering just began): record from now on
-            if g.stopped || !(self.opts.active)() {
+        // (another trigger meanwhile waits here, then extends the clip)
+        let _one = lock(&self.clipping);
+        let (rec, at) = {
+            let mut g = self.lock();
+            if g.stopped {
                 return None;
             }
-            g.segments
-                .push((FeedRecorder::in_memory(&self.viewer, &self.dir), now));
-        }
-        let (rec, at) = g.segments.remove(0);
+            if let Some(c) = g.clip.as_mut()
+                && c.rec.running()
+            {
+                c.until = c.until.max(now + self.opts.after);
+                return Some(c.rec.meta().name);
+            }
+            g.segments.retain(|(r, _)| r.running());
+            if g.segments.is_empty() {
+                // nothing buffered yet (buffering just began): record from now on
+                if !(self.opts.active)() {
+                    return None;
+                }
+                (FeedRecorder::in_memory(&self.viewer, &self.dir), now)
+            } else {
+                g.segments.remove(0)
+            }
+        };
+        // (without the lock from here on: the task needs it every second)
+        self.folder().prune(None);
         let name = rec.spill(Some(note));
         if name.is_empty() {
             return None;
@@ -212,26 +222,62 @@ impl DashCam {
             now.duration_since(at).as_secs(),
             self.opts.after.as_secs()
         );
-        g.clip = Some(Clip {
-            rec,
-            until: now + self.opts.after,
-        });
+        let until = now + self.opts.after;
+        // (one that ended by itself and that no check has seen)
+        let mut g = self.lock();
+        if let Some(c) = g.clip.replace(Clip { rec, until }) {
+            self.end_clip(&mut g, c);
+        }
         Some(name)
     }
 
-    /// Stops buffering and finishes a running clip.
+    /// Stops buffering and finishes a running clip: its file is complete when this returns.
     pub fn stop(&self) {
-        let clip = {
+        {
             let mut g = self.lock();
             g.stopped = true;
             g.segments.clear();
-            g.clip.take()
-        };
+        }
+        // (a clip being written is there after this)
+        let _one = lock(&self.clipping);
+        let clip = self.lock().clip.take();
         if let Some(c) = clip {
-            self.end_clip(c);
+            self.folder().end_clip(c);
+        }
+        let ending = std::mem::take(&mut self.lock().ending);
+        for t in ending {
+            let _ = t.join();
         }
     }
 
+    fn folder(&self) -> Folder {
+        Folder {
+            dir: self.dir.clone(),
+            max_bytes: self.opts.max_bytes,
+            max_age: self.opts.max_age,
+        }
+    }
+
+    /// Ends a clip on a thread of its own: that waits for the disk.
+    fn end_clip(&self, g: &mut State, c: Clip) {
+        let folder = self.folder();
+        let run = std::thread::Builder::new()
+            .name("viewer-clip".into())
+            .spawn(move || folder.end_clip(c));
+        g.ending.retain(|t| !t.is_finished());
+        // (no thread: dropping the clip ended it here)
+        g.ending.extend(run.ok());
+    }
+}
+
+/// Where the clips go, and how much of them stays.
+struct Folder {
+    dir: PathBuf,
+    max_bytes: u64,
+    max_age: Duration,
+}
+
+impl Folder {
     fn end_clip(&self, mut c: Clip) {
         let m = c.rec.stop();
         log::info!(
@@ -240,12 +286,11 @@ impl DashCam {
             (m.end.unwrap_or(m.start) - m.start) / 1000.0,
             m.bytes as f64 / 1_048_576.0
         );
-        let gone = prune_recordings(
-            &self.dir,
-            self.opts.max_bytes,
-            self.opts.max_age,
-            Some(&m.name),
-        );
+        self.prune(Some(&m.name));
+    }
+
+    fn prune(&self, keep: Option<&str>) {
+        let gone = prune_recordings(&self.dir, self.max_bytes, self.max_age, keep);
         if !gone.is_empty() {
             log::info!("[dashcam] removed old recordings: {}", gone.join(", "));
         }
@@ -261,6 +306,65 @@ impl Drop for DashCam {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::record::list_recordings;
+    use crate::record::tests::{Faults, frame, numbers, returns};
+
+    /// Nothing the dash cam's task does waits for the disk: not the end of a clip, and not a
+    /// clip that is being written by another thread. `stop` does.
+    #[tokio::test]
+    async fn a_stuck_disk_does_not_hold_the_task() {
+        let dir = std::env::temp_dir().join(format!("ghast-dashcam-stuck-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let viewer = Viewer::new_inline(crate::ViewerConfig::new("Bot"));
+        let cam = DashCam::start(&viewer, &dir, DashCamOptions::default());
+        let t = Instant::now();
+        cam.check(t);
+        (0..50).for_each(|i| frame(&viewer, i));
+        let faults = Faults::of(&dir);
+        std::thread::scope(|s| {
+            let stuck = faults.stick();
+            let clip = s.spawn(|| cam.clip("one"));
+            std::thread::sleep(Duration::from_millis(200));
+            let during = returns(s, || cam.check(t + Duration::from_secs(1)));
+            drop(stuck);
+            let name = clip.join().unwrap().unwrap();
+            assert_eq!(cam.clip("again"), Some(name.clone()));
+
+            let stuck = faults.stick();
+            let end = returns(s, || cam.check(t + Duration::from_secs(300)));
+            assert!(cam.lock().clip.is_none());
+            let stopping = s.spawn(|| cam.stop());
+            std::thread::sleep(Duration::from_millis(200));
+            let waits = !stopping.is_finished();
+            drop(stuck);
+            stopping.join().unwrap();
+            assert!(during && end && waits, "{during} {end} {waits}");
+            let list = list_recordings(&dir);
+            assert_eq!(list.len(), 1);
+            assert_eq!(
+                (&list[0].name, list[0].note.as_deref()),
+                (&name, Some("one"))
+            );
+            assert!(list[0].end.is_some());
+            assert_eq!(numbers(&dir, &name), (0..50).collect::<Vec<_>>());
+        });
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[tokio::test]
+    async fn a_clip_that_does_not_fit_on_the_disk_is_none() {
+        let dir = std::env::temp_dir().join(format!("ghast-dashcam-full-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        let viewer = Viewer::new_inline(crate::ViewerConfig::new("Bot"));
+        let cam = DashCam::start(&viewer, &dir, DashCamOptions::default());
+        cam.check(Instant::now());
+        (0..50).for_each(|i| frame(&viewer, i));
+        Faults::of(&dir).fill(true);
+        assert_eq!(cam.clip("one"), None);
+        assert!(list_recordings(&dir).is_empty());
+        cam.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 
     /// A segment that ended by itself (too big) is no use for a clip, the next one is.
     #[tokio::test]

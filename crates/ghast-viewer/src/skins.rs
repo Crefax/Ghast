@@ -173,6 +173,19 @@ impl SkinStore {
         }
     }
 
+    /// How often a picture was asked for.
+    #[cfg(test)]
+    pub(crate) fn uses(&self) -> u64 {
+        self.lock().uses
+    }
+
+    /// Tries a failed download again after this long.
+    #[cfg(all(test, feature = "download"))]
+    pub(crate) fn retry_after(mut self, d: Duration) -> Self {
+        self.retry = d;
+        self
+    }
+
     /// The process-wide store.
     pub fn global() -> &'static Arc<SkinStore> {
         static STORE: std::sync::OnceLock<Arc<SkinStore>> = std::sync::OnceLock::new();
@@ -211,6 +224,17 @@ impl SkinStore {
     #[must_use]
     pub fn loading(&self, url: &str) -> bool {
         self.lock().pending.contains(url)
+    }
+
+    /// [`SkinStore::load_via`]; also `true` when the download failed a short while ago: whoever
+    /// shows it waits until it [may be tried again](Self::may_retry).
+    pub(crate) fn wait_for(self: &Arc<Self>, url: &str, proxy: Option<&Socks5Proxy>) -> bool {
+        self.load_via(url, false, proxy) || self.lock().failed.contains_key(url)
+    }
+
+    /// Whether [`SkinStore::load`] would try a download that failed again.
+    pub(crate) fn may_retry(&self, url: &str) -> bool {
+        (self.lock().failed.get(url)).is_none_or(|t| t.elapsed() >= self.retry)
     }
 
     /// The PNG behind a served path (`skins/<32 hex>.png`).
@@ -427,6 +451,29 @@ mod tests {
         );
         assert_eq!(s.file(&p).as_deref(), Some(&[1u8, 2, 3][..]));
         assert!(s.file("skins/../x.png").is_none());
+    }
+
+    /// Whoever shows a picture that did not come waits for it, and asks again after a while.
+    #[cfg(feature = "download")]
+    #[test]
+    fn a_failed_download_is_waited_for() {
+        let (host, url) = ("127.0.0.1:1", "http://127.0.0.1:1/texture/a");
+        let asked = |retry: u64| {
+            let s = SkinStore::new(vec![host.into()]).retry_after(Duration::from_secs(retry));
+            let s = Arc::new(s);
+            assert!(s.wait_for(url, None));
+            let end = Instant::now() + Duration::from_secs(20);
+            while s.loading(url) {
+                assert!(Instant::now() < end, "still loading");
+                std::thread::sleep(Duration::from_millis(10));
+            }
+            s
+        };
+        let s = asked(3600);
+        assert!(!s.may_retry(url) && !s.load(url, false));
+        assert!(s.wait_for(url, None));
+        assert!(!s.wait_for("http://elsewhere/texture/a", None));
+        assert!(asked(0).may_retry(url));
     }
 
     /// What is shown at once on a full server stays, and what was not used for the longest time

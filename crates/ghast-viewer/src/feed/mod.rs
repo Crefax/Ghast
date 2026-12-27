@@ -40,13 +40,14 @@ use ghast_protocol::BlockPos;
 use ghast_protocol::v1_8::play::clientbound as cb;
 
 use self::columns::Cached;
-use self::entities::{Known, write_move, write_move_zero};
+use self::entities::{Known, People, write_move, write_move_zero};
 use self::fx::Crack;
 use crate::assets::versions::AssetVersion;
+use crate::draw::{Board, Layer, Layers};
 use crate::entities::{pitch_rad, yaw_rad};
 use crate::protocol::{PROTOCOL, Particle, Writer, pose, s, write_particles};
 use crate::protocol2::{self as p2, Pos};
-use crate::skins::{SkinStore, Textures};
+use crate::skins::SkinStore;
 use crate::tiles::draws_block_entity;
 use crate::version::Version;
 use crate::window::Window;
@@ -221,6 +222,13 @@ fn drawn(v: GameVersion) -> bool {
 /// weather and experience).
 pub const RAW_ALWAYS_1_8: &[i32] = &[cb::id::GAME_STATE_CHANGE, cb::id::EXPERIENCE];
 
+/// Every so many ticks nobody watches the feed notes who the players around are: a server takes the
+/// tab entry of an NPC away again, and a page that comes later wants its skin and name.
+const LOOK_TICKS: u64 = 5;
+
+/// A large layer is told once in so many ticks at most: it goes out as a whole.
+const LAYER_TICKS: u64 = 10;
+
 /// What a page stream must do besides sending the tick frame.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 #[non_exhaustive]
@@ -304,7 +312,9 @@ pub struct Feed {
     cache: HashMap<(i32, i32), Cached>,
     requests: VecDeque<(i32, i32)>,
     /// By skin URL being downloaded: the heads that show it.
-    head_waits: HashMap<String, Vec<Pos>>,
+    head_waits: HashMap<String, HashSet<Pos>>,
+    /// The same for those that could not be downloaded, until it is time to try again.
+    head_fails: HashMap<String, HashSet<Pos>>,
     /// Columns whose content changed since the last tick (pages are told then).
     changed_cols: HashSet<(i32, i32)>,
     /// Look which columns are loaded at the next tick.
@@ -351,6 +361,8 @@ pub struct Feed {
     /// Skins of heads among the items that are on their way, and that one of them came.
     item_waits: HashSet<String>,
     items_again: bool,
+    /// Those of them that could not be downloaded, until it is time to try again.
+    item_fails: HashSet<String>,
     /// The same for the faces in the tab list, which are told with its next turn. (Apart from the
     /// items: on a full server faces come all the time, and items are read again all at once.)
     tab_waits: HashSet<String>,
@@ -376,10 +388,23 @@ pub struct Feed {
     rain_level: f32,
     thunder_level: f32,
     xp: (i32, f32),
-    /// Profile textures by UUID: the raw property (to see changes) and its parse.
-    profiles: HashMap<u128, (Box<str>, Textures)>,
+    /// By UUID: the profiles of the players around, and the bot's own (`me`).
+    people: People,
+    me: Option<u128>,
+    /// Counts the looks at who is around.
+    looks: u64,
+    /// The state of the tab list the players were last compared with.
+    tab_seen: Option<u64>,
     skin_sent: HashMap<u32, String>,
     skin_waits: HashSet<String>,
+    /// Revision 2: what the bot's program draws, the layers the pages were told, and the board's
+    /// counter then (`None`: nothing told in this world).
+    pub(crate) board: Arc<Board>,
+    drawn: Layers,
+    drawn_at: Option<u64>,
+    /// The tick a layer was last told in, for [`LAYER_TICKS`], and whether a large one waits.
+    layers_told: HashMap<String, u64>,
+    layers_wait: bool,
     /// Bytes produced (tick frames once, columns once).
     pub encoded_bytes: u64,
 }
@@ -416,6 +441,7 @@ impl Feed {
             cache: HashMap::new(),
             requests: VecDeque::new(),
             head_waits: HashMap::new(),
+            head_fails: HashMap::new(),
             changed_cols: HashSet::new(),
             scan: false,
             scanned: None,
@@ -449,6 +475,7 @@ impl Feed {
             own: beings::Own::default(),
             item_waits: HashSet::new(),
             items_again: false,
+            item_fails: HashSet::new(),
             tab_waits: HashSet::new(),
             tab_again: false,
             panels: panels2::Panels::new(),
@@ -467,11 +494,32 @@ impl Feed {
             rain_level: 0.0,
             thunder_level: 0.0,
             xp: (0, 0.0),
-            profiles: HashMap::new(),
+            people: People::new(),
+            me: None,
+            looks: 0,
+            tab_seen: None,
             skin_sent: HashMap::new(),
             skin_waits: HashSet::new(),
+            board: Arc::default(),
+            drawn: Layers::new(),
+            drawn_at: None,
+            layers_told: HashMap::new(),
+            layers_wait: false,
             encoded_bytes: 0,
         }
+    }
+
+    /// Starts anew: a panic may have left anything half done.
+    pub(crate) fn renew(&mut self) {
+        let mut new = Feed::new(self.cfg.clone(), Arc::clone(&self.skins), self.revision());
+        new.skin_proxy = self.skin_proxy.take();
+        new.board = Arc::clone(&self.board);
+        new.status = std::mem::take(&mut self.status);
+        new.message = std::mem::take(&mut self.message);
+        // (an encoding still under way is of no use to it)
+        new.version_count = self.version_count.wrapping_add(1);
+        new.first_version = new.version_count;
+        *self = new;
     }
 
     /// The configuration.
@@ -574,6 +622,8 @@ impl Feed {
         });
         if !self.rev2 {
             hello["version"] = "1.8.8".into();
+        } else {
+            hello["build"] = crate::assets::page_build().into();
         }
         self.name_game(&mut hello);
         w.json(s::HELLO, &hello);
@@ -593,6 +643,8 @@ impl Feed {
             f.notices.push(Notice::Reset);
         }
         self.live = false;
+        self.people.clear();
+        self.me = None;
         // (its ticks mean nothing in the next session)
         self.panels.chat.clear();
         self.message = message.to_string();
@@ -613,7 +665,12 @@ impl Feed {
         self.cache.clear();
         self.requests.clear();
         self.head_waits.clear();
-        self.profiles.clear();
+        self.head_fails.clear();
+        self.tab_seen = None;
+        self.drawn.clear();
+        self.drawn_at = None;
+        self.layers_told.clear();
+        self.layers_wait = false;
         self.changed_cols.clear();
         self.blocks.clear();
         self.changes.clear();
@@ -643,6 +700,7 @@ impl Feed {
         self.own = beings::Own::default();
         self.item_waits.clear();
         self.items_again = false;
+        self.item_fails.clear();
         self.tab_waits.clear();
         self.tab_again = false;
     }
@@ -671,6 +729,11 @@ impl Feed {
 
     // ---- raw packets that hold lasting state, read even while nobody watches -----------------
 
+    /// A tick in which the viewer rests after a panic: the bot plays on all the same.
+    pub(crate) fn rest(&mut self, v: &dyn BotView) {
+        self.live = drawn(v.version());
+    }
+
     /// Applies the raw packets of a tick while nobody watches (state only, no frames).
     pub fn observe(&mut self, v: &dyn BotView) {
         self.live = drawn(v.version());
@@ -680,6 +743,9 @@ impl Feed {
         }
         if self.rev2 && self.cfg.chat == crate::ChatLog::Always {
             self.panels.hear(v);
+        }
+        if self.rev2 && self.live && v.tick().is_multiple_of(LOOK_TICKS) {
+            self.look_around(v);
         }
         if v.version() != GameVersion::V1_8_9 {
             return;
@@ -811,10 +877,9 @@ impl Feed {
         self.ticks += 1;
         let p = v.pose();
         self.pose = Some(p);
-        let c = (
-            (p.pos.x.floor() as i64 >> 4) as i32,
-            (p.pos.z.floor() as i64 >> 4) as i32,
-        );
+        // (a server can put the bot anywhere: no sum below may leave the numbers)
+        let chunk = |v: f64| ((v.floor() as i64) >> 4).clamp(-1 << 27, 1 << 27) as i32;
+        let c = (chunk(p.pos.x), chunk(p.pos.z));
         self.center = Some(c);
 
         for raw in v.raw() {
@@ -859,6 +924,7 @@ impl Feed {
             self.breaking.retain(|_, (_, at)| now - *at <= 400);
         }
         self.cracks(v);
+        self.layers();
         if self.ticks.is_multiple_of(10) {
             self.skin_self(v.entities());
             if !self.rev2 {
@@ -999,7 +1065,46 @@ impl Feed {
             self.self_looks(v, true);
             self.vitals(v, true);
         }
+        self.look_around(v);
         self.skin_self(v.entities());
+    }
+
+    /// Tells the layers the bot's program changed.
+    fn layers(&mut self) {
+        let changes = self.board.changes();
+        if !self.rev2 || changes == 0 || self.drawn_at == Some(changes) && !self.layers_wait {
+            return;
+        }
+        let first = self.drawn_at.replace(changes).is_none();
+        let ticks = self.ticks;
+        self.layers_told.retain(|_, at| *at + LAYER_TICKS > ticks);
+        self.layers_wait = false;
+        let now = self.board.layers();
+        let mut rows = Vec::new();
+        for (name, l) in &now {
+            if self.drawn.get(name) == Some(l) {
+                continue;
+            }
+            if l.large() && self.layers_told.contains_key(name) {
+                self.layers_wait = true;
+                continue;
+            }
+            self.layers_told.insert(name.clone(), ticks);
+            rows.push((name.clone(), Some(Arc::clone(l))));
+        }
+        let gone = self.drawn.keys().filter(|name| !now.contains_key(*name));
+        rows.extend(gone.map(|name| (name.clone(), None)));
+        if rows.is_empty() {
+            return;
+        }
+        let told = rows.iter().map(|(name, l)| (name, l.as_ref()));
+        write_layers(&mut self.reliable, first, told);
+        for (name, l) in rows {
+            match l {
+                Some(l) => self.drawn.insert(name, l),
+                None => self.drawn.remove(&name),
+            };
+        }
     }
 
     fn volatile_frame(&mut self, v: &dyn BotView) -> Option<Bytes> {
@@ -1093,6 +1198,12 @@ impl Feed {
     /// time, weather, cracks, the pose.
     #[must_use]
     pub fn snapshot(&mut self) -> Bytes {
+        self.snapshot_of(p2::channel::ALL)
+    }
+
+    /// The snapshot for a page that wants these channels ([`p2::channel`]).
+    #[must_use]
+    pub fn snapshot_of(&mut self, channels: u32) -> Bytes {
         // the next tick sends a fresh pose
         self.last_pose = None;
         let mut w = Writer::with_capacity(4096);
@@ -1102,8 +1213,12 @@ impl Feed {
                 w.bytes(m);
             }
             self.snapshot_entities(&mut w);
-            self.panels.snapshot(self.wanted, &mut w);
+            self.panels.snapshot(self.wanted & channels, &mut w);
             self.snapshot_lids(&mut w);
+            if !self.drawn.is_empty() {
+                let all = self.drawn.iter().map(|(name, l)| (name, Some(l)));
+                write_layers(&mut w, true, all);
+            }
             for m in [
                 &self.last_inv,
                 &self.last_items,
@@ -1130,6 +1245,16 @@ impl Feed {
         }
         Bytes::from(w.into_vec())
     }
+}
+
+fn write_layers<'a>(
+    w: &mut Writer,
+    clear: bool,
+    layers: impl Iterator<Item = (&'a String, Option<&'a Arc<Layer>>)>,
+) {
+    let at = w.begin(p2::s::DRAW);
+    w.bytes(&crate::draw::patch(clear, layers));
+    w.end(at);
 }
 
 #[cfg(test)]
@@ -1472,10 +1597,10 @@ mod tests {
             .unwrap();
         bot.entities = Some((*t).clone());
         feed.tick(&bot);
-        assert_eq!(feed.profiles.len(), 1);
+        assert_eq!(feed.people.len(), 1);
         bot.entities = Some(Entities::default());
         feed.tick(&bot);
-        assert!(feed.profiles.is_empty());
+        assert!(feed.people.is_empty());
     }
 
     /// A miner that left sends no end: its cracks go after the client's 400 ticks.

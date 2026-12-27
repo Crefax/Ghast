@@ -154,6 +154,8 @@ pub fn tables(ty: u8) -> Option<&'static [&'static str]> {
         s::SCORES => &["list", "below"],
         s::BOSSBARS => &["bars"],
         s::COOLDOWNS => &["items"],
+        // (not one of [`PATCHES`]: a `RESET` empties it)
+        s::DRAW => &["layers"],
         // (an entity's fields; the id goes before it)
         s::META => &[],
         _ => return None,

@@ -476,6 +476,7 @@ impl SeekCompactor {
         self.equipment.clear();
         self.last.remove(&s2::CRACKS2);
         self.last.remove(&s2::COLUMNS_DONE);
+        self.patches.remove(&s2::DRAW);
     }
 
     fn flush(&mut self) {
@@ -610,6 +611,50 @@ mod tests {
         };
         assert_eq!(of(s::ESTATE), [estate(8)]);
         assert_eq!(of(s2::STATUS), [status(5.0)]);
+    }
+
+    /// What the bot's program drew is state, but of the world: a RESET takes it away.
+    #[test]
+    fn layers_are_state_of_the_world() {
+        use serde_json::json;
+        let draw = |j: Value| {
+            Bytes::from(msg(s2::DRAW, |w| {
+                w.bytes(j.to_string().as_bytes());
+            }))
+        };
+        let reset = || Bytes::from(msg(s::RESET, |_| {}));
+        let sent = |from_start: bool, frames: &[Bytes]| -> Vec<Value> {
+            let mut c = SeekCompactor::new(from_start);
+            frames.iter().for_each(|f| c.add(f));
+            let sent = c.take().concat();
+            let all = messages(&sent).map(Result::unwrap);
+            let resets = |m: &crate::protocol::Message<'_>| m.ty == s::RESET;
+            // (nothing drawn before the last RESET, and it is not before one)
+            let mut out = Vec::new();
+            for m in all {
+                if resets(&m) {
+                    assert_eq!(out, [json!(null); 0]);
+                } else if m.ty == s2::DRAW {
+                    out.push(serde_json::from_slice(m.body).unwrap());
+                }
+            }
+            out
+        };
+        let first = draw(json!({"clear": true, "layers": {"a": {"done": 1}, "b": {}}}));
+        let then = draw(json!({"layers": {"a": {"done": 2}, "b": null}}));
+        let all = json!({"clear": true, "layers": {"a": {"done": 2}, "b": null}});
+        let frames = [reset(), first.clone(), then.clone()];
+        assert_eq!(sent(true, &frames), [all]);
+        // on from where the page is: `b` goes there, too
+        let gone = json!({"layers": {"a": {"done": 2}, "b": null}});
+        assert_eq!(sent(false, &frames[2..]), [gone]);
+        // into the next world
+        let next = [first.clone(), then.clone(), reset()];
+        assert_eq!(sent(false, &next), [json!(null); 0]);
+        let next = [then, reset(), first.clone()];
+        let told: Value = serde_json::from_slice(&first[5..]).unwrap();
+        assert_eq!(sent(false, &next), [told]);
+        assert_eq!(sent(true, &[reset()]), [json!(null); 0]);
     }
 
     /// What the page holds of an entity: its SPAWN, then what came since (a new SPAWN keeps

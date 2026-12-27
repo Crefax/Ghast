@@ -34,6 +34,7 @@ use axum::routing::get;
 use bytes::Bytes;
 use futures_util::{SinkExt as _, StreamExt as _};
 use tokio::sync::{mpsc, watch};
+use tokio::time::Instant;
 
 use crate::Viewer;
 use crate::assets::Assets;
@@ -49,7 +50,65 @@ use crate::stream::{DEFAULT_WINDOW, Out, SOFT_BUFFER};
 pub(crate) struct Control {
     state: Mutex<ControlState>,
     replays: AtomicUsize,
+    browsers: Mutex<Browsers>,
     start_lock: tokio::sync::Mutex<()>,
+}
+
+/// How long the server waits for a page that vanished: a phone that was locked, a laptop that
+/// sleeps. (One that is closed says so.)
+const BACK_WITHIN: Duration = Duration::from_secs(30 * 60);
+/// Browsers remembered at most.
+const BROWSERS: usize = 64;
+
+/// The browsers that had a page, by what they call themselves (`User-Agent`).
+#[derive(Default)]
+struct Browsers {
+    pages: u64,
+    list: Vec<Browser>,
+}
+
+struct Browser {
+    agent: String,
+    /// Its newest page: the number, and when it came.
+    page: u64,
+    came: Instant,
+    /// When a page of it vanished that nobody replaced yet.
+    lost: Option<Instant>,
+}
+
+impl Browsers {
+    /// A page comes; returns its number.
+    fn came(&mut self, agent: &str) -> u64 {
+        self.pages += 1;
+        self.list.retain(|b| b.agent != agent);
+        if self.list.len() >= BROWSERS {
+            self.list.remove(0);
+        }
+        self.list.push(Browser {
+            agent: agent.to_string(),
+            page: self.pages,
+            came: Instant::now(),
+            lost: None,
+        });
+        self.pages
+    }
+
+    /// A page is gone without a word; it was last heard of at `heard`. When its browser opened a newer
+    /// one after that, it came back already: a broken connection is often noticed last. (One opened
+    /// while this one was still there is just another tab, or another person's.)
+    fn vanished(&mut self, agent: &str, page: u64, heard: Instant) {
+        if let Some(b) = self.list.iter_mut().find(|b| b.agent == agent)
+            && (b.page == page || b.came < heard)
+        {
+            b.lost = Some(Instant::now());
+        }
+    }
+
+    /// Whether one that vanished may still come back.
+    fn awaited(&self) -> bool {
+        let mut lost = self.list.iter().filter_map(|b| b.lost);
+        lost.any(|t| t.elapsed() < BACK_WITHIN)
+    }
 }
 
 #[derive(Default)]
@@ -62,6 +121,12 @@ struct ControlState {
 impl Control {
     fn lock(&self) -> std::sync::MutexGuard<'_, ControlState> {
         self.state
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    fn browsers(&self) -> std::sync::MutexGuard<'_, Browsers> {
+        self.browsers
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
     }
@@ -117,6 +182,14 @@ struct App {
     quit: Quit,
 }
 
+impl App {
+    /// The socket of a page that comes, in a browser that calls itself `agent`.
+    fn page(&self, agent: &str, sock: WebSocket) -> (PageSocket, WsOut) {
+        let number = self.viewer.control().browsers().came(agent);
+        PageSocket::new(sock, agent.to_string(), number)
+    }
+}
+
 /// The shutdown signal of the server's tasks. It stays raised (unlike a `Notify`, which only
 /// wakes the tasks waiting at that moment), so a task that is busy or just starting sees it too.
 #[derive(Clone)]
@@ -160,7 +233,8 @@ pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
             log::warn!("[viewer] server: {e}");
         }
     });
-    // the idle stop: no page for `idle`
+    // the idle stop: no page for `idle`, and none that will want to go on
+    *ctl.browsers() = Browsers::default();
     let weak = Arc::downgrade(&v.inner);
     let idle = cfg.idle;
     let mut quit = quit;
@@ -180,7 +254,7 @@ pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
                 continue;
             }
             quiet += step;
-            if quiet >= idle {
+            if quiet >= idle && !v.control().browsers().awaited() {
                 log::info!("[viewer] stopped (nobody watching)");
                 let mut g = v.control().lock();
                 g.addr = None;
@@ -559,6 +633,11 @@ async fn ws(
         return r;
     }
     let mode = q.get("mode").cloned().unwrap_or_else(|| "fp".into());
+    let agent = headers
+        .get(header::USER_AGENT)
+        .and_then(|h| h.to_str().ok())
+        .map(|h| h.chars().take(256).collect::<String>())
+        .unwrap_or_default();
     let upgrade = upgrade.max_message_size(1024).max_frame_size(1024);
     if let Some(name) = q.get("replay").cloned() {
         let from = q
@@ -569,11 +648,17 @@ async fn ws(
             .get("speed")
             .and_then(|t| t.parse::<f64>().ok())
             .unwrap_or(1.0);
-        return upgrade.on_upgrade(move |sock| replay_socket(app, sock, name, mode, from, speed));
+        return upgrade.on_upgrade(move |sock| async move {
+            let page = app.page(&agent, sock);
+            replay_socket(app, page, name, mode, from, speed).await;
+        });
     }
     // the wire revision the page reads (one that does not say: 1)
     let revision = q.get("proto").and_then(|p| p.parse().ok()).unwrap_or(1);
-    upgrade.on_upgrade(move |sock| live_socket(app, sock, mode, revision))
+    upgrade.on_upgrade(move |sock| async move {
+        let page = app.page(&agent, sock);
+        live_socket(app, page, mode, revision).await;
+    })
 }
 
 // ---- sockets -----------------------------------------------------------------------------------
@@ -585,6 +670,27 @@ const GONE_AFTER: Duration = Duration::from_secs(150);
 const ASK_AFTER: Duration = Duration::from_secs(50);
 /// How long a page that is left may take for what is queued (the close message at its end).
 const LAST_WORDS: Duration = Duration::from_secs(5);
+
+/// How a page went.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum Left {
+    /// It was closed, or sent away for what it said.
+    Closed,
+    /// Its connection broke or fell silent, it was too slow, or it closed with a code of its own: it
+    /// will want to connect again. A phone's browser does the first two when it is locked.
+    Vanished,
+}
+
+impl Left {
+    /// By the page's `Close`. A tab that is closed or goes elsewhere says 1001, a script that is
+    /// done 1000 or nothing.
+    fn by(frame: Option<&CloseFrame>) -> Left {
+        match frame.map_or(1005, |f| f.code) {
+            1000 | 1001 | 1005 => Left::Closed,
+            _ => Left::Vanished,
+        }
+    }
+}
 
 enum WsCmd {
     Frame(Bytes),
@@ -645,10 +751,16 @@ struct PageSocket {
     link: Arc<Link>,
     closed: watch::Receiver<bool>,
     write: tokio::task::JoinHandle<()>,
+    /// Its browser and its number ([`Browsers`]).
+    agent: String,
+    number: u64,
+    /// When it last sent anything.
+    heard: Instant,
+    left: Left,
 }
 
 impl PageSocket {
-    fn new(sock: WebSocket) -> (Self, WsOut) {
+    fn new(sock: WebSocket, agent: String, number: u64) -> (Self, WsOut) {
         let (sink, stream) = sock.split();
         let (tx, rx) = mpsc::unbounded_channel();
         let (open, closed) = watch::channel(true);
@@ -666,6 +778,10 @@ impl PageSocket {
             write: tokio::spawn(writer(sink, rx, Arc::clone(&link))),
             link,
             closed,
+            agent,
+            number,
+            heard: Instant::now(),
+            left: Left::Vanished,
         };
         (page, out)
     }
@@ -675,7 +791,14 @@ impl PageSocket {
         let mut silent = Duration::ZERO;
         loop {
             tokio::select! {
-                m = self.stream.next() => return m?.ok(),
+                m = self.stream.next() => {
+                    let m = m?.ok()?;
+                    self.heard = Instant::now();
+                    if let Message::Close(frame) = &m {
+                        self.left = Left::by(frame.as_ref());
+                    }
+                    return Some(m);
+                }
                 _ = self.closed.wait_for(|open| !*open) => return None,
                 () = tokio::time::sleep(ASK_AFTER) => {
                     silent += ASK_AFTER;
@@ -689,7 +812,8 @@ impl PageSocket {
         }
     }
 
-    fn close(&self, code: u16, reason: &'static str) {
+    fn close(&mut self, code: u16, reason: &'static str) {
+        self.left = Left::Closed;
         let _ = self.tx.send(WsCmd::Close(code, reason));
     }
 
@@ -703,6 +827,13 @@ impl PageSocket {
             .is_err()
         {
             self.write.abort();
+        }
+    }
+
+    /// Notes how the page went, before it no longer counts as watching.
+    fn went(&self, ctl: &Control) {
+        if self.left == Left::Vanished {
+            (ctl.browsers()).vanished(&self.agent, self.number, self.heard);
         }
     }
 }
@@ -758,8 +889,8 @@ fn answer(page: &mut dyn Out, client: f64) {
     }
 }
 
-async fn live_socket(app: App, sock: WebSocket, mode: String, revision: u32) {
-    let (mut page, mut pongs) = PageSocket::new(sock);
+async fn live_socket(app: App, page: (PageSocket, WsOut), mode: String, revision: u32) {
+    let (mut page, mut pongs) = page;
     let out = pongs.clone();
     let hub = Arc::clone(app.viewer.hub());
     let id = hub.add_revision(revision, Box::new(out), &mode, DEFAULT_WINDOW, true);
@@ -787,7 +918,10 @@ async fn live_socket(app: App, sock: WebSocket, mode: String, revision: u32) {
                 let ty = r.u8().unwrap_or(0);
                 let (number, mask) = (r.f64(), Reader::new(&b[1..]).u32());
                 match (ty, number, mask) {
-                    (c::PING, Ok(t), _) => answer(&mut pongs, t),
+                    (c::PING, Ok(t), _) => {
+                        answer(&mut pongs, t);
+                        hub.alive(id);
+                    }
                     (c::ACK, Ok(n), _) => hub.ack(id, n),
                     (c::WANT, _, Ok(channels)) => hub.want(id, channels),
                     _ => {
@@ -804,6 +938,7 @@ async fn live_socket(app: App, sock: WebSocket, mode: String, revision: u32) {
             }
         }
     }
+    page.went(app.viewer.control());
     let bytes = hub.remove(id, true);
     page.leave().await;
     log::info!(
@@ -815,13 +950,13 @@ async fn live_socket(app: App, sock: WebSocket, mode: String, revision: u32) {
 
 async fn replay_socket(
     app: App,
-    sock: WebSocket,
+    page: (PageSocket, WsOut),
     name: String,
     mode: String,
     from: f64,
     speed: f64,
 ) {
-    let (mut page, out) = PageSocket::new(sock);
+    let (mut page, out) = page;
     let ctl = app.viewer.control();
     let meta = match &app.viewer.config().replay_dir {
         Some(dir) if crate::record::valid_recording_name(&name) => {
@@ -893,6 +1028,7 @@ async fn replay_socket(
     }
     let _ = cmd_tx.send(ReplayCmd::Close);
     let bytes = play.await.unwrap_or(0);
+    page.went(ctl);
     page.leave().await;
     ctl.replays.fetch_sub(1, Ordering::Relaxed);
     log::info!("[viewer] replay {name} closed ({} KB sent)", bytes / 1024);
@@ -1276,6 +1412,105 @@ mod tests {
         assert_eq!(viewer.hub().streams(), 0);
         assert_eq!(viewer.status().viewers, 0);
         drop(page);
+    }
+
+    /// A page of a browser that calls itself `agent`.
+    async fn page_in(viewer: &Viewer, addr: SocketAddr, agent: &str) -> PageSocket {
+        use tokio_tungstenite::tungstenite::client::IntoClientRequest as _;
+        let mut request = format!("ws://{addr}/ws").into_client_request().unwrap();
+        let name = agent.parse().unwrap();
+        request.headers_mut().insert("User-Agent", name);
+        let before = viewer.hub().streams();
+        let (page, _) = tokio_tungstenite::connect_async(request).await.unwrap();
+        while viewer.hub().streams() == before {
+            pass(1).await;
+        }
+        page
+    }
+
+    /// The server stops a minute after the last page was closed, but waits for one that vanished: a
+    /// phone that was locked wants to go on.
+    #[tokio::test(start_paused = true)]
+    async fn a_locked_phone_finds_its_server() {
+        let dir = crate::assets::jar::tests::scratch("server-idle");
+        let viewer = Viewer::new_inline(ViewerConfig::new("Bot").cache_dir(&dir));
+        let running = || viewer.status().running;
+        const MINUTE: u32 = 60;
+
+        // closed as a browser does it
+        let addr = viewer.start().await.unwrap();
+        let mut page = page_in(&viewer, addr, "phone").await;
+        let away = tokio_tungstenite::tungstenite::protocol::CloseFrame {
+            code: 1001.into(),
+            reason: "".into(),
+        };
+        page.close(Some(away)).await.unwrap();
+        pass(30).await;
+        assert!(running());
+        pass(MINUTE).await;
+        assert!(!running(), "closed");
+
+        // a connection that broke
+        let addr = viewer.start().await.unwrap();
+        drop(page_in(&viewer, addr, "phone").await);
+        pass(20 * MINUTE).await;
+        assert!(running() && viewer.status().viewers == 0);
+        // it comes back, falls silent, and comes back before the server notices
+        let silent = page_in(&viewer, addr, "phone").await;
+        let mut page = page_in(&viewer, addr, "phone").await;
+        page.close(None).await.unwrap();
+        pass(4 * MINUTE).await;
+        assert!(!running(), "the last one was closed");
+        drop(silent);
+
+        // nobody comes back
+        let addr = viewer.start().await.unwrap();
+        let silent = page_in(&viewer, addr, "phone").await;
+        // (another browser's page says nothing about the phone)
+        let mut other = page_in(&viewer, addr, "laptop").await;
+        other.close(None).await.unwrap();
+        pass(30 * MINUTE).await;
+        assert!(running());
+        pass(5 * MINUTE).await;
+        assert!(!running());
+        drop(silent);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A second tab that was opened and closed does not make the server forget the first one, which
+    /// was there all the time.
+    #[tokio::test(start_paused = true)]
+    async fn a_second_tab_is_not_the_first_one_come_back() {
+        use tokio_tungstenite::tungstenite::Message as Msg;
+        let dir = crate::assets::jar::tests::scratch("server-tabs");
+        let viewer = Viewer::new_inline(ViewerConfig::new("Bot").cache_dir(&dir));
+        let addr = viewer.start().await.unwrap();
+        let mut first = page_in(&viewer, addr, "phone").await;
+        let mut second = page_in(&viewer, addr, "phone").await;
+        second.close(None).await.unwrap();
+        pass(1).await;
+        let mut ping = vec![c::PING];
+        ping.extend([0; 8]);
+        first.send(Msg::Binary(ping.into())).await.unwrap();
+        pass(1).await;
+        // the phone is locked
+        drop(first);
+        pass(20 * 60).await;
+        assert!(viewer.status().running && viewer.status().viewers == 0);
+        pass(12 * 60).await;
+        assert!(!viewer.status().running);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn browsers_are_not_kept_for_ever() {
+        let mut b = Browsers::default();
+        for i in 0..1000 {
+            let page = b.came(&i.to_string());
+            b.vanished(&i.to_string(), page, Instant::now());
+        }
+        assert_eq!(b.list.len(), BROWSERS);
+        assert!(b.awaited());
     }
 
     /// A page that sends nothing of its own but is there (its browser answers) stays.

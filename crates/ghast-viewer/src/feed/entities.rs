@@ -1,7 +1,12 @@
 //! Entities: what the page was told about each of them, their spawns, moves, looks and skins.
 
+use std::collections::HashMap;
+
 use bytes::Bytes;
-use ghast_entity::{EQUIPMENT_SLOTS, Entities, Entity, EntityClass, EntityType, Item, Metadata};
+use ghast_client::teams::Teams;
+use ghast_entity::{
+    EQUIPMENT_SLOTS, Entities, Entity, EntityClass, EntityType, Item, Metadata, PlayerInfo,
+};
 
 use super::beings::{Being, Finery, Reader};
 use super::{BotView, Feed, Notice};
@@ -75,16 +80,40 @@ impl Known {
     }
 }
 
+/// What the tab list says of a player, or said last. Like the client the feed keeps it for as long
+/// as the player is there: servers take the entry of an NPC away again once it was spawned.
+#[derive(Debug, Clone)]
+pub(super) struct Person {
+    pub(super) name: Box<str>,
+    /// The `textures` property (to see changes) and its parse.
+    pub(super) raw: Option<Box<str>>,
+    pub(super) textures: Textures,
+    /// The last look ([`Feed::look_around`]) that saw the player.
+    seen: u64,
+}
+
+/// By UUID.
+pub(super) type People = HashMap<u128, Person>;
+
+/// Every so many ticks the skins of the players around are looked for again, without a reason: a
+/// download that failed may be tried again some time, and what is shown counts as used.
+const SKIN_TICKS: u64 = 20;
+/// The same for heads and items, when a download failed.
+const RETRY_TICKS: u64 = 200;
+
 impl Feed {
     pub(super) fn entities(&mut self, v: &dyn BotView) {
+        // a skin came that an item shows
+        let again = std::mem::take(&mut self.items_again);
         let Some(ents) = v.entities() else {
             return;
         };
         let stamp = self.ticks;
         let me = v.entity_id();
         let lo = f64::from(self.lo);
-        // a skin came that an item shows
-        let again = std::mem::take(&mut self.items_again);
+        let tab = Some(ents.players_revision());
+        let tab_changed = self.tab_seen != tab;
+        self.tab_seen = tab;
         for e in ents.iter() {
             if e.id() == me {
                 continue;
@@ -180,16 +209,13 @@ impl Feed {
                         k.vehicle = e.vehicle();
                         self.estate_dirty.insert(id);
                     }
-                    if k.player {
+                    // (not all of them in the same tick)
+                    let due = (stamp + u64::from(id as u32)).is_multiple_of(SKIN_TICKS);
+                    if k.player && (tab_changed || due) {
                         let uuid = k.uuid;
-                        self.refresh_profile(uuid, ents.player_info(&e.uuid()));
-                        let key = self.skin_key(uuid);
-                        let Some(k) = self.known.get_mut(&id) else {
-                            continue;
-                        };
-                        if Some(&key) != k.skin.as_ref() {
-                            k.skin = Some(key.clone());
-                            self.write_skin(id as u32, &key);
+                        let info = ents.player_info(&e.uuid());
+                        if info.is_some_and(|i| self.meet(uuid, i)) || due {
+                            self.skin_again(id, uuid);
                         }
                     }
                 }
@@ -226,8 +252,11 @@ impl Feed {
         }
         self.reliable.end(at);
         for id in gone {
-            if let Some(k) = self.known.remove(id).filter(|k| k.player) {
-                self.profiles.remove(&k.uuid);
+            if let Some(k) = self.known.remove(id).filter(|k| k.player)
+                // (it may be back already, as another entity)
+                && !self.known.values().any(|o| o.player && o.uuid == k.uuid)
+            {
+                self.people.remove(&k.uuid);
             }
             self.moved.retain(|m| m != id);
             self.estate_dirty.remove(id);
@@ -251,18 +280,29 @@ impl Feed {
             };
             k.finery.changed(e);
             k.bed = self.sleeping.get(&id).copied();
-            let being = reader.being(e, ents, k.bed);
+            let mut being = reader.being(e, ents, k.bed);
             k.size = reader.size(e);
             if being.silent {
                 write_lightning(&mut self.fx, k.pos);
             }
+            if player
+                && being.nameless()
+                && let Some(p) = self.people.get(&k.uuid)
+            {
+                being.name(&p.name);
+            }
             being.write(&mut self.reliable, id as u32, &k);
             k.being = Some(Box::new(being));
-            self.panels.crowd += 1;
+            // (teams and scores are told for players, and for the mobs in a team)
+            let in_team = |t: &Teams| !t.is_empty() && t.team_of(&e.uuid().to_string()).is_some();
+            if player || v.teams().is_some_and(in_team) {
+                self.panels.crowd += 1;
+            }
         } else {
             k.label = if player {
-                ents.player_info(&e.uuid())
-                    .map(|p| p.name.to_string())
+                (ents.player_info(&e.uuid()).map(|p| &p.name))
+                    .or_else(|| self.people.get(&k.uuid).map(|p| &p.name))
+                    .map(ToString::to_string)
                     .unwrap_or_default()
             } else if object_info(e).is_some() {
                 String::new()
@@ -282,7 +322,9 @@ impl Feed {
             }
         }
         if player {
-            self.refresh_profile(k.uuid, ents.player_info(&e.uuid()));
+            if let Some(info) = ents.player_info(&e.uuid()) {
+                self.meet(k.uuid, info);
+            }
             let key = self.skin_key(k.uuid);
             self.write_skin(id as u32, &key);
             k.skin = Some(key);
@@ -309,11 +351,8 @@ impl Feed {
 
     /// `flags|skin|cape` of a profile (the paths '' until downloaded; downloads are started).
     pub(super) fn skin_key(&mut self, uuid: u128) -> String {
-        let (textures, slim_default) = match self.profiles.get(&uuid) {
-            Some((_, t)) => (Some(t.clone()), slim_by_uuid(uuid)),
-            None => (None, slim_by_uuid(uuid)),
-        };
-        self.textures_key(textures.as_ref(), slim_default)
+        let textures = self.people.get(&uuid).map(|p| p.textures.clone());
+        self.textures_key(textures.as_ref(), slim_by_uuid(uuid))
     }
 
     pub(super) fn textures_key(&mut self, t: Option<&Textures>, slim_default: bool) -> String {
@@ -336,39 +375,65 @@ impl Feed {
         format!("{}|{skin}|{cape}", if slim { skin_flag::SLIM } else { 0 })
     }
 
+    /// `SKIN` of a player when it is another one now.
+    fn skin_again(&mut self, id: i32, uuid: u128) {
+        let key = self.skin_key(uuid);
+        if let Some(k) = self.known.get_mut(&id)
+            && k.skin.as_ref() != Some(&key)
+        {
+            k.skin = Some(key.clone());
+            self.write_skin(id as u32, &key);
+        }
+    }
+
     pub(super) fn write_skin(&mut self, id: u32, key: &str) {
         self.skin_sent.insert(id, key.to_string());
         write_skin_msg(&mut self.reliable, id, key);
     }
 
-    /// Refreshes the profile textures of `uuid` from the tab list (parsed only on change).
-    pub(super) fn refresh_profile(&mut self, uuid: u128, info: Option<&ghast_entity::PlayerInfo>) {
-        let raw = info.and_then(|i| i.textures.as_deref());
-        match raw {
-            Some(r) => {
-                if self.profiles.get(&uuid).is_none_or(|(old, _)| **old != *r) {
-                    let t = crate::skins::parse_textures(r).unwrap_or_default();
-                    self.profiles.insert(uuid, (r.into(), t));
-                }
+    /// The tab list says `info` of a player; whether that is new.
+    fn meet(&mut self, uuid: u128, info: &PlayerInfo) -> bool {
+        if (self.people.get(&uuid)).is_some_and(|p| p.raw == info.textures && p.name == info.name) {
+            return false;
+        }
+        let raw = info.textures.clone();
+        let textures = raw.as_deref().and_then(crate::skins::parse_textures);
+        let person = Person {
+            name: info.name.clone(),
+            raw,
+            textures: textures.unwrap_or_default(),
+            seen: self.looks,
+        };
+        self.people.insert(uuid, person);
+        true
+    }
+
+    /// Notes who the players around are, and forgets who left.
+    pub(super) fn look_around(&mut self, v: &dyn BotView) {
+        let Some(ents) = v.entities() else { return };
+        self.looks += 1;
+        for e in ents.iter().filter(|e| e.class() == EntityClass::Player) {
+            let uuid = e.uuid().as_u128();
+            if let Some(info) = ents.player_info(&e.uuid()) {
+                self.meet(uuid, info);
             }
-            None => {
-                self.profiles.remove(&uuid);
+            if let Some(p) = self.people.get_mut(&uuid) {
+                p.seen = self.looks;
             }
         }
+        let (looks, me) = (self.looks, self.me);
+        (self.people).retain(|uuid, p| p.seen == looks || Some(*uuid) == me);
     }
 
     pub(super) fn skin_self(&mut self, ents: Option<&Entities>) {
-        let name = self.cfg.account.clone();
-        let mine = ents.and_then(|e| {
-            e.players()
-                .find(|(_, p)| *p.name == *name)
-                .map(|(u, p)| (u.as_u128(), p.clone()))
-        });
-        if let Some((u, p)) = &mine {
-            self.refresh_profile(*u, Some(p));
+        let mine = ents.and_then(|e| (e.players()).find(|(_, p)| *p.name == *self.cfg.account));
+        if let Some((u, info)) = mine {
+            let uuid = u.as_u128();
+            self.me = Some(uuid);
+            self.meet(uuid, info);
         }
-        let key = match mine {
-            Some((u, _)) => self.skin_key(u),
+        let key = match self.me {
+            Some(uuid) => self.skin_key(uuid),
             None => self.textures_key(None, false),
         };
         if self.skin_sent.get(&SELF) != Some(&key) {
@@ -396,22 +461,21 @@ impl Feed {
                     .map(|(id, k)| (*id, k.uuid))
                     .collect();
                 for (id, uuid) in players {
-                    let key = self.skin_key(uuid);
-                    if let Some(k) = self.known.get_mut(&id)
-                        && k.skin.as_ref() != Some(&key)
-                    {
-                        k.skin = Some(key.clone());
-                        self.write_skin(id as u32, &key);
-                    }
+                    self.skin_again(id, uuid);
                 }
                 self.skin_self(ents);
             }
         }
         if !self.item_waits.is_empty() {
             let skins = &self.skins;
-            let waiting = self.item_waits.len();
-            self.item_waits.retain(|u| skins.loading(u));
-            self.items_again |= self.item_waits.len() != waiting;
+            let done = self.item_waits.extract_if(|u| !skins.loading(u));
+            for u in done {
+                if skins.ready(&u).is_some() {
+                    self.items_again = true;
+                } else {
+                    self.item_fails.insert(u);
+                }
+            }
         }
         if !self.tab_waits.is_empty() {
             let skins = &self.skins;
@@ -419,27 +483,36 @@ impl Feed {
             self.tab_waits.retain(|u| skins.loading(u));
             self.tab_again |= self.tab_waits.len() != waiting;
         }
-        if self.head_waits.is_empty() {
-            return;
+        // the heads to be made again: their skin came, or it is time to ask for it again
+        let mut again = Vec::new();
+        if self.ticks.is_multiple_of(RETRY_TICKS) {
+            let skins = &self.skins;
+            if self.item_fails.iter().any(|u| skins.may_retry(u)) {
+                self.item_fails.clear();
+                self.items_again = true;
+            }
+            for (_, heads) in self.head_fails.extract_if(|u, _| skins.may_retry(u)) {
+                again.extend(heads);
+            }
         }
-        let done: Vec<String> = (self.head_waits.keys())
-            .filter(|u| !self.skins.loading(u))
-            .cloned()
-            .collect();
-        for u in done {
-            let got = self.skins.ready(&u).is_some();
-            for at in self.head_waits.remove(&u).unwrap_or_default() {
-                let k = (at[0] >> 4, at[2] >> 4);
-                if !got {
-                    continue;
+        if !self.head_waits.is_empty() {
+            let skins = &self.skins;
+            for (u, heads) in self.head_waits.extract_if(|u, _| !skins.loading(u)) {
+                if skins.ready(&u).is_some() {
+                    again.extend(heads);
+                } else {
+                    self.head_fails.entry(u).or_default().extend(heads);
                 }
-                // (also out of view: the encoding is kept for when it comes back)
-                self.stale(k.0, k.1);
-                if self.rev2 {
-                    self.tiles_dirty.insert(at);
-                } else if self.loaded.contains(&k) {
-                    notices.push(Notice::ColumnChanged(k.0, k.1));
-                }
+            }
+        }
+        for at in again {
+            let k = (at[0] >> 4, at[2] >> 4);
+            // (also out of view: the encoding is kept for when it comes back)
+            self.stale(k.0, k.1);
+            if self.rev2 {
+                self.tiles_dirty.insert(at);
+            } else if self.loaded.contains(&k) {
+                notices.push(Notice::ColumnChanged(k.0, k.1));
             }
         }
     }

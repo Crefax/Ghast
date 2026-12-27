@@ -17,7 +17,7 @@ use tokio::sync::mpsc;
 
 use crate::feed::{asset_ref, now_ms};
 use crate::protocol::{PROTOCOL, Writer, s};
-use crate::record::{ReplayMeta, read_recording};
+use crate::record::{FRAME_IN_MEMORY, ReplayMeta, read_frames};
 use crate::seek::le_u32;
 use crate::stream::{Out, SOFT_BUFFER};
 
@@ -38,9 +38,18 @@ const KEEP: Duration = if cfg!(test) {
     Duration::from_secs(30)
 };
 
+/// The memory a recording may take (it is held whole): half of what is free. `None`: not known.
+fn free_memory() -> Option<u64> {
+    let all = std::fs::read_to_string("/proc/meminfo").ok()?;
+    let line = all.lines().find_map(|l| l.strip_prefix("MemAvailable:"))?;
+    let kb: u64 = line.split_whitespace().next()?.parse().ok()?;
+    Some(kb * 1024 / 2)
+}
+
 /// The frames of a recording, shared between pages (read again when the file changed: a
-/// recording under way).
-fn open_recording(file: &Path) -> std::io::Result<Frames> {
+/// recording under way). `FileTooLarge` when they take more than `room`; `size` is what is known
+/// of that before reading.
+fn open_recording(file: &Path, size: u64, room: Option<u64>) -> std::io::Result<Frames> {
     let md = std::fs::metadata(file)?;
     let key = (md.len(), md.modified().ok());
     {
@@ -56,7 +65,11 @@ fn open_recording(file: &Path) -> std::io::Result<Frames> {
             return Ok(Arc::clone(&l.frames));
         }
     }
-    let frames = Arc::new(read_recording(file)?);
+    let room = room.or_else(free_memory).unwrap_or(u64::MAX);
+    if size > room {
+        return Err(std::io::ErrorKind::FileTooLarge.into());
+    }
+    let frames = Arc::new(read_frames(file, room)?);
     let mut g = LOADED
         .lock()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
@@ -151,6 +164,11 @@ fn recorded_start(frames: &[(u32, Bytes)]) -> Option<f64> {
     })
 }
 
+/// How far the bot's clock may be from the time since the start, ms. A clock that was set during the
+/// recording (a Pi has the time only once it has the network) is held at that; so is one that drifts,
+/// without a jump.
+const CLOCK_OFF: f64 = 100.0;
+
 /// Page → replay commands.
 #[derive(Debug, Clone, Copy)]
 #[non_exhaustive]
@@ -179,6 +197,8 @@ pub struct ReplayStream {
     anchor_rec: f64,
     /// Where the page asked to go (its last wish), not done yet.
     wanted: Option<f64>,
+    /// The memory the recording may take; `None`: [`free_memory`].
+    room: Option<u64>,
     status_at: f64,
     bytes: u64,
     closed: bool,
@@ -220,6 +240,7 @@ impl ReplayStream {
             anchor_wall: 0.0,
             anchor_rec: 0.0,
             wanted: None,
+            room: None,
             status_at: 0.0,
             bytes: 0,
             closed: false,
@@ -254,9 +275,14 @@ impl ReplayStream {
 
     /// Plays until the page leaves; returns the bytes sent.
     pub async fn run(mut self, mut cmds: mpsc::UnboundedReceiver<ReplayCmd>) -> u64 {
-        let file = self.file.clone();
-        let frames = match tokio::task::spawn_blocking(move || open_recording(&file)).await {
+        let (file, room) = (self.file.clone(), self.room);
+        let size = self.meta.raw + self.meta.frames * FRAME_IN_MEMORY;
+        let read = tokio::task::spawn_blocking(move || open_recording(&file, size, room));
+        let frames = match read.await {
             Ok(Ok(f)) => f,
+            Ok(Err(e)) if e.kind() == std::io::ErrorKind::FileTooLarge => {
+                return self.refuse(size, cmds).await;
+            }
             Ok(Err(e)) => {
                 log::warn!("[viewer] replay {}: {e}", self.meta.name);
                 self.out.terminate();
@@ -272,19 +298,18 @@ impl ReplayStream {
         {
             self.meta.start = t;
         }
-        let mut w = Writer::with_capacity(256);
-        let mut hello = recorded_hello(&self.frames);
-        hello["account"] = self.meta.account.as_str().into();
-        hello["mode"] = self.mode.as_str().into();
-        hello["now"] = now_ms().into();
-        hello["replay"] = serde_json::json!({
-            "name": self.meta.name, "start": self.meta.start, "duration": self.duration,
-        });
-        w.json(s::HELLO, &hello);
-        self.send(Bytes::from(w.into_vec()));
+        self.hello(recorded_hello(&self.frames));
         self.anchor(0.0);
-        let from = self.from.clamp(0.0, self.duration);
-        self.seek(from).await;
+        // what the page asked for meanwhile (one that comes back sends its controls at once)
+        while let Ok(c) = cmds.try_recv() {
+            match c {
+                ReplayCmd::Close => return self.bytes,
+                ReplayCmd::Ping(t) => self.pong(t),
+                ReplayCmd::Control { speed, seek } => self.control(speed, seek),
+            }
+        }
+        let from = self.wanted.take().unwrap_or(self.from);
+        self.seek(from.clamp(0.0, self.duration)).await;
         let mut tick = tokio::time::interval(Duration::from_millis(50));
         tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
@@ -292,25 +317,11 @@ impl ReplayStream {
                 _ = tick.tick() => self.pump().await,
                 c = cmds.recv() => match c {
                     None | Some(ReplayCmd::Close) => break,
-                    // (for a page that takes nothing the answers would pile up)
-                    Some(ReplayCmd::Ping(_)) if self.congested(0) => {}
-                    Some(ReplayCmd::Ping(t)) => {
-                        let mut w = Writer::with_capacity(24);
-                        let at = w.begin(s::PONG);
-                        w.f64(t).f64(now_ms());
-                        w.end(at);
-                        self.send(Bytes::from(w.into_vec()));
-                    }
+                    Some(ReplayCmd::Ping(t)) => self.pong(t),
                     Some(ReplayCmd::Control { speed, seek }) => {
-                        let rec = self.rec_now();
-                        if speed.is_finite() {
-                            self.speed = speed.clamp(0.0, 32.0);
-                            self.anchor(rec.min(self.duration));
-                        }
-                        // the next pump seeks, once the page took what is queued
-                        if seek.is_finite() && seek >= 0.0 {
-                            self.wanted = Some(seek.min(self.duration));
-                        } else {
+                        self.control(speed, seek);
+                        // (a seek tells when it is done)
+                        if self.wanted.is_none() {
                             self.status(true);
                         }
                     }
@@ -321,6 +332,73 @@ impl ReplayStream {
             }
         }
         self.bytes
+    }
+
+    /// Says on the page why this recording of `size` bytes is not played, until the page leaves.
+    async fn refuse(mut self, size: u64, mut cmds: mpsc::UnboundedReceiver<ReplayCmd>) -> u64 {
+        // (0: the meta file is lost)
+        let size = match size >> 20 {
+            0 => String::new(),
+            mb => format!(" ({mb} MB)"),
+        };
+        let message =
+            format!("This recording{size} does not fit in the free memory of the bot's computer");
+        log::warn!("[viewer] replay {}: {message}", self.meta.name);
+        self.hello(serde_json::json!({ "protocol": crate::protocol2::PROTOCOL }));
+        let mut w = Writer::with_capacity(256);
+        let account = self.meta.account.as_str();
+        w.json(
+            s::STATE,
+            &serde_json::json!({
+                "inGame": false, "message": message, "status": "", "account": account,
+            }),
+        );
+        self.send(Bytes::from(w.into_vec()));
+        loop {
+            match cmds.recv().await {
+                None | Some(ReplayCmd::Close) => return self.bytes,
+                Some(ReplayCmd::Ping(t)) => self.pong(t),
+                Some(ReplayCmd::Control { .. }) => {}
+            }
+        }
+    }
+
+    /// `HELLO` with what it has of the recording's own.
+    fn hello(&mut self, mut hello: serde_json::Value) {
+        hello["account"] = self.meta.account.as_str().into();
+        hello["mode"] = self.mode.as_str().into();
+        hello["now"] = now_ms().into();
+        hello["build"] = crate::assets::page_build().into();
+        hello["replay"] = serde_json::json!({
+            "name": self.meta.name, "start": self.meta.start, "duration": self.duration,
+        });
+        let mut w = Writer::with_capacity(256);
+        w.json(s::HELLO, &hello);
+        self.send(Bytes::from(w.into_vec()));
+    }
+
+    fn pong(&mut self, t: f64) {
+        // (for a page that takes nothing the answers would pile up)
+        if self.congested(0) {
+            return;
+        }
+        let mut w = Writer::with_capacity(24);
+        let at = w.begin(s::PONG);
+        w.f64(t).f64(now_ms());
+        w.end(at);
+        self.send(Bytes::from(w.into_vec()));
+    }
+
+    fn control(&mut self, speed: f64, seek: f64) {
+        if speed.is_finite() {
+            let rec = self.rec_now();
+            self.speed = speed.clamp(0.0, 32.0);
+            self.anchor(rec.min(self.duration));
+        }
+        // the next pump seeks, once the page took what is queued
+        if seek.is_finite() && seek >= 0.0 {
+            self.wanted = Some(seek.min(self.duration));
+        }
     }
 
     async fn seek(&mut self, to: f64) {
@@ -341,16 +419,30 @@ impl ReplayStream {
                 c.add(&frames[i].1);
                 i += 1;
             }
-            (c.take(), i)
+            // the time of the frame a message with a clock (the last of its type) came in
+            let timed = |m: Bytes| {
+                let clocked = m.first().filter(|t| **t == s::POSE || **t == s::TIME);
+                let ms = clocked.and_then(|ty| {
+                    let has = |f: &Bytes| {
+                        crate::protocol::messages(f)
+                            .map_while(Result::ok)
+                            .any(|m| m.ty == *ty)
+                    };
+                    let (ms, _) = frames[start..i].iter().rev().find(|(_, f)| has(f))?;
+                    Some(*ms)
+                });
+                (ms, m)
+            };
+            (c.take().into_iter().map(timed).collect(), i)
         })
         .await
         .unwrap_or((Vec::new(), start));
         self.next = next;
         self.anchor(to);
         let mut part: Vec<u8> = Vec::new();
-        for m in msgs {
-            let m = if m.first().is_some_and(|t| *t == s::POSE || *t == s::TIME) {
-                match self.rewrite(&m) {
+        for (ms, m) in msgs {
+            let m = if let Some(ms) = ms {
+                match self.rewrite(ms, &m) {
                     Some(b) => b,
                     None => continue,
                 }
@@ -395,7 +487,7 @@ impl ReplayStream {
                 held = true;
                 break;
             }
-            if let Some(b) = self.rewrite(f) {
+            if let Some(b) = self.rewrite(*ms, f) {
                 out.extend_from_slice(&b);
             }
             self.next += 1;
@@ -421,11 +513,17 @@ impl ReplayStream {
         self.status(false);
     }
 
-    /// The frame with its clock fields on the playback clock; `None` when only HELLO is left.
-    fn rewrite(&self, frame: &Bytes) -> Option<Bytes> {
+    /// The frame of `ms` with its clock fields on the playback clock; `None` when only HELLO is
+    /// left.
+    fn rewrite(&self, ms: u32, frame: &Bytes) -> Option<Bytes> {
         let mut out = frame.to_vec();
-        let speed = self.speed.max(1e-3);
-        let map = |t: f64| self.anchor_wall + (t - self.meta.start - self.anchor_rec) / speed;
+        // (paused: as far apart as they were)
+        let speed = if self.speed > 0.0 { self.speed } else { 1.0 };
+        let ms = f64::from(ms);
+        let map = |t: f64| {
+            let rec = ms + (t - self.meta.start - ms).clamp(-CLOCK_OFF, CLOCK_OFF);
+            self.anchor_wall + (rec - self.anchor_rec) / speed
+        };
         let mut keep = false;
         let mut pos = 0usize;
         while pos + 5 <= out.len() {
@@ -460,7 +558,9 @@ impl ReplayStream {
         self.status_at = t;
         let mut w = Writer::with_capacity(40);
         let at = w.begin(s::REPLAY);
-        w.f64(self.duration.min(self.rec_now()))
+        // (with a seek to come, where it goes: not once more where the page was)
+        let at_ms = self.wanted.unwrap_or_else(|| self.rec_now());
+        w.f64(self.duration.min(at_ms))
             .f64(self.duration)
             .f32(self.speed as f32)
             .f64(self.meta.start);
@@ -671,6 +771,204 @@ mod tests {
         tx.send(ReplayCmd::Close).unwrap();
         run.await.unwrap();
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A recording of 10 s, a POSE every 50 ms and a TIME every second; the bot's clock starts at
+    /// `START` and is set forward by an hour after 4 s.
+    fn stepped(name: &str) -> (PathBuf, ReplayMeta) {
+        use std::io::Write as _;
+        let dir = std::env::temp_dir().join(format!("ghast-replay-{name}-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("2026-01-01_00-00.rec");
+        let mut gz = flate2::write::GzEncoder::new(
+            std::fs::File::create(&file).unwrap(),
+            flate2::Compression::fast(),
+        );
+        for i in 0..200u32 {
+            let ms = i * 50;
+            let t = START + f64::from(ms) + if ms < 4000 { 0.0 } else { 3_600_000.0 };
+            let clocked = |ty| {
+                msg(ty, |w| {
+                    w.f64(t).u32(ms);
+                })
+            };
+            let mut f = clocked(s::POSE);
+            if ms % 1000 == 0 {
+                f.extend(clocked(s::TIME));
+            }
+            gz.write_all(&ms.to_le_bytes()).unwrap();
+            gz.write_all(&(f.len() as u32).to_le_bytes()).unwrap();
+            gz.write_all(&f).unwrap();
+        }
+        gz.finish().unwrap();
+        let meta = ReplayMeta {
+            name: "2026-01-01_00-00".into(),
+            account: "Bot".into(),
+            start: START,
+            end: None,
+            bytes: 0,
+            raw: 0,
+            frames: 200,
+            note: None,
+        };
+        (file, meta)
+    }
+
+    const START: f64 = 1000.0;
+
+    /// The clock of a Pi is set once it has the network: its recording goes on evenly.
+    #[tokio::test]
+    async fn a_clock_set_during_the_recording_does_not_show() {
+        let (file, meta) = stepped("clock");
+        let page = SlowPage::default();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let out = Box::new(page.clone());
+        let run = ReplayStream::new(out, meta, file.clone(), "fp", 3000.0, 4.0).run(rx);
+        let run = tokio::spawn(run);
+        // over the step, then a jump behind it
+        for seek in [None, Some(7300.0)] {
+            if let Some(seek) = seek {
+                page.take();
+                tx.send(ReplayCmd::Control { speed: 1.0, seek }).unwrap();
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+            let now = now_ms();
+            let got = page.take();
+            let mut seen = 0;
+            for m in got.iter().flat_map(|b| messages(b)).map(Result::unwrap) {
+                if m.ty != s::POSE && m.ty != s::TIME {
+                    continue;
+                }
+                seen += 1;
+                let t = f64::from_le_bytes(m.body[..8].try_into().unwrap());
+                // (after a jump the last TIME is up to 1 s old)
+                assert!((now - 1700.0..now + 200.0).contains(&t), "{} off", t - now);
+            }
+            assert!(seen > 5, "{seen}");
+        }
+        tx.send(ReplayCmd::Close).unwrap();
+        run.await.unwrap();
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// What a seek sends to a paused page is as old as it was in the recording. (`speed=0` in the
+    /// page's address: paused from the start.)
+    #[tokio::test]
+    async fn times_sent_while_paused_are_near() {
+        let (file, meta) = stepped("paused");
+        let page = SlowPage::default();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let out = Box::new(page.clone());
+        // the last POSE is 40 ms old there, the last TIME 990 ms
+        let run = ReplayStream::new(out, meta, file.clone(), "fp", 2990.0, 0.0).run(rx);
+        let before = now_ms();
+        let run = tokio::spawn(run);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let after = now_ms();
+        let got = page.take();
+        let mut seen = Vec::new();
+        for m in got.iter().flat_map(|b| messages(b)).map(Result::unwrap) {
+            let age = match m.ty {
+                s::POSE => 40.0,
+                s::TIME => 990.0,
+                _ => continue,
+            };
+            let t = f64::from_le_bytes(m.body[..8].try_into().unwrap()) + age;
+            assert!(
+                (before - 1.0..after + 1.0).contains(&t),
+                "{} off",
+                t - after
+            );
+            seen.push(m.ty);
+        }
+        seen.sort_unstable();
+        assert_eq!(seen, [s::POSE, s::TIME], "it stands still");
+        tx.send(ReplayCmd::Close).unwrap();
+        run.await.unwrap();
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// A recording that does not fit is not read: the page says so and stays, whatever it sends.
+    #[tokio::test]
+    async fn a_recording_that_does_not_fit_is_refused() {
+        let (file, mut meta) = stepped("large");
+        // known from the meta file, and without it found while reading
+        for raw in [5 << 20, 0] {
+            meta.raw = raw;
+            meta.frames = raw / 1000;
+            let page = SlowPage::default();
+            let (tx, rx) = mpsc::unbounded_channel();
+            let out = Box::new(page.clone());
+            let mut run = ReplayStream::new(out, meta.clone(), file.clone(), "fp", 0.0, 1.0);
+            run.room = Some(5000);
+            let (speed, seek) = (1.0, 2000.0);
+            tx.send(ReplayCmd::Control { speed, seek }).unwrap();
+            tx.send(ReplayCmd::Ping(1.0)).unwrap();
+            let run = tokio::spawn(run.run(rx));
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(
+                !run.is_finished(),
+                "a page that is cut off comes again and again"
+            );
+            let got = page.take();
+            let got: Vec<_> = (got.iter().flat_map(|b| messages(b)))
+                .map(Result::unwrap)
+                .collect();
+            let types: Vec<u8> = got.iter().map(|m| m.ty).collect();
+            assert_eq!(types, [s::HELLO, s::STATE, s::PONG]);
+            let state: serde_json::Value = serde_json::from_slice(got[1].body).unwrap();
+            assert_eq!(state["inGame"], false);
+            let message = state["message"].as_str().unwrap();
+            assert!(message.contains("does not fit"), "{message}");
+            assert_eq!(message.contains("(5 MB)"), raw > 0, "{message}");
+            tx.send(ReplayCmd::Close).unwrap();
+            run.await.unwrap();
+        }
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// A page that comes back sends its controls at once, before the recording is read.
+    #[tokio::test]
+    async fn controls_count_from_the_start_in_any_order() {
+        let (file, meta) = stepped("controls");
+        let wish = |speed, seek| ReplayCmd::Control { speed, seek };
+        for wishes in [
+            vec![wish(0.0, 6000.0)],
+            vec![wish(0.0, -1.0), wish(f64::NAN, 6000.0)],
+            vec![wish(f64::NAN, 6000.0), wish(0.0, -1.0)],
+            vec![wish(4.0, 6000.0), wish(0.0, -1.0), ReplayCmd::Ping(1.0)],
+        ] {
+            let page = SlowPage::default();
+            let (tx, rx) = mpsc::unbounded_channel();
+            for w in &wishes {
+                tx.send(*w).unwrap();
+            }
+            let out = Box::new(page.clone());
+            let run = ReplayStream::new(out, meta.clone(), file.clone(), "fp", 0.0, 1.0).run(rx);
+            let run = tokio::spawn(run);
+            tokio::time::sleep(Duration::from_millis(400)).await;
+            let got = page.take();
+            let of = |ty| {
+                (got.iter().flat_map(|b| messages(b)).map(Result::unwrap))
+                    .filter(move |m| m.ty == ty)
+            };
+            let told: Vec<(f64, f32)> = of(s::REPLAY)
+                .map(|m| {
+                    let at = f64::from_le_bytes(m.body[..8].try_into().unwrap());
+                    (at, f32::from_le_bytes(m.body[16..20].try_into().unwrap()))
+                })
+                .collect();
+            assert_eq!(told.last(), Some(&(6000.0, 0.0)), "{wishes:?}");
+            // and nothing the page asked for already is told otherwise
+            assert!(
+                told.iter().all(|t| *t == (6000.0, 0.0)),
+                "{wishes:?}: {told:?}"
+            );
+            assert_eq!(le_u32(of(s::POSE).last().unwrap().body, 8), 6000);
+            tx.send(ReplayCmd::Close).unwrap();
+            run.await.unwrap();
+        }
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
     }
 
     /// The page learns from the recording what it is played with, also from one that began before

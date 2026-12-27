@@ -64,7 +64,13 @@ impl Being {
         self.meta.get("name").is_none()
     }
 
-    /// It looks like this now (`None`: as before).
+    /// Names it.
+    pub(super) fn name(&mut self, name: &str) {
+        self.meta["name"] = limits::name(name).into();
+    }
+
+    /// It looks like this now (`None`: as before). A player keeps its name when the tab list has
+    /// none any more.
     pub(super) fn update(
         &mut self,
         w: &mut Writer,
@@ -72,11 +78,14 @@ impl Being {
         meta: Option<Value>,
         worn: Option<Value>,
     ) {
-        if let Some(meta) = meta
-            && let Some(patch) = p2::diff(&self.meta, &meta, &[])
-        {
-            p2::write_entity_json(w, p2::s::META, id, &patch);
-            self.meta = meta;
+        if let Some(mut meta) = meta {
+            if let (Some(name), Some(now)) = (self.meta.get("name"), meta.as_object_mut()) {
+                now.entry("name").or_insert_with(|| name.clone());
+            }
+            if let Some(patch) = p2::diff(&self.meta, &meta, &[]) {
+                p2::write_entity_json(w, p2::s::META, id, &patch);
+                self.meta = meta;
+            }
         }
         if let Some(worn) = worn.filter(|w| *w != self.worn) {
             p2::write_entity_json(w, p2::s::EQUIP2, id, &worn);
@@ -137,7 +146,7 @@ impl Reader<'_> {
             inventory: view.inventory(),
             skin: &mut |url| {
                 let path = skins.ready(url);
-                if path.is_none() && skins.load_via(url, false, proxy) {
+                if path.is_none() && skins.wait_for(url, proxy) {
                     waits.insert(url.to_string());
                 }
                 path
