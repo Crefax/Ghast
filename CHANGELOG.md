@@ -8,6 +8,167 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+- `ghast-data`: feature `render` (off by default): light emission and dampening, ambient occlusion, the
+  faces neighbours hide, side shapes, outlines and, for the numeric-id versions, the blockstates file and
+  variant of every block state, read from the real clients (`render` module of each version).
+- `ghast-world`: `World::column_snapshot` on every version, a column's blocks, biomes and block entities
+  as they are now (`ColumnSnapshot`), to be read on another thread while the bot goes on. It takes about
+  a microsecond. `Section::storage` and `Packed::words` give a section's packed data.
+- `ghast-client`: `WorldView::column_snapshot`, the same for behaviours.
+- `ghast-client`: `WorldView::dimension_info` (the dimension type's name, build height, sky light, ceiling,
+  ambient light, sea level and the data the server sent), `WorldView::biome_registry` (every biome's id,
+  name and sent data; 1.16.5 reads the server's own registry here) and `WorldView::biome_zoom_seed`.
+- `ghast-world`: `DimensionType::ambient_light`, and `Registries::biome_data` with biomes kept.
+- Texts with their colours, fonts and translations: `ghast_protocol::chat::Component` holds a text as the
+  server sent it and gives it as JSON on every version (`to_json`; `chat::nbt_to_json` is the conversion).
+  `ghast-client` has it beside the plain text of the HUD (`hud::Text::component`), chat
+  (`ChatMessage::component`), teams, objectives and scores (`display_name_component` and the like, and
+  `number_style` of 1.20.3+), `ghast-inventory` for window titles (`Window::title_component`),
+  `ghast-entity` for names in the tab list. It is read when asked for, not when the packet arrives.
+- `ghast-client`: `revision()` on `Teams`, `Scoreboard` and `Hud`, `ghast-entity`:
+  `Entities::players_revision`. The number is another one after every change.
+- `ghast-client`: `TickContext` and `TickView` have the experience, rain and thunder, maximum health,
+  armour points, hardcore, the attack charge, air and frozen ticks; `TickView` also the vehicle and its
+  health, the mount jump, gliding, sleeping, death, abilities and the server flags.
+- `ghast-client`: `Interests::ENTITY_DETAILS` (off by default) keeps the data components of the items that
+  entities wear and hold on 26.x, and the maximum health of living entities. The module `entity_items`
+  gives worn, dropped and framed items as inventory stacks.
+- `ghast-entity`: `Entity::named_data`, the entity data of every version under one set of names
+  (`baby`, `wool`, `custom_name` ...) and in one form; `EquipmentSlot` and `Entity::equipment_in`, the same
+  slots on every version; `Entity::{equipment_components, item_stack, health, max_health}`,
+  `PlayerInfo::show_hat`, `Config::item_data` and `Config::max_health`.
+- `ghast-inventory`: `Inventory::look` tells what makes an item look and read as it does, in one form on
+  every version: dye, trim, model, custom model data, glint, enchantments by name, a head's skin, potion,
+  banner patterns, bundle contents, loaded projectiles, names, lore, rarity and wear (`look::ItemLook`).
+- `ghast-inventory`: `Window::properties` and `Events::property_changed` (a furnace's flame, a beacon's
+  level).
+- `ghast-viewer`: builds blocks, block states, textures and biome colours from the client jar of the
+  session's own version (1.8.9, 1.12.2, 1.16.5, 26.1 to 26.4.1), served under `v2/<version>.json`. The
+  first request builds them, in well under a second, after a download if the jar is not there.
+- `ghast-viewer`: the same jar gives the models, textures and keyframe animations of all entities, armour,
+  paintings and the blocks that are drawn like entities. They are read by running the client's own model
+  builders in a small interpreter; nothing of them is in this repository.
+- `ghast-viewer`: and it gives the items (models by state, transforms, tints, trims), the pictures of the HUD,
+  containers, maps, sky and screen overlays, the game's fonts with their widths, the English texts and the
+  particles, under the same names for every version.
+- `ghast-viewer`: `ViewerConfig::client_jar_dir`, a folder with local client jars of several versions (the
+  launcher's `versions` folder will do). `client_jar` is used for the version it is of.
+- `ghast-viewer`: the bot tells the page, on every version, the whole inventory, the open window with a
+  villager's trades, all numbers of the HUD, effects, cooldowns, the player list, teams, scoreboard, boss
+  bars, titles and the chat, and particles, explosions, critical hits and other effects of every version;
+  only what changed of them. What a server sends is cut to what a screen can show.
+- `ghast-viewer`: options for it: `ViewerConfig::panels` (`PanelTracking`), `chat` (`ChatLog`), `particles` and
+  `biomes`, and `Viewer::world_config`, the world settings that fit them (without the light, which the page
+  computes itself). By default the bot now also asks its client for teams, scoreboard and HUD, for the
+  whole session, so that a page opened later has them; the chat only while somebody watches.
+- `ghast-viewer`, the page: HUD, off hand, effects, boss bars, titles, chat, scoreboard, player list, inventory,
+  containers and tooltips as the game of the session's version draws them, with its pictures, fonts and texts.
+  A chest or another container shows as soon as the bot opens it, and stacks change places there as it moves them.
+  Tab, E, T and F1 or the buttons open and hide them, each part has a switch the browser remembers
+  (`hide=`, `show=`, `hud=0` and `gui=` in the URL), and two cards show what the bot is doing at a glance.
+- `ghast-viewer`, the page: sky, fog, clouds, rain, snow and light are those of the session's version and of the
+  dimension and biome the bot is in, with what a 26.x server changes of them. New: the outline of the targeted
+  block, water, fire, frost and dark corners over the screen, a field of view that widens with speed, stars, the
+  End's sky, darkness and night vision. `look=` in the URL sets them (`look=clouds:0,fov:90`).
+- `ghast-viewer`, the page: every entity of the session's version with its own model, textures, layers and
+  movement: mobs with their variants and babies, armour with trims, what they hold and how they use it, dropped
+  items, arrows, boats and minecarts, frames, paintings, display entities, leashes, crystals with their beams,
+  shadows, fire, and the outline of what glows. Chests, shulker boxes, beds, banners, heads, signs, bells, shelves,
+  spawners, beacons and the End's portals too; names with their team's colours and the score below; and both
+  hands in the first person. All of a kind are drawn at once, so a crowd costs little.
+- `ghast-viewer`, the page: particles of the session's version with its own pictures, sizes and movement: breaking
+  and digging in the block's texture and tint, torches, fire, lava, drips, redstone, portals, campfires, leaves,
+  spore blossoms, candles, the air of the Nether, rain on what it falls on, steps, splashes, crits, sweeps, hearts,
+  food, potions, fireworks, totems, sculk, and the explosions of each version.
+- `ghast-viewer`, the page: settings (the ⚙ chip or O) for everything that can be chosen, with the presets
+  Fast, Fancy and Best: view distance, resolution, frame limit, leaves, smooth light, biome blend, mipmaps, fog,
+  particles, clouds, camera, light and panels. Phones start with Fast. `set=` in the URL sets any of them, and
+  "Copy link" makes such a link. The page says when it lowered the resolution or the particles by itself, and
+  one can switch that off. The brightness chip is gone: it is in the settings.
+- `ghast-viewer`, the page: extras, each off until it is switched on in the settings: a map (M for a large one), a
+  small second view, following another player or mob, the bot's trail, chunk borders, hitboxes, the light on the
+  ground with the places where monsters spawn, what block one points at, pictures (F2) and films (R) as files,
+  marks and tick-by-tick steps in recordings, a zoom key, a soft free camera with saved places, and a camera that
+  goes around the bot by itself. H or ? shows the keys. Nothing of it reaches the game.
+
+### Changed
+- `ghast-viewer`, the page: the world is drawn with the blocks of the session's own version, at its full
+  height, instead of 1.8 look-alikes in 256 rows. Light is computed for every block, stained glass and
+  water mix in the right order, and what rock hides is neither meshed nor drawn: in a 26.4.1 forest
+  about 20 draw calls instead of 1000. The third person starts four blocks behind the bot and stops
+  in front of walls; from 1.16.5 on it looks through glass, panes, bars and open gates, as in the game.
+  Older recordings still play.
+- `ghast-viewer`: recordings and dash cam clips hold the session as its own version has it, with panels,
+  entities and effects. Releases to 0.9.2 cannot play the new ones.
+- `ghast-viewer`: the viewer starts without a client jar. It needed the one of 1.8.9 for every session, and
+  now only looks for the jar of the session's version, when a page asks for its files (1.8.9 for that
+  version and for recordings of 0.9.2 and before). What it built from it earlier is removed from `cache_dir`.
+  Without the `download` feature a bot of another version than 1.8.9 now needs that version's own jar
+  (`client_jar_dir`), or there is nothing to draw its world with.
+- `ghast-viewer`: a jar is downloaded to disk and read file by file, no longer held in memory whole, and
+  bots that start together download and build once. Bots of several versions can share a `cache_dir`.
+- `ghast-viewer`: a page that opens has the world around the bot in half the time (225 columns in 1.5 s
+  instead of 2.8 s), and a column that leaves the view and comes back is not encoded again.
+- `ghast-world`: 26.4 biomes take 35 KB per column of the test world with its blocks instead of 87 KB, and
+  its chunks load about 2.5 times as fast. A section with 2 to 4 biomes is now
+  `BiomeSection::Packed` and not `Cells`: code that matches the variants of 26.4 wants that arm, or
+  `BiomeSection::get`, which reads them all.
+- `ghast-world`: with block entities kept, a chunk with thousands of them no longer searches its list for
+  each one.
+- `ghast-client`: a team, objective or score that the server sends again unchanged is no longer read again,
+  and 26.x titles, boss bars and the tab list's header and footer become text only when something reads
+  them.
+
+### Fixed
+- `ghast-client`: while the server is silent and the behaviour is on hold, `TickView::events` is empty
+  in `Behavior::after_tick`. It repeated the last batch on every tick, so an observer (the viewer, a
+  recorder) saw the same events again until the server answered. The same after a behaviour finished:
+  its last events are seen in the tick it finished in only.
+- `ghast-client`: the message of a 26.x death has its translation key and arguments
+  (`ChatMessage::translation`, `plain_with`), as every other system message has. It had only the text.
+- `ghast-client`: on 26.x the teams and the scoreboard are emptied when the server starts a
+  reconfiguration, as in the game, and no longer at each login. What a proxy sends before the login
+  stays, and so do the team rules that say who pushes the player.
+- `ghast-client`: a block the server puts back after it refused the client's own dig or placement
+  (1.16.5, 26.x) is in `TickEvents::block_updates`. The world changed without a word before.
+- `ghast-viewer`: the page shows the armour and held items of mobs and other players, on every
+  version. The viewer never asked the client for them (`Interests::ENTITY_EQUIPMENT`), so nobody's
+  were shown.
+- `ghast-viewer`: mobs and players that are hurt on 26.x turn red. The viewer waited for a packet that only
+  tilts the view of a player who was hit.
+- `ghast-viewer`: with `EntityTracking::WhileWatched`, a page that opened or closed made a wrapped
+  behaviour that tracks entities lose every entity it knew. The viewer now asks for its entity groups
+  (tab list, skins, equipment) for as long as such a behaviour tracks entities. A viewer installed as
+  a plugin cannot see that: use `Always` or `Off` there (INTEGRATION.md, section 3).
+- `ghast-viewer`: `Viewer::stop` returns after five seconds at the latest. It waited for every request under
+  way, and a client that sent half of one and then nothing held it up for good.
+- `ghast-viewer`: the pages of several bots on one host, each with its own token, can be open at the same time.
+  The one opened last took the others' access away.
+- `ghast-viewer`: a page that sends clock pings and reads nothing no longer makes the bot's memory grow.
+- `ghast-viewer`, the page:
+  - It no longer dies on an iPhone within seconds, once some more of the world is in sight. Its shaders made
+    WebGL there take new memory for every draw call.
+  - The camera moves evenly (it ran at 0.4 to 1.3 times its speed twenty times a second), a mob's first
+    step after a rest is no longer a jump, and one that stopped or landed stands where it is, not up to
+    three steps further on.
+  - Water, lava, fire and the other animated textures move (they stood still).
+  - The sun rises in the east. Fog, cloud height and the eye height of a sneaking bot are those of the
+    game version (on 26.x the clouds were under the ground). Players are drawn at 15/16, wither
+    skeletons at 1.2, and a sneaking player stands on the ground.
+  - The free camera starts behind the bot, also with `?mode=free` (it stood at 0 80 0, or inside the bot's
+    head), and `?cam=` works together with that. `window.__viewerCam(x, y, z, yaw, pitch)` puts it at world
+    coordinates, for tools.
+  - Signs and heads of the old world no longer stay after a change of world, nor the lid of an open chest
+    whose column was unloaded. Giants, ghasts and dragons no longer vanish at the edge of the picture.
+    Cracks are not coloured by night and fog.
+  - A bot that respawns in the same dimension stands up again. It lay there, red, until the page was
+    loaded again.
+  - More than 64 names, 64 banners, 256 sign texts or 48 skins in sight no longer remake their textures in
+    every frame.
+  - The resolution goes down when a frame is too expensive, not when the display shows fewer than 50
+    frames a second. A lost WebGL context gives a message and loads the page again.
+
 ## 0.9.2 — 2026-12-26
 
 Minecraft 26.4.1 (protocol 779). No code changes are needed: name the version you connect with. Code
