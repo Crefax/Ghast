@@ -8,6 +8,58 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+The viewer again: a page that was in a background tab, on a locked phone or on a bad connection is up to date at
+once, and it shows what the bot takes, stores and plans. No code changes are needed. Tabs that still show the page
+of 0.9.3 have to be loaded again once; from this release on a page does that by itself when the bot was updated.
+
+### Added
+- `ghast-viewer`: `Viewer::draw` shows what the bot's program plans in the world: a line such as the path it walks, with
+  the part that is done, boxes, and marks with a text, in named layers (`Layer`); `erase` and `erase_all` take them
+  away. They are in recordings and clips too. The `auto_eat` example draws its path (INTEGRATION.md has a snippet for
+  the pathfinder).
+- `ghast-viewer`, the page: in the open container and the inventory the slots that have just changed are marked for a
+  moment, blue for more and orange for less, with the number.
+- `ghast-viewer`, the page: an extra "Items in and out" (off until it is switched on in the settings) lists what the bot
+  gained and lost and which container it came from or went to, with totals and the rate per hour. It counts in a
+  background tab too.
+
+### Changed
+- `ghast-viewer`: a server that stops when nobody watches (`ViewerConfig::idle`) waits 30 minutes for a page that
+  vanished without a word, such as one on a locked phone. It stopped after the usual minute, and the page could not
+  come back.
+- `ghast-viewer`: recordings are written by a thread of their own. A slow disk no longer holds up the bot's tick, and a
+  recording that is more than 32 MB behind the disk ends. `FeedRecorder::stop` still returns when the file is
+  complete, so call it off the tick thread.
+- `ghast-viewer`: on Linux, a recording that would need more than half of the free memory is not opened, and the page says why.
+- `ghast-viewer`: a page that is more than 1 MB behind gets the world as it is now instead of every change it missed.
+
+### Fixed
+- `ghast-viewer`, the page:
+  - After a while in a background tab it showed every block the bot had changed meanwhile one after the other, for
+    minutes, and held gigabytes of memory until then. It is up to date within a few pictures now.
+  - Explosions, lightning, particles and dying mobs of that time no longer go off all at once.
+  - It connects again as soon as it is looked at or the network is back, and notices a connection that is dead. It
+    waited up to ten seconds, or went on showing an old picture without a word.
+  - Mobs, the HUD, particles, sky or skins whose files did not come once are asked for again. They were missing until
+    the page was loaded again.
+  - A chest is drawn with the rows it has. One with three rows had six, and every mount had a donkey's chest.
+  - After the bot joined again, hearts blinked and items in the hotbar stayed squeezed, for hours at worst.
+  - The large map can be closed by touch.
+  - A recording goes on where it was after the connection was lost, and while it is paused titles, chat, effects and the
+    sun stand still too.
+  - A player whose eyes one had looked through is no longer invisible in the free camera. Cmd or Ctrl shortcuts
+    do not leave the free camera flying.
+  - A lost WebGL context keeps the camera and the place in a recording, and a second one within a minute no longer
+    stops the page for good.
+- `ghast-viewer`: players that a server takes off the tab list after they appeared, as NPC plugins do, keep their skin and
+  name.
+- `ghast-viewer`: a panic in the viewer does not stop the bot's behaviour. It ends the pages' connections and the
+  recordings, and the pages come back.
+- `ghast-viewer`: a clip that did not fit on the disk is no longer reported as kept; no cut file is left.
+- `ghast-viewer`: heads whose skin could not be downloaded are tried again, a chest does not stay open after the bot left
+  its area, and a recorder that ended by itself costs nothing any more.
+- `ghast-viewer`: recordings during which the system clock was set play with the right times.
+
 ## 0.9.3 — 2026-12-27
 
 A new viewer: the page draws every version with the blocks, items, entities, light and screens of its own
