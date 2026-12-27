@@ -419,6 +419,15 @@ fn benches(c: &mut Criterion) {
     shared_changes!(v1_16_5, "1.16.5", change16, chunk16);
     g.finish();
 
+    let mut g = c.benchmark_group("snapshot");
+    g.bench_function("1.8 terrain column", |b| {
+        b.iter(|| w8.column_snapshot(0, 0))
+    });
+    g.bench_function("1.16.5 terrain column", |b| {
+        b.iter(|| w16.column_snapshot(0, 0))
+    });
+    g.finish();
+
     // Lookups: 441 loaded terrain columns, random positions around the surface.
     let mut w = ghast_world::v1_8::World::new(WorldConfig::default());
     for cx in -10..=10 {

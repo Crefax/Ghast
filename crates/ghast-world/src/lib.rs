@@ -51,6 +51,13 @@
 ))]
 use ghast_physics as _;
 
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+mod biomes;
 mod border;
 #[cfg(any(
     feature = "v26_1",
@@ -91,6 +98,7 @@ mod section;
 mod shared;
 #[cfg(all(test, any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5")))]
 mod shared_legacy_tests;
+mod snapshot;
 
 #[cfg(feature = "v1_12")]
 pub mod v1_12;
@@ -190,6 +198,13 @@ mod modern_778 {
 #[doc(inline)]
 pub use modern_778::world as v26_4;
 
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+pub use biomes::PackedBiomes;
 pub use border::Border;
 pub use column::{
     Biomes, BlockEntity, ChunkPos, Column, ColumnMap, MAX_Y, MIN_Y, SECTIONS, SectionLight,
@@ -198,6 +213,7 @@ pub use error::WorldError;
 pub use paletted::Section;
 pub use section::{SECTION_VOLUME, block_index};
 pub use shared::SharedChunks;
+pub use snapshot::{ColumnSnapshot, SnapshotBiomes};
 
 /// What a world keeps besides block states.
 ///

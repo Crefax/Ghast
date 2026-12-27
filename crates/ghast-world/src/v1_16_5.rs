@@ -34,7 +34,7 @@ use crate::column::{
 use crate::helpers::{ContainerLayout, Cursor, changed, raw_state_or_air, shareable_len};
 use crate::packed::{unpack_be, words_needed};
 use crate::section::{Counted, SECTION_VOLUME, SectionBuilder};
-use crate::{Applied, ChunkPos, SharedChunks, WorldConfig, WorldError};
+use crate::{Applied, ChunkPos, ColumnSnapshot, SharedChunks, WorldConfig, WorldError};
 
 /// Bits per block of the global palette: `ceil(log2(STATE_COUNT))` (15 for 1.16.5).
 pub const GLOBAL_BITS: u32 = usize::BITS - (STATE_COUNT - 1).leading_zeros();
@@ -165,6 +165,13 @@ impl World {
     #[must_use]
     pub fn column(&self, chunk_x: i32, chunk_z: i32) -> Option<&Column> {
         self.columns.get(chunk_x, chunk_z)
+    }
+
+    /// A copy of a loaded column that later changes do not touch, to be read away from the world
+    /// (`None`: not loaded).
+    #[must_use]
+    pub fn column_snapshot(&self, chunk_x: i32, chunk_z: i32) -> Option<ColumnSnapshot> {
+        self.columns.snapshot(chunk_x, chunk_z)
     }
 
     /// All loaded columns.
@@ -367,32 +374,7 @@ impl World {
     /// goes to the loaded column containing its `x` / `y` / `z` ints; entries without them are
     /// skipped.
     pub fn apply_block_entities(&mut self, list: &[ghast_protocol::nbt::RawNbt]) {
-        use ghast_protocol::nbt::Tag;
-        for nbt in list {
-            let Ok(Some(tree)) = nbt.parse() else {
-                continue;
-            };
-            let Tag::Compound(c) = &tree.tag else {
-                continue;
-            };
-            let int = |k: &str| match c.get(k) {
-                Some(Tag::Int(v)) => Some(*v),
-                _ => None,
-            };
-            let (Some(bx), Some(by), Some(bz)) = (int("x"), int("y"), int("z")) else {
-                continue;
-            };
-            crate::column::put_nbt(
-                &mut self.columns,
-                ghast_protocol::BlockPos {
-                    x: bx,
-                    y: by,
-                    z: bz,
-                },
-                0,
-                Some(nbt),
-            );
-        }
+        crate::column::put_chunk_nbt(&mut self.columns, list);
     }
 
     /// The block entity at a position (`None` when absent or the column is not loaded).

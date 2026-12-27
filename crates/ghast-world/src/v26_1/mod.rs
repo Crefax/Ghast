@@ -67,13 +67,16 @@ use ghast_protocol::RawPacket;
 use ghast_protocol::codec::Reader;
 use ghast_protocol::nbt::{AnonNbt, Tag};
 
+use crate::biomes::PackedBiomes;
 use crate::border::{Border, BorderPacket, LerpMath};
 use crate::column::{BlockEntity, ColumnMap};
 use crate::helpers::{changed, raw_state_or_air};
 use std::sync::Arc;
 
-use crate::paletted::{Builder, Ident, Section, WireBlocks, block_index};
-use crate::{Applied, ChunkPos, SharedChunks, WorldConfig, WorldError};
+use crate::paletted::{Builder, Ident, Section, WireBlocks, all_below, block_index};
+use crate::{
+    Applied, ChunkPos, ColumnSnapshot, SharedChunks, SnapshotBiomes, WorldConfig, WorldError,
+};
 
 /// Bits per block of the global palette: `ceil(log2(STATE_COUNT))` (15 for 26.1 and 26.2, 16
 /// for 26.3). Vanilla's client reads a global-palette section with this many bits per entry
@@ -144,6 +147,8 @@ pub struct DimensionType {
     pub has_skylight: bool,
     /// `has_ceiling`.
     pub has_ceiling: bool,
+    /// `ambient_light`: how bright a block without light looks (0 to 1; the nether 0.1).
+    pub ambient_light: f32,
     /// Environment attribute `minecraft:gameplay/fast_lava` (the nether).
     pub fast_lava: bool,
     /// `default_clock`: the `minecraft:world_clock` entry that is this dimension's time of
@@ -172,6 +177,11 @@ impl DimensionType {
             logical_height: logical,
             has_skylight: sky,
             has_ceiling: ceiling,
+            ambient_light: match name {
+                "minecraft:the_nether" => 0.1,
+                "minecraft:the_end" => 0.25,
+                _ => 0.0,
+            },
             fast_lava,
             default_clock: clock.map(|c| format!("minecraft:{c}")),
             nbt: None,
@@ -216,6 +226,11 @@ impl DimensionType {
             logical_height,
             has_skylight: flag("has_skylight"),
             has_ceiling: flag("has_ceiling"),
+            ambient_light: match c.get("ambient_light") {
+                Some(Tag::Float(v)) => *v,
+                Some(Tag::Double(v)) => *v as f32,
+                _ => int("ambient_light").unwrap_or(0) as f32,
+            },
             fast_lava,
             default_clock: match c.get("default_clock") {
                 Some(Tag::String(k)) if k.contains(':') => Some(k.to_string()),
@@ -273,6 +288,11 @@ pub struct Registries {
     /// id is its index), e.g. `minecraft:plains`. Worlds in one process that receive the same
     /// keys share one list.
     pub biome_names: std::sync::Arc<[Box<str>]>,
+    /// The data of each `minecraft:worldgen/biome` entry in registry order as the server sent
+    /// it: `None` for an entry without (one of a pack the client said it knows, which is every
+    /// vanilla biome on a vanilla server). Empty unless [`WorldConfig::biomes`] was on when the
+    /// registry arrived.
+    pub biome_data: Vec<Option<AnonNbt>>,
     /// `minecraft:world_clock` entry keys in registry order (a clock's network id is its
     /// index).
     pub world_clocks: Vec<String>,
@@ -295,7 +315,7 @@ pub struct Dimension {
 pub struct Column {
     /// The sections, behind the one pointer a read follows. With a [`SharedChunks`] store the
     /// array is shared with the other worlds that hold the same sections (it is never written
-    /// while another handle exists).
+    /// while another handle exists; a [`ColumnSnapshot`] is one).
     sections: Arc<[Section]>,
     /// What most columns of a bot do not have (kept out of the column table's slots).
     cold: Option<Box<Cold>>,
@@ -310,30 +330,52 @@ struct Cold {
 }
 
 /// Exclusive access to a column's section array: the array itself when this is its only
-/// handle (always, for a world that never had a store), else a copy of it first.
+/// handle (always, for a world that never had a store and a column without a snapshot), else a
+/// copy of it first.
 fn sections_mut(sections: &mut Arc<[Section]>) -> &mut [Section] {
     Arc::make_mut(sections)
 }
 
-/// Biomes of one section as sent (registry ids of `minecraft:worldgen/biome`).
+/// Biomes of one section as sent (registry ids of `minecraft:worldgen/biome`):
+/// [`BIOME_CELLS`] of them, before 26.4 one per 4×4×4 cell, index `y << 4 | z << 2 | x` (cell
+/// coordinates); from 26.4 on ([`BLOCK_BIOMES`]) one per block, index `y << 8 | z << 4 | x`
+/// (section-relative block coordinates). [`BiomeSection::get`] reads every variant.
 #[derive(Clone, Debug, PartialEq, Eq)]
 #[non_exhaustive]
 pub enum BiomeSection {
     /// One biome for the whole section.
     Single(u16),
-    /// [`BIOME_CELLS`] biomes: before 26.4 one per 4×4×4 cell, index `y << 4 | z << 2 | x`
-    /// (cell coordinates); from 26.4 on ([`BLOCK_BIOMES`]) one per block, index
-    /// `y << 8 | z << 4 | x` (section-relative block coordinates).
+    /// Several biomes: before 26.4, and from 26.4 on more than 4 in one section (the captured
+    /// vanilla terrain has none of those).
     Cells(Box<[u16; BIOME_CELLS]>),
+    /// 2 to 4 biomes, from 26.4 on.
+    Packed(PackedBiomes),
 }
 
 impl BiomeSection {
     /// The biome of cell `index` (`0..BIOME_CELLS`).
+    #[inline]
     #[must_use]
     pub fn get(&self, index: usize) -> u16 {
         match self {
             BiomeSection::Single(b) => *b,
             BiomeSection::Cells(c) => c[index & (BIOME_CELLS - 1)],
+            BiomeSection::Packed(p) => p.get(index),
+        }
+    }
+
+    /// The biomes as a paletted section (one biome per block: [`BLOCK_BIOMES`]).
+    fn to_section(&self) -> Section {
+        match self {
+            BiomeSection::Single(b) => Section::Uniform(*b),
+            BiomeSection::Packed(p) => p.to_section(),
+            BiomeSection::Cells(c) => {
+                let mut s = Section::Uniform(c[0]);
+                for (i, &b) in c.iter().enumerate() {
+                    s.set(i, b);
+                }
+                s
+            }
         }
     }
 }
@@ -428,6 +470,7 @@ impl Column {
                     .map(|s| match s {
                         BiomeSection::Single(_) => 0,
                         BiomeSection::Cells(_) => 2 * BIOME_CELLS,
+                        BiomeSection::Packed(s) => s.heap_bytes(),
                     })
                     .sum::<usize>()
         });

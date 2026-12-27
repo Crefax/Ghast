@@ -22,7 +22,9 @@ exclude = [
     "/tests/v26_3.rs",
     "/tests/v26_4.rs",
     "/tests/shared_chunks.rs",
+    "/tests/snapshot.rs",
     "/benches/world_26_1.rs",
+    "/benches/world_26_4.rs",
 ]
 
 [features]
@@ -65,6 +67,11 @@ required-features = ["v1_8", "v1_12", "v1_16_5"]
 name = "world_26_1"
 harness = false
 required-features = ["v26_1", "physics"]
+
+[[bench]]
+name = "world_26_4"
+harness = false
+required-features = ["v26_4"]
 
 [[example]]
 name = "chunk_stats_26_1"

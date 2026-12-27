@@ -9,7 +9,10 @@ use ghast_protocol::BlockPos;
 use ghast_protocol::nbt::RawNbt;
 
 use crate::paletted::{Section, VOLUME};
-use crate::{Applied, Column, ColumnMap, SharedChunks, WorldConfig, WorldError};
+use crate::{
+    Applied, BlockEntity, Column, ColumnMap, ColumnSnapshot, SharedChunks, SnapshotBiomes,
+    WorldConfig, WorldError,
+};
 
 /// xorshift64*.
 struct Rng(u64);
@@ -37,6 +40,7 @@ trait Version: Send {
     fn new(config: WorldConfig) -> Self;
     fn share(&mut self, cache: Option<SharedChunks>);
     fn columns(&self) -> &ColumnMap;
+    fn snapshot(&self, at: (i32, i32)) -> Option<ColumnSnapshot>;
     /// Appends one section's blocks; `extra` random bits choose among encodings.
     fn put_blocks(out: &mut Vec<u8>, blocks: &[u16], extra: u64);
     /// The chunk data of `sections` (ascending), light and biomes filled with `fill`.
@@ -132,6 +136,9 @@ macro_rules! common_ops {
         }
         fn columns(&self) -> &ColumnMap {
             self.columns()
+        }
+        fn snapshot(&self, (x, z): (i32, i32)) -> Option<ColumnSnapshot> {
+            self.column_snapshot(x, z)
         }
         fn block(&mut self, (x, y, z): (i32, i32, i32), state: i32) -> Applied {
             self.apply_block_change(&$p::BlockChange {
@@ -704,6 +711,75 @@ fn threads<V: Version>() {
     assert_eq!(cache.entries(), 0);
 }
 
+/// What a column holds, value by value: blocks by y, z, x, biomes, block entities.
+type Dense = (Blocks, Vec<u16>, Vec<([i32; 3], BlockEntity)>);
+
+fn dense(c: &Column, (cx, cz): (i32, i32)) -> Dense {
+    let blocks = (0..65536).map(|i| c.raw(i & 15, i >> 8, i >> 4 & 15));
+    let biomes = match c.biomes() {
+        crate::Biomes::None => Vec::new(),
+        crate::Biomes::Legacy(b) => b.iter().map(|&b| u16::from(b)).collect(),
+        crate::Biomes::Cells(b) => b.to_vec(),
+    };
+    let world = |[x, y, z]: [u8; 3]| [cx * 16 + i32::from(x), i32::from(y), cz * 16 + i32::from(z)];
+    let block_entities = c.block_entities().map(|(p, b)| (world(p), b.clone()));
+    (blocks.collect(), biomes, block_entities.collect())
+}
+
+fn dense_snapshot(s: &ColumnSnapshot) -> Dense {
+    assert_eq!((s.min_y(), s.height(), s.sections().len()), (0, 256, 16));
+    assert_eq!((s.raw(3, -1, 3), s.raw(3, 256, 3)), (None, None));
+    let blocks = (0..65536).map(|i| s.raw(i & 15, i >> 8, i >> 4 & 15).unwrap());
+    let biomes = match s.biomes() {
+        SnapshotBiomes::None => Vec::new(),
+        SnapshotBiomes::Flat(b) => b.iter().map(|&b| u16::from(b)).collect(),
+        SnapshotBiomes::Cells(b) => b.to_vec(),
+        SnapshotBiomes::Blocks(_) => panic!("26.4 only"),
+    };
+    let block_entities = s.block_entities().map(|(p, b)| (p, b.clone()));
+    (blocks.collect(), biomes, block_entities.collect())
+}
+
+/// A snapshot holds what its column held, whatever happens to the world afterwards, and the
+/// world goes on as one that nobody takes snapshots of.
+fn snapshots<V: Version>(cache: Option<&SharedChunks>) {
+    let mut r = Rng(0x1234_5678_9abc_def1);
+    let (mut w, mut plain) = (bot::<V>(cache), bot::<V>(None));
+    refill(&mut r, std::slice::from_mut(&mut w));
+    assert!(w.snapshot((9, 9)).is_none(), "not loaded");
+    w.clear();
+    let mut held: Vec<(ColumnSnapshot, Dense)> = Vec::new();
+    let mut taken = 0;
+    for step in 0..1500 {
+        let op = Op::random::<V>(&mut r);
+        assert_eq!(op.apply(&mut w), op.apply(&mut plain), "step {step}");
+        if step % 10 == 0 {
+            for (p, c) in w.columns().iter() {
+                let at = (p.x, p.z);
+                let s = w.snapshot(at).unwrap();
+                assert_eq!(s.pos(), p);
+                let want = dense(c, at);
+                assert!(dense_snapshot(&s) == want, "step {step} {p:?}");
+                taken += 1;
+                if r.below(4) == 0 {
+                    held.push((s, want));
+                }
+            }
+            assert_same(&plain, &w, &format!("step {step}"));
+        }
+        if held.len() > 12 {
+            let (s, want) = held.swap_remove(r.below(12) as usize);
+            assert!(dense_snapshot(&s) == want, "step {step}: {:?}", s.pos());
+        }
+    }
+    assert!(taken > 100, "{taken}");
+    drop(w);
+    for (s, want) in held {
+        assert!(dense_snapshot(&s) == want, "{:?}", s.pos());
+    }
+    assert_eq!(cache.map_or(0, SharedChunks::entries), 0);
+}
+
 /// Only the block data names a section, and a uniform or all-air one is never stored.
 fn keys_and_uniform_sections<V: Version>() {
     let cache = SharedChunks::new();
@@ -789,6 +865,12 @@ macro_rules! version_tests {
             #[test]
             fn keys_and_uniform_sections() {
                 super::keys_and_uniform_sections::<World>();
+            }
+
+            #[test]
+            fn snapshots() {
+                super::snapshots::<World>(None);
+                super::snapshots::<World>(Some(&super::SharedChunks::new()));
             }
         }
     )*};

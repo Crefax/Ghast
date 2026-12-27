@@ -37,9 +37,16 @@ impl World {
             "minecraft:worldgen/biome" => {
                 self.registries.biome_count = entries.len();
                 let mut names = Vec::with_capacity(entries.len());
+                let mut data = Vec::new();
+                let keep = self.config.biomes;
                 self.registries.biome_climates = entries
                     .map(|(k, v)| {
                         names.push(k);
+                        if keep {
+                            // A copy of its own, as of a block entity's.
+                            let own = |n: &AnonNbt| Bytes::copy_from_slice(n.as_bytes());
+                            data.push(v.and_then(|n| AnonNbt::from_bytes(own(n)).ok()));
+                        }
                         match v {
                             Some(nbt) => climate_from_nbt(nbt),
                             None => crate::climate::Climate::vanilla(k),
@@ -47,6 +54,7 @@ impl World {
                     })
                     .collect();
                 self.registries.biome_names = crate::climate::shared_biome_names(&names);
+                self.registries.biome_data = data;
                 Applied::Changed
             }
             _ => Applied::NotWorldPacket,
@@ -467,22 +475,24 @@ impl World {
         };
         col.set_stored_biomes(biomes.map(Vec::into_boxed_slice));
         if self.config.block_entities {
-            for (bx, y, bz, ty, nbt) in block_entities {
-                let ry = i32::from(y) - min_y;
-                let Some(nbt) = nbt.filter(|n| !n.is_end()) else {
-                    continue;
-                };
-                if !(0..height).contains(&ry) {
-                    continue;
-                }
-                col.put_block_entity(
-                    be_key(i32::from(bx), ry, i32::from(bz)),
-                    BlockEntity::Nbt {
-                        action: u8::try_from(ty).unwrap_or(u8::MAX),
-                        // A copy of its own: a slice would keep the whole packet buffer alive.
-                        nbt: Bytes::copy_from_slice(nbt.as_bytes()),
-                    },
-                );
+            let mut kept = block_entities
+                .filter_map(|(bx, y, bz, ty, nbt)| {
+                    let ry = i32::from(y) - min_y;
+                    let nbt = nbt.filter(|n| !n.is_end() && (0..height).contains(&ry))?;
+                    Some((
+                        be_key(i32::from(bx), ry, i32::from(bz)),
+                        BlockEntity::Nbt {
+                            action: u8::try_from(ty).unwrap_or(u8::MAX),
+                            // A copy of its own: a slice would keep the whole packet buffer
+                            // alive.
+                            nbt: Bytes::copy_from_slice(nbt.as_bytes()),
+                        },
+                    ))
+                })
+                .peekable();
+            if kept.peek().is_some() {
+                let list = &mut col.cold.get_or_insert_default().block_entities;
+                crate::column::store_all(list, height as usize * 256, kept);
             }
         }
         let old = self.columns.replace(x, z, col);

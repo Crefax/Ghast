@@ -250,6 +250,13 @@ impl<const B: u32, const W: usize, const P: usize> Packed<B, W, P> {
         &self.palette[..usize::from(self.len)]
     }
 
+    /// The palette indices of all blocks, `B` bits each, the lowest bits first, in the order of
+    /// [`block_index`].
+    #[must_use]
+    pub fn words(&self) -> &[u64] {
+        &self.words
+    }
+
     /// Palette index of `state`, appending it when there is room.
     fn find_or_insert(&mut self, state: u16) -> Option<usize> {
         let len = usize::from(self.len);
@@ -348,6 +355,27 @@ impl Default for Section {
     }
 }
 
+/// The data of a [`Section`] ([`Section::storage`]). Blocks are in the order of [`block_index`]:
+/// x, then z, then y.
+#[derive(Clone, Copy, Debug)]
+#[non_exhaustive]
+pub enum Storage<'a> {
+    /// Every block has this state.
+    Uniform(u16),
+    /// `bits` (1, 2, 4 or 8) per block in `words`, `64 * bits` of them, the lowest bits first: the
+    /// index of its state in `palette`.
+    Packed {
+        /// Bits per block.
+        bits: u32,
+        /// The states, at most `2^bits` (some may have no block).
+        palette: &'a [u16],
+        /// The indices, all below `palette.len()`.
+        words: &'a [u64],
+    },
+    /// The state of each block.
+    Direct(&'a [u16; VOLUME]),
+}
+
 /// Section index of a block: `y << 8 | z << 4 | x` on the low four bits of each coordinate.
 #[inline]
 #[must_use]
@@ -422,6 +450,34 @@ impl Section {
             Section::Bits4(_) | Section::Shared4(_) => 4,
             Section::Bits8(_) | Section::Shared8(_) => 8,
             Section::Direct(_) | Section::SharedDirect(_) => 16,
+        }
+    }
+
+    /// The stored data as it is, owned or shared: for encoders that copy it instead of reading
+    /// 4096 blocks.
+    #[must_use]
+    pub fn storage(&self) -> Storage<'_> {
+        fn packed<const B: u32, const W: usize, const P: usize>(
+            p: &Packed<B, W, P>,
+        ) -> Storage<'_> {
+            Storage::Packed {
+                bits: B,
+                palette: p.palette(),
+                words: p.words(),
+            }
+        }
+        match self {
+            Section::Uniform(s) => Storage::Uniform(*s),
+            Section::Bits1(p) => packed(p),
+            Section::Bits2(p) => packed(p),
+            Section::Bits4(p) => packed(p),
+            Section::Bits8(p) => packed(p),
+            Section::Direct(d) => Storage::Direct(d),
+            Section::Shared1(p) => packed(p),
+            Section::Shared2(p) => packed(p),
+            Section::Shared4(p) => packed(p),
+            Section::Shared8(p) => packed(p),
+            Section::SharedDirect(d) => Storage::Direct(d),
         }
     }
 
@@ -786,6 +842,38 @@ fn unpack_indices(data: &[u8], sb: u32, out: &mut [u8; VOLUME]) {
     }
 }
 
+/// Whether each of the [`VOLUME`] values of a wire container (`bits` per value, big-endian longs) is
+/// below `end`. Adds `2^bits - end` to every second value of a word at once: what is not below
+/// `end` carries into the place above it, which the masking emptied.
+pub(crate) fn all_below(data: &[u8], bits: u32, end: usize) -> bool {
+    let space = 1u64 << bits;
+    let Some(add) = space.checked_sub(end as u64).filter(|&a| a > 0) else {
+        return true;
+    };
+    let per = 64 / bits;
+    let (mut low, mut adds, mut carries) = (0u64, 0u64, 0u64);
+    for at in (0..per).step_by(2).map(|k| k * bits) {
+        low |= (space - 1) << at;
+        adds |= add << at;
+        carries |= space << at;
+    }
+    // Bits above the last value of a word, and the values after the last one, are not read.
+    let used = |values: u32| u64::MAX >> (64 - values * bits);
+    let words = data.as_chunks::<8>().0;
+    let last = VOLUME / per as usize;
+    let mut over = 0u64;
+    let mut check = |w: u64| over |= ((w & low) + adds) | (((w >> bits) & low) + adds);
+    for w in &words[..last] {
+        check(u64::from_be_bytes(*w) & used(per));
+    }
+    let rest = (VOLUME % per as usize) as u32;
+    if rest > 0 {
+        // The places after the last value read as 0, which is below `end` unless `end` is 0.
+        check(u64::from_be_bytes(words[last]) & used(rest));
+    }
+    over & carries == 0
+}
+
 /// Why a paletted container was rejected.
 pub(crate) type BuildError = &'static str;
 
@@ -1125,6 +1213,58 @@ mod tests {
             .unwrap();
         assert_eq!(s.bits(), 16);
         check(&s, &idx.iter().map(|&k| k as u16).collect::<Vec<_>>());
+    }
+
+    /// [`all_below`] against reading value by value, with garbage in the bits no value uses.
+    #[test]
+    fn all_below_finds_every_value() {
+        let mut x = 0x9E37_79B9_7F4A_7C15u64;
+        let mut rng = || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        for bits in 1..=17u32 {
+            let per = (64 / bits) as usize;
+            for end in [
+                0,
+                1,
+                2,
+                3,
+                5,
+                9,
+                16,
+                68,
+                200,
+                256,
+                1 << (bits - 1),
+                1 << bits,
+            ] {
+                // One value too large at a time, or none.
+                for bad in [None, Some(0), Some(1), Some(per - 1), Some(VOLUME - 1)] {
+                    let mut words: Vec<u64> =
+                        (0..VOLUME.div_ceil(per)).map(|_| rng() << 1 | 1).collect();
+                    for i in 0..VOLUME {
+                        let v = if bad == Some(i) {
+                            end as u64
+                        } else {
+                            rng() % end.max(1) as u64
+                        };
+                        let at = (i % per) as u32 * bits;
+                        let w = &mut words[i / per];
+                        *w &= !(((1u64 << bits) - 1) << at);
+                        *w |= (v & ((1u64 << bits) - 1)) << at;
+                    }
+                    let naive = (0..VOLUME).all(|i| {
+                        let v = words[i / per] >> ((i % per) as u32 * bits);
+                        ((v & ((1u64 << bits) - 1)) as usize) < end
+                    });
+                    let got = all_below(&be(&words), bits, end);
+                    assert_eq!(got, naive, "bits {bits} end {end} bad {bad:?}");
+                }
+            }
+        }
     }
 
     #[test]

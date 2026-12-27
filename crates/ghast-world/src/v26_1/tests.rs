@@ -63,6 +63,56 @@ fn day_clock_follows_the_dimension() {
     assert_eq!(t.default_clock.as_deref(), Some("minecraft:the_end"));
 }
 
+/// A biome's data is kept as sent, and only by a world that keeps biomes; the dimension's
+/// ambient light comes from its data, or is vanilla's.
+#[test]
+fn registry_data_of_biomes_and_dimensions() {
+    let compound = |entries: &[(&str, Tag)]| {
+        let entries = entries.iter().map(|(k, v)| (k.to_string(), v.clone()));
+        let c = ghast_protocol::nbt::Compound(entries.collect());
+        AnonNbt::from_tag(&Tag::Compound(c)).unwrap()
+    };
+    let misty = compound(&[
+        ("has_precipitation", Tag::Byte(1)),
+        ("temperature", Tag::Float(0.5)),
+        ("x", Tag::Int(3)),
+    ]);
+    for on in [false, true] {
+        let mut w = World::new(WorldConfig::default().with_biomes(on));
+        let entries = [("minecraft:plains", None), ("x:misty", Some(&misty))];
+        w.apply_registry("minecraft:worldgen/biome", entries.into_iter());
+        let r = w.registries();
+        assert_eq!(
+            r.biome_names[..],
+            ["minecraft:plains".into(), "x:misty".into()]
+        );
+        let want = [None, Some(misty.clone())];
+        assert_eq!(r.biome_data, if on { &want[..] } else { &[] });
+        // A reconfiguration replaces it.
+        w.apply_registry(
+            "minecraft:worldgen/biome",
+            [("minecraft:desert", None)].into_iter(),
+        );
+        assert_eq!(w.registries().biome_data.len(), usize::from(on));
+    }
+    let light = |name| DimensionType::vanilla(name).unwrap().ambient_light;
+    assert_eq!(light("minecraft:overworld"), 0.0);
+    assert_eq!(light("minecraft:overworld_caves"), 0.0);
+    assert_eq!(light("minecraft:the_nether"), 0.1);
+    assert_eq!(light("minecraft:the_end"), 0.25);
+    let dim = [("min_y", Tag::Int(0)), ("height", Tag::Int(256))];
+    let of = |light: Option<Tag>| {
+        let mut dim = dim.to_vec();
+        dim.extend(light.map(|l| ("ambient_light", l)));
+        let d = DimensionType::from_nbt("x:dim", &compound(&dim));
+        d.unwrap().ambient_light
+    };
+    assert_eq!(of(Some(Tag::Float(0.7))), 0.7);
+    assert_eq!(of(Some(Tag::Double(0.5))), 0.5);
+    assert_eq!(of(Some(Tag::Int(1))), 1.0);
+    assert_eq!(of(None), 0.0);
+}
+
 /// A chunk body: section 7 (y 48..64) has `top` in its top row (y 63) and `rest` below,
 /// as a 4-bit linear palette; every other section is single-value air.
 fn chunk(cx: i32, cz: i32, top: u16, rest: u16) -> Bytes {
@@ -864,6 +914,43 @@ fn malformed_sections_are_not_stored() {
     assert_eq!(cache.entries(), 0);
 }
 
+/// A block change copies the column's section array only while a snapshot holds it, once per
+/// snapshot, and never writes to what a snapshot reads.
+#[test]
+fn a_block_change_copies_only_a_held_column() {
+    for shared in [false, true] {
+        let mut w = overworld();
+        w.set_shared_chunks(shared.then(SharedChunks::new));
+        w.apply_map_chunk_body(&chunk(0, 0, 9, 1)).unwrap();
+        // Block (x, 50, 0) counts the changes.
+        let mut x = 0;
+        let mut change = |w: &mut World| {
+            x += 1;
+            assert!(w.set_block_state(x, 50, 0, state(7)));
+        };
+        let array = |w: &World| w.column(0, 0).unwrap().sections().as_ptr();
+        change(&mut w);
+        let own = array(&w);
+        change(&mut w);
+        assert_eq!(array(&w), own, "nobody holds it");
+        drop(w.column_snapshot(0, 0));
+        change(&mut w);
+        assert_eq!(array(&w), own, "nobody holds it any more");
+        let s = w.column_snapshot(0, 0).unwrap();
+        assert_eq!(s.sections().as_ptr(), own, "not copied");
+        change(&mut w);
+        let copy = array(&w);
+        assert_ne!(copy, own);
+        change(&mut w);
+        assert_eq!(array(&w), copy, "copied once");
+        let row = |raw: &dyn Fn(i32) -> Option<u16>| (1..7).map(raw).collect::<Vec<_>>();
+        let taken = row(&|x| s.raw(x, 50, 0));
+        assert_eq!(taken, [7, 7, 7, 1, 1, 1].map(Some));
+        let now = row(&|x| w.block_state(x, 50, 0).map(|s| s.id()));
+        assert_eq!(now, [7, 7, 7, 7, 7, 1].map(Some));
+    }
+}
+
 #[test]
 fn batch_size_matches_vanilla_formula() {
     let mut b = ChunkBatchSize::default();
@@ -954,6 +1041,92 @@ fn biome_containers_of_this_version() {
     // A section with one biome in every cell reads as a single biome.
     let s = read(&biome_container(1, Some(&[5, 6]), 1, &[0; BIOME_CELLS]), 68).unwrap();
     assert_eq!(s, BiomeSection::Single(5));
+}
+
+/// Containers of every bit count with valid and broken contents (palettes with repeated,
+/// unused and too few ids, garbage above the last value of a word) against a reader that takes
+/// value by value; keeping the biomes or not, the errors and the bytes read are the same.
+#[test]
+fn biome_containers_match_a_plain_reader() {
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    let mut rng = |n: usize| {
+        x ^= x << 13;
+        x ^= x >> 7;
+        x ^= x << 17;
+        (x >> 11) as usize % n
+    };
+    let count = 68;
+    let (mut good, mut bad, mut packed) = (0, 0, 0);
+    for round in 0..400 {
+        let palette_bits = if BLOCK_BIOMES { 8 } else { 3 };
+        let bits = 1 + round as u32 % (palette_bits + 1);
+        let global = bits > palette_bits;
+        let storage = if global { ceil_log2(count) } else { bits };
+        let n = 1 + rng(1 << bits.min(8));
+        let ids: Vec<u16> = (0..n).map(|_| rng(count) as u16).collect();
+        // Values up to `end`: past the palette (or the registry) in some rounds.
+        let len = if global { count } else { n };
+        let end = (len + usize::from(rng(8) == 0)).min(1 << storage);
+        let few = if rng(2) == 0 { end } else { end.min(3) };
+        let mut cells: Vec<u16> = (0..BIOME_CELLS).map(|_| rng(few) as u16).collect();
+        if rng(4) == 0 {
+            cells.fill(rng(end) as u16);
+        }
+        if rng(4) == 0 {
+            cells[BIOME_CELLS - 1] = (end - 1) as u16;
+        }
+        let pal: Vec<i32> = ids.iter().map(|&b| i32::from(b)).collect();
+        let mut wire = biome_container(bits as u8, (!global).then_some(&pal), storage, &cells);
+        let spare = 64 % storage;
+        if spare > 0 {
+            // The top bits of every long belong to no value.
+            let longs = BIOME_CELLS.div_ceil((64 / storage) as usize);
+            let at = wire.len() - longs * 8;
+            wire[at..].iter_mut().step_by(8).for_each(|b| *b |= 0x80);
+        }
+        let want: Option<Vec<u16>> = cells
+            .iter()
+            .map(|&c| match global {
+                true => (usize::from(c) < count).then_some(c),
+                false => ids.get(usize::from(c)).copied(),
+            })
+            .collect();
+        let wire = Bytes::from(wire);
+        let (mut a, mut b) = (Reader::new(&wire), Reader::new(&wire));
+        let got = read_biomes(&mut a, ceil_log2(count), count);
+        let skipped = skip_biomes(&mut b, ceil_log2(count), count);
+        assert_eq!((a.remaining(), b.remaining()), (0, 0));
+        match (want, got) {
+            (Some(want), Ok(s)) => {
+                assert!(skipped.is_ok());
+                assert!(
+                    (0..BIOME_CELLS).all(|i| s.get(i) == want[i]),
+                    "round {round}"
+                );
+                if let BiomeSection::Packed(p) = &s {
+                    packed += 1;
+                    p.to_section().for_each(|i, b| assert_eq!(b, want[i]));
+                    assert!(p.ids().iter().all(|b| ids.contains(b) || global));
+                }
+                let distinct = std::collections::BTreeSet::from_iter(&want).len();
+                let kept = match s {
+                    BiomeSection::Single(_) => 1..=1,
+                    BiomeSection::Packed(_) => 2..=4,
+                    BiomeSection::Cells(_) if BLOCK_BIOMES => 5..=count,
+                    BiomeSection::Cells(_) => 2..=count,
+                };
+                assert!(kept.contains(&distinct), "round {round}: {distinct} {s:?}");
+                good += 1;
+            }
+            (None, Err(e)) => {
+                assert_eq!(skipped, Err(e));
+                bad += 1;
+            }
+            (want, got) => panic!("round {round}: want {want:?}, got {got:?}"),
+        }
+    }
+    assert!(good > 200 && bad > 10, "{good} {bad}");
+    assert_eq!(packed > 50, BLOCK_BIOMES, "{packed}");
 }
 
 #[test]

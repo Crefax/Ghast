@@ -7,6 +7,8 @@ use crate::paletted::Section;
 use crate::section::{Counted, block_index};
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 use crate::shared::SharedChunks;
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+use crate::snapshot::{ColumnSnapshot, SnapshotBiomes};
 
 /// Number of sections in a column (both 1.8 and 1.16.5 have a fixed 0..256 build height).
 pub const SECTIONS: usize = 16;
@@ -185,6 +187,99 @@ pub(crate) fn put_nbt(
         },
     );
     crate::Applied::Changed
+}
+
+/// Stores many block entities of one column in order: one at a place that already has one replaces
+/// it. Keys are below `places` (blocks of the column).
+#[cfg_attr(
+    not(any(
+        feature = "v1_12",
+        feature = "v1_16_5",
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    )),
+    allow(dead_code)
+)]
+pub(crate) fn store_all<K: Copy + PartialEq + Into<u32>>(
+    list: &mut Vec<(K, BlockEntity)>,
+    places: usize,
+    items: impl Iterator<Item = (K, BlockEntity)>,
+) {
+    /// So many are searched for in the list one by one; a longer one gets a bit per place.
+    const SEARCHED: usize = 32;
+    let mut taken: Vec<u64> = Vec::new();
+    // Where in the list each place is, from the first one on that comes again (a server sends each
+    // place once, so nearly never).
+    let mut index: Vec<u32> = Vec::new();
+    for (n, (key, be)) in items.enumerate() {
+        let bit = |k: K| (k.into() as usize / 64, 1u64 << (k.into() % 64));
+        if n == SEARCHED {
+            taken = vec![0; places.div_ceil(64)];
+            for &(k, _) in list.iter() {
+                let (word, mask) = bit(k);
+                taken[word] |= mask;
+            }
+        }
+        let place = key.into() as usize;
+        let old = if n < SEARCHED {
+            list.iter().position(|(k, _)| *k == key)
+        } else {
+            let (word, mask) = bit(key);
+            let there = taken[word] & mask != 0;
+            taken[word] |= mask;
+            if there && index.is_empty() {
+                index = vec![0; places];
+                for (i, &(k, _)) in list.iter().enumerate() {
+                    index[k.into() as usize] = i as u32;
+                }
+            }
+            there.then(|| index[place] as usize)
+        };
+        match old {
+            Some(i) => list[i].1 = be,
+            None => {
+                if let Some(i) = index.get_mut(place) {
+                    *i = list.len() as u32;
+                }
+                list.push((key, be));
+            }
+        }
+    }
+}
+
+/// Stores a chunk packet's block entity list (1.9.4 to 1.17): each compound goes to the loaded
+/// column containing its `x` / `y` / `z` ints; entries without them are skipped.
+#[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+pub(crate) fn put_chunk_nbt(columns: &mut ColumnMap, list: &[ghast_protocol::nbt::RawNbt]) {
+    use ghast_protocol::nbt::Tag;
+    let mut placed = list
+        .iter()
+        .filter_map(|nbt| {
+            let tree = nbt.parse().ok()??;
+            let c = tree.tag.as_compound()?;
+            let int = |k: &str| match c.get(k) {
+                Some(Tag::Int(v)) => Some(*v),
+                _ => None,
+            };
+            Some((int("x")?, int("y")?, int("z")?, nbt))
+        })
+        .filter(|(_, y, _, _)| (MIN_Y..MAX_Y).contains(y))
+        .peekable();
+    // One look-up for the entries of one column (all of them, from a vanilla server).
+    while let Some(&(x, _, z, _)) = placed.peek() {
+        let at = ChunkPos::of_block(x, z);
+        let same = std::iter::from_fn(|| placed.next_if(|b| ChunkPos::of_block(b.0, b.2) == at));
+        let entities = same.map(|(x, y, z, nbt)| {
+            let nbt = bytes::Bytes::copy_from_slice(nbt.as_bytes());
+            (be_key(x, y, z), BlockEntity::Nbt { action: 0, nbt })
+        });
+        match columns.get_mut(at.x, at.z) {
+            Some(col) => store_all(&mut col.block_entities, 1 << 16, entities),
+            None => entities.for_each(drop),
+        }
+    }
 }
 
 /// Column-local key of a block position: `y << 8 | z << 4 | x` (`y` in `0..256`).
@@ -668,6 +763,31 @@ impl ColumnMap<Column> {
                 .iter()
                 .map(|(_, c)| c.heap_bytes())
                 .sum::<usize>()
+    }
+}
+
+#[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
+impl ColumnMap<Column> {
+    /// The snapshot of a loaded column: its packed sections are copied (storage of a
+    /// [`SharedChunks`] store is not, it gets one more holder).
+    pub(crate) fn snapshot(&self, cx: i32, cz: i32) -> Option<ColumnSnapshot> {
+        let col = self.get(cx, cz)?;
+        let biomes = match &col.biomes {
+            Biomes::None => SnapshotBiomes::None,
+            Biomes::Legacy(b) => SnapshotBiomes::Flat(b.clone()),
+            Biomes::Cells(b) => SnapshotBiomes::Cells(b.clone()),
+        };
+        let sections = col.sections.slots.iter();
+        Some(ColumnSnapshot::stored(
+            ChunkPos::new(cx, cz),
+            MIN_Y,
+            sections.map(|s| s.clone().unwrap_or_default()).collect(),
+            biomes,
+            // `be_key` is the snapshot's key (the build height starts at 0).
+            col.block_entities
+                .iter()
+                .map(|(k, b)| (u32::from(*k), b.clone())),
+        ))
     }
 }
 
@@ -1254,5 +1374,118 @@ mod tests {
             c.set_raw(0, 0, 0, 1);
             assert!(c.section(0).unwrap().bits() > bits, "{} states", full + 1);
         }
+    }
+
+    /// [`store_all`] does what storing one by one does: the order of the first arrivals, the
+    /// last data.
+    #[test]
+    fn many_block_entities_at_once() {
+        let mut x = 0x9E37_79B9u32;
+        let mut rng = |n: u32| {
+            x = x.wrapping_mul(0x0019_660D).wrapping_add(0x3C6E_F35F);
+            (x >> 8) % n
+        };
+        // Few places: many come twice. Many: nearly none does.
+        for places in [1, 20, 64, 500, 1 << 16] {
+            let (mut all, mut single) = (Vec::new(), Column::empty());
+            // Into an empty list, then into one that has some.
+            for batch in [0, 1, 31, 32, 33, 700, 40] {
+                let items: Vec<(u16, BlockEntity)> = (0..batch)
+                    .map(|_| {
+                        let nbt = bytes::Bytes::from(rng(1000).to_le_bytes().to_vec());
+                        (rng(places) as u16, BlockEntity::Nbt { action: 0, nbt })
+                    })
+                    .collect();
+                for (k, be) in items.iter().cloned() {
+                    let [x, y, z] = [k & 15, k >> 8, k >> 4 & 15].map(i32::from);
+                    single.put_block_entity(x, y, z, be);
+                }
+                store_all(&mut all, places as usize, items.into_iter());
+                assert_eq!(all, single.block_entities, "{places} places, {batch}");
+            }
+        }
+    }
+
+    /// A list that names the same places again and again is not searched for each of them.
+    #[test]
+    fn repeated_block_entities_are_not_searched_for() {
+        use std::cell::Cell;
+        thread_local!(static COMPARED: Cell<usize> = const { Cell::new(0) });
+        #[derive(Clone, Copy, Debug)]
+        struct Key(u32);
+        impl PartialEq for Key {
+            fn eq(&self, other: &Self) -> bool {
+                COMPARED.set(COMPARED.get() + 1);
+                self.0 == other.0
+            }
+        }
+        impl From<Key> for u32 {
+            fn from(k: Key) -> u32 {
+                k.0
+            }
+        }
+        const PLACES: u32 = 5000;
+        let be = |n: u32| BlockEntity::Nbt {
+            action: 0,
+            nbt: bytes::Bytes::copy_from_slice(&n.to_le_bytes()),
+        };
+        // Every place, then the last one many times, then all in the other direction.
+        let places = (0..PLACES)
+            .chain(std::iter::repeat_n(PLACES - 1, 5000))
+            .chain((0..PLACES).rev());
+        let items = places.enumerate().map(|(n, k)| (Key(k), be(n as u32)));
+        let mut list = Vec::new();
+        store_all(&mut list, PLACES as usize, items);
+        assert!(COMPARED.get() < 1000, "{} compared", COMPARED.get());
+        assert_eq!(list.len(), PLACES as usize);
+        for (i, (k, data)) in list.iter().enumerate() {
+            assert_eq!((k.0, data), (i as u32, &be(3 * PLACES - 1 - i as u32)));
+        }
+    }
+
+    /// The block entity list of a chunk packet: entries go to the column their position is in,
+    /// whatever their order; those of no loaded column or outside the world are dropped.
+    #[cfg(any(feature = "v1_12", feature = "v1_16_5"))]
+    #[test]
+    fn chunk_block_entities_by_position() {
+        use ghast_protocol::nbt::RawNbt;
+        let nbt = |ints: &[(&str, i32)]| {
+            let mut b = vec![10, 0, 0];
+            for (k, v) in ints {
+                b.extend([3, 0, k.len() as u8]);
+                b.extend(k.bytes());
+                b.extend(v.to_be_bytes());
+            }
+            b.push(0);
+            RawNbt::from_bytes(b.into()).unwrap()
+        };
+        let at = |x, y, z, n| nbt(&[("x", x), ("y", y), ("z", z), ("n", n)]);
+        let mut list: Vec<RawNbt> = (0..200).map(|i| at(i % 16, i, i % 7, i)).collect();
+        list.extend([
+            at(-1, 5, 0, 1),
+            at(2, 5, 0, 2),
+            at(-1, 5, 0, 3),
+            at(40, 5, 0, 4),
+            at(3, 256, 0, 5),
+            at(3, -1, 0, 6),
+            nbt(&[("x", 1), ("y", 1)]),
+            RawNbt::END,
+            at(2, 5, 0, 7),
+        ]);
+        let mut m = ColumnMap::default();
+        m.insert(0, 0, Column::empty());
+        m.insert(-1, 0, Column::empty());
+        put_chunk_nbt(&mut m, &list);
+        let data = |i: usize| BlockEntity::Nbt {
+            action: 0,
+            nbt: list[i].as_bytes().clone(),
+        };
+        let own = m.get(0, 0).unwrap();
+        assert_eq!(own.block_entities().count(), 201);
+        assert_eq!(own.block_entity(7, 39, 4), Some(&data(39)));
+        assert_eq!(own.block_entity(2, 5, 0), Some(&data(208)), "the last one");
+        let west = m.get(-1, 0).unwrap();
+        assert_eq!(west.block_entities().count(), 1);
+        assert_eq!(west.block_entity(15, 5, 0), Some(&data(202)));
     }
 }

@@ -25,7 +25,7 @@ use crate::column::{
 };
 use crate::helpers::{LIGHT_BYTES, changed, nibbles, same_block_id as same_block};
 use crate::section::{Counted, SECTION_VOLUME, SectionBuilder};
-use crate::{Applied, ChunkPos, SharedChunks, WorldConfig, WorldError};
+use crate::{Applied, ChunkPos, ColumnSnapshot, SharedChunks, WorldConfig, WorldError};
 
 /// Protocol number (keeps the sections of different block-id tables apart in a store).
 const PROTOCOL: u16 = 47;
@@ -111,6 +111,13 @@ impl World {
     #[must_use]
     pub fn column(&self, chunk_x: i32, chunk_z: i32) -> Option<&Column> {
         self.columns.get(chunk_x, chunk_z)
+    }
+
+    /// A copy of a loaded column that later changes do not touch, to be read away from the world
+    /// (`None`: not loaded).
+    #[must_use]
+    pub fn column_snapshot(&self, chunk_x: i32, chunk_z: i32) -> Option<ColumnSnapshot> {
+        self.columns.snapshot(chunk_x, chunk_z)
     }
 
     /// All loaded columns.

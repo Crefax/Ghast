@@ -282,6 +282,11 @@ fn protocol_capture_loads() {
     let plains = w.biome_at(0, 0, 0).unwrap();
     assert_eq!(names[usize::from(plains)], "minecraft:plains");
     assert_eq!(w.biome_zoom_seed(), 0, "26.4 sends no hashed seed");
+    // The client said it knows the vanilla pack: names without data.
+    let r = w.registries();
+    assert!(r.biome_names.iter().map(|n| &**n).eq(&names));
+    assert_eq!(r.biome_data, vec![None; 68]);
+    assert_eq!(w.dimension().unwrap().kind.nbt, None);
 }
 
 /// Every biome of the 26.4 registry has a vanilla climate (26.4 added `ice_caves`).
@@ -347,7 +352,7 @@ fn biomes_per_block_match_the_server_probes() {
         let min_y = w.min_y().unwrap();
         let section =
             &w.column(x >> 4, z >> 4).unwrap().biomes().unwrap()[((y - min_y) >> 4) as usize];
-        if matches!(section, BiomeSection::Cells(_)) {
+        if matches!(section, BiomeSection::Packed(_)) {
             mixed += 1;
         }
         n += 1;
@@ -363,10 +368,10 @@ fn biomes_per_block_match_the_server_probes() {
                 BiomeSection::Single(b) => {
                     distinct.insert(*b);
                 }
-                BiomeSection::Cells(cells) => {
-                    distinct.extend(cells.iter().copied());
+                BiomeSection::Packed(cells) => {
+                    distinct.extend((0..4096).map(|i| cells.get(i)));
                     // A biome border that is not on a 4-block boundary: impossible before 26.4.
-                    let i = |x: usize, y: usize, z: usize| cells[(y << 8) | (z << 4) | x];
+                    let i = |x: usize, y: usize, z: usize| cells.get((y << 8) | (z << 4) | x);
                     let off_grid = (0..4096).any(|k| {
                         let (x, y, z) = (k & 15, k >> 8, (k >> 4) & 15);
                         i(x, y, z) != i(x & !3, y & !3, z & !3)
@@ -375,7 +380,7 @@ fn biomes_per_block_match_the_server_probes() {
                         fine += 1;
                     }
                 }
-                _ => {}
+                other => panic!("one biome per block is never {other:?}"),
             }
         }
     }
@@ -471,7 +476,7 @@ fn dump_probe_candidates() {
         }
         let col = w.column(p.x, p.z).unwrap();
         for (j, sec) in col.biomes().unwrap().iter().enumerate() {
-            if let BiomeSection::Cells(_) = sec {
+            if let BiomeSection::Packed(_) = sec {
                 for i in 0..8i32 {
                     let (x, z) = (p.x * 16 + (i * 5 + 3) % 16, p.z * 16 + (i * 9 + 1) % 16);
                     biome(x, min_y + j as i32 * 16 + (i * 7) % 16, z);

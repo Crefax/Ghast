@@ -105,6 +105,38 @@ impl World {
         self.columns.get(chunk_x, chunk_z)
     }
 
+    /// A copy of a loaded column that later changes do not touch, to be read away from the world
+    /// (`None`: not loaded). The blocks are not copied: a snapshot holds the column's section
+    /// array, and only while it does the next block change in the column copies that array.
+    #[must_use]
+    pub fn column_snapshot(&self, chunk_x: i32, chunk_z: i32) -> Option<ColumnSnapshot> {
+        let col = self.columns.get(chunk_x, chunk_z)?;
+        let biomes = match col.biomes() {
+            None => SnapshotBiomes::None,
+            Some(b) if BLOCK_BIOMES => {
+                SnapshotBiomes::Blocks(b.iter().map(BiomeSection::to_section).collect())
+            }
+            Some(b) => {
+                let mut cells = Vec::with_capacity(b.len() * BIOME_CELLS);
+                for s in b {
+                    match s {
+                        BiomeSection::Single(b) => cells.extend([*b; BIOME_CELLS]),
+                        BiomeSection::Cells(c) => cells.extend_from_slice(&c[..]),
+                        BiomeSection::Packed(p) => cells.extend((0..BIOME_CELLS).map(|i| p.get(i))),
+                    }
+                }
+                SnapshotBiomes::Cells(cells.into_boxed_slice())
+            }
+        };
+        Some(ColumnSnapshot::stored(
+            ChunkPos::new(chunk_x, chunk_z),
+            self.min_y,
+            Arc::clone(&col.sections),
+            biomes,
+            col.stored_block_entities().iter().cloned(),
+        ))
+    }
+
     /// All loaded columns.
     #[must_use]
     pub fn columns(&self) -> &ColumnMap<Column> {
@@ -207,14 +239,20 @@ impl World {
     /// [`World::set_biomes`]). Vanilla reads plains in a column it does not have.
     #[must_use]
     pub fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
-        let d = self.dim.as_ref()?;
         if BLOCK_BIOMES {
+            // A loaded column has a section of biomes for every 16 rows of the dimension.
             let biomes = self.columns.get(x >> 4, z >> 4)?.biomes()?;
-            let y = y.clamp(d.kind.min_y, d.kind.min_y + d.kind.height - 1);
-            let ry = y - d.kind.min_y;
-            let section = biomes.get((ry >> 4) as usize)?;
-            return Some(section.get((((ry & 15) << 8) | ((z & 15) << 4) | (x & 15)) as usize));
+            let ry = y.wrapping_sub(self.min_y);
+            if let Some(section) = biomes.get((ry as u32 >> 4) as usize) {
+                return Some(section.get(block_index(x, ry, z)));
+            }
+            return Some(if y < self.min_y {
+                biomes.first()?.get(block_index(x, 0, z))
+            } else {
+                biomes.last()?.get(block_index(x, 15, z))
+            });
         }
+        let d = self.dim.as_ref()?;
         let [qx, qy, qz] = crate::climate::zoom_cell(self.biome_zoom_seed, x, y, z);
         let biomes = self.columns.get(qx >> 2, qz >> 2)?.biomes()?;
         let lo = d.kind.min_y >> 2;

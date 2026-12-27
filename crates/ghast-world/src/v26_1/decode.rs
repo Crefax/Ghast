@@ -231,33 +231,31 @@ pub(super) fn read_biomes(
     global_bits: u32,
     count: usize,
 ) -> Result<BiomeSection, &'static str> {
-    let mut cells = [0u16; BIOME_CELLS];
-    Ok(
-        match read_biome_cells(r, global_bits, count, Some(&mut cells))? {
-            Some(single) => BiomeSection::Single(single),
-            None => BiomeSection::Cells(Box::new(cells)),
-        },
-    )
+    read_biome_container(r, global_bits, count, true)
 }
 
 /// Reads and checks one biome container without keeping it (the same errors as
 /// [`read_biomes`], no allocation).
-fn skip_biomes(r: &mut Reader<'_>, global_bits: u32, count: usize) -> Result<(), &'static str> {
-    read_biome_cells(r, global_bits, count, None).map(|_| ())
-}
-
-/// Reads one biome container (into `cells` when given); `Some(biome)` when `cells` is given
-/// and the whole section has one biome (`cells` is then unspecified).
-fn read_biome_cells(
+pub(super) fn skip_biomes(
     r: &mut Reader<'_>,
     global_bits: u32,
     count: usize,
-    mut cells: Option<&mut [u16; BIOME_CELLS]>,
-) -> Result<Option<u16>, &'static str> {
+) -> Result<(), &'static str> {
+    read_biome_container(r, global_bits, count, false).map(|_| ())
+}
+
+/// Reads one biome container. Not to `keep` it: only checked, the result is unspecified.
+fn read_biome_container(
+    r: &mut Reader<'_>,
+    global_bits: u32,
+    count: usize,
+    keep: bool,
+) -> Result<BiomeSection, &'static str> {
     // Palette bit counts: 1..=3 linear before 26.4; 1..=4 linear and 5..=8 hash from 26.4 on.
     const PALETTE_BITS: i8 = if BLOCK_BIOMES { 8 } else { 3 };
     const LINEAR_BITS: i8 = if BLOCK_BIOMES { 4 } else { 3 };
     const EOF: &str = "truncated";
+    const PAST_PALETTE: &str = "biome index past the palette";
     let check = |id: i32| -> Result<u16, &'static str> {
         u16::try_from(id)
             .ok()
@@ -268,7 +266,7 @@ fn read_biome_cells(
     let (storage, palette) = match bits {
         0 => {
             let id = check(r.read_varint().map_err(|_| EOF)?)?;
-            return Ok(Some(id));
+            return Ok(BiomeSection::Single(id));
         }
         1..=PALETTE_BITS => {
             let n = r.read_varint().map_err(|_| EOF)?;
@@ -295,7 +293,19 @@ fn read_biome_cells(
     let per = (64 / storage) as usize;
     let longs = BIOME_CELLS.div_ceil(per);
     let data = r.take(longs * 8).map_err(|_| EOF)?;
+    if BLOCK_BIOMES && let Some((pal, n)) = &palette {
+        if !all_below(data, storage, *n) {
+            return Err(PAST_PALETTE);
+        }
+        if !keep {
+            return Ok(BiomeSection::Single(0));
+        }
+        if let Some(p) = PackedBiomes::from_wire(storage, &pal[..(*n).min(256)], data) {
+            return Ok(BiomeSection::Packed(p));
+        }
+    }
     let mask = (1u64 << storage) - 1;
+    let mut cells = [0u16; BIOME_CELLS];
     let mut i = 0;
     for w in data.as_chunks::<8>().0 {
         let mut x = u64::from_be_bytes(*w);
@@ -307,21 +317,22 @@ fn read_biome_cells(
             let id = match &palette {
                 Some((pal, n)) => {
                     if v >= *n {
-                        return Err("biome index past the palette");
+                        return Err(PAST_PALETTE);
                     }
                     pal[v]
                 }
                 None => check(v as i32)?,
             };
-            if let Some(c) = cells.as_deref_mut() {
-                c[i] = id;
-            }
+            cells[i] = id;
             x >>= storage;
             i += 1;
         }
     }
-    match cells {
-        Some(c) if c.iter().all(|&v| v == c[0]) => Ok(Some(c[0])),
-        _ => Ok(None),
-    }
+    Ok(if !keep || cells.iter().all(|&v| v == cells[0]) {
+        BiomeSection::Single(cells[0])
+    } else if BLOCK_BIOMES && let Some(p) = PackedBiomes::from_ids(&cells) {
+        BiomeSection::Packed(p)
+    } else {
+        BiomeSection::Cells(Box::new(cells))
+    })
 }

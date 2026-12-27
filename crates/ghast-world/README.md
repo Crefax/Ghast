@@ -54,7 +54,12 @@ raw fields for callers that do not build packet structs.
 - `ColumnMap`: version-independent map of loaded columns (`get`, `raw`, `contains`, `iter`, ...).
 - `World::view(x, z) -> View`: the world around one place, for many reads in a small box (what the
   physics ticks and the crosshair use). Reads up to 8 blocks away look each column up once.
-- `Section` (`Uniform`, `Bits1` … `Bits8`, `Direct`, see below), `block_index(x, y, z)`.
+- `World::column_snapshot(cx, cz) -> Option<ColumnSnapshot>` (every version): a column as it is
+  now, to encode or save on another thread while the world goes on. It has the sections (all-air ones
+  too), `raw(x, y, z)`, `biomes()` (`SnapshotBiomes`: per column, per 4×4×4 cell or per block, as the
+  version sends them), `block_entities()` in world coordinates, `min_y()` and `height()`; no light.
+- `Section` (`Uniform`, `Bits1` … `Bits8`, `Direct`, see below), `block_index(x, y, z)`;
+  `Section::storage()` gives the packed words and the palette.
 - `Border`: centre, `size()` (interpolated), `target_size()`, warning fields.
 - `WorldConfig` (`#[non_exhaustive]`; build it with
   `WorldConfig::default().with_biomes(..).with_light(..).with_block_entities(..)`): `biomes`
