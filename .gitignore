@@ -64,7 +64,7 @@ flamegraph*.svg
 /docs/book/book/
 
 # Downloaded inputs (minecraft-data, npm deps for differential tests)
-/.cache/
+.cache/
 node_modules/
 
 # Local lab servers (Paper/Grim jars, worlds, logs, built plugin) and baseline-bot deps: never committed
