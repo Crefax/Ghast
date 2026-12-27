@@ -6,9 +6,16 @@
 //!
 //! Since 1.20.3 chat is unnamed network NBT ([`AnonNbt`]) with the
 //! same structure (a bare string tag, a compound, or a list); [`nbt_to_plain_text`]
-//! extracts the text without any extra dependency.
+//! extracts the text without any extra dependency, [`nbt_to_json`] gives the whole component as
+//! JSON. `Component` (feature `chat-json`) keeps one as it was sent, in either form.
 
 use crate::nbt::{AnonNbt, Tag};
+
+mod component;
+
+#[cfg(feature = "chat-json")]
+pub use component::Component;
+pub use component::nbt_to_json;
 
 /// Converts an NBT chat component (1.20.3+) to plain text: `text`, `extra`, and
 /// `translate` keys with their `with` arguments appended, like `to_plain_text`.

@@ -188,6 +188,13 @@ impl AnonNbt {
         self.0.first() == Some(&tag::END)
     }
 
+    /// Moves the bytes to an allocation of their own (see [`RawNbt::detach`]).
+    pub fn detach(&mut self) {
+        if self.0.len() > 1 {
+            self.0 = Bytes::copy_from_slice(&self.0);
+        }
+    }
+
     /// Tag type of the root.
     #[inline]
     pub fn tag_type(&self) -> u8 {
@@ -327,7 +334,7 @@ impl Encode for AnonNbt {
 }
 
 /// Skips the payload of a tag of type `ty`.
-fn skip_payload(r: &mut Reader<'_>, ty: u8, depth: usize) -> DecodeResult<()> {
+pub(crate) fn skip_payload(r: &mut Reader<'_>, ty: u8, depth: usize) -> DecodeResult<()> {
     match ty {
         tag::BYTE => r.skip(1),
         tag::SHORT => r.skip(2),
@@ -388,7 +395,7 @@ fn skip_payload(r: &mut Reader<'_>, ty: u8, depth: usize) -> DecodeResult<()> {
 }
 
 /// Reads an `i32` array length and checks it against the remaining input.
-fn read_array_len(r: &mut Reader<'_>, elem_size: usize) -> DecodeResult<usize> {
+pub(crate) fn read_array_len(r: &mut Reader<'_>, elem_size: usize) -> DecodeResult<usize> {
     let n = r.read_i32()?;
     r.check_count(i64::from(n), elem_size)
 }
@@ -405,7 +412,7 @@ fn min_size(elem: u8) -> usize {
     }
 }
 
-fn read_list_len(r: &mut Reader<'_>, elem: u8) -> DecodeResult<usize> {
+pub(crate) fn read_list_len(r: &mut Reader<'_>, elem: u8) -> DecodeResult<usize> {
     let n = r.read_i32()?;
     if elem == tag::END {
         return if n <= 0 {
@@ -633,7 +640,7 @@ fn write_payload(w: &mut BytesMut, t: &Tag, depth: usize) -> EncodeResult {
 }
 
 /// Reads a `u16`-prefixed Modified UTF-8 string.
-fn read_mutf8(r: &mut Reader<'_>) -> DecodeResult<String> {
+pub(crate) fn read_mutf8(r: &mut Reader<'_>) -> DecodeResult<String> {
     let n = r.read_u16()? as usize;
     let b = r.take(n)?;
     decode_mutf8(b)
