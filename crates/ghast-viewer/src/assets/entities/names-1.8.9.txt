@@ -1,0 +1,196 @@
+pose bcn zombie
+pose bas armor_stand_armor
+pose bat armor_stand a=right_body_stick b=left_body_stick c=shoulder_stick d=base_plate
+pose bau banner a=flag b=pole c=bar
+pose bav bat a=head b=body c=right_wing d=left_wing e=right_wing_tip f=left_wing_tip head_1=right_ear head_2=left_ear
+pose bbj humanoid e=head f=head/hat g=body h=right_arm i=left_arm j=right_leg k=left_leg
+pose baw blaze a=part b=head
+pose bax boat a=side side0=bottom side1=back side2=front side3=right side4=left paddle0=left_paddle paddle1=right_paddle
+pose bay book a=left_lid b=right_lid c=left_pages d=right_pages e=flip_page1 f=flip_page2 g=seam
+pose baz chest a=lid b=bottom c=lock
+pose bba chicken a=head b=body c=right_leg d=left_leg e=right_wing f=left_wing g=head/beak h=head/red_thing
+pose bbb cow
+pose bbc creeper a=head b=- c=body d=right_hind_leg e=left_hind_leg f=right_front_leg g=left_front_leg
+pose bcp end_crystal a=cube b=outer_glass c=base
+pose bco ender_dragon a=head b=neck c=jaw d=body e=left_hind_leg f=left_front_leg g=left_hind_leg_tip h=left_front_leg_tip i=left_hind_foot j=left_front_foot k=left_wing l=left_wing_tip
+pose bbd enderman
+pose bbe endermite d=segment
+pose bbf ghast a=body b=tentacle
+pose bbg guardian a=head b=eye c=spike d=tail
+pose bbh horse a=head b=upper_mouth c=lower_mouth d=left_ear e=right_ear f=mule_left_ear? g=mule_right_ear? h=neck i=bridle? j=mane k=body l=tail_base m=tail_middle n=tail_tip o=left_hind_leg v=left_hind_shin w=left_hind_hoof x=right_hind_leg y=right_hind_shin z=right_hind_hoof A=left_front_leg B=left_front_shin C=left_front_hoof D=right_front_leg E=right_front_shin F=right_front_hoof G=right_chest? H=left_chest? I=saddle? J=saddle_front? K=saddle_back? L=left_strap? M=left_stirrup? N=right_strap? O=right_stirrup? P=left_bit? Q=right_bit? R=left_rein? S=right_rein?
+pose bch iron_golem a=head b=body c=right_arm d=left_arm e=right_leg f=left_leg
+pose bbk large_chest
+pose bbm leash_knot a=knot
+pose bbl magma_cube a=cube b=inside_cube
+pose bbn minecart a=side side0=bottom side1=front side2=back side3=left side4=right side5=inside
+pose bbp feline a=left_hind_leg b=right_hind_leg c=left_front_leg d=right_front_leg e=tail1 f=tail2 g=head h=body
+pose bbq pig
+pose bbr player a=left_arm/left_sleeve b=right_arm/right_sleeve c=left_leg/left_pants d=right_leg/right_pants v=body/jacket w=:cape x=:ears
+pose bbt quadruped a=head b=body c=right_hind_leg d=left_hind_leg e=right_front_leg f=left_front_leg
+pose bbu rabbit a=left_hind_foot b=right_hind_foot c=left_haunch d=right_haunch e=body f=left_front_leg g=right_front_leg h=head i=right_ear j=left_ear k=tail l=nose
+pose bbw sheep
+pose bbv sheep_fur
+pose bbx sign a=sign b=stick
+pose bby silverfish a=segment b=layer
+pose bca skeleton
+pose bbz skull a=head
+pose bbi skull_overlay b=head/hat
+pose bcc slime a=cube b=right_eye c=left_eye d=mouth
+pose bcd snow_golem a=upper_body b=lower_body c=head d=left_arm e=right_arm
+pose bce spider a=head b=body0 c=body1 d=right_hind_leg e=left_hind_leg f=right_middle_hind_leg g=left_middle_hind_leg h=right_middle_front_leg i=left_middle_front_leg j=right_front_leg k=left_front_leg
+pose bcf squid a=body b=tentacle
+pose bci villager a=head b=body c=arms d=right_leg e=left_leg f=nose
+pose bck witch h=mole i=hat hat_1=hat2 hat2_1=hat3 hat3_1=hat4
+pose bcl wither_boss a=body b=head body0=shoulders body1=ribcage body2=tail head0=center_head head1=right_head head2=left_head
+pose bcm wolf a=head b=body c=right_hind_leg d=left_hind_leg e=right_front_leg f=left_front_leg g=tail h=upper_body
+pose bcj zombie_villager
+renderer bip noop
+renderer big armor_stand
+renderer bih tippable_arrow
+renderer bii bat
+fields bje - a=-
+renderer bij blaze
+renderer bik boat a=adult
+renderer bjq ocelot_or_cat
+renderer bil cave_spider
+renderer bim chicken
+renderer bin cow
+renderer bio creeper
+renderer biq end_crystal e=adult
+renderer bir ender_dragon a=-
+renderer bis enderman e=-
+renderer bit endermite
+renderer biw experience_orb
+renderer bix falling_block
+renderer biy fireball a=scale
+renderer biz fishing_hook
+renderer bkc thrown_item
+renderer bkd thrown_item
+renderer bja ghast
+renderer bjb giant_mob
+renderer bjc guardian
+renderer bjd horse
+renderer bkg iron_golem
+renderer bjf item_entity
+renderer bjg item_frame
+renderer bjj leash_knot e=adult
+renderer bjk lightning_bolt
+renderer bji magma_cube
+renderer bjm minecart a=adult
+renderer bjp mushroom_cow
+renderer bjr painting
+renderer bjs pig
+renderer bln avatar
+renderer bju rabbit
+renderer bjv sheep
+renderer bjw silverfish
+renderer bjx skeleton
+renderer bjy slime
+renderer bjz snow_golem
+renderer bjn minecart
+renderer bka spider
+renderer bkb squid
+renderer bkf tnt
+renderer bke tnt_minecart
+renderer bkh villager
+renderer bki witch
+renderer bkj wither_boss
+renderer bkk wither_skull f=adult
+renderer bkl wolf
+renderer bkm zombie l=- m=villager
+renderer bjt zombified_piglin
+extra bkn armor c=inner d=outer
+extra bkp cape
+extra bkr swirl
+extra bkt ears
+extra bkv eyes
+extra bku death_rays
+extra bkw eyes
+extra bkq carried_block
+extra bks head_item a=-
+extra bky held_item
+extra blh flower
+extra bkz mushrooms
+extra bla equipment:pig_saddle
+extra blc wool
+extra bld slime_outer
+extra ble pumpkin
+extra blf eyes
+extra bko arrows
+extra bli held_item
+extra blj swirl
+extra blk collar
+entity vm CaveSpider
+entity wc Spider
+entity tt Pig
+entity tv Sheep
+entity to Cow
+entity tr MushroomCow
+entity ua Wolf
+entity tn Chicken
+entity ts Ozelot
+entity tu Rabbit
+entity vz Silverfish
+entity vp Endermite
+entity vn Creeper
+entity vo Enderman
+entity tw SnowMan
+entity wa Skeleton
+entity wd Witch
+entity vl Blaze
+entity vw PigZombie
+entity we Zombie
+entity wb Slime
+entity vu LavaSlime
+entity vs Giant
+entity vr Ghast
+entity tx Squid
+entity wi Villager
+entity ty VillagerGolem
+entity tk Bat
+entity vt Guardian
+entity ug EnderDragon
+entity uf EnderCrystal
+entity uk WitherBoss
+entity uq Painting
+entity uo ItemFrame
+entity up LeashKnot
+entity wq Arrow
+entity wx Snowball
+entity xa ThrownEnderpearl
+entity wr EyeOfEnderSignal
+entity wz ThrownEgg
+entity xc ThrownPotion
+entity xb ThrownExpBottle
+entity wt FireworksRocketEntity
+entity wu Fireball
+entity ww SmallFireball
+entity xd WitherSkull
+entity uz Item
+entity pp XPOrb
+entity vj PrimedTnt
+entity uy FallingSand
+entity um ArmorStand
+entity vi MinecartTNT
+entity vh MinecartSpawner
+entity va MinecartRideable MinecartChest MinecartFurnace MinecartHopper MinecartCommandBlock
+entity ux Boat
+entity ur FishingHook
+entity tp EntityHorse
+entity uv LightningBolt
+layer bhe i chest#main
+layer bhe j double_chest#main
+layer bhk h skeleton_skull#main
+layer bhk h wither_skeleton_skull#main
+layer bhk h creeper_head#main
+layer bhk i zombie_head#main
+layer bhk i player_head#main
+layer bhj d sign/standing/oak#main
+layer bhj d sign/wall/oak#main sign
+layer bha e standing_banner#main pole bar
+layer bha e wall_banner#main bar
+layer bha e standing_banner#flag flag
+layer bha e wall_banner#flag flag
+layer bhf d book#main
+answer tp cn ()Z 1 0
+answer tp cu ()F 1 0.5

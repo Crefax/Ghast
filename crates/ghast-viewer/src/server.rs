@@ -4,6 +4,8 @@
 //! GET /                 the page (?mode=fp first person | tp third person | free; ?replay=<name>)
 //! GET /status           {running, port, viewers, inGame, account}
 //! GET /v2/<file>        script, worker, block data and texture pack (content-hashed names)
+//! GET /v2/<id>.json     the manifest of the files built from a version's own client jar (`26.4.1`);
+//!                       the first request builds them, 503 `{error}` when there is no jar
 //! GET /skins/<sha>.png  player skins and capes the feed downloaded
 //! GET /replays          the recordings as JSON, newest first
 //! WS  /ws               the live stream; ?replay=<name>&t=<ms>&speed=<x>: a recording instead
@@ -12,8 +14,8 @@
 //! With a token every request must carry it. Without one, requests of other web sites are refused
 //! (`own_page`).
 //!
-//! The page may only send clock pings, flow-control ACKs and (on a recording) playback
-//! controls; nothing reaches the Minecraft connection.
+//! The page may only send clock pings, flow-control ACKs, which panels it wants and (on a
+//! recording) playback controls; nothing reaches the Minecraft connection.
 
 use std::collections::HashMap;
 use std::net::{IpAddr, SocketAddr};
@@ -35,10 +37,12 @@ use tokio::sync::{mpsc, watch};
 
 use crate::Viewer;
 use crate::assets::Assets;
+use crate::assets::store::AssetStore;
+use crate::assets::versions::AssetVersion;
 use crate::protocol::{Reader, Writer, c, s};
 use crate::replay::{ReplayCmd, ReplayStream};
 use crate::skins::SkinStore;
-use crate::stream::{DEFAULT_WINDOW, Out};
+use crate::stream::{DEFAULT_WINDOW, Out, SOFT_BUFFER};
 
 /// The running server of a viewer.
 #[derive(Default)]
@@ -95,12 +99,10 @@ async fn assets(v: &Viewer) -> std::io::Result<Arc<Assets>> {
     {
         return Ok(a);
     }
-    let (cfg, proxy) = (v.config().clone(), v.download_proxy().cloned());
-    let a = tokio::task::spawn_blocking(move || {
-        Assets::load_via(&cfg.cache_dir, cfg.client_jar.as_deref(), proxy.as_ref())
-    })
-    .await
-    .map_err(std::io::Error::other)??;
+    let store = AssetStore::of(v);
+    let a = tokio::task::spawn_blocking(move || Assets::load(&store))
+        .await
+        .map_err(std::io::Error::other)?;
     let a = Arc::new(a);
     *ASSETS
         .lock()
@@ -127,6 +129,10 @@ impl Quit {
     }
 }
 
+/// How long a stop waits for requests under way. Without an end to it, a client that sends half a
+/// request and then nothing holds it up for as long as it likes.
+const STOP_WITHIN: Duration = Duration::from_secs(5);
+
 pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
     let ctl = v.control();
     let _guard = ctl.start_lock.lock().await;
@@ -146,7 +152,7 @@ pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
     };
     let router = router(app);
     let mut q = quit.clone();
-    let server = tokio::spawn(async move {
+    let mut server = tokio::spawn(async move {
         let r = axum::serve(listener, router)
             .with_graceful_shutdown(async move { q.raised().await })
             .await;
@@ -184,7 +190,11 @@ pub(crate) async fn start(v: &Viewer) -> std::io::Result<SocketAddr> {
             }
         }
         raise.send_replace(true);
-        let _ = server.await;
+        let ended = tokio::time::timeout(STOP_WITHIN, &mut server).await;
+        if ended.is_err() {
+            log::debug!("[viewer] stopped with a request under way");
+            server.abort();
+        }
     });
     {
         let mut g = ctl.lock();
@@ -215,6 +225,15 @@ fn router(app: App) -> Router {
 // ---- access ------------------------------------------------------------------------------------
 
 const COOKIE: &str = "ghast_viewer_token";
+
+/// The cookie's name for a token. A browser sends the cookies of a host to all of its ports: under one
+/// name the page of a second bot would take the first one's token away.
+fn cookie_name(token: &str) -> String {
+    use sha1::Digest as _;
+    let hash = &sha1::Sha1::digest(token.as_bytes())[..4];
+    let hash: String = hash.iter().map(|b| format!("{b:02x}")).collect();
+    format!("{COOKIE}_{hash}")
+}
 
 /// Whether the request may be answered. With a token: it carries the token (`true`: as a query
 /// parameter, so the page gets the cookie). Without one: [`own_page`].
@@ -252,10 +271,11 @@ fn authorized(
     for c in headers.get_all(header::COOKIE) {
         let Ok(c) = c.to_str() else { continue };
         for part in c.split(';') {
-            if let Some(v) = part
+            // (by its value: there may be other bots' beside it, and one of an earlier release)
+            if let Some((_, v)) = part
                 .trim()
                 .strip_prefix(COOKIE)
-                .and_then(|r| r.strip_prefix('='))
+                .and_then(|r| r.split_once('='))
                 && eq(v)
             {
                 return Ok(false);
@@ -344,8 +364,10 @@ async fn index(
     );
     if set_cookie
         && let Some(t) = &app.viewer.config().token
-        && let Ok(v) =
-            HeaderValue::from_str(&format!("{COOKIE}={t}; Path=/; HttpOnly; SameSite=Strict"))
+        && let Ok(v) = HeaderValue::from_str(&format!(
+            "{}={t}; Path=/; HttpOnly; SameSite=Strict",
+            cookie_name(t)
+        ))
     {
         r.headers_mut().insert(header::SET_COOKIE, v);
     }
@@ -419,23 +441,76 @@ async fn v2(
     if let Err(r) = authorized(&app, &headers, &q) {
         return r;
     }
-    let Some(a) = app.assets.get(&file) else {
-        return plain(StatusCode::NOT_FOUND, "not found");
-    };
     let gz_ok = headers
         .get(header::ACCEPT_ENCODING)
         .and_then(|h| h.to_str().ok())
         .is_some_and(|h| h.split(',').any(|p| p.trim().starts_with("gzip")));
-    let (body, gz) = match (&a.gzip, gz_ok) {
-        (Some(g), true) => (g.clone(), true),
-        _ => (a.body.clone(), false),
+    if let Some(a) = app.assets.get(&file) {
+        let (body, gz) = match (&a.gzip, gz_ok) {
+            (Some(g), true) => (g.clone(), true),
+            _ => (a.body.clone(), false),
+        };
+        return asset(a.content_type, body, gz);
+    }
+    match AssetVersion::of_file(&file) {
+        Some(v) => data_set(&app, v, file, gz_ok).await,
+        None => plain(StatusCode::NOT_FOUND, "not found"),
+    }
+}
+
+/// A file of a version's data set. The first request for one builds the set, after a download if its
+/// client jar is not there yet: the page asks for the manifest (`<id>.json`) and waits.
+async fn data_set(app: &App, v: &'static AssetVersion, file: String, gz_ok: bool) -> Response {
+    let store = AssetStore::of(&app.viewer);
+    let manifest = file.strip_suffix(".json") == Some(v.id);
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    // (a thread of its own: at its end the runtime would wait for a download on one of its own)
+    let read = move || {
+        let file = store.file(v, &file).and_then(|f| {
+            let Some(f) = f else { return Ok(None) };
+            let body = if gz_ok { f.gzip } else { f.unpacked()? };
+            Ok(Some((f.content_type, Bytes::from(body))))
+        });
+        let _ = tx.send(file);
     };
+    let thread = std::thread::Builder::new().name("viewer-assets".into());
+    if let Err(e) = thread.spawn(read) {
+        log::warn!("[viewer] {} assets: {e}", v.id);
+    }
+    let mut quit = app.quit.clone();
+    let got = tokio::select! {
+        got = rx => got,
+        // (the thread goes on: what it builds is there for the next page)
+        () = quit.raised() => {
+            return plain(StatusCode::SERVICE_UNAVAILABLE, "the viewer stops");
+        }
+    };
+    let Ok(Ok(found)) = got else {
+        // (the store has logged why)
+        let error = format!("no client jar for the {} assets: see the bot's log", v.id);
+        let mut r = no_store(
+            serde_json::json!({ "error": error })
+                .to_string()
+                .into_response(),
+        );
+        *r.status_mut() = StatusCode::SERVICE_UNAVAILABLE;
+        let json = HeaderValue::from_static("application/json; charset=utf-8");
+        r.headers_mut().insert(header::CONTENT_TYPE, json);
+        return r;
+    };
+    let Some((content_type, body)) = found else {
+        return plain(StatusCode::NOT_FOUND, "not found");
+    };
+    let r = asset(content_type, body, gz_ok);
+    // (the manifest is the one file whose name says nothing about its content)
+    if manifest { no_store(r) } else { r }
+}
+
+/// A file under a name that changes with its content.
+fn asset(content_type: &'static str, body: Bytes, gz: bool) -> Response {
     let mut r = Response::new(Body::from(body));
     let h = r.headers_mut();
-    h.insert(
-        header::CONTENT_TYPE,
-        HeaderValue::from_static(a.content_type),
-    );
+    h.insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
     h.insert(
         header::CACHE_CONTROL,
         HeaderValue::from_static("public, max-age=604800, immutable"),
@@ -496,7 +571,9 @@ async fn ws(
             .unwrap_or(1.0);
         return upgrade.on_upgrade(move |sock| replay_socket(app, sock, name, mode, from, speed));
     }
-    upgrade.on_upgrade(move |sock| live_socket(app, sock, mode))
+    // the wire revision the page reads (one that does not say: 1)
+    let revision = q.get("proto").and_then(|p| p.parse().ok()).unwrap_or(1);
+    upgrade.on_upgrade(move |sock| live_socket(app, sock, mode, revision))
 }
 
 // ---- sockets -----------------------------------------------------------------------------------
@@ -673,11 +750,19 @@ fn pong(client: f64) -> Bytes {
     Bytes::from(w.into_vec())
 }
 
-async fn live_socket(app: App, sock: WebSocket, mode: String) {
+/// Answers a clock ping, unless the page has a lot to take first: an answer behind all that says
+/// nothing about the clock, and for a page that takes nothing at all they would pile up.
+fn answer(page: &mut dyn Out, client: f64) {
+    if page.buffered() < SOFT_BUFFER {
+        page.send(pong(client));
+    }
+}
+
+async fn live_socket(app: App, sock: WebSocket, mode: String, revision: u32) {
     let (mut page, mut pongs) = PageSocket::new(sock);
     let out = pongs.clone();
     let hub = Arc::clone(app.viewer.hub());
-    let id = hub.add(Box::new(out), &mode, DEFAULT_WINDOW, true);
+    let id = hub.add_revision(revision, Box::new(out), &mode, DEFAULT_WINDOW, true);
     log::info!(
         "[viewer] page connected ({} watching)",
         app.viewer.status().viewers
@@ -700,11 +785,11 @@ async fn live_socket(app: App, sock: WebSocket, mode: String) {
                 }
                 let mut r = Reader::new(&b);
                 let ty = r.u8().unwrap_or(0);
-                match (ty, r.f64()) {
-                    (c::PING, Ok(t)) => {
-                        pongs.send(pong(t));
-                    }
-                    (c::ACK, Ok(n)) => hub.ack(id, n),
+                let (number, mask) = (r.f64(), Reader::new(&b[1..]).u32());
+                match (ty, number, mask) {
+                    (c::PING, Ok(t), _) => answer(&mut pongs, t),
+                    (c::ACK, Ok(n), _) => hub.ack(id, n),
+                    (c::WANT, _, Ok(channels)) => hub.want(id, channels),
                     _ => {
                         page.close(1003, "unexpected message");
                         break;
@@ -785,7 +870,8 @@ async fn replay_socket(
                             let _ = cmd_tx.send(ReplayCmd::Ping(t));
                         }
                     }
-                    c::ACK => {}
+                    // (a recording plays as it was made)
+                    c::ACK | c::WANT => {}
                     c::REPLAY => {
                         if let (Ok(sp), Ok(seek)) = (r.f64(), r.f64()) {
                             let _ = cmd_tx.send(ReplayCmd::Control { speed: sp, seek });
@@ -818,7 +904,7 @@ mod tests {
     use crate::ViewerConfig;
     use std::io::{Read as _, Write as _};
 
-    /// A server without assets on a free loopback port, and its shutdown signal.
+    /// A server on a free loopback port, and its shutdown signal.
     async fn serve(token: Option<&str>) -> (SocketAddr, watch::Sender<bool>) {
         let mut cfg = ViewerConfig::new("Bot");
         cfg.token = token.map(str::to_string);
@@ -829,7 +915,7 @@ mod tests {
         let (stop, quit) = watch::channel(false);
         let app = App {
             viewer: viewer.clone(),
-            assets: Arc::new(Assets::from_parts(Vec::new(), Vec::new())),
+            assets: Arc::new(Assets::embedded()),
             quit: Quit(quit),
         };
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -946,6 +1032,191 @@ mod tests {
         assert_eq!(get_code(addr, "/status", proxied).await, 401);
         let local = format!("Host: {addr}\r\n");
         assert_eq!(get_code(addr, "/status", &local).await, 401);
+    }
+
+    /// Head and body of the answer to `GET path`.
+    async fn get(addr: SocketAddr, path: &str, headers: &str) -> (String, Vec<u8>) {
+        let req =
+            format!("GET {path} HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n{headers}\r\n");
+        let answer = tokio::task::spawn_blocking(move || {
+            let mut s = std::net::TcpStream::connect(addr).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            s.write_all(req.as_bytes()).unwrap();
+            let mut all = Vec::new();
+            s.read_to_end(&mut all).unwrap();
+            all
+        });
+        let answer = answer.await.unwrap();
+        let end = answer.windows(4).position(|w| w == b"\r\n\r\n").unwrap();
+        let head = String::from_utf8(answer[..end].to_vec()).unwrap();
+        (head.to_ascii_lowercase(), answer[end + 4..].to_vec())
+    }
+
+    /// The first request for a version's manifest builds its files, and the manifest names them.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn the_files_of_a_version() {
+        use crate::assets::jar::tests::{scratch, zip};
+
+        let dir = scratch("server-assets");
+        let jar = zip(&[("version.json", br#"{"id": "1.16.5"}"#)]);
+        std::fs::write(dir.join("1.16.5.jar"), jar).unwrap();
+        let cfg = ViewerConfig::new("Bot")
+            .cache_dir(dir.join("cache"))
+            .client_jar_dir(&dir);
+        // (nothing may be downloaded here)
+        let nowhere = "socks5h://127.0.0.1:1".parse().unwrap();
+        let (addr, _stop) = serve_viewer(&Viewer::with_download_proxy(cfg, nowhere)).await;
+
+        let (head, body) = get(addr, "/v2/1.16.5.json", "").await;
+        assert!(head.starts_with("http/1.1 200"), "{head}");
+        assert!(head.contains("cache-control: no-store"), "{head}");
+        assert!(head.contains("content-type: application/json"), "{head}");
+        let manifest: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(manifest["id"], "1.16.5");
+        let blocks = format!("/v2/{}", manifest["files"]["blocks"].as_str().unwrap());
+        let (head, plain) = get(addr, &blocks, "").await;
+        assert!(head.contains("immutable"), "{head}");
+        assert!(!head.contains("content-encoding"), "{head}");
+        let parsed: serde_json::Value = serde_json::from_slice(&plain).unwrap();
+        assert!(parsed["blocks"].as_array().unwrap().len() > 700);
+        let (head, packed) = get(addr, &blocks, "Accept-Encoding: br, gzip\r\n").await;
+        assert!(head.contains("content-encoding: gzip"), "{head}");
+        let mut unpacked = Vec::new();
+        flate2::read::GzDecoder::new(&packed[..])
+            .read_to_end(&mut unpacked)
+            .unwrap();
+        assert_eq!(unpacked, plain);
+
+        let (head, body) = get(addr, "/v2/1.8.9.json", "").await;
+        assert!(head.starts_with("http/1.1 503"), "no jar: {head}");
+        let error: serde_json::Value = serde_json::from_slice(&body).unwrap();
+        assert!(
+            error["error"].as_str().unwrap().contains("1.8.9"),
+            "{error}"
+        );
+        for other in [
+            "/v2/blocks-1.16.5.0123456789.json",
+            "/v2/26.4.json",
+            "/v2/x",
+        ] {
+            let (head, _) = get(addr, other, "").await;
+            assert!(head.starts_with("http/1.1 404"), "{other}: {head}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Two bots on one host: a browser sends both cookies to both.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn bots_of_a_host_keep_their_cookies() {
+        let (one, _stop1) = serve(Some("one")).await;
+        let (two, _stop2) = serve(Some("two")).await;
+        let mut cookies = Vec::new();
+        for (addr, path) in [(one, "/?token=one"), (two, "/?token=two")] {
+            let (head, _) = get(addr, path, "").await;
+            let set = head.lines().find_map(|l| l.strip_prefix("set-cookie: "));
+            let cookie = set.and_then(|c| c.split(';').next()).unwrap();
+            cookies.push(cookie.to_string());
+        }
+        let name = |c: &str| c.split('=').next().unwrap().to_string();
+        assert_ne!(name(&cookies[0]), name(&cookies[1]));
+        let both = format!("Cookie: {}\r\n", cookies.join("; "));
+        for addr in [one, two] {
+            let head = format!("Host: {addr}\r\n{both}");
+            assert_eq!(get_code(addr, "/status", &head).await, 200);
+            // the name of earlier releases, and somebody else's token
+            let old = |t: &str| format!("Host: {addr}\r\nCookie: {COOKIE}={t}\r\n");
+            let own = if addr == one { "one" } else { "two" };
+            assert_eq!(get_code(addr, "/status", &old(own)).await, 200);
+            assert_eq!(get_code(addr, "/status", &old("three")).await, 401);
+        }
+    }
+
+    /// A viewer started as a bot does it, with its cache in `dir`.
+    async fn started(dir: &std::path::Path) -> (Viewer, SocketAddr) {
+        let cfg = ViewerConfig::new("Bot")
+            .cache_dir(dir.join("cache"))
+            .client_jar_dir(dir)
+            .idle(Duration::MAX);
+        // (nothing may be downloaded here)
+        let nowhere = "socks5h://127.0.0.1:1".parse().unwrap();
+        let viewer = Viewer::with_download_proxy(cfg, nowhere);
+        let addr = viewer.start().await.unwrap();
+        (viewer, addr)
+    }
+
+    /// Anybody who reaches the port can send half a request and then nothing.
+    #[tokio::test(start_paused = true)]
+    async fn half_a_request_does_not_hold_up_a_stop() {
+        use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
+        let dir = crate::assets::jar::tests::scratch("server-half");
+        let (viewer, addr) = started(&dir).await;
+        let mut half = tokio::net::TcpStream::connect(addr).await.unwrap();
+        half.write_all(b"GET / HTTP/1.1\r\nHost:").await.unwrap();
+        // (once a later one is answered, the server has the half one)
+        let mut whole = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!("GET /status HTTP/1.1\r\nHost: {addr}\r\n\r\n");
+        whole.write_all(request.as_bytes()).await.unwrap();
+        let mut head = [0; 12];
+        whole.read_exact(&mut head).await.unwrap();
+        assert_eq!(&head, b"HTTP/1.1 200");
+        let stopped = tokio::time::timeout(Duration::from_secs(600), viewer.stop()).await;
+        assert!(stopped.is_ok(), "still waiting");
+        assert!(!viewer.status().running);
+        drop(half);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Nor does a page that waits for its files: a jar may take minutes to come, here because
+    /// another bot is at it.
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn a_slow_jar_does_not_hold_up_a_stop() {
+        use crate::assets::jar::tests::{scratch, zip};
+        use tokio::io::AsyncWriteExt as _;
+        let dir = scratch("server-slow-jar");
+        let jar = zip(&[("version.json", br#"{"id": "1.16.5"}"#)]);
+        std::fs::write(dir.join("1.16.5.jar"), jar).unwrap();
+        let (viewer, addr) = started(&dir).await;
+        std::fs::create_dir_all(dir.join("cache")).unwrap();
+        let other_bot = std::fs::File::create(dir.join("cache/1.16.5.lock")).unwrap();
+        other_bot.lock().unwrap();
+        let mut page = tokio::net::TcpStream::connect(addr).await.unwrap();
+        let request = format!("GET /v2/1.16.5.json HTTP/1.1\r\nHost: {addr}\r\n\r\n");
+        page.write_all(request.as_bytes()).await.unwrap();
+        tokio::time::sleep(Duration::from_millis(500)).await;
+        let t0 = std::time::Instant::now();
+        viewer.stop().await;
+        let took = t0.elapsed();
+        assert!(took < STOP_WITHIN / 2, "{took:?}");
+        drop(other_bot);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A page that pings and takes nothing does not fill the bot's memory.
+    #[test]
+    fn answers_do_not_pile_up() {
+        /// What waits for the page.
+        struct Stuck(usize);
+        impl Out for Stuck {
+            fn send(&mut self, frame: Bytes) -> bool {
+                self.0 += frame.len();
+                true
+            }
+            fn buffered(&self) -> usize {
+                self.0
+            }
+            fn is_open(&self) -> bool {
+                true
+            }
+            fn terminate(&mut self) {}
+        }
+        let mut page = Stuck(0);
+        answer(&mut page, 0.0);
+        let one = page.0;
+        assert_eq!(one, pong(0.0).len());
+        for i in 0..100_000 {
+            answer(&mut page, f64::from(i));
+        }
+        assert!(page.0 < SOFT_BUFFER + one, "{} bytes", page.0);
     }
 
     /// A stop reaches a page whatever its task was doing at that moment.

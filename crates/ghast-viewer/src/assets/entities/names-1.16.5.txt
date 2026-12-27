@@ -1,0 +1,351 @@
+pose dte zombie
+pose dti armor_stand_armor
+pose dtj armor_stand a=right_body_stick b=left_body_stick t=shoulder_stick u=base_plate
+pose dtk bat a=head b=body f=right_wing g=left_wing h=right_wing_tip i=left_wing_tip head_1=right_ear head_2=left_ear
+pose dtl bee a=bone b=body f=right_wing g=left_wing h=front_legs i=middle_legs j=back_legs k=stinger l=left_antenna m=right_antenna
+pose dum humanoid f=head g=head/hat h=body i=right_arm j=left_arm k=right_leg l=left_leg
+pose dtm blaze a=part b=head f=-
+pose dtn boat a=paddle b=- f=- part0=bottom part1=back part2=front part3=right part4=left paddle0=left_paddle paddle1=right_paddle
+pose dto book a=left_lid b=right_lid c=left_pages d=right_pages e=flip_page1 f=flip_page2 g=seam h=-
+pose dtp cat
+pose dtr chicken a=head b=body f=right_leg g=left_leg h=right_wing i=left_wing j=head/beak k=head/red_thing
+pose dts cod a=body b=top_fin f=head g=nose h=right_fin i=left_fin j=tail_fin
+pose dtv cow
+pose dtw creeper a=head b=- f=body g=right_hind_leg h=left_hind_leg i=right_front_leg j=left_front_leg
+pose dtx dolphin a=body b=tail f=tail_fin body_1=back_fin body_2=left_fin body_3=right_fin body_5=head head_1=nose
+pose dtq donkey f=left_chest? g=right_chest?
+pose dwl dragon_head b=head c=jaw
+pose dty drowned
+pose dtz elytra a=right_wing b=left_wing
+pose eeq$a ender_dragon a=head b=neck f=jaw g=body h=left_wing i=left_wing_tip j=left_front_leg k=left_front_leg_tip l=left_front_foot m=left_hind_leg n=left_hind_leg_tip o=left_hind_foot p=right_wing t=right_wing_tip u=right_front_leg v=right_front_leg_tip w=right_front_foot x=right_hind_leg y=right_hind_leg_tip z=right_hind_foot
+pose dua enderman
+pose dub endermite g=segment
+pose dud evoker_fangs a=base b=upper_jaw f=lower_jaw
+pose due fox a=head b=right_ear f=left_ear g=nose h=body i=right_hind_leg j=left_hind_leg k=right_front_leg l=left_front_leg m=tail
+pose duf ghast a=tentacle b=- part0=body
+pose dug giant
+pose duh guardian j=head k=eye l=spike m=tail
+pose duj hoglin a=head b=right_ear f=left_ear g=body h=right_front_leg i=left_front_leg j=right_hind_leg k=left_hind_leg l=mane head_3=right_horn head_4=left_horn
+pose duk horse a=body b=head_parts f=left_hind_leg g=right_hind_leg h=left_front_leg i=right_front_leg j=left_hind_baby_leg k=right_hind_baby_leg l=left_front_baby_leg m=right_front_baby_leg n=tail o=saddle? p=bridle? head_parts_1=head head_parts_2=mane head_parts_3=upper_mouth head_parts_4=left_ear head_parts_5=right_ear saddle0=saddle? saddle1=left_saddle_mouth? saddle2=right_saddle_mouth? saddle3=head_saddle? saddle4=mouth_saddle_wrap? bridle0=left_saddle_line? bridle1=right_saddle_line?
+pose dun illager a=head b=head/hat f=body g=arms h=right_leg i=left_leg j=right_arm k=left_arm arms_1=left_shoulder head_1=hat head_2=nose
+pose duo iron_golem a=head b=body f=right_arm g=left_arm h=right_leg i=left_leg
+pose dvf pufferfish_big a=body b=right_blue_fin f=left_blue_fin g=top_front_fin h=top_middle_fin i=top_back_fin j=right_front_fin k=left_front_fin l=bottom_front_fin m=bottom_back_fin n=bottom_middle_fin o=right_back_fin p=left_back_fin
+pose dwb tropical_fish_large a=body b=tail f=right_fin g=left_fin h=top_fin i=bottom_fin
+pose duq leash_knot a=knot
+pose dus llama a=head b=body f=right_hind_leg g=left_hind_leg h=right_front_leg i=left_front_leg j=right_chest? k=left_chest?
+pose dut llama_spit a=main
+pose dup magma_cube a=cube b=inside_cube f=-
+pose dvg pufferfish_mid a=body b=right_blue_fin f=left_blue_fin g=top_front_fin h=top_back_fin i=right_front_fin j=right_back_fin k=left_back_fin l=left_front_fin m=bottom_back_fin n=bottom_front_fin
+pose duu minecart a=side side0=bottom side1=front side2=back side3=left side4=right side5=inside
+pose dux feline a=left_hind_leg b=right_hind_leg f=left_front_leg g=right_front_leg h=tail1 i=tail2 j=head k=body
+pose duy panda
+pose duz parrot a=body b=tail f=left_wing g=right_wing h=head i=head2 j=beak1 k=beak2 l=feather m=left_leg n=right_leg
+pose dva phantom a=body b=left_wing_base f=left_wing_tip g=right_wing_base h=right_wing_tip i=tail_base j=tail_tip body_2=head body_1=head
+pose dvb pig
+pose dvc piglin a=left_ear b=right_ear y=- z=- A=- B=-
+pose dvd player a=- t=left_arm/left_sleeve u=right_arm/right_sleeve v=left_leg/left_pants w=right_leg/right_pants x=body/jacket b=:cape y=:ears
+pose dve polar_bear
+pose dvi quadruped a=head b=body f=right_hind_leg g=left_hind_leg h=right_front_leg i=left_front_leg
+pose dvj rabbit a=left_hind_foot b=right_hind_foot f=left_haunch g=right_haunch h=body i=left_front_leg j=right_front_leg k=head l=right_ear m=left_ear n=tail o=nose
+pose dvk ravager a=head b=mouth f=body g=right_hind_leg h=left_hind_leg i=right_front_leg j=left_front_leg k=neck head_1=right_horn head_2=left_horn
+pose dvl salmon a=body_front b=body_back f=head g=right_fin h=left_fin body_front_1=top_front_fin body_back_1=back_fin body_back_2=top_back_fin
+pose dvn sheep
+pose dvm sheep_fur
+pose dvo shield a=plate b=handle
+pose dvp shulker_bullet a=main
+pose dvq shulker a=base b=lid f=head
+pose ecn$a sign a=sign b=stick
+pose dvr silverfish a=segment b=layer f=-
+pose dvs skeleton
+pose dvt skull a=head
+pose dul skull_overlay b=head/hat
+pose dvu slime a=cube b=right_eye f=left_eye g=mouth
+pose dvh pufferfish_small a=body b=right_eye f=left_eye g=right_fin h=left_fin i=back_fin
+pose dwa tropical_fish_small a=body b=tail f=right_fin g=left_fin h=top_fin
+pose dvv snow_golem a=upper_body b=lower_body f=head g=left_arm h=right_arm
+pose dvw spider a=head b=body0 f=body1 g=right_hind_leg h=left_hind_leg i=right_middle_hind_leg j=left_middle_hind_leg k=right_middle_front_leg l=left_middle_front_leg m=right_front_leg n=left_front_leg
+pose dvx squid a=body b=tentacle f=-
+pose dvy strider a=right_leg b=left_leg f=body g=right_bottom_bristle h=right_middle_bristle i=right_top_bristle j=left_top_bristle k=left_middle_bristle l=left_bottom_bristle
+pose dtt tintable_animal
+pose dtu tintable_composite
+pose dvz trident b=pole pole_1=base pole_2=left_spike pole_3=middle_spike pole_4=right_spike
+pose dwc turtle j=egg_belly?
+pose dwd vex a=left_wing b=right_wing
+pose dwf villager a=head b=hat f=hat_rim g=body h=jacket i=arms j=right_leg k=left_leg l=nose
+pose dwg witch n=mole hat_1=hat2 hat2_1=hat3 hat3_1=hat4
+pose dwh wither_boss a=body b=head f=- body0=shoulders body1=ribcage body2=tail head0=center_head head1=right_head head2=left_head
+pose dwi wolf a=head b=real_head f=body g=right_hind_leg h=left_hind_leg i=right_front_leg j=left_front_leg k=tail l=real_tail m=upper_body
+pose dwj zombie
+pose dwk zombie_villager a=hat_rim
+renderer edx noop
+renderer edy armor_stand
+renderer eha tippable_arrow
+renderer eea bat
+renderer eeb bee
+renderer eec blaze
+renderer eed boat a=adult
+renderer eee cat
+renderer eef cave_spider
+renderer eeh chicken
+renderer eei cod
+renderer eej cow
+renderer eek creeper
+renderer eel dolphin
+renderer eeg donkey
+renderer eem dragon_fireball
+renderer een drowned
+renderer eeo elder_guardian
+renderer eep end_crystal g=cube h=outer_glass i=base
+renderer eeq ender_dragon m=adult
+renderer eer enderman
+renderer ees endermite
+renderer eew evoker
+renderer eev evoker_fangs e=adult
+renderer eex experience_orb
+renderer eey falling_block
+renderer eez firework_entity
+renderer efa fishing_hook
+renderer egy thrown_item e=scale f=bright
+renderer efb fox
+renderer efc ghast
+renderer efd giant_mob
+renderer efe guardian
+renderer eff hoglin
+renderer edv horse
+renderer efg horse
+renderer efi husk
+renderer efk illusioner
+renderer efl iron_golem
+renderer efm item_entity
+renderer efn item_frame
+renderer efp leash_knot e=adult
+renderer efq lightning_bolt
+renderer efs llama
+renderer eft llama_spit e=adult
+renderer efu magma_cube
+renderer efv minecart a=adult
+renderer efx mushroom_cow
+renderer efy ocelot
+renderer efz painting
+renderer ega panda
+renderer egb parrot
+renderer egc phantom
+renderer egd pig
+renderer ege piglin
+renderer egf pillager
+renderer ejk avatar
+renderer egg polar_bear
+renderer egh pufferfish h=small i=medium j=big
+renderer egi rabbit
+renderer egj ravager
+renderer egl salmon
+renderer egm sheep
+renderer egn shulker_bullet f=adult
+renderer ego shulker
+renderer egp silverfish
+renderer egq skeleton
+renderer egr slime
+renderer egs snow_golem
+renderer egt spectral_arrow
+renderer egu spider
+renderer egv squid
+renderer egw stray
+renderer egx strider
+renderer ehc tnt
+renderer ehb tnt_minecart
+renderer egz thrown_trident e=adult
+renderer ehd tropical_fish a=small g=large
+renderer ehe turtle
+renderer ehg vex
+renderer ehh villager
+renderer ehi vindicator
+renderer ehj wandering_trader
+renderer ehk witch
+renderer ehl wither_boss
+renderer ehm wither_skeleton
+renderer ehn wither_skull f=adult
+renderer eho wolf
+renderer ehp zoglin
+renderer edw zombie
+renderer ehq zombie
+renderer ehf undead_horse
+renderer ehr zombie_villager
+extra eik armor b=inner c=outer
+extra ehu cape
+extra ehw collar
+extra ehx swirl
+extra eia ears
+extra eib held_item
+extra eic outer
+extra eid wings:wings
+extra ehv carried_block
+extra eie eyes
+extra eif swirl
+extra eew$1 held_item
+extra eig eyes
+extra eih held_item
+extra ehz head_item
+extra ein held_item
+extra eii equipment:horse_body
+extra eij markings
+extra efk$1 held_item
+extra eil cracks
+extra eim flower
+extra eio equipment:llama_body
+extra eip mushrooms
+extra eiq held_item
+extra eis eyes
+extra eiu equipment
+extra eiv wool
+extra eir parrots
+extra eiw shulker_head
+extra eix slime_outer
+extra eiy pumpkin
+extra eiz eyes
+extra ejb outer
+extra ehs arrows
+extra ejc arrows
+extra eht stingers
+extra eja spin_attack
+extra ejd pattern a=small b=large
+extra eje profession
+extra ehy held_item
+extra ehi$1 held_item
+extra ejf held_item
+extra ejg swirl
+extra ejh collar
+entity A falling_block
+entity B firework_rocket
+entity C fox
+entity D ghast
+entity E giant
+entity F guardian
+entity G hoglin
+entity H horse
+entity I husk
+entity J illusioner
+entity K iron_golem
+entity L item
+entity M item_frame
+entity N fireball
+entity O leash_knot
+entity P lightning_bolt
+entity Q llama
+entity R llama_spit
+entity S magma_cube
+entity T minecart
+entity U chest_minecart
+entity V command_block_minecart
+entity W furnace_minecart
+entity X hopper_minecart
+entity Y spawner_minecart
+entity Z tnt_minecart
+entity a area_effect_cloud
+entity aA snowball
+entity aB spectral_arrow
+entity aC spider
+entity aD squid
+entity aE stray
+entity aF strider
+entity aG egg
+entity aH ender_pearl
+entity aI experience_bottle
+entity aJ potion
+entity aK trident
+entity aL trader_llama
+entity aM tropical_fish
+entity aN turtle
+entity aO vex
+entity aP villager
+entity aQ vindicator
+entity aR wandering_trader
+entity aS witch
+entity aT wither
+entity aU wither_skeleton
+entity aV wither_skull
+entity aW wolf
+entity aX zoglin
+entity aY zombie
+entity aZ zombie_horse
+entity aa mule
+entity ab mooshroom
+entity ac ocelot
+entity ad painting
+entity ae panda
+entity af parrot
+entity ag phantom
+entity ah pig
+entity ai piglin
+entity aj piglin_brute
+entity ak pillager
+entity al polar_bear
+entity am tnt
+entity an pufferfish
+entity ao rabbit
+entity ap ravager
+entity aq salmon
+entity ar sheep
+entity as shulker
+entity at shulker_bullet
+entity au silverfish
+entity av skeleton
+entity aw skeleton_horse
+entity ax slime
+entity ay small_fireball
+entity az snow_golem
+entity b armor_stand
+entity ba zombie_villager
+entity bb zombified_piglin
+entity bd fishing_bobber
+entity c arrow
+entity d bat
+entity e bee
+entity f blaze
+entity g boat
+entity h cat
+entity i cave_spider
+entity j chicken
+entity k cod
+entity l cow
+entity m creeper
+entity n dolphin
+entity o donkey
+entity p dragon_fireball
+entity q drowned
+entity r elder_guardian
+entity s end_crystal
+entity t ender_dragon
+entity u enderman
+entity v endermite
+entity w evoker
+entity x evoker_fangs
+entity y experience_orb
+entity z eye_of_ender
+layer ech . chest#main a=lid c=bottom d=lock
+layer ech . double_chest_right#main e=lid f=bottom g=lock
+layer ech . double_chest_left#main h=lid i=bottom j=lock
+layer eco a skeleton_skull#main SKELETON
+layer eco a wither_skeleton_skull#main WITHER_SKELETON
+layer eco a creeper_head#main CREEPER
+layer eco a zombie_head#main ZOMBIE
+layer eco a player_head#main PLAYER
+layer eco a dragon_skull#main DRAGON
+layer ecn a sign/standing/oak#main
+layer ecn a sign/wall/oak#main sign
+layer ebz . standing_banner#main c=pole d=bar
+layer ebz . wall_banner#main d=bar
+layer ebz . standing_banner#flag a=flag
+layer ebz . wall_banner#flag a=flag
+layer ecj c book#main
+layer ecb . bed_head#main a=main d.1=leg1 d.3=leg3
+layer ecb . bed_foot#main c=main d.0=leg0 d.2=leg2
+layer ecm a shulker_box#main base lid
+layer ecc . bell#main c=bell_body bell_body_1=bell_base
+layer eci . conduit#eye h=eye
+layer eci . conduit#wind i=wind
+layer eci . conduit#shell j=shell
+layer eci . conduit#cage k=shell
+layer dtz new elytra#main
+layer dvo new shield#main
+layer dvz new trident#main
+answer bbb w_ ()Z 0 1

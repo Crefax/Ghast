@@ -14,7 +14,7 @@ use crate::Viewer;
 /// tells the page when the session ends. Other code finds it with `bot.get::<Viewer>()`.
 ///
 /// As with [`Viewer::watch`], build the client with
-/// `Client::world_config(ghast_viewer::world_config())` for light, biomes and block entities.
+/// `Client::world_config(viewer.world_config())` for biomes and block entities.
 ///
 /// ```no_run
 /// use ghast_client::{Account, Client, GameVersion};
@@ -30,7 +30,7 @@ use crate::Viewer;
 /// })
 /// .plugin(viewer.clone());
 /// let client = Client::new("127.0.0.1:25565".parse()?, GameVersion::V1_8_9, Account::offline("Bot")?)
-///     .world_config(ghast_viewer::world_config());
+///     .world_config(viewer.world_config());
 /// client.run(&mut bot).await?;
 /// # Ok(())
 /// # }

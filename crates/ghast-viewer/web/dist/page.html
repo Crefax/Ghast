@@ -25,25 +25,33 @@
   #modes { position: fixed; right: calc(8px + env(safe-area-inset-right)); top: calc(8px + env(safe-area-inset-top)); display: flex; gap: 4px; }
   #modes button { appearance: none; border: 1px solid rgba(255,255,255,.18); background: rgba(12, 14, 20, .55); color: #e8ebf2;
     padding: 5px 9px; border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer; }
+  #modes #gear.lowered::after { content: ''; display: inline-block; width: 6px; height: 6px; margin-left: 5px; border-radius: 50%; background: #ffcf4a; vertical-align: 1px; }
+  body.embedded #gear-label { display: none; }
   body.embedded #modes [data-mode=fp], body.embedded #modes [data-mode=tp] { display: none; }
   #modes button.on { background: #e8ebf2; color: #10131a; border-color: #e8ebf2; }
-  #cross { position: fixed; left: 50%; top: 50%; width: 18px; height: 18px; margin: -9px 0 0 -9px; pointer-events: none; mix-blend-mode: difference; }
-  #cross::before, #cross::after { content: ""; position: absolute; background: #fff; }
-  #cross::before { left: 8px; top: 0; width: 2px; height: 18px; }
-  #cross::after { top: 8px; left: 0; height: 2px; width: 18px; }
-  #cross[hidden] { display: none; }
-  #hud { position: fixed; left: 50%; bottom: calc(4px + env(safe-area-inset-bottom)); transform: translateX(-50%); pointer-events: none; }
-  #hud-bar { display: block; image-rendering: pixelated; }
-  #items { display: block; font-size: 12px; opacity: .9; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  #items:empty { display: none; }
-  #hud-tips { position: absolute; left: 0; right: 0; bottom: 0; display: flex; pointer-events: auto; }
-  #hud-tips span { flex: 1; }
+  /* ui/ui.ts puts a canvas per panel into #gui, and the crosshair beside the picture: it inverts what is under it */
+  #gui { position: fixed; inset: 0; overflow: hidden; pointer-events: none; padding-bottom: env(safe-area-inset-bottom); }
+  #gui canvas { position: absolute; }
+  #cross { position: fixed; pointer-events: none; mix-blend-mode: exclusion; }
+  #cross[hidden], #gui canvas[hidden], #gui-back[hidden], #chat-log[hidden] { display: none; }
+  #gui-back { position: absolute; inset: 0; pointer-events: auto; background: linear-gradient(rgba(16, 16, 16, .753), rgba(16, 16, 16, .816)); }
+  #chat-log { position: absolute; overflow: hidden; pointer-events: auto; color: transparent; font-family: ui-monospace, Menlo, Consolas, monospace;
+    -webkit-user-select: text; user-select: text; outline: none; touch-action: none; }
+  #chat-log:focus-visible { outline: 2px solid #ffcf4a; outline-offset: -2px; }
+  #chat-log div { position: absolute; white-space: pre; transform-origin: 0 0; }
+  #chat-log ::selection { background: rgba(80, 130, 255, .55); }
+  #panels { position: fixed; right: calc(8px + env(safe-area-inset-right)); top: calc(42px + env(safe-area-inset-top)); display: flex; gap: 4px; }
+  #panels:empty { display: none; }
+  #panels button { appearance: none; border: 1px solid rgba(255,255,255,.18); background: rgba(12, 14, 20, .55); color: #e8ebf2;
+    padding: 5px 9px; border-radius: 999px; font: inherit; font-size: 12px; cursor: pointer; }
+  #panels button.on { background: #e8ebf2; color: #10131a; border-color: #e8ebf2; }
+  @media (hover: hover) { body.embedded #panels { display: none; } }
   #rec-list { position: fixed; right: calc(8px + env(safe-area-inset-right)); z-index: 5; max-height: 60vh; overflow: auto; min-width: 230px;
     max-width: calc(100vw - 16px); padding: 6px; border-radius: 10px; background: rgba(12, 14, 20, .92); box-sizing: border-box; }
   #rec-list a { display: block; padding: 8px 10px; border-radius: 6px; color: #e8ebf2; text-decoration: none; }
   #rec-list a:hover { background: rgba(255,255,255,.08); }
   #rec-list a span { opacity: .65; font-size: 12px; }
-  #rec-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(122px + env(safe-area-inset-bottom)); width: min(640px, calc(100vw - 16px));
+  #rec-bar { position: fixed; left: 50%; transform: translateX(-50%); bottom: calc(8px + env(safe-area-inset-bottom)); width: min(640px, calc(100vw - 16px));
     display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 999px; background: rgba(12, 14, 20, .78); box-sizing: border-box; }
   #rec-bar input { flex: 1; min-width: 60px; accent-color: #ffcf4a; }
   #rec-bar .time { font: 12px ui-monospace, Menlo, Consolas, monospace; white-space: nowrap; }
@@ -52,25 +60,29 @@
   #rec-bar button.on { background: #e8ebf2; color: #10131a; }
   #rec-bar .play { min-width: 34px; }
   #rec-bar .speeds { display: flex; gap: 2px; }
+  /* a phone held upright: the upper row is the camera's, the account stands beside the second one */
+  @media (max-width: 520px) { body:not(.embedded) #top { top: calc(42px + env(safe-area-inset-top)); max-width: calc(100vw - 240px); }
+    #debug { top: calc(90px + env(safe-area-inset-top)); max-width: calc(100vw - 32px); overflow: hidden; } }
   @media (max-width: 520px) { #rec-bar { flex-wrap: wrap; border-radius: 12px; } #rec-bar input { order: 5; flex-basis: 100%; } }
-  @media (max-width: 420px) { #modes button { padding: 4px 7px; font-size: 11px; } body:not(.embedded) #bright-label { display: none; } }
+  @media (max-width: 420px) { #modes button { padding: 4px 7px; font-size: 11px; } #gear-label { display: none; } }
 </style>
 </head>
 <body>
 <canvas id="view"></canvas>
-<div id="top" class="panel"><b id="info"></b><span id="status"></span><span id="coords"></span><span id="items"></span></div>
+<div id="gui"></div>
+<div id="top" class="panel"><b id="info"></b><span id="status"></span><span id="coords"></span></div>
 <div id="debug" class="panel" hidden></div>
+<div id="side"></div>
 <div id="modes">
   <button data-mode="fp" title="Through the bot's eyes">1st person</button>
   <button data-mode="tp" title="Orbit around the bot">3rd person</button>
   <button data-mode="free" title="Free camera">Free</button>
-  <button id="bright" title="Brightness (the game's gamma setting): tap to change">☀<span id="bright-label"> Moody</span></button>
+  <button id="gear" title="Settings (O)" aria-label="Settings">⚙<span id="gear-label"> Settings</span></button>
   <button id="dbg" title="Frame rate, latency and bandwidth"><b>i</b></button>
 </div>
-<div id="cross" hidden></div>
-<div id="hud"></div>
+<div id="panels"></div>
 <div id="state">Loading…</div>
-<script>window.__VIEWER = { data: '%DATA%', pack: '%PACK%', worker: '%WORKER%' };</script>
+<script>window.__VIEWER = { worker: '%WORKER%' };</script>
 <script src="%APP%"></script>
 </body>
 </html>

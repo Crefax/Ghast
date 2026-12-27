@@ -11,15 +11,17 @@ use std::collections::{HashSet, VecDeque};
 
 use bytes::Bytes;
 
-use crate::feed::{ColumnSlot, Feed, Notice};
+use crate::feed::{ColumnSlot, Feed, Notice, TickFrames};
 use crate::protocol::{Writer, s};
+use crate::protocol2::{self as p2, channel};
 
 /// Socket buffer above which the volatile part is dropped.
 pub const SOFT_BUFFER: usize = 256 * 1024;
 /// Socket buffer above which the page is cut off.
 pub const HARD_BUFFER: usize = 8 * 1024 * 1024;
-/// Columns being encoded for one stream at once.
-const MAX_ENCODING: usize = 4;
+/// Columns being encoded for one stream at once. They are handed out once per client tick, so
+/// this bounds the columns a page gets per tick.
+const MAX_ENCODING: usize = 32;
 /// Default unacknowledged column bytes in flight.
 pub const DEFAULT_WINDOW: u64 = 384 * 1024;
 
@@ -58,6 +60,12 @@ pub struct PageStream {
     dropped: bool,
     closed: bool,
     started: bool,
+    /// `COLUMNS_DONE` was sent (once per RESET).
+    done: bool,
+    /// The channels the page wants ([`channel`]).
+    want: u32,
+    /// Those of them it did without before: the next tick tells it everything there is.
+    fresh: u32,
     /// Bytes sent (all frames).
     pub bytes: u64,
 }
@@ -80,6 +88,9 @@ impl PageStream {
             dropped: false,
             closed: false,
             started: false,
+            done: false,
+            want: channel::ALL,
+            fresh: 0,
             bytes: 0,
         }
     }
@@ -137,8 +148,22 @@ impl PageStream {
         }
     }
 
-    /// The shared tick frame.
-    pub fn tick(&mut self, reliable: Option<&Bytes>, volatile: Option<&Bytes>, feed: &mut Feed) {
+    /// The channels this page wants.
+    #[must_use]
+    pub fn wants(&self) -> u32 {
+        self.want
+    }
+
+    /// The page wants other channels. A new one begins with the next tick, however often a page
+    /// changes its mind until then.
+    pub fn want(&mut self, channels: u32) {
+        let channels = channels & channel::ALL;
+        self.fresh |= channels & !self.want;
+        self.want = channels;
+    }
+
+    /// The shared tick frame: what this page wants of it.
+    pub fn tick(&mut self, frames: &TickFrames, feed: &mut Feed) {
         if self.closed() {
             self.closed = true;
             return;
@@ -151,13 +176,23 @@ impl PageStream {
             return;
         }
         let congested = buffered > SOFT_BUFFER;
-        let mut parts: Vec<&Bytes> = Vec::with_capacity(3);
-        if let Some(r) = reliable {
-            parts.push(r);
+        // (with what this tick changed: its patches are only for those who have the rest)
+        let fresh = std::mem::take(&mut self.fresh) & self.want;
+        let told = feed.panels_snapshot(fresh);
+        let mut parts: Vec<&Bytes> = Vec::with_capacity(7);
+        parts.extend(&frames.reliable);
+        for (channel, frame) in [
+            (channel::HUD, &frames.hud),
+            (channel::SOCIAL, &frames.social),
+        ] {
+            parts.extend((frame.as_ref()).filter(|_| self.want & !fresh & channel != 0));
+        }
+        if !told.is_empty() {
+            parts.push(&told);
         }
         let all;
         if congested {
-            if volatile.is_some() {
+            if frames.volatile.is_some() {
                 self.dropped = true;
             }
         } else {
@@ -168,9 +203,8 @@ impl PageStream {
                     parts.push(&all);
                 }
             }
-            if let Some(v) = volatile {
-                parts.push(v);
-            }
+            parts.extend(&frames.volatile);
+            parts.extend(frames.fx.as_ref().filter(|_| self.want & channel::FX != 0));
         }
         match parts.len() {
             0 => {}
@@ -197,6 +231,7 @@ impl PageStream {
         self.loaded.clear();
         self.queue.clear();
         self.center = None;
+        self.done = false;
         // columns of the old world still being encoded must not land in the new one
         for j in &mut self.pending {
             j.stale = true;
@@ -259,6 +294,21 @@ impl PageStream {
                 break;
             }
         }
+        self.columns_done(feed);
+    }
+
+    /// Says once that every column in view was sent (revision 2).
+    fn columns_done(&mut self, feed: &Feed) {
+        let sent_all = self.queue.is_empty()
+            && self.pending.is_empty()
+            && self.center.is_some_and(|c| self.loaded.contains(&c));
+        if self.done || !sent_all || feed.revision() < p2::PROTOCOL {
+            return;
+        }
+        self.done = true;
+        let mut w = Writer::with_capacity(8);
+        p2::write_columns_done(&mut w, self.loaded.len());
+        self.send(Bytes::from(w.into_vec()));
     }
 
     /// On a chunk change: unload what fell out of range, queue what came in (nearest first).
@@ -303,12 +353,16 @@ impl PageStream {
         self.queue = want.into();
     }
 
-    fn drain(&mut self, feed: &mut Feed) {
-        while !self.closed
-            && self.encoding.len() < MAX_ENCODING
+    /// Whether the page can take another column.
+    fn open(&self) -> bool {
+        !self.closed
             && self.sent.saturating_sub(self.acked) < self.window
             && self.out.buffered() < SOFT_BUFFER
-        {
+    }
+
+    /// Asks for the next columns while the window is open.
+    fn drain(&mut self, feed: &mut Feed) {
+        while self.open() && self.encoding.len() < MAX_ENCODING {
             let Some((cx, cz)) = self.queue.pop_front() else {
                 break;
             };
@@ -340,7 +394,15 @@ impl PageStream {
     /// Sends the finished columns at the head of `pending`; returns whether any job ended.
     fn flush(&mut self, feed: &mut Feed) -> bool {
         let mut any = false;
-        while let Some(head) = self.pending.front_mut() {
+        loop {
+            // (a finished column waits here for the window: what is on its way delays the pose)
+            let open = self.open() || self.closed;
+            let Some(head) = self.pending.front_mut() else {
+                break;
+            };
+            if !open && !head.stale {
+                break;
+            }
             if !head.stale && head.frame.is_none() {
                 match feed.column(head.cx, head.cz) {
                     ColumnSlot::Ready(f) => head.frame = Some(Some(f)),

@@ -1,4 +1,4 @@
-//! A 26.x session recorded through the viewer's recording API ([`FeedRecorder`]) and played
+//! A 26.x session recorded in wire revision 1, as releases to 0.9.2 did ([`FeedRecorder`]), and played
 //! back headless through the replay path ([`ReplayStream`], into a captured page): the HELLO
 //! keeps the recording's game, the column, the pose and a block change arrive mapped onto the
 //! page's 1.8 blocks and shifted into its 256 rows (overworld: page y = world y + 64).
@@ -162,12 +162,12 @@ async fn record_and_replay(game: GameVersion, label: &str, id: fn(&str) -> u32, 
 
     // Record (started in the world, the recorded HELLO already names the game; or before the
     // join, it does not): a few ticks, a block change.
-    let mut early = before_join.then(|| FeedRecorder::start(&viewer, &dir));
+    let mut early = before_join.then(|| FeedRecorder::start_revision(&viewer, &dir, 1));
     viewer.hub().tick(&bot);
     bot.tick += 1;
     let mut rec = early
         .take()
-        .unwrap_or_else(|| FeedRecorder::start(&viewer, &dir));
+        .unwrap_or_else(|| FeedRecorder::start_revision(&viewer, &dir, 1));
     for _ in 0..3 {
         viewer.hub().tick(&bot);
         bot.tick += 1;

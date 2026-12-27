@@ -358,7 +358,8 @@ fn recordings_replay_from_disk() {
     let _ = std::fs::remove_dir_all(&dir);
     let viewer = Viewer::new_inline(ViewerConfig::new("Bot").view_distance(2));
     let bot = Fake::new();
-    let mut rec = ghast_viewer::FeedRecorder::start(&viewer, &dir);
+    // (revision 1, for its columns)
+    let mut rec = ghast_viewer::FeedRecorder::start_revision(&viewer, &dir, 1);
     for _ in 0..5 {
         viewer.hub().tick(&bot);
     }

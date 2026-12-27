@@ -6,15 +6,16 @@ a dash cam that saves the last minutes when something happens. The full example 
 [`examples/dashcam_nearby.rs`](examples/dashcam_nearby.rs).
 
 The viewer is read-only. It watches the bot's ticks and never writes to the game connection, and
-the page can only send clock pings, flow-control ACKs and playback controls. 1.8.9, 1.12.2, 1.16.5,
-26.1, 26.2, 26.3 and 26.4 sessions are drawn; the versions after 1.8.9 through the 1.8.9 assets (see the
-README).
+the page can only send clock pings, flow-control ACKs, which panels it shows and playback controls.
+1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4 sessions are drawn, each with the blocks, items and
+entities of its own version.
 
 ## 1. Wrap the behaviour
 
-Use one `Viewer` per bot. Build the client with `ghast_viewer::world_config()` so ghast keeps
-light, biomes and block entities. Without it, signs have no text, skulls, banners and flower pots
-are missing, and shading is flat.
+Use one `Viewer` per bot. Build the client with `viewer.world_config()` so ghast keeps biomes and
+block entities. Without it, signs have no text, heads and banners no skin and patterns, and grass and
+leaves the colours of plains. (The function `ghast_viewer::world_config()` also keeps the light the
+server sends. The page does not need it: it works the light out itself.)
 
 ```rust
 use ghast_client::{Account, Client, GameVersion};
@@ -22,7 +23,7 @@ use ghast_viewer::{Viewer, ViewerConfig};
 
 let viewer = Viewer::new(ViewerConfig::new("ViewerBot").port(8090));
 let client = Client::new(addr, GameVersion::V1_8_9, Account::offline("ViewerBot")?)
-    .world_config(ghast_viewer::world_config());
+    .world_config(viewer.world_config());
 let mut bot = viewer.watch(my_behaviour); // Watched<MyBehaviour>
 viewer.start().await?;                    // serves http://127.0.0.1:8090/
 client.run(&mut bot).await?;
@@ -85,38 +86,71 @@ client.run(&mut bot).await?;
 
 ## 3. Entities
 
-`ViewerConfig::entities(EntityTracking::…)` controls when entities and skins are tracked:
+`ViewerConfig::entities(EntityTracking::…)` controls when the viewer has the client track entities,
+the tab list, skins and equipment (armour and held items):
 
 | setting | cost | page |
 |---|---|---|
-| `Always` (default) | entity + tab-list tracking for the whole session | a page opened later shows everything at once |
-| `WhileWatched` | none while nobody watches or records | entities appear as the server sends them again (when they move into view or respawn) |
-| `Off` | none | no entities |
+| `Always` (default) | all of it for the whole session | a page opened later shows everything at once |
+| `WhileWatched` | none while nobody watches or records, unless your behaviour tracks entities (below) | entities appear as the server sends them again (when they move into view or respawn) |
+| `Off` | none | the viewer asks for nothing: only the entities your behaviour tracks, with what it asked for |
 
-If your behaviour needs entities anyway (a guard that looks for players), it asks for them in its
-own `interests`, and the viewer adds nothing on top.
+If your behaviour tracks entities itself (a guard that looks for players asks for
+`Interests::ENTITIES` or `ENTITY_TRACKING`), it shares one tracker with the page. The client starts
+that tracker empty whenever its settings change, and the tab list, skins and equipment are such
+settings. So with `WhileWatched` the viewer then asks for them for as long as your behaviour
+tracks entities, whether a page is open or not: a page that opens or closes never makes the
+behaviour lose the entities it knows, and it shows them all at once. On a busy server the tab list
+is the most expensive part of this; `Off` avoids it.
+
+This works for a behaviour wrapped with `viewer.watch(..)`. A viewer installed as a plugin does not
+see what the rest of the bot asks for: with `WhileWatched`, a page that opens or closes restarts
+the tracker of a bot that tracks entities. Use `Always` or `Off` there, or wrap the `Ext` with
+`viewer.watch(..)`.
+
+### Panels, chat, particles
+
+The page always has the bot's own numbers, items, open window and effects. The rest is up to you:
+
+| option | default | what it does | what a page that opens later misses |
+|---|---|---|---|
+| `.panels(PanelTracking::…)` | `Always` | teams (prefixes, name colours), scoreboard, boss bars, titles, the header and footer of the player list | `Always`: nothing. `WhileWatched`: all of it until the server sends it again; most servers send it once, at the join. `Off`: the viewer never asks for it |
+| `.chat(ChatLog::…)` | `WhileWatched` | the last 100 lines of the chat | `WhileWatched`: what was said before a page was open. `Always`: nothing. `Off`: there is no chat |
+| `.particles(bool)` | on | the particles servers send, while somebody watches | (they are gone after a moment) |
+| `.biomes(bool)` | on | biomes for the colours of grass, leaves and water, through `viewer.world_config()` | (off: the colours of plains, less memory) |
+
+The player list itself comes with `.entities(..)`. While a page is open but shows no panels, it says so
+and the bot does without that work, as if nobody watched them. A recording has everything.
 
 ## 4. Textures and the cache
 
-Textures and models come from the vanilla 1.8.9 client jar, which is never shipped with this
-crate. On first start the viewer downloads the jar from Mojang's servers (SHA-1 checked) into
-`cache_dir`. It then builds the block data and texture pack (about 0.1 s) and caches them there.
+Textures and models come from the vanilla client jar of the session's own version, which is never
+shipped with this crate. The first page that asks for its files makes the viewer look for it; a jar
+that is not there is downloaded from Mojang's servers (SHA-1 checked, 8 to 43 MB) into `cache_dir`.
+The viewer builds the page's files from it (well under a second) and keeps them there; later starts do
+not need the jar. Recordings made by releases up to 0.9.2 are drawn with the blocks of 1.8.9, whatever
+the bot played, and need that jar.
 
-- Use an **absolute, shared** `cache_dir` for all bots on a machine (the default
-  `.cache/ghast-viewer` is relative to the working directory). Several bot processes may start at
-  once; the download and the build are safe to run concurrently.
-- Offline machines: `.client_jar(path)` points at a local copy. The download needs the default
-  `download` feature.
+- Use an **absolute, shared** `cache_dir` for all bots on a machine, whatever versions they play
+  (the default `.cache/ghast-viewer` is relative to the working directory). Several bot processes
+  may start at once: one downloads and builds, the others wait and use its files.
+- Offline machines: `.client_jar(path)` points at a local copy for one version,
+  `.client_jar_dir(path)` at a folder with one for each (`26.4.1.jar`, …, or the launcher's
+  `versions` folder). The download needs the default `download` feature.
+- Without the jar of a version, a jar of a related one stands in if there is one (26.3 for 26.4).
+- `cargo run --example dump_assets -- 26.4.1 <folder>` writes a version's files to look at.
 
 ### What goes out, and through which proxy
 
 A bot that plays through a SOCKS5 proxy does not make its viewer use that proxy. Built with
 `Viewer::new`, the viewer sends these requests **directly, from the machine's own address**:
 
-- the client jar and its two manifests (`piston-meta.mojang.com` and the host the manifest
-  names), once per cache folder, when `viewer.start()` finds no jar;
-- the skins and capes of players and player heads in sight (`textures.minecraft.net`), while a
-  page, a recording or a dash cam runs.
+- client jars and their two manifests (`piston-meta.mojang.com` and the host the manifest
+  names), once per version and cache folder, when a page asks for the files of a version and there is
+  no jar of it;
+- the skins and capes of players and player heads in sight, the skins of the players in the player
+  list (the first 100, for their faces) and of heads among the bot's items and in open windows
+  (`textures.minecraft.net`), while a page, a recording or a dash cam runs.
 
 Give the viewer the bot's proxy to send them through it:
 
@@ -134,7 +168,7 @@ let viewer = Viewer::with_download_proxy(ViewerConfig::new("ViewerBot").port(809
   none of them may go out directly.
 - Without `Viewer::with_download_proxy`, the proxy variables of the environment (`ALL_PROXY`,
   `HTTPS_PROXY`, `HTTP_PROXY`) apply, if they are set.
-- To send nothing at all, build without the `download` feature and set `.client_jar(path)`;
+- To send nothing at all, build without the `download` feature and set `.client_jar_dir(path)`;
   players then have the default skins.
 - The page itself loads only from the viewer.
 
@@ -159,7 +193,10 @@ let meta = rec.stop(); // also on drop
 
 - A recording may start before the bot joins. Its clock starts at the first in-game frame, so
   0:00 shows the bot in the world.
-- A recording costs about what one watching page costs (section 8).
+- It holds the session as its own version has it, with panels, entities and effects (wire revision 2 in
+  [docs/protocol.md](docs/protocol.md)), and so do the clips of the dash cam. Recordings made by releases up
+  to 0.9.2 still play; those releases cannot play the new ones.
+- It takes about the CPU of one watching page, and little space after the first view (section 8).
 - A crash leaves a playable file: the data is flushed every 10 s, and only the `end` time is
   missing.
 - A runaway recording stops at 400 MB of raw frames.
@@ -220,25 +257,28 @@ the bot is offline: pass `Some(name)` to keep one in any case.
 
 ## 8. Costs
 
-Measured on x86-64 (WSL), 1.8 lab server, one bot process:
+Measured on x86-64 (WSL), one bot process, default options, over 30 to 70 seconds each:
 
-| state | CPU (one core) | RSS |
-|---|---|---|
-| bot standing, no page | 0.38 % | 10 MB |
-| bot standing, one page | 0.46 % | 11 MB |
-| bot moving (movement course), no page | 0.35 % | 11 MB |
-| bot moving, one page | 0.67 % | 12 MB |
-| bot moving, recording (no page) | 0.52 % | 12 MB |
+| state | CPU (one core), no page | one page | RSS with the page |
+|---|---|---|---|
+| 26.4.1, standing in a landscape | 0.25 % | 0.27 % | 38 MB |
+| 26.4.1, standing among 211 entities | 0.33 % | 0.50 % | 22 MB |
+| 1.8.9, moving (movement course) | 0.30 % | 0.50 % | 18 MB |
 
-These are 5-minute runs, measured over 4.5-minute windows. The bot without the viewer was not
-measured here. A page of a moving bot gets about 1.5 KB/s,
-20 poses a second plus the columns along the way. A recording of the same run took 215 KB
-(about 2.6 MB an hour).
+This is the whole bot, not the viewer alone. The server had nobody else on it: a busy one, with its
+player list, scoreboard and moving mobs, costs more. A page of a moving bot gets about 1.5 KB/s, 20
+poses a second plus the columns along the way, one of a standing bot 100 bytes/s. Without the panels
+(`PanelTracking::Off`, or a page that hides them) these numbers were the same: panels cost when they
+change.
 
-A dash cam costs about what a recording costs, while it is active.
+A recording among the 211 entities took 0.50 %, as a page did (0.47 % in the same series). Its file begins
+with everything in view: 1.5 MB for the 225 columns of the landscape, 12 KB for those of a flat world.
+After that a standing bot adds 2 to 3 KB a minute. One that moves adds its way and the new columns, about
+7 KB each in that landscape. A dash cam does the same while it is active, but begins anew with every
+segment (`every`), with all that is in view.
 
-While nobody watches and nothing records, the viewer builds no frames and copies no columns.
-Its only work is keeping a few small things (weather, experience) and, with
-`EntityTracking::Always`, the entity tracking. Column encoding runs off the tick thread, and each
+While nobody watches and nothing records, the viewer builds no frames and copies no columns. Its only
+work is what the client keeps for a page that comes later: the panels with `PanelTracking::Always`,
+the entities with `EntityTracking::Always`. Column encoding runs off the tick thread, and each
 column is encoded once for all pages. A page that falls behind gets its column stream paused
 by the flow-control window and its per-tick extras dropped, never queued without bound.

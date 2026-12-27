@@ -35,6 +35,8 @@ const FLUSH_EVERY: Duration = Duration::from_secs(10);
 const UNDER_WAY: Duration = Duration::from_secs(600);
 /// A runaway recording stops here (raw bytes).
 const MAX_RAW: u64 = 400 << 20;
+/// The wire revision recordings are made in. (Those of releases to 0.9.2 are in 1, and still play.)
+const REVISION: u32 = 2;
 
 /// A recording's meta file.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -389,7 +391,15 @@ impl FeedRecorder {
     /// Starts recording `viewer`'s stream into `dir` (on disk at once).
     #[must_use]
     pub fn start(viewer: &Viewer, dir: impl Into<PathBuf>) -> Self {
-        let r = Self::new(viewer, dir.into());
+        Self::start_revision(viewer, dir, REVISION)
+    }
+
+    /// Internal: [`FeedRecorder::start`] in a wire revision. Not public API, open only for this
+    /// workspace's tests.
+    #[doc(hidden)]
+    #[must_use]
+    pub fn start_revision(viewer: &Viewer, dir: impl Into<PathBuf>, revision: u32) -> Self {
+        let r = Self::new(viewer, dir.into(), revision);
         r.spill(None);
         r
     }
@@ -397,10 +407,10 @@ impl FeedRecorder {
     /// Starts recording in memory: no file until [`FeedRecorder::spill`] (the dash cam's segments).
     #[must_use]
     pub fn in_memory(viewer: &Viewer, dir: impl Into<PathBuf>) -> Self {
-        Self::new(viewer, dir.into())
+        Self::new(viewer, dir.into(), REVISION)
     }
 
-    fn new(viewer: &Viewer, dir: PathBuf) -> Self {
+    fn new(viewer: &Viewer, dir: PathBuf, revision: u32) -> Self {
         let state = Arc::new(Mutex::new(RecState {
             gz: Some(GzEncoder::new(
                 Spill {
@@ -427,9 +437,10 @@ impl FeedRecorder {
             last_flush: Instant::now(),
             closed: false,
         }));
+        let out = Box::new(RecOut(Arc::clone(&state)));
         let id = viewer
             .hub()
-            .add(Box::new(RecOut(Arc::clone(&state))), "tp", u64::MAX, false);
+            .add_revision(revision, out, "tp", u64::MAX, false);
         FeedRecorder {
             state,
             viewer: viewer.clone(),

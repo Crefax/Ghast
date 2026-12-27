@@ -106,16 +106,18 @@ pub fn object_info(e: &Entity) -> Option<ObjectInfo> {
 }
 
 /// The modern mapping the public helpers read registry entity types with (26.1, the first
-/// modern version; a session uses its own version's mapping).
-fn default_modern() -> Option<&'static ModernMap> {
+/// modern version; a session uses its own version's mapping). A player's type does not say its
+/// version: these helpers read it as 1.8's.
+fn default_modern(e: &Entity) -> Option<&'static ModernMap> {
     crate::modern_map(ghast_client::GameVersion::V26_1)
+        .filter(|_| e.entity_type() != EntityType::Player)
 }
 
 /// The entity's 1.8 name: an object's class name, a mob's entity list name, `"player"`,
 /// `"XPOrb"`, `"Painting"`. Registry types are read as 26.1's.
 #[must_use]
 pub fn name_of(e: &Entity) -> String {
-    name_of_in(e, default_modern())
+    name_of_in(e, default_modern(e))
 }
 
 /// [`name_of`] with the session's modern mapping.
@@ -132,16 +134,18 @@ pub(crate) fn name_of_in(e: &Entity, m: Option<&ModernMap>) -> String {
     }
 }
 
-/// Types read through the session's mapping (registry types; on 1.12.2 the legacy mob and
-/// object ids too): the item ids are the version's ids, the metadata is its own.
+/// Types read through the session's mapping (players, registry types; on 1.12.2 the legacy mob
+/// and object ids too): the item ids are the version's ids, the metadata is its own.
 fn modern<'m>(e: &Entity, m: Option<&'m ModernMap>) -> Option<&'m ModernMap> {
     m.filter(|m| {
-        matches!(e.entity_type(), EntityType::Registry(_))
-            || (m.legacy_types
-                && matches!(
-                    e.entity_type(),
-                    EntityType::LegacyMob(_) | EntityType::LegacyObject(_)
-                ))
+        matches!(
+            e.entity_type(),
+            EntityType::Registry(_) | EntityType::Player
+        ) || (m.legacy_types
+            && matches!(
+                e.entity_type(),
+                EntityType::LegacyMob(_) | EntityType::LegacyObject(_)
+            ))
     })
 }
 
@@ -157,7 +161,7 @@ fn page_item(e: &Entity, m: Option<&ModernMap>, id: i32, damage: i16) -> (u16, u
 /// 26.1's.
 #[must_use]
 pub fn display_name(e: &Entity) -> &'static str {
-    display_name_in(e, default_modern())
+    display_name_in(e, default_modern(e))
 }
 
 /// [`display_name`] with the session's modern mapping.
@@ -192,7 +196,7 @@ pub fn kind_of(e: &Entity) -> u8 {
 /// Registry types are read as 26.1's.
 #[must_use]
 pub fn size_of_entity(e: &Entity) -> (f32, f32) {
-    size_of_entity_in(e, default_modern())
+    size_of_entity_in(e, default_modern(e))
 }
 
 /// [`size_of_entity`] with the session's modern mapping.
@@ -230,7 +234,7 @@ fn num(v: Option<&MetaValue>) -> i32 {
 /// 26.1's.
 #[must_use]
 pub fn stack_of(e: &Entity) -> (u16, u16) {
-    stack_of_in(e, default_modern())
+    stack_of_in(e, default_modern(e))
 }
 
 /// [`stack_of`] with the session's modern mapping.
@@ -412,7 +416,7 @@ const STAND_POSE: [[f32; 3]; 6] = [
 /// armour stand's pose (metadata 11..16). Registry types are read as 26.1's.
 #[must_use]
 pub fn looks_of(e: &Entity) -> Option<Looks> {
-    looks_of_in(e, default_modern())
+    looks_of_in(e, default_modern(e))
 }
 
 /// [`looks_of`] with the session's modern mapping.
@@ -421,13 +425,13 @@ pub(crate) fn looks_of_in(e: &Entity, mm: Option<&ModernMap>) -> Option<Looks> {
     let m = e.metadata();
     let at = |i: u8| num(m.get(i));
     if modern(e, mm).is_some() {
-        // 26.1: the armour only (baby flags and stand poses sit at other indices). Its
+        // 1.9 and later: the armour only (baby flags and stand poses sit at other indices). The
         // equipment slots: 0 main hand, 1 off hand, 2 feet, 3 legs, 4 chest, 5 head.
         let mut armour = Vec::new();
         for slot in 1..=4u8 {
             if let Some(it) = e.equipment(usize::from(slot) + 1).filter(|it| it.id > 0) {
                 let (id, meta) = page_item(e, mm, it.id, it.damage);
-                armour.push((slot, id, meta, NO_COLOR));
+                armour.push((slot, id, meta, leather_color(it.nbt.as_ref())));
             }
         }
         let l = Looks {
@@ -478,7 +482,7 @@ pub(crate) fn looks_of_in(e: &Entity, mm: Option<&ModernMap>) -> Option<Looks> {
 /// Registry types are read as 26.1's.
 #[must_use]
 pub fn estate_flags(e: &Entity, sleeping: bool) -> u8 {
-    estate_flags_in(e, default_modern(), sleeping)
+    estate_flags_in(e, default_modern(e), sleeping)
 }
 
 /// [`estate_flags`] with the session's modern mapping.
@@ -579,6 +583,163 @@ mod tests {
                 let e = spawned(game, name, 0);
                 assert_eq!(variant_of_in(&e, m), block, "{game:?} {name}");
             }
+        }
+    }
+
+    /// Player 7 of a session with `worn` = `(slot, item, count, nbt)`.
+    fn player(game: ghast_client::GameVersion, worn: &[(u8, i32, &[u8])]) -> Entity {
+        use ghast_client::GameVersion as G;
+        let mut config = ghast_entity::Config::default();
+        // (26.x wants a player in the tab list first)
+        config.player_list = false;
+        let varint = |b: &mut Vec<u8>, v: i32| {
+            assert!((0..1 << 14).contains(&v));
+            if v >= 0x80 {
+                b.push(v as u8 | 0x80);
+                b.push((v >> 7) as u8);
+            } else {
+                b.push(v as u8);
+            }
+        };
+        let stack = |item: i32, nbt: &[u8]| {
+            let mut b = Vec::new();
+            match game {
+                G::V1_12_2 => {
+                    b.extend((item as i16).to_be_bytes());
+                    b.extend([1, 0, 0]);
+                    b.extend(if nbt.is_empty() { &[0] } else { nbt });
+                }
+                G::V1_16_5 => {
+                    b.push(1);
+                    varint(&mut b, item);
+                    b.push(1);
+                    b.extend(if nbt.is_empty() { &[0] } else { nbt });
+                }
+                _ => {
+                    // count, item, no components
+                    b.push(1);
+                    varint(&mut b, item);
+                    b.extend([0, 0]);
+                }
+            }
+            b
+        };
+        // id, UUID, (type,) position
+        let mut spawn = vec![7];
+        spawn.extend([1; 16]);
+        macro_rules! dressed {
+            ($v:ident, $spawn:ident) => {
+                dressed!($v, $v, $spawn)
+            };
+            ($v:ident, $protocol:ident, $spawn:ident) => {{
+                use ghast_protocol::$protocol::play::clientbound::id;
+                let mut t = ghast_entity::$v::Tracker::new(config);
+                t.apply_body(id::$spawn, &spawn.into()).unwrap();
+                for &(slot, item, nbt) in worn {
+                    let mut b = vec![7, slot];
+                    b.extend(stack(item, nbt));
+                    t.apply_body(id::ENTITY_EQUIPMENT, &b.into()).unwrap();
+                }
+                t.get(7).unwrap().clone()
+            }};
+        }
+        #[allow(unused_macros)] // (a build without 26.x)
+        macro_rules! modern {
+            ($v:ident) => {{
+                let ty = (ghast_data::$v::entities().iter())
+                    .find(|e| e.name == "player")
+                    .unwrap();
+                varint(&mut spawn, i32::from(ty.id));
+                // position; no velocity, pitch, yaw, head yaw, data
+                spawn.extend([0; 24 + 5]);
+                dressed!($v, SPAWN_ENTITY)
+            }};
+        }
+        match game {
+            G::V1_12_2 => {
+                // position, yaw, pitch, no metadata
+                spawn.extend([0; 26]);
+                spawn.push(0xff);
+                dressed!(v1_12, v1_12_2, NAMED_ENTITY_SPAWN)
+            }
+            G::V1_16_5 => {
+                spawn.extend([0; 26]);
+                dressed!(v1_16_5, NAMED_ENTITY_SPAWN)
+            }
+            #[cfg(feature = "v26_1")]
+            G::V26_1 => modern!(v26_1),
+            #[cfg(feature = "v26_2")]
+            G::V26_2 => modern!(v26_2),
+            #[cfg(feature = "v26_3")]
+            G::V26_3 => modern!(v26_3),
+            #[cfg(feature = "v26_4")]
+            G::V26_4 => modern!(v26_4),
+            _ => unreachable!(),
+        }
+    }
+
+    /// Other players' armour and held items: the version's slots (from 1.9 on the off hand is
+    /// slot 1) and item ids.
+    #[test]
+    fn players_wear_what_the_server_says() {
+        use ghast_client::GameVersion as G;
+        // {display:{color:0x123456}}, with the root name of these versions
+        const RED: &[u8] = b"\x0a\x00\x00\x0a\x00\x07display\x03\x00\x05color\x00\x12\x34\x56\0\0";
+        for game in [
+            G::V1_12_2,
+            G::V1_16_5,
+            G::V26_1,
+            G::V26_2,
+            G::V26_3,
+            G::V26_4,
+        ] {
+            let Some(map) = crate::modern_map(game) else {
+                continue;
+            };
+            let id = |name: &str, old: u16| {
+                if game == G::V1_12_2 {
+                    return i32::from(old);
+                }
+                (1..3000)
+                    .find(|&i| {
+                        let st = ghast_inventory::Stack::new(i, 1, 0);
+                        (map.stack_text)(&st, &|_| None)["id"] == format!("minecraft:{name}")
+                    })
+                    .unwrap_or_else(|| panic!("{game:?} {name}"))
+            };
+            let dyed = if matches!(game, G::V1_12_2 | G::V1_16_5) {
+                RED
+            } else {
+                &[]
+            };
+            let e = player(
+                game,
+                &[
+                    (0, id("diamond_sword", 276), &[]),
+                    (1, id("shield", 442), &[]),
+                    (2, id("diamond_boots", 313), &[]),
+                    (3, id("iron_leggings", 308), &[]),
+                    (4, id("leather_chestplate", 299), dyed),
+                    (5, id("golden_helmet", 314), &[]),
+                ],
+            );
+            let m = Some(map);
+            assert_eq!(name_of_in(&e, m), "player");
+            assert_eq!(stack_of_in(&e, m), (276, 0), "{game:?}: held");
+            let looks = looks_of_in(&e, m).unwrap();
+            let colour = if dyed.is_empty() { NO_COLOR } else { 0x12_3456 };
+            assert_eq!(
+                looks.armour,
+                [
+                    (1, 313, 0, NO_COLOR),
+                    (2, 308, 0, NO_COLOR),
+                    (3, 299, 0, colour),
+                    (4, 314, 0, NO_COLOR),
+                ],
+                "{game:?}"
+            );
+            // without a session: a player is read as 1.8's
+            assert!(default_modern(&e).is_none());
         }
     }
 

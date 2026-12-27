@@ -103,6 +103,7 @@ pub fn texture_url_ok(raw: &str, hosts: &[String]) -> bool {
 
 /// Width and height from a PNG's IHDR.
 #[must_use]
+#[cfg(feature = "download")]
 pub fn png_size(b: &[u8]) -> Option<(u32, u32)> {
     const SIG: [u8; 8] = [0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a];
     if b.len() < 33 || b[..8] != SIG || &b[12..16] != b"IHDR" {
@@ -125,11 +126,16 @@ pub fn skin_size_ok(size: Option<(u32, u32)>, cape: bool) -> bool {
 #[cfg(feature = "download")]
 pub const MAX_SKIN_BYTES: usize = 64 * 1024;
 
+/// Pictures kept: more than can be in use at once. A full player list has a hundred faces, and there
+/// are the skins and capes of everybody around and the heads on walls and in chests. One that has to
+/// go while it is shown is downloaded again and pushes out the next.
+const MAX_SKINS: usize = 512;
+
 #[derive(Default)]
 struct Inner {
-    /// url → served path, LRU order (front = oldest).
-    by_url: HashMap<String, String>,
-    order: VecDeque<String>,
+    /// url → served path, and when it was last used, in uses.
+    by_url: HashMap<String, (String, u64)>,
+    uses: u64,
     files: HashMap<String, Arc<[u8]>>,
     pending: HashSet<String>,
     failed: HashMap<String, Instant>,
@@ -161,7 +167,7 @@ impl SkinStore {
         SkinStore {
             inner: Mutex::new(Inner::default()),
             hosts,
-            max: 128,
+            max: MAX_SKINS,
             retry: Duration::from_secs(600),
             timeout: Duration::from_secs(5),
         }
@@ -194,12 +200,11 @@ impl SkinStore {
     /// The served path of a downloaded texture (marks it used), `None` when not (yet) here.
     pub fn ready(&self, url: &str) -> Option<String> {
         let mut g = self.lock();
-        let path = g.by_url.get(url)?.clone();
-        if let Some(i) = g.order.iter().position(|u| u == url) {
-            let u = g.order.remove(i).unwrap_or_default();
-            g.order.push_back(u);
-        }
-        Some(path)
+        g.uses += 1;
+        let now = g.uses;
+        let (path, used) = g.by_url.get_mut(url)?;
+        *used = now;
+        Some(path.clone())
     }
 
     /// Whether a download of `url` is queued or running.
@@ -268,17 +273,18 @@ impl SkinStore {
         let hex: String = hash[..16].iter().map(|b| format!("{b:02x}")).collect();
         let path = format!("skins/{hex}.png");
         let mut g = self.lock();
-        if g.by_url.insert(url.to_string(), path.clone()).is_some() {
-            g.order.retain(|u| u != url);
-        }
-        g.order.push_back(url.to_string());
+        g.uses += 1;
+        let now = g.uses;
+        g.by_url.insert(url.to_string(), (path.clone(), now));
         g.files.insert(path.clone(), png.into());
-        while g.order.len() > self.max {
-            let Some(old) = g.order.pop_front() else {
+        while g.by_url.len() > self.max {
+            // (looked for once per download at most; `ready` runs for every player in every tick)
+            let oldest = g.by_url.iter().min_by_key(|(_, (_, used))| *used);
+            let Some(old) = oldest.map(|(url, _)| url.clone()) else {
                 break;
             };
-            if let Some(p) = g.by_url.remove(&old)
-                && !g.by_url.values().any(|v| *v == p)
+            if let Some((p, _)) = g.by_url.remove(&old)
+                && !g.by_url.values().any(|(v, _)| *v == p)
             {
                 g.files.remove(&p);
             }
@@ -421,5 +427,26 @@ mod tests {
         );
         assert_eq!(s.file(&p).as_deref(), Some(&[1u8, 2, 3][..]));
         assert!(s.file("skins/../x.png").is_none());
+    }
+
+    /// What is shown at once on a full server stays, and what was not used for the longest time
+    /// goes first.
+    #[test]
+    fn a_full_server_fits() {
+        let s = SkinStore::default();
+        let url = |i: u32| format!("http://textures.minecraft.net/texture/{i}");
+        let put = |i: u32| s.put(&url(i), i.to_be_bytes().to_vec());
+        for i in 0..400 {
+            put(i);
+        }
+        assert!((0..400).all(|i| s.ready(&url(i)).is_some()));
+        // the first hundred are looked at all the time, a thousand others come and go
+        for i in 1000..2000 {
+            let path = put(i);
+            assert!(s.file(&path).is_some(), "{i}: the newest");
+            assert!((0..100).all(|i| s.ready(&url(i)).is_some()), "{i}");
+        }
+        assert!(s.len() <= MAX_SKINS, "{} kept", s.len());
+        assert!(s.ready(&url(399)).is_none() && s.ready(&url(1000)).is_none());
     }
 }

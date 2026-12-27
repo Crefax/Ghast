@@ -157,7 +157,7 @@ impl Out for Capture {
     fn terminate(&mut self) {}
 }
 
-/// What the page shows of the column, kept as `mesher.worker.ts` keeps it.
+/// What a page of wire revision 1 shows of the column.
 #[derive(Default)]
 struct Page {
     lo: i32,
@@ -548,7 +548,7 @@ macro_rules! version {
                 let viewer = Viewer::new_inline(ViewerConfig::new("Bot").view_distance(2));
                 bot.run(&viewer, 1);
                 let cap = watch(&viewer);
-                let mut rec = FeedRecorder::start(&viewer, &dir);
+                let mut rec = FeedRecorder::start_revision(&viewer, &dir, 1);
                 bot.run(&viewer, 2);
                 let mut page = Page::of(&cap);
                 assert!(page.tiles.is_empty());

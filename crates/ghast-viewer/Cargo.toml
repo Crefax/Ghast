@@ -12,12 +12,11 @@ keywords = ["minecraft", "bot", "viewer", "replay"]
 categories = ["game-development", "visualization"]
 readme = "README.md"
 documentation = "https://docs.rs/ghast-viewer"
-include = ["/src/**", "/web/dist/**", "/docs/**", "/examples/**", "/tests/**", "/README.md", "/INTEGRATION.md", "/LICENSE-*", "/Cargo.toml"]
+include = ["/src/**", "/web/dist/**", "/web/src/shared/data.ts", "/web/src/shared/entity-data.ts", "/docs/**", "/examples/**", "/tests/**", "/README.md", "/INTEGRATION.md", "/LICENSE-*", "/Cargo.toml"]
 
 [features]
 default = ["download", "v26_1", "v26_2", "v26_3", "v26_4"]
-# 26.1 sessions (drawn with the 1.8 assets: blocks, items and entities mapped to 1.8 look-alikes).
-# Without it a 26.1 session shows a notice instead of the world.
+# 26.1 sessions. Without it a 26.1 session shows a notice instead of the world.
 v26_1 = ["ghast-data/v26_1", "ghast-protocol/v26_1"]
 # 26.2 sessions, drawn like 26.1 ones.
 v26_2 = ["ghast-data/v26_2", "ghast-protocol/v26_2"]
@@ -39,7 +38,7 @@ ghast-ext = { path = "../ghast-ext", version = "0.9.2", optional = true, default
 ghast-protocol = { path = "../ghast-protocol", version = "0.9.2", default-features = false, features = ["v1_8", "v1_12_2", "v1_16_5"] }
 ghast-world = { path = "../ghast-world", version = "0.9.2", default-features = false, features = ["v1_8", "v1_16_5"] }
 ghast-inventory = { path = "../ghast-inventory", version = "0.9.2" }
-ghast-data = { path = "../ghast-data", version = "0.9.2", default-features = false, features = ["v1_8", "v1_12", "v1_16_5", "display-names"] }
+ghast-data = { path = "../ghast-data", version = "0.9.2", default-features = false, features = ["v1_8", "v1_12", "v1_16_5", "display-names", "render"] }
 bytes = { workspace = true }
 tokio = { workspace = true, features = ["rt", "net", "time", "sync", "macros"] }
 axum = { version = "0.8", default-features = false, features = ["tokio", "http1", "ws", "query"] }

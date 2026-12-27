@@ -115,7 +115,7 @@ pub(crate) fn dye_damage(colour: &str) -> Option<u8> {
 }
 
 /// 26.x banner pattern names → the codes 1.8 has for them (later patterns are left out).
-const PATTERNS: [(&str, &str); 38] = [
+pub(crate) const PATTERNS: [(&str, &str); 38] = [
     ("square_bottom_left", "bl"),
     ("square_bottom_right", "br"),
     ("square_top_left", "tl"),
@@ -347,7 +347,7 @@ pub fn pot_contents(item: &str, data: i32) -> String {
     s
 }
 
-fn num(t: Option<&Tag>) -> i32 {
+pub(crate) fn num(t: Option<&Tag>) -> i32 {
     match t {
         Some(Tag::Byte(v)) => i32::from(*v),
         Some(Tag::Short(v)) => i32::from(*v),
@@ -360,14 +360,14 @@ fn num(t: Option<&Tag>) -> i32 {
     }
 }
 
-fn string(t: Option<&Tag>) -> Option<&str> {
+pub(crate) fn string(t: Option<&Tag>) -> Option<&str> {
     match t {
         Some(Tag::String(s)) => Some(s),
         _ => None,
     }
 }
 
-fn list(t: Option<&Tag>) -> &[Tag] {
+pub(crate) fn list(t: Option<&Tag>) -> &[Tag] {
     match t {
         Some(Tag::List(l)) => &l.items,
         _ => &[],
@@ -380,7 +380,7 @@ fn skull_url(c: &Compound) -> Option<String> {
 }
 
 /// The skin URL in a game profile compound (`Properties.textures`).
-fn owner_url(owner: &Compound) -> Option<String> {
+pub(crate) fn owner_url(owner: &Compound) -> Option<String> {
     let props = owner.get("Properties")?.as_compound()?;
     list(props.get("textures"))
         .iter()

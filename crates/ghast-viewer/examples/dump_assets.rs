@@ -1,30 +1,38 @@
-//! Builds the page's block data and texture pack from a client jar and writes them to a folder
-//! (to inspect what the server serves).
+//! Builds the page's files for a version from its client jar and writes them to a folder (to inspect
+//! what the server serves).
 //!
 //! ```text
-//! cargo run --example dump_assets -- <client.jar | --download> <out dir>
+//! cargo run --example dump_assets -- <version, as 1.8.9 or 26.4.1> <out dir> [client.jar]
 //! ```
+//!
+//! Without a jar it is taken from `.cache/ghast-viewer`, downloaded from Mojang if it is not there.
+
+use std::path::{Path, PathBuf};
+
+use ghast_viewer::assets::store::AssetStore;
+use ghast_viewer::assets::versions::AssetVersion;
+
+fn write(out: &Path, name: &str, body: &[u8]) -> std::io::Result<()> {
+    println!("{name}: {} KB", body.len() >> 10);
+    std::fs::write(out.join(name), body)
+}
 
 fn main() -> std::io::Result<()> {
     let mut args = std::env::args().skip(1);
-    let jar = args.next().unwrap_or_else(|| "--download".into());
-    let out = std::path::PathBuf::from(args.next().unwrap_or_else(|| "assets-out".into()));
-    let cache = std::path::PathBuf::from(".cache/ghast-viewer");
-    let jar = if jar == "--download" {
-        ghast_viewer::assets::jar::client_jar(&cache, None)?
-    } else {
-        jar.into()
-    };
-    let t0 = std::time::Instant::now();
-    let (data, pack) = ghast_viewer::assets::build(&jar)?;
+    let id = args.next().unwrap_or_else(|| "1.8.9".into());
+    let version = AssetVersion::by_id(&id).ok_or_else(|| {
+        let known: Vec<&str> = AssetVersion::ALL.iter().map(|v| v.id).collect();
+        std::io::Error::other(format!("{id}: not one of {}", known.join(", ")))
+    })?;
+    let out = PathBuf::from(args.next().unwrap_or_else(|| "assets-out".into()));
+    let store = AssetStore::new(".cache/ghast-viewer").jar_file(args.next().map(PathBuf::from));
+    let jar = store.jar(version)?.path;
     std::fs::create_dir_all(&out)?;
-    std::fs::write(out.join("data.json"), &data)?;
-    std::fs::write(out.join("pack.bin"), &pack)?;
-    println!(
-        "built in {} ms: data {} KB, pack {} KB",
-        t0.elapsed().as_millis(),
-        data.len() >> 10,
-        pack.len() >> 10
-    );
+    let t0 = std::time::Instant::now();
+    let files = ghast_viewer::assets::build::build(&jar, version)?;
+    println!("{id}: built in {} ms", t0.elapsed().as_millis());
+    for f in files {
+        write(&out, &format!("{}.{}", f.what, f.ext), &f.body)?;
+    }
     Ok(())
 }

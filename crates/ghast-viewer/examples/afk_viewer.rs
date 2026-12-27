@@ -3,11 +3,12 @@
 //!
 //! ```text
 //! cargo run --release --example afk_viewer -- <host:port> <name> [viewer port] [minutes]
-//!     [--record <dir>] [--token <token>] [--version <version>]
+//!     [--record <dir>] [--token <token>] [--version <version>] [--panels always|watched|off]
 //! ```
 //!
 //! `--version` takes every version name ghast-client knows (`1.8.9`, `1.16.5`, `26.4.1`, …; default
-//! 1.8.9). All of them are in the default features.
+//! 1.8.9). All of them are in the default features. `--panels` says when teams, scoreboard and titles
+//! are kept, and with `off` there is no chat either.
 //!
 //! Then open `http://127.0.0.1:<viewer port>/` (third person: `?mode=tp`). Recordings made with
 //! `--record` are listed on the page.
@@ -15,7 +16,7 @@
 use std::time::{Duration, Instant};
 
 use ghast_client::{Account, Behavior, Client, GameVersion, TickContext};
-use ghast_viewer::{FeedRecorder, Viewer, ViewerConfig};
+use ghast_viewer::{ChatLog, FeedRecorder, PanelTracking, Viewer, ViewerConfig};
 
 struct Afk {
     started: Instant,
@@ -53,6 +54,12 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
     };
     let record = flag(&mut args, "--record");
     let token = flag(&mut args, "--token");
+    let (panels, chat) = match flag(&mut args, "--panels").as_deref() {
+        None | Some("always") => (PanelTracking::Always, ChatLog::WhileWatched),
+        Some("watched") => (PanelTracking::WhileWatched, ChatLog::WhileWatched),
+        Some("off") => (PanelTracking::Off, ChatLog::Off),
+        Some(other) => return Err(format!("--panels {other}?").into()),
+    };
     let version: GameVersion = match flag(&mut args, "--version") {
         None => GameVersion::V1_8_9,
         Some(v) => v.parse()?,
@@ -69,7 +76,10 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         .enable_all()
         .build()?;
     rt.block_on(async move {
-        let mut cfg = ViewerConfig::new(&name).port(port);
+        let mut cfg = ViewerConfig::new(&name)
+            .port(port)
+            .panels(panels)
+            .chat(chat);
         if let Some(t) = token {
             cfg = cfg.token(t);
         }
@@ -82,7 +92,7 @@ fn main() -> Result<(), Box<dyn std::error::Error>> {
         log::info!("bot screen: http://{at}/");
         let mut rec = record.as_ref().map(|d| FeedRecorder::start(&viewer, d));
         let client = Client::new(addr.parse()?, version, Account::offline(&name)?)
-            .world_config(ghast_viewer::world_config());
+            .world_config(viewer.world_config());
         let mut bot = viewer.watch(Afk {
             started: Instant::now(),
             limit: minutes.map(|m| Duration::from_secs(m * 60)),

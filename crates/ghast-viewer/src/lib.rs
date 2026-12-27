@@ -9,8 +9,8 @@
 //! - Zero cost while nobody watches: no frames are built and no columns copied; the server
 //!   stops itself after [`ViewerConfig::idle`] without a page.
 //! - Textures and models are taken at run time from the vanilla client jar (downloaded from
-//!   Mojang's servers into a local cache, or [`ViewerConfig::client_jar`]); nothing of the game
-//!   is shipped with this crate.
+//!   Mojang's servers into a local cache, or [`ViewerConfig::client_jar`] and
+//!   [`ViewerConfig::client_jar_dir`]); nothing of the game is shipped with this crate.
 //! - [`FeedRecorder`] writes what a page would receive to disk; [`DashCam`] keeps the last
 //!   minutes in memory and saves them on [`DashCam::clip`]; recordings play back on the same page
 //!   (`/?replay=<name>`).
@@ -24,7 +24,7 @@
 //! let addr = viewer.start().await?;
 //! println!("open http://{addr}/");
 //! let client = Client::new("127.0.0.1:25565".parse()?, GameVersion::V1_8_9, Account::offline("Steve")?)
-//!     .world_config(ghast_viewer::world_config());
+//!     .world_config(viewer.world_config());
 //! let mut behaviour = viewer.watch(Idle);
 //! client.run(&mut behaviour).await?;
 //! # Ok(())
@@ -32,8 +32,8 @@
 //! ```
 //!
 //! Wire protocol: `docs/protocol.md`. 1.8.9, 1.12.2, 1.16.5, 26.1, 26.2, 26.3 and 26.4 / 26.4.1 (features
-//! `v26_1`, `v26_2`, `v26_3`, `v26_4`) sessions are drawn; the versions after 1.8.9 are mapped onto the
-//! 1.8.9 assets (the README says how).
+//! `v26_1`, `v26_2`, `v26_3`, `v26_4`) sessions are drawn, each with the blocks, items and entities out of
+//! its own version's jar.
 
 #![forbid(unsafe_code)]
 #![warn(rust_2018_idioms)]
@@ -41,7 +41,6 @@
 // Internal: not public API, open only for this workspace's tests and examples.
 #[doc(hidden)]
 pub mod assets;
-mod blocks18;
 mod dashcam;
 #[cfg(feature = "download")]
 mod download;
@@ -49,10 +48,15 @@ mod download;
 #[doc(hidden)]
 pub mod entities;
 mod feed;
+mod fireworks;
 // Internal: not public API, open only for this workspace's tests and examples.
 #[doc(hidden)]
 pub mod hub;
+mod items2;
 mod legacy_table;
+mod limits;
+mod meta2;
+mod moments;
 #[cfg(feature = "plugin")]
 mod plugin;
 // Internal: not public API, open only for this workspace's tests and examples.
@@ -60,16 +64,21 @@ mod plugin;
 pub mod protocol;
 // Internal: not public API, open only for this workspace's tests and examples.
 #[doc(hidden)]
+pub mod protocol2;
+// Internal: not public API, open only for this workspace's tests and examples.
+#[doc(hidden)]
 pub mod record;
 // Internal: not public API, open only for this workspace's tests and examples.
 #[doc(hidden)]
 pub mod replay;
+mod seek;
 mod server;
 mod skins;
 // Internal: not public API, open only for this workspace's tests and examples.
 #[doc(hidden)]
 pub mod stream;
 mod tiles;
+mod tiles2;
 mod v1_12;
 // Internal: not public API, open only for this workspace's tests and examples.
 #[doc(hidden)]
@@ -90,6 +99,7 @@ pub mod v26_3;
 #[doc(hidden)]
 #[cfg(feature = "v26_4")]
 pub mod v26_4;
+mod version;
 mod watch;
 mod window;
 
@@ -184,9 +194,6 @@ pub(crate) struct ModernMap {
     /// The build height `(min_y, height)` when the world names none (fixed-height versions).
     pub(crate) height: (i32, i32),
     pub(crate) inventory: ghast_inventory::Version,
-    /// Clientbound ids copied raw while a page watches: the ones [`fx`](Self::fx) and
-    /// [`column_of`](Self::column_of) read.
-    pub(crate) raw_packets: &'static [i32],
     /// The column a packet (id, body) sends whole, or whose drawn block entities it changes.
     pub(crate) column_of: fn(i32, &bytes::Bytes) -> Option<(i32, i32)>,
     /// The block whose block entity a packet (id, body) changes, for versions whose
@@ -276,15 +283,31 @@ pub struct ViewerConfig {
     pub token: Option<String>,
     /// Recordings folder (`/replays`, `?replay=`); `None`: no replays.
     pub replay_dir: Option<PathBuf>,
-    /// Cache folder for the client jar, extracted textures and built assets
-    /// (default `.cache/ghast-viewer`).
+    /// Cache folder for client jars and what is built from them (default `.cache/ghast-viewer`).
+    /// Bots of any versions may share one.
     pub cache_dir: PathBuf,
-    /// A local vanilla 1.8.9 client jar; `None`: downloaded from Mojang into the cache
+    /// A local vanilla client jar, used for the version it is of. For the others, and with `None`:
+    /// [`client_jar_dir`](ViewerConfig::client_jar_dir), or a download from Mojang into the cache
     /// (directly, or see [`Viewer::with_download_proxy`]).
     pub client_jar: Option<PathBuf>,
+    /// A folder with local client jars: `<version>.jar`, `client-<version>.jar` or, as in the
+    /// launcher's `versions` folder, `<version>/<version>.jar`. The viewer wants the last patch of
+    /// each protocol version (`1.8.9`, `1.12.2`, `1.16.5`, `26.1.2`, `26.2`, `26.3`, `26.4.1`);
+    /// another patch of the same protocol does as well.
+    pub client_jar_dir: Option<PathBuf>,
     /// When to track entities, the tab list and skins for the page (default
     /// [`EntityTracking::Always`]).
     pub entities: EntityTracking,
+    /// When to keep teams, scoreboard, boss bars and titles for the page (default
+    /// [`PanelTracking::Always`]).
+    pub panels: PanelTracking,
+    /// When to keep the chat for the page (default [`ChatLog::WhileWatched`]).
+    pub chat: ChatLog,
+    /// Particles for the page, while somebody watches (default on).
+    pub particles: bool,
+    /// Biomes for the colours of grass, leaves and water (default on). Off saves their memory; it is
+    /// [`Viewer::world_config`] that follows this.
+    pub biomes: bool,
 }
 
 impl ViewerConfig {
@@ -301,7 +324,12 @@ impl ViewerConfig {
             replay_dir: None,
             cache_dir: PathBuf::from(".cache/ghast-viewer"),
             client_jar: None,
+            client_jar_dir: None,
             entities: EntityTracking::Always,
+            panels: PanelTracking::Always,
+            chat: ChatLog::WhileWatched,
+            particles: true,
+            biomes: true,
         }
     }
 
@@ -347,10 +375,17 @@ impl ViewerConfig {
         self
     }
 
-    /// Uses a local client jar.
+    /// Uses a local client jar for its version.
     #[must_use]
     pub fn client_jar(mut self, jar: impl Into<PathBuf>) -> Self {
         self.client_jar = Some(jar.into());
+        self
+    }
+
+    /// Looks for client jars in this folder before it downloads one.
+    #[must_use]
+    pub fn client_jar_dir(mut self, dir: impl Into<PathBuf>) -> Self {
+        self.client_jar_dir = Some(dir.into());
         self
     }
 
@@ -358,6 +393,34 @@ impl ViewerConfig {
     #[must_use]
     pub fn entities(mut self, e: EntityTracking) -> Self {
         self.entities = e;
+        self
+    }
+
+    /// Sets when teams, scoreboard, boss bars and titles are kept.
+    #[must_use]
+    pub fn panels(mut self, p: PanelTracking) -> Self {
+        self.panels = p;
+        self
+    }
+
+    /// Sets when the chat is kept.
+    #[must_use]
+    pub fn chat(mut self, c: ChatLog) -> Self {
+        self.chat = c;
+        self
+    }
+
+    /// Switches particles on or off.
+    #[must_use]
+    pub fn particles(mut self, on: bool) -> Self {
+        self.particles = on;
+        self
+    }
+
+    /// Switches the biomes on or off (see [`Viewer::world_config`]).
+    #[must_use]
+    pub fn biomes(mut self, on: bool) -> Self {
+        self.biomes = on;
         self
     }
 
@@ -373,12 +436,48 @@ impl ViewerConfig {
             account: self.account.clone(),
             view_distance: i32::from(self.view_distance.clamp(1, 12)),
             unbudgeted: false,
+            chat: self.chat,
         }
     }
 }
 
+/// When the viewer has ghast keep what the panels of the page show of others: teams, the scoreboard
+/// (sidebar, scores in the player list and below names), boss bars, titles, the action bar and the
+/// player list's header and footer (`Interests::TEAMS`, `SCOREBOARD`, `HUD`). The bot's own numbers,
+/// its items, windows and effects are shown in every mode, the player list with
+/// [`ViewerConfig::entities`].
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum PanelTracking {
+    /// For the whole session: a page opened later shows them at once. Their packets are read as they
+    /// come, watched or not.
+    #[default]
+    Always,
+    /// Only while a page that shows panels, or a recording, is attached. Servers send most of this
+    /// once, at the join: a page opened later misses the teams (prefixes, name colours), the sidebar,
+    /// boss bars and the header and footer until the server sends them again.
+    WhileWatched,
+    /// Never: the page shows only what the behaviour asks for itself.
+    Off,
+}
+
+/// When the viewer has ghast read the chat for the page (`Interests::CHAT`), which shows the last 100
+/// lines.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+#[non_exhaustive]
+pub enum ChatLog {
+    /// Only while a page that shows panels, or a recording, is attached: the chat begins with the
+    /// first line after that. (Where the behaviour reads the chat itself, too.)
+    #[default]
+    WhileWatched,
+    /// For the whole session: a page opened later has the last 100 lines.
+    Always,
+    /// Never: the page has no chat, also when the behaviour reads it.
+    Off,
+}
+
 /// When the viewer has ghast track entities (`Interests::ENTITIES`, `PLAYER_LIST`,
-/// `PLAYER_SKINS`).
+/// `PLAYER_SKINS`, `ENTITY_EQUIPMENT`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 #[non_exhaustive]
 pub enum EntityTracking {
@@ -388,14 +487,21 @@ pub enum EntityTracking {
     /// Only while a page or recording is attached (no cost otherwise). Tracking starts empty
     /// when the first page opens: entities already around appear once the server sends them
     /// again (when they move into view or respawn).
+    ///
+    /// Where the behaviour wrapped with [`Viewer::watch`] tracks entities itself, the viewer asks
+    /// for its groups for as long as the behaviour does, watched or not: another set of groups
+    /// restarts the tracker empty, and a page must not make the behaviour lose its entities. A
+    /// viewer installed as a plugin does not see what the rest of the bot asks for: use `Always`
+    /// or `Off` in a bot that tracks entities.
     WhileWatched,
-    /// Never: no entities on the page.
+    /// Never: the viewer asks for nothing. The page shows only the entities the behaviour tracks
+    /// itself, with what it asked for.
     Off,
 }
 
-/// The world settings a watched client should use (light for shading, biomes for grass and
-/// leaf colours, block entities for sign text, skulls, banners and flower pots):
-/// `Client::new(..).world_config(ghast_viewer::world_config())`.
+/// World settings for a watched client, whatever the viewer's options: biomes, block entities, and the
+/// light the server sends, which only streams of wire revision 1 carry (this crate's page asks for revision 2).
+/// [`Viewer::world_config`] leaves the light out and follows the options: prefer it.
 #[must_use]
 pub fn world_config() -> ghast_world::WorldConfig {
     ghast_world::WorldConfig::default()
@@ -479,8 +585,7 @@ impl Viewer {
     fn with_options(cfg: ViewerConfig, inline: bool, proxy: Option<Socks5Proxy>) -> Self {
         let mut feed = cfg.feed();
         feed.unbudgeted = inline;
-        let hub = Hub::new(feed, Arc::clone(SkinStore::global()), inline);
-        hub.lock().feed.skin_proxy.clone_from(&proxy);
+        let hub = Hub::new(&feed, SkinStore::global(), proxy.as_ref(), inline);
         Viewer {
             inner: Arc::new(Inner {
                 cfg,
@@ -499,6 +604,23 @@ impl Viewer {
     #[must_use]
     pub fn config(&self) -> &ViewerConfig {
         &self.inner.cfg
+    }
+
+    /// The world settings for a client watched with these options:
+    /// `Client::new(..).world_config(viewer.world_config())`. Block entities for signs, heads, banners and
+    /// what else shows more than its block; biomes with [`ViewerConfig::biomes`], else grass, leaves
+    /// and water have the colours of plains. No light: the page computes it.
+    ///
+    /// ```
+    /// use ghast_viewer::{Viewer, ViewerConfig};
+    /// let viewer = Viewer::new(ViewerConfig::new("Steve").biomes(false));
+    /// # let _ = viewer.world_config();
+    /// ```
+    #[must_use]
+    pub fn world_config(&self) -> ghast_world::WorldConfig {
+        ghast_world::WorldConfig::default()
+            .with_biomes(self.inner.cfg.biomes)
+            .with_block_entities(true)
     }
 
     /// Internal: the feed and its streams. Not public API, open only for this workspace's tests.

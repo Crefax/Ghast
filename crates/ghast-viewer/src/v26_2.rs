@@ -45,13 +45,6 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     legacy_types: false,
     height: (-64, 384),
     inventory: INV,
-    raw_packets: &[
-        cb::ANIMATION,
-        cb::HURT_ANIMATION,
-        cb::ENTITY_STATUS,
-        cb::MAP_CHUNK,
-        cb::TILE_ENTITY_DATA,
-    ],
     column_of: |id, body| crate::chunk_column(body).filter(|_| id == cb::MAP_CHUNK),
     tile_at,
     tile: Some(imp::tile),

@@ -96,12 +96,6 @@ pub(crate) const MAP: crate::ModernMap = crate::ModernMap {
     legacy_types: false,
     height: (0, 256),
     inventory: INV,
-    raw_packets: &[
-        cb::ANIMATION,
-        cb::ENTITY_STATUS,
-        cb::MAP_CHUNK,
-        cb::TILE_ENTITY_DATA,
-    ],
     column_of,
     tile_at: |_, _| None,
     tile: Some(imp::tile),

@@ -54,6 +54,8 @@ pub mod c {
     pub const ACK: u8 = 2;
     /// Recordings only: `f64` speed (0 = paused), `f64` seek ms from the start (−1: none).
     pub const REPLAY: u8 = 3;
+    /// Revision 2: `u32` channels the page wants ([`crate::protocol2::channel`]; at first all).
+    pub const WANT: u8 = 4;
 }
 
 /// `POSE` flags.
@@ -68,6 +70,8 @@ pub mod pose {
     pub const USE: u8 = 32;
     /// The bot rides a vehicle.
     pub const RIDE: u8 = 64;
+    /// Revision 2, with `SWING`: it was the off hand.
+    pub const OFF_HAND: u8 = 128;
 }
 
 /// `SPAWN` kinds.
@@ -86,6 +90,13 @@ pub mod event {
     pub const SWING: u8 = 0;
     pub const HURT: u8 = 1;
     pub const DEATH: u8 = 2;
+    /// Revision 2: a blow with the off hand.
+    pub const OFF_HAND: u8 = 3;
+    /// Revision 2: a critical hit (stars), one with an enchanted weapon.
+    pub const CRIT: u8 = 4;
+    pub const MAGIC_CRIT: u8 = 5;
+    /// Revision 2: from here on the game's own entity events (`entity_event`), less 128.
+    pub const GAME: u8 = 128;
 }
 
 /// `ESTATE` flags: 1.8 entity metadata 0 (fire, sneak, sprint, using an item, invisible) plus
@@ -97,6 +108,10 @@ pub mod eflag {
     pub const SPRINT: u8 = 8;
     pub const USE: u8 = 16;
     pub const INVISIBLE: u8 = 32;
+    /// Revision 2: drawn with an outline (from 1.9 on).
+    pub const GLOW: u8 = 64;
+    /// Revision 2: flies with an elytra (from 1.9 on).
+    pub const GLIDE: u8 = 128;
 }
 
 /// `SKIN` flags.

@@ -324,11 +324,28 @@ async fn the_client_jar_comes_through_the_proxy() {
         let (proxy, asked) = proxy(answer);
         let cfg = ViewerConfig::new("Bot").cache_dir(&dir);
         let viewer = Viewer::with_download_proxy(cfg, proxy);
-        let e = viewer.start().await.expect_err("no jar without a proxy");
-        assert_no_credentials(&format!("{e} {e:?} {viewer:?}"));
+        let addr = viewer.start().await.expect("starts without a jar");
+        assert_eq!(asked.try_iter().count(), 0, "nobody asked for its files");
+        // a page asks for the files of a version
+        let ask = move || {
+            let mut s = TcpStream::connect(addr).unwrap();
+            s.set_read_timeout(Some(Duration::from_secs(20))).unwrap();
+            write!(
+                s,
+                "GET /v2/1.8.9.json HTTP/1.1\r\nHost: {addr}\r\nConnection: close\r\n\r\n"
+            )
+            .unwrap();
+            let mut answer = String::new();
+            s.read_to_string(&mut answer).unwrap();
+            answer
+        };
+        let answer = tokio::task::spawn_blocking(ask).await.unwrap();
+        assert!(answer.starts_with("HTTP/1.1 503"), "{answer}");
+        assert_no_credentials(&format!("{answer} {viewer:?}"));
         let host = "piston-meta.mojang.com".to_string();
         let want = vec![(host, 443); connects];
-        assert_eq!(asked.try_iter().collect::<Vec<_>>(), want, "{e}");
+        assert_eq!(asked.try_iter().collect::<Vec<_>>(), want, "{answer}");
+        viewer.stop().await;
     }
     assert!(!dir.exists());
     assert_no_credentials(&log.0.lock().unwrap());
