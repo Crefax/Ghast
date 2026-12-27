@@ -1,6 +1,7 @@
 /** The server's messages as the page's state (session.ts), without a page: frames in, state out. */
 import fs from 'node:fs';
 import { beforeEach, describe, expect, it } from 'vitest';
+import { PictureClock } from '../src/clock.js';
 import { HURT_TICKS } from '../src/render/entity/anim.js';
 import { Crowd } from '../src/render/entity/crowd.js';
 import { Session, type SessionSink } from '../src/session.js';
@@ -14,7 +15,7 @@ let out: Array<{ type: string } & Record<string, unknown>>;
 let assets: string[];
 /** What the crowd was told: the type of the message, its length, the time of its tick. */
 let told: Array<[type: number, length: number, t: number]>;
-let session: Session, now: number, seen: boolean;
+let session: Session, now: number, seen: boolean, clock: PictureClock, onlooker: { away: boolean; pose(lag: number): void };
 /** The entities, told of the session as the page does it. */
 let crowd: Crowd;
 const say = (type: string, more: Record<string, unknown> = {}) => { out.push({ type, ...more }); };
@@ -28,7 +29,8 @@ beforeEach(() => {
     particles: (list) => say('particles', { n: list.length }), explosion: (e) => say('explosion', { radius: e.radius }),
     lightning: (x, y, z) => say('lightning', { at: [x, y, z] }), replay: (cursor, duration, speed) => say('replay', { cursor, duration, speed }),
   };
-  session = new Session({ now: () => now, serverNow: (at = now) => at }, sink);
+  clock = new PictureClock((at = now) => at); onlooker = { away: false, pose: () => undefined };
+  session = new Session(clock, sink, onlooker);
 });
 
 /** One frame, as the socket hands it over. */
@@ -177,6 +179,36 @@ describe('session', () => {
     expect(session.timeOfDay(now + 500)).toBe(1010);
     frame((w) => put(w, S.TIME, () => { w.f64(now).f64(0).f64(-6000); })); // frozen
     expect(session.timeOfDay(now + 500)).toBe(6000);
+    frame((w) => put(w, S.RESET)); // the next world may count from 0 again
+    expect(session.swungAt).toBeLessThan(-10);
+  });
+
+  it('does not tilt the view for a hit nobody saw, but knows of the death', () => {
+    join();
+    onlooker.away = true;
+    frame((w) => events(w, [SELF, EVENT.HURT], [SELF, EVENT.DEATH]));
+    expect([session.self.view.hurt, session.self.death]).toEqual([0, 1]);
+  });
+
+  it('a recording that stands still has one time, a seek in it another moment, and it goes on without a jump', () => {
+    join();
+    const at = (): number[] => { const t = clock.serverNow(); return [Math.round(session.ticks.at(t)), Math.round(session.timeOfDay(t)), session.bot.at(t - 26, now)!.x]; };
+    const time = (w: Writer, tod: number, ago = 0) => put(w, S.TIME, () => { w.f64(now - ago).f64(0).f64(tod); });
+    frame((w) => { pose(w, 5, 100); time(w, 1000); });
+    clock.still = true;
+    now += 60_000;
+    expect(at()).toEqual([100, 1000, 5]);
+    // one tick on, and a long way back; the server's times of what it sends then are not to be relied on
+    for (const [x, tick] of [[6, 101], [2, 20]]) {
+      now += 3000;
+      frame((w) => { put(w, S.POSE, () => { w.f64(now - 25_000).u32(tick).f64(x).f64(64).f64(0).f32(0).f32(0).u8(1).f32(0).f32(0).f32(0); }); time(w, 900 + tick, 400_000); });
+      expect(at()).toEqual([tick, 900 + tick, x]);
+    }
+    clock.still = false;
+    expect(at()).toEqual([20, 920, 2]);
+    now += 50;
+    frame((w) => pose(w, 2.5, 21));
+    expect(at().slice(0, 2)).toEqual([21, 921]);
   });
 
   it('keeps the chests that are open, until nobody looks into them any more or their column goes', () => {

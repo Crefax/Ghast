@@ -12,6 +12,16 @@ export type ItemText = Pick<View, 'fonts' | 'icons' | 'version'>;
 /** Whether two stacks have the same name over the hotbar. */
 export function itemKey(it: Item): string { return `${it.id}|${it.max ? '' : it.damage ?? ''}|${it.brew ?? ''}|${JSON.stringify(it.name ?? it.title ?? '')}`; }
 
+/**
+ * What a stack counts as: the same text for all that is the same thing, however worn it is. A given name tells things
+ * apart that a server made of one item, but not on tools: there it often counts what the tool has done.
+ */
+export function kindOf(it: Item): string {
+  if (it.max || it.unbreakable || it.ench) return it.id;
+  const name = it.name ?? it.title;
+  return `${it.id}|${it.damage || ''}|${it.brew ?? ''}|${name === undefined ? '' : JSON.stringify(name)}`;
+}
+
 const WHITE = 0xffffff, YELLOW = 0xffff55, AQUA = 0x55ffff, PURPLE = 0xff55ff, GRAY = 0xaaaaaa, RED = 0xff5555, BLUE = 0x5555ff;
 const RARITY = [WHITE, YELLOW, AQUA, PURPLE];
 
@@ -50,6 +60,11 @@ export function kindName(v: ItemText, it: Item): string {
 export function itemName(v: ItemText, it: Item): Run[] {
   const style: Style = { ...PLAIN, color: RARITY[rarity(v, it)] ?? WHITE, italic: it.name !== undefined }, text = it.name ?? it.title;
   return text === undefined ? [{ text: kindName(v, it), style }] : v.fonts.runs(text, style, 1024);
+}
+
+/** What all stacks of one {@link kindOf} are called, as plain text. */
+export function kindLabel(v: ItemText, it: Item): string {
+  return it.max || it.unbreakable || it.ench ? kindName(v, it) : itemName(v, it).map(r => r.text).join('');
 }
 
 /** Enchantments without a level number, because there is only one. */

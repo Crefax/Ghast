@@ -215,6 +215,70 @@ describe('hotbar', () => {
   });
 });
 
+describe('another session, whose ticks begin at 0 again', () => {
+  const players = { chat: false, players: true, screen: false };
+  const slot = (count: number, clear?: true) => json(S2.INVENTORY2, { ...(clear && { clear, held: 0 }), slots: { 36: { id: 'minecraft:dirt', count } } });
+  /** The keys of a panel in `n` ticks that follow. */
+  const keys = (p: Panel, v: View, n: number): Set<string> => new Set(Array.from({ length: n }, () => { v.tick++; p.tick?.(v); return p.key(v); }));
+
+  it('no slot stays squeezed, and what is there from the start does not pop', () => {
+    const v = view([slot(1, true)], { tick: 500_000 }), h = new Hotbar();
+    h.tick(v);
+    feed(v.state, [slot(2)]);
+    h.tick(v);
+    v.tick = 5; // a recording that went back: the same things are there
+    expect(keys(h, v, 100).size).toBe(1);
+    v.tick = 500_000;
+    v.state.reset();
+    feed(v.state, [slot(64, true)]);
+    v.tick = 0;
+    expect(keys(h, v, 100).size).toBe(1);
+  });
+
+  it('hearts do not blink until the old tick comes again', () => {
+    const v = view([status({ health: 20 })], { tick: 500_000 }), p = new StatusBars();
+    p.tick(v);
+    feed(v.state, [status({ health: 14 })]);
+    v.tick++;
+    p.tick(v);
+    v.tick = 5;
+    expect(keys(p, v, 100).size).toBe(1);
+    // and another health at the start is no hit
+    v.tick = 3;
+    feed(v.state, [status({ health: 5 })]);
+    expect(keys(p, v, 100).size).toBe(1);
+  });
+
+  it('but one tick back is the same session: what blinks and pops goes on', () => {
+    const v = view([slot(1, true), status({ health: 20 })], { tick: 500 }), h = new Hotbar(), p = new StatusBars();
+    const tick = (by: number): string[] => { v.tick += by; h.tick(v); p.tick(v); return [h.key(v), p.key(v)]; };
+    tick(0);
+    feed(v.state, [slot(2), status({ health: 14 })]);
+    tick(1);
+    const [, , after] = [tick(1), tick(1), tick(1)];
+    tick(1);
+    expect(tick(-1)).toEqual(after);
+  });
+
+  it('nor do those of the player list', () => {
+    const list = (hp: number) => json(S2.SCORES, { list: { abc: hp }, listHearts: true });
+    const v = view([json(S2.TABLIST, { clear: true, players: { a: { name: 'abc' } } }), list(20)], { tick: 500_000, open: players }), p = new PlayerList();
+    p.tick(v);
+    feed(v.state, [list(13)]);
+    v.tick++;
+    p.tick(v);
+    v.tick = 5;
+    expect(keys(p, v, 100).size).toBe(1);
+  });
+
+  it('chat lines of the old one are not new for hours', () => {
+    const v = view([json(S2.CHAT, { clear: true, lines: [{ text: 'old', at: 500_000 }] })], { tick: 5 }), p = new ChatPanel();
+    expect(p.box(v)).toBeNull();
+    feed(v.state, [json(S2.CHAT, { lines: [{ text: 'new', at: 7 }] })]); // (the page's tick is a little behind)
+    expect(p.box(v)).toMatchObject({ h: 9 });
+  });
+});
+
 describe('health and the rest over the hotbar', () => {
   const bars = (s: Parameters<typeof status>[0], more: Message[] = [], v: Partial<View> = {}) => {
     const w = view([status(s), ...more], v), p = new StatusBars();
@@ -526,6 +590,21 @@ describe('screens', () => {
     expect([s.hovered(v), t.box(v)]).toEqual([null, null]);
   });
 
+  it('a chest of three rows has three: its size on the wire counts the inventory too', () => {
+    // 27 slots, then the 36 of the inventory: the last row of the inventory's 27, and the hotbar
+    const v = view([json(S2.WINDOW, { clear: true, id: 1, kind: 'minecraft:generic_9x3', size: 63, slots: { 26: { id: 'minecraft:stone' }, 27: { id: 'minecraft:dirt' }, 62: { id: 'minecraft:torch' } } })], { open }), s = new ContainerScreen();
+    expect(s.box(v)).toMatchObject({ y: 36 - 22, h: 168 + 26 }); // 176 × 168 in the middle: (125, 36)
+    const at = (x: number, y: number): string | undefined => s.hovered({ ...v, pointer: { x: 125 + x + 4, y: 36 + y + 4 } })?.it?.id;
+    expect([at(152, 54), at(8, 85), at(152, 143)]).toEqual(['minecraft:stone', 'minecraft:dirt', 'minecraft:torch']);
+    // a donkey without a chest, and one with
+    const columns = (size: number): number => {
+      const w = view([json(S2.WINDOW, { clear: true, id: 1, kind: 'minecraft:horse', size })], { open });
+      new ContainerScreen().draw(new Painter(bitmap(1, 1), 1), w);
+      return (named(w, 'chest_slots')[0]?.[3] ?? 0) / 18;
+    };
+    expect([columns(38), columns(53)]).toEqual([0, 5]);
+  });
+
   it('the inventory: 1.8.9 has no off hand and another place for crafting', () => {
     const v = view(survival().messages, { open }), s = new ContainerScreen(), x = 125, y = 37;
     v.pointer = { x: x + 78, y: y + 63 };
@@ -537,7 +616,7 @@ describe('screens', () => {
 
   it('trades: a list that scrolls, one at a time before 1.14, with tooltips', () => {
     const offers = Array.from({ length: 10 }, (_, i) => ({ buy: { id: 'minecraft:emerald', count: i + 1 }, ...(i === 1 ? { buy2: { id: 'minecraft:book' } } : {}), sell: { id: `minecraft:thing_${i}` }, ...(i === 2 ? { out: true } : {}) }));
-    const v = view([json(S2.WINDOW, { clear: true, id: 4, kind: 'minecraft:merchant', size: 3, offers })], { open }), s = new ContainerScreen(), x = 75, y = 37;
+    const v = view([json(S2.WINDOW, { clear: true, id: 4, kind: 'minecraft:merchant', size: 39, offers })], { open }), s = new ContainerScreen(), x = 75, y = 37;
     s.draw(new Painter(bitmap(1, 1), 1), v);
     expect(named(v, 'trade_arrow').map(d => d[0].endsWith('stock'))).toEqual([false, false, true, false, false, false, false]);
     v.pointer = { x: x + 5 + 70, y: y + 18 + 3 * 20 + 5 };
@@ -549,22 +628,103 @@ describe('screens', () => {
     const old = { ...v, version: 8, pointer: { x: 125 + 121, y: 37 + 25 } };
     expect(new ContainerScreen().hovered(old)?.it?.id).toBe('minecraft:thing_0');
     // another villager begins at the top; a window without trades does not scroll
-    feed(v.state, [json(S2.WINDOW, { clear: true, id: 5, kind: 'minecraft:merchant', size: 3, offers })]);
+    feed(v.state, [json(S2.WINDOW, { clear: true, id: 5, kind: 'minecraft:merchant', size: 39, offers })]);
     expect(s.hovered(v)?.it?.id).toBe('minecraft:thing_3');
-    feed(v.state, [json(S2.WINDOW, { clear: true, id: 6, kind: 'minecraft:hopper', size: 5 })]);
+    feed(v.state, [json(S2.WINDOW, { clear: true, id: 6, kind: 'minecraft:hopper', size: 41 })]);
     expect(s.scroll(1, v)).toBe(false);
   });
 
   it('a crafter\'s result lies behind the inventory; a beacon shows its powers', () => {
-    const v = view([json(S2.WINDOW, { clear: true, id: 1, kind: 'minecraft:crafter_3x3', size: 9, slots: { 45: { id: 'minecraft:torch' } }, props: { 4: 1, 9: 1 } })], { open, pointer: { x: 125 + 140, y: 37 + 40 } }), s = new ContainerScreen();
+    const v = view([json(S2.WINDOW, { clear: true, id: 1, kind: 'minecraft:crafter_3x3', size: 46, slots: { 45: { id: 'minecraft:torch' } }, props: { 4: 1, 9: 1 } })], { open, pointer: { x: 125 + 140, y: 37 + 40 } }), s = new ContainerScreen();
     expect(s.hovered(v)?.it?.id).toBe('minecraft:torch');
     s.draw(new Painter(bitmap(1, 1), 1), v);
     expect([named(v, 'disabled_slot'), named(v, 'powered_redstone').map(d => d[0])]).toEqual([[['container/crafter/disabled_slot', 125 + 43, 37 + 34]], ['container/crafter/powered_redstone']]);
     // two levels: speed is chosen, strength is not to be had
-    feed(v.state, [json(S2.WINDOW, { clear: true, id: 2, kind: 'minecraft:beacon', size: 1, props: { 0: 2, 1: 1, 2: 0 } })]);
+    feed(v.state, [json(S2.WINDOW, { clear: true, id: 2, kind: 'minecraft:beacon', size: 37, props: { 0: 2, 1: 1, 2: 0 } })]);
     v.sprites.drawn.length = 0;
     s.draw(new Painter(bitmap(1, 1), 1), v);
     expect(named(v, 'beacon/button').map(d => d[0].slice('container/beacon/button'.length))).toEqual(['_selected', '', '', '', '_disabled', '_disabled', '_disabled', '_disabled', '']);
+  });
+
+  describe('what came and went', () => {
+    const bag = (slots: object, more: object = {}) => json(S2.INVENTORY2, { slots, ...more }), wheat = (count: number, more = {}): Item => ({ id: 'minecraft:wheat', count, ...more });
+    const chest = (slots: object, more: object = {}) => json(S2.WINDOW, { slots, ...more }), opened = { clear: true, id: 1, kind: 'minecraft:generic_9x3', size: 63 };
+    /** A screen, and what is marked after some messages and a tick. */
+    const watch = (messages: Message[]) => {
+      const v = view(messages, { open }), s = new ContainerScreen();
+      s.tick(v);
+      return { v, s, then: (list: Message[], ticks = 1) => { feed(v.state, list); v.tick += ticks; s.tick(v); return s.marks.list; } };
+    };
+
+    it('is marked for a good second, and only then is the screen drawn again', () => {
+      const { v, s, then } = watch([bag({ 36: wheat(20), 37: { id: 'minecraft:stick' } }, { clear: true, held: 0 })]), still = s.key(v);
+      expect(then([])).toEqual([]);
+      expect(s.key(v)).toBe(still);
+      expect(then([bag({ 36: wheat(36), 37: null })])).toEqual([[1036, 16], [1037, -1]]);
+      const keys = new Set<string>();
+      for (let i = 0; i < 100; i++) { keys.add(s.key(v)); v.tick++; s.tick(v); }
+      expect([keys.size, s.marks.list]).toEqual([7, []]);
+      // blue for more, orange for less, whatever else is there
+      then([bag({ 36: wheat(20), 37: { id: 'minecraft:stick', count: 2 } })]);
+      const [less, more] = [0, 1].map(i => colorAt(s, v, 125 + 8 + i * 18, 37 + 142 + 12));
+      expect([(less >> 16 & 255) > (less & 255) + 80, (more & 255) > (more >> 16 & 255) + 80]).toEqual([true, true]);
+    });
+
+    it('stays when the clock is put right by a few ticks, and is not a stack of nothing', () => {
+      const { v, s, then } = watch([bag({ 36: wheat(20) }, { clear: true, held: 0 })]);
+      then([bag({ 36: wheat(36) })]);
+      const key = s.key(v);
+      expect(then([], -3)).toEqual([[1036, 16]]);
+      expect(s.key(v)).toBe(key);
+      expect(then([], -100)).toEqual([]);
+      expect(then([bag({ 37: wheat(0) })])).toEqual([]);
+      expect(then([bag({ 38: wheat(0) })])).toEqual([]);
+    });
+
+    it('counts together while it goes on, and all of another kind is new', () => {
+      const { then } = watch([bag({ 36: wheat(20) }, { clear: true, held: 0 })]);
+      then([bag({ 36: wheat(21) })]);
+      expect(then([bag({ 36: wheat(23) })])).toEqual([[1036, 3]]);
+      expect(then([bag({ 36: wheat(22) })])).toEqual([[1036, -1]]);
+      expect(then([bag({ 36: { id: 'minecraft:bread', count: 5 } })])).toEqual([[1036, 5]]);
+    });
+
+    it('is not wear, a cooldown or a name that counts', () => {
+      const pick = (damage: number, name: string): Item => ({ id: 'minecraft:diamond_pickaxe', damage, max: 1561, name });
+      const { then } = watch([bag({ 36: pick(0, 'Digger [1]') }, { clear: true, held: 0 })]);
+      expect(then([bag({ 36: pick(7, 'Digger [2]') }), json(S2.COOLDOWNS, { clear: true, items: { 'minecraft:diamond_pickaxe': { from: 1000, until: 1100 } } })])).toEqual([]);
+      // before 1.13 the damage is the colour
+      expect(watch([bag({ 36: { id: 'minecraft:wool', damage: 1 } }, { clear: true })]).then([bag({ 36: { id: 'minecraft:wool', damage: 2 } })])).toEqual([[1036, 1]]);
+    });
+
+    it('is not what a container has when it opens, however late that comes', () => {
+      const { then } = watch([bag({ 36: wheat(64) }, { clear: true, held: 0 })]);
+      expect(then([chest({}, opened)])).toEqual([]);
+      expect(then([chest({ 0: wheat(5), 1: wheat(64) })])).toEqual([]);
+      expect(then([bag({ 36: null }), chest({ 0: wheat(64), 2: wheat(5) })])).toEqual([[0, 59], [2, 5], [1036, -64]]);
+      // another one
+      expect(then([chest({ 0: wheat(1) }, { ...opened, id: 2 })])).toEqual([]);
+      expect(then([json(S2.WINDOW, null)])).toEqual([]);
+      // an empty one: the first thing in it is news when it came out of the inventory
+      then([bag({ 36: wheat(64) }), chest({}, { ...opened, id: 3 })], 60);
+      expect(then([bag({ 36: null }), chest({ 0: wheat(64) })])).toEqual([[0, 64], [1036, -64]]);
+    });
+
+    it('is nothing after another connection, a jump in time, or while nobody looked', () => {
+      const { v, s, then } = watch([bag({ 36: wheat(1) }, { clear: true, held: 0 })]);
+      expect(then([bag({ 36: wheat(2) }, { clear: true })])).toEqual([]);
+      expect(then([bag({ 36: wheat(3) })], 5000)).toEqual([]);
+      expect(then([bag({ 36: wheat(4) })], -3000)).toEqual([]);
+      expect(then([bag({ 36: wheat(5) })])).toEqual([[1036, 1]]);
+      v.open = { ...open, screen: false };
+      expect(then([bag({ 36: wheat(6) })])).toEqual([]);
+      v.open = open;
+      expect(then([])).toEqual([]);
+      v.state.reset();
+      expect(then([])).toEqual([]);
+      expect(then([bag({ 36: wheat(9) }, { clear: true })])).toEqual([]);
+      expect(picture(s, v)).not.toBeNull();
+    });
   });
 
   it('takes every window there is, and one it does not know', () => {
@@ -572,7 +732,7 @@ describe('screens', () => {
       'cartography_table', 'loom', 'stonecutter', 'smithing', 'merchant', 'generic_9x1', 'something_new', 'constructor', 'chest', 'villager', 'purple_shulker_box'];
     for (const kind of [...kinds.map(k => `minecraft:${k}`), 'EntityHorse']) {
       for (const version of [8, 12, 16, 26]) {
-        const v = view([json(S2.WINDOW, { clear: true, id: 1, kind, title: { text: 'abc' }, size: 27, slots: { 0: { id: 'minecraft:stone' }, 2: { id: 'minecraft:stone' } }, props: { 0: 50, 1: 100, 2: 20, 3: 200 } })], { open, version });
+        const v = view([json(S2.WINDOW, { clear: true, id: 1, kind, title: { text: 'abc' }, size: 63, slots: { 0: { id: 'minecraft:stone' }, 2: { id: 'minecraft:stone' } }, props: { 0: 50, 1: 100, 2: 20, 3: 200 } })], { open, version });
         const s = new ContainerScreen();
         expect(picture(s, v), `${kind} ${version}`).not.toBeNull();
       }

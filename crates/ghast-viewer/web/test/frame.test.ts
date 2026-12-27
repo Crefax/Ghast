@@ -1,6 +1,7 @@
 /** What one picture takes from the session (render/frame.ts): the bot's state goes on in ticks, whatever the frame rate. */
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { CameraControl } from '../src/camera.js';
+import { PictureClock } from '../src/clock.js';
 import { FrameBuilder, type Frame } from '../src/render/frame.js';
 import { Look } from '../src/render/look.js';
 import { Session, type SessionSink } from '../src/session.js';
@@ -29,7 +30,7 @@ beforeEach(() => {
   now = 1_000_000;
   vi.spyOn(performance, 'now').mockImplementation(() => now);
   const sink: SessionSink = { assets: nothing, world: nothing, world1: nothing, hasWorld: () => true, reset: nothing, alive: nothing, particles: nothing, explosion: nothing, lightning: nothing, replay: nothing };
-  session = new Session({ now: () => now, serverNow: (at = now) => at }, sink);
+  session = new Session(new PictureClock((at = now) => at), sink);
   const look = new Look(session, new LookOptions({ get: () => null, set: nothing }, new URLSearchParams()), () => null, () => null, { get: () => undefined });
   const camera = { picture: 'fp', around: 0, update: (_dt: number, eye: object) => ({ ...eye }), lens: { fov: (v: number) => v } };
   builder = new FrameBuilder(session, camera as unknown as CameraControl, look);

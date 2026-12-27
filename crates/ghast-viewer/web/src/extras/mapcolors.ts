@@ -65,6 +65,7 @@ export class MapQueue {
   clear(): void { this.drawn.clear(); }
 
   next(columns: ReadonlyMap<string, Ground>, cx: number, cz: number, reach: number, now: number, again: number): string | null {
+    forget(this.drawn, columns);
     let best: string | null = null, near = Infinity, old: string | null = null, oldest = now - again;
     for (const [key, ground] of columns) {
       const comma = key.indexOf(','), d = Math.max(Math.abs(Number(key.slice(0, comma)) - cx), Math.abs(Number(key.slice(comma + 1)) - cz));
@@ -76,4 +77,11 @@ export class MapQueue {
   }
 
   done(key: string, ground: Ground, now: number): void { this.drawn.set(key, { ground, at: now }); }
+  /** Columns it keeps in mind. */
+  get size(): number { return this.drawn.size; }
+}
+
+/** Lets go what is kept of columns that are gone, once that may be more than half. */
+export function forget(kept: Map<string, unknown>, columns: ReadonlyMap<string, unknown>): void {
+  if (kept.size > columns.size) for (const key of kept.keys()) if (!columns.has(key)) kept.delete(key);
 }

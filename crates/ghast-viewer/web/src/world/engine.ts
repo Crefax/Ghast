@@ -248,7 +248,7 @@ export class Engine {
   // ---- edits ------------------------------------------------------------------------------------------------------
 
   private blocks(w: World, list: ArrayLike<number>): void {
-    const { store, states, touched } = w, opened = new Set<number>(), columns = new Set<number>(), tops = new Set<number>(), tiles = new Set<number>(), broken: number[] = [];
+    const { store, states, touched } = w, opened = new Set<number>(), columns = new Set<number>(), tops = new Set<number>(), tiles = new Set<number>(), broken: number[] = [], { behind } = w.schedule;
     let near = false;
     for (let i = 0; i + 3 < list.length; i += 4) {
       const x = list[i], y = list[i + 1], z = list[i + 2], s = store.section(x, y, z);
@@ -268,8 +268,8 @@ export class Engine {
     this.sendEdit(w, opened, columns);
     for (const slot of tops) this.heights(w, slot);
     for (const slot of tiles) this.sendTiles(w, slot);
-    // a burst of them (an explosion, a big change) breaks quietly
-    if (this.boxOn && broken.length && broken.length <= 16) this.post({ type: 'broken', list: broken });
+    // a burst of them (an explosion, a big change) breaks quietly, and so does what the page will only see later
+    if (this.boxOn && broken.length && broken.length <= 16 && !behind) this.post({ type: 'broken', list: broken });
     if (near) this.boxSoon(BOX_MS);
   }
 

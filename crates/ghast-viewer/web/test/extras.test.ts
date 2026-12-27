@@ -182,6 +182,14 @@ describe('the map', () => {
     q.done('3,0', all.get('3,0')!, 20);
     expect(q.next(all, 0, 0, 5, 1015, 1000)).toBe('0,0');
   });
+  it('forgets the columns that are gone', () => {
+    const q = new MapQueue(), g = ground(() => 1);
+    for (let x = 0; x < 10_000; x++) {
+      const all = new Map(Array.from({ length: 5 }, (_, i) => [`${x + i},0`, g] as const)), key = q.next(all, x + 2, 0, 5, x, 1e9);
+      if (key) q.done(key, g, x);
+    }
+    expect(q.size).toBeLessThanOrEqual(6);
+  });
   it('gives a block the colour of its top with the biome\'s tint', () => {
     const f = world(), textures = f.data.textures.slice() as Array<{ name: string; size: number; at: number }>, pack = new Uint8Array(30 * 1364);
     // 16 pixels wide: a chain of 1364 bytes whose last four are the mean
@@ -264,6 +272,61 @@ describe('marks of a recording', () => {
   });
 });
 
+describe('a jump in a recording', () => {
+  const HOUR = 3_600_000;
+  let now = 0;
+  /** A recording that plays at a place; `word`: what the server says so many ms later, and whether it still jumps. */
+  const playing = (at: number, speed: number) => {
+    const h = new Playhead(() => now), word = (cursor: number, after = 250): boolean => { now += after; h.update(cursor, HOUR, speed); return h.jumped; };
+    word(at);
+    return { h, word };
+  };
+
+  it('ends with the first word about the new place, however far on that is', () => {
+    for (const late of [0, 450, 1000, 30_000]) for (const [from, to] of [[0, 600_000], [2_400_000, 600_000]]) {
+      const { h, word } = playing(from, 8);
+      h.jump(to);
+      expect([word(from + 2000), h.place]).toEqual([true, to]); // said before the server had the wish
+      expect([word(to + late), h.place]).toEqual([false, to + late]);
+    }
+  });
+
+  it('may be a short one, forwards, back and to where it is', () => {
+    for (const by of [50, 200, -50, -200]) {
+      const { h, word } = playing(10_000, 0);
+      h.jump(10_000 + by);
+      expect([word(10_000), word(10_000 + by)]).toEqual([true, false]);
+    }
+    const { h, word } = playing(10_000, 0);
+    h.jump(10_000);
+    expect(word(10_000)).toBe(false);
+  });
+
+  it('is the last one when there are more', () => {
+    for (const [a, b] of [[600_000, 1_200_000], [600_000, 700_000], [1_200_000, 600_000]]) for (const from of [0, 2_400_000]) {
+      const { h, word } = playing(from, 16);
+      h.jump(a); h.jump(b);
+      expect([word(from + 500), word(a + 900), h.place]).toEqual([true, true, b]);
+      expect(word(b + 900)).toBe(false);
+    }
+  });
+
+  it('does not last for good when it went back a little and was past the old place at the first word', () => {
+    const { h, word } = playing(100_000, 16);
+    h.jump(99_000);
+    let words = 0;
+    while (words < 100 && word(101_000 + words * 4000)) words++;
+    expect(words).toBeLessThan(45);
+  });
+
+  it('is asked of a new server, which begins somewhere else', () => {
+    const { h, word } = playing(300_000, 1);
+    h.jump(300_000, 600_000);
+    expect([word(600_100), h.place]).toEqual([true, 300_000]);
+    expect(word(300_050)).toBe(false);
+  });
+});
+
 describe('places and plans', () => {
   it('places are kept for every bot and dimension', () => {
     const kept = new Map<string, string>(), store = { get: (k: string) => kept.get(k) ?? null, set: (k: string, v: string) => { kept.set(k, v); } }, p = new Places(store), v = { x: 1.23456, y: -60, z: 3, yaw: 0.5, pitch: -1 };
@@ -290,6 +353,29 @@ describe('places and plans', () => {
     say({ clear: true });
     expect(p.names).toEqual([]);
     expect(DRAW).toBe(60);
+  });
+  it('plans that are too many, too deep, too far or too large do not stop the page', () => {
+    const p = new Plans(), raw = (s: string): void => { const b = new TextEncoder().encode(s); p.handle(new Reader(b, 0, b.length)); }, set = new LineSet(), at = { x: 0, y: 0, z: 0 };
+    const start = performance.now(), line = Array.from({ length: 4096 * 3 }, (_, i) => i % 100), boxes = Array.from({ length: 512 * 6 }, (_, i) => i % 100), marks = Array.from({ length: 1000 }, () => ({ at: [1, 2, 3], text: 'x'.repeat(5000) }));
+    raw(JSON.stringify({ layers: Object.fromEntries(Array.from({ length: 1000 }, (_, i) => [`l${i}`, i < 40 ? { line, boxes } : { boxes: [0, 0, 0, 1, 1, 1] }])) }));
+    expect(p.size).toBe(32);
+    p.lines(set, 0, at);
+    expect(set.count).toBeLessThanOrEqual(65_536);
+    raw(JSON.stringify({ layers: { l3: { line: [1, 2, 3, 4, 5, 6] }, l99: { line } } })); // one it has changes, another is not taken
+    expect([p.size, p.names.includes('l99')]).toEqual([32, false]);
+    // no JSON, deep JSON, too much of it: as if nothing was said
+    const { version } = p;
+    raw('{'); raw(`${'['.repeat(3_000_000)}`); raw(`{"layers":{"l0":null},"x":"${'x'.repeat(9 << 20)}"}`);
+    expect([p.size, p.version]).toEqual([32, version]);
+    raw(`{"clear":true,"layers":{"deep":{"line":${'['.repeat(2000)}${']'.repeat(2000)},"label":{"a":1},"color":1e300,"done":"x"},"__proto__":{"label":"p","line":[0,0,0,1e300,0,0]},"far":{"boxes":[0,0,0,1e9,1,1],"marks":[{"at":[1e38,0,0],"text":"a"},{"at":[1,2,3],"text":{}},null,7]}}}`);
+    expect(p.names).toEqual(['deep', 'p', 'far']);
+    expect([p.lines(set, 0, at), set.count]).toEqual([[], 1]);
+    raw(JSON.stringify({ clear: true, layers: { m: { marks } } }));
+    const m = p.lines(set, 0, at);
+    expect([m.length, m[0].text.length]).toEqual([256, 80]);
+    for (const v of ['null', '7', '"x"', '{"layers":7}', '{"layers":{"m":7}}']) raw(v);
+    expect(p.size).toBe(0);
+    expect(performance.now() - start).toBeLessThan(3000);
   });
   it('files say when they were taken', () => { expect(fileName(new Date(2026, 0, 5, 7, 8, 9), 'png')).toBe('ghast-2026-01-05_07.08.09.png'); });
 });

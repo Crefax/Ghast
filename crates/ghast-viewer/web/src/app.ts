@@ -4,9 +4,11 @@
  * (render/) and what stands around the picture (ui/). Everything here only draws: the page never sends input to the bot.
  */
 import { CameraControl } from './camera.js';
-import { Samples } from './clock.js';
+import { Onlooker, PictureClock, Samples } from './clock.js';
 import { Extras } from './extras/index.js';
+import { insist } from './insist.js';
 import { Net } from './net.js';
+import { NewBuild } from './newbuild.js';
 import { Clouds } from './render/clouds.js';
 import { Device, Surface, reloadWhenLost } from './render/device.js';
 import { EntityScene } from './render/entity/scene.js';
@@ -33,12 +35,12 @@ import { Help } from './ui/help.js';
 import { Keys } from './ui/keys.js';
 import { Options, UrlOptions, joinLists, stored } from './ui/options.js';
 import { Quality } from './ui/quality.js';
-import { ReplayUi } from './ui/replay.js';
+import { ReplayUi, urlFor } from './ui/replay.js';
 import { Ui, type UiFrame, type UiSession } from './ui/ui.js';
 import { manifestOf } from './world/dataset.js';
 import { Revision1 } from './world/revision1.js';
 
-declare global { interface Window { __VIEWER: { worker: string } } }
+declare global { interface Window { __VIEWER: { worker: string; build?: string } } }
 
 async function main(): Promise<void> {
   const url = new UrlOptions(), canvas = byId<HTMLCanvasElement>('view');
@@ -49,10 +51,12 @@ async function main(): Promise<void> {
   const device = new Device(gl, { multiDraw: url.multiDraw });
 
   // ---- the world, the session: messages in, state out
+  const onlooker = new Onlooker(), clock = new PictureClock((at) => net.serverNow(at));
   const scene = new WorldScene(device, new Worker(window.__VIEWER.worker, { name: 'world' }), {
     skip: url.skip, graph: url.graph,
     notice: (text) => { session.waitingFor = text; },
-    broken: (l) => particles.broken(l),
+    broken: (l) => { if (!onlooker.away) particles.broken(l); },
+    refresh: () => net.reconnect(),
     loaded: (set) => {
       extras.use(set);
       look.use(set, scene);
@@ -69,24 +73,25 @@ async function main(): Promise<void> {
   let assets: AssetRef | null = null;
   const entities = new EntityScene(device, {
     site: scene.link, fonts: () => ui.fonts, panels: () => session.panels, lids: () => session.lids, box: () => scene.box,
-    sees: (x, y, z) => scene.visibility.sees(x, y, z), bot: () => session.account,
+    sees: (x, y, z) => scene.visibility.sees(x, y, z), bot: () => session.account, onlooker,
   });
-  const session = new Session({ now: () => performance.now(), serverNow: (at) => net.serverNow(at) }, {
+  const session = new Session(clock, {
+    build: (b) => newBuild.said(b),
     assets: (ref) => { assets = ref; scene.use(ref); screenData(ref); },
     world: (m) => scene.take(m),
     world1: (m) => { void old.take(m, session.viewDistance); },
     hasWorld: () => scene.count > 0,
     reset: () => { old.reset(); scene.reset(); entities.clear(); particles.clear(); bolts.lightning.clear(); extras.reset(); },
-    entity: (type, r, t) => entities.handle(type, r, t),
+    entity: (type, r, t, still) => entities.handle(type, r, t, still),
     alive: () => entities.crowd.revive(),
-    particles: (list) => particles.old(list),
-    explosion: (e) => particles.oldBlast(e),
-    lightning: (x, y, z) => bolts.lightning.add(x, y, z),
+    particles: (list) => { if (!onlooker.away) particles.old(list); },
+    explosion: (e) => { if (!onlooker.away) particles.oldBlast(e); },
+    lightning: (x, y, z) => { if (!onlooker.away) bolts.lightning.add(x, y, z); },
     replay: (cursor, duration, speed, start) => replay.update(cursor, duration, speed, start),
-  });
+  }, onlooker);
   const net = new Net(`${location.protocol === 'https:' ? 'wss' : 'ws'}://${location.host}${location.pathname.replace(/[^/]*$/, '')}ws?${url.socket}`,
-    (type, r, frameAt) => { extras.message(type, r); particles.message(type, r); session.handle(type, r, frameAt); },
-    (ok, why) => { if (ok) session.connected(); else session.disconnected(why); });
+    (type, r, frameAt) => { extras.message(type, r); if (!onlooker.away) particles.message(type, r); session.handle(type, r, frameAt); },
+    (ok, why) => { if (ok) { session.connected(); replay.resume(url.start); } else session.disconnected(why); });
 
   // ---- the renderers
   const { lightmap } = scene, { names, hand } = entities, columns = scene.link.heights as unknown as WeatherColumns;
@@ -97,18 +102,19 @@ async function main(): Promise<void> {
   weather.light = (x, y, z) => scene.box.lightAt(x, y, z);
   const outline = new Outline(gl, () => scene.box, () => look.reach), screen = new ScreenFx(gl, look);
   /** The pictures of sky, weather and overlays that are in use: those of this manifest. */
-  let drawnWith = '';
+  let drawnWith: AssetRef | null = null;
   async function pictures(ref: AssetRef): Promise<void> {
-    if (ref.manifest === drawnWith) return;
-    drawnWith = ref.manifest;
+    if (ref.manifest === drawnWith?.manifest) return;
+    drawnWith = ref;
+    const needed = (): boolean => ref === drawnWith;
     try {
-      const p = await loadPictures(ref, 0);
-      if (ref.manifest !== drawnWith) return;
+      const p = await insist('pictures', () => loadPictures(ref, 0), needed);
+      if (!needed()) return;
       if (p.end_sky) entities.useEndSky(p.end_sky);
       if (p.sun) for (const r of [sky, clouds, weather]) r.use(p);
-      const q = await loadPictures(ref, 1);
-      if (ref.manifest === drawnWith) screen.use(q);
-    } catch (e) { console.warn('pictures:', e); drawnWith = ''; }
+      const q = await insist('pictures', () => loadPictures(ref, 1), needed);
+      if (needed()) screen.use(q);
+    } catch (e) { console.warn('pictures:', e); }
   }
   const renderers: Renderer[] = [sky, scene, entities, clouds, particles, bolts, weather, names, hand, outline, screen];
   /** Script time of the terrain passes, for the statistics. */
@@ -140,7 +146,7 @@ async function main(): Promise<void> {
   // ---- the camera and the page around the picture
   const camera = new CameraControl(canvas, url.mode), builder = new FrameBuilder(session, camera, look);
   camera.clear = scene.clear;
-  const replay = new ReplayUi(b => net.send(b), url.replay), info = new InfoPanel(session);
+  const replay = new ReplayUi((b, long) => { net.send(b); if (long) net.wait(); }, url.replay, clock, url.speed), info = new InfoPanel(session);
   // the 2D side, and what it looks at: the same two objects for every picture
   const around = new BotInfoSource(scene);
   const ui = new Ui({
@@ -163,7 +169,7 @@ async function main(): Promise<void> {
   const options = new Options({ url, settings, camera, keys, view: () => (builder.frame.self ? builder.frame.cam : undefined), loaded: () => session.viewDistance, lowered: () => quality.lowered });
   new Help(keys);
   const extras = new Extras({
-    gl, canvas, settings, keys, camera, session, store: stored, replay, scene, crowd: () => entities.crowd, frame: builder.frame,
+    gl, canvas, settings, keys, camera, session, store: stored, replay, scene, ui, crowd: () => entities.crowd, frame: builder.frame,
     hide: (id) => { entities.hidden = id; }, side: byId('side'), hidden: () => ui.switches.hidden,
     second: (f) => draw(f, true),
   });
@@ -171,7 +177,15 @@ async function main(): Promise<void> {
   const debug = new DebugOverlay({ net, session, camera, builder, scene, entities, particles, lightning: bolts.lightning, script, passes, gpu }, url.debug);
 
   let stopped = false;
-  reloadWhenLost(canvas, () => { stopped = true; }, notice, () => {
+  /** Where the page is, for the one that loads in its stead. (a free camera that has no place yet is over 0, 0: then it gets what this page was given) */
+  function here(): string {
+    const { mode } = camera, { x, y, z, yaw, pitch } = builder.frame.cam, { place } = replay;
+    return urlFor({ mode, ...(mode !== 'free' ? { cam: null } : (x || z) && { cam: [x, y, z, yaw, pitch].join() }), ...(place && { t: String(Math.round(place.t)), speed: String(place.speed) }) });
+  }
+  const loadAt = (url: string): void => { history.replaceState(null, '', url); location.reload(); };
+  const newBuild = new NewBuild(window.__VIEWER.build, () => extras.filming, () => loadAt(here()));
+  let lostAt = '';
+  reloadWhenLost(canvas, () => { stopped = true; lostAt = here(); }, notice, () => loadAt(lostAt), () => {
     if (!renderers.every(r => r.restore)) return false; // not all of them can: the page loads again
     for (const r of renderers) r.restore!(gl);
     stopped = false;
@@ -181,11 +195,13 @@ async function main(): Promise<void> {
   function frame(now: number): void {
     if (stopped) return;
     requestAnimationFrame(frame);
+    onlooker.picture();
+    newBuild.frame(now);
     if (!quality.due(now)) return;
     const start = performance.now();
     passes.frames++;
     surface.resize(quality.scale);
-    const f = builder.build(now, net.serverNow(), canvas.width, canvas.height, bolts.flash);
+    const f = builder.build(now, clock.serverNow(), canvas.width, canvas.height, bolts.flash);
     // (the third person's rays start at the bot's eye)
     if (f.self) scene.look(f.cam, f.mode === 'tp' ? f.eye : f.cam);
     for (const r of renderers) r.prepare(f);

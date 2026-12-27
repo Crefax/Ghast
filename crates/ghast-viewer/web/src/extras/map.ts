@@ -6,10 +6,10 @@
  */
 import type { View } from '../camera.js';
 import type { WorldInfo } from '../shared/protocol2.js';
-import { el } from '../ui/dom.js';
+import { button, el } from '../ui/dom.js';
 import type { Answer, Heights } from '../world/link.js';
 import type { BlockBook } from './blocks.js';
-import { MapQueue, columnPixels, floors, slices, tops, type Ground } from './mapcolors.js';
+import { MapQueue, columnPixels, floors, forget, slices, tops, type Ground } from './mapcolors.js';
 import type { Who } from './people.js';
 
 export interface MapParts {
@@ -29,6 +29,10 @@ const ZOOMS = [0.5, 1, 2, 3, 4, 6, 8];
 const ASKED = 3, AGAIN = 8000;
 /** Under a roof: columns to each side, how far over the bot it begins, and by how much it may move before all is asked again. */
 const CAVE = 4, OVER = 3, MOVED = 3;
+/** Two taps so close together are one, ms. */
+const TWICE = 300;
+const HELP = 'North is up. Drag to move, wheel to zoom, double click for the bot, M or Esc to close.';
+const TOUCH_HELP = 'North is up. Drag to move, two fingers to zoom, tap twice for the bot.';
 
 export class MapPanel {
   readonly corner = el('canvas', { className: 'map-corner', title: 'Map: wheel to zoom, click for the large one (M)' });
@@ -53,6 +57,7 @@ export class MapPanel {
   private readonly pan = { x: 0, z: 0 };
   private pointer: { x: number; y: number } | null = null;
   private last: MapFrame | null = null;
+  private readonly help = matchMedia('(pointer: coarse)').matches ? TOUCH_HELP : HELP;
 
   constructor(private readonly parts: MapParts) {
     this.ink = this.sheet.getContext('2d')!;
@@ -66,16 +71,22 @@ export class MapPanel {
   toggle(on = !this.full): void {
     if (on === !!this.full) return;
     if (!on) { this.full!.box.remove(); this.full = null; return; }
-    const box = el('div', { id: 'map' }), canvas = el('canvas'), text = el('p');
-    box.setAttribute('role', 'img');
+    const box = el('div', { id: 'map' }), canvas = el('canvas'), text = el('p'), close = button('✕', 'Close the map (M)', () => this.toggle(false));
+    box.setAttribute('role', 'dialog');
     box.setAttribute('aria-label', 'Map');
-    box.append(canvas, text);
+    close.setAttribute('aria-label', 'Close the map');
+    box.append(canvas, text, close);
     document.body.append(box);
     this.pan.x = this.pan.z = 0;
-    let held: { x: number; y: number } | null = null, pinch = 0;
+    this.pointer = null;
+    let held: { x: number; y: number } | null = null, pinch = 0, tapped = -Infinity;
     const touches = new Map<number, PointerEvent>();
     canvas.addEventListener('wheel', (e) => { e.preventDefault(); this.fullZoom = step(this.fullZoom, e.deltaY); this.drawnAt = 0; }, { passive: false });
-    canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); touches.set(e.pointerId, e); held = { x: e.clientX, y: e.clientY }; pinch = 0; });
+    canvas.addEventListener('pointerdown', (e) => { canvas.setPointerCapture(e.pointerId); touches.set(e.pointerId, e); held = { x: e.clientX, y: e.clientY }; pinch = 0;
+      // (not every phone makes a double click of two taps)
+      if (touches.size === 1 && e.timeStamp - tapped < TWICE) { this.pan.x = this.pan.z = 0; this.drawnAt = 0; }
+      tapped = e.timeStamp;
+    });
     canvas.addEventListener('pointermove', (e) => {
       this.pointer = { x: e.clientX, y: e.clientY };
       if (!touches.has(e.pointerId)) return;
@@ -88,7 +99,6 @@ export class MapPanel {
       if (held) { this.pan.x -= (e.clientX - held.x) / this.fullZoom; this.pan.z -= (e.clientY - held.y) / this.fullZoom; held = { x: e.clientX, y: e.clientY }; this.drawnAt = 0; }
     });
     for (const end of ['pointerup', 'pointercancel'] as const) canvas.addEventListener(end, (e) => { touches.delete(e.pointerId); held = null; });
-    canvas.addEventListener('dblclick', () => { this.pan.x = this.pan.z = 0; });
     this.full = { box, canvas, text };
     this.drawnAt = 0;
   }
@@ -135,6 +145,7 @@ export class MapPanel {
       from = this.from;
     }
     const key = this.queue.next(link.heights, cx, cz, info.hasCeiling ? CAVE : f.view + 1, f.now, AGAIN);
+    forget(this.caves, link.heights);
     if (!key) return false;
     const ground = link.heights.get(key)!, [x, z] = key.split(',').map(Number);
     this.queue.done(key, ground, f.now);
@@ -196,7 +207,7 @@ export class MapPanel {
   /** The place under the pointer. */
   private where(f: MapFrame): void {
     const { canvas, text } = this.full!, p = this.pointer, r = canvas.getBoundingClientRect();
-    let s = 'North is up. Drag to move, wheel to zoom, double click for the bot, M or Esc to close.';
+    let s = this.help;
     if (p) {
       const x = Math.floor(f.bot.x + this.pan.x + (p.x - r.left - r.width / 2) / this.fullZoom), z = Math.floor(f.bot.z + this.pan.z + (p.y - r.top - r.height / 2) / this.fullZoom);
       const top = this.parts.link.heights.get(`${x >> 4},${z >> 4}`)?.top[(x & 15) + 16 * (z & 15)];

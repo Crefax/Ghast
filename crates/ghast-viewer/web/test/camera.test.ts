@@ -61,7 +61,7 @@ function held(mode: 'fp' | 'tp' | 'free') {
   vi.stubGlobal('window', target);
   const c = new CameraControl(target as unknown as HTMLElement, mode);
   vi.stubGlobal('window', { addEventListener: () => undefined });
-  return { c, key: (code: string, down = true, tag?: string) => on[down ? 'keydown' : 'keyup']({ code, target: { matches: (s: string) => !!tag && s.includes(tag) } }), wheel: (deltaY: number) => on.wheel({ deltaY, preventDefault: () => undefined }) };
+  return { c, key: (code: string, down = true, tag?: string, more: object = {}) => on[down ? 'keydown' : 'keyup']({ code, ...more, target: { matches: (s: string) => !!tag && s.includes(tag) } }), wheel: (deltaY: number) => on.wheel({ deltaY, preventDefault: () => undefined }) };
 }
 
 describe('what the extras add to the camera', () => {
@@ -135,6 +135,21 @@ describe('what the extras add to the camera', () => {
     c.place(far);
     key('KeyW', true, 'select');
     expect(run(c, 1)).toEqual(far);
+  });
+
+  it('does not fly on after a shortcut of the browser', () => {
+    const { c, key } = held('free'), way = (): number => { c.place(far); const v = run(c, 1); return Math.hypot(v.x - far.x, v.y - far.y, v.z - far.z); };
+    // Cmd+S: macOS says nothing when the S is let go
+    key('MetaLeft', true, undefined, { key: 'Meta', metaKey: true }); key('KeyS', true, undefined, { metaKey: true }); key('MetaLeft', false);
+    expect(way()).toBe(0);
+    // nor of a key that was held before
+    key('KeyW'); key('MetaLeft', true, undefined, { key: 'Meta', metaKey: true }); key('MetaLeft', false);
+    expect(way()).toBe(0);
+    key('KeyS', true, undefined, { ctrlKey: true });
+    expect(way()).toBe(0);
+    // Shift with Ctrl is faster, in any order
+    key('ControlLeft', true, undefined, { ctrlKey: true }); key('ShiftLeft', true, undefined, { ctrlKey: true, shiftKey: true }); key('KeyD', true, undefined, { ctrlKey: true, shiftKey: true });
+    expect(way()).toBeGreaterThan(40);
   });
 });
 

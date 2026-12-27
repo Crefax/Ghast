@@ -101,7 +101,6 @@ const dim = (rgb: number): number => floor((rgb >> 16) * 0.4) << 16 | floor((rgb
 export class Fixtures {
   private readonly sections = new Map<string, Section>();
   private readonly lids = new Map<string, Lag>();
-  private readonly lives = new Map<string, Life>();
   private tilesSeen = -1;
   private tiles = new Map<string, TileData>();
   private ticks = 0;
@@ -118,11 +117,11 @@ export class Fixtures {
   ) {}
 
   /** A world is gone. */
-  clear(): void { this.sections.clear(); this.lids.clear(); this.lives.clear(); this.tilesSeen = -1; }
+  clear(): void { this.sections.clear(); this.lids.clear(); this.tilesSeen = -1; }
 
   /** The game's block event (`BLOCKEVENT`): a bell is struck. */
   event(x: number, y: number, z: number, a: number, b: number): void {
-    const l = this.lives.get(key(x, y, z));
+    const l = this.at(x, y, z)?.life;
     if (l instanceof Stroke && a === 1) { l.at = 0; l.side = b; }
   }
 
@@ -156,7 +155,7 @@ export class Fixtures {
         if (!kind) continue;
         const x = s.x + (cell & 15), y = s.y + (cell >> 8), z = s.z + (cell >> 4 & 15), at = key(x, y, z), tile = this.tiles.get(at), was = old.get(at), same = was?.state === state && was.tile === tile;
         const b: Block = same ? was! : { x, y, z, state, kind, tile, print: null, block: was?.block ?? 0, sky: was?.sky ?? 15, life: null };
-        if (!same) { b.life = this.alive(b, was); if (b.life) this.lives.set(at, b.life); else this.lives.delete(at); }
+        if (!same) b.life = this.alive(b, was);
         s.blocks.push(b);
       }
       sections.set(k, s);
@@ -262,10 +261,11 @@ export class Fixtures {
     for (const [dx, dz] of [[-1, 0], [1, 0], [0, -1], [0, 1]] as Array<[number, number]>) if (this.stateAt(b.x + dx, b.y, b.z + dz) >> 4 === id) return [dx, dz];
     return null;
   }
-  private stateAt(x: number, y: number, z: number): number {
+  private at(x: number, y: number, z: number): Block | undefined {
     const minY = this.site.info?.minY ?? 0, s = this.sections.get(`${floor(x / 16)},${floor((y - minY) / 16)},${floor(z / 16)}`);
-    return s?.blocks.find((b) => b.x === x && b.y === y && b.z === z)?.state ?? 0;
+    return s?.blocks.find((b) => b.x === x && b.y === y && b.z === z);
   }
+  private stateAt(x: number, y: number, z: number): number { return this.at(x, y, z)?.state ?? 0; }
 
   /** Degrees a thing on the ground is turned by, or that hangs on a wall. */
   private yaw(state: number, tile?: TileData): number {

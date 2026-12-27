@@ -2,6 +2,7 @@
  * All entities the page knows, the bot among them: fed with the server's messages, stepped by the bot's client ticks. No GL
  * and no DOM; scene.ts draws it. The messages of wire revision 1 say things in 1.8's words; revision1.ts turns them.
  */
+import type { Onlooker } from '../../clock.js';
 import type { EntitiesFile } from '../../shared/entity-data.js';
 import { EFLAG, EVENT, KIND, POSE, S, SELF, SKIN_FLAG, type Reader } from '../../shared/protocol.js';
 import { S2, TABLES, mergePatch, readEquip2, readMeta, readSpawn2, type EntityMeta, type Spawn2 } from '../../shared/protocol2.js';
@@ -21,6 +22,8 @@ const BEHIND = 100;
 export const PICKUP_TICKS = 3;
 /** POSE flag of revision 2: the blow was the off hand's. */
 const OFF_HAND = 128;
+/** Of the game's own entity events those that end something: a wolf is dry, a goat lifts its head. */
+const ENDS: ReadonlySet<number> = new Set([56, 59]);
 /** More ticks than this at once (the page was away) are not made up for. */
 const MOST_STEPS = 10;
 
@@ -60,7 +63,7 @@ export class Crowd {
   private asked = 0;
   private asking = false;
 
-  constructor(private readonly ask: Ask | null = null) { this.self = this.make({ id: SELF, kind: KIND.PLAYER, type: 'player', width: 0.6, height: 1.8, data: 0, uuid: '' }); }
+  constructor(private readonly ask: Ask | null = null, private readonly onlooker: Pick<Onlooker, 'away'> = { away: false }) { this.self = this.make({ id: SELF, kind: KIND.PLAYER, type: 'player', width: 0.6, height: 1.8, data: 0, uuid: '' }); }
 
   /** The version of the session, and what its entities look like as soon as that is loaded. */
   use(era: number, data: EntitiesFile | null, facts: BlockFacts | null = this.facts): void {
@@ -134,8 +137,8 @@ export class Crowd {
     this.dress(b);
   }
 
-  /** One message about entities; `t` is the server's time of its tick. Others are left alone. */
-  handle(type: number, r: Reader, t: number): void {
+  /** One message about entities; `t` is the time of its tick, `still`: no time goes by (a recording that stands). Others are left alone. */
+  handle(type: number, r: Reader, t: number, still = false): void {
     switch (type) {
       case S.TIME: { r.f64(); this.clock = r.f64(); break; }
       // (where the bot is comes with `step`: here only that it struck)
@@ -145,15 +148,16 @@ export class Crowd {
       case S2.EQUIP2: { const { id, equipment } = readEquip2(r), b = this.being(id); if (b) { b.gear = equipment; this.dress(b); } break; }
       case S.MOVES:
         for (let n = r.u16(); n > 0; n--) {
-          const id = r.u32(), x = r.f64(), y = r.f64(), z = r.f64(), yaw = r.f32(), pitch = r.f32(), headYaw = r.f32();
-          this.members.get(id)?.track.push({ t, x, y, z, yaw, pitch, headYaw, flags: 0 });
+          const id = r.u32(), x = r.f64(), y = r.f64(), z = r.f64(), yaw = r.f32(), pitch = r.f32(), headYaw = r.f32(), track = this.members.get(id)?.track;
+          if (still) track?.clear();
+          track?.push({ t, x, y, z, yaw, pitch, headYaw, flags: 0 });
         }
         break;
       case S.REMOVE:
         for (let n = r.u16(); n > 0; n--) {
           const id = r.u32(), b = this.members.get(id)?.being;
-          // a dying one finishes its fall first
-          if (b && b.death > 0 && b.death < b.dying) b.gone = true; else this.members.delete(id);
+          // a dying one finishes its fall first, if anybody sees it
+          if (b && b.death > 0 && b.death < b.dying && !this.onlooker.away) b.gone = true; else this.members.delete(id);
         }
         break;
       case S.EVENTS:
@@ -176,7 +180,7 @@ export class Crowd {
         if (!m) break;
         // one flies, the entity itself is out of the picture until it is removed
         this.members.delete(id);
-        this.pickups.push({ being: m.being, from: [m.being.x, m.being.y, m.being.z], to, at: this.tick });
+        if (!this.onlooker.away) this.pickups.push({ being: m.being, from: [m.being.x, m.being.y, m.being.z], to, at: this.tick });
         break;
       }
       default: readOld(this, type, r, t);
@@ -187,9 +191,10 @@ export class Crowd {
   private event(id: number, ev: number): void {
     const b = this.being(id);
     if (!b) return;
+    if (ev === EVENT.DEATH) { if (!b.death) b.death = 1; return; }
+    if (this.onlooker.away && !ENDS.has(ev - 128)) return;
     if (ev === EVENT.SWING) b.strike(); else if (ev === 3) b.strike(true);
     else if (ev === EVENT.HURT) b.hurt = HURT_TICKS;
-    else if (ev === EVENT.DEATH) { if (!b.death) b.death = 1; }
     else if (ev >= 128) b.event(ev - 128);
   }
 

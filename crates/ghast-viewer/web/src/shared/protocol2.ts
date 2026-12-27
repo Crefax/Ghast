@@ -54,6 +54,8 @@ export interface Hello2 {
   /** The server's clock, ms. */
   now: number;
   replay?: { name: string; start: number; duration: number };
+  /** A hash of the page's script and worker as this server has them, the same as in `window.__VIEWER`. */
+  build?: string;
 }
 
 /** A text component as the server sent it: a string (perhaps with § codes), an object, or a list of them. */

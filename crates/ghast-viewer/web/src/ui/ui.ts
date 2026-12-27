@@ -7,7 +7,7 @@ import type { AssetManifest } from '../shared/data.js';
 import type { Item } from '../shared/protocol2.js';
 import { UiAssets, asBitmap, browserLoader, type Loader } from './assets.js';
 import { drawFigure } from './figure.js';
-import { Sprites, guiScale, type Box, type View } from './gui.js';
+import { Sprites, countsAnew, guiScale, type Box, type View } from './gui.js';
 import { ItemIcons, type ItemSource } from './icons.js';
 import { Layer } from './layer.js';
 import { InfoCard, PositionCard, type BotInfo } from './panels/cards.js';
@@ -330,8 +330,8 @@ export class Ui {
   /** How far the attack has recovered: the arm that swings once hits, the one that swings in every tick digs. */
   private attack(tick: number, s: UiSession): number {
     if (s.swungAt !== this.swing) { this.prevSwing = this.swing; this.swing = s.swungAt; }
-    if (this.swing - this.prevSwing <= 2 || tick < this.swing) return 1;
-    return Math.min(1, (tick - this.swing) / attackTicks(s.panels.held, this.view.version));
+    if (this.swing - this.prevSwing <= 2 || countsAnew(tick, this.swing)) return 1;
+    return Math.min(1, Math.max(0, tick - this.swing) / attackTicks(s.panels.held, this.view.version));
   }
 
   /** The open chat's text over its picture, invisible: to be selected and read aloud. */

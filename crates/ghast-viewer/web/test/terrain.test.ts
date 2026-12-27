@@ -62,6 +62,8 @@ describe('meshes nobody can see', () => {
     expect([w.forgotten, w.has(3)]).toEqual([['3,0,0'], false]);
     w.mesh(3, 2); // under way when it was let go
     expect(w.has(3)).toBe(false);
+    // the worker hears of it: it may be one it has made since, for a camera that has gone on
+    expect(w.forgotten).toEqual(['3,0,0', '3,0,0']);
     w.frame(t0 + 14_000, 3 * 16 + 8); // the camera is there now
     w.mesh(3, 3);
     expect(w.has(3)).toBe(true);

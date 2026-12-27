@@ -1,5 +1,5 @@
 /** A small hand-made data set for the world worker's tests: no game data, every feature of the contract. */
-import { StateFlag as F, type BlockElement, type BlockFace, type BlockInfo, type BlockModel, type BlocksFile, type Dir, type Family, type ModelRef, type StateTable, type Visual } from '../../src/shared/data.js';
+import { STATES_LAYOUT, StateFlag as F, type BlockElement, type BlockFace, type BlockInfo, type BlockModel, type BlocksFile, type Dir, type Family, type ModelRef, type StateTable, type Visual } from '../../src/shared/data.js';
 import { States } from '../../src/world/states.js';
 import { Store, type ColumnData, type SectionData } from '../../src/world/store.js';
 
@@ -30,6 +30,17 @@ export interface Def extends Partial<Omit<BlockInfo, 'name' | 'first' | 'count'>
 }
 
 export interface Fixture { data: BlocksFile; table: StateTable; id: Record<string, number> }
+
+/** The state table as the file the page gets. */
+export function stateFile(t: StateTable): ArrayBuffer {
+  const file = new ArrayBuffer(STATES_LAYOUT.header + t.count * ((STATES_LAYOUT.u16.length + STATES_LAYOUT.u16More.length) * 2 + STATES_LAYOUT.u8.length)), head = new Uint32Array(file, 0, 4);
+  head.set([STATES_LAYOUT.magic, STATES_LAYOUT.format, t.count, 0]);
+  let at: number = STATES_LAYOUT.header;
+  for (const k of STATES_LAYOUT.u16) { new Uint16Array(file, at, t.count).set(t[k]); at += t.count * 2; }
+  for (const k of STATES_LAYOUT.u8) { new Uint8Array(file, at, t.count).set(t[k]); at += t.count; }
+  for (const k of STATES_LAYOUT.u16More) { new Uint16Array(file, at, t.count).set(t[k]!); at += t.count * 2; }
+  return file;
+}
 
 export function cube(tex: number, more: Partial<BlockFace> = {}): BlockModel {
   return { elements: [box([0, 0, 0], [16, 16, 16], tex, more)] };

@@ -7,9 +7,10 @@
 import { S, readJson, type Reader } from '../shared/protocol.js';
 import {
   CHAT_LINES, S2, TABLES, mergePatch, readActionBar, readChat, readPatch, readStatus, readTitle,
-  type ActionBar, type BossBars, type ChatLine, type Cooldowns, type Effects, type Inventory, type Item, type Scores, type Status, type TabList,
+  type ActionBar, type BossBars, type ChatLine, type Cooldowns, type Effects, type Inventory, type Item, type Patch, type Scores, type Status, type TabList,
   type Teams, type Title, type WindowState,
 } from '../shared/protocol2.js';
+import { bare } from './components.js';
 
 /** Slots of the bot's own inventory (window 0). */
 export const SLOT = { RESULT: 0, GRID: 1, HEAD: 5, CHEST: 6, LEGS: 7, FEET: 8, MAIN: 9, HOTBAR: 36, OFFHAND: 45 } as const;
@@ -60,6 +61,13 @@ export class PanelState {
   };
   /** Another number after a change of any of them. */
   changes = 0;
+  /**
+   * Another number whenever contents are told from the start: what is there then has not just come in. `stream`: another
+   * connection; `window`: another container, and the first things in it, which come a moment after it has opened.
+   */
+  readonly begun = { stream: 0, inventory: 0, window: 0 };
+  /** The container has opened and nothing of it is known yet, nor has anything moved since. */
+  private unfilled = false;
   /** Revision 2's own message came: revision 1's, which says less, does not count any more. */
   private own = { status: false, inventory: false };
   /** The last ITEMS: INVENTORY alone has only look-alikes, and comes alone when another slot is held. */
@@ -73,6 +81,7 @@ export class PanelState {
     this.own = { status: false, inventory: false };
     this.real = null;
     for (const k of Object.keys(this.seen) as Part[]) this.seen[k]++;
+    this.begun.stream++; this.begun.inventory++; this.begun.window++;
     this.changes++;
   }
 
@@ -98,12 +107,15 @@ export class PanelState {
   private take(type: number, r: Reader): boolean {
     switch (type) {
       case S2.STATUS: this.status = readStatus(r); this.own.status = true; this.seen.status++; return true;
-      case S2.INVENTORY2:
-        this.inventory = mergePatch(this.own.inventory ? this.inventory : null, readPatch(r), TABLES[type]);
+      case S2.INVENTORY2: {
+        const was = this.own.inventory ? this.inventory : null, patch = readPatch(r);
+        if (!was || !patch || patch.clear) this.begun.inventory++; else if (patch.slots || patch.cursor !== undefined) this.unfilled = false;
+        this.inventory = mergePatch(was, patch, TABLES[type]);
         this.own.inventory = true;
         this.seen.inventory++;
         return true;
-      case S2.WINDOW: this.window = mergePatch(this.window, readPatch(r), TABLES[type]); this.seen.window++; return true;
+      }
+      case S2.WINDOW: this.container(readPatch(r)); this.seen.window++; return true;
       case S2.EFFECTS: this.effects = mergePatch(this.effects, readPatch(r), TABLES[type]); this.seen.effects++; return true;
       case S2.TABLIST: this.tabList = mergePatch(this.tabList, readPatch(r), TABLES[type]); this.seen.tabList++; return true;
       case S2.TEAMS: this.teams = mergePatch(this.teams, readPatch(r), TABLES[type]); this.seen.teams++; return true;
@@ -123,6 +135,13 @@ export class PanelState {
       case S.VITALS: if (!this.own.status) { this.status = oldStatus(this.status, r); this.seen.status++; } return true;
       default: return false;
     }
+  }
+
+  private container(patch: Patch): void {
+    const { window: was } = this, id = was?.id, kind = was?.kind, now = this.window = mergePatch(was, patch, TABLES[S2.WINDOW]);
+    const filled = (slots: object | undefined): boolean => !!now && Object.keys(slots ?? {}).some(n => Number(n) < containerSize(now));
+    if (!was || !now || patch?.clear || now.id !== id || now.kind !== kind) { this.begun.window++; this.unfilled = !filled(now?.slots); }
+    else if (this.unfilled && filled(patch?.slots as object | undefined)) { this.begun.window++; this.unfilled = false; }
   }
 
   private oldHotbar(r: Reader): void {
@@ -147,6 +166,12 @@ export class PanelState {
 }
 
 export function itemAt(slots: Record<string, Item> | undefined, n: number): Item | null { return slots?.[n] ?? null; }
+
+/** Slots of a window that are the container's own: `size` counts the 36 of the inventory behind them too, where there are any. */
+export function containerSize(win: Pick<WindowState, 'kind' | 'size'>): number {
+  // (the crafter's result comes after the inventory's)
+  return bare(win.kind) === 'crafter_3x3' ? Math.min(9, win.size) : win.size > 36 ? win.size - 36 : win.size;
+}
 
 function fromOld(t: OldItem): Item {
   const out: OldStack = { id: t.id, count: t.count, old: true };

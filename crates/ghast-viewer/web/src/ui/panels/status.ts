@@ -1,6 +1,6 @@
 /** Hearts, armour, food, air, the mount's hearts, and the bar over the hotbar (experience or a horse's jump). */
 import type { Status } from '../../shared/protocol2.js';
-import type { Box, Panel, View } from '../gui.js';
+import { countsAnew, type Box, type Panel, type View } from '../gui.js';
 import type { Painter } from '../raster.js';
 import { GAME_MODE } from '../state.js';
 
@@ -34,6 +34,7 @@ interface Shown {
 export class StatusBars implements Panel {
   readonly name = 'status';
   private last = -1;
+  private lastTick = 0;
   private old = 0;
   private oldAt = 0;
   private blinkUntil = 0;
@@ -43,12 +44,15 @@ export class StatusBars implements Panel {
 
   tick(v: View): void {
     const s = v.state.status;
+    const { tick } = v;
+    // (what is there then is no change)
+    if (countsAnew(tick, this.lastTick)) { this.last = -1; this.blinkUntil = 0; }
+    this.lastTick = tick;
     if (!s) { this.last = -1; return; }
-    const health = Math.ceil(s.health), { tick } = v;
-    if (this.last < 0) this.old = health;
+    const health = Math.ceil(s.health);
+    if (this.last < 0) { this.old = health; this.oldAt = tick; }
     else if (health !== this.last) { this.blinkUntil = tick + (health < this.last ? BLINK_DAMAGE : BLINK_HEAL); this.oldAt = tick; }
-    // (the clock jumps in a replay)
-    if (tick - this.oldAt > OLD_STAYS || tick < this.oldAt) { this.old = health; this.oldAt = tick; }
+    if (tick - this.oldAt > OLD_STAYS) { this.old = health; this.oldAt = tick; }
     this.last = health;
     if (s.air !== this.air) { this.under = s.air < this.air || s.air <= 0; this.air = s.air; }
   }

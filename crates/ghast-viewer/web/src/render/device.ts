@@ -48,28 +48,36 @@ const KEY = 'viewer-context-lost';
 
 /**
  * Whether to load the page again after a lost context: once, and again only when the last time is a minute ago (a
- * context that is lost right after every start would reload for good). `store` keeps the time over the reload.
+ * context that is lost right after every start would reload for good). `storage` keeps the time over the reload; where
+ * the browser blocks it, already asking for it throws.
  */
-export function mayReload(now: number, store: Pick<Storage, 'getItem' | 'setItem'>): boolean {
+export function mayReload(now: number, storage: () => Pick<Storage, 'getItem' | 'setItem'>): boolean {
   try {
-    const last = Number(store.getItem(KEY) ?? 0);
+    const store = storage(), last = Number(store.getItem(KEY) ?? 0);
     store.setItem(KEY, String(now));
     return now - last > 60_000;
   } catch { return false; } // private mode: it could not be remembered
 }
 
+/** Loads the page again when the minute is over and somebody looks at it (in the background the context may go at once again). */
+function loadLater(load: () => void): void {
+  const go = (): void => { if (!document.hidden) load(); };
+  setTimeout(() => { document.addEventListener('visibilitychange', go); go(); }, 60_000);
+}
+
 /**
  * A driver reset or too many pages with WebGL take the context, and with it every texture and buffer: the page says so
- * and loads again. `stop` ends the drawing, `show` puts a message over the picture. When the context comes back, `again`
- * may make everything anew in it and go on; it returns false when it cannot.
+ * and loads again (`load`), the second time in a minute only after another one. `stop` ends the drawing, `show` puts a
+ * message over the picture. When the context comes back, `again` may make everything anew in it and go on; it returns
+ * false when it cannot.
  */
-export function reloadWhenLost(canvas: HTMLCanvasElement, stop: () => void, show: (text: string) => void, again: () => boolean = () => false): void {
+export function reloadWhenLost(canvas: HTMLCanvasElement, stop: () => void, show: (text: string) => void, load: () => void, again: () => boolean = () => false): void {
   canvas.addEventListener('webglcontextlost', (e) => {
     e.preventDefault(); // else it never comes back
     stop();
-    if (!mayReload(Date.now(), sessionStorage)) { show('The browser took the graphics away twice in a row. Reload the page to try again.'); return; }
+    if (!mayReload(Date.now(), () => sessionStorage)) { show('The browser took the graphics away twice in a row. The page loads again in a minute.'); loadLater(load); return; }
     show('The graphics were reset, loading again…');
-    const reload = () => location.reload(), waiting = setTimeout(reload, 3000); // it does not always say when it is back
-    canvas.addEventListener('webglcontextrestored', () => { clearTimeout(waiting); if (!again()) reload(); }, { once: true });
+    const waiting = setTimeout(load, 3000); // it does not always say when it is back
+    canvas.addEventListener('webglcontextrestored', () => { clearTimeout(waiting); if (!again()) load(); }, { once: true });
   });
 }

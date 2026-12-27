@@ -290,6 +290,41 @@ describe('assets', () => {
     expect(came).toEqual([]);
   });
 
+  it('asks again for what did not come, after pauses that grow, and says so once', async () => {
+    vi.useFakeTimers();
+    const said = vi.spyOn(console, 'warn').mockImplementation(() => undefined);
+    try {
+      const l = loader(), { bytes } = l, came: string[] = [], a = new UiAssets(manifest.files, 'v2/', l, w => came.push(w));
+      let broken = true;
+      l.bytes = async (url) => { const data = await bytes(url); if (broken) throw new Error('offline'); return data; };
+      /** Everything is asked for in every picture. */
+      const pictures = async (ms: number): Promise<number> => { for (let t = 0; t < ms; t += 100) { a.lang(); a.itemTexture({ name: 'x', size: 16, at: 0 }, 0); await vi.advanceTimersByTimeAsync(100); } return l.asked.length; };
+      expect(await pictures(2900)).toBe(2);
+      expect(await pictures(60_000)).toBeLessThanOrEqual(2 * 5);
+      expect(l.asked.length).toBeGreaterThan(2 * 3);
+      expect(await pictures(3_600_000)).toBeLessThan(2 * 25);
+      expect(said).toHaveBeenCalledTimes(2);
+      broken = false;
+      came.length = 0;
+      await pictures(300_000);
+      expect([a.lang(), a.itemTexture({ name: 'x', size: 16, at: 0 }, 0)?.w, came.includes('font'), came.includes('item')]).toEqual([{ a: 'b' }, 16, true, true]);
+      // what this version does not have never comes
+      const none = new UiAssets({ ...manifest.files, itemPack: undefined } as unknown as AssetManifest['files'], 'v2/', l, () => undefined), before = l.asked.length;
+      for (let i = 0; i < 100; i++) { none.itemTexture({ name: 'x', size: 16, at: 0 }, 0); await vi.advanceTimersByTimeAsync(1000); }
+      expect(l.asked.length).toBe(before);
+    } finally { vi.useRealTimers(); said.mockRestore(); }
+  });
+
+  it('keeps the skins that are shown, and lets old ones go', async () => {
+    const l = loader(), a = new UiAssets(manifest.files, 'v2/', l, () => undefined), path = (i: number): string => `skins/${i.toString(16)}.png`;
+    for (let i = 0; i < 1000; i++) { a.skin(path(i)); a.skin(path(0)); if (i % 50 === 0) await new Promise(r => setTimeout(r)); }
+    await vi.waitFor(() => expect(a.skin(path(999))).not.toBeNull());
+    expect(l.asked).toHaveLength(1000);
+    expect([a.skin(path(0))?.w, a.skin(path(900))?.w, l.asked.length]).toEqual([64, 64, 1000]);
+    a.skin(path(1)); // long gone: it is fetched again
+    expect(l.asked).toHaveLength(1001);
+  });
+
   it('a skin is only fetched from where skins are served', async () => {
     const l = loader(), a = new UiAssets(manifest.files, 'v2/', l, () => undefined);
     for (const path of ['https://example.com/x.png', '../secret.png', 'skins/../v2/x.png', '//example.com/skins/ab.png', 'skins/AB.svg', '']) expect(a.skin(path)).toBeNull();

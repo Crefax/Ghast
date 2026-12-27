@@ -2,7 +2,8 @@
 /**
  * The page's side of the world worker (messages.ts): what the session says about the world goes out, meshes and all that
  * the page keeps of the world come back. Every world has a number, the epoch; answers about an earlier one are
- * dropped. While the data of the session's version is still loading, messages wait here.
+ * dropped. While the data of the session's version is still loading, messages wait here; when it does not come for long,
+ * they are dropped, and the world is asked for anew once it is there.
  */
 import type { View } from '../camera.js';
 import type { SectionChange, Tile, TileData, WorldInfo } from '../shared/protocol2.js';
@@ -38,7 +39,14 @@ export interface LinkSink {
   box(box: BoxMessage): void;
   /** Blocks that turned to air: x, y, z and the state before, in turn. */
   broken(list: number[]): void;
+  /** The world has to come again from its beginning: too much of it came before the data was there. */
+  refresh(): void;
 }
+
+/** So many messages, or bytes of columns, wait for the data of a version; a world in view has a fraction of it. */
+const MOST_WAITING = 10_000, MOST_BYTES = 64 << 20;
+/** (A column that is decoded, of an old recording, has no size to ask for.) */
+const COLUMN_BYTES = 64 << 10;
 
 /** The dimension's faces are shaded as in the Nether. */
 export function isNether({ type, typeData }: WorldInfo): boolean {
@@ -66,6 +74,9 @@ export class WorldLink {
   /** The worker has the data of the version. */
   private open = false;
   private readonly waiting: Array<[ToWorker, Transferable[]]> = [];
+  private waitingBytes = 0;
+  /** Too much has waited and is gone: what comes of this world is of no use any more, only the next one. */
+  private lost = false;
   private family: DataSet['family'] = 'modern';
   private readonly looked = { x: NaN, y: NaN, z: NaN, bx: NaN, by: NaN, bz: NaN };
 
@@ -85,12 +96,20 @@ export class WorldLink {
     this.worker.postMessage({ type: 'box', on: true } satisfies ToWorker);
     this.looked.x = NaN;
     this.open = true;
-    for (const [m, transfer] of this.waiting.splice(0)) this.worker.postMessage(this.fitted(m), transfer);
+    for (const [m, transfer] of this.waiting) this.worker.postMessage(this.fitted(m), transfer);
+    this.dropWaiting();
+    if (this.lost) this.sink.refresh();
   }
 
   private post(m: ToWorker, transfer: Transferable[] = []): void {
-    if (this.open) this.worker.postMessage(this.fitted(m), transfer); else this.waiting.push([m, transfer]);
+    if (this.lost) return;
+    if (this.open) { this.worker.postMessage(this.fitted(m), transfer); return; }
+    this.waiting.push([m, transfer]);
+    this.waitingBytes += m.type === 'chunk' || m.type === 'biomes' ? m.body.byteLength : m.type === 'column' ? COLUMN_BYTES : 0;
+    if (this.waiting.length > MOST_WAITING || this.waitingBytes > MOST_BYTES) { this.dropWaiting(); this.lost = true; }
   }
+
+  private dropWaiting(): void { this.waiting.length = 0; this.waitingBytes = 0; }
 
   /** The overworld's biomes had the same borders at every height in 1.16.5: known only with the data. */
   private fitted(m: ToWorker): ToWorker {
@@ -116,11 +135,12 @@ export class WorldLink {
   /** The world is gone. */
   reset(): void {
     this.forget();
-    this.waiting.length = 0;
     if (this.open) this.post({ type: 'reset', epoch: this.epoch });
   }
 
   private forget(): void {
+    this.dropWaiting();
+    this.lost = false;
     this.epoch++;
     this.tilesVersion++;
     this.info = null;

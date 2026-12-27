@@ -1,6 +1,6 @@
 /** The hotbar with the off hand and the attack indicator, and how a stack looks in a slot anywhere. */
 import type { Item } from '../../shared/protocol2.js';
-import type { Box, Panel, View } from '../gui.js';
+import { countsAnew, type Box, type Panel, type View } from '../gui.js';
 import type { Painter } from '../raster.js';
 import { STAND_IN } from '../itemtext.js';
 import { GAME_MODE, SLOT, type OldStack } from '../state.js';
@@ -53,14 +53,18 @@ const POP_TICKS = 5;
 export class Hotbar implements Panel {
   readonly name = 'hotbar';
   private seen = -1;
+  private begun = -1;
+  private lastTick = 0;
   private readonly counts = new Map<number, number>();
   /** By slot: the tick something came in. */
   private readonly popped = new Map<number, number>();
 
   tick(v: View): void {
+    if (countsAnew(v.tick, this.lastTick)) this.popped.clear();
+    this.lastTick = v.tick;
     if (v.state.seen.inventory === this.seen) return;
-    const first = this.seen < 0 || !v.state.inventory;
-    this.seen = v.state.seen.inventory;
+    const first = v.state.begun.inventory !== this.begun;
+    this.seen = v.state.seen.inventory; this.begun = v.state.begun.inventory;
     for (let i = 0; i < 10; i++) {
       const n = i < 9 ? SLOT.HOTBAR + i : SLOT.OFFHAND, it = v.state.slot(n), count = it ? it.count ?? 1 : 0;
       if (!first && count > (this.counts.get(n) ?? 0)) this.popped.set(n, v.tick);

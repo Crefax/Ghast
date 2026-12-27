@@ -20,6 +20,19 @@ function withParams(set: Record<string, string | null>): string {
   return `${location.pathname}?${q}`;
 }
 
+/** Where the parameters of the page's own URL are while it loads again with others. */
+const BACK = 'back';
+/** The URL to load again with, to go on somewhere: {@link ownUrl} takes it back when it is read. */
+export const urlFor = (set: Record<string, string | null>): string => withParams({ ...set, [BACK]: location.search });
+/** The parameters the page begins with; in the address bar are only those the person knows. */
+export function ownUrl(): URLSearchParams {
+  const q = new URLSearchParams(location.search), back = q.get(BACK);
+  if (back === null) return q;
+  q.delete(BACK);
+  history.replaceState(null, '', location.pathname + (back.startsWith('?') ? back : ''));
+  return q;
+}
+
 /** The C.REPLAY message: f64 speed (0 paused, NaN unchanged), f64 seek ms from the start (−1: none). */
 export function replayControl(speed: number, seek: number): ArrayBuffer {
   const b = new ArrayBuffer(17), v = new DataView(b);
@@ -41,8 +54,12 @@ export class ReplayUi {
   private dragging = false;
   private state = { cursor: 0, duration: 0, speed: 1, start: 0 };
   private lastSpeed = 1;
+  /** The speed the page has asked for, until the server says it. */
+  private asked: number | null = null;
 
-  constructor(private readonly send: (b: ArrayBuffer) => void, readonly name: string | null) {
+  /** `send`: `long` when the server has much to do before it answers. `clock` stands still while the recording does; `speed`: what it begins with. */
+  constructor(private readonly send: (b: ArrayBuffer, long: boolean) => void, readonly name: string | null, private readonly clock: { still: boolean }, speed = 1) {
+    if (name) { this.state.speed = speed; clock.still = speed === 0; }
     const chip = document.createElement('button');
     chip.id = 'rec';
     chip.title = name ? 'Back to the live view' : 'Recordings of this bot';
@@ -102,16 +119,32 @@ export class ReplayUi {
     else this.control(this.lastSpeed, this.state.cursor >= this.state.duration - 500 ? 0 : -1); // at the end: from the start
   }
 
-  /** speed NaN: unchanged; seek −1: none. */
-  control(speed: number, seek: number): void {
-    if (seek >= 0) this.head.jump(seek);
-    this.send(replayControl(speed, seek));
+  /** speed NaN: unchanged; seek −1: none; `from`: where a new connection begins without it. */
+  control(speed: number, seek: number, from?: number): void {
+    if (seek >= 0) this.head.jump(seek, from);
+    if (speed >= 0) this.asked = speed;
+    // (what is there comes before the server's word that it stands)
+    if (speed === 0 && seek >= 0) this.clock.still = true;
+    this.send(replayControl(speed, seek), seek >= 0);
+  }
+
+  /** Where the recording is and how fast it goes, to go on there; null while the server has not said it. */
+  get place(): { t: number; speed: number } | null { return this.state.duration ? { t: this.head.place, speed: this.asked ?? this.state.speed } : null; }
+
+  /** Another connection: the server begins where the page's URL says, at `from`. */
+  resume(from: number): void {
+    const { place } = this;
+    if (place) this.control(place.speed, place.t, Math.min(from, this.state.duration));
   }
 
   /** S.REPLAY from the server. */
   update(cursor: number, duration: number, speed: number, start: number): void {
     this.state = { cursor, duration, speed, start };
     this.head.update(cursor, duration, speed);
+    if (speed === 0) this.clock.still = true;
+    // (said before the server had the wish to stop)
+    else if (this.asked !== 0) this.clock.still = false;
+    if (speed === this.asked) this.asked = null;
     if (speed > 0) this.lastSpeed = speed;
     if (!this.bar) return;
     this.playBtn!.textContent = speed > 0 ? '❚❚' : '▶';

@@ -1,5 +1,5 @@
 /** Lines of text that come and go: the held item's name, the action bar, title and subtitle. */
-import { Memo, type Box, type Panel, type View } from '../gui.js';
+import { Memo, countsAnew, type Box, type Panel, type View } from '../gui.js';
 import { itemKey, itemName } from '../itemname.js';
 import type { Painter } from '../raster.js';
 import { GAME_MODE } from '../state.js';
@@ -22,11 +22,11 @@ export class HeldName implements Panel {
   private readonly line = new Memo<Line | undefined>();
 
   tick(v: View): void {
-    const passed = this.lastTick < 0 ? 1 : v.tick - this.lastTick, it = v.state.held, key = it ? itemKey(it) : '';
+    const passed = this.lastTick < 0 ? 1 : countsAnew(v.tick, this.lastTick) ? Infinity : Math.max(0, v.tick - this.lastTick), it = v.state.held, key = it ? itemKey(it) : '';
     this.lastTick = v.tick;
     if (!key) this.left = 0;
     else if (key !== this.shown) this.left = 40;
-    else if (this.left > 0) this.left = passed < 0 ? 0 : Math.max(0, this.left - passed);
+    else if (this.left > 0) this.left = Math.max(0, this.left - passed);
     this.shown = key;
   }
 

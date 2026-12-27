@@ -29,7 +29,7 @@ beforeEach(() => {
   sent = []; got = [];
   worker = { postMessage: (m) => { sent.push(m); }, onmessage: null };
   link = new WorldLink(worker as unknown as Worker, {
-    meshes: () => got.push('meshes'), orders: () => got.push('orders'), links: () => got.push('links'), drop: () => got.push('drop'), box: () => got.push('box'), broken: () => got.push('broken'),
+    meshes: () => got.push('meshes'), orders: () => got.push('orders'), links: () => got.push('links'), drop: () => got.push('drop'), box: () => got.push('box'), broken: () => got.push('broken'), refresh: () => got.push('refresh'),
   });
 });
 
@@ -51,6 +51,40 @@ describe('the link to the world worker', () => {
     expect(types()).toHaveLength(4);
     link.init(data('modern', '26.3'), new Uint16Array(3));
     expect(types().slice(4)).toEqual(['init', 'box', 'done']);
+  });
+
+  it('does not gather a world for as long as the data stays away: it asks for it again once the data is there', () => {
+    const waiting = (): number => (link as unknown as { waiting: unknown[] }).waiting.length, block: WorldMessage = { type: 'blocks', list: [1, 2, 3, 4] };
+    const column = (bytes: number): WorldMessage => ({ type: 'chunk', cx: 0, cz: 0, deflated: true, body: new ArrayBuffer(bytes) });
+    // another world: nothing before it counts
+    for (let i = 0; i < 50; i++) { link.take(world()); link.take(block); }
+    expect(waiting()).toBe(2);
+    for (const [many, m] of [[20_000, block], [70, column(1 << 20)]] as Array<[number, WorldMessage]>) {
+      sent.length = got.length = 0;
+      link.hold();
+      link.take(world());
+      let most = 0;
+      for (let i = 0; i < many; i++) { link.take(m); most = Math.max(most, waiting()); }
+      expect([most <= 10_000, waiting(), got]).toEqual([true, 0, []]);
+      link.init(data('modern'), new Uint16Array(3));
+      link.take(block); // of the old connection still
+      expect([types(), got]).toEqual([['init', 'box'], ['refresh']]);
+      // the new one
+      link.reset();
+      link.take(world());
+      link.take(block);
+      expect([types().slice(2), got]).toEqual([['reset', 'world', 'blocks'], ['refresh']]);
+    }
+    // the world came again by itself before the data did: nothing to ask for
+    got.length = 0;
+    link.hold();
+    link.take(world());
+    for (let i = 0; i < 20_000; i++) link.take(block);
+    link.take(world());
+    link.take(block);
+    sent.length = 0;
+    link.init(data('modern'), new Uint16Array(3));
+    expect([types(), got]).toEqual([['init', 'box', 'world', 'blocks'], []]);
   });
 
   it('asks for light and blocks, and says null for a world that is gone', async () => {

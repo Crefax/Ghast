@@ -4,9 +4,10 @@ import { PLAIN, bare, type Run } from '../components.js';
 import { Memo, type Box, type Panel, type View } from '../gui.js';
 import { tooltip } from '../itemname.js';
 import type { Bitmap, Painter } from '../raster.js';
-import { SLOT, itemAt } from '../state.js';
+import { SLOT, containerSize, itemAt } from '../state.js';
 import { LINE, type Line } from '../text.js';
 import { drawStack, stackKey } from './hotbar.js';
+import { SlotMarks } from './slotmarks.js';
 import { drawOffers, lastOffer, offerItems, offersOf } from './trades.js';
 
 type Spot = readonly [x: number, y: number];
@@ -140,7 +141,7 @@ const LAYOUTS: Record<string, (v: View, win: WindowState) => Layout> = {
   merchant: v => (v.version < 14 ? common('villager', [[36, 53], [62, 53], [120, 53]], { title: centred })
     : { picture: 'container/villager', w: 276, h: 166, slots: [[136, 37], [162, 37], [220, 37]], player: [108, 84], title: { x: 187, y: 6, centred: true }, label: [107, 72] }),
   horse: (_v, win) => {
-    const columns = Math.max(0, Math.min(5, Math.floor((win.size - 2) / 3)));
+    const columns = Math.max(0, Math.min(5, Math.floor((containerSize(win) - 2) / 3)));
     return common('horse', [[8, 18], [8, 36], ...grid(columns, 3, 80, 18)], {
       extras(p, w, _win, x, y) {
         // (the frames of saddle and armour are not in the background)
@@ -158,7 +159,7 @@ const OLD_KINDS: Record<string, string> = {
 
 function layoutOf(v: View, win: WindowState): Layout {
   const name = bare(win.kind), kind = Object.hasOwn(OLD_KINDS, name) ? OLD_KINDS[name] : name.endsWith('shulker_box') ? 'shulker_box' : name;
-  return Object.hasOwn(LAYOUTS, kind) ? LAYOUTS[kind](v, win) : chest(win.size);
+  return Object.hasOwn(LAYOUTS, kind) ? LAYOUTS[kind](v, win) : chest(containerSize(win));
 }
 
 /** The bot's own: result, grid, armour from the helmet down, inventory, hotbar, off hand. */
@@ -177,9 +178,13 @@ const EMPTY_PICTURE: Record<number, string> = { [SLOT.HEAD]: 'helmet', [SLOT.CHE
 /** Where the player's picture is in the inventory. */
 const FIGURE = { x: 26, y: 8, w: 49, h: 70 };
 
+const OWN = 1000;
+
 /** A slot as it is on the screen: its first pixel, GUI pixels. */
 interface Place {
   x: number; y: number; it: Item | null; empty?: string;
+  /** Its number: the container's own as they are, those of the inventory from `OWN` on. */
+  n?: number;
   /** Not a slot (a trade's item): it has a tooltip, but does not light up. */
   loose?: true;
 }
@@ -189,6 +194,7 @@ export type Figure = (v: View, w: number, h: number, right: number, down: number
 export class ContainerScreen implements Panel {
   readonly name = 'screen';
   private readonly places = new Memo<Place[]>();
+  readonly marks = new SlotMarks();
   /** The first trade shown, and the window it is of. */
   private first = 0;
   private firstOf = -1;
@@ -226,16 +232,23 @@ export class ContainerScreen implements Panel {
     const { state } = v, win = state.window, [x, y] = this.corner(v);
     const first = this.firstOffer(v);
     return this.places.get(`${state.seen.window},${state.seen.inventory},${x},${y},${v.version},${first}`, () => {
-      if (!win) return ownSlots(v).map(([n, dx, dy]) => ({ x: x + dx, y: y + dy, it: state.slot(n), empty: EMPTY_PICTURE[n] }));
-      const { slots, player, result } = this.layout(v), out: Place[] = slots.slice(0, win.size).map(([dx, dy], i) => ({ x: x + dx, y: y + dy, it: itemAt(win.slots, i) }));
-      if (result) out.push({ x: x + result[0], y: y + result[1], it: itemAt(win.slots, win.size + 36) });
+      if (!win) return ownSlots(v).map(([n, dx, dy]) => ({ x: x + dx, y: y + dy, it: state.slot(n), empty: EMPTY_PICTURE[n], n: OWN + n }));
+      const { slots, player, result } = this.layout(v), size = containerSize(win), out: Place[] = slots.slice(0, size).map(([dx, dy], i) => ({ x: x + dx, y: y + dy, it: itemAt(win.slots, i), n: i }));
+      if (result) out.push({ x: x + result[0], y: y + result[1], it: itemAt(win.slots, size + 36), n: size });
       for (const o of offerItems(offersOf(win), first, v.version)) out.push({ x: x + o.x, y: y + o.y, it: o.it, loose: true });
       for (let i = 0; i < 36; i++) {
         const row = Math.floor(i / 9);
-        out.push({ x: x + player[0] + (i % 9) * 18, y: y + player[1] + (row === 3 ? 58 : row * 18), it: itemAt(win.slots, win.size + i) ?? state.slot(SLOT.MAIN + i) });
+        out.push({ x: x + player[0] + (i % 9) * 18, y: y + player[1] + (row === 3 ? 58 : row * 18), it: itemAt(win.slots, size + i) ?? state.slot(SLOT.MAIN + i), n: OWN + SLOT.MAIN + i });
       }
       return out;
     });
+  }
+
+  /** What came and went is marked for a moment. */
+  tick(v: View): void {
+    if (!this.box(v)) { this.marks.clear(); return; }
+    const { seen, begun, window: win } = v.state;
+    this.marks.tick(v.tick, `${win?.id ?? ''},${begun.window},${begun.inventory}`, `${seen.window},${seen.inventory}`, () => this.slots(v).flatMap(s => (s.n === undefined ? [] : [[s.n, s.it] as const])));
   }
 
   /** The slot under the pointer. */
@@ -254,7 +267,7 @@ export class ContainerScreen implements Panel {
   key(v: View): string {
     if (!this.box(v)) return '';
     const { seen } = v.state, over = this.hovered(v);
-    return `${seen.window},${seen.inventory},${seen.cooldowns},${v.skins},${this.firstOffer(v)},${over ? `${over.x}.${over.y}` : ''},${this.look(v)},${this.slots(v).map(s => stackKey(v, s.it)).join('')}`;
+    return `${seen.window},${seen.inventory},${seen.cooldowns},${v.skins},${this.firstOffer(v)},${over ? `${over.x}.${over.y}` : ''},${this.look(v)},${this.slots(v).map(s => stackKey(v, s.it)).join('')},${this.marks.key(v.tick)}`;
   }
 
   draw(p: Painter, v: View): void {
@@ -282,7 +295,11 @@ export class ContainerScreen implements Panel {
     }
     const place = this.hovered(v), over = place?.loose ? null : place, modern = sprites.has('container/slot_highlight_back');
     if (over && modern) sprites.draw(p, 'container/slot_highlight_back', over.x - 4, over.y - 4);
-    for (const s of this.slots(v)) if (s.it) drawStack(p, v, s.it, s.x, s.y); else if (s.empty) sprites.draw(p, `container/slot/${s.empty}`, s.x, s.y);
+    for (const s of this.slots(v)) {
+      if (s.n !== undefined) this.marks.under(p, s.n, v.tick, s.x, s.y);
+      if (s.it) drawStack(p, v, s.it, s.x, s.y); else if (s.empty) sprites.draw(p, `container/slot/${s.empty}`, s.x, s.y);
+    }
+    for (const s of this.slots(v)) if (s.n !== undefined) this.marks.over(p, fonts, s.n, v.tick, s.x, s.y);
     if (over) { if (modern) sprites.draw(p, 'container/slot_highlight_front', over.x - 4, over.y - 4); else p.fill(over.x, over.y, over.x + 16, over.y + 16, 0x80ffffff); }
     const held = state.inventory?.cursor;
     if (held) drawStack(p, v, held, x + l.w + 4, y + 4);

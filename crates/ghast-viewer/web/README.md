@@ -71,8 +71,8 @@ The other groups are light and sky, the camera (field of view, bobbing, …) and
 
 ## Extras
 
-Things the game does not have, all of them off at first and switched on in the settings (or with `set=`, by the names
-here). One that is off has no part in a frame. H or ? shows the keys that work now.
+Things the game does not have, all of them but `plans` off at first and switched on in the settings (or with `set=`, by
+the names here). One that is off has no part in a frame. H or ? shows the keys that work now.
 
 | Name | |
 |---|---|
@@ -84,10 +84,11 @@ here). One that is off has no part in a frame. H or ? shows the keys that work n
 | `second` | a small second picture: the bot from behind, or its eyes when the large one is not in the 1st person; a click swaps them |
 | `follow` | click a player or mob, in the picture or in the list (L hides it), to go around it or, in the 1st person, look through its eyes; B goes back to the bot |
 | `blockinfo` | name, state, light and biome of the block the bot looks at (in the free camera: in the middle of the picture), or of one that is clicked |
+| `itemlog` | what the bot gains and loses, with the container it went to or came from, and the totals with the rate per hour since it was switched on or started again. It counts the whole inventory, so moving a stack is nothing, and goes on in a hidden tab. Not in recordings of wire revision 1 |
 | `capture` | F2 saves a picture, R starts and ends a film (at most five minutes): 1 with the HUD, 2 without; Shift F2 the other way |
 | `marks` | in recordings, deaths, hits, joins and dimension changes on the time bar; N and Shift N go to the next and the last one, `.` and `,` go tick by tick, K plays and pauses |
 | `trail` | the way of the bot in the last 1, 5 or 20 minutes, from the moment it is switched on: blue is long ago, yellow is now |
-| `plans` | lines, boxes and marks that the bot's program publishes (`src/extras/plans.ts` has the format; the server does not send it yet) |
+| `plans` | lines, boxes and marks that the bot's program shows with `Viewer::draw`: at most 32 layers, 65,536 lines and the 40 nearest labels. On at first, and nothing of it is on the page before the program draws |
 | `spawnlight` | the block light on the ground around: 1 where monsters can spawn by the version's rule (red: always, yellow: at night), 2 everywhere |
 | `borders`, `hitboxes` | chunk borders; the box of every entity with its eyes and where it looks |
 
@@ -98,7 +99,8 @@ A step back in a recording loads its world again, as every jump back does.
 
 Everything flat on the picture looks as in the game of the session's version: hotbar and off hand, health and what
 stands beside it, effects, boss bars, titles, action bar, chat, scoreboard, player list, the inventory and every
-container the bot has open. It shows what the bot has; no key or button reaches the game.
+container the bot has open. It shows what the bot has; no key or button reaches the game. In the open inventory or
+container a slot whose stack has just changed is marked for a moment, blue for more and orange for less.
 
 | Key | Button | |
 |---|---|---|
@@ -129,7 +131,7 @@ the browser remembers it. The names are those of `src/ui/switches.ts`:
 | `mode=fp\|tp\|free` | the camera mode to start in (default `fp`) |
 | `cam=x,y,z,yaw,pitch` | a fixed free camera (screenshots, tests); yaw/pitch in radians, yaw 0 looks to −z |
 | `replay=<name>` | watch a recording instead of the live bot (see below) |
-| `t=<ms>`, `speed=<x>` | with `replay`: start position and playback speed |
+| `t=<ms>`, `speed=<x>` | with `replay`: start position and playback speed (0: paused) |
 | `embed=1` | for a host page that shows the viewer in a frame and has its own first/third person controls: only the Free chip is shown (the host switches modes by reloading the frame with another `mode`), and the settings have no link to copy |
 | `debug=1` | open the statistics overlay |
 | `fx=0\|1\|2`, `aa=0` | the same as `set=particles:…` and `set=antialias:0` |
@@ -162,7 +164,8 @@ WebGL2 and `DecompressionStream` are required: current Chrome, Edge, Firefox and
 | `src/app.ts` | boot and wiring; the list of renderers and the order they draw in |
 | `src/net.ts` | the WebSocket: clock sync, flow-control ACKs, reconnect |
 | `src/session.ts` | the server's messages as plain state (no GL, no DOM); one-off effects and the worker's share go to a sink |
-| `src/clock.ts`, `src/track.ts` | the delay of the picture, ticks, frame statistics; pose samples to a smooth state |
+| `src/clock.ts`, `src/track.ts` | the delay of the picture, ticks, frame statistics, the time in a paused recording, whether anybody looks; pose samples to a smooth state |
+| `src/insist.ts`, `src/newbuild.ts` | files that did not come are asked for again; the page loads again when the bot was updated |
 | `src/profile.ts` | what the picture of a game version does differently |
 | `src/camera.ts` | camera modes |
 | `src/world/` | the world worker (`worker`, `engine`): columns, light, biome colours, meshes; the page's side of it (`link`), the files it needs (`dataset`), old recordings (`revision1`) |

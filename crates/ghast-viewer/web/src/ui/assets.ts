@@ -57,10 +57,22 @@ const texels = (b: Bitmap): Texels => ({ px: pixels(b), w: b.width, h: b.height 
 /** Names of the default skins, in the order the game picks them by a player's id. */
 const DEFAULT_SKINS = ['alex', 'ari', 'efe', 'kai', 'makena', 'noor', 'steve', 'sunny', 'zuri'];
 
+type What = 'gui' | 'font' | 'item' | 'skin';
+
+/** What did not come is asked for again after so many ms, and after twice as many every time it fails again, up to the longest. */
+const PAUSE = 3000, LONGEST_PAUSE = 300_000;
+const MISSING = new Error('not in this version');
+/** Skins kept: more than the player list and the chat can show together. */
+const SKINS = 256;
+
 /** One version's files. Another version is another object. */
 export class UiAssets implements ItemSource {
   /** Null: being loaded, or it could not be (said once on the console). */
   private readonly loaded = new Map<string, unknown>();
+  /** How often in a row something did not come. */
+  private readonly failures = new Map<string, number>();
+  /** The served skins in `loaded`, the one asked for last at the end. */
+  private readonly skins = new Set<string>();
   private readonly pictures = new Map<string, Texels | null>();
   private gone = false;
 
@@ -68,24 +80,34 @@ export class UiAssets implements ItemSource {
    * `base`: where the manifest's names are. `arrived` is told which file came: `font` and the like, `item` for what icons
    * need, `skin`.
    */
-  constructor(private readonly files: Files, private readonly base: string, private readonly load: Loader, private readonly arrived: (what: 'gui' | 'font' | 'item' | 'skin') => void) {}
+  constructor(private readonly files: Files, private readonly base: string, private readonly load: Loader, private readonly arrived: (what: What) => void) {}
 
-  dispose(): void { this.gone = true; this.loaded.clear(); this.pictures.clear(); }
+  dispose(): void { this.gone = true; this.loaded.clear(); this.pictures.clear(); this.skins.clear(); }
 
   /** The value once it is there; the first call starts `make`. */
-  private once<T>(key: string, what: 'gui' | 'font' | 'item' | 'skin', make: () => Promise<T>): T | null {
+  private once<T>(key: string, what: What, make: () => Promise<T>): T | null {
     if (this.loaded.has(key)) return this.loaded.get(key) as T | null;
     this.loaded.set(key, null);
     void make().then((v) => {
-      if (this.gone) return;
+      // (a skin that was let go meanwhile)
+      if (this.gone || !this.loaded.has(key)) return;
+      this.failures.delete(key);
       this.loaded.set(key, v);
       this.arrived(what);
-    }, (e: unknown) => { if (!this.gone) console.warn(`viewer: ${key}: ${(e as Error).message}`); });
+    }, (e: unknown) => this.failed(key, what, e, () => this.loaded.delete(key)));
     return null;
+  }
+  /** It did not come: after a pause `forget` lets the next one that needs it ask again, and everybody looks again. */
+  private failed(key: string, what: What, e: unknown, forget: () => void): void {
+    if (this.gone) return;
+    const n = this.failures.get(key) ?? 0;
+    if (!n) console.warn(`viewer: ${key}: ${(e as Error).message}`);
+    this.failures.set(key, n + 1);
+    if (e !== MISSING) setTimeout(() => { if (!this.gone) { forget(); this.arrived(what); } }, Math.min(PAUSE * 2 ** n, LONGEST_PAUSE));
   }
   private bytes(key: FileKey): Promise<ArrayBuffer> {
     const name = this.files[key];
-    return name ? this.load.bytes(this.base + name) : Promise.reject(new Error('not in this version'));
+    return name ? this.load.bytes(this.base + name) : Promise.reject(MISSING);
   }
   private json<T>(key: FileKey, what: 'gui' | 'font' | 'item'): T | null {
     return this.files[key] ? this.once(key, what, async () => JSON.parse(new TextDecoder().decode(await this.bytes(key))) as T) : null;
@@ -179,10 +201,11 @@ export class UiAssets implements ItemSource {
       const mine = p;
       void this.bytes(key).then((data) => {
         if (this.gone) return;
+        this.failures.delete(key);
         mine.data = data;
         mine.timer = Number(setTimeout(() => this.packs.delete(key), 20_000));
         this.arrived('item');
-      }, (e: unknown) => console.warn(`viewer: ${key}: ${(e as Error).message}`));
+      }, (e: unknown) => this.failed(key, 'item', e, () => this.packs.delete(key)));
     }
     return p?.data ?? null;
   }
@@ -210,8 +233,14 @@ export class UiAssets implements ItemSource {
 
   /** A served skin (`skins/<sha>.png`), else the default one of a player's id. */
   skin(path: string | undefined, id = ''): Texels | null {
-    const own = path && /^skins\/[0-9a-f]+\.png$/.test(path) ? this.once(path, 'skin', async () => texels(await this.load.png(await this.load.bytes(path)))) : null;
+    const own = path && /^skins\/[0-9a-f]+\.png$/.test(path) ? this.served(path) : null;
     return own ?? this.defaultSkin(id);
+  }
+  private served(path: string): Texels | null {
+    this.skins.delete(path);
+    this.skins.add(path);
+    if (this.skins.size > SKINS) { const [oldest] = this.skins; this.skins.delete(oldest); this.loaded.delete(oldest); this.failures.delete(oldest); }
+    return this.once(path, 'skin', async () => texels(await this.load.png(await this.load.bytes(path))));
   }
 
   private defaultSkin(id: string): Texels | null {

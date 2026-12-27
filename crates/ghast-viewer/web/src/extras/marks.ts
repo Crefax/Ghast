@@ -89,26 +89,43 @@ export class Marks {
   }
 }
 
+/** Whatever the server says so long after a jump is about it, ms: back a little and already past the old place looks like a word from before. */
+const DONE = 10_000;
+
 /**
  * Where a recording is, between the server's word four times a second; and whether what comes in belongs to a jump, which
- * ends with the server's word about the new place.
+ * ends with the server's first word about the new place. That may be far behind it already: a server with much to send
+ * says nothing meanwhile. Words from before the jump still come after it, and only ever go on from where they were.
  */
 export class Playhead {
   duration = 0; speed = 1;
   private cursor = 0;
   private at = 0;
   private target: number | null = 0;
+  /** When the page asked for it, and the places that words from before can go on from. */
+  private asked = 0;
+  private readonly before: number[] = [];
 
   constructor(private readonly clock: () => number) {}
 
   /** The server's word. */
   update(cursor: number, duration: number, speed: number): void {
-    if (this.target === null || Math.abs(cursor - Math.min(this.target, duration)) < 300 || this.duration === 0) this.target = null;
+    if (this.target !== null && (this.duration === 0 || this.there(cursor, Math.min(this.target, duration)))) { this.target = null; this.before.length = 0; }
     this.cursor = cursor; this.duration = duration; this.speed = speed; this.at = this.clock();
   }
-  /** The page has asked for another time. */
-  jump(to: number): void { this.target = to; }
+  private there(cursor: number, target: number): boolean {
+    return cursor >= target - 1 && (this.clock() - this.asked > DONE || !this.before.some(b => b > target && b <= cursor));
+  }
+
+  /** The page has asked for another time. `from`: of a server that has just begun there, and knows nothing of before. */
+  jump(to: number, from?: number): void {
+    if (from !== undefined) this.before.length = 0;
+    this.before.push(from ?? this.target ?? this.cursor);
+    this.target = to; this.asked = this.clock();
+  }
 
   get jumped(): boolean { return this.target !== null; }
+  /** Where to go on after the connection was lost: what was asked for last, else what the server said last. */
+  get place(): number { return this.target ?? this.cursor; }
   get now(): number { return Math.min(this.duration, this.cursor + (this.speed > 0 ? (this.clock() - this.at) * this.speed : 0)); }
 }

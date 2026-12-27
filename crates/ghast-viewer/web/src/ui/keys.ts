@@ -24,9 +24,11 @@ export class Keys {
   private readonly held = new Map<string, Key>();
 
   constructor(target: Pick<Window, 'addEventListener'> = window) {
-    target.addEventListener('keydown', (e) => { if (this.down(e)) e.preventDefault(); });
+    const all = (): void => { for (const code of [...this.held.keys()]) this.up(code); };
+    // (with Cmd held macOS never says that another key was let go)
+    target.addEventListener('keydown', (e) => { if (e.key === 'Meta') all(); if (this.down(e)) e.preventDefault(); });
     target.addEventListener('keyup', (e) => this.up(e.code));
-    target.addEventListener('blur', () => { for (const code of [...this.held.keys()]) this.up(code); });
+    target.addEventListener('blur', all);
   }
 
   /** Returns how to take it back. */

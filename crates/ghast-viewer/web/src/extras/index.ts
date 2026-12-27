@@ -1,7 +1,8 @@
 /// <reference lib="dom" />
 /**
  * The extras: things the game does not have, each switched on by itself in the settings (ui/choices.ts, `Extras` and what
- * the camera can do more). One that is off has no listeners, no meshes and no part in a frame.
+ * the camera can do more). One that is off has no listeners, no meshes and no part in a frame, nor has the one that is on
+ * by default (what the bot plans) while there is nothing to show.
  */
 import type { CameraControl, View } from '../camera.js';
 import { forward } from '../math.js';
@@ -9,16 +10,20 @@ import type { Crowd } from '../render/entity/crowd.js';
 import type { Frame } from '../render/frame.js';
 import type { WorldScene } from '../render/scene.js';
 import type { Session } from '../session.js';
-import { Reader } from '../shared/protocol.js';
+import { Reader, S } from '../shared/protocol.js';
+import { S2 } from '../shared/protocol2.js';
 import type { Settings, Store } from '../ui/choices.js';
 import { button, el } from '../ui/dom.js';
 import type { Key, Keys } from '../ui/keys.js';
 import type { ReplayUi } from '../ui/replay.js';
-import { versionNumber } from '../ui/ui.js';
+import { versionNumber, type Ui } from '../ui/ui.js';
 import type { DataSet } from '../world/dataset.js';
 import { BlockBook, spawnRule } from './blocks.js';
 import { Capture } from './capture.js';
 import { GroundRenderer } from './ground.js';
+import { ItemLog } from './itemlog.js';
+import { ItemPanel } from './itempanel.js';
+import { Labels } from './labels.js';
 import { LineRenderer, LineSet } from './lines.js';
 import { MapPanel } from './map.js';
 import { MarkBar } from './markbar.js';
@@ -26,7 +31,7 @@ import { Marks } from './marks.js';
 import { blockCard, chunkBorders, footing, groundMarks, hitboxes } from './overlays.js';
 import { People, pick, rayAt, type Who } from './people.js';
 import { Places } from './places.js';
-import { DRAW, Plans, type PlanMark } from './plans.js';
+import { DRAW, Plans } from './plans.js';
 import { SecondView } from './second.js';
 import { STYLE } from './style.js';
 import { Trail } from './trail.js';
@@ -35,6 +40,8 @@ export interface ExtrasParts {
   gl: WebGL2RenderingContext; canvas: HTMLCanvasElement;
   settings: Settings; keys: Keys; camera: CameraControl; session: Session; store: Store; replay: ReplayUi;
   scene: WorldScene;
+  /** What names and icons of items are made with. */
+  ui: Pick<Ui, 'fonts' | 'icons'>;
   crowd(): Crowd;
   /** The frame that is being made or was made last. */
   frame: Frame;
@@ -56,7 +63,7 @@ const STILL = 5, SHORT = 400;
 const REACH = 128, LISTED = 24;
 
 /** An extra while it is on. */
-interface Running { off(): void; /** Before anything is drawn. */ before?(f: Frame): void; /** After the world is drawn. */ draw?(f: Frame): void; /** Over the whole picture. */ over?(f: Frame): void; /** After everything. */ after?(f: Frame): void; clear?(): void }
+interface Running { off(): void; /** Before the session has a message, also while the tab is hidden and nothing is drawn. */ message?(type: number): void; /** Before anything is drawn. */ before?(f: Frame): void; /** After the world is drawn. */ draw?(f: Frame): void; /** Over the whole picture. */ over?(f: Frame): void; /** After everything. */ after?(f: Frame): void; clear?(): void }
 
 export class Extras {
   readonly people: People;
@@ -82,7 +89,7 @@ export class Extras {
     this.start = {
       follow: () => this.follow(), trail: (v) => this.trail(v), plans: () => this.planned(), borders: () => this.borders(), spawnlight: (v) => this.spawnLight(v), hitboxes: () => this.boxes(),
       blockinfo: () => this.blockInfo(), map: () => this.map(), capture: (v) => this.capture(v), marks: () => this.bar(), second: () => this.secondView(),
-      glide: () => this.glide(), lens: () => this.lens(), places: () => this.keep(), turntable: (v) => this.turntable(v),
+      glide: () => this.glide(), lens: () => this.lens(), places: () => this.keep(), turntable: (v) => this.turntable(v), itemlog: () => this.items(),
     };
     p.camera.onLost = () => { this.say(`${this.subject?.name ?? 'It'} is gone: back to the bot`); this.release(); };
     p.settings.watch((id) => { if (id in this.start) this.apply(id); });
@@ -93,7 +100,7 @@ export class Extras {
     this.running.get(id)?.off();
     this.running.delete(id);
     const v = this.p.settings.value(id);
-    if (!v) return;
+    if (!v || (id === 'plans' && !this.plans.size)) return;
     this.style();
     const r = this.start[id](v);
     if (r) this.running.set(id, r);
@@ -101,18 +108,23 @@ export class Extras {
 
   // ---- called by the page
 
+  private film: Capture | null = null;
+  /** A film is being recorded: the page must not go away. */
+  get filming(): boolean { return this.film?.filming === true; }
+
   /** Another version's data is in use. */
   use(set: DataSet): void { try { this.book = new BlockBook(set); } catch (e) { console.error('extras:', e); } }
 
   /** Every message of the session, before the session has it. */
   message(type: number, { buf, pos, end }: Reader): void {
-    if (type === DRAW) this.plans.handle(new Reader(buf, pos, end));
+    if (type === DRAW) { this.plans.handle(new Reader(buf, pos, end)); this.planning(); }
+    if (this.running.size) for (const r of this.running.values()) r.message?.(type);
     const { replay } = this.p;
     if (replay.name && Marks.WANTS.has(type)) this.marks.see(type, new Reader(buf, pos, end), replay.head.now, replay.head.jumped);
   }
 
   /** The world is gone. */
-  reset(): void { this.plans.clear(); for (const r of this.running.values()) r.clear?.(); }
+  reset(): void { this.plans.clear(); this.planning(); for (const r of this.running.values()) r.clear?.(); }
 
   /** Everything is prepared, nothing drawn. */
   before(f: Frame): void { if (this.running.size) for (const r of this.running.values()) r.before?.(f); }
@@ -183,7 +195,7 @@ export class Extras {
   // ---- following somebody
 
   private follow(): Running {
-    const { keys, side } = this.p, list = el('div', { className: 'side-list' }), head = el('div', { className: 'side-row' }), rows = new Map<number, HTMLButtonElement>();
+    const { keys, side, camera, hide } = this.p, list = el('div', { className: 'side-list' }), head = el('div', { className: 'side-row' }), rows = new Map<number, HTMLButtonElement>();
     const now = el('span'), back = button('Back (B)', 'Back to the bot', () => this.release());
     head.append(now, back);
     head.hidden = true;
@@ -216,6 +228,8 @@ export class Extras {
       list.classList.toggle('empty', !who.length);
     };
     return {
+      // (the free camera asks nobody for eyes: the one it was in the head of is seen again)
+      before: () => { if (this.inHead !== null && camera.mode !== 'fp') hide(this.inHead = null); },
       after: (f) => {
         const name = this.subject ? `Following ${this.subject.name}` : '';
         if (now.textContent !== name) { now.textContent = name; head.hidden = !name; }
@@ -238,43 +252,35 @@ export class Extras {
 
   private trail(minutes: number): Running {
     const { session } = this.p, trail = new Trail(), keep = minutes * 60_000;
-    let last = -Infinity;
     const r = this.lined((set, f) => trail.lines(set, f.serverNow, keep, f.self!.pose), 100, 3, 0.25);
     return {
       ...r,
-      draw: (f) => {
-        // (every place the server told, not the one of every picture: there may be few of those)
-        for (const s of session.bot.samples) if (s.t > last) { last = s.t; trail.push(f.serverNow, s.x, s.y, s.z, keep); }
-        r.draw!(f);
-      },
-      clear: () => { last = -Infinity; trail.clear(); r.clear!(); },
+      // (every place the server told, not the one of every picture: there may be few of those, and none in a hidden tab)
+      message: (type) => { if (type === S.POSE) trail.take(session.bot.samples, keep); },
+      draw: (f) => { trail.take(session.bot.samples, keep); r.draw!(f); },
+      clear: () => { trail.clear(); r.clear!(); },
     };
   }
 
   private planned(): Running {
-    const labels = new Map<PlanMark, HTMLElement>(), box = el('div', { id: 'labels' }), { session } = this.p;
+    const labels = new Labels(), { session, canvas } = this.p;
     let seen = -1;
-    document.body.append(box);
+    // (right over the picture: the HUD and the buttons come after it in the page and lie over the labels)
+    canvas.after(labels.box);
     const r = this.lined((set, f) => {
       if (seen === this.plans.version) return;
       seen = this.plans.version;
-      const marks = this.plans.lines(set, session.worldMinY, f.cam);
-      labels.clear();
-      box.replaceChildren(...marks.map((m) => { const e = el('span', { textContent: m.text }); e.style.borderColor = `#${m.color.toString(16).padStart(6, '0')}`; labels.set(m, e); return e; }));
-    }, 0, 3, 0.3);
+      labels.set(this.plans.lines(set, session.worldMinY, f.cam));
+    }, 100, 3, 0.3);
     return {
       ...r,
-      after: (f) => {
-        const { viewProj: m, cam } = f, w = box.clientWidth, h = box.clientHeight;
-        for (const [l, e] of labels) {
-          const x = l.x - cam.x, y = l.y - cam.y, z = l.z - cam.z, d = m[3] * x + m[7] * y + m[11] * z + m[15], out = d <= 0.1 || this.p.hidden();
-          e.hidden = out;
-          if (!out) e.style.transform = `translate(${(((m[0] * x + m[4] * y + m[8] * z + m[12]) / d) * 0.5 + 0.5) * w}px, ${(0.5 - ((m[1] * x + m[5] * y + m[9] * z + m[13]) / d) * 0.5) * h}px) translate(-50%, -100%)`;
-        }
-      },
-      clear: () => { seen = -1; r.clear!(); }, off: () => { box.remove(); r.off(); },
+      after: (f) => labels.update(f, this.p.hidden()),
+      // (the labels too: nothing is drawn while the bot is not in game)
+      clear: () => { seen = -1; labels.clear(); r.clear!(); }, off: () => { labels.box.remove(); r.off(); },
     };
   }
+  /** It is on by default, and there is nothing of it on the page before the bot's program draws something. */
+  private planning(): void { if (this.plans.size > 0 !== this.running.has('plans')) this.apply('plans'); }
 
   private borders(): Running {
     const { session, scene } = this.p;
@@ -389,9 +395,26 @@ export class Extras {
     };
   }
 
+  private items(): Running {
+    const { side, session, replay, ui } = this.p, log = new ItemLog(session.panels), now = (): number => (replay.name ? replay.head.now : performance.now());
+    const panel = new ItemPanel(log, () => ({ fonts: ui.fonts, icons: ui.icons, version: versionNumber(session.about.game) }), now, () => (session.inGame && session.revision === 1 ?'Not in this old recording: it knows only the hotbar' : ''));
+    let timer = 0;
+    const look = (): boolean => log.look(now(), !session.inGame || session.revision === 1 || (!!replay.name && replay.head.jumped), !!replay.name && replay.head.speed === 0);
+    // (after the last message for a while nothing else says that it has come to rest)
+    const later = (): void => { timer ||= window.setTimeout(() => { timer = 0; if (look()) later(); }, 300); };
+    side.append(panel.box);
+    later();
+    return {
+      message: (type) => { if (look() || type === S2.INVENTORY2 || type === S2.WINDOW || type === S2.STATUS) later(); },
+      after: (f) => { if (!side.hidden) panel.update(f.now); },
+      off: () => { clearTimeout(timer); panel.box.remove(); },
+    };
+  }
+
   private capture(value: number): Running {
     const { canvas, keys, side } = this.p, hud = value === 1;
     const cap = new Capture(canvas, () => Array.from(document.querySelectorAll<HTMLCanvasElement>('#cross, #gui canvas')),(t) => this.say(t)), row = el('div', { className: 'side-row' });
+    this.film = cap;
     const film = button('Film', 'Starts and ends a film (R)', () => cap.toggle(hud));
     row.append(button('Picture', 'Saves a picture (F2)', () => cap.picture(hud)), ...(Capture.films ? [film] : []));
     side.append(row);

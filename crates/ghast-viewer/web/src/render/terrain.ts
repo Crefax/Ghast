@@ -103,6 +103,7 @@ export class Terrain implements Renderer {
   private readonly regions: Region[] = [];
   private frame = 0;
   private minY = 0;
+  private rows = 0;
   /** Of the last picture: draw calls, quads and sections. */
   drawn = 0;
   quads = 0;
@@ -139,12 +140,18 @@ export class Terrain implements Renderer {
   // ---- the worker's messages
 
   /** Another world: its bottom and its height in sections. */
-  configure(minY: number, rows: number): void { this.minY = minY; this.visibility.configure(minY, rows); this.clear(); }
+  configure(minY: number, rows: number): void { this.minY = minY; this.rows = rows; this.visibility.configure(minY, rows); this.clear(); }
 
   /** (At once, while the frame has room for it: the worker waits for its buffers, and frames may be slow.) */
   meshes(batch: MeshBatch): void { this.waiting.push(batch); this.take(performance.now()); }
   orders(list: Int32Array): void { this.waiting.push({ orders: list }); }
-  drop(cx: number, cz: number): void { this.waiting.push({ drop: [cx, cz] }); this.visibility.drop(cx, cz); }
+  /** (At once too: without frames, columns go for as long as the bot walks. Once more behind a batch that waits and has a mesh of it.) */
+  drop(cx: number, cz: number): void {
+    this.arena.drop(cx, cz);
+    for (let sy = 0; this.gone.size && sy < this.rows; sy++) this.gone.delete(`${cx},${sy},${cz}`);
+    if (this.waiting.some(w => 'words' in w && holds(w, cx, cz))) this.waiting.push({ drop: [cx, cz] });
+    this.visibility.drop(cx, cz);
+  }
 
   /** The world is gone. */
   clear(): void {
@@ -180,19 +187,21 @@ export class Terrain implements Renderer {
   }
 
   private upload({ words, heads, count }: MeshBatch): void {
-    const from = new Uint32Array(words);
+    const from = new Uint32Array(words), unseen: number[] = [];
     for (let i = 0; i < count; i++) {
       const h = i * HEAD, cx = heads[h + Head.cx], sy = heads[h + Head.sy], cz = heads[h + Head.cz];
       const solid = heads[h + Head.solid], cutout = heads[h + Head.cutout], blended = heads[h + Head.blended];
       if (this.gone.size && this.gone.has(`${cx},${sy},${cz}`)) {
-        // under way when it was let go: the worker does not count on it any more, and would not say when it is out of date
-        if (!this.visibility.reaches(cx, sy, cz)) continue;
+        // under way when it was let go: the worker does not count on it any more, and would not say when it is out of date;
+        // or it came again too late, when the camera had gone on, and the worker has to hear that it is not here
+        if (solid + cutout + blended && !this.visibility.reaches(cx, sy, cz)) { unseen.push(cx, sy, cz); continue; }
         this.gone.delete(`${cx},${sy},${cz}`);
       }
       this.arena.put(cx, sy, cz, heads[h + Head.version], from, heads[h + Head.at], solid, cutout, blended, heads[h + Head.order]);
       if (solid + cutout + blended) this.visibility.has(cx, sy, cz);
     }
     this.options.recycle(words);
+    if (unseen.length) this.options.forget(Int32Array.from(unseen));
   }
 
   private reorder(list: Int32Array): void {
@@ -336,6 +345,12 @@ export class Terrain implements Renderer {
     this.programs = this.compile();
     this.options.again();
   }
+}
+
+/** Whether a batch has a mesh of a column. */
+function holds({ heads, count }: MeshBatch, cx: number, cz: number): boolean {
+  for (let h = 0; h < count * HEAD; h += HEAD) if (heads[h + Head.cx] === cx && heads[h + Head.cz] === cz) return true;
+  return false;
 }
 
 /** Adds a range of quads behind the ones that are there. */

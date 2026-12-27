@@ -40,7 +40,7 @@ const fresh = (c: ColumnData): ColumnData => ({ ...c, sections: c.sections.map(s
 function begin(): Extract<ToWorker, { type: 'world' }> {
   const sent: ToWorker[] = [], none = (): void => {};
   if (!info) return { type: 'world', epoch: 1, minY: 0, height: 256, sky: true, view };
-  const link = new WorldLink({ postMessage: (m: ToWorker) => { sent.push(m); }, onmessage: null }, { meshes: none, orders: none, links: none, drop: none, box: none, broken: none });
+  const link = new WorldLink({ postMessage: (m: ToWorker) => { sent.push(m); }, onmessage: null }, { meshes: none, orders: none, links: none, drop: none, box: none, broken: none, refresh: none });
   link.init({ id, family, blocks: set.data, states: new ArrayBuffer(0), pack: new ArrayBuffer(0), biomes: [], colormaps: new ArrayBuffer(0) }, new Uint16Array(0));
   link.take({ type: 'world', info, view });
   return sent.find(m => m.type === 'world') as Extract<ToWorker, { type: 'world' }>;

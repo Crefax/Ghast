@@ -59,6 +59,33 @@ describe('the crowd', () => {
     expect(c.members.size).toBe(0);
   });
 
+  it('while nobody looks the dead are gone at once, and nothing that is only seen waits for the next picture', () => {
+    const onlooker = { away: false }, c = new Crowd(null, onlooker), events = (...list: Array<[number, number]>): void => say(c, S.EVENTS, (w) => { w.u16(list.length); for (const [id, ev] of list) w.u32(id).u8(ev); });
+    c.step(0, 0, 1, BOT);
+    onlooker.away = true;
+    for (let id = 100; id < 200; id++) { spawn(c, id, 'minecraft:cow'); events([id, 1], [id, 2]); say(c, S.REMOVE, (w) => { w.u16(1).u32(id); }); }
+    expect(c.members.size).toBe(0);
+    spawn(c, 7, 'minecraft:item', 1, 2, 2);
+    say(c, S.COLLECT, (w) => { w.u32(7).u32(SELF); });
+    expect([c.members.size, c.pickups.length]).toEqual([0, 0]);
+    const cow = spawn(c, 8, 'minecraft:cow');
+    events([8, 1]); expect(cow.hurt).toBe(0);
+    say(c, S2.EQUIP2, (w) => { w.u32(8).bytes(new TextEncoder().encode('{"head":{"id":"minecraft:iron_helmet"}}')); });
+    events([8, 2]); expect([cow.gear.head?.id, cow.death]).toEqual(['minecraft:iron_helmet', 1]); // that is how it is
+    onlooker.away = false;
+    say(c, S.REMOVE, (w) => { w.u16(1).u32(8); });
+    expect(c.members.size).toBe(1);
+  });
+
+  it('in a recording that stands still they are where a seek says, with no way to there', () => {
+    const c = new Crowd(), cow = spawn(c, 7, 'minecraft:cow'), w = new Writer();
+    c.step(1000, 0, 10, BOT);
+    w.u16(1).u32(7).f64(3).f64(64).f64(2).f32(0).f32(0).f32(0);
+    c.handle(S.MOVES, new Reader(w.done()), 1000, true);
+    c.step(1000, 16, 10, BOT);
+    expect(cow.x).toBe(3);
+  });
+
   it('the bot lies until it is said to live again, or another world comes; what it wears and whether it burns stays', () => {
     for (const again of [(c: Crowd) => c.revive(), (c: Crowd) => c.clear()]) {
       const c = new Crowd(), burning = 1;

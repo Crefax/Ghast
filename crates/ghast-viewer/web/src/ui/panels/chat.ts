@@ -12,9 +12,10 @@ const KEPT_LINES = 100;
 /** A line is shown for so many ticks; it fades in the last tenth of them. */
 const STAYS = 200;
 
-/** How strong a line is `age` ticks after it came. */
+/** How strong a line is `age` ticks after it came. One that is to come much later is of a session before this one. */
 export function lineAlpha(age: number): number {
-  const t = Math.max(0, Math.min(1, (1 - age / STAYS) * 10));
+  if (age < -STAYS) return 0;
+  const t =Math.max(0, Math.min(1, (1 - age / STAYS) * 10));
   return t * t;
 }
 
@@ -80,7 +81,7 @@ export class ChatPanel implements Panel {
     for (let row = 0; row < this.page(v); row++) {
       const s = all[row + this.scrolled];
       if (!s) break;
-      const alpha = v.open.chat ? 1 : lineAlpha(Math.max(0, v.tick - s.from.at));
+      const alpha = v.open.chat ? 1 : lineAlpha(v.tick - s.from.at);
       if (alpha > 0.004) out.push({ ...s, row, alpha });
     }
     return out;

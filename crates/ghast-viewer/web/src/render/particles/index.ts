@@ -5,6 +5,7 @@
  * All of it goes by the files of the session's version; until they are there, there are none.
  */
 import { Ticker } from '../../clock.js';
+import { insist } from '../../insist.js';
 import { forward } from '../../math.js';
 import type { Crack } from '../../session.js';
 import type { AssetManifest } from '../../shared/data.js';
@@ -56,7 +57,8 @@ export class Effects implements Renderer {
   private readonly renderer: ParticleRenderer;
   private readonly clock = new Ticker(3);
   private version: Version | null = null;
-  private wanted = '';
+  /** The data set in use; its files are asked for until they come. */
+  private wanted: DataSet | null = null;
   /** The numbers of the older versions' particles, for recordings of revision 1. */
   private ids: readonly string[] = [];
   /** The bot's client tick. */
@@ -82,14 +84,14 @@ export class Effects implements Renderer {
 
   /** Another version's data set is in use, `textures` its blocks on the GPU. */
   async use(set: DataSet, { id, family, files }: AssetManifest, textures: BlockTextures | null): Promise<void> {
-    const { scene } = this.around;
-    this.wanted = id;
+    const { scene } = this.around, { particles, particleAtlas } = files, needed = (): boolean => this.wanted === set;
+    this.wanted = set;
     this.drop();
-    if (!textures || !files.particles || !files.particleAtlas) return;
+    if (!textures || !particles || !particleAtlas) return;
     const get = async (file: string): Promise<Response> => { const r = await fetch(`v2/${file}`); if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`); return r; };
-    const [file, picture] = await Promise.all([get(files.particles).then((r) => r.json() as Promise<ParticlesFile>), get(files.particleAtlas).then((r) => r.blob())]);
+    const [file, picture] = await insist('particles', () => Promise.all([get(particles).then((r) => r.json() as Promise<ParticlesFile>), get(particleAtlas).then((r) => r.blob())]), needed);
     const image = await createImageBitmap(picture, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
-    if (this.wanted !== id) return;
+    if (!needed()) return;
     const { system, around } = this, box = (): WorldBox => scene.box, { heights } = scene.link;
     const biomeAt = (x: number, z: number): number => heights.get(`${x >> 4},${z >> 4}`)?.biomes[(x & 15) | (z & 15) << 4] ?? -1;
     // (items are loaded when the first one breaks or is eaten)

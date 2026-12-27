@@ -105,12 +105,12 @@ describe('arena', () => {
       expect(region.meshes[sectionInRegion(cx, sy, cz)]).toBe(mesh);
       expect([mesh.solid, mesh.cutout, mesh.blended]).toEqual([h.solid, h.cutout, h.order.length]);
       const vertices = wordsOf(region.vertices.buffer), quads = h.words.length / 16;
-      expect(vertices.slice(mesh.at * 16, (mesh.at + quads) * 16)).toEqual(h.words);
+      // (megabytes in all: compared as bytes, `toEqual` takes seconds)
+      const same = (a: Uint32Array, b: Uint32Array): boolean => Buffer.compare(new Uint8Array(a.buffer, a.byteOffset, a.byteLength), new Uint8Array(b.buffer, b.byteOffset, b.byteLength)) === 0;
+      expect(same(vertices.subarray(mesh.at * 16, (mesh.at + quads) * 16), h.words)).toBe(true);
       const index = wordsOf(region.order.buffer), first = mesh.at + h.solid + h.cutout;
-      h.order.forEach((q, i) => {
-        const v = (first + q) * 4;
-        expect([...index.subarray((mesh.order + i) * 6, (mesh.order + i) * 6 + 6)]).toEqual([v, v + 1, v + 2, v, v + 2, v + 3]);
-      });
+      const want = Uint32Array.from(h.order.flatMap((q) => { const v = (first + q) * 4; return [v, v + 1, v + 2, v, v + 2, v + 3]; }));
+      expect(same(index.subarray(mesh.order * 6, mesh.order * 6 + want.length), want)).toBe(true);
     }
     const quads = [...have.values()].reduce((n, h) => n + h.words.length / 16, 0);
     expect(arena.used).toBe(quads * 64);

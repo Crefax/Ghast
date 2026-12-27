@@ -4,6 +4,8 @@
  * the world's block entities (fixtures.ts) through the files of the session's version (cast.ts) into one batch. The files
  * come with a version's data set; until they are there nothing is drawn, and what they do not know is a box.
  */
+import type { Onlooker } from '../../clock.js';
+import { insist } from '../../insist.js';
 import { boxVisible } from '../../math.js';
 import type { AssetManifest } from '../../shared/data.js';
 import type { EntitiesFile } from '../../shared/entity-data.js';
@@ -44,6 +46,8 @@ export interface Around {
   sees(x: number, y: number, z: number): boolean;
   /** The bot's name. */
   bot(): string;
+  /** Whether anybody sees what happens. */
+  onlooker: Pick<Onlooker, 'away'>;
 }
 
 /**
@@ -82,7 +86,8 @@ export class EntityScene implements Renderer {
   private cast: Cast | null = null;
   /** Makes what is on the GPU, for {@link restore}. */
   private again: (() => void) | null = null;
-  private wanted = '';
+  /** The data set in use; its files are asked for until they come. */
+  private wanted: DataSet | null = null;
   private endSky: ImageBitmap | null = null;
   private ticked = NaN;
   /** The player list and the account the bot's UUID was looked up with. */
@@ -105,36 +110,36 @@ export class EntityScene implements Renderer {
   /** Milliseconds of script for the last picture, for the statistics. */
   cost = 0;
 
-  constructor(private device: Device, private readonly around: Around) { this.crowd = new Crowd((at) => around.site.ask(at)); }
+  constructor(private device: Device, private readonly around: Around) { this.crowd = new Crowd((at) => around.site.ask(at), around.onlooker); }
 
   // ---- the session
 
   /** One message that is about entities or blocks that are models. */
-  handle(type: number, r: Reader, t: number): void {
-    if (type === S2.BLOCKEVENT) for (const e of readBlockEvents(r)) this.cast?.fixtures.event(e.x, e.y, e.z, e.a, e.b);
-    else this.crowd.handle(type, r, t);
+  handle(type: number, r: Reader, t: number, still: boolean): void {
+    if (type !== S2.BLOCKEVENT) this.crowd.handle(type, r, t, still);
+    else if (!this.around.onlooker.away) for (const e of readBlockEvents(r)) this.cast?.fixtures.event(e.x, e.y, e.z, e.a, e.b);
   }
 
   /** The world is gone. */
   clear(): void { this.crowd.clear(); this.cast?.fixtures.clear(); }
 
   /** Another version's data set is in use, `blocks` its textures on the GPU. */
-  async use(set: DataSet, manifest: AssetManifest, blocks: BlockTextures | null): Promise<void> {
-    const { files } = manifest, era = eraOf(set.id);
-    this.wanted = manifest.id;
+  async use(set: DataSet, { files }: AssetManifest, blocks: BlockTextures | null): Promise<void> {
+    const era = eraOf(set.id), needed = (): boolean => this.wanted === set;
+    this.wanted = set;
     this.again = null;
     this.forget();
     this.crowd.use(era, null);
-    const get = async (file: string | undefined): Promise<Response> => { const r = await fetch(`v2/${file}`); if (!file || !r.ok) throw new Error(`${file}: HTTP ${r.status}`); return r; };
-    const items = files.items && files.itemPack ? Promise.all([get(files.items).then((r) => r.json() as Promise<ItemsFile>), get(files.itemPack).then((r) => r.arrayBuffer())]) : null;
-    items?.catch(() => { /* told below */ });
+    const get = async (file: string): Promise<Response> => { const r = await fetch(`v2/${file}`); if (!r.ok) throw new Error(`${file}: HTTP ${r.status}`); return r; };
+    const json = <T>(file: string): Promise<T> => insist('entities', async () => await (await get(file)).json() as T, needed), bytes = (file: string): Promise<ArrayBuffer> => insist('entities', async () => (await get(file)).arrayBuffer(), needed);
+    const items = files.items && files.itemPack ? Promise.all([json<ItemsFile>(files.items), bytes(files.itemPack)]) : null;
     // (a jar that is not the original one has no entity files: boxes then)
-    const entities = files.entities ? await (await get(files.entities)).json() as EntitiesFile : NO_ENTITIES;
-    if (this.wanted !== manifest.id) return;
-    this.show(set, era, blocks, entities, async (pack) => (await get(files[pack])).arrayBuffer());
+    const entities = files.entities ? await json<EntitiesFile>(files.entities) : NO_ENTITIES;
+    if (!needed()) return;
+    this.show(set, era, blocks, entities, async (pack) => { const file = files[pack]; if (!file) throw new Error(`no ${pack}`); return bytes(file); });
     if (!items) return;
     const [file, pack] = await items;
-    if (this.wanted === manifest.id) this.addItems(file, pack);
+    if (needed()) this.addItems(file, pack);
   }
 
   /** The sky of the End, which one sees through its portals too. */

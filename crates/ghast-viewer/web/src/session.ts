@@ -4,7 +4,7 @@
  * (columns for the worker, one-off effects) goes to the `SessionSink`.
  */
 import { HURT_TICKS, firstPerson, type EyeHeight, type FirstPerson } from './render/entity/anim.js';
-import { PoseDelay, TickClock } from './clock.js';
+import { PoseDelay, TickClock, type Onlooker, type PictureClock } from './clock.js';
 import { STANDING_EYE, profileOf } from './profile.js';
 import { EVENT, POSE, Reader, S, SELF, SKIN_FLAG, readExplosion, readJson, readParticles, type ExplosionMsg, type ParticleMsg } from './shared/protocol.js';
 import type { AssetRef } from './shared/data.js';
@@ -30,6 +30,8 @@ const ABOUT_ENTITIES: ReadonlySet<number> = new Set([
 const LOADING_WORLD = 'Loading the world…', CONNECTING = 'Connecting…', NOT_IN_GAME = 'The bot is not in game';
 
 export interface SessionSink {
+  /** The page the server has now, by a hash (newbuild.ts); older servers do not say it. */
+  build?(build: unknown): void;
   /** The files to draw this session with. */
   assets(ref: AssetRef): void;
   /** What the server says of the world (wire revision 2). */
@@ -40,8 +42,8 @@ export interface SessionSink {
   hasWorld(): boolean;
   /** The world is gone (another one, another connection, not in game): so is everything drawn of it. */
   reset(): void;
-  /** Every message of a session that is about entities, for the crowd (render/entity/crowd.ts); `t`: the server's time of its tick. */
-  entity?(type: number, r: Reader, t: number): void;
+  /** Every message of a session that is about entities, for the crowd (render/entity/crowd.ts); `t`: the time of its tick; `still`: of a recording that stands still. */
+  entity?(type: number, r: Reader, t: number, still: boolean): void;
   /** The bot has respawned and its world has stayed. */
   alive(): void;
   particles(list: ParticleMsg[]): void;
@@ -49,9 +51,6 @@ export interface SessionSink {
   lightning(x: number, y: number, z: number): void;
   replay(cursor: number, duration: number, speed: number, start: number): void;
 }
-
-/** Page time in ms, and the server's clock (now, or at a page time as net.ts stamps frames). */
-export interface SessionClock { now(): number; serverNow(at?: number): number }
 
 export class Session {
   // ---- the session
@@ -95,7 +94,7 @@ export class Session {
   /** The client tick the bot last swung its arm in; every tick while it digs. */
   swungAt = -100;
 
-  constructor(private readonly clock: SessionClock, private readonly sink: SessionSink) {}
+  constructor(private readonly clock: PictureClock, private readonly sink: SessionSink, private readonly onlooker: Pick<Onlooker, 'away' | 'pose'> = { away: false, pose: () => { /* nobody asks */ } }) {}
 
   /** Ticks into the day; a negative time from the server stands still. */
   timeOfDay(serverNow: number): number { return this.time.tod >= 0 ? this.time.tod + (serverNow - this.time.at) / 50 : -this.time.tod; }
@@ -119,13 +118,14 @@ export class Session {
     this.bot.clear();
     this.world = null;
     this.self.death = 0;
+    this.swungAt = -100;
     this.sink.reset();
   }
 
   /** One message; `frameAt` is when its frame came in (messages of one frame belong to one tick). */
   handle(type: number, r: Reader, frameAt: number): void {
     // (the moves of a tick come in one frame with its pose)
-    if (this.sink.entity && ABOUT_ENTITIES.has(type)) this.sink.entity(type, new Reader(r.buf, r.pos, r.end), this.lastPoseFrame === frameAt ? this.lastPoseT : this.clock.serverNow());
+    if (this.sink.entity && ABOUT_ENTITIES.has(type)) this.sink.entity(type, new Reader(r.buf, r.pos, r.end), this.lastPoseFrame === frameAt ? this.lastPoseT : this.clock.serverNow(), this.clock.still);
     if (isPanelMessage(type)) {
       const before = this.panels.status?.health ?? 1;
       this.panels.handle(type, new Reader(r.buf, r.pos, r.end));
@@ -135,6 +135,7 @@ export class Session {
     switch (type) {
       case S.HELLO: {
         const h = readJson(r);
+        this.sink.build?.(h.build);
         this.account = h.account;
         this.viewDistance = h.viewDistance ?? 8;
         this.revision = h.protocol === 2 ? 2 : 1;
@@ -142,7 +143,6 @@ export class Session {
         this.worldMinY = h.worldMinY ?? 0;
         // the first message of a connection: its stream does not know what an earlier one left here
         this.panels.reset();
-        this.swungAt = -100;
         this.clear();
         if (this.revision === 1) this.sink.assets(REVISION_1); else if (h.assets) this.sink.assets(h.assets);
         break;
@@ -210,7 +210,7 @@ export class Session {
         for (let n = r.u16(); n > 0; n--) {
           const id = r.u32(), ev = r.u8();
           if (id !== SELF) continue;
-          if (ev === EVENT.HURT) this.self.view.hurt = HURT_TICKS;
+          if (ev === EVENT.HURT) { if (!this.onlooker.away) this.self.view.hurt = HURT_TICKS; }
           else if (ev === EVENT.DEATH && !this.self.death) this.self.death = 1;
         }
         break;
@@ -220,7 +220,7 @@ export class Session {
         break;
       }
 
-      case S.TIME: { const at = r.f64(), age = r.f64(); this.time = { at, tod: r.f64(), age }; break; }
+      case S.TIME: { const at = this.clock.from(r.f64()), age = r.f64(); this.time = { at, tod: r.f64(), age }; break; }
       case S.WEATHER: this.rain = r.f32(); this.thunder = r.f32(); break;
       case S.PARTICLES: this.sink.particles(readParticles(r)); break;
       case S.EXPLOSION: this.sink.explosion(readExplosion(r)); break;
@@ -231,13 +231,15 @@ export class Session {
   private setGame(j: { game?: string; drawnWith?: string }): void { this.about = { game: j.game, drawnWith: j.drawnWith }; this.profile = profileOf(j.game); }
 
   private pose(r: Reader, frameAt: number): void {
-    const t = r.f64(), tick = r.u32();
+    const { still } = this.clock, t = this.clock.from(r.f64()), tick = r.u32();
     const x = r.f64(), y = r.f64(), z = r.f64(), yaw = r.f32(), pitch = r.f32(), flags = r.u8();
-    this.ticks.pose(t, tick);
+    this.ticks.pose(t, tick, still);
+    // (no way from the pose before: no time goes by to get there)
+    if (still) this.bot.clear();
     this.bot.push({ t, x, y, z, yaw, pitch, headYaw: yaw, flags });
     if (flags & POSE.SWING) this.swungAt = tick;
     this.lastPoseFrame = frameAt; this.lastPoseT = t;
-    this.delay.arrived(this.clock.serverNow(frameAt) - t);
+    if (!still) { const lag = this.clock.serverNow(frameAt) - t; this.delay.arrived(lag); this.onlooker.pose(lag); }
     if (this.notice === LOADING_WORLD && this.sink.hasWorld()) this.notice = '';
   }
 

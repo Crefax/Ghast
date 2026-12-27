@@ -1,6 +1,6 @@
 /** Frame statistics and the delay of the picture (clock.ts). */
-import { describe, expect, it } from 'vitest';
-import { PoseDelay, Samples, TickClock } from '../src/clock.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Onlooker, PoseDelay, Samples, TickClock } from '../src/clock.js';
 
 describe('samples', () => {
   it('keeps the newest values: mean of all or of the last few, quantiles', () => {
@@ -14,6 +14,39 @@ describe('samples', () => {
     s.push(7);
     expect([s.mean(), s.quantile(0.5)]).toEqual([7, 7]);
   });
+});
+
+describe('onlooker', () => {
+  let now: number, o: Onlooker;
+  beforeEach(() => { now = 5000; vi.spyOn(performance, 'now').mockImplementation(() => now); o = new Onlooker(); });
+  afterEach(() => { vi.restoreAllMocks(); });
+  /** Poses of these lags, `every` ms of page time apart, with pictures between them; whether anybody saw what came with each. */
+  const poses = (every: number, ...lags: number[]): boolean[] => lags.map((lag) => { now += every; o.picture(); o.pose(lag); return !o.away; });
+
+  it('looks while there are pictures', () => {
+    expect(o.away).toBe(true);
+    o.picture(); expect(o.away).toBe(false);
+    now += 1001; expect(o.away).toBe(true);
+  });
+
+  it('does not see what has waited in a page that was frozen, and sees again with the first pose of now', () => {
+    expect(poses(5, 60_000, 40_000, 20_000, 1500, 20, 10)).toEqual([false, false, false, false, true, true]);
+    // the clock stood still with the computer: the poses seem to be of later and later, until the server has said its time
+    expect(poses(5, 0, -20_000, -40_000, -60_000, 10)).toEqual([true, false, false, false, true]);
+    // a bot that stands says little: nothing is held against it for long
+    poses(5, 2000); now += 1000; o.picture();
+    expect(o.away).toBe(false);
+  });
+
+  it('gets used to a clock that stays wrong', () => {
+    const seen = poses(50, ...Array<number>(100).fill(7000));
+    expect([seen.indexOf(true), seen.lastIndexOf(false)]).toEqual([60, 59]);
+    expect(poses(50, 7100, 6900, 20)).toEqual([true, true, true]);
+    // slowly worked off is not the same
+    expect(poses(100, ...Array.from({ length: 50 }, (_, i) => 30_000 - i * 500)).some(Boolean)).toBe(false);
+  });
+
+  it('is not disturbed by a late tick', () => { expect(poses(50, 20, 900, 850, 20)).toEqual([true, true, true, true]); });
 });
 
 describe('tick clock', () => {

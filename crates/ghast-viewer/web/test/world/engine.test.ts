@@ -1,6 +1,5 @@
 import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { STATES_LAYOUT, type StateTable } from '../../src/shared/data.js';
 import { ALL_LINKS } from '../../src/world/connectivity.js';
 import { BOX_X, BOX_Z, WorldBox, type BoxMessage } from '../../src/world/box.js';
 import { Engine } from '../../src/world/engine.js';
@@ -8,20 +7,9 @@ import type { FromWorker, ToWorker } from '../../src/world/messages.js';
 import { HEAD, Head } from '../../src/world/schedule.js';
 import type { ColumnData } from '../../src/world/store.js';
 import { readVertex } from '../../src/world/vertex.js';
-import { column, random, world, type Fixture } from './fixture.js';
+import { column, random, stateFile, world, type Fixture } from './fixture.js';
 
 type At = (x: number, y: number, z: number) => number;
-
-/** The state table as the file the page gets. */
-function fileOf(t: StateTable): ArrayBuffer {
-  const file = new ArrayBuffer(STATES_LAYOUT.header + t.count * ((STATES_LAYOUT.u16.length + STATES_LAYOUT.u16More.length) * 2 + STATES_LAYOUT.u8.length)), head = new Uint32Array(file, 0, 4);
-  head.set([STATES_LAYOUT.magic, STATES_LAYOUT.format, t.count, 0]);
-  let at: number = STATES_LAYOUT.header;
-  for (const k of STATES_LAYOUT.u16) { new Uint16Array(file, at, t.count).set(t[k]); at += t.count * 2; }
-  for (const k of STATES_LAYOUT.u8) { new Uint8Array(file, at, t.count).set(t[k]); at += t.count; }
-  for (const k of STATES_LAYOUT.u16More) { new Uint16Array(file, at, t.count).set(t[k]!); at += t.count * 2; }
-  return file;
-}
 
 /** A page that keeps what the worker sends: quads by section, links, box, … Time and slices run when it says so. */
 class Page {
@@ -42,7 +30,7 @@ class Page {
   }
 
   async start(height = 32, minY = -16, epoch = 1): Promise<this> {
-    await this.send({ type: 'init', id: '26.4.1', family: 'modern', blocks: this.f.data, states: fileOf(this.f.table), biomes: [], colormaps: new ArrayBuffer(0) });
+    await this.send({ type: 'init', id: '26.4.1', family: 'modern', blocks: this.f.data, states: stateFile(this.f.table), biomes: [], colormaps: new ArrayBuffer(0) });
     await this.send({ type: 'world', epoch, minY, height, sky: true, view: 3 });
     return this;
   }
@@ -203,6 +191,30 @@ describe('the world worker', () => {
     await page.send({ type: 'recycle', words: new ArrayBuffer(8) }, { type: 'recycle', words: new ArrayBuffer(8) });
     await page.settle();
     expect(page.batches).toHaveLength(6);
+  });
+
+  it('lets edits wait too when the page has eight, and then sends all they touched together and first', async () => {
+    const page = await new Page(f).start();
+    await page.send({ type: 'box', on: true });
+    await page.load(ground, SQUARE(3));
+    await page.settle();
+    page.recycle = false;
+    const n = page.batches.length, broken = (): number => page.log.filter(m => m.type === 'broken').length;
+    for (let i = 0; i < 8; i++) await page.send({ type: 'blocks', list: [i, -1, 8, 0] });
+    expect([page.batches.length - n, broken()]).toEqual([8, 8]);
+    for (let i = 0; i < 50; i++) await page.send({ type: 'blocks', list: [i % 40 - 12, -2, 8, i % 2 ? dirt : 0] });
+    await page.send({ type: 'options', options: {} });
+    await page.settle();
+    // (nor does what will only be seen later break before one's eyes)
+    expect([page.batches.length - n, broken()]).toEqual([8, 8]);
+    await page.send({ type: 'recycle', words: new ArrayBuffer(8) });
+    await page.settle();
+    expect(page.batches).toHaveLength(n + 9);
+    expect(page.batches.at(-1)!.sort()).toEqual(['-1,0,0', '0,0,0', '1,0,0']);
+    // an edit takes with it what is late
+    await page.send({ type: 'blocks', list: [-20, -1, 8, 0] }, { type: 'recycle', words: new ArrayBuffer(8) });
+    await page.send({ type: 'blocks', list: [24, -1, 24, 0] });
+    expect(page.batches.at(-1)!.sort()).toEqual(['-2,0,0', '1,0,1']);
   });
 
   it('leaves the neighbours of a column that goes alone', async () => {

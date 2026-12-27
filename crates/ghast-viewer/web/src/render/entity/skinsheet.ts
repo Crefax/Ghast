@@ -1,5 +1,6 @@
 /// <reference lib="dom" />
 /** Skins and capes of players as pictures on the sheets, loaded when somebody with them is first seen. */
+import { insist } from '../../insist.js';
 import { decode, pixelsOf, type Library } from './library.js';
 import { SKIN_SHEET, type Sheets, type Tex } from './sheets.js';
 import { SKIN_PATH, normalizeSkin } from './skins.js';
@@ -39,9 +40,14 @@ export class Skins {
   }
 
   private async fetch(path: string, cape: boolean, tex: Tex): Promise<void> {
-    const res = await fetch(path);
-    if (!res.ok) return;
-    const img = pixelsOf(await decode(await res.arrayBuffer()));
+    // (no answer, or a server in trouble: another time; it can also say that there is none)
+    const bytes = await insist('', async () => {
+      const res = await fetch(path);
+      if (res.status >= 500) throw new Error(`${path}: HTTP ${res.status}`);
+      return res.ok ? res.arrayBuffer() : null;
+    }, () => this.sheets.holds(path, tex));
+    if (!bytes) return;
+    const img = pixelsOf(await decode(bytes));
     if (img.width !== 64 || (img.height !== 64 && img.height !== 32)) return;
     const px = cape ? img : new ImageData(normalizeSkin(img.data, img.width, img.height), 64, 64);
     // nearly all skins are cut out: only a real half see-through one is worth blending

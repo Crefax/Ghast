@@ -57,7 +57,7 @@ export const OWN = [
   { id: 'entities', label: 'Distance of mobs and things', group: 'Quality', note: 'As a share of the view distance. Helps on servers with many of them.', choices: [[100, 'All of it'], [75, '75 %'], [50, '50 %'], [25, '25 %']], initial: 100, small: 50 },
   { id: 'shadows', label: 'Shadows under mobs and things', group: 'Quality', initial: 1, small: 0 },
   { id: 'fps', label: 'Frame limit', group: 'Quality', note: 'Pictures a second at most. Fewer save battery.', choices: [[0, 'As the screen'], [60, '60'], [30, '30'], [15, '15']], initial: 0, small: 60 },
-  // what the game does not have (extras/): all of it off at first
+  // what the game does not have (extras/): all of it off at first, but for what the bot's program itself wants to show
   { id: 'lens', label: 'Zoom with C', group: 'Camera', part: 'More', note: 'Hold C to look closer; the wheel makes it stronger.', initial: 0 },
   { id: 'glide', label: 'Soft free camera', group: 'Camera', part: 'More', note: 'It starts, stops and turns gently, and the wheel sets its speed.', initial: 0 },
   { id: 'places', label: 'Camera places on 1 to 9', group: 'Camera', part: 'More', note: 'In the free camera a number saves the place when it is new and goes back to it later; with Shift it saves again.', initial: 0 },
@@ -66,10 +66,11 @@ export const OWN = [
   { id: 'second', label: 'Second view', group: 'Extras', part: 'On the page', note: 'A small picture beside the large one: the bot from behind in the 1st person, its eyes in the others. A click swaps them.', initial: 0 },
   { id: 'follow', label: 'Follow somebody else', group: 'Extras', part: 'On the page', note: 'Click a player or a mob in the picture or in the list; B goes back to the bot.', initial: 0 },
   { id: 'blockinfo', label: 'What block is that', group: 'Extras', part: 'On the page', note: 'Name, state, light and biome of the block the bot looks at (free camera: in the middle of the picture), or of one you click.', initial: 0 },
+  { id: 'itemlog', label: 'Items in and out', group: 'Extras', part: 'On the page', note: 'What the bot gains and loses, and the totals since this was switched on with the rate per hour. It counts in a hidden tab too.', initial: 0 },
   { id: 'capture', label: 'Save pictures and films', group: 'Extras', part: 'On the page', note: 'F2 saves a picture, R starts and ends a film. Shift F2 does it the other way.', choices: [[0, 'Off'], [1, 'With the HUD'], [2, 'Without the HUD']], initial: 0, alone: true },
   { id: 'marks', label: 'Marks in recordings', group: 'Extras', part: 'On the page', note: 'Deaths, hits, joins and other dimensions on the time bar; N goes to the next one, the full stop and the comma go tick by tick.', initial: 0 },
   { id: 'trail', label: 'Trail of the bot', group: 'Extras', part: 'In the world', note: 'The way it went since this was switched on: blue is long ago, yellow is now.', choices: [[0, 'Off'], [1, '1 minute'], [5, '5 minutes'], [20, '20 minutes']], initial: 0 },
-  { id: 'plans', label: 'What the bot plans', group: 'Extras', part: 'In the world', note: 'Lines and marks its program wants to show, such as the path it will walk.', initial: 0 },
+  { id: 'plans', label: 'What the bot plans', group: 'Extras', part: 'In the world', note: 'Lines and marks its program wants to show, such as the path it will walk. Nothing, when it shows none.', initial: 1 },
   { id: 'spawnlight', label: 'Light on the ground', group: 'Extras', part: 'In the world', note: 'The number is the light of torches and the like. Red: monsters can come, yellow: at night, green: never.', choices: [[0, 'Off'], [1, 'Where monsters come'], [2, 'Everywhere']], initial: 0 },
   { id: 'borders', label: 'Chunk borders', group: 'Extras', part: 'In the world', initial: 0 },
   { id: 'hitboxes', label: 'Hitboxes', group: 'Extras', part: 'In the world', note: 'The box of every entity, its eyes and where it looks.', initial: 0 },

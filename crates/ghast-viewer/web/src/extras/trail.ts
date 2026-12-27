@@ -26,8 +26,17 @@ export function trailColor(age: number): number {
 
 export class Trail {
   readonly points: Point[] = [];
+  /** The time of the last place that was taken. */
+  private taken = -Infinity;
 
-  clear(): void { this.points.length = 0; }
+  clear(): void { this.points.length = 0; this.taken = -Infinity; }
+
+  /** Every place the server told since the last call; the page keeps only the last forty of them. */
+  take(samples: ReadonlyArray<{ t: number; x: number; y: number; z: number }>, keep: number): void {
+    let i = samples.length;
+    while (i && samples[i - 1].t > this.taken) i--;
+    for (; i < samples.length; i++) { const s = samples[i]; this.push(s.t, s.x, s.y, s.z, keep); this.taken = s.t; }
+  }
 
   /** Where the bot is at a time (ms). What is older than `keep` ms goes. */
   push(t: number, x: number, y: number, z: number, keep: number): void {

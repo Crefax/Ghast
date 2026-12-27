@@ -129,7 +129,7 @@ export function openChest(): Situation {
   const things = ['stone', 'diamond', 'emerald_block', 'iron_ingot', 'spruce_planks', 'tnt', 'crafting_table', 'bookshelf', 'golden_apple', 'arrow', 'stone_slab', 'oak_fence', 'red_wool', 'ice', 'lever', 'rail', 'shulker_box', 'anvil'];
   things.forEach((id, i) => { slots[i * 2 + (i > 8 ? 9 : 0)] = item(id, { count: 1 + ((i * 13) % 64) }); });
   for (let i = 0; i < 9; i++) slots[54 + 27 + i] = JSON.parse(new TextDecoder().decode(s.messages[1][1])).slots[36 + i];
-  return { ...s, messages: [...s.messages, json(S2.WINDOW, { clear: true, id: 3, kind: 'minecraft:generic_9x6', title: { translate: 'container.chestDouble' }, size: 54, slots })] };
+  return { ...s, messages: [...s.messages, json(S2.WINDOW, { clear: true, id: 3, kind: 'minecraft:generic_9x6', title: { translate: 'container.chestDouble' }, size: 90, slots })] };
 }
 
 /** A villager's trades. */
@@ -139,7 +139,7 @@ export function trades(): Situation {
     { buy: item('emerald', { count: 9 }), sell: item('bookshelf') }, { buy: item('emerald'), sell: item('lantern'), out: true }, { buy: item('emerald'), sell: item('glass', { count: 4 }) },
     { buy: item('ink_sac', { count: 5 }), sell: item('emerald') }, { buy: item('emerald', { count: 5 }), sell: item('clock') }, { buy: item('emerald', { count: 4 }), sell: item('compass') }, { buy: item('emerald', { count: 20 }), sell: item('name_tag') },
   ];
-  return { ...s, messages: [...s.messages, json(S2.WINDOW, { clear: true, id: 9, kind: 'minecraft:merchant', title: { translate: 'entity.minecraft.villager.librarian' }, size: 3, slots: {}, offers })] };
+  return { ...s, messages: [...s.messages, json(S2.WINDOW, { clear: true, id: 9, kind: 'minecraft:merchant', title: { translate: 'entity.minecraft.villager.librarian' }, size: 39, slots: {}, offers })] };
 }
 
 /** 1.8.9: section signs, numeric ids of old, one boss bar, a horse. */

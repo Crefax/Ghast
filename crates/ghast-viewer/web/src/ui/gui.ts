@@ -83,6 +83,12 @@ function nineSlice(p: Painter, image: Bitmap, s: GuiSprite, top: number, x: numb
   }
 }
 
+/**
+ * Whether the ticks are counted anew: another session begins at 0, a recording can go back. A few ticks back are only the
+ * page's idea of the server's clock, which is put right all the time.
+ */
+export const countsAnew = (tick: number, last: number): boolean => last - tick > 20;
+
 /** Everything a panel looks at. One object, filled again when something may have changed. */
 export interface View {
   state: PanelState;

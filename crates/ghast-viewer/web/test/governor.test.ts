@@ -1,6 +1,6 @@
 /** Resolution by the cost of a frame (render/governor.ts) and the reload after a lost context (render/device.ts). */
-import { describe, expect, it } from 'vitest';
-import { mayReload } from '../src/render/device.js';
+import { describe, expect, it, vi } from 'vitest';
+import { mayReload, reloadWhenLost } from '../src/render/device.js';
 import { Governor } from '../src/render/governor.js';
 
 /** Runs `seconds` of frames; `gpu(scale)` is what one costs. Returns how often particles had to go. */
@@ -52,9 +52,25 @@ describe('a lost context', () => {
   it('reloads the page, but not over and over', () => {
     const kept = new Map<string, string>();
     const store = { getItem: (k: string) => kept.get(k) ?? null, setItem: (k: string, v: string) => { kept.set(k, v); } };
-    expect(mayReload(1_000_000, store)).toBe(true);
-    expect(mayReload(1_010_000, store)).toBe(false);
-    expect(mayReload(1_100_000, store)).toBe(true);
-    expect(mayReload(1, { getItem: () => { throw new Error('private'); }, setItem: () => undefined })).toBe(false);
+    expect(mayReload(1_000_000, () => store)).toBe(true);
+    expect(mayReload(1_010_000, () => store)).toBe(false);
+    expect(mayReload(1_100_000, () => store)).toBe(true);
+    expect(mayReload(1, () => ({ getItem: () => { throw new Error('private'); }, setItem: () => undefined }))).toBe(false);
+  });
+
+  it('happens a minute later where the browser gives no storage at all', () => {
+    vi.useFakeTimers();
+    const blocked = { get sessionStorage(): Storage { throw new Error('SecurityError'); } };
+    Object.defineProperty(globalThis, 'sessionStorage', { configurable: true, get: () => blocked.sessionStorage });
+    vi.stubGlobal('document', { hidden: false, addEventListener: () => undefined });
+    let lose: (e: object) => void = () => undefined, loads = 0;
+    const said: string[] = [], canvas = { addEventListener: (_: string, f: typeof lose) => { lose = f; } } as unknown as HTMLCanvasElement;
+    reloadWhenLost(canvas, () => undefined, (t) => said.push(t), () => { loads++; });
+    lose({ preventDefault: () => undefined });
+    expect([said.length, loads]).toEqual([1, 0]);
+    vi.advanceTimersByTime(60_000);
+    expect(loads).toBe(1);
+    Reflect.deleteProperty(globalThis, 'sessionStorage');
+    vi.unstubAllGlobals(); vi.useRealTimers();
   });
 });

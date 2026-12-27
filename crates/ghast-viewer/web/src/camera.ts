@@ -96,7 +96,11 @@ export class CameraControl {
     el.addEventListener('pointerup', (e) => this.up(e));
     el.addEventListener('pointercancel', (e) => this.up(e));
     el.addEventListener('wheel', (e) => { e.preventDefault(); this.wheel(Math.sign(e.deltaY)); }, { passive: false });
-    window.addEventListener('keydown', (e) => { if (!typed(e)) this.keys.add(e.code); });
+    window.addEventListener('keydown', (e) => {
+      // a shortcut of the browser: with Cmd held macOS never says that another key was let go (Shift with Ctrl is ours: faster)
+      if (e.metaKey || e.key === 'Meta') this.keys.clear();
+      else if (!typed(e) && (!e.ctrlKey || e.shiftKey || e.code === 'ControlLeft')) this.keys.add(e.code);
+    });
     window.addEventListener('keyup', (e) => this.keys.delete(e.code));
     window.addEventListener('blur', () => this.keys.clear());
   }

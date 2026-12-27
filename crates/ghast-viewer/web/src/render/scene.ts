@@ -30,6 +30,8 @@ export interface SceneOptions {
   loaded?(data: DataSet, scene: WorldScene): void;
   box?(box: BoxMessage): void;
   broken?(list: number[]): void;
+  /** The session has to send the world again (link.ts): a new connection does that. */
+  refresh?(): void;
 }
 
 export class WorldScene implements Renderer {
@@ -57,6 +59,7 @@ export class WorldScene implements Renderer {
       drop: (cx, cz) => this.terrain?.drop(cx, cz),
       box: (m) => { this.box.set(m); options.box?.(m); },
       broken: (list) => options.broken?.(list),
+      refresh: () => options.refresh?.(),
     });
   }
 

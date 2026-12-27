@@ -5,6 +5,8 @@
  * outermost columns never get there; they follow once nothing more is coming. Sections the page wants (its
  * visibility graph reaches them) go first, near before far; edited ones at once, all of an edit in one batch, so
  * that no gap shows between them. The page hands every batch's buffer back; with four under way the worker waits.
+ * An edit does not wait for that, up to {@link EDITS_UNDER_WAY}: a page that has so many is not looking (its tab is in
+ * the background) or cannot keep up. Then edits only note their sections, which go before all others once it is back.
  */
 import type { Mesher } from './mesher.js';
 import type { Pad } from './pad.js';
@@ -35,7 +37,9 @@ export const HEAD = 11;
 /** Bits of {@link Schedule.state}: waits for its mesh; the page has one; the page had one and threw it away. */
 const Waiting = 1, Meshed = 2, Dropped = 4;
 
-const BATCH_WORDS = 1 << 18, MAX_UNDER_WAY = 4;
+const BATCH_WORDS = 1 << 18, MAX_UNDER_WAY = 4, EDITS_UNDER_WAY = 8;
+/** Sections of late edits go together up to this size: what the page uploads in one frame (terrain.ts). */
+const LATE_WORDS = 3 * BATCH_WORDS;
 
 export class Schedule {
   /** By section: {@link Waiting}, {@link Meshed}, {@link Dropped}. */
@@ -51,6 +55,8 @@ export class Schedule {
   private queue: Float64Array = new Float64Array(0);
   private head = 0;
   private stale = true;
+  /** Edited sections there was no room for. */
+  private readonly late = new Set<number>();
   private readonly pool: ArrayBuffer[] = [];
   private underWay = 0;
   private words = new Uint32Array(BATCH_WORDS);
@@ -76,6 +82,7 @@ export class Schedule {
     this.want = null;
     this.rim = false;
     this.stale = true;
+    this.late.clear();
     this.sorted.clear();
     this.length = 0;
     this.heads = [];
@@ -83,7 +90,8 @@ export class Schedule {
 
   /** The store's grid grew. */
   renumber(moved: Int32Array): void {
-    const { state, version, ready, want, rim, underWay } = this, sorted = [...this.sorted], { rows } = this.store;
+    const { state, version, ready, want, rim, underWay } = this, sorted = [...this.sorted], late = [...this.late], { rows } = this.store;
+    const to = (s: number): number => moved[Math.floor(s / rows)] * rows + s % rows;
     this.reset();
     Object.assign(this, { want, rim, underWay });
     moved.forEach((to, from) => {
@@ -92,7 +100,8 @@ export class Schedule {
       this.state.set(state.subarray(from * rows, from * rows + rows), to * rows);
       this.version.set(version.subarray(from * rows, from * rows + rows), to * rows);
     });
-    for (const [s, v] of sorted) this.sorted.set(moved[Math.floor(s / rows)] * rows + s % rows, v);
+    for (const [s, v] of sorted) this.sorted.set(to(s), v);
+    for (const s of late) this.late.add(to(s));
   }
 
   // ---- what happened ------------------------------------------------------------------------------------
@@ -122,7 +131,7 @@ export class Schedule {
   /** A column went: nothing around it changes until something else comes. */
   unloaded(slot: number): void {
     const { rows, cx, cz } = this.store;
-    for (let s = slot * rows; s < (slot + 1) * rows; s++) { this.state[s] = 0; this.sorted.delete(s); }
+    for (let s = slot * rows; s < (slot + 1) * rows; s++) { this.state[s] = 0; this.sorted.delete(s); this.late.delete(s); }
     this.ready[slot] = 0;
     for (let dz = -1; dz <= 1; dz++) for (let dx = -1; dx <= 1; dx++) {
       const other = this.store.column(cx[slot] + dx, cz[slot] + dz);
@@ -145,6 +154,7 @@ export class Schedule {
       if (slot < 0 || sy < 0 || sy >= store.rows || !(this.state[s] & Meshed)) continue;
       this.state[s] = Dropped | (store.has[s] & Has.Drawn ? Waiting : 0);
       this.sorted.delete(s);
+      this.late.delete(s);
       this.stale = true;
     }
   }
@@ -190,32 +200,41 @@ export class Schedule {
     return x < 0 || z < 0 || x >= w.width || z >= w.width ? 0 : w.data[(x + w.width * z) * rows + s - slot * rows];
   }
 
+  /** Sorts sections: in view first, then by distance in blocks, then any order: 1 + 20 + 24 bits. */
+  private key(s: number, rank: number): number {
+    const { rows, cx, cz, minY } = this.store, { camera } = this;
+    const slot = Math.floor(s / rows), dx = cx[slot] * 16 + 8 - camera.x, dz = cz[slot] * 16 + 8 - camera.z, dy = minY + (s - slot * rows) * 16 + 8 - camera.y;
+    return ((2 - rank) * 0x100000 + Math.min(0xfffff, Math.round(Math.hypot(dx, dy, dz) * 16))) * 0x1000000 + s;
+  }
+
   private refill(): void {
-    const { rows, cx, cz, minY } = this.store, { camera } = this, keys: number[] = [];
+    const keys: number[] = [];
     for (let s = 0; s < this.state.length; s++) {
       if (!(this.state[s] & Waiting) || !this.isReady(s)) continue;
       const rank = this.rank(s);
-      if (!rank) continue;
-      const slot = Math.floor(s / rows), dx = cx[slot] * 16 + 8 - camera.x, dz = cz[slot] * 16 + 8 - camera.z, dy = minY + (s - slot * rows) * 16 + 8 - camera.y;
-      // in view first, then by distance in blocks, then any order: 1 + 20 + 24 bits
-      keys.push(((2 - rank) * 0x100000 + Math.min(0xfffff, Math.round(Math.hypot(dx, dy, dz) * 16))) * 0x1000000 + s);
+      if (rank) keys.push(this.key(s, rank));
     }
     this.queue = Float64Array.from(keys).sort();
     this.head = 0;
     this.stale = false;
-    Object.assign(this.sortedFrom, camera);
+    Object.assign(this.sortedFrom, this.camera);
   }
+
+  /** The page has as many batches as it gets: edits wait too. */
+  get behind(): boolean { return this.underWay >= EDITS_UNDER_WAY; }
 
   /** Something could be meshed right now. */
   get busy(): boolean {
+    if (this.late.size && !this.behind) return true;
     if (this.underWay >= MAX_UNDER_WAY) return false;
     if (this.stale) this.refill();
     return this.head < this.queue.length;
   }
 
-  /** Meshes for up to `ms` milliseconds or until a buffer is full; null when there is nothing to do or no buffer free. */
+  /** Meshes for up to `ms` milliseconds or until a buffer is full, late edits first and together; null when there is nothing to do or no buffer free. */
   batch(ms: number): Batch | null {
-    if (!this.busy) return null;
+    if (!this.behind) this.catchUp();
+    if (this.heads.length || !this.busy) return this.take();
     const end = performance.now() + ms;
     while (this.head < this.queue.length) {
       const s = this.queue[this.head++] % 0x1000000;
@@ -227,15 +246,35 @@ export class Schedule {
   }
 
   /**
-   * Sections an edit touched. Those on the screen are meshed at once into one batch, however many are under way;
-   * the others wait their turn.
+   * Sections an edit touched. Those on the screen are meshed at once into one batch, and what is late with them; or they
+   * are late too when the page is {@link behind}. The others wait their turn.
    */
   edited(sections: Iterable<number>): Batch | null {
+    const { behind } = this;
     for (const s of sections) {
-      const now = this.state[s] & Meshed || (this.store.has[s] & Has.Drawn && this.isReady(s));
-      if (now && this.rank(s)) this.mesh(s); else { this.wait(s); this.stale = true; }
+      if (!this.shows(s)) { this.wait(s); this.stale = true; }
+      else if (behind) { this.wait(s); this.late.add(s); }
+      else this.mesh(s);
     }
+    if (!behind) this.catchUp();
     return this.take();
+  }
+
+  /** The page wants the section, and it could be meshed now. */
+  private shows(s: number): boolean {
+    return !!(this.state[s] & Meshed || (this.store.has[s] & Has.Drawn && this.isReady(s))) && this.rank(s) > 0;
+  }
+
+  /** Meshes late sections into the batch that is being made, as long as it is not too large for a frame. */
+  private catchUp(): void {
+    const keys: number[] = [];
+    for (const s of this.late) {
+      if (this.shows(s)) { keys.push(this.key(s, this.rank(s))); continue; }
+      // nobody wants it any more: it waits its turn like the others
+      this.late.delete(s);
+      this.stale = true;
+    }
+    for (const k of keys.sort((a, b) => a - b)) { if (this.length >= LATE_WORDS) break; this.mesh(k % 0x1000000); }
   }
 
   private mesh(s: number): void {
@@ -243,6 +282,7 @@ export class Schedule {
     this.state[s] = Meshed;
     const slot = Math.floor(s / store.rows), sy = s - slot * store.rows, version = (this.version[s] = this.version[s] + 1 & 0xffff);
     this.sorted.delete(s);
+    this.late.delete(s);
     this.meshes++;
     if (!(store.has[s] & Has.Drawn)) { this.heads.push(store.cx[slot], sy, store.cz[slot], version, 0, 0, 0, 0, -1, 0, 0); return; }
     pad.fill(store, s);

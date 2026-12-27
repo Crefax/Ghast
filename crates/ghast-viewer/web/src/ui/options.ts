@@ -8,6 +8,7 @@ import { Settings, type Store } from './choices.js';
 import { byId } from './info.js';
 import type { Keys } from './keys.js';
 import { LOOKS, type LookOptions } from './look-options.js';
+import { ownUrl } from './replay.js';
 import { SettingsDialog } from './settings.js';
 import { SWITCHES } from './switches.js';
 import type { Ui } from './ui.js';
@@ -20,7 +21,7 @@ export const stored: Store = {
 
 /** The page's URL parameters that are no options (web/README.md lists them all; choices.ts reads the others). */
 export class UrlOptions {
-  readonly q = new URLSearchParams(location.search);
+  readonly q = ownUrl();
   readonly mode: Mode = this.q.get('mode') === 'tp' ? 'tp' : this.q.get('mode') === 'free' ? 'free' : 'fp';
   /** ?embed=1: the page sits in a host page's frame that has its own first/third person controls (it reloads the frame with another ?mode=). */
   readonly embedded = this.q.get('embed') === '1';
@@ -34,9 +35,13 @@ export class UrlOptions {
   readonly multiDraw = this.q.get('md') !== '0';
   readonly graph = this.q.get('graph') !== '0';
 
+  /** ?speed=: of the recording; 0: it stands still. */
+  get speed(): number { const v = parseFloat(this.q.get('speed') ?? ''); return v >= 0 ? v : 1; }
+  /** ?t=: where it begins, ms. */
+  get start(): number { return Math.max(0, Number(this.q.get('t')) || 0); }
   /** The socket's own parameters. */
   get socket(): string {
-    const recording = this.replay ? `&replay=${encodeURIComponent(this.replay)}&t=${Number(this.q.get('t')) || 0}&speed=${Number(this.q.get('speed')) || 1}` : '';
+    const recording = this.replay ? `&replay=${encodeURIComponent(this.replay)}&t=${this.start}&speed=${this.speed}` : '';
     return `mode=${this.mode}&proto=2${recording}`;
   }
   /** ?cam=x,y,z,yaw,pitch: a fixed free camera (screenshots, tests). */

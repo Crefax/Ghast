@@ -1,7 +1,7 @@
 /** The player list (Tab): columns, header and footer, faces, team colours, scores or hearts, ping. */
 import type { TabPlayer } from '../../shared/protocol2.js';
 import { PLAIN, type Run, type Style } from '../components.js';
-import { Memo, below, type Box, type Panel, type View } from '../gui.js';
+import { Memo, below, countsAnew, type Box, type Panel, type View } from '../gui.js';
 import type { Painter } from '../raster.js';
 import { GAME_MODE } from '../state.js';
 import { LINE, type Line } from '../text.js';
@@ -47,8 +47,12 @@ export class PlayerList implements Panel {
   readonly name = 'players';
   private readonly memo = new Memo<Layout>();
   private readonly healths = new Map<string, Health>();
+  private lastTick = 0;
 
   tick(v: View): void {
+    // (another session counts from 0 again, and a recording can go back)
+    if (countsAnew(v.tick, this.lastTick)) this.healths.clear();
+    this.lastTick = v.tick;
     if (!playersShown(v) || !v.state.scores?.listHearts) { this.healths.clear(); return; }
     for (const { uuid, value } of this.get(v).entries) {
       const h = this.healths.get(uuid);
