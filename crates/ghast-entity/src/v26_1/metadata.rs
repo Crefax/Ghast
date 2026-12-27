@@ -464,10 +464,37 @@ pub(super) fn metadata(
     Ok(true)
 }
 
+/// Registry id of `minecraft:max_health`.
+const MAX_HEALTH: i32 =
+    proto::play::clientbound::EntityUpdateAttributesPropertiesKey::GENERIC_MAX_HEALTH.0;
+
+/// The maximum health among the `n` attributes at `r` ([`Config::max_health`]).
+#[cold]
+#[inline(never)]
+fn max_health(s: &mut Entities, eid: i32, n: usize, r: &mut Reader<'_>) -> R<()> {
+    for _ in 0..n {
+        let attr = r.read_varint()?;
+        let mut value = crate::common::Attribute::new(r.read_f64()?);
+        let m = r.read_varint()?;
+        let m = r.check_count(i64::from(m), 10)?;
+        for _ in 0..m {
+            skip_string(r)?;
+            value.modify(r.read_f64()?, r.read_varint()?);
+        }
+        if attr == MAX_HEALTH {
+            crate::common::set_max_health(s, eid, value.get());
+        }
+    }
+    Ok(())
+}
+
 pub(super) fn attributes(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     let eid = r.read_varint()?;
     let n = r.read_varint()?;
     let n = r.check_count(i64::from(n), 10)?;
+    if s.config.max_health {
+        max_health(s, eid, n, &mut r.clone())?;
+    }
     let mut scale = None;
     for _ in 0..n {
         let attr = r.read_varint()?;
@@ -588,6 +615,7 @@ pub(super) fn player_info(s: &mut Entities, r: &mut Reader<'_>) -> R<()> {
                     display_name_nbt: None,
                     listed: false,
                     list_order: 0,
+                    show_hat: true,
                     generation: next,
                 });
             }
@@ -625,9 +653,7 @@ pub(super) fn player_info(s: &mut Entities, r: &mut Reader<'_>) -> R<()> {
             None
         };
         let order = if has(6) { Some(r.read_varint()?) } else { None };
-        if has(7) {
-            r.read_bool()?;
-        }
+        let hat = if has(7) { Some(r.read_bool()?) } else { None };
         if let Some(g) = gm {
             s.lite_game_mode(&uuid, g);
         }
@@ -647,8 +673,11 @@ pub(super) fn player_info(s: &mut Entities, r: &mut Reader<'_>) -> R<()> {
             if let Some(o) = order {
                 p.list_order = o;
             }
+            if let Some(h) = hat {
+                p.show_hat = h;
+            }
         }
     }
-    s.event(Event::PlayerList);
+    s.tab_changed();
     Ok(())
 }

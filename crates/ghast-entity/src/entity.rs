@@ -1,6 +1,13 @@
 //! Tracked entity state.
 
 use bytes::Bytes;
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+use ghast_protocol::types::slot::v775::ComponentPatch;
 use uuid::Uuid;
 
 /// What kind of entity this is, in the id space of the packet that spawned it.
@@ -334,6 +341,17 @@ pub(crate) struct Links {
     /// 1.16.5 leash knot moved by a position packet: the block it spawned on, whose box the
     /// client keeps (only the knot's constructor builds one).
     pub(crate) knot_block: Option<[i32; 3]>,
+    /// The maximum health the server sent ([`crate::Config::max_health`]; not kept while it is 20).
+    pub(crate) max_health: Option<f32>,
+    /// 26.x with [`crate::Config::item_data`]: the components of the worn items that have some, by
+    /// slot.
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
+    pub(crate) gear: Vec<(u8, ComponentPatch)>,
 }
 
 /// The protocol family an entity was tracked with (selects metadata indices and size rules).
@@ -399,10 +417,47 @@ fn nbt_map_tag(nbt: &Bytes) -> i32 {
     }
 }
 
+/// What an entity wears or holds where, the same on every version ([`Entity::equipment_in`]).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum EquipmentSlot {
+    /// The held item.
+    MainHand,
+    /// The other hand (1.9+).
+    OffHand,
+    /// Boots.
+    Feet,
+    /// Leggings.
+    Legs,
+    /// Chestplate or elytra.
+    Chest,
+    /// Helmet, or whatever is on the head.
+    Head,
+    /// Horse armor, a wolf's armor, a llama's carpet, a happy ghast's harness (26.x).
+    Body,
+    /// A saddle (26.x).
+    Saddle,
+}
+
+impl EquipmentSlot {
+    /// Every slot, in the order of 26.x's slot numbers.
+    pub const ALL: &'static [EquipmentSlot] = &[
+        Self::MainHand,
+        Self::OffHand,
+        Self::Feet,
+        Self::Legs,
+        Self::Chest,
+        Self::Head,
+        Self::Body,
+        Self::Saddle,
+    ];
+}
+
 /// Number of equipment slots kept (1.16: main hand, off hand, feet, legs, chest, head;
 /// 26.x: also body (6) and saddle (7); 1.8: held, boots, leggings, chestplate, helmet in slots
 /// 0..=4).
 pub const EQUIPMENT_SLOTS: usize = 8;
+const _: () = assert!(EquipmentSlot::ALL.len() == EQUIPMENT_SLOTS);
 
 /// A tracked entity, as the vanilla client knows it from the server's packets.
 #[derive(Clone, Debug)]
@@ -607,11 +662,21 @@ impl Entity {
     #[inline]
     pub(crate) fn tidy_links(&mut self) {
         if self.links.as_ref().is_some_and(|l| {
+            #[cfg(any(
+                feature = "v26_1",
+                feature = "v26_2",
+                feature = "v26_3",
+                feature = "v26_4"
+            ))]
+            if !l.gear.is_empty() {
+                return false;
+            }
             l.leash_holder.is_none()
                 && l.profile_name.is_none()
                 && l.passengers.is_empty()
                 && l.effects.is_empty()
                 && l.knot_block.is_none()
+                && l.max_health.is_none()
         }) {
             self.links = None;
         }
@@ -1276,6 +1341,108 @@ impl Entity {
     #[must_use]
     pub fn equipment(&self, slot: usize) -> Option<&Item> {
         self.equipment.as_ref()?.get(slot)?.as_ref()
+    }
+
+    /// The number a slot has in this entity's version ([`Entity::equipment`]).
+    fn slot_index(&self, slot: EquipmentSlot) -> Option<usize> {
+        let i = slot as usize;
+        match (self.era, slot) {
+            // 1.8: held, boots, leggings, chestplate, helmet.
+            (Era::V1_8, EquipmentSlot::MainHand) => Some(0),
+            (Era::V1_8, _) => (2..6).contains(&i).then(|| i - 1),
+            (Era::V1_12 | Era::V1_16, _) => (i < 6).then_some(i),
+            _ => Some(i),
+        }
+    }
+
+    /// What the entity has in a slot, on every version (with [`crate::Config::equipment`]); `None`
+    /// if never sent, empty, or a slot the version does not have.
+    #[must_use]
+    pub fn equipment_in(&self, slot: EquipmentSlot) -> Option<&Item> {
+        self.equipment(self.slot_index(slot)?)
+    }
+
+    /// 26.x with [`crate::Config::item_data`]: the data components of the item in a slot, `None`
+    /// when it has none beyond its type's. (Older versions: [`Item::nbt`].)
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
+    #[must_use]
+    pub fn equipment_components(&self, slot: EquipmentSlot) -> Option<&ComponentPatch> {
+        let i = self.slot_index(slot)?;
+        let gear = &self.links.as_ref()?.gear;
+        (gear.iter().find(|(s, _)| usize::from(*s) == i)).map(|(_, c)| c)
+    }
+
+    /// Replaces the components kept for a slot.
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
+    pub(crate) fn set_gear(&mut self, slot: u8, c: Option<ComponentPatch>) {
+        if let Some(l) = &mut self.links {
+            l.gear.retain(|(s, _)| *s != slot);
+        }
+        match c {
+            Some(c) => self.links_mut().gear.push((slot, c)),
+            None => self.tidy_links(),
+        }
+    }
+
+    /// 26.x: the stack of an item entity with its data components (always kept for item
+    /// entities). `None` for other entities and versions ([`Entity::item`]).
+    #[cfg(any(
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    ))]
+    #[must_use]
+    pub fn item_stack(&self) -> Option<&ghast_protocol::types::slot::v775::ItemStack> {
+        match self.era {
+            #[cfg(feature = "v26_1")]
+            Era::V26 => crate::v26_1::item_stack(self),
+            #[cfg(feature = "v26_2")]
+            Era::V26_2 => crate::v26_2::item_stack(self),
+            #[cfg(feature = "v26_3")]
+            Era::V26_3 => crate::v26_3::item_stack(self),
+            #[cfg(feature = "v26_4")]
+            Era::V26_4 => crate::v26_4::item_stack(self),
+            _ => None,
+        }
+    }
+
+    /// The health of a living entity as the server last sent it (with
+    /// [`crate::Config::metadata`]); `None` for others and before the server sent one. Many
+    /// servers send other players' health as a fixed number.
+    #[must_use]
+    pub fn health(&self) -> Option<f32> {
+        if !self.living {
+            return None;
+        }
+        let index = match self.era {
+            Era::V1_8 => 6,
+            Era::V1_12 => 7,
+            Era::V1_16 => 8,
+            Era::V26 | Era::V26_2 | Era::V26_3 | Era::V26_4 => 9,
+        };
+        self.meta.float(index)
+    }
+
+    /// The maximum health of a living entity (with [`crate::Config::max_health`]; 20 where the
+    /// server sent none), `None` for others.
+    #[must_use]
+    pub fn max_health(&self) -> Option<f32> {
+        self.living.then(|| {
+            (self.links.as_ref())
+                .and_then(|l| l.max_health)
+                .unwrap_or(20.0)
+        })
     }
 
     /// Active effects as last reported.

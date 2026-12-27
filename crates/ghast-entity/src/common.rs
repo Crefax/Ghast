@@ -128,6 +128,7 @@ pub(crate) fn player_info(store: &mut Entities, r: &mut Reader<'_>) -> R<()> {
                         display_name_nbt: None,
                         listed: true,
                         list_order: 0,
+                        show_hat: true,
                         generation: 0,
                     },
                 );
@@ -161,7 +162,7 @@ pub(crate) fn player_info(store: &mut Entities, r: &mut Reader<'_>) -> R<()> {
             _ => return Err(DecodeError::Invalid("unknown player_info action")),
         }
     }
-    store.event(Event::PlayerList);
+    store.tab_changed();
     Ok(())
 }
 
@@ -200,6 +201,81 @@ impl IdMask {
 
     pub(crate) fn iter(&self) -> impl Iterator<Item = i32> + '_ {
         (0..256).filter(|&id| self.contains(id))
+    }
+}
+
+/// `entity_update_attributes` of 1.8 – 1.16.5 (wanted only with
+/// [`Config::max_health`](crate::store::Config::max_health)): the entity's maximum health.
+pub(crate) fn legacy_attributes(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
+    let eid = r.read_varint()?;
+    let n = r.read_i32()?;
+    let n = r.check_count(i64::from(n), 10)?;
+    let mut found = None;
+    for _ in 0..n {
+        let len = r.read_len_varint(r.remaining())?;
+        let key = r.take(len)?;
+        // `generic.maxHealth`, from 1.16 on `minecraft:generic.max_health`
+        let want = key.ends_with(b"generic.maxHealth") || key.ends_with(b"generic.max_health");
+        let mut value = Attribute::new(r.read_f64()?);
+        let m = r.read_varint()?;
+        let m = r.check_count(i64::from(m), 25)?;
+        for _ in 0..m {
+            r.skip(16)?;
+            value.modify(r.read_f64()?, i32::from(r.read_i8()?));
+        }
+        if want {
+            found = Some(value.get());
+        }
+    }
+    Ok(found.is_some_and(|v| set_max_health(s, eid, v)))
+}
+
+/// An attribute's value from its base and modifiers in packet order
+/// (`AttributeInstance.calculateValue`: additions, multiplied-base, multiplied-total).
+#[derive(Clone, Copy)]
+pub(crate) struct Attribute {
+    base: f64,
+    of_base: f64,
+    total: f64,
+}
+
+impl Attribute {
+    pub(crate) fn new(base: f64) -> Self {
+        Attribute {
+            base,
+            of_base: 1.0,
+            total: 1.0,
+        }
+    }
+
+    pub(crate) fn modify(&mut self, amount: f64, operation: i32) {
+        match operation {
+            0 => self.base += amount,
+            1 => self.of_base += amount,
+            _ => self.total *= 1.0 + amount,
+        }
+    }
+
+    pub(crate) fn get(self) -> f64 {
+        self.base * self.of_base * self.total
+    }
+}
+
+/// Keeps a living entity's maximum health when it is not the usual 20.
+pub(crate) fn set_max_health(s: &mut Entities, eid: i32, v: f64) -> bool {
+    let v = if v.is_finite() {
+        v.clamp(0.0, 1024.0) as f32
+    } else {
+        return false;
+    };
+    match s.map.get_mut(&eid) {
+        Some(e) if e.living => {
+            if v != 20.0 || e.links.as_ref().is_some_and(|l| l.max_health.is_some()) {
+                e.links_mut().max_health = Some(v);
+            }
+            true
+        }
+        _ => false,
     }
 }
 

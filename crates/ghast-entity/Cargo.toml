@@ -27,7 +27,8 @@ v26_3 = ["ghast-protocol/v26_3", "ghast-data/v26_3"]
 v26_4 = ["ghast-protocol/v26_4", "ghast-data/v26_4"]
 
 [dependencies]
-ghast-protocol = { path = "../ghast-protocol", version = "0.9.2", default-features = false }
+# chat-json: `chat::Component` (display names, texts in entity data).
+ghast-protocol = { path = "../ghast-protocol", version = "0.9.2", default-features = false, features = ["chat-json"] }
 ghast-data = { path = "../ghast-data", version = "0.9.2", default-features = false }
 bytes = { workspace = true }
 uuid = { workspace = true }
@@ -92,6 +93,10 @@ required-features = ["v26_4"]
 [[test]]
 name = "oracle_26_4"
 required-features = ["v26_4"]
+
+[[test]]
+name = "details"
+required-features = ["v1_8", "v1_12", "v1_16_5", "v26_1", "v26_2", "v26_3", "v26_4"]
 
 [[test]]
 name = "sizes_26_4"

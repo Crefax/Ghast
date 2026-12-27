@@ -31,7 +31,8 @@ use ghast_protocol::{BlockPos, Decode, DecodeError, RawPacket, Reader};
 
 use crate::Applied;
 use crate::common::{
-    IdMask, R, angle, for_each_varint, legacy_item, own_nbt, own_str, player_info,
+    IdMask, R, angle, for_each_varint, legacy_attributes, legacy_item, own_nbt, own_str,
+    player_info,
 };
 use crate::common::{block_pos, remove_effect, set_effect, spawn_with_metadata, vel3};
 use crate::entity::{Effect, Entity, EntityType, Era, Item, MetaValue};
@@ -68,6 +69,8 @@ pub const EQUIPMENT_IDS: &[i32] = &[id::ENTITY_EQUIPMENT];
 pub const EFFECT_IDS: &[i32] = &[id::ENTITY_EFFECT, id::REMOVE_ENTITY_EFFECT];
 /// `player_info`.
 pub const PLAYER_LIST_IDS: &[i32] = &[id::PLAYER_INFO];
+/// `entity_update_attributes` (the maximum health): wanted only with [`Config::max_health`].
+pub const ATTRIBUTE_IDS: &[i32] = &[id::ENTITY_UPDATE_ATTRIBUTES];
 /// `animation` (arm swings, [`Event::Swing`]): wanted only with [`Config::events`].
 pub const EVENT_IDS: &[i32] = &[id::ANIMATION];
 
@@ -159,6 +162,9 @@ impl Tracker {
         }
         if config.events {
             wanted.add(EVENT_IDS);
+        }
+        if config.max_health {
+            wanted.add(ATTRIBUTE_IDS);
         }
         Tracker {
             store: Entities {
@@ -512,6 +518,7 @@ impl Tracker {
                     _ => false,
                 }
             }
+            id::ENTITY_UPDATE_ATTRIBUTES => legacy_attributes(s, r)?,
             id::ENTITY_EFFECT => {
                 let eid = r.read_varint()?;
                 let effect = Effect {

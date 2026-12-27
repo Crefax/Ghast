@@ -1314,9 +1314,24 @@ impl Tracker {
                 }
                 let mut list: [Option<(usize, Option<Item>)>; 8] = Default::default();
                 let mut n = 0;
+                // Their components, only when they are kept (nothing is allocated otherwise).
+                let keep = s.config.item_data;
+                let mut gear = Vec::new();
                 loop {
                     let b = r.read_u8()?;
-                    let item = read_stack(r)?.map(|i| Item {
+                    let stack = read_stack(r)?;
+                    if keep && n < list.len() {
+                        let c = stack.as_ref().filter(|i| !i.components.is_empty());
+                        gear.push((
+                            b & 0x7F,
+                            c.map(|i| {
+                                let mut own = i.components.clone();
+                                own.detach();
+                                own
+                            }),
+                        ));
+                    }
+                    let item = stack.map(|i| Item {
                         id: i.id,
                         count: i.count,
                         damage: 0,
@@ -1336,6 +1351,11 @@ impl Tracker {
                         for (slot, item) in list.into_iter().flatten() {
                             if let Some(dst) = eq.get_mut(slot) {
                                 *dst = item;
+                            }
+                        }
+                        for (slot, c) in gear {
+                            if usize::from(slot) < crate::EQUIPMENT_SLOTS {
+                                e.set_gear(slot, c);
                             }
                         }
                         s.event(Event::Equipment(eid));
@@ -1401,7 +1421,7 @@ impl Tracker {
                     }
                     s.tab_remove(&uuid);
                 }
-                s.event(Event::PlayerList);
+                s.tab_changed();
                 true
             }
             id::MAP_CHUNK => {
@@ -1436,6 +1456,10 @@ impl Tracker {
                 if let Some(me) = s.self_id.and_then(|i| s.map.get_mut(&i)) {
                     me.clear_effects();
                     me.equipment = None;
+                    if let Some(l) = &mut me.links {
+                        l.gear.clear();
+                    }
+                    me.tidy_links();
                     if p.copy_metadata & 2 == 0 {
                         me.meta.clear();
                         me.m.set_flag(st::DEAD, false);

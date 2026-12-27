@@ -57,6 +57,16 @@ mod client16;
 mod common;
 mod drawn;
 mod entity;
+#[cfg(any(
+    feature = "v26_1",
+    feature = "v26_2",
+    feature = "v26_3",
+    feature = "v26_4"
+))]
+mod generated {
+    #[rustfmt::skip]
+    pub(crate) mod data_names;
+}
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 mod hanging;
 #[cfg(any(
@@ -73,6 +83,7 @@ mod modern_boxes;
     feature = "v26_4"
 ))]
 mod modern_state;
+mod named;
 mod store;
 #[cfg(feature = "v1_12")]
 pub mod v1_12;
@@ -238,8 +249,10 @@ mod modern_778 {
 pub use modern_778::tracker as v26_4;
 
 pub use entity::{
-    EQUIPMENT_SLOTS, Effect, Entity, EntityClass, EntityType, Item, MetaValue, Metadata,
+    EQUIPMENT_SLOTS, Effect, Entity, EntityClass, EntityType, EquipmentSlot, Item, MetaValue,
+    Metadata,
 };
+pub use named::DataValue;
 pub use store::{Config, Entities, Event, Pickup, PlayerInfo};
 
 /// What applying a packet did.

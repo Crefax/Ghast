@@ -3,6 +3,7 @@
 use std::collections::HashMap;
 use std::hash::{BuildHasherDefault, Hasher};
 
+use ghast_protocol::chat::Component;
 use uuid::Uuid;
 
 use crate::entity::{Entity, EntityClass, EntityType, MetaValue};
@@ -58,6 +59,13 @@ pub struct Config {
     /// pushed by the local player (`Tracker::push_motion` of the modern trackers). What a mount carries into the
     /// first tick the bot rides it. Modern (26.x) trackers only. Default empty.
     pub motion_types: &'static [u16],
+    /// 26.x: keep the data components of the equipment too ([`Entity::equipment_components`]:
+    /// enchantments, trims, dyes, a head's profile ...); without it [`Entity::equipment`] has the
+    /// items and counts only. The older versions always keep an item's NBT. Default `false`.
+    pub item_data: bool,
+    /// Keep the maximum health of living entities ([`Entity::max_health`], read from the
+    /// attributes the server sends when they appear). Default `false`.
+    pub max_health: bool,
 }
 
 impl Config {
@@ -124,6 +132,20 @@ impl Config {
         self
     }
 
+    /// Sets [`Config::item_data`].
+    #[must_use]
+    pub const fn with_item_data(mut self, on: bool) -> Self {
+        self.item_data = on;
+        self
+    }
+
+    /// Sets [`Config::max_health`].
+    #[must_use]
+    pub const fn with_max_health(mut self, on: bool) -> Self {
+        self.max_health = on;
+        self
+    }
+
     /// Sets [`Config::player_names`].
     #[must_use]
     pub const fn with_player_names(mut self, on: bool) -> Self {
@@ -152,6 +174,8 @@ impl Default for Config {
             client_motion: false,
             kept_types: &[],
             motion_types: &[],
+            item_data: false,
+            max_health: false,
         }
     }
 }
@@ -295,8 +319,24 @@ pub struct PlayerInfo {
     pub listed: bool,
     /// 26.1 tab list order (`UPDATE_LIST_ORDER`; 0 before).
     pub list_order: i32,
+    /// 26.x: the tab list draws the face with the skin's hat layer (`UPDATE_HAT`; `true` until
+    /// the server says otherwise, and before 26.x, where the client asks the player's entity).
+    pub show_hat: bool,
     /// Which tab list object this is (26.1 player entities keep the one they first saw).
     pub(crate) generation: u32,
+}
+
+impl PlayerInfo {
+    /// The display name as the server sent it, on every version: `to_json` reads it as JSON
+    /// (`None`: the profile name, with the team's prefix and suffix).
+    #[must_use]
+    pub fn display_name_component(&self) -> Option<Component> {
+        if let Some(b) = &self.display_name_nbt {
+            let nbt = ghast_protocol::nbt::AnonNbt::from_bytes(b.clone()).ok()?;
+            return Some(Component::from_nbt(nbt));
+        }
+        self.display_name.as_deref().map(Component::from_json)
+    }
 }
 
 #[derive(Default, Clone, Copy)]
@@ -453,6 +493,8 @@ pub struct Entities {
     pub(crate) steered: Option<i32>,
     /// Last tab list object generation handed out.
     pub(crate) generations: u32,
+    /// [`Entities::players_revision`].
+    pub(crate) tab_revision: u64,
     /// The client's tick clock ([`Entities::set_tick`]).
     pub(crate) now: u64,
     /// The client view is on (`track_client_motion`): living entities carry their drawn state
@@ -507,8 +549,12 @@ pub struct Entities {
 
 impl Entities {
     pub(crate) fn new(config: Config) -> Self {
+        // (no two trackers of a process count in the same range)
+        static TRACKERS: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let tracker = TRACKERS.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         Entities {
             config,
+            tab_revision: u64::from(tracker) << 32,
             client_motion: config.client_motion,
             ..Default::default()
         }
@@ -577,6 +623,21 @@ impl Entities {
     /// All tab-list entries.
     pub fn players(&self) -> impl Iterator<Item = (&Uuid, &PlayerInfo)> {
         self.players.iter()
+    }
+
+    /// A number that is another one after every packet about the tab list, and in every new
+    /// tracker: equal to the last one read means nothing changed. Good for that comparison only.
+    /// (A full server sends latencies all the time.)
+    #[must_use]
+    pub fn players_revision(&self) -> u64 {
+        self.tab_revision
+    }
+
+    /// The tab list changed: its counter and event.
+    #[inline]
+    pub(crate) fn tab_changed(&mut self) {
+        self.tab_revision = self.tab_revision.wrapping_add(1);
+        self.event(Event::PlayerList);
     }
 
     /// Name of a player entity (from the tab list: the full one, or the names-only one of
