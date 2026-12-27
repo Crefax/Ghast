@@ -24,3 +24,6 @@ pub(crate) mod items;
 pub(crate) mod materials;
 #[rustfmt::skip]
 pub(crate) mod selection;
+#[cfg(feature = "render")]
+#[rustfmt::skip]
+pub(crate) mod render;

@@ -14,8 +14,12 @@ and tool speed multipliers.
 | `v26_3` | `v26_3` | 26.3 (protocol 777) | global palette with properties; movement facts from the jar |
 | `v26_4` | `v26_4` | 26.4 (protocol 778) | global palette with properties; movement facts from the jar |
 
-All version features except `v26_4` (and `display-names`) are on by default; disable the ones you
-do not need.
+All version features and `display-names` are on by default; disable the ones you do not need.
+
+`render` (off by default; 30 to 65 KB of tables per version) adds a `render` module to every version
+for programs that draw the world: light emission and dampening, ambient occlusion, which faces
+neighbours hide, side and outline shapes, and for the numeric-id versions the blockstates file and
+variant of a state. See the `ghast_data::render` documentation.
 
 ```rust
 use ghast_data::v1_8::{Block, BlockState};

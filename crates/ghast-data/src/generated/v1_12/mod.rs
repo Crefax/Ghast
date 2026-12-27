@@ -22,3 +22,6 @@ pub(crate) mod foods;
 pub(crate) mod items;
 #[rustfmt::skip]
 pub(crate) mod materials;
+#[cfg(feature = "render")]
+#[rustfmt::skip]
+pub(crate) mod render;

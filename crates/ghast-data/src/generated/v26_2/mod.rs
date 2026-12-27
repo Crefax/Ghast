@@ -12,3 +12,6 @@ pub(crate) mod entities;
 pub(crate) mod items;
 #[rustfmt::skip]
 pub(crate) mod selection;
+#[cfg(feature = "render")]
+#[rustfmt::skip]
+pub(crate) mod render;

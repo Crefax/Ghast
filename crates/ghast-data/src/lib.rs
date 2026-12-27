@@ -12,6 +12,9 @@
 //! | [`v26_3`] | `v26_3` | 26.3 (protocol 777) | global palette with properties; movement facts from the jar |
 //! | `v26_4` | `v26_4` | 26.4 (protocol 778) | global palette with properties; movement facts from the jar |
 //!
+//! The feature `render` (off by default) adds light, ambient occlusion and face culling facts to every
+//! version, for programs that draw the world: the `render` module of the version and of this crate.
+//!
 //! All tables are generated (`codegen/data`) from PrismarineJS minecraft-data 3.119.0 plus a small
 //! hand-maintained file of physics facts, and live in `static` memory: no runtime parsing, no lazy
 //! initialisation, lookups by id are array indexing, lookups by name are binary searches.
@@ -64,6 +67,20 @@ mod macros;
 pub mod map;
 #[cfg(any(feature = "v1_8", feature = "v1_12", feature = "v1_16_5"))]
 mod place;
+#[cfg(feature = "render")]
+#[cfg_attr(
+    not(any(
+        feature = "v1_8",
+        feature = "v1_12",
+        feature = "v1_16_5",
+        feature = "v26_1",
+        feature = "v26_2",
+        feature = "v26_3",
+        feature = "v26_4"
+    )),
+    allow(dead_code, unused_macros, unused_imports)
+)]
+pub mod render;
 
 #[cfg(any(
     feature = "v26_1",

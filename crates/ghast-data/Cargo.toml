@@ -28,6 +28,10 @@ v26_4 = []
 # variants): ~6,300 strings. Off: the `display_name` / `variations` fields do not exist. Registry
 # names (`name`) are always present.
 display-names = []
+# What a renderer needs of the enabled versions' block states: light, ambient occlusion, face
+# culling, blockstates keys (`render` modules; tables of about 30 KB per version, 55 to 65 KB with the
+# keys of 1.8.9 and 1.12.2).
+render = []
 
 [dependencies]
 

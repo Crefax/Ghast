@@ -18,6 +18,15 @@ pub mod dig;
 pub mod item_use;
 pub mod place;
 
+/// Light, ambient occlusion, face culling and render layers, for renderers (feature `render`; see
+/// [`crate::render`]).
+#[cfg(feature = "render")]
+pub mod render {
+    use super::{BlockState, g};
+
+    crate::render::palette_api!(g, BlockState);
+}
+
 /// The attack attributes item `item` gives when held in the main hand (the jar's modifiers, from
 /// the oracle; unknown ids and items without modifiers give the bare-hand values).
 #[must_use]

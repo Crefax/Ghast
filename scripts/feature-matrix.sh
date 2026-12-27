@@ -52,6 +52,15 @@ for spec in "${crates[@]}"; do
   done
 done
 
+# The renderer's facts of ghast-data (off by default): no version, each one alone, with the tests.
+if want ghast-data; then
+  check "ghast-data --features render (no version)" -p ghast-data --no-default-features --features render
+  for v in v1_8 v1_12 v1_16_5 v26_1 v26_2 v26_3 v26_4; do
+    check "ghast-data --all-targets --features render,$v" \
+      -p ghast-data --all-targets --no-default-features --features "render,$v"
+  done
+fi
+
 if [ -z "${PACKAGES:-}" ]; then
   # Lean builds: no display names (all versions); no version at all (connects fail with
   # VersionNotEnabled; lookups answer "unknown").

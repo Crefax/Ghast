@@ -316,6 +316,15 @@ impl BlockState {
     }
 }
 
+/// Light, ambient occlusion and face culling, for renderers (feature `render`; see
+/// [`crate::render`]).
+#[cfg(feature = "render")]
+pub mod render {
+    use super::{BlockState, g};
+
+    crate::render::palette_api!(g, BlockState);
+}
+
 /// `minecraft:oak_stairs[facing=north,half=bottom,...]`, the vanilla block-state string form.
 impl fmt::Display for BlockState {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {

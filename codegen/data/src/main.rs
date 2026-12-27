@@ -1,5 +1,5 @@
-//! `ghast-codegen-data`: regenerates `crates/ghast-data/src/generated/` from the pinned
-//! PrismarineJS minecraft-data release.
+//! `ghast-codegen-data`: regenerates `crates/ghast-data/src/generated/` (and ghast-entity's table
+//! of entity data names) from the pinned PrismarineJS minecraft-data release.
 //!
 //! ```text
 //! cargo run -p ghast-codegen-data            # fetch (if needed) + write files
@@ -12,10 +12,12 @@
 mod attack_tables;
 mod dig_tables;
 mod emit;
+mod entity_data_names;
 mod facts;
 mod fetch;
 mod generate;
 mod model;
+mod render;
 mod selection;
 mod v1_12;
 mod v26_1;
@@ -125,6 +127,21 @@ fn run() -> Result<ExitCode, String> {
     } else {
         notes.push(format!("26.4 skipped: no {}", v26_4::ORACLE_VOXELS));
     }
+    for &(module, dir, numeric) in render::VERSIONS {
+        let version_mod = format!("{module}/mod.rs");
+        // A version skipped above has no module to add to.
+        if let Some(i) = files.iter().position(|(name, _)| *name == version_mod) {
+            files.push((
+                format!("{module}/render.rs"),
+                render::generate(&root, dir, numeric)?,
+            ));
+            files[i].1.push_str(render::MOD);
+        }
+    }
+    files.push(entity_data_names::generate(
+        &root,
+        &model::Paths::new(&data, "26.1")?,
+    )?);
     files.push(("modern.rs".into(), pools.emit()));
     files.push((
         "mod.rs".into(),
