@@ -78,6 +78,7 @@ tests/golden/1.8.9/
   selection_boxes.jsonl.gz   ray-test bounds + canCollide for every block id/meta (crosshair)
   raytrace.jsonl.gz          crosshair raytrace vectors (50 worlds x 40 viewpoints)
   entity_sizes.jsonl.gz      entity widths / heights / eye heights / boxes per spawn path + metadata variants
+  entity_data_names.jsonl.gz (26.x) the accessor constant and serializer of every entity data index of every type
   boats.jsonl.gz             riding a boat the client simulates (hand cases + 100 fuzz cases)
   minecarts.jsonl.gz         sitting in a minecart the server moves (hand cases + 100 fuzz cases)
   boat_solids.jsonl.gz       walking next to a boat (solid) and a minecart (not solid) (8 hand cases)
@@ -1373,6 +1374,10 @@ client sends references to the client's own copy of the same data pack, which gi
   its `BodyRotationControl`). Variant lines add `meta`: the synched data entries
   that differ from the default instance, `[index, serializer id, value]` (the baby flag, slime size,
   armor stand client flags: the metadata that selects the variant).
+- `entity_data_names.jsonl.gz`: one `serializer` line per `EntityDataSerializers` constant (`id`, `name`),
+  then one `entity_data` line per entity type (`id`, `name`): `fields` lists the `EntityDataAccessor`
+  constants along the class chain of the client instance by index, `[index, serializer id, class,
+  constant]`. `ghast-codegen-data` turns it into ghast-entity's table of field names.
 
 ### 26.1 fuzz
 
@@ -3105,6 +3110,68 @@ are the same code in 1.8.9 and 1.12.2; 1.8 looks with the head yaw, 1.12 with th
 the facing (the table bounds are stale); the moving piston is never hit; 1.12 flowers move their
 box by the model offset, vines take one face box (top when the block above has a solid bottom),
 fence gates beside a wall are 0.8125 high, redstone wire bounds follow its actual connections.
+
+## Render facts: `render_facts.jsonl.gz` (every version)
+
+What a renderer needs of every block state besides its model (`RenderDump`, common half
+`RenderFacts`), read from the real client with see-through leaves. Not part of `golden` / `verify`:
+
+```sh
+MC=26.4 oracle/run.sh render           # write render_facts.jsonl.gz (and block_keys.jsonl.gz) of the version
+MC=26.4.1 oracle/run.sh render --check # compare with the committed files
+```
+
+`codegen/data` turns the files into `ghast-data`'s `render` tables;
+`crates/ghast-data/tests/oracle_render.rs` compares every state. Lines, in this order:
+
+- `render_facts`: version, number of blocks, states and distinct facts, the face order.
+- `side`: a side shape as 16 rows of 16 bits (`rows`, 4 hex digits per row, row 0 first; rows are z on
+  the down and up faces and y on the others, bit u is x, or z on the west and east faces). Numbers 0
+  to 2 have no line: 0 no side, 1 covers any face, 2 the face is never drawn. Vanilla compares side
+  shapes with its empty and full constants by identity first; that is what 0 and 1 say.
+- `facts`: one combination of `emission`, `dampening`, `shade` (ambient occlusion), `flags`, `layer`
+  (before 26.1), `own` / `cover` (six side numbers) and `groups` (per face, left out when all 0).
+- `block`: name, first state id, and per state the number of its facts (-1: unused metadata).
+- `faces_check`: `states` has one state per distinct facts. For each of them with a model against each
+  of them, one byte with bit `face` set when the client draws a face culled on that side; `fnv1a` is
+  the 64-bit FNV-1a hash of these bytes, `pairs` and `drawn` count them.
+- `outline` (1.8.9, 1.12.2): the outline box where it is not the ray's bounds.
+
+The tables follow one rule for "is this face drawn" (`RenderFacts.hidden`, documented at
+`ghast_data::render::RenderFacts`). The dump compares it with the client's own method for all pairs of
+`faces_check`, for every state with a rule of its own (glass, ice, panes, bars, slabs, ...) against
+every state, and for 3 million random pairs, and fails when one answer differs. Not compared
+(`Version.asked`):
+
+- Faces the client never asks about because no model has one culled there: nether portals (1.8.9,
+  1.12.2), chorus flowers and redstone wire (1.12.2), the sides that a door's (1.12.2: or a pane's)
+  bounds do not reach.
+- The bottom of a chorus plant on end stone (1.12.2): the client leaves it out, the tables draw it; it
+  lies on the stone's top, where nobody sees it.
+- 1.16.5 blocks that are moved by their position: bamboo whose leaves reach over the block's edge draws
+  its end faces against an opaque block, the tables (unmoved shape) hide them.
+
+In 1.8.9 and 1.12.2 a door half without its other half takes its bounds from whatever block is there,
+so the faces of such a door can differ from the tables.
+
+Side shapes of the legacy versions are no real shapes: 1.8.9 and 1.12.2 only ask whether the bounds
+reach the edge and whether the neighbour is an opaque cube. The dumps say this with full sides, and the
+snow layers of 1.12.2, which hide only snow that is not higher, with sides one row lower than the block.
+1.16.5 also has a (possibly empty) own side for states that are not opaque.
+
+## Block keys: `block_keys.jsonl.gz` (1.8.9, 1.12.2)
+
+The blockstates file and variant the client draws every `id << 4 | meta` with (`BlockKeys`). Lines:
+
+- `key`: number, `file`, `variant` (written before its first use).
+- `block`: id, name, `keys` of the 16 metadata values with nothing around the block (-1: no model or
+  unused), `asks`: the block looks at its surroundings before it is drawn.
+- `single`: for a state of such a block, one position (`at`, x y z) and every neighbour there
+  (`neighbours`, inclusive ranges of raw states) that alone changes the key, with that key. A neighbour
+  that is not listed changes nothing.
+- `sample`: random surroundings: `around` has the 27 raw states at index `x+1 + 3(z+1) + 9(y+1)` (13 is
+  the block itself), then the `key` and the faces the client would draw (`drawn`, bit per face).
+- `flower_pot`: the key of a pot whose block entity holds `item` with `data` (others: the empty pot).
 
 ## Notes for implementers
 

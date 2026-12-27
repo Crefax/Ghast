@@ -138,6 +138,10 @@ public final class Main {
                 Io.write(a.path("--out", golden.resolve("clicks_creative_seed" + seed + ".jsonl.gz")), sink -> CreativeDump.cases(seed, count, sink));
             }
             case "selection" -> Io.write(a.path("--out", golden.resolve("selection_shapes.jsonl.gz")), Main::selection);
+            case "render-facts" -> {
+                Io.bestCompression = true;
+                Io.write(a.path("--out", golden.resolve("render_facts.jsonl.gz")), RenderDump::lines);
+            }
             case "dig-facts" -> Io.write(a.path("--out", golden.resolve("dig_facts.jsonl.gz")), DigDump::facts);
             case "dig" -> {
                 long seed = a.lng("--seed", 1);
@@ -202,6 +206,7 @@ public final class Main {
                   place [--seed N] [--count N] [--out FILE]  right clicks on blocks through the real use key
                   creative-clicks [--seed N] [--count N] [--out FILE]  creative inventory screen, pick block, saved toolbars, creative window clicks
                   selection [--out FILE]               outline / raycast shapes of every block state
+                  render-facts [--out FILE]            light, ambient occlusion, face culling and render layer of every block state
                   rays [--seed N] [--worlds N] [--rays N] [--out FILE]  crosshair picks in random worlds
                   clicks [--seed N] [--count N] [--craft true] [--out FILE]  window click vectors (cache/<mc>/clicks/);
                                                        --menu M: special menu M (brewing, enchanting, anvil, beacon, merchant, horse, furnace, blast_furnace, smoker,

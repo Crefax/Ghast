@@ -137,6 +137,8 @@ public final class Main {
                 Path out = a.path("--out", Path.of("cache", VERSION, "rays-seed" + seed + ".jsonl.gz"));
                 write(out, sink -> SelectionDump.rays(seed, worlds, rays, sink));
             }
+            case "render-facts" -> ghast.oracle.Io.write(a.path("--out", golden.resolve("render_facts.jsonl.gz")), RenderDump::facts);
+            case "block-keys" -> ghast.oracle.Io.write(a.path("--out", golden.resolve("block_keys.jsonl.gz")), RenderDump::keys);
             case "recipes" -> write(a.path("--out", golden.resolve("recipes.jsonl.gz")), RecipeDump::lines);
             case "dig-facts" -> write(a.path("--out", golden.resolve("dig_facts.jsonl.gz")), DigDump::facts);
             case "interp" -> {
@@ -240,6 +242,8 @@ public final class Main {
                   faces [--out FILE]                   1.12 face shapes (BlockRenderLayer) of every id/meta + exclusion lists
                   selection [--out FILE]               ray-test bounds (selection boxes) for every block id/meta
                   rays [--seed N] [--worlds N] [--rays N] [--out FILE]  crosshair raytrace vectors
+                  render-facts [--out FILE]            light, ambient occlusion and face culling facts of every block id/meta
+                  block-keys [--out FILE]              blockstates file and variant of every block id/meta, with neighbour samples
                   recipes [--out FILE]                 crafting recipes in the client's match order
                   clicks [--seed N] [--count N] [--craft true] [--out FILE]  window click vectors (cache/<mc>/clicks/);
                                                        --craft: crafting grids from recipes, clicks on result/grid
