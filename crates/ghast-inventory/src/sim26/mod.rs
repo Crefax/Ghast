@@ -33,8 +33,8 @@ mod slots;
 #[cfg(test)]
 mod tests;
 
-pub(crate) use self::items::fastutil_order;
 use self::items::*;
+pub(crate) use self::items::{fastutil_order, read_template};
 
 type R<T> = Result<T, Unpredictable>;
 

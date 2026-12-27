@@ -715,11 +715,7 @@ macro_rules! modern_packets {
             }
 
             fn open_window(inv: &mut Inventory, w: &cb::OpenWindow) {
-                inv.on_open_screen_modern(
-                    w.window_id,
-                    w.inventory_type,
-                    ghast_protocol::chat::nbt_to_plain_text(&w.window_title).into(),
-                );
+                inv.on_open_screen_titled_modern(w.window_id, w.inventory_type, &w.window_title);
             }
         }
     };

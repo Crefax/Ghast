@@ -232,16 +232,42 @@ impl Stack {
     }
 }
 
-fn root(s: &Stack) -> Option<Compound> {
+// The readers of the NBT up to 1.16.5: each takes the root compound, so that a caller with several
+// questions builds the tree once.
+
+pub(crate) fn root(s: &Stack) -> Option<Compound> {
     match s.nbt()?.parse().ok()??.tag {
         Tag::Compound(c) => Some(c),
         _ => None,
     }
 }
 
-fn display(s: &Stack) -> Option<Compound> {
-    match last(&root(s)?, "display")? {
-        Tag::Compound(c) => Some(c.clone()),
+fn nbt_display<'a>(root: &'a Compound, key: &str) -> Option<&'a Tag> {
+    last(last(root, "display")?.as_compound()?, key)
+}
+
+pub(crate) fn nbt_name(root: &Compound, v: Version) -> Option<ItemText> {
+    match nbt_display(root, "Name")? {
+        Tag::String(n) => Some(legacy_text(v, n.clone())),
+        _ => None,
+    }
+}
+
+pub(crate) fn nbt_lore(root: &Compound, v: Version) -> Vec<ItemText> {
+    let Some(Tag::List(l)) = nbt_display(root, "Lore") else {
+        return Vec::new();
+    };
+    let text = |t: &Tag| match t {
+        Tag::String(s) => Some(legacy_text(v, s.clone())),
+        _ => None,
+    };
+    l.items.iter().filter_map(text).collect()
+}
+
+/// The `Potion` tag (1.9+).
+pub(crate) fn nbt_potion(root: &Compound, v: Version) -> Option<String> {
+    match last(root, "Potion")? {
+        Tag::String(p) if v != Version::V1_8 => Some(p.clone()),
         _ => None,
     }
 }
@@ -254,14 +280,13 @@ fn legacy_text(v: Version, s: String) -> ItemText {
     }
 }
 
-fn nbt_enchantments(s: &Stack, v: Version, stored: bool) -> Vec<Enchantment> {
+pub(crate) fn nbt_enchantments(root: &Compound, v: Version, stored: bool) -> Vec<Enchantment> {
     let key = match (v, stored) {
         (_, true) => "StoredEnchantments",
         (Version::V1_16_5, false) => "Enchantments",
         _ => "ench",
     };
-    let Some(r) = root(s) else { return Vec::new() };
-    let Some(Tag::List(l)) = last(&r, key) else {
+    let Some(Tag::List(l)) = last(root, key) else {
         return Vec::new();
     };
     l.items
@@ -369,10 +394,7 @@ impl Stack {
                 )
                 .map(ItemText::Nbt)
             }
-            _ => match last(&display(self)?, "Name")? {
-                Tag::String(n) => Some(legacy_text(v, n.clone())),
-                _ => None,
-            },
+            _ => nbt_name(&root(self)?, v),
         }
     }
 
@@ -390,21 +412,7 @@ impl Stack {
                 .map(ItemText::Nbt)
                 .collect()
             }
-            _ => {
-                let Some(d) = display(self) else {
-                    return Vec::new();
-                };
-                let Some(Tag::List(l)) = last(&d, "Lore") else {
-                    return Vec::new();
-                };
-                l.items
-                    .iter()
-                    .filter_map(|t| match t {
-                        Tag::String(s) => Some(legacy_text(v, s.clone())),
-                        _ => None,
-                    })
-                    .collect()
-            }
+            _ => root(self).map_or_else(Vec::new, |r| nbt_lore(&r, v)),
         }
     }
 
@@ -437,7 +445,7 @@ impl Stack {
                 })
                 .collect()
             }
-            _ => nbt_enchantments(self, v, stored),
+            _ => root(self).map_or_else(Vec::new, |r| nbt_enchantments(&r, v, stored)),
         }
     }
 
@@ -454,11 +462,7 @@ impl Stack {
                 )
                 .map(str::to_string)
             }
-            Version::V1_12 | Version::V1_16_5 => match last(&root(self)?, "Potion")? {
-                Tag::String(p) => Some(p.clone()),
-                _ => None,
-            },
-            _ => None,
+            _ => nbt_potion(&root(self)?, v),
         }
     }
 

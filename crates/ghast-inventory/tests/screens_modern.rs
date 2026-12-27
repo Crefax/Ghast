@@ -73,6 +73,34 @@ mod modern_screens {
         inv
     }
 
+    /// The title keeps its look; its text is the plain one, as before.
+    #[test]
+    fn title_component() {
+        use ghast_protocol::nbt::{AnonNbt, Compound, Tag};
+        let s = |v: &str| Tag::String(v.into());
+        let title = AnonNbt::from_tag(&Tag::Compound(Compound(vec![
+            ("translate".into(), s("container.chest")),
+            ("color".into(), s("dark_red")),
+        ])))
+        .unwrap();
+        for v in versions() {
+            let mut inv = Inventory::new(v).unwrap();
+            let chest = menu(v, "generic_9x3");
+            inv.on_open_screen_titled_modern(2, chest, &title);
+            let w = inv.window().expect("open");
+            assert_eq!((w.id(), &**w.title()), (2, "container.chest"));
+            assert_eq!(w.menu_modern(), Some(chest));
+            assert_eq!(
+                w.title_component().to_json(),
+                r#"{"translate":"container.chest","color":"dark_red"}"#
+            );
+            // Without the component: the text.
+            inv.on_open_screen_modern(3, chest, ByteString::from_static("Loot \"x\""));
+            let w = inv.window().expect("open");
+            assert_eq!(w.title_component().to_json(), r#""Loot \"x\"""#);
+        }
+    }
+
     fn button(window_id: i32, button: i32) -> Option<Outgoing> {
         Some(Outgoing::ButtonClick { window_id, button })
     }

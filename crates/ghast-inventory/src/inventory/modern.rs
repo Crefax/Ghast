@@ -750,6 +750,26 @@ impl Inventory {
         self.s26[1] = Default::default();
     }
 
+    /// [`Inventory::on_open_screen_modern`] with the title's component as sent (copied out of the
+    /// packet): [`Window::title`] is its text, [`Window::title_component`] all of it.
+    #[cfg(modern)]
+    pub fn on_open_screen_titled_modern(
+        &mut self,
+        id: i32,
+        menu: i32,
+        title: &ghast_protocol::nbt::AnonNbt,
+    ) {
+        let text = ghast_protocol::chat::nbt_to_plain_text(title);
+        self.on_open_screen_modern(id, menu, text.into());
+        if let ScreenState::Window(w) = &mut self.screen
+            && w.id == id
+        {
+            let mut own = title.clone();
+            own.detach();
+            w.styled = Some(own);
+        }
+    }
+
     /// 26.1: the client-side effects of setting the open menu's container slots from a packet:
     /// vanilla runs each slot's `set` in order (the container caps it and the menu's
     /// `slotsChanged` recomputes results and remembered state: the anvil's cost and repair

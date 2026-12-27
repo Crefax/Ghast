@@ -38,6 +38,8 @@ impl Inventory {
             action: 0,
             properties: Vec::new(),
             menu: -1,
+            #[cfg(modern)]
+            styled: None,
         });
         self.events.opened = Some(id);
         self.events.window_changed = true;
@@ -529,6 +531,7 @@ impl Inventory {
         if let ScreenState::Window(w) = &mut self.screen
             && w.id == window_id
         {
+            self.events.property_changed = true;
             match w.properties.iter_mut().find(|p| p.0 == property) {
                 Some(p) => p.1 = value,
                 None => w.properties.push((property, value)),

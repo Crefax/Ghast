@@ -6,6 +6,17 @@ use super::*;
 impl Inventory {
     // ------------------------------------------------------------------ reading
 
+    /// What makes `stack` look and read as it does (colour, trim, glint, names, enchantments …),
+    /// on this inventory's version and with the names of its server's registries. `stack` may
+    /// come from anywhere on this connection: a slot, a dropped item, what an entity wears.
+    #[must_use]
+    pub fn look<'a>(&'a self, stack: &'a Stack) -> crate::ItemLook<'a> {
+        let look = crate::ItemLook::new(stack, self.version());
+        #[cfg(modern)]
+        let look = look.with_registries(&self.reg26);
+        look
+    }
+
     /// The cursor ("carried") stack.
     #[must_use]
     pub fn cursor(&self) -> Option<&Stack> {

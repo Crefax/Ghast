@@ -74,6 +74,7 @@ mod item;
 #[cfg(modern)]
 mod item26;
 mod java;
+pub mod look;
 mod menus;
 mod merchant;
 #[cfg(modern)]
@@ -103,6 +104,7 @@ pub use inventory::{
     Events, Inventory, Outgoing, Window,
 };
 pub use item::{Enchantment, EnchantmentId, ItemKind, ItemText};
+pub use look::ItemLook;
 pub use merchant::TradeOffer;
 pub use mount::{MountArmor, MountRules};
 pub use rules::{Version, VersionNotEnabled};

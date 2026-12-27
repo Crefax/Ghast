@@ -502,6 +502,9 @@ pub struct Events {
     /// The server sent the full contents of the open window (its own slots and the player
     /// slots it shows).
     pub window_synced: bool,
+    /// A property of the open window arrived ([`Window::property`]: a furnace's progress, the
+    /// enchanting table's offers, …).
+    pub property_changed: bool,
 }
 
 /// An open container window.
@@ -514,6 +517,9 @@ pub struct Window {
     properties: Vec<(i16, i16)>,
     /// 26.1 `minecraft:menu` registry id (-1 for other versions).
     menu: i32,
+    /// 26.x: the title's component (`title` is its text).
+    #[cfg(modern)]
+    styled: Option<ghast_protocol::nbt::AnonNbt>,
 }
 
 impl Window {
@@ -527,15 +533,36 @@ impl Window {
     pub fn kind(&self) -> WindowKind {
         self.kind
     }
-    /// The title exactly as sent: a JSON chat component on both versions.
+    /// The title: the JSON chat component exactly as sent on 1.8 – 1.16.5, the plain text of the
+    /// component on 26.x ([`Window::title_component`] has all of it on every version).
     #[must_use]
     pub fn title(&self) -> &ByteString {
         &self.title
+    }
+    /// The title's component as the server sent it, with its colours, fonts and translation keys:
+    /// `to_json` reads it as JSON on every version.
+    #[must_use]
+    pub fn title_component(&self) -> ghast_protocol::chat::Component {
+        use ghast_protocol::chat::Component;
+        #[cfg(modern)]
+        if let Some(nbt) = &self.styled {
+            return Component::from_nbt(nbt.clone());
+        }
+        if self.menu >= 0 {
+            return Component::from_text(&*self.title);
+        }
+        Component::from_json(self.title.clone())
     }
     /// A window property (`craft_progress_bar`: furnace progress, enchanting seeds, …).
     #[must_use]
     pub fn property(&self, id: i16) -> Option<i16> {
         self.properties.iter().find(|p| p.0 == id).map(|p| p.1)
+    }
+    /// Every window property the server sent, as `(id, value)` in the order they first came
+    /// (a change: [`Events::property_changed`]).
+    #[must_use]
+    pub fn properties(&self) -> &[(i16, i16)] {
+        &self.properties
     }
     /// 26.1: the `minecraft:menu` registry id of `open_screen` (`None` for other versions).
     #[must_use]

@@ -489,6 +489,13 @@ impl Mv {
         }
     }
 
+    /// Whether a trim material written out in an item has its palette and description only (26.3);
+    /// before, the names of the textures on armour of its own material stand between them.
+    #[inline]
+    pub(crate) const fn trim_material_is_a_palette(self) -> bool {
+        self.since_26_3()
+    }
+
     /// Whether the furnace / brewing stand slot rules are data-driven (26.3: fuel and brewing
     /// fuel are components, the brewing slots read recipe property sets and a tag).
     #[inline]

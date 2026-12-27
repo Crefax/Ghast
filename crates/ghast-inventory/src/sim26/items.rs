@@ -127,7 +127,7 @@ pub(super) fn fact(mv: Mv, id: i32, bit: u16) -> bool {
 // ------------------------------------------------------------------ bundles
 
 /// One `ItemStackTemplate` of a `bundle_contents` list.
-pub(super) fn read_template(mv: Mv, r: &mut Reader<'_>) -> Option<Stack> {
+pub(crate) fn read_template(mv: Mv, r: &mut Reader<'_>) -> Option<Stack> {
     let id = r.read_varint().ok()?;
     let count = r.read_varint().ok()?;
     let added = r.read_varint().ok()?;

@@ -994,6 +994,7 @@ dependencies = [
  "proptest",
  "serde_json",
  "tokio",
+ "uuid",
 ]
 
 [[package]]
