@@ -20,6 +20,7 @@ mod adventure;
 
 #[cfg(test)]
 mod boxed;
+mod info;
 mod items;
 #[cfg(feature = "v1_12_2")]
 mod place112;
@@ -73,6 +74,7 @@ pub(crate) use v26_3::Sim263;
 #[cfg(feature = "v26_4")]
 pub(crate) use v26_4::Sim264;
 
+pub use info::{BiomeEntry, DimensionInfo};
 #[cfg(any(feature = "v1_8", feature = "v1_12_2"))]
 use items::ACTIVATED_1_8;
 #[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
@@ -185,9 +187,41 @@ pub trait WorldView {
 
     /// The whole loaded column (sections, light / biomes when kept, see
     /// [`crate::Client::world_config`]) for bulk reads without a call per block. Block states
-    /// are the version's raw ids, as in [`WorldView::raw_block`]. `None` when not loaded.
+    /// are the version's raw ids, as in [`WorldView::raw_block`]. `None` when not loaded, and
+    /// always on 26.x ([`WorldView::column_snapshot`] works on every version).
     fn column(&self, chunk_x: i32, chunk_z: i32) -> Option<&ghast_world::Column> {
         let _ = (chunk_x, chunk_z);
+        None
+    }
+
+    /// A loaded column as it is now (blocks, biomes and block entities when kept, see
+    /// [`crate::Client::world_config`]; no light), on every version: a copy that takes about a
+    /// microsecond and can be read on another thread while the bot goes on. `None` when not
+    /// loaded.
+    fn column_snapshot(&self, chunk_x: i32, chunk_z: i32) -> Option<ghast_world::ColumnSnapshot> {
+        let _ = (chunk_x, chunk_z);
+        None
+    }
+
+    /// The dimension the player is in: its type's name, build height, light and what the server
+    /// sent about it. `None` before the join. Made from the packets on each call (on 1.16.5 the
+    /// whole registry is read for the name): ask after a join or a respawn, not on every tick.
+    fn dimension_info(&self) -> Option<DimensionInfo> {
+        None
+    }
+
+    /// The biomes of the session by id, with namespaced names: on 26.x and 1.16.5 the server's
+    /// registry with the data it sent, on 1.8.9 and 1.12.2 the vanilla table. Empty before the
+    /// join. Made on each call, like [`WorldView::dimension_info`].
+    fn biome_registry(&self) -> Vec<BiomeEntry> {
+        Vec::new()
+    }
+
+    /// The seed with which the client of 1.16.5 to 26.3 picks the biome of a block among the
+    /// 4×4×4 cells around it (`ghast_world::climate::zoom_cell`; the hash of the world seed that
+    /// the server sends). `None` on the versions that have a biome per column (1.8.9, 1.12.2) or
+    /// per block (26.4 on), and before the join.
+    fn biome_zoom_seed(&self) -> Option<i64> {
         None
     }
 
@@ -551,6 +585,11 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// Our air supply as the server last sent it (see [`crate::TickContext::air_supply`]).
     fn air_supply(&self) -> Option<i32> {
         None
+    }
+    /// Our ticks in powder snow as the server last sent them (see
+    /// [`crate::TickContext::frozen_ticks`]).
+    fn frozen_ticks(&self) -> i32 {
+        0
     }
     /// 1.8.9: the client player's movement state (see [`crate::TickContext::v1_8_player`]).
     #[cfg(feature = "v1_8")]

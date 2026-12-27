@@ -38,59 +38,82 @@
 //! when mounting, a jukebox's "now playing"), and the boss bars' progress animation (vanilla
 //! eases a new value in over 100 ms of wall time; [`BossBar::progress`] is the target).
 
+use ghast_protocol::chat::Component;
+use ghast_protocol::nbt::AnonNbt;
 use ghast_protocol::types::ByteString;
 use uuid::Uuid;
 
-/// A text component as one HUD element shows it.
+use crate::common::Revision;
+
+/// A text component as one HUD element shows it, kept as the server sent it (JSON on 1.8 –
+/// 1.16.5, NBT on 26.x) and rendered when it is read.
 ///
-/// 1.8 – 1.16.5 send JSON components (kept as sent, rendered on demand); 26.x components are
-/// NBT and rendered to text when decoded.
-#[derive(Debug, Clone, PartialEq, Eq, Default)]
-pub struct Text {
-    json: ByteString,
-    /// A boxed `str` (not a `String`): two texts in [`crate::common::Inbound::TabList`] then
-    /// keep `Inbound` at its old size with a plain tag byte (a larger variant moved the tag
-    /// into a niche, which every packet match paid for).
-    rendered: Option<Box<str>>,
+/// Two texts are equal when their JSON is, or, without JSON (26.x), when they read the same: a
+/// change of style alone shows in [`Text::component`] and in [`Hud::revision`].
+// `Component` is 40 bytes: two texts in `Inbound::TabList` stay below the size of `Inbound`'s
+// largest variants.
+#[derive(Debug, Clone)]
+pub struct Text(Component);
+
+impl Default for Text {
+    fn default() -> Self {
+        Text::from_json(ByteString::from_static(""))
+    }
 }
+
+impl PartialEq for Text {
+    fn eq(&self, other: &Self) -> bool {
+        self.0 == other.0
+            || (self.json().is_none() && other.json().is_none() && self.text() == other.text())
+    }
+}
+
+impl Eq for Text {}
 
 impl Text {
     /// A text from its JSON chat component (1.8 – 1.16.5).
     #[must_use]
     pub fn from_json(json: ByteString) -> Self {
-        Text {
-            json,
-            rendered: None,
-        }
+        Text(Component::from_json(json))
     }
 
-    /// A text already rendered (26.x NBT components, or plain text).
+    /// A plain text.
     #[must_use]
     pub fn from_text(text: impl Into<String>) -> Self {
-        Text {
-            json: ByteString::from_static(""),
-            rendered: Some(text.into().into_boxed_str()),
-        }
+        Text(Component::from_text(text.into()))
     }
 
-    /// The JSON component as the server sent it (1.8 – 1.16.5); `None` for a text rendered
-    /// when decoded (26.x).
+    /// A text from its component.
+    #[must_use]
+    pub fn from_component(component: Component) -> Self {
+        Text(component)
+    }
+
+    /// A 26.x component out of a packet (copied out of the receive buffer).
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
+    pub(crate) fn from_nbt(mut nbt: AnonNbt) -> Self {
+        nbt.detach();
+        Text(Component::from_nbt(nbt))
+    }
+
+    /// The component as the server sent it, with its colours, translation keys and fonts:
+    /// [`Component::to_json`] reads it as JSON on every version.
+    #[must_use]
+    pub fn component(&self) -> &Component {
+        &self.0
+    }
+
+    /// The JSON component as the server sent it (1.8 – 1.16.5); `None` for a text that came as
+    /// NBT (26.x, see [`Text::component`]).
     #[must_use]
     pub fn json(&self) -> Option<&str> {
-        if self.rendered.is_some() {
-            None
-        } else {
-            Some(&self.json)
-        }
+        self.0.json()
     }
 
     /// The text with legacy `§` formatting codes kept.
     #[must_use]
     pub fn text(&self) -> String {
-        match &self.rendered {
-            Some(t) => t.to_string(),
-            None => ghast_protocol::chat::to_plain_text(&self.json),
-        }
+        self.0.to_plain_text()
     }
 
     /// The text without `§` formatting codes.
@@ -102,10 +125,7 @@ impl Text {
     /// `true` when the text is empty (`Component.getString().isEmpty()`).
     #[must_use]
     pub fn is_empty(&self) -> bool {
-        match &self.rendered {
-            Some(t) => t.is_empty(),
-            None => ghast_protocol::chat::to_plain_text(&self.json).is_empty(),
-        }
+        self.text().is_empty()
     }
 }
 
@@ -388,6 +408,7 @@ pub struct Hud {
     overlay_ticks: i32,
     header: Option<Text>,
     footer: Option<Text>,
+    revision: Revision,
 }
 
 impl Default for Hud {
@@ -402,11 +423,20 @@ impl Default for Hud {
             overlay_ticks: 0,
             header: None,
             footer: None,
+            revision: Revision::default(),
         }
     }
 }
 
 impl Hud {
+    /// A number that is another one after every change of what the HUD shows (a style, a text
+    /// shown again or gone too; the countdown between is no change): equal to the last one read
+    /// means nothing changed. Good for that comparison only.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+
     /// The boss bars, top to bottom (the order they were added in).
     #[must_use]
     pub fn boss_bars(&self) -> &[BossBar] {
@@ -518,6 +548,7 @@ impl Hud {
         if self.overlay_ticks > 0 {
             self.overlay_ticks -= 1;
             if self.overlay_ticks == 0 {
+                self.revision.bump();
                 emit(HudEvent::ActionBarEnded);
             }
         }
@@ -526,6 +557,7 @@ impl Hud {
             if self.title_ticks <= 0 {
                 self.title = None;
                 self.subtitle = None;
+                self.revision.bump();
                 emit(HudEvent::TitleEnded);
             }
         }
@@ -535,6 +567,7 @@ impl Hud {
     /// is ignored (vanilla fails on it) and returns `false`.
     pub(crate) fn boss_bar_op(&mut self, op: BossBarOp, mut emit: impl FnMut(HudEvent)) -> bool {
         let find = |bars: &mut Vec<BossBar>, id: Uuid| bars.iter_mut().position(|b| b.id == id);
+        self.revision.bump();
         match op {
             BossBarOp::Add(bar) => {
                 let id = bar.id;
@@ -597,6 +630,7 @@ impl Hud {
     /// Applies a title operation (`Hud.setTitle` / `setSubtitle` / `setTimes` / `clearTitles`;
     /// 1.8 – 1.16.5 `InGameHud.setTitles` as the wire layer mapped it).
     pub(crate) fn title_op(&mut self, op: TitleOp, mut emit: impl FnMut(HudEvent)) {
+        self.revision.bump();
         match op {
             TitleOp::Title(t) => {
                 self.title = Some(t.clone());
@@ -645,6 +679,7 @@ impl Hud {
 
     /// An action bar message (`setOverlayMessage`): shown for 60 ticks.
     pub(crate) fn action_bar_op(&mut self, t: Text, mut emit: impl FnMut(HudEvent)) {
+        self.revision.bump();
         self.overlay = Some(t.clone());
         self.overlay_ticks = ACTION_BAR_TICKS;
         emit(HudEvent::ActionBar(t));
@@ -657,6 +692,13 @@ impl Hud {
         footer: Option<Text>,
         mut emit: impl FnMut(HudEvent),
     ) {
+        // (many servers send the same ones every second)
+        let same = |a: &Option<Text>, b: &Option<Text>| {
+            a.as_ref().map(Text::component) == b.as_ref().map(Text::component)
+        };
+        if !same(&self.header, &header) || !same(&self.footer, &footer) {
+            self.revision.bump();
+        }
         self.header = header;
         self.footer = footer;
         emit(HudEvent::TabList);

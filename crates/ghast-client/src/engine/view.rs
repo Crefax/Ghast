@@ -149,6 +149,79 @@ macro_rules! shared_getters {
             self.core.game_mode
         }
     };
+    (@ own_state) => {
+        /// Our experience as the HUD shows it: level, bar and points in all. All 0 before the
+        /// server sent it (after a join or respawn).
+        #[must_use]
+        pub fn experience(&self) -> crate::common::Experience {
+            self.core.shown.experience
+        }
+
+        /// The weather: how hard it rains and thunders (a new world is dry until the server
+        /// says otherwise).
+        #[must_use]
+        pub fn weather(&self) -> crate::common::Weather {
+            self.core.shown.weather
+        }
+
+        /// Our maximum health in health points (20: ten hearts), from the attribute the server
+        /// syncs.
+        #[must_use]
+        pub fn max_health(&self) -> f32 {
+            self.core.shown.max_health
+        }
+
+        /// Our armor points as the HUD shows them, 0 – 20 and up to 30 (every half icon is one):
+        /// the armor attribute the server syncs (rounded down), on 1.8.9 the sum of the worn
+        /// pieces like its client's.
+        #[must_use]
+        pub fn armor_points(&self) -> u8 {
+            if self.core.opts.caps.combat_1_9 {
+                // (saturating: 0 for a negative or NaN one)
+                self.core.shown.armor.floor().min(30.0) as u8
+            } else {
+                worn_armor_points(&self.core.inv)
+            }
+        }
+
+        /// The world is hardcore (the join packet's flag: the HUD's hearts look different).
+        #[must_use]
+        pub fn hardcore(&self) -> bool {
+            self.core.shown.hardcore
+        }
+
+        /// The attack indicator now, 0 – 1, with our own attack speed attribute (the held weapon's
+        /// included), as the game draws it. A hit is half a tick ahead of it
+        /// ([`TickContext::attack_strength`]). Always 1 on 1.8.9 (no attack cooldown).
+        #[must_use]
+        pub fn attack_charge(&self) -> f32 {
+            if self.core.opts.caps.combat_1_9 {
+                let ticks = self.core.hands.ticks_since_swing;
+                crate::hands::attack_charge_at(ticks, self.core.attack_speed)
+            } else {
+                1.0
+            }
+        }
+
+        /// Our air supply (ticks of breath, at most [`Self::MAX_AIR`]) as the server last sent it
+        /// in our entity data; it runs down under water and below 0 the player drowns. `None`
+        /// before the server sent one, and again after a join or respawn: the new player has a
+        /// full 300.
+        #[must_use]
+        pub fn air_supply(&self) -> Option<i32> {
+            self.world.air_supply()
+        }
+
+        /// A player's full air supply in ticks.
+        pub const MAX_AIR: i32 = 300;
+
+        /// Ticks we have been in powder snow (26.x), as the server last sent them: 140 is
+        /// frozen through (the hearts turn, and the damage begins). 0 on the older versions.
+        #[must_use]
+        pub fn frozen_ticks(&self) -> i32 {
+            self.world.frozen_ticks()
+        }
+    };
     (@ item_cooldowns) => {
         /// The player's item cooldowns now (1.9+; always empty on 1.8.9): the server's and the
         /// ones the client's own item uses started. See [`crate::cooldown`].
@@ -188,10 +261,29 @@ macro_rules! shared_getters {
 }
 pub(super) use shared_getters;
 
+/// The 1.8.9 client's armor points (`PlayerInventory.getArmorProtectionValue`): the worn pieces'
+/// protection, by item id (leather 298 – 301, chain, iron, diamond, gold up to 317; helmet,
+/// chestplate, leggings, boots).
+pub(super) fn worn_armor_points(inv: &ghast_inventory::Inventory) -> u8 {
+    const POINTS: [[u8; 4]; 5] = [
+        [1, 3, 2, 1],
+        [2, 5, 4, 1],
+        [2, 6, 5, 2],
+        [3, 8, 6, 3],
+        [2, 5, 3, 1],
+    ];
+    (0..4)
+        .filter_map(|a| {
+            let i = usize::try_from(inv.armor(a)?.id() - 298).ok()?;
+            Some(*POINTS.get(i / 4)?.get(i % 4)?)
+        })
+        .sum()
+}
+
 /// A read-only view after the movement step ([`Behavior::after_tick`]).
 pub struct TickView<'a> {
     pub(super) core: &'a Core,
-    pub(super) world: &'a dyn WorldView,
+    pub(super) world: &'a dyn Sim,
 }
 
 impl std::fmt::Debug for TickView<'_> {
@@ -261,7 +353,8 @@ impl TickView<'_> {
         &self.core.inv
     }
 
-    /// What the behaviour saw this tick (the events of [`TickContext::events`]).
+    /// What the behaviour saw this tick (the events of [`TickContext::events`]); empty in a tick it
+    /// did not run (on hold while the server is silent, or finished).
     #[must_use]
     pub fn events(&self) -> &TickEvents {
         &self.core.current
@@ -279,8 +372,60 @@ impl TickView<'_> {
         last_hurt_tick,
         world_time,
         game_mode,
+        own_state,
         item_cooldowns
     );
+
+    /// The vehicle the player rides, as [`TickContext::vehicle`].
+    #[must_use]
+    pub fn vehicle(&self) -> Option<crate::common::Vehicle> {
+        self.world.vehicle()
+    }
+
+    /// The health and the maximum health of the living vehicle the player rides, as the HUD shows
+    /// them in place of the hunger bar: with [`Interests::ENTITIES`], the maximum with
+    /// [`Interests::ENTITY_DETAILS`] too (20 without it). `None` on foot and in a boat or minecart.
+    #[must_use]
+    pub fn vehicle_health(&self) -> Option<(f32, f32)> {
+        let e = self.entities()?.get(self.vehicle()?.entity_id)?;
+        Some((e.health()?, e.max_health()?))
+    }
+
+    /// The jump bar while riding a living mount, as [`TickContext::mount_jump`].
+    #[must_use]
+    pub fn mount_jump(&self) -> Option<crate::common::MountJump> {
+        self.world.mount_jump()
+    }
+
+    /// Gliding with an elytra, as [`TickContext::is_gliding`].
+    #[must_use]
+    pub fn is_gliding(&self) -> bool {
+        self.world.gliding()
+    }
+
+    /// The bed the player sleeps in, as [`TickContext::sleeping`].
+    #[must_use]
+    pub fn sleeping(&self) -> Option<ghast_protocol::BlockPos> {
+        self.core.sleeping
+    }
+
+    /// The player is dead, as [`TickContext::is_dead`].
+    #[must_use]
+    pub fn is_dead(&self) -> bool {
+        self.core.dead
+    }
+
+    /// The abilities as the server sent them, as [`TickContext::abilities`].
+    #[must_use]
+    pub fn abilities(&self) -> Abilities {
+        self.core.abilities
+    }
+
+    /// The flags byte the server last sent for our entity, as [`TickContext::server_flags`].
+    #[must_use]
+    pub fn server_flags(&self) -> Option<u8> {
+        self.world.server_flags()
+    }
 
     /// The selected hotbar slot.
     #[must_use]

@@ -35,6 +35,14 @@ macro_rules! world_view_forwards {
         fn loaded_columns(&self) -> usize {
             self.world.columns().len()
         }
+
+        fn column_snapshot(
+            &self,
+            chunk_x: i32,
+            chunk_z: i32,
+        ) -> Option<ghast_world::ColumnSnapshot> {
+            self.world.column_snapshot(chunk_x, chunk_z)
+        }
     };
 }
 
@@ -61,7 +69,8 @@ macro_rules! new_world {
 
 /// The typed world reads of the 1.8.9 – 1.16.5 views over their shared column store: border,
 /// block entities, biome names from `$data` (the version's `ghast-data` module) and, with
-/// `column_biomes_and_light`, the per-(x, z) biomes and the kept light of 1.8.9 / 1.12.2.
+/// `column_biomes_and_light`, the numbered dimensions, the per-(x, z) biomes and the kept light
+/// of 1.8.9 / 1.12.2.
 #[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
 macro_rules! legacy_world_reads {
     (data: $($data:ident)::+ $(, $column_biomes_and_light:ident)?) => {
@@ -85,6 +94,18 @@ macro_rules! legacy_world_reads {
                 ghast_world::Biomes::Legacy(b) => Some(u16::from(b[((z & 15) << 4 | (x & 15)) as usize])),
                 _ => None,
             }
+        }
+
+        fn dimension_info(&self) -> Option<crate::DimensionInfo> {
+            self.session.login.as_ref()?;
+            super::info::numbered_dimension(self.world.dimension())
+        }
+
+        fn biome_registry(&self) -> Vec<crate::BiomeEntry> {
+            if self.session.login.is_none() {
+                return Vec::new();
+            }
+            super::info::vanilla_biomes(|id| self.biome_name(id))
         }
 
         fn block_light(&self, x: i32, y: i32, z: i32) -> Option<u8> {

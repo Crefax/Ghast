@@ -66,11 +66,13 @@ impl ModernSim {
 
     /// `block_changed_ack` (`BlockStatePredictionHandler.endPredictionsUpTo`): every prediction
     /// up to `ack` ends; `ClientLevel.syncBlockState` puts the server's state back and moves the
-    /// player to where it was at the prediction when the restored block would hold it.
+    /// player to where it was at the prediction when the restored block would hold it. A block put
+    /// back goes to the block-update buffer: the world changes now, whatever was heard before.
     #[cold]
     #[inline(never)]
     pub(super) fn end_predictions(&mut self, ack: i32) {
         let (world, player) = (&mut self.world, &mut self.player);
+        let updates = &mut self.updates;
         let mut snap = None;
         self.predictions.end_up_to(ack, |pos, state, at| {
             // getBlockState of a column that is not loaded is air.
@@ -82,7 +84,9 @@ impl ModernSim {
                 return;
             }
             log::debug!("block_changed_ack {ack}: {pos:?} {now} back to the server's {state}");
-            world.set_block_state(pos.x, pos.y, pos.z, state);
+            if world.set_block_state(pos.x, pos.y, pos.z, state) {
+                updates.push(pos, u32::from(state.id()));
+            }
             if let Some(at) = at
                 && holds_player(state, pos, player)
             {

@@ -26,6 +26,7 @@ use crate::interest::Interests;
 const SCORE: crate::scoreboard::Layout = crate::scoreboard::Layout::V26;
 /// The row's map colours and icon types.
 const MAP_PALETTE: ghast_data::map::MapPalette = crate::maps::modern_palette(super::GAME);
+use crate::version::chat_types::{ChatType, Decoration};
 use crate::version::{ClientVersion, GameVersion, teleport_target, truncate_utf16};
 
 use play::clientbound as cb;
@@ -53,8 +54,8 @@ pub struct Wire {
     seen: LastSeen,
     /// Next expected `player_chat` global index.
     next_chat_index: i32,
-    /// `minecraft:chat_type` registry keys in order.
-    chat_types: Vec<String>,
+    /// The `minecraft:chat_type` registry in order.
+    chat_types: Vec<ChatType>,
     /// Cookies the server stored.
     cookies: HashMap<ByteString, Bytes>,
     /// Salt generator state.
@@ -411,6 +412,52 @@ fn render_chat(pattern: &str, sender: &str, content: &str, target: &str) -> Stri
     out
 }
 
+/// A player's chat message: its plain text, and the component its chat type makes of the parts.
+fn player_chat(
+    chat_type: &ghast_protocol::types::Holder<cb::ChatTypes>,
+    known: &[ChatType],
+    name: &AnonNbt,
+    content: &AnonNbt,
+    target: Option<&AnonNbt>,
+    sender: Option<uuid::Uuid>,
+) -> Inbound {
+    use ghast_protocol::types::Holder;
+    let inline = |t: &cb::ChatTypes| {
+        let parameters: Vec<i32> = t.chat.parameters.iter().map(|p| p.0).collect();
+        let style = match t.chat.style.parse() {
+            Ok(Some(ghast_protocol::nbt::Tag::Compound(c))) => c,
+            _ => Default::default(),
+        };
+        Decoration::new(&t.chat.translation_key, &parameters, style)
+    };
+    let registered = chat_type
+        .id()
+        .and_then(|i| usize::try_from(i).ok())
+        .and_then(|i| known.get(i));
+    let made;
+    let (kind, decoration) = match registered {
+        Some(t) => (t.name.as_str(), t.decoration()),
+        None => {
+            let own = match chat_type {
+                Holder::Inline(t) => inline(t),
+                Holder::Id(_) => None,
+            };
+            made = own.unwrap_or_else(|| Decoration::vanilla("minecraft:chat"));
+            ("minecraft:chat", &made)
+        }
+    };
+    let text = render_chat(
+        chat_pattern(kind),
+        &plain(name),
+        &plain(content),
+        &target.map(plain).unwrap_or_default(),
+    );
+    Inbound::Chat(match decoration.decorate(name, content, target) {
+        Some(made) => ChatMessage::decorated(text, made, sender),
+        None => ChatMessage::from_text(text, ChatPosition::Chat, sender),
+    })
+}
+
 /// The attributes movement, digging and the crosshair read, by `minecraft:attribute` registry
 /// name (the protocol's own id → name table, so every version's numbering is its own). Others
 /// are not passed on.
@@ -451,9 +498,16 @@ pub(super) fn attribute_name_of(
 /// The registry name of an attribute key (minecraft-data labels some `generic.` / `player.`),
 /// when movement reads it.
 fn attribute_name(label: Option<&'static str>) -> Option<&'static str> {
+    known_attribute(label, MOVEMENT_ATTRIBUTES)
+}
+
+/// The attributes only the player's own HUD reads: passed on for our own entity.
+const HUD_ATTRIBUTES: &[&str] = &["max_health", "armor"];
+
+fn known_attribute(label: Option<&'static str>, known: &[&'static str]) -> Option<&'static str> {
     let label = label?;
     let name = label.rsplit_once('.').map_or(label, |(_, n)| n);
-    MOVEMENT_ATTRIBUTES.iter().copied().find(|&n| n == name)
+    known.iter().copied().find(|&n| n == name)
 }
 
 /// The handshake with the protocol number of `version`: this row's or a release it serves
@@ -808,7 +862,10 @@ impl ClientVersion for Marker {
                 .push((false, Bytes::copy_from_slice(&raw.body)));
         }
         if &*p.id == "minecraft:chat_type" {
-            wire.chat_types = p.entries.iter().map(|e| e.key.to_string()).collect();
+            let entry = |(key, data)| ChatType::new(key, data);
+            wire.chat_types = (p.entries.iter())
+                .map(|e| entry((&*e.key, e.value.as_ref())))
+                .collect();
         }
         // Dialogs shown by registry id in play (entries of known packs come without data).
         if &*p.id == "minecraft:dialog" {
@@ -1030,53 +1087,32 @@ impl ClientVersion for Marker {
                 if let Some(sig) = p.signature.clone() {
                     wire.seen.add(sig, true);
                 }
-                let content = p
-                    .unsigned_chat_content
-                    .as_ref()
-                    .map_or_else(|| p.plain_message.to_string(), plain);
-                let kind = match &p.r#type {
-                    ghast_protocol::types::Holder::Id(i) => usize::try_from(*i)
-                        .ok()
-                        .and_then(|i| wire.chat_types.get(i))
-                        .map_or("minecraft:chat", String::as_str),
-                    ghast_protocol::types::Holder::Inline(_) => "minecraft:chat",
+                let content = match p.unsigned_chat_content {
+                    Some(c) => c,
+                    None => {
+                        let text = ghast_protocol::nbt::Tag::String(p.plain_message.to_string());
+                        AnonNbt::from_tag(&text).unwrap_or(AnonNbt::END)
+                    }
                 };
-                let target = p
-                    .network_target_name
-                    .as_ref()
-                    .map(plain)
-                    .unwrap_or_default();
-                let text = render_chat(
-                    chat_pattern(kind),
-                    &plain(&p.network_name),
+                player_chat(
+                    &p.r#type,
+                    &wire.chat_types,
+                    &p.network_name,
                     &content,
-                    &target,
-                );
-                Inbound::Chat(ChatMessage::from_text(
-                    text,
-                    ChatPosition::Chat,
+                    p.network_target_name.as_ref(),
                     Some(p.sender_uuid),
-                ))
+                )
             }
             cb::id::PROFILELESS_CHAT => {
                 let p: cb::ProfilelessChat = raw.decode_as()?;
-                let kind = p
-                    .r#type
-                    .id()
-                    .and_then(|i| usize::try_from(i).ok())
-                    .and_then(|i| wire.chat_types.get(i))
-                    .map_or("minecraft:chat", String::as_str);
-                let target = p.target.as_ref().map(plain).unwrap_or_default();
-                Inbound::Chat(ChatMessage::from_text(
-                    render_chat(
-                        chat_pattern(kind),
-                        &plain(&p.name),
-                        &plain(&p.message),
-                        &target,
-                    ),
-                    ChatPosition::Chat,
+                player_chat(
+                    &p.r#type,
+                    &wire.chat_types,
+                    &p.name,
+                    &p.message,
+                    p.target.as_ref(),
                     None,
-                ))
+                )
             }
             cb::id::UPDATE_HEALTH => {
                 let p: cb::UpdateHealth = raw.decode_as()?;
@@ -1176,12 +1212,18 @@ impl ClientVersion for Marker {
             }
             cb::id::ENTITY_UPDATE_ATTRIBUTES => {
                 let p: cb::EntityUpdateAttributes = raw.decode_as()?;
+                let own = p.entity_id == wire.entity_id;
                 let attributes: Vec<AttributeUpdate> = p
                     .properties
                     .iter()
                     .filter_map(|a| {
+                        let label = a.key.name();
+                        let shown = || {
+                            own.then(|| known_attribute(label, HUD_ATTRIBUTES))
+                                .flatten()
+                        };
                         Some(AttributeUpdate {
-                            name: attribute_name(a.key.name())?,
+                            name: attribute_name(label).or_else(shown)?,
                             base: a.value,
                             modifiers: a
                                 .modifiers
@@ -1198,6 +1240,14 @@ impl ClientVersion for Marker {
                     entity_id: p.entity_id,
                     attributes,
                 }
+            }
+            cb::id::EXPERIENCE => {
+                let p: cb::Experience = raw.decode_as()?;
+                Inbound::Experience(crate::common::Experience::new(
+                    p.level,
+                    p.experience_bar,
+                    p.total_experience,
+                ))
             }
             cb::id::ENTITY_EFFECT => {
                 let p: cb::EntityEffect = raw.decode_as()?;
@@ -1242,7 +1292,7 @@ impl ClientVersion for Marker {
                     entity_id: p.player_id,
                     // 1.20+: the packet has no killer.
                     killer_id: None,
-                    message: ChatMessage::from_text(plain(&p.message), ChatPosition::System, None),
+                    message: ChatMessage::from_component(&p.message, ChatPosition::System, None),
                 })
             }
             cb::id::SPAWN_POSITION => {
@@ -1327,7 +1377,11 @@ impl ClientVersion for Marker {
                         BossBarStyle::from_wire(p.dividers?)?,
                     ))
                 };
-                let text = || Text::from_text(p.title.as_ref().map(plain).unwrap_or_default());
+                let text = || {
+                    p.title
+                        .clone()
+                        .map_or_else(|| Text::from_text(""), Text::from_nbt)
+                };
                 let f = p.flags.unwrap_or(0);
                 Inbound::BossBar(match p.action {
                     0 => {
@@ -1360,10 +1414,10 @@ impl ClientVersion for Marker {
                 })
             }
             cb::id::SET_TITLE_TEXT => Inbound::Title(crate::hud::TitleOp::Title(
-                crate::hud::Text::from_text(plain(&raw.decode_as::<cb::SetTitleText>()?.text)),
+                crate::hud::Text::from_nbt(raw.decode_as::<cb::SetTitleText>()?.text),
             )),
             cb::id::SET_TITLE_SUBTITLE => Inbound::Title(crate::hud::TitleOp::Subtitle(
-                crate::hud::Text::from_text(plain(&raw.decode_as::<cb::SetTitleSubtitle>()?.text)),
+                crate::hud::Text::from_nbt(raw.decode_as::<cb::SetTitleSubtitle>()?.text),
             )),
             cb::id::SET_TITLE_TIME => {
                 let p: cb::SetTitleTime = raw.decode_as()?;
@@ -1376,18 +1430,17 @@ impl ClientVersion for Marker {
             } else {
                 crate::hud::TitleOp::Clear
             }),
-            cb::id::ACTION_BAR => Inbound::ActionBar(crate::hud::Text::from_text(plain(
-                &raw.decode_as::<cb::ActionBar>()?.text,
-            ))),
+            cb::id::ACTION_BAR => Inbound::ActionBar(crate::hud::Text::from_nbt(
+                raw.decode_as::<cb::ActionBar>()?.text,
+            )),
             // handleTabListCustomisation: an empty text (`getString`) is no header.
             cb::id::PLAYERLIST_HEADER => {
                 let p: cb::PlayerlistHeader = raw.decode_as()?;
-                let part = |n: &AnonNbt| {
-                    Some(crate::hud::Text::from_text(plain(n))).filter(|t| !t.is_empty())
-                };
+                let part =
+                    |n: AnonNbt| Some(crate::hud::Text::from_nbt(n)).filter(|t| !t.is_empty());
                 Inbound::TabList {
-                    header: part(&p.header),
-                    footer: part(&p.footer),
+                    header: part(p.header),
+                    footer: part(p.footer),
                 }
             }
             cb::id::OPEN_SIGN_ENTITY => Inbound::OpenSign(super::decode_open_sign(raw)?),
@@ -1401,9 +1454,7 @@ impl ClientVersion for Marker {
                         .map(|m| {
                             crate::hud::Suggestion::new(
                                 m.r#match.to_string(),
-                                m.tooltip
-                                    .as_ref()
-                                    .map(|t| crate::hud::Text::from_text(plain(t))),
+                                m.tooltip.clone().map(crate::hud::Text::from_nbt),
                             )
                         })
                         .collect(),
@@ -2232,6 +2283,123 @@ mod tests {
             Marker::write_transfer_handshake_for(&mut enc, v, "example.org", 25566).unwrap();
             assert_eq!(enc.take()[..], want(v.protocol(), 3), "{v}");
         }
+    }
+
+    /// The attributes the HUD shows come through for our own entity only.
+    #[test]
+    fn hud_attributes_of_our_own_entity() {
+        let mut wire = Wire {
+            entity_id: 7,
+            ..Wire::default()
+        };
+        // Every attribute id of the version (26.1 has 35, 26.2 40).
+        let mut b = BytesMut::new();
+        for id in 0..35 {
+            b.put_varint(id);
+            b.extend_from_slice(&30.0f64.to_be_bytes());
+            b.put_varint(0);
+        }
+        let mut shown = |entity: i32| {
+            let mut head = BytesMut::new();
+            head.put_varint(entity);
+            head.put_varint(35);
+            head.extend_from_slice(&b);
+            let raw = RawPacket::new(cb::id::ENTITY_UPDATE_ATTRIBUTES, head.freeze());
+            match Marker::decode_play(&raw, &mut wire).unwrap() {
+                Some(Inbound::Attributes { attributes, .. }) => attributes
+                    .iter()
+                    .filter(|a| HUD_ATTRIBUTES.contains(&a.name))
+                    .count(),
+                other => panic!("{other:?}"),
+            }
+        };
+        assert_eq!((shown(7), shown(8)), (2, 0));
+    }
+
+    /// Player chat has the component its chat type makes of the parts: of the server's registry (by
+    /// vanilla's data where an entry came without), or sent with the message.
+    #[test]
+    fn player_chat_components() {
+        use ghast_protocol::nbt::Tag;
+        use ghast_protocol::types::Holder;
+        let text = |s: &str| AnonNbt::from_tag(&Tag::String(s.into())).unwrap();
+        let registry = configuration::clientbound::RegistryData {
+            id: "minecraft:chat_type".into(),
+            entries: ["minecraft:chat", "minecraft:emote_command"]
+                .map(|k| {
+                    ghast_protocol::defs::p775::configuration::clientbound::RegistryDataEntries {
+                        key: k.into(),
+                        value: None,
+                    }
+                })
+                .into(),
+        };
+        let mut wire = Wire::default();
+        Marker::note_registry(&RawPacket::from_packet(&registry).unwrap(), &mut wire);
+        let mut say = |r#type, message| {
+            let p = cb::ProfilelessChat {
+                message,
+                r#type,
+                name: text("Ann"),
+                target: None,
+            };
+            let raw = RawPacket::from_packet(&p).unwrap();
+            match Marker::decode_play(&raw, &mut wire).unwrap() {
+                Some(Inbound::Chat(m)) => m,
+                other => panic!("{other:?}"),
+            }
+        };
+        // A message at the limit of nesting is none inside another component: the text is left.
+        let deep = (0..ghast_protocol::nbt::MAX_DEPTH).fold(Tag::String("x".into()), |t, _| {
+            Tag::Compound(ghast_protocol::nbt::Compound(vec![("a".into(), t)]))
+        });
+        let m = say(Holder::Id(0), AnonNbt::from_tag(&deep).unwrap());
+        assert_eq!(m.component().to_value(), serde_json::json!(m.text()));
+        let mut chat = |r#type| say(r#type, text("hi"));
+        let m = chat(Holder::Id(0));
+        assert_eq!(
+            (m.plain().as_str(), m.position),
+            ("<Ann> hi", ChatPosition::Chat)
+        );
+        assert_eq!(
+            m.component().to_json(),
+            r#"{"translate":"chat.type.text","with":["Ann","hi"]}"#
+        );
+        // The parts are not a system message's translation.
+        assert_eq!(m.translation(), None);
+        let m = chat(Holder::Id(1));
+        assert_eq!(m.plain(), "* Ann hi");
+        assert_eq!(m.component().to_value()["translate"], "chat.type.emote");
+        let part = |key: &str, parameters: &[i32]| cb::ChatType {
+            translation_key: key.into(),
+            parameters: (parameters.iter())
+                .map(|&p| cb::ChatTypeParameterType(p))
+                .collect(),
+            style: AnonNbt::from_tag(&Tag::Compound(Default::default())).unwrap(),
+        };
+        let m = chat(Holder::Inline(cb::ChatTypes {
+            chat: part("%s", &[2]),
+            narration: part("n", &[]),
+        }));
+        assert_eq!(
+            m.component().to_json(),
+            r#"{"translate":"%s","with":["hi"]}"#
+        );
+        // The server chooses how many arguments there are and how long each is. Too many: the usual
+        // line; too much together: the text.
+        let long = "x".repeat(60_000);
+        let mut many = |n: usize| {
+            let own = Holder::Inline(cb::ChatTypes {
+                chat: part("%s", &vec![2; n]),
+                narration: part("n", &[]),
+            });
+            let m = say(own, text(&long));
+            assert_eq!(m.text(), format!("<Ann> {long}"));
+            m.component().to_value()
+        };
+        let usual = serde_json::json!({"translate": "chat.type.text", "with": ["Ann", &long]});
+        assert_eq!(many(1000), usual);
+        assert_eq!(many(16), serde_json::json!(format!("<Ann> {long}")));
     }
 
     #[test]

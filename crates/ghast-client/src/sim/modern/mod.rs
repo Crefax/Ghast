@@ -130,6 +130,8 @@ pub(crate) struct ModernSim {
     absorption: f32,
     /// The air supply the server last sent for our entity (entity data 1; `None` before any).
     air: Option<i32>,
+    /// The ticks in powder snow the server last sent for our entity (entity data 7).
+    frozen: i32,
     /// `absorption` changed since the engine last took it.
     absorption_dirty: bool,
     /// Our sleeping position changed in the entity data (`take_sleep`).
@@ -969,6 +971,7 @@ impl ModernSim {
             server_flags: None,
             absorption: 0.0,
             air: None,
+            frozen: 0,
             absorption_dirty: false,
             sleep: None,
             look_snap: None,

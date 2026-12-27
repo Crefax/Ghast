@@ -526,9 +526,7 @@ fn decoration(
             let kind = r.read_varint()?;
             let (x, z, rot) = (r.read_i8()?, r.read_i8()?, r.read_u8()? & 15);
             let name = if r.read_bool()? {
-                Some(Text::from_text(ghast_protocol::chat::nbt_to_plain_text(
-                    &AnonNbt::read(r)?,
-                )))
+                Some(Text::from_nbt(AnonNbt::read(r)?))
             } else {
                 None
             };

@@ -107,8 +107,11 @@ pub struct TickEvents {
     /// Inventory / window changes and click results (ghast-inventory).
     pub inventory: ghast_inventory::Events,
     /// Block changes in arrival order (only with [`Interests::BLOCK_UPDATES`]): position and
-    /// the version's raw block state (1.8 `id << 4 | meta`, 1.16 the global palette id).
-    /// The world already holds them when the behaviour ticks.
+    /// the version's raw block state (1.8 `id << 4 | meta`, 1.16 the global palette id). What
+    /// the server sent, and on 1.16.5 and 26.x also a block that its answer to the client's own
+    /// dig or placement put back. The world already holds them when the behaviour ticks (26.x:
+    /// except at a place where such an answer is still awaited; the change comes again with it
+    /// when the world takes it).
     pub block_updates: Vec<(ghast_protocol::BlockPos, u32)>,
     /// Block changes dropped because too many piled up between two behaviour ticks.
     pub block_updates_dropped: usize,

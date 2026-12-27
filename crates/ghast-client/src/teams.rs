@@ -11,8 +11,11 @@
 use std::collections::HashMap;
 
 use bytes::Bytes;
+use ghast_protocol::chat::Component;
 use ghast_protocol::codec::Reader;
 use ghast_protocol::nbt::AnonNbt;
+
+use crate::common::Revision;
 
 /// The field order of a version's team packet.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -79,6 +82,11 @@ pub struct Team {
     /// `pushOwnTeam`.
     pub collision_rule: &'static str,
     members: Vec<Box<str>>,
+    /// 1.13+: the values as the packet had them, in `layout` (the texts with their styles; one
+    /// copy, read by the `_component` methods). Empty on 1.8 – 1.12.2, whose texts are the plain
+    /// ones.
+    sent: Box<[u8]>,
+    layout: Layout,
 }
 
 impl Team {
@@ -94,7 +102,40 @@ impl Team {
             name_tag_visibility: VISIBILITY[0],
             collision_rule: COLLISION[0],
             members: Vec::new(),
+            sent: Box::default(),
+            layout: Layout::V1_8,
         }
+    }
+
+    /// The prefix as the server sent it, with its colours and fonts ([`Component::to_json`]
+    /// reads it as JSON on every version). Made on each call: read it when
+    /// [`Teams::revision`] changed.
+    #[must_use]
+    pub fn prefix_component(&self) -> Component {
+        self.sent_text(|i| i.prefix, &self.prefix)
+    }
+
+    /// The suffix as the server sent it (see [`Team::prefix_component`]).
+    #[must_use]
+    pub fn suffix_component(&self) -> Component {
+        self.sent_text(|i| i.suffix, &self.suffix)
+    }
+
+    /// The display name as the server sent it (see [`Team::prefix_component`]).
+    #[must_use]
+    pub fn display_name_component(&self) -> Component {
+        self.sent_text(|i| i.display_name, &self.display_name)
+    }
+
+    /// One text of `sent`, else the plain one.
+    fn sent_text(&self, text: fn(Info<Component>) -> Component, plain: &str) -> Component {
+        if !self.sent.is_empty() {
+            let sent = Bytes::copy_from_slice(&self.sent);
+            if let Some(i) = read_info(&mut Reader::new(&sent), self.layout, component) {
+                return text(i);
+            }
+        }
+        Component::from_text(plain)
     }
 
     /// The members' scoreboard names (player names; other entities by UUID string), in the
@@ -121,9 +162,18 @@ pub struct Teams {
     teams: HashMap<Box<str>, Team>,
     /// Scoreboard name → team name.
     members: HashMap<Box<str>, Box<str>>,
+    revision: Revision,
 }
 
 impl Teams {
+    /// A number that is another one after every change of the teams (and after a join, on 26.x a
+    /// reconfiguration, which starts without teams): equal to the last one read means nothing
+    /// changed. Good for that comparison only.
+    #[must_use]
+    pub fn revision(&self) -> u64 {
+        self.revision.get()
+    }
+
     /// The team of a scoreboard name (a player's name), if any.
     #[must_use]
     pub fn team_of(&self, name: &str) -> Option<&Team> {
@@ -169,9 +219,24 @@ impl Teams {
         let mut r = Reader::new(body);
         let name = r.read_string().ok()?;
         let mode = r.read_i8().ok()?;
+        let start = r.position();
+        // The same update again (servers send whole sets of them on a timer): nothing changes.
+        if mode == 2
+            && let Some(t) = self.teams.get(&*name)
+            && t.layout == layout
+            && !t.sent.is_empty()
+            && *t.sent == body[start..]
+        {
+            return Some(());
+        }
         // Parse everything first: a malformed body changes nothing.
         let info = if mode == 0 || mode == 2 {
-            Some(read_info(&mut r, layout)?)
+            let info = read_info(&mut r, layout, plain)?;
+            let sent: &[u8] = match form(layout) {
+                Form::Legacy => &[],
+                Form::Json | Form::Nbt => &body[start..r.position()],
+            };
+            Some((info, sent))
         } else {
             None
         };
@@ -199,13 +264,17 @@ impl Teams {
             1 => {
                 self.teams.remove(&key);
                 self.members.retain(|_, t| *t != key);
+                self.revision.bump();
                 return Some(());
             }
             _ => {}
         }
-        if let Some(i) = info {
+        self.revision.bump();
+        if let Some((i, sent)) = info {
             let t = self.teams.get_mut(&key)?;
             i.apply(t);
+            t.sent = sent.into();
+            t.layout = layout;
         }
         for p in players {
             if mode == 4 {
@@ -232,11 +301,11 @@ impl Teams {
     }
 }
 
-/// A team's values from an ADD / UPDATE packet.
-struct Info {
-    display_name: String,
-    prefix: String,
-    suffix: String,
+/// A team's values from an ADD / UPDATE packet, its texts read as `T`.
+struct Info<T> {
+    display_name: T,
+    prefix: T,
+    suffix: T,
     options: u8,
     visibility: Name,
     collision: Option<Name>,
@@ -262,7 +331,7 @@ impl Name {
     }
 }
 
-impl Info {
+impl Info<String> {
     fn apply(self, t: &mut Team) {
         t.display_name = self.display_name;
         t.prefix = self.prefix;
@@ -282,23 +351,54 @@ fn color(v: i32) -> Option<u8> {
     u8::try_from(v).ok().filter(|&c| c < 16)
 }
 
-fn text_nbt(r: &mut Reader<'_>) -> Option<String> {
-    Some(ghast_protocol::chat::nbt_to_plain_text(
-        &AnonNbt::read(r).ok()?,
-    ))
+/// How a layout has its texts.
+#[derive(Clone, Copy)]
+enum Form {
+    /// Strings with `§` codes.
+    Legacy,
+    Json,
+    Nbt,
 }
 
-fn text_json(r: &mut Reader<'_>) -> Option<String> {
-    Some(crate::common::chat_to_plain(&r.read_string().ok()?))
+fn form(layout: Layout) -> Form {
+    match layout {
+        Layout::V1_8 | Layout::V1_12 => Form::Legacy,
+        Layout::V1_16 => Form::Json,
+        Layout::V26_1 | Layout::V26_2 => Form::Nbt,
+    }
 }
 
-fn read_info(r: &mut Reader<'_>, layout: Layout) -> Option<Info> {
+/// A text of a packet as plain text (the legacy ones as sent).
+fn plain(r: &mut Reader<'_>, form: Form) -> Option<String> {
+    Some(match form {
+        Form::Legacy => r.read_string().ok()?.to_string(),
+        Form::Json => crate::common::chat_to_plain(&r.read_string().ok()?),
+        Form::Nbt => ghast_protocol::chat::nbt_to_plain_text(&AnonNbt::read(r).ok()?),
+    })
+}
+
+/// A text of a packet with everything it has.
+fn component(r: &mut Reader<'_>, form: Form) -> Option<Component> {
+    Some(match form {
+        Form::Legacy => Component::from_text(&*r.read_string().ok()?),
+        Form::Json => Component::from_json(r.read_string().ok()?),
+        Form::Nbt => Component::from_nbt(AnonNbt::read(r).ok()?),
+    })
+}
+
+fn read_info<T>(
+    r: &mut Reader<'_>,
+    layout: Layout,
+    text: fn(&mut Reader<'_>, Form) -> Option<T>,
+) -> Option<Info<T>> {
     let s = |r: &mut Reader<'_>| r.read_string().ok().map(|s| s.to_string());
+    let form = form(layout);
+    let text = |r: &mut Reader<'_>| text(r, form);
     Some(match layout {
         Layout::V1_8 | Layout::V1_12 => {
-            let display_name = s(r)?;
-            let prefix = s(r)?;
-            let suffix = s(r)?;
+            let display_name = text(r)?;
+            let prefix = text(r)?;
+            let suffix = text(r)?;
             let options = r.read_u8().ok()?;
             let visibility = Name::Text(s(r)?);
             let collision = if layout == Layout::V1_12 {
@@ -318,15 +418,15 @@ fn read_info(r: &mut Reader<'_>, layout: Layout) -> Option<Info> {
             }
         }
         Layout::V1_16 => {
-            let display_name = text_json(r)?;
+            let display_name = text(r)?;
             let options = r.read_u8().ok()?;
             let visibility = Name::Text(s(r)?);
             let collision = Some(Name::Text(s(r)?));
             let color = color(r.read_varint().ok()?);
             Info {
                 display_name,
-                prefix: text_json(r)?,
-                suffix: text_json(r)?,
+                prefix: text(r)?,
+                suffix: text(r)?,
                 options,
                 visibility,
                 collision,
@@ -334,15 +434,15 @@ fn read_info(r: &mut Reader<'_>, layout: Layout) -> Option<Info> {
             }
         }
         Layout::V26_1 => {
-            let display_name = text_nbt(r)?;
+            let display_name = text(r)?;
             let options = r.read_u8().ok()?;
             let visibility = Name::Id(r.read_varint().ok()?);
             let collision = Some(Name::Id(r.read_varint().ok()?));
             let color = color(r.read_varint().ok()?);
             Info {
                 display_name,
-                prefix: text_nbt(r)?,
-                suffix: text_nbt(r)?,
+                prefix: text(r)?,
+                suffix: text(r)?,
                 options,
                 visibility,
                 collision,
@@ -350,9 +450,9 @@ fn read_info(r: &mut Reader<'_>, layout: Layout) -> Option<Info> {
             }
         }
         Layout::V26_2 => {
-            let display_name = text_nbt(r)?;
-            let prefix = text_nbt(r)?;
-            let suffix = text_nbt(r)?;
+            let display_name = text(r)?;
+            let prefix = text(r)?;
+            let suffix = text(r)?;
             let visibility = Name::Id(r.read_varint().ok()?);
             let collision = Some(Name::Id(r.read_varint().ok()?));
             let color = if r.read_bool().ok()? {
@@ -440,6 +540,89 @@ mod tests {
             assert!(!t.apply(&cut));
             assert!(t.team_of("Dave").is_none());
         }
+    }
+
+    /// The texts keep their styles, on every layout; the same update again changes nothing, another
+    /// one does, and a join is a change too.
+    #[test]
+    fn components_and_revision() {
+        let red = |s: &str| {
+            use ghast_protocol::nbt::{Compound, Tag};
+            let t = |s: &str| Tag::String(s.into());
+            AnonNbt::from_tag(&Tag::Compound(Compound(vec![
+                ("text".into(), t(s)),
+                ("color".into(), t("red")),
+                ("bold".into(), Tag::Byte(1)),
+            ])))
+            .unwrap()
+        };
+        let packet = |layout: Layout, mode: i8, prefix: &str| {
+            let mut b = bytes::BytesMut::new();
+            b.put_string("t").unwrap();
+            b.put_i8(mode);
+            let json = |s: &str| format!(r#"{{"text":"{s}","color":"red","bold":true}}"#);
+            match layout {
+                Layout::V1_16 => {
+                    b.put_string(&json("Team")).unwrap();
+                    b.put_u8(1);
+                    b.put_string("always").unwrap();
+                    b.put_string("always").unwrap();
+                    b.put_varint(21);
+                    b.put_string(&json(prefix)).unwrap();
+                    b.put_string(&json("suf")).unwrap();
+                }
+                Layout::V26_1 => {
+                    red("Team").write(&mut b);
+                    b.put_slice(&[1, 0, 0, 21]);
+                    red(prefix).write(&mut b);
+                    red("suf").write(&mut b);
+                }
+                _ => {
+                    red("Team").write(&mut b);
+                    red(prefix).write(&mut b);
+                    red("suf").write(&mut b);
+                    b.put_slice(&[0, 0, 0, 1]);
+                }
+            }
+            if mode == 0 {
+                b.put_varint(0);
+            }
+            TeamsPacket::new(b.freeze(), layout)
+        };
+        for layout in [Layout::V1_16, Layout::V26_1, Layout::V26_2] {
+            let mut t = Teams::default();
+            let r0 = t.revision();
+            assert!(t.apply(&packet(layout, 0, "pre")));
+            let x = t.team("t").unwrap();
+            assert_eq!(x.prefix, "pre");
+            for (c, s) in [
+                (x.prefix_component(), "pre"),
+                (x.suffix_component(), "suf"),
+                (x.display_name_component(), "Team"),
+            ] {
+                let want = format!(r#"{{"text":"{s}","color":"red","bold":true}}"#);
+                assert_eq!(c.to_json(), want, "{layout:?}");
+            }
+            let r1 = t.revision();
+            assert_ne!(r0, r1);
+            assert!(t.apply(&packet(layout, 2, "pre")));
+            assert_eq!(t.revision(), r1, "{layout:?}");
+            assert!(t.apply(&packet(layout, 2, "new")));
+            assert_ne!(t.revision(), r1);
+            let x = t.team("t").unwrap();
+            assert_eq!(x.prefix, "new");
+            assert_eq!(x.prefix_component().to_value()["text"], "new");
+        }
+        // Legacy texts are strings with codes.
+        let mut t = Teams::default();
+        assert!(t.apply(&legacy("red", 0, Layout::V1_8, &["Ann"])));
+        let x = t.team("red").unwrap();
+        assert_eq!(x.prefix_component().to_json(), "\"§c[R] \"");
+        assert_eq!(x.suffix_component().to_json(), "\"\"");
+        let r = t.revision();
+        assert!(t.apply(&legacy("red", 4, Layout::V1_8, &["Ann"])));
+        assert_ne!(t.revision(), r);
+        assert_ne!(Teams::default().revision(), Teams::default().revision());
     }
 
     fn nbt_string(b: &mut bytes::BytesMut, s: &str) {

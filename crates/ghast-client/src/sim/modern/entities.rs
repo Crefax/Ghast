@@ -28,6 +28,8 @@ impl ModernSim {
                         }
                         // Entity.DATA_AIR_SUPPLY_ID.
                         (V::Int(a), 1) if id == self.own.id => self.air = Some(*a),
+                        // Entity.DATA_TICKS_FROZEN.
+                        (V::Int(a), 7) if id == self.own.id => self.frozen = *a,
                         // Player.DATA_PLAYER_ABSORPTION_ID (after Avatar's two entries).
                         (V::Float(a), 17) if id == self.own.id => {
                             self.absorption = *a;

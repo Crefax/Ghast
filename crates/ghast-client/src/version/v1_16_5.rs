@@ -8,8 +8,9 @@ use ghast_protocol::{DecodeError, EncodeError, FrameEncoder, McWrite, PacketFilt
 
 use super::{ClientVersion, GameVersion, V1_16_5, teleport_target, truncate_utf16};
 use crate::common::{
-    Abilities, ChatMessage, ChatPosition, Death, EntityAction, GameMode, Health, Inbound, JoinGame,
-    LoginInbound, MovePacket, Outbound, Pose, SpawnPoint, StatusEffect, Teleport, Vec3,
+    Abilities, ChatMessage, ChatPosition, Death, EntityAction, Experience, GameMode, Health,
+    Inbound, JoinGame, LoginInbound, MovePacket, Outbound, Pose, SpawnPoint, StatusEffect,
+    Teleport, Vec3,
 };
 use crate::interest::Interests;
 use crate::scoreboard as score;
@@ -330,28 +331,23 @@ impl ClientVersion for V1_16_5 {
             }
             cb::id::ENTITY_UPDATE_ATTRIBUTES => {
                 let p: cb::EntityUpdateAttributes = raw.decode_as()?;
-                let find = |names: [&str; 2]| {
-                    p.properties
-                        .iter()
-                        .find(|a| names.iter().any(|n| a.key.ends_with(n)))
-                        .map(|a| {
-                            let mods = a.modifiers.iter();
-                            (
-                                a.value,
-                                mods.map(|m| (m.uuid, m.amount, m.operation)).collect(),
-                            )
-                        })
-                };
-                let movement_speed = find(["generic.movementSpeed", "generic.movement_speed"]);
-                let attack_speed = find(["generic.attackSpeed", "generic.attack_speed"]);
-                if movement_speed.is_none() && attack_speed.is_none() {
-                    return Ok(None);
-                }
-                Inbound::LegacyAttributes {
-                    entity_id: p.entity_id,
-                    movement_speed,
-                    attack_speed,
-                }
+                return Ok(super::legacy_attributes(p.entity_id, |names| {
+                    let mut all = p.properties.iter();
+                    let a = all.find(|a| names.iter().any(|n| a.key.ends_with(n)))?;
+                    let mods = a.modifiers.iter();
+                    Some((
+                        a.value,
+                        mods.map(|m| (m.uuid, m.amount, m.operation)).collect(),
+                    ))
+                }));
+            }
+            cb::id::EXPERIENCE => {
+                let p: cb::Experience = raw.decode_as()?;
+                Inbound::Experience(Experience::new(
+                    p.level,
+                    p.experience_bar,
+                    p.total_experience,
+                ))
             }
             cb::id::ENTITY_EFFECT => {
                 let p: cb::EntityEffect = raw.decode_as()?;

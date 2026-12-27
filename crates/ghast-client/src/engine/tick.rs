@@ -184,9 +184,7 @@ impl<S: Sim> Engine<S> {
             rare_screens_tick(c, &self.sim, None);
         }
         if silent {
-            // Freeze: release the keys, keep only the vanilla movement packet.
-            c.controls = Controls::default();
-            c.aimed = false;
+            hold(c);
         } else if !self.state.failed && !self.state.done {
             std::mem::swap(&mut c.pending, &mut c.current);
             c.pending.clear();
@@ -270,6 +268,8 @@ impl<S: Sim> Engine<S> {
                     self.stop(b, "panic");
                 }
             }
+        } else {
+            ended(c);
         }
 
         if self.state.done || self.state.failed {
@@ -800,6 +800,25 @@ fn armed_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
         c.out.push(Outbound::HeldSlot(i16::from(c.sent_slot)));
     }
     c.slot_from_server = false;
+}
+
+/// The freeze while the server is silent: releases the keys and keeps only the vanilla movement
+/// packet. `after_tick` still runs, so the last tick's events go too (it would see them again on
+/// every tick); new ones wait in `pending` for the behaviour's next tick.
+#[cold]
+#[inline(never)]
+fn hold(c: &mut Core) {
+    c.controls = Controls::default();
+    c.aimed = false;
+    c.current.clear();
+}
+
+/// A tick after the one the behaviour ended in: `after_tick` still runs and saw the last events
+/// then, so they go (it would see them again on every tick).
+#[cold]
+#[inline(never)]
+fn ended(c: &mut Core) {
+    c.current.clear();
 }
 
 /// The behaviour has ended while the session goes on: nobody reads the events any more, so the

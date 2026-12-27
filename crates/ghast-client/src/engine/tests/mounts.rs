@@ -86,6 +86,48 @@ fn caller_wins(e: &mut Engine<Box<dyn Sim>>) {
     );
 }
 
+/// The HUD's vehicle hearts: the ridden horse's health and, when it is kept, its maximum.
+#[test]
+fn vehicle_health_1_8_9() {
+    use ghast_protocol::v1_8::play::clientbound as cb;
+    let look = |e: &Engine<Box<dyn Sim>>| {
+        let v = TickView {
+            core: &e.core,
+            world: &e.sim,
+        };
+        (v.vehicle().map(|v| v.entity_id), v.vehicle_health())
+    };
+    for (details, max) in [(false, 20.0), (true, 30.0)] {
+        let mut e = engine(GameVersion::V1_8_9);
+        join(&mut e);
+        let config = ghast_entity::Config::default();
+        e.sim.set_entities(Some(config.with_max_health(details)));
+        let feed = |e: &mut Engine<Box<dyn Sim>>, raw: RawPacket| {
+            e.sim.world_packet(&raw).unwrap();
+        };
+        let login = Body::default().bytes(3).u8(7).bytes(4);
+        let login = login.varint(4).bytes(4).u8(0);
+        feed(&mut e, login.raw(cb::id::LOGIN));
+        // Entity data 6 (a float): health 12.5.
+        let mut spawn = Body::default().varint(MOUNT).u8(100).bytes(12 + 3 + 6);
+        spawn = spawn.u8(3 << 5 | 6);
+        spawn.0.extend_from_slice(&12.5f32.to_be_bytes());
+        feed(&mut e, spawn.u8(0x7f).raw(cb::id::SPAWN_ENTITY_LIVING));
+        let key = b"generic.maxHealth";
+        let mut attributes = Body::default().varint(MOUNT).bytes(3).u8(1);
+        attributes = attributes.varint(key.len() as i32);
+        attributes.0.extend_from_slice(key);
+        feed(
+            &mut e,
+            attributes.f64(30.0).u8(0).raw(cb::id::UPDATE_ATTRIBUTES),
+        );
+        assert_eq!(look(&e), (None, None));
+        let ride = Body::default().bytes(3).u8(7).bytes(3).u8(MOUNT as u8);
+        feed(&mut e, ride.u8(0).raw(cb::id::ATTACH_ENTITY));
+        assert_eq!(look(&e), (Some(MOUNT), Some((12.5, max))));
+    }
+}
+
 /// 1.8.9: the saddle always, horse armor for horse type 0 (entity data 19).
 #[test]
 fn mount_rules_from_entity_1_8_9() {

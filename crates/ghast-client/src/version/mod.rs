@@ -17,6 +17,8 @@ use crate::interest::Interests;
 
 mod caps;
 #[cfg(ghast_modern)]
+mod chat_types;
+#[cfg(ghast_modern)]
 mod commands;
 #[cfg(feature = "v1_12_2")]
 mod v1_12_2;
@@ -744,6 +746,43 @@ pub(crate) fn payload_channel_is(body: &[u8], channel: &[u8]) -> bool {
         }
     }
     false
+}
+
+/// A 1.8 – 1.16.5 entity properties packet: `find` gives the attribute whose key ends with one of
+/// two names (the 1.8 – 1.15 spelling and 1.16's). `None` when it has none the client reads.
+#[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+pub(crate) fn legacy_attributes(
+    entity_id: i32,
+    find: impl Fn([&str; 2]) -> Option<crate::common::LegacyAttribute>,
+) -> Option<Inbound> {
+    let value = |a: Option<crate::common::LegacyAttribute>| {
+        let (base, modifiers) = a?;
+        let v = if modifiers.is_empty() {
+            base
+        } else {
+            let mut m = ghast_physics::attribute::Modifiers::NONE;
+            for (id, amount, op) in modifiers {
+                m.insert(id.as_u128(), amount, op as u8);
+            }
+            m.value(base)
+        };
+        v.is_finite().then_some(v.clamp(0.0, 1024.0) as f32)
+    };
+    let movement_speed = find(["generic.movementSpeed", "generic.movement_speed"]);
+    let attack_speed = find(["generic.attackSpeed", "generic.attack_speed"]);
+    let max_health = value(find(["generic.maxHealth", "generic.max_health"]));
+    let armor = value(find(["generic.armor"; 2]));
+    if movement_speed.is_none() && attack_speed.is_none() && max_health.is_none() && armor.is_none()
+    {
+        return None;
+    }
+    Some(Inbound::LivingAttributes {
+        entity_id,
+        movement_speed,
+        attack_speed,
+        max_health,
+        armor,
+    })
 }
 
 /// A 1.8 – 1.16.5 `title` packet as the version's client applies it (`onTitle` →

@@ -26,10 +26,7 @@ pub(super) fn push_hud(ev: &mut TickEvents, e: crate::hud::HudEvent) {
 fn hud_chat(c: &mut Core, m: ChatMessage) -> Option<ChatMessage> {
     if let Some(h) = &mut c.hud {
         if m.position == crate::common::ChatPosition::ActionBar {
-            let t = match &m.rendered {
-                Some(r) => crate::hud::Text::from_text(&*r.text),
-                None => crate::hud::Text::from_json(m.json.clone()),
-            };
+            let t = crate::hud::Text::from_component(m.component());
             let ev = &mut c.pending;
             h.action_bar_op(t, |e| push_hud(ev, e));
         }
@@ -164,6 +161,38 @@ fn knockback(c: &mut Core, motion: Vec3, explosion: bool) {
     if m.knockback.len() < MAX_PENDING_KNOCKBACK {
         m.knockback
             .push(crate::common::Knockback { motion, explosion });
+    }
+}
+
+/// A new client scoreboard: no teams, objectives or scores.
+#[cold]
+#[inline(never)]
+fn empty_scoreboard(c: &mut Core) {
+    if let Some(t) = &mut c.teams {
+        **t = crate::teams::Teams::default();
+    }
+    if let Some(s) = &mut c.scoreboard {
+        **s = crate::scoreboard::Scoreboard::default();
+    }
+}
+
+/// Our movement and attack speed attributes of a 1.8 – 1.16.5 entity properties packet.
+fn legacy_attributes(
+    c: &mut Core,
+    sim: &mut (impl Sim + ?Sized),
+    speed: Option<crate::common::LegacyAttribute>,
+    attack_speed: Option<crate::common::LegacyAttribute>,
+) {
+    if let Some((base, modifiers)) = speed {
+        movement_speed(c, sim, base, &modifiers);
+    }
+    if let Some((base, modifiers)) = attack_speed {
+        let mut m = ghast_physics::attribute::Modifiers::NONE;
+        for &(id, amount, op) in &modifiers {
+            m.insert(id.as_u128(), amount, op as u8);
+        }
+        c.attack_speed = m.value(base);
+        c.hands.attack_speed = c.attack_speed;
     }
 }
 
@@ -360,14 +389,12 @@ impl<S: Sim> Engine<S> {
                 // with the level info).
                 c.tick_rate = crate::common::TickRate::default();
                 c.clock_mode = super::tick::ClockMode::of(&c.tick_rate, &c.clocks);
-                // A new client level has an empty scoreboard.
-                if let Some(t) = &mut c.teams {
-                    **t = crate::teams::Teams::default();
+                // A new client level has an empty scoreboard. On 26.x the scoreboard is the play
+                // listener's: a reconfiguration empties it, another login does not.
+                if !c.opts.caps.configuration_state {
+                    empty_scoreboard(c);
                 }
-                if let Some(s) = &mut c.scoreboard {
-                    **s = crate::scoreboard::Scoreboard::default();
-                }
-                // ... and no map data (a respawn carries the maps over).
+                // A new level has no map data (a respawn carries the maps over).
                 if let Some(m) = &mut c.maps {
                     m.clear();
                     // The listed ids named maps of the old level.
@@ -383,6 +410,10 @@ impl<S: Sim> Engine<S> {
                 c.attack_speed = 4.0;
                 c.attack_knockback = false;
                 c.attack_bases = (4.0, false);
+                c.shown = Shown {
+                    hardcore: j.hardcore,
+                    ..Shown::default()
+                };
                 c.sign = None;
                 c.reset_player("join game");
                 c.held_slot = 0;
@@ -424,8 +455,12 @@ impl<S: Sim> Engine<S> {
                 // a new client player: not asleep
                 c.sleeping = None;
                 c.update_rare();
+                // (a new client player; the server sends its experience after the respawn)
+                c.shown.experience = Default::default();
                 if dimension != c.dimension {
                     c.dimension = dimension;
+                    // a new level: dry
+                    c.shown.weather = Default::default();
                     // 1.8.9 onPlayerRespawn: a new world opens the terrain screen again.
                     if c.opts.caps.terrain_screen_keep_alive && c.opts.terrain_screen_keep_alive {
                         c.terrain_screen = Some(0);
@@ -437,6 +472,11 @@ impl<S: Sim> Engine<S> {
                 // KEEP_ATTRIBUTE_MODIFIERS (1.16.5: `copyMetadata`), 26.x else their base values
                 // (`assignBaseValues`), before 26.x the defaults.
                 if keep & 1 == 0 {
+                    if !c.opts.caps.respawn_keeps_attribute_bases {
+                        c.shown.max_health_base = 20.0;
+                    }
+                    c.shown.max_health = c.shown.max_health_base;
+                    c.shown.armor = 0.0;
                     if c.opts.caps.respawn_keeps_attribute_bases {
                         c.attack_speed = c.attack_bases.0.clamp(0.0, 1024.0);
                         c.attack_knockback = c.attack_bases.1;
@@ -718,7 +758,11 @@ impl<S: Sim> Engine<S> {
             }
             Inbound::GameState { reason, value } => match reason {
                 // Weather (the 26.1 riptide reads the rain).
-                1 | 2 | 7 => sim.weather(reason, value),
+                1 | 2 | 7 => {
+                    c.shown.weather.event(reason, value);
+                    sim.weather(reason, value);
+                }
+                8 => c.shown.weather.event(reason, value),
                 3 => {
                     c.game_mode = GameMode::from_wire(value as u8);
                     sim.spectator(c.game_mode == GameMode::Spectator);
@@ -780,19 +824,23 @@ impl<S: Sim> Engine<S> {
                 attack_speed,
             } => {
                 if entity_id == c.entity_id {
-                    if let Some((base, modifiers)) = speed {
-                        movement_speed(c, sim, base, &modifiers);
-                    }
-                    if let Some((base, modifiers)) = attack_speed {
-                        let mut m = ghast_physics::attribute::Modifiers::NONE;
-                        for &(id, amount, op) in &modifiers {
-                            m.insert(id.as_u128(), amount, op as u8);
-                        }
-                        c.attack_speed = m.value(base);
-                        c.hands.attack_speed = c.attack_speed;
-                    }
+                    legacy_attributes(c, sim, speed, attack_speed);
                 }
             }
+            Inbound::LivingAttributes {
+                entity_id,
+                movement_speed: speed,
+                attack_speed,
+                max_health,
+                armor,
+            } => {
+                if entity_id == c.entity_id {
+                    legacy_attributes(c, sim, speed, attack_speed);
+                    c.shown.max_health = max_health.unwrap_or(c.shown.max_health);
+                    c.shown.armor = armor.unwrap_or(c.shown.armor);
+                }
+            }
+            Inbound::Experience(x) => c.shown.experience = x,
             Inbound::EffectRemoved { entity_id, id } => {
                 if entity_id == c.entity_id {
                     c.effects.remove(&id);
@@ -846,6 +894,13 @@ impl<S: Sim> Engine<S> {
                         c.attack_knockback = modern_attribute_value(a) as f32 / 2.0 > 0.0;
                         c.attack_bases.1 = a.base.clamp(0.0, 5.0) as f32 / 2.0 > 0.0;
                     }
+                    if let Some(a) = attributes.iter().find(|a| a.name == "max_health") {
+                        c.shown.max_health = modern_attribute_value(a) as f32;
+                        c.shown.max_health_base = a.base.clamp(1.0, 1024.0) as f32;
+                    }
+                    if let Some(a) = attributes.iter().find(|a| a.name == "armor") {
+                        c.shown.armor = modern_attribute_value(a) as f32;
+                    }
                     sim.attributes(&attributes);
                 } else {
                     sim.entity_attributes(entity_id, &attributes);
@@ -865,6 +920,9 @@ impl<S: Sim> Engine<S> {
                     let ev = &mut c.pending;
                     h.reset(|e| push_hud(ev, e));
                 }
+                // The next play listener has a scoreboard of its own (and a player list: the
+                // entity tracker is made anew in `drop_level`).
+                empty_scoreboard(c);
                 c.dialog = None;
                 // The play state is over: a sign editor's lines have nowhere to go.
                 c.sign = None;

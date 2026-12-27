@@ -714,7 +714,9 @@ reload at a time; 1.8 – 1.16: one pack at a time, a new one cancels the loadin
   `biome_at(x, y, z)` and `biome_name(id)` (26.x registry ids after the client's zoom,
   1.8.9 / 1.12.2 column biomes; 1.16.5 names only, its seeded zoom is not implemented),
   `block_entity_at(x, y, z)`, `block_light` / `sky_light` (1.8.9 / 1.12.2). Biomes, block
-  entities and light are kept only when `Client::world_config` asks for them.
+  entities and light are kept only when `Client::world_config` asks for them. About the world as a
+  whole: `dimension_info()`, `biome_registry()`, `biome_zoom_seed()` (made from the packets on each
+  call: ask after a join or a respawn).
 - `ctx.scoreboard()` (`Interests::SCOREBOARD`, every version): objectives, scores and display
   slots; `sidebar(team_color)` gives the sidebar as the client draws it (value descending,
   then name ignoring case; `#` names hidden; 15 lines). Teams: `ctx.teams()`
@@ -1551,7 +1553,11 @@ All read-only and free unless used:
   besides block states (light, biomes, block entities; default: nothing extra).
 - `ctx.world().column(cx, cz)` / `view.world().column(..)`: the stored `ghast::world::Column`
   (sections, light, biomes) for bulk reads, instead of one `raw_block` call per block
-  (1.8.9 – 1.16.5; on 26.x use the typed reads `biome_at`, `block_entity_at`, `border`).
+  (1.8.9 – 1.16.5; on 26.x use `column_snapshot` or the typed reads `biome_at`, `block_entity_at`,
+  `border`).
+- `view.world().column_snapshot(cx, cz)` (every version): a copy of a column (blocks, biomes, block
+  entities) to encode or save on another thread. It takes about a microsecond; on 26.x the next block
+  change in the column copies its sections, while the snapshot is held and only then.
 - `ctx.swings()`: arm swings written so far (behaviour, actions and held buttons).
 - `Behavior::after_tick(&TickView)`: called after every movement step (also while on hold or
   after the behaviour finished) with the sent pose, world, entities, inventory and events.

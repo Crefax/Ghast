@@ -8,6 +8,21 @@ impl WorldView for Box<dyn Sim> {
     fn column(&self, chunk_x: i32, chunk_z: i32) -> Option<&ghast_world::Column> {
         (**self).column(chunk_x, chunk_z)
     }
+    fn column_snapshot(&self, chunk_x: i32, chunk_z: i32) -> Option<ghast_world::ColumnSnapshot> {
+        (**self).column_snapshot(chunk_x, chunk_z)
+    }
+    fn dimension_info(&self) -> Option<DimensionInfo> {
+        (**self).dimension_info()
+    }
+    fn biome_registry(&self) -> Vec<BiomeEntry> {
+        (**self).biome_registry()
+    }
+    fn biome_zoom_seed(&self) -> Option<i64> {
+        (**self).biome_zoom_seed()
+    }
+    fn build_height(&self) -> Option<(i32, i32)> {
+        (**self).build_height()
+    }
     fn border(&self) -> Option<&ghast_world::Border> {
         (**self).border()
     }
@@ -251,6 +266,9 @@ impl Sim for Box<dyn Sim> {
     }
     fn air_supply(&self) -> Option<i32> {
         (**self).air_supply()
+    }
+    fn frozen_ticks(&self) -> i32 {
+        (**self).frozen_ticks()
     }
     #[cfg(feature = "v1_8")]
     fn v1_8_player(&self) -> Option<&ghast_physics::v1_8::PlayerState> {

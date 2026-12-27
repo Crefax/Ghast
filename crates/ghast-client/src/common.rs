@@ -132,7 +132,7 @@ pub struct ChatMessage {
     pub sender: Option<Uuid>,
     /// 1.20.3+: the text already rendered from the NBT component (`json` is empty then), and
     /// the component itself where it is kept. One box: a JSON message clones and drops one
-    /// `None`, and `ChatMessage` stays small (see the `death_keeps_inbound_byte_tag` test).
+    /// `None`, and `ChatMessage` stays small (see the `death_fits_beside_the_tag` test).
     pub(crate) rendered: Option<Box<Rendered>>,
 }
 
@@ -140,10 +140,31 @@ pub struct ChatMessage {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Rendered {
     /// The plain text, with legacy `§` codes kept.
-    pub(crate) text: Box<str>,
-    /// 26.x system messages: the NBT component (a private copy), for
-    /// [`ChatMessage::plain_with`] and [`ChatMessage::translation`].
-    pub(crate) component: Option<ghast_protocol::nbt::AnonNbt>,
+    text: Box<str>,
+    component: Kept,
+}
+
+/// What a rendered message has of its component (a copy, not a part of the receive buffer).
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum Kept {
+    /// Nothing: only the text is known.
+    Text,
+    /// A 26.x system message's own, for [`ChatMessage::component`], [`ChatMessage::plain_with`]
+    /// and [`ChatMessage::translation`].
+    Sent(ghast_protocol::nbt::AnonNbt),
+    /// 26.x player chat: the NBT of what the message's chat type makes of its parts. Nobody has
+    /// read it yet: [`ChatMessage::component`] does.
+    Made(Bytes),
+}
+
+impl Rendered {
+    /// The component of a system message.
+    fn system(&self) -> Option<&ghast_protocol::nbt::AnonNbt> {
+        match &self.component {
+            Kept::Sent(c) => Some(c),
+            Kept::Text | Kept::Made(_) => None,
+        }
+    }
 }
 
 impl ChatMessage {
@@ -167,7 +188,22 @@ impl ChatMessage {
             sender,
             rendered: Some(Box::new(Rendered {
                 text: text.into_boxed_str(),
-                component: None,
+                component: Kept::Text,
+            })),
+        }
+    }
+
+    /// A 26.x player chat message: its plain text and the NBT of the component its chat type
+    /// makes of the sender, the content and the target (read when somebody asks for it).
+    #[cfg_attr(not(ghast_modern), allow(dead_code))]
+    pub(crate) fn decorated(text: String, made: Bytes, sender: Option<Uuid>) -> Self {
+        ChatMessage {
+            json: ByteString::from_static(""),
+            position: ChatPosition::Chat,
+            sender,
+            rendered: Some(Box::new(Rendered {
+                text: text.into_boxed_str(),
+                component: Kept::Made(made),
             })),
         }
     }
@@ -180,18 +216,46 @@ impl ChatMessage {
         position: ChatPosition,
         sender: Option<Uuid>,
     ) -> Self {
-        let own =
-            ghast_protocol::nbt::AnonNbt::from_bytes(bytes::Bytes::copy_from_slice(nbt.as_bytes()))
-                .ok();
+        let mut own = nbt.clone();
+        own.detach();
         ChatMessage {
             json: ByteString::from_static(""),
             position,
             sender,
             rendered: Some(Box::new(Rendered {
                 text: ghast_protocol::chat::nbt_to_plain_text(nbt).into_boxed_str(),
-                component: own,
+                component: Kept::Sent(own),
             })),
         }
+    }
+
+    /// The message's component as the server sent it, with its colours, translation keys and
+    /// hover texts: [`Component::to_json`] reads it as JSON on every version. A 26.x player
+    /// message is the component its chat type makes of it, as the vanilla client shows it (e.g.
+    /// `{"translate":"chat.type.text","with":[sender,message]}`).
+    ///
+    /// ```
+    /// use ghast_client::ChatMessage;
+    /// use ghast_client::common::ChatPosition;
+    /// let json = r#"{"text":"Hi","color":"red"}"#;
+    /// let msg = ChatMessage::from_json(json.into(), ChatPosition::System, None);
+    /// assert_eq!(msg.component().to_json(), json);
+    /// ```
+    ///
+    /// [`Component::to_json`]: ghast_protocol::chat::Component::to_json
+    #[must_use]
+    pub fn component(&self) -> ghast_protocol::chat::Component {
+        use ghast_protocol::chat::Component;
+        let Some(r) = self.rendered.as_deref() else {
+            return Component::from_json(self.json.clone());
+        };
+        let nbt = match &r.component {
+            Kept::Sent(c) => Some(c.clone()),
+            // (parts nested so deep that they are no component together: the text)
+            Kept::Made(b) => ghast_protocol::nbt::AnonNbt::from_bytes(b.clone()).ok(),
+            Kept::Text => None,
+        };
+        nbt.map_or_else(|| Component::from_text(r.text.clone()), Component::from_nbt)
     }
 
     /// The message as plain text without `§` codes, with `translate` components rendered
@@ -213,10 +277,10 @@ impl ChatMessage {
     #[must_use]
     pub fn plain_with(&self, tr: &(impl crate::lang::Translate + ?Sized)) -> String {
         let text = match self.rendered.as_deref() {
-            Some(Rendered {
-                component: Some(c), ..
-            }) => ghast_protocol::chat::nbt_to_plain_text_with(c, tr),
-            Some(r) => r.text.to_string(),
+            Some(r) => match r.system() {
+                Some(c) => ghast_protocol::chat::nbt_to_plain_text_with(c, tr),
+                None => r.text.to_string(),
+            },
             None => ghast_protocol::chat::to_plain_text_with(&self.json, tr),
         };
         ghast_protocol::chat::strip_formatting(&text)
@@ -241,10 +305,7 @@ impl ChatMessage {
     pub fn translation(&self) -> Option<ghast_protocol::chat::Translation> {
         let none = std::collections::HashMap::<String, String>::new();
         match self.rendered.as_deref() {
-            Some(Rendered {
-                component: Some(c), ..
-            }) => ghast_protocol::chat::nbt_translation(c, &none),
-            Some(_) => None,
+            Some(r) => ghast_protocol::chat::nbt_translation(r.system()?, &none),
             None => ghast_protocol::chat::json_translation(&self.json, &none),
         }
     }
@@ -262,6 +323,39 @@ impl ChatMessage {
     #[must_use]
     pub fn plain(&self) -> String {
         ghast_protocol::chat::strip_formatting(&self.text())
+    }
+}
+
+/// The number behind the `revision()` of a state (teams, scoreboard, HUD …): another one after
+/// every change, and no two states of a process share one, so a state made anew (a join, an
+/// interest switched off and on) differs from the one before it as well.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct Revision(u64);
+
+impl Default for Revision {
+    fn default() -> Self {
+        static STATES: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
+        let state = STATES.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+        Revision(u64::from(state) << 32)
+    }
+}
+
+impl Revision {
+    #[inline]
+    pub(crate) fn bump(&mut self) {
+        self.0 = self.0.wrapping_add(1);
+    }
+
+    #[inline]
+    pub(crate) fn get(self) -> u64 {
+        self.0
+    }
+}
+
+/// Two states are equal by what they hold, however they came to it.
+impl PartialEq for Revision {
+    fn eq(&self, _: &Self) -> bool {
+        true
     }
 }
 
@@ -389,6 +483,67 @@ impl Default for Health {
             food: 20,
             saturation: 5.0,
             absorption: 0.0,
+        }
+    }
+}
+
+/// The player's experience as the HUD shows it (`experience`; [`crate::TickContext::experience`]).
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
+pub struct Experience {
+    /// The level (the number above the bar).
+    pub level: i32,
+    /// How far the bar is filled to the next level, 0 – 1.
+    pub progress: f32,
+    /// Experience points gathered in all.
+    pub total: i32,
+}
+
+impl Experience {
+    /// As in the packet.
+    #[must_use]
+    pub const fn new(level: i32, progress: f32, total: i32) -> Self {
+        Experience {
+            level,
+            progress,
+            total,
+        }
+    }
+}
+
+/// The weather of the client's world ([`crate::TickContext::weather`]), as the server's game
+/// events set it: vanilla servers fade both levels in and out by 0.01 a tick.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+#[non_exhaustive]
+pub struct Weather {
+    /// How hard it rains (or snows), 0 – 1.
+    pub rain: f32,
+    /// The thunder level, 0 – 1, as sent; the client darkens the sky by
+    /// [`Weather::thunder_drawn`].
+    pub thunder: f32,
+}
+
+impl Weather {
+    /// The thunder level the client draws with (`getThunderLevel`: thunder times rain).
+    #[must_use]
+    pub fn thunder_drawn(&self) -> f32 {
+        self.thunder * self.rain
+    }
+
+    /// A weather game event: 1 starts the rain at level 0 (the server raises it from there), 2
+    /// stops it at level 1, 7 and 8 set the levels.
+    pub(crate) fn event(&mut self, reason: u8, value: f32) {
+        let level = if value.is_finite() {
+            value.clamp(0.0, 1.0)
+        } else {
+            0.0
+        };
+        match reason {
+            1 => self.rain = 0.0,
+            2 => self.rain = 1.0,
+            7 => self.rain = level,
+            8 => self.thunder = level,
+            _ => {}
         }
     }
 }
@@ -901,8 +1056,12 @@ pub struct JoinGame {
 }
 
 /// Clientbound play packets the core understands, common to every version.
+// `repr(u8)`: the tag is a byte of its own. Left alone, rustc keeps it inside a `String` of the
+// largest variant whenever the others fit beside that, and every `match` and drop then decodes a
+// 64-bit value (about 40 instructions per plain engine tick).
 #[derive(Debug, Clone, PartialEq)]
 #[non_exhaustive]
+#[repr(u8)]
 pub enum Inbound {
     /// Keep-alive to echo.
     KeepAlive(i64),
@@ -990,6 +1149,22 @@ pub enum Inbound {
         /// `generic.attack_speed`.
         attack_speed: Option<LegacyAttribute>,
     },
+    /// [`Inbound::LegacyAttributes`] with the values the HUD shows (1.8 – 1.16.5 entity
+    /// properties packet).
+    LivingAttributes {
+        /// The entity.
+        entity_id: i32,
+        /// `generic.movement_speed`.
+        movement_speed: Option<LegacyAttribute>,
+        /// `generic.attack_speed` (1.9+).
+        attack_speed: Option<LegacyAttribute>,
+        /// The value of `generic.max_health`.
+        max_health: Option<f32>,
+        /// The value of `generic.armor` (1.9+).
+        armor: Option<f32>,
+    },
+    /// The player's experience (`experience`).
+    Experience(Experience),
     /// A status effect was applied to an entity.
     EffectApplied(StatusEffect),
     /// The world's spawn point.

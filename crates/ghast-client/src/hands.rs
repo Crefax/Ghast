@@ -189,6 +189,18 @@ pub(crate) fn attack_strength_at(ticks: u32, attack_speed: f64) -> f32 {
     ((ticks as f32 + 0.5) / period).clamp(0.0, 1.0)
 }
 
+/// The same with an offset of 0 (`getAttackCooldownProgress(0.0F)`): what the HUD draws.
+pub(crate) fn attack_charge_at(ticks: u32, attack_speed: f64) -> f32 {
+    let period = (1.0 / attack_speed * 20.0) as f32;
+    let charge = ticks as f32 / period;
+    // (0 / 0 with an attack speed without end)
+    if charge.is_nan() {
+        0.0
+    } else {
+        charge.clamp(0.0, 1.0)
+    }
+}
+
 /// 26.x `Player.cannotAttackWithItem`: the attack strength ticker `ticks` over the attack
 /// strength delay is below the stack's `minimum_attack_charge` (`charge`; 0: none).
 #[cfg_attr(not(ghast_modern), allow(dead_code))]

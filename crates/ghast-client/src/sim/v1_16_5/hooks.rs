@@ -34,6 +34,27 @@ impl WorldView for Sim16 {
         self.world.column(chunk_x, chunk_z)
     }
 
+    // The join packet's codec, from the session's copy.
+    fn dimension_info(&self) -> Option<crate::DimensionInfo> {
+        use ghast_protocol::v1_16_5::play::clientbound as cb;
+        let login: cb::Login = self.session.login.as_ref()?.decode_as().ok()?;
+        let respawn = self.session.respawn.as_ref();
+        let respawn = respawn.and_then(|r| r.decode_as::<cb::Respawn>().ok());
+        let dimension = respawn.map_or(login.dimension, |r| r.dimension);
+        super::info::codec_dimension(&login.dimension_codec, &dimension)
+    }
+
+    fn biome_registry(&self) -> Vec<crate::BiomeEntry> {
+        use ghast_protocol::v1_16_5::play::clientbound::Login;
+        let login = self.session.login.as_ref();
+        let login = login.and_then(|r| r.decode_as::<Login>().ok());
+        login.map_or_else(Vec::new, |p| super::info::codec_biomes(&p.dimension_codec))
+    }
+
+    fn biome_zoom_seed(&self) -> Option<i64> {
+        self.session.login.as_ref().map(|_| self.rt.seed)
+    }
+
     fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32> {
         self.world.block_state(x, y, z).map(|s| u32::from(s.id()))
     }

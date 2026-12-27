@@ -24,6 +24,183 @@ fn spawn_raw(eid: i32, uuid: u128, ty: &str, pos: [f64; 3]) -> RawPacket {
     RawPacket::new(cb::id::SPAWN_ENTITY, b.freeze())
 }
 
+/// The play login of player entity `id` in the overworld.
+pub(super) fn login_raw(id: i32) -> RawPacket {
+    use super::super::{GAME, proto::play::clientbound as cb};
+    use crate::GameVersion;
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    let mut b = bytes::BytesMut::new();
+    b.put_i32(id);
+    b.put_u8(0);
+    b.put_varint(1);
+    b.put_string("minecraft:overworld").unwrap();
+    b.put_varint(20);
+    b.put_varint(12);
+    b.put_varint(12);
+    b.put_u8(0);
+    b.put_u8(1);
+    b.put_u8(0);
+    b.put_varint(0);
+    b.put_string("minecraft:overworld").unwrap();
+    // 26.4 dropped the hashed seed and the debug flag.
+    let old_spawn_info = GAME.protocol() < 778;
+    if old_spawn_info {
+        b.put_i64(0);
+    }
+    if GAME == GameVersion::V26_1 || GAME == GameVersion::V26_2 {
+        b.put_i8(0);
+        b.put_u8(0xFF);
+    } else {
+        b.put_varint(0);
+        b.put_varint(-1);
+    }
+    if old_spawn_info {
+        b.put_u8(0);
+    }
+    b.put_u8(0);
+    b.put_u8(0);
+    b.put_varint(0);
+    b.put_varint(63);
+    b.put_u8(0);
+    if GAME != GameVersion::V26_1 {
+        b.put_u8(0);
+    }
+    RawPacket::new(cb::id::LOGIN, b.freeze())
+}
+
+/// The player list and the scoreboard are the play listener's
+/// (`ClientPacketListener.playerInfoMap`, `scoreboard`): another login keeps them, a
+/// reconfiguration makes a new listener with neither. The teams here are the ones that decide
+/// who pushes the player.
+#[test]
+fn what_a_new_play_listener_forgets() {
+    use super::super::proto::play::clientbound as cb;
+    use crate::sim::teams::TeamLayout;
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    // player_info: add_player for one profile, no properties.
+    let mut b = bytes::BytesMut::new();
+    b.put_u8(1);
+    b.put_varint(1);
+    b.put_u128(0x55);
+    b.put_string("Steve").unwrap();
+    b.put_varint(0);
+    let info = RawPacket::new(cb::id::PLAYER_INFO, b.freeze());
+    // set_player_team: a new team with Steve whose members push nobody.
+    let mut b = bytes::BytesMut::new();
+    b.put_string("red").unwrap();
+    b.put_i8(0);
+    let texts = |b: &mut bytes::BytesMut, n: usize| b.put_slice(&[8, 0, 0].repeat(n));
+    if matches!(super::super::TEAM_LAYOUT, TeamLayout::RuleBeforeAffixes) {
+        texts(&mut b, 1);
+        b.put_u8(0);
+        b.put_varint(0);
+        b.put_varint(1);
+        b.put_varint(12);
+        texts(&mut b, 2);
+    } else {
+        texts(&mut b, 3);
+        b.put_varint(0);
+        b.put_varint(1);
+        b.put_u8(0);
+        b.put_u8(0);
+    }
+    b.put_varint(1);
+    b.put_string("Steve").unwrap();
+    let team = RawPacket::new(cb::id::TEAMS, b.freeze());
+
+    let mut s = ModernSim::test_overworld();
+    s.set_entities(crate::client::entity_config(
+        crate::Interests::ENTITIES | crate::Interests::PLAYER_LIST,
+        super::super::GAME.caps(),
+    ));
+    let has = |s: &ModernSim| {
+        let players = s.entities.as_ref().unwrap().players().count();
+        let teams = s.teams.as_deref().unwrap();
+        (players, teams.may_push("Steve", "bot"))
+    };
+    assert_eq!(has(&s), (0, true));
+    for raw in [login_raw(7), info, team, login_raw(8)] {
+        s.world_packet(&raw).unwrap();
+    }
+    assert_eq!((s.own.id, has(&s)), (8, (1, false)));
+    let revision = s.entities.as_ref().unwrap().players_revision();
+    s.drop_level();
+    assert_eq!(has(&s), (0, true));
+    assert_ne!(s.entities.as_ref().unwrap().players_revision(), revision);
+    s.world_packet(&login_raw(9)).unwrap();
+    assert_eq!(has(&s), (0, true));
+}
+
+/// `dimension_info`, `biome_registry` and `biome_zoom_seed` of the synced registries: vanilla
+/// entries come without data, a server's own with what it sent (biomes only when the world
+/// keeps them).
+#[test]
+fn world_info_from_the_registries() {
+    use super::super::proto::configuration::clientbound as cb;
+    use ghast_protocol::nbt::{AnonNbt, Compound, Tag};
+    let tag = |entries: &[(&str, Tag)]| {
+        let entries = entries.iter().map(|(k, v)| (k.to_string(), v.clone()));
+        Tag::Compound(Compound(entries.collect()))
+    };
+    let registry = |id: &str, entries: &[(&str, Option<&Tag>)]| {
+        let entry = |(key, value): &(&str, Option<&Tag>)| cb::RegistryDataEntries {
+            key: (*key).into(),
+            value: value.map(|t| AnonNbt::from_tag(t).unwrap()),
+        };
+        RawPacket::from_packet(&cb::RegistryData {
+            id: id.into(),
+            entries: entries.iter().map(entry).collect(),
+        })
+        .unwrap()
+    };
+    let deep = tag(&[
+        ("min_y", Tag::Int(-128)),
+        ("height", Tag::Int(512)),
+        ("has_ceiling", Tag::Byte(1)),
+        ("ambient_light", Tag::Float(0.5)),
+    ]);
+    let misty = tag(&[
+        ("has_precipitation", Tag::Byte(1)),
+        ("temperature", Tag::Float(0.5)),
+    ]);
+    for keep in [false, true] {
+        let mut s = ModernSim::with(&SimOptions {
+            world: Some(ghast_world::WorldConfig::default().with_biomes(keep)),
+            ..SimOptions::default()
+        });
+        let w: &dyn WorldView = &s;
+        assert_eq!((w.dimension_info(), w.biome_zoom_seed()), (None, None));
+        assert!(w.biome_registry().is_empty());
+        let dimensions = [("minecraft:the_end", None), ("x:deep", Some(&deep))];
+        s.registry_data(&registry("minecraft:dimension_type", &dimensions));
+        let biomes = [("minecraft:plains", None), ("x:misty", Some(&misty))];
+        s.registry_data(&registry("minecraft:worldgen/biome", &biomes));
+        for (k, name, min_y, height, sky, ceiling, light, data) in [
+            (0, "minecraft:the_end", 0, 256, true, false, 0.25, None),
+            (1, "x:deep", -128, 512, false, true, 0.5, Some(&deep)),
+        ] {
+            s.world.enter_dimension_with("a:world", k, 8, 99, 12);
+            let d = s.dimension_info().unwrap();
+            assert_eq!(d.type_name.as_deref(), Some(name));
+            assert_eq!((d.min_y, d.height, d.sea_level), (min_y, height, 12));
+            assert_eq!((d.has_skylight, d.has_ceiling), (sky, ceiling));
+            assert_eq!((d.ambient_light, d.data.as_ref()), (light, data));
+        }
+        let got = s.biome_registry();
+        let got: Vec<_> = got.iter().map(|b| (b.id, &*b.name, &b.data)).collect();
+        let own = keep.then(|| misty.clone());
+        assert_eq!(
+            got,
+            [(0, "minecraft:plains", &None), (1, "x:misty", &own)],
+            "keep {keep}"
+        );
+        let zoomed = !super::super::world::BLOCK_BIOMES;
+        assert_eq!(s.biome_zoom_seed(), zoomed.then_some(99));
+    }
+}
+
 /// A moving piston that arrives in chunk data (its block entity in the column's list) stays
 /// inert, as on the vanilla client (`MovingPistonBlock.newBlockEntity` is null, so the chunk's
 /// tag loads into nothing; oracle cases `chunk_moving_*`, where the player also walks through

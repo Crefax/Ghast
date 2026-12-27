@@ -60,6 +60,42 @@ impl WorldView for ModernSim {
         self.world.biome_name(id)
     }
 
+    fn dimension_info(&self) -> Option<crate::DimensionInfo> {
+        let d = &self.world.dimension()?.kind;
+        Some(crate::DimensionInfo {
+            type_name: Some(d.name.clone()),
+            min_y: d.min_y,
+            height: d.height,
+            has_skylight: d.has_skylight,
+            has_ceiling: d.has_ceiling,
+            ambient_light: d.ambient_light,
+            sea_level: self.world.sea_level(),
+            data: d.nbt.as_ref().and_then(|n| n.parse().ok()?),
+        })
+    }
+
+    fn biome_registry(&self) -> Vec<crate::BiomeEntry> {
+        let r = self.world.registries();
+        // Without data (biomes not kept) the names alone.
+        let data = |k: usize| r.biome_data.get(k)?.as_ref()?.parse().ok()?;
+        let names = r.biome_names.iter().enumerate();
+        let entry = names.map(|(k, name)| {
+            Some(crate::BiomeEntry {
+                id: u16::try_from(k).ok()?,
+                name: name.to_string(),
+                data: data(k),
+            })
+        });
+        entry.flatten().collect()
+    }
+
+    fn biome_zoom_seed(&self) -> Option<i64> {
+        if super::super::world::BLOCK_BIOMES {
+            return None;
+        }
+        self.world.dimension().map(|_| self.world.biome_zoom_seed())
+    }
+
     fn block_entity_at(&self, x: i32, y: i32, z: i32) -> Option<&ghast_world::BlockEntity> {
         self.world.block_entity(x, y, z)
     }
@@ -212,10 +248,7 @@ impl Sim for ModernSim {
                     self.filter_dirty = true;
                 }
                 self.own.id = raw.decode_as::<cb::Login>()?.entity_id;
-                // A new play phase: a new client scoreboard.
-                if let Some(t) = &mut self.teams {
-                    t.clear();
-                }
+                // (the teams stay: the scoreboard is the play listener's, `drop_level`)
                 self.own.rockets.clear();
                 self.own.mounts.clear();
             }
@@ -518,8 +551,12 @@ impl Sim for ModernSim {
         self.session = SessionPackets::default();
         self.updates.list.clear();
         self.updates.dropped = 0;
+        // The next play listener starts with an empty player list and an empty scoreboard.
         if let Some(t) = &mut self.entities {
             *t = super::entity::Tracker::new(t.config());
+        }
+        if let Some(t) = &mut self.teams {
+            t.clear();
         }
         self.reset_player();
     }
@@ -552,6 +589,7 @@ impl Sim for ModernSim {
         self.absorption_dirty |= self.absorption != 0.0;
         self.absorption = 0.0;
         self.air = None;
+        self.frozen = 0;
         // A new player entity: its piston move budget starts over.
         self.pistons.reset_player();
         self.piston_uncertain_at = None;
@@ -567,7 +605,7 @@ impl Sim for ModernSim {
         let old_mining = self.mining;
         let old_ranges = self.ranges;
         let old_moves = (self.ext.attributes, self.movement_attributes);
-        let old_flags = (self.server_flags, self.absorption, self.air);
+        let old_flags = (self.server_flags, self.absorption, self.air, self.frozen);
         let old_data = (self.ext.fall_flying, self.ext.spin_attack);
         self.reset_player();
         // The new LocalPlayer's FoodData starts full (20) whatever is kept; the server's health
@@ -586,7 +624,7 @@ impl Sim for ModernSim {
             p.set_pose(old.pose);
             (self.ext.fall_flying, self.ext.spin_attack) = old_data;
             self.ext_active |= old_data.0 || old_data.1;
-            (self.server_flags, self.absorption, self.air) = old_flags;
+            (self.server_flags, self.absorption, self.air, self.frozen) = old_flags;
             self.absorption_dirty = true;
         }
         if keep & 1 != 0 {
@@ -752,8 +790,11 @@ impl Sim for ModernSim {
 
     fn attributes(&mut self, attributes: &[AttributeUpdate]) {
         for a in attributes {
-            // The engine's (the attack strength and knockback), not movement.
-            if matches!(a.name, "attack_speed" | "attack_knockback") {
+            // The engine's (the attack strength and knockback, the HUD), not movement.
+            if matches!(
+                a.name,
+                "attack_speed" | "attack_knockback" | "max_health" | "armor"
+            ) {
                 continue;
             }
             if let Some(r) = &mut self.rec {
@@ -844,6 +885,10 @@ impl Sim for ModernSim {
 
     fn air_supply(&self) -> Option<i32> {
         self.air
+    }
+
+    fn frozen_ticks(&self) -> i32 {
+        self.frozen
     }
 
     fn set_flying(&mut self, flying: bool, out: &mut Vec<Outbound>) {

@@ -207,53 +207,13 @@ mod tests {
     #[test]
     fn passenger_of_an_unmodelled_vehicle() {
         use super::super::proto::play::clientbound as cb;
-        use bytes::BufMut;
-        use ghast_protocol::codec::McWrite;
         let mut s = ModernSim::test_overworld();
         s.set_entities(crate::client::entity_config(
             crate::Interests::ENTITIES,
             super::super::GAME.caps(),
         ));
-        // The play login of player entity 7 in the overworld (the tracker's own entry).
-        let game = super::super::GAME;
-        let mut b = bytes::BytesMut::new();
-        b.put_i32(7);
-        b.put_u8(0);
-        b.put_varint(1);
-        b.put_string("minecraft:overworld").unwrap();
-        b.put_varint(20);
-        b.put_varint(12);
-        b.put_varint(12);
-        b.put_u8(0);
-        b.put_u8(1);
-        b.put_u8(0);
-        b.put_varint(0);
-        b.put_string("minecraft:overworld").unwrap();
-        // 26.4 dropped the hashed seed and the debug flag.
-        let old_spawn_info = game.protocol() < 778;
-        if old_spawn_info {
-            b.put_i64(0);
-        }
-        if game == crate::GameVersion::V26_1 || game == crate::GameVersion::V26_2 {
-            b.put_i8(0);
-            b.put_u8(0xFF);
-        } else {
-            b.put_varint(0);
-            b.put_varint(-1);
-        }
-        if old_spawn_info {
-            b.put_u8(0);
-        }
-        b.put_u8(0);
-        b.put_u8(0);
-        b.put_varint(0);
-        b.put_varint(63);
-        b.put_u8(0);
-        if game != crate::GameVersion::V26_1 {
-            b.put_u8(0);
-        }
-        s.world_packet(&RawPacket::new(cb::id::LOGIN, b.freeze()))
-            .unwrap();
+        // (the tracker's own entry)
+        s.world_packet(&super::super::tests::login_raw(7)).unwrap();
         assert_eq!(s.own.id, 7);
         let cow = RawPacket::from_packet(&cb::SpawnEntity {
             entity_id: 20,

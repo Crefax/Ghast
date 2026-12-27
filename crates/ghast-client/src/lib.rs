@@ -80,6 +80,7 @@ mod engine;
 ))]
 #[path = "engine/tests/bench.rs"]
 mod engine_bench;
+pub mod entity_items;
 mod error;
 pub mod fishing;
 pub mod hands;
@@ -162,7 +163,7 @@ pub use ghast_protocol::BlockPos;
 pub use ghast_world as world;
 pub use hands::{BlockHit, Button, Buttons, PressOutcome};
 pub use interest::Interests;
-pub use sim::{ForceStepPosition, WorldView};
+pub use sim::{BiomeEntry, DimensionInfo, ForceStepPosition, WorldView};
 pub use swarm::{BotContext, BotError, BotHandle, ShutdownReport, Swarm, SwarmBuilder};
 pub use version::GameVersion;
 

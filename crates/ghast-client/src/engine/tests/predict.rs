@@ -255,6 +255,41 @@ fn ack_without_update_restores_the_block() {
     }
 }
 
+/// The block changes a behaviour hears since the last call.
+fn heard(e: &mut Engine<Box<dyn Sim>>) -> Vec<(BlockPos, u32)> {
+    let mut seen = Vec::new();
+    assert_eq!(e.sim.drain_block_updates(&mut seen), 0);
+    seen
+}
+
+/// A block the ack puts back is a block update for the behaviour (nobody else tells it that the
+/// world changed); a prediction the server agrees with is none.
+#[test]
+fn a_restored_block_is_a_block_update() {
+    for v in modern_versions() {
+        let mut e = modern(v);
+        e.sim.collect_block_updates(true);
+        let (stone, dirt) = (u32::from(state(v, "stone")), state(v, "dirt"));
+        predict(&mut e, A, 1);
+        assert_eq!(heard(&mut e), [], "{v:?}: the client's own");
+        e.sim.world_packet(&ack(v, 1)).unwrap();
+        assert_eq!(heard(&mut e), [(A, stone)], "{v:?}");
+        assert_eq!(block(&e, A), Some(stone), "{v:?}");
+        // The server's update waits for the ack: heard when it comes and when the world has it.
+        predict(&mut e, A, 2);
+        e.sim.world_packet(&block_update(v, A, dirt)).unwrap();
+        assert_eq!(heard(&mut e), [(A, dirt.into())], "{v:?}");
+        assert_eq!(block(&e, A), Some(0), "{v:?}: not yet");
+        e.sim.world_packet(&ack(v, 2)).unwrap();
+        assert_eq!(heard(&mut e), [(A, dirt.into())], "{v:?}");
+        // Approved.
+        predict(&mut e, B, 3);
+        e.sim.world_packet(&block_update(v, B, 0)).unwrap();
+        e.sim.world_packet(&ack(v, 3)).unwrap();
+        assert_eq!(heard(&mut e), [(B, 0)], "{v:?}");
+    }
+}
+
 /// A block update for a predicted block only replaces the remembered server state; at the
 /// ack that state wins (whatever the client predicted).
 #[test]
@@ -607,6 +642,22 @@ mod v1_16_5 {
         assert_eq!(block(&e, B), Some(0));
         e.sync_snap();
         assert_eq!(e.core.pose.pos, FEET);
+    }
+
+    /// A block the answer puts back is a block update for the behaviour; an answer that agrees
+    /// with the client is none.
+    #[test]
+    fn a_restored_block_is_a_block_update() {
+        let mut e = joined();
+        e.sim.collect_block_updates(true);
+        e.sim.dig_sent(A, DigStatus::Finish, true, 0, FEET);
+        e.sim.dig_sent(B, DigStatus::Finish, true, 0, FEET);
+        assert_eq!(heard(&mut e), [], "the client's own");
+        let refused = answer(A, STONE, FINISH, false);
+        e.sim.world_packet(&refused).unwrap();
+        assert_eq!(heard(&mut e), [(A, u32::from(STONE))]);
+        e.sim.world_packet(&answer(B, 0, FINISH, true)).unwrap();
+        assert_eq!(heard(&mut e), []);
     }
 
     /// `breakBlock` leaves the block's fluid (a waterlogged block: a water source).

@@ -368,6 +368,35 @@ pub(crate) struct Core {
     /// 26.x respawn without `KEEP_ATTRIBUTE_MODIFIERS` keeps only these
     /// ([`Capabilities::respawn_keeps_attribute_bases`]).
     attack_bases: (f64, bool),
+    /// What only the HUD shows of our own state: written when the server sends it, read by
+    /// nothing on the tick.
+    shown: Shown,
+}
+
+/// [`Core::shown`].
+#[derive(Debug, Clone, Copy)]
+struct Shown {
+    experience: crate::common::Experience,
+    weather: crate::common::Weather,
+    /// Our `max_health` attribute as the server synced it, and its base (26.x).
+    max_health: f32,
+    max_health_base: f32,
+    /// 1.9+: our `armor` attribute as the server synced it.
+    armor: f32,
+    hardcore: bool,
+}
+
+impl Default for Shown {
+    fn default() -> Self {
+        Shown {
+            experience: Default::default(),
+            weather: Default::default(),
+            max_health: 20.0,
+            max_health_base: 20.0,
+            armor: 0.0,
+            hardcore: false,
+        }
+    }
 }
 
 /// Behaviour bookkeeping of the engine.
@@ -472,6 +501,7 @@ impl Core {
             attack_speed: 4.0,
             attack_knockback: false,
             attack_bases: (4.0, false),
+            shown: Shown::default(),
             aqua_affinity: false,
             broken_now: Vec::new(),
             pick: PickList::default(),
@@ -1126,6 +1156,17 @@ mod tests_cooldowns;
 ))]
 #[path = "tests/time.rs"]
 mod tests_time;
+
+/// What the world view tells about the world as a whole (`tests/world_info.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "tests/world_info.rs"]
+mod tests_world_info;
 
 /// The legacy special menus through the open-window path (`tests/menus.rs`).
 #[cfg(all(

@@ -56,12 +56,41 @@ enum W {
     TabReply(i32, i32, i32, &'static [&'static str]),
 }
 
+/// A text, or a whole component when it starts with `{`.
 fn json(s: &str) -> ByteString {
+    if s.starts_with('{') {
+        return s.into();
+    }
     ByteString::from(format!("{{\"text\":\"{s}\"}}"))
 }
 
+/// The same as NBT (of components with strings, switches, objects and lists of one kind).
 fn nbt(s: &str) -> AnonNbt {
-    AnonNbt::from_tag(&Tag::String(s.into())).unwrap()
+    use ghast_protocol::nbt::{Compound, List};
+    use serde_json::Value;
+    fn tag(v: &Value) -> Tag {
+        match v {
+            Value::Bool(b) => Tag::Byte(i8::from(*b)),
+            Value::String(s) => Tag::String(s.clone()),
+            Value::Array(a) => {
+                let items: Vec<Tag> = a.iter().map(tag).collect();
+                Tag::List(List {
+                    elem_type: items[0].type_id(),
+                    items,
+                })
+            }
+            Value::Object(o) => Tag::Compound(Compound(
+                o.iter().map(|(k, v)| (k.clone(), tag(v))).collect(),
+            )),
+            other => panic!("{other}"),
+        }
+    }
+    let t = if s.starts_with('{') {
+        tag(&serde_json::from_str(s).unwrap())
+    } else {
+        Tag::String(s.into())
+    };
+    AnonNbt::from_tag(&t).unwrap()
 }
 
 fn raw<P: ghast_protocol::Packet>(p: &P) -> Option<RawPacket> {
@@ -416,6 +445,70 @@ fn title_countdown_on_every_version() {
     }
 }
 
+/// Every text of the HUD and a system message keep the component the server sent, readable as the
+/// same JSON on every version, beside the plain text; the revision follows each change.
+#[test]
+fn components_on_every_version() {
+    const A: &str = concat!(
+        r#"{"bold":true,"color":"red","extra":[{"italic":false,"text":"b"},"#,
+        r#"{"translate":"key.jump"}],"text":"a"}"#
+    );
+    const B: &str = r#"{"color":"blue","text":"a"}"#;
+    const C: &str = r#"{"color":"gold","text":"a"}"#;
+    let want = |s: &str| serde_json::from_str::<serde_json::Value>(s).unwrap();
+    let read = |t: Option<&Text>| t.expect("shown").component().to_value();
+    for &v in VERSIONS {
+        let mut e = hud_engine(v);
+        let mut last = tick(&mut e).3.unwrap().revision();
+        let mut after = |e: &mut Engine<Box<dyn Sim>>, w: W| {
+            feed(e, w);
+            let h = tick(e).3.unwrap();
+            let changed = std::mem::replace(&mut last, h.revision()) != h.revision();
+            (h, changed)
+        };
+        assert!(after(&mut e, W::Subtitle(B)).1, "{v:?}");
+        let (h, changed) = after(&mut e, W::Title(A));
+        assert!(changed);
+        assert_eq!(read(h.title()), want(A), "{v:?}");
+        assert_eq!(read(h.subtitle()), want(B), "{v:?}");
+        assert_eq!(h.title().unwrap().plain(), "abkey.jump", "{v:?}");
+        // The countdown is no change.
+        let h = tick(&mut e).3.unwrap();
+        assert_eq!(h.revision(), tick(&mut e).3.unwrap().revision(), "{v:?}");
+        let (h, changed) = after(&mut e, W::ChatOverlay(A));
+        assert!(changed);
+        assert_eq!(read(h.action_bar()), want(A), "{v:?}");
+        if v != GameVersion::V1_8_9 {
+            let h = after(&mut e, W::ActionBar(B)).0;
+            assert_eq!(read(h.action_bar()), want(B), "{v:?}");
+            let h = after(&mut e, W::BossAdd(1, A, 0.5, 2, 0, 0)).0;
+            assert_eq!(h.boss_bars()[0].title.component().to_value(), want(A));
+            let (h, changed) = after(&mut e, W::BossTitle(1, B));
+            assert!(changed);
+            assert_eq!(h.boss_bars()[0].title.component().to_value(), want(B));
+        }
+        let (h, changed) = after(&mut e, W::Header(A, B));
+        assert!(changed);
+        assert_eq!(read(h.header()), want(A), "{v:?}");
+        assert_eq!(read(h.footer()), want(B), "{v:?}");
+        assert!(!after(&mut e, W::Header(A, B)).1, "{v:?}: the same again");
+        // Another colour of the same words is a change.
+        assert!(after(&mut e, W::Header(A, C)).1, "{v:?}");
+
+        let mut got = None;
+        e.core.chat_events = true;
+        feed_raw(&mut e, &packet(v, &W::ChatSystem(A)).unwrap());
+        e.note_inbound(Instant::now());
+        e.tick(
+            &mut Script(|ctx: &mut TickContext<'_>| {
+                got = ctx.events().chat.first().map(|m| m.component().to_value());
+            }),
+            Instant::now(),
+        );
+        assert_eq!(got, Some(want(A)), "{v:?}");
+    }
+}
+
 /// `clear` and `reset` per version.
 #[test]
 fn clear_and_reset_per_version() {
@@ -753,6 +846,72 @@ fn reconfiguration_resets_the_hud() {
         assert!(h.boss_bars().is_empty() && h.header().is_none() && h.title().is_none());
         assert_eq!(h.title_times(), TitleTimes::DEFAULT);
         assert!(h.action_bar().is_some());
+    }
+}
+
+/// What another login finds of the teams, the scoreboard and the HUD, as in the clients: up to
+/// 1.16.5 the scoreboard is the world's and gone with it; on 26.x it is the play listener's, so a
+/// login alone keeps it, a reconfiguration empties it at once, and what the server sends between
+/// that and the login stays. The HUD outlives a login on every version. (The player list and the
+/// teams of the physics: `sim::modern::tests::what_a_new_play_listener_forgets`.)
+#[test]
+fn what_another_login_keeps() {
+    let team = super::tests_self::team_packet;
+    let score = |v, s: &[S]| s.iter().map(|s| score_packet(v, s)).collect::<Vec<_>>();
+    for &v in VERSIONS {
+        let mut e = hud_engine(v);
+        e.track_teams(true);
+        e.track_scoreboard(true);
+        let fill = |e: &mut Engine<Box<dyn Sim>>| {
+            feed_raw(e, &team(v));
+            let kills = [
+                S::Objective("kills", 0, "Kills", false),
+                S::Score("Alice", "kills", 5),
+                S::Display(crate::scoreboard::SIDEBAR, "kills"),
+            ];
+            for raw in score(v, &kills) {
+                feed_raw(e, &raw);
+            }
+            feed(e, W::Header("h", "f"));
+            feed(e, W::Title("t"));
+        };
+        // (the team's member, the score, the sidebar), (header, title)
+        let has = |e: &Engine<Box<dyn Sim>>| {
+            let (t, s) = (e.core.teams.as_deref(), e.core.scoreboard.as_deref());
+            let (t, s, h) = (t.unwrap(), s.unwrap(), e.core.hud.as_deref().unwrap());
+            (
+                [
+                    t.team_of("Alice").is_some(),
+                    s.score("Alice", "kills").is_some(),
+                    s.sidebar(None).is_some(),
+                ],
+                [h.header().is_some(), h.title().is_some()],
+            )
+        };
+        let revisions = |e: &Engine<Box<dyn Sim>>| {
+            let (t, s) = (e.core.teams.as_deref(), e.core.scoreboard.as_deref());
+            [t.unwrap().revision(), s.unwrap().revision()]
+        };
+        fill(&mut e);
+        assert_eq!(has(&e), ([true; 3], [true; 2]), "{v:?}");
+        let before = revisions(&e);
+        join(&mut e);
+        assert_eq!(has(&e), ([modern(v); 3], [true; 2]), "{v:?}: a login");
+        assert_eq!(revisions(&e) == before, modern(v), "{v:?}");
+        if !modern(v) {
+            continue;
+        }
+        e.handle(Inbound::StartConfiguration);
+        assert_eq!(has(&e), ([false; 3], [false; 2]), "{v:?}: configuration");
+        let [t, s] = revisions(&e);
+        assert!(t != before[0] && s != before[1], "{v:?}");
+        // The new listener's first packets, before its login.
+        fill(&mut e);
+        join(&mut e);
+        assert_eq!(has(&e), ([true; 3], [true; 2]), "{v:?}: after it");
+        e.handle(Inbound::StartConfiguration);
+        join(&mut e);
+        assert_eq!(has(&e), ([false; 3], [false; 2]), "{v:?}: again");
     }
 }
 
@@ -1201,7 +1360,10 @@ fn scoreboard_on_every_version() {
         );
         feed_raw(&mut e, &score_packet(v, &S::Objective("hp", 1, "", false)));
         assert_eq!(read(&mut e, Some(4)).unwrap().0, "Kills", "{v:?}");
-        // A new level has an empty scoreboard.
+        // A new level has an empty scoreboard (26.x: a new play listener).
+        if modern(v) {
+            e.handle(Inbound::StartConfiguration);
+        }
         join(&mut e);
         assert!(read(&mut e, None).is_none(), "{v:?}");
         e.track_scoreboard(false);

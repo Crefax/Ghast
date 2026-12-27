@@ -7,8 +7,9 @@ use ghast_protocol::{DecodeError, EncodeError, FrameEncoder, McWrite, PacketFilt
 
 use super::{ClientVersion, GameVersion, V1_8, teleport_target, truncate_utf16};
 use crate::common::{
-    Abilities, ChatMessage, ChatPosition, Death, EntityAction, GameMode, Health, Inbound, JoinGame,
-    LoginInbound, MovePacket, Outbound, Pose, SpawnPoint, StatusEffect, Teleport, Vec3,
+    Abilities, ChatMessage, ChatPosition, Death, EntityAction, Experience, GameMode, Health,
+    Inbound, JoinGame, LoginInbound, MovePacket, Outbound, Pose, SpawnPoint, StatusEffect,
+    Teleport, Vec3,
 };
 use crate::interest::Interests;
 use crate::scoreboard as score;
@@ -259,21 +260,23 @@ impl ClientVersion for V1_8 {
             }
             cb::id::UPDATE_ATTRIBUTES => {
                 let p: cb::UpdateAttributes = raw.decode_as()?;
-                let Some(speed) = p.properties.iter().find(|a| {
-                    a.key.ends_with("generic.movementSpeed")
-                        || a.key.ends_with("generic.movement_speed")
-                }) else {
-                    return Ok(None);
-                };
-                Inbound::MovementSpeed {
-                    entity_id: p.entity_id,
-                    base: speed.value,
-                    modifiers: speed
-                        .modifiers
-                        .iter()
-                        .map(|m| (m.uuid, m.amount, m.operation))
-                        .collect(),
-                }
+                return Ok(super::legacy_attributes(p.entity_id, |names| {
+                    let mut all = p.properties.iter();
+                    let a = all.find(|a| names.iter().any(|n| a.key.ends_with(n)))?;
+                    let mods = a.modifiers.iter();
+                    Some((
+                        a.value,
+                        mods.map(|m| (m.uuid, m.amount, m.operation)).collect(),
+                    ))
+                }));
+            }
+            cb::id::EXPERIENCE => {
+                let p: cb::Experience = raw.decode_as()?;
+                Inbound::Experience(Experience::new(
+                    p.level,
+                    p.experience_bar,
+                    p.total_experience,
+                ))
             }
             cb::id::ENTITY_EFFECT => {
                 let p: cb::EntityEffect = raw.decode_as()?;

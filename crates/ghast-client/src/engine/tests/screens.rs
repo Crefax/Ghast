@@ -797,12 +797,10 @@ fn inbound_size_unchanged() {
     );
 }
 
-/// `Death` must stay at 96 bytes (`ChatMessage` at 80): at 104 it is as large as `Inbound`,
-/// and rustc then stores `Inbound`'s variant tag inside `Death`'s chat message instead of in
-/// its own byte, so every `match` and drop of `Inbound` decodes a 64-bit niche (about 25
-/// instructions per plain engine tick).
+/// `Death` stays within 96 bytes (`ChatMessage` within 80), the room `Inbound` has beside its tag
+/// (a byte of its own: `repr(u8)`).
 #[test]
-fn death_keeps_inbound_byte_tag() {
+fn death_fits_beside_the_tag() {
     assert!(
         std::mem::size_of::<crate::common::Death>() <= 96,
         "{}",

@@ -457,6 +457,128 @@ fn silent_server_freezes_behaviour() {
     assert_eq!(ticks, 2);
 }
 
+/// On hold because the server is silent, `after_tick` still runs but sees no events: a batch
+/// is seen by one tick only, and what arrives with the server's next answer by the next one.
+#[test]
+fn silent_server_does_not_repeat_the_events() {
+    #[derive(Default)]
+    struct Seen {
+        ticks: u32,
+        views: Vec<TickEvents>,
+    }
+    impl Behavior for Seen {
+        fn tick(&mut self, _: &mut TickContext<'_>) {
+            self.ticks += 1;
+        }
+        fn after_tick(&mut self, view: &TickView<'_>) {
+            self.views.push(view.events().clone());
+        }
+    }
+    fn chat(e: &mut Engine<Box<dyn Sim>>, text: &str) {
+        e.handle(Inbound::Chat(ChatMessage {
+            rendered: None,
+            json: format!(r#"{{"text":"{text}"}}"#).into(),
+            position: ChatPosition::System,
+            sender: None,
+        }));
+    }
+    let said = |b: &Seen| -> Vec<Vec<String>> {
+        let plain = |v: &TickEvents| v.chat.iter().map(ChatMessage::plain).collect();
+        b.views.iter().map(plain).collect()
+    };
+    for v in [
+        GameVersion::V1_8_9,
+        GameVersion::V1_16_5,
+        GameVersion::V26_1,
+    ] {
+        let mut e = engine(v);
+        join(&mut e);
+        chat(&mut e, "one");
+        let t0 = Instant::now();
+        let at = |i: u64| t0 + Duration::from_millis(50 * i);
+        e.note_inbound(t0);
+        let mut b = Seen::default();
+        e.tick(&mut b, at(1));
+        assert!(b.views[0].joined && b.views[0].teleported, "{v:?}");
+        // silent for more than 1.5 s: on hold
+        for i in 31..41 {
+            e.tick(&mut b, at(i));
+        }
+        assert_eq!((b.ticks, b.views.len()), (1, 11), "{v:?}");
+        for (i, seen) in b.views[1..].iter().enumerate() {
+            assert_eq!(*seen, TickEvents::default(), "{v:?} silent tick {i}");
+        }
+        // the server answers: its events are seen once, by the next tick
+        e.note_inbound(at(41));
+        chat(&mut e, "two");
+        e.tick(&mut b, at(41));
+        e.tick(&mut b, at(42));
+        assert_eq!(b.ticks, 3, "{v:?}");
+        let said = said(&b);
+        assert_eq!(said[0], ["one"], "{v:?}");
+        assert_eq!(said[11], ["two"], "{v:?}");
+        assert_eq!(said.concat(), ["one", "two"], "{v:?}");
+    }
+}
+
+/// Once the behaviour finished, `after_tick` still runs but sees no events: the last batch is
+/// seen by the tick it finished in only, what comes later by nobody.
+#[test]
+fn a_finished_behaviour_does_not_repeat_the_events() {
+    #[derive(Default)]
+    struct Seen {
+        ticks: u32,
+        views: Vec<TickEvents>,
+    }
+    impl Behavior for Seen {
+        fn tick(&mut self, _: &mut TickContext<'_>) {
+            self.ticks += 1;
+        }
+        fn running(&self) -> bool {
+            self.ticks < 2
+        }
+        fn after_tick(&mut self, view: &TickView<'_>) {
+            self.views.push(view.events().clone());
+        }
+    }
+    for v in [
+        GameVersion::V1_8_9,
+        GameVersion::V1_16_5,
+        GameVersion::V26_1,
+    ] {
+        let mut e = engine(v);
+        join(&mut e);
+        let chat = |e: &mut Engine<Box<dyn Sim>>, text: &str| {
+            e.handle(Inbound::Chat(ChatMessage {
+                rendered: None,
+                json: format!(r#"{{"text":"{text}"}}"#).into(),
+                position: ChatPosition::System,
+                sender: None,
+            }));
+        };
+        let t0 = Instant::now();
+        e.note_inbound(t0);
+        let mut b = Seen::default();
+        chat(&mut e, "one");
+        e.tick(&mut b, t0);
+        chat(&mut e, "two");
+        e.tick(&mut b, t0);
+        for _ in 0..5 {
+            chat(&mut e, "nobody");
+            e.tick(&mut b, t0);
+        }
+        assert_eq!((b.ticks, b.views.len()), (2, 7), "{v:?}");
+        let said = |k: usize| -> Vec<String> {
+            let chat = b.views[k].chat.iter();
+            chat.map(ChatMessage::plain).collect()
+        };
+        assert_eq!((said(0), said(1)), (vec!["one".into()], vec!["two".into()]));
+        for (i, seen) in b.views[2..].iter().enumerate() {
+            assert_eq!(*seen, TickEvents::default(), "{v:?} tick {i} after the end");
+        }
+    }
+}
+
 /// `Client::silent_budget`: once the server is silent and the player moved the budget, the
 /// movement keys stay released (the behaviour still runs) until the server answers again;
 /// off, the player runs on until the full hold.

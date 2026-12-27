@@ -82,13 +82,20 @@ impl Interests {
     /// status effects (`ghast_entity::Entity::effects`), on top of [`Interests::ENTITIES`] or
     /// [`Interests::ENTITY_TRACKING`], on every version, as the vanilla client always keeps
     /// them. Off by default: without it the packets are dropped before decoding (except for
-    /// the types a right click reads). 26.x keeps each stack's item and count, not its
-    /// components. Switching it restarts the tracker empty.
+    /// the types a right click reads). 26.x keeps each stack's item and count, its components
+    /// only with [`Interests::ENTITY_DETAILS`]. Switching it restarts the tracker empty.
     pub const ENTITY_EQUIPMENT: Interests = Interests(1 << 12);
     /// The scoreboard's objectives, scores and display slots ([`crate::TickContext::scoreboard`]:
     /// the sidebar as vanilla draws it, any score) on every version. Off by default: without
     /// it the packets are dropped before decoding.
     pub const SCOREBOARD: Interests = Interests(1 << 14);
+    /// What a picture of the entities needs beyond their places, on top of
+    /// [`Interests::ENTITIES`]: the data components of worn and held items on 26.x (with
+    /// [`Interests::ENTITY_EQUIPMENT`]: [`crate::entity_items::equipment`]; the older versions
+    /// always keep an item's NBT) and the maximum health of living entities
+    /// ([`crate::TickView::vehicle_health`]). Off by default. Switching it restarts the tracker
+    /// empty.
+    pub const ENTITY_DETAILS: Interests = Interests(1 << 15);
     /// Map items ([`crate::TickContext::maps`], [`crate::TickEvents::maps`]): per map id the
     /// colours, icons, scale and lock the server sent, on every version (see [`crate::maps`]).
     /// Off by default: without it the `map` packet is dropped before decoding and no map is

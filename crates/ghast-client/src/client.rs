@@ -1527,6 +1527,8 @@ pub(crate) fn entity_config(
             .with_metadata(metadata)
             .with_equipment(equipment)
             .with_effects(equipment)
+            .with_item_data(interests.contains(Interests::ENTITY_DETAILS))
+            .with_max_health(interests.contains(Interests::ENTITY_DETAILS))
             // Except what a right click on an entity reads (26.x: a saddle, horse armor, an
             // allay's item, a zombie villager's weakness): those types' equipment and effects.
             .with_kept_types(crate::interact::kept_types(caps.data))
@@ -2264,6 +2266,12 @@ mod tests {
             }
         }
         assert_eq!(entity_config(Interests::ENTITY_EQUIPMENT, caps), None);
+        // Item data and maximum health only when asked for.
+        let c = entity_config(Interests::ENTITIES, caps).unwrap();
+        assert!(!c.item_data && !c.max_health);
+        let c = entity_config(Interests::ENTITIES | Interests::ENTITY_DETAILS, caps).unwrap();
+        assert!(c.item_data && c.max_health && !c.equipment);
+        assert_eq!(entity_config(Interests::ENTITY_DETAILS, caps), None);
     }
 
     /// The equipment and effect packets of other entities pass the filter only with

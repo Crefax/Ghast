@@ -36,7 +36,10 @@ impl Sim16 {
                 now.block().name(),
                 state.block().name()
             );
-            self.world.set_block_state(pos.x, pos.y, pos.z, state);
+            if self.world.set_block_state(pos.x, pos.y, pos.z, state) {
+                // The world changes and no block update says so.
+                self.updates.push(pos, u32::from(state.id()));
+            }
             if let Some(at) = at
                 && holds_player(state, pos, &self.player)
             {

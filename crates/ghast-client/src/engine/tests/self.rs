@@ -46,6 +46,8 @@ fn pid(v: GameVersion, name: &str) -> i32 {
                 "spawn" => id::SPAWN_POSITION,
                 "velocity" => id::ENTITY_VELOCITY,
                 "explosion" => id::EXPLOSION,
+                "experience" => id::EXPERIENCE,
+                "game_state" => id::GAME_STATE_CHANGE,
                 _ => unreachable!("{name}"),
             }
         }};
@@ -390,6 +392,173 @@ fn air_supply_from_own_entity_data() {
     }
 }
 
+/// Our `max_health` 30 (20, +50 %) and `armor` 12.6 (10, +2.6), as the server syncs them (1.8.9
+/// has no armor attribute).
+fn feed_hud_attributes(e: &mut Engine<Box<dyn Sim>>, v: GameVersion, id: i32) {
+    use ghast_protocol::{v1_8, v1_12_2, v1_16_5};
+    let modifier = (uuid::Uuid::from_u128(9), 0.5, 1i8);
+    if modern(v) {
+        let a = |name, base, amount, op| crate::common::AttributeUpdate {
+            name,
+            base,
+            modifiers: vec![("minecraft:test".into(), amount, op)],
+        };
+        // (the wire layer passes these two on for our own entity: its test)
+        return e.handle(Inbound::Attributes {
+            entity_id: id,
+            attributes: vec![a("max_health", 20.0, 0.5, 1), a("armor", 10.0, 2.6, 0)],
+        });
+    }
+    let mut b = bytes::BytesMut::new();
+    let keys = match v {
+        GameVersion::V1_16_5 => ["minecraft:generic.max_health", "minecraft:generic.armor"],
+        _ => ["generic.maxHealth", "generic.armor"],
+    };
+    b.put_varint(id);
+    b.put_i32(3);
+    for (key, base, (uuid, amount, op)) in [
+        ("generic.knockbackResistance", 0.0, modifier),
+        (keys[0], 20.0, modifier),
+        (keys[1], 10.0, (modifier.0, 2.6, 0)),
+    ] {
+        b.put_string(key).unwrap();
+        b.put_f64(base);
+        b.put_varint(1);
+        b.put_slice(uuid.as_bytes());
+        b.put_f64(amount);
+        b.put_i8(op);
+    }
+    let id = match v {
+        GameVersion::V1_8_9 => v1_8::play::clientbound::id::UPDATE_ATTRIBUTES,
+        GameVersion::V1_12_2 => v1_12_2::play::clientbound::id::ENTITY_UPDATE_ATTRIBUTES,
+        _ => v1_16_5::play::clientbound::id::ENTITY_UPDATE_ATTRIBUTES,
+    };
+    feed(e, &RawPacket::new(id, b.freeze()));
+}
+
+/// The attack indicator as the game draws it (`getAttackCooldownProgress(0)`): empty after a swing
+/// and full when the whole time is over, half a tick behind the strength of a hit.
+#[test]
+fn attack_charge_is_the_indicator() {
+    for v in VERSIONS {
+        let mut e = engine(v);
+        let old = v == GameVersion::V1_8_9;
+        // (a sword: 12.5 ticks; the last one is no speed a player can have)
+        for (speed, ticks, want) in [
+            (1.6, 0, 0.0),
+            (1.6, 12, 0.96),
+            (1.6, 13, 1.0),
+            (4.0, 4, 0.8),
+            (4.0, 5, 1.0),
+            (f64::INFINITY, 0, 0.0),
+        ] {
+            e.core.attack_speed = speed;
+            e.core.hands.ticks_since_swing = ticks;
+            let view = TickView {
+                core: &e.core,
+                world: &e.sim,
+            };
+            let want = if old { 1.0 } else { want };
+            assert_eq!(view.attack_charge(), want, "{v:?}: {speed} {ticks}");
+        }
+    }
+}
+
+/// What the HUD shows of us beside health and food: experience, weather, maximum health and
+/// armor, from the server's packets; a respawn is a new player.
+#[test]
+fn hud_state_on_every_version() {
+    #[derive(Debug, PartialEq, Default, Clone, Copy)]
+    struct Seen {
+        xp: (i32, f32, i32),
+        weather: (f32, f32),
+        max_health: f32,
+        armor: u8,
+    }
+    fn see(e: &mut Engine<Box<dyn Sim>>) -> Seen {
+        let mut s = Seen::default();
+        tick_with(e, |ctx| {
+            let (x, w) = (ctx.experience(), ctx.weather());
+            s = Seen {
+                xp: (x.level, x.progress, x.total),
+                weather: (w.rain, w.thunder),
+                max_health: ctx.max_health(),
+                armor: ctx.armor_points(),
+            };
+        });
+        s
+    }
+    for v in VERSIONS {
+        let mut e = engine(v);
+        join(&mut e);
+        e.note_inbound(Instant::now());
+        let new = Seen {
+            max_health: 20.0,
+            ..Seen::default()
+        };
+        assert_eq!(see(&mut e), new, "{v:?}");
+        let mut b = bytes::BytesMut::new();
+        b.put_f32(0.25);
+        b.put_varint(300);
+        b.put_varint(4000);
+        feed(&mut e, &RawPacket::new(pid(v, "experience"), b.freeze()));
+        let state = |e: &mut _, reason: u8, value: f32| {
+            let mut b = bytes::BytesMut::new();
+            b.put_u8(reason);
+            b.put_f32(value);
+            feed(e, &RawPacket::new(pid(v, "game_state"), b.freeze()));
+        };
+        // Rain starts at 0 and rises; hostile levels stay levels.
+        state(&mut e, 1, 0.0);
+        assert_eq!(see(&mut e).weather, (0.0, 0.0), "{v:?}");
+        state(&mut e, 7, f32::NAN);
+        state(&mut e, 8, 9.0);
+        assert_eq!(see(&mut e).weather, (0.0, 1.0), "{v:?}");
+        state(&mut e, 7, 0.5);
+        state(&mut e, 8, 0.25);
+        // Another entity's attributes are not ours.
+        feed_hud_attributes(&mut e, v, ME + 1);
+        assert_eq!(see(&mut e).max_health, 20.0, "{v:?}");
+        feed_hud_attributes(&mut e, v, ME);
+        let legacy_armor = v == GameVersion::V1_8_9;
+        let all = Seen {
+            xp: (300, 0.25, 4000),
+            weather: (0.5, 0.25),
+            max_health: 30.0,
+            armor: if legacy_armor { 0 } else { 12 },
+        };
+        assert_eq!(see(&mut e), all, "{v:?}");
+        assert_eq!(e.core.shown.weather.thunder_drawn(), 0.125);
+        if legacy_armor {
+            // Iron helmet and boots, a pumpkin instead of a helmet, diamond chestplate.
+            let put = |e: &mut Engine<Box<dyn Sim>>, slot, id| {
+                let s = ghast_inventory::Stack::new(id, 1, 0);
+                e.core.inv.on_set_slot(0, slot, Some(s));
+            };
+            put(&mut e, 5, 306);
+            put(&mut e, 8, 309);
+            assert_eq!(see(&mut e).armor, 4);
+            put(&mut e, 5, 86);
+            put(&mut e, 6, 311);
+            assert_eq!(see(&mut e).armor, 10);
+        }
+        // The same world: the weather goes on. Another one is dry.
+        let other = "minecraft:other".to_owned();
+        for (dimension, weather) in [(e.core.dimension.clone(), (0.5, 0.25)), (other, (0.0, 0.0))] {
+            e.handle(Inbound::Respawn {
+                dimension,
+                game_mode: GameMode::Survival,
+                keep: 0,
+            });
+            // (the behaviour waits for the server's position now)
+            let s = e.core.shown;
+            assert_eq!(s.experience, Default::default(), "{v:?}");
+            assert_eq!((s.max_health, s.armor), (20.0, 0.0), "{v:?}");
+            assert_eq!((s.weather.rain, s.weather.thunder), weather, "{v:?}");
+        }
+    }
+}
+
 /// The spawn point, our hurt statuses (26.x: the damage event) and our death with its killer.
 #[test]
 fn spawn_point_hurt_and_death() {
@@ -583,7 +752,8 @@ fn knockback_events() {
     }
 }
 
-fn team_packet(v: GameVersion) -> RawPacket {
+/// Team `red` with the member `Alice`, who (from 1.9 on) pushes nobody.
+pub(super) fn team_packet(v: GameVersion) -> RawPacket {
     let mut b = bytes::BytesMut::new();
     b.put_string("red").unwrap();
     b.put_i8(0);
@@ -646,7 +816,8 @@ fn team_packet(v: GameVersion) -> RawPacket {
     RawPacket::new(id, b.freeze())
 }
 
-/// The scoreboard teams on every version, only with the interest; a join clears them.
+/// The scoreboard teams on every version, only with the interest; a join clears them (26.x: a
+/// reconfiguration).
 #[test]
 fn teams_on_every_version() {
     for v in VERSIONS {
@@ -671,6 +842,9 @@ fn teams_on_every_version() {
             "never"
         };
         assert_eq!(t.collision_rule, rule, "{v:?}");
+        if modern(v) {
+            e.handle(Inbound::StartConfiguration);
+        }
         join(&mut e);
         assert!(e.core.teams.as_ref().unwrap().is_empty(), "{v:?}");
     }
