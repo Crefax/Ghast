@@ -4,7 +4,7 @@
  */
 import zlib from 'node:zlib';
 import { describe, expect, it } from 'vitest';
-import { C, Reader, S, Writer, decodeColumn, encodeColumn, messages, nibble } from '../src/shared/protocol.js';
+import { C, LOOK, Reader, S, Writer, decodeColumn, encodeColumn, messages, mobVariant, nibble, readLooks, writeLooks, type Tile } from '../src/shared/protocol.js';
 
 /** Deterministic PRNG (mulberry32). */
 function rng(seed: number): () => number {
@@ -110,6 +110,40 @@ describe('protocol: columns', () => {
     const lines = ['Shop', '', 'café ⛏', ''];
     const body = encodeColumn(new Array(16).fill(null), new Uint8Array(256), true, [{ x: 3, y: 70, z: 9, lines }]);
     expect(decodeColumn(0, 0, body).signs).toEqual([{ x: 3, y: 70, z: 9, lines }]);
+  });
+
+  it('carries skulls, banners and flower pots with the column; one of an older server without them still decodes', () => {
+    const tiles: Tile[] = [
+      { x: 1, y: 70, z: 2, kind: 'skull', skull: 3, rot: 9 },
+      { x: 15, y: 4, z: 15, kind: 'banner', base: 1, patterns: [['cre', 0], ['bo', 15]] },
+      { x: 0, y: 255, z: 0, kind: 'pot', contents: 'blue_orchid' },
+    ];
+    const signs = [{ x: 3, y: 3, z: 3, lines: ['a', '', '', ''] }], col = decodeColumn(0, 0, encodeColumn([], new Uint8Array(256), true, signs, tiles));
+    expect([col.signs.length, col.tiles]).toEqual([1, tiles]);
+    // it ends after the signs: no count of tiles
+    const plain = encodeColumn([], new Uint8Array(256), true, signs), old = decodeColumn(0, 0, plain.subarray(0, plain.length - 2));
+    expect([old.signs.length, old.tiles]).toEqual([1, []]);
+  });
+});
+
+describe('protocol: entities', () => {
+  it('LOOKS: what one wears and its size, written and read back', () => {
+    const w = new Writer(), l = { flags: LOOK.BABY, armour: [[4, 298, 0, 0xa06540]] as Array<[number, number, number, number]>, pose: Array.from({ length: 18 }, (_, i) => i) };
+    writeLooks(w, 77, l);
+    const [[type, r]] = [...messages(w.done())];
+    expect([type, readLooks(r)]).toEqual([S.LOOKS, { id: 77, ...l }]);
+  });
+
+  it('the variant out of 1.8 entity metadata (the Rust server is checked against it: tests/known_frames.rs)', () => {
+    const cases: Array<[name: string, meta: Record<number, number>, variant: number]> = [
+      ['Slime', { 16: 4 }, 4], ['LavaSlime', { 16: 2 }, 2], ['Villager', { 16: 4 }, 4], ['Sheep', { 16: 16 | 14 }, 30], ['EntityHorse', { 19: 1, 20: 3 | (2 << 8) }, (1 << 8) | 3], ['Skeleton', { 13: 1 }, 1],
+      ['Pig', { 16: 1 }, 0], ['Zombie', { 13: 1 }, 1], ['Wolf', { 16: 4 | 1, 20: 4 }, 5 | (4 << 4)], ['Ozelot', { 18: 3 }, 3], ['Rabbit', { 18: 99 }, 99], ['Bat', { 16: 1 }, 1], ['Guardian', { 16: 4 }, 1], ['Guardian', { 16: 2 }, 0],
+      ['ArmorStand', { 10: 4 | 8 }, 12],
+      // minecarts: their class's block, a powered furnace lit, or the display tile (id | meta << 12) when byte 22 is set
+      ['MinecartRideable', {}, 0], ['MinecartHopper', {}, 154 << 4], ['MinecartFurnace', { 16: 1 }, (62 << 4) | 2], ['MinecartRideable', { 20: 35 | (14 << 12), 22: 1 }, (35 << 4) | 14],
+    ];
+    expect(cases.map(([name, meta]) => mobVariant(name, meta))).toEqual(cases.map(([, , v]) => v));
+    expect(mobVariant('Slime', undefined)).toBe(0);
   });
 });
 

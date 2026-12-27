@@ -3,10 +3,9 @@
  * Builds the browser client into dist/ (committed, so the Rust crate embeds it and `cargo build` needs
  * no Node):
  *
- *   dist/page.html    the page template (%APP% %WORKER% %DATA% %PACK% are filled in by the server)
- *   dist/app.js       the page script (src/main.ts)
- *   dist/worker.js    the mesher worker (src/mesher.worker.ts)
- *   dist/images.json  a JSON array: the non-block images the server must put in the texture pack
+ *   dist/page.html    the page template (%APP% %WORKER% are filled in by the server)
+ *   dist/app.js       the page script (src/app.ts)
+ *   dist/worker.js    the world worker (src/world/worker.ts)
  *
  *   node build.mjs           build
  *   node build.mjs --check   build in memory and fail if dist/ differs (stale bundles)
@@ -22,30 +21,20 @@ const DIST = path.join(HERE, 'dist');
 const check = process.argv.includes('--check');
 const dev = process.argv.includes('--dev');
 
-async function bundle(entry, format = 'iife') {
+async function bundle(entry) {
   const r = await esbuild.build({
-    entryPoints: [path.join(HERE, 'src', entry)], bundle: true, write: false, format,
+    entryPoints: [path.join(HERE, 'src', entry)], bundle: true, write: false, format: 'iife',
     minify: !dev, sourcemap: dev ? 'inline' : false,
     target: ['es2020', 'safari15'], legalComments: 'none', logLevel: 'warning', charset: 'utf8',
   });
   return Buffer.from(r.outputFiles[0].contents);
 }
 
-/** The image list comes from the model modules themselves: bundle images.ts for Node and run it. */
-async function images() {
-  const code = (await esbuild.build({
-    entryPoints: [path.join(HERE, 'src', 'images.ts')], bundle: true, write: false, format: 'esm', platform: 'neutral', logLevel: 'warning',
-  })).outputFiles[0].text;
-  const mod = await import(`data:text/javascript;base64,${Buffer.from(code).toString('base64')}`);
-  return Buffer.from(JSON.stringify(mod.pageImages(), null, 1) + '\n');
-}
-
-const [app, worker, list] = await Promise.all([bundle('main.ts'), bundle('mesher.worker.ts'), images()]);
+const [app, worker] = await Promise.all([bundle('app.ts'), bundle('world/worker.ts')]);
 const out = {
   'page.html': fs.readFileSync(path.join(HERE, 'page.html')),
   'app.js': app,
   'worker.js': worker,
-  'images.json': list,
 };
 
 if (check) {
@@ -62,5 +51,5 @@ if (check) {
   fs.mkdirSync(DIST, { recursive: true });
   for (const [name, body] of Object.entries(out)) fs.writeFileSync(path.join(DIST, name), body);
   const kb = (b) => `${(b.length / 1024).toFixed(0)} KB`;
-  console.log(`dist/: app.js ${kb(app)}, worker.js ${kb(worker)}, images.json ${JSON.parse(list).length} images${dev ? ' (dev)' : ''}`);
+  console.log(`dist/: app.js ${kb(app)}, worker.js ${kb(worker)}${dev ? ' (dev)' : ''}`);
 }

@@ -1,6 +1,6 @@
 /** Player skins on the page (skins.ts): the legacy 64×32 → 64×64 conversion and the served path format. */
 import { describe, expect, it } from 'vitest';
-import { normalizeSkin, SKIN_PATH } from '../src/skins.js';
+import { normalizeSkin, SKIN_PATH } from '../src/render/entity/skins.js';
 
 describe('skin paths', () => {
   it('accepts only content-addressed skins/<32 hex>.png paths', () => {

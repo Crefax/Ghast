@@ -5,6 +5,7 @@
  * window), byte counters for the overlay, reconnect with backoff.
  */
 import { C, S, Reader, messages } from './shared/protocol.js';
+import { S2 } from './shared/protocol2.js';
 
 export const clientNow = (): number => performance.timeOrigin + performance.now();
 
@@ -78,7 +79,7 @@ export class Net {
     let chunk = false;
     for (const [type, r] of messages(buf)) {
       if (type === S.PONG) { this.pong(r, at); continue; }
-      if (type === S.CHUNK) chunk = true;
+      if (type === S.CHUNK || type === S2.COLUMN) chunk = true;
       this.onMessage(type, r, at);
     }
     if (chunk) {
