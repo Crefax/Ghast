@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.4 — 2026-12-28
+
 The viewer again: a page that was in a background tab, on a locked phone or on a bad connection is up to date at
 once, and it shows what the bot takes, stores and plans. No code changes are needed. Tabs that still show the page
 of 0.9.3 have to be loaded again once; from this release on a page does that by itself when the bot was updated.
