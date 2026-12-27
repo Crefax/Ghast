@@ -8,6 +8,13 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.3 — 2026-12-27
+
+A new viewer: the page draws every version with the blocks, items, entities, light and screens of its own
+client, on phones too, for the same CPU time in the bot and less memory. The library gained what it needed
+for that. No code changes are needed; "Changed" says what is different for recordings, for a viewer built
+without the `download` feature, and for code that matches on the biomes of 26.4.
+
 ### Added
 - `ghast-data`: feature `render` (off by default): light emission and dampening, ambient occlusion, the
   faces neighbours hide, side shapes, outlines and, for the numeric-id versions, the blockstates file and
