@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.5 — 2026-12-29
+
 ### Added
 - `ghast-viewer`: as a plugin the viewer shows where the bot walks with `goto` and `follow_path`: the path it really
   follows with the part that is done, and the goal with the steps that are left. `ViewerConfig::walks(false)` switches it
