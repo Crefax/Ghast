@@ -12,6 +12,9 @@
 //! cargo run -p ghast --release --features ext,pathfinder --example goto -- \
 //!     --host 127.0.0.1 --port 25618 --username GhastBot11 --version 1.8.9 --minutes 5
 //! ```
+//!
+//! With `--viewer PORT` as the first option (and the features `plugins,viewer` too) a page on
+//! that port shows the bot and the path it walks.
 
 mod support;
 
@@ -43,8 +46,24 @@ fn next(s: &mut u64) -> u64 {
     s.wrapping_mul(0x2545_f491_4f6c_dd1d)
 }
 
+/// Takes `--viewer PORT` from the front of the arguments.
+fn viewer_port(args: &mut Vec<String>) -> Option<u16> {
+    if args.first()? != "--viewer" {
+        return None;
+    }
+    let port = args.get(1).and_then(|p| p.parse().ok());
+    if port.is_none() || !cfg!(all(feature = "plugins", feature = "viewer")) {
+        eprintln!("--viewer PORT needs a port and the features plugins and viewer");
+        std::process::exit(2);
+    }
+    args.drain(..2);
+    port
+}
+
 fn main() {
-    let opts = support::Options::parse();
+    let mut args: Vec<String> = std::env::args().skip(1).collect();
+    let port = viewer_port(&mut args);
+    let opts = support::Options::parse_from(args);
     support::init_logger(opts.verbose);
     let rt = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -179,13 +198,27 @@ fn main() {
     .interrupt_on_teleport(false)
     .when_done(WhenDone::Disconnect);
     rt.block_on(async {
-        let client = match opts.client() {
+        #[cfg_attr(not(all(feature = "plugins", feature = "viewer")), allow(unused_mut))]
+        let mut client = match opts.client() {
             Ok(c) => c,
             Err(e) => {
                 log::error!("{e}");
                 std::process::exit(2);
             }
         };
+        #[cfg(all(feature = "plugins", feature = "viewer"))]
+        if let Some(port) = port {
+            use ghast::viewer::{Viewer, ViewerConfig};
+            let viewer = Viewer::new(ViewerConfig::new(opts.username.clone()).port(port));
+            match viewer.start().await {
+                Ok(addr) => log::info!("viewer: http://{addr}/"),
+                Err(e) => log::warn!("viewer: {e}"),
+            }
+            client = client.world_config(viewer.world_config());
+            ext = ext.plugin(viewer);
+        }
+        #[cfg(not(all(feature = "plugins", feature = "viewer")))]
+        let _ = port;
         let shutdown = async {
             #[cfg(unix)]
             {
