@@ -168,6 +168,8 @@ pub(crate) struct Shared {
     leftovers: Vec<(OwnerId, Leftover)>,
     /// Blocks a helper waits for the server's word on ([`Bot::watch_blocks`]).
     block_watches: Vec<WatchedBlocks>,
+    /// The path finder's walks under way ([`Bot::walk`]).
+    pub(crate) walks: Arc<crate::walk::Walks>,
     /// Owners already warned about raw writes to controls another owner held.
     #[cfg(debug_assertions)]
     raw_warned: Vec<OwnerId>,
@@ -376,6 +378,7 @@ impl Shared {
             watches: crate::notify::Watches::default(),
             leftovers: Vec::new(),
             block_watches: Vec::new(),
+            walks: Arc::default(),
             #[cfg(debug_assertions)]
             raw_warned: Vec::new(),
         }
@@ -1952,6 +1955,7 @@ impl Ext {
         self.finished = false;
         self.dead_ticks = 0;
         let old_window;
+        let old_walks;
         {
             let mut s = self.bot.lock();
             s.session += 1;
@@ -1979,8 +1983,10 @@ impl Ext {
             s.raw_warned.clear();
             // dropped below, outside the lock (its drop locks)
             old_window = s.window_lease.take();
+            old_walks = s.walks.session(Some(s.session));
         }
         drop(old_window);
+        drop(old_walks);
         if !self.plugins.is_empty() {
             if let Err(e) = self.plugins.check() {
                 log::error!("[{}] {e}", self.name);
@@ -2002,6 +2008,7 @@ impl Ext {
         let deferred = std::mem::take(&mut s.deferred);
         s.standing.clear();
         let window = s.window_lease.take();
+        let walks = s.walks.session(None);
         s.arb.clear();
         s.wake_ticks();
         s.wake_subs();
@@ -2017,6 +2024,7 @@ impl Ext {
         drop(spawned);
         drop(deferred);
         drop(window);
+        drop(walks);
         self.tasks.clear();
     }
 
@@ -2242,6 +2250,9 @@ impl Behavior for Ext {
             }
             if ev.respawned {
                 s.respawns += 1;
+            }
+            if ev.died || ev.respawned {
+                s.walks.lose(ev.died);
             }
             if !s.block_watches.is_empty() {
                 s.note_block_updates(ev);

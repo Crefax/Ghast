@@ -122,7 +122,8 @@ rules for plugin authors and a worked example.
 - Moving: `walk_straight_to`, `follow_straight` (straight line), `set_controls`; `goto` / `goto_with`, `goto_follower` (hands the follower
   back: why it failed, `Follower::stats`), `follow_path` / `follow_path_with` (feature
   `pathfinder`, on by default: ghast-pathfinder's planner and follower, re-exported as
-  `ghast_ext::pathfinder`).
+  `ghast_ext::pathfinder`); `walk` (what `goto` or `follow_path` is walking now, from any task: the
+  path, how far the bot is on it, the goal, whether it plans or waits; `Walk`), `walk_reader`.
 
 ## Tests
 

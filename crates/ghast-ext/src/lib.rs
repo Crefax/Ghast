@@ -134,6 +134,7 @@ mod notify;
 mod plugin;
 mod ride;
 mod screens;
+mod walk;
 
 /// Without the feature `plugins` no plugin can be installed: the executor's hooks are no-ops.
 #[cfg(not(feature = "plugins"))]
@@ -211,6 +212,7 @@ pub use notify::{Changes, Notified, Notify};
 #[cfg(feature = "plugins")]
 pub use plugin::{CheckError, Installed, NextValue, Plugin, Subscription};
 pub use ride::Ride;
+pub use walk::{Walk, WalkReader};
 
 /// The game versions whose data this crate's own version features include (the name
 /// lookups [`Block::from_name`], [`item_id`], ... answer "unknown" for the others). Usually

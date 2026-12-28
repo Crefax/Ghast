@@ -7,6 +7,7 @@ use ghast_pathfinder::{
 
 use crate::control::{Control, Hold, Release};
 use crate::executor::Mark;
+use crate::walk::Track;
 use crate::{Bot, Error};
 
 /// State of [`Bot::follow_path`] between ticks.
@@ -16,6 +17,8 @@ struct Chase {
     target: Option<[i32; 3]>,
     /// The entity's feet block when following last failed (out of reach): wait until it moves.
     failed_at: Option<[i32; 3]>,
+    /// The entity's feet block when it was last looked up.
+    seen_at: Option<[i32; 3]>,
 }
 
 /// Feet block of a position.
@@ -131,6 +134,8 @@ impl Bot {
     /// [`Config::with_doors`]`(false)` and neither digging nor placing it leaves them to other
     /// owners and keeps walking while one uses them.
     ///
+    /// [`Bot::walk`] tells the path and how far the bot is, from any other task.
+    ///
     /// ```no_run
     /// use ghast_ext::pathfinder::Goal;
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
@@ -212,6 +217,7 @@ impl Bot {
         let mark = self.mark();
         let h = self.hold(walk_controls(&follower)).await?;
         let mut release = release_walk(&h);
+        let mut track = Track::new(self, goal.clone(), None);
         follower.goto(goal);
         loop {
             let asked = h.asked();
@@ -224,6 +230,7 @@ impl Bot {
                 .await?;
             follower = f;
             if paused {
+                track.update(&follower);
                 self.resume_walk(&h, &mut follower, mark).await?;
                 continue;
             }
@@ -235,6 +242,7 @@ impl Bot {
                 FollowStatus::Failed(_) => return Ok(follower),
                 _ => {}
             }
+            track.update(&follower);
             self.next_tick().await;
             self.check(mark)?;
         }
@@ -279,7 +287,9 @@ impl Bot {
             follower,
             target: None,
             failed_at: None,
+            seen_at: None,
         };
+        let mut track = None;
         let retarget = (range.ceil() as i32).max(2);
         loop {
             let asked = h.asked();
@@ -303,6 +313,7 @@ impl Bot {
                     }
                     let e = crate::find::entity_info(ctx, id).ok_or(Error::NoSuchEntity(id))?;
                     let goal_block = feet_block(e.pos);
+                    c.seen_at = Some(goal_block);
                     let me = ctx.pose().pos;
                     let (dx, dy, dz) = (me.x - e.pos.x, me.y - e.pos.y, me.z - e.pos.z);
                     // Within range, or on a block the goal accepts (block centres).
@@ -353,6 +364,12 @@ impl Bot {
                     Ok((c, false))
                 })
                 .await??;
+            if let Some(pos) = chase.seen_at {
+                let goal = Goal::Near { pos, radius: range };
+                let track = track.get_or_insert_with(|| Track::new(self, goal.clone(), Some(id)));
+                track.aim(goal, pos[1]);
+                track.update(&chase.follower);
+            }
             if paused {
                 // hand over, wait to get the controls back, plan from where the bot stands
                 // (a death, a teleport or a respawn meanwhile fails the chase, as in goto)
