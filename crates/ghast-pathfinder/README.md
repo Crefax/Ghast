@@ -274,7 +274,8 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
   collisions, first_collision, max_fall, trace }`. The simulator turns in whole mouse counts
   exactly like ghast-client (a test compares it with the client's rotation).
 - `Follower` (feature `client`): `goto(goal)`, `tick(&mut TickContext) -> FollowStatus`,
-  `stop`, `path`, `status`, `stats` (`FollowStats`: plans, replans, expanded nodes, planning
+  `stop`, `path`, `steps_done` (how far on it), `path_changes` (another number for another
+  path), `status`, `stats` (`FollowStats`: plans, replans, expanded nodes, planning
   ticks, standing ticks, joins, steps); plans (verified by default), follows, replans after
   teleports, stuck / off-path moves (that move is avoided from then on), block changes on the
   path ahead and at the end of partial paths; `retarget(goal)` changes the goal without

@@ -1007,6 +1007,8 @@ pub struct Follower {
     /// goal; until a final path is adopted, a `NoPath` is [`FollowError::CannotCentre`].
     centre_missed: bool,
     plans: u64,
+    /// [`Follower::path_changes`].
+    path_changes: u64,
     /// A plan in progress (spread over ticks).
     planning: Option<Planning>,
     /// Ticks the current (or last) plan took.
@@ -1625,6 +1627,7 @@ impl Follower {
             slid: false,
             centre_missed: false,
             plans: 0,
+            path_changes: 0,
             planning: None,
             plan_ticks: 0,
             goal_loaded: None,
@@ -1971,6 +1974,22 @@ impl Follower {
         self.ctrl.as_ref().map(Controller::path)
     }
 
+    /// How many steps of [`Follower::path`] the player has reached, its first (where the player
+    /// stood) included: `1` at the start, all of them at the end, `0` without a path. It goes
+    /// back a step or two when the player slips off one.
+    #[must_use]
+    pub fn steps_done(&self) -> usize {
+        self.ctrl.as_ref().map_or(0, |c| c.reached() + 1)
+    }
+
+    /// Counts up whenever [`Follower::path`] becomes another path: a new plan's, one extended
+    /// or cut short on the way. As long as it stays the same, so do the steps of the path (there
+    /// may be none meanwhile): whoever copies them needs to do it only when this changes.
+    #[must_use]
+    pub fn path_changes(&self) -> u64 {
+        self.path_changes
+    }
+
     /// The point the follower walks to now (the next step's block centre at its feet height),
     /// `None` without a path being followed.
     #[must_use]
@@ -2122,7 +2141,9 @@ impl Follower {
     /// Ends the leg being walked at its step `k` (a plan goes on from there).
     fn cut_leg(&mut self, k: usize) {
         if let Some(c) = &mut self.ctrl {
+            let steps = c.path().steps.len();
             c.end_at(k);
+            self.path_changes += u64::from(c.path().steps.len() != steps);
             self.watch.truncate(c.path().steps.len() * WATCH_CELLS);
             self.provisional = true;
         }
@@ -2476,6 +2497,7 @@ impl Follower {
         self.watch = snapshot(&c, &world_of(ctx));
         self.recheck = self.plan_ticks > 1;
         self.ctrl = Some(c);
+        self.path_changes += 1;
         self.settle = 0;
         self.settle_wait = 0;
         self.slid = false;
@@ -6014,6 +6036,23 @@ mod tests_walk {
             .with_walk_while_planning(walk)
     }
 
+    /// [`Follower::path_changes`] and the steps after a tick, checked against those before it:
+    /// other steps never come under the same number, and the steps done are steps of the path.
+    fn path_told(
+        f: &Follower,
+        (changes, steps): (u64, Vec<crate::Step>),
+    ) -> (u64, Vec<crate::Step>) {
+        let Some(path) = f.path() else {
+            assert_eq!(f.steps_done(), 0);
+            return (changes, steps);
+        };
+        assert!((1..=path.steps.len()).contains(&f.steps_done()));
+        if f.path_changes() == changes {
+            assert_eq!(path.steps, steps, "the same number, another path");
+        }
+        (f.path_changes(), path.steps.clone())
+    }
+
     /// Drives a follower with `cfg` to `goal`; `each` runs before every tick. Counts the
     /// ticks with the keys released after tick `released_from`.
     #[allow(clippy::too_many_arguments)]
@@ -6039,10 +6078,12 @@ mod tests_walk {
             end: feet,
         };
         let mut prev = io.feet();
+        let mut told = (0, Vec::new());
         while r.ticks < max {
             each(r.ticks, &mut io, &mut f);
             r.status = f.step(&mut io);
             r.ticks += 1;
+            told = path_told(&f, told);
             if r.status != FollowStatus::Moving {
                 break;
             }
