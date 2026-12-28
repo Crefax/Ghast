@@ -8,6 +8,18 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+- `ghast-viewer`: as a plugin the viewer shows where the bot walks with `goto` and `follow_path`: the path it really
+  follows with the part that is done, and the goal with the steps that are left. `ViewerConfig::walks(false)` switches it
+  off; for a bot wrapped with `Viewer::watch`, `Viewer::show_walks(&ext.bot())` switches it on. These layers do not count
+  as layers of `Viewer::draw`, and names that begin with `ghast:` are theirs.
+- `ghast-ext`: `Bot::walk` tells any task what `goto` or `follow_path` is walking now (`Walk`): the points of the path, how
+  many the bot has reached, the goal, the entity it follows, blocks to dig and place, and whether it plans or waits for
+  another owner. `Bot::walk_reader` gives a handle for observers that must not hold on to the bot.
+- `ghast-pathfinder`: `Follower::steps_done` and `Follower::path_changes`, for whoever shows the path of a follower of
+  their own.
+- The `goto` example takes `--viewer PORT`; `auto_eat` leaves its path to the viewer.
+
 ## 0.9.4 — 2026-12-28
 
 The viewer again: a page that was in a background tab, on a locked phone or on a bad connection is up to date at
