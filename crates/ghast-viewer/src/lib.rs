@@ -101,6 +101,8 @@ pub mod v26_3;
 #[cfg(feature = "v26_4")]
 pub mod v26_4;
 mod version;
+#[cfg(feature = "plugin")]
+mod walk;
 mod watch;
 mod window;
 
@@ -315,6 +317,10 @@ pub struct ViewerConfig {
     /// Biomes for the colours of grass, leaves and water (default on). Off saves their memory; it is
     /// [`Viewer::world_config`] that follows this.
     pub biomes: bool,
+    /// Installed as a plugin of a ghast-ext bot (feature `plugin`), show the path the bot walks and its
+    /// goal while somebody watches (default on; `Viewer::show_walks` says how it looks). Without the
+    /// plugin it changes nothing.
+    pub walks: bool,
 }
 
 impl ViewerConfig {
@@ -337,6 +343,7 @@ impl ViewerConfig {
             chat: ChatLog::WhileWatched,
             particles: true,
             biomes: true,
+            walks: true,
         }
     }
 
@@ -428,6 +435,13 @@ impl ViewerConfig {
     #[must_use]
     pub fn biomes(mut self, on: bool) -> Self {
         self.biomes = on;
+        self
+    }
+
+    /// Switches the bot's walks on or off (see [`ViewerConfig::walks`](field@ViewerConfig::walks)).
+    #[must_use]
+    pub fn walks(mut self, on: bool) -> Self {
+        self.walks = on;
         self
     }
 
@@ -533,6 +547,8 @@ struct Inner {
     hub: Arc<Hub>,
     server: server::Control,
     download_proxy: Option<Socks5Proxy>,
+    #[cfg(feature = "plugin")]
+    walks: std::sync::Mutex<walk::Shown>,
 }
 
 /// The bot screen of one bot. Cheap to clone (a handle).
@@ -599,6 +615,8 @@ impl Viewer {
                 hub,
                 server: server::Control::default(),
                 download_proxy: proxy,
+                #[cfg(feature = "plugin")]
+                walks: std::sync::Mutex::default(),
             }),
         }
     }
@@ -638,7 +656,8 @@ impl Viewer {
     }
 
     /// Wraps a behaviour so its ticks feed this viewer. A ghast-ext bot can install the viewer
-    /// as a plugin instead (feature `plugin`: `Ext::plugin(viewer.clone())`).
+    /// as a plugin instead (feature `plugin`: `Ext::plugin(viewer.clone())`), or be shown with its
+    /// walks here too (`Viewer::show_walks`).
     pub fn watch<B>(&self, behavior: B) -> Watched<B> {
         Watched::new(behavior, self.clone())
     }
@@ -667,13 +686,15 @@ impl Viewer {
     /// with the next tick, one of more than 256 points, boxes and marks at most twice a second. A long
     /// path that changes all the time is dear all the same (4096 points are about 100 KB each time,
     /// for every page and in recordings): draw the part that is near, or draw it less often. Without
-    /// a page a layer is only kept, for one that comes. At most 16 layers.
+    /// a page a layer is only kept, for one that comes. At most 16 layers. Names that begin with
+    /// `ghast:` are the viewer's own.
     ///
     /// The layers belong to the world the bot is in. In a new one (another dimension or server) and
     /// at the end of the session they are gone; what a behaviour draws in its first tick in the new
     /// world stays, and so does what is drawn before the bot has joined. A death leaves them.
     ///
-    /// The path a ghast-pathfinder `Follower` walks, from the behaviour that ticks it:
+    /// The walks of a ghast-ext bot (`Bot::goto` …) need none of this: see `Viewer::show_walks` (feature
+    /// `plugin`). The path a ghast-pathfinder `Follower` walks, from the behaviour that ticks it:
     ///
     /// ```
     /// use ghast_viewer::{Layer, Viewer, ViewerConfig};
@@ -681,9 +702,13 @@ impl Viewer {
     /// # impl Step { fn target(&self) -> [f64; 3] { self.0 } }
     /// # struct Path { steps: Vec<Step> }
     /// # let path = Path { steps: vec![Step([0.5, 64.0, 0.5]), Step([1.5, 64.0, 0.5])] };
+    /// # struct Follower;
+    /// # impl Follower { fn steps_done(&self) -> usize { 1 } }
+    /// # let follower = Follower;
     /// let viewer = Viewer::new(ViewerConfig::new("Steve"));
     /// // let Some(path) = follower.path() …
-    /// viewer.draw("path", Layer::new().line(path.steps.iter().map(|s| s.target())));
+    /// let line = path.steps.iter().map(|s| s.target());
+    /// viewer.draw("path", Layer::new().line(line).done(follower.steps_done()));
     /// viewer.erase("path"); // there
     /// ```
     pub fn draw(&self, name: &str, layer: Layer) {
@@ -695,7 +720,7 @@ impl Viewer {
         self.inner.hub.board.erase(Some(name));
     }
 
-    /// Takes all layers away.
+    /// Takes all layers away (not the bot's walk, which the viewer draws itself).
     pub fn erase_all(&self) {
         self.inner.hub.board.erase(None);
     }

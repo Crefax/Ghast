@@ -48,13 +48,16 @@ client.run(&mut behaviour).await?;
 
 A bot built on ghast-ext's `Ext` can install the viewer as a plugin instead (feature `plugin`,
 experimental; the facade's `plugins` feature turns it on): `.plugin(viewer.clone())` in place
-of `viewer.watch(..)`. It is fed the same way and takes no control of the player.
+of `viewer.watch(..)`. It is fed the same way and takes no control of the player. The page then shows
+the path the bot walks with `goto` or `follow_path`, how far it is and where it goes to
+(`ViewerConfig::walks(false)` switches that off; with `viewer.watch(ext)`, call
+`viewer.show_walks(&ext.bot())` for it).
 
-The program can show on the page what the bot is up to: a status line (`viewer.set_status(..)`) and
-lines, boxes and marks in the world, such as the path it walks:
+The program can show on the page what else the bot is up to: a status line (`viewer.set_status(..)`) and
+lines, boxes and marks in the world:
 
 ```rust,ignore
-viewer.draw("path", Layer::new().line(path.steps.iter().map(|s| s.target())));
+viewer.draw("chest", Layer::new().block(chest).mark(chest, "sell here"));
 ```
 
 The server stops a minute (`ViewerConfig::idle`) after the last page was closed; the next

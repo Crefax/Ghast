@@ -480,6 +480,75 @@ async fn a_page_keeps_the_behaviours_entities() {
     }
 }
 
+/// What a page is told of the walks of a ghast-ext bot: with the viewer as its plugin, switched off
+/// there, and around it with `show_walks`.
+#[cfg(feature = "plugin")]
+#[tokio::test]
+async fn a_page_shows_the_walk() {
+    use ghast_ext::Ext;
+    use ghast_ext::pathfinder::Goal;
+    use ghast_viewer::Layer;
+    use ghast_viewer::protocol2::s as s2;
+    use serde_json::Value;
+
+    async fn drawn(walks: bool, plugin: bool) -> Vec<Value> {
+        let l = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = TargetAddr::from(l.local_addr().unwrap());
+        let client = Client::new(addr, GameVersion::V1_8_9, Account::offline("Bot").unwrap());
+        let v = Viewer::new_inline(ViewerConfig::new("Bot").view_distance(2).walks(walks));
+        let page = Capture::default();
+        let out = Box::new(page.clone());
+        v.hub().add_revision(2, out, "fp", 1 << 20, true);
+        let screen = v.clone();
+        let ext = Ext::new(move |bot| {
+            let screen = screen.clone();
+            async move {
+                screen.draw("mine", Layer::new());
+                bot.wait_ticks(10).await;
+                bot.goto(Goal::Block([2, 64, 2])).await?;
+                screen.erase_all();
+                bot.wait_ticks(5).await;
+                Ok(())
+            }
+        });
+        let run = async {
+            if plugin {
+                let mut bot = ext.plugin(v.clone());
+                tokio::join!(client.run(&mut bot), serve(l)).0
+            } else {
+                v.show_walks(&ext.bot());
+                let mut bot = v.watch(ext);
+                tokio::join!(client.run(&mut bot), serve(l)).0
+            }
+        };
+        let end = tokio::time::timeout(Duration::from_secs(30), run).await;
+        assert!(matches!(end, Ok(Ok(SessionEnd::Quit(_)))), "{end:?}");
+        let all = page.take().into_iter().filter(|m| m.0 == s2::DRAW);
+        all.map(|m| serde_json::from_slice(&m.1).unwrap()).collect()
+    }
+
+    let (plugin, off, around) =
+        tokio::join!(drawn(true, true), drawn(false, true), drawn(true, false));
+    let of = |all: &[Value], name: &str| -> Vec<Value> {
+        let rows = all.iter().filter_map(|d| d["layers"].get(name));
+        rows.cloned().collect()
+    };
+    for all in [&plugin, &around] {
+        let walk = of(all, "ghast:walk");
+        let line = walk.iter().find_map(|w| w["line"].as_array()).unwrap();
+        assert_eq!(line[..3], [8.5, 64.0, 8.5].map(Value::from));
+        assert_eq!(line[line.len() - 3..], [2.5, 64.0, 2.5].map(Value::from));
+        let done: Vec<u64> = walk.iter().filter_map(|w| w["done"].as_u64()).collect();
+        assert!(done.len() > 1 && done.is_sorted(), "{done:?}");
+        let goal = of(all, "ghast:goal");
+        assert_eq!(goal.len(), 2, "{goal:?}");
+        assert_eq!(goal[0]["boxes"][0], 2.0);
+        assert!(goal[1].is_null() && walk.last().unwrap().is_null(), "gone");
+    }
+    assert_eq!(of(&off, "mine").len(), 2, "{off:?}");
+    assert!(of(&off, "ghast:walk").is_empty());
+}
+
 /// Without a behaviour that tracks entities, `WhileWatched` tracks only while a page is open.
 #[tokio::test]
 async fn while_watched_costs_nothing_unwatched() {

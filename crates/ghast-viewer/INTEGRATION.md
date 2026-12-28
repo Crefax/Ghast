@@ -57,6 +57,21 @@ viewer.start().await?;
 client.run(&mut bot).await?;
 ```
 
+### The bot's walks
+
+As a plugin, the viewer shows where the bot walks with `Bot::goto`, `Bot::follow_path` and their variants,
+in the main task and in other plugins: the path it really follows, darker where it has been, and its goal
+with the number of steps that are left. It follows every new plan and is gone when the walk ends.
+
+- `ViewerConfig::walks(false)` switches it off.
+- An `Ext` that is wrapped with `viewer.watch(ext)` needs one line before that, once for all sessions:
+  `viewer.show_walks(&ext.bot())` (feature `plugin`, too).
+- A long path is shown for some 250 steps ahead. A page gets about 2.5 KB/s for it while the bot sprints,
+  and nothing while it stands. Without a page or a recording nothing is made.
+- These layers (their names begin with `ghast:`) are not among the 16 of `Viewer::draw`, and `erase_all`
+  leaves them.
+- A program that wants the same for itself reads `bot.walk()`.
+
 ## 2. Ports, tokens and access
 
 - **Port:** each bot needs its own port (`.port(..)`). With one bot per process, pass it in the
@@ -90,15 +105,20 @@ client.run(&mut bot).await?;
 
 `viewer.draw(name, layer)` shows a layer in the world: one line, boxes and marks with a text. Call it from
 the behaviour or from any other thread. The next `draw` of the same name replaces the layer,
-`viewer.erase(name)` and `viewer.erase_all()` take it away. A behaviour that walks with a
-ghast-pathfinder `Follower` shows its path like this, in its `tick`:
+`viewer.erase(name)` and `viewer.erase_all()` take it away. The walks of a ghast-ext bot are shown without
+it (section 1). A behaviour that ticks a ghast-pathfinder `Follower` of its own shows its path like
+this, in its `tick`:
 
 ```rust
 use ghast_viewer::Layer;
 
 self.follower.tick(ctx);
 match self.follower.path() {
-    Some(path) => self.viewer.draw("path", Layer::new().line(path.steps.iter().map(|s| s.target()))),
+    Some(path) => {
+        let line = path.steps.iter().map(|s| s.target());
+        let done = self.follower.steps_done();
+        self.viewer.draw("path", Layer::new().line(line).done(done));
+    }
     None => self.viewer.erase("path"),
 }
 self.viewer.draw("chest", Layer::new().color(0xffc040).block(chest).mark(chest, "sell here"));
@@ -117,7 +137,8 @@ self.viewer.draw("chest", Layer::new().color(0xffc040).block(chest).mark(chest, 
 - Recordings, clips and replays have them, too.
 - At most 16 layers, each with 4096 points, 512 boxes and 256 marks; what is over that is left out.
 
-The example `auto_eat` of the crate `ghast` draws its path and goal and sets the status line.
+The example `auto_eat` of the crate `ghast` has the viewer as a plugin, which shows its walks, and sets the
+status line.
 
 ## 3. Entities
 

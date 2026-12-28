@@ -1,9 +1,10 @@
 //! [`Viewer`] as a ghast-ext plugin (feature `plugin`, experimental).
 
 use std::borrow::Cow;
+use std::sync::Arc;
 
 use ghast_client::{GameVersion, Interests, TickView};
-use ghast_ext::Plugin;
+use ghast_ext::{Bot, Error, Plugin};
 
 use crate::Viewer;
 
@@ -12,6 +13,9 @@ use crate::Viewer;
 /// feeds the viewer the same way (read-only, after each tick's movement step; the packet
 /// groups and raw packets it asks for change while a page watches), takes no control, and
 /// tells the page when the session ends. Other code finds it with `bot.get::<Viewer>()`.
+///
+/// It also shows where the bot walks with `goto` and its kin ([`Viewer::show_walks`]), unless
+/// [`ViewerConfig::walks`](crate::ViewerConfig::walks) is off.
 ///
 /// As with [`Viewer::watch`], build the client with
 /// `Client::world_config(viewer.world_config())` for biomes and block entities.
@@ -46,6 +50,14 @@ impl Plugin for Viewer {
 
     fn raw_packets(&self, version: GameVersion) -> Cow<'static, [i32]> {
         Cow::Borrowed(self.feed_raw_packets(version))
+    }
+
+    /// (Over at once: a task that stays would keep an `Ext` with `WhenDone::Stay` running.)
+    async fn run(self: Arc<Self>, bot: Bot) -> Result<(), Error> {
+        if self.config().walks {
+            self.show_walks(&bot);
+        }
+        Ok(())
     }
 
     fn after_tick(&self, view: &TickView<'_>) {

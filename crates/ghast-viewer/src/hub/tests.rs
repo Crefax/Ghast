@@ -542,6 +542,61 @@ fn a_large_layer_is_told_less_often() {
     assert_eq!(page.drawn(), [json!({"layers": {"large": null}})]);
 }
 
+/// A walk of 1000 steps at a sprint: a page gets little for it (all of it twice a second would be 40
+/// KB/s), the last thing it is told is right, and a bot that stands on its way sends nothing.
+#[cfg(feature = "plugin")]
+#[test]
+fn a_long_walk_costs_little() {
+    use crate::walk::{Look, Shown};
+    const STEPS: usize = 1000;
+    let (viewer, bot) = (viewer(), Bot::new());
+    let hub = viewer.hub();
+    let (page, _) = Page::open(hub, 2, WINDOW);
+    hub.tick(&bot);
+    page.take();
+    let at = |i: usize| [-1234.5 + i as f64, 64.0, 5678.5 + (i / 3) as f64];
+    let points: Vec<[f64; 3]> = (0..STEPS).map(at).collect();
+    let mut shown = Shown::default();
+    let mut tick = |done| {
+        let look = Look {
+            points: &points,
+            done,
+            goals: &[[-235, 64, 6011]],
+            partial: false,
+            planning: false,
+            paused: false,
+        };
+        shown.show(&hub.board, Some(&look));
+        hub.tick(&bot);
+    };
+    let (mut ticks, mut bytes, mut most) = (0, 0, 0);
+    let mut told = json!(null);
+    // (5.6 blocks a second)
+    while ticks * 28 / 100 < STEPS {
+        tick(1 + ticks * 28 / 100);
+        ticks += 1;
+        for (_, m) in page.take().iter().filter(|m| m.0 == s2::DRAW) {
+            bytes += m.len();
+            most = most.max(m.len());
+            let v: Value = serde_json::from_slice(m).unwrap();
+            if !v["layers"]["ghast:walk"].is_null() {
+                told = v["layers"]["ghast:walk"].clone();
+            }
+        }
+    }
+    let rate = bytes * 20 / ticks;
+    println!("{bytes} bytes in {ticks} ticks ({rate} a second), the largest message {most}");
+    assert!(rate < 3000 && most < 8000);
+    (0..10).for_each(|_| tick(STEPS));
+    if let Some(v) = page.drawn().last() {
+        told = v["layers"]["ghast:walk"].clone();
+    }
+    assert_eq!(told["done"], told["line"].as_array().unwrap().len() / 3);
+    assert_eq!(told["marks"][0]["text"], "goal, 0 steps");
+    (0..100).for_each(|_| tick(STEPS));
+    assert!(page.drawn().is_empty(), "nothing changed");
+}
+
 /// `HELLO` names the page the server serves.
 #[test]
 fn hello_names_the_build() {

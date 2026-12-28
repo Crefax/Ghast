@@ -57,7 +57,9 @@ session open: with `WhenDone::Disconnect` the session ends when the main task en
 the plugins are doing.
 
 With the `viewer` feature too, the bot screen is a plugin: `.plugin(viewer.clone())` instead
-of wrapping the bot with `Viewer::watch`.
+of wrapping the bot with `Viewer::watch`. It then shows the path the bot walks with `goto` or
+`follow_path` and its goal, too (`ViewerConfig::walks(false)` switches that off). Any plugin can read the
+same with `bot.walk()`.
 
 ## Using one: AutoEat
 

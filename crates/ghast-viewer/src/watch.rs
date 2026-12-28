@@ -213,6 +213,8 @@ impl Viewer {
 
     /// Feeds one tick (the pose after the movement step).
     pub(crate) fn feed_tick(&self, view: &TickView<'_>) {
+        #[cfg(feature = "plugin")]
+        self.tick_walks();
         self.hub().tick(&View(view));
     }
 

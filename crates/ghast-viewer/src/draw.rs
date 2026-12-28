@@ -14,8 +14,10 @@ use serde::ser::{Serialize, SerializeMap as _, SerializeSeq as _, Serializer};
 
 use crate::limits;
 
-/// Layers at once.
+/// Layers at once, without the viewer's own.
 const LAYERS: usize = 16;
+/// The names of the viewer's own layers begin with this (`crate::walk`).
+pub(crate) const OWN: &str = "ghast:";
 /// Of one layer, as many as the page draws.
 const POINTS: usize = 4096;
 const BOXES: usize = 512;
@@ -77,11 +79,11 @@ impl From<BlockPos> for Point {
 pub struct Layer {
     label: Option<String>,
     color: Option<u32>,
-    line: Vec<[f64; 3]>,
-    done: usize,
+    pub(crate) line: Vec<[f64; 3]>,
+    pub(crate) done: usize,
     /// By two opposite corners.
-    boxes: Vec<[[f64; 3]; 2]>,
-    marks: Vec<([f64; 3], String)>,
+    pub(crate) boxes: Vec<[[f64; 3]; 2]>,
+    pub(crate) marks: Vec<([f64; 3], String)>,
 }
 
 /// Whether a place can be shown.
@@ -272,6 +274,10 @@ struct State {
     warned: bool,
 }
 
+fn own(name: &str) -> bool {
+    name.starts_with(OWN)
+}
+
 impl Board {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state
@@ -297,7 +303,7 @@ impl Board {
                 return;
             }
             *had = Arc::new(layer);
-        } else if g.layers.len() < LAYERS {
+        } else if own(name) || g.layers.keys().filter(|n| !own(n)).count() < LAYERS {
             g.layers.insert(name.into(), (Arc::new(layer), true));
         } else {
             if !std::mem::replace(&mut g.warned, true) {
@@ -308,7 +314,7 @@ impl Board {
         self.changed();
     }
 
-    /// Takes one layer away, or all.
+    /// Takes one layer away, or all but the viewer's own.
     pub(crate) fn erase(&self, name: Option<&str>) {
         let mut g = self.lock();
         let before = g.layers.len();
@@ -316,7 +322,7 @@ impl Board {
             Some(name) => {
                 g.layers.remove(limits::name(name));
             }
-            None => g.layers.clear(),
+            None => g.layers.retain(|name, _| own(name)),
         }
         if g.layers.len() != before {
             self.changed();
@@ -346,8 +352,12 @@ impl Board {
 
     /// The session is over, and its world with it.
     pub(crate) fn end(&self) {
-        self.lock().world = None;
-        self.erase(None);
+        let mut g = self.lock();
+        g.world = None;
+        if !g.layers.is_empty() {
+            g.layers.clear();
+            self.changed();
+        }
     }
 
     pub(crate) fn layers(&self) -> Layers {
@@ -429,6 +439,14 @@ mod tests {
         b.erase(Some("0"));
         b.draw("one more", Layer::new());
         assert!(names(&b).contains(&"one more".to_string()));
+        // the viewer's own come on top, and go with the session
+        b.draw("ghast:walk", Layer::new());
+        b.draw("two more", Layer::new());
+        assert_eq!(b.layers().len(), LAYERS + 1);
+        b.erase(None);
+        assert_eq!(names(&b), ["ghast:walk"]);
+        b.end();
+        assert!(b.layers().is_empty());
     }
 
     #[test]

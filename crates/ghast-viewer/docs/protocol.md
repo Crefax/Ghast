@@ -316,7 +316,7 @@ A server can send texts of megabytes. The bot cuts what no screen shows before i
 | chat | the last 100 lines |
 | an explosion | 4096 broken blocks |
 | the json of a particle | 64 KB: one over it is left out |
-| drawn layers | 16, each with 4096 points, 512 boxes and 256 marks; 128 characters of a name or label, 80 of a mark's text |
+| drawn layers | 16 and the viewer's own three for the bot's walk (`ghast:…`), each with 4096 points, 512 boxes and 256 marks; 128 characters of a name or label, 80 of a mark's text |
 | registry data in `WORLD` | 4096 biomes; a biome's `data` 16 KB, all of them 512 KB; `typeData` 64 KB. What is over it is left out |
 
 ## Revision 1
