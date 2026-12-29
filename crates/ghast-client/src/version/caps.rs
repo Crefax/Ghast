@@ -147,8 +147,9 @@ pub struct Capabilities {
     pub chat_limit: usize,
     /// Game event 11 ("immediate respawn" game rule) exists (1.15+).
     pub immediate_respawn_rule: bool,
-    /// The client uses a seed item at once when planting on its soil (the 1.8 `SeedItem.use`
-    /// prediction; later versions wait for the server's slot update).
+    /// No version uses this any more: `false` in every row, and nothing reads it. A seed planted
+    /// on its soil goes through the version's block placement rules like every other placement:
+    /// where they predict the block, the client uses one item up at once (none in creative mode).
     pub seed_planting_prediction: bool,
     /// Server teleports carry an id the client confirms (1.9+).
     pub teleport_confirm: bool,

@@ -469,10 +469,8 @@ impl<S: Sim> Engine<S> {
                 equip_from_hand(&mut c.inv, off_hand, creative);
             }
             // The client's own stack changes of this tick's clicks (a use, a release, an
-            // entity click, a seed planted: each one wrote a packet, so idle ticks skip it
-            // all).
+            // entity click: each one wrote a packet, so idle ticks skip it all).
             if c.out.len() != first {
-                predict_planting(c, sim, first);
                 click_stack_effects(c, first, entity, sim.entities());
                 // this tick's item uses in the air that the version's rules decided (each wrote
                 // its packet): their blocks and the hands' stacks on the client
@@ -1059,44 +1057,6 @@ pub(super) fn may_dig<W: Sim + ?Sized>(
     match check {
         hands::DigCheck::Break => may_break(sim, inv.held(), mode, pos),
         hands::DigCheck::Border => sim.in_border(pos),
-    }
-}
-
-/// 1.8 `SeedItem.use` / `CropItem.use` on the client: planting on the top of
-/// its soil with air above uses one item at once (the server's set_slot follows later; it
-/// sends none when the count already agrees). Applied to the `block_place` packets written
-/// from `first` on. Other placements wait for the server's set_slot: predicting them needs
-/// vanilla's full placement rules, and a wrong prediction would never be corrected.
-pub(super) fn predict_planting(c: &mut Core, world: &dyn WorldView, first: usize) {
-    if !c.opts.caps.seed_planting_prediction || c.game_mode == GameMode::Creative {
-        return;
-    }
-    let mut uses = 0u8;
-    for o in &c.out[first..] {
-        let Outbound::Place {
-            pos,
-            face: crate::common::Face::Up,
-            held: Some(held),
-            off_hand: false,
-            ..
-        } = o
-        else {
-            continue;
-        };
-        // Seed item → its soil (wheat, pumpkin, melon seeds, carrot, potato: farmland;
-        // nether wart: soul sand).
-        let soil = match held.id() {
-            295 | 361 | 362 | 391 | 392 => 60,
-            372 => 88,
-            _ => continue,
-        };
-        let id = |y: i32| world.raw_block(pos.x, y, pos.z).map(|s| s >> 4);
-        if held.count() > i32::from(uses) && id(pos.y) == Some(soil) && id(pos.y + 1) == Some(0) {
-            uses += 1;
-        }
-    }
-    if uses > 0 {
-        c.inv.consume_held(uses);
     }
 }
 

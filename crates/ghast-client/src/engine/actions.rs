@@ -721,7 +721,6 @@ impl TickContext<'_> {
             // cannot go there): nothing is sent.
             return false;
         }
-        predict_planting(c, world, first);
         if c.opts.caps.sends_swing {
             c.out.push(Outbound::Swing);
         }
