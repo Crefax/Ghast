@@ -12,6 +12,9 @@ use crate::moves::Spot;
 /// `None` means **unknown** (column not loaded, or below the world): the planner never walks
 /// through unknown blocks. Implemented for ghast-client's `WorldView`, the ghast-world worlds
 /// (feature `client`) and the physics crate's `MemoryWorld`s.
+///
+/// While a call of this crate borrows a source, its answers must stay the same: they are read
+/// once and remembered.
 pub trait BlockSource {
     /// The raw state at a position; `None` when unknown.
     fn raw_block(&self, x: i32, y: i32, z: i32) -> Option<u32>;

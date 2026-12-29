@@ -617,7 +617,7 @@ impl Run {
                 done = true;
             }
         }
-        self.overrides = view.overrides;
+        self.overrides = view.into_overrides();
         done
     }
 }

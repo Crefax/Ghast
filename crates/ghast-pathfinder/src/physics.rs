@@ -1,7 +1,7 @@
 //! A version-generic face over `ghast-physics`, used for costs, the follower's one-tick
 //! look-ahead and path validation.
 
-use ghast_physics::{BlockView, Keys, Packets, TickInput, WorldBorder};
+use ghast_physics::{BlockView, Keys, Packets, SharedCache, TickInput, WorldBorder};
 
 use crate::Version;
 use crate::glide::Cut;
@@ -877,10 +877,14 @@ modern_physics!(
 
 /// A physics world view over a [`BlockSource`] (unknown reads as air, like the vanilla client),
 /// with optional block overrides (simulated digs and places).
+///
+/// All physics ticks run in one view share its block cache: the look-ahead of a game tick starts
+/// dozens of short runs from one place. The source is borrowed for as long as the view lives, so
+/// its blocks stay the same meanwhile, and [`SourceView::set`] drops the cache.
 pub(crate) struct SourceView<'a, P: Physics, S: ?Sized> {
     pub(crate) src: &'a S,
-    pub(crate) overrides: Vec<([i32; 3], u32)>,
-    _p: std::marker::PhantomData<P>,
+    overrides: Vec<([i32; 3], u32)>,
+    cache: SharedCache<P::Block>,
 }
 
 impl<'a, P: Physics, S: BlockSource + ?Sized> SourceView<'a, P, S> {
@@ -893,7 +897,7 @@ impl<'a, P: Physics, S: BlockSource + ?Sized> SourceView<'a, P, S> {
         SourceView {
             src,
             overrides,
-            _p: std::marker::PhantomData,
+            cache: SharedCache::new(),
         }
     }
 
@@ -907,6 +911,12 @@ impl<'a, P: Physics, S: BlockSource + ?Sized> SourceView<'a, P, S> {
 
     pub(crate) fn set(&mut self, p: [i32; 3], raw: u32) {
         self.overrides.push((p, raw));
+        self.cache.clear();
+    }
+
+    /// The overrides, for a later view ([`SourceView::with_overrides`]).
+    pub(crate) fn into_overrides(self) -> Vec<([i32; 3], u32)> {
+        self.overrides
     }
 }
 
@@ -942,5 +952,53 @@ impl<P: Physics, S: BlockSource + ?Sized> BlockView for SourceView<'_, P, S> {
 
     fn world_border(&self) -> WorldBorder {
         self.src.world_border().unwrap_or_default()
+    }
+
+    #[inline(always)]
+    fn shared_cache(&self) -> Option<&SharedCache<P::Block>> {
+        Some(&self.cache)
+    }
+}
+
+#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+mod tests {
+    use super::*;
+    use crate::MemorySource;
+
+    /// A block set in a view counts from the next tick on, whatever its ticks have read before.
+    fn dug<P: Physics>() {
+        let mut world = MemorySource::new();
+        let stone = P::VERSION.block_state("stone").unwrap();
+        world.fill([-3, 60, -3], [3, 63, 3], stone);
+        let mut view = SourceView::<P, _>::new(&world);
+        let mut s = P::new_state([0.5, 64.0, 0.5], 0.0, 0.0);
+        let mut run = |view: &SourceView<'_, P, _>| {
+            for _ in 0..8 {
+                P::tick(&mut s, Keys::NONE, 0.0, 0.0, view);
+            }
+            P::observe(&s).pos[1]
+        };
+        assert_eq!(run(&view), 64.0, "{:?}", P::VERSION);
+        view.set([0, 63, 0], 0);
+        assert_eq!(run(&view), 63.0, "{:?}", P::VERSION);
+        view.set([0, 62, 0], 0);
+        assert_eq!(run(&view), 62.0, "{:?}", P::VERSION);
+        let later = SourceView::<P, _>::with_overrides(&world, view.into_overrides());
+        assert_eq!(run(&later), 62.0, "{:?}", P::VERSION);
+    }
+
+    #[test]
+    fn set_blocks_count_at_once() {
+        dug::<P18>();
+        dug::<P12>();
+        dug::<P16>();
+        #[cfg(feature = "v26_1")]
+        dug::<P26>();
+        #[cfg(feature = "v26_2")]
+        dug::<P262>();
+        #[cfg(feature = "v26_3")]
+        dug::<P263>();
+        #[cfg(feature = "v26_4")]
+        dug::<P264>();
     }
 }
