@@ -44,17 +44,7 @@ impl<S: Sim> Engine<S> {
     ) {
         let c = &mut self.core;
         c.tick += 1;
-        // `TickRateManager.tick`, then `ClientLevel.tickTime`: the game time and the clocks move
-        // on between updates, unless the server froze the game (`/tick freeze`, no steps left).
-        // One byte decides on the plain tick ([`ClockMode`]); a freeze takes the cold path.
-        debug_assert_eq!(c.clock_mode, ClockMode::of(&c.tick_rate, &c.clocks));
-        if c.clock_mode != ClockMode::Idle {
-            if c.clock_mode == ClockMode::Run {
-                c.clocks.tick();
-            } else {
-                frozen_clock_tick(c);
-            }
-        }
+        clocks_tick(c);
         // `Gui.tick` (every client tick, after the packets): the title and action bar count
         // down.
         if let Some(h) = &mut c.hud
@@ -64,34 +54,13 @@ impl<S: Sim> Engine<S> {
         }
         // Per-tick packet-order guard and click timeout of the inventory.
         c.inv.tick();
-        let was_ready = c.ready;
-        // 1.21.4+ (`LocalPlayer.tick` without the old `hasChunkAt` check): once the level
-        // loaded, the player ticks in an unloaded column too (its blocks read as void air).
-        c.ready = c.teleported_once && (c.level == LevelGate::Loaded || c.column_loaded(&self.sim));
-        if c.ready != was_ready {
-            if c.ready {
-                log::info!(
-                    "[{}] t{} in the world at {:.3} {:.3} {:.3}",
-                    c.opts.name,
-                    c.tick,
-                    c.pose.pos.x,
-                    c.pose.pos.y,
-                    c.pose.pos.z
-                );
-            } else {
-                log::debug!(
-                    "[{}] t{} player column not loaded: not ticking",
-                    c.opts.name,
-                    c.tick
-                );
-            }
-        }
+        column_ready(c, &self.sim);
         // Delayed resource pack answers (vanilla's pack updates run as main-thread tasks,
         // before the tick's packets).
         super::packs::pack_tick(c);
+        // ClientPacketListener.tick: the key pair future finished → chat_session_update, before
+        // the level-load check.
         if c.chat_session_due && c.joined {
-            // ClientPacketListener.tick: the key pair future finished → chat_session_update,
-            // before the level-load check.
             c.chat_session_due = false;
             c.out.push(Outbound::ChatSessionUpdate);
         }
@@ -620,6 +589,48 @@ impl<S: Sim> Engine<S> {
                 );
                 self.stop(b, "panic");
             }
+        }
+    }
+}
+
+/// `TickRateManager.tick`, then `ClientLevel.tickTime`: the game time and the clocks move on
+/// between updates, unless the server froze the game (`/tick freeze`, no steps left). One byte
+/// decides on the plain tick ([`ClockMode`]); a freeze takes the cold path.
+#[inline(always)]
+fn clocks_tick(c: &mut Core) {
+    debug_assert_eq!(c.clock_mode, ClockMode::of(&c.tick_rate, &c.clocks));
+    if c.clock_mode != ClockMode::Idle {
+        if c.clock_mode == ClockMode::Run {
+            c.clocks.tick();
+        } else {
+            frozen_clock_tick(c);
+        }
+    }
+}
+
+/// Whether the player's column is loaded ([`Core::ready`]), so that the player ticks.
+#[inline(always)]
+fn column_ready<S: Sim>(c: &mut Core, sim: &S) {
+    let was_ready = c.ready;
+    // 1.21.4+ (`LocalPlayer.tick` without the old `hasChunkAt` check): once the level loaded,
+    // the player ticks in an unloaded column too (its blocks read as void air).
+    c.ready = c.teleported_once && (c.level == LevelGate::Loaded || c.column_loaded(sim));
+    if c.ready != was_ready {
+        if c.ready {
+            log::info!(
+                "[{}] t{} in the world at {:.3} {:.3} {:.3}",
+                c.opts.name,
+                c.tick,
+                c.pose.pos.x,
+                c.pose.pos.y,
+                c.pose.pos.z
+            );
+        } else {
+            log::debug!(
+                "[{}] t{} player column not loaded: not ticking",
+                c.opts.name,
+                c.tick
+            );
         }
     }
 }
