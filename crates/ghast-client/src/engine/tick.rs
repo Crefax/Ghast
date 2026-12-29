@@ -65,58 +65,14 @@ impl<S: Sim> Engine<S> {
             c.out.push(Outbound::ChatSessionUpdate);
         }
         if c.level == LevelGate::Waiting && c.joined {
-            // 1.21.4+ LevelLoadTracker: after the server's "chunks load start" the level is
-            // ready once the player's section is compiled and visible
-            // (`isSectionCompiledAndVisible`; spectators and dead players at once); after 30 s
-            // it lets the player in anyway. The first compile needs the 3x3 columns around the
-            // player (`hasAllNeighbors`) and happens in a frame after the tick that received
-            // them, so the earliest ready tick is the next one (a nearby section has no
-            // fade-in). `player_loaded` goes out from the connection tick, before the key
-            // handling and the player tick.
-            c.load_wait += 1;
-            let near = c.neighbourhood_loaded(&self.sim);
-            c.near_loaded = if near {
-                c.near_loaded.saturating_add(1)
-            } else {
-                0
-            };
-            // The oracle-proven gate (ghast_physics::modern::LoadGate) decides (dead players,
-            // spectators and feet outside the build height included); "section compiled" is
-            // ours: the nine columns on two consecutive ticks.
-            let (compiled, timed_out) = (c.ready && c.near_loaded >= 2, c.load_wait >= 600);
-            #[cfg(test)]
-            let (compiled, timed_out) = c.test_gate.unwrap_or((compiled, timed_out));
-            if self.sim.load_gate_tick(compiled, timed_out) {
-                c.level = LevelGate::Loaded;
-                c.gate_tick = true;
-                c.armed |= armed::GATE;
-                c.out.push(Outbound::PlayerLoaded);
-                log::debug!("[{}] t{} player loaded", c.opts.name, c.tick);
-            }
+            level_gate(c, &mut self.sim);
         }
+        // The client player does not tick outside a loaded column (1.16 vanilla; on 1.8 the bot
+        // waits for its column as well) nor before its level loaded (1.21.4+).
         if !c.ready || c.level == LevelGate::Waiting {
-            // The client player does not tick outside a loaded column (1.16 vanilla; on 1.8
-            // the bot waits for its column as well) nor before its level loaded (1.21.4+).
-            // 1.8.9: the terrain screen (open until the first position, so only here) sends a
-            // keep-alive with id 0 on every 20th of its ticks.
-            if let Some(t) = &mut c.terrain_screen {
-                *t += 1;
-                if *t % 20 == 0 {
-                    c.out.push(Outbound::KeepAlive(0));
-                }
-            }
-            if c.opts.caps.sends_tick_end && c.joined {
-                c.out.push(Outbound::TickEnd);
-            }
-            // Behind the level-load gate only the player's entity tick counter runs.
-            if c.level == LevelGate::Waiting && c.joined {
-                self.sim.tick_unloaded();
-            }
-            self.sim.tick_entities(&mut c.pose);
-            c.stamp_entities(&mut self.sim);
+            outside_the_world(c, &mut self.sim);
             return;
         }
-
         let silent_for = c.last_inbound.map(|t| now.saturating_duration_since(t));
         let silent = silent_for.is_some_and(|d| d > c.opts.silent_hold);
         if silent != c.silent {
@@ -633,6 +589,61 @@ fn column_ready<S: Sim>(c: &mut Core, sim: &S) {
             );
         }
     }
+}
+
+/// 1.21.4+ `LevelLoadTracker`, while the level loads: after the server's "chunks load start" the
+/// level is ready once the player's section is compiled and visible
+/// (`isSectionCompiledAndVisible`; spectators and dead players at once); after 30 s it lets the
+/// player in anyway. The first compile needs the 3x3 columns around the player
+/// (`hasAllNeighbors`) and happens in a frame after the tick that received them, so the earliest
+/// ready tick is the next one (a nearby section has no fade-in). `player_loaded` goes out from the
+/// connection tick, before the key handling and the player tick.
+#[cold]
+#[inline(never)]
+fn level_gate<S: Sim>(c: &mut Core, sim: &mut S) {
+    c.load_wait += 1;
+    let near = c.neighbourhood_loaded(sim);
+    c.near_loaded = if near {
+        c.near_loaded.saturating_add(1)
+    } else {
+        0
+    };
+    // The oracle-proven gate (ghast_physics::modern::LoadGate) decides (dead players,
+    // spectators and feet outside the build height included); "section compiled" is
+    // ours: the nine columns on two consecutive ticks.
+    let (compiled, timed_out) = (c.ready && c.near_loaded >= 2, c.load_wait >= 600);
+    #[cfg(test)]
+    let (compiled, timed_out) = c.test_gate.unwrap_or((compiled, timed_out));
+    if sim.load_gate_tick(compiled, timed_out) {
+        c.level = LevelGate::Loaded;
+        c.gate_tick = true;
+        c.armed |= armed::GATE;
+        c.out.push(Outbound::PlayerLoaded);
+        log::debug!("[{}] t{} player loaded", c.opts.name, c.tick);
+    }
+}
+
+/// The tick of a client whose player does not tick (its column is not loaded, or its level).
+#[cold]
+#[inline(never)]
+fn outside_the_world<S: Sim>(c: &mut Core, sim: &mut S) {
+    // 1.8.9: the terrain screen (open until the first position, so only here) sends a
+    // keep-alive with id 0 on every 20th of its ticks.
+    if let Some(t) = &mut c.terrain_screen {
+        *t += 1;
+        if *t % 20 == 0 {
+            c.out.push(Outbound::KeepAlive(0));
+        }
+    }
+    if c.opts.caps.sends_tick_end && c.joined {
+        c.out.push(Outbound::TickEnd);
+    }
+    // Behind the level-load gate only the player's entity tick counter runs.
+    if c.level == LevelGate::Waiting && c.joined {
+        sim.tick_unloaded();
+    }
+    sim.tick_entities(&mut c.pose);
+    c.stamp_entities(sim);
 }
 
 /// Arm swings (main or off hand) in a packet list.
