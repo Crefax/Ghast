@@ -25,10 +25,11 @@
 //!
 //! This file holds the core's state (`Core`, `CoreOptions`, `Engine`) and the engine's
 //! surface for the connection; the rest is split by topic: `behavior.rs` (the contract),
-//! `events.rs` ([`TickEvents`]), `inbound.rs` (`Engine::handle`) with `join.rs` (join, respawn),
-//! `tick.rs` (`Engine::tick_with`), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
-//! `view.rs` ([`TickView`]), `items.rs` (the client's own item effects), `pick.rs` (the
-//! crosshair), `creative.rs` (legacy creative inventory actions) and `tests/`.
+//! `events.rs` ([`TickEvents`]), `inbound.rs` (`Engine::handle`) with `join.rs` (join, respawn)
+//! and `teleport.rs`, `tick.rs` (`Engine::tick_with`), `context.rs`, `windows.rs` and
+//! `actions.rs` ([`TickContext`]), `view.rs` ([`TickView`]), `items.rs` (the client's own item
+//! effects), `pick.rs` (the crosshair), `creative.rs` (legacy creative inventory actions) and
+//! `tests/`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -56,6 +57,7 @@ mod join;
 mod packs;
 mod pick;
 mod plugin_channel;
+mod teleport;
 mod tick;
 mod view;
 mod windows;
@@ -72,6 +74,7 @@ use self::inbound::*;
 use self::items::*;
 use self::join::*;
 use self::pick::*;
+use self::teleport::*;
 use self::tick::*;
 
 /// Pending chat messages kept for the behaviour; more are dropped (and counted) while the
