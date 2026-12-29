@@ -1,7 +1,7 @@
-//! Inbound packets applied to the core on arrival: `Engine::handle`, with the chat, maps, sign
-//! editor, sleep and the HUD's cold paths. A new client player or level: `join.rs`; the server
-//! moves or turns the player: `teleport.rs`; health, effects, attributes, statuses, game state
-//! and held slot: `own_state.rs`.
+//! Inbound packets applied to the core on arrival: `Engine::handle`, with the chat, scoreboard,
+//! maps, sign editor, sleep and the HUD's cold paths. A new client player or level: `join.rs`; the
+//! server moves or turns the player: `teleport.rs`; health, effects, attributes, statuses, game
+//! state and held slot: `own_state.rs`.
 
 use super::*;
 use crate::sim::sane_motion;
@@ -36,6 +36,25 @@ fn hud_chat(c: &mut Core, m: ChatMessage) -> Option<ChatMessage> {
         }
     }
     Some(m)
+}
+
+/// A chat message for the behaviour (and the HUD).
+fn chat_message(c: &mut Core, m: ChatMessage) {
+    // the HUD's share is out of line (rare: only with `Interests::HUD`)
+    let m = if c.hud.is_some() {
+        match hud_chat(c, m) {
+            Some(m) => m,
+            // decoded for the HUD only
+            None => return,
+        }
+    } else {
+        m
+    };
+    if c.pending.chat.len() < MAX_PENDING_CHAT {
+        c.pending.chat.push(m);
+    } else {
+        c.pending.chat_dropped += 1;
+    }
 }
 
 /// The HUD packets (boss bars, titles, action bar, tab list) and tab-completion answers.
@@ -81,6 +100,42 @@ fn hud_packet(c: &mut Core, p: Inbound) {
             }
         }
         _ => {}
+    }
+}
+
+/// A scoreboard team packet.
+fn teams_packet(c: &mut Core, p: &crate::teams::TeamsPacket) {
+    if let Some(t) = &mut c.teams
+        && !t.apply(p)
+    {
+        log::debug!("[{}] t{} team packet not applied", c.opts.name, c.tick);
+    }
+}
+
+/// A scoreboard objective, score or display slot packet.
+fn scoreboard_packet(c: &mut Core, p: &crate::scoreboard::ScoreboardPacket) {
+    if let Some(s) = &mut c.scoreboard
+        && !s.apply(p)
+    {
+        log::debug!(
+            "[{}] t{} scoreboard packet not applied",
+            c.opts.name,
+            c.tick
+        );
+    }
+}
+
+/// A map item's data.
+fn map_packet(c: &mut Core, p: &crate::maps::MapPacket) {
+    if let Some(m) = &mut c.maps {
+        // The maps in the hands are never dropped for room.
+        let v = c.opts.inventory;
+        let held = [c.inv.held(), c.inv.offhand()].map(|s| s?.map_id(v));
+        let more = c.pending.more();
+        match m.apply(p, held, &mut more.maps) {
+            Some(a) => more.maps_evicted += usize::from(a.evicted.is_some()),
+            None => log::debug!("[{}] t{} map packet not parsed", c.opts.name, c.tick),
+        }
     }
 }
 
@@ -283,23 +338,7 @@ impl<S: Sim> Engine<S> {
                 keep,
             } => respawn(c, sim, dimension, game_mode, keep),
             Inbound::Teleport(t) => teleport(c, sim, t),
-            Inbound::Chat(m) => {
-                // the HUD's share is out of line (rare: only with `Interests::HUD`)
-                let m = if c.hud.is_some() {
-                    match hud_chat(c, m) {
-                        Some(m) => m,
-                        // decoded for the HUD only
-                        None => return,
-                    }
-                } else {
-                    m
-                };
-                if c.pending.chat.len() < MAX_PENDING_CHAT {
-                    c.pending.chat.push(m);
-                } else {
-                    c.pending.chat_dropped += 1;
-                }
-            }
+            Inbound::Chat(m) => chat_message(c, m),
             p @ (Inbound::BossBar(_)
             | Inbound::Title(_)
             | Inbound::ActionBar(_)
@@ -332,36 +371,9 @@ impl<S: Sim> Engine<S> {
                 c.pending.more().deaths.push(d);
             }
             Inbound::SpawnPoint(p) => c.spawn_point = Some(p),
-            Inbound::Teams(p) => {
-                if let Some(t) = &mut c.teams
-                    && !t.apply(&p)
-                {
-                    log::debug!("[{}] t{} team packet not applied", c.opts.name, c.tick);
-                }
-            }
-            Inbound::Scoreboard(p) => {
-                if let Some(s) = &mut c.scoreboard
-                    && !s.apply(&p)
-                {
-                    log::debug!(
-                        "[{}] t{} scoreboard packet not applied",
-                        c.opts.name,
-                        c.tick
-                    );
-                }
-            }
-            Inbound::Map(p) => {
-                if let Some(m) = &mut c.maps {
-                    // The maps in the hands are never dropped for room.
-                    let v = c.opts.inventory;
-                    let held = [c.inv.held(), c.inv.offhand()].map(|s| s?.map_id(v));
-                    let more = c.pending.more();
-                    match m.apply(&p, held, &mut more.maps) {
-                        Some(a) => more.maps_evicted += usize::from(a.evicted.is_some()),
-                        None => log::debug!("[{}] t{} map packet not parsed", c.opts.name, c.tick),
-                    }
-                }
-            }
+            Inbound::Teams(p) => teams_packet(c, &p),
+            Inbound::Scoreboard(p) => scoreboard_packet(c, &p),
+            Inbound::Map(p) => map_packet(c, &p),
             Inbound::Damage(h) => {
                 if h.entity_id == c.entity_id {
                     c.last_hurt = Some(c.tick + 1);
