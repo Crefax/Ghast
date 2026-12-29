@@ -171,7 +171,9 @@ impl Follower {
             if !self.leg.as_ref().is_some_and(|leg| leg.provisional) {
                 return ControlFlow::Continue(());
             }
-            // Nothing planned on from here (cannot happen): plan from here.
+            // The plan for the way on failed while the player finished the move to here (a new
+            // goal set in mid-jump), and this is the tick it landed on: the next one reports the
+            // failure ([`Plan::fail_after`]).
             self.leg = None;
         }
         self.stand(ctx)

@@ -22,8 +22,9 @@ pub struct FollowConfig {
     /// Replans after a stuck / off-path move or a blocked partial path before giving up.
     /// Default 8. At the edge of the loaded terrain, with the goal beyond it, the follower waits
     /// for more to load: it plans on at once when some has, else again every ten ticks, and
-    /// those plans count (so by default it gives up after 4.5 seconds there). A teleport replans without counting, unless the server sets the player back
-    /// on the same move a second time (the move is then avoided and the replan counts; see
+    /// those plans count (so by default it gives up after 4.5 seconds there). A teleport
+    /// replans without counting, unless the server sets the player back on the same move a
+    /// second time (the move is then avoided and the replan counts; see
     /// [`FollowStats::setbacks`]).
     pub max_replans: u32,
     /// Simulate each plan in `ghast-physics` before moving and plan around moves the

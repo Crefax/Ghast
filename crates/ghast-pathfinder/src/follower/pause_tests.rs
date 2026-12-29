@@ -1055,3 +1055,87 @@ fn stop_placing<P: Physics, W: BlockSource>(w: &W, version: &str) {
 fn stop_in_the_middle_of_a_place() {
     on_all!(place_course, stop_placing);
 }
+
+/// A block breaks on the very tick the goal changes: seen a tick later, it is no try of a new goal
+/// on that block; a retarget goes on counting.
+fn dig_of_the_goal_before<P: Physics, W: BlockSource>(w: &W, version: &str) {
+    let cfg = Config::default().with_dig(Some(crate::DigCost {
+        base: 8.0,
+        ticks_per_hardness: 30.0,
+        max_hardness: 1.0,
+    }));
+    for how in [Next::Goto, Next::Retarget] {
+        let name = format!("{version} {how:?}");
+        let mut f = Follower::new(
+            Pathfinder::new(cfg.clone()),
+            FollowConfig::default().with_budget(ONE_TICK),
+        );
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        f.goto(Goal::Block([10, 64, 0]));
+        while io.digs == 0 {
+            f.step(&mut io);
+            io.advance();
+            assert!(io.ticks < 1000, "{name}: no dig");
+        }
+        let next = Goal::Block([11, 64, 0]);
+        match how {
+            Next::Goto => f.goto(next),
+            Next::Retarget => f.retarget(next),
+        }
+        f.step(&mut io);
+        let tries: Vec<u32> = f.trip.undone.values().copied().collect();
+        match how {
+            Next::Goto => assert!(tries.is_empty(), "{name}: {tries:?}"),
+            Next::Retarget => assert_eq!(tries, [1], "{name}"),
+        }
+    }
+}
+
+#[test]
+fn a_new_goal_does_not_count_the_digs_of_the_one_before() {
+    on_all!(dig_course, dig_of_the_goal_before);
+}
+
+/// Retargeted in the middle of a dig, or on the very tick its block broke, to a goal without
+/// digs: the break is counted, and the way there may be paused again.
+fn retarget_away_from_a_dig<P: Physics, W: BlockSource>(w: &W, version: &str) {
+    let cfg = Config::default().with_dig(Some(crate::DigCost {
+        base: 8.0,
+        ticks_per_hardness: 30.0,
+        max_hardness: 1.0,
+    }));
+    for broken in [0, 1] {
+        let name = format!("{version} {broken} broken");
+        let mut f = Follower::new(
+            Pathfinder::new(cfg.clone()),
+            FollowConfig::default().with_budget(ONE_TICK),
+        );
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        f.goto(Goal::Block([10, 64, 0]));
+        let mut held = 0;
+        while io.digs < broken || held <= 5 {
+            f.step(&mut io);
+            io.advance();
+            held += u32::from(f.hands.dig_at.is_some());
+            assert!(io.ticks < 1000, "{name}: no dig");
+        }
+        assert_eq!(io.digs, broken, "{name}");
+        f.retarget(Goal::Block([-4, 64, 1]));
+        let (mut status, mut yes) = (FollowStatus::Moving, 0);
+        while status == FollowStatus::Moving {
+            status = f.step(&mut io);
+            yes += u32::from(status == FollowStatus::Moving && f.can_pause_io(&io));
+            io.advance();
+            assert!(io.ticks < 1000, "{name}: no end");
+        }
+        assert_eq!(status, FollowStatus::Arrived, "{name}");
+        assert!(yes > 5, "{name}: could be paused on {yes} ticks");
+        let tries: u32 = f.trip.undone.values().sum();
+        assert_eq!((tries, io.digs), (broken, broken), "{name}");
+    }
+}
+
+#[test]
+fn a_dig_left_by_a_retarget_does_not_keep_from_pausing() {
+    on_all!(dig_course, retarget_away_from_a_dig);
+}

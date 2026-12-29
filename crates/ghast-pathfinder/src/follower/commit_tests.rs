@@ -3,9 +3,9 @@
 //! into the gap or drifts off the landing with its keys released.
 
 use super::sim_io::SimIo;
-use super::{FollowConfig, FollowStatus, Follower, Io};
+use super::{FollowConfig, FollowError, FollowStatus, Follower, Io};
 use crate::physics::{P18, P264, Physics};
-use crate::plan::{Config, Pathfinder};
+use crate::plan::{Config, Pathfinder, PlanError};
 use crate::world::BlockSource;
 use crate::{Goal, Version};
 
@@ -234,4 +234,51 @@ fn retarget_storm_on_a_parkour_course() {
     m.load_chunks(-2, -2, 2, 2);
     parkour(ids_26_4(), |a, b, r| m.fill_raw(a, b, r));
     storm::<P264, _>(&m, Version::V26_4);
+}
+
+/// A goal nobody can get to (in the air over the landing), set on each tick of a gap jump: its
+/// plan fails while the player is in the air. The jump is finished, and the failure reported on
+/// the tick after the landing; on the landing's own tick the follower has neither leg nor plan.
+fn unreachable_goal_mid_jump<P: Physics, W: BlockSource>(w: &W, v: Version) {
+    let t = crate::class::table(v);
+    let course = Course::Gap(3);
+    for nth in 1..=5 {
+        let name = format!("{v:?} air tick {nth}");
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal(course));
+        let (mut status, mut air, mut between) = (FollowStatus::Moving, 0, 0);
+        for _ in 0..400 {
+            let o = io.observation();
+            if !o.on_ground && o.pos[0] > 8.5 {
+                air += 1;
+                if air == nth {
+                    f.goto(Goal::Block([13, 90, 0]));
+                }
+            }
+            status = f.step(&mut io);
+            if status != FollowStatus::Moving {
+                break;
+            }
+            between += u32::from(f.leg.is_none() && f.plan.fail_after.is_some());
+            io.advance();
+            assert!(!super::touches_hazard(t, w, io.feet()), "{name}: lava");
+        }
+        let failed = FollowStatus::Failed(FollowError::Plan(PlanError::NoPath));
+        assert_eq!((status, between), (failed, 1), "{name}: {:?}", io.feet());
+        assert!(io.feet()[0] > 12.7 && io.hurts == 0, "{name}");
+    }
+}
+
+#[test]
+fn an_unreachable_goal_mid_jump_fails_after_the_landing() {
+    let course = Course::Gap(3);
+    let mut w = super::sim_io::flat(2);
+    w.fill_raw([-32, 63, -32], [47, 63, 47], 0);
+    build(course, IDS_1_8, |a, b, r| w.fill_raw(a, b, r));
+    unreachable_goal_mid_jump::<P18, _>(&w, Version::V1_8);
+    let mut m = ghast_physics::modern::memory_world_26_4();
+    m.load_chunks(-2, -2, 2, 2);
+    build(course, ids_26_4(), |a, b, r| m.fill_raw(a, b, r));
+    unreachable_goal_mid_jump::<P264, _>(&m, Version::V26_4);
 }

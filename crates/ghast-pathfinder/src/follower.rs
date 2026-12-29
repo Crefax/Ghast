@@ -190,8 +190,9 @@ impl Follower {
 
     /// The phases of a tick, in the order they decide and act; each may end the tick.
     ///
-    /// Each phase is called from here only and inlined: as calls they cost some 230 instructions
-    /// a tick (0.2 % of a walking tick on 1.8.9).
+    /// Each phase of a walking tick is called from here only and inlined: as calls they cost some
+    /// 230 instructions a tick (0.2 % on 1.8.9). [`Follower::arrived`] and
+    /// [`Follower::move_failed`], which end a leg, are plain calls.
     #[inline]
     fn phases<I: Io + ?Sized>(&mut self, ctx: &mut I) -> Phase {
         self.idle(ctx)?;
@@ -678,6 +679,9 @@ impl Follower {
     pub fn goto(&mut self, goal: Goal) {
         let keep = self.committed();
         self.set_goal(goal, keep);
+        // A block the old goal's dig broke, seen only now, is no try of the new goal (a retarget
+        // keeps the tries, and so this).
+        self.hands.dig_at = None;
     }
 
     /// Sets a new goal; with `keep` the move under way is finished (the leg ends after it) and

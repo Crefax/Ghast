@@ -16,9 +16,12 @@ pub(super) type Move = ([i32; 3], [i32; 3]);
 /// new goal starts another ([`Trip::default`], or [`Trip::retargeted`]).
 #[derive(Clone, Debug)]
 pub(super) struct Trip {
-    /// Replans that count against [`FollowConfig::max_replans`].
+    /// Replans that count against [`FollowConfig::max_replans`]. Only
+    /// [`Follower::count_replan`] adds to them, and its error ends the goal: while the follower is
+    /// moving they are never over the limit (a replan that does not count relies on that).
     ///
     /// [`FollowConfig::max_replans`]: super::FollowConfig::max_replans
+    /// [`Follower::count_replan`]: super::Follower::count_replan
     pub(super) replans: u32,
     /// Replans because a block on the path changed.
     pub(super) world_replans: u32,
@@ -119,9 +122,11 @@ impl Trip {
 #[derive(Clone, Debug)]
 pub(super) struct Leg {
     pub(super) ctrl: Controller,
-    /// Class indices of the floor, feet and head blocks of each step of the path being
-    /// followed, as last seen (three per step; [`NO_BLOCK`] when unloaded).
+    /// Class indices of the blocks each step of the path needs ([`watched`]), as last seen:
+    /// [`WATCH_CELLS`] per step, [`NO_BLOCK`] when unloaded.
     ///
+    /// [`watched`]: super::watch::watched
+    /// [`WATCH_CELLS`]: super::watch::WATCH_CELLS
     /// [`NO_BLOCK`]: super::watch::NO_BLOCK
     pub(super) watch: Vec<u16>,
     /// Check the moves ahead once against the world as it is now (the plan took more than

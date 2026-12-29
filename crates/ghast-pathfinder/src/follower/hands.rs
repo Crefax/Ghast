@@ -21,8 +21,8 @@ pub(super) const MAX_WORK_TRIES: u32 = 2;
 /// at once (vanilla's click does not wait); anticheats flag starts that come sooner than a
 /// held button allows, so the follower waits for it before each new press.
 pub(super) const HIT_DELAY: u32 = 5;
-/// What the left button and the last right click are doing. It outlives a leg and a goal: the
-/// client goes on with what was sent.
+/// What the left button and the last right click are doing. It outlives a leg, and but for
+/// [`Hands::dig_at`] a goal: the client goes on with what was sent.
 #[derive(Clone, Copy, Debug, Default)]
 pub(super) struct Hands {
     /// The path asked for a dig on the last tick: the left button is the follower's.
@@ -39,7 +39,9 @@ pub(super) struct Hands {
     /// The client's broken-block count and hit delay as the last tick saw them.
     pub(super) broken_seen: u64,
     pub(super) hit_seen: u32,
-    /// Ticks to wait after a place or a click was sent.
+    /// Ticks to wait after a place or a click was sent. A new goal keeps it: a door clicked a
+    /// moment ago must not be clicked again (and so shut) before the server has answered,
+    /// whoever asks for it.
     pub(super) place_wait: u32,
 }
 
@@ -113,8 +115,11 @@ impl Follower {
             if self.hands.digging {
                 ctx.set_left_button(false);
                 self.hands.digging = false;
-                self.hands.dig_at = None;
             }
+            // No dig is under way, whatever let go of the last one (a retarget in the middle of it
+            // keeps `dig_at`): else `can_pause` waits for its end. A block it broke since the last
+            // tick is counted already (`watch_digs` runs first).
+            self.hands.dig_at = None;
             return ControlFlow::Continue(());
         };
         // Broken twice already (counted by `watch_digs`) and wanted again: the server
