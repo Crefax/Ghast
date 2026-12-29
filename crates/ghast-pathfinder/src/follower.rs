@@ -156,6 +156,12 @@ pub(crate) trait Io {
         }
         None
     }
+    /// Called at the end of every [`Follower::step`] with what it returned: the simulated
+    /// client of the tests records what the follower reports.
+    #[cfg(test)]
+    fn stepped(&mut self, follower: &Follower, status: FollowStatus) {
+        let _ = (follower, status);
+    }
 }
 
 /// What keeps the player from walking ([`Io::busy`]).
@@ -2963,6 +2969,14 @@ impl Follower {
 
     /// [`Follower::tick`] over any [`Io`].
     pub(crate) fn step<I: Io + ?Sized>(&mut self, ctx: &mut I) -> FollowStatus {
+        let status = self.step_inner(ctx);
+        #[cfg(test)]
+        ctx.stepped(self, status);
+        status
+    }
+
+    #[inline]
+    fn step_inner<I: Io + ?Sized>(&mut self, ctx: &mut I) -> FollowStatus {
         if self.paused
             && self.goal.is_some()
             && matches!(self.status, FollowStatus::Moving)
@@ -3622,6 +3636,82 @@ pub(crate) mod tests {
         refused: bool,
     }
 
+    thread_local! {
+        /// [`Digest`]s made on this thread (the test harness runs each test on its own).
+        static DIGESTS: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
+    }
+
+    /// A running hash of everything the follower does to one [`SimIo`], what comes of it and
+    /// what the follower reports: the same before and after a change that must not alter
+    /// behaviour. Recorded only when the environment variable `GHAST_FOLLOWER_DIGEST` names a
+    /// file; dropped, it appends the line `<test> <number within the test> <ticks> <hash>`.
+    /// The name is the thread's, so the tests must not run with `--test-threads=1` (the
+    /// harness then runs them all on the main thread).
+    struct Digest {
+        file: Option<std::ffi::OsString>,
+        number: u32,
+        ticks: u32,
+        hash: u64,
+    }
+
+    impl Digest {
+        fn new() -> Digest {
+            Digest {
+                file: std::env::var_os("GHAST_FOLLOWER_DIGEST"),
+                number: DIGESTS.replace(DIGESTS.get() + 1),
+                ticks: 0,
+                hash: 0xcbf2_9ce4_8422_2325,
+            }
+        }
+
+        fn mix(&mut self, x: u64) {
+            self.hash = (self.hash ^ x)
+                .wrapping_mul(0x100_0000_01b3)
+                .rotate_left(23);
+        }
+    }
+
+    /// For the types that derive [`std::hash::Hash`].
+    impl std::hash::Hasher for Digest {
+        fn finish(&self) -> u64 {
+            self.hash
+        }
+
+        fn write(&mut self, bytes: &[u8]) {
+            for c in bytes.chunks(8) {
+                let mut b = [0; 8];
+                b[..c.len()].copy_from_slice(c);
+                self.mix(u64::from_le_bytes(b));
+            }
+        }
+    }
+
+    impl Drop for Digest {
+        fn drop(&mut self) {
+            use std::io::Write;
+            let Some(file) = &self.file else {
+                return;
+            };
+            let thread = std::thread::current();
+            let line = format!(
+                "{} {} {} {:016x}\n",
+                thread.name().unwrap_or("?"),
+                self.number,
+                self.ticks,
+                self.hash
+            );
+            // One write per line: tests run in parallel. A failure must not panic in a drop.
+            let done = std::fs::OpenOptions::new()
+                .create(true)
+                .append(true)
+                .open(file)
+                .and_then(|mut f| f.write_all(line.as_bytes()));
+            if let Err(e) = done {
+                eprintln!("follower digest: {e}");
+            }
+        }
+    }
+
     /// A simulated client: the player in `ghast-physics`, turning in whole mouse counts. Digs,
     /// places and clicks go through a crosshair ray from the pose of the previous tick (the
     /// one the server has), within 4.5 blocks, like the real client: a dig breaks the block
@@ -3728,6 +3818,7 @@ pub(crate) mod tests {
         /// The live eye height ([`Io::eye_height`]): a pose that still reads sneaking (`None`:
         /// a standing player's).
         pub(crate) live_eyes: Option<f64>,
+        digest: Digest,
     }
 
     /// The simulated client's hotbar: items are the test's numbers (0 = empty).
@@ -3845,6 +3936,7 @@ pub(crate) mod tests {
                 refuse_delay: 3,
                 busy_at: None,
                 live_eyes: None,
+                digest: Digest::new(),
             }
         }
 
@@ -3908,6 +4000,51 @@ pub(crate) mod tests {
 
         /// Runs this tick's movement with what the follower asked for.
         pub(crate) fn advance(&mut self) {
+            self.record_input();
+            self.run_tick();
+            self.record_movement();
+        }
+
+        /// What the follower asked for, into the [`Digest`].
+        fn record_input(&mut self) {
+            if self.digest.file.is_none() {
+                return;
+            }
+            let k = self.keys;
+            let keys = [
+                k.forward, k.back, k.left, k.right, k.jump, k.sneak, k.sprint, self.left,
+            ];
+            let keys = keys.iter().fold(0, |n, &b| n << 1 | u64::from(b));
+            let slot = u64::from(self.held_slot());
+            self.digest.ticks += 1;
+            for x in [
+                u64::from(self.aim.0.to_bits()),
+                u64::from(self.aim.1.to_bits()),
+                keys,
+                slot,
+                u64::from(self.places),
+                u64::from(self.clicks),
+                u64::from(self.digs),
+                u64::from(self.starts),
+            ] {
+                self.digest.mix(x);
+            }
+        }
+
+        /// Where the tick left the player, into the [`Digest`].
+        fn record_movement(&mut self) {
+            if self.digest.file.is_none() {
+                return;
+            }
+            let o = P::observe(&self.state);
+            for x in o.pos.into_iter().chain(o.vel) {
+                self.digest.mix(x.to_bits());
+            }
+            self.digest.mix(u64::from(o.yaw.to_bits()));
+            self.digest.mix(u64::from(o.pitch.to_bits()));
+        }
+
+        fn run_tick(&mut self) {
             // The digging hand first (the server judges it with the pose sent last tick).
             let target = self.ray().map(|(b, _)| b);
             let press = self.left && !self.left_was;
@@ -4320,6 +4457,26 @@ pub(crate) mod tests {
         fn legacy_live(&self, live: &mut crate::physics::Live) {
             if !self.hide_live {
                 P::feed(live, &self.state);
+            }
+        }
+
+        fn stepped(&mut self, f: &Follower, status: FollowStatus) {
+            use std::hash::Hash;
+            if self.digest.file.is_none() {
+                return;
+            }
+            let can_pause = f.can_pause_io(self);
+            let d = &mut self.digest;
+            status.hash(d);
+            f.stats().hash(d);
+            d.mix(f.steps_done() as u64);
+            d.mix(f.path_changes());
+            for b in [f.is_planning(), f.is_paused(), f.braking(), can_pause] {
+                d.mix(u64::from(b));
+            }
+            match f.waypoint() {
+                Some(p) => p.iter().for_each(|x| d.mix(x.to_bits())),
+                None => d.mix(1),
             }
         }
     }
