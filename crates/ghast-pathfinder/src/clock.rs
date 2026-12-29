@@ -1,5 +1,4 @@
-//! The clock behind the time budgets: [`std::time::Instant`], and for the follower digests of the
-//! tests a fake one.
+//! The clock behind the time budgets: [`std::time::Instant`], and a fake one for the unit tests.
 
 #[cfg(not(test))]
 use std::time::Duration;
@@ -37,9 +36,9 @@ impl Clock {
 #[cfg(test)]
 pub(crate) use fake::Clock;
 
-/// While the environment variable `GHAST_FOLLOWER_DIGEST` is set, time stands still but for
-/// fixed amounts of measured work, so that plans are sliced over the same ticks on every run
-/// and machine. Other test runs use the real clock.
+/// Time stands still but for fixed amounts of measured work, so that plans are sliced over the
+/// same ticks on every run and machine, however slow or busy. The real clock is used while the
+/// environment variable `GHAST_TIMING` is set (and by the tests in `tests/`).
 #[cfg(test)]
 mod fake {
     use std::cell::Cell;
@@ -54,7 +53,7 @@ mod fake {
     thread_local! {
         /// This thread's fake time; `None`: the real clock.
         static TIME: Cell<Option<Duration>> = Cell::new(
-            std::env::var_os("GHAST_FOLLOWER_DIGEST").map(|_| Duration::ZERO),
+            std::env::var_os("GHAST_TIMING").is_none().then_some(Duration::ZERO),
         );
     }
 

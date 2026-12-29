@@ -64,7 +64,7 @@ thread_local! {
 /// what the follower reports: the same before and after a change that must not alter
 /// behaviour. Recorded only when the environment variable `GHAST_FOLLOWER_DIGEST` names a
 /// file; dropped, it appends the line `<test> <number within the test> <ticks> <hash>`.
-/// Planning time is a fake one then ([`crate::clock`]), so every run gives the same lines.
+/// Planning time is a fake one ([`crate::clock`]), so every run gives the same lines.
 /// The name is the thread's, so the tests must not run with `--test-threads=1` (the
 /// harness then runs them all on the main thread).
 struct Digest {
