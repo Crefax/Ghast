@@ -80,33 +80,7 @@ impl<S: Sim> Engine<S> {
         self.behaviour_tick(b, commands);
 
         let c = &mut self.core;
-        // The turn: vanilla turns the player at frame time (1.8 / 1.12 `GameRenderer.render`
-        // calling `Entity.increaseTransforms`, 1.16.5 `Mouse.updateMouse`, 26.x
-        // `MouseHandler.handleAccumulatedMovement`, each after the frame's ticks), so the
-        // tick's crosshair pick and key handling (held buttons and queued clicks alike) use
-        // the look the frames turned to, and the movement packet carries the same look.
-        // Rotation runs only on ticks the behaviour aimed (budgets untouched otherwise).
-        c.turned = false;
-        // The opt-in silent move budget, the gate tick, an entity push switch and the test
-        // hook's forced look take one cold branch ([`armed_turn`]); the plain tick only turns.
-        // The turn is held when it would take the crosshair off a dig / place / attack the
-        // behaviour wrote this tick (`hold_turn_on_action`).
-        debug_assert!(!c.gate_tick || c.armed & armed::GATE != 0);
-        debug_assert!(c.entity_push == c.entity_push_sim || c.armed & armed::PUSH != 0);
-        #[cfg(test)]
-        debug_assert!(c.forced_look.is_none() || c.armed & armed::FORCED != 0);
-        debug_assert!(
-            (c.held_slot == c.sent_slot && !c.slot_from_server) || c.armed & armed::SLOT != 0
-        );
-        debug_assert_eq!(
-            c.opts.silent_budget_sq.is_some(),
-            c.armed & armed::BUDGET != 0
-        );
-        if c.armed & armed::TURN_TEST != 0 {
-            armed_turn(c, &mut self.sim, silent_for);
-        } else if c.aimed {
-            turn(c, &self.sim);
-        }
+        frame_turn(c, &mut self.sim, silent_for);
         // MinecraftClient.tick key processing (a GUI takes the mouse: buttons up).
         {
             // The screen as the inventory models it (vanilla: a window the client has no
@@ -287,28 +261,8 @@ impl<S: Sim> Engine<S> {
         if !c.hands.attacks.is_empty() {
             attack_effects(c, &mut self.sim);
         }
-        // PlayerEntity.tick before the movement: the use ends when the used stack left the
-        // hand (1.8: another slot, or the server replaced the held stack).
-        if c.hands.using_item() && c.opts.caps.use_stop != crate::version::UseStop::AtSelect {
-            held_use_check(c);
-        } else {
-            c.use_mark = None;
-        }
-        // PlayerEntity.tick after the cooldown count: another held item resets it.
-        // (Out of line, only when the player's slots or the selection may have changed.)
-        if c.inv.hands_touched() {
-            cooldown_held_check(c);
-        }
-        // The tick's dig packets (behaviour actions and buttons): broken blocks turn to air
-        // and the version keeps its records of them for the server's answers.
-        if c.hands.dug || !c.hands.placing.is_empty() {
-            // Only 1.16.5 records the digs that broke nothing.
-            if !c.broken_now.is_empty() || !c.hands.placing.is_empty() || self.sim.records_digs() {
-                sent_predictions(c, &mut self.sim);
-            }
-            c.hands.dug = false;
-            c.hands.placing.clear();
-        }
+        held_checks(c);
+        block_predictions(c, &mut self.sim);
         // ClientPlayerEntity.tickMovement: a flight toggle is told to the server before the move.
         debug_assert!(c.want_flying.is_none() || c.armed & armed::FLYING != 0);
         if c.armed & armed::FLYING != 0 {
@@ -692,6 +646,68 @@ fn take_events<S: Sim>(c: &mut Core, sim: &mut S) {
     // 1.16.5 anvil's rename_item), before this tick's actions
     for o in c.inv.take_screen_packets() {
         c.out.push(Outbound::Inventory(o));
+    }
+}
+
+/// The turn: vanilla turns the player at frame time (1.8 / 1.12 `GameRenderer.render` calling
+/// `Entity.increaseTransforms`, 1.16.5 `Mouse.updateMouse`, 26.x
+/// `MouseHandler.handleAccumulatedMovement`, each after the frame's ticks), so the tick's
+/// crosshair pick and key handling (held buttons and queued clicks alike) use the look the frames
+/// turned to, and the movement packet carries the same look. Rotation runs only on ticks the
+/// behaviour aimed (budgets untouched otherwise).
+#[inline(always)]
+fn frame_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
+    c.turned = false;
+    // The opt-in silent move budget, the gate tick, an entity push switch and the test
+    // hook's forced look take one cold branch ([`armed_turn`]); the plain tick only turns.
+    // The turn is held when it would take the crosshair off a dig / place / attack the
+    // behaviour wrote this tick (`hold_turn_on_action`).
+    debug_assert!(!c.gate_tick || c.armed & armed::GATE != 0);
+    debug_assert!(c.entity_push == c.entity_push_sim || c.armed & armed::PUSH != 0);
+    #[cfg(test)]
+    debug_assert!(c.forced_look.is_none() || c.armed & armed::FORCED != 0);
+    debug_assert!(
+        (c.held_slot == c.sent_slot && !c.slot_from_server) || c.armed & armed::SLOT != 0
+    );
+    debug_assert_eq!(
+        c.opts.silent_budget_sq.is_some(),
+        c.armed & armed::BUDGET != 0
+    );
+    if c.armed & armed::TURN_TEST != 0 {
+        armed_turn(c, sim, silent_for);
+    } else if c.aimed {
+        turn(c, sim);
+    }
+}
+
+/// `PlayerEntity.tick` before the movement: what a changed held stack ends.
+#[inline(always)]
+fn held_checks(c: &mut Core) {
+    // The use ends when the used stack left the hand (1.8: another slot, or the server replaced
+    // the held stack).
+    if c.hands.using_item() && c.opts.caps.use_stop != crate::version::UseStop::AtSelect {
+        held_use_check(c);
+    } else {
+        c.use_mark = None;
+    }
+    // After the attack cooldown's count: another held item resets it (out of line, only when the
+    // player's slots or the selection may have changed).
+    if c.inv.hands_touched() {
+        cooldown_held_check(c);
+    }
+}
+
+/// The tick's dig packets (behaviour actions and buttons): broken blocks turn to air and the
+/// version keeps its records of them, and of the placements, for the server's answers.
+#[inline(always)]
+fn block_predictions<S: Sim>(c: &mut Core, sim: &mut S) {
+    if c.hands.dug || !c.hands.placing.is_empty() {
+        // Only 1.16.5 records the digs that broke nothing.
+        if !c.broken_now.is_empty() || !c.hands.placing.is_empty() || sim.records_digs() {
+            sent_predictions(c, sim);
+        }
+        c.hands.dug = false;
+        c.hands.placing.clear();
     }
 }
 
