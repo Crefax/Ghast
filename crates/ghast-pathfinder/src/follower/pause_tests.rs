@@ -482,7 +482,7 @@ fn brake_alone<P: Physics, W: BlockSource>(w: &W, version: &str) {
         assert_eq!(f.step(&mut io), FollowStatus::Moving, "{name}");
         io.advance();
     }
-    assert!(f.braked, "{name}: not held");
+    assert!(f.hold.braked, "{name}: not held");
     let sneak = Keys {
         sneak: true,
         ..Keys::NONE
@@ -531,7 +531,7 @@ fn gap_jump<P: Physics, W: BlockSource>(w: &W, version: &str) {
     let name = format!("{version} gap jump");
     let jumping = |_: &SimIo<'_, P, W>, f: &Follower| {
         f.path().is_some_and(|p| {
-            f.ctrl.as_ref().is_some_and(|c| {
+            f.ctrl().is_some_and(|c| {
                 p.steps
                     .get(c.reached() + 1)
                     .is_some_and(|s| matches!(s.kind, crate::moves::MoveKind::Parkour { .. }))
@@ -582,8 +582,9 @@ fn dig_course(ids: Ids, fill: Fill<'_>) {
 /// dig comes after the wall is open, and the walk goes on through it.
 fn dig<P: Physics, W: BlockSource>(w: &W, version: &str) {
     let name = format!("{version} dig");
-    let digging =
-        |io: &SimIo<'_, P, W>, f: &Follower| io.left_button() || f.digging || f.dig_at.is_some();
+    let digging = |io: &SimIo<'_, P, W>, f: &Follower| {
+        io.left_button() || f.hands.digging || f.hands.dig_at.is_some()
+    };
     let r = run::<P, W>(
         w,
         &name,
@@ -619,9 +620,8 @@ fn place_course(ids: Ids, fill: Fill<'_>) {
 fn place<P: Physics, W: BlockSource>(w: &W, version: &str) {
     let name = format!("{version} place");
     let placing = |_: &SimIo<'_, P, W>, f: &Follower| {
-        f.place_wait > 0
-            || f.ctrl
-                .as_ref()
+        f.hands.place_wait > 0
+            || f.ctrl()
                 .is_some_and(|c| c.progress() == crate::control::Progress::Working)
     };
     let r = run::<P, W>(
@@ -634,7 +634,7 @@ fn place<P: Physics, W: BlockSource>(w: &W, version: &str) {
             hold: 20,
             ..Opts::default()
         },
-        |_, f| f.place_wait > 0,
+        |_, f| f.hands.place_wait > 0,
         placing,
         nothing,
     );
@@ -785,7 +785,7 @@ fn ban<P: Physics, W: BlockSource>(w: &W, version: &str) {
                 "{name}: a path after the pause takes the banned move"
             );
         }
-        if !paused && f.banned.contains(&m) && f.can_pause_io(&io) {
+        if !paused && f.trip.banned.contains(&m) && f.can_pause_io(&io) {
             paused = true;
             f.pause_io(&mut io);
             for _ in 0..30 {
@@ -793,7 +793,7 @@ fn ban<P: Physics, W: BlockSource>(w: &W, version: &str) {
                 io.advance();
             }
             f.resume();
-            assert!(f.banned.contains(&m), "{name}: the ban was lost");
+            assert!(f.trip.banned.contains(&m), "{name}: the ban was lost");
         }
         status = f.step(&mut io);
         if status != FollowStatus::Moving {
@@ -989,7 +989,7 @@ fn stop_walking<P: Physics, W: BlockSource>(w: &W, version: &str) {
             if io.feet()[0] > 8.0 {
                 f.set_braking(true);
             }
-            f.braked
+            f.hold.braked
         });
         let name = format!("{version} stop paused");
         stopped::<P, W>(w, &name, quick, goals(how), |io, f| {
@@ -1020,7 +1020,7 @@ fn stop_digging<P: Physics, W: BlockSource>(w: &W, version: &str) {
             let name = format!("{version} stop digging, on to {next:?}");
             let mut held = 0;
             stopped::<P, W>(w, &name, (cfg.clone(), ONE_TICK), goals.clone(), |_, f| {
-                held += u32::from(f.dig_at.is_some());
+                held += u32::from(f.hands.dig_at.is_some());
                 held > 5
             });
             let name = format!("{version} stop after a dig, on to {next:?}");
@@ -1045,7 +1045,7 @@ fn stop_placing<P: Physics, W: BlockSource>(w: &W, version: &str) {
             let goals = (Goal::Block([7, 64, 0]), Goal::Block(next), how);
             let name = format!("{version} stop placing, on to {next:?}");
             stopped::<P, W>(w, &name, (cfg.clone(), ONE_TICK), goals, |_, f| {
-                f.place_wait > 0
+                f.hands.place_wait > 0
             });
         }
     }

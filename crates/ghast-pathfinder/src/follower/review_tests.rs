@@ -212,8 +212,7 @@ fn work_then_change<P: Physics, W: BlockSource>(w: &W, version: Version, stone: 
             break;
         }
         let working = f
-            .ctrl
-            .as_ref()
+            .ctrl()
             .is_some_and(|c| c.progress() == crate::control::Progress::Working);
         if working && !changed {
             changed = true;
@@ -333,14 +332,14 @@ fn run_up_goto<P: Physics, W: BlockSource>(
     }
     let (mut status, mut ground, mut lava) = (FollowStatus::Moving, 0, false);
     for _ in 0..1500 {
-        let jumping = f.ctrl.as_ref().is_some_and(|c| {
+        let jumping = f.ctrl().is_some_and(|c| {
             let s = &c.path().steps;
             matches!(
                 s.get(c.reached() + 1).map(|s| s.kind),
                 Some(crate::MoveKind::Parkour { .. })
             )
         });
-        if jumping && io.observation().on_ground && f.planning.is_none() {
+        if jumping && io.observation().on_ground && f.plan.stage.is_none() {
             ground += 1;
             if ground == nth {
                 f.goto(call.clone());
@@ -410,7 +409,13 @@ fn air_goto<P: Physics, W: BlockSource>(
         io.advance();
         ticks += 1;
     }
-    (status, ticks, air, f.stats().replans, !f.banned.is_empty())
+    (
+        status,
+        ticks,
+        air,
+        f.stats().replans,
+        !f.trip.banned.is_empty(),
+    )
 }
 
 fn air_gotos<P: Physics, W: BlockSource>(w: &W, version: Version, gap: i32, drop: i32) {

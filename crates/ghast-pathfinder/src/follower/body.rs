@@ -9,6 +9,57 @@ use crate::class::{Class, Table, flag, table};
 use crate::physics::{Live, Observation};
 use crate::world::BlockSource;
 
+/// The player's place in the world from tick to tick, whatever it follows.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct Body {
+    /// Highest feet height since the player last stood on the ground or was in water or on a
+    /// ladder (the fall so far is this minus the feet height).
+    top: f64,
+    /// The player stood on the ground or was in water or on a ladder this tick.
+    pub(super) held: bool,
+}
+
+impl Default for Body {
+    fn default() -> Body {
+        Body {
+            top: f64::NEG_INFINITY,
+            held: true,
+        }
+    }
+}
+
+impl Body {
+    /// The fall so far no longer counts (the server or a vehicle moved the player, a new goal).
+    pub(super) fn forget_fall(&mut self) {
+        self.top = f64::NEG_INFINITY;
+    }
+
+    /// Follows the player to `obs` and returns the fall so far: on the tick the player lands (or
+    /// reaches water or a ladder) the whole fall, then 0.
+    pub(super) fn track<I: Io + ?Sized>(&mut self, ctx: &I, obs: &Observation) -> f64 {
+        let [x, y, z] = obs.pos;
+        let fall = (self.top - y).max(0.0);
+        let held = obs.on_ground
+            || ctx.version().is_some_and(|v| {
+                class_at(
+                    table(v),
+                    &world_of(ctx),
+                    [x.floor() as i32, y.floor() as i32, z.floor() as i32],
+                )
+                .is_some_and(|c| c.has(flag::WATER | flag::LAVA | flag::CLIMB))
+            });
+        if held || y > self.top {
+            self.top = y;
+        }
+        self.held = held;
+        if held && !obs.on_ground {
+            // Water and ladders break the fall.
+            return 0.0;
+        }
+        fall
+    }
+}
+
 /// The class of the block at `p` (`None`: unloaded).
 pub(super) fn class_at<W: BlockSource + ?Sized>(t: &Table, w: &W, p: [i32; 3]) -> Option<Class> {
     w.raw_block(p[0], p[1], p[2])

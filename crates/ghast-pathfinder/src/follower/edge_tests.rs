@@ -103,8 +103,7 @@ fn floor_changes_under_a_waiting_player() {
             while io.ticks < 6000 && status == FollowStatus::Moving {
                 status = f.step(&mut io);
                 let waits = f
-                    .ctrl
-                    .as_ref()
+                    .ctrl()
                     .is_some_and(|c| c.progress() == crate::control::Progress::Arrived);
                 if status == FollowStatus::Moving && waits && io.feet()[1] < 64.01 {
                     let p = Pathfinder::start_block(io.feet());

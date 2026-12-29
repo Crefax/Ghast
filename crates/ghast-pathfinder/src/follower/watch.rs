@@ -8,7 +8,7 @@ use crate::control::Controller;
 use crate::moves::MoveKind;
 use crate::world::BlockSource;
 
-/// [`Follower::watch`] entry of an unloaded block.
+/// [`Leg::watch`](super::state::Leg::watch) entry of an unloaded block.
 pub(super) const NO_BLOCK: u16 = u16::MAX;
 
 /// Blocks watched per step at most ([`watched`]).
@@ -100,7 +100,7 @@ pub(super) fn index_at<W: BlockSource + ?Sized>(t: &Table, w: &W, p: [i32; 3]) -
         .map_or(NO_BLOCK, |raw| t.index(raw))
 }
 
-/// [`Follower::watch`] for the path of `c` in `w` ([`WATCH_CELLS`] entries per step).
+/// [`Leg::watch`](super::state::Leg::watch) for the path of `c` in `w` ([`WATCH_CELLS`] entries per step).
 pub(super) fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u16> {
     let t = table(c.path().version);
     let steps = &c.path().steps;
