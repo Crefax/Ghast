@@ -27,9 +27,10 @@
 //! surface for the connection; the rest is split by topic: `behavior.rs` (the contract),
 //! `events.rs` ([`TickEvents`]), `inbound.rs` (`Engine::handle`) with `join.rs` (join, respawn),
 //! `teleport.rs` and `own_state.rs` (health, effects, attributes, game state), `tick.rs`
-//! (`Engine::tick_with`), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
-//! `view.rs` ([`TickView`]), `items.rs` (the client's own item effects), `pick.rs` (the
-//! crosshair), `creative.rs` (legacy creative inventory actions) and `tests/`.
+//! (`Engine::tick_with`), `screens.rs` (the sign editor and sleep), `context.rs`, `windows.rs`
+//! and `actions.rs` ([`TickContext`]), `view.rs` ([`TickView`]), `items.rs` (the client's own
+//! item effects), `pick.rs` (the crosshair), `creative.rs` (legacy creative inventory actions)
+//! and `tests/`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -58,6 +59,7 @@ mod own_state;
 mod packs;
 mod pick;
 mod plugin_channel;
+mod screens;
 mod teleport;
 mod tick;
 mod view;
@@ -76,6 +78,7 @@ use self::items::*;
 use self::join::*;
 use self::own_state::*;
 use self::pick::*;
+use self::screens::*;
 use self::teleport::*;
 use self::tick::*;
 

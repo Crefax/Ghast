@@ -676,52 +676,6 @@ fn silent_budget(c: &mut Core, silent_for: Option<Duration>, budget_sq: f64) {
     };
 }
 
-/// The movement keys of this tick's step: [`Controls::NONE`] while dead (`isMovementBlocked`
-/// at health 0; the death screen released the keys) and, unless switched off
-/// ([`crate::Client::gui_releases_keys`]), while a screen is open (a window, the player
-/// inventory, a dialog: `setScreen` releases every key and the screen takes the keyboard;
-/// 1.16.5's own inventory passes the keys pressed while it is open, [`screen_controls`]).
-#[inline]
-pub(super) fn movement_controls(c: &mut Core) -> Controls {
-    if c.rare {
-        rare_controls(c)
-    } else if c.opts.gui_releases_keys && (c.inv.gui_open() || c.dialog.is_some()) {
-        screen_controls(c)
-    } else {
-        c.controls
-    }
-}
-
-/// [`movement_controls`] with a sign editor open, asleep or dead ([`Core::rare`]).
-#[cold]
-#[inline(never)]
-fn rare_controls(c: &mut Core) -> Controls {
-    // asleep: `isImmobile` (and the sleep screen holds the keys)
-    if c.dead || c.sleeping.is_some() {
-        Controls::NONE
-    } else if c.opts.gui_releases_keys
-        && (c.inv.gui_open() || c.dialog.is_some() || c.sign.is_some())
-    {
-        screen_controls(c)
-    } else {
-        c.controls
-    }
-}
-
-/// The key handling's screen state with a sign editor open, asleep or dead ([`Core::rare`]):
-/// whether a screen is open (the sign editor and the sleep screen count), whether the buttons
-/// are taken (a screen or the death screen) and the eye height of the pick.
-#[cold]
-#[inline(never)]
-fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64) {
-    let gui = c.inv.gui_open() || c.sign.is_some() || c.sleeping.is_some();
-    (
-        gui,
-        gui || c.dead,
-        pick_eye_height(sim, c.opts.caps, c.pose.sneaking),
-    )
-}
-
 /// Queued presses ([`TickContext::press`]), taken for this tick's key handling: vanilla
 /// handles them there with the look the frames turned to before the tick (the turn already
 /// ran), so the whole key handling picks with the look the movement packet then carries. A
@@ -875,46 +829,6 @@ fn held_look(c: &mut Core) {
     c.aimed = false;
     if c.opts.caps.sleep_levels_pitch {
         c.pose.pitch = 0.0;
-    }
-}
-
-/// The keys of a step with a screen open: none, except on the own inventory screen of a
-/// version whose screen passes key events ([`Capabilities::own_inventory_passes_keys`]):
-/// the keys held when it opened stay released (`KeyBinding.unpressAll`; the screen gets no
-/// new press of them) until the behaviour lets go of them once, every key pressed after that
-/// applies. Key repeats of a key held through the opening (the OS repeats a held key after
-/// its repeat delay) are not modelled: such a key stays released, a possible input.
-#[cold]
-#[inline(never)]
-fn screen_controls(c: &mut Core) -> Controls {
-    if !c.opts.caps.own_inventory_passes_keys
-        || !c.inv.inventory_open()
-        || c.dialog.is_some()
-        || c.sign.is_some()
-    {
-        return Controls::NONE;
-    }
-    let keys = c.controls;
-    let held = c.screen_keys.get_or_insert(keys);
-    // A key let go of leaves the held set: its next press passes through.
-    let still = |h: bool, k: bool| h && k;
-    *held = Controls {
-        forward: still(held.forward, keys.forward),
-        back: still(held.back, keys.back),
-        left: still(held.left, keys.left),
-        right: still(held.right, keys.right),
-        jump: still(held.jump, keys.jump),
-        sneak: still(held.sneak, keys.sneak),
-        sprint: still(held.sprint, keys.sprint),
-    };
-    Controls {
-        forward: keys.forward && !held.forward,
-        back: keys.back && !held.back,
-        left: keys.left && !held.left,
-        right: keys.right && !held.right,
-        jump: keys.jump && !held.jump,
-        sneak: keys.sneak && !held.sneak,
-        sprint: keys.sprint && !held.sprint,
     }
 }
 
