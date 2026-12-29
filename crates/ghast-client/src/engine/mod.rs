@@ -29,8 +29,8 @@
 //! `teleport.rs` and `own_state.rs` (health, effects, attributes, game state), `tick.rs`
 //! (`Engine::tick_with`), `screens.rs` (the sign editor and sleep), `context.rs`, `windows.rs`
 //! and `actions.rs` ([`TickContext`]), `view.rs` ([`TickView`]), `items.rs` (the client's own
-//! item effects), `pick.rs` (the crosshair), `creative.rs` (legacy creative inventory actions)
-//! and `tests/`.
+//! item effects), `clicks.rs` (the version's click rules and predictions), `pick.rs` (the
+//! crosshair), `creative.rs` (legacy creative inventory actions) and `tests/`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -48,6 +48,7 @@ use crate::version::{Capabilities, GameVersion};
 
 mod actions;
 mod behavior;
+mod clicks;
 mod context;
 mod cooldowns;
 mod creative;
@@ -71,6 +72,7 @@ pub use self::events::{RawInbound, TeleportEvent, TeleportKind, TickEvents};
 pub(crate) use self::pick::legacy_pick_margin;
 pub use self::view::TickView;
 // The topic files share one namespace: each starts with `use super::*`.
+use self::clicks::*;
 use self::cooldowns::*;
 use self::events::*;
 use self::inbound::*;

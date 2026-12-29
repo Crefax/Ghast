@@ -354,7 +354,7 @@ impl TickContext<'_> {
             creative: c.game_mode == GameMode::Creative,
             creative_dig: c.game_mode == GameMode::Creative && c.opts.caps.creative_instant_dig,
             place_blocked: &blocked,
-            may_dig: &|p, check| super::tick::may_dig(world, &c.inv, c.game_mode, p, check),
+            may_dig: &|p, check| super::clicks::may_dig(world, &c.inv, c.game_mode, p, check),
             rules: &rules,
         };
         let r = run(&mut c.hands, &mut io);
@@ -657,7 +657,7 @@ impl TickContext<'_> {
         pos: ghast_protocol::BlockPos,
         stack: Option<&ghast_inventory::Stack>,
     ) -> bool {
-        super::tick::may_break(self.world, stack, self.core.game_mode, pos)
+        super::clicks::may_break(self.world, stack, self.core.game_mode, pos)
             && self.world.in_border(pos)
     }
 
