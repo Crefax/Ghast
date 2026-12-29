@@ -40,7 +40,7 @@ use ghast_physics::Keys;
 
 use crate::Version;
 use crate::class::{Class, flag};
-use crate::glide::{self, CLOSE, Cells, Glide};
+use crate::glide::{self, CLOSE, Cells, Glide, Refused};
 use crate::physics::{Physics, SourceView};
 use crate::world::BlockSource;
 
@@ -889,8 +889,11 @@ impl<P: Physics, S: BlockSource + ?Sized> Flight<'_, '_, P, S> {
     fn foresee(&self, cells: &mut Cells<'_, '_, P, S>, s: &P::State, ticks: u32) -> Option<f64> {
         let mut g = Glide::of::<P>(s)?;
         for _ in 0..ticks {
-            if !cells.glide(&mut g) {
-                return None;
+            match cells.push(&mut g, [0.0; 2], false) {
+                Ok(()) => {}
+                // (The flight ends there.)
+                Err(Refused::Hit) => return Some(1000.0),
+                Err(Refused::Unsure) => return None,
             }
             if g.on_ground {
                 // (On the line between two columns: not sure.)

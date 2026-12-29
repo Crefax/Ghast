@@ -691,10 +691,10 @@ fn modern_coasts(s: &ghast_physics::modern::PlayerState) -> bool {
         && !s.effects.slow_falling
         && s.attributes.gravity.value() == crate::glide::GRAVITY
         && s.attributes.step_height.value() <= 0.6 + 1e-6
-        // The friction of the next tick is the supporting block's: one under the box.
+        // The friction of the next tick is that of the supporting block's column: one under the box.
         && (!s.on_ground
             || s.supporting_block.is_none_or(|b| {
-                f64::from(b[1]) == y - 1.0
+                f64::from(b[1]) == y.ceil() - 1.0
                     && (f64::from(b[0]) + 0.5 - s.pos[0]).abs() <= 0.8
                     && (f64::from(b[2]) + 0.5 - s.pos[2]).abs() <= 0.8
             }))

@@ -75,6 +75,8 @@ pub(crate) mod flag {
     /// A floor nothing can go wrong on: solid up to exactly the cell's top over its whole area,
     /// ordinary friction and speed, no effect on the player ([`super::Class`] of every state).
     pub(crate) const FIRM: u32 = 1 << 26;
+    /// Like [`FIRM`], but solid up to exactly half the cell (a bottom slab).
+    pub(crate) const FIRM_HALF: u32 = 1 << 28;
     /// A collision box reaches out of the cell sideways or downwards (the arm of a piston head),
     /// or may do so ([`IRREGULAR`] shapes).
     pub(crate) const JUTS: u32 = 1 << 27;
@@ -494,12 +496,12 @@ fn classify(f: &Facts<'_>) -> Class {
     {
         flags |= JUTS;
     }
-    // One box over the whole cell area up to the top (a full cube, a top slab).
-    let cover = f.boxes.iter().any(|b| {
-        b.min_x <= 0.0 && b.max_x >= 1.0 && b.min_z <= 0.0 && b.max_z >= 1.0 && b.max_y == 1.0
+    // One box over the whole cell area up to the top (a full cube, a top slab), or to half of it.
+    let cover = f.boxes.iter().find(|b| {
+        let whole = b.min_x <= 0.0 && b.max_x >= 1.0 && b.min_z <= 0.0 && b.max_z >= 1.0;
+        whole && (b.max_y == 1.0 || b.max_y == 0.5) && f.boxes.iter().all(|c| c.max_y <= b.max_y)
     });
-    if cover
-        && f.boxes.iter().all(|b| b.max_y <= 1.0)
+    if let Some(cover) = cover
         && f.dependency == ShapeDependency::None
         && (f.slipperiness - 0.6).abs() < 1e-6
         && f.speed_factor == 1.0
@@ -507,7 +509,7 @@ fn classify(f: &Facts<'_>) -> Class {
             & (WATER | LAVA | CLIMB | AVOID | AVOID_FLOOR | SLOW | SLIPPERY | BOUNCY | IRREGULAR)
             == 0
     {
-        flags |= FIRM;
+        flags |= if cover.max_y == 1.0 { FIRM } else { FIRM_HALF };
     }
     if flags & SUPPORT == 0 {
         top = 0.0;

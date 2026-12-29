@@ -20,7 +20,7 @@ use ghast_physics::Keys;
 use crate::Version;
 use crate::class::{Class, Table, flag, table};
 use crate::door;
-use crate::glide::{self, CLOSE, Cells, Glide};
+use crate::glide::{self, CLOSE, Cells, Glide, Pull, Refused};
 use crate::jump::{self, Frame, Jumps, Key, Mode};
 use crate::moves::{MoveKind, NodeKind};
 #[cfg(feature = "v1_12_2")]
@@ -313,47 +313,71 @@ impl Aim<'_> {
         }
     }
 
+    /// Foresees a tick of the sequence at `m` (fall distance and motion in `g`): its keys held,
+    /// which accelerate the player by `acc`, or let go. With `clean`, only a clean landing counts.
+    fn ahead<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        cells: &mut Cells<'_, '_, P, S>,
+        m: &mut Mark,
+        g: &mut Glide,
+        acc: Option<[f64; 2]>,
+        clean: bool,
+    ) -> Ahead {
+        let fall = g.fall;
+        match cells.push(g, acc.unwrap_or_default(), false) {
+            Ok(()) => {}
+            Err(Refused::Hit) if clean && self.clean => return Ahead::Miss,
+            Err(_) => return Ahead::Unsure,
+        }
+        let released = acc.is_none();
+        // Where the fall damage or the end of the slide is decided by a hair: not sure.
+        let speed = g.vel[0].hypot(g.vel[2]);
+        if (g.on_ground && (fall - f64::from(self.fall_limit)).abs() < 1e-3)
+            || (released && (speed - 0.003).abs() < glide::DRIFT)
+        {
+            return Ahead::Unsure;
+        }
+        if g.pos[1] < self.t.feet_y - 1.0 && !g.on_ground {
+            // Below the step, out of reach of a step up.
+            return Ahead::Miss;
+        }
+        let o = Observation {
+            pos: g.pos,
+            vel: g.vel,
+            on_ground: g.on_ground,
+            ..m.o
+        };
+        let k = Tick {
+            fall: fall as f32,
+            hazard: false,
+            collided: false,
+            released,
+        };
+        if self.follow(m, o, k) {
+            Ahead::End
+        } else {
+            Ahead::On
+        }
+    }
+
     /// The score the sequence at `m` (fall distance and motion in `g`) ends with when its keys
     /// are let go for the `ticks` ticks it has left, without the physics: to [`glide::SLACK`] when
-    /// it is below 100 (lands cleanly on the step), else some score of 100 and more. `None`: not
-    /// sure.
+    /// it is below 1000, else some score of 1000 and more. With `clean`, a sequence that lands on
+    /// the step no longer cleanly may get such a score too. `None`: not sure.
     fn foresee<P: Physics, S: BlockSource + ?Sized>(
         &self,
         cells: &mut Cells<'_, '_, P, S>,
         mut m: Mark,
         mut g: Glide,
         ticks: u32,
+        clean: bool,
     ) -> Option<f64> {
         for _ in 0..ticks {
-            let fall = g.fall;
-            if !cells.glide(&mut g) {
-                return None;
-            }
-            // Where the fall damage or the end of the slide is decided by a hair: not sure.
-            let speed = g.vel[0].hypot(g.vel[2]);
-            if (g.on_ground && (fall - f64::from(self.fall_limit)).abs() < 1e-3)
-                || (speed - 0.003).abs() < 1e-7
-            {
-                return None;
-            }
-            if g.pos[1] < self.t.feet_y - 1.0 && !g.on_ground {
-                // Below the step, out of reach of a step up.
-                return Some(1000.0);
-            }
-            let o = Observation {
-                pos: g.pos,
-                vel: g.vel,
-                on_ground: g.on_ground,
-                ..m.o
-            };
-            let k = Tick {
-                fall: fall as f32,
-                hazard: false,
-                collided: false,
-                released: true,
-            };
-            if self.follow(&mut m, o, k) {
-                break;
+            match self.ahead(cells, &mut m, &mut g, None, clean) {
+                Ahead::On => {}
+                Ahead::End => break,
+                Ahead::Miss => return Some(1000.0),
+                Ahead::Unsure => return None,
             }
         }
         // The column under the player, unless it stands on the line between two.
@@ -362,6 +386,44 @@ impl Aim<'_> {
             .all(|a| (g.pos[a] - g.pos[a].round()).abs() > glide::SLACK)
             .then(|| self.score(&m))
     }
+}
+
+/// What a foreseen tick of a landing steer's sequence comes to ([`Aim::ahead`]).
+#[derive(Clone, Copy, PartialEq)]
+enum Ahead {
+    /// The sequence goes on.
+    On,
+    /// It has ended.
+    End,
+    /// It hurts or misses the step, now or later, also with its keys held on.
+    Miss,
+    /// Not sure: run the physics.
+    Unsure,
+}
+
+/// The keys of a landing steer held for some ticks: run in the physics, and foreseen from there
+/// once a tick of physics has shown what the keys do.
+struct Held<T: Copy> {
+    /// Where the physics ran to, and after how many ticks.
+    real: Landing<T>,
+    ran: u32,
+    /// Where the forecast goes on to from there, if it does.
+    ahead: Option<(Glide, Mark)>,
+    /// The ticks the keys were held in all, and whether the sequence has ended.
+    ticks: u32,
+    ended: bool,
+    /// What the keys do.
+    pull: Pull,
+}
+
+/// A sequence of a landing steer that may be the best one: its keys, held for `hold` ticks from
+/// `from` and then let go for `left`, and the score foreseen for it.
+struct Close<T: Copy> {
+    keys: Keys,
+    from: Landing<T>,
+    hold: u32,
+    left: u32,
+    score: f64,
 }
 
 /// The key taps of [`Controller::inch`]: one tick of keys (or a tick of sneaking and one of
@@ -440,6 +502,19 @@ impl<P: Physics, S: BlockSource + ?Sized> Taps<'_, '_, P, S> {
         Some((self.score)(P::observe(&s).pos))
     }
 
+    /// The score of the resting point of the player `start` after a tap; `None` when it leaves the
+    /// floor.
+    fn end(&self, start: &P::State, (first, then): Tap) -> Option<f64> {
+        let mut s = *start;
+        self.tick(&mut s, first, 0)?;
+        match then {
+            // (Slow enough after the second tick is at rest too.)
+            Some(k) if !self.tick(&mut s, k, 1)? => Some((self.score)(P::observe(&s).pos)),
+            Some(_) => self.rest(s, 2),
+            None => self.rest(s, 1),
+        }
+    }
+
     /// [`Taps::rest`] without the physics, to [`Taps::slack`]; `Err`: not sure.
     fn foresee(
         &self,
@@ -447,7 +522,16 @@ impl<P: Physics, S: BlockSource + ?Sized> Taps<'_, '_, P, S> {
         s: &P::State,
         i: u32,
     ) -> Result<Option<f64>, ()> {
-        let mut g = Glide::of::<P>(s).ok_or(())?;
+        self.foresee_from(cells, Glide::of::<P>(s).ok_or(())?, i)
+    }
+
+    /// [`Taps::foresee`] of the player at `g`.
+    fn foresee_from(
+        &self,
+        cells: &mut Cells<'_, '_, P, S>,
+        mut g: Glide,
+        i: u32,
+    ) -> Result<Option<f64>, ()> {
         for i in i..TAP_TICKS {
             if !cells.glide(&mut g) {
                 return Err(());
@@ -456,7 +540,7 @@ impl<P: Physics, S: BlockSource + ?Sized> Taps<'_, '_, P, S> {
                 return Ok(None);
             }
             let speed = g.vel[0].hypot(g.vel[2]);
-            if (speed - jump::REST).abs() < 1e-7 {
+            if (speed - jump::REST).abs() < glide::DRIFT {
                 return Err(());
             }
             if i > 0 && speed < jump::REST {
@@ -476,17 +560,7 @@ impl<P: Physics, S: BlockSource + ?Sized> Taps<'_, '_, P, S> {
     fn run(&self, start: &P::State) -> Tap {
         let mut best = (f64::INFINITY, (Keys::NONE, None));
         for (first, then) in Self::all() {
-            let mut s = *start;
-            let at_rest = |s: &mut P::State| -> Option<f64> {
-                self.tick(s, first, 0)?;
-                match then {
-                    // (Slow enough after the second tick is at rest too.)
-                    Some(k) if !self.tick(s, k, 1)? => Some((self.score)(P::observe(s).pos)),
-                    Some(_) => self.rest(*s, 2),
-                    None => self.rest(*s, 1),
-                }
-            };
-            if let Some(sc) = at_rest(&mut s)
+            if let Some(sc) = self.end(start, (first, then))
                 && sc < best.0 - 1e-9
             {
                 best = (sc, (first, then));
@@ -495,51 +569,133 @@ impl<P: Physics, S: BlockSource + ?Sized> Taps<'_, '_, P, S> {
         best.1
     }
 
-    /// [`Taps::run`] with the physics only for the ticks with keys and for the taps that can be
-    /// the best: where the others come to rest is foreseen ([`crate::glide`]). `None` where that
-    /// is not certain.
+    /// What the movement keys do to the player `s` in tick `i`, sneaking or not, from three ticks of
+    /// physics. `None`: more than that happens (a sprint starts, a step off the edge).
+    fn learn(
+        &self,
+        cells: &mut Cells<'_, '_, P, S>,
+        s: &P::State,
+        sneak: bool,
+        i: u32,
+    ) -> Option<Pulls> {
+        let from = Glide::of::<P>(s)?;
+        let mut one = |forward: bool, left: bool| {
+            let mut to = *s;
+            let keys = Keys {
+                forward,
+                left,
+                sneak,
+                ..Keys::NONE
+            };
+            self.tick(&mut to, keys, i)?;
+            cells.learn(s, &to, sneak)
+        };
+        let (forward, left, both) = (one(true, false)?, one(false, true)?, one(true, true)?);
+        let sum = [forward[0] + left[0], forward[1] + left[1]];
+        let share = both[0].hypot(both[1]) / sum[0].hypot(sum[1]);
+        // (Written so that a NaN fails.)
+        (0..2)
+            .all(|a| (both[a] - share * sum[a]).abs() < 1e-8)
+            .then_some(Pulls {
+                from,
+                forward,
+                left,
+                share,
+            })
+    }
+
+    /// The score of a tap whose last tick of keys `k` is tick `i`, from where `pull` was learnt,
+    /// all of it foreseen; `Err`: not sure.
+    fn foresee_keys(
+        &self,
+        cells: &mut Cells<'_, '_, P, S>,
+        pull: &Pulls,
+        k: Keys,
+        i: u32,
+    ) -> Result<Option<f64>, ()> {
+        let mut g = pull.from;
+        cells
+            .push(&mut g, pull.of(k), k.sneak)
+            .map_err(|_: Refused| ())?;
+        if !g.on_ground || (g.pos[1] - self.y).abs() > 1e-6 {
+            return Ok(None);
+        }
+        let speed = g.vel[0].hypot(g.vel[2]);
+        if (speed - jump::REST).abs() < glide::DRIFT {
+            return Err(());
+        }
+        if i > 0 && speed < jump::REST {
+            return Ok(Some((self.score)(g.pos)));
+        }
+        self.foresee_from(cells, g, i + 1)
+    }
+
+    /// The score of the resting point of the player `s` after a last tick of `keys` (tick `i`), that
+    /// one run in the physics: what follows is foreseen if it can be. And whether all of it is from
+    /// the physics.
+    fn rest_after(
+        &self,
+        cells: &mut Cells<'_, '_, P, S>,
+        mut s: P::State,
+        keys: Keys,
+        i: u32,
+    ) -> (Option<f64>, bool) {
+        match self.tick(&mut s, keys, i) {
+            None => (None, true),
+            Some(false) => (Some((self.score)(P::observe(&s).pos)), true),
+            Some(true) => match self.foresee(cells, &s, i + 1) {
+                Ok(sc) => (sc, false),
+                Err(()) => (self.rest(s, i + 1), true),
+            },
+        }
+    }
+
+    /// [`Taps::run`] with the physics only for what the keys do ([`Taps::learn`]) and for the taps
+    /// that can be the best: where the others come to rest is foreseen ([`crate::glide`]). `None`
+    /// where that is not certain.
     fn foreseen(&self, start: &P::State) -> Option<Tap> {
         // (Written so that a NaN fails.)
         if !(self.half > 1e-3 && P::coasts(start)) {
             return None;
         }
         let mut cells = Cells::<P, S>::new(self.view, P::observe(start).pos, self.y)?;
-        // The taps that can still win, in order: the state their end was foreseen from, the
-        // tick there, and the score (`best`: the least so far, right to the slack).
+        // The taps that can still win, in order, with their scores: foreseen, or from the physics
+        // where the forecast was not sure (`best`: the least so far, right to the slack).
         let mut best = f64::INFINITY;
-        let mut close: Vec<(Tap, P::State, u32, f64)> = Vec::new();
+        let mut close: Vec<(Tap, f64, bool)> = Vec::new();
         let apart = |more: f64, less: f64| more - self.slack(more) > less + self.slack(less);
-        // The tick of crouching, the same for every tap after one.
+        // The keys' pull when walking, sneaking at once, and sneaking after the tick of crouching
+        // that every tap of two ticks starts with.
+        let (mut walk, mut sneak, mut after) = (None, None, None);
         let mut crouched = None;
-        for (first, then) in Self::all() {
-            let mut s = *start;
-            let mut i = 0;
-            if first != Keys::NONE {
-                if then.is_some() {
-                    let (c, on) = *crouched.get_or_insert_with(|| {
-                        let mut c = *start;
-                        let on = self.tick(&mut c, CROUCH, 0).is_some();
-                        (c, on)
-                    });
-                    if !on {
+        for tap @ (first, then) in Self::all() {
+            let (from, keys, i, pull) = match then {
+                None => {
+                    let pull = if first.sneak { &mut sneak } else { &mut walk };
+                    (start, first, 0, pull)
+                }
+                Some(k) => {
+                    let crouch = || {
+                        let mut s = *start;
+                        self.tick(&mut s, CROUCH, 0).map(|_| s)
+                    };
+                    let Some(s) = &*crouched.get_or_insert_with(crouch) else {
                         continue;
-                    }
-                    s = c;
-                } else if self.tick(&mut s, first, 0).is_none() {
-                    continue;
+                    };
+                    (s, k, 1, &mut after)
                 }
-                i = 1;
-            }
-            if let Some(k) = then {
-                match self.tick(&mut s, k, 1) {
-                    None => continue,
-                    Some(true) => i = 2,
-                    Some(false) => i = TAP_TICKS,
-                }
-            }
-            let sc = match self.foresee(&mut cells, &s, i) {
-                Ok(sc) => sc,
-                Err(()) => self.rest(s, i),
+            };
+            let sure = if keys == Keys::NONE {
+                self.foresee(&mut cells, from, 0)
+            } else {
+                pull.get_or_insert_with(|| self.learn(&mut cells, from, keys.sneak, i))
+                    .as_ref()
+                    .ok_or(())
+                    .and_then(|p| self.foresee_keys(&mut cells, p, keys, i))
+            };
+            let (sc, real) = match sure {
+                Ok(sc) => (sc, false),
+                Err(()) => self.rest_after(&mut cells, *from, keys, i),
             };
             let Some(sc) = sc else { continue };
             if best.is_finite() && apart(sc, best) {
@@ -549,14 +705,18 @@ impl<P: Physics, S: BlockSource + ?Sized> Taps<'_, '_, P, S> {
                 close.clear();
             }
             best = best.min(sc);
-            close.push(((first, then), s, i, sc));
+            close.push((tap, sc, real));
         }
         let mut found = (f64::INFINITY, (Keys::NONE, None));
-        for (tap, s, i, foreseen) in close {
+        for (tap, foreseen, real) in close {
             if apart(foreseen, best) {
                 continue;
             }
-            let sc = self.rest(s, i);
+            let sc = if real {
+                Some(foreseen)
+            } else {
+                self.end(start, tap)
+            };
             if sc.is_none_or(|sc| (sc - foreseen).abs() > self.slack(foreseen)) {
                 if cfg!(test) {
                     panic!("{:?}: {sc:?}, foreseen {foreseen}", P::VERSION);
@@ -570,6 +730,32 @@ impl<P: Physics, S: BlockSource + ?Sized> Taps<'_, '_, P, S> {
             }
         }
         Some(found.1)
+    }
+}
+
+/// What each movement key does to a player in its next tick ([`Taps::learn`]). Right to the
+/// game's rounding only: it adds the keys up in `f32`, for each direction anew ([`glide::DRIFT`]).
+struct Pulls {
+    /// The player before it.
+    from: Glide,
+    /// The acceleration of the forward and of the left key; the keys opposite pull the other way.
+    forward: [f64; 2],
+    left: [f64; 2],
+    /// The share of their sum two keys at once give.
+    share: f64,
+}
+
+impl Pulls {
+    /// The acceleration of the movement keys in `k`.
+    fn of(&self, k: Keys) -> [f64; 2] {
+        let axis = |a: bool, b: bool| f64::from(i8::from(a) - i8::from(b));
+        let (f, l) = (axis(k.forward, k.back), axis(k.left, k.right));
+        let share = if f != 0.0 && l != 0.0 {
+            self.share
+        } else {
+            1.0
+        };
+        [0, 1].map(|a| share * (f * self.forward[a] + l * self.left[a]))
     }
 }
 
@@ -2825,8 +3011,8 @@ impl Controller {
 
     /// [`Controller::steer_run`] with the physics only for the keys held and for the sequences
     /// that can be the best: the ends of the others are foreseen ([`crate::glide`]). The same
-    /// keys and score. `None` where that is not certain, or where no sequence lands cleanly on
-    /// the step (then the others' scores matter too).
+    /// keys and score. `None` where that is not certain, or where every sequence hurts or misses
+    /// the step (their forecast scores are not exact, [`Aim::foresee`]).
     fn steer_foreseen<P: Physics, S: BlockSource + ?Sized>(
         &self,
         view: &SourceView<'_, P, S>,
@@ -2840,76 +3026,195 @@ impl Controller {
         }
         let mut cells = Cells::<P, S>::new(view, start.m.o.pos, aim.t.feet_y)?;
         // The sequences that can still win, in order: the least score known so far (`best`, right
-        // to the slack) and those as close to it as makes no difference, each at the point its
-        // end was foreseen from, with the ticks it has left (0: run to its end).
+        // to the slack) and those as close to it as makes no difference.
         let mut best = f64::INFINITY;
-        let mut close: Vec<(Keys, Landing<P::State>, u32, f64)> = Vec::new();
-        for (first, holds) in Self::steer_families(primaries, !start.m.o.on_ground) {
-            let mut held = *start;
-            let (mut ticks, mut ended) = (0, false);
+        let mut close: Vec<Close<P::State>> = Vec::new();
+        for (keys, holds) in Self::steer_families(primaries, !start.m.o.on_ground) {
+            let mut held = Held {
+                real: *start,
+                ran: 0,
+                ahead: None,
+                ticks: 0,
+                ended: false,
+                pull: Pull::default(),
+            };
             for n in holds {
-                while ticks < n && !ended {
-                    ended = self.steer_tick::<P, S>(view, aim, &mut held, first, look, false);
-                    ticks += 1;
+                // Once a sequence lands cleanly, only such landings count.
+                let clean = best < 100.0;
+                while held.ticks < n && !held.ended {
+                    if !self.hold_on::<P, S>(view, aim, &mut cells, &mut held, keys, look, clean) {
+                        break;
+                    }
                 }
-                if held.m.hurt || held.m.touched {
-                    // No clean landing any more, however long the keys are held.
+                let m = held.ahead.map_or(held.real.m, |(_, m)| m);
+                if held.ticks < n && !held.ended || m.hurt || (m.touched && clean) {
+                    // No good landing any more, however long the keys are held.
                     break;
                 }
-                let mut r = held;
-                let mut left = if ended { 0 } else { STEER_LIMIT - ticks };
-                let mut score = None;
-                while left > 0 {
-                    score = Glide::of::<P>(&r.s)
-                        .and_then(|g| aim.foresee::<P, S>(&mut cells, r.m, g, left));
-                    if score.is_some() {
-                        break;
+                let left = if held.ended { 0 } else { STEER_LIMIT - n };
+                let foreseen = held
+                    .ahead
+                    .and_then(|(g, m)| aim.foresee::<P, S>(&mut cells, m, g, left, clean));
+                let next = match foreseen {
+                    Some(score) => Close {
+                        keys,
+                        from: held.real,
+                        hold: held.ticks - held.ran,
+                        left,
+                        score,
+                    },
+                    None => {
+                        self.catch_up::<P, S>(view, aim, &mut held, keys, look);
+                        self.let_go::<P, S>(view, aim, &mut cells, &held, keys, look, clean)
                     }
-                    // Not plain ground just here: a tick of physics, then look again.
-                    left -= 1;
-                    if self.steer_tick::<P, S>(view, aim, &mut r, Keys::NONE, look, true) {
-                        left = 0;
-                    }
-                    if r.m.hurt || r.m.touched {
-                        score = Some(1000.0);
-                        break;
-                    }
-                }
-                let sc = score.unwrap_or_else(|| aim.score(&r.m));
-                if sc < 100.0 && sc <= best + CLOSE {
-                    if sc < best - CLOSE {
+                };
+                if next.score < 1000.0 && next.score <= best + CLOSE {
+                    if next.score < best - CLOSE {
                         close.clear();
                     }
-                    best = best.min(sc);
-                    close.push((first, r, left, sc));
+                    best = best.min(next.score);
+                    close.push(next);
                 }
-                if ended {
+                if held.ended {
                     break;
                 }
             }
         }
         let mut found = None;
-        for (keys, mut r, left, foreseen) in close {
-            if foreseen > best + CLOSE {
+        for c in close {
+            if c.score > best + CLOSE {
                 continue;
             }
-            for _ in 0..left {
-                if self.steer_tick::<P, S>(view, aim, &mut r, Keys::NONE, look, true) {
-                    break;
+            let mut r = c.from;
+            let ended = (0..c.hold)
+                .any(|_| self.steer_tick::<P, S>(view, aim, &mut r, c.keys, look, false));
+            if !ended {
+                for _ in 0..c.left {
+                    if self.steer_tick::<P, S>(view, aim, &mut r, Keys::NONE, look, true) {
+                        break;
+                    }
                 }
             }
             let sc = aim.score(&r.m);
-            if (sc - foreseen).abs() > CLOSE / 4.0 {
+            if (sc - c.score).abs() > CLOSE / 4.0 {
                 if cfg!(test) {
-                    panic!("{:?}: {sc}, foreseen {foreseen}", P::VERSION);
+                    panic!("{:?}: {sc}, foreseen {}", P::VERSION, c.score);
                 }
                 return None;
             }
             if found.is_none_or(|(_, b)| sc < b) {
-                found = Some((keys, sc));
+                found = Some((c.keys, sc));
             }
         }
         found
+    }
+
+    /// One more tick with the keys of `held` held: foreseen if it can be, else in the physics.
+    /// `false`: it is foreseen that no sequence that holds them on is any good.
+    #[allow(clippy::too_many_arguments)]
+    fn hold_on<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        aim: &Aim<'_>,
+        cells: &mut Cells<'_, '_, P, S>,
+        held: &mut Held<P::State>,
+        keys: Keys,
+        look: (f32, f32),
+        clean: bool,
+    ) -> bool {
+        let at = held
+            .ahead
+            .or_else(|| Some((Glide::of::<P>(&held.real.s)?, held.real.m)));
+        if let Some((mut g, mut m)) = at
+            && let Some(acc) = held.pull.at(&g)
+        {
+            match aim.ahead(cells, &mut m, &mut g, Some(acc), clean) {
+                Ahead::Miss => return false,
+                Ahead::Unsure => {}
+                a => {
+                    held.ahead = Some((g, m));
+                    held.ticks += 1;
+                    held.ended = a == Ahead::End;
+                    return true;
+                }
+            }
+        }
+        self.catch_up::<P, S>(view, aim, held, keys, look);
+        if held.ended {
+            return true;
+        }
+        let before = held.real.s;
+        held.ended = self.steer_tick::<P, S>(view, aim, &mut held.real, keys, look, false);
+        held.ran += 1;
+        held.ticks += 1;
+        // (The edge a sneaking player stops at is not foreseen here.)
+        if !keys.sneak {
+            held.pull.see(cells, (&before, &held.real.s), keys);
+        }
+        true
+    }
+
+    /// Runs the ticks of `held` that were foreseen in the physics.
+    fn catch_up<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        aim: &Aim<'_>,
+        held: &mut Held<P::State>,
+        keys: Keys,
+        look: (f32, f32),
+    ) {
+        if held.ahead.take().is_some() {
+            held.ended = false;
+            while held.ran < held.ticks && !held.ended {
+                held.ended = self.steer_tick::<P, S>(view, aim, &mut held.real, keys, look, false);
+                held.ran += 1;
+            }
+            held.ticks = held.ran;
+        }
+    }
+
+    /// The sequence that lets go of its keys where the physics has them ([`Held::real`]).
+    #[allow(clippy::too_many_arguments)]
+    fn let_go<P: Physics, S: BlockSource + ?Sized>(
+        &self,
+        view: &SourceView<'_, P, S>,
+        aim: &Aim<'_>,
+        cells: &mut Cells<'_, '_, P, S>,
+        held: &Held<P::State>,
+        keys: Keys,
+        look: (f32, f32),
+        clean: bool,
+    ) -> Close<P::State> {
+        let mut r = held.real;
+        let mut left = if held.ended {
+            0
+        } else {
+            STEER_LIMIT - held.ticks
+        };
+        let mut score = None;
+        while left > 0 {
+            score =
+                Glide::of::<P>(&r.s).and_then(|g| aim.foresee::<P, S>(cells, r.m, g, left, clean));
+            if score.is_some() {
+                break;
+            }
+            // Not plain ground just here: a tick of physics, then look again.
+            left -= 1;
+            if self.steer_tick::<P, S>(view, aim, &mut r, Keys::NONE, look, true) {
+                left = 0;
+            }
+            if r.m.hurt || (r.m.touched && clean) {
+                score = Some(1000.0);
+                break;
+            }
+        }
+        Close {
+            keys,
+            hold: 0,
+            left,
+            score: score.unwrap_or_else(|| aim.score(&r.m)),
+            from: r,
+        }
     }
 
     /// Whether a feet position is in a column of the current move (or the next one).
@@ -3609,9 +3914,11 @@ fn pressed(keys: Keys, yaw: f32, speed: f64) -> [f64; 2] {
 ///
 /// A tick on the ground adds `a` to the velocity, moves, and leaves 0.6 * 0.91 = 0.546 of it. In
 /// six ticks `v` carries 1 + 0.546 + ... + 0.546^5 = 2.145 times itself, and `a`, added anew each
-/// tick, the sum of the first one to six terms of that: 10.64 times. A collision only stops the
-/// axis, so each part counts where it points and never less than nothing. The half width and a
-/// margin for the client's sine table and rounding come on top.
+/// tick, the sum of the first one to six terms of that: 10.64 times. A collision keeps the player
+/// from moving along the axis and takes its velocity there (or leaves it, in a corner on 1.16.5:
+/// it then goes on fading as if the player had moved), so each part counts where it points and
+/// never less than nothing. The half width and a margin for the client's sine table and rounding
+/// come on top.
 fn held_reach(p: f64, v: f64, a: f64) -> (f64, f64) {
     (
         p - 0.302 + v.min(0.0) * 2.15 + a.min(0.0) * 10.7,
@@ -3627,7 +3934,8 @@ fn held_reach(p: f64, v: f64, a: f64) -> (f64, f64) {
 /// the cells at the feet and below (nothing is higher than one and a half blocks), and the tops
 /// of [`flag::FIRM`] blocks there are a whole block up or no higher than the feet. The cells at
 /// the head are looked at for the reach ([`held_reach`]) alone: no water or web in them changes the
-/// motion. (Off the ground the reach is no longer right, but then the look-ahead is over.)
+/// motion. (Off the ground the reach is no longer right, but then the look-ahead is over.) The
+/// world border needs no look: it is a wall without a top, it stops the player and lifts nobody.
 fn level_ahead<P: Physics, S: BlockSource + ?Sized>(
     view: &SourceView<'_, P, S>,
     obs: &Observation,
@@ -3666,9 +3974,19 @@ fn level_ahead<P: Physics, S: BlockSource + ?Sized>(
     let y = y as i32;
     let cell = |v: f64| v.floor() as i32;
     // A player that overlaps a block, by however little, can go on into it and is then pushed out
-    // again, on top of its own motion: not here. (Its half width is a rounded 0.3; with a wall it
-    // rests against it shares a face, but for the last digits.)
-    let half = f64::from(0.6f32) / 2.0 - 1e-9;
+    // again, on top of its own motion: not here, nor where it would overlap the next one along the
+    // same line by less than newer versions notice. (A face on that line is fine.)
+    let on_line = |v: f64| {
+        let off = (v - v.round()).abs();
+        (glide::TOUCH..glide::SLACK).contains(&off)
+    };
+    if [x, z]
+        .into_iter()
+        .any(|v| on_line(v - glide::HALF_EXACT) || on_line(v + glide::HALF_EXACT))
+    {
+        return false;
+    }
+    let half = glide::HALF_EXACT - glide::TOUCH;
     let free = (cell(x - half)..=cell(x + half)).all(|x| {
         (cell(z - half)..=cell(z + half))
             .all(|z| (y..=y + 1).all(|y| class(x, y, z).is_some_and(Class::is_open)))

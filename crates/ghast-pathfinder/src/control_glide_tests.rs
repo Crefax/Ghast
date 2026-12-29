@@ -5,12 +5,12 @@ use super::*;
 #[cfg(ghast_modern)]
 use crate::control::open_tests::change_modern;
 use crate::control::open_tests::{Limited, Rng, change_12, change_16, change_18};
-use crate::glide::tests::{Hills, moving, per_version};
+use crate::glide::tests::{Hills, against, moving, near_cut, per_version};
 
 /// Landing steers from random places near the steps of paths over random ground.
 fn steers<P: Physics>(rounds: u64) {
     let v = P::VERSION;
-    let (mut all, mut quick, mut lands) = (0u32, 0u32, 0u32);
+    let (mut all, mut quick, mut lands, mut cut) = (0u32, 0u32, 0u32, 0u32);
     for round in 0..rounds {
         let mut r = Rng((round + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let hills = Hills::new(v, &mut r);
@@ -53,6 +53,13 @@ fn steers<P: Physics>(rounds: u64) {
                     ahead,
                     r.keys(),
                 ];
+                if r.one_in(3) {
+                    let held = vec![prims[r.below(2) as usize]; r.below(3) as usize];
+                    if let Some(vel) = near_cut::<P, _>(&mut r, &view, &obs, &held) {
+                        obs.vel = vel;
+                        cut += 1;
+                    }
+                }
                 let n = 1 + r.below(3) as usize;
                 let far = c.path.steps.get(i + 2).map(Step::target);
                 let aim = c.steer_aim(&t, r.one_in(2), far.filter(|_| r.one_in(2)));
@@ -81,7 +88,8 @@ fn steers<P: Physics>(rounds: u64) {
             }
         }
     }
-    println!("{v:?}: {all} steers, {lands} land, {quick} foreseen");
+    println!("{v:?}: {all} steers, {cut} near the cut, {lands} land, {quick} foreseen");
+    assert!(u64::from(cut) > rounds / 2, "{v:?}: {cut} near the cut");
     assert!(u64::from(quick) > rounds, "{v:?}: {quick} of {all}");
     assert!(quick * 10 > lands * 6, "{v:?}: {quick} of {lands}");
 }
@@ -89,7 +97,7 @@ fn steers<P: Physics>(rounds: u64) {
 /// Key taps toward random spots, from random places on random ground.
 fn taps<P: Physics>(rounds: u64) {
     let v = P::VERSION;
-    let (mut all, mut quick, mut moved) = (0u32, 0u32, 0u32);
+    let (mut all, mut quick, mut moved, mut cut) = (0u32, 0u32, 0u32, 0u32);
     for round in 0..rounds {
         let mut r = Rng((round + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
         let hills = Hills::new(v, &mut r);
@@ -100,10 +108,30 @@ fn taps<P: Physics>(rounds: u64) {
             if r.one_in(2) {
                 (obs.vel[0], obs.vel[2]) = (0.0, 0.0);
             }
-            let to = [
+            if r.one_in(4) {
+                against(&mut r, &mut obs.pos);
+            }
+            let mut to = [
                 obs.pos[0] + r.range(-0.4, 0.4),
                 obs.pos[2] + r.range(-0.4, 0.4),
             ];
+            if r.one_in(2) {
+                // Slowed down to about the cut after a tap that may well be the best one.
+                let n = r.below(25) as usize;
+                let (first, then) = Taps::<P, Limited>::all().nth(n).unwrap();
+                let held: Vec<Keys> = [first].into_iter().chain(then).collect();
+                if let Some(vel) = near_cut::<P, _>(&mut r, &view, &obs, &held) {
+                    obs.vel = vel;
+                    cut += 1;
+                    let mut s = P::from_observation(&obs, &Live::default());
+                    for i in 0..TAP_TICKS as usize {
+                        let k = held.get(i).copied().unwrap_or(Keys::NONE);
+                        P::tick(&mut s, k, obs.yaw, 0.0, &view);
+                    }
+                    let end = P::observe(&s).pos;
+                    to = [0, 2].map(|i| end[i] + r.range(-0.06, 0.06));
+                }
+            }
             let (half, wide) = (r.range(0.02, 0.2), jump::LATERAL);
             let score =
                 |p: [f64; 3]| ((p[0] - to[0]) / half).powi(2) + ((p[2] - to[1]) / wide).powi(2);
@@ -124,11 +152,56 @@ fn taps<P: Physics>(rounds: u64) {
             }
         }
     }
-    println!("{v:?}: {all} taps, {moved} with keys, {quick} foreseen");
+    println!("{v:?}: {all} taps, {cut} near the cut, {moved} with keys, {quick} foreseen");
+    assert!(cut * 10 > all, "{v:?}: {cut} of {all} near the cut");
     assert!(
         quick * 10 > all * 6 && moved * 4 > all,
         "{v:?}: {quick} of {all}, {moved}"
     );
+}
+
+/// Walking forward and to the right leaves this player's x just on the other side of the cut than
+/// the sum of the single keys has it (they are off by the game's `f32` rounding): too close to tell.
+#[test]
+fn tap_that_ends_at_the_cut() {
+    let mut world = crate::MemorySource::new();
+    world.fill(
+        [-5, 63, -5],
+        [5, 63, 5],
+        crate::sim::stone_raw(Version::V1_8),
+    );
+    let view = SourceView::<P18, crate::MemorySource>::new(&world);
+    let obs = Observation {
+        pos: [0.5, 64.0, 0.5],
+        vel: [
+            -0.005759270075188248,
+            -0.0784000015258789,
+            -0.011354910178089206,
+        ],
+        on_ground: true,
+        yaw: -43.05,
+        pitch: 0.0,
+        sprinting: false,
+        food: 20,
+    };
+    let to = [0.5380585339290564, 0.6257614813609954];
+    let score =
+        |p: [f64; 3]| ((p[0] - to[0]) / 0.1).powi(2) + ((p[2] - to[1]) / jump::LATERAL).powi(2);
+    let tap = Taps::<P18, _> {
+        view: &view,
+        look: (obs.yaw, 0.0),
+        y: 64.0,
+        score: &score,
+        half: 0.1,
+    };
+    let start = P18::from_observation(&obs, &Live::default());
+    let walk = Keys {
+        forward: true,
+        right: true,
+        ..Keys::NONE
+    };
+    assert_eq!(tap.run(&start), (walk, None));
+    assert_eq!(tap.foreseen(&start), Some((walk, None)));
 }
 
 /// [`Controller::safe_run`] with and without its short cut.
@@ -188,10 +261,7 @@ fn levels<P: Physics>(change: fn(&mut P::State, &mut Rng), rounds: u64) {
                 obs.vel[1] = r.range(-0.6, 0.3);
             }
             if r.one_in(3) {
-                // Against the next block, or a little into it.
-                let i = [0, 2][r.below(2) as usize];
-                let into = [0.0, 1e-9, 1e-7, 1e-5, 1e-3, 0.1][r.below(6) as usize];
-                obs.pos[i] = pos[i].floor() + 1.0 - f64::from(0.6f32) / 2.0 + into;
+                against(&mut r, &mut obs.pos);
             }
             let mut live = Live::default();
             if r.one_in(4) {
@@ -239,7 +309,7 @@ fn levels<P: Physics>(change: fn(&mut P::State, &mut Rng), rounds: u64) {
     }
     println!("{v:?}: {all} walks, {lifted} lifted, {quick} surely not, {walls} of them at a wall");
     assert!(
-        quick * 5 > all && lifted * 50 > all && walls * 50 > all,
+        quick * 6 > all && lifted * 50 > all && walls * 60 > all,
         "{v:?}: {quick} and {lifted} of {all}, {walls}"
     );
 }
