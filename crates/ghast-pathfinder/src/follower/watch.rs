@@ -1,12 +1,23 @@
 //! The blocks of a path the follower watches for changes.
 
-#[cfg(doc)]
-use super::Follower;
+use std::ops::ControlFlow;
+
+use super::io::{Io, world_of};
+use super::live::legacy_limits;
+use super::splice::plain_from;
+use super::{Follower, Phase};
 use crate::Version;
 use crate::class::{Table, table};
 use crate::control::Controller;
 use crate::moves::MoveKind;
+use crate::plan::move_holds;
 use crate::world::BlockSource;
+
+/// Steps ahead of the player whose blocks the follower watches for changes.
+const WATCH_STEPS: usize = 12;
+/// Replans after a block on the path changed, per goal; beyond them the follower stops
+/// watching (a block that keeps changing) and relies on noticing it is stuck.
+const MAX_WORLD_REPLANS: u32 = 32;
 
 /// [`Leg::watch`](super::state::Leg::watch) entry of an unloaded block.
 pub(super) const NO_BLOCK: u16 = u16::MAX;
@@ -112,4 +123,136 @@ pub(super) fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u1
         }
     }
     v
+}
+
+impl Follower {
+    /// Phase: a block on the way ahead changed: plan again before running into it, from the
+    /// end of the move under way if the way still leads there, else from here. Watched on the
+    /// ground and while swimming or climbing (a replan there starts from a place the player
+    /// holds), not in mid-air.
+    #[inline(always)]
+    pub(super) fn way_changed<I: Io + ?Sized>(&mut self, ctx: &mut I) -> Phase {
+        if !self.body.held {
+            return ControlFlow::Continue(());
+        }
+        let Some(k) = self.path_broken(ctx) else {
+            return ControlFlow::Continue(());
+        };
+        self.trip.world_replans += 1;
+        let committed = self.committed();
+        self.drop_plan();
+        let c = self.ctrl().expect("a leg is walked");
+        let reached = c.reached();
+        // A dig, place or door move under way is not finished first: its step stands in a
+        // block that is not open yet, no plan could start there.
+        let plain = plain_from(c.path(), reached);
+        if k <= reached || !(committed || (self.walking_allowed() && plain)) {
+            return ControlFlow::Break(self.replan(ctx, false));
+        }
+        // The move under way is finished (not the whole way up to the change: the new
+        // path may turn off well before it; a gap jump or a deep drop under way is
+        // finished even when walking while planning is off).
+        let k = k.min(reached + 1);
+        self.cut_leg(k);
+        let path = self.ctrl().expect("a leg is walked").path();
+        let (version, start) = (path.version, path.steps[k].pos);
+        self.start_plan(ctx, version, start);
+        ControlFlow::Continue(())
+    }
+
+    /// Whether a block of the next [`WATCH_STEPS`] steps changed since the path was planned
+    /// so that the planner no longer makes a move into or out of its step (a wall filled into
+    /// the way, a gate shut, a floor dug away). Reads the blocks of [`watched`] per watched
+    /// step (three for a plain walk); the moves are checked again only when one of them
+    /// changed, or all of them once after a plan that took more than one tick (a block that
+    /// changed after the search read it is in the snapshot already). Moves the follower
+    /// changes blocks for itself (digs, places, doors) are left to the controller.
+    /// Returns the step the first move no longer made starts from (the player may walk on up
+    /// to it), `None` while the way ahead holds.
+    fn path_broken<I: Io + ?Sized>(&mut self, ctx: &I) -> Option<usize> {
+        let leg = self.leg.as_mut()?;
+        let ctrl = &leg.ctrl;
+        let steps = &ctrl.path().steps;
+        if self.trip.world_replans >= MAX_WORLD_REPLANS
+            || leg.watch.len() != steps.len() * WATCH_CELLS
+        {
+            return None;
+        }
+        let version = ctrl.path().version;
+        let t = table(version);
+        let world = world_of(ctx);
+        let (first, last) = (
+            ctrl.reached(),
+            (ctrl.reached() + 1 + WATCH_STEPS).min(steps.len()),
+        );
+        let recheck = std::mem::take(&mut leg.recheck);
+        let mut changed = [usize::MAX; WATCH_STEPS + 1];
+        let mut n = 0;
+        for k in first..last {
+            let mut moved = recheck;
+            let (cells, m) = watched(version, k.checked_sub(1).map(|j| &steps[j]), &steps[k]);
+            for (i, p) in cells[..m].iter().enumerate() {
+                let now = index_at(t, &world, *p);
+                let seen = &mut leg.watch[WATCH_CELLS * k + i];
+                if now != *seen {
+                    *seen = now;
+                    moved = true;
+                }
+            }
+            if moved && n < changed.len() {
+                changed[n] = k;
+                n += 1;
+            }
+        }
+        if n == 0 {
+            return None;
+        }
+        #[allow(unused_mut)]
+        let mut cfg = self.pf.config().clone();
+        #[cfg(ghast_modern)]
+        if let Some(p) = ctx.modern_player() {
+            crate::plan::Limits::of(p).apply(&mut cfg);
+        }
+        if let Some(l) = legacy_limits(ctx) {
+            l.apply(&mut cfg);
+        }
+        let holds = |b: usize| {
+            let Some(s) = steps.get(b) else {
+                return true;
+            };
+            if b <= first {
+                return true;
+            }
+            // Moves into or out of a block the follower changes itself (a door it opens on
+            // the way, a dug or placed block) are left to the controller.
+            let a = &steps[b - 1];
+            !s.dig.is_empty()
+                || s.place.is_some()
+                || matches!(
+                    s.kind,
+                    MoveKind::Door { .. } | MoveKind::DigDown | MoveKind::Pillar
+                )
+                || matches!(
+                    a.kind,
+                    MoveKind::Door { .. } | MoveKind::DigDown | MoveKind::Pillar
+                )
+                || !a.dig.is_empty()
+                || a.place.is_some()
+                || move_holds(&cfg, version, &world, a, s)
+        };
+        // The step the first broken move starts from: the walk is good up to there.
+        let anchor = changed[..n].iter().find_map(|&k| {
+            if !holds(k) {
+                Some(k - 1)
+            } else if !holds(k + 1) {
+                Some(k)
+            } else {
+                None
+            }
+        });
+        if anchor.is_some() {
+            log::debug!("pathfinder: a block on the path ahead changed, replanning");
+        }
+        anchor
+    }
 }

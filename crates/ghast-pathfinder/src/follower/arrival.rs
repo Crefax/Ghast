@@ -1,0 +1,259 @@
+//! The end of the leg being walked: whether the player has arrived, and what else ends there.
+
+use std::ops::ControlFlow;
+
+use ghast_physics::Keys;
+
+use super::body::{REST_SPEED, ceiling_crouches, standing_fits};
+use super::io::{Io, world_of};
+use super::state::Leg;
+use super::{FollowError, FollowStatus, Follower, Phase};
+use crate::Version;
+use crate::class::table;
+use crate::control::Controller;
+use crate::goal::Goal;
+use crate::physics::Observation;
+use crate::plan::{Pathfinder, PlanError};
+use crate::sight::EYE_HEIGHT;
+
+/// Most ticks the end of a path waits for the server's answer to the follower's own block
+/// predictions before it reports [`FollowStatus::Arrived`] (two seconds: a lost answer or a
+/// client that never ends its predictions does not hold the follower forever).
+const MAX_CONFIRM_TICKS: u32 = 40;
+/// Most ticks with a centring tap pressed at the end of a path, centring the player on its
+/// end block for a [`Goal::Reach`] the planner judged at that block's centre (one-tick key
+/// taps from rest), before the follower plans again from where the player stands. Ticks spent
+/// waiting for rest between the taps do not count ([`MAX_REST_TICKS`]).
+const MAX_SETTLE_TICKS: u32 = 40;
+/// Most ticks the end of a path waits for the player to come to rest before the next
+/// centring tap (five seconds; the taps have their own budget, [`MAX_SETTLE_TICKS`]): blue
+/// ice takes about 40 ticks from walking speed, and a slide that never ends (a current, a
+/// push) is not waited for forever; the follower plans again from where the player is.
+const MAX_REST_TICKS: u32 = 100;
+
+/// Judges whether the goal is reached from a place the player stands at or may come to.
+struct Judge<'a, I: ?Sized> {
+    ctx: &'a I,
+    goal: &'a Goal,
+    version: Version,
+    /// The live, lower eyes of a player that cannot stand up where it is.
+    crouched_eyes: Option<f64>,
+}
+
+impl<'a, I: Io + ?Sized> Judge<'a, I> {
+    /// Arrival needs the block in sight and range from where the player really stands. Judged
+    /// from the standing eyes: the planner's, and the player's once [`Follower::release`] stands
+    /// it up (so a live pose still sneaking after a centring tap cannot make the planner and the
+    /// follower disagree and replan the same path again and again). The live, lower eyes count
+    /// only where the player cannot stand up: a ceiling too low for the standing box keeps it
+    /// crouched with the keys released (1.14+).
+    fn new(ctx: &'a I, goal: &'a Goal, version: Version, obs: &Observation) -> Self {
+        let live = ctx.eye_height();
+        let stays_crouched = live < EYE_HEIGHT - 1e-9
+            && ceiling_crouches(version)
+            && !standing_fits(table(version), &world_of(ctx), obs.pos);
+        Judge {
+            ctx,
+            goal,
+            version,
+            crouched_eyes: stays_crouched.then_some(live),
+        }
+    }
+
+    /// Standing at `feet`.
+    fn reached_from(&self, feet: [f64; 3]) -> bool {
+        self.reached_in(Pathfinder::start_block(feet), feet)
+    }
+
+    /// Standing at `feet`, in the feet block `p` of a path.
+    fn reached_in(&self, p: [i32; 3], feet: [f64; 3]) -> bool {
+        let sees = |eye: f64| {
+            let world = world_of(self.ctx);
+            self.goal.reached_at(p, feet, eye, self.version, &world)
+        };
+        sees(EYE_HEIGHT) || self.crouched_eyes.is_some_and(sees)
+    }
+}
+
+impl Leg {
+    /// In the goal but still moving, and coasting from here would carry the player out of it
+    /// (ice, blue ice): not arrived yet. The keys that brake against the motion (sneaking, when
+    /// that is enough or overshoots less); judged again next tick, and once out of the goal at
+    /// rest, the centring or a new plan takes over. `None` where the coast ends in the goal
+    /// (every ordinary floor): arrived at once.
+    fn brake_slide<I: Io + ?Sized>(
+        &mut self,
+        judge: &Judge<'_, I>,
+        obs: &Observation,
+        look: (f32, f32),
+    ) -> Option<Keys> {
+        let at_rest = obs.on_ground && obs.vel[0].hypot(obs.vel[2]) < REST_SPEED;
+        if self.settle_wait >= MAX_REST_TICKS || at_rest || !judge.reached_from(obs.pos) {
+            return None;
+        }
+        let world = world_of(judge.ctx);
+        let rest = |keys: Keys| self.ctrl.coast_rest(obs, look, &world, keys);
+        if rest(Keys::NONE).is_none_or(|r| judge.reached_from(r)) {
+            return None;
+        }
+        let full = Controller::brake_keys(obs, look);
+        let soft = Keys {
+            sneak: true,
+            ..full
+        };
+        let (rest_soft, rest_full) = (rest(soft), rest(full));
+        let holds = |r: Option<[f64; 3]>| r.is_some_and(|r| judge.reached_from(r));
+        let overshoot = |r: Option<[f64; 3]>| {
+            r.map_or(f64::INFINITY, |r| {
+                (r[0] - obs.pos[0]).hypot(r[2] - obs.pos[2])
+            })
+        };
+        let soft_does =
+            holds(rest_soft) || (!holds(rest_full) && overshoot(rest_soft) <= overshoot(rest_full));
+        self.slid = true;
+        self.settle_wait += 1;
+        Some(if soft_does { soft } else { full })
+    }
+
+    /// The goal is in sight from the end's centre, where the planner judged it, not from where
+    /// the player stands: the keys to get there (taps from rest). Only the taps count against
+    /// their budget: on ice, coming to rest takes longer than a tap. `None`: given up.
+    fn centre<I: Io + ?Sized>(
+        &mut self,
+        ctx: &I,
+        obs: &Observation,
+        look: (f32, f32),
+    ) -> Option<Keys> {
+        if self.settle >= MAX_SETTLE_TICKS || self.settle_wait >= MAX_REST_TICKS {
+            return None;
+        }
+        let keys = self.ctrl.centre_end(obs, look, &world_of(ctx))?;
+        if keys == Keys::NONE {
+            self.settle_wait += 1;
+        } else {
+            self.settle += 1;
+            self.settle_wait = 0;
+        }
+        Some(keys)
+    }
+}
+
+impl Follower {
+    /// Phase: the player stands at the end of the leg.
+    pub(super) fn arrived<I: Io + ?Sized>(
+        &mut self,
+        ctx: &mut I,
+        obs: &Observation,
+        look: (f32, f32),
+    ) -> Phase {
+        self.wait_for_plan(ctx)?;
+        self.confirm_work(ctx, obs)?;
+        let leg = self.leg.as_ref().expect("a leg is walked");
+        if leg.hurt {
+            // Hurt on the way: the end may not be where it seems (knocked off, fell);
+            // check with a fresh plan from here before reporting arrival.
+            log::debug!("pathfinder: hurt during the leg, planning again");
+            return ControlFlow::Break(self.replan_from_end(ctx, false));
+        }
+        ControlFlow::Break(if leg.ctrl.path().partial {
+            self.partial_end(ctx)
+        } else {
+            self.goal_end(ctx, obs, look)
+        })
+    }
+
+    /// The end of a leg walked while planning: the player waits there for the plan.
+    fn wait_for_plan<I: Io + ?Sized>(&mut self, ctx: &mut I) -> Phase {
+        let planning =
+            self.plan.stage.is_some() || self.plan.trial.is_some() || self.plan.pending.is_some();
+        if !planning {
+            if !self.leg.as_ref().is_some_and(|leg| leg.provisional) {
+                return ControlFlow::Continue(());
+            }
+            // Nothing planned on from here (cannot happen): plan from here.
+            self.leg = None;
+        }
+        self.stand(ctx)
+    }
+
+    /// The end may stand on the client's prediction of the follower's own digs / places: it
+    /// waits for the server's answer, then checks that the server kept them.
+    fn confirm_work<I: Io + ?Sized>(&mut self, ctx: &mut I, obs: &Observation) -> Phase {
+        if !self.trip.worked {
+            return ControlFlow::Continue(());
+        }
+        let leg = self.leg.as_mut().expect("a leg is walked");
+        if ctx.predictions_pending() && leg.confirm_wait < MAX_CONFIRM_TICKS {
+            leg.confirm_wait += 1;
+            self.release(ctx);
+            return ControlFlow::Break(self.status);
+        }
+        if !leg.ctrl.end_holds(obs, &world_of(ctx)) {
+            log::debug!("pathfinder: the server undid a dig / place, replanning");
+            self.trip.worked = false;
+            return ControlFlow::Break(self.replan_from_end(ctx, true));
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// The end of a path to the goal: arrived, once the goal is reached from where the player
+    /// stands and stays so.
+    fn goal_end<I: Io + ?Sized>(
+        &mut self,
+        ctx: &mut I,
+        obs: &Observation,
+        look: (f32, f32),
+    ) -> FollowStatus {
+        let goal = self.goal.as_ref().expect("following without a goal");
+        let leg = self.leg.as_mut().expect("a leg is walked");
+        let path = leg.ctrl.path();
+        let judge = Judge::new(&*ctx, goal, path.version, obs);
+        // Every goal is judged where the player stands once a slide out of it was braked for; a
+        // `Reach` always.
+        let miss = (goal.needs_world() || leg.slid) && !judge.reached_from(obs.pos);
+        // The search judged the end of a path with moves at its block's centre; the controller
+        // stops anywhere within its stop tolerance of it.
+        let end = path.steps.last().expect("non-empty path");
+        let centre_sees = miss && path.steps.len() > 1 && judge.reached_in(end.pos, end.target());
+        let keys = if centre_sees {
+            leg.centre(&*ctx, obs, look)
+        } else if !miss {
+            leg.brake_slide(&judge, obs, look)
+        } else {
+            None
+        };
+        if let Some(keys) = keys {
+            leg.ctrl.pressed(obs, look, keys, &world_of(ctx));
+            ctx.set_keys(keys);
+            return self.status;
+        }
+        if miss {
+            // At the end, but the block to reach is out of sight from where the player stands (a
+            // block in the way now, a push, a centre the taps did not get near enough), or the
+            // player slid out of the goal: plan again from here.
+            log::debug!("pathfinder: the goal fails where the player stands, replanning");
+            // The centring gave up where the end's centre would do: a replan that finds no other
+            // end says so ([`FollowError::CannotCentre`]).
+            self.trip.centre_missed = centre_sees;
+            return self.replan_from_end(ctx, true);
+        }
+        self.release(ctx);
+        self.status = FollowStatus::Arrived;
+        self.status
+    }
+
+    /// The end of a partial path: the rest is planned from here.
+    fn partial_end<I: Io + ?Sized>(&mut self, ctx: &mut I) -> FollowStatus {
+        if self.trip.unreachable {
+            // As close as it gets: no path exists through the loaded terrain.
+            return self.fail(ctx, FollowError::Plan(PlanError::NoPath));
+        }
+        // Counted against the replan budget unless it got closer to the goal than any partial
+        // path before.
+        let goal = self.goal.as_ref().expect("following without a goal");
+        let end = self.ctrl().and_then(|c| c.path().steps.last());
+        let d = end.map_or(f64::INFINITY, |s| goal.distance(s.pos));
+        let counted = !self.trip.closer(d);
+        self.replan_from_end(ctx, counted)
+    }
+}

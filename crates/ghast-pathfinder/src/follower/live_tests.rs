@@ -503,9 +503,9 @@ fn reach_arrival_ignores_sneaking_eyes_where_the_player_stands_up() {
     assert!(goal.reached_at([0, 64, 0], end, 1.27, Version::V26_4, &hidden));
     // The player stands up at the end; under the slab it could not (and the live eyes count).
     let t = crate::class::table(Version::V26_4);
-    assert!(super::standing_fits(t, &hidden, end));
-    assert!(!super::standing_fits(t, &hidden, [1.5, 64.0, 0.5]));
-    assert!(!super::standing_fits(t, &hidden, [0.75, 64.0, 0.5]));
+    assert!(super::body::standing_fits(t, &hidden, end));
+    assert!(!super::body::standing_fits(t, &hidden, [1.5, 64.0, 0.5]));
+    assert!(!super::body::standing_fits(t, &hidden, [0.75, 64.0, 0.5]));
     // One block back the block is out of reach: the plan ends on [0, 64, 0].
     assert!(!goal.reached_at([-1, 64, 0], [-0.5, 64.0, 0.5], EYE, Version::V26_4, &w));
 

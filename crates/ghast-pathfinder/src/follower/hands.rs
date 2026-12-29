@@ -1,5 +1,26 @@
 //! The follower's hands: digging, placing and clicking.
 
+use std::ops::ControlFlow;
+
+use super::body::class_at;
+use super::io::{Io, world_of};
+use super::{FollowStatus, Follower, Phase};
+use crate::Version;
+use crate::class::{flag, table};
+use crate::control::Controller;
+use crate::plan::Place;
+
+/// Digs of one block that broke it, or places sent into one cell, per goal before a further
+/// one is given up as refused (the server keeps putting the block back or keeps the cell
+/// empty: a protected region): the move is avoided and the path planned again.
+pub(super) const MAX_WORK_TRIES: u32 = 2;
+
+/// Vanilla's hit delay (`blockHitDelay` / `destroyDelay`): after a block broke under the held
+/// left button (and after every creative dig) the held button waits this many ticks, so the
+/// next block's dig starts on the sixth tick after the finish. A fresh press would start it
+/// at once (vanilla's click does not wait); anticheats flag starts that come sooner than a
+/// held button allows, so the follower waits for it before each new press.
+pub(super) const HIT_DELAY: u32 = 5;
 /// What the left button and the last right click are doing. It outlives a leg and a goal: the
 /// client goes on with what was sent.
 #[derive(Clone, Copy, Debug, Default)]
@@ -11,8 +32,6 @@ pub(super) struct Hands {
     /// Ticks before a fresh press of the left button may start the next dig: a player
     /// holding the button waits out vanilla's hit delay after a block broke, a fresh press
     /// would not ([`HIT_DELAY`]).
-    ///
-    /// [`HIT_DELAY`]: super::HIT_DELAY
     pub(super) dig_rest: u32,
     /// The block above the one being dug falls (sand, gravel): a break of it that comes
     /// back is the column falling in, not the server refusing it.
@@ -31,5 +50,172 @@ impl Hands {
         self.digging = false;
         self.dig_at = None;
         self.place_wait = 0;
+    }
+}
+
+impl Follower {
+    /// What the left button did last tick: a block it broke counts against that block's
+    /// tries ([`MAX_WORK_TRIES`], whatever the controller asks next: a block the server puts
+    /// back while the controller still wants it, or that a held button breaks again and again
+    /// without a new start on 1.16.5 / 26.x, is caught too), and a break that set the hit
+    /// delay starts the wait before the next fresh press ([`HIT_DELAY`]).
+    pub(super) fn watch_digs<I: Io + ?Sized>(&mut self, ctx: &I) {
+        let broken = ctx.broken();
+        let delay = ctx.hit_delay();
+        let fresh_break = broken != self.hands.broken_seen;
+        // A survival break under the held button set the delay from 0 (the dig went on only
+        // with none left); an instant break on a fresh press leaves what was there; every
+        // creative dig sets it.
+        if fresh_break && delay >= HIT_DELAY && (self.hands.hit_seen < HIT_DELAY || ctx.creative())
+        {
+            self.hands.dig_rest = HIT_DELAY;
+        } else {
+            self.hands.dig_rest = self.hands.dig_rest.saturating_sub(1);
+        }
+        if fresh_break
+            && let Some(d) = self.hands.dig_at
+            && !self.hands.dig_under_falling
+        {
+            *self.trip.undone.entry(d).or_insert(0) += 1;
+        }
+        self.hands.broken_seen = broken;
+        self.hands.hit_seen = delay;
+    }
+
+    /// The server refused the dig or place at `block` [`MAX_WORK_TRIES`] times, or the client
+    /// may not dig it: the move
+    /// that needs it is avoided and the path planned again.
+    fn refused_work<I: Io + ?Sized>(
+        &mut self,
+        ctx: &mut I,
+        what: &str,
+        block: [i32; 3],
+    ) -> FollowStatus {
+        let m = self.ctrl().and_then(Controller::current_move);
+        log::debug!("pathfinder: the {what} at {block:?} is refused, avoiding {m:?}");
+        if let Some(m) = m {
+            self.trip.banned.insert(m);
+            self.trip.refused_moves.insert(m);
+        }
+        self.trip.stats.refused += 1;
+        self.replan(ctx, true)
+    }
+
+    /// Phase: the dig the path asks for, if any: the left button held on `block`, or released.
+    #[inline(always)]
+    pub(super) fn dig<I: Io + ?Sized>(
+        &mut self,
+        ctx: &mut I,
+        block: Option<[i32; 3]>,
+        version: Version,
+    ) -> Phase {
+        let Some(d) = block else {
+            if self.hands.digging {
+                ctx.set_left_button(false);
+                self.hands.digging = false;
+                self.hands.dig_at = None;
+            }
+            return ControlFlow::Continue(());
+        };
+        // Broken twice already (counted by `watch_digs`) and wanted again: the server
+        // keeps putting it back.
+        if self.tried_enough(d) {
+            return ControlFlow::Break(self.refused_work(ctx, "dig", d));
+        }
+        // A new dig (not one under way): the best tool first, the dig from the next tick
+        // (the slot packet goes before this tick's movement packet, like a hotbar key).
+        let held = ctx.left_button();
+        let fresh = self.hands.dig_at != Some(d) || !held;
+        // Nothing is being dug while the hit delay runs: a held button may stay held
+        // (it counts the delay down like a player's, whatever block the crosshair is on).
+        let waiting = held && ctx.hit_delay() > 0;
+        let tools = self.cfg.tools && self.pf.config().dig.is_some();
+        if fresh && !ctx.may_dig(d, tools) {
+            return ControlFlow::Break(self.refused_work(ctx, "dig", d));
+        }
+        let switch = if fresh && tools {
+            ctx.dig_slot(d).filter(|&k| k != ctx.held_slot())
+        } else {
+            None
+        };
+        if let Some(k) = switch {
+            ctx.select_slot(k);
+            ctx.set_left_button(waiting);
+            self.hands.dig_at = None;
+        } else if fresh && !held && self.hands.dig_rest > 0 {
+            // A press now would start this block sooner after the last one than a held
+            // button would: wait.
+            self.hands.dig_at = None;
+        } else {
+            let on = ctx.targets(d);
+            ctx.set_left_button(on || waiting);
+            if on && self.hands.dig_at != Some(d) {
+                self.hands.dig_under_falling =
+                    class_at(table(version), &world_of(ctx), [d[0], d[1] + 1, d[2]])
+                        .is_some_and(|c| c.has(flag::FALLING));
+            }
+            self.hands.dig_at = on.then_some(d);
+            self.trip.worked |= on;
+        }
+        self.hands.digging = true;
+        ControlFlow::Continue(())
+    }
+
+    /// Phase: the place the path asks for, or else the block it asks to click, if any.
+    #[inline(always)]
+    pub(super) fn place_or_click<I: Io + ?Sized>(
+        &mut self,
+        ctx: &mut I,
+        place: Option<Place>,
+        click: Option<[i32; 3]>,
+        version: Version,
+    ) -> Phase {
+        if let Some(p) = place {
+            return self.place(ctx, p, version);
+        }
+        let Some(b) = click else {
+            self.hands.place_wait = 0;
+            return ControlFlow::Continue(());
+        };
+        // A second click would close the door again: wait for the server's answer.
+        if self.hands.place_wait > 0 {
+            self.hands.place_wait -= 1;
+        } else if ctx.activate(b) {
+            self.hands.place_wait = 20;
+            self.trip.worked = true;
+        }
+        ControlFlow::Continue(())
+    }
+
+    fn place<I: Io + ?Sized>(&mut self, ctx: &mut I, p: Place, version: Version) -> Phase {
+        let slots = ctx.build_slots(version, &self.cfg.throwaway);
+        let held = usize::from(ctx.held_slot());
+        if slots.is_some_and(|s| s[held] == 0) {
+            // Something else is held: the next slot with blocks, placed from the next tick;
+            // none left: plan again without placing.
+            match slots.and_then(|s| s.iter().position(|&n| n > 0)) {
+                Some(k) => ctx.select_slot(k as u8),
+                None => {
+                    log::debug!("pathfinder: no blocks left to place, replanning");
+                    return ControlFlow::Break(self.replan(ctx, true));
+                }
+            }
+        } else if self.hands.place_wait > 0 {
+            self.hands.place_wait -= 1;
+        } else if self.tried_enough(p.pos) {
+            // Sent twice already (this path or an earlier one), and the block is not there.
+            return ControlFlow::Break(self.refused_work(ctx, "place", p.pos));
+        } else if ctx.place_against(p.against, p.face()) {
+            self.hands.place_wait = 10;
+            self.trip.worked = true;
+            *self.trip.undone.entry(p.pos).or_insert(0) += 1;
+        }
+        ControlFlow::Continue(())
+    }
+
+    /// Whether `block` was dug or placed [`MAX_WORK_TRIES`] times for this goal.
+    fn tried_enough(&self, block: [i32; 3]) -> bool {
+        let tries = self.trip.undone.get(&block);
+        tries.is_some_and(|&n| n >= MAX_WORK_TRIES)
     }
 }

@@ -81,7 +81,7 @@ fn escape<P: Physics, W: BlockSource>(w: &W, version: Version, course: Course) {
     let t = crate::class::table(version);
     let hazard = |p: [i32; 3]| {
         (p[1]..=p[1] + 1).any(|y| {
-            super::class_at(t, w, [p[0], y, p[2]])
+            super::body::class_at(t, w, [p[0], y, p[2]])
                 .unwrap()
                 .has(crate::class::flag::AVOID | crate::class::flag::LAVA)
         })

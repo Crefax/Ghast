@@ -3,7 +3,11 @@
 use std::collections::{HashMap, HashSet};
 
 use super::FollowStats;
+use super::body::touches_hazard;
+use super::io::{Io, world_of};
+use crate::class::table;
 use crate::control::Controller;
+use crate::physics::Observation;
 
 /// A move of a path: the feet blocks it leads from and to.
 pub(super) type Move = ([i32; 3], [i32; 3]);
@@ -27,7 +31,7 @@ pub(super) struct Trip {
     pub(super) refused_moves: HashSet<Move>,
     /// Per block: digs that broke it, places sent into its cell (see [`MAX_WORK_TRIES`]).
     ///
-    /// [`MAX_WORK_TRIES`]: super::MAX_WORK_TRIES
+    /// [`MAX_WORK_TRIES`]: super::hands::MAX_WORK_TRIES
     pub(super) undone: HashMap<[i32; 3], u32>,
     /// Stuck / off-path failures per move.
     pub(super) fails: HashMap<Move, u32>,
@@ -56,8 +60,6 @@ pub(super) struct Trip {
     /// Ticks a new plan has waited for the player to land.
     pub(super) air_wait: u32,
     /// Ticks in a row the player has been busy ([`Io::busy`]).
-    ///
-    /// [`Io::busy`]: super::Io::busy
     pub(super) busy_ticks: u32,
 }
 
@@ -85,6 +87,16 @@ impl Default for Trip {
 }
 
 impl Trip {
+    /// Whether a partial path that ends at the distance `d` from the goal gets closer to it than
+    /// every one before (then it is the closest from now on).
+    pub(super) fn closer(&mut self, d: f64) -> bool {
+        let closer = d < self.partial_best - 0.5;
+        if closer {
+            self.partial_best = d;
+        }
+        closer
+    }
+
     /// The trip to a goal that replaces this one's on the way. What the world showed stays true
     /// for it: the blocks the server put back and the moves that needed them (else a behaviour
     /// retargeting every few ticks digs a protected block forever), and the time spent busy
@@ -122,9 +134,7 @@ pub(super) struct Leg {
     /// waits there for the plan.
     pub(super) provisional: bool,
     /// The leg started with the player inside a hazard (planned its way out): hazards are not
-    /// counted by [`Follower::in_hazard`] until the first tick out of every hazard.
-    ///
-    /// [`Follower::in_hazard`]: super::Follower::in_hazard
+    /// counted by [`Leg::in_hazard`] until the first tick out of every hazard.
     pub(super) escaping: bool,
     /// The player was hurt on the way.
     pub(super) hurt: bool,
@@ -139,6 +149,21 @@ pub(super) struct Leg {
     /// The end braked a slide that would have carried the player out of the goal: from then on
     /// every goal is judged where the player stands.
     pub(super) slid: bool,
+}
+
+impl Leg {
+    /// Whether the player touches lava or a hazard block (see [`touches_hazard`]). Not while
+    /// the leg is [`Leg::escaping`].
+    pub(super) fn in_hazard<I: Io + ?Sized>(&mut self, ctx: &I, obs: &Observation) -> bool {
+        let version = self.ctrl.path().version;
+        let hit = touches_hazard(table(version), &world_of(ctx), obs.pos);
+        if self.escaping {
+            // Out of the hazard the leg started in: from now on one counts again.
+            self.escaping = hit;
+            return false;
+        }
+        hit
+    }
 }
 
 /// Whether someone holds the follower back: from [`Follower::pause`] to [`Follower::resume`],

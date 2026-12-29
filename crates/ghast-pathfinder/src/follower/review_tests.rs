@@ -234,7 +234,8 @@ fn portal_beside_lava<P: Physics, W: BlockSource>(w: &W, version: Version) {
     let t = crate::class::table(version);
     let lava = |p: [i32; 3]| {
         (p[1]..=p[1] + 1).any(|y| {
-            super::class_at(t, w, [p[0], y, p[2]]).is_some_and(|c| c.has(crate::class::flag::LAVA))
+            super::body::class_at(t, w, [p[0], y, p[2]])
+                .is_some_and(|c| c.has(crate::class::flag::LAVA))
         })
     };
     let goal = Goal::Block([6, 64, 0]);
@@ -474,7 +475,7 @@ fn idle_after_unreachable<P: Physics, W: BlockSource>(w: &W, version: Version) {
         "{version:?}: {d:?}"
     );
     assert!(
-        f.stats().expanded >= super::SPENT_NODES as u64,
+        f.stats().expanded >= super::planning::SPENT_NODES as u64,
         "{:?}",
         f.stats()
     );
@@ -525,7 +526,8 @@ fn lake<P: Physics, W: BlockSource>(w: &W, version: Version) -> (u32, u32) {
         }
         let p = Pathfinder::start_block(io.feet());
         let deep = (p[1] - 1..=p[1] + 1).all(|y| {
-            super::class_at(t, w, [p[0], y, p[2]]).is_some_and(|c| c.has(crate::class::flag::WATER))
+            super::body::class_at(t, w, [p[0], y, p[2]])
+                .is_some_and(|c| c.has(crate::class::flag::WATER))
         });
         if deep && io.keys == ghast_physics::Keys::NONE {
             wet_waits += 1;

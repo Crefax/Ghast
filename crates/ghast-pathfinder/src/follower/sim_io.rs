@@ -383,7 +383,7 @@ impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
         self.starts += 1;
         if self
             .last_finish
-            .is_some_and(|f| self.ticks.wrapping_sub(f) < super::HIT_DELAY + 1)
+            .is_some_and(|f| self.ticks.wrapping_sub(f) < super::hands::HIT_DELAY + 1)
         {
             self.early_starts += 1;
         }

@@ -1,6 +1,8 @@
 //! Gap jumps on the way: the cells watched for them, the food they need.
 
-use super::{FollowConfig, FollowStatus, Follower, class_at, sim_io, watched};
+use super::body::class_at;
+use super::watch::watched;
+use super::{FollowConfig, FollowStatus, Follower, sim_io};
 
 mod watch {
     //! The watch list of a diagonal gap jump holds the cells the jump sweeps at the
