@@ -249,7 +249,7 @@ fn every_trouble_counts_against_the_replan_budget() {
 }
 
 /// A goal beyond the loaded terrain that never loads: the follower goes to the edge, plans
-/// there again as often as its replan budget allows (no plan gets closer), and gives up.
+/// there again every ten ticks, as often as its replan budget allows, and gives up.
 #[test]
 fn a_goal_that_never_loads_is_given_up_at_the_edge() {
     let w = flat(1);
@@ -265,17 +265,15 @@ fn a_goal_that_never_loads_is_given_up_at_the_edge() {
         eprintln!("walk {walk}: {status:?} at {:?}, {s:?}", io.feet());
         assert_eq!(status, GAVE_UP, "walk {walk}: {s:?}");
         assert_eq!(s.replans, 4, "walk {walk}: {s:?}");
-        // Walking, it gives up on the way already: see the next test.
-        assert!(walk || io.feet()[0] > 29.0, "{:?}", io.feet());
+        assert!(io.feet()[0] > 31.0, "{:?}", io.feet());
         assert_eq!(io.keys, Keys::NONE);
     }
 }
 
-/// With walking while planning on (the default) the plans from the edge are made during the
-/// last eight steps before it, one a tick, and each counts: the budget is gone and the goal
-/// given up while the player is still on the way, before the terrain has had time to load.
+/// With walking while planning on (the default) the last eight steps before the edge do not use
+/// up the replan budget: no plan is made from the edge before something has loaded there. (See
+/// `load_tests` for terrain that does load.)
 #[test]
-#[ignore = "shows a fault: Follower::preplan uses up the replan budget in as many ticks"]
 fn a_goal_that_loads_late_is_not_given_up_on_the_way() {
     let w = flat(1);
     let mut io = Client::new(&w, [0.5, 64.0, 0.5]);

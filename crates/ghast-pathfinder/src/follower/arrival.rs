@@ -12,6 +12,7 @@ use crate::Version;
 use crate::class::table;
 use crate::control::Controller;
 use crate::goal::Goal;
+use crate::moves::NodeKind;
 use crate::physics::Observation;
 use crate::plan::{Pathfinder, PlanError};
 use crate::sight::EYE_HEIGHT;
@@ -242,18 +243,42 @@ impl Follower {
         self.status
     }
 
-    /// The end of a partial path: the rest is planned from here.
+    /// The end of a partial path: the rest is planned from here, or once the terrain beyond has
+    /// loaded.
     fn partial_end<I: Io + ?Sized>(&mut self, ctx: &mut I) -> FollowStatus {
         if self.trip.unreachable {
             // As close as it gets: no path exists through the loaded terrain.
             return self.fail(ctx, FollowError::Plan(PlanError::NoPath));
         }
-        // Counted against the replan budget unless it got closer to the goal than any partial
-        // path before.
-        let goal = self.goal.as_ref().expect("following without a goal");
-        let end = self.ctrl().and_then(|c| c.path().steps.last());
-        let d = end.map_or(f64::INFINITY, |s| goal.distance(s.pos));
-        let counted = !self.trip.closer(d);
-        self.replan_from_end(ctx, counted)
+        if self.at_edge(ctx) {
+            return self.wait_at_edge(ctx);
+        }
+        match self.judge_end() {
+            Ok(()) => self.replan_from_end(ctx, false),
+            Err(e) => self.fail(ctx, e),
+        }
+    }
+
+    /// The terrain beyond the end is not loaded: the player waits there, and
+    /// [`Follower::ask_at_edge`] plans on. Swimming, it keeps itself afloat; on a ladder, it holds
+    /// on.
+    fn wait_at_edge<I: Io + ?Sized>(&mut self, ctx: &mut I) -> FollowStatus {
+        if let Err(e) = self.judge_end() {
+            return self.fail(ctx, e);
+        }
+        let leg = self.leg.as_mut().expect("a leg is walked");
+        leg.waited = leg.waited.max(1);
+        let node = leg.ctrl.path().steps.last().map(|s| s.node);
+        self.trip.stats.standing_ticks += 1;
+        self.release(ctx);
+        let hold = Keys {
+            jump: node == Some(NodeKind::Swim),
+            sneak: node == Some(NodeKind::Climb),
+            ..Keys::NONE
+        };
+        if hold != Keys::NONE {
+            ctx.set_keys(hold);
+        }
+        self.status
     }
 }

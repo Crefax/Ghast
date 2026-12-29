@@ -20,7 +20,9 @@ pub struct FollowConfig {
     /// The controller's options.
     pub controller: ControllerConfig,
     /// Replans after a stuck / off-path move or a blocked partial path before giving up.
-    /// Default 8. A teleport replans without counting, unless the server sets the player back
+    /// Default 8. At the edge of the loaded terrain, with the goal beyond it, the follower waits
+    /// for more to load: it plans on at once when some has, else again every ten ticks, and
+    /// those plans count (so by default it gives up after 4.5 seconds there). A teleport replans without counting, unless the server sets the player back
     /// on the same move a second time (the move is then avoided and the replan counts; see
     /// [`FollowStats::setbacks`]).
     pub max_replans: u32,
@@ -288,8 +290,9 @@ impl std::error::Error for FollowError {}
 pub struct FollowStats {
     /// Plans made (1: the first plan held to the end).
     pub plans: u32,
-    /// Plans after a stuck or off-path move or the end of a partial path that came no closer
-    /// (counted against [`FollowConfig::max_replans`]).
+    /// Plans after a stuck or off-path move or the end of a partial path that came no closer,
+    /// and those made every ten ticks of waiting at the edge of the loaded terrain (counted
+    /// against [`FollowConfig::max_replans`]).
     pub replans: u32,
     /// Plans because a block on the path ahead changed.
     pub world_replans: u32,
@@ -300,7 +303,8 @@ pub struct FollowStats {
     /// Ticks spent planning and verifying (standing still, or walking a checked part of the
     /// way meanwhile: see [`FollowConfig::with_walk_while_planning`]).
     pub planning_ticks: u32,
-    /// Ticks the player stood still waiting for a plan.
+    /// Ticks the player stood still waiting for a plan, or at the edge of the loaded terrain for
+    /// more of it.
     pub standing_ticks: u32,
     /// Small searches for the way from the leg walked while planning onto the finished path,
     /// when that went another way (not counted in [`FollowStats::plans`]).

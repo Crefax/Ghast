@@ -1271,7 +1271,7 @@ fn hidden<S: BlockSource + ?Sized>(goal: &Goal, g: &mut Grid<'_, S>) -> bool {
 
 /// Whether feet block `p` borders an unloaded chunk column (across a chunk edge).
 #[inline]
-fn at_frontier<W: BlockSource + ?Sized>(world: &W, p: [i32; 3]) -> bool {
+pub(crate) fn at_frontier<W: BlockSource + ?Sized>(world: &W, p: [i32; 3]) -> bool {
     let (x, z) = (p[0] & 15, p[2] & 15);
     if x != 0 && x != 15 && z != 0 && z != 15 {
         return false;
@@ -1442,6 +1442,13 @@ impl Search {
     #[must_use]
     pub fn goal(&self) -> &Goal {
         &self.goal
+    }
+
+    /// Right after the step that ended the search: a partial path of the start alone.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn start_alone(&self) -> Option<Path> {
+        let st = self.state.as_ref().filter(|st| st.recs.len() > 0)?;
+        Some(st.path_to(0, true, self.version))
     }
 
     /// Whether the search has finished (the next [`Search::step`] returns the result).

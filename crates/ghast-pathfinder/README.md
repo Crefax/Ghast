@@ -229,7 +229,10 @@ A goal in unloaded terrain (a long trip) ends the search at the first block it e
 edge of the loaded terrain, the cheapest way out toward the goal, instead of searching all the
 loaded terrain: about 2,500 nodes instead of 110,000 on a flat world at view distance 10. The
 follower walks there and plans the next leg with the terrain loaded meanwhile (from the leg's
-end, while the player walks its last moves, so it does not stop there).
+end, while the player walks its last moves, so it does not stop there). If nothing has loaded
+by then, it waits at the edge: it plans on as soon as a chunk column round it has loaded, and
+otherwise every ten ticks, up to `max_replans` times (4.5 seconds by default) before it gives
+up.
 
 ## Changes on the way
 

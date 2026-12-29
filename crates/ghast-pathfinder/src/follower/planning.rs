@@ -17,7 +17,7 @@ use crate::control::Progress;
 use crate::goal::Goal;
 use crate::moves::MoveKind;
 use crate::physics::Observation;
-use crate::plan::{Budget, Path, Pathfinder, PlanError, Search};
+use crate::plan::{Budget, Path, Pathfinder, PlanError, Search, at_frontier};
 use crate::sim::{SimOutcome, Simulation};
 use crate::world::BlockSource;
 
@@ -32,6 +32,9 @@ const PREPLAN_AT: usize = 8;
 /// Time of a tick's planning budget kept back for the overrun of a search slice and the offer
 /// of a part of the way after it (see [`Follower::propose`]).
 const SLICE_RESERVE: Duration = Duration::from_micros(250);
+/// Ticks between two plans at the edge of the loaded terrain while nothing loads there; each
+/// counts against [`FollowConfig::max_replans`] (the default 8: 4.5 seconds in all).
+const EDGE_TICKS: u32 = 10;
 /// Steps of a finished path a join search may lead onto ([`Follower::join`]).
 const JOIN_NODES: usize = 48;
 
@@ -110,6 +113,8 @@ enum Work {
     /// The finished path (and whether its search was exhausted) does not pass the leg being
     /// walked (from the player's step on).
     Diverged(Path, bool),
+    /// No way on from the leg's end until more terrain loads ([`Follower::at_edge`]).
+    NoWayYet,
 }
 
 /// What a stage's slice comes to: on to the next stage in this tick, or what [`Follower::work`]
@@ -146,6 +151,25 @@ fn goal_loaded<W: BlockSource + ?Sized>(goal: &Goal, world: &W) -> bool {
     }
 }
 
+/// The loaded ones of the eight chunk columns round the column of `p`, a bit each.
+pub(super) fn columns_around<W: BlockSource + ?Sized>(world: &W, p: [i32; 3]) -> u8 {
+    let (cx, cz) = (p[0] >> 4, p[2] >> 4);
+    let mut out = 0;
+    for (dx, dz) in [
+        (-1, -1),
+        (-1, 0),
+        (-1, 1),
+        (0, -1),
+        (0, 1),
+        (1, -1),
+        (1, 0),
+        (1, 1),
+    ] {
+        out = out << 1 | u8::from(world.is_column_loaded(cx + dx, cz + dz));
+    }
+    out
+}
+
 /// Whether a simulation step is worth starting with `left` of this tick's planning time
 /// (`budget`): its first tick always runs, so not when that tick, expected to cost as much as
 /// the simulation's last one, would overrun what is left, unless at least half the budget is
@@ -179,7 +203,7 @@ impl Follower {
                 // Plan on from the end of the leg (a retarget).
                 let start = path.steps[k.min(path.steps.len() - 1)].pos;
                 self.start_plan(ctx, version, start);
-            } else if let Err(e) = self.preplan(ctx) {
+            } else if let Err(e) = self.preplan(ctx, obs) {
                 return ControlFlow::Break(self.fail(ctx, e));
             }
             return ControlFlow::Continue(());
@@ -233,6 +257,7 @@ impl Follower {
                         self.plan.pending = Some((p, true));
                     }
                     Ok(Work::Diverged(p, exhausted)) => self.join(ctx, p, exhausted),
+                    Ok(Work::NoWayYet) => self.drop_plan(),
                     // Mid-jump (or in the air): the move is finished first.
                     Err(e) if self.committed() => {
                         self.plan.stage = None;
@@ -365,12 +390,16 @@ impl Follower {
 
     /// Plans the next leg of a partial path (the goal beyond the loaded terrain, or the node
     /// budget) from its end while the player walks its last moves, so it walks on without
-    /// stopping there. Counted like a plan at the leg's end: against the replan budget unless
-    /// the end is closer to the goal than any partial path's before.
-    fn preplan<I: Io + ?Sized>(&mut self, ctx: &I) -> Result<(), FollowError> {
+    /// stopping there. Counted like a plan at the leg's end ([`Follower::judge_end`]). Not from
+    /// the edge of the loaded terrain while nothing more has loaded there: the way on from it is
+    /// not known before.
+    fn preplan<I: Io + ?Sized>(&mut self, ctx: &I, obs: &Observation) -> Result<(), FollowError> {
         let Some(leg) = &self.leg else {
             return Ok(());
         };
+        if leg.waited > 0 {
+            return self.ask_at_edge(ctx, obs);
+        }
         let c = &leg.ctrl;
         let path = c.path();
         let left = path.steps.len() - 1 - c.reached();
@@ -395,14 +424,76 @@ impl Follower {
             return Ok(());
         }
         let end = path.steps.last().expect("non-empty path").pos;
-        let version = path.version;
-        let goal = self.goal.as_ref().expect("following without a goal");
-        let d = goal.distance(end);
-        if !self.trip.closer(d) {
+        if self.at_edge(ctx) && columns_around(&world_of(ctx), end) == leg.around {
+            return Ok(());
+        }
+        self.judge_end()?;
+        self.plan_from_end(ctx);
+        Ok(())
+    }
+
+    /// While the player waits at the edge of the loaded terrain: a new plan at once when a chunk
+    /// column round it has loaded, else every [`EDGE_TICKS`]; those count as replans, so the wait
+    /// ends with them.
+    fn ask_at_edge<I: Io + ?Sized>(
+        &mut self,
+        ctx: &I,
+        obs: &Observation,
+    ) -> Result<(), FollowError> {
+        let leg = self.leg.as_mut().expect("a leg is walked");
+        let end = leg.ctrl.path().steps.last().expect("non-empty path").pos;
+        let here = Pathfinder::start_block(obs.pos);
+        if [here[0], here[2]] != [end[0], end[2]] {
+            // Pushed away: planned from there.
+            self.leg = None;
+            return Ok(());
+        }
+        let due = leg.waited.is_multiple_of(EDGE_TICKS);
+        leg.waited += 1;
+        let loaded = columns_around(&world_of(ctx), end) != leg.around;
+        if due {
             self.count_replan()?;
         }
-        self.start_plan(ctx, version, end);
+        if due || loaded {
+            self.plan_from_end(ctx);
+        }
         Ok(())
+    }
+
+    /// Starts a plan from the end of the leg.
+    fn plan_from_end<I: Io + ?Sized>(&mut self, ctx: &I) {
+        let leg = self.leg.as_mut().expect("a leg is walked");
+        let path = leg.ctrl.path();
+        let (version, end) = (path.version, path.steps.last().expect("non-empty path").pos);
+        leg.around = columns_around(&world_of(ctx), end);
+        self.start_plan(ctx, version, end);
+    }
+
+    /// Whether the leg ends at the edge of the loaded terrain as it is now, with the goal beyond
+    /// it: the way goes on there once more has loaded.
+    pub(super) fn at_edge<I: Io + ?Sized>(&self, ctx: &I) -> bool {
+        self.goal_loaded == Some(false)
+            && self.leg.as_ref().is_some_and(|leg| {
+                let path = leg.ctrl.path();
+                !leg.provisional
+                    && path.partial
+                    && path
+                        .steps
+                        .last()
+                        .is_some_and(|end| at_frontier(&world_of(ctx), end.pos))
+            })
+    }
+
+    /// Counts the end of the leg, a partial path, against the replan budget, once, unless it is
+    /// closer to the goal than any partial path's before.
+    pub(super) fn judge_end(&mut self) -> Result<(), FollowError> {
+        let leg = self.leg.as_mut().expect("a leg is walked");
+        let goal = self.goal.as_ref().expect("following without a goal");
+        let end = leg.ctrl.path().steps.last().expect("non-empty path");
+        if std::mem::replace(&mut leg.judged, true) || self.trip.closer(goal.distance(end.pos)) {
+            return Ok(());
+        }
+        self.count_replan()
     }
 
     /// This tick's share of the plan in progress (for at most `time`, what is left of the tick's
@@ -466,13 +557,25 @@ impl Follower {
             time: left,
         };
         let Some(result) = s.search.step(&world_of(ctx), slice) else {
-            if self.walking_allowed() {
+            // (Waiting for terrain at the leg's end, or on the way to do so, it stays there.)
+            if self.walking_allowed() && !self.at_edge(ctx) {
                 self.propose(ctx, &s.search);
             }
             return self.put_off(Stage::Search(s));
         };
         let exhausted = s.search.exhausted();
         let from = s.search.from();
+        let result = match result {
+            // Nowhere to go, but the terrain beyond the start is not loaded: stay and wait.
+            Err(PlanError::NoPath)
+                if s.last.is_none()
+                    && self.goal_loaded == Some(false)
+                    && at_frontier(&world_of(ctx), from) =>
+            {
+                s.search.start_alone().ok_or(PlanError::NoPath)
+            }
+            result => result,
+        };
         self.trip.stats.expanded += s.search.expanded() as u64;
         // Freed on a later tick (a large search takes milliseconds to free).
         if s.search.expanded() >= SPENT_NODES {
@@ -507,6 +610,9 @@ impl Follower {
             (Err(e), None) => return ControlFlow::Break(Err(e)),
             (Ok(path), _) => path,
         };
+        if path.partial && self.at_edge(ctx) && !self.leads_on(&path) {
+            return ControlFlow::Break(Ok(Work::NoWayYet));
+        }
         if self.capped_without_progress(&path) {
             log::debug!("pathfinder: the node budget ran out again with nothing closer, giving up");
             return ControlFlow::Break(Err(PlanError::NoPath));
@@ -634,6 +740,18 @@ impl Follower {
         };
         let start = goal.distance(first.pos);
         start <= self.trip.partial_best + 0.5 && goal.distance(last.pos) >= start - 0.5
+    }
+
+    /// Whether `path`, planned from the leg's end, ends closer to the goal than the leg.
+    fn leads_on(&self, path: &Path) -> bool {
+        let goal = self.goal.as_ref().expect("planning without a goal");
+        let distance = |p: &Path| {
+            p.steps
+                .last()
+                .map_or(f64::INFINITY, |s| goal.distance(s.pos))
+        };
+        let leg = self.ctrl().map_or(f64::INFINITY, |c| distance(c.path()));
+        distance(path) < leg - 0.5
     }
 
     /// The error for a failed plan: [`FollowError::CannotCentre`] for a `NoPath` right after a

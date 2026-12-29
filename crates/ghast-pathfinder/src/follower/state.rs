@@ -133,6 +133,15 @@ pub(super) struct Leg {
     /// expects, or a leg cut short to plan on from its end. Its end is not the goal; the player
     /// waits there for the plan.
     pub(super) provisional: bool,
+    /// The chunk columns round the end that were loaded when the way on from there was last
+    /// planned ([`columns_around`]); 0 unless the path is partial.
+    ///
+    /// [`columns_around`]: super::planning::columns_around
+    pub(super) around: u8,
+    /// Ticks the player has waited at the end for the terrain beyond it to load.
+    pub(super) waited: u32,
+    /// The end was compared with the other partial paths' ends ([`Trip::closer`]).
+    pub(super) judged: bool,
     /// The leg started with the player inside a hazard (planned its way out): hazards are not
     /// counted by [`Leg::in_hazard`] until the first tick out of every hazard.
     pub(super) escaping: bool,

@@ -36,7 +36,7 @@ pub use self::config::{FollowConfig, FollowError, FollowStats, FollowStatus};
 use self::hands::Hands;
 pub(crate) use self::io::{Busy, Io, ToolCache};
 use self::io::{Kit, world_of};
-use self::planning::Plan;
+use self::planning::{Plan, columns_around};
 use self::splice::{OFFER_DROP, plain_from, same_node, under_way};
 use self::state::{Hold, Leg, Trip};
 use self::watch::{WATCH_CELLS, snapshot};
@@ -437,6 +437,10 @@ impl Follower {
         // the one before it was, a new one only when it was planned from the hazard.
         let hit = touches_hazard(table(path.version), &world_of(ctx), ctx.observation().pos);
         let escaping = hit && self.leg.as_ref().map_or(way_out, |leg| leg.escaping);
+        let around = match path.steps.last() {
+            Some(end) if last && path.partial => columns_around(&world_of(ctx), end.pos),
+            _ => 0,
+        };
         let c =
             Controller::new(path, self.cfg.controller.clone()).with_dig_ticks(self.kit.dig.clone());
         self.leg = Some(Leg {
@@ -444,6 +448,9 @@ impl Follower {
             ctrl: c,
             recheck: self.plan_ticks > 1,
             provisional: !last,
+            around,
+            waited: 0,
+            judged: false,
             escaping,
             hurt: false,
             confirm_wait: 0,
@@ -1068,6 +1075,15 @@ mod jump_tests;
     feature = "v26_4"
 ))]
 mod live_tests;
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod load_tests;
 
 #[cfg(all(
     test,
