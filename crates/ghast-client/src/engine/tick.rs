@@ -269,82 +269,9 @@ impl<S: Sim> Engine<S> {
             armed_flying(c, &mut self.sim);
         }
         let first = c.out.len();
-        // 26.1 per-tick inputs: updatingUsingItem, the glider (the other versions' sims do
-        // nothing here).
-        // 26.1 per-tick inputs, only when something can need them: a use, a release, a jump
-        // press, attached rockets.
-        // The keys the movement reads: none while dead (`isMovementBlocked`, the death screen
-        // releases them) or while a screen is open (`setScreen` releases them).
-        let controls = movement_controls(c);
-        if self.sim.modern_inputs()
-            && (c.hands.using_item()
-                || c.hands.released_use().is_some()
-                || controls.jump
-                || self.sim.pre_tick_wanted())
-        {
-            let pre = crate::sim::PreTick {
-                using: c.hands.use_item(),
-                released: c.hands.released_use(),
-                controls,
-                look: (c.pose.yaw, c.pose.pitch),
-                creative: c.game_mode == GameMode::Creative,
-            };
-            if !self.sim.pre_tick(&c.inv, &pre) {
-                c.hands.stop_using();
-            }
-            // 26.x: a release whose `releaseUsing` succeeded starts the stack's `use_cooldown`
-            if pre.released.is_some()
-                && c.opts.caps.item_cooldowns == crate::version::ItemCooldownRules::Groups
-                && self.sim.release_succeeded()
-            {
-                release_cooldown(c);
-            }
-        }
-        let using = c.hands.using_item();
-        self.sim.hand_items(&mut c.inv);
-        self.sim
-            .step(&mut c.pose, controls, using, c.entity_id, &mut c.out);
-        // PlayerEntity.tickNewAi: the head turns to the yaw (1.8's pick, a 1.16.5 passenger's).
-        // Kept only where a pick can read it: elsewhere it stays `None` and the pick skips the
-        // check.
-        if self.sim.keeps_head_yaw() || c.opts.caps.pick_head_yaw {
-            c.head_yaw = Some(c.pose.yaw);
-        }
-        // ClientLevel.tickEntities: after this tick's pick and key handling, and after the
-        // player (the first entity in the client's tick list): the other entities' ticks see
-        // the moved player and push it (1.12.2, 26.1+).
-        self.sim.tick_entities(&mut c.pose);
-        // 26.3 Minecraft.tick: LocalPlayer.sendChanges after the entities and block entities
-        // (the movement packets of a tick among moving blocks wait for it).
-        self.sim.send_changes(c.entity_id, &mut c.out);
-        c.stamp_entities(&mut self.sim);
+        movement(c, &mut self.sim);
         c.hands.count_use_tick();
-        for o in &c.out[first..] {
-            let Outbound::Move(m) = o else { continue };
-            match *m {
-                MovePacket::Position { pos, .. } => {
-                    c.sent.pos = pos;
-                    c.sent.motion = c.pose.motion;
-                }
-                MovePacket::Look { yaw, pitch, .. } => {
-                    c.sent.yaw = yaw;
-                    c.sent.pitch = pitch;
-                }
-                MovePacket::PositionLook {
-                    pos, yaw, pitch, ..
-                } => {
-                    c.sent.pos = pos;
-                    c.sent.motion = c.pose.motion;
-                    c.sent.yaw = yaw;
-                    c.sent.pitch = pitch;
-                }
-                MovePacket::Flying { .. } => {}
-            }
-        }
-        c.sent.on_ground = c.pose.on_ground;
-        c.sent.sneaking = c.pose.sneaking;
-        c.sent.sprinting = c.pose.sprinting;
-        c.sent.flying = c.pose.flying;
+        remember_sent(c, first);
         c.swings += count_swings(&c.out);
         // Minecraft.tick's screen check: a dead player without a screen gets the death screen
         // or, with the immediate-respawn rule (1.15+, `respawn_screen` off), asks to respawn,
@@ -709,6 +636,96 @@ fn block_predictions<S: Sim>(c: &mut Core, sim: &mut S) {
         c.hands.dug = false;
         c.hands.placing.clear();
     }
+}
+
+/// The player's movement (`PlayerEntity.tick`, `tickMovement`) and what follows it in the client's
+/// tick: the other entities, then the movement packets the version holds back until after them.
+#[inline(always)]
+fn movement<S: Sim>(c: &mut Core, sim: &mut S) {
+    // The keys the movement reads: none while dead (`isMovementBlocked`, the death screen
+    // releases them) or while a screen is open (`setScreen` releases them).
+    let controls = movement_controls(c);
+    // 26.1 per-tick inputs (the other versions' sims do nothing here), only when something can
+    // need them: a use, a release, a jump press, attached rockets.
+    if sim.modern_inputs()
+        && (c.hands.using_item()
+            || c.hands.released_use().is_some()
+            || controls.jump
+            || sim.pre_tick_wanted())
+    {
+        use_inputs(c, sim, controls);
+    }
+    let using = c.hands.using_item();
+    sim.hand_items(&mut c.inv);
+    sim.step(&mut c.pose, controls, using, c.entity_id, &mut c.out);
+    // PlayerEntity.tickNewAi: the head turns to the yaw (1.8's pick, a 1.16.5 passenger's).
+    // Kept only where a pick can read it: elsewhere it stays `None` and the pick skips the
+    // check.
+    if sim.keeps_head_yaw() || c.opts.caps.pick_head_yaw {
+        c.head_yaw = Some(c.pose.yaw);
+    }
+    // ClientLevel.tickEntities: after this tick's pick and key handling, and after the
+    // player (the first entity in the client's tick list): the other entities' ticks see
+    // the moved player and push it (1.12.2, 26.1+).
+    sim.tick_entities(&mut c.pose);
+    // 26.3 Minecraft.tick: LocalPlayer.sendChanges after the entities and block entities
+    // (the movement packets of a tick among moving blocks wait for it).
+    sim.send_changes(c.entity_id, &mut c.out);
+    c.stamp_entities(sim);
+}
+
+/// 26.1 per-tick inputs: `updatingUsingItem`, the glider.
+#[inline(always)]
+fn use_inputs<S: Sim>(c: &mut Core, sim: &mut S, controls: Controls) {
+    let pre = crate::sim::PreTick {
+        using: c.hands.use_item(),
+        released: c.hands.released_use(),
+        controls,
+        look: (c.pose.yaw, c.pose.pitch),
+        creative: c.game_mode == GameMode::Creative,
+    };
+    if !sim.pre_tick(&c.inv, &pre) {
+        c.hands.stop_using();
+    }
+    // 26.x: a release whose `releaseUsing` succeeded starts the stack's `use_cooldown`
+    if pre.released.is_some()
+        && c.opts.caps.item_cooldowns == crate::version::ItemCooldownRules::Groups
+        && sim.release_succeeded()
+    {
+        release_cooldown(c);
+    }
+}
+
+/// The pose the server has after this tick ([`Core::sent`]): what the movement packets written
+/// from `first` on carried, and the flags.
+#[inline(always)]
+fn remember_sent(c: &mut Core, first: usize) {
+    for o in &c.out[first..] {
+        let Outbound::Move(m) = o else { continue };
+        match *m {
+            MovePacket::Position { pos, .. } => {
+                c.sent.pos = pos;
+                c.sent.motion = c.pose.motion;
+            }
+            MovePacket::Look { yaw, pitch, .. } => {
+                c.sent.yaw = yaw;
+                c.sent.pitch = pitch;
+            }
+            MovePacket::PositionLook {
+                pos, yaw, pitch, ..
+            } => {
+                c.sent.pos = pos;
+                c.sent.motion = c.pose.motion;
+                c.sent.yaw = yaw;
+                c.sent.pitch = pitch;
+            }
+            MovePacket::Flying { .. } => {}
+        }
+    }
+    c.sent.on_ground = c.pose.on_ground;
+    c.sent.sneaking = c.pose.sneaking;
+    c.sent.sprinting = c.pose.sprinting;
+    c.sent.flying = c.pose.flying;
 }
 
 /// Arm swings (main or off hand) in a packet list.
