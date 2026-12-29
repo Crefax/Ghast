@@ -419,3 +419,31 @@ fn behaviour_sees_the_bobber() {
     );
     assert_eq!(b.1, Some(41));
 }
+
+/// Once the behaviour finished nobody reads the bobber's events: none is left waiting.
+#[test]
+fn a_finished_behaviour_leaves_no_fishing_events() {
+    struct Done;
+    impl Behavior for Done {
+        fn tick(&mut self, _: &mut TickContext<'_>) {}
+        fn running(&self) -> bool {
+            false
+        }
+    }
+    let v = v1_16_5();
+    let mut e = engine(v.game);
+    super::tests::join(&mut e);
+    e.sim.set_entities(crate::client::entity_config(
+        crate::Interests::ENTITY_TRACKING,
+        v.game.caps(),
+    ));
+    e.sim.test_set_own_id(ME);
+    e.tick(&mut Done, Instant::now());
+    e.sim.world_packet(&(v.spawn)(41, ME)).unwrap();
+    e.sim.world_packet(&(v.bite)(41, POS)).unwrap();
+    assert!(e.sim.fishing_news());
+    e.tick(&mut Done, Instant::now());
+    assert!(!e.sim.fishing_news());
+    assert!(e.core.pending.fishing().is_empty() && e.core.current.fishing().is_empty());
+    assert!(e.sim.fishing().is_some(), "the bobber itself stays");
+}

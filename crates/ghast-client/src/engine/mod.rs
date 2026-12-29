@@ -1300,6 +1300,39 @@ mod tests_face;
 #[path = "tests/ticking.rs"]
 mod tests_ticking;
 
+/// Packets the client answers by itself, and the bounds of the waiting events (`tests/answers.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "tests/answers.rs"]
+mod tests_answers;
+
+/// What a join, a respawn and a reconfiguration reset (`tests/levels.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "tests/levels.rs"]
+mod tests_levels;
+
+/// Phases of the tick that hang on an option or on two things in one tick (`tests/phases.rs`).
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_1"
+))]
+#[path = "tests/phases.rs"]
+mod tests_phases;
+
 /// The engine's own tests and the shared test helpers (`tests/general.rs`).
 #[cfg(all(
     test,

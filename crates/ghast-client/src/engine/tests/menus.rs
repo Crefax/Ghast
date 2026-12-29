@@ -836,6 +836,36 @@ fn anvil_1_16_5() {
     assert_eq!(e.core.inv.cursor().map(Stack::id), Some(sword));
 }
 
+/// 1.16.5 `AnvilScreen.onSlotUpdate`: an item the server puts into the first input makes the
+/// screen send its name field by itself, ahead of everything the behaviour does on the next tick.
+#[test]
+fn the_anvil_names_what_the_server_puts_in() {
+    let mut e = opened::<V1_16_5>(
+        GameVersion::V1_16_5,
+        &open_1_16(5, 7),
+        5,
+        vec![None, None, None],
+        &[],
+    );
+    with_ctx(&mut e, |_| {});
+    let sword = Stack::new(id16("diamond_sword"), 1, 0);
+    e.inventory_mut().on_set_slot(5, 0, Some(sword));
+    let t0 = std::time::Instant::now();
+    e.note_inbound(t0);
+    e.tick(&mut Script(|ctx: &mut TickContext<'_>| ctx.swing()), t0);
+    let out = std::mem::take(e.outbound());
+    assert!(
+        matches!(
+            &out[..2],
+            [
+                Outbound::Inventory(ghast_inventory::Outgoing::RenameItem(_)),
+                Outbound::Swing
+            ]
+        ),
+        "{out:?}"
+    );
+}
+
 /// 1.12.2 anvil through the engine: the screen's `MC|ItemName` goes before the click, the
 /// client's own result (two damaged diamond swords combined), taking it costs levels.
 #[test]
