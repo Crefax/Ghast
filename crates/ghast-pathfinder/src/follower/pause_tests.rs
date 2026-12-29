@@ -2,7 +2,8 @@
 //! when letting go of every key leaves the player at rest on safe ground (checked here against
 //! the simulated client's own player, run on with the keys released), a pause releases the
 //! controls and touches none while it lasts, and a resume plans on from wherever the player is,
-//! with what the follower learned kept. On 1.8.9, 1.16.5 and 26.4.
+//! with what the follower learned kept. [`Follower::stop`] at the same moments: it lets go of
+//! everything, and the next goal is reached from there. On 1.8.9, 1.16.5 and 26.4.
 
 use std::time::{Duration, Instant};
 
@@ -895,4 +896,162 @@ fn taken<P: Physics, W: BlockSource>(w: &W, version: &str) {
 #[test]
 fn pause_after_the_controls_were_taken() {
     on_all!(flat_course, taken);
+}
+
+/// How a stopped follower gets its next goal.
+#[derive(Clone, Copy, Debug)]
+enum Next {
+    Goto,
+    Retarget,
+}
+
+/// Follows `goal` from (0, 64, 0) until `when` holds (it may brake or pause the follower
+/// first), stops the follower there, lets five ticks pass and sends it to `next`: stopped, it
+/// holds nothing and does nothing; it arrives at `next` unhurt.
+fn stopped<P: Physics, W: BlockSource>(
+    w: &W,
+    name: &str,
+    (cfg, budget): (Config, Budget),
+    (goal, next, how): (Goal, Goal, Next),
+    mut when: impl FnMut(&mut SimIo<'_, P, W>, &mut Follower) -> bool,
+) {
+    let name = format!("{name} {how:?}");
+    let mut f = Follower::new(
+        Pathfinder::new(cfg),
+        FollowConfig::default().with_budget(budget),
+    );
+    let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+    f.goto(goal);
+    while !when(&mut io, &mut f) {
+        assert_eq!(f.step(&mut io), FollowStatus::Moving, "{name}");
+        io.advance();
+        assert!(io.ticks < 1000, "{name}: no moment to stop at");
+    }
+    f.stop_io(&mut io);
+    assert!(
+        f.goal().is_none()
+            && f.path().is_none()
+            && !f.is_planning()
+            && !f.is_paused()
+            && !f.braking(),
+        "{name}: {f:?}"
+    );
+    for _ in 0..5 {
+        assert_eq!(io.keys, Keys::NONE, "{name}: keys held after the stop");
+        assert!(!io.left_button(), "{name}: button held after the stop");
+        assert_eq!(f.step(&mut io), FollowStatus::Idle, "{name}");
+        io.advance();
+    }
+    match how {
+        Next::Goto => f.goto(next),
+        Next::Retarget => f.retarget(next),
+    }
+    let mut status = FollowStatus::Moving;
+    for _ in 0..2000 {
+        status = f.step(&mut io);
+        if status != FollowStatus::Moving {
+            break;
+        }
+        io.advance();
+    }
+    assert_eq!(status, FollowStatus::Arrived, "{name}: {:?}", io.feet());
+    assert_eq!(io.hurts, 0, "{name}: hurt on the way");
+}
+
+const ONE_TICK: Budget = Budget::nodes(20_000);
+
+/// Stopped while planning (standing, then walking meanwhile), in mid-walk, braking, held by the
+/// brake and paused; the next goal lies back past the start.
+fn stop_walking<P: Physics, W: BlockSource>(w: &W, version: &str) {
+    let goals = |how| (Goal::Block([36, 64, 0]), Goal::Block([-4, 64, 3]), how);
+    for how in [Next::Goto, Next::Retarget] {
+        let slow = (Config::default(), Budget::nodes(4));
+        let name = format!("{version} stop planning");
+        stopped::<P, W>(w, &name, slow.clone(), goals(how), |io, f| {
+            io.ticks == 2 && f.is_planning()
+        });
+        let name = format!("{version} stop walking while planning");
+        stopped::<P, W>(w, &name, slow, goals(how), |_, f| {
+            f.is_planning() && f.steps_done() > 1
+        });
+        let quick = (Config::default(), ONE_TICK);
+        let name = format!("{version} stop in mid-walk");
+        stopped::<P, W>(w, &name, quick.clone(), goals(how), |io, _| {
+            io.feet()[0] > 8.0
+        });
+        let name = format!("{version} stop braking");
+        stopped::<P, W>(w, &name, quick.clone(), goals(how), |io, f| {
+            f.set_braking(io.feet()[0] > 8.0);
+            f.braking()
+        });
+        let name = format!("{version} stop held by the brake");
+        stopped::<P, W>(w, &name, quick.clone(), goals(how), |io, f| {
+            if io.feet()[0] > 8.0 {
+                f.set_braking(true);
+            }
+            f.braked
+        });
+        let name = format!("{version} stop paused");
+        stopped::<P, W>(w, &name, quick, goals(how), |io, f| {
+            if io.feet()[0] > 8.0 {
+                f.pause_io(io);
+            }
+            f.is_paused()
+        });
+    }
+}
+
+#[test]
+fn stop_on_the_way_and_go_elsewhere() {
+    on_all!(flat_course, stop_walking);
+}
+
+/// Stopped with a dig half done and right after the first block broke; the next goal is behind
+/// the same wall, or on this side of it.
+fn stop_digging<P: Physics, W: BlockSource>(w: &W, version: &str) {
+    let cfg = Config::default().with_dig(Some(crate::DigCost {
+        base: 8.0,
+        ticks_per_hardness: 30.0,
+        max_hardness: 1.0,
+    }));
+    for how in [Next::Goto, Next::Retarget] {
+        for next in [[10, 64, 0], [-4, 64, 1]] {
+            let goals = (Goal::Block([10, 64, 0]), Goal::Block(next), how);
+            let name = format!("{version} stop digging, on to {next:?}");
+            let mut held = 0;
+            stopped::<P, W>(w, &name, (cfg.clone(), ONE_TICK), goals.clone(), |_, f| {
+                held += u32::from(f.dig_at.is_some());
+                held > 5
+            });
+            let name = format!("{version} stop after a dig, on to {next:?}");
+            stopped::<P, W>(w, &name, (cfg.clone(), ONE_TICK), goals, |io, _| {
+                io.digs == 1
+            });
+        }
+    }
+}
+
+#[test]
+fn stop_in_the_middle_of_a_dig() {
+    on_all!(dig_course, stop_digging);
+}
+
+/// Stopped while a place waits for its answer; the next goal needs the rest of the bridge, or
+/// none.
+fn stop_placing<P: Physics, W: BlockSource>(w: &W, version: &str) {
+    let cfg = Config::default().with_place(Some(20.0)).with_parkour(false);
+    for how in [Next::Goto, Next::Retarget] {
+        for next in [[7, 64, 0], [-4, 64, 1]] {
+            let goals = (Goal::Block([7, 64, 0]), Goal::Block(next), how);
+            let name = format!("{version} stop placing, on to {next:?}");
+            stopped::<P, W>(w, &name, (cfg.clone(), ONE_TICK), goals, |_, f| {
+                f.place_wait > 0
+            });
+        }
+    }
+}
+
+#[test]
+fn stop_in_the_middle_of_a_place() {
+    on_all!(place_course, stop_placing);
 }

@@ -64,6 +64,7 @@ thread_local! {
 /// what the follower reports: the same before and after a change that must not alter
 /// behaviour. Recorded only when the environment variable `GHAST_FOLLOWER_DIGEST` names a
 /// file; dropped, it appends the line `<test> <number within the test> <ticks> <hash>`.
+/// Planning time is a fake one then ([`crate::clock`]), so every run gives the same lines.
 /// The name is the thread's, so the tests must not run with `--test-threads=1` (the
 /// harness then runs them all on the main thread).
 struct Digest {
@@ -139,8 +140,8 @@ impl Drop for Digest {
 pub(crate) struct SimIo<'w, P: Physics, W: BlockSource> {
     pub(crate) world: Overlay<'w, W>,
     pub(crate) state: P::State,
-    turner: Turner,
-    aim: (f32, f32),
+    pub(super) turner: Turner,
+    pub(super) aim: (f32, f32),
     pub(crate) keys: Keys,
     left: bool,
     digging: Option<([i32; 3], u32)>,
@@ -237,6 +238,8 @@ pub(crate) struct SimIo<'w, P: Physics, W: BlockSource> {
     /// The live eye height ([`Io::eye_height`]): a pose that still reads sneaking (`None`:
     /// a standing player's).
     pub(crate) live_eyes: Option<f64>,
+    /// Creative mode ([`Io::creative`]): a dig breaks its block at once and sets the hit delay.
+    pub(crate) creative: bool,
     digest: Digest,
 }
 
@@ -355,6 +358,7 @@ impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
             refuse_delay: 3,
             busy_at: None,
             live_eyes: None,
+            creative: false,
             digest: Digest::new(),
         }
     }
@@ -384,6 +388,12 @@ impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
             self.early_starts += 1;
         }
         self.digging = Some((b, 0));
+        if self.creative {
+            self.break_block(b);
+            self.hit_delay = 5;
+            self.last_finish = Some(self.ticks);
+            return true;
+        }
         if self.dig_need(b) <= 1 {
             self.break_block(b);
             return true;
@@ -753,6 +763,10 @@ impl<'w, P: Physics, W: BlockSource> Io for SimIo<'w, P, W> {
 
     fn hit_delay(&self) -> u32 {
         self.hit_delay
+    }
+
+    fn creative(&self) -> bool {
+        self.creative
     }
 
     fn place_against(&mut self, against: [i32; 3], dir: [i32; 3]) -> bool {

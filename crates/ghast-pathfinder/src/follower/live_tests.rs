@@ -534,6 +534,55 @@ fn reach_arrival_ignores_sneaking_eyes_where_the_player_stands_up() {
     );
 }
 
+/// The follower centres itself for a `Reach` its standing eyes miss from where it stopped; a slab
+/// comes down over its cell. It cannot stand up there any more: the crouched eyes it keeps
+/// are the ones that count, and where they reach the block it has arrived.
+#[test]
+fn reach_arrival_counts_the_eyes_of_a_player_that_stays_crouched() {
+    let slab = ghast_data::v26_4::BlockState::parse("stone_slab[type=top]")
+        .unwrap()
+        .id();
+    let mut w = ghast_physics::modern::memory_world_26_4();
+    w.load_chunks(-2, -2, 2, 2);
+    let stone = ids_26_4().stone;
+    w.fill_raw([-32, 63, -32], [47, 63, 47], stone);
+    w.fill_raw([4, 64, 0], [4, 64, 0], stone);
+    let mut seen = 0;
+    for i in 0..110 {
+        let range = 3.4 + 0.01 * f64::from(i);
+        let goal = Goal::Reach {
+            pos: [4, 64, 0],
+            range,
+        };
+        let mut io = SimIo::<P264, _>::new(&w, [-4.5, 64.0, 0.5]);
+        io.live_eyes = Some(1.27);
+        let mut f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+        f.goto(goal.clone());
+        while io.ticks < 200 && f.step(&mut io) == FollowStatus::Moving {
+            io.advance();
+            let p = io.feet();
+            let here = Pathfinder::start_block(p);
+            let sees = |eye| goal.reached_at(here, p, eye, Version::V26_4, &w);
+            let at_end = f.path().is_some_and(|p| f.steps_done() == p.steps.len());
+            if at_end && !sees(EYE) && sees(1.27) {
+                let [x, y, z] = here;
+                io.world.set.insert([x, y + 1, z], u32::from(slab));
+                assert_eq!(f.step(&mut io), FollowStatus::Arrived, "{range}: {p:?}");
+                assert_eq!(f.stats().replans, 0, "{range}: {:?}", f.stats());
+                seen += 1;
+                break;
+            }
+        }
+        assert_eq!(
+            f.status(),
+            FollowStatus::Arrived,
+            "{range}: {:?}",
+            f.stats()
+        );
+    }
+    assert!(seen > 0, "no range told the eyes apart");
+}
+
 /// The planner judges `Reach` at its end block's centre; the controller stops anywhere inside
 /// its stop tolerance. A block overhead 4.38 from the standing eyes at the end's centre (x 1.5)
 /// is in a reach of 4.42, but not from where the player coming from x 2.5 comes to rest

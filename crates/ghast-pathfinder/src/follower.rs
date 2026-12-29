@@ -8,7 +8,7 @@ mod splice;
 mod watch;
 
 use std::collections::{HashMap, HashSet};
-use std::time::{Duration, Instant};
+use std::time::Duration;
 
 use ghast_client::TickContext;
 use ghast_physics::Keys;
@@ -26,6 +26,7 @@ use self::watch::NO_BLOCK;
 use self::watch::{WATCH_CELLS, index_at, snapshot, watched};
 use crate::Version;
 use crate::class::{flag, table};
+use crate::clock::Clock;
 use crate::control::{Controller, Progress};
 use crate::goal::Goal;
 use crate::moves::MoveKind;
@@ -527,6 +528,11 @@ impl Follower {
 
     /// Drops the goal and releases the keys and buttons (in this tick).
     pub fn stop(&mut self, ctx: &mut TickContext<'_>) {
+        self.stop_io(ctx);
+    }
+
+    /// [`Follower::stop`] over any [`Io`].
+    pub(crate) fn stop_io<I: Io + ?Sized>(&mut self, ctx: &mut I) {
         self.goal = None;
         self.ctrl = None;
         self.drop_plan();
@@ -1267,7 +1273,7 @@ impl Follower {
     fn work<I: Io + ?Sized>(&mut self, ctx: &I, time: Option<Duration>) -> Result<Work, PlanError> {
         self.plan_ticks += 1;
         self.stats.planning_ticks += 1;
-        let t0 = Instant::now();
+        let t0 = Clock::now();
         let left = |budget: Option<Duration>| budget.map(|b| b.saturating_sub(t0.elapsed()));
         // No planning time left at all after the controller's share and the reserve (a time
         // budget no larger than those): the first slice of the tick runs anyway (a search
@@ -1742,7 +1748,7 @@ impl Follower {
         if ctx.pushed() || ctx.hurt() {
             self.last_push = Some(self.ticks);
         }
-        let tick0 = Instant::now();
+        let tick0 = Clock::now();
         self.standing = false;
         if ctx.is_dead() || ctx.respawned() {
             // The goal was set in this life and dimension: never walk on to its coordinates
@@ -1966,7 +1972,7 @@ impl Follower {
             self.hold_brake(ctx, &obs);
             return self.status;
         }
-        let t_ctrl = Instant::now();
+        let t_ctrl = Clock::now();
         let ctrl = self.ctrl.as_mut().expect("planned above");
         #[cfg(ghast_modern)]
         if let Some(p) = ctx.modern_player() {
@@ -2328,6 +2334,9 @@ mod tests;
 #[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
 mod safety_tests;
 
+#[cfg(all(test, feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
+mod limit_tests;
+
 #[cfg(all(
     test,
     feature = "v1_8",
@@ -2363,6 +2372,15 @@ mod air_tests;
     feature = "v26_4"
 ))]
 mod commit_tests;
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod cost_bench;
 
 #[cfg(all(
     test,

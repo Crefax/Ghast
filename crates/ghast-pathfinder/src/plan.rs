@@ -1476,7 +1476,7 @@ impl Search {
             self.shed();
             return self.result.clone();
         }
-        let started = budget.time.map(|_| std::time::Instant::now());
+        let started = budget.time.map(|_| crate::clock::Clock::now());
         let cache = self.state.as_mut().map(|s| std::mem::take(&mut s.cache));
         let mut g = match cache {
             Some(c) => Grid::with_cache(world, self.version, c),
@@ -1578,7 +1578,7 @@ impl Search {
             }
             if n % 64 == 63
                 && let (Some(t0), Some(max)) = (started, budget.time)
-                && t0.elapsed() >= max
+                && t0.after_nodes() >= max
             {
                 break;
             }

@@ -455,7 +455,7 @@ impl Run {
         time: Option<std::time::Duration>,
     ) -> bool {
         let tbl = table(self.version);
-        let started = time.map(|_| std::time::Instant::now());
+        let started = time.map(|_| crate::clock::Clock::now());
         let mut view =
             SourceView::<P, S>::with_overrides(world, std::mem::take(&mut self.overrides));
         let class = |v: &SourceView<'_, P, S>, x: i32, y: i32, z: i32| {
@@ -482,7 +482,7 @@ impl Run {
             // the last: it is left for the next call unless it fits (the first tick of a call
             // always runs).
             if let Some((t0, max)) = started.zip(time) {
-                let now = t0.elapsed();
+                let now = t0.after_sim_tick();
                 if n > 0 {
                     self.tick_cost = now.saturating_sub(last);
                     if now + self.tick_cost >= max {
