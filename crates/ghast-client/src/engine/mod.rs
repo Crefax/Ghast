@@ -25,8 +25,8 @@
 //!
 //! This file holds the core's state (`Core`, `CoreOptions`, `Engine`) and the engine's
 //! surface for the connection; the rest is split by topic: `behavior.rs` (the contract),
-//! `events.rs` ([`TickEvents`]), `inbound.rs` (`Engine::handle`), `tick.rs`
-//! (`Engine::tick_with`), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
+//! `events.rs` ([`TickEvents`]), `inbound.rs` (`Engine::handle`) with `join.rs` (join, respawn),
+//! `tick.rs` (`Engine::tick_with`), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
 //! `view.rs` ([`TickView`]), `items.rs` (the client's own item effects), `pick.rs` (the
 //! crosshair), `creative.rs` (legacy creative inventory actions) and `tests/`.
 
@@ -52,6 +52,7 @@ mod creative;
 mod events;
 mod inbound;
 mod items;
+mod join;
 mod packs;
 mod pick;
 mod plugin_channel;
@@ -69,6 +70,7 @@ use self::cooldowns::*;
 use self::events::*;
 use self::inbound::*;
 use self::items::*;
+use self::join::*;
 use self::pick::*;
 use self::tick::*;
 
