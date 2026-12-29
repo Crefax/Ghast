@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.6 — 2026-12-29
+
 ### Changed
 - `ghast-pathfinder`: a bot that walks a path takes less CPU time: on rough ground about 40 to 50 % fewer instructions per
   tick of the follower on 26.4, 35 to 40 % on 1.16.5 and 15 to 25 % on 1.8.9 (measured there). The keys it presses are the same. The ticks
