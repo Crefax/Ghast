@@ -3125,6 +3125,9 @@ impl Controller {
         keys: Keys,
         look: (f32, f32),
     ) -> bool {
+        if level_ahead::<P, S>(view, obs, &self.live, keys, look) {
+            return false;
+        }
         let steps = &self.path.steps;
         let ahead = &steps[self.reached..=(self.reached + 2).min(steps.len() - 1)];
         let mut s = P::from_observation(obs, &self.live);
@@ -3536,17 +3539,7 @@ fn open_ground<P: Physics, S: BlockSource + ?Sized>(
     let Some(speed) = P::walker_speed(obs, live).filter(|v| *v < 1.0) else {
         return false;
     };
-    // The keys' acceleration, at most `speed` long (the input is no longer than 1): along the
-    // look, `strafe` to its left.
-    let axis = |a: bool, b: bool| f64::from(i8::from(a) - i8::from(b));
-    let (f, s) = (axis(keys.forward, keys.back), axis(keys.left, keys.right));
-    let k = if f != 0.0 && s != 0.0 {
-        speed * std::f64::consts::FRAC_1_SQRT_2
-    } else {
-        speed
-    };
-    let (sin, cos) = f64::from(look.0).to_radians().sin_cos();
-    let acc = [(s * cos - f * sin) * k, (f * cos + s * sin) * k];
+    let acc = pressed(keys, look.0, speed);
     // The first tick moves by the velocity plus none to all of the acceleration; every tick
     // after it by 0.6 * 0.91 of the one before: 1 / (1 - 0.546) = 2.2027 times the first in
     // all. The margin covers the client's sine table and rounding.
@@ -3592,6 +3585,101 @@ fn open_ground<P: Physics, S: BlockSource + ?Sized>(
                 (false, false) => true,
                 _ => class(x, y, z).is_some_and(within) && class(x, y + 1, z).is_some_and(within),
             }
+        })
+    })
+}
+
+/// The horizontal acceleration of the movement keys at look yaw `yaw`, for a player whose ground
+/// speed is `speed` at most: no longer than that (vanilla's input is no longer than 1), along the
+/// look, a strafe to its left.
+fn pressed(keys: Keys, yaw: f32, speed: f64) -> [f64; 2] {
+    let axis = |a: bool, b: bool| f64::from(i8::from(a) - i8::from(b));
+    let (f, s) = (axis(keys.forward, keys.back), axis(keys.left, keys.right));
+    let k = if f != 0.0 && s != 0.0 {
+        speed * std::f64::consts::FRAC_1_SQRT_2
+    } else {
+        speed
+    };
+    let (sin, cos) = f64::from(yaw).to_radians().sin_cos();
+    [(s * cos - f * sin) * k, (f * cos + s * sin) * k]
+}
+
+/// How far the box of a player at `p` with velocity `v` gets along one axis in [`CLIMB_TICKS`] on
+/// ordinary ground, its keys held (acceleration `a`).
+///
+/// A tick on the ground adds `a` to the velocity, moves, and leaves 0.6 * 0.91 = 0.546 of it. In
+/// six ticks `v` carries 1 + 0.546 + ... + 0.546^5 = 2.145 times itself, and `a`, added anew each
+/// tick, the sum of the first one to six terms of that: 10.64 times. A collision only stops the
+/// axis, so each part counts where it points and never less than nothing. The half width and a
+/// margin for the client's sine table and rounding come on top.
+fn held_reach(p: f64, v: f64, a: f64) -> (f64, f64) {
+    (
+        p - 0.302 + v.min(0.0) * 2.15 + a.min(0.0) * 10.7,
+        p + 0.302 + v.max(0.0) * 2.15 + a.max(0.0) * 10.7,
+    )
+}
+
+/// Whether `keys` held for [`CLIMB_TICKS`] cannot lift an ordinary walker while it stays on the
+/// ground: every cell within its reach at its feet, at its head and below is an ordinary full
+/// block or open. `false`: not sure.
+///
+/// A step up puts the feet on a surface at most 0.6 above them. The surfaces in reach are those of
+/// the cells at the feet and below (nothing is higher than one and a half blocks), and the tops
+/// of [`flag::FIRM`] blocks there are a whole block up or no higher than the feet. The cells at
+/// the head are looked at for the reach ([`held_reach`]) alone: no water or web in them changes the
+/// motion. (Off the ground the reach is no longer right, but then the look-ahead is over.)
+fn level_ahead<P: Physics, S: BlockSource + ?Sized>(
+    view: &SourceView<'_, P, S>,
+    obs: &Observation,
+    live: &Live,
+    keys: Keys,
+    look: (f32, f32),
+) -> bool {
+    let [x, y, z] = obs.pos;
+    if !(obs.on_ground
+        && y.floor() == y
+        && obs.vel[1] <= 0.0
+        && x.abs() < 2.9e7
+        && z.abs() < 2.9e7
+        && !keys.jump)
+    {
+        return false;
+    }
+    let Some(speed) = P::walker_speed(obs, live).filter(|v| *v < 1.0) else {
+        return false;
+    };
+    if !P::coasts(&P::from_observation(obs, live)) {
+        return false;
+    }
+    let acc = pressed(keys, look.0, speed);
+    let (x0, x1) = held_reach(x, obs.vel[0], acc[0]);
+    let (z0, z1) = held_reach(z, obs.vel[2], acc[1]);
+    // (Written so that a NaN fails.)
+    if !(x1 - x0 < 5.0 && z1 - z0 < 5.0) {
+        return false;
+    }
+    let tbl = table(P::VERSION);
+    let class = |x: i32, y: i32, z: i32| {
+        view.raw(x, y, z)
+            .map(|r| &tbl.classes[tbl.index(r) as usize])
+    };
+    let y = y as i32;
+    let cell = |v: f64| v.floor() as i32;
+    // A player that overlaps a block, by however little, can go on into it and is then pushed out
+    // again, on top of its own motion: not here. (Its half width is a rounded 0.3; with a wall it
+    // rests against it shares a face, but for the last digits.)
+    let half = f64::from(0.6f32) / 2.0 - 1e-9;
+    let free = (cell(x - half)..=cell(x + half)).all(|x| {
+        (cell(z - half)..=cell(z + half))
+            .all(|z| (y..=y + 1).all(|y| class(x, y, z).is_some_and(Class::is_open)))
+    });
+    // (A shape may reach a quarter block out of its cell.)
+    free && (cell(x0 - 0.25)..=cell(x1 + 0.25)).all(|x| {
+        (cell(z0 - 0.25)..=cell(z1 + 0.25)).all(|z| {
+            (y - 1..=y + 1).all(|y| {
+                class(x, y, z)
+                    .is_some_and(|c| (c.is_open() || c.has(flag::FIRM)) && !c.has(flag::JUTS))
+            })
         })
     })
 }

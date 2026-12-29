@@ -2,7 +2,9 @@
 //! physics: the same keys and the same score, bit for bit.
 
 use super::*;
-use crate::control::open_tests::{Limited, Rng};
+#[cfg(ghast_modern)]
+use crate::control::open_tests::change_modern;
+use crate::control::open_tests::{Limited, Rng, change_12, change_16, change_18};
 use crate::glide::tests::{Hills, moving, per_version};
 
 /// Landing steers from random places near the steps of paths over random ground.
@@ -161,6 +163,87 @@ fn safes<P: Physics>(rounds: u64) {
     assert!(quick * 4 > all && unsafe_ > 0, "{v:?}: {quick} of {all}");
 }
 
+/// Players on random ground, some of them pushed, with keys held for as long as
+/// [`Controller::climbs`] looks ahead: where [`level_ahead`] says yes, none is lifted or leaves
+/// the reach its cells were looked at in ([`held_reach`]) while it stays on the ground.
+fn levels<P: Physics>(change: fn(&mut P::State, &mut Rng), rounds: u64) {
+    let v = P::VERSION;
+    let slab = v.block_state("stone_slab").unwrap();
+    let (mut all, mut quick, mut lifted, mut walls) = (0u32, 0u32, 0u32, 0u32);
+    for round in 0..rounds {
+        let mut r = Rng((round + 1).wrapping_mul(0x9e37_79b9_7f4a_7c15));
+        let mut hills = Hills::new(v, &mut r);
+        if r.one_in(2) {
+            // Some half steps up.
+            for _ in 0..12 {
+                let [x, y, z] = hills.spot(&mut r, 5.0).map(|v| v.floor() as i32);
+                hills.world.blocks.set([x, y, z], slab);
+            }
+        }
+        let view = SourceView::<P, Limited>::new(&hills.world);
+        for _ in 0..20 {
+            let pos = hills.spot(&mut r, 4.0);
+            let mut obs = moving(&mut r, pos);
+            if r.one_in(4) {
+                obs.vel[1] = r.range(-0.6, 0.3);
+            }
+            if r.one_in(3) {
+                // Against the next block, or a little into it.
+                let i = [0, 2][r.below(2) as usize];
+                let into = [0.0, 1e-9, 1e-7, 1e-5, 1e-3, 0.1][r.below(6) as usize];
+                obs.pos[i] = pos[i].floor() + 1.0 - f64::from(0.6f32) / 2.0 + into;
+            }
+            let mut live = Live::default();
+            if r.one_in(4) {
+                let mut s = P::new_state(pos, obs.yaw, 0.0);
+                change(&mut s, &mut r);
+                P::feed(&mut live, &s);
+            }
+            let pos = obs.pos;
+            let keys = Keys {
+                jump: false,
+                ..r.keys()
+            };
+            let look = (obs.yaw, 0.0);
+            let level = level_ahead::<P, _>(&view, &obs, &live, keys, look);
+            let mut s = P::from_observation(&obs, &live);
+            let (mut up, mut wall) = (false, false);
+            for _ in 0..CLIMB_TICKS {
+                P::tick(&mut s, keys, look.0, look.1, &view);
+                let o = P::observe(&s);
+                if !o.on_ground {
+                    break;
+                }
+                up |= o.pos[1] > pos[1] + 0.02;
+                wall |= P::horizontal_collision(&s);
+                for (a, i) in [0, 2].into_iter().enumerate().filter(|_| level) {
+                    let speed = P::walker_speed(&obs, &live).unwrap();
+                    let acc = pressed(keys, obs.yaw, speed)[a];
+                    let (lo, hi) = held_reach(pos[i], obs.vel[i], acc);
+                    assert!(
+                        o.pos[i] - 0.3 > lo && o.pos[i] + 0.3 < hi,
+                        "{v:?} {round}: got to {o:?}, {keys:?} at {obs:?}"
+                    );
+                }
+            }
+            assert!(
+                !(level && up),
+                "{v:?} {round}: lifted to {:?}, {keys:?} at {obs:?}",
+                P::observe(&s)
+            );
+            all += 1;
+            quick += u32::from(level);
+            lifted += u32::from(up);
+            walls += u32::from(level && wall);
+        }
+    }
+    println!("{v:?}: {all} walks, {lifted} lifted, {quick} surely not, {walls} of them at a wall");
+    assert!(
+        quick * 5 > all && lifted * 50 > all && walls * 50 > all,
+        "{v:?}: {quick} and {lifted} of {all}, {walls}"
+    );
+}
+
 macro_rules! checks {
     ($($check:ident, $rounds:expr, $many:expr => $a:ident $la:ident $b:ident $lb:ident $d:ident $ld:ident
         $e:ident $le:ident $f:ident $lf:ident $g:ident $lg:ident $h:ident $lh:ident;)*) => {
@@ -193,4 +276,18 @@ checks! {
         safes_1_16 safes_long_1_16 safes_26_1 safes_long_26_1
         safes_26_2 safes_long_26_2 safes_26_3 safes_long_26_3
         safes_26_4 safes_long_26_4;
+}
+
+per_version! { levels, 60, 25_000;
+    levels_1_8, levels_long_1_8: P18, change_18;
+    levels_1_12, levels_long_1_12: P12, change_12;
+    levels_1_16, levels_long_1_16: P16, change_16;
+    #[cfg(feature = "v26_1")]
+    levels_26_1, levels_long_26_1: P26, change_modern;
+    #[cfg(feature = "v26_2")]
+    levels_26_2, levels_long_26_2: P262, change_modern;
+    #[cfg(feature = "v26_3")]
+    levels_26_3, levels_long_26_3: P263, change_modern;
+    #[cfg(feature = "v26_4")]
+    levels_26_4, levels_long_26_4: P264, change_modern;
 }
