@@ -1,7 +1,7 @@
 //! Air under water: stretches with the head under water no longer than the air lasts, from the
 //! live air for the stretch the player is in.
 
-use super::tests::SimIo;
+use super::sim_io::SimIo;
 use super::{FollowConfig, FollowStatus, Follower};
 use crate::physics::{P18, P264, Physics};
 use crate::plan::{Config, Pathfinder};
@@ -52,7 +52,7 @@ fn both(
     mut f18: impl FnMut(&ghast_physics::v1_8::MemoryWorld, Version),
     mut f26: impl FnMut(&ghast_physics::modern::MemoryWorld264, Version),
 ) {
-    let mut w = super::tests::flat(2);
+    let mut w = super::sim_io::flat(2);
     build(IDS_1_8, &mut |a, b, r| w.fill_raw(a, b, r));
     f18(&w, Version::V1_8);
     let mut m = ghast_physics::modern::memory_world_26_4();

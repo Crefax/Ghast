@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use ghast_physics::Keys;
 
-use super::tests::SimIo;
+use super::sim_io::SimIo;
 use super::{FollowConfig, FollowError, FollowStatus, Follower, Io, touches_hazard};
 use crate::class::flag;
 use crate::physics::{P16, P18, P264, Physics, SourceView};

@@ -1,7 +1,7 @@
 //! The live player's state on the way: movement effects (speed, slowness, jump boost) the
 //! client knows go into the plan's limits and into every simulated look-ahead and check.
 
-use super::tests::SimIo;
+use super::sim_io::SimIo;
 use super::{FollowConfig, FollowStatus, Follower, Io, touches_hazard};
 use crate::physics::{P18, P264, Physics};
 use crate::plan::{Config, Pathfinder};
@@ -173,7 +173,7 @@ fn effects_on_lava_courses() {
     let mut bad = Vec::new();
     let mut before = Vec::new();
     for (name, course) in courses {
-        let mut w18 = super::tests::flat(2);
+        let mut w18 = super::sim_io::flat(2);
         course(IDS_1_8, &mut |a, b, r| w18.fill_raw(a, b, r));
         let mut w26 = ghast_physics::modern::memory_world_26_4();
         w26.load_chunks(-2, -2, 2, 2);
@@ -272,7 +272,7 @@ fn world_border_bounds_the_plan() {
             }
         }
     }
-    let w18 = super::tests::flat(2);
+    let w18 = super::sim_io::flat(2);
     check::<P18, _>(&w18, Version::V1_8);
     let mut w26 = ghast_physics::modern::memory_world_26_4();
     w26.load_chunks(-2, -2, 2, 2);
@@ -315,7 +315,7 @@ fn start_against_a_half_block_border() {
             assert_eq!(status, FollowStatus::Arrived, "{version:?} {goal:?}");
         }
     }
-    let w18 = super::tests::flat(2);
+    let w18 = super::sim_io::flat(2);
     check::<P18, _>(&w18, Version::V1_8);
     let mut w26 = ghast_physics::modern::memory_world_26_4();
     w26.load_chunks(-2, -2, 2, 2);
@@ -364,7 +364,7 @@ fn reach_from_off_centre_start_steps_closer() {
         );
         assert_eq!(s.replans, 0, "{version:?}: {s:?}");
     }
-    let mut w18 = super::tests::flat(2);
+    let mut w18 = super::sim_io::flat(2);
     w18.fill_raw([5, 64, 0], [5, 64, 0], IDS_1_8.stone);
     check::<P18, _>(&w18, Version::V1_8);
     let mut w26 = ghast_physics::modern::memory_world_26_4();
@@ -396,7 +396,7 @@ fn reach_from_the_sneaking_eyes() {
             "{version:?}"
         );
     }
-    let mut w18 = super::tests::flat(2);
+    let mut w18 = super::sim_io::flat(2);
     w18.fill_raw([0, 70, 0], [0, 70, 0], IDS_1_8.stone);
     check(&w18, Version::V1_8, 1.62 - 0.08);
     let mut w26 = ghast_physics::modern::memory_world_26_4();
@@ -458,7 +458,7 @@ fn reach_arrival_right_after_a_sneaking_centre_tap() {
             "{version:?} at {p:?}"
         );
     }
-    let mut w18 = super::tests::flat(2);
+    let mut w18 = super::sim_io::flat(2);
     w18.fill_raw([0, 70, 0], [0, 70, 0], IDS_1_8.stone);
     check::<P18, _>(&w18, Version::V1_8, 1.62 - 0.08);
     let mut w26 = ghast_physics::modern::memory_world_26_4();
@@ -574,7 +574,7 @@ fn reach_arrival_centres_where_the_stop_tolerance_is_out_of_reach() {
             && goal.reached_at([1, 64, 0], p, EYE, version, w);
         (!good).then_some(line)
     }
-    let mut w18 = super::tests::flat(2);
+    let mut w18 = super::sim_io::flat(2);
     w18.fill_raw([0, 70, 0], [0, 70, 0], IDS_1_8.stone);
     let mut w26 = ghast_physics::modern::memory_world_26_4();
     w26.load_chunks(-2, -2, 2, 2);
@@ -605,7 +605,7 @@ fn band_worlds() -> (
         fill([0, 70, 0], [0, 70, 0], ids.stone);
         fill([2, 70, 0], [2, 70, 0], ids.stone);
     }
-    let mut w18 = super::tests::flat(2);
+    let mut w18 = super::sim_io::flat(2);
     course(IDS_1_8, &mut |a, b, r| w18.fill_raw(a, b, r));
     let mut w26 = ghast_physics::modern::memory_world_26_4();
     w26.load_chunks(-2, -2, 2, 2);
@@ -944,7 +944,7 @@ fn retarget_keeps_refusals_and_busy_time() {
         fill([3, 64, 0], [3, 65, 0], stone);
         fill([3, 64, 3], [3, 65, 3], planks);
     };
-    let mut w18 = super::tests::flat(2);
+    let mut w18 = super::sim_io::flat(2);
     wall(1 << 4, 7 << 4, 5 << 4, &mut |a, b, r| w18.fill_raw(a, b, r));
     check::<P18, _>(&w18, Version::V1_8);
     let mut w26 = ghast_physics::modern::memory_world_26_4();
@@ -1011,7 +1011,7 @@ fn busy_player_waits_then_goes_on() {
             }
         }
     }
-    let w18 = super::tests::flat(2);
+    let w18 = super::sim_io::flat(2);
     check::<P18, _>(&w18, Version::V1_8);
     let mut w26 = ghast_physics::modern::memory_world_26_4();
     w26.load_chunks(-2, -2, 2, 2);
@@ -1032,7 +1032,7 @@ fn water_and_ladder_worlds() -> (
         fill([-4, 64, -4], [-4, 73, 4], stone);
         fill([-3, 64, 0], [-3, 72, 0], ladder);
     }
-    let mut w18 = super::tests::flat(2);
+    let mut w18 = super::sim_io::flat(2);
     course(1 << 4, 9 << 4, (65 << 4) | 5, &mut |a, b, r| {
         w18.fill_raw(a, b, r);
     });

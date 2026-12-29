@@ -2,7 +2,7 @@
 //! by the tools, blocks to build with taken from the hotbar in slot order, a plan never placing
 //! more blocks than the hotbar holds.
 
-use super::tests::{SimIo, SimKit, run};
+use super::sim_io::{SimIo, SimKit, run};
 use super::{FollowConfig, FollowStatus, Follower};
 use crate::Goal;
 use crate::physics::{P18, P264, Physics};
@@ -136,7 +136,7 @@ fn tools<P: Physics, W: BlockSource>(w: &W, ticks: fn(u16, u32) -> Option<f64>) 
 
 #[test]
 fn best_tool_before_each_dig() {
-    let mut w = super::tests::flat(2);
+    let mut w = super::sim_io::flat(2);
     wall(IDS_1_8, |a, b, r| w.fill_raw(a, b, r as u16));
     tools::<P18, _>(&w, ticks_1_8);
     let mut m = ghast_physics::modern::memory_world_26_4();
@@ -308,7 +308,7 @@ fn solid<W>(ids: Ids, mut fill: impl FnMut([i32; 3], [i32; 3], u32) -> W) {
 
 #[test]
 fn long_digs_are_not_stuck() {
-    let mut w = super::tests::flat(2);
+    let mut w = super::sim_io::flat(2);
     solid(IDS_1_8, |a, b, r| w.fill_raw(a, b, r as u16));
     hand_stairs::<P18, _>(&w);
     let mut m = ghast_physics::modern::memory_world_26_4();
@@ -319,7 +319,7 @@ fn long_digs_are_not_stuck() {
 
 #[test]
 fn digs_wait_the_hit_delay() {
-    let mut w = super::tests::flat(2);
+    let mut w = super::sim_io::flat(2);
     tunnel(IDS_1_8, |a, b, r| w.fill_raw(a, b, r as u16));
     let (slow, _) = cadence::<P18, _>(&w, false);
     let (fast, starts) = cadence::<P18, _>(&w, true);
@@ -334,7 +334,7 @@ fn digs_wait_the_hit_delay() {
 
 #[test]
 fn refused_digs_are_avoided() {
-    let mut w = super::tests::flat(2);
+    let mut w = super::sim_io::flat(2);
     wall(IDS_1_8, |a, b, r| w.fill_raw(a, b, r as u16));
     protected_dig::<P18, _>(&w);
     let mut m = ghast_physics::modern::memory_world_26_4();

@@ -687,7 +687,7 @@ mod world_tests {
     /// The follower walks to a block's reach and stops in sight of it, and runs away.
     #[cfg(feature = "client")]
     fn follow<P: crate::physics::Physics, W: BlockSource>(w: &W, goal: Goal) {
-        use crate::follower::tests::drive;
+        use crate::follower::sim_io::drive;
         use crate::{FollowConfig, Follower};
         let f = Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
         let d = drive::<P, W>(w, [0.5, 64.0, 0.5], f, goal.clone(), 600);

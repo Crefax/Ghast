@@ -2,7 +2,7 @@
 //! open, the floor changing under the end of a leg, falls longer than the usual three blocks,
 //! and extreme settings of the planner.
 
-use super::tests::{SimIo, flat};
+use super::sim_io::{SimIo, flat};
 use super::{Busy, FollowConfig, FollowStatus, Follower};
 use crate::class::flag;
 use crate::physics::{P18, P264};
@@ -91,7 +91,7 @@ fn floor_changes_under_a_waiting_player() {
     for seed in 1..=8 {
         for nodes in [2, 5, 10] {
             let mut w = flat(4);
-            super::tests::maze(&mut w, (-n, -n), n, 2, seed);
+            super::sim_io::maze(&mut w, (-n, -n), n, 2, seed);
             let from = [f64::from(-n - 3) + 0.5, 64.0, f64::from(-n + 1) + 0.5];
             let mut io = SimIo::<P18, _>::new(&w, from);
             let cfg = FollowConfig::default()

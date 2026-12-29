@@ -698,7 +698,7 @@ pub(crate) mod tests {
     /// nor above it on the way.
     #[cfg(feature = "client")]
     fn follow_round_farmland<P: crate::physics::Physics, W: BlockSource>(w: &W, farmland: u32) {
-        use crate::follower::tests::SimIo;
+        use crate::follower::sim_io::SimIo;
         use crate::{FollowConfig, FollowStatus, Follower};
         let cfg =
             Config::default().with_constraints(Constraints::default().no_step_block("farmland"));
