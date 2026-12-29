@@ -77,98 +77,7 @@ impl<S: Sim> Engine<S> {
         let silent_for = server_silence(c, now);
         // `Screen.tick` and the sim's news, after the packets and before the key handling.
         screens_tick(c, &mut self.sim);
-        if c.silent {
-            hold(c);
-        } else if !self.state.failed && !self.state.done {
-            std::mem::swap(&mut c.pending, &mut c.current);
-            c.pending.clear();
-            if let Some(a) = self.sim.take_absorption() {
-                c.current.health_changed |= a.to_bits() != c.health.absorption.to_bits();
-                c.health.absorption = a;
-            }
-            if let Some(f) = self.sim.take_living_flags()
-                && c.opts.caps.living_flags_drive_use
-            {
-                living_flags_use(c, f);
-            }
-            if !c.dialogs.is_empty() || !c.dialogs_pending.is_empty() {
-                c.dialogs.clear();
-                std::mem::swap(&mut c.dialogs, &mut c.dialogs_pending);
-            }
-            c.current.inventory = c.inv.drain_events();
-            if !c.hands.use_events.is_empty() {
-                take_use_events(c);
-            }
-            if let Some(s) = self.sim.entities_mut() {
-                let ev = s.drain_events();
-                let n = ev.len();
-                if n > 0 {
-                    let skip = n.saturating_sub(MAX_PENDING_ENTITY_EVENTS);
-                    let m = c.current.more();
-                    m.entities.extend(ev.skip(skip));
-                    m.entities_dropped = skip;
-                }
-            }
-            if self.sim.fishing_news() {
-                self.sim.drain_fishing(&mut c.current.more().fishing);
-            }
-            c.current.block_updates_dropped =
-                self.sim.drain_block_updates(&mut c.current.block_updates);
-            if c.current.inventory.player_changed {
-                // Armour enchantments that change movement / digging.
-                let ench = |a: usize, id: i32, name: &str| {
-                    c.inv.armor(a).map_or(0, |s| enchant_level(s, id, name))
-                };
-                let depth = ench(3, 8, "depth_strider");
-                let soul = ench(3, -1, "soul_speed");
-                c.aqua_affinity = ench(0, 6, "aqua_affinity") > 0;
-                self.sim.boots(depth, soul);
-                self.sim.feet_item(c.inv.armor(3).map(|s| s.id()));
-            }
-            // what the open screen sent by itself while the server's packets were applied (the
-            // 1.16.5 anvil's rename_item), before this tick's actions
-            for o in c.inv.take_screen_packets() {
-                c.out.push(Outbound::Inventory(o));
-            }
-            let started = self.state.started;
-            self.state.started = true;
-            if !started {
-                c.rotation.reset(c.pose.yaw, c.pose.pitch);
-            }
-            let name = c.opts.name.clone();
-            let result = catch_unwind(AssertUnwindSafe(|| {
-                let held = held_item(&c.inv, &self.sim);
-                let mut ctx = TickContext {
-                    core: c,
-                    world: &self.sim,
-                    held,
-                    crosshair: std::cell::OnceCell::new(),
-                    commands,
-                };
-                if !started {
-                    b.start(&mut ctx);
-                }
-                b.tick(&mut ctx);
-                b.running()
-            }));
-            match result {
-                Ok(true) => {}
-                Ok(false) => {
-                    self.state.done = true;
-                    log::info!("[{name}] behaviour {} finished", b.name());
-                }
-                Err(_) => {
-                    log::error!("[{name}] behaviour {} panicked: stopped", b.name());
-                    self.stop(b, "panic");
-                }
-            }
-        } else {
-            ended(c);
-        }
-
-        if self.state.done || self.state.failed {
-            drop_events(&mut self.core, &mut self.sim);
-        }
+        self.behaviour_tick(b, commands);
 
         let c = &mut self.core;
         // The turn: vanilla turns the player at frame time (1.8 / 1.12 `GameRenderer.render`
@@ -501,8 +410,79 @@ impl<S: Sim> Engine<S> {
             tick_cooldowns(c);
         }
 
+        self.after_tick(b);
+    }
+
+    /// The behaviour's turn of the tick: [`Behavior::tick`] with the events since its last one. On
+    /// hold while the server is silent; its events go nowhere once it has ended.
+    #[inline(always)]
+    fn behaviour_tick<B: Behavior>(
+        &mut self,
+        b: &mut B,
+        commands: &dyn Fn(&str) -> crate::dialog::CommandCheck,
+    ) {
+        let c = &mut self.core;
+        if c.silent {
+            hold(c);
+        } else if !self.state.failed && !self.state.done {
+            take_events(c, &mut self.sim);
+            self.run_behaviour(b, commands);
+        } else {
+            ended(c);
+        }
+
+        if self.state.done || self.state.failed {
+            drop_events(&mut self.core, &mut self.sim);
+        }
+    }
+
+    /// [`Behavior::start`] on its first tick, then [`Behavior::tick`]; a panic ends it.
+    #[inline(always)]
+    fn run_behaviour<B: Behavior>(
+        &mut self,
+        b: &mut B,
+        commands: &dyn Fn(&str) -> crate::dialog::CommandCheck,
+    ) {
+        let c = &mut self.core;
+        let started = self.state.started;
+        self.state.started = true;
+        if !started {
+            c.rotation.reset(c.pose.yaw, c.pose.pitch);
+        }
+        let name = c.opts.name.clone();
+        let result = catch_unwind(AssertUnwindSafe(|| {
+            let held = held_item(&c.inv, &self.sim);
+            let mut ctx = TickContext {
+                core: c,
+                world: &self.sim,
+                held,
+                crosshair: std::cell::OnceCell::new(),
+                commands,
+            };
+            if !started {
+                b.start(&mut ctx);
+            }
+            b.tick(&mut ctx);
+            b.running()
+        }));
+        match result {
+            Ok(true) => {}
+            Ok(false) => {
+                self.state.done = true;
+                log::info!("[{name}] behaviour {} finished", b.name());
+            }
+            Err(_) => {
+                log::error!("[{name}] behaviour {} panicked: stopped", b.name());
+                self.stop(b, "panic");
+            }
+        }
+    }
+
+    /// [`Behavior::after_tick`]: the behaviour sees what the tick did.
+    #[inline(always)]
+    fn after_tick<B: Behavior>(&mut self, b: &mut B) {
         if self.state.started && !self.state.failed {
-            let name = c.opts.name.clone();
+            let name = self.core.opts.name.clone();
             let view = TickView {
                 core: &self.core,
                 world: &self.sim,
@@ -656,6 +636,62 @@ fn screens_tick<S: Sim>(c: &mut Core, sim: &mut S) {
         }
     } else if c.rare {
         rare_screens_tick(c, sim, None);
+    }
+}
+
+/// The events since the behaviour's last tick become the ones it sees now
+/// ([`TickContext::events`]), with those of the inventory, the hands and the sim, and what the
+/// client itself draws from them (absorption, the item in use, the boots' enchantments).
+#[inline(always)]
+fn take_events<S: Sim>(c: &mut Core, sim: &mut S) {
+    std::mem::swap(&mut c.pending, &mut c.current);
+    c.pending.clear();
+    if let Some(a) = sim.take_absorption() {
+        c.current.health_changed |= a.to_bits() != c.health.absorption.to_bits();
+        c.health.absorption = a;
+    }
+    if let Some(f) = sim.take_living_flags()
+        && c.opts.caps.living_flags_drive_use
+    {
+        living_flags_use(c, f);
+    }
+    if !c.dialogs.is_empty() || !c.dialogs_pending.is_empty() {
+        c.dialogs.clear();
+        std::mem::swap(&mut c.dialogs, &mut c.dialogs_pending);
+    }
+    c.current.inventory = c.inv.drain_events();
+    if !c.hands.use_events.is_empty() {
+        take_use_events(c);
+    }
+    if let Some(s) = sim.entities_mut() {
+        let ev = s.drain_events();
+        let n = ev.len();
+        if n > 0 {
+            let skip = n.saturating_sub(MAX_PENDING_ENTITY_EVENTS);
+            let m = c.current.more();
+            m.entities.extend(ev.skip(skip));
+            m.entities_dropped = skip;
+        }
+    }
+    if sim.fishing_news() {
+        sim.drain_fishing(&mut c.current.more().fishing);
+    }
+    c.current.block_updates_dropped = sim.drain_block_updates(&mut c.current.block_updates);
+    if c.current.inventory.player_changed {
+        // Armour enchantments that change movement / digging.
+        let ench = |a: usize, id: i32, name: &str| {
+            c.inv.armor(a).map_or(0, |s| enchant_level(s, id, name))
+        };
+        let depth = ench(3, 8, "depth_strider");
+        let soul = ench(3, -1, "soul_speed");
+        c.aqua_affinity = ench(0, 6, "aqua_affinity") > 0;
+        sim.boots(depth, soul);
+        sim.feet_item(c.inv.armor(3).map(|s| s.id()));
+    }
+    // what the open screen sent by itself while the server's packets were applied (the
+    // 1.16.5 anvil's rename_item), before this tick's actions
+    for o in c.inv.take_screen_packets() {
+        c.out.push(Outbound::Inventory(o));
     }
 }
 
