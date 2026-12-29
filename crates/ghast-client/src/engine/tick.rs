@@ -73,42 +73,11 @@ impl<S: Sim> Engine<S> {
             outside_the_world(c, &mut self.sim);
             return;
         }
-        let silent_for = c.last_inbound.map(|t| now.saturating_duration_since(t));
-        let silent = silent_for.is_some_and(|d| d > c.opts.silent_hold);
-        if silent != c.silent {
-            c.silent = silent;
-            if silent {
-                log::warn!(
-                    "[{}] t{} server silent for {} ms: behaviour on hold",
-                    c.opts.name,
-                    c.tick,
-                    silent_for.unwrap_or_default().as_millis()
-                );
-            } else {
-                log::info!(
-                    "[{}] t{} server answering again: behaviour resumes",
-                    c.opts.name,
-                    c.tick
-                );
-            }
-        }
 
-        // `Screen.tick` (after the packets, before the key handling): the sign screen may close
-        // by itself.
-        // Sleeping: the sim's news (1.16.5+ entity data) and `sleepTimer`.
-        // 26.x boarding of a horse-family mount: its view, before the behaviour and the turn
-        // (vanilla snaps while handling the packet, the frame turns from there). Both in one
-        // call (`Sim::take_news`), skipped while the sim has no news (`Sim::has_news`).
-        debug_assert_eq!(c.rare, c.sign.is_some() || c.sleeping.is_some() || c.dead);
-        if self.sim.has_news() {
-            let slept = self.sim.take_news(&mut c.pose);
-            if c.rare || slept.is_some() {
-                rare_screens_tick(c, &self.sim, slept);
-            }
-        } else if c.rare {
-            rare_screens_tick(c, &self.sim, None);
-        }
-        if silent {
+        let silent_for = server_silence(c, now);
+        // `Screen.tick` and the sim's news, after the packets and before the key handling.
+        screens_tick(c, &mut self.sim);
+        if c.silent {
             hold(c);
         } else if !self.state.failed && !self.state.done {
             std::mem::swap(&mut c.pending, &mut c.current);
@@ -644,6 +613,50 @@ fn outside_the_world<S: Sim>(c: &mut Core, sim: &mut S) {
     }
     sim.tick_entities(&mut c.pose);
     c.stamp_entities(sim);
+}
+
+/// The silent-server guard: how long nothing arrived (`None`: nothing ever did), and in
+/// [`Core::silent`] whether that is long enough to hold the behaviour.
+#[inline(always)]
+fn server_silence(c: &mut Core, now: Instant) -> Option<Duration> {
+    let silent_for = c.last_inbound.map(|t| now.saturating_duration_since(t));
+    let silent = silent_for.is_some_and(|d| d > c.opts.silent_hold);
+    if silent != c.silent {
+        c.silent = silent;
+        if silent {
+            log::warn!(
+                "[{}] t{} server silent for {} ms: behaviour on hold",
+                c.opts.name,
+                c.tick,
+                silent_for.unwrap_or_default().as_millis()
+            );
+        } else {
+            log::info!(
+                "[{}] t{} server answering again: behaviour resumes",
+                c.opts.name,
+                c.tick
+            );
+        }
+    }
+    silent_for
+}
+
+/// The screens' tick and what the sim has to tell before the behaviour's tick: the sign screen may
+/// close by itself, sleep begins, ends and counts (the sim's news, 1.16.5+ entity data, and
+/// `sleepTimer`), and a 26.x horse-family mount just boarded sets its view (vanilla snaps while
+/// handling the packet, the frame turns from there). Sleep and view come in one call
+/// ([`Sim::take_news`]), skipped while the sim has no news ([`Sim::has_news`]).
+#[inline(always)]
+fn screens_tick<S: Sim>(c: &mut Core, sim: &mut S) {
+    debug_assert_eq!(c.rare, c.sign.is_some() || c.sleeping.is_some() || c.dead);
+    if sim.has_news() {
+        let slept = sim.take_news(&mut c.pose);
+        if c.rare || slept.is_some() {
+            rare_screens_tick(c, sim, slept);
+        }
+    } else if c.rare {
+        rare_screens_tick(c, sim, None);
+    }
 }
 
 /// Arm swings (main or off hand) in a packet list.
