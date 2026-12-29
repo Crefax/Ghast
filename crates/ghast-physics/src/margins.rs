@@ -13,14 +13,18 @@ use crate::world::CACHE_SIDE;
 /// goes straight to the cells that can count, in its usual order.
 ///
 /// It lives in the tick's block cache (`TickCache`), so it sees exactly the blocks the tick sees
-/// (overlays included) and is gone with the tick. A cursor that leaves the cube is walked without
-/// it.
+/// (overlays included) and is gone with the tick; or in the cache many ticks of one unchanging view
+/// share (`SharedCache`), which resets it whenever it forgets its blocks. A cursor that leaves the
+/// cube is walked without it.
 //
 // Not exported: a world outside this crate cannot name it, so it cannot answer for the blocks.
 #[doc(hidden)]
 #[allow(unnameable_types)]
 pub struct Margins {
-    origin: [i32; 3],
+    origin: Cell<[i32; 3]>,
+    /// Look at the box round everything seen so far, not only at the cursor's: more cells at once,
+    /// but the cursors of many ticks (going their own ways from one place) are soon all inside.
+    grow: bool,
     /// A box of cells that are all known, its corners excepted (`lo`, `hi` in the cube; empty at
     /// first).
     seen: Cell<([u8; 3], [u8; 3])>,
@@ -58,7 +62,8 @@ impl Memo for Margins {
     #[inline(always)]
     fn new(origin: [i32; 3]) -> Margins {
         Margins {
-            origin,
+            origin: Cell::new(origin),
+            grow: false,
             seen: Cell::new(([u8::MAX; 3], [0; 3])),
             any: Cell::new(false),
             known: [const { Cell::new(0) }; (CACHE_SIDE * CACHE_SIDE) as usize],
@@ -73,6 +78,24 @@ impl Memo for Margins {
 }
 
 impl Margins {
+    /// A memo for many ticks (see [`Margins::grow`]); [`Margins::reset`] before use.
+    pub(crate) fn growing() -> Margins {
+        Margins {
+            grow: true,
+            ..<Margins as Memo>::new([0; 3])
+        }
+    }
+
+    /// Forgets everything, for the cube at `origin`.
+    pub(crate) fn reset(&self, origin: [i32; 3]) {
+        self.origin.set(origin);
+        self.seen.set(([u8::MAX; 3], [0; 3]));
+        self.any.set(false);
+        for c in self.known.iter().chain(&self.wide) {
+            c.set(0);
+        }
+    }
+
     /// Looks at the cells `lo..=hi` of a cursor (its margin included) that are not known yet, the
     /// eight corners excepted: no cursor counts those. `ys` limits the rows that are read (the
     /// build height; no block is outside it). `wide` tells whether the block at a position can
@@ -87,7 +110,7 @@ impl Margins {
         ys: (i32, i32),
         wide: impl Fn(i32, i32, i32) -> bool,
     ) -> Option<Near<'_>> {
-        let o = self.origin;
+        let o = self.origin.get();
         let l = [0, 1, 2].map(|a| lo[a].wrapping_sub(o[a]) as u32);
         let h = [0, 1, 2].map(|a| hi[a].wrapping_sub(o[a]) as u32);
         // The side is a power of two: every offset is below it when their union is.
@@ -109,12 +132,26 @@ impl Margins {
         })
     }
 
+    // (`grow` is asked here and not in `look`: the plain tick pays for every instruction there.)
     #[inline(never)]
-    fn fill(&self, l: [u32; 3], h: [u32; 3], ys: (i32, i32), wide: impl Fn(i32, i32, i32) -> bool) {
+    fn fill(
+        &self,
+        mut l: [u32; 3],
+        mut h: [u32; 3],
+        ys: (i32, i32),
+        wide: impl Fn(i32, i32, i32) -> bool,
+    ) {
+        if self.grow {
+            let (sl, sh) = self.seen.get();
+            for a in 0..3 {
+                l[a] = l[a].min(u32::from(sl[a]));
+                h[a] = h[a].max(u32::from(sh[a]));
+            }
+        }
         if l[0] > h[0] || l[1] > h[1] || l[2] > h[2] {
             return;
         }
-        let o = self.origin;
+        let o = self.origin.get();
         let all = (u8::MAX >> (CACHE_SIDE as u32 - 1 - h[0])) & (u8::MAX << l[0]);
         let inner = all & !(1 << l[0]) & !(1 << h[0]);
         for z in l[2]..=h[2] {

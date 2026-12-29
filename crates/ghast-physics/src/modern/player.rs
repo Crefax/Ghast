@@ -1221,13 +1221,39 @@ pub(super) fn tick_core<R: Rules, W: BlockView<State = R::State>, E: Extra>(
     if f32::is_finite(input.pitch) {
         p.pitch = (input.pitch % 360.0).clamp(-90.0, 90.0);
     }
-    let cache = TickCache::new(world, floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2]));
-    let border = Border::new(&world.world_border());
-    let w = World::<R, TickCache<'_, W>, E> {
-        w: &cache,
+    let [x0, y0, z0] = p.pos.map(floor);
+    let rows = (p.level.min_y, p.level.min_y + p.level.height - 1);
+    match world.shared_cache() {
+        Some(c) => {
+            let cache = c.lend(world, [x0, y0, z0], rows);
+            tick_cached::<R, _, E>(p, x, pending, ext, input, &cache, rows, out);
+        }
+        None => {
+            let cache = TickCache::new(world, x0, y0, z0);
+            tick_cached::<R, _, E>(p, x, pending, ext, input, &cache, rows, out);
+        }
+    }
+}
+
+/// The tick itself, on the block cache it was given.
+#[allow(clippy::too_many_arguments)]
+#[inline(always)]
+fn tick_cached<R: Rules, C: BlockView<State = R::State>, E: Extra>(
+    p: &mut PlayerState,
+    x: &mut Glide,
+    pending: Option<Movement>,
+    ext: E,
+    input: &TickInput,
+    cache: &C,
+    (min_y, max_y): (i32, i32),
+    out: &mut Packets,
+) {
+    let border = Border::new(&cache.world_border());
+    let w = World::<R, C, E> {
+        w: cache,
         border: &border,
-        min_y: p.level.min_y,
-        max_y: p.level.min_y + p.level.height - 1,
+        min_y,
+        max_y,
         ext,
         _r: core::marker::PhantomData,
     };

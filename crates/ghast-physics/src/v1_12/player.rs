@@ -960,11 +960,33 @@ fn tick_solid<W: BlockView<State = BlockState>, E: Solids, X: Extra>(
     if !is_valid_pos(floor(p.pos[0]), 0, floor(p.pos[2])) {
         return;
     }
-    let cache = TickCache::legacy(world, floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2]));
+    let [x0, y0, z0] = p.pos.map(floor);
+    match world.shared_cache() {
+        Some(c) => {
+            let cache = c.lend(world, [x0, y0, z0], (0, 255));
+            tick_cached(p, input, &cache, solids, x, out);
+        }
+        None => {
+            let cache = TickCache::legacy(world, x0, y0, z0);
+            tick_cached(p, input, &cache, solids, x, out);
+        }
+    }
+}
+
+/// The tick itself, on the block cache it was given.
+#[inline(always)]
+fn tick_cached<C: BlockView<State = BlockState>, E: Solids, X: Extra>(
+    p: &mut PlayerState,
+    input: &TickInput,
+    cache: &C,
+    solids: E,
+    x: X,
+    out: &mut Packets,
+) {
     let mut cx = Ctx {
         p,
-        w: &cache,
-        border: world.world_border(),
+        w: cache,
+        border: cache.world_border(),
         boxes: BoxList::new(),
         solids,
         x,

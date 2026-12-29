@@ -110,6 +110,8 @@ pub mod voxel;
 mod world;
 
 pub use input::{Abilities, Keys, Packet, Packets, TickInput};
+#[doc(hidden)]
+pub use world::SharedCache;
 pub use world::{BlockView, MemoryWorld, WorldBorder};
 
 /// A version's movement rules, for code generic over protocol versions.

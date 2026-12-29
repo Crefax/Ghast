@@ -1,5 +1,6 @@
 //! What the physics needs to know about the world, and a simple in-memory implementation.
 
+use std::cell::Cell;
 use std::collections::HashMap;
 
 use crate::margins::{Margins, Memo};
@@ -35,6 +36,14 @@ pub trait BlockView {
     fn tick_margins(&self) -> Option<&Margins> {
         None
     }
+
+    /// Internal: a block cache for all player ticks run in this view, whose blocks must not change
+    /// while it holds any (see [`SharedCache`]). `None`: each tick has its own.
+    #[doc(hidden)]
+    #[inline(always)]
+    fn shared_cache(&self) -> Option<&SharedCache<Self::State>> {
+        None
+    }
 }
 
 impl<W: BlockView + ?Sized> BlockView for &W {
@@ -58,6 +67,11 @@ impl<W: BlockView + ?Sized> BlockView for &W {
     #[inline(always)]
     fn tick_margins(&self) -> Option<&Margins> {
         (**self).tick_margins()
+    }
+
+    #[inline(always)]
+    fn shared_cache(&self) -> Option<&SharedCache<Self::State>> {
+        (**self).shared_cache()
     }
 }
 
@@ -234,7 +248,7 @@ impl<S: Copy> BlockView for MemoryWorld<S> {
     }
 }
 
-/// Side of the per-tick block cache cube.
+/// Side of the block cache cube.
 #[cfg_attr(
     not(any(
         feature = "v1_8",
@@ -266,10 +280,10 @@ pub(crate) struct TickCache<'w, W: BlockView, M = Margins> {
     world: &'w W,
     origin: [i32; 3],
     /// Chunk-loaded answers for the 3×3 chunks around the origin's chunk (0 unknown, 1 no, 2 yes).
-    loaded: [std::cell::Cell<u8>; 9],
+    loaded: [Cell<u8>; 9],
     chunk: [i32; 2],
     margins: M,
-    cells: [std::cell::Cell<Option<W::State>>; (CACHE_SIDE * CACHE_SIDE * CACHE_SIDE) as usize],
+    cells: [Cell<Option<W::State>>; (CACHE_SIDE * CACHE_SIDE * CACHE_SIDE) as usize],
 }
 
 #[cfg(any(
@@ -312,10 +326,9 @@ impl<'w, W: BlockView, M: Memo> TickCache<'w, W, M> {
             world,
             origin,
             margins: M::new(origin),
-            loaded: [const { std::cell::Cell::new(0) }; 9],
+            loaded: [const { Cell::new(0) }; 9],
             chunk: [x >> 4, z >> 4],
-            cells: [const { std::cell::Cell::new(None) };
-                (CACHE_SIDE * CACHE_SIDE * CACHE_SIDE) as usize],
+            cells: [const { Cell::new(None) }; (CACHE_SIDE * CACHE_SIDE * CACHE_SIDE) as usize],
         }
     }
 }
@@ -376,5 +389,173 @@ impl<W: BlockView, M: Memo> BlockView for TickCache<'_, W, M> {
     #[inline(always)]
     fn tick_margins(&self) -> Option<&Margins> {
         self.margins.get()
+    }
+}
+
+/// The block a [`SharedCache`] is centred on, and the rows its margins may read (the build height
+/// the tick's player knows).
+type Centre = ([i32; 3], (i32, i32));
+
+/// A block cache that many player ticks share, for a caller that simulates (a look-ahead): such
+/// ticks start within a few blocks of each other and read the same cells again and again.
+///
+/// It is a pure memo: every cell holds what the view answered for that position (and, for the
+/// margins, a property of that block alone), so a tick reads the same blocks with it as without
+/// it as long as the view's answers do not change. That is the owner's promise. It holds by itself
+/// for a view that borrows its world for as long as it lives; a view that changes its own answers
+/// (simulated digs) calls [`SharedCache::clear`] each time. Nothing else is remembered: the world
+/// border is asked for by every tick.
+///
+/// One cube round the first tick's block serves all ticks that start at most one block from
+/// there. A tick that starts further away moves the cube, which forgets everything.
+#[doc(hidden)]
+pub struct SharedCache<S> {
+    /// What it holds the blocks for; `None`: empty.
+    at: Cell<Option<Centre>>,
+    /// Like the fields of a [`TickCache`].
+    loaded: [Cell<u8>; 9],
+    margins: Margins,
+    cells: [Cell<Option<S>>; (CACHE_SIDE * CACHE_SIDE * CACHE_SIDE) as usize],
+}
+
+impl<S: Copy> SharedCache<S> {
+    /// An empty cache.
+    #[allow(clippy::new_without_default)]
+    #[must_use]
+    pub fn new() -> Self {
+        SharedCache {
+            at: Cell::new(None),
+            loaded: [const { Cell::new(0) }; 9],
+            margins: Margins::growing(),
+            cells: [const { Cell::new(None) }; (CACHE_SIDE * CACHE_SIDE * CACHE_SIDE) as usize],
+        }
+    }
+
+    /// Forgets everything: the view answers differently from now on.
+    pub fn clear(&self) {
+        if self.at.take().is_some() {
+            for c in &self.loaded {
+                c.set(0);
+            }
+            for c in &self.cells {
+                c.set(None);
+            }
+        }
+    }
+
+    /// The lowest corner of the cube centred on a block, the one a [`TickCache`] has.
+    #[inline(always)]
+    fn corner([x, y, z]: [i32; 3]) -> [i32; 3] {
+        let h = CACHE_SIDE / 2;
+        [x - h, y - h + 1, z - h]
+    }
+
+    /// The cache for a tick that starts in block `at`, in a build height of `rows`.
+    #[cfg_attr(
+        not(any(
+            feature = "v1_8",
+            feature = "v1_12",
+            feature = "v1_16_5",
+            feature = "v26_1"
+        )),
+        allow(dead_code)
+    )]
+    #[inline(always)]
+    pub(crate) fn lend<'w, W: BlockView<State = S>>(
+        &'w self,
+        world: &'w W,
+        at: [i32; 3],
+        rows: (i32, i32),
+    ) -> Lent<'w, W> {
+        let near =
+            |c: [i32; 3]| (0..3).all(|a| (at[a].wrapping_sub(c[a]).wrapping_add(1) as u32) < 3);
+        let [x, y, z] = match self.at.get() {
+            Some((c, r)) if r == rows && near(c) => c,
+            _ => {
+                self.centre(at, rows);
+                at
+            }
+        };
+        Lent {
+            world,
+            cache: self,
+            origin: Self::corner([x, y, z]),
+            chunk: [x >> 4, z >> 4],
+        }
+    }
+
+    #[inline(never)]
+    fn centre(&self, at: [i32; 3], rows: (i32, i32)) {
+        self.clear();
+        self.margins.reset(Self::corner(at));
+        self.at.set(Some((at, rows)));
+    }
+}
+
+/// The [`SharedCache`] of a view, as one tick reads it.
+///
+/// It answers like a [`TickCache`], whose code it repeats on purpose: any change of that type, also
+/// moving these lines to functions both call, cost the plain tick 0.2 to 1.6 % (the compiler then
+/// chooses other calls to inline).
+pub(crate) struct Lent<'w, W: BlockView> {
+    world: &'w W,
+    cache: &'w SharedCache<W::State>,
+    origin: [i32; 3],
+    chunk: [i32; 2],
+}
+
+impl<W: BlockView> BlockView for Lent<'_, W> {
+    type State = W::State;
+
+    #[inline(always)]
+    fn block(&self, x: i32, y: i32, z: i32) -> W::State {
+        let (dx, dy, dz) = (
+            x.wrapping_sub(self.origin[0]) as u32,
+            y.wrapping_sub(self.origin[1]) as u32,
+            z.wrapping_sub(self.origin[2]) as u32,
+        );
+        let side = CACHE_SIDE as u32;
+        if dx >= side || dy >= side || dz >= side {
+            return self.world.block(x, y, z);
+        }
+        let cell = &self.cache.cells[((dy * side + dz) * side + dx) as usize];
+        match cell.get() {
+            Some(s) => s,
+            None => {
+                let s = self.world.block(x, y, z);
+                cell.set(Some(s));
+                s
+            }
+        }
+    }
+
+    #[inline]
+    fn is_chunk_loaded(&self, chunk_x: i32, chunk_z: i32) -> bool {
+        let (dx, dz) = (
+            chunk_x.wrapping_sub(self.chunk[0]).wrapping_add(1) as u32,
+            chunk_z.wrapping_sub(self.chunk[1]).wrapping_add(1) as u32,
+        );
+        if dx >= 3 || dz >= 3 {
+            return self.world.is_chunk_loaded(chunk_x, chunk_z);
+        }
+        let cell = &self.cache.loaded[(dz * 3 + dx) as usize];
+        match cell.get() {
+            0 => {
+                let l = self.world.is_chunk_loaded(chunk_x, chunk_z);
+                cell.set(if l { 2 } else { 1 });
+                l
+            }
+            v => v == 2,
+        }
+    }
+
+    #[inline]
+    fn world_border(&self) -> WorldBorder {
+        self.world.world_border()
+    }
+
+    #[inline(always)]
+    fn tick_margins(&self) -> Option<&Margins> {
+        Some(&self.cache.margins)
     }
 }

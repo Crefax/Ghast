@@ -526,11 +526,33 @@ fn tick_in_mode<W: BlockView<State = BlockState>, M: Mode>(
     if !is_valid_pos(floor(p.pos[0]), 0, floor(p.pos[2])) {
         return;
     }
-    let cache = TickCache::legacy(world, floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2]));
+    let [x, y, z] = p.pos.map(floor);
+    match world.shared_cache() {
+        Some(c) => {
+            let cache = c.lend(world, [x, y, z], (0, 255));
+            tick_cached(p, input, &cache, options, mode, out);
+        }
+        None => {
+            let cache = TickCache::legacy(world, x, y, z);
+            tick_cached(p, input, &cache, options, mode, out);
+        }
+    }
+}
+
+/// The tick itself, on the block cache it was given.
+#[inline(always)]
+fn tick_cached<C: BlockView<State = BlockState>, M: Mode>(
+    p: &mut PlayerState,
+    input: &TickInput,
+    cache: &C,
+    options: &Options,
+    mode: M,
+    out: &mut Packets,
+) {
     let mut cx = Ctx {
         p,
-        w: &cache,
-        border: world.world_border(),
+        w: cache,
+        border: cache.world_border(),
         boxes: BoxList::new(),
         history: options.history_shapes,
         riding: mode,

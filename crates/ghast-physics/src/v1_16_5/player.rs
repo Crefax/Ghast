@@ -882,11 +882,33 @@ fn tick_among<W: BlockView<State = BlockState>, E: EntityBoxes, X: Extra>(
     // the 1.16 client world reports every chunk as loaded: the player always ticks, and an
     // unloaded column is just an empty one.
     p.age += 1;
-    let cache = TickCache::new(world, floor(p.pos[0]), floor(p.pos[1]), floor(p.pos[2]));
+    let [x0, y0, z0] = p.pos.map(floor);
+    match world.shared_cache() {
+        Some(c) => {
+            let cache = c.lend(world, [x0, y0, z0], (0, 255));
+            tick_cached(p, entities, x, input, &cache, out);
+        }
+        None => {
+            let cache = TickCache::new(world, x0, y0, z0);
+            tick_cached(p, entities, x, input, &cache, out);
+        }
+    }
+}
+
+/// The tick itself, on the block cache it was given.
+#[inline(always)]
+fn tick_cached<C: BlockView<State = BlockState>, E: EntityBoxes, X: Extra>(
+    p: &mut PlayerState,
+    entities: E,
+    x: X,
+    input: &TickInput,
+    cache: &C,
+    out: &mut Packets,
+) {
     let mut t = Ctx {
         p,
-        w: &cache,
-        border: BorderShape::new(&world.world_border()),
+        w: cache,
+        border: BorderShape::new(&cache.world_border()),
         entities,
         x,
     };
