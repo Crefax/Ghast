@@ -137,13 +137,12 @@ pub(super) fn close_sign_screen(c: &mut Core, reason: Option<crate::sign::SignCl
     }
 }
 
-/// A server push on us for [`TickEvents::knockback`] (at most [`MAX_PENDING_KNOCKBACK`]).
-#[cold]
-#[inline(never)]
 /// The local game mode's abilities (`GameType.updatePlayerAbilities`, every version: on a join, a
 /// respawn and a game mode change, before the server's own abilities packet): creative may fly,
 /// builds instantly and is invulnerable; spectator may fly, is invulnerable and flies; survival
 /// and adventure lose all four. The flying speeds stay.
+#[cold]
+#[inline(never)]
 fn game_mode_abilities(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
     let mut a = c.abilities;
     a.flags = match c.game_mode {
@@ -156,6 +155,7 @@ fn game_mode_abilities(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
     sim.abilities(a);
 }
 
+/// A server push on us for [`TickEvents::knockback`] (at most [`MAX_PENDING_KNOCKBACK`]).
 fn knockback(c: &mut Core, motion: Vec3, explosion: bool) {
     let m = c.pending.more();
     if m.knockback.len() < MAX_PENDING_KNOCKBACK {
