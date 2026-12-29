@@ -8,6 +8,22 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Changed
+- `ghast-pathfinder`: a bot that walks a path takes less CPU time: on rough ground about 40 to 50 % fewer instructions per
+  tick of the follower on 26.4, 35 to 40 % on 1.16.5 and 15 to 25 % on 1.8.9 (measured there). The keys it presses are the same. The ticks
+  the controller tries out ahead share one block cache, and more of them are foreseen without running the physics.
+- `ghast-pathfinder`: the follower was put in order inside: its state is grouped by how long it lives, and a tick is a list
+  of phases. Nothing public changed.
+
+### Fixed
+- `ghast-pathfinder`, `ghast-ext`: with the goal beyond the loaded terrain and a server that sends chunks late, `goto` failed
+  with `GaveUp` within half a second, while the bot was still walking. It walks up to the edge now and waits there: it goes on
+  as soon as a chunk beside it has loaded, and gives up after 4.5 seconds without any
+  (`FollowConfig::with_max_replans`). In water it keeps afloat meanwhile, on a ladder it holds on.
+- `ghast-pathfinder`: a block that broke for the goal before could count as a failed dig of the new one.
+- `ghast-pathfinder`: `Follower::can_pause` said no for the whole walk after a goal was changed in the middle of a dig, so a
+  plugin that wanted the controls had to wait.
+
 ## 0.9.5 — 2026-12-29
 
 ### Added
