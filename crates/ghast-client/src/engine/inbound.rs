@@ -1,7 +1,7 @@
-//! Inbound packets applied to the core on arrival: `Engine::handle` (chat, health, effects,
-//! abilities, slots, game state, attributes, statuses, resource packs, dialogs) and the HUD's
-//! cold paths. A new client player or level: `join.rs`; the server moves or turns the player:
-//! `teleport.rs`.
+//! Inbound packets applied to the core on arrival: `Engine::handle`, with the chat, maps, sign
+//! editor, sleep and the HUD's cold paths. A new client player or level: `join.rs`; the server
+//! moves or turns the player: `teleport.rs`; health, effects, attributes, statuses, game state
+//! and held slot: `own_state.rs`.
 
 use super::*;
 use crate::sim::sane_motion;
@@ -138,50 +138,12 @@ pub(super) fn close_sign_screen(c: &mut Core, reason: Option<crate::sign::SignCl
     }
 }
 
-/// The local game mode's abilities (`GameType.updatePlayerAbilities`, every version: on a join, a
-/// respawn and a game mode change, before the server's own abilities packet): creative may fly,
-/// builds instantly and is invulnerable; spectator may fly, is invulnerable and flies; survival
-/// and adventure lose all four. The flying speeds stay.
-#[cold]
-#[inline(never)]
-pub(super) fn game_mode_abilities(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
-    let mut a = c.abilities;
-    a.flags = match c.game_mode {
-        GameMode::Creative => a.flags | 1 | 4 | 8,
-        GameMode::Spectator => (a.flags & !8) | 1 | 2 | 4,
-        _ => a.flags & !(1 | 2 | 4 | 8),
-    };
-    c.abilities = a;
-    c.pose.flying = a.flying();
-    sim.abilities(a);
-}
-
 /// A server push on us for [`TickEvents::knockback`] (at most [`MAX_PENDING_KNOCKBACK`]).
 fn knockback(c: &mut Core, motion: Vec3, explosion: bool) {
     let m = c.pending.more();
     if m.knockback.len() < MAX_PENDING_KNOCKBACK {
         m.knockback
             .push(crate::common::Knockback { motion, explosion });
-    }
-}
-
-/// Our movement and attack speed attributes of a 1.8 – 1.16.5 entity properties packet.
-fn legacy_attributes(
-    c: &mut Core,
-    sim: &mut (impl Sim + ?Sized),
-    speed: Option<crate::common::LegacyAttribute>,
-    attack_speed: Option<crate::common::LegacyAttribute>,
-) {
-    if let Some((base, modifiers)) = speed {
-        movement_speed(c, sim, base, &modifiers);
-    }
-    if let Some((base, modifiers)) = attack_speed {
-        let mut m = ghast_physics::attribute::Modifiers::NONE;
-        for &(id, amount, op) in &modifiers {
-            m.insert(id.as_u128(), amount, op as u8);
-        }
-        c.attack_speed = m.value(base);
-        c.hands.attack_speed = c.attack_speed;
     }
 }
 
@@ -361,30 +323,7 @@ impl<S: Sim> Engine<S> {
                 // the dimension's day clock (26.x: by its world clock registry id)
                 c.day_clock = sim.day_clock();
             }
-            Inbound::Health(h) => {
-                let was_dead = c.dead;
-                // The absorption comes from our entity data, not from update_health.
-                c.health = Health {
-                    absorption: c.health.absorption,
-                    ..h
-                };
-                sim.food(h.food);
-                // isAlive(): a dead player does not wait for its section (26.1 load gate).
-                sim.player_alive(h.health > 0.0);
-                c.pending.health_changed = true;
-                if h.health <= 0.0 && !was_dead {
-                    c.dead = true;
-                    c.rare = true;
-                    c.pending.died = true;
-                    log::info!("[{}] t{} died", c.opts.name, c.tick);
-                } else if h.health > 0.0 && was_dead {
-                    // Alive again without a respawn (a plugin healed the player): isAlive() is
-                    // the health, and the server ignores a respawn request now.
-                    c.dead = false;
-                    c.update_rare();
-                    log::info!("[{}] t{} alive again", c.opts.name, c.tick);
-                }
-            }
+            Inbound::Health(h) => health_update(c, sim, h),
             Inbound::Death(d) => {
                 if d.entity_id == c.entity_id && !c.respawn_screen {
                     // 1.16 immediate respawn: the client respawns without a death screen.
@@ -431,23 +370,7 @@ impl<S: Sim> Engine<S> {
             }
             Inbound::EffectApplied(e) => {
                 if e.entity_id == c.entity_id {
-                    c.effects.insert(e.id, e.amplifier);
-                    sim.status_effects(&c.effects);
-                    let a = crate::common::ActiveEffect {
-                        id: e.id,
-                        amplifier: e.amplifier,
-                        duration: e.duration,
-                        flags: e.flags,
-                        received_tick: c.tick + 1,
-                    };
-                    match c.active_effects.iter_mut().find(|x| x.id == e.id) {
-                        Some(x) => *x = a,
-                        None => c.active_effects.push(a),
-                    }
-                    c.pending
-                        .more()
-                        .effects
-                        .push(crate::common::EffectEvent::Applied(a));
+                    effect_applied(c, sim, e);
                 }
             }
             Inbound::Abilities(a) => {
@@ -455,49 +378,8 @@ impl<S: Sim> Engine<S> {
                 c.pose.flying = a.flying();
                 sim.abilities(a);
             }
-            Inbound::HeldSlot(s) => {
-                if (0..9).contains(&s) {
-                    // Only the inventory's selection changes; the controller's copy does not,
-                    // so the next sync echoes it (as vanilla does).
-                    if c.held_slot != s as u8
-                        && c.opts.caps.use_stop == crate::version::UseStop::AtSelect
-                    {
-                        c.hands.stop_using();
-                    }
-                    c.held_slot = s as u8;
-                    c.slot_from_server = true;
-                    c.armed |= armed::SLOT;
-                }
-            }
-            Inbound::GameState { reason, value } => match reason {
-                // Weather (the 26.1 riptide reads the rain).
-                1 | 2 | 7 => {
-                    c.shown.weather.event(reason, value);
-                    sim.weather(reason, value);
-                }
-                8 => c.shown.weather.event(reason, value),
-                3 => {
-                    c.game_mode = GameMode::from_wire(value as u8);
-                    sim.spectator(c.game_mode == GameMode::Spectator);
-                    game_mode_abilities(c, sim);
-                    // 26.x ServerPlayer.setGameMode(SPECTATOR) calls stopUsingItem and the living
-                    // flags clear the client's use: stopping at once stands in for that. 1.8.9 –
-                    // 1.16.5 stop nothing (the use runs until release or finish).
-                    if c.game_mode == GameMode::Spectator && c.opts.caps.spectator_switch_stops_use
-                    {
-                        c.hands.stop_using();
-                    }
-                    c.pending.game_mode_changed = true;
-                }
-                // 1.15+: "immediate respawn" gamerule (1 = no respawn screen).
-                11 if c.opts.caps.immediate_respawn_rule => c.respawn_screen = value == 0.0,
-                // 1.21.4+ LEVEL_CHUNKS_LOAD_START: the level's chunks are on their way.
-                13 if c.opts.caps.player_loaded_gate => {
-                    c.level_load_started = true;
-                    sim.level_load_start();
-                }
-                _ => {}
-            },
+            Inbound::HeldSlot(s) => server_held_slot(c, s),
+            Inbound::GameState { reason, value } => game_state(c, sim, reason, value),
             // Window confirms are answered by the inventory (exactly once).
             Inbound::Transaction { .. } => {}
             Inbound::OpenWindow(id) => c.open_window = id,
@@ -556,37 +438,14 @@ impl<S: Sim> Engine<S> {
             Inbound::Experience(x) => c.shown.experience = x,
             Inbound::EffectRemoved { entity_id, id } => {
                 if entity_id == c.entity_id {
-                    c.effects.remove(&id);
-                    sim.status_effects(&c.effects);
-                    c.active_effects.retain(|x| x.id != id);
-                    c.pending
-                        .more()
-                        .effects
-                        .push(crate::common::EffectEvent::Removed(id));
+                    effect_removed(c, sim, id);
                 }
             }
             Inbound::EntityStatus { entity_id, status } => {
-                if entity_id != c.entity_id {
+                if entity_id == c.entity_id {
+                    own_status(c, sim, status);
+                } else {
                     sim.entity_event(entity_id, status);
-                }
-                // 9: the server finished our item use (eating, drinking).
-                if entity_id == c.entity_id && status == 9 {
-                    // 26.x finishUsingItem: the used stack's use_cooldown (chorus fruit)
-                    if c.opts.caps.item_cooldowns == crate::version::ItemCooldownRules::Groups {
-                        finish_cooldown(c);
-                    }
-                    finish_food(c, sim);
-                    finish_consumes(c);
-                    c.hands.finish_using();
-                }
-                // LivingEntity.handleStatus: 2 hurt, 33 thorns, 36 drowning, 37 burning (1.9+),
-                // 44 sweet berry bush (1.14+); 26.x sends damage events instead.
-                if entity_id == c.entity_id && matches!(status, 2 | 33 | 36 | 37 | 44) {
-                    c.last_hurt = Some(c.tick + 1);
-                    c.pending
-                        .more()
-                        .hurt
-                        .push(crate::common::Hurt::from_status(entity_id, status));
                 }
             }
             Inbound::ItemCooldown { key, ticks } => server_cooldown(c, key, ticks),
@@ -595,26 +454,7 @@ impl<S: Sim> Engine<S> {
                 attributes,
             } => {
                 if entity_id == c.entity_id {
-                    if let Some(a) = attributes.iter().find(|a| a.name == "attack_speed") {
-                        c.attack_speed = modern_attribute_value(a);
-                        c.hands.attack_speed = c.attack_speed;
-                        c.attack_bases.0 = a.base;
-                    }
-                    // 26.x Player.attack: knockback = (float) attack_knockback / 2 (+ 0.5 for a
-                    // sprint hit); the attribute's range is 0 … 5, so only a positive value
-                    // counts.
-                    if let Some(a) = attributes.iter().find(|a| a.name == "attack_knockback") {
-                        c.attack_knockback = modern_attribute_value(a) as f32 / 2.0 > 0.0;
-                        c.attack_bases.1 = a.base.clamp(0.0, 5.0) as f32 / 2.0 > 0.0;
-                    }
-                    if let Some(a) = attributes.iter().find(|a| a.name == "max_health") {
-                        c.shown.max_health = modern_attribute_value(a) as f32;
-                        c.shown.max_health_base = a.base.clamp(1.0, 1024.0) as f32;
-                    }
-                    if let Some(a) = attributes.iter().find(|a| a.name == "armor") {
-                        c.shown.armor = modern_attribute_value(a) as f32;
-                    }
-                    sim.attributes(&attributes);
+                    modern_attributes(c, sim, &attributes);
                 } else {
                     sim.entity_attributes(entity_id, &attributes);
                 }

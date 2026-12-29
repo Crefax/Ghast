@@ -939,40 +939,6 @@ pub(super) fn held_use_check(c: &mut Core) {
     }
 }
 
-/// Our movement speed attribute from the server (the sim replaces its modifiers with it).
-pub(super) fn movement_speed(
-    c: &Core,
-    sim: &mut (impl Sim + ?Sized),
-    base: f64,
-    modifiers: &[(uuid::Uuid, f64, i8)],
-) {
-    log::debug!(
-        "[{}] t{} movement speed base {base:?} modifiers {modifiers:?}",
-        c.opts.name,
-        c.tick
-    );
-    let mods: Vec<(u128, f64, u8)> = modifiers
-        .iter()
-        .map(|&(id, amount, op)| (id.as_u128(), amount, op as u8))
-        .collect();
-    sim.movement_speed(base, &mods);
-}
-
-/// A 1.20.5+ attribute's value (`AttributeInstance.calculateValue`: additions, then
-/// multiplied-base, then multiplied-total modifiers; clamped to the attack speed range).
-pub(super) fn modern_attribute_value(a: &crate::common::AttributeUpdate) -> f64 {
-    let ops = |op: i8| a.modifiers.iter().filter(move |m| m.2 == op).map(|m| m.1);
-    let d = a.base + ops(0).sum::<f64>();
-    let mut e = d;
-    for v in ops(1) {
-        e += d * v;
-    }
-    for v in ops(2) {
-        e *= 1.0 + v;
-    }
-    e.clamp(0.0, 1024.0)
-}
-
 /// Knockback enchantment level of a stack (see [`enchant_level`]).
 pub(super) fn knockback(s: &ghast_inventory::Stack) -> u8 {
     enchant_level(s, 19, "knockback")
