@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.7 — 2026-12-30
+
 ### Changed
 - `ghast-client`: the engine was put in order inside: a packet's effect and each phase of the client tick are functions named
   after what they do, and the state that lives and dies together stands together. What the bot sends is the same, and a tick
