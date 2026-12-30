@@ -1,5 +1,6 @@
 //! A new client player or level: a join, a respawn and the way back to the configuration state.
-//! The three differ on purpose, as vanilla's handlers do; what they share is `Core::reset_player`.
+//! The three differ on purpose, as vanilla's handlers do; what all of them share is
+//! `Core::reset_player`.
 
 use super::*;
 

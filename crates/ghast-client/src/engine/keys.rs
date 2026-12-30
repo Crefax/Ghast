@@ -65,7 +65,8 @@ pub(super) fn keys<S: Sim>(c: &mut Core, sim: &mut S) {
     if right {
         use_equips(c, creative, &mut held, &mut off_held);
     }
-    // Other placements: the server's set_slot brings the new count of the held stack.
+    // Nothing here reads it: a predicted placement takes its item in `sent_predictions`, any other
+    // one waits for the server's set_slot.
     let mut placed = false;
     // right clicks: the version's oracle-proven rules (`Sim::place_rules`, `Sim::air_use`), built
     // only on a tick with the right button (no work on the plain tick)

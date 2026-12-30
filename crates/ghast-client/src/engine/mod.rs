@@ -28,10 +28,10 @@
 //! `events.rs` ([`TickEvents`]), `inbound.rs` (`Engine::handle`) with `join.rs` (join, respawn),
 //! `teleport.rs` and `own_state.rs` (health, effects, attributes, game state), `tick.rs`
 //! (`Engine::tick_with`) with `time.rs` (the clocks), `level.rs` (a level's loading), `keys.rs`
-//! (the buttons) and `screens.rs` (the sign editor, sleep, dialogs), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
-//! `view.rs` ([`TickView`]), `items.rs` (the client's own item effects), `clicks.rs` (the
-//! version's click rules and predictions), `pick.rs` (the crosshair), `creative.rs` (legacy
-//! creative inventory actions) and `tests/`.
+//! (the buttons) and `screens.rs` (the sign editor, sleep, dialogs), `context.rs`, `windows.rs`
+//! and `actions.rs` ([`TickContext`]), `view.rs` ([`TickView`]), `items.rs` (the client's own item
+//! effects), `clicks.rs` (the version's click rules and predictions), `pick.rs` (the crosshair),
+//! `creative.rs` (legacy creative inventory actions) and `tests/`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
