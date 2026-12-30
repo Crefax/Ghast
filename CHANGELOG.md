@@ -16,6 +16,20 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 - `ghast-client`: `Capabilities::seed_planting_prediction` has no effect any more (it was `false` on every version): the
   version's placement rules decide what a planted seed uses up.
 
+### Fixed
+- `ghast-client`: the new player after a respawn is vanilla's. On 1.8.9, 1.12.2 and 1.16.5 its health reads full until the
+  server's update (it read 0 after a death); on 1.16.5 it stands in its first tick, also after a crawl, and keeps a riptide
+  spin and a sleep; on 26.x it keeps a sleep when the server says to keep the entity data (26.3+: if a bed stands there).
+- `ghast-client`: on 1.16.5 and 26.x the server's wake-up animation ends a sleep at once, as in vanilla (before, only the
+  entity data did, up to a tick later).
+- `ghast-pathfinder`: on ice and blue ice the follower gets into goals narrower than one key tap moves the player (it turns
+  for the last taps), down to a few hundredths of a block, instead of failing with `FollowError::CannotCentre`. With
+  `movement_only` nothing turns, as before.
+
+### Documentation
+- Grim compatibility, case 15 (1.12.x): a dig right after a place, while standing still, is flagged AirLiquidBreak. The
+  vanilla client sends the same packets. What helps: turn or move in the tick of the place.
+
 ## 0.9.6 — 2026-12-29
 
 ### Changed
