@@ -17,6 +17,29 @@ command -v zig >/dev/null || { echo "zig not found (see the header of $0)" >&2; 
 command -v cargo-zigbuild >/dev/null || { echo "cargo-zigbuild not found: cargo install cargo-zigbuild --locked" >&2; exit 1; }
 rustup target list --installed | grep -qx "$TARGET" || rustup target add "$TARGET"
 export CARGO_TARGET_DIR="${CARGO_TARGET_DIR:-$root/target/pi}"
+# rustc 1.101+ hands the linker -mfix-cortex-a53-843419 (an erratum of another core), which zig 0.14's clang
+# does not know: a wrapper takes it out, of the arguments and of response files.
+ZIG_REAL="$(command -v zig)"; export ZIG_REAL
+mkdir -p "$CARGO_TARGET_DIR/zig-wrapper"
+cat > "$CARGO_TARGET_DIR/zig-wrapper/zig" <<'EOF'
+#!/usr/bin/env python3
+import os, sys
+DROP = "-mfix-cortex-a53-843419"
+args = []
+for a in sys.argv[1:]:
+    if a == DROP:
+        continue
+    if a.startswith("@") and os.path.isfile(a[1:]):
+        with open(a[1:]) as f:
+            lines = f.read().split("\n")
+        if any(DROP in l for l in lines):
+            with open(a[1:], "w") as f:
+                f.write("\n".join(l for l in lines if DROP not in l))
+    args.append(a)
+os.execv(os.environ["ZIG_REAL"], ["zig"] + args)
+EOF
+chmod +x "$CARGO_TARGET_DIR/zig-wrapper/zig"
+export CARGO_ZIGBUILD_ZIG_PATH="$CARGO_TARGET_DIR/zig-wrapper/zig"
 # target-only flags: build scripts and proc macros still run on (and are tuned for) the x86_64 host
 export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_RUSTFLAGS="${PI_RUSTFLAGS:--C target-cpu=cortex-a76}"
 cd "$root"
