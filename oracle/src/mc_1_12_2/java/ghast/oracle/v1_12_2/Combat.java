@@ -88,6 +88,8 @@ final class Combat {
         final List<Wire> setup = new ArrayList<>();
         /** Drives the live part (aim, target moves, server answers). */
         Live live;
+        /** Each tick records the player's own health, absorption and air too. */
+        boolean self;
     }
 
     /** A server packet: id and body as written on the wire. */
@@ -453,6 +455,12 @@ final class Combat {
         j.field("use_ticks", Reflect.getInt(LivingEntity.class, p, "field_14547"));
         j.field("swing_ticks", Reflect.getInt(LivingEntity.class, p, "field_14542"));
         j.fieldF32("strength", p.method_13275(0.5F));
+        if (of(run.sc).self) {
+            j.key("self").beginObject();
+            j.fieldF32("health", p.getHealth()).fieldF32("max_health", p.getMaxHealth());
+            j.fieldF32("absorption", p.getAbsorption()).field("air", p.getAir());
+            j.endObject();
+        }
         BlockHitResult r = c.result;
         if (r != null && r.type == BlockHitResult.Type.ENTITY) {
             j.field("crosshair", r.entity.getEntityId());
@@ -1425,7 +1433,56 @@ final class Combat {
         out.addAll(cakeCases());
         out.addAll(horseItemCases());
         out.addAll(respawnStepCases());
+        out.addAll(respawnStateCases());
         return out;
+    }
+
+    /**
+     * What a respawn leaves of the old player's box, health and air (appended cases):
+     * {@code MinecraftClient.setDimensionAndSpawn} copies the entity data, then
+     * {@code PlayerEntity.afterSpawn} gives it the standing size and heals the new player to its maximum (20: the attributes
+     * are not copied). The absorption and the air stay the old ones; the client's own tick then fills
+     * the air at once on land and runs it down under water. The cases record health, absorption, air.
+     */
+    static List<Scenario> respawnStateCases() {
+        List<Scenario> out = new ArrayList<>();
+        // Carpet under an upper trapdoor: 1.75 blocks, room for the sneaking box (1.65) only.
+        Scenario low = respawnStateCase("respawn_sneak_ceiling", FORWARD | SNEAK, 64.0625, -6.35,
+                "sneaking under a 1.75 block ceiling through a respawn: the standing box until the first tick's end");
+        low.fill(-3, 64, -9, 3, 64, 4, 171, 0);
+        low.fill(-3, 65, -9, 3, 65, 4, 96, 8);
+        low.spawn(0.5, 64.0625, 0.5, 0.0F, 10.0F);
+        out.add(low);
+        Scenario sc = respawnStateCase("respawn_low_health", FORWARD, 64.0, -6.5,
+                "health 4 and absorption 3 with a maximum of 30: health 20 at the respawn, the absorption stays");
+        Setup s = of(sc);
+        s.setup.add(attribute("generic.maxHealth", 20.0, 0.5));
+        s.setup.add(health(4.0F, 20, 0.0F));
+        s.setup.add(selfFloat(11, 3.0F));
+        out.add(sc);
+        sc = respawnStateCase("respawn_low_air", FORWARD, 64.0, -6.5,
+                "air 40 through a respawn on land: full again after the first tick");
+        // One more in the respawn's tick, which the player's own tick has not filled yet.
+        sc.ticks.set(8, new Scenario.Tick(FORWARD, 0.0F, 10.0F, List.of(selfVarInt(1, 40), sc.ticks.get(8).events().get(0),
+                sc.ticks.get(8).events().get(1))));
+        out.add(sc);
+        sc = respawnStateCase("respawn_low_air_water", 0, 64.0, -6.5,
+                "air 40 through a respawn under water: the old air stays and runs down on the client");
+        sc.fill(-8, 64, -12, 8, 69, 8, 9, 0);
+        of(sc).setup.add(selfVarInt(1, 40));
+        out.add(sc);
+        return out;
+    }
+
+    /** {@code keys} for 8 ticks, the respawn and the position (0.5, y, z) at tick 8, {@code keys} on. */
+    private static Scenario respawnStateCase(String name, int keys, double y, double z, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        setupOf(sc, "attack").self = true;
+        for (int i = 0; i < 16; i++) {
+            List<Scenario.Event> ev = i == 8 ? List.of(new Respawn(respawn()), new Lazy(run -> position(run, 0.5, y, z, 0.0F, 10.0F))) : List.of();
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, 10.0F, ev));
+        }
+        return sc;
     }
 
     /**
@@ -1756,16 +1813,42 @@ final class Combat {
 
     /** The server's movement speed attribute for us: a base and one multiplying modifier (a potion's). */
     static Wire movementSpeed(double base, double multiply) {
+        return attribute("generic.movementSpeed", base, multiply);
+    }
+
+    /** An attribute of ours: a base and one multiplying modifier. */
+    private static Wire attribute(String key, double base, double multiply) {
         PacketByteBuf b = buf();
         b.writeVarInt(ME);
         b.writeInt(1);
-        b.writeString("generic.movementSpeed");
+        b.writeString(key);
         b.writeDouble(base);
         b.writeVarInt(1);
         b.writeUuid(UUID.fromString("91aeaa56-376b-4498-935b-2f7f68070635"));
         b.writeDouble(multiply);
         b.writeByte(2);
         return wire(new net.minecraft.network.packet.s2c.play.EntityAttributesS2CPacket(), b);
+    }
+
+    /** A float entry of our entity data: index 11 the absorption. */
+    static Wire selfFloat(int index, float value) {
+        PacketByteBuf b = buf();
+        b.writeVarInt(ME);
+        b.writeByte(index);
+        b.writeVarInt(2);
+        b.writeFloat(value).writeByte(0xff);
+        return wire(new net.minecraft.network.packet.s2c.play.EntityTrackerUpdateS2CPacket(), b);
+    }
+
+    /** An integer entry of our entity data: index 1 the air. */
+    static Wire selfVarInt(int index, int value) {
+        PacketByteBuf b = buf();
+        b.writeVarInt(ME);
+        b.writeByte(index);
+        b.writeVarInt(1);
+        b.writeVarInt(value);
+        b.writeByte(0xff);
+        return wire(new net.minecraft.network.packet.s2c.play.EntityTrackerUpdateS2CPacket(), b);
     }
 
     /**

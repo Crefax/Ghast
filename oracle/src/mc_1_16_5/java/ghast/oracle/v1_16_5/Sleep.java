@@ -88,6 +88,8 @@ final class Sleep {
             b.writeBlockPos(new BlockPos(s.x(), s.y(), s.z()));
             b.writeVarInt(s.state());
             Harness.net.onBlockUpdate(Harness.read(new BlockUpdateS2CPacket(), b));
+        } else if (e instanceof Combat.Respawn || e instanceof Combat.Lazy) {
+            return Combat.apply(run, e);
         } else {
             return false;
         }
@@ -165,6 +167,8 @@ final class Sleep {
         } else if (e instanceof SetBlock s) {
             j.field("type", "block").key("pos").beginArray().value(s.x()).value(s.y()).value(s.z()).endArray();
             j.field("state", s.state());
+        } else if (e instanceof Combat.Respawn || e instanceof Combat.Lazy) {
+            Combat.event(j, e);
         } else if (e instanceof Scenario.Velocity v) {
             j.field("type", "velocity").field("x", v.x()).field("y", v.y()).field("z", v.z());
         } else if (e instanceof Scenario.Teleport t) {
@@ -227,6 +231,16 @@ final class Sleep {
         return sc;
     }
 
+    /** The wake-up animation of our player. */
+    private static Combat.Lazy wakeAnimation() {
+        return new Combat.Lazy(run -> Combat.animation(2));
+    }
+
+    /** The server's position packet of {@link #STAND_UP}, in order with the events of this class. */
+    private static Combat.Lazy standUp() {
+        return new Combat.Lazy(run -> Combat.position(run, 2.5, 64.1, 2.5, 30.0F, 10.0F));
+    }
+
     static List<Scenario> cases() {
         List<Scenario> l = new ArrayList<>();
         for (int f = 0; f < 4; f++) {
@@ -247,6 +261,27 @@ final class Sleep {
         Scenario longer = world("sleep_long", 3);
         longer.run(1, 0).event(0, new Bed(BX, BY, BZ)).run(108, 0).event(0, new Wake(), STAND_UP).run(12, 0);
         l.add(longer.desc("the sleep timer stops at 100; after the wake-up it counts on to 110"));
+        for (boolean keep : new boolean[] {false, true}) {
+            // The server wakes a sleeper it moves to another world; its entity data follows the
+            // respawn. The first tick puts the new player back on the bed (LivingEntity.baseTick).
+            Scenario moved = world(keep ? "sleep_respawn_keep" : "sleep_respawn", 1);
+            moved.run(2, 0).event(HELD, new Bed(BX, BY, BZ)).run(5, HELD);
+            moved.event(HELD, new Combat.Respawn(keep), standUp()).run(4, HELD);
+            moved.event(FORWARD, new Wake()).run(6, FORWARD);
+            l.add(moved.desc("a respawn while asleep: the sleeping position comes with the entity data, woken five ticks later"));
+        }
+        // The order of ServerPlayerEntity.wakeUp: the animation and the position at once, the entity
+        // data with the entity tracker's next tick (here later, so that ticks run in between).
+        Scenario woken = world("sleep_animation", 0);
+        woken.run(2, 0).event(HELD, new Bed(BX, BY, BZ)).run(5, HELD);
+        woken.event(FORWARD, wakeAnimation(), standUp()).run(3, FORWARD);
+        woken.event(FORWARD, new Wake()).run(4, FORWARD);
+        l.add(woken.desc("woken by the animation packet, the entity data four ticks later"));
+        Scenario sent = world("sleep_animation_respawn", 1);
+        sent.run(2, 0).event(HELD, new Bed(BX, BY, BZ)).run(5, HELD);
+        sent.event(FORWARD, wakeAnimation(), standUp(), new Combat.Respawn(true), standUp()).run(3, FORWARD);
+        sent.event(FORWARD, new Wake()).run(4, FORWARD);
+        l.add(sent.desc("a sleeper moved to another world: woken by the animation packet, then the respawn"));
         return l;
     }
 

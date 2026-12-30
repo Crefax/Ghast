@@ -91,6 +91,8 @@ final class Combat {
         final List<Wire> spawnWires = new ArrayList<>();
         final List<Wire> setup = new ArrayList<>();
         Live live;
+        /** Each tick records the player's own health, absorption, air and pose too. */
+        boolean self;
     }
 
     record Wire(int id, byte[] body) implements Scenario.VersionEvent {}
@@ -477,6 +479,12 @@ final class Combat {
         j.field("use_ticks", Reflect.getInt(LivingEntity.class, p, "itemUseTimeLeft"));
         j.field("swing_ticks", Reflect.getInt(LivingEntity.class, p, "lastAttackedTicks"));
         j.fieldF32("strength", p.getAttackCooldownProgress(0.5F));
+        if (of(run.sc).self) {
+            j.key("self").beginObject();
+            j.fieldF32("health", p.getHealth()).fieldF32("max_health", p.getMaxHealth());
+            j.fieldF32("absorption", p.getAbsorptionAmount()).field("air", p.getAir());
+            j.endObject();
+        }
         HitResult r = c.crosshairTarget;
         if (r instanceof EntityHitResult eh) {
             j.field("crosshair", eh.getEntity().getEntityId());
@@ -664,6 +672,28 @@ final class Combat {
         return wire(new EntityTrackerUpdateS2CPacket(), b);
     }
 
+    /** A float entry of our entity data: index 14 the absorption. */
+    static Wire selfFloat(int index, float value) {
+        PacketByteBuf b = Harness.buf();
+        b.writeVarInt(ME);
+        b.writeByte(index);
+        b.writeVarInt(2);
+        b.writeFloat(value);
+        b.writeByte(0xff);
+        return wire(new EntityTrackerUpdateS2CPacket(), b);
+    }
+
+    /** An integer entry of our entity data: index 1 the air. */
+    static Wire selfVarInt(int index, int value) {
+        PacketByteBuf b = Harness.buf();
+        b.writeVarInt(ME);
+        b.writeByte(index);
+        b.writeVarInt(1);
+        b.writeVarInt(value);
+        b.writeByte(0xff);
+        return wire(new EntityTrackerUpdateS2CPacket(), b);
+    }
+
     /** The server's item cooldown ({@code CooldownUpdateS2CPacket}: raw item id, ticks; 0 removes it). */
     static Wire cooldown(Item item, int ticks) {
         PacketByteBuf b = Harness.buf();
@@ -674,6 +704,14 @@ final class Combat {
 
     static Wire cooldown(String item, int ticks) {
         return cooldown(Registry.ITEM.get(new Identifier(item)), ticks);
+    }
+
+    /** The entity animation packet: action 2 is our wake-up. */
+    static Wire animation(int action) {
+        PacketByteBuf b = Harness.buf();
+        b.writeVarInt(ME);
+        b.writeByte(action);
+        return wire(new net.minecraft.network.packet.s2c.play.EntityAnimationS2CPacket(), b);
     }
 
     static Wire velocity(int x, int y, int z) {
@@ -762,10 +800,18 @@ final class Combat {
 
     /** The server's movement speed attribute for us: a base and one multiplying modifier (a potion's). */
     static Wire movementSpeed(double base, double multiply) {
+        return attribute(EntityAttributes.GENERIC_MOVEMENT_SPEED, base, multiply);
+    }
+
+    static Wire maxHealth(double base, double multiply) {
+        return attribute(EntityAttributes.GENERIC_MAX_HEALTH, base, multiply);
+    }
+
+    private static Wire attribute(net.minecraft.entity.attribute.EntityAttribute a, double base, double multiply) {
         PacketByteBuf b = Harness.buf();
         b.writeVarInt(ME);
         b.writeInt(1);
-        b.writeIdentifier(Registry.ATTRIBUTE.getId(EntityAttributes.GENERIC_MOVEMENT_SPEED));
+        b.writeIdentifier(Registry.ATTRIBUTE.getId(a));
         b.writeDouble(base);
         b.writeVarInt(1);
         b.writeUuid(UUID.fromString("91aeaa56-376b-4498-935b-2f7f68070635"));
@@ -1567,7 +1613,77 @@ final class Combat {
         out.add(rideTurnCase());
         out.addAll(respawnCases());
         out.addAll(cakeCases());
+        out.addAll(respawnStateCases());
         return out;
+    }
+
+    /**
+     * What a respawn leaves of the old player's pose, health and air (appended cases):
+     * {@code onPlayerRespawn} copies the entity data, then {@code PlayerEntity.afterSpawn} stands the
+     * new player up ({@code setPose(STANDING)}) and heals it to its maximum (the attributes are copied
+     * before it with {@code keepPlayerAttributes}). The absorption, the air and the flags (swimming,
+     * the riptide spin) stay the old ones. The cases record the player's health, absorption and air.
+     */
+    static List<Scenario> respawnStateCases() {
+        Harness.init();
+        List<Scenario> out = new ArrayList<>();
+        int stone = States.id("stone"), slab = States.id("stone_slab[type=top]"), water = States.id("water");
+        int sneak = FORWARD | SNEAK, sprint = FORWARD | SPRINT;
+        Scenario sc = respawnStateCase("respawn_reset_sneak_ceiling", false, sneak, 64.0, -6.35, 10.0F,
+                "sneaking under a 1.5 block ceiling through a respawn: standing until the first tick's end");
+        sc.fill(-3, 65, -9, 3, 65, 4, slab, 0);
+        out.add(sc);
+        sc = respawnStateCase("respawn_reset_crawl", false, FORWARD, 64.0, -6.35, 10.0F,
+                "crawling in a one-block gap through a respawn: the first tick is not slowed");
+        sc.fill(-3, 65, -9, 3, 65, 4, stone, 0);
+        out.add(sc);
+        sc = respawnStateCase("respawn_reset_swimming", false, sprint, 66.0, -6.5, 30.0F,
+                "swimming through a respawn: the swimming flag stays, the pose is standing for a tick");
+        sc.fill(-8, 64, -12, 8, 69, 8, water, 0);
+        out.add(sc);
+        sc = respawnStateCase("respawn_reset_swimming_surface", false, sprint, 64.0, -6.5, 0.0F,
+                "swimming in two blocks of water through a respawn");
+        sc.fill(-8, 64, -12, 8, 65, 8, water, 0);
+        out.add(sc);
+        sc = respawnStateCase("respawn_reset_spin", false, FORWARD, 64.0, -6.5, 10.0F,
+                "the riptide spin's flag through a respawn");
+        of(sc).setup.add(selfByte(7, 4));
+        out.add(sc);
+        for (boolean keep : new boolean[] {false, true}) {
+            sc = respawnStateCase(keep ? "respawn_keep_low_health" : "respawn_reset_low_health", keep, FORWARD, 64.0, -6.5, 10.0F,
+                    "health 4 and absorption 3 with a maximum of 30: full health at the respawn, the maximum "
+                            + (keep ? "is the old one" : "is 20 again"));
+            Setup s = of(sc);
+            s.setup.add(maxHealth(20.0, 0.5));
+            s.setup.add(health(4.0F, 20, 0.0F));
+            s.setup.add(selfFloat(14, 3.0F));
+            out.add(sc);
+        }
+        sc = respawnStateCase("respawn_reset_low_air", false, FORWARD, 64.0, -6.5, 10.0F,
+                "air 40 through a respawn on land: the old air stays and grows on the client");
+        of(sc).setup.add(selfVarInt(1, 40));
+        out.add(sc);
+        sc = respawnStateCase("respawn_reset_low_air_water", false, 0, 64.0, -6.5, 10.0F,
+                "air 40 through a respawn under water: the old air stays and runs down on the client");
+        sc.fill(-8, 64, -12, 8, 69, 8, water, 0);
+        of(sc).setup.add(selfVarInt(1, 40));
+        out.add(sc);
+        return out;
+    }
+
+    /** {@code keys} for 8 ticks, the respawn and the position (0.5, y, z) at tick 8, {@code keys} on. */
+    private static Scenario respawnStateCase(String name, boolean keep, int keys, double y, double z, float pitch, String desc) {
+        Scenario sc = flat(name, 0.0F).desc(desc);
+        Setup s = setupOf(sc, "attack");
+        s.self = true;
+        hold(s, null, null);
+        for (int i = 0; i < 16; i++) {
+            List<Scenario.Event> ev = i == 8
+                    ? List.of(new Respawn(keep), new Lazy(run -> position(run, 0.5, y, z, 0.0F, pitch)))
+                    : List.of();
+            sc.ticks.add(new Scenario.Tick(keys, 0.0F, pitch, ev));
+        }
+        return sc;
     }
 
     /**

@@ -5,6 +5,7 @@ import ghast.oracle.Scenario;
 import net.minecraft.client.player.LocalPlayer;
 import net.minecraft.core.BlockPos;
 import net.minecraft.network.protocol.Packet;
+import net.minecraft.network.protocol.game.ClientboundAnimatePacket;
 import net.minecraft.network.protocol.game.ClientboundBlockUpdatePacket;
 import net.minecraft.network.protocol.game.ClientboundSetEntityDataPacket;
 import net.minecraft.network.protocol.game.ServerboundPlayerCommandPacket;
@@ -49,6 +50,9 @@ final class Sleep {
     /** The server's entity data of the wake-up: standing, no sleeping position. */
     record Wake() implements Scenario.VersionEvent {}
 
+    /** The server's wake-up animation ({@code ClientboundAnimatePacket.WAKE_UP}: 2, 26.3+ 0). */
+    record Animation() implements Scenario.VersionEvent {}
+
     /** The sleep screen's leave-bed button: the client's STOP_SLEEPING packet. */
     record Leave() implements Scenario.VersionEvent {}
 
@@ -76,6 +80,9 @@ final class Sleep {
             data(Pose.SLEEPING, new BlockPos(b.x(), b.y(), b.z()));
         } else if (e instanceof Wake) {
             data(Pose.STANDING, null);
+        } else if (e instanceof Animation) {
+            Harness.listener.handleAnimate(Harness.roundTrip(ClientboundAnimatePacket.STREAM_CODEC,
+                    new ClientboundAnimatePacket(p, ClientboundAnimatePacket.WAKE_UP)));
         } else if (e instanceof Leave) {
             p.connection.send(new ServerboundPlayerCommandPacket(p, ServerboundPlayerCommandPacket.Action.STOP_SLEEPING));
         } else if (e instanceof SetBlock s) {
@@ -153,6 +160,8 @@ final class Sleep {
             j.field("type", "bed").key("pos").beginArray().value(b.x()).value(b.y()).value(b.z()).endArray();
         } else if (e instanceof Wake) {
             j.field("type", "wake");
+        } else if (e instanceof Animation) {
+            j.field("type", "animation").field("action", ClientboundAnimatePacket.WAKE_UP);
         } else if (e instanceof Leave) {
             j.field("type", "leave_bed");
         } else if (e instanceof SetBlock s) {
@@ -243,6 +252,13 @@ final class Sleep {
         Scenario noBed = world("sleep_no_bed", 0);
         noBed.run(2, 0).event(HELD, new Bed(3, 64, 3)).run(8, HELD).event(0, new Wake(), STAND_UP).run(4, FORWARD);
         l.add(noBed.desc("a sleeping position without a bed: the player is not moved, but sleeps"));
+        // The order of ServerPlayer.stopSleepInBed: the animation and the position at once, the entity
+        // data with the entity tracker's next tick (here later, so that ticks run in between).
+        Scenario woken = world("sleep_animation", 0);
+        woken.run(2, 0).event(HELD, new Bed(BX, BY, BZ)).run(5, HELD);
+        woken.event(FORWARD, new Animation(), STAND_UP).run(3, FORWARD);
+        woken.event(FORWARD, new Wake()).run(4, FORWARD);
+        l.add(woken.desc("woken by the animation packet, the entity data four ticks later"));
         return l;
     }
 

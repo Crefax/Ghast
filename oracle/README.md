@@ -2247,17 +2247,24 @@ asleep, and applies the case's keys and look again once the player is awake (a b
 them; a real keyboard delivers no new press for a key held through the screen on 1.8 / 1.12). The
 leave-bed button's `STOP_SLEEPING` packet is built and sent the way the screen does it.
 
-Cases (11 per version, 12 on 26.x): asleep in a bed facing each way, with and without stone
+Cases (11 per version, 15 on 1.16.5, 13 on 26.x): asleep in a bed facing each way, with and without stone
 behind the head and beside it at head height (`sleep_<facing>`, `sleep_walled_<facing>`; keys
 forward + left + jump + sneak held and the look turning while asleep, a server push at tick 10,
 woken at tick 24 and walking off), `sleep_leave` (the leave-bed packet, woken two ticks later),
 `sleep_bed_broken` (both halves set to air while asleep: no version's client wakes itself, the
 server wakes it three ticks later), `sleep_long` (the timer stops at 100, then counts on to 110
 after the wake-up), 26.x `sleep_no_bed` (a sleeping position without a bed: the client does not
-move the player, but it sleeps).
+move the player, but it sleeps), 1.16.5 `sleep_respawn` / `sleep_respawn_keep` (the server's
+respawn and position packets while asleep, through the real `onPlayerRespawn`: the sleeping
+position comes with the entity data, the timer starts again, and the new player's first tick puts
+it back on the bed), 1.16.5 and 26.x `sleep_animation` (the wake-up as the server really orders it:
+the animation packet, 2 or since 26.3 0, and the position at once, the entity data four ticks later:
+awake from the animation on) and 1.16.5 `sleep_animation_respawn` (the respawn between the two: the
+new player is awake).
 
 Tick records: `input` (`keys`, `yaw`, `pitch`, `events`: `bed` `pos`, `wake`, `leave_bed`,
-`block` `pos` + `id` / `meta` (legacy) or `state`, `velocity`, `teleport`), `state` (the
+`block` `pos` + `id` / `meta` (legacy) or `state`, `velocity`, `teleport`, `wire` a packet's `id`
+and body `hex`, 26.x `animation` with its `action`), `state` (the
 version's `Recorder.state`), `sleep` (`sleeping`, `timer`, `eye_height` f32, `width`, `height`,
 1.16.5+ `pose`) and `packets`. Command: `MC=<v> oracle/run.sh sleep [--out FILE]`.
 
@@ -3017,6 +3024,17 @@ misses): a passenger's crosshair looks along its head yaw, which its last tick s
 Not covered: the client's own biome lookup on a loaded column (quart y clamped to the dimension,
 section index, cell index `y << 4 | z << 2 | x` within the section), `Level.isRainingAt`'s sky and
 height-map checks.
+
+## The player after a respawn (1.8.9, 1.12.2, 1.16.5)
+
+Cases appended to `attacks.jsonl.gz` (`Combat.respawnCases`, `respawnStateCases`): the server's
+respawn packet into the player's own world, then its position packet, through the real
+`onPlayerRespawn` (1.8.9 / 1.12.2 `MinecraftClient.setDimensionAndSpawn`). The client copies the old
+player's entity data onto the new one, then runs `PlayerEntity.afterSpawn`: the standing size or
+pose, no motion, and the maximum health. `respawn_*_low_health`, `respawn_*_low_air*` and the pose
+cases (1.12.2 / 1.16.5 `*_sneak_ceiling`, 1.16.5 `*_crawl`, `*_swimming*`, `*_spin`) record in
+`combat` a `self` object per tick: `health`, `max_health` and `absorption` (f32) and `air` (which
+the client counts by itself each tick).
 
 ## `item_attacks.jsonl.gz` (1.8.9, 1.12.2, 1.16.5): held item attack attributes
 
