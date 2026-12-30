@@ -75,6 +75,8 @@ struct Hands {
     buttons: Buttons,
     hotbar: Option<u8>,
     presses: u8,
+    /// Click the crosshair's block with [`TickContext::place`].
+    place: bool,
 }
 
 impl Behavior for Hands {
@@ -87,6 +89,10 @@ impl Behavior for Hands {
         }
         ctx.set_controls(self.controls);
         ctx.set_buttons(self.buttons);
+        if self.place {
+            let t = ctx.target().expect("a block under the crosshair");
+            assert!(ctx.place(t.pos, t.face, t.hit));
+        }
         for _ in 0..self.presses {
             assert!(ctx.press(crate::hands::Button::Left));
         }
@@ -230,6 +236,9 @@ thread_local! {
     /// set before the key handling: the key handling must pick with the look the turn reaches,
     /// as vanilla's picks with the look the frames turned to before the tick.
     static AIM_LOOKS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+    /// The standing player's right clicks are the behaviour's [`TickContext::place`] calls
+    /// instead of the right button (`_still_` cases: the sent pose is the client's own).
+    static PLACE_CALLS: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
 }
 
 /// Sets this tick's look as the golden's input names it: forced before the key handling, or
@@ -314,6 +323,8 @@ where
         }
         e.core.ready = true;
         e.outbound().clear();
+        let calls = PLACE_CALLS.get() && name.contains("_still_");
+        let mut used = false;
         let t0 = Instant::now();
         for (k, rec) in ticks.iter().enumerate().skip(1) {
             let input = &rec["input"];
@@ -345,6 +356,8 @@ where
             }
             let keys = input["keys"].as_str().unwrap();
             let has = |k: &str| keys.split(',').any(|n| n == k);
+            let place = calls && has("use") && !used;
+            used = has("use");
             let mut b = Hands {
                 controls: Controls {
                     forward: has("forward"),
@@ -357,10 +370,11 @@ where
                 },
                 buttons: Buttons {
                     left: has("attack"),
-                    right: has("use"),
+                    right: has("use") && !calls,
                 },
                 hotbar,
                 presses,
+                place,
             };
             let look = (f32v(&input["yaw"]), f32v(&input["pitch"]));
             set_look(&mut e, look, AIM_LOOKS.get());
@@ -1028,6 +1042,78 @@ mod v1_12 {
         let (a, u) = super::with_aims(|| (run("attacks.jsonl.gz"), run("item_use.jsonl.gz")));
         check("1.12.2 attacks (aimed)", &a, 80);
         check("1.12.2 item use (aimed)", &u, 80);
+    }
+
+    /// A block placed and dug right after (`place_dig.jsonl.gz`): the same packets in the same
+    /// ticks with the right button, with each tick's look as its turn, and with
+    /// [`TickContext::place`].
+    #[test]
+    fn a_dig_right_after_a_place_matches_the_oracle_1_12_2() {
+        let file = "place_dig.jsonl.gz";
+        check("1.12.2 place and dig", &run(file), 47);
+        let aimed = super::with_aims(|| run(file));
+        check("1.12.2 place and dig (aimed)", &aimed, 47);
+        super::PLACE_CALLS.set(true);
+        let calls = run(file);
+        super::PLACE_CALLS.set(false);
+        check("1.12.2 place and dig (place calls)", &calls, 47);
+    }
+
+    /// What the real 1.12.2 client writes between a placement and the start of the next tick's
+    /// dig (`place_dig.jsonl.gz`; Grim compatibility case 15 in the README): a standing client
+    /// nothing but the swing, unless its 20-tick position packet or a window confirmation falls
+    /// there; a turning or walking one always a movement packet.
+    #[test]
+    fn a_standing_client_is_silent_between_place_and_dig_1_12_2() {
+        use ghast_protocol::v1_12_2::play::serverbound::id;
+        let f = std::fs::File::open(super::golden("1.12.2", "place_dig.jsonl.gz")).unwrap();
+        // Per case: the packets after the first placement and before the first dig.
+        let mut cases: Vec<(String, Vec<i32>, u8)> = Vec::new();
+        for l in std::io::BufReader::new(flate2::read::GzDecoder::new(f)).lines() {
+            let v: Value = serde_json::from_str(&l.unwrap()).unwrap();
+            if v["type"] == "scenario" {
+                cases.push((v["name"].as_str().unwrap().to_owned(), Vec::new(), 0));
+                continue;
+            }
+            let (_, between, stage) = cases.last_mut().unwrap();
+            for (p, _) in super::wire_want(&v) {
+                let p = p as i32;
+                match (*stage, p) {
+                    (0, id::BLOCK_PLACE) => *stage = 1,
+                    (1, id::BLOCK_DIG) => *stage = 2,
+                    (1, id::ARM_ANIMATION) => {}
+                    (1, p) => between.push(p),
+                    _ => {}
+                }
+            }
+        }
+        let of = |name: &str| {
+            let c = cases.iter().find(|c| c.0 == name).unwrap();
+            assert_eq!(c.2, 2, "{name}: a place and a dig");
+            c.1.clone()
+        };
+        for gap in 0..3 {
+            for answer in ["", "_late", "_unanswered"] {
+                let still = of(&format!("place_dig_still_gap{gap}{answer}"));
+                assert!(still.is_empty(), "gap {gap}{answer}: {still:?}");
+                let turn = of(&format!("place_dig_turn_gap{gap}{answer}"));
+                assert_eq!(turn, vec![id::LOOK; gap + 1]);
+                let walk = of(&format!("place_dig_walk_gap{gap}{answer}"));
+                assert_eq!(walk, vec![id::POSITION; gap + 1]);
+            }
+        }
+        // The position packet is due in tick 21, after that tick's key handling.
+        for place in 18..=22 {
+            for gap in 0..3 {
+                let dig = place + 1 + gap;
+                let want = vec![id::POSITION; usize::from(place <= 21 && dig > 21)];
+                assert_eq!(of(&format!("place_dig_still_at{place}_gap{gap}")), want);
+            }
+        }
+        assert_eq!(of("place_dig_still_confirm"), [id::TRANSACTION]);
+        for name in ["use_held", "creative", "again", "again_held"] {
+            assert!(of(&format!("place_dig_still_{name}")).is_empty(), "{name}");
+        }
     }
 
     /// Item cooldowns on 1.12.2 (`cooldowns.jsonl.gz`, the 1.16.5 cases).
