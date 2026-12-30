@@ -195,7 +195,7 @@ pub(super) fn game_state(c: &mut Core, sim: &mut (impl Sim + ?Sized), reason: u8
         11 if c.opts.caps.immediate_respawn_rule => c.respawn_screen = value == 0.0,
         // 1.21.4+ LEVEL_CHUNKS_LOAD_START: the level's chunks are on their way.
         13 if c.opts.caps.player_loaded_gate => {
-            c.level_load_started = true;
+            c.level.started = true;
             sim.level_load_start();
         }
         _ => {}

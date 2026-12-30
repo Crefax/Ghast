@@ -66,12 +66,12 @@ impl<S: Sim> Engine<S> {
             c.chat_session_due = false;
             c.out.push(Outbound::ChatSessionUpdate);
         }
-        if c.level == LevelGate::Waiting && c.joined {
+        if c.level.gate == LevelGate::Waiting && c.joined {
             level_gate(c, &mut self.sim);
         }
         // The client player does not tick outside a loaded column (1.16 vanilla; on 1.8 the bot
         // waits for its column as well) nor before its level loaded (1.21.4+).
-        if !c.ready || c.level == LevelGate::Waiting {
+        if !c.ready || c.level.gate == LevelGate::Waiting {
             outside_the_world(c, &mut self.sim);
             return;
         }
@@ -218,7 +218,7 @@ fn column_ready<S: Sim>(c: &mut Core, sim: &S) {
     let was_ready = c.ready;
     // 1.21.4+ (`LocalPlayer.tick` without the old `hasChunkAt` check): once the level loaded,
     // the player ticks in an unloaded column too (its blocks read as void air).
-    c.ready = c.teleported_once && (c.level == LevelGate::Loaded || c.column_loaded(sim));
+    c.ready = c.teleported_once && (c.level.gate == LevelGate::Loaded || c.column_loaded(sim));
     if c.ready != was_ready {
         if c.ready {
             log::info!(
@@ -249,21 +249,16 @@ fn column_ready<S: Sim>(c: &mut Core, sim: &S) {
 #[cold]
 #[inline(never)]
 fn level_gate<S: Sim>(c: &mut Core, sim: &mut S) {
-    c.load_wait += 1;
     let near = c.neighbourhood_loaded(sim);
-    c.near_loaded = if near {
-        c.near_loaded.saturating_add(1)
-    } else {
-        0
-    };
+    let (compiled, timed_out) = c.level.count(near);
     // The oracle-proven gate (ghast_physics::modern::LoadGate) decides (dead players,
     // spectators and feet outside the build height included); "section compiled" is
     // ours: the nine columns on two consecutive ticks.
-    let (compiled, timed_out) = (c.ready && c.near_loaded >= 2, c.load_wait >= 600);
+    let compiled = c.ready && compiled;
     #[cfg(test)]
     let (compiled, timed_out) = c.test_gate.unwrap_or((compiled, timed_out));
     if sim.load_gate_tick(compiled, timed_out) {
-        c.level = LevelGate::Loaded;
+        c.level.gate = LevelGate::Loaded;
         c.gate_tick = true;
         c.armed |= armed::GATE;
         c.out.push(Outbound::PlayerLoaded);
@@ -287,7 +282,7 @@ fn outside_the_world<S: Sim>(c: &mut Core, sim: &mut S) {
         c.out.push(Outbound::TickEnd);
     }
     // Behind the level-load gate only the player's entity tick counter runs.
-    if c.level == LevelGate::Waiting && c.joined {
+    if c.level.gate == LevelGate::Waiting && c.joined {
         sim.tick_unloaded();
     }
     sim.tick_entities(&mut c.pose);

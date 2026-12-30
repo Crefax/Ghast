@@ -27,8 +27,8 @@
 //! surface for the connection; the rest is split by topic: `behavior.rs` (the contract),
 //! `events.rs` ([`TickEvents`]), `inbound.rs` (`Engine::handle`) with `join.rs` (join, respawn),
 //! `teleport.rs` and `own_state.rs` (health, effects, attributes, game state), `tick.rs`
-//! (`Engine::tick_with`) with `time.rs` (the clocks), `keys.rs` (the buttons) and `screens.rs`
-//! (the sign editor and sleep), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
+//! (`Engine::tick_with`) with `time.rs` (the clocks), `level.rs` (a level's loading), `keys.rs`
+//! (the buttons) and `screens.rs` (the sign editor and sleep), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
 //! `view.rs` ([`TickView`]), `items.rs` (the client's own item effects), `clicks.rs` (the
 //! version's click rules and predictions), `pick.rs` (the crosshair), `creative.rs` (legacy
 //! creative inventory actions) and `tests/`.
@@ -58,6 +58,7 @@ mod inbound;
 mod items;
 mod join;
 mod keys;
+mod level;
 mod own_state;
 mod packs;
 mod pick;
@@ -82,6 +83,7 @@ use self::inbound::*;
 use self::items::*;
 use self::join::*;
 use self::keys::*;
+use self::level::*;
 use self::own_state::*;
 use self::pick::*;
 use self::screens::*;
@@ -177,18 +179,6 @@ pub(super) mod armed {
     pub(crate) const TURN_TEST: u8 = TURN | BUDGET | HISTORY;
 }
 
-/// 1.21.4+ level loading as the tick sees it (`LevelLoadTracker`, `player_loaded`): one
-/// compare per test instead of the capability and the flag.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub(crate) enum LevelGate {
-    /// The version has no level-load gate ([`Capabilities::player_loaded_gate`] off).
-    Off,
-    /// `player_loaded` was not sent yet for the current level.
-    Waiting,
-    /// `player_loaded` was sent for the current level.
-    Loaded,
-}
-
 /// Client state shared by the connection and the behaviour context.
 #[derive(Debug)]
 pub(crate) struct Core {
@@ -282,10 +272,8 @@ pub(crate) struct Core {
     held_turns: u64,
     /// Arm swings (main and off hand) written in finished ticks.
     swings: u64,
-    /// 1.21.4+ level loading: the server said the level's chunks are coming (game event 13).
-    level_load_started: bool,
-    /// 1.21.4+: whether `player_loaded` was sent for the current level.
-    level: LevelGate,
+    /// The current level's loading (1.21.4+).
+    level: LevelLoad,
     /// 1.19.3+ signed chat: a chat session is ready to be announced (`setKeyPair`).
     chat_session_due: bool,
     /// 1.21.4+: this tick sent `player_loaded` (no mouse turn on it).
@@ -293,16 +281,11 @@ pub(crate) struct Core {
     /// Test hook: the level-load gate's "section compiled" / "timed out" inputs.
     #[cfg(test)]
     test_gate: Option<(bool, bool)>,
-    /// Ticks spent waiting for the level (vanilla lets the player in after 30 s).
-    load_wait: u32,
     /// 1.8.9 `DownloadingTerrainScreen`: open from a join or a dimension change until the
     /// first position, with its tick count ([`Capabilities::terrain_screen_keep_alive`]).
     terrain_screen: Option<u32>,
     /// Server resource packs ([`crate::packs`]; `None` until one is offered).
     packs: Option<Box<crate::packs::ServerPacks>>,
-    /// Consecutive ticks the 3x3 columns around the player have been loaded (vanilla compiles
-    /// the player's section only then, and sees it compiled a tick later at the earliest).
-    near_loaded: u8,
     /// Time origin for nanosecond timestamps (chunk batch timing).
     origin: Instant,
     /// Entities push the player ([`TickContext::set_entity_push`]).
@@ -518,20 +501,13 @@ impl Core {
             want_flying: None,
             held_turns: 0,
             swings: 0,
-            level_load_started: false,
-            level: if gate {
-                LevelGate::Waiting
-            } else {
-                LevelGate::Off
-            },
+            level: LevelLoad::new(gate),
             chat_session_due: false,
             gate_tick: false,
             #[cfg(test)]
             test_gate: None,
-            load_wait: 0,
             terrain_screen: None,
             packs: None,
-            near_loaded: 0,
             origin: Instant::now(),
             entity_push,
             entity_push_sim: entity_push,
@@ -600,13 +576,7 @@ impl Core {
                 .push(crate::common::EffectEvent::Cleared);
         }
         self.last_hurt = None;
-        // A new level waits for its chunks again (1.21.4+ LevelLoadTracker).
-        self.level_load_started = false;
-        if self.level == LevelGate::Loaded {
-            self.level = LevelGate::Waiting;
-        }
-        self.load_wait = 0;
-        self.near_loaded = 0;
+        self.level.restart();
         log::debug!(
             "[{}] t{} {why}: waiting for the server position",
             self.opts.name,
@@ -654,7 +624,7 @@ impl Core {
         feature = "v26_1"
     ))]
     pub(crate) fn client_loaded(&self) -> bool {
-        self.level == LevelGate::Loaded
+        self.level.gate == LevelGate::Loaded
     }
 
     /// Test hook: the level counts as loaded (1.21.4+; no effect without the gate). Its
@@ -667,8 +637,8 @@ impl Core {
         feature = "v26_1"
     ))]
     pub(crate) fn test_set_loaded(&mut self) {
-        if self.level != LevelGate::Off {
-            self.level = LevelGate::Loaded;
+        if self.level.gate != LevelGate::Off {
+            self.level.gate = LevelGate::Loaded;
         }
     }
 }

@@ -145,8 +145,8 @@ fn check_new_player(e: &Engine<Box<dyn Sim>>, what: &str) {
     assert_eq!(c.last_hurt, None, "{what}");
     assert_eq!(c.shown.experience, Experience::default(), "{what}");
     assert_eq!(c.hands.attack_speed, c.attack_speed, "{what}");
-    assert!((c.load_wait, c.near_loaded) == (0, 0) && !c.level_load_started);
-    assert_ne!(c.level, LevelGate::Loaded, "{what}");
+    assert!((c.level.wait, c.level.near_loaded) == (0, 0) && !c.level.started);
+    assert_ne!(c.level.gate, LevelGate::Loaded, "{what}");
 }
 
 /// Every respawn: into the same and another dimension, with each `keep` value of the packet

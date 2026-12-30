@@ -265,7 +265,7 @@ fn replay_with(game: GameVersion, case: &Value, interests: Option<Interests>) ->
         teleport_id: None,
         ..Default::default()
     }));
-    e.core.level_load_started = true;
+    e.core.level.started = true;
     e.core.test_set_loaded();
     e.core.ready = true;
     for p in case["packets"].as_array().unwrap() {

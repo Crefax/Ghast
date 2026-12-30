@@ -659,7 +659,7 @@ macro_rules! modern_fixture {
                 e.core.pose.pos = Vec3::new(p.pos[0], p.pos[1], p.pos[2]);
                 e.core.pose.yaw = p.yaw;
                 e.core.pose.pitch = p.pitch;
-                e.core.level_load_started = true;
+                e.core.level.started = true;
                 e.core.test_set_loaded();
             }
             fn packet(ev: &Value) -> RawPacket {

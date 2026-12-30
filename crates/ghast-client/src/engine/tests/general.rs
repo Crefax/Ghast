@@ -110,7 +110,7 @@ pub(super) fn join(e: &mut Engine<Box<dyn Sim>>) {
         value: 0.0,
     });
     // The nine columns arrived before the previous tick: the level loads on the next one.
-    e.core.near_loaded = 1;
+    e.core.level.near_loaded = 1;
     e.outbound().clear();
 }
 
