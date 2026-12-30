@@ -16,7 +16,8 @@ pub(super) fn opts(version: GameVersion) -> CoreOptions {
         settings: ClientSettings::default(),
         brand: Some("vanilla".into()),
         sensitivity: 0.5,
-        silent_hold: Duration::from_millis(1500),
+        // never by itself: a test that stalls on a busy machine is no silent server
+        silent_hold: Duration::from_secs(3600),
         click_settle_ticks: None,
         silent_budget_sq: None,
         correction_history: false,
@@ -432,9 +433,13 @@ fn standing_bot_packets() {
     assert!(e.core.sent.on_ground);
 }
 
+/// The default of [`crate::Client::silent_hold`], for the tests of the silent-server guard.
+const SILENT_HOLD: Duration = Duration::from_millis(1500);
+
 #[test]
 fn silent_server_freezes_behaviour() {
     let mut e = engine(GameVersion::V1_8_9);
+    e.core.opts.silent_hold = SILENT_HOLD;
     join(&mut e);
     let t0 = Instant::now();
     e.note_inbound(t0);
@@ -492,6 +497,7 @@ fn silent_server_does_not_repeat_the_events() {
         GameVersion::V26_1,
     ] {
         let mut e = engine(v);
+        e.core.opts.silent_hold = SILENT_HOLD;
         join(&mut e);
         chat(&mut e, "one");
         let t0 = Instant::now();

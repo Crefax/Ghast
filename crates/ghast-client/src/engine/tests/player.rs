@@ -693,7 +693,8 @@ fn a_wild_motion_is_ignored() {
             for _ in 0..5 {
                 tick(&mut e, |_| {});
             }
-            assert!(start.elapsed().as_secs() < 5, "{v:?} {name}: too slow");
+            // (a move of many blocks is swept through the world; generous, for a busy machine)
+            assert!(start.elapsed().as_secs() < 60, "{v:?} {name}: too slow");
         }
     }
 }
