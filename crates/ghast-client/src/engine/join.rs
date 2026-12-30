@@ -57,9 +57,7 @@ pub(super) fn join_game(c: &mut Core, sim: &mut (impl Sim + ?Sized), j: crate::c
     };
     c.screens.sign = None;
     c.reset_player("join game");
-    c.held_slot = 0;
-    c.sent_slot = 0;
-    c.slot_from_server = false;
+    c.slot = HotbarSlot::default();
     open_terrain_screen(c);
     sim.reset_player();
     sim.spectator(c.game_mode == GameMode::Spectator);
@@ -138,8 +136,8 @@ pub(super) fn respawn(
     }
     // The new inventory's slot; the server still has the old one and hears of it at
     // the next slot sync (the interaction manager outlives the player).
-    c.held_slot = 0;
-    c.slot_from_server = true;
+    c.slot.held = 0;
+    c.slot.from_server = true;
     c.armed |= armed::SLOT;
     c.respawned_unplaced = true;
     // The new player's hunger (every version): a fresh `HungerManager` / `FoodData`,

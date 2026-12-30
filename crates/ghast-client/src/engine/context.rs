@@ -356,7 +356,7 @@ impl TickContext<'_> {
     /// The selected hotbar slot (0 … 8).
     #[must_use]
     pub fn held_slot(&self) -> u8 {
-        self.core.held_slot
+        self.core.slot.held
     }
 
     /// Id of the open container window, if the server opened one.
@@ -449,10 +449,10 @@ impl TickContext<'_> {
             // The server changed the slot since the last sync: its echo goes first, as the
             // tick's `syncSelectedSlot` sends it before a hotbar key changes the slot again
             // (without it the server would keep its slot while ours is the old one).
-            if self.core.held_slot != slot {
+            if self.core.slot.held != slot {
                 self.echo_server_slot();
             }
-            if self.core.held_slot != slot {
+            if self.core.slot.held != slot {
                 // 1.8 – 1.16.5: the use ends in the player tick after the key handling
                 // (`use_mark`).
                 if self.core.opts.caps.use_stop == crate::version::UseStop::AtSelect {
@@ -466,14 +466,13 @@ impl TickContext<'_> {
             // 26.x: this tick's crosshair picks with the slot selected before the tick's
             // hotbar keys (an attack-range item, `items::active_attack_range`).
             let before = self.core.inv.selected();
-            if before != slot && self.core.pick_select_tick != self.core.tick {
-                self.core.pick_select_tick = self.core.tick;
-                self.core.pick_select_slot = before;
+            if before != slot {
+                self.core.slot_before.note(self.core.tick, before);
             }
-            self.core.held_slot = slot;
+            self.core.slot.held = slot;
             self.core.inv.select(slot);
-            if self.core.sent_slot != slot {
-                self.core.sent_slot = slot;
+            if self.core.slot.sent != slot {
+                self.core.slot.sent = slot;
                 self.core.out.push(Outbound::HeldSlot(i16::from(slot)));
             }
         }
@@ -569,12 +568,10 @@ impl TickContext<'_> {
     /// key action of the same tick follows the echo.
     pub(super) fn echo_server_slot(&mut self) {
         let c = &mut *self.core;
-        if c.slot_from_server {
-            c.slot_from_server = false;
-            if c.sent_slot != c.held_slot {
-                c.sent_slot = c.held_slot;
-                c.out.push(Outbound::HeldSlot(i16::from(c.held_slot)));
-            }
+        if c.slot.from_server
+            && let Some(o) = c.slot.sync()
+        {
+            c.out.push(o);
         }
     }
 

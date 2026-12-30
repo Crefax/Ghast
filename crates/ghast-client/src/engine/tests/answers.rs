@@ -217,7 +217,7 @@ fn packets_of_others_change_nothing() {
             let now = (e.core.pose, e.core.sent, e.core.joined, e.core.open_window);
             assert_eq!(now, before, "{what}");
             assert_eq!(
-                (e.core.held_slot, e.core.screens.sleeping),
+                (e.core.slot.held, e.core.screens.sleeping),
                 (0, None),
                 "{what}"
             );

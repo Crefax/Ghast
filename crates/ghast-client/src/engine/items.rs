@@ -9,18 +9,15 @@ use super::*;
 /// use, else the main hand; none for a spectator) as the player's reach (min, max, hitbox
 /// margin; the creative pair in creative mode), for the crosshair of this tick's key handling.
 /// The main hand is the hotbar slot selected when vanilla picks (before this tick's hotbar
-/// keys: [`Core::pick_select_tick`]).
+/// keys: [`SlotBefore`]).
 fn active_attack_range(c: &Core) -> Option<(f32, f32, f32)> {
     #[cfg(ghast_modern)]
     {
         if c.game_mode == GameMode::Spectator {
             return None;
         }
-        let slot = if c.pick_select_tick == c.tick {
-            c.pick_select_slot
-        } else {
-            c.inv.selected()
-        };
+        let slot = c.slot_before.at(c.tick);
+        let slot = slot.unwrap_or_else(|| c.inv.selected());
         let s = match c.hands.use_item() {
             Some((true, _)) => c.inv.offhand(),
             _ => c.inv.hotbar(usize::from(slot)),
@@ -79,7 +76,7 @@ pub(super) fn modern_crosshair(
 
 /// The key handling's 26.x crosshair after the normal pick `normal`: [`modern_crosshair`]
 /// when the attack range can pick (something in hand, an item in use, or a slot change this
-/// tick: [`Core::pick_select_tick`]), else `normal`. In test builds it records the crosshair
+/// tick: [`SlotBefore`]), else `normal`. In test builds it records the crosshair
 /// itself in `test_hit` (when `record_hits` is set). Out of line: every version's plain tick
 /// sees only one call site, on ticks with a button down, and no 26.x gate.
 #[inline(never)]
@@ -90,7 +87,7 @@ pub(super) fn modern_attack_pick(
     normal: Crosshair,
     right: bool,
 ) -> Crosshair {
-    if q.held.is_none() && !c.hands.using_item() && c.pick_select_tick != c.tick {
+    if q.held.is_none() && !c.hands.using_item() && !c.slot_before.changed_at(c.tick) {
         return normal;
     }
     let (t, _hit) = modern_crosshair(c, sim, q, normal, right);
@@ -926,7 +923,7 @@ pub(super) fn held_use_check(c: &mut Core) {
     } else if off_hand {
         (c.hands.use_serial, 255, c.inv.offhand_writes())
     } else {
-        (c.hands.use_serial, c.held_slot, c.inv.held_writes())
+        (c.hands.use_serial, c.slot.held, c.inv.held_writes())
     };
     match c.use_mark {
         Some(m) if m.0 != now.0 => c.use_mark = Some(now),

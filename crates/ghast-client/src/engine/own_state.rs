@@ -220,16 +220,47 @@ pub(super) fn game_mode_abilities(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
     sim.abilities(a);
 }
 
+/// The selected hotbar slot.
+#[derive(Debug, Default)]
+pub(super) struct HotbarSlot {
+    /// The slot selected on the client.
+    pub(super) held: u8,
+    /// The slot the server was told last.
+    pub(super) sent: u8,
+    /// The server set the held slot since the last slot sync (its echo is due).
+    pub(super) from_server: bool,
+}
+
+impl HotbarSlot {
+    /// Whether the next slot sync has something to do.
+    #[inline]
+    pub(super) fn sync_due(&self) -> bool {
+        self.held != self.sent || self.from_server
+    }
+
+    /// The slot sync (`syncSelectedSlot`): the packet that tells the server the held slot, when
+    /// it has another one.
+    #[inline]
+    pub(super) fn sync(&mut self) -> Option<Outbound> {
+        self.from_server = false;
+        if self.held == self.sent {
+            return None;
+        }
+        self.sent = self.held;
+        Some(Outbound::HeldSlot(i16::from(self.held)))
+    }
+}
+
 /// `held_item_slot`: the server selects a hotbar slot.
 pub(super) fn server_held_slot(c: &mut Core, s: i8) {
     if (0..9).contains(&s) {
         // Only the inventory's selection changes; the controller's copy does not,
         // so the next sync echoes it (as vanilla does).
-        if c.held_slot != s as u8 && c.opts.caps.use_stop == crate::version::UseStop::AtSelect {
+        if c.slot.held != s as u8 && c.opts.caps.use_stop == crate::version::UseStop::AtSelect {
             c.hands.stop_using();
         }
-        c.held_slot = s as u8;
-        c.slot_from_server = true;
+        c.slot.held = s as u8;
+        c.slot.from_server = true;
         c.armed |= armed::SLOT;
     }
 }

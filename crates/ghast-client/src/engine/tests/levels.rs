@@ -114,7 +114,7 @@ fn busy(v: GameVersion) -> Engine<Box<dyn Sim>> {
     c.pending.clear();
     c.out.clear();
     assert!(c.abilities.flying() && c.abilities.creative_mode(), "{v:?}");
-    assert_eq!((c.held_slot, c.attack_speed), (4, 6.0), "{v:?}");
+    assert_eq!((c.slot.held, c.attack_speed), (4, 6.0), "{v:?}");
     e
 }
 
@@ -192,8 +192,8 @@ fn a_respawn_makes_a_new_player() {
                     "{what}"
                 );
                 // the server hears of slot 0 at the next slot sync
-                assert!(c.slot_from_server && c.armed & armed::SLOT != 0, "{what}");
-                assert_eq!((c.held_slot, c.sent_slot), (0, 4), "{what}");
+                assert!(c.slot.from_server && c.armed & armed::SLOT != 0, "{what}");
+                assert_eq!((c.slot.held, c.slot.sent), (0, 4), "{what}");
                 // survival: no flight
                 assert!(!c.abilities.flying() && !c.pose.flying, "{what}");
                 assert!(!c.abilities.may_fly(), "{what}");
@@ -268,8 +268,8 @@ fn a_join_makes_everything_new() {
         );
         assert!(c.screens.sleeping.is_none(), "{what}");
         assert_eq!(signs(&c.out), 0, "{what}: the old connection's sign");
-        assert_eq!((c.held_slot, c.sent_slot), (0, 0), "{what}");
-        assert!(!c.slot_from_server, "{what}");
+        assert_eq!((c.slot.held, c.slot.sent), (0, 0), "{what}");
+        assert!(!c.slot.from_server, "{what}");
         assert_eq!(c.health, Health::default(), "{what}");
         assert_eq!((c.attack_speed, c.attack_knockback), (4.0, false), "{what}");
         assert_eq!(c.attack_bases, (4.0, false), "{what}");

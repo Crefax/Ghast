@@ -430,7 +430,7 @@ impl TickView<'_> {
     /// The selected hotbar slot.
     #[must_use]
     pub fn held_slot(&self) -> u8 {
-        self.core.held_slot
+        self.core.slot.held
     }
 
     /// The block being broken and its progress 0 … 1.

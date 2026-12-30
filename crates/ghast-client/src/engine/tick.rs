@@ -419,9 +419,7 @@ fn frame_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
     debug_assert!(c.entity_push == c.entity_push_sim || c.armed & armed::PUSH != 0);
     #[cfg(test)]
     debug_assert!(c.forced_look.is_none() || c.armed & armed::FORCED != 0);
-    debug_assert!(
-        (c.held_slot == c.sent_slot && !c.slot_from_server) || c.armed & armed::SLOT != 0
-    );
+    debug_assert!(!c.slot.sync_due() || c.armed & armed::SLOT != 0);
     debug_assert_eq!(
         c.opts.silent_budget_sq.is_some(),
         c.armed & armed::BUDGET != 0
@@ -665,11 +663,9 @@ fn armed_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
     }
     // ClientPlayerInteractionManager.tick (syncSelectedSlot) runs before the key processing:
     // a held slot the server changed is echoed before any click.
-    if c.held_slot != c.sent_slot {
-        c.sent_slot = c.held_slot;
-        c.out.push(Outbound::HeldSlot(i16::from(c.sent_slot)));
+    if let Some(o) = c.slot.sync() {
+        c.out.push(o);
     }
-    c.slot_from_server = false;
 }
 
 /// The freeze while the server is silent: releases the keys and keeps only the vanilla movement

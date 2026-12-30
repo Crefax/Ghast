@@ -103,7 +103,7 @@ impl TickContext<'_> {
             c.out.push(Outbound::Inventory(o));
         }
         // `selectedSlot` changed on the client; the slot sync sends it
-        c.held_slot = c.inv.selected();
+        c.slot.held = c.inv.selected();
         c.armed |= super::armed::SLOT;
         Ok(())
     }

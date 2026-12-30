@@ -142,8 +142,7 @@ pub(super) mod armed {
     pub(crate) const FLYING: u8 = 4;
     /// Test hook: `Core::forced_look` may be set (only test builds set it).
     pub(crate) const FORCED: u8 = 8;
-    /// `Core::held_slot` may differ from `Core::sent_slot`, or `Core::slot_from_server` may be
-    /// set (the slot sync after the turn).
+    /// [`HotbarSlot::sync_due`] may be true (the slot sync after the turn).
     pub(crate) const SLOT: u8 = 16;
     /// The bits handled at the turn and the slot sync (`armed_turn`), cleared there.
     pub(crate) const TURN: u8 = GATE | PUSH | FORCED | SLOT;
@@ -179,10 +178,8 @@ pub(crate) struct Core {
     dead: bool,
     abilities: Abilities,
     game_mode: GameMode,
-    held_slot: u8,
-    sent_slot: u8,
-    /// The server set the held slot since the last slot sync (its echo is due).
-    slot_from_server: bool,
+    /// The selected hotbar slot, here and on the server.
+    slot: HotbarSlot,
     open_window: i32,
     dimension: String,
     respawn_screen: bool,
@@ -289,14 +286,8 @@ pub(crate) struct Core {
     test_hit: std::cell::Cell<Option<Crosshair>>,
     #[cfg(test)]
     record_hits: bool,
-    /// The tick of the behaviour's last slot change (`u64::MAX`: none; a sentinel, so the
-    /// plain tick's pick gate is one compare) and, in `pick_select_slot`, the slot selected
-    /// before it (the slot vanilla's crosshair pick of that tick reads: it picks before the
-    /// hotbar keys).
-    #[cfg_attr(not(ghast_modern), allow(dead_code))]
-    pick_select_tick: u64,
-    #[cfg_attr(not(ghast_modern), allow(dead_code))]
-    pick_select_slot: u8,
+    /// The slot this tick's crosshair picks with after a slot change.
+    slot_before: SlotBefore,
     /// 1.9+: our `attack_speed` attribute as the server synced it (the attack strength).
     /// The held slot and its server write count when the item use in progress was first
     /// seen ([`Capabilities::use_stop`]): use serial, then the hand's slot (255: off hand)
@@ -408,9 +399,7 @@ impl Core {
             dead: false,
             abilities: Abilities::default(),
             game_mode: GameMode::default(),
-            held_slot: 0,
-            sent_slot: 0,
-            slot_from_server: false,
+            slot: HotbarSlot::default(),
             open_window: 0,
             dimension: String::new(),
             respawn_screen: true,
@@ -474,8 +463,7 @@ impl Core {
             test_hit: std::cell::Cell::new(None),
             #[cfg(test)]
             record_hits: false,
-            pick_select_tick: u64::MAX,
-            pick_select_slot: 0,
+            slot_before: SlotBefore::new(),
         }
     }
 
@@ -591,8 +579,8 @@ impl Core {
 impl Core {
     /// Test hook: the held slot as both the client and the server have it (no sync packet).
     pub(crate) fn test_set_slot(&mut self, slot: u8) {
-        self.held_slot = slot;
-        self.sent_slot = slot;
+        self.slot.held = slot;
+        self.slot.sent = slot;
         self.inv.select(slot);
     }
 

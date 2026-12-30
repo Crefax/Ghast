@@ -5,6 +5,46 @@
 
 use super::*;
 
+/// The hotbar slot before the behaviour's slot change of a tick: vanilla's crosshair pick of
+/// that tick reads it (it picks before the hotbar keys).
+#[derive(Debug)]
+#[cfg_attr(not(ghast_modern), allow(dead_code))]
+pub(super) struct SlotBefore {
+    /// The tick of the last slot change (`u64::MAX`: none; a sentinel, so the plain tick's pick
+    /// gate is one compare).
+    tick: u64,
+    slot: u8,
+}
+
+impl SlotBefore {
+    pub(super) fn new() -> Self {
+        SlotBefore {
+            tick: u64::MAX,
+            slot: 0,
+        }
+    }
+
+    /// The slot changes in tick `tick`, from `before` (only the tick's first change counts).
+    pub(super) fn note(&mut self, tick: u64, before: u8) {
+        if self.tick != tick {
+            self.tick = tick;
+            self.slot = before;
+        }
+    }
+
+    /// Whether the slot changed in tick `tick`.
+    #[inline]
+    pub(super) fn changed_at(&self, tick: u64) -> bool {
+        self.tick == tick
+    }
+
+    /// The slot before the change in tick `tick`, if there was one.
+    #[cfg(ghast_modern)]
+    pub(super) fn at(&self, tick: u64) -> Option<u8> {
+        self.changed_at(tick).then_some(self.slot)
+    }
+}
+
 /// Whether rays hit the entity (`Entity.collides`): living entities, players,
 /// paintings and the solid objects (boats, minecarts, TNT, falling blocks, item frames, armor
 /// stands, leash knots, end crystals); not items, orbs, projectiles.
