@@ -2623,6 +2623,21 @@ hooked to the angler itself (no pull). Replayed by `combat_legacy.rs` (bobbers' 
 not compared: their client copies follow what they hooked) and `modern_dig.rs`
 (`fishing_pull_matches_the_oracle`).
 
+## `place_dig.jsonl.gz` (1.12.2): a block placed and dug right after
+
+`PlaceDig` (`place-dig [--out FILE]`, part of `golden`), in the format of `attacks.jsonl.gz` and through
+its machinery (`Combat`: the real key dispatch, crosshair and interaction manager). The player stands on
+a stone floor with dirt in the hand, clicks the floor, and the attack button goes down on the new block.
+47 cases: `place_dig_{still,turn,walk}_gap{0,1,2}[_late,_unanswered]` (ticks between place and dig; the
+server's block and slot updates before the next tick, three ticks after the place, or never),
+`place_dig_still_at{18..22}_gap{0,1,2}` (the place tick against the standing client's position packet in
+tick 21), `place_dig_still_confirm` (a window confirmation to answer in between), `_use_held` (the use
+button stays down), `_creative`, `_again` and `_again_held` (dug through, placed and dug again, the
+attack button released or down all the time). Without a movement packet of its own the 1.12 client
+writes nothing but the swing between the two (Grim compatibility case 15 in the `ghast-client` README).
+Replayed by `combat_legacy.rs` (`a_dig_right_after_a_place_matches_the_oracle_1_12_2`,
+`a_standing_client_is_silent_between_place_and_dig_1_12_2`).
+
 ## `entity_click_table.jsonl.gz` / `entity_clicks.jsonl.gz` (26.x): right clicks on entities
 
 `EntityClicks` (`entity-clicks [--per-type N] [--table FILE] [--out FILE]`, part of `golden`;

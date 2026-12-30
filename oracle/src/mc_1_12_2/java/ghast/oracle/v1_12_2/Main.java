@@ -92,6 +92,7 @@ public final class Main {
             case "item-use" -> write(a.path("--out", golden.resolve("item_use.jsonl.gz")), sink -> runAll(Combat.useGolden(), sink));
             case "cooldowns" -> write(a.path("--out", golden.resolve("cooldowns.jsonl.gz")), sink -> runAll(Combat.cooldownGolden(), sink));
             case "fishing-pull" -> write(a.path("--out", golden.resolve("fishing_pull.jsonl.gz")), sink -> runAll(Combat.pullGolden(), sink));
+            case "place-dig" -> write(a.path("--out", golden.resolve("place_dig.jsonl.gz")), sink -> runAll(PlaceDig.golden(), sink));
             case "pistons" -> write(a.path("--out", golden.resolve("pistons.jsonl.gz")), sink -> runAll(Pistons.golden(), sink));
             case "shulker-boxes" -> {
                 // --probe true: the collision / block-entity probe on stderr (debug only); --only NAME: one case.
@@ -252,6 +253,7 @@ public final class Main {
                   item-attacks [--out FILE]            attack attribute modifiers of every item (held in the main hand)
                   map-data [--out FILE]                map colours, icon types and map packets through the real packet and map state
                   place [--seed N] [--count N] [--out FILE]  right clicks on blocks through the real use key
+                  place-dig [--out FILE]               a block placed and dug right after: the packets between
                   air-use [--seed N] [--count N] [--out FILE]  item uses in the air (buckets, boats, bows, food...) through the real use key
                   creative-clicks [--seed N] [--count N] [--out FILE]  creative inventory screen, pick block, saved toolbars, creative window clicks
                   projectiles [--only NAME] [--out FILE]  non-living entities (thrown, arrows, fireballs, bobber, items,
@@ -340,6 +342,7 @@ public final class Main {
         write(dir.resolve("item_use.jsonl.gz"), sink -> runAll(Combat.useGolden(), sink));
         write(dir.resolve("cooldowns.jsonl.gz"), sink -> runAll(Combat.cooldownGolden(), sink));
         write(dir.resolve("fishing_pull.jsonl.gz"), sink -> runAll(Combat.pullGolden(), sink));
+        write(dir.resolve("place_dig.jsonl.gz"), sink -> runAll(PlaceDig.golden(), sink));
         write(dir.resolve("piston_facts.jsonl.gz"), Pistons::facts);
         write(dir.resolve("face_shapes.jsonl.gz"), sink -> FaceDump.lines().forEach(sink));
         write(dir.resolve("selection_boxes.jsonl.gz"), sink -> SelectionDump.lines().forEach(sink));

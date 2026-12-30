@@ -501,7 +501,7 @@ final class Combat {
         return new PacketByteBuf(Unpooled.buffer());
     }
 
-    private static Wire wire(Packet<?> type, PacketByteBuf b) {
+    static Wire wire(Packet<?> type, PacketByteBuf b) {
         byte[] out = new byte[b.readableBytes()];
         b.getBytes(b.readerIndex(), out);
         try {
@@ -1017,14 +1017,14 @@ final class Combat {
 
     // ---- cases ---------------------------------------------------------------------------------------
 
-    private static Scenario flat(String name, float yaw) {
+    static Scenario flat(String name, float yaw) {
         Scenario sc = new Scenario(name).spawn(0.5, 64, 0.5, yaw, 20.0F);
         sc.fill(-24, 63, -24, 24, 63, 24, 1, 0);
         sc.onGround = true;
         return sc;
     }
 
-    private static Setup setupOf(Scenario sc, String kind) {
+    static Setup setupOf(Scenario sc, String kind) {
         Setup s = new Setup();
         s.kind = kind;
         sc.versionSetup = s;
@@ -1032,7 +1032,7 @@ final class Combat {
     }
 
     /** The held stacks at setup: the slots and the server's attack speed for slot 0. */
-    private static void hold(Setup s, ItemStack slot0, ItemStack slot1) {
+    static void hold(Setup s, ItemStack slot0, ItemStack slot1) {
         if (slot0 != null) {
             s.setup.add(slot(36, slot0));
         }
