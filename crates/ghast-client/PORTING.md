@@ -254,7 +254,8 @@ act on a later tick, exactly as in the TypeScript contract.
 
 The TypeScript contract decrements the held count for every block item it places. ghast does it where
 the version's own placement rules say that the client places the block (none in creative mode), as the
-vanilla client does. Any other placement waits for the server's set_slot.
+vanilla client does, and later in the same tick: right after `ctx.place()` the inventory still shows the
+old count. Any other placement waits for the server's set_slot.
 A behaviour that counts its stock should read `ctx.inventory()` and not keep its own counter.
 
 ### 3.8 Flight
