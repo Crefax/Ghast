@@ -1695,7 +1695,7 @@ fn the_pick_area_changes_no_pick() {
                         .with_metadata(true)
                         .with_client_motion(view),
                 ));
-                e.core.record_hits = true;
+                e.core.test.record_hits = true;
                 if kind == 2 {
                     e.handle(Inbound::GameState {
                         reason: 3,
@@ -1788,7 +1788,7 @@ fn the_pick_area_changes_no_pick() {
                     };
                     let out = if n == 1 { whole(run) } else { run() };
                     sent += u32::from(picks.1.is_some());
-                    let hit = e.core.test_hit.take().map(|c| match c {
+                    let hit = e.core.test.hit.take().map(|c| match c {
                         Crosshair::Entity { index, hit } => {
                             keys += 1;
                             item += u32::from(modern && kind == 4);

@@ -237,7 +237,7 @@ thread_local! {
 fn set_look<S: Sim>(e: &mut Engine<S>, look: (f32, f32), aim: bool) {
     if aim {
         e.core.force_look(look);
-        e.core.forced_aim = true;
+        e.core.test.aim = true;
         e.core.aimed = true;
     } else {
         e.core.force_look(look);

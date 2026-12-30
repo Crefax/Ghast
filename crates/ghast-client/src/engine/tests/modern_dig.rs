@@ -269,7 +269,7 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
         let mut o = opts(GAME);
         o.inventory = INVENTORY;
         let mut e: Engine<Box<dyn Sim>> = Engine::new(o, Box::new(ModernSim::test_overworld()));
-        e.core.record_hits = true;
+        e.core.test.record_hits = true;
         e.handle(Inbound::JoinGame(JoinGame {
             entity_id: own_id,
             game_mode: GameMode::Survival,
@@ -453,7 +453,7 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
             let look = (f32v(&input["yaw"]), f32v(&input["pitch"]));
             if aim {
                 e.core.force_look(look);
-                e.core.forced_aim = true;
+                e.core.test.aim = true;
                 e.core.aimed = true;
             } else {
                 e.core.force_look(look);
@@ -519,7 +519,7 @@ fn replay(file: &str, own_id: i32, aim: bool) -> DigSummary {
                 }
             }
             // The crosshair of the key handling, on the ticks the engine picks (a button down).
-            if let Some(t) = e.core.test_hit.take()
+            if let Some(t) = e.core.test.hit.take()
                 && let Some(want) = rec["hit"].as_str()
             {
                 use crate::sim::Crosshair;

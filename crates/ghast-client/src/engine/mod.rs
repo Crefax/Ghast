@@ -140,7 +140,7 @@ pub(super) mod armed {
     pub(crate) const PUSH: u8 = 2;
     /// `Core::want_flying` may be set.
     pub(crate) const FLYING: u8 = 4;
-    /// Test hook: `Core::forced_look` may be set (only test builds set it).
+    /// Test hook: `TestHooks::look` may be set (only test builds set it).
     pub(crate) const FORCED: u8 = 8;
     /// [`HotbarSlot::sync_due`] may be true (the slot sync after the turn).
     pub(crate) const SLOT: u8 = 16;
@@ -247,9 +247,6 @@ pub(crate) struct Core {
     chat_session_due: bool,
     /// 1.21.4+: this tick sent `player_loaded` (no mouse turn on it).
     gate_tick: bool,
-    /// Test hook: the level-load gate's "section compiled" / "timed out" inputs.
-    #[cfg(test)]
-    test_gate: Option<(bool, bool)>,
     /// Server resource packs ([`crate::packs`]; `None` until one is offered).
     packs: Option<Box<crate::packs::ServerPacks>>,
     /// Time origin for nanosecond timestamps (chunk batch timing).
@@ -270,22 +267,9 @@ pub(crate) struct Core {
     armed: u8,
     /// The wire's block-prediction sequence after the last packets written (1.19+).
     sequence: Option<i32>,
-    /// Test hook: this tick's look, set instead of a rotation step.
+    /// What the tests set and read.
     #[cfg(test)]
-    forced_look: Option<(f32, f32)>,
-    /// Test hook: `forced_look` is where this tick's turn lands (set with `aimed`), instead of
-    /// a rotation step: the look reaches the tick at the aim's turn point, not before the
-    /// behaviour's actions. A flag on `forced_look` (one test on the tick, not two).
-    #[cfg(test)]
-    forced_aim: bool,
-    /// Test hook: the crosshair of this tick's key handling (`None`: not picked: no button),
-    /// recorded only while `record_hits` is set (the engine bench is a test build too: the
-    /// copy is not paid on its pick ticks). A `Cell`: the out-of-line 26.x attack-range pick
-    /// records it through the shared `Core` the pick query borrows.
-    #[cfg(test)]
-    test_hit: std::cell::Cell<Option<Crosshair>>,
-    #[cfg(test)]
-    record_hits: bool,
+    test: TestHooks,
     /// The slot this tick's crosshair picks with after a slot change.
     slot_before: SlotBefore,
     /// 1.9+: the held stack's (item, damage) as the last player tick saw it (the attack
@@ -306,6 +290,26 @@ pub(crate) struct Core {
     /// What only the HUD shows of our own state: written when the server sends it, read by
     /// nothing on the tick.
     shown: Shown,
+}
+
+/// [`Core::test`].
+#[cfg(test)]
+#[derive(Debug, Default)]
+struct TestHooks {
+    /// The level-load gate's "section compiled" / "timed out" inputs.
+    gate: Option<(bool, bool)>,
+    /// This tick's look, set instead of a rotation step.
+    look: Option<(f32, f32)>,
+    /// `look` is where this tick's turn lands (set with `aimed`), instead of a rotation step:
+    /// the look reaches the tick at the aim's turn point, not before the behaviour's actions. A
+    /// flag on `look` (one test on the tick, not two).
+    aim: bool,
+    /// The crosshair of this tick's key handling (`None`: not picked: no button), recorded only
+    /// while `record_hits` is set (the engine bench is a test build too: the copy is not paid on
+    /// its pick ticks). A `Cell`: the out-of-line 26.x attack-range pick records it through the
+    /// shared `Core` the pick query borrows.
+    hit: std::cell::Cell<Option<Crosshair>>,
+    record_hits: bool,
 }
 
 /// [`Core::shown`].
@@ -435,8 +439,6 @@ impl Core {
             level: LevelLoad::new(gate),
             chat_session_due: false,
             gate_tick: false,
-            #[cfg(test)]
-            test_gate: None,
             packs: None,
             origin: Instant::now(),
             entity_push,
@@ -447,13 +449,7 @@ impl Core {
                 | if history { armed::HISTORY } else { 0 },
             sequence: None,
             #[cfg(test)]
-            forced_look: None,
-            #[cfg(test)]
-            forced_aim: false,
-            #[cfg(test)]
-            test_hit: std::cell::Cell::new(None),
-            #[cfg(test)]
-            record_hits: false,
+            test: TestHooks::default(),
             slot_before: SlotBefore::new(),
         }
     }
@@ -532,9 +528,9 @@ impl Core {
 
 #[cfg(test)]
 impl Core {
-    /// Test hook: this tick's look without a rotation step ([`Core::forced_look`]).
+    /// Test hook: this tick's look without a rotation step ([`TestHooks::look`]).
     pub(crate) fn force_look(&mut self, look: (f32, f32)) {
-        self.forced_look = Some(look);
+        self.test.look = Some(look);
         self.armed |= armed::FORCED;
     }
 

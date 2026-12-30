@@ -744,8 +744,8 @@ impl TickContext<'_> {
         let c = &*self.core;
         let now = (c.pose.yaw, c.pose.pitch);
         #[cfg(test)]
-        if let Some(l) = c.forced_look
-            && !c.forced_aim
+        if let Some(l) = c.test.look
+            && !c.test.aim
         {
             return l;
         }

@@ -256,7 +256,7 @@ fn level_gate<S: Sim>(c: &mut Core, sim: &mut S) {
     // ours: the nine columns on two consecutive ticks.
     let compiled = c.ready && compiled;
     #[cfg(test)]
-    let (compiled, timed_out) = c.test_gate.unwrap_or((compiled, timed_out));
+    let (compiled, timed_out) = c.test.gate.unwrap_or((compiled, timed_out));
     if sim.load_gate_tick(compiled, timed_out) {
         c.level.gate = LevelGate::Loaded;
         c.gate_tick = true;
@@ -418,7 +418,7 @@ fn frame_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
     debug_assert!(!c.gate_tick || c.armed & armed::GATE != 0);
     debug_assert!(c.entity_push == c.entity_push_sim || c.armed & armed::PUSH != 0);
     #[cfg(test)]
-    debug_assert!(c.forced_look.is_none() || c.armed & armed::FORCED != 0);
+    debug_assert!(c.test.look.is_none() || c.armed & armed::FORCED != 0);
     debug_assert!(!c.slot.sync_due() || c.armed & armed::SLOT != 0);
     debug_assert_eq!(
         c.opts.silent_budget_sq.is_some(),
@@ -638,10 +638,10 @@ fn armed_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
     }
     c.armed &= !armed::TURN;
     #[cfg(test)]
-    if let Some((yaw, pitch)) = c.forced_look.take() {
-        if !c.forced_aim || (c.aimed && !c.gate_tick) {
+    if let Some((yaw, pitch)) = c.test.look.take() {
+        if !c.test.aim || (c.aimed && !c.gate_tick) {
             // A forced aim lands where the turn would (below), skipping the rotation.
-            c.forced_aim = false;
+            c.test.aim = false;
             c.turned = yaw != c.pose.yaw || pitch != c.pose.pitch;
             c.pose.yaw = yaw;
             c.pose.pitch = pitch;

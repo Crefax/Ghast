@@ -76,9 +76,9 @@ pub(super) fn modern_crosshair(
 
 /// The key handling's 26.x crosshair after the normal pick `normal`: [`modern_crosshair`]
 /// when the attack range can pick (something in hand, an item in use, or a slot change this
-/// tick: [`SlotBefore`]), else `normal`. In test builds it records the crosshair
-/// itself in `test_hit` (when `record_hits` is set). Out of line: every version's plain tick
-/// sees only one call site, on ticks with a button down, and no 26.x gate.
+/// tick: [`SlotBefore`]), else `normal`. In test builds it records the crosshair itself
+/// (`TestHooks::hit`). Out of line: every version's plain tick sees only one call site, on ticks
+/// with a button down, and no 26.x gate.
 #[inline(never)]
 pub(super) fn modern_attack_pick(
     c: &Core,
@@ -92,8 +92,8 @@ pub(super) fn modern_attack_pick(
     }
     let (t, _hit) = modern_crosshair(c, sim, q, normal, right);
     #[cfg(test)]
-    if c.record_hits {
-        c.test_hit.set(Some(_hit));
+    if c.test.record_hits {
+        c.test.hit.set(Some(_hit));
     }
     t
 }

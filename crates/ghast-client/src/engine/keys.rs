@@ -168,8 +168,8 @@ fn crosshair_pick<S: Sim>(
     };
     let mut crosshair = sim.crosshair_target(&q);
     #[cfg(test)]
-    if c.record_hits {
-        c.test_hit.set(Some(crosshair));
+    if c.test.record_hits {
+        c.test.hit.set(Some(crosshair));
     }
     // 26.x: the active item's attack range picks first (out of line).
     if c.opts.caps.item_model == crate::version::ItemModel::Components {

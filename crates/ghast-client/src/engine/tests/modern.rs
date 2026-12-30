@@ -2907,7 +2907,7 @@ fn joins_match_the_oracle() {
                         other => panic!("{name}: event {other}"),
                     }
                 }
-                e.core.test_gate = Some((compiled, timed_out));
+                e.core.test.gate = Some((compiled, timed_out));
                 // The oracle's mouse: the input look, from the tick after the gate on.
                 if e.core.client_loaded() {
                     e.core
