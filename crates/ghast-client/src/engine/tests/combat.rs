@@ -1370,9 +1370,9 @@ fn respawn_keeps_what_the_new_player_keeps() {
             movement_speed: None,
             attack_speed: Some((1.6, vec![(m, 0.4, 0)])),
         });
-        assert_eq!(e.core.attack_speed, 2.0, "{v}");
+        assert_eq!(e.core.attack.speed, 2.0, "{v}");
         respawn(&mut e, keep);
-        assert_eq!(e.core.attack_speed, want, "{v} keep {keep}");
+        assert_eq!(e.core.attack.speed, want, "{v} keep {keep}");
         assert_eq!(e.core.hands.attack_speed, want, "{v} keep {keep}");
     }
     let attr = |name, base, modifiers| crate::common::AttributeUpdate {
@@ -1401,10 +1401,10 @@ fn respawn_keeps_what_the_new_player_keeps() {
                 entity_id: 7,
                 attributes: list,
             });
-            let before = (e.core.attack_speed, e.core.attack_knockback);
+            let before = (e.core.attack.speed, e.core.attack.knockback);
             assert_eq!(before, (2.0, false), "{v}");
             respawn(&mut e, keep);
-            let attack = (e.core.attack_speed, e.core.attack_knockback);
+            let attack = (e.core.attack.speed, e.core.attack.knockback);
             for _ in 0..12 {
                 tick(&mut e, t0, |ctx| ctx.set_controls(WALK));
             }

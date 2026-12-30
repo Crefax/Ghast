@@ -288,28 +288,21 @@ pub(crate) struct Core {
     record_hits: bool,
     /// The slot this tick's crosshair picks with after a slot change.
     slot_before: SlotBefore,
-    /// 1.9+: our `attack_speed` attribute as the server synced it (the attack strength).
-    /// The held slot and its server write count when the item use in progress was first
-    /// seen ([`Capabilities::use_stop`]): use serial, then the hand's slot (255: off hand)
-    /// and its server write count, or (0, item id).
     /// 1.9+: the held stack's (item, damage) as the last player tick saw it (the attack
     /// cooldown resets when it changes, [`Capabilities::cooldown_reset`]).
     cooldown_held: (i32, i16),
     /// 1.9+ item cooldowns ([`crate::cooldown`]).
     pub(crate) cooldowns: crate::cooldown::ItemCooldowns,
+    /// The held slot and its server write count when the item use in progress was first
+    /// seen ([`Capabilities::use_stop`]): use serial, then the hand's slot (255: off hand)
+    /// and its server write count, or (0, item id).
     use_mark: Option<(u32, u8, u16)>,
     /// The head yaw the last movement step left (the key handling's pick turns with it on 1.8,
     /// [`Capabilities::pick_head_yaw`], and for a 1.16.5 passenger); `None` before the first
     /// step and on the versions that never pick with it ([`Sim::keeps_head_yaw`]).
     head_yaw: Option<f32>,
-    attack_speed: f64,
-    /// 26.x: our `attack_knockback` attribute as the server synced it is above 0 (an attack
-    /// that lands then slows the player without a sprint; vanilla servers never sync it).
-    attack_knockback: bool,
-    /// The base values of `attack_speed` and `attack_knockback` (above 0) as last synced: a
-    /// 26.x respawn without `KEEP_ATTRIBUTE_MODIFIERS` keeps only these
-    /// ([`Capabilities::respawn_keeps_attribute_bases`]).
-    attack_bases: (f64, bool),
+    /// Our attack attributes as the server synced them.
+    attack: AttackAttributes,
     /// What only the HUD shows of our own state: written when the server sends it, read by
     /// nothing on the tick.
     shown: Shown,
@@ -430,9 +423,7 @@ impl Core {
             cooldowns: crate::cooldown::ItemCooldowns::default(),
             use_mark: None,
             head_yaw: None,
-            attack_speed: 4.0,
-            attack_knockback: false,
-            attack_bases: (4.0, false),
+            attack: AttackAttributes::default(),
             shown: Shown::default(),
             aqua_affinity: false,
             broken_now: Vec::new(),
@@ -490,7 +481,7 @@ impl Core {
         self.dead = false;
         self.update_rare();
         self.hands.reset();
-        self.hands.attack_speed = self.attack_speed;
+        self.hands.attack_speed = self.attack.speed;
         // 26.x (oracle `attacks.jsonl.gz`): a new player's attack strength ticker is 0 at its
         // first key handling (the engine counts the tick there: start from a reset).
         if self.opts.caps.item_model == crate::version::ItemModel::Components {

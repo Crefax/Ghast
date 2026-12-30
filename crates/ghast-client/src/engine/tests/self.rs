@@ -452,7 +452,7 @@ fn attack_charge_is_the_indicator() {
             (4.0, 5, 1.0),
             (f64::INFINITY, 0, 0.0),
         ] {
-            e.core.attack_speed = speed;
+            e.core.attack.speed = speed;
             e.core.hands.ticks_since_swing = ticks;
             let view = TickView {
                 core: &e.core,

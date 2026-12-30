@@ -412,9 +412,9 @@ fn health_above_zero_revives() {
 #[test]
 fn join_resets_the_attack_attributes() {
     let mut e = joined(GameVersion::V26_1);
-    e.core.attack_speed = 1024.0;
-    e.core.attack_bases = (1024.0, true);
-    e.core.attack_knockback = true;
+    e.core.attack.speed = 1024.0;
+    e.core.attack.bases = (1024.0, true);
+    e.core.attack.knockback = true;
     e.handle(Inbound::StartConfiguration);
     e.handle(Inbound::JoinGame(JoinGame {
         entity_id: 7,
@@ -424,10 +424,10 @@ fn join_resets_the_attack_attributes() {
         dimension_nbt: None,
         respawn_screen: true,
     }));
-    assert_eq!(e.core.attack_speed, 4.0);
+    assert_eq!(e.core.attack.speed, 4.0);
     assert_eq!(e.core.hands.attack_speed, 4.0);
-    assert_eq!(e.core.attack_bases, (4.0, false));
-    assert!(!e.core.attack_knockback);
+    assert_eq!(e.core.attack.bases, (4.0, false));
+    assert!(!e.core.attack.knockback);
 }
 
 /// A behaviour that has finished on its first tick, with the entity events on.

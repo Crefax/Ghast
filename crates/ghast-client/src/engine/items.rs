@@ -317,7 +317,7 @@ pub(super) fn attack_knockback(c: &Core) -> i32 {
         c.inv.held().map_or(0, |s| i32::from(knockback(s)))
     } else {
         // 26.x: the client's attack_knockback attribute (the enchantment is the server's).
-        i32::from(c.attack_knockback)
+        i32::from(c.attack.knockback)
     }
 }
 
@@ -333,7 +333,7 @@ pub(super) fn weapon_takes_click(c: &Core, ticks: u32) -> bool {
     {
         use ghast_inventory::modern::{minimum_attack_charge, piercing_weapon};
         let v = c.inv.version();
-        return hands::charge_missing(ticks, c.attack_speed, minimum_attack_charge(v, st))
+        return hands::charge_missing(ticks, c.attack.speed, minimum_attack_charge(v, st))
             || piercing_weapon(v, st);
     }
     let _ = (c, ticks);
@@ -351,7 +351,7 @@ pub(super) fn attack_hurts(sim: &(impl Sim + ?Sized), id: i32) -> bool {
 /// Whether a sprint attack made `ticks` ticks after the last swing gets its sprint knockback:
 /// always on 1.8, at an attack strength above 0.9 on 1.9+.
 pub(super) fn sprint_bonus(c: &Core, ticks: u32) -> bool {
-    !c.opts.caps.combat_1_9 || hands::attack_strength_at(ticks, c.attack_speed) > 0.9
+    !c.opts.caps.combat_1_9 || hands::attack_strength_at(ticks, c.attack.speed) > 0.9
 }
 
 /// 1.8 / 1.12 `Item.postHit` of the held stack after a hit on a living entity: a sword loses 1,

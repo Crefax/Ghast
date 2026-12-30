@@ -80,8 +80,8 @@ pub(super) fn legacy_attributes(
         for &(id, amount, op) in &modifiers {
             m.insert(id.as_u128(), amount, op as u8);
         }
-        c.attack_speed = m.value(base);
-        c.hands.attack_speed = c.attack_speed;
+        c.attack.speed = m.value(base);
+        c.hands.attack_speed = c.attack.speed;
     }
 }
 
@@ -111,16 +111,16 @@ pub(super) fn modern_attributes(
     attributes: &[crate::common::AttributeUpdate],
 ) {
     if let Some(a) = attributes.iter().find(|a| a.name == "attack_speed") {
-        c.attack_speed = modern_attribute_value(a);
-        c.hands.attack_speed = c.attack_speed;
-        c.attack_bases.0 = a.base;
+        c.attack.speed = modern_attribute_value(a);
+        c.hands.attack_speed = c.attack.speed;
+        c.attack.bases.0 = a.base;
     }
     // 26.x Player.attack: knockback = (float) attack_knockback / 2 (+ 0.5 for a
     // sprint hit); the attribute's range is 0 … 5, so only a positive value
     // counts.
     if let Some(a) = attributes.iter().find(|a| a.name == "attack_knockback") {
-        c.attack_knockback = modern_attribute_value(a) as f32 / 2.0 > 0.0;
-        c.attack_bases.1 = a.base.clamp(0.0, 5.0) as f32 / 2.0 > 0.0;
+        c.attack.knockback = modern_attribute_value(a) as f32 / 2.0 > 0.0;
+        c.attack.bases.1 = a.base.clamp(0.0, 5.0) as f32 / 2.0 > 0.0;
     }
     if let Some(a) = attributes.iter().find(|a| a.name == "max_health") {
         c.shown.max_health = modern_attribute_value(a) as f32;
@@ -218,6 +218,38 @@ pub(super) fn game_mode_abilities(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
     c.abilities = a;
     c.pose.flying = a.flying();
     sim.abilities(a);
+}
+
+/// Our attack attributes as the server synced them; the default is a new player's.
+#[derive(Debug)]
+pub(super) struct AttackAttributes {
+    /// 1.9+: `attack_speed` (the attack strength; the hands keep a copy).
+    pub(super) speed: f64,
+    /// 26.x: `attack_knockback` is above 0 (an attack that lands then slows the player without a
+    /// sprint; vanilla servers never sync it).
+    pub(super) knockback: bool,
+    /// The base values of `speed` and `knockback` as last synced: a 26.x respawn without
+    /// `KEEP_ATTRIBUTE_MODIFIERS` keeps only these
+    /// ([`Capabilities::respawn_keeps_attribute_bases`]).
+    pub(super) bases: (f64, bool),
+}
+
+impl Default for AttackAttributes {
+    fn default() -> Self {
+        AttackAttributes {
+            speed: 4.0,
+            knockback: false,
+            bases: (4.0, false),
+        }
+    }
+}
+
+impl AttackAttributes {
+    /// `assignBaseValues`: the modifiers go, the base values stay.
+    pub(super) fn drop_modifiers(&mut self) {
+        self.speed = self.bases.0.clamp(0.0, 1024.0);
+        self.knockback = self.bases.1;
+    }
 }
 
 /// The selected hotbar slot.

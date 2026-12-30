@@ -114,7 +114,7 @@ fn busy(v: GameVersion) -> Engine<Box<dyn Sim>> {
     c.pending.clear();
     c.out.clear();
     assert!(c.abilities.flying() && c.abilities.creative_mode(), "{v:?}");
-    assert_eq!((c.slot.held, c.attack_speed), (4, 6.0), "{v:?}");
+    assert_eq!((c.slot.held, c.attack.speed), (4, 6.0), "{v:?}");
     e
 }
 
@@ -148,7 +148,7 @@ fn check_new_player(e: &Engine<Box<dyn Sim>>, what: &str) {
     assert_eq!(c.pending.effects(), [EffectEvent::Cleared], "{what}");
     assert_eq!(c.last_hurt, None, "{what}");
     assert_eq!(c.shown.experience, Experience::default(), "{what}");
-    assert_eq!(c.hands.attack_speed, c.attack_speed, "{what}");
+    assert_eq!(c.hands.attack_speed, c.attack.speed, "{what}");
     assert!((c.level.wait, c.level.near_loaded) == (0, 0) && !c.level.started);
     assert_ne!(c.level.gate, LevelGate::Loaded, "{what}");
 }
@@ -213,14 +213,14 @@ fn a_respawn_makes_a_new_player() {
                 } else {
                     (4.0, 20.0, 0.0)
                 };
-                assert_eq!(c.attack_speed, speed, "{what}");
+                assert_eq!(c.attack.speed, speed, "{what}");
                 assert_eq!(
                     (c.shown.max_health, c.shown.armor),
                     (health, armor),
                     "{what}"
                 );
                 let bases = caps.respawn_keeps_attribute_bases || (modern && keep & 1 != 0);
-                assert_eq!(c.attack_knockback, bases, "{what}");
+                assert_eq!(c.attack.knockback, bases, "{what}");
                 // the food is the new player's; the health too on 26.x without the old data
                 assert_eq!((c.health.food, c.health.saturation), (20, 5.0), "{what}");
                 let healed = caps.respawn_resets_health && keep & 2 == 0;
@@ -271,8 +271,8 @@ fn a_join_makes_everything_new() {
         assert_eq!((c.slot.held, c.slot.sent), (0, 0), "{what}");
         assert!(!c.slot.from_server, "{what}");
         assert_eq!(c.health, Health::default(), "{what}");
-        assert_eq!((c.attack_speed, c.attack_knockback), (4.0, false), "{what}");
-        assert_eq!(c.attack_bases, (4.0, false), "{what}");
+        assert_eq!((c.attack.speed, c.attack.knockback), (4.0, false), "{what}");
+        assert_eq!(c.attack.bases, (4.0, false), "{what}");
         assert_eq!((c.shown.max_health, c.shown.armor), (20.0, 0.0), "{what}");
         assert_eq!(c.shown.weather, Weather::default(), "{what}");
         assert_eq!(

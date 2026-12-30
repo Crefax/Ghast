@@ -197,7 +197,7 @@ macro_rules! shared_getters {
         pub fn attack_charge(&self) -> f32 {
             if self.core.opts.caps.combat_1_9 {
                 let ticks = self.core.hands.ticks_since_swing;
-                crate::hands::attack_charge_at(ticks, self.core.attack_speed)
+                crate::hands::attack_charge_at(ticks, self.core.attack.speed)
             } else {
                 1.0
             }

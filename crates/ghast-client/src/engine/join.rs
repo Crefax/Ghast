@@ -48,9 +48,7 @@ pub(super) fn join_game(c: &mut Core, sim: &mut (impl Sim + ?Sized), j: crate::c
     c.abilities = Abilities::default();
     // A new player with default attributes and a new interaction manager: hotbar slot
     // 0 on both sides.
-    c.attack_speed = 4.0;
-    c.attack_knockback = false;
-    c.attack_bases = (4.0, false);
+    c.attack = AttackAttributes::default();
     c.shown = Shown {
         hardcore: j.hardcore,
         ..Shown::default()
@@ -117,12 +115,9 @@ pub(super) fn respawn(
         c.shown.max_health = c.shown.max_health_base;
         c.shown.armor = 0.0;
         if c.opts.caps.respawn_keeps_attribute_bases {
-            c.attack_speed = c.attack_bases.0.clamp(0.0, 1024.0);
-            c.attack_knockback = c.attack_bases.1;
+            c.attack.drop_modifiers();
         } else {
-            c.attack_speed = 4.0;
-            c.attack_knockback = false;
-            c.attack_bases = (4.0, false);
+            c.attack = AttackAttributes::default();
         }
     }
     let old = c.pose;

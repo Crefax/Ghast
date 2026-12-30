@@ -378,7 +378,7 @@ where
                 eprintln!(
                     "t{k} keys {keys} ours {out:?}\n    got {got:?}\n   want {want:?}\n   swing {} speed {} using {} food {} vel {:?} oracle {}",
                     e.core.hands.ticks_since_swing,
-                    e.core.attack_speed,
+                    e.core.attack.speed,
                     e.core.hands.using_item(),
                     e.core.health.food,
                     vel(&e),
