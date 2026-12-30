@@ -107,7 +107,7 @@ fn freeze_and_step_hold_the_game_time() {
             [Some(1002), Some(1003), Some(1003), Some(1003)],
             "{v:?}"
         );
-        assert_eq!(e.core.tick_rate.frozen_steps, 0);
+        assert_eq!(e.core.time.tick_rate().frozen_steps, 0);
         // /tick rate 5 and unfreeze: the rate is kept, the time runs (ghast keeps 50 ms ticks).
         e.handle(decode(v, &state(v, 5.0, false)));
         let (r, changed, age) = tick(&mut e);

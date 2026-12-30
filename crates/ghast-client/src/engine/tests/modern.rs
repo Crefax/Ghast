@@ -3087,7 +3087,7 @@ fn world_time_follows_the_day_clock() {
                 e.note_inbound(t0);
                 e.tick(&mut Idle, t0);
             }
-            e.core.clocks.world_time(e.core.day_clock).unwrap()
+            e.core.time.world_time().unwrap()
         };
     // the end clock (id 1) is listed first: the day is still the overworld's (id 0)
     let t = feed(

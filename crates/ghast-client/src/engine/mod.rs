@@ -27,11 +27,11 @@
 //! surface for the connection; the rest is split by topic: `behavior.rs` (the contract),
 //! `events.rs` ([`TickEvents`]), `inbound.rs` (`Engine::handle`) with `join.rs` (join, respawn),
 //! `teleport.rs` and `own_state.rs` (health, effects, attributes, game state), `tick.rs`
-//! (`Engine::tick_with`) with `keys.rs` (the buttons), `screens.rs` (the sign editor and sleep),
-//! `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]), `view.rs` ([`TickView`]),
-//! `items.rs` (the client's own item effects), `clicks.rs` (the version's click rules and
-//! predictions), `pick.rs` (the crosshair), `creative.rs` (legacy creative inventory actions)
-//! and `tests/`.
+//! (`Engine::tick_with`) with `time.rs` (the clocks), `keys.rs` (the buttons) and `screens.rs`
+//! (the sign editor and sleep), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
+//! `view.rs` ([`TickView`]), `items.rs` (the client's own item effects), `clicks.rs` (the
+//! version's click rules and predictions), `pick.rs` (the crosshair), `creative.rs` (legacy
+//! creative inventory actions) and `tests/`.
 
 use std::panic::{AssertUnwindSafe, catch_unwind};
 use std::sync::Arc;
@@ -65,6 +65,7 @@ mod plugin_channel;
 mod screens;
 mod teleport;
 mod tick;
+mod time;
 mod view;
 mod windows;
 
@@ -86,6 +87,7 @@ use self::pick::*;
 use self::screens::*;
 use self::teleport::*;
 use self::tick::*;
+use self::time::*;
 
 /// Pending chat messages kept for the behaviour; more are dropped (and counted) while the
 /// behaviour is not ticking.
@@ -204,13 +206,8 @@ pub(crate) struct Core {
     aimed: bool,
     controls: Controls,
     health: Health,
-    /// The world's clocks (`update_time`) and the network id of the dimension's day clock.
-    clocks: crate::common::Clocks,
-    day_clock: Option<i32>,
-    /// The server's tick rate and freeze state (`ticking_state` / `ticking_step`).
-    tick_rate: crate::common::TickRate,
-    /// The clock tick `tick_rate` and `clocks` call for (`tick::ClockMode::of` of them).
-    clock_mode: tick::ClockMode,
+    /// The world's clocks and the server's tick rate.
+    time: LevelTime,
     dead: bool,
     abilities: Abilities,
     game_mode: GameMode,
@@ -468,10 +465,7 @@ impl Core {
             aimed: false,
             controls: Controls::default(),
             health: Health::default(),
-            clocks: crate::common::Clocks::default(),
-            day_clock: None,
-            tick_rate: crate::common::TickRate::default(),
-            clock_mode: tick::ClockMode::Idle,
+            time: LevelTime::new(),
             dead: false,
             abilities: Abilities::default(),
             game_mode: GameMode::default(),

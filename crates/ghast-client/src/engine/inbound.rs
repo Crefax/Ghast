@@ -194,12 +194,7 @@ impl<S: Sim> Engine<S> {
                 woke_up(c);
             }
             Inbound::UseBed { .. } | Inbound::WakeUp(_) => {}
-            Inbound::Time(t) => {
-                c.clocks.apply(&t);
-                c.clock_mode = super::tick::ClockMode::of(&c.tick_rate, &c.clocks);
-                // the dimension's day clock (26.x: by its world clock registry id)
-                c.day_clock = sim.day_clock();
-            }
+            Inbound::Time(t) => c.time.update(&t, sim.day_clock()),
             Inbound::Health(h) => health_update(c, sim, h),
             Inbound::Death(d) => {
                 if d.entity_id == c.entity_id && !c.respawn_screen {
@@ -338,16 +333,11 @@ impl<S: Sim> Engine<S> {
                 entity,
             } => face_at(c, sim, from_eyes, target, entity),
             Inbound::TickingState { rate, frozen } => {
-                // ClientPacketListener.handleTickingState (TickRateManager.setTickRate: at
-                // least 1).
-                c.tick_rate.rate = rate.max(1.0);
-                c.tick_rate.frozen = frozen;
-                c.clock_mode = super::tick::ClockMode::of(&c.tick_rate, &c.clocks);
+                c.time.set_rate(rate, frozen);
                 c.pending.more().tick_rate = true;
             }
             Inbound::TickingStep(steps) => {
-                c.tick_rate.frozen_steps = steps;
-                c.clock_mode = super::tick::ClockMode::of(&c.tick_rate, &c.clocks);
+                c.time.set_steps(steps);
                 c.pending.more().tick_rate = true;
             }
             Inbound::ShowDialog(d) => {

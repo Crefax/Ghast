@@ -118,7 +118,7 @@ macro_rules! shared_getters {
         /// between the server's updates); `None` before the first update.
         #[must_use]
         pub fn world_time(&self) -> Option<crate::common::WorldTime> {
-            self.core.clocks.world_time(self.core.day_clock)
+            self.core.time.world_time()
         }
 
         /// The game time of the server's last `update_time` as it sent it, not counted on
@@ -129,7 +129,7 @@ macro_rules! shared_getters {
         /// steps of about 20.
         #[must_use]
         pub fn server_game_time(&self) -> Option<i64> {
-            self.core.clocks.server_age()
+            self.core.time.server_age()
         }
 
         /// The server's tick rate and freeze state (`/tick rate`, `/tick freeze`, `/tick step`;
@@ -139,7 +139,7 @@ macro_rules! shared_getters {
         /// Changes show in [`TickEvents::tick_rate_changed`](crate::TickEvents::tick_rate_changed).
         #[must_use]
         pub fn tick_rate(&self) -> crate::common::TickRate {
-            self.core.tick_rate
+            self.core.time.tick_rate()
         }
     };
     (@ game_mode) => {

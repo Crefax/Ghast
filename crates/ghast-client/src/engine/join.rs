@@ -29,10 +29,7 @@ pub(super) fn join_game(c: &mut Core, sim: &mut (impl Sim + ?Sized), j: crate::c
     // the world packet routing).
     c.dimension = j.dimension;
     c.joined = true;
-    // A new client level has a new TickRateManager (the server sends its state
-    // with the level info).
-    c.tick_rate = crate::common::TickRate::default();
-    c.clock_mode = super::tick::ClockMode::of(&c.tick_rate, &c.clocks);
+    c.time.new_level();
     // A new client level has an empty scoreboard. On 26.x the scoreboard is the play
     // listener's: a reconfiguration empties it, another login does not.
     if !c.opts.caps.configuration_state {

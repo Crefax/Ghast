@@ -224,7 +224,7 @@ fn a_respawn_makes_a_new_player() {
                 assert_eq!((c.health.health, c.health.absorption), want, "{what}");
                 assert_eq!(c.pending.health_changed, healed, "{what}");
                 // the server's own state goes on
-                assert_eq!(c.tick_rate.frozen, modern, "{what}");
+                assert_eq!(c.time.tick_rate().frozen, modern, "{what}");
                 let hud = c.hud.as_deref().unwrap();
                 assert!(hud.title().is_some(), "{what}: the title stays");
                 // and the session goes on from there
@@ -268,7 +268,11 @@ fn a_join_makes_everything_new() {
         assert_eq!(c.attack_bases, (4.0, false), "{what}");
         assert_eq!((c.shown.max_health, c.shown.armor), (20.0, 0.0), "{what}");
         assert_eq!(c.shown.weather, Weather::default(), "{what}");
-        assert_eq!(c.tick_rate, crate::common::TickRate::default(), "{what}");
+        assert_eq!(
+            c.time.tick_rate(),
+            crate::common::TickRate::default(),
+            "{what}"
+        );
         assert_eq!(c.pose.yaw, -180.0, "{what}");
         // `GameType.updatePlayerAbilities`: a spectator flies
         assert!(c.abilities.flying() && c.pose.flying, "{what}");
