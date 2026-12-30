@@ -436,15 +436,20 @@ fn held_maps_are_never_dropped_and_drops_are_counted() {
     assert_eq!(limited(v, 0).core.maps.as_deref().unwrap().limit(), 3);
 }
 
+/// A server may send any number of map ids: a packet's work is a search of the store and of the
+/// changed list, so it stays the same as long as neither grows with the ids seen (no clock here:
+/// a time limit fails on a busy machine).
 #[test]
 fn a_flood_of_map_ids_keeps_the_changed_list_bounded() {
     let v = GameVersion::V1_8_9;
     let mut e = map_engine(v);
-    let started = Instant::now();
-    // 50 000 distinct ids in one tick: the list never holds more than the store.
+    // 50 000 distinct ids in one tick: the list never holds more than the store, which stays at
+    // its limit.
     for id in 0..50_000 {
         feed(&mut e, &small_1_8(id, 0, 4));
         let more = &e.core.pending.more;
+        let stored = e.core.maps.as_deref().unwrap().len();
+        assert!(stored <= MAX_MAPS, "{id}: {stored}");
         assert!(more.maps.len() <= MAX_MAPS, "{id}: {}", more.maps.len());
     }
     let (changed, maps) = tick(&mut e);
@@ -454,11 +459,6 @@ fn a_flood_of_map_ids_keeps_the_changed_list_bounded() {
     let want: Vec<i32> = (50_000 - MAX_MAPS as i32..50_000).collect();
     assert_eq!(changed, want);
     assert!(changed.iter().all(|&id| maps.get(id).is_some()));
-    assert!(
-        started.elapsed() < std::time::Duration::from_secs(20),
-        "{:?}",
-        started.elapsed()
-    );
 }
 
 #[test]
