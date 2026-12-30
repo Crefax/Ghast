@@ -1,8 +1,10 @@
-//! The client tick in vanilla's order (`Engine::tick_with`): clocks and HUD countdowns, the
-//! level-load gate, the silent-server hold, the behaviour's tick, the turn (rotation), held slot
-//! sync, the key handling (crosshair pick, hands, right-click rules), attacks, item-use checks,
-//! dig and place predictions, flight, the movement step and its packets, `tick_end` and the
-//! behaviour's `after_tick`; plus the behaviour's lifecycle (`interests`, `stop`).
+//! The client tick in vanilla's order: `Engine::tick_with` is the list of its phases, the phases
+//! follow below in that order. The key handling (crosshair pick, buttons, hands) is `keys.rs`, the
+//! screens' tick `screens.rs`, the dig and place predictions `clicks.rs`. Plus the behaviour's
+//! lifecycle (`interests`, `stop`).
+//!
+//! What every plain tick runs is `#[inline(always)]` (the turn once fell out of line and cost each
+//! tick 36 instructions); what is rare is `#[cold]` and out of line.
 
 use super::*;
 
