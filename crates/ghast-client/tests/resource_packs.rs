@@ -130,6 +130,11 @@ fn status(p: &RawPacket) -> (u128, i32) {
     (id, s)
 }
 
+thread_local! {
+    /// The test runs on a paused clock ([`Conn::read_paced`]).
+    static PAUSED: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
 struct Conn {
     stream: TcpStream,
     dec: FrameDecoder,
@@ -143,15 +148,39 @@ impl Conn {
                 return Some(p);
             }
             let mut buf = [0u8; 8192];
-            let n = tokio::time::timeout(Duration::from_secs(5), self.stream.read(&mut buf))
-                .await
-                .expect("client went quiet")
-                .ok()?;
+            let n = if PAUSED.get() {
+                self.read_paced(&mut buf).await
+            } else {
+                tokio::time::timeout(Duration::from_secs(5), self.stream.read(&mut buf))
+                    .await
+                    .expect("client went quiet")
+            }
+            .ok()?;
             if n == 0 {
                 return None;
             }
             self.dec.push(&buf[..n]);
         }
+    }
+
+    /// A read on a paused clock. An idle runtime moves that clock to the next timer, also while
+    /// bytes are still on their way through the socket (seen on a busy machine: straight to the
+    /// limit). So the runtime does not idle here: the clock moves by hand, one client tick after
+    /// the client had 100 turns (20 ms at least) and sent nothing. Turns, not time: a starved
+    /// process may get none for a while.
+    async fn read_paced(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
+        for _ in 0..100 {
+            for _ in 0..100 {
+                match self.stream.try_read(buf) {
+                    Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => {}
+                    r => return r,
+                }
+                std::thread::sleep(Duration::from_micros(200));
+                tokio::task::yield_now().await;
+            }
+            tokio::time::advance(Duration::from_millis(50)).await;
+        }
+        panic!("client went quiet");
     }
 
     /// The next packet `want` matches (others are dropped).
@@ -273,6 +302,7 @@ const URL: &str = "https://example.invalid/pack.zip";
 /// answered while a pack waits, removals, a pack carried from the configuration into play, and
 /// the behaviour's events.
 async fn delayed_answers(ids: Ids) {
+    PAUSED.set(true);
     let recs = records(ids.fixture);
     let (l, addr) = listen().await;
     let server = async {
