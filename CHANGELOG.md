@@ -8,6 +8,14 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Changed
+- `ghast-client`: the engine was put in order inside: a packet's effect and each phase of the client tick are functions named
+  after what they do, and the state that lives and dies together stands together. What the bot sends is the same, and a tick
+  costs no more. Nothing public changed. The log targets of some lines did, as they follow the file: "joined" comes from
+  `ghast_client::engine::join` now, "died" from `ghast_client::engine::own_state` (both were `ghast_client::engine::inbound`).
+- `ghast-client`: `Capabilities::seed_planting_prediction` has no effect any more (it was `false` on every version): the
+  version's placement rules decide what a planted seed uses up.
+
 ## 0.9.6 — 2026-12-29
 
 ### Changed
