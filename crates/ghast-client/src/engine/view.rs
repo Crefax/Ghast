@@ -205,8 +205,10 @@ macro_rules! shared_getters {
 
         /// Our air supply (ticks of breath, at most [`Self::MAX_AIR`]) as the server last sent it
         /// in our entity data; it runs down under water and below 0 the player drowns. `None`
-        /// before the server sent one, and again after a join or respawn: the new player has a
-        /// full 300.
+        /// before the server sent one, and again after a join or respawn: the server's new player
+        /// has a full 300 and does not say so. (The 1.8 – 1.16.5 client draws the old value until
+        /// its own count has filled it; a player only moved to another dimension hears its air
+        /// again with its next change.) A 26.x respawn that keeps the entity data keeps it.
         #[must_use]
         pub fn air_supply(&self) -> Option<i32> {
             self.world.air_supply()

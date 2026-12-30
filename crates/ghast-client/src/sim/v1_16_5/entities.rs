@@ -513,6 +513,8 @@ impl Sim16 {
                     self.ext.sleeping = p.is_some();
                     self.update_slow();
                     self.sleep = Some(*p);
+                    self.bed = *p;
+                    self.respawned_asleep = false;
                 }
                 // PlayerEntity.ABSORPTION_AMOUNT (its first entry: 14).
                 (14, V::Float(a)) => {

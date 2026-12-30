@@ -590,6 +590,10 @@ impl Sim for ModernSim {
         self.absorption = 0.0;
         self.air = None;
         self.frozen = 0;
+        // (news of the old player's sleep the engine has not taken yet are not the new one's)
+        self.sleep = None;
+        self.bed = None;
+        self.respawned_asleep = false;
         // A new player entity: its piston move budget starts over.
         self.pistons.reset_player();
         self.piston_uncertain_at = None;
@@ -599,14 +603,15 @@ impl Sim for ModernSim {
     fn respawn_player(&mut self, keep: u8) {
         // ClientPacketListener.handleRespawn: KEEP_ATTRIBUTE_MODIFIERS (1) keeps the attributes,
         // KEEP_ENTITY_DATA (2) the last sent input and sprinting, the entity data (the shared and
-        // living flags, the pose, the air, the absorption) and the motion; the engine keeps the
-        // look. The rest is a new player.
+        // living flags, the pose, the air, the absorption, the sleeping position) and the motion;
+        // the engine keeps the look. The rest is a new player.
         let old = self.player;
         let old_mining = self.mining;
         let old_ranges = self.ranges;
         let old_moves = (self.ext.attributes, self.movement_attributes);
         let old_flags = (self.server_flags, self.absorption, self.air, self.frozen);
         let old_data = (self.ext.fall_flying, self.ext.spin_attack);
+        let bed = self.bed;
         self.reset_player();
         // The new LocalPlayer's FoodData starts full (20) whatever is kept; the server's health
         // update brings the real level (as on the legacy versions, oracle
@@ -623,7 +628,15 @@ impl Sim for ModernSim {
             // Before the attributes, as in vanilla: at the default scale until the next tick.
             p.set_pose(old.pose);
             (self.ext.fall_flying, self.ext.spin_attack) = old_data;
-            self.ext_active |= old_data.0 || old_data.1;
+            self.ext_active |= old_data.0 || old_data.1 || bed.is_some();
+            if bed.is_some() {
+                // a sleeper sleeps on, its timer from 0 (`take_sleep`: its first tick)
+                self.ext.sleeping = true;
+                self.bed = bed;
+                self.sleep = Some(bed);
+                self.respawned_asleep = true;
+                self.news = true;
+            }
             (self.server_flags, self.absorption, self.air, self.frozen) = old_flags;
             self.absorption_dirty = true;
         }
@@ -965,7 +978,15 @@ impl Sim for ModernSim {
         // Tested before taking: no store on the plain tick.
         self.sleep?;
         let s = self.sleep.take()?;
-        if s.is_some() {
+        if let Some(b) = s {
+            // `LivingEntity.baseTick` of the player's first tick: setPosToBed, and without a bed
+            // there (26.3+) stopSleeping.
+            if std::mem::take(&mut self.respawned_asleep) && !self.set_pos_to_bed(b) {
+                self.ext.sleeping = false;
+                self.bed = None;
+                self.player.set_pose(modern::Pose::Standing);
+                return None;
+            }
             let [x, y, z] = self.player.pos;
             pose.pos = Vec3::new(x, y, z);
         }

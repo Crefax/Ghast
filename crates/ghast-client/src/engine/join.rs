@@ -93,7 +93,8 @@ pub(super) fn respawn(
         close_sign_screen(c, Some(crate::sign::SignCloseReason::Replaced));
         c.screens.dialog = None;
     }
-    // a new client player: not asleep
+    // a new client player: awake, unless the sim copies the sleep with the entity data
+    // (`Sim::take_sleep` tells at its first tick)
     c.screens.sleeping = None;
     c.update_rare();
     // (a new client player; the server sends its experience after the respawn)
@@ -140,10 +141,15 @@ pub(super) fn respawn(
     // food 20 and saturation 5 until the server's health update, as the sims have it.
     c.health.food = 20;
     c.health.saturation = 5.0;
-    // 26.x without KEEP_ENTITY_DATA: a new player at full health and no absorption
-    // until the server's update; 1.8 – 1.16.5 copy the old data tracker (the old
-    // health stays). `dead` is already cleared, so no death / life edge comes of it.
-    if c.opts.caps.respawn_resets_health && keep & 2 == 0 {
+    // Full health until the server's update (`afterSpawn` / `resetPos`: `setHealth(getMaxHealth())`),
+    // except on 26.x with KEEP_ENTITY_DATA. 1.8 – 1.16.5: the maximum of the attributes above, and
+    // the old absorption, copied with the entity data (oracle `respawn_*_low_health`). 26.x: the
+    // attributes come after it, so 20, and no absorption. `dead` is already cleared, so no death /
+    // life edge comes of it.
+    if !c.opts.caps.respawn_resets_health {
+        c.health.health = c.shown.max_health;
+        c.pending.health_changed = true;
+    } else if keep & 2 == 0 {
         c.health.health = 20.0;
         c.health.absorption = 0.0;
         c.pending.health_changed = true;

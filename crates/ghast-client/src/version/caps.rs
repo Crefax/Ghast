@@ -206,11 +206,12 @@ pub struct Capabilities {
     /// values with `KEEP_ATTRIBUTE_MODIFIERS`). 1.8 – 1.16.5 start the new player from the
     /// default attributes (1.16.5 copies them all when the packet's `copyMetadata` is set).
     pub respawn_keeps_attribute_bases: bool,
-    /// A respawn without `KEEP_ENTITY_DATA` starts the new player at full health (20, no
-    /// absorption) until the server's health update: 26.x `ClientPacketListener.handleRespawn`
-    /// copies the old player's entity data only with that flag. 1.8 – 1.16.5 copy the old
-    /// player's data tracker on every respawn (1.8.9 `MinecraftClient` respawn, 1.16.5
-    /// `ClientPlayNetworkHandler.onPlayerRespawn`): the old health stays.
+    /// A respawn without `KEEP_ENTITY_DATA` starts the new player at health 20 and without
+    /// absorption until the server's health update: 26.x `ClientPacketListener.handleRespawn`
+    /// copies the old player's entity data only with that flag. 1.8 – 1.16.5 (`false`) copy the
+    /// old player's data tracker on every respawn (1.8.9 `MinecraftClient` respawn, 1.16.5
+    /// `ClientPlayNetworkHandler.onPlayerRespawn`), so the absorption stays; the health is then
+    /// set to the new player's maximum (`PlayerEntity.afterSpawn`).
     pub respawn_resets_health: bool,
     /// Conduit power digs like haste, the larger amplifier counts (at least 0): 1.16.5
     /// `StatusEffectUtil.getHasteAmplifier`. 1.8.9 and 1.12.2 have no such effect; the 26.x

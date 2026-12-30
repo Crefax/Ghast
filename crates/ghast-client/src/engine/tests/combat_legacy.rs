@@ -440,6 +440,29 @@ where
                 ));
                 break;
             }
+            // The respawn cases: the health and absorption a behaviour is told, the pose's eyes. (The
+            // air is not compared: ours is the server's word, vanilla's client counts its own.)
+            let own = &rec["combat"]["self"];
+            if own.is_object() {
+                let h = &e.core.health;
+                let got = (h.health, h.absorption, e.core.shown.max_health);
+                let want = (
+                    f32v(&own["health"]),
+                    f32v(&own["absorption"]),
+                    f32v(&own["max_health"]),
+                );
+                let eyes = rec["state"]["eye_height"].as_array().and_then(|_| {
+                    let want = f64::from(f32v(&rec["state"]["eye_height"]));
+                    let got = e.sim.eye_height()?;
+                    (got != want).then_some((got, want))
+                });
+                if got != want || eyes.is_some() {
+                    sum.failed.push(format!(
+                        "{name} tick {k}: health, absorption, maximum {got:?} want {want:?}; eyes {eyes:?}"
+                    ));
+                    break;
+                }
+            }
             // Every other entity's drawn position after the tick (what the next pick reads).
             if let Some(d) = entities_differ(&e, rec) {
                 sum.failed.push(format!("{name} tick {k}: {d}"));
@@ -1022,7 +1045,7 @@ mod v1_12 {
     }
 }
 
-mod v1_16_5 {
+pub(in crate::engine) mod v1_16_5 {
     use super::*;
     use crate::phys_golden::v116 as golden;
     use crate::sim::Sim16;
@@ -1030,7 +1053,7 @@ mod v1_16_5 {
 
     /// A 1.16.5 join packet: our entity id 1, the game mode, the overworld (a dimension type
     /// compound with the fields the movement reads).
-    fn login_packet(mode: GameMode) -> RawPacket {
+    pub(in crate::engine) fn login_packet(mode: GameMode) -> RawPacket {
         let gm = match mode {
             GameMode::Survival => 0u8,
             GameMode::Creative => 1,

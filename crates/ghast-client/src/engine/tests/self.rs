@@ -365,8 +365,9 @@ fn air(v: GameVersion, a: i16) -> RawPacket {
     RawPacket::new(pid(v, "metadata"), b.freeze())
 }
 
-/// `TickContext::air_supply` from our entity data; a respawn forgets it (a new player has
-/// full air).
+/// `TickContext::air_supply` from our entity data; a respawn forgets it (the server's new
+/// player has full air; the legacy client's old value is only its own count, see
+/// `air_supply`).
 #[test]
 fn air_supply_from_own_entity_data() {
     for v in VERSIONS {

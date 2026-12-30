@@ -136,6 +136,10 @@ pub(crate) struct ModernSim {
     absorption_dirty: bool,
     /// Our sleeping position changed in the entity data (`take_sleep`).
     sleep: Option<Option<ghast_protocol::BlockPos>>,
+    /// Our sleeping position (the bed's head block).
+    bed: Option<ghast_protocol::BlockPos>,
+    /// A respawn made the new player asleep in `bed`: its first tick puts it there.
+    respawned_asleep: bool,
     /// The look a horse-family mount gave the player when a passenger list named it
     /// (`AbstractHorse.addPassenger`), taken by the engine before its turn (`take_look_snap`).
     look_snap: Option<(f32, f32)>,
@@ -917,6 +921,25 @@ impl ModernSim {
         slept
     }
 
+    /// `LivingEntity.setPosToBed`: the player onto the bed at `b` (its sleep height + 0.125; 26.1 /
+    /// 26.2: the block's centre + 0.6875, bed or not). `false`: no bed there, nothing moved.
+    #[cold]
+    pub(super) fn set_pos_to_bed(&mut self, b: ghast_protocol::BlockPos) -> bool {
+        let dy = if SLEEP_ON_BED_ONLY {
+            sleep_height(&self.world, [b.x, b.y, b.z]).map(|h| h + 0.125)
+        } else {
+            Some(0.6875)
+        };
+        if let Some(dy) = dy {
+            self.player.set_pos(
+                f64::from(b.x) + 0.5,
+                f64::from(b.y) + dy,
+                f64::from(b.z) + 0.5,
+            );
+        }
+        dy.is_some()
+    }
+
     /// Something in `ext` acts next tick (see [`ModernSim::ext_active`]).
     #[inline]
     fn ext_wanted(&self) -> bool {
@@ -974,6 +997,8 @@ impl ModernSim {
             frozen: 0,
             absorption_dirty: false,
             sleep: None,
+            bed: None,
+            respawned_asleep: false,
             look_snap: None,
             news: false,
             pistons: super::pistons::Pistons::new(),

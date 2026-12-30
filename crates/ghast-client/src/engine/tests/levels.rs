@@ -221,10 +221,15 @@ fn a_respawn_makes_a_new_player() {
                 );
                 let bases = caps.respawn_keeps_attribute_bases || (modern && keep & 1 != 0);
                 assert_eq!(c.attack.knockback, bases, "{what}");
-                // the food is the new player's; the health too on 26.x without the old data
+                // the food is the new player's; the health is full (before 26.x the maximum of the
+                // attributes, and the old absorption) unless 26.x keeps the old data
                 assert_eq!((c.health.food, c.health.saturation), (20, 5.0), "{what}");
-                let healed = caps.respawn_resets_health && keep & 2 == 0;
-                let want = if healed { (20.0, 0.0) } else { (11.0, 4.0) };
+                let healed = !modern || keep & 2 == 0;
+                let want = match (modern, healed) {
+                    (false, _) => (health, 4.0),
+                    (true, true) => (20.0, 0.0),
+                    (true, false) => (11.0, 4.0),
+                };
                 assert_eq!((c.health.health, c.health.absorption), want, "{what}");
                 assert_eq!(c.pending.health_changed, healed, "{what}");
                 // the server's own state goes on

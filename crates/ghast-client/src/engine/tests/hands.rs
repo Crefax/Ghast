@@ -295,10 +295,9 @@ fn respawn_resets_the_client_food() {
     }
 }
 
-/// The health of a new player after a death's respawn: 26.x (no `KEEP_ENTITY_DATA`) starts it
-/// at full health with no absorption, 1.8 – 1.16.5 keep the old data tracker's 0 until the
-/// server's update. Neither is a death or a second death edge; with `KEEP_ENTITY_DATA` (26.x,
-/// a dimension change) the old health stays.
+/// The health of a new player after a death's respawn: full on every version until the server's
+/// update (legacy oracle `respawn_*_low_health`). It is no death or second death edge; with
+/// `KEEP_ENTITY_DATA` (26.x, a dimension change) the old health stays.
 #[test]
 fn respawn_health_of_the_new_player() {
     for v in VERSIONS {
@@ -321,8 +320,8 @@ fn respawn_health_of_the_new_player() {
             keep: 1,
         });
         assert!(!e.core.dead && !e.core.pending.died, "{v}");
-        let want = if modern { 20.0 } else { 0.0 };
-        assert_eq!(e.core.health.health, want, "{v}");
+        assert_eq!(e.core.health.health, 20.0, "{v}");
+        assert!(e.core.pending.health_changed, "{v}");
         assert_eq!(e.core.health.absorption, 0.0, "{v}");
         // the server's update: no death edge either way
         e.handle(Inbound::Health(Health {
@@ -332,7 +331,7 @@ fn respawn_health_of_the_new_player() {
             ..Health::default()
         }));
         assert!(!e.core.dead && !e.core.pending.died, "{v}");
-        // a dimension change keeping the entity data keeps the health
+        // a dimension change keeping the entity data keeps the health (26.x only)
         e.handle(Inbound::Health(Health {
             health: 7.0,
             food: 20,
@@ -344,7 +343,8 @@ fn respawn_health_of_the_new_player() {
             game_mode: e.core.game_mode,
             keep: 3,
         });
-        assert_eq!(e.core.health.health, 7.0, "{v}");
+        let want = if modern { 7.0 } else { 20.0 };
+        assert_eq!(e.core.health.health, want, "{v}");
     }
 }
 

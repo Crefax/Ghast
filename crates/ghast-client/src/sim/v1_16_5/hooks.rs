@@ -416,6 +416,10 @@ impl Sim for Sim16 {
         self.ext.fall_flying = false;
         self.ext.glide_pose = false;
         self.ext.sleeping = false;
+        // (news of the old player's sleep the engine has not taken yet are not the new one's)
+        self.sleep = None;
+        self.bed = None;
+        self.respawned_asleep = false;
         self.glide.rockets.clear();
         self.glide.pending.clear();
         self.ride = None;
@@ -433,19 +437,25 @@ impl Sim for Sim16 {
         // ClientPlayNetworkHandler.onPlayerRespawn: the new player is made with the old one's
         // sneak and sprint states as already sent (`createPlayer(.., isSneaking(),
         // isSprinting())`) and gets all of its entity data (`writeUpdatedEntries`): the sprint
-        // flag and the pose come along on every respawn. `copyMetadata` (keep bit 1) adds
+        // flag comes along on every respawn. The pose does too, but `PlayerEntity.afterSpawn` then
+        // stands the player up until its first tick's `updatePose` (`respawn_reset_crawl`: that
+        // tick is not slowed). `copyMetadata` (keep bit 1) adds
         // `AttributeContainer.setFrom`: the speed base and modifiers, the sprint modifier
         // included; without it the speed attribute starts from its default, so a player sprinting
         // through such a respawn keeps the flag without the modifier (oracle
         // `respawn_reset_sprinting`). The rest of the flags byte comes along too (swimming,
-        // fall flying: only the server's next flags byte ends a glide), and the absorption; the
-        // hunger starts at the default 20 until the server's health update
-        // (`respawn_reset_hungry_sprinting`).
+        // fall flying: only the server's next flags byte ends a glide), the living flags' riptide
+        // spin (`respawn_reset_spin`), the absorption and the sleeping position: a sleeper sleeps
+        // on, its timer from 0, and its first tick puts it back on the bed (`baseTick`, golden
+        // `sleep_respawn`). The hunger starts at the default 20 until the server's health update
+        // (`respawn_reset_hungry_sprinting`). The air comes along as well, but only for the
+        // client's own count (`respawn_reset_low_air`), which ghast does not keep.
         let old = &self.player;
-        let (sprinting, sneaking, pose) = (old.sprinting, old.input.sneaking, old.pose);
+        let (sprinting, sneaking) = (old.sprinting, old.input.sneaking);
         let swimming = old.swimming;
         let speed = (old.movement_speed_base, old.speed_modifiers);
-        let glide = (self.ext.fall_flying, self.ext.glide_pose);
+        let flags = (self.ext.fall_flying, self.ext.spin_attack);
+        let bed = self.bed;
         let kept = (self.server_flags, self.absorption, self.absorption_dirty);
         self.reset_player();
         let p = &mut self.player;
@@ -453,12 +463,17 @@ impl Sim for Sim16 {
         p.swimming = swimming;
         p.sent.sprinting = sprinting;
         p.sent.sneaking = sneaking;
-        p.set_pose(pose);
         p.food_level = 20;
         if keep & 1 != 0 {
             (p.movement_speed_base, p.speed_modifiers) = speed;
         }
-        (self.ext.fall_flying, self.ext.glide_pose) = glide;
+        (self.ext.fall_flying, self.ext.spin_attack) = flags;
+        if bed.is_some() {
+            self.ext.sleeping = true;
+            self.bed = bed;
+            self.sleep = Some(bed);
+            self.respawned_asleep = true;
+        }
         (self.server_flags, self.absorption, self.absorption_dirty) = kept;
         self.update_slow();
     }
@@ -697,7 +712,15 @@ impl Sim for Sim16 {
         // Tested before taking: no store on the plain tick.
         self.sleep?;
         let s = self.sleep.take()?;
-        if s.is_some() {
+        if let Some(b) = s {
+            // `LivingEntity.baseTick` of the player's first tick: setPositionInBed
+            if std::mem::take(&mut self.respawned_asleep) {
+                self.player.set_position(
+                    f64::from(b.x) + 0.5,
+                    f64::from(b.y) + 0.6875,
+                    f64::from(b.z) + 0.5,
+                );
+            }
             let [x, y, z] = self.player.pos;
             pose.pos = Vec3::new(x, y, z);
         }

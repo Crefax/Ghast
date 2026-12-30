@@ -38,24 +38,15 @@ impl ModernSim {
                         // LivingEntity.SLEEPING_POS_ID: onSyncedDataUpdated → setPosToBed (the
                         // bed's sleep height + 0.125; nothing moves without a bed there)
                         (V::OptionalBlockPos(p), DATA_SLEEPING_POS) if id == self.own.id => {
-                            // (26.1 / 26.2: the block's centre + 0.6875, bed or not)
-                            if let Some(b) = p
-                                && let Some(dy) = if SLEEP_ON_BED_ONLY {
-                                    sleep_height(&self.world, [b.x, b.y, b.z]).map(|h| h + 0.125)
-                                } else {
-                                    Some(0.6875)
-                                }
-                            {
-                                self.player.set_pos(
-                                    f64::from(b.x) + 0.5,
-                                    f64::from(b.y) + dy,
-                                    f64::from(b.z) + 0.5,
-                                );
+                            if let Some(b) = p {
+                                self.set_pos_to_bed(*b);
                             }
                             // isSleeping: the pose follows in the tick (updatePlayerPose)
                             self.ext.sleeping = p.is_some();
                             self.ext_active |= self.ext.sleeping;
                             self.sleep = Some(*p);
+                            self.bed = *p;
+                            self.respawned_asleep = false;
                             self.news = true;
                         }
                         // Entity.DATA_POSE as the server sends it with a sleep or wake-up:

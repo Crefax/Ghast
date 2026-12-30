@@ -1333,7 +1333,9 @@ pub struct AttributeUpdate {
 pub enum SleepEvent {
     /// The server put the player in the bed at this position (its head block): 1.8 / 1.12
     /// `bed` packet, 1.16.5+ our sleeping position in the entity data. The client put the
-    /// player on the bed (see [`crate::TickContext::sleeping`]).
+    /// player on the bed (see [`crate::TickContext::sleeping`]). Told again for the new player
+    /// of a respawn that copies the sleeping position (1.16.5 always, 26.x with the entity
+    /// data), at its first tick; servers wake a player they move, so it is rarely seen.
     FellAsleep(ghast_protocol::BlockPos),
     /// The player woke up (1.8 / 1.12 `animation` 2, 1.16.5+ the sleeping position cleared;
     /// the server's teleport to the stand-up position follows).

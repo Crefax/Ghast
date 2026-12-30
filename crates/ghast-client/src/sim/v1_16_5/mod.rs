@@ -82,6 +82,10 @@ pub(crate) struct Sim16 {
     absorption_dirty: bool,
     /// Our sleeping position changed in the entity data (`take_sleep`).
     sleep: Option<Option<ghast_protocol::BlockPos>>,
+    /// Our sleeping position (the bed's head block).
+    bed: Option<ghast_protocol::BlockPos>,
+    /// A respawn made the new player asleep in `bed`: its first tick puts it there.
+    respawned_asleep: bool,
     /// Blocks pistons move (the client runs the piston itself on a block-event packet).
     pistons: ghast_physics::v1_16_5::Pistons,
     /// World changes of the pistons, applied right away (kept to reuse the allocation).
@@ -797,6 +801,8 @@ impl Sim16 {
             living_flags: None,
             absorption_dirty: false,
             sleep: None,
+            bed: None,
+            respawned_asleep: false,
             pistons: ghast_physics::v1_16_5::Pistons::new(),
             piston_edits: ghast_physics::v1_16_5::Edits::new(),
             piston_uncertain_at: None,

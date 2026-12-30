@@ -858,7 +858,8 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn wake_up(&mut self) {}
     /// 1.16.5+: our sleeping position changed in the entity data since the last call
     /// (`Some(Some(bed))`: asleep, the sim already put the player on the bed and `pose`
-    /// follows; `Some(None)`: awake).
+    /// follows; `Some(None)`: awake). After a respawn that copies the sleep, the first player
+    /// tick's call puts the new player on the bed.
     fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
         let _ = pose;
         None

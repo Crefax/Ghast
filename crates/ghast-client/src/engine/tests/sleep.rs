@@ -271,6 +271,16 @@ fn replay<F: Fixture>(path: &str) -> (usize, usize, Vec<String>) {
                         }));
                     }
                     "leave_bed" => leave = true,
+                    // a server packet as it stood on the wire (the respawn cases)
+                    "wire" => {
+                        let hex = ev["hex"].as_str().unwrap();
+                        let body: Vec<u8> = (0..hex.len())
+                            .step_by(2)
+                            .map(|i| u8::from_str_radix(&hex[i..i + 2], 16).unwrap())
+                            .collect();
+                        let raw = RawPacket::new(i(&ev["id"]), body.into());
+                        feed::<F>(&mut e, &filter, &raw);
+                    }
                     _ => feed::<F>(&mut e, &filter, &F::packet(ev)),
                 }
             }
@@ -580,6 +590,12 @@ impl Fixture for F116 {
     fn sim() -> Self::S {
         crate::sim::Sim16::new()
     }
+    fn login() -> Option<RawPacket> {
+        // (a respawn into the world of the join keeps its chunks)
+        Some(tests_combat_legacy::v1_16_5::login_packet(
+            GameMode::Survival,
+        ))
+    }
     fn chunk(x: i32, z: i32) -> RawPacket {
         crate::sim::test_chunks::v1_16_5(x, z)
     }
@@ -629,7 +645,74 @@ impl Fixture for F116 {
     }
 }
 
-/// 1.16.5: the same cases through our entity data (pose and sleeping position).
+/// The new player after a respawn while asleep, from the entity data: with `keeps` it sleeps on
+/// and its first tick (where the engine asks for the news) puts it on the bed again, or wakes it
+/// when there is no bed (`!stays`, 26.3+); else it is awake. A sleep the engine has not heard of
+/// yet belongs to the old player in either case, and a join never keeps one.
+fn respawned_sleeper<F: Fixture>(keep: u8, keeps: bool, stays: bool) {
+    let what = format!("{:?} keep {keep}", F::V::GAME);
+    let bed = ghast_protocol::BlockPos::new(5, 70, 5);
+    let asleep = F::packet(&serde_json::json!({"type": "bed", "pos": [5, 70, 5]}));
+    let awake = F::packet(&serde_json::json!({"type": "wake"}));
+    let news = |s: &mut F::S| s.take_news(&mut Pose::default());
+    for told in [true, false] {
+        let mut s = F::sim();
+        F::join(&mut s);
+        s.world_packet(&asleep).unwrap();
+        if told {
+            assert_eq!(news(&mut s), Some(Some(bed)), "{what}");
+        }
+        s.respawn_player(keep);
+        // the server's position
+        let mut pose = Pose::default();
+        s.teleport(
+            &mut pose,
+            &crate::common::Teleport {
+                x: 0.5,
+                y: 80.0,
+                z: 0.5,
+                ..Default::default()
+            },
+        );
+        let got = s.take_news(&mut pose);
+        assert_eq!(got, (keeps && stays).then_some(Some(bed)), "{what}");
+        let want = if keeps && stays {
+            [5.5, 70.6875, 5.5]
+        } else {
+            [0.5, 80.0, 0.5]
+        };
+        assert_eq!(F::state(&s).0, want, "{what}");
+        assert_eq!([pose.pos.x, pose.pos.y, pose.pos.z], want, "{what}");
+        assert_eq!(news(&mut s), None, "{what}: told once");
+        // woken before its first tick, it stays where it is
+        s.world_packet(&asleep).unwrap();
+        s.respawn_player(keep);
+        s.world_packet(&awake).unwrap();
+        assert_eq!(news(&mut s), Some(None), "{what}");
+        assert_eq!(F::state(&s).0, [0.0; 3], "{what}");
+        // a join
+        s.world_packet(&asleep).unwrap();
+        s.reset_player();
+        assert_eq!(news(&mut s), None, "{what}: a join");
+    }
+}
+
+/// 1.16.5 copies the sleeping position on every respawn, 26.x with `KEEP_ENTITY_DATA` only.
+#[test]
+fn a_respawned_sleeper() {
+    for keep in 0..4 {
+        respawned_sleeper::<F116>(keep, true, true);
+        let kept = keep & 2 != 0;
+        respawned_sleeper::<F261>(keep, kept, true);
+        respawned_sleeper::<F262>(keep, kept, true);
+        respawned_sleeper::<F263>(keep, kept, false);
+        #[cfg(feature = "v26_4")]
+        respawned_sleeper::<F264>(keep, kept, false);
+    }
+}
+
+/// 1.16.5: the same cases through our entity data (pose and sleeping position), and respawns
+/// while asleep.
 #[test]
 fn sleep_matches_the_oracle_1_16_5() {
     check::<F116>("1.16.5");
