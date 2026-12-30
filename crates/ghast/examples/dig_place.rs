@@ -25,8 +25,8 @@ enum Phase {
     /// Turn to the dirt below and place.
     Place(u32),
     /// Wait after a place. Vanilla may dig in the next tick, but on 1.12 the standing client sends
-    /// no packet in between, and Grim, which applies a placement at the next movement or confirm
-    /// packet, then calls the dig AirLiquidBreak.
+    /// no packet in between, and Grim, which applies a placement at the next movement packet (or
+    /// after the server's block update), then calls the dig AirLiquidBreak.
     Placed(u32),
 }
 
