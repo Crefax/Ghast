@@ -13,6 +13,7 @@ pub(super) struct SlotBefore {
     /// The tick of the last slot change (`u64::MAX`: none; a sentinel, so the plain tick's pick
     /// gate is one compare).
     tick: u64,
+    /// The slot selected before it.
     slot: u8,
 }
 

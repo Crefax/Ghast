@@ -142,7 +142,8 @@ pub(super) mod armed {
     pub(crate) const FLYING: u8 = 4;
     /// Test hook: `TestHooks::look` may be set (only test builds set it).
     pub(crate) const FORCED: u8 = 8;
-    /// [`HotbarSlot::sync_due`] may be true (the slot sync after the turn).
+    /// [`HotbarSlot::sync_due`](super::HotbarSlot::sync_due) may be true (the slot sync after
+    /// the turn).
     pub(crate) const SLOT: u8 = 16;
     /// The bits handled at the turn and the slot sync (`armed_turn`), cleared there.
     pub(crate) const TURN: u8 = GATE | PUSH | FORCED | SLOT;
@@ -180,6 +181,8 @@ pub(crate) struct Core {
     game_mode: GameMode,
     /// The selected hotbar slot, here and on the server.
     slot: HotbarSlot,
+    /// The slot this tick's crosshair picks with after a slot change.
+    slot_before: SlotBefore,
     open_window: i32,
     dimension: String,
     respawn_screen: bool,
@@ -270,8 +273,6 @@ pub(crate) struct Core {
     /// What the tests set and read.
     #[cfg(test)]
     test: TestHooks,
-    /// The slot this tick's crosshair picks with after a slot change.
-    slot_before: SlotBefore,
     /// 1.9+: the held stack's (item, damage) as the last player tick saw it (the attack
     /// cooldown resets when it changes, [`Capabilities::cooldown_reset`]).
     cooldown_held: (i32, i16),
@@ -397,6 +398,7 @@ impl Core {
             abilities: Abilities::default(),
             game_mode: GameMode::default(),
             slot: HotbarSlot::default(),
+            slot_before: SlotBefore::new(),
             open_window: 0,
             dimension: String::new(),
             respawn_screen: true,
@@ -450,7 +452,6 @@ impl Core {
             sequence: None,
             #[cfg(test)]
             test: TestHooks::default(),
-            slot_before: SlotBefore::new(),
         }
     }
 
