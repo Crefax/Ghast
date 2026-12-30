@@ -172,7 +172,7 @@ impl TickContext<'_> {
         use super::items::{attack_hurts, attack_knockback, sprint_bonus, weapon_takes_click};
         use crate::sim::attack_knockback_applies as applies;
         let c = &*self.core;
-        let taken = c.inv.gui_open() || c.dead || c.sign.is_some() || c.sleeping.is_some();
+        let taken = c.inv.gui_open() || c.dead || c.screens.sign_or_sleep();
         let Some((before, mut ticks)) = c.hands.press_preview_ticks(c.buttons.left, c.clicks)
         else {
             return false;
@@ -583,8 +583,7 @@ impl TickContext<'_> {
     pub(super) fn keys_reach_player(&self) -> bool {
         let c = &*self.core;
         !c.inv.gui_open()
-            && c.dialog.is_none()
-            && c.sign.is_none()
+            && !c.screens.sign_or_dialog()
             && !c.dead
             && c.game_mode != GameMode::Spectator
     }

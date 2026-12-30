@@ -406,7 +406,7 @@ impl TickView<'_> {
     /// The bed the player sleeps in, as [`TickContext::sleeping`].
     #[must_use]
     pub fn sleeping(&self) -> Option<ghast_protocol::BlockPos> {
-        self.core.sleeping
+        self.core.screens.sleeping
     }
 
     /// The player is dead, as [`TickContext::is_dead`].

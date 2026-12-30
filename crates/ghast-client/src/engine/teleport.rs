@@ -183,7 +183,7 @@ pub(super) fn teleport(
     }
     c.teleported_once = true;
     // 1.8.9: the first position closes the terrain screen.
-    c.terrain_screen = None;
+    c.screens.terrain = None;
     c.pending.teleported = true;
 }
 

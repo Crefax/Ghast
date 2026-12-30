@@ -206,7 +206,7 @@ impl TickContext<'_> {
     pub fn open_inventory(&mut self) -> Result<(), ClickRefused> {
         self.still()?;
         // The keys held from now are released by the new screen (1.16.5 passes later presses).
-        self.core.screen_keys = None;
+        self.core.screens.held_keys = None;
         if let Some(o) = self
             .core
             .inv
@@ -240,7 +240,7 @@ impl TickContext<'_> {
     /// While it is open the movement keys are released and the mouse buttons are up.
     #[must_use]
     pub fn sign_editor(&self) -> Option<crate::sign::SignEditor> {
-        self.core.sign.map(|s| s.editor)
+        self.core.screens.sign.map(|s| s.editor)
     }
 
     /// Types up to four lines into the open sign editor and presses Done: the lines go
@@ -263,6 +263,7 @@ impl TickContext<'_> {
         let l = crate::sign::lines(lines)?;
         let s = self
             .core
+            .screens
             .sign
             .take()
             .ok_or(crate::sign::SignError::NotOpen)?;
@@ -291,15 +292,15 @@ impl TickContext<'_> {
     /// (`TickEvents::sleep` reports falling asleep and waking up).
     #[must_use]
     pub fn sleeping(&self) -> Option<ghast_protocol::BlockPos> {
-        self.core.sleeping
+        self.core.screens.sleeping
     }
 
     /// The sleep timer (`sleepTimer` / `sleepCounter`): ticks asleep, at most 100 (the server
     /// skips the night once every player has slept 100 ticks).
     #[must_use]
     pub fn sleep_ticks(&self) -> u8 {
-        if self.core.sleeping.is_some() {
-            self.core.sleep_ticks
+        if self.core.screens.sleeping.is_some() {
+            self.core.screens.sleep_ticks
         } else {
             0
         }
@@ -310,7 +311,7 @@ impl TickContext<'_> {
     /// asleep until then). `false` (nothing sent) when not asleep.
     pub fn leave_bed(&mut self) -> bool {
         let c = &mut *self.core;
-        if c.sleeping.is_none() {
+        if c.screens.sleeping.is_none() {
             return false;
         }
         c.out.push(Outbound::EntityAction {
@@ -407,7 +408,7 @@ impl TickContext<'_> {
     /// [`crate::dialog`]).
     #[must_use]
     pub fn dialog(&self) -> Option<&crate::dialog::Dialog> {
-        self.core.dialog.as_deref()
+        self.core.screens.dialog.as_deref()
     }
 
     /// Dialogs the server showed and closed since the behaviour's previous tick, in arrival
@@ -415,7 +416,7 @@ impl TickContext<'_> {
     /// now). Like [`TickContext::events`], kept while the behaviour is on hold.
     #[must_use]
     pub fn dialog_events(&self) -> &[crate::dialog::DialogEvent] {
-        &self.core.dialogs
+        &self.core.screens.dialogs
     }
 
     /// Answers the open dialog the way vanilla does for that button (or Escape): the packets
@@ -428,7 +429,12 @@ impl TickContext<'_> {
         answer: &crate::dialog::DialogAnswer,
     ) -> Result<crate::dialog::DialogOutcome, crate::dialog::DialogRefused> {
         use crate::dialog::{CommandCheck, DialogOutcome, DialogRefused, DialogSent, Effect, Next};
-        let d = self.core.dialog.clone().ok_or(DialogRefused::NoDialog)?;
+        let d = self
+            .core
+            .screens
+            .dialog
+            .clone()
+            .ok_or(DialogRefused::NoDialog)?;
         let (effect, mut next) = crate::dialog::resolve(&d, answer)?;
         let sent = match effect {
             Effect::Nothing => DialogSent::Nothing,
@@ -467,10 +473,11 @@ impl TickContext<'_> {
             && !Arc::ptr_eq(n, &d)
         {
             self.core
+                .screens
                 .dialogs_pending
                 .push(crate::dialog::DialogEvent::Shown(n.clone()));
         }
-        self.core.dialog = open.clone();
+        self.core.screens.dialog = open.clone();
         Ok(DialogOutcome {
             sent,
             open,

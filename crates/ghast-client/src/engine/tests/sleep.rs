@@ -328,13 +328,16 @@ fn replay<F: Fixture>(path: &str) -> (usize, usize, Vec<String>) {
             if (yaw, pitch) != want_look {
                 diffs.push(format!("look {:?} want {want_look:?}", (yaw, pitch)));
             }
-            if e.core.sleeping.is_some() != asleep {
-                diffs.push(format!("sleeping {:?} want {asleep}", e.core.sleeping));
+            if e.core.screens.sleeping.is_some() != asleep {
+                diffs.push(format!(
+                    "sleeping {:?} want {asleep}",
+                    e.core.screens.sleeping
+                ));
             }
             if asleep {
                 let timer = i(&sleep["timer"]);
-                if i32::from(e.core.sleep_ticks) != timer {
-                    diffs.push(format!("timer {} want {timer}", e.core.sleep_ticks));
+                if i32::from(e.core.screens.sleep_ticks) != timer {
+                    diffs.push(format!("timer {} want {timer}", e.core.screens.sleep_ticks));
                 }
                 if e.sim.eye_height() != Some(eye) {
                     diffs.push(format!("eye height {:?} want {eye}", e.sim.eye_height()));

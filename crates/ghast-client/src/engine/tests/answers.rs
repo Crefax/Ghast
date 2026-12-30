@@ -216,7 +216,11 @@ fn packets_of_others_change_nothing() {
             assert_eq!(answer(&mut e, p), [], "{what}");
             let now = (e.core.pose, e.core.sent, e.core.joined, e.core.open_window);
             assert_eq!(now, before, "{what}");
-            assert_eq!((e.core.held_slot, e.core.sleeping), (0, None), "{what}");
+            assert_eq!(
+                (e.core.held_slot, e.core.screens.sleeping),
+                (0, None),
+                "{what}"
+            );
         }
     }
 }
@@ -293,7 +297,10 @@ fn dialog_events_are_seen_once() {
             e.handle(Inbound::ShowDialog(dialog.clone()));
         }
         e.handle(Inbound::ClearDialog);
-        assert!(e.core.dialog.is_none(), "{v:?}: closed all the same");
+        assert!(
+            e.core.screens.dialog.is_none(),
+            "{v:?}: closed all the same"
+        );
         run(&mut e, |ctx| seen = ctx.dialog_events().to_vec());
         assert_eq!(seen, vec![shown; MAX_PENDING_DIALOGS], "{v:?}");
     }

@@ -105,11 +105,11 @@ fn busy(v: GameVersion) -> Engine<Box<dyn Sim>> {
     }
     let c = &mut e.core;
     // (26.x opens an editor only where a sign stands)
-    c.sign = Some(crate::sign::OpenSign {
+    c.screens.sign = Some(crate::sign::OpenSign {
         editor: crate::sign::SignEditor::new(ghast_protocol::BlockPos::new(9, 64, 9), true),
         check_first_tick: false,
     });
-    c.sleeping = Some(ghast_protocol::BlockPos::new(1, 64, 1));
+    c.screens.sleeping = Some(ghast_protocol::BlockPos::new(1, 64, 1));
     c.update_rare();
     c.pending.clear();
     c.out.clear();
@@ -132,7 +132,11 @@ fn check_new_player(e: &Engine<Box<dyn Sim>>, what: &str) {
         !c.teleported_once && !c.ready && !c.dead && !c.aimed,
         "{what}"
     );
-    assert_eq!(c.rare, c.sign.is_some() || c.sleeping.is_some(), "{what}");
+    assert_eq!(
+        c.rare,
+        c.screens.sign.is_some() || c.screens.sleeping.is_some(),
+        "{what}"
+    );
     assert_eq!(c.open_window, 0, "{what}");
     assert_eq!(c.sent, Pose::default(), "{what}");
     assert_eq!(c.controls, Controls::default(), "{what}");
@@ -171,19 +175,19 @@ fn a_respawn_makes_a_new_player() {
                 let other = dimension != "0";
                 assert_eq!(c.dimension, dimension, "{what}");
                 assert_eq!(c.game_mode, GameMode::Survival, "{what}");
-                assert!(c.sleeping.is_none(), "{what}");
+                assert!(c.screens.sleeping.is_none(), "{what}");
                 assert!(c.pending.respawned && !c.pending.joined, "{what}");
                 assert!(c.respawned_unplaced && c.joined, "{what}");
                 // the loading screen takes a sign editor, whose lines go out, and a dialog
                 let screens = other || modern;
-                assert_eq!(c.sign.is_none(), screens, "{what}");
+                assert_eq!(c.screens.sign.is_none(), screens, "{what}");
                 assert_eq!(signs(&c.out), usize::from(screens), "{what}");
-                assert!(c.dialog.is_none(), "{what}");
+                assert!(c.screens.dialog.is_none(), "{what}");
                 // a new level is dry, the same one keeps its weather
                 let dry = c.shown.weather == Weather::default();
                 assert_eq!(dry, other, "{what}");
                 assert_eq!(
-                    c.terrain_screen.is_some(),
+                    c.screens.terrain.is_some(),
                     other && caps.terrain_screen_keep_alive,
                     "{what}"
                 );
@@ -258,8 +262,11 @@ fn a_join_makes_everything_new() {
             "{what}"
         );
         assert!(!c.respawn_screen && c.shown.hardcore, "{what}");
-        assert!(c.dialog.is_none() && c.sign.is_none(), "{what}");
-        assert!(c.sleeping.is_none(), "{what}");
+        assert!(
+            c.screens.dialog.is_none() && c.screens.sign.is_none(),
+            "{what}"
+        );
+        assert!(c.screens.sleeping.is_none(), "{what}");
         assert_eq!(signs(&c.out), 0, "{what}: the old connection's sign");
         assert_eq!((c.held_slot, c.sent_slot), (0, 0), "{what}");
         assert!(!c.slot_from_server, "{what}");
@@ -277,7 +284,7 @@ fn a_join_makes_everything_new() {
         // `GameType.updatePlayerAbilities`: a spectator flies
         assert!(c.abilities.flying() && c.pose.flying, "{what}");
         assert_eq!(
-            c.terrain_screen,
+            c.screens.terrain,
             caps.terrain_screen_keep_alive.then_some(0),
             "{what}"
         );
@@ -306,11 +313,14 @@ fn a_reconfiguration_drops_the_level() {
         check_new_player(&e, &what);
         assert!(!e.joined(), "{what}");
         let c = &e.core;
-        assert!(c.dialog.is_none() && c.sign.is_none(), "{what}");
+        assert!(
+            c.screens.dialog.is_none() && c.screens.sign.is_none(),
+            "{what}"
+        );
         assert_eq!(signs(&c.out), 0, "{what}");
         assert!(c.hud.as_deref().unwrap().title().is_none(), "{what}");
         // (the sleep is forgotten by the login only; nothing reads it before)
-        assert!(c.sleeping.is_some(), "{what}");
+        assert!(c.screens.sleeping.is_some(), "{what}");
         for _ in 0..3 {
             assert_eq!(run(&mut e, |_| panic!("ticked without a level")), []);
         }

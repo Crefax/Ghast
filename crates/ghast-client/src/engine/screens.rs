@@ -1,8 +1,79 @@
-//! The screens the engine keeps besides the inventory's windows, the sign editor and the sleep
-//! screen: how they open and close, their tick, and what an open screen, sleep or death takes
-//! of the buttons and the movement keys.
+//! The screens the engine keeps besides the inventory's windows, the sign editor, the sleep
+//! screen, a dialog and 1.8.9's terrain screen: how they open and close, their tick, and what an
+//! open screen, sleep or death takes of the buttons and the movement keys.
 
 use super::*;
+use crate::dialog::{Dialog, DialogEvent};
+
+/// The open screens. After a change of `sign` or `sleeping`: [`Core::update_rare`].
+#[derive(Debug, Default)]
+pub(super) struct Screens {
+    /// The sign editor open now (`open_sign_entity`).
+    pub(super) sign: Option<crate::sign::OpenSign>,
+    /// The bed the player sleeps in (`PlayerEntity.isSleeping`).
+    pub(super) sleeping: Option<ghast_protocol::BlockPos>,
+    /// `PlayerEntity.sleepTimer` / `Player.sleepCounter` (0 – 100 while asleep).
+    pub(super) sleep_ticks: u8,
+    /// The dialog open now (26.1+ `show_dialog`).
+    pub(super) dialog: Option<Arc<Dialog>>,
+    /// Dialog events since the behaviour's last tick (kept out of [`TickEvents`]: almost always
+    /// empty, they cost nothing per tick this way).
+    pub(super) dialogs_pending: Vec<DialogEvent>,
+    /// The dialog events of the behaviour's current tick.
+    pub(super) dialogs: Vec<DialogEvent>,
+    /// The keys held in the first movement step of the own inventory screen opened last
+    /// ([`Capabilities::own_inventory_passes_keys`]; still released until let go once).
+    pub(super) held_keys: Option<Controls>,
+    /// 1.8.9 `DownloadingTerrainScreen`: open from a join or a dimension change until the
+    /// first position, with its tick count ([`Capabilities::terrain_screen_keep_alive`]).
+    pub(super) terrain: Option<u32>,
+}
+
+impl Screens {
+    /// The sign editor or the sleep screen is open: it takes the buttons.
+    #[inline]
+    pub(super) fn sign_or_sleep(&self) -> bool {
+        self.sign.is_some() || self.sleeping.is_some()
+    }
+
+    /// The sign editor or a dialog is open.
+    #[inline]
+    pub(super) fn sign_or_dialog(&self) -> bool {
+        self.sign.is_some() || self.dialog.is_some()
+    }
+
+    /// `show_dialog`: it replaces the open one.
+    pub(super) fn show_dialog(&mut self, d: Arc<Dialog>) {
+        self.dialog = Some(d.clone());
+        if self.dialogs_pending.len() < MAX_PENDING_DIALOGS {
+            self.dialogs_pending.push(DialogEvent::Shown(d));
+        }
+    }
+
+    /// `clear_dialog`.
+    pub(super) fn clear_dialog(&mut self) {
+        if self.dialog.take().is_some() && self.dialogs_pending.len() < MAX_PENDING_DIALOGS {
+            self.dialogs_pending.push(DialogEvent::Cleared);
+        }
+    }
+
+    /// The dialog events since the behaviour's last tick become the ones it sees now.
+    #[inline(always)]
+    pub(super) fn take_dialog_events(&mut self) {
+        if !self.dialogs.is_empty() || !self.dialogs_pending.is_empty() {
+            self.dialogs.clear();
+            std::mem::swap(&mut self.dialogs, &mut self.dialogs_pending);
+        }
+    }
+}
+
+/// 1.8.9: a new world opens the terrain screen (`onGameJoin`, `onPlayerRespawn`), which sends
+/// its keep-alives until the first position.
+pub(super) fn open_terrain_screen(c: &mut Core) {
+    if c.opts.caps.terrain_screen_keep_alive && c.opts.terrain_screen_keep_alive {
+        c.screens.terrain = Some(0);
+    }
+}
 
 /// `open_sign_entity` (`onSignEditorOpen` / `handleOpenSignEditor` → `openTextEdit`).
 #[cold]
@@ -22,7 +93,7 @@ pub(super) fn open_sign(c: &mut Core, sim: &(impl Sim + ?Sized), e: crate::sign:
         push_sign(c, SignEvent::Ignored(e));
         return;
     }
-    if c.sign.is_some() {
+    if c.screens.sign.is_some() {
         // setScreen(new): the old screen's removed() sends its lines
         close_sign_screen(c, Some(SignCloseReason::Replaced));
     }
@@ -33,7 +104,7 @@ pub(super) fn open_sign(c: &mut Core, sim: &(impl Sim + ?Sized), e: crate::sign:
         e.pos,
         e.front
     );
-    c.sign = Some(OpenSign {
+    c.screens.sign = Some(OpenSign {
         editor: e,
         // 1.16.5: the made-up block entity reads the block there on the first tick
         check_first_tick: rules == SignRules::FirstTickCheck && here != Some(true),
@@ -45,7 +116,7 @@ pub(super) fn open_sign(c: &mut Core, sim: &(impl Sim + ?Sized), e: crate::sign:
 /// The sign screen goes away (`removed()`): its lines go out (the behaviour's, or four empty
 /// ones). `reason`: the client closed it by itself (reported as an event).
 pub(super) fn close_sign_screen(c: &mut Core, reason: Option<crate::sign::SignCloseReason>) {
-    if let Some(s) = c.sign.take() {
+    if let Some(s) = c.screens.sign.take() {
         c.update_rare();
         c.out.push(Outbound::UpdateSign {
             pos: s.editor.pos,
@@ -75,10 +146,10 @@ pub(super) fn rare_screens_tick(
     sim: &(impl Sim + ?Sized),
     change: Option<Option<ghast_protocol::BlockPos>>,
 ) {
-    if c.sign.is_some() {
+    if c.screens.sign.is_some() {
         sign_screen_tick(c, sim);
     }
-    if change.is_some() || c.sleeping.is_some() {
+    if change.is_some() || c.screens.sleeping.is_some() {
         sleep_tick(c, change);
     }
 }
@@ -90,7 +161,7 @@ pub(super) fn rare_screens_tick(
 #[inline(never)]
 fn sign_screen_tick(c: &mut Core, sim: &(impl Sim + ?Sized)) {
     use crate::sign::{SignCloseReason, SignRules};
-    let Some(s) = c.sign else { return };
+    let Some(s) = c.screens.sign else { return };
     let reason = if s.check_first_tick {
         // 1.16.5 sends the editor before the block (the vanilla client has its own placement
         // prediction there): air may be a sign ghast did not predict, so only another block
@@ -98,7 +169,7 @@ fn sign_screen_tick(c: &mut Core, sim: &(impl Sim + ?Sized)) {
         let p = s.editor.pos;
         let other =
             sim.sign_at(p) == Some(false) && sim.block_query(p.x, p.y, p.z).is_some_and(|q| !q.air);
-        if let Some(o) = &mut c.sign {
+        if let Some(o) = &mut c.screens.sign {
             o.check_first_tick = false;
         }
         other.then_some(SignCloseReason::BlockGone)
@@ -128,8 +199,8 @@ fn sleep_tick(c: &mut Core, change: Option<Option<ghast_protocol::BlockPos>>) {
         Some(None) => woke_up(c),
         None => {}
     }
-    if c.sleeping.is_some() {
-        c.sleep_ticks = (c.sleep_ticks + 1).min(100);
+    if c.screens.sleeping.is_some() {
+        c.screens.sleep_ticks = (c.screens.sleep_ticks + 1).min(100);
         // The sleep screen holds the mouse: the tick's look step takes the held-look path
         // (`tick::held_look`), so the plain tick tests no sleep flag there.
         c.gate_tick = true;
@@ -147,9 +218,9 @@ pub(super) fn fell_asleep(c: &mut Core, bed: ghast_protocol::BlockPos) {
         c.tick,
         bed
     );
-    c.sleeping = Some(bed);
+    c.screens.sleeping = Some(bed);
     c.rare = true;
-    c.sleep_ticks = 0;
+    c.screens.sleep_ticks = 0;
     let m = c.pending.more();
     m.sleep.push(crate::common::SleepEvent::FellAsleep(bed));
 }
@@ -158,7 +229,7 @@ pub(super) fn fell_asleep(c: &mut Core, bed: ghast_protocol::BlockPos) {
 #[cold]
 #[inline(never)]
 pub(super) fn woke_up(c: &mut Core) {
-    if c.sleeping.take().is_some() {
+    if c.screens.sleeping.take().is_some() {
         c.update_rare();
         log::debug!("[{}] t{} woke up", c.opts.name, c.tick);
         let m = c.pending.more();
@@ -172,7 +243,7 @@ pub(super) fn woke_up(c: &mut Core) {
 #[cold]
 #[inline(never)]
 pub(super) fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64) {
-    let gui = c.inv.gui_open() || c.sign.is_some() || c.sleeping.is_some();
+    let gui = c.inv.gui_open() || c.screens.sign_or_sleep();
     (
         gui,
         gui || c.dead,
@@ -189,7 +260,7 @@ pub(super) fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64
 pub(super) fn movement_controls(c: &mut Core) -> Controls {
     if c.rare {
         rare_controls(c)
-    } else if c.opts.gui_releases_keys && (c.inv.gui_open() || c.dialog.is_some()) {
+    } else if c.opts.gui_releases_keys && (c.inv.gui_open() || c.screens.dialog.is_some()) {
         screen_controls(c)
     } else {
         c.controls
@@ -201,11 +272,9 @@ pub(super) fn movement_controls(c: &mut Core) -> Controls {
 #[inline(never)]
 fn rare_controls(c: &mut Core) -> Controls {
     // asleep: `isImmobile` (and the sleep screen holds the keys)
-    if c.dead || c.sleeping.is_some() {
+    if c.dead || c.screens.sleeping.is_some() {
         Controls::NONE
-    } else if c.opts.gui_releases_keys
-        && (c.inv.gui_open() || c.dialog.is_some() || c.sign.is_some())
-    {
+    } else if c.opts.gui_releases_keys && (c.inv.gui_open() || c.screens.sign_or_dialog()) {
         screen_controls(c)
     } else {
         c.controls
@@ -223,13 +292,12 @@ fn rare_controls(c: &mut Core) -> Controls {
 fn screen_controls(c: &mut Core) -> Controls {
     if !c.opts.caps.own_inventory_passes_keys
         || !c.inv.inventory_open()
-        || c.dialog.is_some()
-        || c.sign.is_some()
+        || c.screens.sign_or_dialog()
     {
         return Controls::NONE;
     }
     let keys = c.controls;
-    let held = c.screen_keys.get_or_insert(keys);
+    let held = c.screens.held_keys.get_or_insert(keys);
     // A key let go of leaves the held set: its next press passes through.
     let still = |h: bool, k: bool| h && k;
     *held = Controls {

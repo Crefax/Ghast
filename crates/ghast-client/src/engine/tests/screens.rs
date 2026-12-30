@@ -293,7 +293,7 @@ fn write_sign_every_version() {
         } else {
             assert_eq!(lines, ["Hix", "a<b", "", "c\"d"].map(String::from), "{v:?}");
         }
-        assert!(e.core.sign.is_none());
+        assert!(e.core.screens.sign.is_none());
     }
 }
 
@@ -450,10 +450,10 @@ fn v1_16_5_editor_before_its_block() {
     feed(&mut e, &open_packet(v, SIGN, true));
     e.note_inbound(Instant::now());
     e.tick(&mut Idle, Instant::now());
-    assert!(e.core.sign.is_some(), "closed over air");
+    assert!(e.core.screens.sign.is_some(), "closed over air");
     put_block(&mut e, SIGN, true);
     e.tick(&mut Idle, Instant::now());
-    assert!(e.core.sign.is_some());
+    assert!(e.core.screens.sign.is_some());
     assert!(!names(e.outbound()).contains(&"update_sign"));
 }
 
@@ -487,7 +487,7 @@ fn modern_editor_closes_itself() {
         } else {
             // 1.16.5: the screen's block entity keeps the state it read at the start
             assert_eq!(ev, vec![SignEvent::Opened(ed)], "{v:?}");
-            assert!(e.core.sign.is_some());
+            assert!(e.core.screens.sign.is_some());
         }
         // too far: 8.5 blocks from the eyes to the sign's box closes it (4.5 + 4)
         let mut e = sign_engine(v);
@@ -1054,7 +1054,7 @@ fn sleeping_every_version() {
         if !modern(v) && v != GameVersion::V1_16_5 {
             feed(&mut e, &animation(v, ME, 0));
             feed(&mut e, &animation(v, ME + 1, 2));
-            assert!(e.core.sleeping.is_some(), "{v:?}");
+            assert!(e.core.screens.sleeping.is_some(), "{v:?}");
             feed(&mut e, &animation(v, ME, 2));
         } else {
             feed_sleep(&mut e, &sleep_packet(v, None));
@@ -1097,14 +1097,14 @@ fn others_and_missing_beds() {
                 }),
             };
             feed(&mut e, &p);
-            assert!(e.core.sleeping.is_none(), "{v:?}");
+            assert!(e.core.screens.sleeping.is_none(), "{v:?}");
             continue;
         }
         let before = e.core.pose.pos;
         feed_sleep(&mut e, &sleep_packet(v, Some(BED)));
         e.note_inbound(Instant::now());
         e.tick(&mut Idle, Instant::now());
-        assert_eq!(e.core.sleeping, Some(BED), "{v:?}");
+        assert_eq!(e.core.screens.sleeping, Some(BED), "{v:?}");
         let p = e.core.pose.pos;
         if v == GameVersion::V26_3 {
             assert_eq!(

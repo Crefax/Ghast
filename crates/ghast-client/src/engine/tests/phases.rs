@@ -181,7 +181,7 @@ fn keys_under_a_sign_editor_without_the_release() {
         for releases in [true, false] {
             let what = format!("{v:?} releases {releases}");
             let mut e = settled(with(v, |o| o.gui_releases_keys = releases));
-            e.core.sign = Some(crate::sign::OpenSign {
+            e.core.screens.sign = Some(crate::sign::OpenSign {
                 editor: crate::sign::SignEditor::new(ghast_protocol::BlockPos::new(9, 64, 9), true),
                 check_first_tick: false,
             });
@@ -216,7 +216,7 @@ fn the_own_inventory_passes_each_key_pressed_anew() {
         run(&mut e, |ctx| ctx.open_inventory().unwrap());
         for i in 0..7 {
             // as if it had just opened
-            e.core.screen_keys = None;
+            e.core.screens.held_keys = None;
             let mut with = |c: Controls| {
                 e.core.controls = c;
                 movement_controls(&mut e.core)

@@ -317,7 +317,7 @@ fn high_amplifiers_on_1_8() {
 }
 
 fn open_sign(e: &mut Engine<Box<dyn Sim>>) {
-    e.core.sign = Some(crate::sign::OpenSign {
+    e.core.screens.sign = Some(crate::sign::OpenSign {
         editor: crate::sign::SignEditor {
             pos: ghast_protocol::BlockPos::new(8, 64, 9),
             front: true,
@@ -341,19 +341,19 @@ fn a_new_world_closes_the_sign_editor() {
         let mut e = joined(v);
         open_sign(&mut e);
         respawn(&mut e, "-1");
-        assert!(e.core.sign.is_none(), "{v:?}");
+        assert!(e.core.screens.sign.is_none(), "{v:?}");
         assert_eq!(signs(e.outbound()), 1, "{v:?}");
     }
     // 26.x: every respawn waits behind the loading screen, also in the same world.
     let mut e = joined(GameVersion::V26_1);
     open_sign(&mut e);
     respawn(&mut e, "0");
-    assert!(e.core.sign.is_none());
+    assert!(e.core.screens.sign.is_none());
     // The connection leaves the play state: nothing may be sent, the editor is gone.
     let mut e = joined(GameVersion::V26_1);
     open_sign(&mut e);
     e.handle(Inbound::StartConfiguration);
-    assert!(e.core.sign.is_none());
+    assert!(e.core.screens.sign.is_none());
     assert_eq!(signs(e.outbound()), 0);
 }
 
@@ -364,9 +364,9 @@ fn a_respawn_closes_the_dialog() {
     e.handle(Inbound::ShowDialog(Arc::new(
         crate::dialog::decode_reference(0, None),
     )));
-    assert!(e.core.dialog.is_some());
+    assert!(e.core.screens.dialog.is_some());
     respawn(&mut e, "0");
-    assert!(e.core.dialog.is_none());
+    assert!(e.core.screens.dialog.is_none());
 }
 
 /// Answering a sign while dead leaves the player dead for the tick's key handling.

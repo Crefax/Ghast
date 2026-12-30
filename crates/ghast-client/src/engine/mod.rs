@@ -28,7 +28,7 @@
 //! `events.rs` ([`TickEvents`]), `inbound.rs` (`Engine::handle`) with `join.rs` (join, respawn),
 //! `teleport.rs` and `own_state.rs` (health, effects, attributes, game state), `tick.rs`
 //! (`Engine::tick_with`) with `time.rs` (the clocks), `level.rs` (a level's loading), `keys.rs`
-//! (the buttons) and `screens.rs` (the sign editor and sleep), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
+//! (the buttons) and `screens.rs` (the sign editor, sleep, dialogs), `context.rs`, `windows.rs` and `actions.rs` ([`TickContext`]),
 //! `view.rs` ([`TickView`]), `items.rs` (the client's own item effects), `clicks.rs` (the
 //! version's click rules and predictions), `pick.rs` (the crosshair), `creative.rs` (legacy
 //! creative inventory actions) and `tests/`.
@@ -253,9 +253,6 @@ pub(crate) struct Core {
     /// Test hook: the level-load gate's "section compiled" / "timed out" inputs.
     #[cfg(test)]
     test_gate: Option<(bool, bool)>,
-    /// 1.8.9 `DownloadingTerrainScreen`: open from a join or a dimension change until the
-    /// first position, with its tick count ([`Capabilities::terrain_screen_keep_alive`]).
-    terrain_screen: Option<u32>,
     /// Server resource packs ([`crate::packs`]; `None` until one is offered).
     packs: Option<Box<crate::packs::ServerPacks>>,
     /// Time origin for nanosecond timestamps (chunk batch timing).
@@ -264,15 +261,9 @@ pub(crate) struct Core {
     entity_push: bool,
     /// The switch as the sim has it.
     entity_push_sim: bool,
-    /// The dialog open now (26.1+ `show_dialog`).
-    dialog: Option<Arc<crate::dialog::Dialog>>,
-    /// The sign editor open now (`open_sign_entity`).
-    sign: Option<crate::sign::OpenSign>,
-    /// The bed the player sleeps in (`PlayerEntity.isSleeping`).
-    sleeping: Option<ghast_protocol::BlockPos>,
-    /// `PlayerEntity.sleepTimer` / `Player.sleepCounter` (0 – 100 while asleep).
-    sleep_ticks: u8,
-    /// A sign editor is open, the player sleeps or is dead (`sign` or `sleeping` is set, or
+    /// The screens the inventory does not know: the sign editor, sleep, a dialog.
+    screens: Screens,
+    /// A sign editor is open, the player sleeps or is dead ([`Screens::sign_or_sleep`] or
     /// `dead`; [`Core::update_rare`]): the one flag the tick tests for all three, so a living
     /// bot that does none of them pays one branch where it would test each.
     rare: bool,
@@ -280,13 +271,6 @@ pub(crate) struct Core {
     /// its work is gone, its handler checks again): the plain tick tests one byte for all of it
     /// instead of each condition.
     armed: u8,
-    /// The keys held in the first movement step of the own inventory screen opened last
-    /// ([`Capabilities::own_inventory_passes_keys`]; still released until let go once).
-    screen_keys: Option<Controls>,
-    /// Dialog events since the behaviour's last tick, and those of its current tick (kept out
-    /// of [`TickEvents`]: almost always empty, they cost nothing per tick this way).
-    dialogs_pending: Vec<crate::dialog::DialogEvent>,
-    dialogs: Vec<crate::dialog::DialogEvent>,
     /// The wire's block-prediction sequence after the last packets written (1.19+).
     sequence: Option<i32>,
     /// Test hook: this tick's look, set instead of a rotation step.
@@ -473,21 +457,14 @@ impl Core {
             gate_tick: false,
             #[cfg(test)]
             test_gate: None,
-            terrain_screen: None,
             packs: None,
             origin: Instant::now(),
             entity_push,
             entity_push_sim: entity_push,
-            dialog: None,
-            sign: None,
-            sleeping: None,
-            sleep_ticks: 0,
+            screens: Screens::default(),
             rare: false,
             armed: if budget { armed::BUDGET } else { 0 }
                 | if history { armed::HISTORY } else { 0 },
-            screen_keys: None,
-            dialogs_pending: Vec::new(),
-            dialogs: Vec::new(),
             sequence: None,
             #[cfg(test)]
             forced_look: None,
@@ -502,10 +479,10 @@ impl Core {
         }
     }
 
-    /// Recomputes [`Core::rare`] after `sign`, `sleeping` or `dead` changed.
+    /// Recomputes [`Core::rare`] after `screens.sign`, `screens.sleeping` or `dead` changed.
     #[inline]
     pub(super) fn update_rare(&mut self) {
-        self.rare = self.sign.is_some() || self.sleeping.is_some() || self.dead;
+        self.rare = self.screens.sign_or_sleep() || self.dead;
     }
 
     /// A new client player entity (join, respawn): `lastReported*` zero, looking along yaw -180

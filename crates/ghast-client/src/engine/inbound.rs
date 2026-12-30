@@ -342,16 +342,9 @@ impl<S: Sim> Engine<S> {
             }
             Inbound::ShowDialog(d) => {
                 log::debug!("[{}] t{} dialog \"{}\"", c.opts.name, c.tick, d.title);
-                c.dialog = Some(d.clone());
-                if c.dialogs_pending.len() < MAX_PENDING_DIALOGS {
-                    c.dialogs_pending.push(crate::dialog::DialogEvent::Shown(d));
-                }
+                c.screens.show_dialog(d);
             }
-            Inbound::ClearDialog => {
-                if c.dialog.take().is_some() && c.dialogs_pending.len() < MAX_PENDING_DIALOGS {
-                    c.dialogs_pending.push(crate::dialog::DialogEvent::Cleared);
-                }
-            }
+            Inbound::ClearDialog => c.screens.clear_dialog(),
             Inbound::Disconnect(_) | Inbound::SetCompression(_) => {}
         }
     }

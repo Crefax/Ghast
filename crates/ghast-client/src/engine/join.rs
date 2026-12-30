@@ -19,7 +19,7 @@ fn empty_scoreboard(c: &mut Core) {
 pub(super) fn join_game(c: &mut Core, sim: &mut (impl Sim + ?Sized), j: crate::common::JoinGame) {
     c.entity_id = j.entity_id;
     // a new client player: not asleep
-    c.sleeping = None;
+    c.screens.sleeping = None;
     c.update_rare();
     // LocalPlayer's main arm comes from the client option.
     sim.set_main_arm_left(c.opts.settings.main_hand == 0);
@@ -43,7 +43,7 @@ pub(super) fn join_game(c: &mut Core, sim: &mut (impl Sim + ?Sized), j: crate::c
     }
     c.pending.joined = true;
     // The level's loading screen replaces any dialog.
-    c.dialog = None;
+    c.screens.dialog = None;
     c.health = Health::default();
     c.abilities = Abilities::default();
     // A new player with default attributes and a new interaction manager: hotbar slot
@@ -55,14 +55,12 @@ pub(super) fn join_game(c: &mut Core, sim: &mut (impl Sim + ?Sized), j: crate::c
         hardcore: j.hardcore,
         ..Shown::default()
     };
-    c.sign = None;
+    c.screens.sign = None;
     c.reset_player("join game");
     c.held_slot = 0;
     c.sent_slot = 0;
     c.slot_from_server = false;
-    if c.opts.caps.terrain_screen_keep_alive && c.opts.terrain_screen_keep_alive {
-        c.terrain_screen = Some(0);
-    }
+    open_terrain_screen(c);
     sim.reset_player();
     sim.spectator(c.game_mode == GameMode::Spectator);
     game_mode_abilities(c, sim);
@@ -96,10 +94,10 @@ pub(super) fn respawn(
     // a sign editor, which sends its lines then, and a dialog.
     if dimension != c.dimension || c.opts.caps.configuration_state {
         close_sign_screen(c, Some(crate::sign::SignCloseReason::Replaced));
-        c.dialog = None;
+        c.screens.dialog = None;
     }
     // a new client player: not asleep
-    c.sleeping = None;
+    c.screens.sleeping = None;
     c.update_rare();
     // (a new client player; the server sends its experience after the respawn)
     c.shown.experience = Default::default();
@@ -107,10 +105,7 @@ pub(super) fn respawn(
         c.dimension = dimension;
         // a new level: dry
         c.shown.weather = Default::default();
-        // 1.8.9 onPlayerRespawn: a new world opens the terrain screen again.
-        if c.opts.caps.terrain_screen_keep_alive && c.opts.terrain_screen_keep_alive {
-            c.terrain_screen = Some(0);
-        }
+        open_terrain_screen(c);
     }
     c.game_mode = game_mode;
     c.pending.respawned = true;
@@ -178,9 +173,9 @@ pub(super) fn start_configuration(c: &mut Core, sim: &mut (impl Sim + ?Sized)) {
     // The next play listener has a scoreboard of its own (and a player list: the
     // entity tracker is made anew in `drop_level`).
     empty_scoreboard(c);
-    c.dialog = None;
+    c.screens.dialog = None;
     // The play state is over: a sign editor's lines have nowhere to go.
-    c.sign = None;
+    c.screens.sign = None;
     c.reset_player("reconfiguration");
     sim.drop_level();
 }

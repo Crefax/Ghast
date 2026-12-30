@@ -272,7 +272,7 @@ fn level_gate<S: Sim>(c: &mut Core, sim: &mut S) {
 fn outside_the_world<S: Sim>(c: &mut Core, sim: &mut S) {
     // 1.8.9: the terrain screen (open until the first position, so only here) sends a
     // keep-alive with id 0 on every 20th of its ticks.
-    if let Some(t) = &mut c.terrain_screen {
+    if let Some(t) = &mut c.screens.terrain {
         *t += 1;
         if *t % 20 == 0 {
             c.out.push(Outbound::KeepAlive(0));
@@ -338,7 +338,7 @@ fn server_silence(c: &mut Core, now: Instant) -> Option<Duration> {
 /// ([`Sim::take_news`]), skipped while the sim has no news ([`Sim::has_news`]).
 #[inline(always)]
 fn screens_tick<S: Sim>(c: &mut Core, sim: &mut S) {
-    debug_assert_eq!(c.rare, c.sign.is_some() || c.sleeping.is_some() || c.dead);
+    debug_assert_eq!(c.rare, c.screens.sign_or_sleep() || c.dead);
     if sim.has_news() {
         let slept = sim.take_news(&mut c.pose);
         if c.rare || slept.is_some() {
@@ -365,10 +365,7 @@ fn take_events<S: Sim>(c: &mut Core, sim: &mut S) {
     {
         living_flags_use(c, f);
     }
-    if !c.dialogs.is_empty() || !c.dialogs_pending.is_empty() {
-        c.dialogs.clear();
-        std::mem::swap(&mut c.dialogs, &mut c.dialogs_pending);
-    }
+    c.screens.take_dialog_events();
     c.current.inventory = c.inv.drain_events();
     if !c.hands.use_events.is_empty() {
         take_use_events(c);
@@ -700,7 +697,7 @@ fn ended(c: &mut Core) {
 #[inline(never)]
 fn drop_events<S: Sim>(c: &mut Core, sim: &mut S) {
     c.pending.clear();
-    c.dialogs_pending.clear();
+    c.screens.dialogs_pending.clear();
     c.hands.use_events.clear();
     let _ = c.inv.drain_events();
     if let Some(s) = sim.entities_mut() {
@@ -742,7 +739,7 @@ fn armed_flying<S: Sim>(c: &mut Core, sim: &mut S) {
 #[cold]
 #[inline(never)]
 fn held_look(c: &mut Core) {
-    if c.sleeping.is_none() {
+    if c.screens.sleeping.is_none() {
         return;
     }
     c.aimed = false;
