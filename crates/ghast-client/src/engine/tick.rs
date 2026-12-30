@@ -77,190 +77,21 @@ impl<S: Sim> Engine<S> {
         let silent_for = server_silence(c, now);
         // `Screen.tick` and the sim's news, after the packets and before the key handling.
         screens_tick(c, &mut self.sim);
+        // Its actions are written at once, so the server judges them with the last tick's pose; the
+        // aim and the keys it sets are used below.
         self.behaviour_tick(b, commands);
 
         let c = &mut self.core;
+        // Before the keys: they pick with the look the frames turned to.
         frame_turn(c, &mut self.sim, silent_for);
         // MinecraftClient.tick key processing (a GUI takes the mouse: buttons up).
-        {
-            // The screen as the inventory models it (vanilla: a window the client has no
-            // screen for opens none; a window the client closed is gone at once).
-            // `taken`: the screen or the death screen takes the buttons. A sign editor, sleep
-            // or death ([`Core::rare`]) takes one cold branch; otherwise only a window counts and
-            // the eyes are the awake ones.
-            let (gui, taken, eye) = if c.rare {
-                rare_keys(c, &self.sim)
-            } else {
-                let gui = c.inv.gui_open();
-                (
-                    gui,
-                    gui,
-                    awake_eye_height(&self.sim, c.opts.caps, c.pose.sneaking),
-                )
-            };
-            // Queued presses (`TickContext::press`, [`queued_presses`]).
-            let clicks = if c.clicks != 0 {
-                queued_presses(c, taken)
-            } else {
-                0
-            };
-            // 26.1: the riptide strength of the held tridents, while it can matter.
-            if self.sim.modern_inputs() && ((c.buttons.right && !gui) || c.hands.using_item()) {
-                self.sim.held_use_inputs(&mut c.inv);
-            }
-            let eyes = Vec3::new(c.pose.pos.x, c.pose.pos.y + eye, c.pose.pos.z);
-            let sim = &self.sim;
-            let blocks = |x: i32, y: i32, z: i32| sim.block_query(x, y, z);
-            let blocked = |p: ghast_protocol::BlockPos, f: crate::common::Face, id: u16| {
-                sim.place_suppressed(p, f, id)
-            };
-            // The death screen takes the input too, until the respawn.
-            let (left, right) = (c.buttons.left && !taken, c.buttons.right && !taken);
-            // GameRenderer.updateTargetedEntity before the key handling: one oracle-proven
-            // pick for the block and the entity. With both buttons up the hands never read it
-            // (no click, and the dig is reset whatever the target), so it is only computed
-            // when a button is down — here, at the vanilla pick point, from this state.
-            let (target, entity) = if left || right || clicks != 0 {
-                // (Only the pick reads these: the plain tick does not compute them.)
-                let pick_rot = pick_rotation(c, sim);
-                let look = hands::look_vector(pick_rot.0, pick_rot.1);
-                let held_id = c.inv.held().and_then(|s| u16::try_from(s.id()).ok());
-                let player_bb = pick_box(c.pose.pos);
-                let (reach, item_ray) = items::entity_reach(c, sim);
-                c.pick.fill(sim, c.opts.caps, || PickAim {
-                    eyes,
-                    rotation: pick_rot,
-                    look,
-                    player_bb,
-                    reach,
-                    item_ray,
-                });
-                let q = PickQuery {
-                    eyes,
-                    rotation: pick_rot,
-                    look,
-                    held: held_id,
-                    now: true,
-                    creative: c.game_mode == GameMode::Creative,
-                    player_bb,
-                    entities: &c.pick.entities,
-                };
-                let mut crosshair = sim.crosshair_target(&q);
-                #[cfg(test)]
-                if c.record_hits {
-                    c.test_hit.set(Some(crosshair));
-                }
-                // 26.x: the active item's attack range picks first (out of line).
-                if c.opts.caps.item_model == crate::version::ItemModel::Components {
-                    crosshair = modern_attack_pick(c, sim, &q, crosshair, right);
-                }
-                let (b, mut e) = c.pick.split(crosshair, eyes);
-                if right
-                    && let Some(h) = &mut e
-                    && let Some(ents) = sim.entities()
-                {
-                    h.interact = entity_click(c, ents, h.id);
-                }
-                (b, e)
-            } else {
-                (None, None)
-            };
-            let in_water = blocks(
-                eyes.x.floor() as i32,
-                eyes.y.floor() as i32,
-                eyes.z.floor() as i32,
-            )
-            .is_some_and(|b| b.water);
-            let mut held = held_item(&c.inv, sim);
-            let mut off_held = off_held_item(&c.inv, sim);
-            let creative = c.game_mode == GameMode::Creative;
-            if right {
-                use_equips(c, creative, &mut held, &mut off_held);
-            }
-            let mut placed = false;
-            let first = c.out.len();
-            // right clicks: the version's oracle-proven rules (`Sim::place_rules`,
-            // `Sim::air_use`), built only on a tick with the right button (no work on the plain
-            // tick)
-            let mut rules_now;
-            let rules: &dyn hands::RightRules = if right {
-                rules_now = click_rules(
-                    sim,
-                    &c.inv,
-                    &c.pose,
-                    c.game_mode,
-                    &c.abilities,
-                    eyes,
-                    use_food_level_of(&c.abilities, c.opts.caps.invulnerable_eating, c.health.food),
-                );
-                // the hands' stacks that cool down (1.9+)
-                if !c.cooldowns.is_empty() {
-                    rules_now.cooling = cooling_hands(c);
-                }
-                &rules_now
-            } else {
-                &hands::NoRightRules
-            };
-            let mut io = HandsIo {
-                blocks: &blocks,
-                target,
-                held,
-                held_stack: c.inv.held().cloned(),
-                inv_version: c.inv.version(),
-                food: use_food_level(c),
-                off_held,
-                off_stack: c.inv.offhand().cloned(),
-                entity,
-                factors: DigFactors {
-                    on_ground: c.pose.on_ground,
-                    in_water,
-                    aqua_affinity: c.aqua_affinity,
-                    haste: dig_haste(c),
-                    fatigue: c.effects.get(&4).map_or(0, |a| fatigue_level(*a)),
-                },
-                sneaking: c.pose.sneaking,
-                out: &mut c.out,
-                broken: &mut c.broken_now,
-                placed: &mut placed,
-                spectator: c.game_mode == GameMode::Spectator,
-                caps: c.opts.caps,
-                busy: (left || right || clicks != 0) && sim.hands_busy(),
-                creative,
-                creative_dig: creative && c.opts.caps.creative_instant_dig,
-                place_blocked: &blocked,
-                may_dig: &|p, check| may_dig(sim, &c.inv, c.game_mode, p, check),
-                rules,
-            };
-            c.hands.tick(left, right, clicks, &mut io);
-            // the cooldowns this tick's item uses start (from the stacks before the uses)
-            if c.hands.used_ok != 0 {
-                let used = std::mem::take(&mut c.hands.used_ok);
-                if c.opts.caps.item_cooldowns != crate::version::ItemCooldownRules::None {
-                    use_cooldowns(c, used);
-                }
-            }
-            // Other placements: the server's set_slot brings the new count of the held stack.
-            let _ = placed;
-            // interactItem: the item's use put the stack on (the server's slot updates follow).
-            if right && let Some(off_hand) = c.hands.equipped.take() {
-                equip_from_hand(&mut c.inv, off_hand, creative);
-            }
-            // The client's own stack changes of this tick's clicks (a use, a release, an
-            // entity click: each one wrote a packet, so idle ticks skip it all).
-            if c.out.len() != first {
-                click_stack_effects(c, first, entity, sim.entities());
-                // this tick's item uses in the air that the version's rules decided (each wrote
-                // its packet): their blocks and the hands' stacks on the client
-                if !c.hands.air_used.is_empty() {
-                    air_used(c, &mut self.sim);
-                }
-            }
-        }
+        keys(c, &mut self.sim);
         // This tick's attacks (behaviour and button): `PlayerEntity.attack` runs on the client
         // right after each attack packet, before the player's movement.
         if !c.hands.attacks.is_empty() {
             attack_effects(c, &mut self.sim);
         }
+        // Before the movement: a use that ends no longer slows the player, broken blocks are air.
         held_checks(c);
         block_predictions(c, &mut self.sim);
         // ClientPlayerEntity.tickMovement: a flight toggle is told to the server before the move.
@@ -776,17 +607,6 @@ fn silent_budget(c: &mut Core, silent_for: Option<Duration>, budget_sq: f64) {
         sneak: c.controls.sneak,
         ..Controls::default()
     };
-}
-
-/// Queued presses ([`TickContext::press`]), taken for this tick's key handling: vanilla
-/// handles them there with the look the frames turned to before the tick (the turn already
-/// ran), so the whole key handling picks with the look the movement packet then carries. A
-/// screen or death (`taken`) drops them. Out of the plain tick's way.
-#[cold]
-#[inline(never)]
-fn queued_presses(c: &mut Core, taken: bool) -> u8 {
-    let clicks = std::mem::take(&mut c.clicks);
-    if taken { 0 } else { clicks }
 }
 
 /// The turn toward the aim (whole mouse counts), unless an action written so far needs the
