@@ -1340,7 +1340,7 @@ sent bookkeeping): (1) disappears on both labs (16 min, 0 setbacks); (2) remains
 is implemented on every version (on 1.12.2 and 26.x a status-only movement packet whose feet
 height changed gets the position; unit-tested), but shown to matter in the lab only on 1.8.9 and
 1.16.5: on 26.3 the sub-threshold landing it exists for did not occur in 80 attempts (the code
-is the 26.1 / 26.2 one). Cases (3) – (14) below were found later.
+is the 26.1 / 26.2 one). Cases (3) – (15) below were found later.
 
 (3) **26.2 (and 26.3), an idle fall onto slime whose landing move is below the position threshold** (in the
 lab: exactly 20 blocks): Grim 2.3.74 and 2.3.75 (alpha e457d55) flag Simulation ≈ 0.0417 at the
@@ -1503,6 +1503,26 @@ the server's before and after the resyncs; a vanilla client sends the same packe
 the same way. Given before the container opens, the same items cause nothing. What a bot can
 do: check the food bar / item count after a use and retry it (AutoEat retries after 2 s);
 1.16.5 resets the use only when the held item's type changes and was not affected.
+
+(15) **1.12.1 / 1.12.2, a dig started right after a place while standing still.** Grim 2.3.73 flags
+AirLiquidBreak (`block=air, type=START_DIGGING`) and cancels the dig's start. It queues a placement and
+adds the block to its own world at the client's next movement packet (or held-slot change), or takes it
+from the server's block update once the client has answered the window confirmation sent with it; the
+dig's start is judged at once, so with neither in between it still sees air (lab: 27 of 276 place / dig
+cycles, exactly those without a movement or confirm packet between the two). The real 1.12.2 client
+sends the same packets: it writes a movement packet only when it moved, turned or changed its
+ground flag, or on the 20th tick after the last position, and nothing holds the dig back (the 4-tick
+use delay only delays the next use; the 5-tick delay after a broken block does not apply to a new
+press). Oracle scenarios `place_dig_*` (`tests/golden/1.12.2/place_dig.jsonl.gz`, 47 cases: 0 – 2
+ticks between place and dig, standing, turning and walking, the server's answer at once, late or never,
+the 20-tick position packet before, between and after, a confirmation in between, creative), engine
+replay 0 differences with the right button and with `TickContext::place`
+(`a_dig_right_after_a_place_matches_the_oracle_1_12_2`); the 1.12.1 client writes the same file. What a
+bot can do: turn or move in the tick of the place, whose look or position packet then follows the
+placement. Waiting two ticks before the dig gave 0 flags in the lab too, but a standing client stays
+silent for up to 19 ticks: the wait only gives the confirmation time to arrive, so a slow connection
+needs a longer one. 1.8.9 cannot meet the case (it sends a movement packet every tick). 1.16.5 has the
+1.12 rule and can send the same packets; 138 such cycles in the lab (1.16.2 – 1.16.4) drew no flag.
 
 ## Recording (`Client::record(path)`, every version)
 

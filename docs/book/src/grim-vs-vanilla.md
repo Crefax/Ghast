@@ -39,6 +39,7 @@ the `ghast-client` README ("Grim compatibility") names its oracle scenarios and 
 | 12 | 1.8.9 | signing a book: vanilla writes each page as a bare JSON string | an exception in Grim's ExploitB (no flag) | none needed |
 | 13 | 1.8.9 | a slow first position: the terrain screen's keep-alive with id 0 every 20th tick | BadPacketsO | `Client::terrain_screen_keep_alive(false)` (not vanilla) |
 | 14 | 1.8.9 | items the server gives while a container is open stay unknown to Grim; after the close, a click on such a slot makes it resend the whole inventory ~5 ticks later, which ends an item use started in between (client and server agree; a vanilla client is hit the same way) | a cancelled use (no flag) | check the food / item count after a use and retry it (as AutoEat does) |
+| 15 | 1.12.1, 1.12.2 | a dig started right after a place while standing still: vanilla sends no movement packet in a tick where nothing changed, and Grim adds the block to its own world only at the next one (or once the client has answered its confirmation of the server's block update) | AirLiquidBreak (`block=air`) | turn or move in the tick of the place (one look packet is enough); waiting two ticks before the dig also gave 0 flags in the lab |
 
 Grim versions, exact values and lab conditions are in the `ghast-client` README; they change
 with Grim releases.
