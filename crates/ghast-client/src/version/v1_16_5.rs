@@ -198,6 +198,11 @@ impl ClientVersion for V1_16_5 {
 
     fn decode_play(raw: &RawPacket, (): &mut ()) -> Result<Option<Inbound>, DecodeError> {
         Ok(Some(match raw.id {
+            // (passes the filter only while we sleep, and for an entity tracker)
+            cb::id::ANIMATION => match super::wake_up_animation(raw, 2)? {
+                Some(id) => Inbound::WakeUp(id),
+                None => return Ok(None),
+            },
             cb::id::KEEP_ALIVE => {
                 Inbound::KeepAlive(raw.decode_as::<cb::KeepAlive>()?.keep_alive_id)
             }

@@ -378,7 +378,7 @@ impl ClientVersion for V1_8 {
                     bed: p.location,
                 }
             }
-            cb::id::ANIMATION => match super::legacy_wake_up(raw)? {
+            cb::id::ANIMATION => match super::wake_up_animation(raw, 2)? {
                 Some(id) => Inbound::WakeUp(id),
                 None => return Ok(None),
             },

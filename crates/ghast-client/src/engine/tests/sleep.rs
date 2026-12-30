@@ -7,7 +7,7 @@
 
 use super::tests::opts;
 use super::*;
-use crate::common::{EntityAction, JoinGame};
+use crate::common::{EntityAction, JoinGame, SleepEvent};
 use crate::version::ClientVersion;
 use ghast_protocol::{PacketFilter, RawPacket};
 use serde_json::Value;
@@ -187,6 +187,26 @@ fn feed<F: Fixture>(e: &mut Engine<F::S>, filter: &PacketFilter, raw: &RawPacket
     }
 }
 
+/// The packet filter of a plain client (`Client::set_interests`).
+fn filter_of<F: Fixture>(e: &mut Engine<F::S>) -> PacketFilter {
+    let mut filter = F::V::play_filter(Interests::default());
+    for id in e.sim.entity_packet_ids() {
+        filter.insert(id);
+    }
+    for id in e.sim.world_packet_ids() {
+        filter.insert(id);
+    }
+    for &id in F::V::inventory_packet_ids(e.inventory_mut()) {
+        filter.insert(id);
+    }
+    filter
+}
+
+/// Our wake-up as the server animates it (id, action).
+fn animation(id: i32, action: u8) -> RawPacket {
+    RawPacket::new(id, vec![ME as u8, action].into())
+}
+
 /// Replays every case of `path`; returns (cases, ticks) or the failures.
 fn replay<F: Fixture>(path: &str) -> (usize, usize, Vec<String>) {
     let f = std::fs::File::open(path).unwrap_or_else(|e| panic!("{path}: {e}"));
@@ -219,17 +239,7 @@ fn replay<F: Fixture>(path: &str) -> (usize, usize, Vec<String>) {
             respawn_screen: true,
         }));
         F::join(&mut e.sim);
-        // The packet filter of a plain client (`Client::set_interests`).
-        let mut filter = F::V::play_filter(Interests::default());
-        for id in e.sim.entity_packet_ids() {
-            filter.insert(id);
-        }
-        for id in e.sim.world_packet_ids() {
-            filter.insert(id);
-        }
-        for &id in F::V::inventory_packet_ids(e.inventory_mut()) {
-            filter.insert(id);
-        }
+        let mut filter = filter_of::<F>(&mut e);
         for r in sc["loaded_chunks"].as_array().unwrap() {
             let r: Vec<i32> = (0..4).map(|k| i(&r[k])).collect();
             for x in r[0]..=r[2] {
@@ -253,6 +263,8 @@ fn replay<F: Fixture>(path: &str) -> (usize, usize, Vec<String>) {
         e.outbound().clear();
         let t0 = Instant::now();
         let mut teleport_id = 0;
+        let mut told = String::new();
+        let failures = failed.len();
         for (k, rec) in ticks.iter().enumerate().skip(1) {
             let input = &rec["input"];
             let mut leave = false;
@@ -282,6 +294,10 @@ fn replay<F: Fixture>(path: &str) -> (usize, usize, Vec<String>) {
                         feed::<F>(&mut e, &filter, &raw);
                     }
                     _ => feed::<F>(&mut e, &filter, &F::packet(ev)),
+                }
+                // (as the session does after every packet)
+                if e.sim.take_filter_dirty() {
+                    filter = filter_of::<F>(&mut e);
                 }
             }
             let keys = input["keys"].as_str().unwrap();
@@ -323,6 +339,10 @@ fn replay<F: Fixture>(path: &str) -> (usize, usize, Vec<String>) {
             let want_look = (f32v(&st["yaw"]), f32v(&st["pitch"]));
             let eye = f64::from(f32v(&sleep["eye_height"]));
             let mut diffs = Vec::new();
+            told.extend(e.core.current.sleep().iter().map(|s| match s {
+                SleepEvent::FellAsleep(_) => 'z',
+                SleepEvent::WokeUp => 'w',
+            }));
             if got != want {
                 diffs.push(format!("packets {got:?} want {want:?}"));
             }
@@ -360,6 +380,14 @@ fn replay<F: Fixture>(path: &str) -> (usize, usize, Vec<String>) {
                 break;
             }
             ticks_done += 1;
+        }
+        // Each sleep and each wake-up is told once (a sleep carried over by a respawn again).
+        let want = match name.as_str() {
+            "sleep_respawn" | "sleep_respawn_keep" => "zzw",
+            _ => "zw",
+        };
+        if failed.len() == failures && told != want {
+            failed.push(format!("{name}: told {told} want {want}"));
         }
     }
     eprintln!(
@@ -690,6 +718,27 @@ fn respawned_sleeper<F: Fixture>(keep: u8, keeps: bool, stays: bool) {
         s.world_packet(&awake).unwrap();
         assert_eq!(news(&mut s), Some(None), "{what}");
         assert_eq!(F::state(&s).0, [0.0; 3], "{what}");
+        // woken by the animation before the respawn, heard of the sleep or not: awake, and the
+        // entity data that follows moves nothing
+        s.world_packet(&asleep).unwrap();
+        if told {
+            assert_eq!(news(&mut s), Some(Some(bed)), "{what}");
+        }
+        s.wake_up();
+        s.respawn_player(keep);
+        assert_eq!(news(&mut s), None, "{what}: woken by the animation");
+        s.world_packet(&awake).unwrap();
+        assert_eq!(F::state(&s).0, [0.0; 3], "{what}: woken by the animation");
+        assert_eq!(news(&mut s), Some(None), "{what}");
+        // the animations pass the filter while asleep only
+        let ids = s.world_packet_ids().len();
+        s.take_filter_dirty();
+        s.world_packet(&asleep).unwrap();
+        assert!(s.take_filter_dirty(), "{what}: the filter grows");
+        assert_eq!(s.world_packet_ids().len(), ids + 1, "{what}");
+        s.wake_up();
+        assert!(s.take_filter_dirty(), "{what}: the filter shrinks");
+        assert_eq!(s.world_packet_ids().len(), ids, "{what}");
         // a join
         s.world_packet(&asleep).unwrap();
         s.reset_player();
@@ -753,6 +802,7 @@ macro_rules! modern_fixture {
                 match ev["type"].as_str().unwrap() {
                     "bed" => sleep_data(cb::id::ENTITY_METADATA, 14, 11, 20, Some(pos(&ev["pos"]))),
                     "wake" => sleep_data(cb::id::ENTITY_METADATA, 14, 11, 20, None),
+                    "animation" => animation(cb::id::ANIMATION, i(&ev["action"]) as u8),
                     "block" => RawPacket::from_packet(&cb::BlockChange {
                         location: pos(&ev["pos"]),
                         r#type: i(&ev["state"]),

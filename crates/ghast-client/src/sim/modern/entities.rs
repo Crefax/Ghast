@@ -45,7 +45,7 @@ impl ModernSim {
                             self.ext.sleeping = p.is_some();
                             self.ext_active |= self.ext.sleeping;
                             self.sleep = Some(*p);
-                            self.bed = *p;
+                            self.set_bed(*p);
                             self.respawned_asleep = false;
                             self.news = true;
                         }

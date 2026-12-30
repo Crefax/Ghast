@@ -853,8 +853,9 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     fn sleep_at(&mut self, pose: &mut Pose, bed: ghast_protocol::BlockPos) {
         let _ = (pose, bed);
     }
-    /// 1.8 / 1.12: animation 2 for our entity (`PlayerEntity.awaken` on the client): the box
-    /// grows back to the standing size.
+    /// The wake-up animation of our entity (`PlayerEntity.awaken` / `wakeUp`,
+    /// `Player.stopSleepInBed` on the client): the box is the standing one again, and no sleep is
+    /// left for a respawn to copy.
     fn wake_up(&mut self) {}
     /// 1.16.5+: our sleeping position changed in the entity data since the last call
     /// (`Some(Some(bed))`: asleep, the sim already put the player on the bed and `pose`

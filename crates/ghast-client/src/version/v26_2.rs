@@ -116,6 +116,9 @@ pub(crate) fn inv_creative_packet(
     Some(c.to_v26_2())
 }
 
+/// `ClientboundAnimatePacket.WAKE_UP`.
+pub(crate) const WAKE_UP_ANIMATION: u8 = 2;
+
 /// The serverbound swing's packet id (26.3: none).
 #[cfg(test)]
 pub(crate) const SWING_PACKET_ID: Option<i32> = Some(proto::play::serverbound::id::ARM_ANIMATION);

@@ -592,7 +592,7 @@ impl Sim for ModernSim {
         self.frozen = 0;
         // (news of the old player's sleep the engine has not taken yet are not the new one's)
         self.sleep = None;
-        self.bed = None;
+        self.set_bed(None);
         self.respawned_asleep = false;
         // A new player entity: its piston move budget starts over.
         self.pistons.reset_player();
@@ -632,7 +632,7 @@ impl Sim for ModernSim {
             if bed.is_some() {
                 // a sleeper sleeps on, its timer from 0 (`take_sleep`: its first tick)
                 self.ext.sleeping = true;
-                self.bed = bed;
+                self.set_bed(bed);
                 self.sleep = Some(bed);
                 self.respawned_asleep = true;
                 self.news = true;
@@ -974,6 +974,10 @@ impl Sim for ModernSim {
         std::mem::take(&mut self.absorption_dirty).then_some(self.absorption)
     }
 
+    fn wake_up(&mut self) {
+        self.wake_up_now();
+    }
+
     fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
         // Tested before taking: no store on the plain tick.
         self.sleep?;
@@ -983,7 +987,7 @@ impl Sim for ModernSim {
             // there (26.3+) stopSleeping.
             if std::mem::take(&mut self.respawned_asleep) && !self.set_pos_to_bed(b) {
                 self.ext.sleeping = false;
-                self.bed = None;
+                self.set_bed(None);
                 self.player.set_pose(modern::Pose::Standing);
                 return None;
             }
@@ -1085,11 +1089,14 @@ impl Sim for ModernSim {
         } else {
             &[cb::id::ENTITY_EQUIPMENT]
         };
+        // Asleep: the server's wake-up.
+        let wake = self.bed.map(|_| cb::id::ANIMATION);
         self.world
             .packet_ids()
             .chain(own)
             .chain(boats.iter().copied())
             .chain(saddles.iter().copied())
+            .chain(wake)
             .collect()
     }
 

@@ -1029,6 +1029,13 @@ impl ClientVersion for Marker {
                 Inbound::KeepAlive(raw.decode_as::<cb::KeepAlive>()?.keep_alive_id)
             }
             cb::id::PING => Inbound::Ping(raw.decode_as::<cb::Ping>()?.id),
+            // (passes the filter only while we sleep, and for an entity tracker)
+            cb::id::ANIMATION => {
+                match crate::version::wake_up_animation(raw, super::WAKE_UP_ANIMATION)? {
+                    Some(id) => Inbound::WakeUp(id),
+                    None => return Ok(None),
+                }
+            }
             cb::id::LOGIN => {
                 let p: cb::Login = raw.decode_as()?;
                 let w = &p.world_state;

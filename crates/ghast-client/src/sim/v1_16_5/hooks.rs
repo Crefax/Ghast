@@ -418,7 +418,7 @@ impl Sim for Sim16 {
         self.ext.sleeping = false;
         // (news of the old player's sleep the engine has not taken yet are not the new one's)
         self.sleep = None;
-        self.bed = None;
+        self.set_bed(None);
         self.respawned_asleep = false;
         self.glide.rockets.clear();
         self.glide.pending.clear();
@@ -470,7 +470,7 @@ impl Sim for Sim16 {
         (self.ext.fall_flying, self.ext.spin_attack) = flags;
         if bed.is_some() {
             self.ext.sleeping = true;
-            self.bed = bed;
+            self.set_bed(bed);
             self.sleep = Some(bed);
             self.respawned_asleep = true;
         }
@@ -708,6 +708,10 @@ impl Sim for Sim16 {
         self.sleep.is_some()
     }
 
+    fn wake_up(&mut self) {
+        self.wake_up_now();
+    }
+
     fn take_sleep(&mut self, pose: &mut Pose) -> Option<Option<ghast_protocol::BlockPos>> {
         // Tested before taking: no store on the plain tick.
         self.sleep?;
@@ -756,6 +760,10 @@ impl Sim for Sim16 {
         ids.extend([cb::id::SET_PASSENGERS, cb::id::VEHICLE_MOVE]);
         // Pistons: the client moves the blocks itself.
         ids.push(cb::id::BLOCK_ACTION);
+        // Asleep: the server's wake-up.
+        if self.bed.is_some() {
+            ids.push(cb::id::ANIMATION);
+        }
         // Gliding: the server's flag 7 (our entity data) and the rockets it attaches to us.
         if self.glide.watch {
             ids.extend([cb::id::SPAWN_ENTITY, cb::id::ENTITY_DESTROY]);

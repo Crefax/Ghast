@@ -815,6 +815,36 @@ impl Sim16 {
         }
     }
 
+    /// Our sleeping position. While there is one the packet filter lets the entity animations in
+    /// (the server's wake-up is one; the rest, everybody's swings, stays out of an awake client).
+    pub(super) fn set_bed(&mut self, bed: Option<ghast_protocol::BlockPos>) {
+        if self.bed.is_some() != bed.is_some() {
+            self.rt.held.filter_dirty.set(true);
+        }
+        self.bed = bed;
+    }
+
+    /// The wake-up animation of our entity (`PlayerEntity.wakeUp(false, false)`): awake at once, the
+    /// standing pose around the same position; the entity data with the cleared sleeping position
+    /// follows with the server's next tracker tick. The stand-up position the client then computes
+    /// next to a bed is not modelled: the server's position packet that follows the wake-up
+    /// replaces it.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn wake_up_now(&mut self) {
+        if self.bed.is_none() {
+            return;
+        }
+        self.set_bed(None);
+        self.sleep = None;
+        self.respawned_asleep = false;
+        self.ext.sleeping = false;
+        self.player.set_pose(ghast_physics::v1_16_5::Pose::Standing);
+        let [x, y, z] = self.player.pos;
+        self.player.set_position(x, y, z);
+        self.update_slow();
+    }
+
     /// A sim with options (recording, Grim compatibility).
     pub(crate) fn with(opts: &SimOptions) -> Self {
         let mut s = Self::new();

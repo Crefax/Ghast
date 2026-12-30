@@ -1307,7 +1307,8 @@ pub enum Inbound {
         /// The bed (its head block).
         bed: ghast_protocol::BlockPos,
     },
-    /// 1.8 / 1.12: an entity woke up (`animation` 2; other animations are not decoded).
+    /// An entity woke up (`animation` 2, 26.3+ 0; other animations are not decoded). 1.16.5+
+    /// receive it only while our player sleeps or with entity tracking.
     WakeUp(i32),
 }
 
@@ -1337,8 +1338,8 @@ pub enum SleepEvent {
     /// of a respawn that copies the sleeping position (1.16.5 always, 26.x with the entity
     /// data), at its first tick; servers wake a player they move, so it is rarely seen.
     FellAsleep(ghast_protocol::BlockPos),
-    /// The player woke up (1.8 / 1.12 `animation` 2, 1.16.5+ the sleeping position cleared;
-    /// the server's teleport to the stand-up position follows).
+    /// The player woke up (the server's wake-up `animation`, or on 1.16.5+ the sleeping position
+    /// cleared, whichever comes first; the server's teleport to the stand-up position follows).
     WokeUp,
 }
 
