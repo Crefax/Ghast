@@ -314,9 +314,12 @@ cell), starts from that neighbour (`Pathfinder::start_block_in`).
   it arrives), or from its live, lower eyes only where a ceiling keeps it crouched (1.16.5 and
   26.x). Where the controller stopped inside its stop tolerance but off the spot the planner
   judged, the follower centres on the end block (key taps from rest, at most 40 of them) until
-  the block is in sight; out of sight after that plans again. Where the taps cannot get the
-  player near enough (a band of standing positions narrower than one tap moves it on ice) and
-  the new plan finds no other end, it fails with `FollowError::CannotCentre`. A
+  the block is in sight; out of sight after that plans again. On ice one tap can move the
+  player farther than the band of standing positions is wide: where no tap at the present look
+  gets nearer, the follower turns (at most 45 degrees for a tap, at the client's turn rate) and
+  takes one tap or two whose slides end in the band (not with `movement_only`, which leaves the
+  look alone). Where that fails too and the new plan finds no other end, it fails with
+  `FollowError::CannotCentre`. A
   block walled in by full cubes on all six sides answers `NoPath` at once. `Goal::is_reached`
   checks only the distance (it has no world).
 - `Goal::Away { from, distance }`: at least `distance` blocks from every point of `from` (run

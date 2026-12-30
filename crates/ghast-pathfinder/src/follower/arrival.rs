@@ -10,7 +10,7 @@ use super::state::Leg;
 use super::{FollowError, FollowStatus, Follower, Phase};
 use crate::Version;
 use crate::class::table;
-use crate::control::Controller;
+use crate::control::{Controller, TurnedTap, wrap};
 use crate::goal::Goal;
 use crate::moves::NodeKind;
 use crate::physics::Observation;
@@ -31,6 +31,17 @@ const MAX_SETTLE_TICKS: u32 = 40;
 /// ice takes about 40 ticks from walking speed, and a slide that never ends (a current, a
 /// push) is not waited for forever; the follower plans again from where the player is.
 const MAX_REST_TICKS: u32 = 100;
+/// How near (degrees) the look must be to a tap's yaw: the client turns in whole mouse counts,
+/// of up to 0.61 degrees.
+const TURNED: f32 = 0.35;
+/// Farther (blocks) than this from where a turned tap should have left it, the player at rest was
+/// pushed (a turn that ends up to [`TURNED`] off and the slide's last tick make less).
+const PUSHED: f64 = 0.02;
+
+/// Horizontal distance.
+fn dist(a: [f64; 3], b: [f64; 3]) -> f64 {
+    (a[0] - b[0]).hypot(a[2] - b[2])
+}
 
 /// Judges whether the goal is reached from a place the player stands at or may come to.
 struct Judge<'a, I: ?Sized> {
@@ -104,38 +115,91 @@ impl Leg {
         };
         let (rest_soft, rest_full) = (rest(soft), rest(full));
         let holds = |r: Option<[f64; 3]>| r.is_some_and(|r| judge.reached_from(r));
-        let overshoot = |r: Option<[f64; 3]>| {
-            r.map_or(f64::INFINITY, |r| {
-                (r[0] - obs.pos[0]).hypot(r[2] - obs.pos[2])
-            })
-        };
+        let overshoot = |r: Option<[f64; 3]>| r.map_or(f64::INFINITY, |r| dist(r, obs.pos));
         let soft_does =
             holds(rest_soft) || (!holds(rest_full) && overshoot(rest_soft) <= overshoot(rest_full));
         self.slid = true;
         self.settle_wait += 1;
-        Some(if soft_does { soft } else { full })
+        let (keys, rest) = if soft_does {
+            (soft, rest_soft)
+        } else {
+            (full, rest_full)
+        };
+        if self.turns.is_some() {
+            // The slide of a turned tap ends here now: no push.
+            self.turns = rest;
+        }
+        Some(keys)
     }
 
     /// The goal is in sight from the end's centre, where the planner judged it, not from where
     /// the player stands: the keys to get there (taps from rest). Only the taps count against
     /// their budget: on ice, coming to rest takes longer than a tap. `None`: given up.
+    ///
+    /// Where the taps at the present look get no nearer on ice, it turns for them (`may_turn`):
+    /// [`Leg::tap`] is the next one, pressed once the look is there ([`Leg::turned`]).
     fn centre<I: Io + ?Sized>(
         &mut self,
-        ctx: &I,
+        judge: &Judge<'_, I>,
         obs: &Observation,
         look: (f32, f32),
+        may_turn: bool,
     ) -> Option<Keys> {
         if self.settle >= MAX_SETTLE_TICKS || self.settle_wait >= MAX_REST_TICKS {
             return None;
         }
-        let keys = self.ctrl.centre_end(obs, look, &world_of(ctx))?;
+        let world = world_of(judge.ctx);
+        let at_rest = obs.on_ground && obs.vel[0].hypot(obs.vel[2]) < REST_SPEED;
+        if at_rest && self.turns.is_some_and(|p| dist(p, obs.pos) > PUSHED) {
+            // Pushed: it may be farther away than turned taps reach, so the plain ones first.
+            self.turns = None;
+            self.tap = None;
+        }
+        let keys = if at_rest && self.turns.is_some() {
+            None
+        } else {
+            self.ctrl.centre_end(obs, look, &world)
+        };
+        let keys = match keys {
+            Some(keys) => keys,
+            None if !may_turn => return None,
+            None => {
+                if self.tap.is_none() {
+                    let reached = |feet| judge.reached_from(feet);
+                    self.tap = Some(self.ctrl.turned_tap(obs, look, &world, reached)?);
+                    self.turns = Some(obs.pos);
+                }
+                Keys::NONE
+            }
+        };
+        if !at_rest {
+            // Pushed while it turned: another tap from the next rest.
+            self.tap = None;
+        }
+        self.count_centring(keys);
+        Some(keys)
+    }
+
+    /// A tick of the centring with `keys`, against the budgets.
+    fn count_centring(&mut self, keys: Keys) {
         if keys == Keys::NONE {
             self.settle_wait += 1;
         } else {
             self.settle += 1;
             self.settle_wait = 0;
         }
-        Some(keys)
+    }
+
+    /// The key of [`Leg::tap`], once `look` has turned to its yaw.
+    fn turned(&mut self, look: (f32, f32)) -> Option<Keys> {
+        let tap = self.tap?;
+        if wrap(tap.yaw - look.0).abs() > TURNED {
+            return None;
+        }
+        self.tap = None;
+        self.turns = Some(tap.rest);
+        self.count_centring(tap.keys);
+        Some(tap.keys)
     }
 }
 
@@ -219,13 +283,23 @@ impl Follower {
         let end = path.steps.last().expect("non-empty path");
         let centre_sees = miss && path.steps.len() > 1 && judge.reached_in(end.pos, end.target());
         let keys = if centre_sees {
-            leg.centre(&*ctx, obs, look)
-        } else if !miss {
-            leg.brake_slide(&judge, obs, look)
+            leg.centre(&judge, obs, look, !self.cfg.movement_only)
         } else {
-            None
+            leg.tap = None;
+            if miss {
+                None
+            } else {
+                leg.brake_slide(&judge, obs, look)
+            }
         };
-        if let Some(keys) = keys {
+        if let Some(mut keys) = keys {
+            let mut look = look;
+            if let Some(TurnedTap { yaw, .. }) = leg.tap {
+                self.aimed = true;
+                ctx.set_aim(yaw, obs.pitch);
+                look = ctx.planned_look();
+                keys = leg.turned(look).unwrap_or(keys);
+            }
             leg.ctrl.pressed(obs, look, keys, &world_of(ctx));
             ctx.set_keys(keys);
             return self.status;

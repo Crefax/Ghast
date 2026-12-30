@@ -257,7 +257,10 @@ pub enum FollowError {
     /// near enough, and the plan made from where the player stands finds no other way. Seen
     /// with a [`crate::Goal::Reach`] (or several in a [`crate::Goal::AllOf`]) whose blocks are
     /// in reach only from a band of feet positions narrower than one tap moves the player
-    /// (on ice, blue ice). Before this variant, the same outcome was
+    /// (on ice, blue ice). The follower turns the look for its taps there and gets into nearly
+    /// every band; one a few hundredths of a block wide can still end here, and with
+    /// [`FollowConfig::movement_only`], which leaves the look alone, wider ones too. Before
+    /// this variant, the same outcome was
     /// `Plan(PlanError::NoPath)`.
     CannotCentre,
 }

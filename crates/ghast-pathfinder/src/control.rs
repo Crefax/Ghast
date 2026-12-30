@@ -1700,6 +1700,88 @@ impl Controller {
         None
     }
 
+    /// At rest at the path's end on a slippery floor, where no key tap at the present look gets
+    /// nearer the end's centre ([`Controller::centre_end`]): the tap to turn for. Every tap slides
+    /// the player about as far, so one lands on the centre only from that far away; from nearer,
+    /// two do, the first of them off to the side (the two and the way to the centre make a
+    /// triangle with two equal sides). Asked again from where the first came to rest, this finds
+    /// the second.
+    ///
+    /// `None`: no tap found that comes to rest where `reached` holds, nor one that another could
+    /// follow there. At most 11 taps are run to rest in the physics, about 20 ticks each on ice
+    /// and blue ice.
+    pub(crate) fn turned_tap<S: BlockSource + ?Sized>(
+        &self,
+        obs: &Observation,
+        look: (f32, f32),
+        world: &S,
+        reached: impl Fn([f64; 3]) -> bool,
+    ) -> Option<TurnedTap> {
+        let below = Pathfinder::start_block(obs.pos);
+        let floor = self.class(world, [below[0], below[1] - 1, below[2]]);
+        if !floor.has(flag::SLIPPERY) {
+            return None;
+        }
+        let c = self.path.steps.last().expect("non-empty path").target();
+        // The tap that moves the player from `from` along `bearing`: its yaw, its key (the
+        // straight one that needs the least turn) and where the player comes to rest, on the same
+        // floor.
+        let tap = |from: [f64; 3], bearing: f32| {
+            let turn = |off: f32| wrap(bearing - off - look.0);
+            let straight = DIRS.iter().step_by(2);
+            let &(forward, back, left, right, off) = straight
+                .min_by(|a, b| turn(a.4).abs().total_cmp(&turn(b.4).abs()))
+                .expect("four keys");
+            let keys = Keys {
+                forward,
+                back,
+                left,
+                right,
+                sneak: true,
+                ..Keys::NONE
+            };
+            let still = Observation {
+                pos: from,
+                vel: [0.0; 3],
+                ..*obs
+            };
+            let yaw = look.0 + turn(off);
+            let rest = self.coast_rest(&still, (yaw, look.1), world, keys)?;
+            ((rest[1] - from[1]).abs() < 1e-6).then_some(TurnedTap { yaw, keys, rest })
+        };
+        // The tap from `from` toward the centre that ends in the goal. A slide's slow end is cut
+        // off per axis, which bends it: the bearing is corrected by what the last try was off.
+        // Without one: how far the last try went.
+        let hit = |from: [f64; 3]| {
+            let want = yaw_to(from, c);
+            let (mut bearing, mut far) = (want, 0.0);
+            for _ in 0..TURNED_AIMS {
+                let Some(t) = tap(from, bearing) else {
+                    break;
+                };
+                if reached(t.rest) {
+                    return Ok(t);
+                }
+                bearing += wrap(want - yaw_to(from, t.rest));
+                far = hdist(from, t.rest);
+            }
+            Err(far)
+        };
+        let far = match hit(obs.pos) {
+            Ok(t) => return Some(t),
+            Err(far) => far,
+        };
+        let apart = (hdist(obs.pos, c) / (2.0 * far))
+            .min(1.0)
+            .acos()
+            .to_degrees() as f32;
+        let bearing = yaw_to(obs.pos, c);
+        [1.0, -1.0].into_iter().find_map(|side| {
+            let t = tap(obs.pos, bearing + side * apart)?;
+            (reached(t.rest) || hit(t.rest).is_ok()).then_some(t)
+        })
+    }
+
     /// On the ground on a slippery floor (ice, blue ice), walking the move to step `t` (from
     /// `f`, direction `d`) of a straight, level run of plain walks that ends the path, at most
     /// [`SLIDE_RANGE`] from its end.
@@ -3717,6 +3799,19 @@ const WEDGED_TICKS: u32 = 10;
 /// Most ticks [`Controller::coast_rest`] follows a slide with the keys released (blue ice
 /// takes about 55 ticks to stop from a sprint-jump's speed).
 const COAST_TICKS: u32 = 120;
+
+/// A tap the look turns for ([`Controller::turned_tap`]).
+#[derive(Clone, Copy, Debug)]
+pub(crate) struct TurnedTap {
+    pub(crate) yaw: f32,
+    /// Pressed for one tick at `yaw`.
+    pub(crate) keys: Keys,
+    /// The feet where the player then comes to rest.
+    pub(crate) rest: [f64; 3],
+}
+
+/// Tries of [`Controller::turned_tap`] at one tap to the centre, each with its bearing corrected.
+const TURNED_AIMS: usize = 3;
 
 /// Farthest from the path's end (blocks) the walk on ice looks for the moment to let go
 /// ([`Controller::slide_release`]): a sprint on blue ice slides about 2.5 blocks.

@@ -6,7 +6,7 @@ use super::FollowStats;
 use super::body::touches_hazard;
 use super::io::{Io, world_of};
 use crate::class::table;
-use crate::control::Controller;
+use crate::control::{Controller, TurnedTap};
 use crate::physics::Observation;
 
 /// A move of a path: the feet blocks it leads from and to.
@@ -160,6 +160,12 @@ pub(super) struct Leg {
     /// Ticks the end has waited, since the last centring tap (or since it was reached), for the
     /// player to come to rest before the next tap.
     pub(super) settle_wait: u32,
+    /// No tap at the look the player arrived with gets nearer the end's centre: from then on the
+    /// centring turns for its taps ([`Controller::turned_tap`]). Where the player should be when
+    /// it is next at rest; elsewhere it was pushed, and the plain taps are tried first again.
+    pub(super) turns: Option<[f64; 3]>,
+    /// The tap being turned for.
+    pub(super) tap: Option<TurnedTap>,
     /// The end braked a slide that would have carried the player out of the goal: from then on
     /// every goal is judged where the player stands.
     pub(super) slid: bool,
