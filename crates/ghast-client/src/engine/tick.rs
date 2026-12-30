@@ -136,7 +136,7 @@ impl<S: Sim> Engine<S> {
         commands: &dyn Fn(&str) -> crate::dialog::CommandCheck,
     ) {
         let c = &mut self.core;
-        if c.silent {
+        if c.silence.hold {
             hold(c);
         } else if !self.state.failed && !self.state.done {
             take_events(c, &mut self.sim);
@@ -289,15 +289,31 @@ fn outside_the_world<S: Sim>(c: &mut Core, sim: &mut S) {
     c.stamp_entities(sim);
 }
 
+/// The server's silence.
+#[derive(Debug, Default)]
+pub(super) struct Silence {
+    /// When the last bytes came from the server (`None`: none did yet).
+    pub(super) last_inbound: Option<Instant>,
+    /// It has been silent for longer than [`CoreOptions::silent_hold`]: the behaviour is on hold.
+    pub(super) hold: bool,
+    /// [`crate::Client::silent_budget`]: the player's position when the server last answered.
+    pub(super) anchor: Vec3,
+    /// [`crate::Client::silent_budget`]: the budget is spent, the movement keys stay released.
+    pub(super) spent: bool,
+}
+
 /// The silent-server guard: how long nothing arrived (`None`: nothing ever did), and in
-/// [`Core::silent`] whether that is long enough to hold the behaviour.
+/// [`Silence::hold`] whether that is long enough to hold the behaviour.
 #[inline(always)]
 fn server_silence(c: &mut Core, now: Instant) -> Option<Duration> {
-    let silent_for = c.last_inbound.map(|t| now.saturating_duration_since(t));
-    let silent = silent_for.is_some_and(|d| d > c.opts.silent_hold);
-    if silent != c.silent {
-        c.silent = silent;
-        if silent {
+    let silent_for = c
+        .silence
+        .last_inbound
+        .map(|t| now.saturating_duration_since(t));
+    let hold = silent_for.is_some_and(|d| d > c.opts.silent_hold);
+    if hold != c.silence.hold {
+        c.silence.hold = hold;
+        if hold {
             log::warn!(
                 "[{}] t{} server silent for {} ms: behaviour on hold",
                 c.opts.name,
@@ -559,9 +575,9 @@ const SILENT_BUDGET_GRACE: Duration = Duration::from_millis(100);
 #[inline(never)]
 fn silent_budget(c: &mut Core, silent_for: Option<Duration>, budget_sq: f64) {
     if silent_for.is_none_or(|d| d <= SILENT_BUDGET_GRACE) {
-        c.silent_anchor = c.pose.pos;
-        if c.silent_spent {
-            c.silent_spent = false;
+        c.silence.anchor = c.pose.pos;
+        if c.silence.spent {
+            c.silence.spent = false;
             log::info!(
                 "[{}] t{} server answering again: movement keys back",
                 c.opts.name,
@@ -570,13 +586,13 @@ fn silent_budget(c: &mut Core, silent_for: Option<Duration>, budget_sq: f64) {
         }
         return;
     }
-    if !c.silent_spent {
-        let (a, p) = (c.silent_anchor, c.pose.pos);
+    if !c.silence.spent {
+        let (a, p) = (c.silence.anchor, c.pose.pos);
         let d2 = (p.x - a.x).powi(2) + (p.y - a.y).powi(2) + (p.z - a.z).powi(2);
         if d2 < budget_sq {
             return;
         }
-        c.silent_spent = true;
+        c.silence.spent = true;
         log::warn!(
             "[{}] t{} server silent for {} ms after {:.1} blocks: movement keys released",
             c.opts.name,
@@ -623,8 +639,7 @@ fn armed_turn<S: Sim>(c: &mut Core, sim: &mut S, silent_for: Option<Duration>) {
     // The correction history: the position the last movement packet (or teleport answer)
     // sent, before this tick's packet replaces it in `c.sent`.
     if c.armed & armed::HISTORY != 0 {
-        let sent = c.sent.pos;
-        c.record_sent(sent);
+        c.sent_ring.record(c.sent.pos);
     }
     c.armed &= !armed::TURN;
     #[cfg(test)]

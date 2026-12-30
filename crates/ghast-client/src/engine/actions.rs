@@ -730,7 +730,7 @@ impl TickContext<'_> {
     /// When the last inbound bytes arrived (a gap before a setback means lag).
     #[must_use]
     pub fn last_inbound(&self) -> Option<Instant> {
-        self.core.last_inbound
+        self.core.silence.last_inbound
     }
 
     /// The yaw / pitch this tick's movement step will use, from this tick's

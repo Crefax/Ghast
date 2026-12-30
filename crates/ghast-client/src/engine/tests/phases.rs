@@ -138,9 +138,9 @@ fn the_correction_history_has_an_end() {
     }
     // in the ring: the positions before the last, `SENT_RING` of them
     let kind = |e: &mut Engine<Box<dyn Sim>>, i| {
-        let (ring, n, sent) = (e.core.sent_ring, e.core.sent_ring_at, e.core.sent);
+        let (ring, sent) = (e.core.sent_ring.clone(), e.core.sent);
         e.handle(to(at(i), 0));
-        (e.core.sent_ring, e.core.sent_ring_at, e.core.sent) = (ring, n, sent);
+        (e.core.sent_ring, e.core.sent) = (ring, sent);
         last_kind(e)
     };
     assert_eq!(kind(&mut e, SENT_RING + 2), TeleportKind::Correction);

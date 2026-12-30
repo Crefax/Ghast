@@ -21,6 +21,49 @@ fn sane_delta(sim: &(impl Sim + ?Sized), t: &crate::common::Teleport) -> bool {
     ])
 }
 
+/// Sent positions kept for [`TeleportKind::Correction`] with
+/// [`crate::Client::correction_history`] on (a setback goes back to the server's last accepted
+/// position, which may be several packets old under lag).
+pub(super) const SENT_RING: u8 = 16;
+
+/// The last [`SENT_RING`] positions handed to [`SentRing::record`].
+#[derive(Debug, Clone)]
+pub(super) struct SentRing {
+    /// NaN, which matches no teleport target, before it is written.
+    ring: [Vec3; SENT_RING as usize],
+    /// The count written (the next slot is `at % SENT_RING`).
+    at: u8,
+}
+
+impl SentRing {
+    pub(super) fn new() -> Self {
+        SentRing {
+            ring: [Vec3::new(f64::NAN, f64::NAN, f64::NAN); SENT_RING as usize],
+            at: 0,
+        }
+    }
+
+    /// `pos` (a position the client sent) into the ring, unless it is the last one there already
+    /// (bit for bit: a player standing still is one entry).
+    #[inline]
+    pub(super) fn record(&mut self, pos: Vec3) {
+        let last = self.ring[usize::from(self.at.wrapping_sub(1) % SENT_RING)];
+        if pos.x.to_bits() == last.x.to_bits()
+            && pos.y.to_bits() == last.y.to_bits()
+            && pos.z.to_bits() == last.z.to_bits()
+        {
+            return;
+        }
+        self.ring[usize::from(self.at % SENT_RING)] = pos;
+        self.at = self.at.wrapping_add(1);
+    }
+
+    /// Whether `same` is true for one of the positions.
+    fn holds(&self, same: impl Fn(Vec3) -> bool) -> bool {
+        self.ring.iter().any(|p| same(*p))
+    }
+}
+
 /// What a teleport most likely was ([`TeleportKind`]), from what the client knows before
 /// applying it.
 fn teleport_kind(c: &Core, sim: &(impl Sim + ?Sized), t: &crate::common::Teleport) -> TeleportKind {
@@ -43,8 +86,7 @@ fn teleport_kind(c: &Core, sim: &(impl Sim + ?Sized), t: &crate::common::Telepor
     };
     // With the history on, the ring holds the positions sent before `c.sent.pos`.
     if t.relative & 0b111 == 0
-        && (same(c.sent.pos)
-            || (c.armed & super::armed::HISTORY != 0 && c.sent_ring.iter().any(|p| same(*p))))
+        && (same(c.sent.pos) || (c.armed & super::armed::HISTORY != 0 && c.sent_ring.holds(same)))
     {
         return TeleportKind::Correction;
     }
@@ -123,8 +165,7 @@ pub(super) fn teleport(
     // The server now has this pose; vanilla's lastReported* are not touched. The
     // history keeps the position sent before it.
     if c.armed & super::armed::HISTORY != 0 {
-        let before = c.sent.pos;
-        c.record_sent(before);
+        c.sent_ring.record(c.sent.pos);
     }
     c.sent = Pose {
         on_ground: false,

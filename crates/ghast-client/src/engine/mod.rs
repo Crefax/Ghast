@@ -95,28 +95,6 @@ use self::time::*;
 /// behaviour is not ticking.
 const MAX_PENDING_CHAT: usize = 512;
 
-/// Sent positions kept for [`TeleportKind::Correction`] with
-/// [`crate::Client::correction_history`] on (a setback goes back to the server's last accepted
-/// position, which may be several packets old under lag).
-const SENT_RING: u8 = 16;
-
-impl Core {
-    /// [`armed::HISTORY`]: `pos` (a position the client sent) into the ring, unless it is the
-    /// last one there already (bit for bit: a player standing still is one entry).
-    #[inline]
-    fn record_sent(&mut self, pos: Vec3) {
-        let last = self.sent_ring[usize::from(self.sent_ring_at.wrapping_sub(1) % SENT_RING)];
-        if pos.x.to_bits() == last.x.to_bits()
-            && pos.y.to_bits() == last.y.to_bits()
-            && pos.z.to_bits() == last.z.to_bits()
-        {
-            return;
-        }
-        self.sent_ring[usize::from(self.sent_ring_at % SENT_RING)] = pos;
-        self.sent_ring_at = self.sent_ring_at.wrapping_add(1);
-    }
-}
-
 /// Tunables of the core.
 #[derive(Debug, Clone)]
 pub(crate) struct CoreOptions {
@@ -213,17 +191,11 @@ pub(crate) struct Core {
     pending: Box<TickEvents>,
     current: Box<TickEvents>,
     out: Vec<Outbound>,
-    last_inbound: Option<Instant>,
-    silent: bool,
-    /// [`crate::Client::silent_budget`]: the position when the server last answered, and
-    /// whether the budget is spent (the movement keys held released).
-    silent_anchor: Vec3,
-    silent_spent: bool,
-    /// With [`armed::HISTORY`]: the last [`SENT_RING`] positions sent before `sent.pos`
-    /// (movement packets and teleport answers, one per tick), and the count written (the next
-    /// slot is `sent_ring_at % SENT_RING`). Untouched (NaN) with the history off.
-    sent_ring: [Vec3; SENT_RING as usize],
-    sent_ring_at: u8,
+    /// When the server was last heard, and what its silence holds back.
+    silence: Silence,
+    /// With [`armed::HISTORY`]: the positions sent before `sent.pos` (movement packets and
+    /// teleport answers, one per tick). Untouched with the history off.
+    sent_ring: SentRing,
     quit: Option<String>,
     status: String,
     hands: Hands,
@@ -461,13 +433,8 @@ impl Core {
             pending: Box::default(),
             current: Box::default(),
             out: Vec::with_capacity(16),
-            last_inbound: None,
-            silent: false,
-            silent_anchor: Vec3::default(),
-            silent_spent: false,
-            // NaN: matches no teleport target before it is written
-            sent_ring: [Vec3::new(f64::NAN, f64::NAN, f64::NAN); SENT_RING as usize],
-            sent_ring_at: 0,
+            silence: Silence::default(),
+            sent_ring: SentRing::new(),
             quit: None,
             status: String::new(),
             hands: Hands::default(),
@@ -586,7 +553,7 @@ impl Core {
 
     /// The last inbound time in nanoseconds from the core's origin.
     fn now_nanos(&self) -> i64 {
-        self.last_inbound.map_or(0, |t| {
+        self.silence.last_inbound.map_or(0, |t| {
             t.saturating_duration_since(self.origin).as_nanos() as i64
         })
     }
@@ -698,12 +665,12 @@ impl<S: Sim> Engine<S> {
 
     /// Bytes arrived from the server (liveness for the silent-server guard).
     pub(crate) fn note_inbound(&mut self, now: Instant) {
-        self.core.last_inbound = Some(now);
+        self.core.silence.last_inbound = Some(now);
     }
 
     /// Time of the last inbound bytes.
     pub(crate) fn last_inbound(&self) -> Option<Instant> {
-        self.core.last_inbound
+        self.core.silence.last_inbound
     }
 
     /// Keeps the scoreboard teams from now on ([`Interests::TEAMS`]; off frees them).
