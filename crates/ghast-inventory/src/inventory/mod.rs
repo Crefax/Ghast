@@ -597,6 +597,8 @@ struct PendingClick {
     watch: u128,
     /// 26.x: the click was predicted (its cursor can be contradicted too).
     predicted: bool,
+    /// 26.x: the click takes a result only the server computes until there is none left.
+    repeats: bool,
     /// Legacy: the server resent the cursor meanwhile, as it does for a click a plugin
     /// cancelled; ticks left for a confirm before the click counts as rejected.
     refused: Option<u32>,
@@ -636,6 +638,24 @@ fn contradicts(was: &Option<Stack>, now: &Option<Stack>) -> bool {
         (_, None) => false,
         (None, Some(_)) => true,
         (Some(a), Some(b)) => !(a.id == b.id && b.count <= a.count && a.data_eq(b)),
+    }
+}
+
+/// 26.x: [`contradicts`] for a click that takes a menu's result again and again
+/// ([`PendingClick::repeats`]). The client knows no next result and predicts one batch; the
+/// server goes on. So the player's slots may hold more of what the batch put there, and an input
+/// may have become what its last item leaves behind (a bottle). Inputs given back contradict.
+#[inline]
+fn contradicts_batch(l: Loc, was: &Option<Stack>, now: &Option<Stack>) -> bool {
+    match (was, now) {
+        (Some(a), Some(b)) => {
+            let same = a.id == b.id && a.data_eq(b);
+            match l {
+                Loc::Player(_) => !same,
+                _ => same && b.count > a.count,
+            }
+        }
+        _ => contradicts(was, now),
     }
 }
 
@@ -800,8 +820,9 @@ impl Inventory {
     /// another cursor stack, or a slot the click changed (or the clicked slot) holding another
     /// item or more of it than predicted. The menu's own updates do not: a new crafting,
     /// smithing or anvil result, a furnace burning its fuel, a hopper's flow, fewer of a
-    /// predicted stack. An unpredicted click ([`ContainerClick::predicted`] `false`) is never
-    /// rejected (the server's updates are its result).
+    /// predicted stack, more batches of a shift-clicked result. An unpredicted click
+    /// ([`ContainerClick::predicted`] `false`) is never rejected (the server's updates are its
+    /// result).
     pub fn set_click_settle_ticks(&mut self, ticks: u32) {
         self.settle = ticks.max(1);
     }

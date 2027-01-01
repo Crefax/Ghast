@@ -198,6 +198,144 @@ fn full_resend_is_judged_by_its_slots() {
     }
 }
 
+/// Window 1 of menu `name` with these stacks in its first slots.
+fn window(v: Version, name: &str, slots: &[Option<Stack>], len: usize) -> Inventory {
+    let menu = (0..256)
+        .find(|&m| modern::menu_name(v, m) == Some(name))
+        .expect(name);
+    let mut inv = Inventory::new(v).unwrap();
+    inv.on_open_screen_modern(1, menu, ByteString::from_static("{}"));
+    let mut items = slots.to_vec();
+    items.resize(len, None);
+    inv.on_window_items_modern(1, 1, items, None);
+    inv.tick();
+    inv.drain_events();
+    inv
+}
+
+/// Shift-clicking a crafting result: the client takes one batch (it knows no next result), the
+/// server goes on until the grid is empty. All of it, or a part, is what was asked for.
+#[test]
+fn several_batches_of_a_result_are_not_a_rejection() {
+    for v in versions() {
+        let stacks = [Some(item(v, "oak_planks", 4)), Some(item(v, "oak_log", 16))];
+        let mut inv = window(v, "crafting", &stacks, 46);
+        let take = Click::QuickMove {
+            slot: 0,
+            right: false,
+        };
+        click(&mut inv, take);
+        assert_eq!(inv.slot(45), Some(&item(v, "oak_planks", 4)), "{v:?}");
+        assert_eq!(inv.slot(1), Some(&item(v, "oak_log", 15)), "{v:?}");
+        inv.on_set_slot_modern(1, 2, 1, None);
+        inv.on_set_slot_modern(1, 2, 45, Some(item(v, "oak_planks", 64)));
+        assert_eq!(outcome(&mut inv), ClickOutcome::Accepted, "{v:?}");
+        assert_eq!(inv.slot(45), Some(&item(v, "oak_planks", 64)));
+
+        // honey bottles: the last batch leaves its glass bottle in the grid
+        let honey = |n| Some(item(v, "honey_bottle", n));
+        let stacks = [
+            Some(item(v, "honey_block", 1)),
+            honey(3),
+            honey(3),
+            None,
+            honey(3),
+            honey(3),
+        ];
+        let mut inv = window(v, "crafting", &stacks, 46);
+        click(&mut inv, take);
+        for k in [1, 2, 4, 5] {
+            inv.on_set_slot_modern(1, 2, k, Some(item(v, "glass_bottle", 1)));
+        }
+        let bottles = (10..46)
+            .find(|&k| {
+                inv.slot(k)
+                    .is_some_and(|s| s.id() == item(v, "glass_bottle", 1).id())
+            })
+            .expect("bottles in the inventory");
+        inv.on_set_slot_modern(1, 2, bottles as i16, Some(item(v, "glass_bottle", 8)));
+        inv.on_set_slot_modern(1, 2, 45, Some(item(v, "honey_block", 3)));
+        assert_eq!(outcome(&mut inv), ClickOutcome::Accepted, "{v:?}");
+
+        // the player's own 2x2 grid, and the drop key with ctrl
+        let stacks = [(0, item(v, "oak_planks", 4)), (1, item(v, "oak_log", 3))];
+        let mut inv = player(v, &stacks);
+        click(&mut inv, Click::Drop { slot: 0, all: true });
+        inv.on_set_slot_modern(0, 2, 1, None);
+        assert_eq!(outcome(&mut inv), ClickOutcome::Accepted, "{v:?}");
+    }
+}
+
+/// The stonecutter and the cartography table go on alike.
+#[test]
+fn several_batches_of_a_cutter_and_a_map() {
+    for v in versions() {
+        let stacks = [
+            Some(item(v, "stone_bricks", 4)),
+            Some(item(v, "stone_brick_stairs", 1)),
+        ];
+        let mut inv = window(v, "stonecutter", &stacks, 38);
+        let take = |slot| Click::QuickMove { slot, right: false };
+        click(&mut inv, take(1));
+        inv.on_set_slot_modern(1, 2, 0, None);
+        inv.on_set_slot_modern(1, 2, 37, Some(item(v, "stone_brick_stairs", 4)));
+        assert_eq!(outcome(&mut inv), ClickOutcome::Accepted, "{v:?}");
+
+        let map = |n| Some(item(v, "filled_map", n));
+        let stacks = [map(2), Some(item(v, "map", 2)), map(2)];
+        let mut inv = window(v, "cartography_table", &stacks, 39);
+        click(&mut inv, take(2));
+        inv.on_set_slot_modern(1, 2, 0, None);
+        inv.on_set_slot_modern(1, 2, 1, None);
+        inv.on_set_slot_modern(1, 2, 38, map(4));
+        assert_eq!(outcome(&mut inv), ClickOutcome::Accepted, "{v:?}");
+    }
+}
+
+/// A craft the server did not do (a plugin cancelled it) gives the ingredients back, and
+/// another item where the result went is no batch of it.
+#[test]
+fn a_refused_craft_is_a_rejection() {
+    for v in versions() {
+        let planks = item(v, "oak_planks", 4);
+        for logs in [1, 16] {
+            let stacks = [Some(planks.clone()), Some(item(v, "oak_log", logs))];
+            let craft = |update: &dyn Fn(&mut Inventory)| {
+                let mut inv = window(v, "crafting", &stacks, 46);
+                click(
+                    &mut inv,
+                    Click::QuickMove {
+                        slot: 0,
+                        right: false,
+                    },
+                );
+                update(&mut inv);
+                outcome(&mut inv)
+            };
+            let cancelled = craft(&|inv| {
+                inv.on_set_slot_modern(1, 2, 1, Some(item(v, "oak_log", logs)));
+                inv.on_set_slot_modern(1, 2, 45, None);
+            });
+            assert_eq!(cancelled, ClickOutcome::Rejected, "{v:?} {logs}");
+            let other = craft(&|inv| {
+                inv.on_set_slot_modern(1, 2, 45, Some(item(v, "dirt", 4)));
+            });
+            assert_eq!(other, ClickOutcome::Rejected, "{v:?} {logs}");
+        }
+        // an ordinary shift-click: more than was moved is no answer to it
+        let mut inv = player(v, &[(9, item(v, "oak_log", 4))]);
+        click(
+            &mut inv,
+            Click::QuickMove {
+                slot: 9,
+                right: false,
+            },
+        );
+        inv.on_set_slot_modern(0, 2, 36, Some(item(v, "oak_log", 9)));
+        assert_eq!(outcome(&mut inv), ClickOutcome::Rejected, "{v:?}");
+    }
+}
+
 /// A furnace burning the fuel just put in, and its new output, do not reject the click.
 #[test]
 fn furnace_fuel_burning_is_not_a_rejection() {

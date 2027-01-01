@@ -152,6 +152,15 @@ impl Kind {
         }
     }
 
+    /// Whether screen slot `i` is a result only the server computes: a click that takes results
+    /// until none is left ends after one batch on the client.
+    pub(crate) fn server_result(self, i: usize) -> bool {
+        matches!(
+            self,
+            Kind::Player | Kind::Crafting | Kind::Smithing | Kind::Stonecutter | Kind::Cartography
+        ) && self.menu_slot(i)
+    }
+
     /// Screen slots.
     pub(crate) fn len(self) -> usize {
         match self {

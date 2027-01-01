@@ -95,6 +95,7 @@ impl Inventory {
             age: 0,
             watch: 0,
             predicted: false,
+            repeats: false,
             refused: None,
         });
         self.flags.clicked = true;
@@ -267,6 +268,9 @@ impl Inventory {
             age: 0,
             watch,
             predicted,
+            // shift-click, or the drop key with ctrl
+            repeats: (mode == 1 || mode == 4 && button == 1)
+                && usize::try_from(slot).is_ok_and(|i| kind.server_result(i)),
             refused: None,
         });
         self.flags.clicked = true;

@@ -328,7 +328,9 @@ the version to 26.1.
   server update contradicts its prediction first (`Rejected`): another cursor stack, or a slot
   the click changed (or the clicked slot) holding another item or more of it. The menu's own
   updates are not rejections: result slots, a furnace's fuel and output, brewing bottles,
-  hopper slots, and fewer of a predicted stack (consumed). A full `container_set_content`
+  hopper slots, and fewer of a predicted stack (consumed). Nor is a shift-clicked crafting,
+  stonecutter or cartography result of which the server took more batches than the one the
+  client can predict. A full `container_set_content`
   (sent after a stale state id; the click is applied anyway) is judged slot by slot.
   Unpredicted clicks are never rejected.
 - Prediction: vanilla 26.1's own click handling (`src/sim26/`: `AbstractContainerMenu.doClick`

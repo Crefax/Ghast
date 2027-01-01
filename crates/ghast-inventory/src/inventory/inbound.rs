@@ -376,7 +376,12 @@ impl Inventory {
         now: &Option<Stack>,
     ) {
         let watched = watch_bit(l).is_some_and(|b| p.watch >> b & 1 == 1);
-        if watched && contradicts(was, now) {
+        let differs = if p.repeats {
+            contradicts_batch(l, was, now)
+        } else {
+            contradicts(was, now)
+        };
+        if watched && differs {
             self.reject_pending_modern();
         }
     }
