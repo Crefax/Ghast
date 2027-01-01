@@ -45,6 +45,12 @@ const QUEUED: usize = 96;
 const UNDER_WAY: Duration = Duration::from_secs(600);
 /// A runaway recording stops here (raw bytes).
 const MAX_RAW: u64 = 400 << 20;
+/// One that is only in memory ends when it takes more than this (bytes of memory).
+const MAX_HELD: usize = 64 << 20;
+/// Frames in memory are compressed once they take so much.
+const PACK_AT: usize = 4 << 20;
+/// What is compressed in memory lies in pieces of this size: nothing large is ever moved.
+const PIECE: usize = 256 << 10;
 /// The wire revision recordings are made in. (Those of releases to 0.9.2 are in 1, and still play.)
 const REVISION: u32 = 2;
 
@@ -63,7 +69,7 @@ pub struct ReplayMeta {
     /// End (missing while recording or after a crash).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<f64>,
-    /// Compressed bytes.
+    /// Compressed bytes (while it is only in memory: of the part that is compressed already).
     pub bytes: u64,
     /// Uncompressed record bytes.
     pub raw: u64,
@@ -239,10 +245,11 @@ impl Write for Disk {
     }
 }
 
-/// Where the gzip output goes: memory until spilled, then the file.
+/// Where the gzip output goes: memory until there is a file.
 #[derive(Default)]
 struct Spill {
-    held: Vec<u8>,
+    /// Each of [`PIECE`].
+    held: Vec<Vec<u8>>,
     file: Option<BufWriter<Disk>>,
     /// The file has a hole or an end here: nothing may follow (the encoder writes when dropped).
     failed: bool,
@@ -250,6 +257,28 @@ struct Spill {
 }
 
 impl Spill {
+    fn keep(&mut self, mut buf: &[u8]) {
+        while !buf.is_empty() {
+            if self.held.last().is_none_or(|p| p.len() == PIECE) {
+                self.held.push(Vec::with_capacity(PIECE));
+            }
+            if let Some(piece) = self.held.last_mut() {
+                let (now, later) = buf.split_at(buf.len().min(PIECE - piece.len()));
+                piece.extend_from_slice(now);
+                buf = later;
+            }
+        }
+    }
+
+    /// From here on to a file, what is in memory first.
+    fn move_to_file(&mut self, disk: Disk) -> std::io::Result<()> {
+        self.file = Some(BufWriter::new(disk));
+        for piece in std::mem::take(&mut self.held) {
+            self.on_file(|f| f.write_all(&piece))?;
+        }
+        Ok(())
+    }
+
     fn on_file(
         &mut self,
         f: impl FnOnce(&mut BufWriter<Disk>) -> std::io::Result<()>,
@@ -268,7 +297,7 @@ impl Write for Spill {
         if self.file.is_some() {
             self.on_file(|f| f.write_all(buf))?;
         } else {
-            self.held.extend_from_slice(buf);
+            self.keep(buf);
         }
         self.bytes += buf.len() as u64;
         Ok(buf.len())
@@ -287,7 +316,7 @@ fn write_record(gz: &mut GzEncoder<Spill>, ms: u32, frame: &[u8]) -> std::io::Re
     gz.write_all(frame)
 }
 
-/// A frame on its way to the disk.
+/// A frame on its way to the disk, or in memory in case it is to go there.
 struct Queued {
     ms: u32,
     /// The recording's `start` and `clock`, as known with this frame.
@@ -295,9 +324,62 @@ struct Queued {
     frame: Bytes,
 }
 
+impl Queued {
+    /// The memory it takes at most: a buffer grows by doubling, and the smallest have 256 bytes.
+    fn memory(&self) -> usize {
+        2 * self.frame.len().max(256) + QUEUED
+    }
+}
+
+/// Compresses what waits in the memory of a recording, on a thread of its own: the bot's tick waits
+/// for none of it. The thread is there only for that, and only one at a time (`packing`).
+fn pack(state: &Mutex<RecState>) {
+    /// However the thread ends, nobody waits for it after that.
+    struct Done<'a>(&'a Mutex<RecState>);
+    impl Drop for Done<'_> {
+        fn drop(&mut self) {
+            let mut g = lock(self.0);
+            if g.packing {
+                // (a panic: the encoder is gone, and the start of the recording with it)
+                g.packing = false;
+                g.close();
+            }
+            g.bell.notify_all();
+        }
+    }
+    let _done = Done(state);
+    let (mut gz, frames) = {
+        let mut g = lock(state);
+        (
+            g.gz.take().unwrap_or_else(encoder),
+            std::mem::take(&mut g.waiting),
+        )
+    };
+    let mut raw = 0;
+    for q in frames {
+        raw += q.memory();
+        // (memory takes everything)
+        let _ = write_record(&mut gz, q.ms, &q.frame);
+    }
+    let mut g = lock(state);
+    if matches!(g.to, Target::Memory) {
+        g.raw -= raw;
+        g.packed = gz.get_ref().held.len() * PIECE;
+        g.meta.bytes = gz.get_ref().bytes;
+        g.gz = Some(gz);
+    }
+    g.packing = false;
+}
+
+fn encoder() -> GzEncoder<Spill> {
+    GzEncoder::new(Spill::default(), Compression::new(6))
+}
+
 /// Where a recording's frames go.
 enum Target {
-    Memory(Box<GzEncoder<Spill>>),
+    /// To `waiting`, as they are: all columns in view come at once, while the bot's tick waits. Once
+    /// they are [`PACK_AT`], [`pack`] moves them to `gz`.
+    Memory,
     /// To the [`DiskWriter`], over `waiting`.
     Disk,
     /// (the [`DiskWriter`] writes what still waits and finishes the file)
@@ -313,11 +395,19 @@ struct RecState {
     /// recording started before the join) are stamped 0, so 0:00 is the first in-game moment.
     started: bool,
     /// What the [`DiskWriter`] takes next. It looks once in a while: waking it for every frame
-    /// would cost the bot's thread more than the frame.
+    /// would cost the bot's thread more than the frame. In memory: what comes after `gz`.
     waiting: Vec<Queued>,
-    /// Bytes on their way to the disk, those the writer has in hand included.
+    /// In memory: the recording up to `waiting`, as it will be in the file ([`pack`] has it while it
+    /// works).
+    gz: Option<GzEncoder<Spill>>,
+    packing: bool,
+    /// The memory taken by frames that are not compressed yet, and by those that are.
+    raw: usize,
+    packed: usize,
+    /// Bytes on their way to the disk, those the writer has in hand included; not what was in
+    /// memory before.
     queued: Arc<AtomicUsize>,
-    /// Wakes the writer early: a lot waits, or the recording ended.
+    /// Wakes the writer early: a lot waits, or the recording ended. Also whoever waits for [`pack`].
     bell: Arc<Condvar>,
 }
 
@@ -349,11 +439,20 @@ impl RecState {
             0
         };
         let n = frame.len();
-        let taken = match &mut self.to {
-            Target::Memory(gz) => {
-                let done = write_record(gz, ms, &frame);
-                self.meta.bytes = gz.get_ref().bytes;
-                done.is_ok()
+        let start = (self.meta.start, self.meta.clock);
+        let taken = match self.to {
+            Target::Memory => {
+                let q = Queued { ms, start, frame };
+                self.raw += q.memory();
+                self.waiting.push(q);
+                let fits = self.raw + self.packed <= MAX_HELD;
+                if !fits {
+                    log::warn!(
+                        "[record] a recording in memory takes more than {} MB, stopping",
+                        MAX_HELD >> 20
+                    );
+                }
+                fits
             }
             Target::Disk => {
                 let queued = self.queued.fetch_add(n + QUEUED, Ordering::Relaxed);
@@ -367,7 +466,6 @@ impl RecState {
                     );
                     false
                 } else {
-                    let start = (self.meta.start, self.meta.clock);
                     self.waiting.push(Queued { ms, start, frame });
                     if queued < WAKE_AT && after >= WAKE_AT {
                         self.bell.notify_one();
@@ -400,6 +498,12 @@ impl RecState {
         if self.closed() {
             return;
         }
+        if matches!(self.to, Target::Memory) {
+            // (nobody will ask for them)
+            self.waiting = Vec::new();
+            self.gz = None;
+            (self.raw, self.packed) = (0, 0);
+        }
         self.to = Target::Ended;
         self.bell.notify_one();
         // (not the clock's time: it may have been set since the start)
@@ -411,6 +515,8 @@ impl RecState {
 /// The thread of a recording on disk: compresses, writes, flushes and in the end syncs.
 struct DiskWriter {
     gz: GzEncoder<Spill>,
+    /// What was in memory and is not in `gz` yet: it goes first.
+    held: Vec<Queued>,
     queued: Arc<AtomicUsize>,
     bell: Arc<Condvar>,
     /// Of what is written.
@@ -450,10 +556,13 @@ impl DiskWriter {
     }
 
     fn begin(&mut self, disk: Disk) -> std::io::Result<()> {
-        let sp = self.gz.get_mut();
-        let held = std::mem::take(&mut sp.held);
-        sp.file = Some(BufWriter::new(disk));
-        sp.on_file(|f| f.write_all(&held))?;
+        // (a process that is killed meanwhile leaves the start, the account and the note)
+        self.meta.store(&self.dir);
+        self.gz.get_mut().move_to_file(disk)?;
+        // (the meta has counted them)
+        for q in std::mem::take(&mut self.held) {
+            write_record(&mut self.gz, q.ms, &q.frame)?;
+        }
         self.flush()
     }
 
@@ -532,7 +641,24 @@ pub(crate) fn lock<T>(s: &Mutex<T>) -> MutexGuard<'_, T> {
 
 impl Out for RecOut {
     fn send(&mut self, frame: Bytes) -> bool {
-        lock(&self.0).write(frame)
+        let mut g = lock(&self.0);
+        let open = g.write(frame);
+        let waits: usize = if g.packing { 0 } else { g.raw };
+        if waits >= PACK_AT && matches!(g.to, Target::Memory) {
+            g.packing = true;
+            drop(g);
+            let state = Arc::clone(&self.0);
+            let thread = std::thread::Builder::new()
+                .name("viewer-pack".into())
+                .spawn(move || pack(&state));
+            if thread.is_err() {
+                // (the next frame tries again, until it is too much)
+                let mut g = lock(&self.0);
+                g.packing = false;
+                g.bell.notify_all();
+            }
+        }
+        open
     }
     fn buffered(&self) -> usize {
         0
@@ -549,7 +675,8 @@ impl Out for RecOut {
 ///
 /// The bot's thread only hands its frames over; a thread of the recording, there while it is on
 /// disk, compresses and writes them. When the disk falls too far behind, or is full, the recording
-/// ends by itself with a warning in the log and plays up to there.
+/// ends by itself with a warning in the log and plays up to there. In memory the newest frames stay as
+/// they are and a thread compresses them every few MB; one that takes more than 64 MB ends, too.
 pub struct FeedRecorder {
     state: Arc<Mutex<RecState>>,
     dir: PathBuf,
@@ -595,9 +722,8 @@ impl FeedRecorder {
     }
 
     fn new(viewer: &Viewer, dir: PathBuf) -> Self {
-        let gz = GzEncoder::new(Spill::default(), Compression::new(6));
         let state = Arc::new(Mutex::new(RecState {
-            to: Target::Memory(Box::new(gz)),
+            to: Target::Memory,
             meta: ReplayMeta {
                 name: String::new(),
                 account: viewer.config().account.clone(),
@@ -612,6 +738,10 @@ impl FeedRecorder {
             t0: Instant::now(),
             started: false,
             waiting: Vec::new(),
+            gz: None,
+            packing: false,
+            raw: 0,
+            packed: 0,
             queued: Arc::default(),
             bell: Arc::default(),
         }));
@@ -640,7 +770,7 @@ impl FeedRecorder {
         let start = {
             let g = lock(&self.state);
             match g.to {
-                Target::Memory(_) => g.meta.start,
+                Target::Memory => g.meta.start,
                 Target::Disk => return g.meta.name.clone(),
                 Target::Ended => return String::new(),
             }
@@ -655,22 +785,26 @@ impl FeedRecorder {
         };
         let (begun_tx, begun) = mpsc::channel();
         let begins = {
-            let mut g = lock(&self.state);
-            match std::mem::replace(&mut g.to, Target::Ended) {
-                Target::Memory(gz) => {
-                    g.to = Target::Disk;
-                    let (queued, bell) = (Arc::clone(&g.queued), Arc::clone(&g.bell));
-                    Some((*gz, g.meta.clone(), queued, bell))
-                }
-                // (it got too big just now)
-                _ => None,
-            }
+            let g = lock(&self.state);
+            let bell = Arc::clone(&g.bell);
+            // (what is being compressed goes before what waits)
+            let mut g = (bell.wait_while(g, |g| g.packing))
+                .unwrap_or_else(std::sync::PoisonError::into_inner);
+            // (not when it got too big just now)
+            matches!(g.to, Target::Memory).then(|| {
+                g.to = Target::Disk;
+                let gz = g.gz.take().unwrap_or_else(encoder);
+                let held = std::mem::take(&mut g.waiting);
+                (g.raw, g.packed) = (0, 0);
+                (gz, held, g.meta.clone(), Arc::clone(&g.queued), bell)
+            })
         };
-        let thread = begins.and_then(|(gz, mut meta, queued, bell)| {
+        let thread = begins.and_then(|(gz, held, mut meta, queued, bell)| {
             meta.name.clone_from(&name);
             meta.note = note.map(str::to_string);
             let w = DiskWriter {
                 gz,
+                held,
                 queued,
                 bell,
                 meta,
@@ -1085,6 +1219,251 @@ pub(crate) mod tests {
             times[4999]
         );
         rec.stop();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Noise, as a deflated column is for gzip.
+    fn noise(seed: u64, bytes: usize) -> Bytes {
+        let mut x = seed + 1;
+        let next = || {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            (x >> 56) as u8
+        };
+        std::iter::repeat_with(next).take(bytes).collect()
+    }
+
+    /// What the dash cam's next segment costs the bot's thread, which waits for the hub meanwhile:
+    /// all columns in view at once (225 of 7 KB).
+    #[test]
+    #[ignore = "a measurement"]
+    fn cost_of_a_segments_start() {
+        let mut rec = FeedRecorder::in_memory(&viewer(), folder("segment"));
+        let columns: Vec<Bytes> = (0..225).map(|i| noise(i, 7000)).collect();
+        let mut out = RecOut(Arc::clone(&rec.state));
+        let t = Instant::now();
+        for c in &columns {
+            assert!(out.send(c.clone()));
+        }
+        println!("COST {:.2} ms", t.elapsed().as_secs_f64() * 1e3);
+        rec.stop();
+    }
+
+    /// A process that is killed while a clip goes to the disk leaves the file with its meta.
+    #[test]
+    fn a_clip_has_its_meta_from_the_beginning() {
+        let dir = folder("meta");
+        let v = viewer();
+        let rec = FeedRecorder::in_memory(&v, &dir);
+        (0..50).for_each(|i| frame(&v, i));
+        let want = rec.meta();
+        let faults = Faults::of(&dir);
+        std::thread::scope(|s| {
+            let stuck = faults.stick();
+            let clip = s.spawn(|| rec.spill(Some("player near")));
+            let end = Instant::now() + Duration::from_secs(5);
+            let meta = || (list_recordings(&dir).into_iter()).find(|m| m.frames > 0);
+            while meta().is_none() && Instant::now() < end {
+                std::thread::sleep(Duration::from_millis(5));
+            }
+            let (found, done) = (meta(), clip.is_finished());
+            drop(stuck);
+            let name = clip.join().unwrap();
+            assert!(!done);
+            let found = found.expect("no meta file");
+            assert_eq!((&found.name, found.start), (&name, want.start));
+            assert_eq!(found.note.as_deref(), Some("player near"));
+        });
+        drop(rec);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Waits until nothing is being compressed (there are seconds between two of these in a session).
+    fn rested(rec: &FeedRecorder) {
+        let g = lock(&rec.state);
+        let bell = Arc::clone(&g.bell);
+        drop(bell.wait_while(g, |g| g.packing).unwrap());
+    }
+
+    /// A long segment among a crowd (4 minutes, 200 mobs that move every tick) takes the memory that one
+    /// takes whose frames are compressed at once, and a few MB. It plays as it was.
+    #[test]
+    fn a_crowded_segment_is_compressed_on_the_way() {
+        let dir = folder("crowd");
+        let mut rec = FeedRecorder::in_memory(&viewer(), &dir);
+        let mut out = RecOut(Arc::clone(&rec.state));
+        let (mut x, mut at) = (1u64, vec![[0.0f64; 2]; 200]);
+        let mut step = || {
+            x = x.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+            ((x >> 40) as f64 / f64::from(1 << 24) - 0.5) * 0.4
+        };
+        let mut at_once = encoder();
+        let (mut raw, mut most, mut slowest) = (0, 0, Duration::ZERO);
+        let first = {
+            let g = lock(&rec.state);
+            g.meta.frames as usize
+        };
+        let mut sent = Vec::new();
+        for tick in 0..4800u32 {
+            let mut w = crate::protocol::Writer::default();
+            let m = w.begin(s::MOVES);
+            w.u16(200);
+            for (id, p) in at.iter_mut().enumerate() {
+                *p = [p[0] + step(), p[1] + step()];
+                w.u32(id as u32).f64(p[0]).f64(64.0).f64(p[1]);
+                w.f32(step() as f32).f32(0.0).f32(0.0);
+            }
+            w.end(m);
+            let f = Bytes::from(w.into_vec());
+            write_record(&mut at_once, tick * 50, &f).unwrap();
+            raw += f.len();
+            if tick % 97 == 0 {
+                sent.push((first + tick as usize, f.clone()));
+            }
+            let t = Instant::now();
+            assert!(out.send(f));
+            slowest = slowest.max(t.elapsed());
+            let g = lock(&rec.state);
+            most = most.max(g.raw + g.packed);
+            drop(g);
+            rested(&rec);
+        }
+        let before = at_once.get_ref().bytes as usize;
+        println!(
+            "HELD raw {} KB, compressed at once {} KB, at most {} KB; slowest frame {slowest:?}",
+            raw >> 10,
+            before >> 10,
+            most >> 10
+        );
+        assert!(most < before + PACK_AT + (1 << 20), "{most} for {before}");
+        assert!(raw > before + 2 * PACK_AT, "the test shows nothing");
+
+        let name = rec.spill(None);
+        let meta = rec.stop();
+        let frames = read_recording(&dir.join(format!("{name}.rec"))).unwrap();
+        assert_eq!(frames.len() as u64, meta.frames);
+        for (i, f) in sent {
+            assert_eq!(frames[i].1, f, "frame {i}");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Compressed or not, one in memory ends at [`MAX_HELD`] and then holds nothing.
+    #[test]
+    fn a_recording_in_memory_has_a_limit() {
+        for paced in [true, false] {
+            let rec = FeedRecorder::in_memory(&viewer(), folder("limit"));
+            let mut out = RecOut(Arc::clone(&rec.state));
+            let f = noise(1, 1 << 20);
+            let mut sent = 0;
+            while out.send([&f[sent..], &f[..sent]].concat().into()) {
+                sent += 1;
+                let g = lock(&rec.state);
+                assert!(g.raw + g.packed <= MAX_HELD);
+                drop(g);
+                if paced {
+                    rested(&rec);
+                }
+                assert!(sent < 200);
+            }
+            // (noise does not get smaller; a frame that waits counts twice)
+            let least = if paced { 55 } else { 25 };
+            assert!((least..=64).contains(&sent), "{sent} MB");
+            rested(&rec);
+            let g = lock(&rec.state);
+            assert!(!g.packing && g.gz.is_none() && g.waiting.is_empty());
+            assert_eq!(g.raw + g.packed, 0);
+            drop(g);
+            assert_eq!(rec.spill(None), "");
+        }
+    }
+
+    /// A clip, an end and a drop while the thread compresses; and a thread that panics.
+    #[test]
+    fn a_recording_may_go_on_while_it_is_compressed() {
+        let dir = folder("packing");
+        let v = viewer();
+        let fill = |rec: &FeedRecorder| {
+            let mut out = RecOut(Arc::clone(&rec.state));
+            (0..8).for_each(|i| assert!(out.send(noise(i, 1 << 20))));
+        };
+        let mut rec = FeedRecorder::in_memory(&v, &dir);
+        let first = lock(&rec.state).meta.frames as usize;
+        fill(&rec);
+        let name = rec.spill(Some("now"));
+        assert!(RecOut(Arc::clone(&rec.state)).send(noise(8, 1000)));
+        let meta = rec.stop();
+        let frames = read_recording(&dir.join(format!("{name}.rec"))).unwrap();
+        assert_eq!((frames.len(), meta.frames as usize), (first + 9, first + 9));
+        for (i, (_, f)) in frames[first..first + 8].iter().enumerate() {
+            assert_eq!(*f, noise(i as u64, 1 << 20), "frame {i}");
+        }
+        assert_eq!(frames[first + 8].1, noise(8, 1000));
+
+        let rec = FeedRecorder::in_memory(&v, &dir);
+        let state = Arc::clone(&rec.state);
+        fill(&rec);
+        drop(rec);
+        let g = lock(&state);
+        let bell = Arc::clone(&g.bell);
+        let g = bell.wait_while(g, |g| g.packing).unwrap();
+        assert!(g.closed() && g.gz.is_none() && g.waiting.is_empty());
+        drop(g);
+
+        // (a build without debug assertions does not check the sum)
+        if cfg!(debug_assertions) {
+            let rec = FeedRecorder::in_memory(&v, &dir);
+            {
+                // (a sum that does not fit: the thread panics over it)
+                let mut g = lock(&rec.state);
+                g.waiting.push(Queued {
+                    ms: 0,
+                    start: (0.0, None),
+                    frame: noise(1, 1000),
+                });
+                g.raw = 0;
+                g.packing = true;
+            }
+            let state = Arc::clone(&rec.state);
+            assert!(std::thread::spawn(move || pack(&state)).join().is_err());
+            assert!(!rec.running());
+            assert_eq!(rec.spill(None), "");
+        }
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The bot's thread hands over the frames the feed made, not copies and nothing compressed: that
+    /// is for the recording's threads.
+    #[test]
+    fn a_recording_in_memory_shares_its_frames() {
+        let dir = folder("shared");
+        let v = viewer();
+        let mut rec = FeedRecorder::in_memory(&v, &dir);
+        let first = lock(&rec.state).waiting.len();
+        // (a message of a type nobody knows)
+        let head = [&[0xf0][..], &7000u32.to_le_bytes()].concat();
+        let f = Bytes::from([&head[..], &noise(1, 7000)].concat());
+        assert!(RecOut(Arc::clone(&rec.state)).send(f.clone()));
+        {
+            let g = lock(&rec.state);
+            assert_eq!(g.waiting[first].frame.as_ptr(), f.as_ptr());
+            // (of the disk's queue they take nothing: that may be shorter than they are)
+            assert_eq!(g.queued.load(Ordering::Relaxed), 0);
+        }
+        let name = rec.spill(None);
+        frame(&v, 7);
+        let meta = rec.stop();
+        assert_eq!((&meta.name, meta.end.is_some()), (&name, true));
+        let frames = read_recording(&dir.join(format!("{name}.rec"))).unwrap();
+        assert_eq!(frames.len() as u64, meta.frames);
+        assert_eq!(frames[first].1, f);
+        let raw: usize = frames.iter().map(|(_, f)| f.len() + 8).sum();
+        assert_eq!(raw as u64, meta.raw);
+        assert_eq!(numbers(&dir, &name).last(), Some(&7));
+
+        // one that ends without having been asked for keeps nothing
+        let rec = FeedRecorder::in_memory(&v, &dir);
+        rec.end();
+        assert!(lock(&rec.state).waiting.is_empty());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

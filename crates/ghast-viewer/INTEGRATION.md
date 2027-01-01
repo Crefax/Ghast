@@ -294,7 +294,12 @@ if let Some(name) = cam.clip("player near: Alex") { /* link /?replay=<name> */ }
   buffering began it covers less, and with nothing buffered yet it starts at the trigger. A second
   `clip()` while one runs extends it and returns the same name, so triggers do not need a
   debounce for correctness, only to keep logs quiet.
-- `clip()` writes the buffered minutes to disk, typically a few MB. Call it off the tick thread:
+- Nothing is compressed in the bot's tick: a thread does it whenever a segment has gathered 4 MB. A
+  segment takes at most those and what is compressed: 1 to 3 MB for the 4 minutes of a bot that stands or
+  walks, 18 MB with 200 mobs around it that all move in every tick. By default two segments run at a
+  time, for a moment three. One that takes more than 64 MB ends and the next one begins: then the
+  buffer reaches back less far.
+- `clip()` writes the buffered minutes to disk. Call it off the tick thread:
   have the behaviour send the note over a channel to a task that calls it inside
   `spawn_blocking`, as the example does. It returns `None` when nothing could be kept, also when the
   disk is full: then no file stays behind.

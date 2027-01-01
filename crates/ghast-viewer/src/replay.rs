@@ -153,7 +153,7 @@ fn recorded_hello(frames: &[(u32, Bytes)]) -> serde_json::Value {
     out
 }
 
-/// When the recording started by the bot's clock in its frames (its meta file may be lost).
+/// When the recording started by the clock of its frames (its meta file may be lost).
 fn recorded_start(frames: &[(u32, Bytes)]) -> Option<f64> {
     frames.iter().find_map(|(ms, f)| {
         crate::protocol::messages(f)
@@ -292,11 +292,9 @@ impl ReplayStream {
         };
         self.duration = frames.last().map_or(0.0, |f| f64::from(f.0));
         self.frames = frames;
-        // no meta file: the start known so far is the name's, to the minute
-        if self.meta.frames == 0
-            && let Some(t) = recorded_start(&self.frames)
-        {
-            self.meta.start = t;
+        // no meta file: the start is the name's, to the minute; the clock of the frames is another one
+        if self.meta.frames == 0 && self.meta.clock.is_none() {
+            self.meta.clock = recorded_start(&self.frames);
         }
         self.hello(recorded_hello(&self.frames));
         self.anchor(0.0);
@@ -909,6 +907,37 @@ mod tests {
         let got = page.take().concat();
         let m = messages(&got).map(Result::unwrap);
         let pose = m.filter(|m| m.ty == s::POSE).last().unwrap();
+        let t = f64::from_le_bytes(pose.body[..8].try_into().unwrap()) + 40.0;
+        assert!(
+            (before - 1.0..after + 1.0).contains(&t),
+            "{} off",
+            t - after
+        );
+        tx.send(ReplayCmd::Close).unwrap();
+        run.await.unwrap();
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// Without its meta file a recording began when its name says; its frames go by their own clock.
+    #[tokio::test]
+    async fn without_the_meta_file_the_name_says_when_it_began() {
+        let (file, mut meta) = stepped("lost");
+        let named = 1_767_225_600_000.0; // 2026-01-01 00:00
+        (meta.start, meta.frames) = (named, 0);
+        let page = SlowPage::default();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let out = Box::new(page.clone());
+        let run = ReplayStream::new(out, meta, file.clone(), "fp", 2990.0, 0.0).run(rx);
+        let before = now_ms();
+        let run = tokio::spawn(run);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let after = now_ms();
+        let got = page.take().concat();
+        let all: Vec<_> = messages(&got).map(Result::unwrap).collect();
+        let hello = all.iter().find(|m| m.ty == s::HELLO).unwrap();
+        let hello: serde_json::Value = serde_json::from_slice(hello.body).unwrap();
+        assert_eq!(hello["replay"]["start"], named);
+        let pose = all.iter().rfind(|m| m.ty == s::POSE).unwrap();
         let t = f64::from_le_bytes(pose.body[..8].try_into().unwrap()) + 40.0;
         assert!(
             (before - 1.0..after + 1.0).contains(&t),
