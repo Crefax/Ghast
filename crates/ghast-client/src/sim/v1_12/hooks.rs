@@ -283,7 +283,11 @@ impl Sim for Sim12 {
             }
             cb::id::RESPAWN => {
                 self.ride = None;
-                self.mount_attrs.clear();
+                // onPlayerRespawn: a new world (the tracker is empty then) for another dimension
+                // only; in the same one the client's entities stay as they are.
+                let t = self.entities.as_ref();
+                self.mount_attrs
+                    .retain(|a| t.is_some_and(|t| t.get(a.id).is_some()));
                 self.pistons.clear();
                 w.apply_respawn(&raw.decode_as()?);
             }

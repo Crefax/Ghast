@@ -423,7 +423,12 @@ impl Sim for Sim16 {
         self.glide.rockets.clear();
         self.glide.pending.clear();
         self.ride = None;
-        self.mounts.seen.clear();
+        // A join or a respawn into another world emptied the tracker; a respawn in the same world
+        // keeps the client's entities (`onPlayerRespawn`), and what the server sent for them.
+        let t = self.entities.as_ref();
+        self.mounts
+            .seen
+            .retain(|a| t.is_some_and(|t| t.get(a.id).is_some()));
         self.rt.using = None;
         self.rt.held.hands.set([(0, false, -1); 2]);
         self.server_flags = None;

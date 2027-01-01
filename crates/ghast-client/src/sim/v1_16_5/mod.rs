@@ -878,6 +878,99 @@ sync_pose_fn!(
     sneaking: sneaking
 );
 
+#[cfg(test)]
+mod respawn_tests {
+    use super::*;
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    use ghast_protocol::v1_16_5::play::clientbound as cb;
+
+    /// `onPlayerRespawn` into the same world keeps the client's entities: a horse the server does
+    /// not send again still has the saddle and the jump strength it sent. Another world has none
+    /// of them.
+    #[test]
+    fn a_respawn_in_the_same_world_keeps_the_mounts() {
+        // A nameless dimension type compound with one field.
+        let dimension = || {
+            let mut b = vec![10, 0, 0, 1, 0, 9];
+            b.extend_from_slice(b"ultrawarm");
+            b.extend_from_slice(&[0, 0]);
+            ghast_protocol::nbt::RawNbt::from_bytes(bytes::Bytes::from(b)).unwrap()
+        };
+        let empty = bytes::Bytes::from_static(&[10, 0, 0, 0]);
+        for (world, kept) in [("a:one", true), ("a:two", false)] {
+            let mut s = Sim16::new();
+            s.set_entities(Some(ghast_entity::Config::default()));
+            let login = cb::Login {
+                entity_id: 7,
+                is_hardcore: false,
+                game_mode: 0,
+                previous_game_mode: 255,
+                world_names: vec!["a:one".into(), "a:two".into()],
+                dimension_codec: ghast_protocol::nbt::RawNbt::from_bytes(empty.clone()).unwrap(),
+                dimension: dimension(),
+                world_name: "a:one".into(),
+                hashed_seed: 0,
+                max_players: 20,
+                view_distance: 8,
+                reduced_debug_info: false,
+                enable_respawn_screen: true,
+                is_debug: false,
+                is_flat: false,
+            };
+            s.world_packet(&RawPacket::from_packet(&login).unwrap())
+                .unwrap();
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(50);
+            b.put_u128(5);
+            let horse = ghast_data::v1_16_5::entity_by_name("horse").unwrap().id;
+            b.put_varint(i32::from(horse));
+            for c in [0.5, 64.0, 0.5] {
+                b.put_f64(c);
+            }
+            b.put_bytes(0, 9);
+            s.world_packet(&RawPacket::new(cb::id::SPAWN_ENTITY_LIVING, b.freeze()))
+                .unwrap();
+            // The horse flags (16, a byte): tame and saddled.
+            let data = bytes::Bytes::from_static(&[50, 16, 0, 6, 0xff]);
+            s.world_packet(&RawPacket::new(cb::id::ENTITY_METADATA, data))
+                .unwrap();
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(50);
+            b.put_i32(1);
+            b.put_string("minecraft:horse.jump_strength").unwrap();
+            b.put_f64(0.9);
+            b.put_varint(0);
+            s.world_packet(&RawPacket::new(
+                cb::id::ENTITY_UPDATE_ATTRIBUTES,
+                b.freeze(),
+            ))
+            .unwrap();
+            let respawn = cb::Respawn {
+                dimension: dimension(),
+                world_name: world.into(),
+                hashed_seed: 0,
+                gamemode: 0,
+                previous_gamemode: 0,
+                is_debug: false,
+                is_flat: false,
+                copy_metadata: false,
+            };
+            s.world_packet(&RawPacket::from_packet(&respawn).unwrap())
+                .unwrap();
+            s.respawn_player(0);
+            let ride = bytes::Bytes::from_static(&[50, 1, 7]);
+            s.world_packet(&RawPacket::new(cb::id::SET_PASSENGERS, ride))
+                .unwrap();
+            let got = match s.ride.as_deref() {
+                Some(Ride16::Mount(m)) => Some((m.mount.saddled, m.mount.jump_attribute)),
+                _ => None,
+            };
+            assert_eq!(got, kept.then_some((true, 0.9)), "{world}");
+        }
+    }
+}
+
 #[cfg(all(test, ghast_modern))]
 mod tests {
     /// 1.16.5's `VoronoiBiomeAccessType` is the zoom of 26.1's `BiomeManager.getBiome` (whose

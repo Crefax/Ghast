@@ -470,3 +470,74 @@ sync_pose_fn!(
     y: p.bb.min_y,
     sneaking: sneaking
 );
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    use ghast_protocol::v1_12_2::play::clientbound as cb;
+
+    /// `onPlayerRespawn` into the same dimension keeps the client's entities: a horse the server
+    /// does not send again still has the attributes it sent. Another dimension has none of them.
+    #[test]
+    fn a_respawn_in_the_same_dimension_keeps_the_mounts_attributes() {
+        for (dimension, kept) in [(0, true), (-1, false)] {
+            let mut s = Sim12::new();
+            s.set_entities(Some(ghast_entity::Config::default()));
+            let login = cb::Login {
+                entity_id: 7,
+                game_mode: 0,
+                dimension: 0,
+                difficulty: 0,
+                max_players: 20,
+                level_type: "default".into(),
+                reduced_debug_info: false,
+            };
+            s.world_packet(&RawPacket::from_packet(&login).unwrap())
+                .unwrap();
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(50);
+            b.put_u128(5);
+            b.put_varint(100); // a horse
+            for c in [0.5, 64.0, 0.5] {
+                b.put_f64(c);
+            }
+            b.put_bytes(0, 9);
+            b.put_u8(0xff);
+            s.world_packet(&RawPacket::new(cb::id::SPAWN_ENTITY_LIVING, b.freeze()))
+                .unwrap();
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(50);
+            b.put_i32(1);
+            b.put_string("horse.jumpStrength").unwrap();
+            b.put_f64(0.9);
+            b.put_varint(0);
+            s.world_packet(&RawPacket::new(
+                cb::id::ENTITY_UPDATE_ATTRIBUTES,
+                b.freeze(),
+            ))
+            .unwrap();
+            let respawn = cb::Respawn {
+                dimension,
+                difficulty: 0,
+                gamemode: 0,
+                level_type: "default".into(),
+            };
+            s.world_packet(&RawPacket::from_packet(&respawn).unwrap())
+                .unwrap();
+            s.respawn_player(0);
+            let ride = bytes::Bytes::from_static(&[50, 1, 7]);
+            s.world_packet(&RawPacket::new(cb::id::SET_PASSENGERS, ride))
+                .unwrap();
+            let jump = match s.ride.as_deref() {
+                Some(Ride12 {
+                    seat: Seat12::Mount(m),
+                    ..
+                }) => Some(m.jump_strength()),
+                _ => None,
+            };
+            assert_eq!(jump, kept.then_some(0.9), "dimension {dimension}");
+        }
+    }
+}

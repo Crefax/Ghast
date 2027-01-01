@@ -222,7 +222,14 @@ impl ModernSim {
         };
         let mut r = ghast_protocol::Reader::new(&raw.body);
         match raw.id {
-            cb::id::LOGIN | cb::id::RESPAWN => n.clear(),
+            cb::id::LOGIN => n.clear(),
+            // `handleRespawn` makes a new level for another dimension only (the tracker is empty
+            // then); in the same one the client's entities go on.
+            cb::id::RESPAWN => {
+                if t.iter().next().is_none() {
+                    n.clear();
+                }
+            }
             cb::id::SPAWN_ENTITY => {
                 let id = r.read_varint()?;
                 r.skip(16)?; // uuid

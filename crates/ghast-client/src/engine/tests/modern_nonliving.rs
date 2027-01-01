@@ -324,6 +324,82 @@ fn replay(path: &str) -> Totals {
     t
 }
 
+/// A respawn packet into the overworld (nothing kept).
+fn respawn_raw() -> RawPacket {
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    let mut b = bytes::BytesMut::new();
+    b.put_varint(0);
+    b.put_string("minecraft:overworld").unwrap();
+    // 26.4 dropped the hashed seed and the debug flag, 26.3 made the game modes VarInts.
+    let p = GAME.protocol();
+    if p < 778 {
+        b.put_i64(0);
+    }
+    if GAME == GameVersion::V26_1 || GAME == GameVersion::V26_2 {
+        b.put_i8(0);
+        b.put_u8(0xFF);
+    } else {
+        b.put_varint(0);
+        b.put_varint(-1);
+    }
+    if p < 778 {
+        b.put_u8(0);
+    }
+    b.put_slice(&[0, 0, 0, 63, 0]);
+    RawPacket {
+        id: proto::play::clientbound::id::RESPAWN,
+        body: b.freeze(),
+    }
+}
+
+/// `ClientPacketListener.handleRespawn` makes a new level only for another dimension: a
+/// snowball in the air goes on falling through a respawn in the same one.
+#[test]
+fn nonliving_physics_goes_on_after_a_respawn_in_the_same_level() {
+    use bytes::BufMut;
+    let snowball = data::entities::entity_types()
+        .iter()
+        .find(|t| t.name.ends_with("snowball"))
+        .unwrap()
+        .id;
+    let mut e = engine(GAME);
+    e.sim.set_entities(crate::client::entity_config(
+        crate::Interests::ENTITY_TRACKING,
+        GAME.caps(),
+    ));
+    e.sim.set_entity_physics(true);
+    // The tracker's first level, as a join names it.
+    e.sim.world_packet(&respawn_raw()).unwrap();
+    load(&mut e, 0, 0);
+    let mut b = bytes::BytesMut::new();
+    b.put_u8(50);
+    b.put_u128(9);
+    b.put_u8(snowball as u8);
+    for v in [4.5f64, 90.0, 4.5] {
+        b.put_f64(v);
+    }
+    b.put_bytes(0, 5);
+    e.sim
+        .world_packet(&RawPacket {
+            id: proto::play::clientbound::id::SPAWN_ENTITY,
+            body: b.freeze(),
+        })
+        .unwrap();
+    let mut pose = e.core.pose;
+    let mut fall = |e: &mut Engine<Box<dyn Sim>>| {
+        for _ in 0..3 {
+            e.sim.tick_entities(&mut pose);
+        }
+        e.sim.entities().unwrap().get(50).unwrap().position()[1]
+    };
+    let before = fall(&mut e);
+    assert!(before < 90.0);
+    e.sim.world_packet(&respawn_raw()).unwrap();
+    let after = fall(&mut e);
+    assert!(after < before, "{after} {before}");
+}
+
 /// Without `Interests::ENTITY_PHYSICS` nothing is simulated: a snowball keeps the position of
 /// its spawn packet; with it, the same packets make it fall.
 #[test]
