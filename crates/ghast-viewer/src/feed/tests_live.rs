@@ -92,6 +92,13 @@ impl Page {
                     self.estate.retain(|&id, _| id == SELF);
                     self.skins.retain(|&id, _| id == SELF);
                     self.panels.remove(&p2::s::DRAW);
+                    self.last.remove(&p2::s::BORDER);
+                }
+                p2::s::BORDER if m.body == b"null" => {
+                    self.last.remove(&m.ty);
+                }
+                p2::s::BORDER => {
+                    self.last.insert(m.ty, m.body.to_vec());
                 }
                 _ => {}
             }
@@ -202,6 +209,8 @@ struct Player {
     bed: Option<[i32; 3]>,
     joined: bool,
     chat: Vec<ghast_client::ChatMessage>,
+    /// Has the border and is the clock it moves by.
+    world: ghast_world::v1_8::World,
 }
 
 /// The versions of this build.
@@ -275,6 +284,7 @@ impl Player {
             bed: None,
             joined: false,
             chat: Vec::new(),
+            world: ghast_world::v1_8::World::new(ghast_world::WorldConfig::default()),
         }
     }
 
@@ -506,6 +516,9 @@ impl BotView for Player {
     fn sleeping(&self) -> Option<[i32; 3]> {
         self.bed
     }
+    fn border(&self) -> Option<&ghast_world::Border> {
+        Some(self.world.border())
+    }
     fn chat(&self) -> &[ghast_client::ChatMessage] {
         &self.chat
     }
@@ -542,6 +555,7 @@ impl Watcher {
     /// One tick; a page that comes after it knows the same.
     fn tick(&mut self, bot: &mut Player) -> TickFrames {
         bot.tick += 1;
+        bot.world.advance_time(50);
         let f = self.feed.tick(bot);
         self.page.tick(&f);
         assert_eq!(
@@ -1463,4 +1477,105 @@ fn the_bot_is_dressed() {
         );
         assert_eq!(w.page.estate[&SELF], (0, 0), "{game:?}");
     }
+}
+
+/// `world_border`, as 1.8.9 to 1.16.5 have it (26.x has a packet for each of these).
+fn border_packet(action: i32, a: f64, b: f64, ms: i64) -> cb::WorldBorder {
+    let moves = matches!(action, 1 | 3);
+    cb::WorldBorder {
+        action,
+        radius: (action == 0).then_some(a),
+        x: matches!(action, 2 | 3).then_some(100.5),
+        z: matches!(action, 2 | 3).then_some(-10_000_000.5),
+        old_radius: moves.then_some(a),
+        new_radius: moves.then_some(b),
+        speed: moves.then_some(ms),
+        portal_boundary: (action == 3).then_some(29_999_984),
+        warning_time: matches!(action, 3 | 4).then_some(15),
+        warning_blocks: matches!(action, 3 | 5).then_some(5),
+    }
+}
+
+/// The border goes out when it changes, whole and once: not while it moves, nor when it comes to
+/// rest; the page moves it by the ticks.
+#[test]
+fn the_border_is_told_once() {
+    let told = |f: &TickFrames| -> Vec<Value> {
+        let all = of(f, p2::s::BORDER);
+        (all.iter().map(|b| serde_json::from_slice(b).unwrap())).collect()
+    };
+    let (mut w, mut bot) = (Watcher::new(), Player::new(GameVersion::V1_8_9));
+    let quiet = |w: &mut Watcher, bot: &mut Player, ticks: usize| {
+        for _ in 0..ticks {
+            assert_eq!(told(&w.tick(bot)), [json!(null); 0]);
+        }
+    };
+    // nobody has set one: 60 million blocks
+    quiet(&mut w, &mut bot, 3);
+    // the server says so, too
+    let common = border_packet(0, 59_999_968.0, 0.0, 0);
+    bot.world.apply_world_border(&common);
+    quiet(&mut w, &mut bot, 2);
+
+    // an island's, in several packets of one tick
+    bot.world.apply_world_border(&border_packet(2, 0.0, 0.0, 0));
+    bot.world
+        .apply_world_border(&border_packet(0, 300.0, 0.0, 0));
+    bot.world
+        .apply_world_border(&border_packet(0, 100.0, 0.0, 0));
+    let still =
+        json!({"x": 100.5, "z": -10_000_000.5, "size": 100.0, "warnBlocks": 5, "warnTime": 15});
+    assert_eq!(told(&w.tick(&mut bot)), [still]);
+    quiet(&mut w, &mut bot, 50);
+
+    // it closes in: 100 to 40 in 6.02 s, of which 50 ms are over when the tick ends
+    bot.world
+        .apply_world_border(&border_packet(3, 100.0, 40.0, 6020));
+    let got = told(&w.tick(&mut bot));
+    assert_eq!(got.len(), 1);
+    let (from, at) = (got[0]["size"].as_f64().unwrap(), bot.tick);
+    assert_eq!(
+        (&got[0]["to"], &got[0]["left"], &got[0]["at"]),
+        (&json!(40.0), &json!(5970), &json!(at))
+    );
+    for _ in 0..125 {
+        quiet(&mut w, &mut bot, 1);
+        // where the page has it
+        let t = ((bot.tick - at) as f64 * 50.0 / 5970.0).min(1.0);
+        let page = from + (40.0 - from) * t;
+        let real = bot.world.border().size();
+        assert!((page - real).abs() < 1e-4, "{page} for {real}");
+    }
+
+    // only the warning, then away with it while it moves
+    let warn = cb::WorldBorder {
+        warning_blocks: Some(9),
+        ..border_packet(5, 0.0, 0.0, 0)
+    };
+    bot.world.apply_world_border(&warn);
+    assert_eq!(told(&w.tick(&mut bot))[0]["warnBlocks"], 9);
+    bot.world
+        .apply_world_border(&border_packet(1, 40.0, 80.0, 60_000));
+    assert_eq!(told(&w.tick(&mut bot))[0]["to"], 80.0);
+    quiet(&mut w, &mut bot, 5);
+
+    // into another world with one like it: told again after the RESET
+    bot.joined = true;
+    let f = w.tick(&mut bot);
+    assert_eq!(told(&f).len(), 1);
+    assert!(f.notices.contains(&Notice::Reset));
+    bot.joined = false;
+    // numbers that are none, and the common one again
+    bot.world
+        .apply_world_border(&border_packet(0, f64::NAN, 0.0, 0));
+    assert_eq!(told(&w.tick(&mut bot)), [json!(null)]);
+    quiet(&mut w, &mut bot, 2);
+    let home = cb::WorldBorder {
+        x: Some(0.0),
+        z: Some(0.0),
+        ..border_packet(2, 0.0, 0.0, 0)
+    };
+    bot.world.apply_world_border(&home);
+    bot.world.apply_world_border(&common);
+    quiet(&mut w, &mut bot, 2);
 }

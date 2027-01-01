@@ -35,11 +35,20 @@ export interface Body {
   headIn: string;
   /** A carved pumpkin on the head. */
   pumpkin: boolean;
+  /** How strongly the picture warns of the world border, 0..1 (border.ts). */
+  border: number;
 }
 
 export const body = (): Body => ({
-  sprinting: false, flying: false, drawing: -1, effects: {}, dead: 0, onFire: false, inPortal: false, frozen: 0, hurtFrom: 0, spectator: false, headIn: '', pumpkin: false,
+  sprinting: false, flying: false, drawing: -1, effects: {}, dead: 0, onFire: false, inPortal: false, frozen: 0, hurtFrom: 0, spectator: false, headIn: '', pumpkin: false, border: 0,
 });
+
+/** What the dark corners take away of red, and of green and blue: near the world border these two go and the corners are red. */
+export function cornerInk(dark: number, border: number, family: VersionProfile['family']): [number, number] {
+  if (border <= 0) return [dark, dark];
+  // (up to 1.16.5 the warning takes the place of the darkness)
+  return family === 'modern' ? [dark * (1 - border), dark + (1 - dark) * border] : [0, border];
+}
 
 export interface ViewOptions { fov: number; fovEffects: boolean; bobbing: boolean; tilt: boolean; vignette: boolean; overlays: boolean }
 
@@ -246,9 +255,9 @@ export class ScreenFx implements Renderer {
     gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     if (o.overlays) this.near(f, env, b, profile);
     if (o.vignette) {
-      const v = clamp(view.vignette, 0, 1);
+      const [red, rest] = cornerInk(clamp(view.vignette, 0, 1), b.border, profile.family);
       gl.blendFunc(gl.ZERO, gl.ONE_MINUS_SRC_COLOR);
-      this.over(this.images.vignette, v, v, v, 1);
+      this.over(this.images.vignette, red, rest, rest, 1);
       gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA);
     }
     if (o.overlays) {

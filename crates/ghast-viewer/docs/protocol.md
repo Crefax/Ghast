@@ -107,6 +107,7 @@ the world's. A `pos` is `i32 x, i16 y, i32 z`.
 | 54 | BLOCKEVENT | `u16 n × (pos, u8 a, u8 b)`: vanilla's block events for the block that stands there: a piston (a: 0 extends, 1 retracts, 2 drops the block; b: its side), a bell (a 1; b the side), a note, a spawner, an end gateway. A one-off: not in a snapshot, dropped by a seek | when it happens |
 | 55 | LIDS | `u16 n × (pos, u8 viewers)`: a chest, ender chest or shulker box is open while `viewers > 0` | the open ones in the snapshot, then on change |
 | 56 | COLUMNS_DONE | `u16 columns`: every column the bot has in view was sent since the last `RESET` | once per `RESET` |
+| 61 | BORDER | json, below: the world border (from 0.9.8 on) | in the snapshot and on change, not while it moves as it was told |
 
 In one frame they come in the order `BLOCKEVENT`, `BLOCKS2`, `TILES`, `BIOMES`: a block event is about the
 block before the frame's changes. A block whose state changes loses its tile. For every entry of
@@ -132,6 +133,17 @@ and 1 there.
 | `seaLevel` | sent by 26.x servers, 63 before |
 | `zoomSeed` | the seed of the noise that blurs biome borders, for biomes in 4×4×4 cells: a 64-bit number as a string |
 | `biomes` | `[{name, data?} or null, …]`: a biome id is an index into it, on every version (`null`: no biome has that id). `data` where the server sent the registry entry |
+
+`BORDER` replaces the last one, and a `RESET` takes it away. `null`: there is none anybody could get to (all its
+sides are more than 29 million blocks out, as those of every world without a border of its own); a world that never
+had another one has no message. A page from before 0.9.8 skips it and shows no border, a recording from before has
+none.
+
+| field | |
+|---|---|
+| `x`, `z`, `size` | its centre and how wide it is: the sides are at `x ± size / 2` and `z ± size / 2` |
+| `to`, `at`, `left` | only of one that moves: it was `size` wide in client tick `at` (that of `POSE`) and goes on evenly to `to` within `left` ms, 50 a tick. The page moves it by itself; that it has arrived is not said |
+| `warnBlocks`, `warnTime` | the distance and the time it warns at, as the server sent them: the time in seconds, in 26.x in ticks |
 
 A column body:
 

@@ -3,10 +3,11 @@
  * the server said, the blocks around the camera and what the person at the page chose. frame.ts calls it once per picture;
  * the renderers read the results from the frame's `env` and from here. No GL.
  */
+import { borderAt, sides, warning } from '../border.js';
 import type { VersionProfile } from '../profile.js';
 import type { Biome } from '../shared/data.js';
 import { POSE } from '../shared/protocol.js';
-import type { BossBars, Effects, Inventory, Item, Status, WorldInfo } from '../shared/protocol2.js';
+import type { BorderInfo, BossBars,Effects, Inventory, Item, Status, WorldInfo } from '../shared/protocol2.js';
 import type { LookOptions } from '../ui/look-options.js';
 import { LAVA, WATER } from '../world/box.js';
 import type { DataSet } from '../world/dataset.js';
@@ -31,6 +32,7 @@ export interface LookSession {
   timeOfDay(serverNow: number): number;
   worldAge(serverNow: number): number;
   self: { view: FirstPerson; death: number };
+  border?: BorderInfo | null;
   /** The bot's status, effects, boss bars and things (ui/state.ts); revision 1 has none. */
   panels?: { status: Status | null; effects: Effects | null; bossBars: BossBars | null; held: Item | null; inventory?: Inventory | null };
 }
@@ -82,6 +84,7 @@ export class Look {
   private readonly head = new Head();
   private readonly input: AirInput;
   private readonly effects: StatusEffects = {};
+  private readonly sides = sides();
   private own: readonly Biome[] = [];
   private made: { info: WorldInfo | null; profile: VersionProfile; own: readonly Biome[]; up: number } | null = null;
 
@@ -150,6 +153,7 @@ export class Look {
     b.frozen = status?.frozen ?? 0;
     b.pumpkin = PUMPKINS.has(s.panels?.inventory?.slots?.[HELMET]?.id ?? '');
     b.spectator = status?.gameMode === GAME_MODE.SPECTATOR;
+    b.border = s.border && f.self ? warning(s.border, borderAt(s.border, f.tick + f.partial, this.sides), f.self.pose.x, f.self.pose.z, s.profile.family === 'modern') : 0;
     this.reach = b.spectator || !o.on('outline') ? 0 : reachOf(status?.gameMode === GAME_MODE.CREATIVE);
     shown.fov = o.value('fov'); shown.fovEffects = o.on('fovfx'); shown.bobbing = o.on('bobbing'); shown.tilt = o.on('tilt');
     shown.vignette = o.on('vignette'); shown.overlays = o.on('overlays');

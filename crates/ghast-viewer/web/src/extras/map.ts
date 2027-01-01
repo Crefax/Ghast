@@ -4,6 +4,7 @@
  * the Nether: of the floor around the bot), players and mobs as dots, the bot as an arrow. The colours are asked of the
  * world worker column by column; nothing is asked while the map is not shown.
  */
+import { borderColor, type Sides } from '../border.js';
 import type { View } from '../camera.js';
 import type { WorldInfo } from '../shared/protocol2.js';
 import { button, el } from '../ui/dom.js';
@@ -20,8 +21,8 @@ export interface MapParts {
   resized(): void;
 }
 
-/** What the map is drawn for: the bot, the camera when that is somewhere else, columns in view. */
-export interface MapFrame { now: number; bot: View; cam: View | null; view: number; below: number }
+/** What the map is drawn for: the bot, the camera when that is somewhere else, columns in view, the world border. */
+export interface MapFrame { now: number; bot: View; cam: View | null; view: number; below: number; border?: Sides | null }
 
 /** CSS pixels per block. */
 const ZOOMS = [0.5, 1, 2, 3, 4, 6, 8];
@@ -181,6 +182,7 @@ export class MapPanel {
       const [px, py] = at(cx * 16, cz * 16).map(Math.round), [qx, qy] = at(cx * 16 + 16, cz * 16 + 16).map(Math.round);
       ctx.drawImage(sheet, (cx & mask) * 16, (cz & mask) * 16, 16, 16, px, py, qx - px, qy - py);
     }
+    if (f.border) outline(ctx, f.border, at, dpr);
     this.dots(ctx, at, dpr, large);
     const [px, py] = at(f.bot.x, f.bot.z);
     if (f.cam) { const [vx, vy] = at(f.cam.x, f.cam.z); arrow(ctx, vx, vy, f.cam.yaw, 6 * dpr, '#ffffff', 'rgba(0,0,0,.4)'); }
@@ -222,6 +224,17 @@ export class MapPanel {
 }
 
 function step(zoom: number, wheel: number): number { const i = ZOOMS.indexOf(zoom) - Math.sign(wheel); return ZOOMS[Math.max(0, Math.min(ZOOMS.length - 1, i))]; }
+
+/** The world border: its colour between two dark lines, so that it is seen on snow and on the empty map. What is beyond the picture ends right outside of it. */
+function outline(ctx: CanvasRenderingContext2D, s: Sides, at: (x: number, z: number) => [number, number], dpr: number): void {
+  const { width, height } = ctx.canvas, off = 8 * dpr, near = (v: number, end: number): number => Math.max(-off, Math.min(end + off, v));
+  const [ax, ay] = at(s.x0, s.z0), [bx, by] = at(s.x1, s.z1), x = near(ax, width), y = near(ay, height);
+  ctx.lineJoin = 'miter';
+  for (const [wide, color] of [[5, 'rgba(0, 0, 0, .7)'], [2.5, `#${borderColor(s.way).toString(16).padStart(6, '0')}`]] as const) {
+    ctx.lineWidth = wide * dpr; ctx.strokeStyle = color;
+    ctx.strokeRect(x, y, near(bx, width) - x, near(by, height) - y);
+  }
+}
 
 /** An arrow that points where a yaw of the wire looks (0: north, up). */
 function arrow(ctx: CanvasRenderingContext2D, x: number, y: number, yaw: number, size: number, line: string, fill: string): void {

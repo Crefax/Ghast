@@ -324,6 +324,9 @@ impl BotView for View<'_, '_> {
     fn biome_zoom_seed(&self) -> Option<i64> {
         self.0.world().biome_zoom_seed()
     }
+    fn border(&self) -> Option<&ghast_world::Border> {
+        self.0.world().border()
+    }
     #[cfg(any(
         feature = "v26_1",
         feature = "v26_2",

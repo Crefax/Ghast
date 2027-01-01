@@ -4,6 +4,7 @@
  * the camera can do more). One that is off has no listeners, no meshes and no part in a frame, nor has the one that is on
  * by default (what the bot plans) while there is nothing to show.
  */
+import { borderAt, sides } from '../border.js';
 import type { CameraControl, View } from '../camera.js';
 import { forward } from '../math.js';
 import type { Crowd } from '../render/entity/crowd.js';
@@ -369,12 +370,12 @@ export class Extras {
       { code: 'KeyM', name: 'M', does: 'The large map', press: () => map.toggle() },
       { code: 'Escape', name: '', does: '', when: () => map.open, press: () => map.toggle(false) },
     );
-    const at: View = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 };
+    const at: View = { x: 0, y: 0, z: 0, yaw: 0, pitch: 0 }, edge = sides();
     return {
       after: (f) => {
         if (!f.self) return;
         Object.assign(at, { x: f.self.pose.x, y: f.self.pose.y, z: f.self.pose.z, yaw: f.self.pose.yaw });
-        map.update({ now: f.now, bot: at, cam: camera.mode === 'free' ? f.cam : null, view: session.viewDistance, below: session.worldMinY });
+        map.update({ now: f.now, bot: at, cam: camera.mode === 'free' ? f.cam : null, view: session.viewDistance, below: session.worldMinY, border: session.border && borderAt(session.border, f.tick + f.partial, edge) });
       },
       clear: () => map.clear(), off: () => { take(); map.dispose(); },
     };

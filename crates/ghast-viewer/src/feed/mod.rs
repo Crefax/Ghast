@@ -17,6 +17,7 @@
 //! `map` and in `columns1`.
 
 mod beings;
+mod border;
 mod columns;
 mod columns1;
 mod entities;
@@ -153,6 +154,10 @@ pub trait BotView {
     }
     /// The seed that blurs the borders of biomes in 4×4×4 cells.
     fn biome_zoom_seed(&self) -> Option<i64> {
+        None
+    }
+    /// The world border as the client has it after this tick.
+    fn border(&self) -> Option<&ghast_world::Border> {
         None
     }
     /// 26.1: the name of an enchantment registry id (`minecraft:sharpness`), from the server's
@@ -348,6 +353,10 @@ pub struct Feed {
     time_msg: Option<Vec<u8>>,
     /// Revision 2: the `WORLD` message.
     world_msg: Option<Vec<u8>>,
+    /// Revision 2: the border as it was in the last tick (`None`: none worth a word), and what the
+    /// pages were told of it.
+    border: Option<ghast_world::Border>,
+    border_msg: Option<Vec<u8>>,
     swings: Option<u64>,
     broken: u64,
     /// By miner: the block with its stage, and the tick of the packet.
@@ -466,6 +475,8 @@ impl Feed {
             last_weather_key: String::new(),
             time_msg: None,
             world_msg: None,
+            border: None,
+            border_msg: None,
             swings: None,
             broken: 0,
             breaking: HashMap::new(),
@@ -682,6 +693,8 @@ impl Feed {
         self.last_pose = None;
         self.pose_msg = None;
         self.world_msg = None;
+        self.border = None;
+        self.border_msg = None;
         self.last_cracks = None;
         self.shown_cracks.clear();
         self.breaking.clear();
@@ -924,6 +937,7 @@ impl Feed {
             self.breaking.retain(|_, (_, at)| now - *at <= 400);
         }
         self.cracks(v);
+        self.world_border(v);
         self.layers();
         if self.ticks.is_multiple_of(10) {
             self.skin_self(v.entities());
@@ -1209,7 +1223,7 @@ impl Feed {
         let mut w = Writer::with_capacity(4096);
         w.json(s::STATE, &self.state_json());
         if self.in_game {
-            if let Some(m) = &self.world_msg {
+            for m in [&self.world_msg, &self.border_msg].into_iter().flatten() {
                 w.bytes(m);
             }
             self.snapshot_entities(&mut w);

@@ -8,7 +8,7 @@ import { PoseDelay, TickClock, type Onlooker, type PictureClock } from './clock.
 import { STANDING_EYE, profileOf } from './profile.js';
 import { EVENT, POSE, Reader, S, SELF, SKIN_FLAG, readExplosion, readJson, readParticles, type ExplosionMsg, type ParticleMsg } from './shared/protocol.js';
 import type { AssetRef } from './shared/data.js';
-import { S2, readBlocks2, readCracks2, readLids, readPackedColumn, readTiles, readWorld, type WorldInfo } from './shared/protocol2.js';
+import { S2, readBlocks2, readBorder, readCracks2, readLids, readPackedColumn, readTiles, readWorld, type BorderInfo, type WorldInfo } from './shared/protocol2.js';
 import { Track } from './track.js';
 import { PanelState, isPanelMessage } from './ui/state.js';
 import { REVISION_1 } from './world/dataset.js';
@@ -68,6 +68,8 @@ export class Session {
   worldMinY = 0;
   /** The world the bot is in (revision 2). */
   world: WorldInfo | null = null;
+  /** Its border (border.ts: where it is at a tick); null: none that anybody could see. */
+  border: BorderInfo | null = null;
 
   // ---- the bot
   readonly bot = new Track(100, 70, 50, POSE.GROUND);
@@ -117,6 +119,7 @@ export class Session {
     this.lids.clear();
     this.bot.clear();
     this.world = null;
+    this.border = null;
     this.self.death = 0;
     this.swungAt = -100;
     this.sink.reset();
@@ -183,6 +186,7 @@ export class Session {
       }
 
       case S2.WORLD: this.world = readWorld(r); this.sink.world({ type: 'world', info: this.world, view: this.viewDistance }); break;
+      case S2.BORDER: this.border = readBorder(r); break;
       case S2.COLUMN: case S2.BIOMES: {
         const { cx, cz, deflated, body } = readPackedColumn(r);
         this.sink.world({ type: type === S2.COLUMN ? 'chunk' : 'biomes', cx, cz, deflated, body: body.slice().buffer as ArrayBuffer });

@@ -55,6 +55,18 @@ describe('session', () => {
     expect([session.about.game, session.profile.family, session.worldMinY, session.account]).toEqual(['26.4.1', 'modern', -64, 'Bot']);
   });
 
+  it('has the border of the world until there is another one', () => {
+    const border = { x: 0.5, z: 0.5, size: 100, warnBlocks: 5, warnTime: 15 };
+    join({ protocol: 2 });
+    frame((w) => { json(w, S2.BORDER, border); json(w, S2.BORDER, { ...border, size: 50 }); });
+    expect(session.border).toEqual({ ...border, size: 50 });
+    frame((w) => json(w, S2.BORDER, null));
+    expect(session.border).toBeNull();
+    frame((w) => json(w, S2.BORDER, border));
+    frame((w) => put(w, S.RESET));
+    expect(session.border).toBeNull();
+  });
+
   it('says what stands over the picture', () => {
     expect(session.notice).toBe('Connecting…');
     session.connected();

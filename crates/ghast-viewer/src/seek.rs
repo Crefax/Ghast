@@ -31,7 +31,7 @@ fn seek_drop(ty: u8) -> bool {
 fn replaces(ty: u8) -> bool {
     matches!(
         ty,
-        s2::STATUS | s2::TITLE | s2::ACTIONBAR | s2::CRACKS2 | s2::COLUMNS_DONE
+        s2::STATUS | s2::TITLE | s2::ACTIONBAR | s2::CRACKS2 | s2::COLUMNS_DONE | s2::BORDER
     )
 }
 
@@ -424,7 +424,7 @@ impl SeekCompactor {
             }
             w.json(s2::CHAT, &m);
         }
-        // (COLUMNS_DONE has the highest id: it is the last)
+        // (COLUMNS_DONE comes after all that is in columns; only BORDER has a higher id)
         for m in std::mem::take(&mut self.last).into_values() {
             w.bytes(&m);
         }
@@ -476,6 +476,7 @@ impl SeekCompactor {
         self.equipment.clear();
         self.last.remove(&s2::CRACKS2);
         self.last.remove(&s2::COLUMNS_DONE);
+        self.last.remove(&s2::BORDER);
         self.patches.remove(&s2::DRAW);
     }
 
@@ -924,7 +925,7 @@ mod tests {
         entities: BTreeMap<u32, Being2>,
         /// The bot's META, EQUIP2 and ESTATE.
         own: (Value, Vec<u8>, Vec<u8>),
-        /// WORLD, CRACKS2 and COLUMNS_DONE.
+        /// WORLD, CRACKS2, COLUMNS_DONE and BORDER.
         of_world: BTreeMap<u8, Vec<u8>>,
         panels: BTreeMap<u8, Value>,
         chat: Vec<Value>,
@@ -946,7 +947,7 @@ mod tests {
                         self.last = old.last;
                         self.own = old.own;
                     }
-                    s2::WORLD | s2::CRACKS2 | s2::COLUMNS_DONE => {
+                    s2::WORLD | s2::CRACKS2 | s2::COLUMNS_DONE | s2::BORDER => {
                         self.of_world.insert(m.ty, b.to_vec());
                     }
                     s2::COLUMN => {
@@ -1177,7 +1178,8 @@ mod tests {
                     w.bytes(&small(s2::CRACKS2));
                 }
                 37 => {
-                    w.bytes(&small(s2::COLUMNS_DONE));
+                    let ty = [s2::COLUMNS_DONE, s2::BORDER][roll(2) as usize];
+                    w.bytes(&small(ty));
                 }
                 38 | 39 => {
                     let slot = roll(3).to_string();
@@ -1273,7 +1275,13 @@ mod tests {
                 }
                 let kinds: Vec<u8> = messages(&sent).map(|m| m.unwrap().ty).collect();
                 assert!(!kinds.contains(&s2::BLOCKEVENT) && !kinds.contains(&s2::WORLDEVENT));
-                for ty in [s2::STATUS, s2::INVENTORY2, s2::CHAT, s2::COLUMNS_DONE] {
+                for ty in [
+                    s2::STATUS,
+                    s2::INVENTORY2,
+                    s2::CHAT,
+                    s2::COLUMNS_DONE,
+                    s2::BORDER,
+                ] {
                     let n = kinds.iter().filter(|t| **t == ty).count();
                     assert!(n <= 1, "seed {seed}: {n} of {ty}");
                 }

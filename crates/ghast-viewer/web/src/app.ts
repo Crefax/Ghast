@@ -9,9 +9,11 @@ import { Extras } from './extras/index.js';
 import { insist } from './insist.js';
 import { Net } from './net.js';
 import { NewBuild } from './newbuild.js';
+import { BorderWall } from './render/borderwall.js';
 import { Clouds } from './render/clouds.js';
 import { Device, Surface, reloadWhenLost } from './render/device.js';
 import { EntityScene } from './render/entity/scene.js';
+import { viewBlocks } from './render/env.js';
 import { FrameBuilder, type Frame, type Renderer } from './render/frame.js';
 import { GpuTimer } from './render/governor.js';
 import { SHARED_UNITS } from './render/gl.js';
@@ -101,6 +103,7 @@ async function main(): Promise<void> {
   const sky = new Sky(gl), clouds = new Clouds(gl), bolts = new LightningRenderer(gl), weather = new Weather(gl, columns);
   weather.light = (x, y, z) => scene.box.lightAt(x, y, z);
   const outline = new Outline(gl, () => scene.box, () => look.reach), screen = new ScreenFx(gl, look);
+  const wall = new BorderWall(gl, () => session.border, () => Math.min(viewBlocks(session.viewDistance), look.farthest));
   /** The pictures of sky, weather and overlays that are in use: those of this manifest. */
   let drawnWith: AssetRef | null = null;
   async function pictures(ref: AssetRef): Promise<void> {
@@ -113,10 +116,10 @@ async function main(): Promise<void> {
       if (p.end_sky) entities.useEndSky(p.end_sky);
       if (p.sun) for (const r of [sky, clouds, weather]) r.use(p);
       const q = await insist('pictures', () => loadPictures(ref, 1), needed);
-      if (needed()) screen.use(q);
+      if (needed()) for (const r of [screen, wall]) r.use(q);
     } catch (e) { console.warn('pictures:', e); }
   }
-  const renderers: Renderer[] = [sky, scene, entities, clouds, particles, bolts, weather, names, hand, outline, screen];
+  const renderers: Renderer[] = [sky, scene, entities, clouds, particles, bolts, weather, wall, names, hand, outline, screen];
   /** Script time of the terrain passes, for the statistics. */
   const passes = { opaque: 0, translucent: 0, frames: 0 };
   const timed = (pass: 'opaque' | 'translucent', draw: () => void) => { const t = performance.now(); draw(); passes[pass] += performance.now() - t; };
@@ -134,9 +137,10 @@ async function main(): Promise<void> {
     clouds.draw(f);
     if (!small) particles.draw(f);
     timed('translucent', () => scene.drawTranslucent(f));
-    if (small) { hand.draw(f); return; }
+    if (small) { wall.draw(f); hand.draw(f); return; }
     bolts.draw(f);
     if (look.options.on('weather')) weather.draw(f);
+    wall.draw(f);
     extras.draw(f);
     names.draw(f);
     hand.draw(f);

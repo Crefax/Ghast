@@ -40,6 +40,11 @@ npm test
 - **Free** (`free`): drag to look, WASD / arrow keys to move, Space / Shift up and down (left Ctrl + left Shift: 40 instead of 12 blocks a second, while sinking);
   on a touch screen two fingers move and pinch flies forward. Tapping Free again returns to the bot's view.
 
+The **world border** is a wall as in the game, clear when the camera is near it and gone where the view ends; blue while
+it stands, red while it shrinks, green while it grows. In the 3rd person and the free camera it is seen from 512 blocks, so
+that an island's border can be looked at from outside. The map has its outline, and in the 1st person the edges of the
+picture get red near it (with the dark corners, `vignette`).
+
 `i` shows frame rate, latency, bandwidth and mesher statistics; it is remembered per browser.
 
 ## Settings
@@ -172,6 +177,7 @@ WebGL2 and `DecompressionStream` are required: current Chrome, Edge, Firefox and
 | `src/render/scene.ts` | the world in the picture: data, worker, `terrain` (passes), `arena` (buffers per region), `visibility` (what can be seen), `blocktextures`, `lightmap` |
 | `src/render/frame.ts` | `Frame`, what every renderer reads, and `Renderer`, the contract: `prepare`, `draw`, `dispose` |
 | `src/render/particles/` | particles: `kinds.ts` is the table of what each type does, `system.ts` moves them, `ambient.ts`, `events.ts` and `beings.ts` make them (the world by itself, what the server tells, entities), `matter.ts` and `sprites.ts` give them their pictures |
+| `src/border.ts` | the world border: where it is at a tick, how near is too near; `render/borderwall.ts` draws its wall |
 | `src/render/` | sky, terrain, clouds, weather, lightning; sun and fog (`env`), the version's pictures (`pictures`), shared shader parts (`gl`), the resolution governor |
 | `src/render/entity/` | entities, items, block entities, names and the first-person hands of the session's version. `scene.ts` is the way in; `crowd.ts` keeps who is there, `being.ts` and `habits.ts` what each does from tick to tick, `poses/` turns that into models, `bodies.ts`, `things.ts` and `fixtures.ts` draw them, all through `batch.ts` |
 | `src/ui/ui.ts` | the 2D side in the page: the panels in their order, keys, buttons, chat selection. A panel is one canvas (`layer`), drawn again only when what it shows changes |

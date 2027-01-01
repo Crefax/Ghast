@@ -59,6 +59,8 @@ pub mod s {
     pub const BLAST: u8 = 59;
     /// What the bot's program shows in the world: a patch, but gone with the world at a `RESET`.
     pub const DRAW: u8 = 60;
+    /// The world border: json, replaces the last one, gone with the world at a `RESET`.
+    pub const BORDER: u8 = 61;
 }
 
 /// What a page can do without, as bits of the page's `WANT`. The world, the entities and the pose

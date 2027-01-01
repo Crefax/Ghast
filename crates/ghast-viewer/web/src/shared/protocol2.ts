@@ -18,7 +18,7 @@ export const S2 = {
   WORLD: 32, COLUMN: 33, BLOCKS2: 34, TILES: 35, BIOMES: 37, CRACKS2: 38,
   SPAWN2: 39, META: 40, EQUIP2: 41, INVENTORY2: 42, WINDOW: 43, STATUS: 44, EFFECTS: 45, TABLIST: 46, TEAMS: 47,
   SCORES: 48, BOSSBARS: 49, TITLE: 50, ACTIONBAR: 51, CHAT: 52, COOLDOWNS: 53,
-  BLOCKEVENT: 54, LIDS: 55, COLUMNS_DONE: 56, PARTICLES2: 57, WORLDEVENT: 58, BLAST: 59,
+  BLOCKEVENT: 54, LIDS: 55, COLUMNS_DONE: 56, PARTICLES2: 57, WORLDEVENT: 58, BLAST: 59, BORDER: 61,
 } as const;
 
 /** Page → server, revision 2, besides `C` of protocol.ts. */
@@ -311,6 +311,18 @@ function readBiomes(r: Reader, sections: number): Biomes {
   for (let i = 0; i < n; i++) cells.push(readCells(r, BIOME_VALUES[mode]));
   return { mode, cells };
 }
+
+/**
+ * BORDER replaces the last one, null: none worth a word. A square around `x`, `z`, `size` blocks wide. One that moves was
+ * so wide in client tick `at` and goes on evenly from there to `to` within `left` ms.
+ */
+export interface BorderInfo {
+  x: number; z: number; size: number;
+  to?: number; at?: number; left?: number;
+  /** How near one may come before the picture gets red: blocks, and the time a moving one needs (26.x: ticks, before: seconds). */
+  warnBlocks: number; warnTime: number;
+}
+export function readBorder(r: Reader): BorderInfo | null { return readJson<BorderInfo | null>(r); }
 
 // ---- changes -------------------------------------------------------------------------------------------
 
