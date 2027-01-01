@@ -855,6 +855,16 @@ impl Entities {
         self.events.drain(..)
     }
 
+    /// Drops the oldest queued events beyond the newest `keep` and tells how many: for an owner
+    /// that goes on applying packets while nobody drains the queue.
+    pub fn trim_events(&mut self, keep: usize) -> usize {
+        let extra = self.events.len().saturating_sub(keep);
+        if extra > 0 {
+            self.events.drain(..extra);
+        }
+        extra
+    }
+
     /// Removes every entity (keeps the tab list and the bot's id).
     pub fn clear(&mut self) {
         if self.config.events {

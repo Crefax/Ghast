@@ -287,6 +287,13 @@ fn outside_the_world<S: Sim>(c: &mut Core, sim: &mut S) {
     }
     sim.tick_entities(&mut c.pose);
     c.stamp_entities(sim);
+    // No behaviour takes the entity events here, and the server can go on for hours.
+    if let Some(s) = sim.entities_mut() {
+        let dropped = s.trim_events(MAX_PENDING_ENTITY_EVENTS);
+        if dropped > 0 {
+            c.pending.more().entities_dropped += dropped;
+        }
+    }
 }
 
 /// The server's silence.
@@ -377,7 +384,7 @@ fn take_events<S: Sim>(c: &mut Core, sim: &mut S) {
             let skip = n.saturating_sub(MAX_PENDING_ENTITY_EVENTS);
             let m = c.current.more();
             m.entities.extend(ev.skip(skip));
-            m.entities_dropped = skip;
+            m.entities_dropped += skip;
         }
     }
     if sim.fishing_news() {

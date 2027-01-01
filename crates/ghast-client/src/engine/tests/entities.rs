@@ -4,6 +4,7 @@
 
 use super::tests::{Script, engine, join};
 use super::*;
+use crate::common::{JoinGame, Teleport};
 use bytes::BufMut;
 use ghast_protocol::RawPacket;
 use ghast_protocol::codec::McWrite;
@@ -273,4 +274,146 @@ fn entity_events_need_the_interest() {
     let mut b = Script(|ctx: &mut TickContext<'_>| n = ctx.events().entities().len());
     e.tick(&mut b, t0);
     assert_eq!(n, 0);
+}
+
+/// While the player's column is not loaded the behaviour does not run: the entity events that
+/// wait for it stay bounded, and the first tick in the world tells how many were dropped.
+#[test]
+fn entity_events_stay_bounded_outside_the_world() {
+    for v in [
+        GameVersion::V1_8_9,
+        GameVersion::V1_12_2,
+        GameVersion::V1_16_5,
+    ] {
+        let run = |ticks: usize| {
+            let mut e = engine(v);
+            e.sim.set_entities(Some(tracking(v)));
+            e.handle(Inbound::JoinGame(JoinGame {
+                entity_id: 7,
+                game_mode: GameMode::Survival,
+                dimension: "0".into(),
+                hardcore: false,
+                dimension_nbt: None,
+                respawn_screen: true,
+            }));
+            e.handle(Inbound::Teleport(Teleport {
+                x: 8.5,
+                y: 64.0,
+                z: 8.5,
+                ..Default::default()
+            }));
+            let t0 = Instant::now();
+            e.note_inbound(t0);
+            e.sim
+                .world_packet(&zombie(v, 50, [6.5, 64.0, 8.5]))
+                .unwrap();
+            for _ in 0..ticks {
+                for _ in 0..3000 {
+                    e.sim.world_packet(&move_z(v, 50, 0.0)).unwrap();
+                }
+                e.tick(&mut Script(|_: &mut TickContext<'_>| panic!("ran")), t0);
+            }
+            e
+        };
+        let waiting = |mut e: Engine<Box<dyn Sim>>| {
+            let store = e.sim.entities_mut().unwrap();
+            store.drain_events().len()
+        };
+        assert_eq!(waiting(run(1)), 3001, "{v:?}");
+        assert_eq!(waiting(run(4)), MAX_PENDING_ENTITY_EVENTS, "{v:?}");
+        let mut e = run(4);
+        super::tests::load(&mut e, 0, 0);
+        let mut seen = None;
+        for _ in 0..2 {
+            let mut b = Script(|ctx: &mut TickContext<'_>| {
+                let ev = ctx.events();
+                seen.get_or_insert((ev.entities().len(), ev.entities_dropped()));
+            });
+            e.tick(&mut b, Instant::now());
+        }
+        let all = 1 + 4 * 3000;
+        assert_eq!(
+            seen,
+            Some((MAX_PENDING_ENTITY_EVENTS, all - MAX_PENDING_ENTITY_EVENTS)),
+            "{v:?}"
+        );
+    }
+}
+
+/// An armor stand (object 78) at `p` and its flags byte, in the layouts of 1.8.9 / 1.12.2.
+fn armor_stand(v: GameVersion, id: i32, p: [f64; 3], flags: u8) -> [RawPacket; 2] {
+    let old = v == GameVersion::V1_8_9;
+    let mut b = bytes::BytesMut::new();
+    b.put_varint(id);
+    if !old {
+        b.put_u128(0x7374 + id as u128);
+    }
+    b.put_u8(78);
+    for c in p {
+        if old {
+            b.put_i32((c * 32.0).floor() as i32);
+        } else {
+            b.put_f64(c);
+        }
+    }
+    // Pitch, yaw, object data 0 (1.12 always sends the velocity).
+    b.put_slice(if old { &[0; 6] } else { &[0; 12] });
+    let mut m = bytes::BytesMut::new();
+    m.put_varint(id);
+    let (spawn, data) = if old {
+        m.put_slice(&[10, flags, 0x7f]);
+        use ghast_protocol::v1_8::play::clientbound::id;
+        (id::SPAWN_ENTITY, id::ENTITY_METADATA)
+    } else {
+        m.put_slice(&[11, 0, flags, 0xff]);
+        use ghast_protocol::v1_12_2::play::clientbound::id;
+        (id::SPAWN_ENTITY, id::ENTITY_METADATA)
+    };
+    [
+        RawPacket::new(spawn, b.freeze()),
+        RawPacket::new(data, m.freeze()),
+    ]
+}
+
+/// `ArmorStandEntity.collides` is false for a marker (a hologram line): the crosshair passes
+/// it, also where 1.8.9 grows its empty box by the margin of 0.1, with either tracking
+/// interest. A plain stand is hit.
+#[test]
+fn the_crosshair_passes_marker_armor_stands() {
+    for v in [GameVersion::V1_8_9, GameVersion::V1_12_2] {
+        for interests in [Interests::ENTITIES, Interests::ENTITY_TRACKING] {
+            // The feet on the ground, and at the height of the eyes.
+            for y in [64.0, 65.625] {
+                for (flags, hit) in [(0x10, false), (0x11, false), (0, y == 64.0)] {
+                    let mut e = engine(v);
+                    e.sim
+                        .set_entities(crate::client::entity_config(interests, v.caps()));
+                    join(&mut e);
+                    let t0 = Instant::now();
+                    e.note_inbound(t0);
+                    let ids = e.sim.entity_packet_ids();
+                    for p in armor_stand(v, 50, [6.5, y, 8.5], flags) {
+                        // What `Client`'s packet filter lets through.
+                        if ids.contains(&p.id) {
+                            e.sim.world_packet(&p).unwrap();
+                        }
+                    }
+                    let mut seen = None;
+                    for _ in 0..3 {
+                        let mut b = Script(|ctx: &mut TickContext<'_>| {
+                            seen = ctx.target_entity().map(|h| h.id);
+                        });
+                        e.tick(&mut b, t0);
+                    }
+                    // (On 1.8.9 the margin lets the ray hit a plain stand from below its feet.)
+                    let hit = hit || (flags == 0 && v == GameVersion::V1_8_9);
+                    assert_eq!(
+                        seen,
+                        hit.then_some(50),
+                        "{v:?} {interests:?} y {y} flags {flags:#x}"
+                    );
+                }
+            }
+        }
+    }
 }
