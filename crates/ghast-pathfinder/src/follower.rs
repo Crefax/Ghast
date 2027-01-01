@@ -446,8 +446,9 @@ impl Follower {
             .steps
             .windows(2)
             .any(|w| w[0].feet_y - w[1].feet_y > 1.0 + 1e-6);
-        let c =
-            Controller::new(path, self.cfg.controller.clone()).with_dig_ticks(self.kit.dig.clone());
+        let c = Controller::new(path, self.cfg.controller.clone())
+            .with_dig_ticks(self.kit.dig.clone())
+            .with_use_wait(self.trip.use_wait);
         self.leg = Some(Leg {
             fall_limit: if drops {
                 f64::INFINITY
@@ -541,6 +542,7 @@ impl Follower {
             ctrl.set_modern_player(p);
         }
         ctx.legacy_live(ctrl.live_mut());
+        ctrl.set_using_item(ctx.using_item());
         let (yaw, pitch) = ctrl.aim(obs, &world_of(ctx));
         let done = matches!(
             ctrl.progress(),
@@ -572,6 +574,8 @@ impl Follower {
         // the move may be fine; it is avoided only when it fails again.
         let last_push = self.trip.last_push;
         let excused = last_push.is_some_and(|t| self.ticks.wrapping_sub(t) <= PUSH_GRACE);
+        // Waited out once (a shield held for good): not again at every jump tried instead.
+        self.trip.use_wait = self.ctrl().map_or(0, Controller::use_wait);
         let ctrl = self.ctrl().expect("a leg is walked");
         if let Some(m) = ctrl.current_move() {
             log::debug!(
@@ -1144,3 +1148,12 @@ mod tools_tests;
     feature = "v26_4"
 ))]
 mod trigger_tests;
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod use_tests;

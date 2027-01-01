@@ -240,6 +240,8 @@ pub(crate) struct SimIo<'w, P: Physics, W: BlockSource> {
     pub(crate) live_eyes: Option<f64>,
     /// Creative mode ([`Io::creative`]): a dig breaks its block at once and sets the hit delay.
     pub(crate) creative: bool,
+    /// Ticks ([`SimIo::ticks`]) in which someone else's item is in use (a meal, a drawn bow).
+    pub(crate) using: std::ops::Range<u32>,
     /// Raw states a right click activates (a container's) instead of placing the held block,
     /// unless the player sneaks.
     pub(crate) activates: Vec<u32>,
@@ -364,6 +366,7 @@ impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
             busy_at: None,
             live_eyes: None,
             creative: false,
+            using: 0..0,
             activates: Vec::new(),
             activated: 0,
             digest: Digest::new(),
@@ -551,7 +554,8 @@ impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
             self.state = P::from_observation(&o, &crate::physics::Live::default());
             self.pushed = true;
         }
-        let view = SourceView::<P, Overlay<'w, W>>::new(&self.world);
+        let mut view = SourceView::<P, Overlay<'w, W>>::new(&self.world);
+        view.using_item = self.using.contains(&self.ticks);
         let fall = P::fall_distance(&self.state);
         P::tick(&mut self.state, self.keys, look.0, look.1, &view);
         self.ticks += 1;
@@ -891,6 +895,11 @@ impl<'w, P: Physics, W: BlockSource> Io for SimIo<'w, P, W> {
 
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         P::as_modern(&self.state)
+    }
+
+    /// A tick late at each end: a use starts and ends after the behaviours' tick.
+    fn using_item(&self) -> bool {
+        self.ticks > 0 && self.using.contains(&(self.ticks - 1))
     }
 
     fn safe_drop(&self) -> Option<f64> {

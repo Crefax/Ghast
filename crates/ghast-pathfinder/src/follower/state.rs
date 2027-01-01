@@ -62,6 +62,9 @@ pub(super) struct Trip {
     pub(super) last_push: Option<u32>,
     /// Ticks a new plan has waited for the player to land or its terrain to load.
     pub(super) air_wait: u32,
+    /// Ticks the last failed move had waited for the end of an item's use
+    /// ([`Controller::use_wait`]).
+    pub(super) use_wait: u32,
     /// Ticks in a row the player has been busy ([`Io::busy`]).
     pub(super) busy_ticks: u32,
 }
@@ -84,6 +87,7 @@ impl Default for Trip {
             worked: false,
             last_push: None,
             air_wait: 0,
+            use_wait: 0,
             busy_ticks: 0,
         }
     }

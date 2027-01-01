@@ -6,6 +6,10 @@ use crate::physics::Live;
 use crate::plan::{Path, Search};
 use crate::sim::Simulation;
 
+/// Ticks a gap jump costs more while an item is in use (a meal takes 32): a way round a little
+/// longer is taken instead, which a player that holds a shield up for good can walk.
+const USE_TICKS: f64 = 40.0;
+
 /// A search with the live player's movement limits: no sprinting when hungry, and on 26.x the
 /// live attributes and effects.
 pub(super) fn with_player<I: Io + ?Sized>(ctx: &I, search: Search, kit: &Kit) -> Search {
@@ -22,6 +26,8 @@ pub(super) fn with_player<I: Io + ?Sized>(ctx: &I, search: Search, kit: &Kit) ->
     } else {
         search
     };
+    // A gap jump waits for the end of a use: about a meal's time.
+    let search = search.with_jump_wait(if ctx.using_item() { USE_TICKS } else { 0.0 });
     // Stretches under water as long as the live air lasts.
     let air = (!ctx.breathes_under_water()).then(|| {
         let max = crate::plan::MAX_AIR;

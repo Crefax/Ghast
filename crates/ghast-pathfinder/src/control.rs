@@ -842,6 +842,8 @@ pub struct Controller {
     forward_ago: u32,
     /// Gap jumps the pre-jump check refused from this take-off so far.
     leap_tries: u32,
+    /// Ticks the player has waited at this take-off for the end of an item's use.
+    use_wait: u32,
     /// Gap jumps whose planned mode the pre-jump check refused (whole path).
     jump_refusals: u32,
     /// [`Live::carried`] before this tick's [`Controller::keys`] tracked it.
@@ -885,6 +887,7 @@ impl Controller {
             rewinds: 0,
             forward_ago: u32::MAX,
             leap_tries: 0,
+            use_wait: 0,
             jump_refusals: 0,
             carried_before: Carried::None,
             live: Live::default(),
@@ -936,6 +939,36 @@ impl Controller {
     #[cfg(ghast_modern)]
     pub fn set_modern_player(&mut self, player: &ghast_physics::modern::PlayerState) {
         self.live.set_modern(player);
+    }
+
+    /// Whether the player uses an item now (eats, draws a bow, holds a shield up:
+    /// `ghast_client::TickContext::using_item`): it then walks at a fifth of its speed and does not
+    /// sprint. The controller starts no gap jump meanwhile, breaks off the run to one, and its
+    /// look-ahead counts with it. Set it every tick before [`Controller::aim`] (the `Follower`
+    /// does).
+    pub fn set_using_item(&mut self, on: bool) {
+        self.live.using_item = on;
+    }
+
+    /// The world as the look-ahead of this tick ticks the player in it.
+    fn view<'w, P: Physics, S: BlockSource + ?Sized>(&self, world: &'w S) -> SourceView<'w, P, S> {
+        let mut view = SourceView::new(world);
+        view.using_item = self.live.using_item;
+        view
+    }
+
+    /// Ticks spent waiting at the current take-off for the end of an item's use, of the
+    /// [`USE_WAIT`] that do not count as being stuck.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn use_wait(&self) -> u32 {
+        self.use_wait
+    }
+
+    /// Goes on from the [`Controller::use_wait`] of an earlier path.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn with_use_wait(mut self, ticks: u32) -> Self {
+        self.use_wait = ticks;
+        self
     }
 
     /// The live player for the simulation that drives this controller.
@@ -1052,7 +1085,7 @@ impl Controller {
         if !(planned.forward || planned.back || planned.left || planned.right) {
             return planned;
         }
-        let view = SourceView::<P, S>::new(world);
+        let view = self.view::<P, S>(world);
         let Some(goal) = self.waypoint() else {
             return planned;
         };
@@ -1347,7 +1380,7 @@ impl Controller {
         keys: Keys,
         world: &S,
     ) {
-        let view = SourceView::<P, S>::new(world);
+        let view = self.view::<P, S>(world);
         let mut s = P::from_observation(obs, &self.live);
         P::tick(&mut s, keys, look.0, look.1, &view);
         P::carry(&mut self.live, &s);
@@ -1478,6 +1511,7 @@ impl Controller {
                 self.idle = 0;
                 self.off = 0;
                 self.leap = None;
+                self.use_wait = 0;
                 self.hop = None;
                 self.recover = false;
                 self.descend_align = false;
@@ -1500,6 +1534,12 @@ impl Controller {
         if d < self.best - 0.05 {
             self.best = d;
             self.idle = 0;
+        } else if self.live.using_item
+            && matches!(self.leap, Some(Leap::Settle(..)))
+            && self.use_wait < USE_WAIT
+        {
+            // At a take-off until the meal is eaten: nothing is wrong with the jump.
+            self.use_wait += 1;
         } else {
             self.idle += 1;
             if self.idle > self.cfg.stuck_ticks {
@@ -1625,7 +1665,7 @@ impl Controller {
         if !obs.on_ground || obs.vel[0].hypot(obs.vel[2]) >= 0.003 {
             return Some(Keys::NONE);
         }
-        let view = SourceView::<P, S>::new(world);
+        let view = self.view::<P, S>(world);
         let end = self.path.steps.last().expect("non-empty path");
         let k = self.centre_tap::<P, S>(&view, obs, look, end);
         (k != Keys::NONE).then_some(k)
@@ -1679,7 +1719,7 @@ impl Controller {
         world: &S,
         first: Keys,
     ) -> Option<[f64; 3]> {
-        let view = SourceView::<P, S>::new(world);
+        let view = self.view::<P, S>(world);
         let mut s = P::from_observation(obs, &self.live);
         let mut last = obs.pos;
         for i in 0..COAST_TICKS {
@@ -2054,11 +2094,19 @@ impl Controller {
         if let Some(k) = self.hop_replay(obs, look) {
             return k;
         }
-        let view = SourceView::<P, S>::new(world);
         let steps = &self.path.steps;
         let last = steps.len() - 1;
         let f = &steps[self.reached];
         let t = &steps[self.reached + 1];
+        // Only a gap jump has to know that an item in use slows the player down. The other moves
+        // look ahead at full speed: at a fifth of it no jump-up is seen to land on its step, while
+        // the player pressed against the step does come down on its edge and walks on. A slow
+        // player gets no further than foreseen, and every tick looks again.
+        let view = if matches!(t.kind, MoveKind::Parkour { .. }) {
+            self.view::<P, S>(world)
+        } else {
+            SourceView::new(world)
+        };
         let err = wrap(self.want.0 - look.0).abs();
         let fwd = Keys {
             forward: true,
@@ -2552,7 +2600,10 @@ impl Controller {
                     return Keys::NONE;
                 }
                 let (along, side) = offsets(obs.pos);
+                // With an item in use no jump is as it was measured, and none as it was checked
+                // once the use ends: wait for that.
                 if self.leap_tries == 0
+                    && !view.using_item
                     && quiet == 0
                     && (obs.pos[1] - f.feet_y).abs() < 1e-6
                     && side.abs() <= jump::LATERAL - 0.01
@@ -2585,7 +2636,8 @@ impl Controller {
                         return self.leap_run(m, look.0, (run.run_ticks, run.release), 0);
                     }
                 }
-                let ready = wrap(look.0 - axis).abs() <= jump::YAW_ERR - 0.01
+                let ready = !view.using_item
+                    && wrap(look.0 - axis).abs() <= jump::YAW_ERR - 0.01
                     && obs.vel[0].hypot(obs.vel[2]) < jump::REST
                     && (along - mid).abs() <= half - 0.01
                     && side.abs() <= jump::LATERAL - 0.01
@@ -2665,10 +2717,10 @@ impl Controller {
                     self.leap = Some(Leap::Air(mode, yaw, None));
                     return self.steer::<P, S>(view, obs, look, &t, mode.keys());
                 }
-                if mode.sprint() && obs.food <= 6 {
-                    // Too hungry to sprint all at once (the server took the food away
-                    // mid-run): the run is not the checked one any more. Stop on the block
-                    // (sneaking keeps the player on it) and settle again without sprinting.
+                if view.using_item || (mode.sprint() && obs.food <= 6) {
+                    // An item used from mid-run on, or too hungry to sprint all at once (the
+                    // server took the food away): the run is not the checked one any more. Stop
+                    // on the block (sneaking keeps the player on it) and settle again.
                     self.leap = None;
                     return Keys {
                         back: true,
@@ -2678,8 +2730,10 @@ impl Controller {
                 }
                 self.leap_run(mode, yaw, plan, done)
             }
-            Leap::Air(mode, yaw, Some(_)) if mode.sprint() && obs.food <= 6 && !obs.on_ground => {
-                // The same in the air: the checked flight sprinted on; steer the landing.
+            Leap::Air(mode, yaw, Some(_))
+                if (view.using_item || (mode.sprint() && obs.food <= 6)) && !obs.on_ground =>
+            {
+                // The same in the air: the checked flight went on; steer the landing.
                 self.leap = Some(Leap::Air(mode, yaw, None));
                 self.steer::<P, S>(view, obs, look, &t, mode.keys())
             }
@@ -2776,7 +2830,7 @@ impl Controller {
             if obs.on_ground && (obs.pos[1] - f.feet_y).abs() < 0.02 && !self.over_centre(obs) {
                 // The whole box over the column first: a ceiling over a neighbouring column
                 // must not cut the jump short.
-                let view = SourceView::<P, S>::new(world);
+                let view = self.view::<P, S>(world);
                 return (self.centre_tap::<P, S>(&view, obs, look, f), false);
             }
             if obs.on_ground {
@@ -2807,7 +2861,7 @@ impl Controller {
         if hdist(obs.pos, stand) < 0.08 && obs.vel[0].hypot(obs.vel[2]) < 0.02 {
             return (sneak, ready);
         }
-        let view = SourceView::<P, S>::new(world);
+        let view = self.view::<P, S>(world);
         let rest = |keys: Keys| -> Option<f64> {
             let mut s = P::from_observation(obs, &self.live);
             let mut o = *obs;
@@ -3789,6 +3843,10 @@ const ALIGN_TURN_DEG: f32 = 10.0;
 
 /// Times a gap jump's take-off is settled again after the pre-jump check refused it.
 const LEAP_TRIES: u32 = 4;
+
+/// Ticks at one gap jump's take-off for which waiting for the end of an item's use does not count
+/// as being stuck: several meals in a row, not a shield held for good.
+const USE_WAIT: u32 = 200;
 
 /// Times per path the controller goes back to an earlier step ([`Controller::rewind`]).
 const MAX_REWINDS: u32 = 4;

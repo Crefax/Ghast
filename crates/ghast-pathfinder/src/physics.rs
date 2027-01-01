@@ -31,6 +31,8 @@ pub struct Observation {
 /// from the server; effects, abilities, the level's build height). Without it, vanilla defaults.
 #[derive(Clone, Debug, Default)]
 pub(crate) struct Live {
+    /// An item is in use ([`PlayerView::using_item`]).
+    pub(crate) using_item: bool,
     /// 26.1: the client player's state.
     #[cfg(ghast_modern)]
     pub(crate) modern: Option<Box<ghast_physics::modern::PlayerState>>,
@@ -182,6 +184,12 @@ fn snap_faces(faces: [&mut f64; 4]) {
     }
 }
 
+/// A world to tick the player in, with what the player does besides the keys.
+pub(crate) trait PlayerView: BlockView {
+    /// The player eats, draws a bow, holds a shield up, ...: it walks slowly and does not sprint.
+    fn using_item(&self) -> bool;
+}
+
 /// One version's movement rules.
 pub(crate) trait Physics: 'static {
     type State: Copy;
@@ -239,8 +247,8 @@ pub(crate) trait Physics: 'static {
     /// there is nothing but ordinary floors: no flight, no effect on gravity, held by no block,
     /// no taller or wider than a standing player and stepping no higher, inside the build height.
     fn coasts(s: &Self::State) -> bool;
-    /// One tick.
-    fn tick<W: BlockView<State = Self::Block>>(
+    /// One tick ([`PlayerView::using_item`] of `world` included).
+    fn tick<W: PlayerView<State = Self::Block>>(
         s: &mut Self::State,
         keys: Keys,
         yaw: f32,
@@ -345,7 +353,7 @@ impl Physics for P18 {
     }
 
     #[inline]
-    fn tick<W: BlockView<State = Self::Block>>(
+    fn tick<W: PlayerView<State = Self::Block>>(
         s: &mut Self::State,
         keys: Keys,
         yaw: f32,
@@ -357,7 +365,7 @@ impl Physics for P18 {
             keys,
             yaw,
             pitch,
-            using_item: false,
+            using_item: world.using_item(),
         };
         ghast_physics::v1_8::tick(s, &input, world, &mut out);
     }
@@ -457,7 +465,7 @@ impl Physics for P12 {
     }
 
     #[inline]
-    fn tick<W: BlockView<State = Self::Block>>(
+    fn tick<W: PlayerView<State = Self::Block>>(
         s: &mut Self::State,
         keys: Keys,
         yaw: f32,
@@ -469,7 +477,7 @@ impl Physics for P12 {
             keys,
             yaw,
             pitch,
-            using_item: false,
+            using_item: world.using_item(),
         };
         ghast_physics::v1_12::tick(s, &input, world, &mut out);
     }
@@ -576,7 +584,7 @@ impl Physics for P16 {
     }
 
     #[inline]
-    fn tick<W: BlockView<State = Self::Block>>(
+    fn tick<W: PlayerView<State = Self::Block>>(
         s: &mut Self::State,
         keys: Keys,
         yaw: f32,
@@ -588,7 +596,7 @@ impl Physics for P16 {
             keys,
             yaw,
             pitch,
-            using_item: false,
+            using_item: world.using_item(),
         };
         ghast_physics::v1_16_5::tick(s, &input, world, &mut out);
     }
@@ -805,7 +813,7 @@ macro_rules! modern_physics {
             }
 
             #[inline]
-            fn tick<W: BlockView<State = Self::Block>>(
+            fn tick<W: PlayerView<State = Self::Block>>(
                 s: &mut Self::State,
                 keys: Keys,
                 yaw: f32,
@@ -817,7 +825,7 @@ macro_rules! modern_physics {
                     keys,
                     yaw,
                     pitch,
-                    using_item: false,
+                    using_item: world.using_item(),
                 };
                 ghast_physics::modern::tick::<$rules, W>(s, &input, world, &mut out);
             }
@@ -885,6 +893,8 @@ pub(crate) struct SourceView<'a, P: Physics, S: ?Sized> {
     pub(crate) src: &'a S,
     overrides: Vec<([i32; 3], u32)>,
     cache: SharedCache<P::Block>,
+    /// The ticks run in this view are ones with an item in use ([`PlayerView::using_item`]).
+    pub(crate) using_item: bool,
 }
 
 impl<'a, P: Physics, S: BlockSource + ?Sized> SourceView<'a, P, S> {
@@ -898,6 +908,7 @@ impl<'a, P: Physics, S: BlockSource + ?Sized> SourceView<'a, P, S> {
             src,
             overrides,
             cache: SharedCache::new(),
+            using_item: false,
         }
     }
 
@@ -957,6 +968,13 @@ impl<P: Physics, S: BlockSource + ?Sized> BlockView for SourceView<'_, P, S> {
     #[inline(always)]
     fn shared_cache(&self) -> Option<&SharedCache<P::Block>> {
         Some(&self.cache)
+    }
+}
+
+impl<P: Physics, S: BlockSource + ?Sized> PlayerView for SourceView<'_, P, S> {
+    #[inline]
+    fn using_item(&self) -> bool {
+        self.using_item
     }
 }
 

@@ -91,6 +91,10 @@ pub(crate) trait Io {
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         None
     }
+    /// An item is in use: the player walks slowly and does not sprint (`TickContext::using_item`).
+    fn using_item(&self) -> bool {
+        false
+    }
     /// The player's highest drop without fall damage now when it is not vanilla's 3
     /// (`Limits::max_fall`).
     fn safe_drop(&self) -> Option<f64> {
@@ -564,6 +568,10 @@ impl Io for TickContext<'_> {
     #[cfg(ghast_modern)]
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         TickContext::modern_player(self)
+    }
+
+    fn using_item(&self) -> bool {
+        TickContext::using_item(self)
     }
 
     fn safe_drop(&self) -> Option<f64> {

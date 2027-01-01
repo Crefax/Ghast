@@ -106,6 +106,8 @@ pub struct Config {
     /// food is too low for the sprint to last a run and its jump; the follower's controller
     /// refuses those, see `control::SPRINT_JUMP_FOOD`).
     pub(crate) sprint_jumps: bool,
+    /// Extra ticks of a gap jump ([`Search::with_jump_wait`]).
+    pub(crate) jump_wait: f64,
     /// With [`Config::dig`], the break ticks per block state ([`Search::with_dig_ticks`]);
     /// `None`: the linear [`DigCost`] estimate.
     pub(crate) dig_ticks: Option<DigTicks>,
@@ -335,6 +337,7 @@ impl Default for Config {
             doors: true,
             limits: Limits::default(),
             sprint_jumps: true,
+            jump_wait: 0.0,
             dig_ticks: None,
         }
     }
@@ -1439,6 +1442,14 @@ impl Search {
     #[cfg_attr(not(feature = "client"), allow(dead_code))]
     pub(crate) fn without_sprint_jumps(mut self) -> Search {
         self.cfg.sprint_jumps = false;
+        self
+    }
+
+    /// Plans with gap jumps that have to wait `ticks` at their take-off. Call before the first
+    /// [`Search::step`].
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn with_jump_wait(mut self, ticks: f64) -> Search {
+        self.cfg.jump_wait = ticks;
         self
     }
 
@@ -2931,7 +2942,7 @@ fn land_jump<S: BlockSource + ?Sized>(
         [tx, ty, tz],
         t,
         MoveKind::Parkour { gap: k.gap },
-        f64::from(spec.cost) + margin,
+        f64::from(spec.cost) + margin + cfg.jump_wait,
     );
 }
 
