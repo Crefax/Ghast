@@ -54,19 +54,51 @@ pub(crate) fn block_pos(p: ghast_protocol::BlockPos) -> [i32; 3] {
     [p.x, p.y, p.z]
 }
 
+/// Which entity data a 1.8 / 1.12 tracker keeps without
+/// [`Config::metadata`](crate::store::Config::metadata): what the boxes and [`Entity::item`]
+/// read.
+pub(crate) struct Lean {
+    /// The entity's type has such data (the other types' packets are not decoded).
+    pub(crate) has: fn(&Entity) -> bool,
+    /// This value (of such a type) differs from what its absence means.
+    pub(crate) says: fn(&Entity, u8, &MetaValue) -> bool,
+}
+
+impl Lean {
+    /// Keeps the values that say something, and the ones that change a kept value; whether
+    /// there were any.
+    pub(crate) fn keep(&self, e: &mut Entity, entries: &mut Vec<(u8, MetaValue)>) -> bool {
+        let mut any = false;
+        for (i, v) in entries.drain(..) {
+            if (self.says)(e, i, &v) || e.meta.get(i).is_some() {
+                e.meta.set(i, v);
+                any = true;
+            }
+        }
+        any
+    }
+}
+
 /// Spawns that carry metadata (1.8 – 1.12 mobs and players): the metadata is kept with
-/// [`Config::metadata`](crate::store::Config::metadata), read by the version's `read`.
+/// [`Config::metadata`](crate::store::Config::metadata) (without it what `lean` names), read by
+/// the version's `read`.
 pub(crate) fn spawn_with_metadata(
     s: &mut Entities,
     r: &mut Reader<'_>,
     mut e: Entity,
     read: impl FnOnce(&mut Reader<'_>, &mut Vec<(u8, MetaValue)>) -> R<()>,
+    lean: &Lean,
 ) -> R<bool> {
-    if s.config.metadata {
+    let all = s.config.metadata;
+    if all || (lean.has)(&e) {
         let mut scratch = std::mem::take(&mut s.scratch);
         scratch.clear();
         let res = read(r, &mut scratch);
-        e.meta.set_from(&mut scratch, |_| true);
+        if all {
+            e.meta.set_from(&mut scratch, |_| true);
+        } else {
+            lean.keep(&mut e, &mut scratch);
+        }
         s.scratch = scratch;
         res?;
     }

@@ -34,7 +34,7 @@ use crate::common::{
     IdMask, R, angle, for_each_varint, legacy_attributes, legacy_item, own_nbt, own_str,
     player_info,
 };
-use crate::common::{block_pos, remove_effect, set_effect, spawn_with_metadata, vel3};
+use crate::common::{Lean, block_pos, remove_effect, set_effect, spawn_with_metadata, vel3};
 use crate::entity::{Effect, Entity, EntityType, Era, Item, MetaValue};
 use crate::store::{Config, Entities, Event};
 
@@ -147,10 +147,9 @@ impl Tracker {
     pub fn new(config: Config) -> Self {
         let mut wanted = IdMask::default();
         wanted.add(CORE_IDS);
-        // The client view reads a shulker's entity data.
-        if config.metadata || config.client_motion {
-            wanted.add(METADATA_IDS);
-        }
+        // Without `Config::metadata` too: what the boxes and `Entity::item` read ([`LEAN`]), and a
+        // shulker's for the client view.
+        wanted.add(METADATA_IDS);
         if config.equipment {
             wanted.add(EQUIPMENT_IDS);
         }
@@ -194,10 +193,6 @@ impl Tracker {
     /// position.
     pub fn track_client_motion(&mut self, on: bool) {
         self.store.set_client_motion(on);
-        if on {
-            // The view reads a shulker's entity data (the other entities' is skipped).
-            self.wanted.add(METADATA_IDS);
-        }
     }
 
     /// `true` while [`Tracker::track_client_motion`] is on.
@@ -391,7 +386,7 @@ impl Tracker {
                 e.yaw = angle(r.read_i8()?);
                 e.pitch = angle(r.read_i8()?);
                 e.head_yaw = e.yaw;
-                spawn_with_metadata(s, r, e, read_metadata)?
+                spawn_with_metadata(s, r, e, read_metadata, &LEAN)?
             }
             id::SPAWN_ENTITY => spawn_object(s, r)?,
             id::SPAWN_ENTITY_LIVING => spawn_mob(s, r)?,
@@ -474,16 +469,16 @@ impl Tracker {
                 let Some(e) = s.map.get(&eid) else {
                     return Ok(Applied::Ignored);
                 };
-                // The client view reads a shulker's attached block, face and peek (wanted for
-                // that even without `Config::metadata`).
+                // The client view reads a shulker's attached block, face and peek.
                 let shulker = e.client.as_ref().is_some_and(|c| c.shulker.is_some());
-                let keep = s.config.metadata;
-                if !keep && !shulker {
+                let all = s.config.metadata;
+                if !all && !(LEAN.has)(e) {
                     return Ok(Applied::Ignored);
                 }
                 let mut scratch = std::mem::take(&mut s.scratch);
                 scratch.clear();
                 let res = read_metadata(r, &mut scratch);
+                let mut kept = false;
                 if res.is_ok()
                     && let Some(e) = s.map.get_mut(&eid)
                 {
@@ -491,17 +486,24 @@ impl Tracker {
                         let d = crate::drawn::shulker_data(e, &scratch);
                         s.lerp_changed(d);
                     }
-                    if keep && let Some(e) = s.map.get_mut(&eid) {
-                        // Updates mostly overwrite: `set` keeps that path tight.
-                        for (i, v) in scratch.drain(..) {
-                            e.meta.set(i, v);
+                    if let Some(e) = s.map.get_mut(&eid) {
+                        if all {
+                            kept = true;
+                            // Updates mostly overwrite: `set` keeps that path tight.
+                            for (i, v) in scratch.drain(..) {
+                                e.meta.set(i, v);
+                            }
+                        } else {
+                            kept = LEAN.keep(e, &mut scratch);
                         }
+                    }
+                    if kept {
                         s.event(Event::Metadata(eid));
                     }
                 }
                 s.scratch = scratch;
                 res?;
-                true
+                kept
             }
             id::ENTITY_EQUIPMENT => {
                 let eid = r.read_varint()?;
@@ -855,7 +857,7 @@ fn spawn_mob(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     if t == SHULKER && s.client_motion {
         return spawn_shulker(s, r, e);
     }
-    spawn_with_metadata(s, r, e, read_metadata)
+    spawn_with_metadata(s, r, e, read_metadata, &LEAN)
 }
 
 /// 1.12 mob id of a shulker.
@@ -875,6 +877,8 @@ fn spawn_shulker(s: &mut Entities, r: &mut Reader<'_>, mut e: Entity) -> R<bool>
     }
     if s.config.metadata {
         e.meta.set_from(&mut scratch.clone(), |_| true);
+    } else {
+        LEAN.keep(&mut e, &mut scratch.clone());
     }
     s.spawn(e);
     if let Some(e) = s.map.get_mut(&eid) {
@@ -948,7 +952,35 @@ pub(crate) fn vanilla_size(e: &Entity) -> Option<&'static ghast_data::VanillaEnt
     }
 }
 
-/// 1.12.2 dimensions with the metadata variants the client applies.
+/// The entity data [`dimensions`], the seats (a baby zombie's), a shulker's shell and [`item`]
+/// read.
+static LEAN: Lean = Lean {
+    has: |e| match e.ty {
+        EntityType::Player
+        | EntityType::LegacyObject(2 | 78)
+        | EntityType::LegacyMob(23 | 27 | 54 | 55 | 57 | 62 | SHULKER | 103) => true,
+        EntityType::LegacyMob(_) => {
+            (e.sizer.or_else(|| vanilla_size(e))).is_some_and(|v| v.baby().is_some())
+        }
+        _ => false,
+    },
+    says: |e, i, v| match (e.ty, i, v) {
+        (EntityType::LegacyObject(2), meta::ITEM, _)
+        | (EntityType::LegacyMob(55 | 62), meta::SLIME_SIZE, _)
+        | (EntityType::LegacyMob(SHULKER), 12..=14, _)
+        // (A llama's `false` changes its box too.)
+        | (EntityType::LegacyMob(103), meta::BABY, _)
+        | (EntityType::LegacyMob(_), meta::BABY, MetaValue::Bool(true)) => true,
+        (EntityType::Player, meta::FLAGS, MetaValue::Byte(f)) => f & 0x02 != 0,
+        (EntityType::LegacyObject(78), meta::ARMOR_STAND_FLAGS, MetaValue::Byte(f)) => {
+            f & 0x11 != 0
+        }
+        _ => false,
+    },
+};
+
+/// 1.12.2 dimensions with the metadata variants the client applies (each read here is in
+/// [`LEAN`]).
 pub(crate) fn dimensions(
     e: &Entity,
     vs: &'static ghast_data::VanillaEntitySize,

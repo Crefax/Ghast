@@ -523,16 +523,18 @@ fn config_filters_packets() {
             .with_skins(false),
     );
     assert!(t.wants(id::REL_ENTITY_MOVE));
-    assert!(!t.wants(id::ENTITY_METADATA));
+    // (For the boxes and the item stacks.)
+    assert!(t.wants(id::ENTITY_METADATA));
     assert!(!t.wants(id::PLAYER_INFO));
     assert!(!t.wants(id::CHAT));
     let mut t = t;
-    let w = W::new().varint(7).u8(0x7F);
+    let w = W::new().varint(7).i16(0).u8(0);
     assert_eq!(
-        t.apply(&w.raw(id::ENTITY_METADATA)),
+        t.apply(&w.raw(id::ENTITY_EQUIPMENT)),
         Ok(Applied::NotEntityPacket)
     );
-    assert_eq!(t.packet_ids().count(), v1_8::CORE_IDS.len());
+    let core = v1_8::CORE_IDS.len() + v1_8::METADATA_IDS.len();
+    assert_eq!(t.packet_ids().count(), core);
 }
 
 #[test]
@@ -827,6 +829,78 @@ fn death_event_ends_alive() {
             assert_eq!(v1_8::health(t.get(7).unwrap()), Some(0.0));
         }
     }
+}
+
+/// Without the metadata store the values the boxes and `item()` read are kept, for the types that
+/// have them and only where they say something: the same boxes as with the store, no entry for
+/// an adult or for anything else.
+#[test]
+fn boxes_and_stacks_without_the_store() {
+    let byte = |i: u8, v: i8| W::new().u8(i).i8(v);
+    let int = |i: u8, v: i32| W::new().u8(2 << 5 | i).i32(v);
+    // Type, entity data (without its end), entries kept.
+    let mobs = [
+        (55, byte(16, 4), 1),  // a big slime
+        (55, byte(16, 1), 1),  // a small one
+        (62, byte(16, 2), 1),  // magma cube
+        (51, byte(13, 1), 1),  // wither skeleton
+        (51, byte(13, 0), 0),  // skeleton
+        (68, int(16, 4), 1),   // elder guardian
+        (68, int(16, 2), 0),   // guardian
+        (92, byte(12, -1), 1), // calf
+        (92, byte(12, 0), 0),  // cow
+        (92, byte(0, 1), 0),   // burning cow
+        (54, byte(12, 1), 1),  // baby zombie
+        (50, byte(16, -1), 0), // creeper
+    ];
+    let mut lean = tracker(Config::default().with_metadata(false));
+    let mut full = tracker(Config::default());
+    assert!(lean.wants(id::ENTITY_METADATA));
+    for (i, (ty, data, kept)) in mobs.iter().enumerate() {
+        // In the spawn packet, and in one after it.
+        for later in [false, true] {
+            let eid = 100 + 2 * i as i32 + i32::from(later);
+            for t in [&mut lean, &mut full] {
+                let mut w = W::new().varint(eid).u8(*ty).i32(0).i32(2048).i32(0);
+                w = w.bytes(&[0; 9]);
+                if !later {
+                    w = w.bytes(&data.0);
+                }
+                t.apply(&w.u8(0x7F).raw(id::SPAWN_ENTITY_LIVING)).unwrap();
+                if later {
+                    let w = W::new().varint(eid).bytes(&data.0).u8(0x7F);
+                    t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+                }
+            }
+            let (a, b) = (lean.get(eid).unwrap(), full.get(eid).unwrap());
+            assert_eq!(a.bounding_box(), b.bounding_box(), "type {ty} {later}");
+            assert_eq!(a.metadata().len(), *kept, "type {ty} {later}");
+        }
+    }
+    // A calf grows up.
+    let w = W::new().varint(115).u8(12).i8(0).u8(0x7F);
+    lean.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+    let cow = lean.get(116).unwrap().bounding_box();
+    assert_eq!(lean.get(115).unwrap().bounding_box(), cow);
+    // Armor stands (78) and an item (2).
+    for (eid, ty, data) in [
+        (200, 78, byte(10, 0x10)),
+        (201, 78, byte(10, 0x01)),
+        (202, 78, byte(10, 0)),
+        (203, 2, W::new().u8(5 << 5 | 10).i16(264).i8(5).i16(0).u8(0)),
+    ] {
+        for t in [&mut lean, &mut full] {
+            let w = W::new().varint(eid).i8(ty).i32(0).i32(2048).i32(0);
+            t.apply(&w.bytes(&[0; 6]).raw(id::SPAWN_ENTITY)).unwrap();
+            let w = W::new().varint(eid).bytes(&data.0).u8(0x7F);
+            t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+        }
+        let (a, b) = (lean.get(eid).unwrap(), full.get(eid).unwrap());
+        assert_eq!(a.bounding_box(), b.bounding_box(), "{eid}");
+        assert_eq!(a.item(), b.item(), "{eid}");
+    }
+    assert_eq!(lean.get(203).unwrap().item().unwrap().count, 5);
+    assert_eq!(lean.get(202).unwrap().metadata().len(), 0);
 }
 
 /// The client view: a living entity's drawn position follows the server position over

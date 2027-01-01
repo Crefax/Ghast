@@ -483,8 +483,9 @@ impl TickContext<'_> {
 
     /// Whether the right button's outcome on a mob follows the mob's real state: `true` when
     /// the tracker keeps the entity data ([`Interests::ENTITIES`]). Without it a click on a
-    /// mob is judged as on a fresh one (adult, untamed, unsheared, white, unsaddled): a
-    /// sheared sheep, a baby, a saddled pig or a tamed wolf can then get packets or a stack
+    /// mob is judged as on a fresh one (untamed, unsheared, white, unsaddled; before 1.13 a baby
+    /// is known, later it counts as an adult): a sheared sheep, a saddled pig or a tamed wolf
+    /// can then get packets or a stack
     /// change the real client would not make. Paintings, vehicles, armor stands and other
     /// objects do not depend on it.
     #[must_use]

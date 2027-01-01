@@ -117,8 +117,8 @@ mod legacy_ids {
 }
 
 /// The mob state the outcome depends on, from the entity data the tracker keeps. Without
-/// metadata tracking ([`crate::Interests::ENTITIES`]) nothing is kept and every mob reads as
-/// fresh: adult, untamed, unsheared, white, unsaddled
+/// metadata tracking ([`crate::Interests::ENTITIES`]) only a 1.8 / 1.12 baby is kept (its box
+/// needs it) and every mob reads as fresh: untamed, unsheared, white, unsaddled
 /// ([`crate::TickContext::mob_state_known`]).
 #[cfg(any(feature = "v1_8", feature = "v1_12_2", feature = "v1_16_5"))]
 // Each version's table reads its own subset.

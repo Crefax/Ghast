@@ -671,10 +671,9 @@ reload at a time; 1.8 – 1.16: one pack at a time, a new one cancels the loadin
   client watched it from its spawn packet on (`v1_12::Mount::watched`: the spawn's velocity, the
   interpolation, velocity packets and their decay, head yaw, the mob's pushes on the player, body
   clock, rearing; velocity packets reach the ridden mount too); a mount the player left is watched
-  again (`mounts_board.jsonl.gz` and 300 k cached ticks, 0 differences through the engine; without
-  the metadata store a llama's pushes differ: the tracker sizes its box by the baby flag). The
-  server's dismount with a placement above the ground is vanilla's too
-  (`mounts_dismounts.jsonl.gz`). Not modelled: a mount another entity rides; what
+  again (`mounts_board.jsonl.gz`, with and without the metadata store, and 300 k cached ticks, 0
+  differences through the engine). The server's dismount with a placement above the ground is
+  vanilla's too (`mounts_dismounts.jsonl.gz`). Not modelled: a mount another entity rides; what
   `ghast-physics` leaves out (random rearing, baby mounts).
 - **Minecarts on 1.8.9** (`ghast_physics::v1_8::{Minecart, tick_minecart}`, needs
   `Interests::ENTITIES`): boarded by `attach_entity` naming the player and a tracked minecart

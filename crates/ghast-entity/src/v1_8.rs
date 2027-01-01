@@ -20,7 +20,7 @@ use ghast_protocol::{BlockPos, Decode, DecodeError, RawPacket, Reader};
 
 use crate::Applied;
 use crate::common::{
-    IdMask, R, angle, for_each_varint, legacy_attributes, legacy_item, own_str, player_info,
+    IdMask, Lean, R, angle, for_each_varint, legacy_attributes, legacy_item, own_str, player_info,
     remove_effect, set_effect, spawn_with_metadata, vel3,
 };
 use crate::entity::{EQUIPMENT_SLOTS, Effect, Entity, EntityType, Item, MetaValue};
@@ -104,9 +104,8 @@ impl Tracker {
     pub fn new(config: Config) -> Self {
         let mut wanted = IdMask::default();
         wanted.add(CORE_IDS);
-        if config.metadata {
-            wanted.add(METADATA_IDS);
-        }
+        // Without `Config::metadata` too: what the boxes and `Entity::item` read ([`LEAN`]).
+        wanted.add(METADATA_IDS);
         if config.equipment {
             wanted.add(EQUIPMENT_IDS);
         }
@@ -387,29 +386,39 @@ impl Tracker {
             }
             id::ENTITY_METADATA => {
                 let eid = r.read_varint()?;
-                if !s.map.contains_key(&eid) {
+                let all = s.config.metadata;
+                if !s.map.get(&eid).is_some_and(|e| all || (LEAN.has)(e)) {
                     return Ok(Applied::Ignored);
                 }
                 let mut scratch = std::mem::take(&mut s.scratch);
                 scratch.clear();
                 let res = read_metadata(r, &mut scratch);
+                let mut kept = false;
                 if res.is_ok()
                     && let Some(e) = s.map.get_mut(&eid)
                 {
-                    // Updates mostly overwrite: `set` keeps that path tight.
                     let mut age = false;
-                    for (i, v) in scratch.drain(..) {
-                        age |= i == 12;
-                        e.meta.set(i, v);
+                    if all {
+                        kept = true;
+                        // Updates mostly overwrite: `set` keeps that path tight.
+                        for (i, v) in scratch.drain(..) {
+                            age |= i == 12;
+                            e.meta.set(i, v);
+                        }
+                    } else {
+                        age = scratch.iter().any(|(i, _)| *i == 12);
+                        kept = LEAN.keep(e, &mut scratch);
                     }
-                    s.event(Event::Metadata(eid));
+                    if kept {
+                        s.event(Event::Metadata(eid));
+                    }
                     if age {
                         age_changed(s, eid);
                     }
                 }
                 s.scratch = scratch;
                 res?;
-                true
+                kept
             }
             id::ENTITY_EQUIPMENT => {
                 let eid = r.read_varint()?;
@@ -659,7 +668,7 @@ fn spawn_player(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
         });
         e.equipment = Some(eq);
     }
-    spawn_with_metadata(s, r, e, read_metadata)
+    spawn_with_metadata(s, r, e, read_metadata, &LEAN)
 }
 
 fn spawn_object(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
@@ -725,7 +734,7 @@ fn spawn_mob(s: &mut Entities, r: &mut Reader<'_>) -> R<bool> {
     e.head_yaw = angle(head);
     // Mob spawn divides in float: (double)((float) v / 8000.0F).
     e.velocity = v.map(|c| f64::from(f32::from(c) / 8000.0));
-    let spawned = spawn_with_metadata(s, r, e, read_metadata)?;
+    let spawned = spawn_with_metadata(s, r, e, read_metadata, &LEAN)?;
     if spawned {
         age_changed(s, eid);
     }
@@ -820,7 +829,31 @@ pub(crate) fn vanilla_size(e: &Entity) -> Option<&'static ghast_data::VanillaEnt
     }
 }
 
-/// 1.8.9 dimensions with the metadata variants the client applies.
+/// The entity data [`dimensions`], the seats and [`item`] read (a rider's seat: a baby zombie).
+static LEAN: Lean = Lean {
+    has: |e| match e.ty {
+        EntityType::LegacyObject(2 | 78) | EntityType::LegacyMob(51 | 54 | 55 | 57 | 62 | 68) => {
+            true
+        }
+        EntityType::LegacyMob(_) => {
+            (e.sizer.or_else(|| vanilla_size(e))).is_some_and(|v| v.baby().is_some())
+        }
+        _ => false,
+    },
+    says: |e, i, v| match (e.ty, i, v) {
+        (EntityType::LegacyObject(2), meta::ITEM, _)
+        | (EntityType::LegacyMob(55 | 62), 16, _)
+        | (EntityType::LegacyMob(51), 13, MetaValue::Byte(1))
+        | (EntityType::LegacyMob(54 | 57), 12, MetaValue::Byte(1)) => true,
+        (EntityType::LegacyObject(78), 10, MetaValue::Byte(f)) => f & 0x11 != 0,
+        (EntityType::LegacyMob(68), 16, MetaValue::Int(f)) => f & 0x04 != 0,
+        (EntityType::LegacyMob(_), 12, MetaValue::Byte(a)) => *a < 0,
+        _ => false,
+    },
+};
+
+/// 1.8.9 dimensions with the metadata variants the client applies (each read here is in
+/// [`LEAN`]).
 pub(crate) fn dimensions(
     e: &Entity,
     vs: &'static ghast_data::VanillaEntitySize,

@@ -357,8 +357,8 @@ fn pickup_events_carry_the_stack_and_the_collector() {
                 _ => None,
             })
             .collect();
-        // Without metadata tracking 1.12 keeps no stack.
-        let item = metadata.then_some((264, 5));
+        // The stack is kept without metadata tracking too.
+        let item = Some((264, 5));
         assert_eq!(
             got,
             [
@@ -381,11 +381,80 @@ fn pickup_removes_and_item_stacks() {
     let w = W::new().varint(10).varint(SELF).varint(2).raw(id::COLLECT);
     assert_eq!(t.apply(&w), Ok(Applied::Changed));
     assert!(t.get(10).is_none());
-    // Without metadata tracking no metadata is read at all.
+    // Without metadata tracking the stack is kept too.
     let mut t = tracker(Config::default().with_metadata(false));
-    assert!(!t.wants(id::ENTITY_METADATA));
     spawn_object(&mut t, 10, 2, [0.0; 3], 1, [0; 3]);
-    assert_eq!(t.apply(&item_meta(10, 5)), Ok(Applied::NotEntityPacket));
+    assert_eq!(t.apply(&item_meta(10, 5)), Ok(Applied::Changed));
+    assert_eq!(t.get(10).unwrap().item().unwrap().count, 5);
+}
+
+/// Without the metadata store the values the boxes read are kept, for the types that have them
+/// and only where they say something: the same boxes as with the store, no entry for an adult
+/// or for anything else.
+#[test]
+fn boxes_without_the_store() {
+    let byte = |i: u8, v: u8| W::new().u8(i).varint(0).u8(v);
+    let int = |i: u8, v: i32| W::new().u8(i).varint(1).varint(v);
+    let flag = |i: u8, v: bool| W::new().u8(i).varint(6).bool(v);
+    // Type, entity data (without its end), entries kept.
+    let mobs = [
+        (55, int(12, 4), 1),      // a big slime
+        (62, int(12, 1), 1),      // a small magma cube
+        (92, flag(12, true), 1),  // calf
+        (92, flag(12, false), 0), // cow
+        (92, byte(0, 1), 0),      // burning cow
+        (23, flag(12, true), 1),  // baby husk
+        (103, flag(12, false), 1),
+        (103, flag(12, true), 1),
+        (51, flag(12, true), 0), // a skeleton that draws its bow
+    ];
+    let mut lean = tracker(Config::default().with_metadata(false));
+    let mut full = tracker(Config::default());
+    for (i, (ty, data, kept)) in mobs.iter().enumerate() {
+        // In the spawn packet, and in one after it.
+        for later in [false, true] {
+            let eid = 100 + 2 * i as i32 + i32::from(later);
+            for t in [&mut lean, &mut full] {
+                let w = W::new().varint(eid).uuid(eid as u128).varint(*ty);
+                let mut w = w.f64(0.5).f64(64.0).f64(0.5).bytes(&[0; 9]);
+                if !later {
+                    w = w.bytes(&data.0);
+                }
+                t.apply(&w.u8(0xFF).raw(id::SPAWN_ENTITY_LIVING)).unwrap();
+                if later {
+                    let w = W::new().varint(eid).bytes(&data.0).u8(0xFF);
+                    t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+                }
+            }
+            let (a, b) = (lean.get(eid).unwrap(), full.get(eid).unwrap());
+            assert_eq!(a.bounding_box(), b.bounding_box(), "type {ty} {later}");
+            assert_eq!(a.metadata().len(), *kept, "type {ty} {later}");
+        }
+    }
+    // Armor stands.
+    for (eid, flags) in [(200, 0x10), (201, 0x01), (202, 0)] {
+        for t in [&mut lean, &mut full] {
+            spawn_object(t, eid, 78, [0.5, 64.0, 0.5], 0, [0; 3]);
+            let w = W::new().varint(eid).bytes(&byte(11, flags).0).u8(0xFF);
+            t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+        }
+        let (a, b) = (lean.get(eid).unwrap(), full.get(eid).unwrap());
+        assert_eq!(a.bounding_box(), b.bounding_box(), "{eid}");
+    }
+    // A player sneaks and stands up again.
+    for t in [&mut lean, &mut full] {
+        let w = W::new().varint(300).uuid(300).f64(0.5).f64(64.0).f64(0.5);
+        let w = w.i8(0).i8(0).u8(0xFF);
+        t.apply(&w.raw(id::NAMED_ENTITY_SPAWN)).unwrap();
+    }
+    assert_eq!(lean.get(300).unwrap().metadata().len(), 0);
+    for (flags, height) in [(0x08, 1.8f32), (0x0A, 1.65), (0x08, 1.8)] {
+        for t in [&mut lean, &mut full] {
+            let w = W::new().varint(300).bytes(&byte(0, flags).0).u8(0xFF);
+            t.apply(&w.raw(id::ENTITY_METADATA)).unwrap();
+            assert_eq!(t.get(300).unwrap().size(), Some((0.6, height)));
+        }
+    }
 }
 
 #[test]
@@ -615,7 +684,8 @@ fn sizes_match_the_oracle_dump() {
 fn filters_and_destroy() {
     let t = Tracker::new(Config::default().with_metadata(false).with_equipment(false));
     assert!(t.wants(id::SPAWN_ENTITY) && t.wants(id::SET_PASSENGERS));
-    assert!(!t.wants(id::ENTITY_METADATA) && !t.wants(id::ENTITY_EQUIPMENT));
+    // (Entity data for the boxes and the item stacks.)
+    assert!(t.wants(id::ENTITY_METADATA) && !t.wants(id::ENTITY_EQUIPMENT));
     let mut t = tracker(Config::default());
     for i in 30..33 {
         spawn_mob(&mut t, i, 54, [0.0; 3], [0; 3]);

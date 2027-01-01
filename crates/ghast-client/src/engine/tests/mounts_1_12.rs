@@ -715,9 +715,7 @@ fn mounts_without_metadata_take_a_tame_saddled_horse_1_12_2() {
 
 /// Boarding a mount the server moved while the client watched it, through the engine (entity
 /// tracking): the watched mob's spawn velocity, interpolation, velocity packets, head yaw,
-/// pushes and rearing are what the ride starts from. Without the metadata store the watched
-/// state still reads the mount's own entity data; only a llama differs then (the tracker sizes
-/// its box by the baby flag, entity data 12: its pushes on the player differ).
+/// pushes and rearing are what the ride starts from, with and without the metadata store.
 #[test]
 fn mounts_board_match_the_oracle_1_12_2() {
     let path = format!(
@@ -732,29 +730,13 @@ fn mounts_board_match_the_oracle_1_12_2() {
         failed.join("\n")
     );
     assert!(cases >= 16 && ticks >= 800, "{cases} cases, {ticks} ticks");
-    // The mount type of each case.
-    let f = std::fs::File::open(&path).unwrap();
-    let mut types: std::collections::HashMap<String, String> = Default::default();
-    for l in std::io::BufReader::new(flate2::read::GzDecoder::new(f)).lines() {
-        let v: Value = serde_json::from_str(&l.unwrap()).unwrap();
-        if v["type"] == "scenario" {
-            let m = v["setup"]["entities"]
-                .as_array()
-                .into_iter()
-                .flatten()
-                .find(|e| e["type"] == "mount")
-                .unwrap();
-            types.insert(
-                v["name"].as_str().unwrap().to_owned(),
-                m["entity"].as_str().unwrap().to_owned(),
-            );
-        }
-    }
+    // Without the metadata store too (the tracker keeps the baby flag that sizes a llama's box).
     let (_, _, failed) = replay_file_with(&path, false);
-    for f in &failed {
-        let name = f.split(" tick ").next().unwrap();
-        assert_eq!(types[name], "llama", "without metadata: {f}");
-    }
+    assert!(
+        failed.is_empty(),
+        "without metadata:\n{}",
+        failed.join("\n")
+    );
 }
 
 /// The server's dismount of a horse or pig with a placement above the ground, through the engine.

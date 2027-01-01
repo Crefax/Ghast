@@ -849,9 +849,9 @@ impl Entity {
         }
     }
 
-    /// The stack of an item entity (from metadata; `None` before the server sent it or when
-    /// metadata is not tracked; 1.16 always keeps it for item entities). Always `None` on 26.1,
-    /// whose stacks carry data components: see `v26_1::item_stack` / `v26_1::item_count`.
+    /// The stack of an item entity (`None` before the server sent it; kept without
+    /// [`Config::metadata`](crate::Config) too). Always `None` on 26.1, whose stacks carry data
+    /// components: see `v26_1::item_stack` / `v26_1::item_count`.
     #[must_use]
     pub fn item(&self) -> Option<&Item> {
         if matches!(self.era, Era::V26 | Era::V26_2 | Era::V26_3 | Era::V26_4) {
@@ -1331,7 +1331,8 @@ impl Entity {
         self.links.as_ref().and_then(|l| l.leash_holder)
     }
 
-    /// Metadata (empty unless metadata tracking is enabled).
+    /// Metadata. Without [`Config::metadata`](crate::Config) at most the few values the boxes
+    /// and [`Entity::item`] read.
     #[must_use]
     pub fn metadata(&self) -> &Metadata {
         &self.meta

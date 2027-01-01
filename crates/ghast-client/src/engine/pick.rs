@@ -57,8 +57,11 @@ fn collidable(e: &ghast_entity::Entity) -> bool {
         EntityClass::Object => match e.entity_type() {
             // 63: the large fireball (`EntityFireball.canBeCollidedWith`; small fireballs and
             // wither skulls are not).
+            // `ArmorStandEntity.collides`: not a marker (its box is empty, but 1.8.9 would
+            // still grow it by the margin).
+            EntityType::LegacyObject(78) => e.size().is_none_or(|(w, _)| w > 0.0),
             EntityType::LegacyObject(t) => {
-                matches!(t, 1 | 10 | 50 | 51 | 63 | 70 | 71 | 77 | 78)
+                matches!(t, 1 | 10 | 50 | 51 | 63 | 70 | 71 | 77)
             }
             #[cfg(feature = "v1_16_5")]
             EntityType::Registry(_) => {

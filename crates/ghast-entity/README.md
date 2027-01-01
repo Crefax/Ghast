@@ -62,8 +62,7 @@ for e in entities.within([0.5, 64.0, 0.5], 6.0) {
   `Event::PickedUp(Pickup)` follows each `Event::Collected` with what was taken: the collected
   entity's type and class, the collector resolved like the client (`by_self`: our id or an id
   the client does not know), the packet's count (`None` on 1.8), the item stack the client held
-  (raw item id, count; on 1.8 / 1.12 only with `metadata`) and whether the packet removed the
-  entity.
+  (raw item id, count) and whether the packet removed the entity.
 - Packet id lists per version: `CORE_IDS`, `METADATA_IDS`, `EQUIPMENT_IDS`, `EFFECT_IDS`,
   `PLAYER_LIST_IDS`, `EVENT_IDS` (wanted only with `Config::events`).
 
@@ -132,7 +131,9 @@ Variants vanilla applies on the next client tick are applied immediately (except
 ageable mobs with the client view on: their scale follows the age in the next `tick_client`, as
 vanilla's world tick does), and the old-min-corner quirk after a resize is not modelled. Hanging entities (paintings, item frames, leash knots) have
 no dimensions: their box comes from the block they hang on, the facing and the motive (below).
-Variants need `Config::metadata`.
+Variants do not need `Config::metadata`: without it the trackers keep the values the boxes and
+`Entity::item` read, for the types that have them and only where they differ from the default (an
+adult cow or a plain armor stand keeps nothing).
 
 **Types with their own box (legacy).** Paintings, item frames and leash knots hang where the
 client puts them and `Entity::bounding_box` / `drawn_bounding_box` build their box as the client
@@ -296,8 +297,8 @@ crate parses that packet itself and follows vanilla.
   nothing pins a packet buffer.
 - Lookups: one `HashMap<i32, Entity>` probe with a one-multiply hasher.
 - `wants(id)` is a 256-bit mask check, so the client can drop unwanted packets before decoding.
-  With metadata, equipment, effects and the tab list off, only the movement core is parsed. In
-  1.16 metadata is still read for item entities, whose stack the pickup rule needs.
+  With metadata, equipment, effects and the tab list off, only the movement core is parsed, and
+  entity data for the types whose box or item stack reads it.
 - `player_info` skips profile properties (skins) without allocating; with `Config::skins` only
   the `"textures"` value is copied (one allocation per added player).
 
