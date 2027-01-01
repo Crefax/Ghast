@@ -424,7 +424,7 @@ export class Batch {
       }
     }
     if (blends) gl.disable(gl.BLEND);
-    gl.depthFunc(gl.LESS);
+    gl.depthFunc(gl.LEQUAL);
     gl.depthMask(true);
     gl.colorMask(true, true, true, true);
     gl.disable(gl.CULL_FACE);
