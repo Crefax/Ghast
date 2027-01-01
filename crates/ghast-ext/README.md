@@ -92,7 +92,8 @@ rules for plugin authors and a worked example.
   items into a menu slot: fuel, anvil input, a grid cell); `ItemMatch` (name, id or
   predicate), `item_id`, `item_name`.
 - World: `block_at`, `find_blocks`, `find_block` (`BlockMatch`: name, names or predicate;
-  `Block` names raw states), `find_entities`, `nearest_entity`, `entity`, `player`.
+  `Block` names raw states), `border` (the world border: centre, size now, size it moves to),
+  `find_entities`, `nearest_entity`, `entity`, `player`.
 - Chat and events: `chat`, `command`, `wait_for_chat`, `wait_for`, `events` (`Event`
   stream, with `Event::Hud`, `Event::TabComplete` and `Event::PickedUp`: an item, orb or
   arrow picked up by us or another player, with `Interests::ENTITY_EVENTS`; `Event::Raw`: the

@@ -1737,6 +1737,29 @@ async fn server_ticks_across_worlds<P: Proto>() {
     ok(&ext);
 }
 
+/// `border`: vanilla's before the server sends one, then the sent one while it moves.
+async fn border<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        let b = bot.border().await?.expect("border");
+        assert_eq!((b.center(), b.target_size()), ((0.0, 0.0), b.size()));
+        assert!(b.size() >= 5.9e7, "{b:?}");
+        bot.chat("/border");
+        let sent = |ctx: &ghast_client::TickContext<'_>| {
+            ctx.world().border().is_some_and(|b| b.target_size() < 50.0)
+        };
+        bot.timeout(40, bot.wait_until(sent)).await??;
+        let b = bot.border().await?.expect("border");
+        assert_eq!((b.center(), b.target_size()), ((8.0, -8.0), 40.0));
+        bot.wait_ticks(10).await;
+        let later = bot.border().await?.expect("border");
+        assert!(later.size() < b.size() && later.size() > 40.0, "{later:?}");
+        Ok(())
+    });
+    fake::run::<P>(Setup::flat(), &mut ext, 20).await;
+    ok(&ext);
+}
+
 /// The contents of a window that come some ticks after it: `open_container` waits for them.
 async fn container_contents_come_late<P: Proto>() {
     let mut ext = Ext::new(|bot| async move {
@@ -2306,6 +2329,10 @@ macro_rules! version {
             #[tokio::test]
             async fn server_ticks_across_worlds() {
                 super::server_ticks_across_worlds::<P>().await;
+            }
+            #[tokio::test]
+            async fn border() {
+                super::border::<P>().await;
             }
             #[tokio::test]
             async fn container_contents_come_late() {

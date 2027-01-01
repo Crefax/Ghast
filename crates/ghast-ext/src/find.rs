@@ -547,6 +547,31 @@ impl Bot {
         .await
     }
 
+    /// The world border as the client has it now: its centre, its size (diameter; between the
+    /// old and the new one while it moves) and the size it moves to. A copy taken when asked
+    /// (a tick without a question does nothing for it), so ask again to follow a moving one.
+    /// `None` only for a session that keeps no world.
+    ///
+    /// The versions differ in which blocks of the edge count as inside (26.x: those whose lower
+    /// corner is; before: those any part of which is).
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// if let Some(b) = bot.border().await? {
+    ///     let ((x, z), half) = (b.center(), b.size() / 2.0);
+    ///     let p = bot.pose().pos;
+    ///     let left = half - (p.x - x).abs().max((p.z - z).abs());
+    ///     println!("{left:.1} blocks to the border");
+    ///     if b.target_size() < b.size() {
+    ///         println!("it shrinks to {}", b.target_size());
+    ///     }
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn border(&self) -> Result<Option<ghast_client::world::Border>, Error> {
+        self.with(|ctx| ctx.world().border().copied()).await
+    }
+
     /// Up to `count` blocks matching `what` within `max_distance` of the eyes, nearest first
     /// (loaded columns only, over the dimension's whole build height). `what` is a name, an array of names or a predicate on
     /// [`Block`]. The search runs inside one tick: keep `max_distance` modest (32 blocks is

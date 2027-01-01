@@ -293,6 +293,8 @@ pub trait Proto {
     fn adventure() -> RawPacket;
     /// `update_time` with game time `age` (the day clock at noon, standing still).
     fn time(age: i64) -> RawPacket;
+    /// A world border around (8, -8) that shrinks from 60 to 40 within 1000 s.
+    fn border() -> RawPacket;
     /// A respawn into the same world (the client waits for chunks and a position again).
     fn respawn() -> RawPacket;
     /// The answer to a tab completion of `/ti`: `/time` and `/title` (1.13+: `time` and
@@ -563,6 +565,7 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                         c.queue(&P::health(20.0, food));
                     }
                     "/go" => walking = Some((tokio::time::Instant::now(), 0)),
+                    "/border" => c.queue(&P::border()),
                     "/vanish" => {
                         for &(id, ..) in &setup.mobs {
                             c.queue(&P::destroy(id));

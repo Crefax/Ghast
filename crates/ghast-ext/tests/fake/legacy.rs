@@ -102,6 +102,24 @@ fn horse_flags(packet: i32, id: i32, index: u8) -> RawPacket {
     RawPacket::new(packet, b.freeze())
 }
 
+/// The version's `world_border` "initialize" of [`Proto::border`].
+macro_rules! shrinking_border {
+    ($v:ident) => {
+        ghast_protocol::$v::play::clientbound::WorldBorder {
+            action: 3,
+            radius: None,
+            x: Some(8.0),
+            z: Some(-8.0),
+            old_radius: Some(60.0),
+            new_radius: Some(40.0),
+            speed: Some(1_000_000),
+            portal_boundary: Some(29_999_984),
+            warning_time: Some(15),
+            warning_blocks: Some(5),
+        }
+    };
+}
+
 fn uuid(id: i32) -> Uuid {
     Uuid::from_u128(0x1000 + id as u128)
 }
@@ -350,6 +368,10 @@ impl Proto for P18 {
     fn time(age: i64) -> RawPacket {
         // a negative day time: the day clock stands still
         raw(&ghast_protocol::v1_8::play::clientbound::UpdateTime { age, time: -6000 })
+    }
+
+    fn border() -> RawPacket {
+        raw(&shrinking_border!(v1_8))
     }
 
     fn respawn() -> RawPacket {
@@ -862,6 +884,10 @@ impl Proto for P112 {
         raw(&ghast_protocol::v1_12_2::play::clientbound::UpdateTime { age, time: -6000 })
     }
 
+    fn border() -> RawPacket {
+        raw(&shrinking_border!(v1_12_2))
+    }
+
     fn respawn() -> RawPacket {
         raw(&ghast_protocol::v1_12_2::play::clientbound::Respawn {
             dimension: 0,
@@ -1201,6 +1227,10 @@ impl Proto for P116 {
 
     fn time(age: i64) -> RawPacket {
         raw(&ghast_protocol::v1_16_5::play::clientbound::UpdateTime { age, time: -6000 })
+    }
+
+    fn border() -> RawPacket {
+        raw(&shrinking_border!(v1_16_5))
     }
 
     fn respawn() -> RawPacket {

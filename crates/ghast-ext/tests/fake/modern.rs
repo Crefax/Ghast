@@ -405,6 +405,22 @@ macro_rules! modern {
                 .unwrap()
             }
 
+            fn border() -> RawPacket {
+                RawPacket::from_packet(
+                    &ghast_protocol::$proto::play::clientbound::InitializeWorldBorder {
+                        x: 8.0,
+                        z: -8.0,
+                        old_diameter: 60.0,
+                        new_diameter: 40.0,
+                        speed: 1_000_000,
+                        portal_teleport_boundary: 29_999_984,
+                        warning_blocks: 5,
+                        warning_time: 15,
+                    },
+                )
+                .unwrap()
+            }
+
             fn health(health: f32, food: i32) -> RawPacket {
                 RawPacket::from_packet(&ghast_protocol::$proto::play::clientbound::UpdateHealth {
                     health,
