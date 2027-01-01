@@ -240,6 +240,11 @@ pub(crate) struct SimIo<'w, P: Physics, W: BlockSource> {
     pub(crate) live_eyes: Option<f64>,
     /// Creative mode ([`Io::creative`]): a dig breaks its block at once and sets the hit delay.
     pub(crate) creative: bool,
+    /// Raw states a right click activates (a container's) instead of placing the held block,
+    /// unless the player sneaks.
+    pub(crate) activates: Vec<u32>,
+    /// Blocks of [`SimIo::activates`] clicked that way.
+    pub(crate) activated: u32,
     digest: Digest,
 }
 
@@ -359,6 +364,8 @@ impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
             busy_at: None,
             live_eyes: None,
             creative: false,
+            activates: Vec::new(),
+            activated: 0,
             digest: Digest::new(),
         }
     }
@@ -782,6 +789,11 @@ impl<'w, P: Physics, W: BlockSource> Io for SimIo<'w, P, W> {
         if self.ray() != Some((against, dir)) {
             return false;
         }
+        let clicked = self.world.raw_block(against[0], against[1], against[2]);
+        if !self.keys.sneak && clicked.is_some_and(|r| self.activates.contains(&r)) {
+            self.activated += 1;
+            return true;
+        }
         let pos = [
             against[0] + dir[0],
             against[1] + dir[1],
@@ -879,6 +891,13 @@ impl<'w, P: Physics, W: BlockSource> Io for SimIo<'w, P, W> {
 
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         P::as_modern(&self.state)
+    }
+
+    fn safe_drop(&self) -> Option<f64> {
+        if let Some(p) = P::as_modern(&self.state) {
+            return crate::plan::Limits::safe_drop(p);
+        }
+        super::live::legacy_limits(self)?.max_fall
     }
 
     fn air_supply(&self) -> Option<i32> {

@@ -681,3 +681,72 @@ fn change_ahead_while_working() {
         );
     }
 }
+
+/// A plain walk with digging and placing on; a wall appears on the way, or its floor goes: the
+/// follower plans again at once (digs through, or fills the hole), nothing counts as a failure.
+fn change_that_work_would_mend<P: Physics, W: BlockSource>(w: &W, version: Version, stone: u32) {
+    let cfg = || {
+        Config::default()
+            .with_dig(Some(crate::DigCost::default()))
+            .with_parkour(false)
+    };
+    let mut bad = Vec::new();
+    for (name, cfg, change, floor) in [
+        ("a wall", cfg(), vec![[8, 64, 0], [8, 65, 0]], stone),
+        (
+            "a wall, placing",
+            cfg().with_place(Some(5.0)),
+            vec![[8, 64, 0], [8, 65, 0]],
+            stone,
+        ),
+        (
+            "no floor",
+            cfg().with_place(Some(5.0)),
+            vec![[8, 63, 0], [8, 62, 0]],
+            0,
+        ),
+        // The moves after it still hold: no more way on than before, or a jump-up whose end is
+        // free.
+        (
+            "a wall at the end",
+            cfg(),
+            vec![[14, 65, 0], [14, 66, 0]],
+            stone,
+        ),
+        ("no headroom for the jump", cfg(), vec![[11, 66, 0]], stone),
+    ] {
+        for at in [2, 15, 20] {
+            let name = format!("{version:?} {name} at tick {at}");
+            let mut f = Follower::new(Pathfinder::new(cfg.clone()), FollowConfig::default());
+            f.goto(Goal::Block([14, 65, 0]));
+            let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+            let mut status = FollowStatus::Moving;
+            while status == FollowStatus::Moving && io.ticks < 600 {
+                if io.ticks == at {
+                    io.world.set.extend(change.iter().map(|&p| (p, floor)));
+                }
+                status = f.step(&mut io);
+                io.advance();
+            }
+            let s = f.stats();
+            if status != FollowStatus::Arrived || (s.replans, s.world_replans) != (0, 1) {
+                bad.push(format!("{name}: {status:?} tick {}, {s:?}", io.ticks));
+            }
+        }
+    }
+    assert!(bad.is_empty(), "{bad:#?}");
+}
+
+#[test]
+fn a_change_that_digging_or_placing_would_mend() {
+    // A passage one block wide, one block up from x 12 on.
+    both(
+        |ids, fill| {
+            fill([-32, 60, -32], [31, 69, 31], ids.stone);
+            fill([-1, 64, 0], [11, 65, 0], 0);
+            fill([11, 65, 0], [16, 66, 0], 0);
+        },
+        |w, v| change_that_work_would_mend::<P18, _>(w, v, u32::from(IDS_1_8.stone)),
+        |w, v| change_that_work_would_mend::<P264, _>(w, v, u32::from(ids_26_4().stone)),
+    );
+}

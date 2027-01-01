@@ -378,3 +378,48 @@ fn refused_places_are_avoided() {
     m.fill_raw([5, 63, -8], [12, 63, 8], stone);
     protected_place::<P264, _>(&m);
 }
+
+/// A block that opens under a right click: nothing can be placed on top of it without sneaking.
+fn over_a_container<P: Physics>() {
+    let v = P::VERSION;
+    let raw = |name: &str| v.block_state(name).unwrap();
+    let (stone, table) = (raw("stone"), raw("crafting_table"));
+    let cfg = Config::default().with_place(Some(1.0)).with_parkour(false);
+    let go = |w: &crate::MemorySource, goal: [i32; 3]| {
+        let mut io = SimIo::<P, _>::new(w, [0.5, 64.0, 0.5]);
+        io.activates = vec![table];
+        let f = Follower::new(Pathfinder::new(cfg.clone()), FollowConfig::default());
+        let status = run(&mut io, f, Goal::Block(goal), 1500);
+        assert_eq!(
+            status,
+            FollowStatus::Arrived,
+            "{v:?} {goal:?}: {:?}",
+            io.feet()
+        );
+        assert_eq!(io.activated, 0, "{v:?} {goal:?}: a click on the table");
+        io.places
+    };
+    // Towering up from it: the tower stands beside it.
+    let mut w = crate::MemorySource::new();
+    w.fill([-8, 63, -8], [8, 63, 8], stone);
+    w.set([0, 63, 0], table);
+    assert!(go(&w, [0, 67, 0]) > 0, "{v:?}");
+    // Bridging from it, over the void: sneaking, a click places the block.
+    let mut w = crate::MemorySource::new();
+    w.fill([-2, 63, 0], [2, 63, 0], table);
+    w.fill([5, 63, 0], [8, 63, 0], stone);
+    assert!(go(&w, [6, 64, 0]) >= 2, "{v:?}");
+    // Filling the hole above it, in a passage one block wide and two high.
+    let mut w = crate::MemorySource::new();
+    w.fill([-3, 61, -2], [9, 67, 2], stone);
+    w.fill([-2, 64, 0], [8, 65, 0], 0);
+    w.set([3, 63, 0], 0);
+    w.set([3, 62, 0], table);
+    go(&w, [6, 64, 0]);
+}
+
+#[test]
+fn nothing_is_placed_on_a_block_that_opens() {
+    over_a_container::<P18>();
+    over_a_container::<P264>();
+}

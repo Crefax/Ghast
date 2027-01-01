@@ -218,11 +218,7 @@ impl Limits {
     /// [`Limits::max_fall`].
     #[cfg_attr(not(any(ghast_modern, feature = "client")), allow(dead_code))]
     pub(crate) fn apply(self, cfg: &mut Config) {
-        if let Some(m) = self.max_fall
-            && cfg.max_fall == DEFAULT_MAX_FALL
-        {
-            cfg.max_fall = m;
-        }
+        cfg.max_fall = cfg.fall_limit(self.max_fall);
         cfg.limits = self;
     }
 
@@ -262,8 +258,7 @@ impl Limits {
         let speed = Self::walk_speed(p.speed_modifiers, p.movement_speed_base);
         let altered = p.effects.levitation.is_some() || p.effects.slow_falling;
         let mut l = Self::legacy(p.effects.jump_boost, speed, altered);
-        // Slow falling: the fall distance stays 0, no drop hurts.
-        l.max_fall = p.effects.slow_falling.then_some(SLOW_FALL_DROP);
+        l.max_fall = Self::safe_drop_v16(p);
         l
     }
 
@@ -297,15 +292,27 @@ impl Limits {
             // Room for the arc: what the vanilla jump keeps above the 1-block step (~0.25).
             jump_up: MAX_JUMP_UP.min(apex - 0.2),
             parkour: vanilla,
-            // Fall damage counts the distance past `safe_fall_distance`; slow falling keeps
-            // the distance at 0.
-            max_fall: if p.effects.slow_falling {
-                Some(SLOW_FALL_DROP)
-            } else {
-                let safe = a.safe_fall_distance.value();
-                (safe != DEFAULT_MAX_FALL).then(|| safe.clamp(0.0, SLOW_FALL_DROP))
-            },
+            max_fall: Self::safe_drop(p),
         }
+    }
+
+    /// [`Limits::max_fall`] of a 26.1 player: fall damage counts the distance past
+    /// `safe_fall_distance`; slow falling keeps the distance at 0.
+    #[cfg(ghast_modern)]
+    pub(crate) fn safe_drop(p: &ghast_physics::modern::PlayerState) -> Option<f64> {
+        if p.effects.slow_falling {
+            return Some(SLOW_FALL_DROP);
+        }
+        let safe = p.attributes.safe_fall_distance.value();
+        (safe != DEFAULT_MAX_FALL).then(|| safe.clamp(0.0, SLOW_FALL_DROP))
+    }
+
+    /// [`Limits::max_fall`] of a 1.16.5 player: under slow falling the fall distance stays 0, no
+    /// drop hurts.
+    #[cfg(feature = "v1_16_5")]
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn safe_drop_v16(p: &ghast_physics::v1_16_5::PlayerState) -> Option<f64> {
+        p.effects.slow_falling.then_some(SLOW_FALL_DROP)
     }
 }
 
@@ -334,6 +341,15 @@ impl Default for Config {
 }
 
 impl Config {
+    /// The highest drop onto a floor for a player whose [`Limits::max_fall`] is `safe`.
+    #[cfg_attr(not(any(ghast_modern, feature = "client")), allow(dead_code))]
+    pub(crate) fn fall_limit(&self, safe: Option<f64>) -> f64 {
+        match safe {
+            Some(m) if self.max_fall == DEFAULT_MAX_FALL => m,
+            _ => self.max_fall,
+        }
+    }
+
     /// Sprinting on or off.
     #[must_use]
     pub fn with_sprint(mut self, on: bool) -> Self {
@@ -1999,7 +2015,7 @@ impl SearchState {
 }
 
 /// Whether the planner, with `cfg`, still makes the move from step `a` into step `b` (same
-/// target block and kind) in `world` as it is now.
+/// target block and kind, without digging or placing for it) in `world` as it is now.
 pub(crate) fn move_holds<S: BlockSource + ?Sized>(
     cfg: &Config,
     version: Version,
@@ -2023,7 +2039,10 @@ pub(crate) fn move_holds<S: BlockSource + ?Sized>(
         &from,
         &mut out,
     );
-    out.iter().any(|e| e.to == b.pos && e.kind == b.kind)
+    out.iter().any(|e| {
+        let same = e.to == b.pos && e.kind == b.kind;
+        same && e.dig[0].is_none() && e.place.is_none()
+    })
 }
 
 fn start_spot<S: BlockSource + ?Sized>(
@@ -3479,7 +3498,7 @@ fn fill_hole<S: BlockSource + ?Sized>(
     if !hole.has(flag::REPLACEABLE)
         || g.unknown(bx, y - 1, bz)
         || !(under.has(flag::SUPPORT) && under.top >= 1.0 - 1e-6 && under.top_any <= 1.0 + 1e-6)
-        || under.has(flag::IRREGULAR | flag::AVOID_FLOOR)
+        || under.has(flag::IRREGULAR | flag::AVOID_FLOOR | flag::ACTIVATES)
     {
         return false;
     }
@@ -3584,7 +3603,9 @@ fn pillar<S: BlockSource + ?Sized>(
     if y + 1 >= g.y_range().1 - 1 || !full_floor(g, p, s) {
         return;
     }
-    if !g.class(x, y, z).has(flag::REPLACEABLE) {
+    if !g.class(x, y, z).has(flag::REPLACEABLE)
+        || (s.floor_flags & flag::PLACED == 0 && g.class(x, y - 1, z).has(flag::ACTIVATES))
+    {
         return;
     }
     // Room for the body one higher and for the jump's arc above it.

@@ -298,7 +298,8 @@ pub struct FollowStats {
     /// and those made every ten ticks of waiting at the edge of the loaded terrain (counted
     /// against [`FollowConfig::max_replans`]).
     pub replans: u32,
-    /// Plans because a block on the path ahead changed.
+    /// Plans because a block on the path ahead changed (or the world border came over it, or the
+    /// player no longer takes a drop on it unhurt).
     pub world_replans: u32,
     /// Partial paths followed (the goal beyond the loaded terrain, or unreachable).
     pub partial_paths: u32,

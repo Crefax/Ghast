@@ -442,9 +442,18 @@ impl Follower {
             Some(end) if last && path.partial => columns_around(&world_of(ctx), end.pos),
             _ => 0,
         };
+        let drops = path
+            .steps
+            .windows(2)
+            .any(|w| w[0].feet_y - w[1].feet_y > 1.0 + 1e-6);
         let c =
             Controller::new(path, self.cfg.controller.clone()).with_dig_ticks(self.kit.dig.clone());
         self.leg = Some(Leg {
+            fall_limit: if drops {
+                f64::INFINITY
+            } else {
+                f64::NEG_INFINITY
+            },
             watch: snapshot(&c, &world_of(ctx)),
             ctrl: c,
             recheck: self.plan_ticks > 1,

@@ -134,6 +134,10 @@ pub(super) struct Leg {
     ///
     /// [`Follower::path_broken`]: super::Follower::path_broken
     pub(super) recheck: bool,
+    /// The highest drop the player could take unhurt when the steps were last looked at for it
+    /// (see [`Leg::drops_checked`]): infinite at first, `-inf` on a path that leads down no more
+    /// than a block at a time.
+    pub(super) fall_limit: f64,
     /// Not (the start of) a finished plan of the goal: a part of the way a running search
     /// expects, or a leg cut short to plan on from its end. Its end is not the goal; the player
     /// waits there for the plan.

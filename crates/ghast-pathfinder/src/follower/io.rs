@@ -91,6 +91,15 @@ pub(crate) trait Io {
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         None
     }
+    /// The player's highest drop without fall damage now when it is not vanilla's 3
+    /// (`Limits::max_fall`).
+    fn safe_drop(&self) -> Option<f64> {
+        #[cfg(ghast_modern)]
+        if let Some(p) = self.modern_player() {
+            return crate::plan::Limits::safe_drop(p);
+        }
+        None
+    }
     /// 1.8 – 1.16: stores the live client player (its effects, movement speed modifiers and
     /// boots enchantments) in `live`; nothing when the caller cannot tell.
     fn legacy_live(&self, live: &mut Live) {
@@ -555,6 +564,18 @@ impl Io for TickContext<'_> {
     #[cfg(ghast_modern)]
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
         TickContext::modern_player(self)
+    }
+
+    fn safe_drop(&self) -> Option<f64> {
+        #[cfg(feature = "v1_16_5")]
+        if let Some(p) = self.v1_16_5_player() {
+            return crate::plan::Limits::safe_drop_v16(p);
+        }
+        #[cfg(ghast_modern)]
+        if let Some(p) = TickContext::modern_player(self) {
+            return crate::plan::Limits::safe_drop(p);
+        }
+        None
     }
 
     fn air_supply(&self) -> Option<i32> {

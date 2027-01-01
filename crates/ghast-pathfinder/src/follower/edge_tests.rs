@@ -153,6 +153,43 @@ fn slow_falling_drops_hold_on_the_way() {
     assert_eq!((s.world_replans, s.replans), (0, 0), "{s:?}");
 }
 
+/// The same with the effect gone before the edge (before: the drop, planned under slow falling,
+/// was taken all the same): the plan looks for another way down. A staircase lies off to the side.
+#[test]
+fn slow_falling_that_ends_before_the_drop() {
+    let mut w = ghast_physics::modern::memory_world_26_4();
+    w.load_chunks(-3, -3, 3, 3);
+    w.fill_raw([-48, 50, -48], [63, 50, 63], id26("stone"));
+    w.fill_raw([-48, 51, -48], [10, 63, 63], id26("stone"));
+    for i in 0..13 {
+        w.fill_raw([11, 51, 12 + i], [11, 63 - i, 12 + i], id26("stone"));
+    }
+    for (end, max_fall) in [(0, 3.0), (5, 3.0), (12, 3.0), (30, 3.0), (12, 5.0)] {
+        let mut io = SimIo::<P264, _>::new(&w, [0.5, 64.0, 0.5]);
+        io.state.effects.slow_falling = true;
+        let pf = Pathfinder::new(Config::default().with_max_fall(max_fall));
+        let mut f = Follower::new(pf, FollowConfig::default());
+        f.goto(Goal::Block([18, 51, 0]));
+        let (mut status, mut fell) = (FollowStatus::Moving, 0.0f64);
+        while io.ticks < 1500 && status == FollowStatus::Moving {
+            if io.ticks == end {
+                io.state.effects.slow_falling = false;
+            }
+            status = f.step(&mut io);
+            io.advance();
+            fell = fell.max(io.state.fall_distance);
+        }
+        let s = f.stats();
+        eprintln!(
+            "{end} {max_fall}: {status:?} tick {}, fell {fell}: {s:?}",
+            io.ticks
+        );
+        assert_eq!(status, FollowStatus::Arrived, "{end} {max_fall}");
+        assert!(fell <= max_fall + 0.3, "{end} {max_fall}: fell {fell}");
+        assert_eq!(s.replans, 0, "{s:?}");
+    }
+}
+
 /// Fall limits without a bound (or absurdly high ones) plan like high ones, below y 0 too.
 #[test]
 fn fall_limits_without_a_bound() {

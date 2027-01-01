@@ -5,6 +5,7 @@ use std::ops::ControlFlow;
 use super::io::{Io, world_of};
 use super::live::legacy_limits;
 use super::splice::plain_from;
+use super::state::Leg;
 use super::{Follower, Phase};
 use crate::Version;
 use crate::class::{Table, table};
@@ -125,6 +126,28 @@ pub(super) fn snapshot<W: BlockSource + ?Sized>(c: &Controller, w: &W) -> Vec<u1
     v
 }
 
+impl Leg {
+    /// Has the moves `which` picks (from step, into step) checked again as if a block of theirs
+    /// had changed, once they are among the next [`WATCH_STEPS`].
+    fn look_again(&mut self, which: impl Fn(&crate::Step, &crate::Step) -> bool) {
+        let steps = &self.ctrl.path().steps;
+        for k in 1..steps.len() {
+            if which(&steps[k - 1], &steps[k]) {
+                self.watch[k * WATCH_CELLS] = NO_BLOCK;
+            }
+        }
+    }
+
+    /// The player takes drops of up to `limit` unhurt now: when that has become less than the
+    /// path was planned for (slow falling ended), the deeper drops are checked again.
+    fn drops_checked(&mut self, limit: f64) {
+        if limit < self.fall_limit {
+            self.fall_limit = limit;
+            self.look_again(|a, b| a.feet_y - b.feet_y > limit + 1e-6);
+        }
+    }
+}
+
 impl Follower {
     /// Phase: a block on the way ahead changed: plan again before running into it, from the
     /// end of the move under way if the way still leads there, else from here. Watched on the
@@ -167,17 +190,22 @@ impl Follower {
     /// changed, or all of them once after a plan that took more than one tick (a block that
     /// changed after the search read it is in the snapshot already). Moves the follower
     /// changes blocks for itself (digs, places, doors) are left to the controller.
+    /// A deep drop counts as changed when the player no longer takes it unhurt
+    /// ([`Leg::drops_checked`]).
     /// Returns the step the first move no longer made starts from (the player may walk on up
     /// to it), `None` while the way ahead holds.
     fn path_broken<I: Io + ?Sized>(&mut self, ctx: &I) -> Option<usize> {
         let leg = self.leg.as_mut()?;
-        let ctrl = &leg.ctrl;
-        let steps = &ctrl.path().steps;
         if self.trip.world_replans >= MAX_WORLD_REPLANS
-            || leg.watch.len() != steps.len() * WATCH_CELLS
+            || leg.watch.len() != leg.ctrl.path().steps.len() * WATCH_CELLS
         {
             return None;
         }
+        if leg.fall_limit > f64::NEG_INFINITY {
+            leg.drops_checked(self.pf.config().fall_limit(ctx.safe_drop()));
+        }
+        let ctrl = &leg.ctrl;
+        let steps = &ctrl.path().steps;
         let version = ctrl.path().version;
         let t = table(version);
         let world = world_of(ctx);
@@ -226,6 +254,10 @@ impl Follower {
             // Moves into or out of a block the follower changes itself (a door it opens on
             // the way, a dug or placed block) are left to the controller.
             let a = &steps[b - 1];
+            if s.kind == MoveKind::DigDown && a.feet_y - s.feet_y > cfg.max_fall + 1e-6 {
+                // Dug with slow falling: the fall behind the floor is too deep without.
+                return false;
+            }
             !s.dig.is_empty()
                 || s.place.is_some()
                 || matches!(

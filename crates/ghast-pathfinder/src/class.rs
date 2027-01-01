@@ -83,6 +83,9 @@ pub(crate) mod flag {
     /// Floor flag of a planned step only: its floor is a block the path places (bridging,
     /// towering, a filled hole), a full cube the grid does not know yet.
     pub(crate) const PLACED: u32 = 1 << 31;
+    /// A right click on it opens a window, tunes it, ...: no block is placed against it unless
+    /// the player sneaks (of the full cubes only; no others are placed against).
+    pub(crate) const ACTIVATES: u32 = 1 << 29;
 }
 
 /// The planner's view of one block state.
@@ -449,6 +452,34 @@ fn classify(f: &Facts<'_>) -> Class {
         "sand" | "red_sand" | "gravel" | "anvil" | "chipped_anvil" | "damaged_anvil"
         | "dragon_egg" | "suspicious_sand" | "suspicious_gravel" => flags |= FALLING,
         n if n.ends_with("concrete_powder") => flags |= FALLING,
+        // `onUse` / `useItemOn` and `useWithoutItem` answer a click with a block in the hand (some
+        // only in one state, or for an operator). Redstone ore, a pumpkin or a bookshelf's top let
+        // the block be placed.
+        "crafting_table"
+        | "crafter"
+        | "furnace"
+        | "lit_furnace"
+        | "blast_furnace"
+        | "smoker"
+        | "barrel"
+        | "dispenser"
+        | "dropper"
+        | "noteblock"
+        | "note_block"
+        | "jukebox"
+        | "beacon"
+        | "loom"
+        | "cartography_table"
+        | "smithing_table"
+        | "respawn_anchor"
+        | "vault"
+        | "command_block"
+        | "chain_command_block"
+        | "repeating_command_block"
+        | "structure_block"
+        | "jigsaw"
+        | "test_block"
+        | "test_instance_block" => flags |= ACTIVATES,
         _ => {}
     }
     // A slab hugging one side over the full height (doors, open trapdoors).
