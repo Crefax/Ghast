@@ -2,7 +2,7 @@
 
 use ghast_client::{Buttons, Controls, Vec3};
 use ghast_pathfinder::{
-    Config, FollowConfig, FollowError, FollowStatus, Follower, Goal, Pathfinder,
+    Config, FollowConfig, FollowError, FollowStatus, Follower, Goal, Pathfinder, PlanError,
 };
 
 use crate::control::{Control, Hold, Release};
@@ -15,10 +15,38 @@ struct Chase {
     follower: Follower,
     /// The entity's feet block the current plan goes to.
     target: Option<[i32; 3]>,
-    /// The entity's feet block when following last failed (out of reach): wait until it moves.
+    /// The entity's feet block when following last failed: wait until it moves, or until
+    /// [`Chase::again_at`].
     failed_at: Option<[i32; 3]>,
+    /// The client tick to try again at though the entity stands still: the failure was not that
+    /// it is out of reach (a ride, a window, a crowd in the way, terrain still to load).
+    again_at: Option<u64>,
+    /// How long to stand after the next such failure.
+    pause: Pause,
     /// The entity's feet block when it was last looked up.
     seen_at: Option<[i32; 3]>,
+}
+
+/// The ticks [`Bot::follow_path`] stands after a failure that may pass by itself before it tries
+/// again: twice as long after each in a row (a server that always sets the bot back would
+/// otherwise keep it planning for ever).
+struct Pause(u64);
+
+impl Pause {
+    const FIRST: Pause = Pause(60);
+    const MOST: u64 = 1200;
+
+    /// Whether the last try did not fail.
+    fn is_first(&self) -> bool {
+        self.0 == Pause::FIRST.0
+    }
+
+    /// This failure's ticks; the next one's are more.
+    fn take(&mut self) -> u64 {
+        let ticks = self.0;
+        self.0 = (ticks * 2).min(Pause::MOST);
+        ticks
+    }
 }
 
 /// Feet block of a position.
@@ -254,7 +282,9 @@ impl Bot {
     /// has moved more than `range` (at least 2) blocks from where the current path goes, at
     /// most one plan at a time; within range it stands and looks at the entity. When the
     /// entity is out of reach (flying, across a gap too wide), the bot walks to the reachable
-    /// block closest to it and waits there until the entity moves.
+    /// block closest to it and waits there until the entity moves. After any other failure (a
+    /// ride or an open window for too long, a way that was held up) it tries again after three
+    /// seconds, then after twice as long each time, a minute at most.
     ///
     /// Runs until the entity is gone ([`Error::NoSuchEntity`]) or the task is cancelled (e.g.
     /// with [`Bot::timeout`] or [`crate::JoinHandle::abort`]); a respawn while it is paused for
@@ -287,6 +317,8 @@ impl Bot {
             follower,
             target: None,
             failed_at: None,
+            again_at: None,
+            pause: Pause::FIRST,
             seen_at: None,
         };
         let mut track = None;
@@ -339,7 +371,8 @@ impl Bot {
                         .is_none_or(|t| blocks_apart(t, goal_block) > retarget);
                     let waiting = c
                         .failed_at
-                        .is_some_and(|f| blocks_apart(f, goal_block) <= 1);
+                        .is_some_and(|f| blocks_apart(f, goal_block) <= 1)
+                        && c.again_at.is_none_or(|t| ctx.tick() < t);
                     if stale
                         && !waiting
                         && (!c.follower.is_planning() || c.target.is_none())
@@ -353,11 +386,28 @@ impl Bot {
                     if c.follower.status() == FollowStatus::Moving {
                         match c.follower.tick(ctx) {
                             FollowStatus::Failed(err) => {
-                                log::debug!("follow_path: {err}");
                                 c.failed_at = Some(goal_block);
                                 c.target = None;
+                                // No way at all, or none but for the moves that failed on this
+                                // one (held up by a crowd, set back): those may be free again.
+                                let s = c.follower.stats();
+                                let out_of_reach = err == FollowError::Plan(PlanError::NoPath)
+                                    && s.replans == 0
+                                    && s.pushed_replans == 0;
+                                if c.pause.is_first() && !out_of_reach {
+                                    log::warn!(
+                                        "follow_path of entity {id}: {err}; trying again after \
+                                         longer and longer pauses"
+                                    );
+                                } else {
+                                    log::debug!("follow_path: {err}");
+                                }
+                                c.again_at = (!out_of_reach).then(|| ctx.tick() + c.pause.take());
                             }
-                            FollowStatus::Arrived => c.target = None,
+                            FollowStatus::Arrived => {
+                                c.target = None;
+                                c.pause = Pause::FIRST;
+                            }
                             _ => {}
                         }
                     }
@@ -379,5 +429,19 @@ impl Bot {
             self.next_tick().await;
             self.check(mark)?;
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::Pause;
+
+    #[test]
+    fn the_pause_between_tries_grows() {
+        let mut p = Pause::FIRST;
+        assert!(p.is_first());
+        let ticks: Vec<u64> = (0..7).map(|_| p.take()).collect();
+        assert_eq!(ticks, [60, 120, 240, 480, 960, 1200, 1200]);
+        assert!(!p.is_first());
     }
 }

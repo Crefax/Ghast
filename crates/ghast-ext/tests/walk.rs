@@ -8,7 +8,7 @@ mod fake;
 use std::sync::{Arc, Mutex};
 
 use fake::{Proto, Setup};
-use ghast_client::Interests;
+use ghast_client::{BlockPos, Controls, Interests};
 use ghast_ext::pathfinder::{Budget, Config, DigCost, FollowConfig, Follower, Goal, Pathfinder};
 use ghast_ext::{Bot, Error, Ext, Walk};
 
@@ -283,6 +283,85 @@ async fn a_chase_shows_its_target<P: Proto>() {
     assert!(walks.iter().any(|w| w.done() > 1));
 }
 
+/// `follow_path` gave up for something other than the way (a window open for too long) while the
+/// entity stands still: it tries again by itself once that is over.
+async fn a_chase_goes_on_after_a_failure<P: Proto>() {
+    let end = [14.5, 64.0, 16.5];
+    let near = move |bot: &Bot| {
+        let p = bot.pose().pos;
+        (p.x - end[0]).hypot(p.z - end[2]) <= 3.0
+    };
+    let mut ext = Ext::new(move |bot| async move {
+        bot.wait_ticks(5).await;
+        bot.open_container(BlockPos::new(10, 64, 8)).await?;
+        let follow = FollowConfig::default().with_max_busy_ticks(Some(5));
+        let f = Follower::new(Pathfinder::new(Config::default()), follow);
+        let b = bot.clone();
+        let going = bot.spawn(async move { b.follow_path_with(f, 77, 2.0).await });
+        bot.wait_ticks(20).await;
+        assert!(!near(&bot) && !going.is_finished());
+        bot.close_window().await?;
+        for _ in 0..300 {
+            if near(&bot) {
+                return Ok(());
+            }
+            bot.next_tick().await;
+        }
+        panic!("it stands for ever at {:?}", bot.pose().pos);
+    })
+    .interests(Interests::ENTITIES);
+    let mut setup = Setup::flat().mob(77, "zombie", end, 10);
+    setup.blocks.insert([10, 64, 8], "chest");
+    setup.chest = Some(([10, 64, 8], vec![(0, "bread", 10)]));
+    fake::run::<P>(setup, &mut ext, 60).await;
+    ok(&ext);
+}
+
+/// The only way, one block wide, cannot be walked for a while (the server sets the bot back in it,
+/// as a crowd would hold it up), which bans it and ends in "no path": once it is free, the bot
+/// goes on by itself.
+async fn a_chase_through_a_passage_that_was_held_up<P: Proto>() {
+    let end = [22.5, 64.0, 8.5];
+    let mut ext = Ext::new(move |bot| async move {
+        bot.wait_ticks(5).await;
+        let b = bot.clone();
+        let going = bot.spawn(async move { b.follow_path(77, 2.0).await });
+        // Held up until the follower has given up: it stands for a second.
+        let (mut stood, mut held) = (0, 0);
+        while stood < 20 {
+            let (pos, keys) = bot.with(|ctx| (ctx.pose().pos, ctx.controls())).await?;
+            if pos.x > 12.0 {
+                bot.chat("/setback old");
+                (stood, held) = (0, held + 1);
+                bot.wait_ticks(6).await;
+                continue;
+            }
+            stood = if keys == Controls::NONE { stood + 1 } else { 0 };
+            bot.next_tick().await;
+        }
+        assert!(held >= 2 && !going.is_finished(), "held up {held} times");
+        for _ in 0..400 {
+            if bot.pose().pos.x > end[0] - 3.0 {
+                return Ok(());
+            }
+            bot.next_tick().await;
+        }
+        panic!("it stands for ever at {:?}", bot.pose().pos);
+    })
+    .interests(Interests::ENTITIES)
+    .interrupt_on_teleport(false);
+    let mut setup = Setup::flat().mob(77, "zombie", end, 10);
+    for x in -16..32 {
+        for z in [7, 9] {
+            for y in 64..=66 {
+                setup.blocks.insert([x, y, z], "stone");
+            }
+        }
+    }
+    fake::run::<P>(setup, &mut ext, 60).await;
+    ok(&ext);
+}
+
 /// The blocks a path digs, until the bot is past them.
 async fn digs_lie_ahead<P: Proto>() {
     let seen = Seen::default();
@@ -336,6 +415,8 @@ versions! {
     another_path_has_another_number
     a_walk_that_ends_is_gone
     a_chase_shows_its_target
+    a_chase_goes_on_after_a_failure
+    a_chase_through_a_passage_that_was_held_up
     digs_lie_ahead
 }
 
