@@ -1326,7 +1326,10 @@ window confirms (exactly once — the engine does not). `ctx.inventory()`, `ctx.
 (refused while turning or when the inventory refuses: one click in flight, same-tick order
 rules, unpredictable results), `ctx.open_inventory()`, `ctx.close_window()`;
 `ctx.events().inventory` carries change flags and click results. The held stack drives dig speed
-(tool, efficiency from NBT) and placing; an open GUI releases the mouse buttons.
+(tool, efficiency from NBT) and placing; an open GUI releases the mouse buttons. A use or
+a dig in progress when the server opens a screen goes on behind it and is released or aborted in the
+first tick after it, as in vanilla (26.4 aborts the dig as the screen opens; the player's own
+inventory ends both at once).
 
 ## Grim compatibility (`Client::force_step_position`, off by default, NOT vanilla)
 

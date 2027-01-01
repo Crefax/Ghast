@@ -1,6 +1,7 @@
 //! The key handling of the tick (`MinecraftClient.tick`'s key processing): the crosshair pick,
 //! then the hands with the buttons and the queued presses, then what the clicks change on the
-//! client. A screen, sleep and death take the buttons first (`screens.rs`).
+//! client. A screen, sleep and death take the buttons first (`screens.rs`); a use or a dig in
+//! progress goes on behind them.
 
 use super::*;
 
@@ -26,6 +27,10 @@ pub(super) fn keys<S: Sim>(c: &mut Core, sim: &mut S) {
             awake_eye_height(sim, c.opts.caps, c.pose.sneaking),
         )
     };
+    // Vanilla handles no keys while a screen is open, so a use or a dig goes on behind it. The
+    // player's own inventory is the exception (`passEvents` up to 1.16.5; from 26.1 on the key that
+    // opens it is handled in the same go as the buttons it releases): it ends both at once.
+    let behind_screen = taken && !own_inventory_only(c);
     // Queued presses (`TickContext::press`, [`queued_presses`]).
     let clicks = if c.clicks != 0 {
         queued_presses(c, taken)
@@ -119,8 +124,19 @@ pub(super) fn keys<S: Sim>(c: &mut Core, sim: &mut S) {
         may_dig: &|p, check| may_dig(sim, &c.inv, c.game_mode, p, check),
         rules,
     };
-    c.hands.tick(left, right, clicks, &mut io);
+    if behind_screen {
+        c.hands.screen_tick(&mut io);
+    } else {
+        c.hands.tick(left, right, clicks, &mut io);
+    }
     clicked(c, sim, first, right, &entity);
+}
+
+/// With the buttons taken: whether it is the player's own inventory alone that takes them.
+#[cold]
+#[inline(never)]
+fn own_inventory_only(c: &Core) -> bool {
+    c.inv.inventory_open() && !c.dead && !c.screens.sign_or_sleep()
 }
 
 /// Queued presses ([`TickContext::press`]), taken for this tick's key handling: vanilla

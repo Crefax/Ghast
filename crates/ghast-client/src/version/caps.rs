@@ -232,6 +232,10 @@ pub struct Capabilities {
     pub own_inventory_passes_keys: bool,
     /// When a change of the used hand's stack ends an item use.
     pub use_stop: UseStop,
+    /// A screen that opens aborts the dig in progress: 26.4 `Gui.setScreen` calls
+    /// `stopDestroyBlock`. Before it the dig goes on until the key handling after the screen (an
+    /// item use does on every version). The player's own inventory ends both on every version.
+    pub screen_stops_dig: bool,
     /// Creative digging as `attackBlock` / `updateBlockBreakingProgress` (26.x
     /// `startDestroyBlock` / `continueDestroyBlock`) do it: a start packet and the block broken
     /// at once (not by a sword, 26.x: a tool that cannot destroy blocks in creative), then
@@ -371,6 +375,7 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     conduit_power_haste: false,
     use_equip_swings: false,
     use_stop: UseStop::HeldReplaced,
+    screen_stops_dig: false,
     creative_instant_dig: true,
     invulnerable_eating: InvulnerableEating::Never,
     living_flags_drive_use: false,
@@ -511,6 +516,7 @@ pub(crate) const V26_4: Capabilities = Capabilities {
     physics: PhysicsRules::Modern26_4,
     data: DataSet::V26_4,
     entity_use_cooldown_gate: true,
+    screen_stops_dig: true,
     handshake_host_properties: true,
     ..V26_3
 };

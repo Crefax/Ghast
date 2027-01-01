@@ -5,7 +5,8 @@
 use super::tests::{engine, opts};
 use super::tests_answers::{all_versions, run, settled};
 use super::*;
-use crate::common::Teleport;
+use crate::common::{DigStatus, Teleport};
+use crate::version::DataSet;
 
 fn to(p: Vec3, relative: u32) -> Inbound {
     Inbound::Teleport(Teleport {
@@ -366,5 +367,155 @@ fn a_finished_behaviour_leaves_no_entity_events() {
         let store = e.sim.entities_mut().expect("tracked");
         assert_eq!(store.len(), usize::from(i));
         assert_eq!(store.drain_events().len(), 0, "tick {i}");
+    }
+}
+
+/// The server opens a chest.
+fn chest(e: &mut Engine<Box<dyn Sim>>) {
+    let kind = ghast_inventory::WindowKind::Chest { rows: 3 };
+    e.core.inv.on_open_window(5, Some(kind), "Menu".into());
+    e.handle(Inbound::OpenWindow(5));
+}
+
+/// The dig packets of a tick with these buttons.
+fn digs(
+    e: &mut Engine<Box<dyn Sim>>,
+    left: bool,
+    right: bool,
+    mut f: impl FnMut(&mut TickContext<'_>),
+) -> Vec<DigStatus> {
+    let out = run(e, |ctx| {
+        ctx.set_buttons(Buttons { left, right });
+        f(ctx);
+    });
+    let status = |o: &Outbound| match o {
+        Outbound::Dig { status, .. } => Some(*status),
+        _ => None,
+    };
+    out.iter().filter_map(status).collect()
+}
+
+/// Using the held stack (a golden apple; any item does on 26.x), the right button held.
+fn eating(v: GameVersion) -> Engine<Box<dyn Sim>> {
+    let mut e = settled(engine(v));
+    let apple = match e.core.opts.caps.data {
+        DataSet::V1_8 | DataSet::V1_12 => 322,
+        DataSet::V1_16_5 => i32::from(
+            ghast_data::v1_16_5::Item::from_name("golden_apple")
+                .unwrap()
+                .id(),
+        ),
+        _ => 900,
+    };
+    let stack = Some(ghast_inventory::Stack::new(apple, 8, 0));
+    if e.core.opts.caps.window_confirm {
+        e.core.inv.on_set_slot(0, 36, stack);
+    } else {
+        e.core.inv.on_set_slot_modern(0, 0, 36, stack);
+    }
+    e.core.hands.test_start_using(apple as u16);
+    assert_eq!(digs(&mut e, false, true, |_| {}), []);
+    assert!(e.core.hands.using_item(), "{v:?}");
+    e.core.hands.use_events.clear();
+    e
+}
+
+/// `MinecraftClient.tick` handles no keys while a screen is open (`currentScreen == null`): a use
+/// goes on behind a menu the server opens, to its finish or to the release after the menu.
+#[test]
+fn a_use_goes_on_behind_the_servers_screen() {
+    use crate::common::UseEvent;
+    for v in all_versions() {
+        // finished behind it, the button held or not
+        for held in [true, false] {
+            let mut e = eating(v);
+            chest(&mut e);
+            for _ in 0..40 {
+                assert_eq!(digs(&mut e, false, held, |_| {}), [], "{v:?}");
+                assert!(e.core.hands.using_item(), "{v:?}");
+            }
+            e.handle(Inbound::EntityStatus {
+                entity_id: 7,
+                status: 9,
+            });
+            assert!(
+                matches!(
+                    e.core.hands.use_events[..],
+                    [UseEvent::Finished { ticks: 41, .. }]
+                ),
+                "{v:?}: {:?}",
+                e.core.hands.use_events
+            );
+            assert_eq!(digs(&mut e, false, held, |_| {}), [], "{v:?}");
+        }
+        // the menu closes first: a raised button releases in that tick, a held one goes on
+        for held in [true, false] {
+            let mut e = eating(v);
+            chest(&mut e);
+            digs(&mut e, false, held, |_| {});
+            let out = digs(&mut e, false, held, |ctx| ctx.close_window().unwrap());
+            let release: &[DigStatus] = if held {
+                &[]
+            } else {
+                &[DigStatus::ReleaseUseItem]
+            };
+            assert_eq!(out, release, "{v:?}");
+            assert_eq!(e.core.hands.using_item(), held, "{v:?}");
+        }
+        // the player's own inventory: at once
+        let mut e = eating(v);
+        let out = digs(&mut e, false, true, |ctx| ctx.open_inventory().unwrap());
+        assert_eq!(out, [DigStatus::ReleaseUseItem], "{v:?}");
+        // death: the player is replaced, nothing is released
+        let mut e = eating(v);
+        e.handle(Inbound::Health(Health {
+            health: 0.0,
+            ..Health::default()
+        }));
+        for _ in 0..5 {
+            assert_eq!(digs(&mut e, false, false, |_| {}), [], "{v:?}");
+        }
+    }
+}
+
+/// A dig behind a menu the server opens: aborted in the first key handling after it (the button
+/// was released, the next press starts anew), on 26.4 as it opens (`Gui.setScreen`).
+#[test]
+fn a_dig_goes_on_behind_the_servers_screen() {
+    for v in all_versions() {
+        let digging = || {
+            let mut e = settled(engine(v));
+            // (the turn takes some ticks)
+            for _ in 0..20 {
+                digs(&mut e, false, false, |ctx| ctx.set_aim(90.0, 89.5));
+            }
+            digs(&mut e, false, false, |_| {});
+            assert_eq!(digs(&mut e, true, false, |_| {}), [DigStatus::Start]);
+            assert_eq!(digs(&mut e, true, false, |_| {}), [], "{v:?}");
+            e
+        };
+        let at_once = v.caps().screen_stops_dig;
+        let abort = |now: bool| if now { vec![DigStatus::Abort] } else { vec![] };
+        let mut e = digging();
+        chest(&mut e);
+        assert_eq!(digs(&mut e, true, false, |_| {}), abort(at_once), "{v:?}");
+        for _ in 0..5 {
+            assert_eq!(digs(&mut e, true, false, |_| {}), [], "{v:?}");
+            assert_eq!(e.core.hands.mining().is_some(), !at_once, "{v:?}");
+        }
+        let out = digs(&mut e, true, false, |ctx| ctx.close_window().unwrap());
+        if at_once {
+            assert_eq!(out, [DigStatus::Start], "{v:?}");
+        } else {
+            assert_eq!(out, [DigStatus::Abort], "{v:?}");
+            assert_eq!(
+                digs(&mut e, true, false, |_| {}),
+                [DigStatus::Start],
+                "{v:?}"
+            );
+        }
+        let mut e = digging();
+        let out = digs(&mut e, true, false, |ctx| ctx.open_inventory().unwrap());
+        assert_eq!(out, [DigStatus::Abort], "{v:?}: the own inventory");
     }
 }

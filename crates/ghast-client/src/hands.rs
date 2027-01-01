@@ -1148,6 +1148,9 @@ pub struct Hands {
     released: Option<(bool, u16, u32)>,
     left_was: bool,
     right_was: bool,
+    /// A screen without key handling is or was open since the last one, over a dig that is still
+    /// on: `setScreen` released the button, so the next key handling finds it up.
+    dig_behind_screen: bool,
     /// This tick's attacks (entity id, the attack-strength ticks before the attack reset
     /// them); the engine applies their effect on the player before the movement step.
     pub(crate) attacks: Vec<(i32, u32)>,
@@ -1419,18 +1422,14 @@ impl Hands {
     /// is a whole click with the same crosshair, so a miss's delay holds back the ones after
     /// it. A use in progress drops them.
     pub(crate) fn tick(&mut self, left: bool, right: bool, clicks: u8, io: &mut HandsIo<'_>) {
-        if self.cooldown_reset_pending {
-            self.cooldown_reset_pending = false;
-            self.ticks_since_swing = 0;
+        self.count_delays();
+        // The first key handling after the screen: the button counts as up, which stops the dig.
+        let (left, clicks) = if self.dig_behind_screen {
+            self.dig_behind_screen = false;
+            (false, 0)
         } else {
-            self.ticks_since_swing = self.ticks_since_swing.saturating_add(1);
-        }
-        if self.left_click_counter > 0 {
-            self.left_click_counter -= 1;
-        }
-        if self.right_click_delay > 0 {
-            self.right_click_delay -= 1;
-        }
+            (left, clicks)
+        };
         let t = io.target;
         self.released = None;
         if self.using {
@@ -1466,6 +1465,48 @@ impl Hands {
         self.send_click_block_to_controller(left, t, io);
         self.left_was = left;
         self.right_was = right;
+        self.check_used_hand(io);
+    }
+
+    /// One tick behind a screen the client does not handle keys under
+    /// (`Minecraft.tick`: `screen == null`; every screen but the player's own inventory): a use or
+    /// a dig in progress is neither released nor aborted and goes on, until the key handling after
+    /// the screen finds the buttons up. Only 26.4 aborts the dig as the screen opens
+    /// ([`Capabilities::screen_stops_dig`](crate::version::Capabilities::screen_stops_dig)).
+    #[cold]
+    #[inline(never)]
+    pub(crate) fn screen_tick(&mut self, io: &mut HandsIo<'_>) {
+        self.count_delays();
+        self.left_click_counter = 0;
+        self.released = None;
+        self.left_was = false;
+        self.right_was = false;
+        if io.caps.screen_stops_dig {
+            self.reset_block_removing(io);
+        }
+        self.dig_behind_screen = self.hitting;
+        self.check_used_hand(io);
+    }
+
+    /// The counters of a client tick: the attack strength, the miss delay and the use delay.
+    #[inline(always)]
+    fn count_delays(&mut self) {
+        if self.cooldown_reset_pending {
+            self.cooldown_reset_pending = false;
+            self.ticks_since_swing = 0;
+        } else {
+            self.ticks_since_swing = self.ticks_since_swing.saturating_add(1);
+        }
+        if self.left_click_counter > 0 {
+            self.left_click_counter -= 1;
+        }
+        if self.right_click_delay > 0 {
+            self.right_click_delay -= 1;
+        }
+    }
+
+    #[inline(always)]
+    fn check_used_hand(&mut self, io: &HandsIo<'_>) {
         // The player tick that follows (1.16.5 LivingEntity.tickActiveItemStack, 26.1
         // updatingUsingItem): the use ends silently once the used hand no longer holds that
         // item (a drop, a swap's slot updates). 1.8 / 1.12 compare the stack object, so they

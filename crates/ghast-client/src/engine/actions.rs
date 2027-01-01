@@ -5,8 +5,12 @@
 use super::*;
 
 impl TickContext<'_> {
-    /// Mouse buttons from now on (kept until changed; released by a join, a respawn or an
-    /// open window). Left held mines what the crosshair is on, right held uses / places
+    /// Mouse buttons from now on (kept until changed; released by a join or a respawn, up while
+    /// a screen is open). A use or a dig in progress when the server opens a screen (a window, the
+    /// sign editor, the sleep screen) goes on behind it, as in vanilla, and is released or aborted
+    /// in the first tick after it (26.4 aborts the dig as the screen opens); a right button still
+    /// held then keeps the use, a held left button starts its dig anew. The player's own inventory
+    /// ends both when it opens. Left held mines what the crosshair is on, right held uses / places
     /// (vanilla's key processing, after the behaviour and before the movement packet).
     /// A left press on air (or on nothing in reach) starts vanilla's 10-tick miss delay
     /// outside creative: no attack or dig until it ran out, and releasing the button ends it.
