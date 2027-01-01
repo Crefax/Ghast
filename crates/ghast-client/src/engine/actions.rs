@@ -242,7 +242,9 @@ impl TickContext<'_> {
 
     /// Attacks `entity` now (`use_entity` attack and the arm swing in the version's order,
     /// written before this tick's key handling; 1.9+ resets the attack cooldown). Refused
-    /// (`false`, nothing sent) while dead and unless [`TickContext::target_entity`] is that
+    /// (`false`, nothing sent) while dead, while a movement key paddles the boat the player steers
+    /// (1.9+: the hands are busy with the keys of the last tick, vanilla's click does nothing
+    /// then either) and unless [`TickContext::target_entity`] is that
     /// entity: the pick from the **sent** position with the **sent** look (the last movement
     /// packet's), not this tick's turn. A tick with an attack holds the turn by default
     /// ([`crate::Client::hold_turn_on_action`]), so the movement packet after it carries the
@@ -268,7 +270,10 @@ impl TickContext<'_> {
     /// `spectator_action`; no swing); before 26.x a spectator sends the attack packet and the
     /// swing, without the attack's effects or the attack strength reset.
     pub fn attack(&mut self, entity: i32) -> bool {
-        if self.core.dead || self.target_entity().is_none_or(|e| e.id != entity) {
+        if self.core.dead
+            || self.world.hands_busy()
+            || self.target_entity().is_none_or(|e| e.id != entity)
+        {
             return false;
         }
         if self.core.opts.caps.item_model == crate::version::ItemModel::Components
@@ -669,6 +674,8 @@ impl TickContext<'_> {
     /// once when it is instant for the held item. Refused (nothing sent, `false`) unless the
     /// crosshair from the sent pose is on exactly that block face, while the player is dead, and
     /// where the vanilla client starts no dig ([`TickContext::can_dig`] with the held stack).
+    /// Unlike [`TickContext::attack`] and [`TickContext::place`] it works while a movement key
+    /// paddles a boat: vanilla's held left button digs there too.
     pub fn dig(&mut self, pos: ghast_protocol::BlockPos, face: crate::common::Face) -> bool {
         if self.core.dead
             || !self
@@ -693,7 +700,8 @@ impl TickContext<'_> {
     /// Right-clicks `support`'s `face` at the absolute point `hit` (`block_place`, then an arm
     /// swing): places the held block or activates the block. Refused (nothing sent, `false`)
     /// while the player is dead (until the respawn the server would drop it without an answer,
-    /// and vanilla's death screen takes the input), unless the crosshair from the sent pose is
+    /// and vanilla's death screen takes the input), while a movement key paddles the boat the
+    /// player steers (1.9+, as [`TickContext::attack`]), unless the crosshair from the sent pose is
     /// on exactly that block face, beyond the world border, and on 1.8.9 /
     /// 1.12.2 when the vanilla client would write no packet because the held block cannot go
     /// there (the spot next to the face is not replaceable, or the block would overlap the
@@ -704,7 +712,7 @@ impl TickContext<'_> {
         face: crate::common::Face,
         hit: Vec3,
     ) -> bool {
-        if self.core.dead {
+        if self.core.dead || self.world.hands_busy() {
             return false;
         }
         let Some(t) = self.target().filter(|t| t.pos == support && t.face == face) else {

@@ -524,3 +524,86 @@ fn no_clicks_while_paddling() {
         }
     }
 }
+
+/// The behaviour's own actions while a movement key paddles the boat: `attack` and `place` are
+/// refused like the clicks. `dig` goes out: the held left button digs there too
+/// (`handleBlockBreaking` / `continueAttack` do not ask whether the hands are busy), with the same
+/// packets.
+#[cfg(feature = "v26_2")]
+#[test]
+fn actions_while_paddling() {
+    use super::tests_combat::{Kind, put, setup};
+    let t = Instant::now();
+    for &v in VERSIONS.iter().filter(|v| **v != GameVersion::V1_8_9) {
+        for paddling in [false, true] {
+            let what = format!("{v:?} paddling {paddling}");
+            let keys = Controls {
+                right: paddling,
+                ..Controls::default()
+            };
+            // In a boat that is (not) paddled since the last tick; the look goes over its edge, to
+            // a zombie or down to the ground.
+            let rowing = |pitch: f32| {
+                let mut e = setup(v);
+                board(&mut e, v);
+                if pitch == 0.0 {
+                    put(&mut e, 50, Kind::Zombie, Vec3::new(6.2, 64.0, 8.5));
+                }
+                for k in 0..42 {
+                    tick_with(&mut e, t, |ctx| {
+                        if k < 40 {
+                            ctx.set_aim(90.0, pitch);
+                        }
+                        ctx.set_controls(if k == 41 { keys } else { Controls::default() });
+                    });
+                }
+                e
+            };
+            let mut e = rowing(0.0);
+            let mut done = None;
+            let (n, _) = tick_with(&mut e, t, |ctx| {
+                assert_eq!(ctx.target_entity().map(|e| e.id), Some(50), "{what}");
+                done = Some(ctx.attack(50));
+            });
+            assert_eq!(done, Some(!paddling), "{what}: {n:?}");
+            let hits = ["use_entity", "swing", "punch"];
+            assert_eq!(
+                n.iter().filter(|x| hits.contains(x)).count(),
+                if paddling { 0 } else { 2 },
+                "{what}: {n:?}"
+            );
+
+            let mut e = rowing(35.0);
+            let mut done = None;
+            let (n, _) = tick_with(&mut e, t, |ctx| {
+                let b = ctx.target().expect("the ground");
+                done = Some(ctx.place(b.pos, b.face, b.hit));
+            });
+            assert_eq!(done, Some(!paddling), "{what}: {n:?}");
+            assert_eq!(n.contains(&"block_place"), !paddling, "{what}: {n:?}");
+            assert_eq!(n.contains(&"swing"), !paddling && v.caps().sends_swing);
+
+            let hand = |n: &[&'static str]| -> Vec<&'static str> {
+                let hand = ["block_dig", "swing", "punch"];
+                n.iter().copied().filter(|x| hand.contains(x)).collect()
+            };
+            let (by_action, digs) = tick_with(&mut rowing(35.0), t, |ctx| {
+                let b = ctx.target().expect("the ground");
+                assert!(ctx.dig(b.pos, b.face), "{what}");
+                ctx.set_controls(keys);
+            });
+            assert_eq!(digs.first(), Some(&DigStatus::Start), "{what}");
+            let (by_button, digs) = tick_with(&mut rowing(35.0), t, |ctx| {
+                ctx.set_buttons(Buttons {
+                    left: true,
+                    right: false,
+                });
+                ctx.set_controls(keys);
+            });
+            assert_eq!(digs.first(), Some(&DigStatus::Start), "{what}");
+            if paddling {
+                assert_eq!(hand(&by_action)[..2], hand(&by_button)[..2], "{what}");
+            }
+        }
+    }
+}
