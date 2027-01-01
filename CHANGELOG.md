@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.9 — 2027-01-02
+
 ### Added
 - `ghast-client`: `TickContext::camera_entity` (a spectator looking through an entity), `SignCloseReason::Portal`.
 
