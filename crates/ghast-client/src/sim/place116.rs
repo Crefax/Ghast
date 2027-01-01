@@ -41,7 +41,7 @@ fn outcome(
     yaw: f32,
     hit_y: Option<f64>,
 ) -> Option<Outcome> {
-    if !super::predict::border_contains(&ghast_physics::BlockView::world_border(world), pos) {
+    if !super::predict::border_contains(world.border(), pos) {
         return None;
     }
     let click = Click {

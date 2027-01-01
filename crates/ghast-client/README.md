@@ -711,6 +711,7 @@ reload at a time; 1.8 – 1.16: one pack at a time, a new one cancels the loadin
   rules (as before). `TickContext::set_mount_rules` still replaces them.
 - `ctx.world()` (`WorldView`): loaded columns and raw block states; `None` = not loaded.
   Typed reads on every version: `border()` (centre, interpolated size, warnings),
+  `in_border(pos)` (a block, by the version's rule for the blocks of the edge),
   `biome_at(x, y, z)` and `biome_name(id)` (26.x registry ids after the client's zoom,
   1.8.9 / 1.12.2 column biomes; 1.16.5 names only, its seeded zoom is not implemented),
   `block_entity_at(x, y, z)`, `block_light` / `sky_light` (1.8.9 / 1.12.2). Biomes, block
@@ -1069,7 +1070,8 @@ client tick.
 expected flight of a snowball, egg, ender pearl, potion, bottle o' enchanting, wind charge,
 trident or arrow (bow / crossbow) thrown now from the sent pose, without the random spread
 (`ThrowPrediction::max_spread` bounds it): the path and the first block hit, from the version's
-oracle-proven launch and server-side projectile tick. Entities in the way are not seen.
+oracle-proven launch and server-side projectile tick. Entities in the way are not seen. On 26.x
+the world border ends a flight too (`ThrowHit::border`); before, projectiles fly through it.
 
 ## Server list ping (`ghast_client::status`, every version)
 

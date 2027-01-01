@@ -236,6 +236,7 @@ impl World {
             } else {
                 b.set_size(p.new_diameter);
             }
+            b.set_max(p.portal_teleport_boundary);
         }
         self.apply_border(&BorderPacket {
             action: 3,

@@ -29,6 +29,7 @@ pub struct BorderState {
     center_x: f64,
     center_z: f64,
     extent: Extent,
+    max: i32,
 }
 
 impl Default for BorderState {
@@ -37,6 +38,7 @@ impl Default for BorderState {
             center_x: 0.0,
             center_z: 0.0,
             extent: Extent::Static(5.999_996_8e7),
+            max: 29_999_984,
         }
     }
 }
@@ -61,6 +63,11 @@ impl BorderState {
     pub fn set_center(&mut self, x: f64, z: f64) {
         self.center_x = x;
         self.center_z = z;
+    }
+
+    /// `setAbsoluteMaxSize` (initialize-border): how far from 0 a bound may be.
+    pub fn set_max(&mut self, max: i32) {
+        self.max = max;
     }
 
     /// `setSize`: a static border (set-border-size packet).
@@ -125,7 +132,8 @@ impl BorderState {
     }
 
     /// The border as collision reads it (`getMinX()` = `getMinX(0.0F)`): a moving border is at
-    /// its size before the last [`BorderState::tick`].
+    /// its size before the last [`BorderState::tick`]. Within the server's maximum
+    /// ([`WorldBorder::within`]).
     #[must_use]
     pub fn collision_border(&self) -> WorldBorder {
         let size = match self.extent {
@@ -137,5 +145,6 @@ impl BorderState {
             center_z: self.center_z,
             size,
         }
+        .within(self.max)
     }
 }

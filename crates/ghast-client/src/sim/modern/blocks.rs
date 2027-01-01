@@ -129,7 +129,7 @@ impl ModernSim {
             self.world
                 .dimension()
                 .map(|d| (d.kind.min_y, d.kind.height))?,
-            &ghast_physics::BlockView::world_border(&self.world),
+            || crate::sim::WorldView::in_border(self, p.pos),
         )?;
         let obstructed = holds_player(state, at, &self.player) || self.entity_in_cell(at);
         Some((at, state, obstructed))
@@ -188,7 +188,7 @@ impl ModernSim {
         &self,
         q: &crate::sim::predict::PlaceQuery<'_>,
     ) -> crate::sim::predict::PlaceRules {
-        if !crate::sim::Sim::in_border(self, q.pos) {
+        if !crate::sim::WorldView::in_border(self, q.pos) {
             return crate::sim::predict::PlaceRules {
                 block_packet: Some(false),
                 used: Some(false),
@@ -258,7 +258,7 @@ fn plain_placement_rule(
     p: &crate::sim::predict::PlaceSent<'_>,
     block_at: impl Fn(BlockPos) -> Option<BlockState>,
     (min_y, height): (i32, i32),
-    border: &ghast_physics::WorldBorder,
+    in_border: impl Fn() -> bool,
 ) -> Option<BlockState> {
     use super::data::{Block, Item};
     use crate::common::GameMode;
@@ -293,7 +293,7 @@ fn plain_placement_rule(
         return None;
     }
     // useItemOn: the clicked position inside the world border.
-    if !crate::sim::predict::modern_border_contains(border, p.pos) {
+    if !in_border() {
         return None;
     }
     // A full collision cube is never replaceable (BlockPlaceContext.replaceClicked is false):

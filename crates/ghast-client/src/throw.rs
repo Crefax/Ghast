@@ -8,7 +8,13 @@
 //! axis of the launch direction varies by up to [`ThrowPrediction::max_spread`] times the
 //! power), and where the server's copy of the player is when it differs from the last sent
 //! pose. The world is read through [`WorldView`]: unloaded columns are empty, as on a vanilla
-//! client, and the world border is not modelled.
+//! client.
+//!
+//! The world border: before 26.x a projectile flies through it (the server clips its way with
+//! the blocks only). On 26.x the server clips with the border too, a moving one where it is in
+//! that tick: a thrown item that leaves it breaks there, a pearl takes its player there, an
+//! arrow or a trident bounces off. [`ThrowHit::border`] marks that; the prediction ends with it
+//! (an arrow turns by a random angle and keeps a tenth of its speed).
 
 use crate::common::{Face, Vec3};
 use crate::sim::WorldView;
@@ -56,6 +62,9 @@ pub struct ThrowHit {
     pub point: Vec3,
     /// The tick of the hit, counted from 1 (the projectile's first tick).
     pub tick: u32,
+    /// 26.x: the world border stopped it, not a block: `block` is the last one inside on its
+    /// way, `face` the side it was flying towards.
+    pub border: bool,
 }
 
 /// A predicted flight.
@@ -114,10 +123,36 @@ pub(crate) struct Shooter {
 struct Raw<'a, S> {
     world: &'a dyn WorldView,
     decode: fn(Option<u32>) -> S,
+    /// The world border in the tick being run (the projectiles before 26.x do not ask for it).
+    border: std::cell::Cell<Option<ghast_world::Border>>,
+}
+
+impl<'a, S> Raw<'a, S> {
+    fn new(world: &'a dyn WorldView, decode: fn(Option<u32>) -> S) -> Self {
+        Raw {
+            world,
+            decode,
+            border: std::cell::Cell::new(world.border().copied()),
+        }
+    }
+
+    /// The server's next tick, which moves the border before the entities.
+    #[cfg(ghast_modern)]
+    fn next_tick(&self) {
+        if let Some(mut b) = self.border.get() {
+            b.advance(50);
+            self.border.set(Some(b));
+        }
+    }
 }
 
 impl<S: Copy> ghast_physics::BlockView for Raw<'_, S> {
     type State = S;
+    fn world_border(&self) -> ghast_physics::WorldBorder {
+        self.border
+            .get()
+            .map_or_else(Default::default, |b| crate::sim::border_now(&b))
+    }
     fn block(&self, x: i32, y: i32, z: i32) -> S {
         (self.decode)(self.world.raw_block(x, y, z))
     }
@@ -142,26 +177,30 @@ fn v3(a: [f64; 3]) -> Vec3 {
     Vec3::new(a[0], a[1], a[2])
 }
 
-/// Runs `tick` (one server tick of the projectile: its block hit and position, or `None` once
+/// A tick's hit: the block, the face, the point, whether it was the world border.
+type Hit = ([i32; 3], Face, [f64; 3], bool);
+
+/// Runs `tick` (one server tick of the projectile: its hit and position, or `None` once
 /// removed) up to `max_ticks` times from `start`.
 fn fly(
     start: [f64; 3],
     vel: [f64; 3],
     max_spread: f64,
     max_ticks: u32,
-    mut tick: impl FnMut() -> Option<(Option<([i32; 3], Face, [f64; 3])>, [f64; 3])>,
+    mut tick: impl FnMut() -> Option<(Option<Hit>, [f64; 3])>,
 ) -> ThrowPrediction {
     let mut path = vec![v3(start)];
     let mut hit = None;
     for t in 1..=max_ticks {
         let Some((h, pos)) = tick() else { break };
         path.push(v3(pos));
-        if let Some((b, face, p)) = h {
+        if let Some((b, face, p, border)) = h {
             hit = Some(ThrowHit {
                 block: BlockPos::new(b[0], b[1], b[2]),
                 face,
                 point: v3(p),
                 tick: t,
+                border,
             });
             break;
         }
@@ -264,7 +303,7 @@ fn modern<R: ghast_physics::modern::Rules>(
         [s.motion.x, s.motion.y, s.motion.z],
         s.on_ground,
     );
-    let w = Raw { world, decode };
+    let w = Raw::new(world, decode);
     let mut pr = Projectile::new(kind, start, l.vel).with_rotation(l.yaw, l.pitch);
     Some(fly(
         start,
@@ -275,8 +314,10 @@ fn modern<R: ghast_physics::modern::Rules>(
             if pr.removed() {
                 return None;
             }
+            w.next_tick();
             let h = p::tick_projectile::<R, _>(&mut pr, p::Side::Server, &w);
-            Some((h.map(|h| (h.pos, face(h.face), h.location)), pr.pos()))
+            let hit = h.map(|h| (h.pos, face(h.face), h.location, h.border));
+            Some((hit, pr.pos()))
         },
     ))
 }
@@ -311,13 +352,10 @@ fn v1_16_5(
         [s.motion.x, s.motion.y, s.motion.z],
         s.on_ground,
     );
-    let w = Raw {
-        world,
-        decode: |r| {
-            r.and_then(|id| BlockState::from_id(id as u16))
-                .unwrap_or(BlockState::AIR)
-        },
-    };
+    let w = Raw::new(world, |r| {
+        r.and_then(|id| BlockState::from_id(id as u16))
+            .unwrap_or(BlockState::AIR)
+    });
     let mut pr = Projectile::new(kind, start, l.vel).with_rotation(l.yaw, l.pitch);
     let spread = f64::from(spec.power) * launch::SPREAD * f64::from(spec.uncertainty);
     Some(fly(start, l.vel, spread, max_ticks, || {
@@ -325,7 +363,8 @@ fn v1_16_5(
             return None;
         }
         let h = p::tick_projectile(&mut pr, p::Side::Server, &w);
-        Some((h.map(|h| (h.pos, face(h.face), h.location)), pr.pos()))
+        let hit = h.map(|h| (h.pos, face(h.face), h.location, false));
+        Some((hit, pr.pos()))
     }))
 }
 
@@ -356,13 +395,10 @@ fn v1_12(
     } else {
         launch::shoot(s.yaw, s.pitch, &spec, Noise::NONE, motion, s.on_ground)
     };
-    let w = Raw {
-        world,
-        decode: |r| {
-            r.and_then(|id| BlockState::from_raw(id as u16))
-                .unwrap_or(BlockState::AIR)
-        },
-    };
+    let w = Raw::new(world, |r| {
+        r.and_then(|id| BlockState::from_raw(id as u16))
+            .unwrap_or(BlockState::AIR)
+    });
     let mut pr = Projectile::new(kind, start, l.vel).with_rotation(l.yaw, l.pitch);
     let spread = f64::from(spec.power) * launch::SPREAD * f64::from(spec.uncertainty);
     Some(fly(start, l.vel, spread, max_ticks, || {
@@ -370,7 +406,8 @@ fn v1_12(
             return None;
         }
         let h = p::tick_projectile(&mut pr, p::Side::Server, &w);
-        Some((h.map(|h| (h.pos, face(h.face), h.location)), pr.pos()))
+        let hit = h.map(|h| (h.pos, face(h.face), h.location, false));
+        Some((hit, pr.pos()))
     }))
 }
 
@@ -407,13 +444,10 @@ fn v1_8(
         &spec,
         Noise::NONE,
     );
-    let w = Raw {
-        world,
-        decode: |r| {
-            r.and_then(|id| BlockState::from_raw(id as u16))
-                .unwrap_or(BlockState::AIR)
-        },
-    };
+    let w = Raw::new(world, |r| {
+        r.and_then(|id| BlockState::from_raw(id as u16))
+            .unwrap_or(BlockState::AIR)
+    });
     let mut pr = Projectile::new(kind, l.pos, l.vel).with_rotation(l.yaw, l.pitch);
     let spread = f64::from(spec.power) * launch::SPREAD * f64::from(spec.uncertainty);
     Some(fly(l.pos, l.vel, spread, max_ticks, || {
@@ -421,7 +455,8 @@ fn v1_8(
             return None;
         }
         let h = p::tick_projectile(&mut pr, p::Side::Server, &w);
-        Some((h.map(|h| (h.pos, face(h.face), h.location)), pr.pos()))
+        let hit = h.map(|h| (h.pos, face(h.face), h.location, false));
+        Some((hit, pr.pos()))
     }))
 }
 

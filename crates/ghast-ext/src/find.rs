@@ -572,6 +572,23 @@ impl Bot {
         self.with(|ctx| ctx.world().border().copied()).await
     }
 
+    /// Whether the block at `pos` is inside the world border as the client has it now, by the
+    /// version's own rule for the blocks of the edge (see [`Bot::border`]): outside it the
+    /// client digs and places nothing. `true` for a session that keeps no world.
+    ///
+    /// ```no_run
+    /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
+    /// for ore in bot.find_blocks("diamond_ore", 32.0, 10).await? {
+    ///     if bot.in_border(ore).await? {
+    ///         println!("{ore:?} can be dug");
+    ///     }
+    /// }
+    /// # Ok(()) }
+    /// ```
+    pub async fn in_border(&self, pos: BlockPos) -> Result<bool, Error> {
+        self.with(move |ctx| ctx.world().in_border(pos)).await
+    }
+
     /// Up to `count` blocks matching `what` within `max_distance` of the eyes, nearest first
     /// (loaded columns only, over the dimension's whole build height). `what` is a name, an array of names or a predicate on
     /// [`Block`]. The search runs inside one tick: keep `max_distance` modest (32 blocks is

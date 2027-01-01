@@ -239,19 +239,27 @@ pub(crate) fn placing_uses_item(mode: crate::common::GameMode) -> bool {
     mode != crate::common::GameMode::Creative
 }
 
-/// 26.x `WorldBorder.isWithinBounds(BlockPos)`: the block's lower corner is inside.
+/// 26.x `WorldBorder.isWithinBounds(BlockPos)`: the block's lower corner is inside. `max`: how
+/// far from 0 the server lets a bound be.
 #[cfg(ghast_modern)]
-pub(crate) fn modern_border_contains(b: &ghast_physics::WorldBorder, pos: BlockPos) -> bool {
-    let h = b.size / 2.0;
-    let (x, z) = (f64::from(pos.x), f64::from(pos.z));
-    x >= b.center_x - h && x < b.center_x + h && z >= b.center_z - h && z < b.center_z + h
+pub(crate) fn modern_border_contains(
+    b: &ghast_physics::WorldBorder,
+    max: i32,
+    pos: BlockPos,
+) -> bool {
+    let (x, z, m) = (f64::from(pos.x), f64::from(pos.z), f64::from(max));
+    x >= b.west() && x < b.east() && z >= b.north() && z < b.south()
+        // (a bound beyond the maximum is at the maximum)
+        && x >= -m && x < m && z >= -m && z < m
 }
 
-/// 1.8.9 – 1.16.5 `WorldBorder.contains(BlockPos)` of a static border.
-pub(crate) fn border_contains(b: &ghast_physics::WorldBorder, pos: BlockPos) -> bool {
-    let h = b.size / 2.0;
+/// 1.8.9 – 1.16.5 `WorldBorder.contains(BlockPos)`: a part of the block is inside.
+pub(crate) fn border_contains(b: &ghast_world::Border, pos: BlockPos) -> bool {
     let (x, z) = (f64::from(pos.x), f64::from(pos.z));
-    x + 1.0 > b.center_x - h && x < b.center_x + h && z + 1.0 > b.center_z - h && z < b.center_z + h
+    let m = f64::from(b.portal_boundary);
+    super::border_now(b).contains_block(pos.x, pos.z)
+        // (a bound beyond the maximum is at the maximum)
+        && x + 1.0 > -m && x < m && z + 1.0 > -m && z < m
 }
 
 /// 1.8.9 / 1.12.2 `BlockItem.canPlaceItemBlock`, which the client's right click checks before it

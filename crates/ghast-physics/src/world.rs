@@ -103,6 +103,44 @@ impl Default for WorldBorder {
 const MAX_BORDER_RADIUS: f64 = 29_999_984.0;
 
 impl WorldBorder {
+    /// This border where the server allows its bounds no farther than `max` from 0 (the last
+    /// but two fields of its "initialize" packet, `max-world-size`; vanilla clamps each bound).
+    /// Exact where the clamped border is still a square, as around 0, 0; one that `max` cuts to
+    /// another shape has no centre and size and stays as it is.
+    #[inline]
+    #[must_use]
+    pub fn within(self, max: i32) -> WorldBorder {
+        // (Above it the accessors clamp anyway.)
+        if max >= 29_999_984 {
+            return self;
+        }
+        self.cut(f64::from(max))
+    }
+
+    #[cold]
+    #[inline(never)]
+    fn cut(self, max: f64) -> WorldBorder {
+        let low = |v: f64| if v < -max { -max } else { v };
+        let high = |v: f64| if v > max { max } else { v };
+        let bounds = [
+            low(self.west()),
+            high(self.east()),
+            low(self.north()),
+            high(self.south()),
+        ];
+        let [west, east, north, south] = bounds;
+        let cut = WorldBorder {
+            center_x: (west + east) / 2.0,
+            center_z: (north + south) / 2.0,
+            size: east - west,
+        };
+        if [cut.west(), cut.east(), cut.north(), cut.south()] == bounds {
+            cut
+        } else {
+            self
+        }
+    }
+
     /// West bound (minimum X).
     #[must_use]
     pub fn west(&self) -> f64 {
@@ -557,5 +595,32 @@ impl<W: BlockView> BlockView for Lent<'_, W> {
     #[inline(always)]
     fn tick_margins(&self) -> Option<&Margins> {
         Some(&self.cache.margins)
+    }
+}
+
+#[cfg(test)]
+mod border_tests {
+    use super::WorldBorder;
+
+    #[test]
+    fn within_cuts_to_a_square_or_not_at_all() {
+        let b = |center_x, center_z, size| WorldBorder {
+            center_x,
+            center_z,
+            size,
+        };
+        let wide = WorldBorder::default();
+        assert_eq!(wide.within(29_999_984), wide);
+        assert_eq!(wide.within(5000), b(0.0, 0.0, 10_000.0));
+        assert_eq!(b(100.0, -3.5, 6.0e7).within(5000), b(0.0, 0.0, 10_000.0));
+        // Two sides cut by the same length.
+        assert_eq!(
+            b(3000.0, -3000.0, 6000.0).within(5000),
+            b(2500.0, -2500.0, 5000.0)
+        );
+        // Nothing to cut; a shape that is no square.
+        for small in [b(10.3, 20.7, 99.9), b(3000.0, 0.0, 6000.0)] {
+            assert_eq!(small.within(5000), small);
+        }
     }
 }

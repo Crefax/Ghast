@@ -231,6 +231,18 @@ pub trait WorldView {
         None
     }
 
+    /// Whether the block at `pos` is inside the world border as the client has it now, by the
+    /// version's own rule: what its clicks ask before a dig or a placement. 26.x: the block's
+    /// lower corner is inside; before: any part of the block is. `true` for a view without a
+    /// world ([`WorldView::border`] is `None`: nothing is known to be in the way).
+    ///
+    /// The default is the rule before 26.x on [`WorldView::border`]; the 26.x views have their
+    /// own.
+    fn in_border(&self, pos: BlockPos) -> bool {
+        self.border()
+            .is_none_or(|b| predict::border_contains(b, pos))
+    }
+
     /// The biome id at a block position, as the client reads it for that block: 26.x the
     /// `minecraft:worldgen/biome` registry id (before 26.4 after vanilla's seeded zoom, from
     /// 26.4 on the block's own entry), 1.8.9 / 1.12.2 the column's per-(x, z) biome id.
@@ -301,6 +313,17 @@ pub trait WorldView {
         let blocks = |x: i32, y: i32, z: i32| self.block_query(x, y, z);
         crate::hands::pick(&blocks, eyes, look, reach)
     }
+}
+
+/// Where a border is now, as the physics reads it.
+pub(crate) fn border_now(b: &ghast_world::Border) -> ghast_physics::WorldBorder {
+    let (center_x, center_z) = b.center();
+    ghast_physics::WorldBorder {
+        center_x,
+        center_z,
+        size: b.size(),
+    }
+    .within(b.portal_boundary)
 }
 
 /// The join / respawn packets of the session (cheap `Bytes` copies).
@@ -696,22 +719,6 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// Whether `held` may dig the block at `pos` in adventure mode (its `CanDestroy` tag, 26.x
     /// its `can_break` component). `true` also where the client cannot decide it.
     fn can_destroy(&self, held: &ghast_inventory::Stack, pos: BlockPos) -> bool;
-    /// Whether the block at `pos` is inside the world border (the clicks' check: 1.8.9 – 1.16.5
-    /// `WorldBorder.contains(BlockPos)`).
-    fn in_border(&self, pos: BlockPos) -> bool {
-        self.border().is_none_or(|b| {
-            let (center_x, center_z) = b.center();
-            let size = b.size();
-            predict::border_contains(
-                &ghast_physics::WorldBorder {
-                    center_x,
-                    center_z,
-                    size,
-                },
-                pos,
-            )
-        })
-    }
     /// 1.8.9: the oracle-proven rules of a right click on a block (`ghast_data::v1_8::place`):
     /// whether the packet is written and the click taken, where they decide it.
     #[inline]

@@ -79,6 +79,7 @@ pub(crate) fn physics_border(b: &crate::Border) -> ghast_physics::WorldBorder {
         center_z,
         size: b.size(),
     }
+    .within(b.portal_boundary)
 }
 
 /// Minimal cursor over section data.

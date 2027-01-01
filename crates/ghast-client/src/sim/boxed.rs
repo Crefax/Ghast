@@ -26,6 +26,9 @@ impl WorldView for Box<dyn Sim> {
     fn border(&self) -> Option<&ghast_world::Border> {
         (**self).border()
     }
+    fn in_border(&self, pos: BlockPos) -> bool {
+        (**self).in_border(pos)
+    }
     fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         (**self).biome_at(x, y, z)
     }
@@ -176,9 +179,6 @@ impl Sim for Box<dyn Sim> {
     }
     fn can_destroy(&self, held: &ghast_inventory::Stack, pos: BlockPos) -> bool {
         (**self).can_destroy(held, pos)
-    }
-    fn in_border(&self, pos: BlockPos) -> bool {
-        (**self).in_border(pos)
     }
     fn place_rules(&self, q: &predict::PlaceQuery<'_>) -> predict::PlaceRules {
         (**self).place_rules(q)

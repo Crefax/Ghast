@@ -40,7 +40,7 @@ fn outcome(
 ) -> Outcome {
     // `onRightClick` first: a block outside the world border is not clicked (the item's use
     // in the air follows)
-    if !super::predict::border_contains(&ghast_physics::BlockView::world_border(world), pos) {
+    if !super::predict::border_contains(world.border(), pos) {
         return Outcome {
             block_packet: Some(false),
             used: Some(false),

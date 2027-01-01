@@ -36,7 +36,9 @@ pub struct Border {
     size: f64,
     lerp: Option<Lerp>,
     math: LerpMath,
-    /// Portal teleport boundary (`portalBoundary`).
+    /// The farthest a bound may be from 0 (the packet's `portalBoundary`; vanilla
+    /// `maxWorldBorderRadius` / `absoluteMaxSize`, the server's `max-world-size`): the border
+    /// ends there although [`Border::size`] says more.
     pub portal_boundary: i32,
     /// Warning time in seconds.
     pub warning_time: i32,

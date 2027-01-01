@@ -95,10 +95,7 @@ impl Sim16 {
         {
             return None;
         }
-        if !crate::sim::predict::border_contains(
-            &ghast_physics::BlockView::world_border(&self.world),
-            p.pos,
-        ) {
+        if !crate::sim::predict::border_contains(self.world.border(), p.pos) {
             return None;
         }
         let clicked = self.world.block_state(p.pos.x, p.pos.y, p.pos.z)?;

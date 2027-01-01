@@ -52,6 +52,15 @@ impl WorldView for ModernSim {
         Some(self.world.border())
     }
 
+    /// `WorldBorder.isWithinBounds(BlockPos)`: the block's corner.
+    fn in_border(&self, pos: BlockPos) -> bool {
+        crate::sim::predict::modern_border_contains(
+            &ghast_physics::BlockView::world_border(&self.world),
+            self.world.border().portal_boundary,
+            pos,
+        )
+    }
+
     fn biome_at(&self, x: i32, y: i32, z: i32) -> Option<u16> {
         self.world.biome_at(x, y, z)
     }
@@ -1442,14 +1451,6 @@ impl Sim for ModernSim {
     fn can_destroy(&self, held: &ghast_inventory::Stack, pos: BlockPos) -> bool {
         self.state(pos.x, pos.y, pos.z)
             .is_none_or(|s| super::adventure::can_break(held, s))
-    }
-
-    /// `WorldBorder.isWithinBounds(BlockPos)`: the block's corner.
-    fn in_border(&self, pos: BlockPos) -> bool {
-        crate::sim::predict::modern_border_contains(
-            &ghast_physics::BlockView::world_border(&self.world),
-            pos,
-        )
     }
 
     fn place_rules(

@@ -160,6 +160,11 @@ fn hold(e: &mut Engine<Box<dyn Sim>>, stack: Option<Stack>) {
 
 /// Everything beyond a border of 2 blocks around (100, 100).
 fn far_border(e: &mut Engine<Box<dyn Sim>>, v: GameVersion) {
+    border(e, v, 2.0, (100.0, 100.0));
+}
+
+/// A border `size` blocks wide around `center`.
+fn border(e: &mut Engine<Box<dyn Sim>>, v: GameVersion, size: f64, center: (f64, f64)) {
     macro_rules! legacy {
         ($v:ident) => {{
             use ghast_protocol::$v::play::clientbound::WorldBorder;
@@ -177,13 +182,13 @@ fn far_border(e: &mut Engine<Box<dyn Sim>>, v: GameVersion) {
             };
             vec![
                 RawPacket::from_packet(&WorldBorder {
-                    radius: Some(2.0),
+                    radius: Some(size),
                     ..none.clone()
                 }),
                 RawPacket::from_packet(&WorldBorder {
                     action: 2,
-                    x: Some(100.0),
-                    z: Some(100.0),
+                    x: Some(center.0),
+                    z: Some(center.1),
                     ..none
                 }),
             ]
@@ -193,8 +198,11 @@ fn far_border(e: &mut Engine<Box<dyn Sim>>, v: GameVersion) {
         ($v:ident) => {{
             use ghast_protocol::$v::play::clientbound as cb;
             vec![
-                RawPacket::from_packet(&cb::WorldBorderSize { diameter: 2.0 }),
-                RawPacket::from_packet(&cb::WorldBorderCenter { x: 100.0, z: 100.0 }),
+                RawPacket::from_packet(&cb::WorldBorderSize { diameter: size }),
+                RawPacket::from_packet(&cb::WorldBorderCenter {
+                    x: center.0,
+                    z: center.1,
+                }),
             ]
         }};
     }
@@ -248,6 +256,166 @@ fn adventure_digs_only_what_the_stack_allows() {
         hold(&mut e, None);
         mode(&mut e, 0.0);
         assert_eq!(tick(&mut e, t, true).1, [DigStatus::Start], "{v:?}");
+    }
+}
+
+/// `WorldView::in_border`: the blocks an edge at 98.5 and 101.5 cuts are inside before 26.x
+/// (`WorldBorder.contains(BlockPos)`: a part of them is), on 26.x only with their lower corner
+/// inside (`isWithinBounds(BlockPos)`). No border reaches beyond 29,999,984.
+#[test]
+fn the_blocks_of_the_edge() {
+    for &v in VERSIONS {
+        let (mut e, _) = looking_down(v);
+        let inside = |e: &Engine<Box<dyn Sim>>, x: i32, z: i32| {
+            let w: &dyn crate::WorldView = &e.sim;
+            w.in_border(ghast_protocol::BlockPos::new(x, 64, z))
+        };
+        assert!(inside(&e, 29_999_983, 0), "{v:?}");
+        assert!(!inside(&e, 29_999_984, 0), "{v:?}");
+        border(&mut e, v, 3.0, (100.0, 100.0));
+        let low = if v.caps().configuration_state { 99 } else { 98 };
+        for (k, want) in [(97, false), (98, low == 98), (99, true), (101, true)] {
+            assert_eq!(inside(&e, k, 100), want, "{v:?} x {k}");
+            assert_eq!(inside(&e, 100, k), want, "{v:?} z {k}");
+        }
+        assert!(!inside(&e, 102, 100) && !inside(&e, 100, 102), "{v:?}");
+    }
+}
+
+/// The version's "initialize" border packet (around 0, 0, `old` to `new` blocks wide within
+/// `ticks`, no bound farther than `max`).
+fn initialize(v: GameVersion, (x, old, new): (f64, f64, f64), ticks: i64, max: i32) -> RawPacket {
+    use bytes::BufMut;
+    use ghast_protocol::codec::McWrite;
+    use ghast_protocol::{v1_8, v1_12_2, v1_16_5, v26_1};
+    let mut b = bytes::BytesMut::new();
+    let modern = v.caps().configuration_state;
+    if !modern {
+        b.put_varint(3);
+    }
+    for f in [x, 0.0, old, new] {
+        b.put_f64(f);
+    }
+    // A VarLong of a small number: milliseconds before 26.x.
+    b.put_varint(ticks as i32 * if modern { 1 } else { 50 });
+    b.put_varint(max);
+    b.put_varint(5);
+    b.put_varint(15);
+    let id = match v {
+        GameVersion::V1_8_9 => v1_8::play::clientbound::id::WORLD_BORDER,
+        GameVersion::V1_12_2 => v1_12_2::play::clientbound::id::WORLD_BORDER,
+        GameVersion::V1_16_5 => v1_16_5::play::clientbound::id::WORLD_BORDER,
+        #[cfg(feature = "v26_2")]
+        GameVersion::V26_2 => ghast_protocol::v26_2::play::clientbound::id::INITIALIZE_WORLD_BORDER,
+        #[cfg(feature = "v26_3")]
+        GameVersion::V26_3 => ghast_protocol::v26_3::play::clientbound::id::INITIALIZE_WORLD_BORDER,
+        #[cfg(feature = "v26_4")]
+        GameVersion::V26_4 => ghast_protocol::v26_4::play::clientbound::id::INITIALIZE_WORLD_BORDER,
+        _ => v26_1::play::clientbound::id::INITIALIZE_WORLD_BORDER,
+    };
+    RawPacket::new(id, b.freeze())
+}
+
+/// The server's `max-world-size` (`setMaxWorldBorderRadius` / `setAbsoluteMaxSize`) ends a wider
+/// border, for the clicks and for the player's own collision.
+#[test]
+fn the_servers_maximum_ends_the_border() {
+    for &v in VERSIONS {
+        let (mut e, t) = looking_down(v);
+        // Off centre the cut border is no square: the clicks still know it.
+        for (x, size) in [(0.0, 6.0e7), (3000.0, 8000.0)] {
+            let p = initialize(v, (x, size, size), 0, 5000);
+            e.sim.world_packet(&p).unwrap();
+            let w: &dyn crate::WorldView = &e.sim;
+            let inside = |x| w.in_border(BlockPos::new(x, 64, 0));
+            assert!(inside(4999) && !inside(5000), "{v:?} {x}");
+            if x == 0.0 {
+                assert!(inside(-5000) && !inside(-5001), "{v:?}");
+            }
+        }
+        // The player walks east from 8.5, its half width 0.3.
+        let p = initialize(v, (0.0, 6.0e7, 6.0e7), 0, 9);
+        e.sim.world_packet(&p).unwrap();
+        for _ in 0..30 {
+            tick_with(&mut e, t, |ctx| {
+                ctx.set_aim(-90.0, 0.0);
+                ctx.set_controls(Controls {
+                    forward: true,
+                    ..Controls::NONE
+                });
+            });
+        }
+        let x = e.core.pose.pos.x;
+        assert!((x - 8.7).abs() < 1.0e-6, "{v:?} {x}");
+    }
+}
+
+/// `predict_throw` at a border (its south edge at z 10, the thrower at 8.5 looking south): the
+/// 26.x server clips the projectile's way with it (`clipIncludingBorder`), the older ones'
+/// projectiles know none (`World.rayTrace`, `BlockView.raycast`).
+#[test]
+fn throws_at_the_border() {
+    use crate::throw::{Shooter, Throw, predict};
+    let shooter = Shooter {
+        pos: Vec3::new(8.5, 64.0, 8.5),
+        eye_height: 1.62,
+        yaw: 0.0,
+        pitch: 0.0,
+        motion: Vec3::default(),
+        on_ground: true,
+    };
+    for &v in VERSIONS {
+        let (mut e, _) = looking_down(v);
+        for throw in [Throw::EnderPearl, Throw::Bow { ticks_held: 20 }] {
+            border(&mut e, v, 6.0e7, (0.0, 0.0));
+            let free = predict(&e.sim, v, throw, &shooter, 60).unwrap();
+            assert!(free.hit.is_none_or(|h| !h.border), "{v:?}");
+            border(&mut e, v, 20.0, (8.5, 0.0));
+            let p = predict(&e.sim, v, throw, &shooter, 60).unwrap();
+            if !v.caps().configuration_state {
+                assert_eq!(p, free, "{v:?} {throw:?}");
+                continue;
+            }
+            let hit = p.hit.unwrap();
+            assert!(hit.border, "{v:?} {throw:?} {hit:?}");
+            assert_eq!((hit.block.x, hit.block.z), (8, 9), "{v:?} {throw:?}");
+            assert_eq!(hit.face, Face::South, "{v:?} {throw:?}");
+            let edge = 10.0 - hit.point.z;
+            assert!(edge > 0.0 && edge < 1.0e-4, "{v:?} {throw:?} {edge}");
+            assert_eq!(p.path.len(), hit.tick as usize + 1);
+            assert_eq!(p.path.last(), Some(&hit.point), "{v:?} {throw:?}");
+        }
+        if v.caps().configuration_state {
+            // The edge moves on, 1 block per tick, while the pearl flies 1.5.
+            let mut b = bytes::BytesMut::new();
+            bytes::BufMut::put_f64(&mut b, 20.0);
+            bytes::BufMut::put_f64(&mut b, 220.0);
+            ghast_protocol::codec::McWrite::put_varint(&mut b, 100);
+            let id = match v {
+                GameVersion::V26_1 => {
+                    ghast_protocol::v26_1::play::clientbound::id::WORLD_BORDER_LERP_SIZE
+                }
+                #[cfg(feature = "v26_2")]
+                GameVersion::V26_2 => {
+                    ghast_protocol::v26_2::play::clientbound::id::WORLD_BORDER_LERP_SIZE
+                }
+                #[cfg(feature = "v26_3")]
+                GameVersion::V26_3 => {
+                    ghast_protocol::v26_3::play::clientbound::id::WORLD_BORDER_LERP_SIZE
+                }
+                #[cfg(feature = "v26_4")]
+                GameVersion::V26_4 => {
+                    ghast_protocol::v26_4::play::clientbound::id::WORLD_BORDER_LERP_SIZE
+                }
+                v => panic!("{v:?}"),
+            };
+            e.sim.world_packet(&RawPacket::new(id, b.freeze())).unwrap();
+            let p = predict(&e.sim, v, Throw::EnderPearl, &shooter, 60).unwrap();
+            let hit = p.hit.unwrap();
+            let edge = 10.0 + f64::from(hit.tick);
+            assert!(hit.border && hit.tick > 2, "{v:?} {hit:?}");
+            assert!((hit.point.z - edge).abs() < 1.0e-4, "{v:?} {hit:?}");
+        }
     }
 }
 
