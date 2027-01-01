@@ -170,7 +170,8 @@ pub(super) fn own_status(c: &mut Core, sim: &mut (impl Sim + ?Sized), status: i8
     }
 }
 
-/// `game_event`: weather, game mode, the respawn rule and the start of a level's chunks.
+/// `game_event`: weather, game mode, the End's exit portal, the respawn rule and the start of a
+/// level's chunks.
 pub(super) fn game_state(c: &mut Core, sim: &mut (impl Sim + ?Sized), reason: u8, value: f32) {
     match reason {
         // Weather (the 26.1 riptide reads the rain).
@@ -190,6 +191,14 @@ pub(super) fn game_state(c: &mut Core, sim: &mut (impl Sim + ?Sized), reason: u8
                 c.hands.stop_using();
             }
             c.pending.game_mode_changed = true;
+        }
+        // "Game won", the End's exit portal: the server took the player out of every world, ignores
+        // its moves and puts it back only on a respawn command. 1.12.2 and 1.16.5 send that at once
+        // for a player who has seen the credits (value 0); else the credits screen sends it when it
+        // ends or on Escape, pressed at once here.
+        4 => {
+            log::info!("[{}] t{} left the End: respawning", c.opts.name, c.tick);
+            c.out.push(Outbound::Respawn);
         }
         // 1.15+: "immediate respawn" gamerule (1 = no respawn screen).
         11 if c.opts.caps.immediate_respawn_rule => c.respawn_screen = value == 0.0,

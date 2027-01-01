@@ -430,7 +430,10 @@ impl TickContext<'_> {
         request
     }
 
-    /// Asks the server to respawn the player. Only sent while dead; returns whether it was.
+    /// Asks the server to respawn the player. Only sent while dead; returns whether it was. The
+    /// way home through the End's exit portal needs no call: the client answers the server's "game
+    /// won" by itself, without the credits, and the respawn follows
+    /// ([`TickEvents::respawned`]).
     pub fn respawn(&mut self) -> bool {
         if self.core.dead {
             self.core.out.push(Outbound::Respawn);

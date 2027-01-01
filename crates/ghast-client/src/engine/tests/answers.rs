@@ -532,3 +532,35 @@ fn a_death_message_respawns_only_us_and_only_without_the_screen() {
         assert_eq!(seen, 3, "{v:?}");
     }
 }
+
+/// The End's exit portal ("game won", reason 4): the server took the player out of every world
+/// and brings it back on a respawn command only. Each event is answered with exactly one, at once
+/// (credits seen before: value 0; the credits skipped: value 1), alive and with no call of the
+/// behaviour's, which sees the respawn like any other.
+#[test]
+fn the_ends_exit_portal_asks_to_respawn_once() {
+    let respawns = |out: &[Outbound]| out.iter().filter(|o| **o == Outbound::Respawn).count();
+    for v in all_versions() {
+        for value in [0.0, 1.0] {
+            let mut e = settled(engine(v));
+            let won = || Inbound::GameState { reason: 4, value };
+            assert_eq!(answer(&mut e, won()), [Outbound::Respawn], "{v:?}");
+            // until the respawn arrives: nothing more, and the behaviour need not (can not) ask
+            for _ in 0..30 {
+                let out = run(&mut e, |ctx| {
+                    assert!(!ctx.is_dead() && !ctx.events().died, "{v:?}");
+                    assert!(!ctx.respawn(), "{v:?}");
+                });
+                assert_eq!(respawns(&out), 0, "{v:?}");
+            }
+            e.handle(Inbound::Respawn {
+                dimension: "elsewhere".into(),
+                game_mode: GameMode::Survival,
+                keep: 0,
+            });
+            assert!(e.core.pending.respawned && !e.core.dead, "{v:?}");
+            // the next trip is answered again
+            assert_eq!(answer(&mut e, won()), [Outbound::Respawn], "{v:?}");
+        }
+    }
+}
