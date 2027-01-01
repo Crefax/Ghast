@@ -95,6 +95,7 @@ impl Inventory {
             age: 0,
             watch: 0,
             predicted: false,
+            refused: None,
         });
         self.flags.clicked = true;
         Ok(Outgoing::Click(ClickPacket {
@@ -266,6 +267,7 @@ impl Inventory {
             age: 0,
             watch,
             predicted,
+            refused: None,
         });
         self.flags.clicked = true;
         Outgoing::ContainerClick(ContainerClick {

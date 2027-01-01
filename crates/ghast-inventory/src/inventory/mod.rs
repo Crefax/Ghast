@@ -154,6 +154,10 @@ pub const DEFAULT_CLICK_SETTLE_TICKS: u32 = 4;
 /// Ticks a click may wait for its confirm before it is given up ([`ClickOutcome::TimedOut`]).
 pub const DEFAULT_CLICK_TIMEOUT_TICKS: u32 = 40;
 
+/// Legacy: the least ticks a click still waits for its confirm after the server resent the
+/// cursor (longer when the last confirm took longer).
+const REFUSED_CLICK_TICKS: u32 = 4;
+
 /// A click intent: the vanilla GUI gestures a bot needs. Slot numbers are the open screen's
 /// (window 0 when only the player inventory is open); [`OUTSIDE`] (-999) is a click outside the
 /// window.
@@ -446,11 +450,14 @@ pub enum ClickOutcome {
     /// The server agreed with the prediction.
     Accepted,
     /// The server disagreed. Legacy versions: it resends the window (the inventory waits for
-    /// it). 26.x: one of its updates contradicted the prediction (already applied; see
+    /// it), or a plugin cancelled the click (chest menus do; the server then resends the cursor
+    /// and sends no confirm, which is known a few ticks later). 26.x: one of its updates
+    /// contradicted the prediction (already applied; see
     /// [`Inventory::set_click_settle_ticks`]).
     Rejected,
     /// No confirm within the timeout (the server may not have had that window open), or none
-    /// to come: the player was replaced meanwhile (a respawn, a join).
+    /// to come: the player was replaced meanwhile (a respawn, a join), or (legacy versions) the
+    /// server opened or closed a window, as a menu does when its button is clicked.
     TimedOut,
 }
 
@@ -590,6 +597,9 @@ struct PendingClick {
     watch: u128,
     /// 26.x: the click was predicted (its cursor can be contradicted too).
     predicted: bool,
+    /// Legacy: the server resent the cursor meanwhile, as it does for a click a plugin
+    /// cancelled; ticks left for a confirm before the click counts as rejected.
+    refused: Option<u32>,
 }
 
 /// The bit of a slot location in [`PendingClick::watch`] (`None`: not representable).
@@ -647,6 +657,10 @@ pub struct Inventory {
     player_action: i16,
     pending: Option<PendingClick>,
     resync: Option<(i32, u32)>,
+    /// Legacy: the next cursor packet belongs to a window's opening or to a rejected click.
+    cursor_owed: bool,
+    /// Legacy: ticks the last confirm took.
+    confirm_age: u32,
     flags: TickFlags,
     timeout: u32,
     settle: u32,
@@ -737,6 +751,8 @@ impl Inventory {
             player_action: 0,
             pending: None,
             resync: None,
+            cursor_owed: false,
+            confirm_age: 0,
             flags: TickFlags::default(),
             timeout: DEFAULT_CLICK_TIMEOUT_TICKS,
             settle: DEFAULT_CLICK_SETTLE_TICKS,
@@ -847,6 +863,7 @@ impl Inventory {
         *self = Inventory {
             timeout: self.timeout,
             settle: self.settle,
+            confirm_age: self.confirm_age,
             book: std::mem::take(&mut self.book),
             hotbar_writes: self.hotbar_writes,
             tags16: self.tags16.take(),
@@ -878,20 +895,16 @@ impl Inventory {
         }
         if let Some(p) = &mut self.pending {
             p.age += 1;
-            if self.version.is_modern() && p.age >= self.settle {
-                self.events.clicks.push(ClickResult {
-                    window_id: p.window_id,
-                    action: p.action,
-                    outcome: ClickOutcome::Accepted,
-                });
-                self.pending = None;
-            } else if p.age >= self.timeout {
-                self.events.clicks.push(ClickResult {
-                    window_id: p.window_id,
-                    action: p.action,
-                    outcome: ClickOutcome::TimedOut,
-                });
-                self.pending = None;
+            if let Some(left) = &mut p.refused {
+                *left = left.saturating_sub(1);
+            }
+            let (age, refused) = (p.age, p.refused == Some(0));
+            if self.version.is_modern() && age >= self.settle {
+                self.resolve_pending(ClickOutcome::Accepted);
+            } else if refused {
+                self.resolve_pending(ClickOutcome::Rejected);
+            } else if age >= self.timeout {
+                self.resolve_pending(ClickOutcome::TimedOut);
             }
         }
         if let Some((_, age)) = &mut self.resync {

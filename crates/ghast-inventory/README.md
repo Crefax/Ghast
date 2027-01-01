@@ -256,6 +256,13 @@ grid, or no recipe at all — vanilla then aliases the grid stacks).
 
 - **One click in flight**: further clicks get `Pending` until the confirm with the click's action
   number arrives (`ClickOutcome::Accepted`), or `TimedOut` after 40 ticks (`set_click_timeout`).
+- **Menu plugins**: CraftBukkit sends no confirm for a click a plugin cancelled, only the true
+  cursor and slots. Such a click is `Rejected` when no confirm follows the cursor within 4 ticks
+  (more on a slow link, by the time the last confirm took). A window the server opens or closes
+  ends the click in flight at once (`TimedOut`); the new window can be clicked in the next tick.
+  Three cancelled clicks cannot be told from a lost confirm and still take the 40 ticks: on an
+  empty slot with an empty cursor (no answer at all), and the two drop keys over a slot (only
+  that slot is resent).
 - **Reject → resync**: on a rejected confirm the server marks the window, sends `window_items`
   and the cursor; clicks get `Resyncing` until that `window_items` arrives. The answer to every
   rejected confirm (window 0 or the open window; Grim's pings included) is

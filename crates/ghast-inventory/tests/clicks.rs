@@ -1325,6 +1325,206 @@ fn click_timeout() {
     assert_eq!(inv.drain_events().clicks[0].outcome, ClickOutcome::TimedOut);
 }
 
+/// Ticks until the click in flight has an outcome: how many it took, and the outcome.
+fn wait_outcome(inv: &mut Inventory) -> (u32, ClickOutcome) {
+    for n in 0..=60 {
+        if let Some(r) = inv.drain_events().clicks.first() {
+            return (n, r.outcome);
+        }
+        inv.tick();
+    }
+    panic!("the click never ended");
+}
+
+/// Sends a click without answering it; its action number.
+fn send(inv: &mut Inventory, c: Click) -> i16 {
+    inv.tick();
+    match inv.click(c) {
+        Ok(Outgoing::Click(p)) => p.action,
+        other => panic!("{c:?}: {other:?}"),
+    }
+}
+
+const TAKE_0: Click = Click::Pickup {
+    slot: 0,
+    right: false,
+};
+
+/// A one-row menu (window 1) with a stone in slot 0, its opening's cursor packet read, and the
+/// contents the server resends.
+fn menu(v: Version) -> (Inventory, Vec<Option<Stack>>) {
+    let kind = WindowKind::Chest { rows: 1 };
+    let mut inv = window_inv(v, kind, &[(0, s(STONE, 1))], &[]);
+    inv.on_set_slot(-1, -1, None);
+    inv.drain_events();
+    let mut items = vec![None; kind.container_len(v) + 36];
+    items[0] = Some(s(STONE, 1));
+    (inv, items)
+}
+
+/// CraftBukkit servers answer a click that a plugin cancelled with the true slots and no
+/// confirm: the whole window and the cursor, or the cursor and the clicked slot.
+#[test]
+fn cancelled_click_ends_without_a_confirm() {
+    for v in ALL {
+        for whole in [true, false] {
+            let (mut inv, items) = menu(v);
+            send(&mut inv, TAKE_0);
+            inv.tick();
+            if whole {
+                inv.on_window_items(1, items);
+                inv.on_set_slot(-1, -1, None);
+            } else {
+                inv.on_set_slot(-1, -1, None);
+                inv.on_set_slot(1, 0, Some(s(STONE, 1)));
+            }
+            let (ticks, outcome) = wait_outcome(&mut inv);
+            assert_eq!(outcome, ClickOutcome::Rejected, "{v:?}");
+            assert!(ticks <= 5, "{v:?}: {ticks} ticks");
+            assert_eq!((cursor(&inv), count(&inv, 0)), (None, Some((STONE, 1))));
+            assert_eq!(inv.can_click(), Ok(()), "{v:?}");
+        }
+    }
+}
+
+/// Slots and a cursor the server sent before it read the click (a plugin that refreshes the
+/// menu, the end of an earlier correction) do not end a click whose confirm follows; nor does
+/// the resend CraftBukkit puts before the confirm of a taken crafting result.
+#[test]
+fn old_corrections_do_not_reject_a_good_click() {
+    for v in ALL {
+        let (mut inv, items) = menu(v);
+        let action = send(&mut inv, TAKE_0);
+        for _ in 0..3 {
+            inv.on_window_items(1, items.clone());
+            inv.on_set_slot(-1, -1, None);
+            inv.on_set_slot(-1, -1, None);
+            inv.on_set_slot(1, 0, Some(s(STONE, 1)));
+            inv.tick();
+            assert!(inv.pending(), "{v:?}");
+        }
+        inv.on_transaction(1, action, true);
+        assert_eq!(wait_outcome(&mut inv).1, ClickOutcome::Accepted, "{v:?}");
+    }
+}
+
+/// The same on a slow link: the wait follows the time the last confirm took.
+#[test]
+fn old_corrections_on_a_slow_link() {
+    for v in ALL {
+        let (mut inv, items) = menu(v);
+        // the first click shows the round trip, the second meets the old packets
+        for old_packets in [false, true] {
+            let action = send(&mut inv, TAKE_0);
+            if old_packets {
+                inv.on_window_items(1, items.clone());
+                inv.on_set_slot(-1, -1, None);
+            }
+            for _ in 0..12 {
+                inv.tick();
+            }
+            inv.on_transaction(1, action, true);
+            assert_eq!(wait_outcome(&mut inv).1, ClickOutcome::Accepted, "{v:?}");
+            // the menu puts its stone back
+            inv.on_window_items(1, items.clone());
+            inv.on_set_slot(-1, -1, None);
+        }
+    }
+}
+
+/// A rejected click's window arrives, the next click goes out, and only then the cursor of that
+/// same correction is read: it says nothing about the new click.
+#[test]
+fn the_cursor_of_an_earlier_rejection_is_not_an_answer() {
+    for v in ALL {
+        let (mut inv, items) = menu(v);
+        let first = send(&mut inv, TAKE_0);
+        inv.on_transaction(1, first, false);
+        inv.on_window_items(1, items);
+        inv.drain_events();
+        // that correction's cursor packet is still on the way: the stack stays on the cursor
+        let second = send(&mut inv, TAKE_0);
+        inv.on_set_slot(-1, -1, None);
+        for _ in 0..10 {
+            inv.tick();
+        }
+        assert!(inv.pending(), "{v:?}");
+        inv.on_transaction(1, second, true);
+        assert_eq!(wait_outcome(&mut inv).1, ClickOutcome::Accepted, "{v:?}");
+    }
+}
+
+/// The server opens or closes a window with a click in flight: it no longer reads that click,
+/// or its plugin did so instead of a confirm. The new window can be clicked at once.
+#[test]
+fn a_new_window_ends_the_click_in_flight() {
+    let kind = WindowKind::Chest { rows: 1 };
+    for v in ALL {
+        let (mut inv, items) = menu(v);
+        let action = send(&mut inv, TAKE_0);
+        inv.on_open_window(2, Some(kind), "{}".into());
+        inv.on_window_items(2, items.clone());
+        inv.on_set_slot(-1, -1, None);
+        assert_eq!(wait_outcome(&mut inv), (0, ClickOutcome::TimedOut), "{v:?}");
+        // 1.8.8 still rejects the click under the old window's id: nothing to wait for
+        assert_eq!(inv.on_transaction(1, action, false), None);
+        assert!(!inv.resyncing());
+        send(&mut inv, TAKE_0);
+
+        let (mut inv, _) = menu(v);
+        send(&mut inv, TAKE_0);
+        inv.on_close_window();
+        assert_eq!(wait_outcome(&mut inv), (0, ClickOutcome::TimedOut), "{v:?}");
+    }
+}
+
+/// What does not end a click: the same window opened again (plugins change a title that way),
+/// a server close while the click was made in the player inventory, and the client's own close.
+#[test]
+fn clicks_whose_confirm_still_comes() {
+    let kind = WindowKind::Chest { rows: 1 };
+    for v in ALL {
+        let (mut inv, _) = menu(v);
+        let action = send(&mut inv, TAKE_0);
+        inv.on_open_window(1, Some(kind), "{}".into());
+        assert!(inv.pending());
+        inv.on_transaction(1, action, true);
+        assert_eq!(wait_outcome(&mut inv).1, ClickOutcome::Accepted, "{v:?}");
+
+        let mut inv = player_inv(v, &[(9, s(STONE, 5))]);
+        let take = Click::Pickup {
+            slot: 9,
+            right: false,
+        };
+        let action = send(&mut inv, take);
+        inv.on_close_window();
+        assert!(inv.pending());
+        inv.on_transaction(0, action, true);
+        assert_eq!(wait_outcome(&mut inv).1, ClickOutcome::Accepted, "{v:?}");
+
+        let (mut inv, _) = menu(v);
+        let action = send(&mut inv, TAKE_0);
+        inv.tick();
+        inv.close().unwrap();
+        assert!(inv.pending());
+        inv.on_transaction(1, action, true);
+        assert_eq!(wait_outcome(&mut inv).1, ClickOutcome::Accepted, "{v:?}");
+    }
+}
+
+/// A click rejected after its window was closed: no contents will come for that window.
+#[test]
+fn a_rejection_of_a_closed_window_waits_for_nothing() {
+    for v in ALL {
+        let (mut inv, _) = menu(v);
+        let action = send(&mut inv, TAKE_0);
+        inv.tick();
+        inv.close().unwrap();
+        assert_eq!(inv.on_transaction(1, action, false), None);
+        assert!(!inv.resyncing(), "{v:?}");
+    }
+}
+
 /// A respawn while a click waits for its confirm: the click still gets a result, and one that
 /// was not drained yet is not lost.
 #[test]

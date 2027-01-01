@@ -18,6 +18,14 @@ impl Inventory {
     /// client has no screen for; ignored). Any open screen is closed client-side first.
     pub fn on_open_window(&mut self, id: i32, kind: Option<WindowKind>, title: ByteString) {
         let Some(kind) = kind else { return };
+        // The same window opened again (plugins change its title that way) is still the one the
+        // server reads clicks of.
+        if self.pending.is_none_or(|p| p.window_id != id) {
+            self.end_unread_click();
+        }
+        if self.open_id() != id {
+            self.cursor_owed = true;
+        }
         if self.screen != ScreenState::None {
             self.close_screen();
         }
@@ -47,12 +55,52 @@ impl Inventory {
 
     /// `close_window` from the server (closes whatever is open, whatever the id).
     pub fn on_close_window(&mut self) {
+        // window 0 never closes on the server: its clicks are still read
+        if self.pending.is_some_and(|p| p.window_id != 0) {
+            self.end_unread_click();
+        }
         if self.screen != ScreenState::None {
             let was_window = matches!(self.screen, ScreenState::Window(_));
             self.close_screen();
             if was_window {
                 self.events.closed = true;
             }
+        }
+    }
+
+    /// Legacy: the server changed windows with a click in flight, so no confirm comes. Either it
+    /// had not read the click yet and drops it (another window id), or a plugin changed the
+    /// window during the click, after which CraftBukkit 1.12 / 1.16.5 answers nothing (1.8.8 may
+    /// still send a confirm for the old window; nobody waits for it). A confirm always leaves
+    /// before a later window.
+    fn end_unread_click(&mut self) {
+        if !self.version.is_modern() {
+            self.resolve_pending(ClickOutcome::TimedOut);
+        }
+    }
+
+    /// Legacy: the server sent the cursor with a click in flight. It does so only as part of a
+    /// correction: with a window's contents (its opening, a rejected click, a plugin's
+    /// `updateInventory`), or as CraftBukkit's whole answer to a click a plugin cancelled, which
+    /// gets no confirm. The packet does not say which, so the click is given up only when no
+    /// confirm follows: one that was read before the click has it a round trip behind, the
+    /// resend before a crafting click's confirm has it right behind.
+    fn cursor_with_click_in_flight(&mut self) {
+        let owed = std::mem::take(&mut self.cursor_owed);
+        let grace = REFUSED_CLICK_TICKS.max(self.confirm_age.saturating_add(2));
+        if !owed && let Some(p) = &mut self.pending {
+            p.refused.get_or_insert(grace);
+        }
+    }
+
+    /// Ends the click in flight (if any) with `outcome`.
+    pub(super) fn resolve_pending(&mut self, outcome: ClickOutcome) {
+        if let Some(p) = self.pending.take() {
+            self.events.clicks.push(ClickResult {
+                window_id: p.window_id,
+                action: p.action,
+                outcome,
+            });
         }
     }
 
@@ -191,6 +239,9 @@ impl Inventory {
     /// `PlayerInventory` index, window 0 slots 36..45 always reach window 0, others only the
     /// current screen.
     pub fn on_set_slot(&mut self, window_id: i32, slot: i16, item: Option<Stack>) {
+        if window_id == -1 && !self.version.is_modern() {
+            self.cursor_with_click_in_flight();
+        }
         if self.creative_items_ignore_legacy(window_id, slot) {
             return;
         }
@@ -332,13 +383,7 @@ impl Inventory {
 
     /// 26.x: the settling click is resolved as rejected.
     pub(super) fn reject_pending_modern(&mut self) {
-        if let Some(p) = self.pending.take() {
-            self.events.clicks.push(ClickResult {
-                window_id: p.window_id,
-                action: p.action,
-                outcome: ClickOutcome::Rejected,
-            });
-        }
+        self.resolve_pending(ClickOutcome::Rejected);
     }
 
     /// 26.1 `container_set_content` (vanilla `initializeContents`): window 0 or the open
@@ -590,24 +635,24 @@ impl Inventory {
         accepted: bool,
     ) -> Option<Outgoing> {
         let w = i32::from(window_id);
+        let known = w == 0 || w == self.open_id();
         if let Some(p) = self.pending
             && p.window_id == w
             && p.action == action
         {
-            self.pending = None;
-            let outcome = if accepted {
+            self.confirm_age = p.age;
+            // a rejection is followed by the window's contents and the cursor; the contents of a
+            // window that is no longer open are dropped, so nothing waits for them
+            self.cursor_owed = !accepted;
+            if !accepted && known {
+                self.resync = Some((w, 0));
+            }
+            self.resolve_pending(if accepted {
                 ClickOutcome::Accepted
             } else {
-                self.resync = Some((w, 0));
                 ClickOutcome::Rejected
-            };
-            self.events.clicks.push(ClickResult {
-                window_id: w,
-                action,
-                outcome,
             });
         }
-        let known = w == 0 || w == self.open_id();
         (known && !accepted).then_some(Outgoing::Confirm { window_id, action })
     }
 
