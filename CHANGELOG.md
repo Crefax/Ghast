@@ -8,6 +8,49 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+- `ghast-viewer`: the page shows the world border: the moving wall as the vanilla client draws it (its colour tells whether the
+  border stands, grows or shrinks), the outline on the map, and the red edge of the screen close to it in first person. The free
+  and third-person cameras see it from far off as a faint box. It is part of recordings, the dash cam and replays. The setting
+  "World border" hides the wall.
+- `ghast-ext`: `Bot::border` reads the world border (centre, size now, size it moves to), `Bot::in_border` tells whether a block
+  is inside. `ghast-client`: `WorldView::in_border`, by each version's own rule.
+- `ghast-client`: `predict_throw` ends a flight at the world border on 26.x (`ThrowHit::border`). On 1.8.9 to 1.16.5
+  projectiles ignore the border, in vanilla too.
+- `ghast-inventory`: `Window::contents_received`. `ghast-entity`: `Entities::trim_events`. `ghast-pathfinder`: `Controller::set_using_item`.
+
+### Fixed
+- `ghast-client`: the exit portal of the End no longer leaves the bot outside every world: the "game won" event is answered
+  with the respawn that ends the credits.
+- `ghast-client`: the server's `max-world-size` ends the world border, and on 1.8.9 to 1.16.5 a moving border no longer falls
+  behind while the bot's column is not loaded.
+- `ghast-inventory`: on 1.8.9 to 1.16.5 a click that a plugin cancels, as in every chest menu, ends after a few ticks instead of
+  blocking all clicks for 40 and failing with `ClickTimedOut`, and a window that opens can be clicked at once.
+- `ghast-inventory`: on 26.x a shift-click on a crafting result for several batches is `Accepted`, not `Rejected`.
+- `ghast-client`: on 26.x a use that the server ends (a shield disabled by an axe) ends in the client too, and a slot change
+  during a use ends it only when the hand then holds another item.
+- `ghast-client`: a screen that the server opens no longer cancels a meal, a drawn bow or (before 26.4) a dig.
+- `ghast-client`: `attack` and `place` send nothing while the player paddles a boat.
+- `ghast-client`: marker armour stands (holograms) no longer catch the crosshair on 1.8.9 and 1.12. With
+  `Interests::ENTITY_TRACKING` alone, entities have their right boxes and item stacks there.
+- `ghast-client`: a respawn in the same world keeps what is known about mounts and simulated entities, and entity events stay
+  bounded while the player's column is not loaded.
+- `ghast-client`: `edit_book` on 1.16.2 and 1.16.3 names the hand, as these versions read it; `follow_transfers` counts the
+  transfers in a row, not those of the whole run.
+- `ghast-ext`: `wait_server_ticks` goes on when the server's time jumps (another world, another server); `open_container` waits
+  for the contents; a click from a task of its own is no longer reported as `ClickTimedOut` although it was accepted; `consume`
+  right after another one no longer fails on 1.9+; `move_items` and `put_item` return `SlotTaken` when the slot takes nothing or only a part.
+- `ghast-pathfinder`: the follower waits for the chunks after a teleport out of view on 26.x (it failed with `StartUnknown`);
+  walks back in when it stands beyond the world border, and plans again when a moving border reaches its path; starts no run to
+  a gap jump while an item is in use (the slow run fell short); plans a deep drop again when slow falling has ended; notices a
+  wall on the last step and a missing floor also with digging or placing on; and no longer opens a crafting table, furnace or
+  chest it wants to build on.
+- `ghast-ext`: `Bot::follow_path` tries again after a failure that passes, with a pause that grows up to a minute (it stood
+  still for good).
+- `ghast-viewer`: clouds keep their colour when an entity is in the picture; the page goes on when the computer's clock is set
+  back; a new dash cam segment no longer holds up the bot's tick. A recording in memory is
+  compressed beside the tick and ends at 64 MB, so a dash cam holds at most two such segments (three for a moment).
+
 ## 0.9.7 — 2026-12-30
 
 ### Changed
