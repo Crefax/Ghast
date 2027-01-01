@@ -520,8 +520,9 @@ impl ReplayStream {
         // (paused: as far apart as they were)
         let speed = if self.speed > 0.0 { self.speed } else { 1.0 };
         let ms = f64::from(ms);
+        let start = self.meta.clock.unwrap_or(self.meta.start);
         let map = |t: f64| {
-            let rec = ms + (t - self.meta.start - ms).clamp(-CLOCK_OFF, CLOCK_OFF);
+            let rec = ms + (t - start - ms).clamp(-CLOCK_OFF, CLOCK_OFF);
             self.anchor_wall + (rec - self.anchor_rec) / speed
         };
         let mut keep = false;
@@ -717,6 +718,7 @@ mod tests {
             name: "2026-01-01_00-00".into(),
             account: "Bot".into(),
             start: 0.0,
+            clock: None,
             end: None,
             bytes: 0,
             raw: 0,
@@ -805,6 +807,7 @@ mod tests {
             name: "2026-01-01_00-00".into(),
             account: "Bot".into(),
             start: START,
+            clock: None,
             end: None,
             bytes: 0,
             raw: 0,
@@ -883,6 +886,35 @@ mod tests {
         }
         seen.sort_unstable();
         assert_eq!(seen, [s::POSE, s::TIME], "it stands still");
+        tx.send(ReplayCmd::Close).unwrap();
+        run.await.unwrap();
+        let _ = std::fs::remove_dir_all(file.parent().unwrap());
+    }
+
+    /// The frames go by a clock of their own: one that is an hour off from the computer's when the
+    /// recording starts moves nothing.
+    #[tokio::test]
+    async fn the_clock_of_the_frames_is_not_the_computers() {
+        let (file, mut meta) = stepped("wire");
+        // (4 s in, by which `stepped` is an hour ahead)
+        meta.clock = Some(START + 3_600_000.0);
+        let page = SlowPage::default();
+        let (tx, rx) = mpsc::unbounded_channel();
+        let out = Box::new(page.clone());
+        let run = ReplayStream::new(out, meta, file.clone(), "fp", 5990.0, 0.0).run(rx);
+        let before = now_ms();
+        let run = tokio::spawn(run);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        let after = now_ms();
+        let got = page.take().concat();
+        let m = messages(&got).map(Result::unwrap);
+        let pose = m.filter(|m| m.ty == s::POSE).last().unwrap();
+        let t = f64::from_le_bytes(pose.body[..8].try_into().unwrap()) + 40.0;
+        assert!(
+            (before - 1.0..after + 1.0).contains(&t),
+            "{} off",
+            t - after
+        );
         tx.send(ReplayCmd::Close).unwrap();
         run.await.unwrap();
         let _ = std::fs::remove_dir_all(file.parent().unwrap());

@@ -51,8 +51,9 @@ Types used below:
 - `json` is a whole payload of UTF-8 JSON.
 - Angles are radians. Yaw 0 looks to −z (north), and +yaw turns left (π/2 looks to −x). Pitch
   > 0 looks up. Conversion from vanilla degrees: `yaw = π − yaw°·π/180`, `pitch = −pitch°·π/180`.
-- Times (`serverMs`) are the server's wall clock in ms. The page estimates the offset with
-  `PING`/`PONG` and interpolates poses with it.
+- Times (`serverMs`) are the server's clock in ms: the Unix time when it was first asked, then on
+  evenly, also when the computer's clock is set (from 0.9.8 on; before, that clock). The page estimates
+  the offset with `PING`/`PONG` and interpolates poses with it.
 - `SELF` (`0xffffffff`) stands for the bot itself, wherever an entity id stands. The bot's own entity is
   never spawned on the page.
 
@@ -430,7 +431,8 @@ Recordings are made in revision 2, those of releases to 0.9.2 are in revision 1;
 A recording (`<name>.rec`) is a gzip stream of records `u32 ms, u32 length, frame`. `ms` counts
 from the bot's first in-game frame; frames before it are stamped 0. The frames are exactly what a
 page would have received, so playback rewrites only the clock fields of `POSE` and `TIME` onto
-the playback clock, and blanks the recorded `HELLO`. The replay's own `HELLO` has the recorded
+the playback clock (`clock` in the meta file is the `serverMs` at `ms` 0; without it, `start`), and
+blanks the recorded `HELLO`. The replay's own `HELLO` has the recorded
 one's revision and game. Seeking compacts the frames up to the
 target (the last state per column, block and entity, nothing of the worlds before the last
 `RESET`, no one-off effects) and sends them at once. Seeking

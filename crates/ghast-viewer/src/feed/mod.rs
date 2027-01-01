@@ -29,8 +29,8 @@ mod world;
 pub use columns::{ColumnJob, ColumnSlot, Encoded};
 
 use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
-use std::sync::Arc;
-use std::time::{SystemTime, UNIX_EPOCH};
+use std::sync::{Arc, OnceLock};
+use std::time::{Instant, SystemTime, UNIX_EPOCH};
 
 use bytes::Bytes;
 use ghast_client::connect::Socks5Proxy;
@@ -53,12 +53,40 @@ use crate::tiles::draws_block_entity;
 use crate::version::Version;
 use crate::window::Window;
 
-/// Wall clock in ms since the Unix epoch (the page's clock sync compares against it).
+/// The clock of everything that goes to a page, in ms: the Unix time at the first call in this process,
+/// and from there on evenly, whatever the computer's clock is set to meanwhile. (The page's clock sync
+/// goes by it, and drops a pose that is older than the last one: with a clock that is set back the bot
+/// would stand still.)
 #[must_use]
 pub fn now_ms() -> f64 {
+    static CLOCK: OnceLock<Clock> = OnceLock::new();
+    CLOCK.get_or_init(|| Clock::new(wall_ms())).ms()
+}
+
+/// The computer's clock, ms since the Unix epoch: for what people read. It can be set.
+pub(crate) fn wall_ms() -> f64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0.0, |d| d.as_secs_f64() * 1000.0)
+}
+
+/// Goes evenly from a time on.
+struct Clock {
+    start: f64,
+    since: Instant,
+}
+
+impl Clock {
+    fn new(start: f64) -> Self {
+        Clock {
+            start,
+            since: Instant::now(),
+        }
+    }
+
+    fn ms(&self) -> f64 {
+        self.start + self.since.elapsed().as_secs_f64() * 1000.0
+    }
 }
 
 /// What the feed reads from the bot during a tick. Implemented for ghast's `TickContext`; tests
@@ -1381,6 +1409,20 @@ mod tests {
             .filter(|m| m.ty == ty)
             .map(|m| m.body.to_vec())
             .collect()
+    }
+
+    /// The clock of the wire starts with the computer's and does not ask it again: that may be set
+    /// back while a page is open.
+    #[test]
+    fn the_wire_has_a_clock_of_its_own() {
+        let c = Clock::new(wall_ms() + 30_000.0);
+        let (first, wall) = (c.ms(), wall_ms());
+        std::thread::sleep(std::time::Duration::from_millis(30));
+        let went = c.ms() - first;
+        assert!((29.0..5000.0).contains(&went), "{went}");
+        assert!(c.ms() - wall > 29_000.0, "it does not follow");
+        assert!((now_ms() - wall_ms()).abs() < 60_000.0, "ms since 1970");
+        assert!(now_ms() <= now_ms());
     }
 
     #[test]

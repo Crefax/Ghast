@@ -28,7 +28,7 @@ use flate2::write::GzEncoder;
 use serde::{Deserialize, Serialize};
 
 use crate::Viewer;
-use crate::feed::now_ms;
+use crate::feed::{now_ms, wall_ms};
 use crate::hub::StreamId;
 use crate::protocol::s;
 use crate::stream::Out;
@@ -56,6 +56,10 @@ pub struct ReplayMeta {
     pub account: String,
     /// Start, ms since the Unix epoch.
     pub start: f64,
+    /// The same moment on the clock of the frames ([`crate::now_ms`]), which goes on evenly when the
+    /// computer's is set. (Recordings before 0.9.8 do not have it: there it is `start`.)
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub clock: Option<f64>,
     /// End (missing while recording or after a crash).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub end: Option<f64>,
@@ -94,6 +98,7 @@ impl ReplayMeta {
             name: name.to_string(),
             account: String::new(),
             start: stamp_ms(name),
+            clock: None,
             end: None,
             bytes: rec.len(),
             raw: 0,
@@ -285,8 +290,8 @@ fn write_record(gz: &mut GzEncoder<Spill>, ms: u32, frame: &[u8]) -> std::io::Re
 /// A frame on its way to the disk.
 struct Queued {
     ms: u32,
-    /// The recording's start, as known with this frame.
-    start: f64,
+    /// The recording's `start` and `clock`, as known with this frame.
+    start: (f64, Option<f64>),
     frame: Bytes,
 }
 
@@ -336,7 +341,7 @@ impl RecState {
         if !self.started && shows_in_game(&frame) {
             self.started = true;
             self.t0 = Instant::now();
-            self.meta.start = now_ms();
+            (self.meta.start, self.meta.clock) = (wall_ms(), Some(now_ms()));
         }
         let ms = if self.started {
             self.t0.elapsed().as_millis().min(u128::from(u32::MAX)) as u32
@@ -362,7 +367,7 @@ impl RecState {
                     );
                     false
                 } else {
-                    let start = self.meta.start;
+                    let start = (self.meta.start, self.meta.clock);
                     self.waiting.push(Queued { ms, start, frame });
                     if queued < WAKE_AT && after >= WAKE_AT {
                         self.bell.notify_one();
@@ -472,7 +477,7 @@ impl DiskWriter {
                 write_record(&mut self.gz, q.ms, &q.frame)?;
                 let cost = q.frame.len() + QUEUED;
                 self.queued.fetch_sub(cost, Ordering::Relaxed);
-                self.meta.start = q.start;
+                (self.meta.start, self.meta.clock) = q.start;
                 self.meta.raw += q.frame.len() as u64 + 8;
                 self.meta.frames += 1;
             }
@@ -596,7 +601,8 @@ impl FeedRecorder {
             meta: ReplayMeta {
                 name: String::new(),
                 account: viewer.config().account.clone(),
-                start: now_ms(),
+                start: wall_ms(),
+                clock: None,
                 end: None,
                 bytes: 0,
                 raw: 0,
