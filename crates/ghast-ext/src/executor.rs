@@ -874,6 +874,9 @@ impl Bot {
     /// about once a second, so the wait ends up to ~20 ticks late (use it for waits of a
     /// second or more: a crop's growth, a furnace, a respawn timer). Waits for the first
     /// update when none arrived yet. Fails with [`Error::Disconnected`] when the session ends.
+    /// Worlds can have game times of their own (Bukkit's do, and so does the next server behind
+    /// a proxy): after a respawn, a dimension change or a time that jumps back, the ticks
+    /// counted so far stay and the count goes on from the new time.
     ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
@@ -882,15 +885,27 @@ impl Bot {
     /// ```
     pub async fn wait_server_ticks(&self, n: u64) -> Result<(), Error> {
         let n = i64::try_from(n).unwrap_or(i64::MAX);
-        let start = loop {
-            if let Some(t) = self.with(|ctx| ctx.server_game_time()).await? {
-                break t;
-            }
-            self.next_tick().await;
-        };
+        let mut counted = 0i64;
+        // the last time read, and the world it belongs to
+        let mut last: Option<i64> = None;
+        let mut world = self.respawns();
+        // the next update is the first of a new world: a time to start from, no progress
+        let mut fresh = false;
         loop {
             let now = self.with(|ctx| ctx.server_game_time()).await?;
-            if now.is_some_and(|t| t.saturating_sub(start) >= n) {
+            let respawns = self.respawns();
+            fresh |= respawns != world;
+            world = respawns;
+            if let Some(t) = now
+                && last != now
+            {
+                if !fresh && let Some(old) = last {
+                    counted = counted.saturating_add(t.saturating_sub(old).max(0));
+                }
+                last = now;
+                fresh = false;
+            }
+            if last.is_some() && counted >= n {
                 return Ok(());
             }
             self.next_tick().await;

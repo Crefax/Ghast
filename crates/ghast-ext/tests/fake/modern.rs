@@ -205,7 +205,7 @@ macro_rules! modern {
                 .unwrap()
             }
 
-            fn after_chunks() -> Vec<RawPacket> {
+            fn after_chunks(age: i64) -> Vec<RawPacket> {
                 use ghast_protocol::$proto::play::clientbound::id;
                 // game event 13: the level's chunks are on their way
                 let mut b = BytesMut::new();
@@ -214,7 +214,7 @@ macro_rules! modern {
                 // the world's age, as a server sends it at the join (a camel's pose changes
                 // count from it: one at age 0 would still be standing up)
                 let time = ghast_protocol::$proto::play::clientbound::UpdateTime {
-                    age: 1000,
+                    age,
                     clock_updates: Vec::new(),
                 };
                 vec![

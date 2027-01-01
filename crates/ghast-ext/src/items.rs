@@ -551,7 +551,9 @@ impl Bot {
     /// Fails with [`Error::Click`] ([`ClickError::NoScreen`]: no screen open),
     /// [`Error::CursorHeld`] (the cursor holds a stack), [`Error::NotEnough`] (`from` holds
     /// fewer), [`Error::SlotTaken`] (`to` holds another item, or no room for `count` more) and
-    /// the click errors.
+    /// the click errors. `SlotTaken` also comes when the slot does not accept the item, or not
+    /// `count` of it (one item in an enchanting table): what fits is in it then, the rest back
+    /// in `from`.
     ///
     /// ```no_run
     /// # async fn f(bot: ghast_ext::Bot) -> Result<(), ghast_ext::Error> {
@@ -649,6 +651,11 @@ impl Bot {
         .await?;
         // the whole stack with one left click, or one item per right click
         let (clicks, each) = if whole { (1, count) } else { (count, 1) };
+        // What went in is what left the cursor: the slot may refuse the item or take fewer
+        // than its stack size (a furnace's fuel, an enchanting table), and the slot's own count
+        // can change meanwhile (fuel burns).
+        let on_cursor = || self.with(|ctx| ctx.inventory().cursor().map_or(0, Stack::count));
+        let mut held = on_cursor().await?;
         let mut r = Ok(());
         for _ in 0..clicks {
             r = self
@@ -663,7 +670,14 @@ impl Bot {
             if r.is_err() {
                 break;
             }
-            mv.delivered += each;
+            let left = on_cursor().await?;
+            let moved = (held - left).max(0);
+            held = left;
+            mv.delivered += moved;
+            if moved < each {
+                r = Err(Error::SlotTaken(to));
+                break;
+            }
         }
         if whole && r.is_ok() {
             mv.carrying = None;
@@ -1043,7 +1057,8 @@ impl Bot {
         Err(Error::Timeout)
     }
 
-    /// Right-clicks the container at `pos` (chest, furnace, ...) and waits for its window.
+    /// Right-clicks the container at `pos` (chest, furnace, ...) and waits for its window and
+    /// what is in it (up to 40 ticks more; a window whose contents never come is returned too).
     /// While the client still has air there it waits up to 20 ticks for the block (one
     /// placed a moment ago may not have arrived yet), then fails with [`Error::NoBlock`];
     /// [`Error::NotLoaded`] when its chunk is not loaded. With plugins, the windows stay this
@@ -1117,18 +1132,36 @@ impl Bot {
             let w = self
                 .with(|ctx| {
                     let inv = ctx.inventory();
-                    inv.window().map(|w| Container {
-                        id: w.id(),
-                        kind: w.kind(),
-                        slots: inv.container_len(),
+                    inv.window().map(|w| {
+                        let c = Container {
+                            id: w.id(),
+                            kind: w.kind(),
+                            slots: inv.container_len(),
+                        };
+                        (c, ctx.events().inventory.window_synced)
                     })
                 })
                 .await?;
-            if let Some(c) = w {
+            if let Some((c, mut synced)) = w {
                 // The owner keeps WINDOW while the container is open.
                 self.keep_window(c.id).await?;
-                // The contents come right after the open packet.
-                self.next_tick().await;
+                // The contents come right after the open packet, most often in the same tick:
+                // later when the link delays them.
+                let mut waited = 0;
+                while !synced && waited < 40 {
+                    self.next_tick().await;
+                    waited += 1;
+                    let id = c.id;
+                    synced = self
+                        .with(move |ctx| {
+                            let open = ctx.open_window() == Some(id);
+                            !open || ctx.events().inventory.window_synced
+                        })
+                        .await?;
+                }
+                if waited == 0 {
+                    self.next_tick().await;
+                }
                 return Ok(c);
             }
         }

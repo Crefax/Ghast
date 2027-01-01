@@ -78,6 +78,8 @@ pub struct Setup {
     pub seat_teleports: bool,
     /// Wall time before the server answers a placement or an item use.
     pub lag: Duration,
+    /// Wall time between a chest's window and its contents.
+    pub contents_late: Duration,
 }
 
 /// The fate of a cast bobber, after the given milliseconds of wall time.
@@ -119,6 +121,7 @@ impl Setup {
             refuse: false,
             seat_teleports: false,
             lag: Duration::ZERO,
+            contents_late: Duration::ZERO,
         }
     }
 
@@ -253,8 +256,8 @@ pub trait Proto {
     fn join() -> Vec<RawPacket>;
     /// A chunk column with sections for y 48..=79 (`state` of every block there).
     fn chunk(cx: i32, cz: i32, state: &dyn Fn([i32; 3]) -> u32) -> RawPacket;
-    /// What follows the chunks (26.x: the level-load start event).
-    fn after_chunks() -> Vec<RawPacket> {
+    /// What follows the chunks (26.x: the level-load start event and the world's age).
+    fn after_chunks(_age: i64) -> Vec<RawPacket> {
         Vec::new()
     }
     fn items(window: u8, items: &[Item]) -> RawPacket;
@@ -386,7 +389,7 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
     for &(s, n, k) in &setup.inventory {
         inv[s] = Some((n, k));
     }
-    queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, 1);
+    queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, 1, setup.time);
     if setup.dead {
         c.queue(&P::health(0.0, 20));
     }
@@ -540,7 +543,16 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                     "/respawn" => {
                         teleport += 1;
                         c.queue(&P::respawn());
-                        queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, teleport);
+                        let w = setup.spawn;
+                        queue_world::<P>(&mut c, &blocks, &inv, w, teleport, game_time);
+                    }
+                    // into a world whose game time is far behind, or far ahead
+                    "/younger" | "/older" => {
+                        teleport += 1;
+                        game_time = Some(if text == "/older" { 9_000_000 } else { 10 });
+                        c.queue(&P::respawn());
+                        let w = setup.spawn;
+                        queue_world::<P>(&mut c, &blocks, &inv, w, teleport, game_time);
                     }
                     "/hungry" => {
                         food = 10;
@@ -620,6 +632,10 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                     && *cp == [pos.x, pos.y, pos.z]
                 {
                     c.queue(&P::open_chest(1));
+                    if !setup.contents_late.is_zero() {
+                        c.flush().await;
+                        tokio::time::sleep(setup.contents_late).await;
+                    }
                     let mut w: Vec<Item> = vec![None; 63];
                     for &(s, n, k) in items {
                         w[s] = Some((n, k));
@@ -776,7 +792,8 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
                 log.respawns += 1;
                 teleport += 1;
                 c.queue(&P::respawn());
-                queue_world::<P>(&mut c, &blocks, &inv, setup.spawn, teleport);
+                let w = setup.spawn;
+                queue_world::<P>(&mut c, &blocks, &inv, w, teleport, game_time);
                 c.queue(&P::health(20.0, 20));
                 c.flush().await;
             }
@@ -794,6 +811,7 @@ fn queue_world<P: Proto>(
     inv: &[Item],
     spawn: [f64; 3],
     teleport: i32,
+    time: Option<i64>,
 ) {
     let state = |p: [i32; 3]| blocks.get(&p).map_or(0, |n| P::state(n));
     for cx in -1..=1 {
@@ -801,7 +819,7 @@ fn queue_world<P: Proto>(
             c.queue(&P::chunk(cx, cz, &state));
         }
     }
-    for p in P::after_chunks() {
+    for p in P::after_chunks(time.unwrap_or(1000)) {
         c.queue(&p);
     }
     c.queue(&P::items(0, inv));

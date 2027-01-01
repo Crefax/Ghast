@@ -1716,6 +1716,81 @@ async fn server_time<P: Proto>() {
     ok(&ext);
 }
 
+/// Worlds have game times of their own: `wait_server_ticks` goes on counting in the next one.
+async fn server_ticks_across_worlds<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.timeout(40, bot.wait_until(|ctx| ctx.server_game_time().is_some()))
+            .await??;
+        for (warp, starts_at) in [("/younger", 10), ("/older", 9_000_000)] {
+            bot.chat(warp);
+            bot.timeout(200, bot.wait_server_ticks(40)).await??;
+            let t = bot.server_time().expect("time");
+            // up to three beats of 5 ticks passed before the warp or make its first update
+            let want = starts_at + 25..starts_at + 200;
+            assert!(want.contains(&t), "{warp}: {t}");
+        }
+        Ok(())
+    });
+    let mut setup = Setup::flat();
+    setup.time = Some(1_000_000);
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
+/// The contents of a window that come some ticks after it: `open_container` waits for them.
+async fn container_contents_come_late<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.open_container(BlockPos::new(10, 64, 8)).await?;
+        assert_eq!(bot.withdraw("bread", None).await?, 10);
+        bot.close_window().await?;
+        Ok(())
+    });
+    let mut setup = Setup::flat().block([10, 64, 8], "chest");
+    setup.chest = Some(([10, 64, 8], vec![(0, "bread", 10)]));
+    setup.contents_late = std::time::Duration::from_millis(400);
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
+/// A slot that takes nothing (dirt on the head), or fewer than asked (one pumpkin):
+/// `SlotTaken`, and the rest is back where it was.
+async fn move_items_into_a_slot_that_refuses<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.with(|ctx| ctx.open_inventory()).await?.expect("screen");
+        bot.next_tick().await;
+        let counts = async |from: usize| {
+            bot.with(move |ctx| {
+                let inv = ctx.inventory();
+                let n = |i| inv.slot(i).map_or(0, |s| s.count());
+                (n(from), n(5), inv.cursor().is_some())
+            })
+            .await
+        };
+        // the whole stack with one click, and a part of it one by one
+        for n in [8, 3] {
+            assert_eq!(bot.move_items(36, 5, n).await, Err(Error::SlotTaken(5)));
+            assert_eq!(counts(36).await?, (8, 0, false), "{n}");
+        }
+        assert_eq!(bot.put_item("dirt", 5, 8).await, Err(Error::SlotTaken(5)));
+        assert_eq!(counts(36).await?, (8, 0, false));
+        assert_eq!(bot.move_items(37, 5, 3).await, Err(Error::SlotTaken(5)));
+        assert_eq!(counts(37).await?, (2, 1, false));
+        bot.close_window().await?;
+        Ok(())
+    });
+    let new_name = modern::<P>() || P::GAME == ghast_client::GameVersion::V1_16_5;
+    let pumpkin = if new_name {
+        "carved_pumpkin"
+    } else {
+        "pumpkin"
+    };
+    let setup = Setup::flat().item(36, "dirt", 8).item(37, pumpkin, 3);
+    fake::run::<P>(setup, &mut ext, 40).await;
+    ok(&ext);
+}
+
 /// `Client::click_settle_ticks`: 26.x clicks resolve after the given ticks (1 here, 4 by
 /// default); older versions wait for the confirm either way.
 async fn click_settle_ticks<P: Proto>() {
@@ -2227,6 +2302,18 @@ macro_rules! version {
             #[tokio::test]
             async fn server_time() {
                 super::server_time::<P>().await;
+            }
+            #[tokio::test]
+            async fn server_ticks_across_worlds() {
+                super::server_ticks_across_worlds::<P>().await;
+            }
+            #[tokio::test]
+            async fn container_contents_come_late() {
+                super::container_contents_come_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn move_items_into_a_slot_that_refuses() {
+                super::move_items_into_a_slot_that_refuses::<P>().await;
             }
             #[tokio::test]
             async fn teleport_kinds() {
