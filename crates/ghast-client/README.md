@@ -207,7 +207,8 @@ Read from the decompiled 26.1 client (`Minecraft.tick`, `LocalPlayer.tick` / `se
 - **Transfers** (`transfer`, configuration or play state): the session ends with
   `SessionEnd::Transferred { host, port }`; with `Client::follow_transfers(true)` the client
   logs in to the target with the transfer intent and the stored cookies inside the same
-  `run` (the behaviour stops and starts again; at most 8 in a row).
+  `run` (the behaviour stops and starts again; at most 8 in a row, where 30 s in play start a
+  new row).
 - **Online mode**: encryption (also `shouldAuthenticate = false`: no session join, any
   account) and the session-server `join` with `Account::Microsoft`; the services' URLs are
   `ghast_auth::microsoft::Endpoints` (a local stand-in for tests: `Endpoints::with_base_url`).

@@ -212,7 +212,8 @@ impl Client {
     /// Follow server transfers (1.20.5+ `transfer`, default off): the client closes the
     /// connection and logs in to the target with the transfer intent, carrying the cookies the
     /// server stored, within the same [`Client::run`] (the behaviour stops and starts again, as
-    /// on a reconnect; at most 8 transfers in a row). Off, the session ends with
+    /// on a reconnect; at most 8 transfers in a row, where a session that was in play for 30 s
+    /// starts a new row). Off, the session ends with
     /// [`SessionEnd::Transferred`] and the application decides (vanilla always follows; a
     /// library should not let a server move a bot to any host, through its proxy, unasked).
     #[must_use]
@@ -646,19 +647,26 @@ struct Hop {
 struct Carried {
     cookies: Vec<(ghast_protocol::types::ByteString, bytes::Bytes)>,
     properties: Option<ghast_protocol::login::HostProperties>,
+    /// How long the session was in play (none: it was sent on before).
+    played: Duration,
 }
 
 impl Carried {
-    fn take<V: ClientVersion>(wire: &mut V::Wire) -> Self {
+    fn take<V: ClientVersion>(wire: &mut V::Wire, played: Duration) -> Self {
         Carried {
             cookies: V::take_cookies(wire),
             properties: V::take_transfer_properties(wire),
+            played,
         }
     }
 }
 
 /// Most transfers followed in a row.
 const MAX_TRANSFERS: usize = 8;
+
+/// A session that was in play for this long is no link of a transfer loop: the next transfer
+/// is the first of a new row.
+const TRANSFER_ROW_ENDS: Duration = Duration::from_secs(30);
 
 /// How long the end of a session waits for the server: to take the last packets, then to close.
 const CLOSE_WAIT: Duration = Duration::from_secs(1);
@@ -675,13 +683,18 @@ where
     S: Future<Output = ()>,
 {
     let mut hop = None;
-    for n in 0.. {
+    let mut in_a_row = 0;
+    loop {
         let (end, carried) =
             session::<V, B, S>(client, behavior, shutdown.as_mut(), hop.take()).await?;
+        if carried.played >= TRANSFER_ROW_ENDS {
+            in_a_row = 0;
+        }
         match end {
             SessionEnd::Transferred { host, port }
-                if client.follow_transfers && n < MAX_TRANSFERS =>
+                if client.follow_transfers && in_a_row < MAX_TRANSFERS =>
             {
+                in_a_row += 1;
                 match TargetAddr::new(&host, port) {
                     Ok(address) => {
                         log::info!(
@@ -702,7 +715,6 @@ where
             end => return Ok(end),
         }
     }
-    unreachable!()
 }
 
 async fn session<V, B, S>(
@@ -815,7 +827,7 @@ where
         drop((rd, wr));
         return Ok((
             SessionEnd::Transferred { host, port },
-            Carried::take::<V>(&mut wire),
+            Carried::take::<V>(&mut wire, Duration::ZERO),
         ));
     }
     log::info!("[{name}] logged in to {address} ({})", client.version);
@@ -885,7 +897,9 @@ where
     }
     V::configure_inventory(play.engine.inventory_mut(), &play.wire);
     V::feed_inventory_config(play.engine.inventory_mut(), &mut play.wire);
+    let started = Instant::now();
     let result = play.run(behavior, shutdown).await;
+    let played = started.elapsed();
     let reason = match &result {
         Ok(SessionEnd::Kicked { reason, .. }) => format!("kicked: {reason}"),
         Ok(SessionEnd::ServerClosed) => "server closed the connection".to_owned(),
@@ -908,7 +922,7 @@ where
     if matches!(result, Ok(SessionEnd::Transferred { .. })) {
         play.close().await;
     }
-    let carried = Carried::take::<V>(&mut play.wire);
+    let carried = Carried::take::<V>(&mut play.wire, played);
     result.map(|end| (end, carried))
 }
 

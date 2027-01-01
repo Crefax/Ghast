@@ -475,11 +475,80 @@ async fn kick_or_close_during_reconfiguration(ids: Ids) {
     assert!(matches!(end, Err(ClientError::LoginRefused(_))), "{end:?}");
 }
 
+/// `follow_transfers` gives up after 8 transfers in a row, not after 8 in the whole run: a
+/// session that was played for a while starts the count again, one that is sent on at once does
+/// not.
+async fn transfers_in_a_row(ids: Ids) {
+    let recs = records(ids.fixture);
+    for (stay, transfers, end_after) in [
+        (Duration::from_secs(60), 10, SessionEnd::ServerClosed),
+        (
+            Duration::ZERO,
+            9,
+            SessionEnd::Transferred {
+                host: "127.0.0.1".to_owned(),
+                port: 0,
+            },
+        ),
+    ] {
+        let (l, addr) = listen().await;
+        let port = l.local_addr().unwrap().port();
+        let mut body = BytesMut::new();
+        body.put_u8(9);
+        body.put_slice(b"127.0.0.1");
+        // The port, a VarInt of three bytes (ephemeral ports are above 16383).
+        assert!(port > 0x3FFF);
+        body.put_slice(&[
+            port as u8 | 0x80,
+            (port >> 7) as u8 | 0x80,
+            (port >> 14) as u8,
+        ]);
+        let body = body.freeze();
+        let server = async {
+            for _ in 0..transfers {
+                let mut c = login(&l, &recs).await;
+                configuration(&mut c, &recs, &ids).await;
+                play(&mut c, &recs, &ids).await;
+                tokio::time::sleep(stay).await;
+                c.send(ids.play_cb_transfer, body.clone()).await;
+                c.until_closed().await;
+            }
+            if !stay.is_zero() {
+                let mut c = login(&l, &recs).await;
+                configuration(&mut c, &recs, &ids).await;
+                play(&mut c, &recs, &ids).await;
+            }
+        };
+        let cl = client(addr, &ids)
+            .read_timeout(Duration::MAX)
+            .follow_transfers(true);
+        let mut idle = Idle;
+        // The server stops with the client: one that gives up early leaves it waiting.
+        let end = tokio::select! {
+            end = cl.run(&mut idle) => end.unwrap(),
+            () = async { server.await; std::future::pending().await } => unreachable!(),
+        };
+        let end = match end {
+            SessionEnd::Transferred { host, port: p } => {
+                assert_eq!(p, port);
+                SessionEnd::Transferred { host, port: 0 }
+            }
+            end => end,
+        };
+        assert_eq!(end, end_after, "{stay:?}");
+    }
+}
+
 macro_rules! version {
     ($name:ident, $feature:literal, $proto:ident, $game:expr, $fixture:literal) => {
         #[cfg(feature = $feature)]
         mod $name {
             use super::*;
+
+            #[tokio::test(start_paused = true)]
+            async fn transfers_in_a_row() {
+                super::transfers_in_a_row(ids()).await;
+            }
 
             fn ids() -> Ids {
                 ids!($proto, $game, $fixture)
