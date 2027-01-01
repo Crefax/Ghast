@@ -410,6 +410,9 @@ impl Sim for Box<dyn Sim> {
     fn tick_unloaded(&mut self) {
         (**self).tick_unloaded();
     }
+    fn tick_border_outside(&mut self) {
+        (**self).tick_border_outside();
+    }
     fn attributes(&mut self, attributes: &[crate::common::AttributeUpdate]) {
         (**self).attributes(attributes);
     }

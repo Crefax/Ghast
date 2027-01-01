@@ -286,6 +286,7 @@ fn outside_the_world<S: Sim>(c: &mut Core, sim: &mut S) {
         sim.tick_unloaded();
     }
     sim.tick_entities(&mut c.pose);
+    sim.tick_border_outside();
     c.stamp_entities(sim);
     // No behaviour takes the entity events here, and the server can go on for hours.
     if let Some(s) = sim.entities_mut() {

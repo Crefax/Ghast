@@ -316,6 +316,37 @@ fn initialize(v: GameVersion, (x, old, new): (f64, f64, f64), ticks: i64, max: i
     RawPacket::new(id, b.freeze())
 }
 
+/// A moving border goes on by 50 ms in every tick, in the world and after a teleport into a
+/// column that is not loaded.
+#[test]
+fn a_border_moves_on_outside_the_world() {
+    for &v in VERSIONS {
+        let (mut e, t) = looking_down(v);
+        let p = initialize(v, (0.0, 1000.0, 0.0), 200, 29_999_984);
+        e.sim.world_packet(&p).unwrap();
+        for _ in 0..10 {
+            tick(&mut e, t, false);
+        }
+        let size = |e: &Engine<Box<dyn Sim>>| {
+            let w: &dyn crate::WorldView = &e.sim;
+            w.border().unwrap().size()
+        };
+        assert!((size(&e) - 950.0).abs() < 1.0e-3, "{v:?} {}", size(&e));
+        e.handle(Inbound::Teleport(crate::common::Teleport {
+            x: 300.5,
+            y: 64.0,
+            z: 300.5,
+            ..Default::default()
+        }));
+        for _ in 0..20 {
+            tick(&mut e, t, false);
+        }
+        // (26.x has no wait for a column once its level is loaded.)
+        assert!(!e.core.ready || v.caps().configuration_state, "{v:?}");
+        assert!((size(&e) - 850.0).abs() < 1.0e-3, "{v:?} {}", size(&e));
+    }
+}
+
 /// The server's `max-world-size` (`setMaxWorldBorderRadius` / `setAbsoluteMaxSize`) ends a wider
 /// border, for the clicks and for the player's own collision.
 #[test]

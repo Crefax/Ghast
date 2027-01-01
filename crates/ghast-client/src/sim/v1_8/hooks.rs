@@ -687,6 +687,10 @@ impl Sim for Sim18 {
         }
     }
 
+    fn tick_border_outside(&mut self) {
+        self.world.advance_time(50);
+    }
+
     fn entities_mut(&mut self) -> Option<&mut ghast_entity::Entities> {
         self.entities.as_mut().map(|t| t.store_mut())
     }

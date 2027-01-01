@@ -859,6 +859,10 @@ impl Sim for Sim12 {
         self.piston_time = self.piston_time.wrapping_add(1);
     }
 
+    fn tick_border_outside(&mut self) {
+        self.world.advance_time(50);
+    }
+
     fn entities_mut(&mut self) -> Option<&mut ghast_entity::Entities> {
         self.entities.as_mut().map(|t| t.store_mut())
     }

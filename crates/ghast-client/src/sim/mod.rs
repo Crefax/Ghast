@@ -933,6 +933,10 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// 1.21.4+: a tick behind the level-load gate (the player does not tick; only its entity
     /// tick counter runs).
     fn tick_unloaded(&mut self) {}
+    /// A tick in which the player does not tick at all (its column or level is not loaded): a
+    /// moving world border goes on, which [`Sim::step`] advances otherwise (vanilla reads the
+    /// wall clock). 26.x: nothing, [`Sim::tick_entities`] advances it in every tick.
+    fn tick_border_outside(&mut self) {}
     /// The whole crosshair target (vanilla `GameRenderer.updateTargetedEntity`): the block
     /// pick unless one of `q.entities` is hit nearer. Versions without an entity pick yet
     /// pick blocks only.
