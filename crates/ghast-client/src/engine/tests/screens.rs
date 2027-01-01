@@ -650,6 +650,39 @@ fn the_edit(e: &mut Engine<Box<dyn Sim>>) -> Outbound {
     o
 }
 
+/// `BookUpdateC2SPacket` of 1.16.2 and 1.16.3 carries the hand (0 main, 1 off; a server closes
+/// the connection on any other number), from 1.16.4 on the slot (0 – 8, 40 for the off hand).
+#[test]
+fn a_book_edit_names_the_hand_before_1_16_4() {
+    for (v, main, off) in [
+        (GameVersion::V1_16_2, 0, 1),
+        (GameVersion::V1_16_3, 0, 1),
+        (GameVersion::V1_16_5, 5, 40),
+    ] {
+        let mut e = sign_engine(v);
+        let (writable, _) = crate::book::book_items(v.caps().data).unwrap();
+        e.core.inv.select(5);
+        for (off_hand, want) in [(false, main), (true, off)] {
+            let book = ghast_inventory::Stack::new(writable, 1, 0);
+            e.core.inv.set_hand(off_hand, Some(book));
+            let mut r = None;
+            e.note_inbound(Instant::now());
+            e.tick(
+                &mut Script(|ctx: &mut TickContext<'_>| {
+                    r = Some(ctx.edit_book(off_hand, &["page"], None));
+                }),
+                Instant::now(),
+            );
+            assert_eq!(r, Some(Ok(())), "{v:?}");
+            let p: ghast_protocol::v1_16_5::play::serverbound::EditBook =
+                written::<crate::version::V1_16_5>(&the_edit(&mut e))
+                    .decode_as()
+                    .unwrap();
+            assert_eq!(p.hand, want, "{v:?} off hand {off_hand}");
+        }
+    }
+}
+
 /// Done, then Sign, on every version: the packet each version's screen sends and the held
 /// stack it leaves.
 #[test]

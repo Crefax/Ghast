@@ -619,7 +619,8 @@ impl ClientVersion for V1_16_5 {
                 text: ByteString::from(text.as_str()),
             }),
             Outbound::EditBook(b) => enc.write_packet(&sb::EditBook {
-                // BookUpdateC2SPacket(stack, signing, slot)
+                // BookUpdateC2SPacket(stack, signing, slot); up to 1.16.3 the third is the hand
+                // (`TickContext::edit_book` fills it in)
                 new_book: ghast_inventory::to_modern_slot(b.stack.as_ref()),
                 signing: b.title.is_some(),
                 hand: b.slot,

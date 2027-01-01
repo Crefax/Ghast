@@ -14,7 +14,7 @@
 //! |---|---|---|---|---|
 //! | 1.8.9 | `custom_payload` `MC\|BEdit` / `MC\|BSign` with the held stack | 50 | 255 | 16 |
 //! | 1.12.2 | as 1.8.9 | 50 | 255 | 16 |
-//! | 1.16.5 | `edit_book` (stack, signing flag, slot) | 100 | 1023 | 15 |
+//! | 1.16.5 | `edit_book` (stack, signing flag, slot; 1.16.2 and 1.16.3: hand) | 100 | 1023 | 15 |
 //! | 26.x | `edit_book` (slot, pages, optional title) | 100 | 1024 | 15 |
 //!
 //! - Characters the screens do not let the player type are dropped (as on signs, see
@@ -24,8 +24,8 @@
 //! - Trailing empty pages are dropped: 1.8.9 / 1.12.2 keep at least one page, 1.16.5 and
 //!   26.x's Done drop them all; 26.x's Sign sends the pages as they are.
 //! - The slot: 1.16.5 and 26.x send the hotbar slot of the main hand or 40 for the off hand;
-//!   1.8.9 / 1.12.2 send the stack only (1.8.9 has no off hand; the 1.12.2 server reads the
-//!   main hand).
+//!   1.16.2 / 1.16.3 send the hand (0 main, 1 off); 1.8.9 / 1.12.2 send the stack only (1.8.9
+//!   has no off hand; the 1.12.2 server reads the main hand).
 //! - The held stack changes on the client at once (the screen edits the very stack in the
 //!   hand): 1.8.9 / 1.12.2 / 1.16.5 put `pages` (and on signing `author` and `title`) into its
 //!   NBT; 1.8.9's signing also turns it into a written book with JSON pages; 26.x's Done sets
@@ -48,7 +48,8 @@ use ghast_inventory::Stack;
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub struct BookEdit {
-    /// 1.16.5+: the hotbar slot of the main hand (0 – 8) or 40 for the off hand.
+    /// 1.16.5+: the hotbar slot of the main hand (0 – 8) or 40 for the off hand; 1.16.2 and
+    /// 1.16.3: the hand (0 main, 1 off).
     pub slot: i32,
     /// The pages as sent (filtered, cut, trailing empty pages dropped where vanilla does).
     pub pages: Vec<String>,

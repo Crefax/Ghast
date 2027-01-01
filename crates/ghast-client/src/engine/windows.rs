@@ -362,10 +362,11 @@ impl TickContext<'_> {
         .ok_or(BookError::NoBook)?
         .clone();
         let (pages, title) = crate::book::prepare(rules, pages, title)?;
-        let slot = if off_hand {
-            40
-        } else {
-            i32::from(c.inv.selected())
+        let slot = match c.opts.caps.version {
+            // BookUpdateC2SPacket names the hand up to 1.16.3
+            GameVersion::V1_16_2 | GameVersion::V1_16_3 => i32::from(off_hand),
+            _ if off_hand => 40,
+            _ => i32::from(c.inv.selected()),
         };
         let (stack, after) = match rules {
             BookRules::Pages => {
