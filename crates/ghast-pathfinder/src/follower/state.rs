@@ -60,7 +60,7 @@ pub(super) struct Trip {
     ///
     /// [`Follower::ticks`]: super::Follower::ticks
     pub(super) last_push: Option<u32>,
-    /// Ticks a new plan has waited for the player to land.
+    /// Ticks a new plan has waited for the player to land or its terrain to load.
     pub(super) air_wait: u32,
     /// Ticks in a row the player has been busy ([`Io::busy`]).
     pub(super) busy_ticks: u32,

@@ -21,7 +21,8 @@ use crate::plan::{Budget, Path, Pathfinder, PlanError, Search, at_frontier};
 use crate::sim::{SimOutcome, Simulation};
 use crate::world::BlockSource;
 
-/// Most ticks a new plan waits for the player to land (a long fall, levitation, a boost).
+/// Most ticks a new plan waits for the player to land (a long fall, levitation, a boost) and for
+/// the terrain round it to load (a far teleport).
 const MAX_AIR_WAIT: u32 = 100;
 /// Searches of at least this many nodes are freed on a later tick ([`Follower::spent`]).
 pub(super) const SPENT_NODES: usize = 20_000;
@@ -211,7 +212,11 @@ impl Follower {
         let Some(version) = ctx.version() else {
             return ControlFlow::Break(self.fail(ctx, FollowError::UnsupportedVersion));
         };
-        if !self.body.held && self.trip.air_wait < MAX_AIR_WAIT {
+        let start = Pathfinder::start_block_in(version, &world_of(ctx), obs.pos);
+        // Teleported out of view: the position comes first, the chunks later (from 26.x on the
+        // client ticks there meanwhile, `on_ground` still what it was).
+        let unloaded = !ctx.world().is_column_loaded(start[0] >> 4, start[2] >> 4);
+        if (!self.body.held || unloaded) && self.trip.air_wait < MAX_AIR_WAIT {
             // In the air (fell, knocked back, set back): a plan from here would start
             // as if standing in a block the player only passes through. Wait for the
             // landing (or water, a ladder).
@@ -220,7 +225,6 @@ impl Follower {
             return ControlFlow::Break(self.status);
         }
         self.trip.air_wait = 0;
-        let start = Pathfinder::start_block_in(version, &world_of(ctx), obs.pos);
         self.start_plan(ctx, version, start);
         ControlFlow::Continue(())
     }

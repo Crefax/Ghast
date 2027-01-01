@@ -601,6 +601,15 @@ impl<'w, P: Physics, W: BlockSource> SimIo<'w, P, W> {
         self.teleport_due = Some((ticks, to));
     }
 
+    /// The server teleports the player to `to` in the packets before the next tick: the follower
+    /// sees it there with the `on_ground` it had, which a teleport does not touch.
+    pub(crate) fn teleport_now(&mut self, to: [f64; 3]) {
+        let mut o = P::observe(&self.state);
+        (o.pos, o.vel) = (to, [0.0; 3]);
+        self.state = P::from_observation(&o, &crate::physics::Live::default());
+        self.moved = true;
+    }
+
     /// The player's food level from now on (at 6 or less it cannot sprint).
     pub(crate) fn set_food(&mut self, food: i32) {
         let mut o = P::observe(&self.state);

@@ -310,3 +310,41 @@ fn pushed<P: Physics, W: BlockSource>(w: &W, version: &str) {
 fn a_push_at_the_edge() {
     on_both!(plain, pushed);
 }
+
+/// A teleport to a place whose chunks come later: the player is there, on the ground still by its
+/// own reckoning, before any block of it is known. From 26.x on the client ticks there.
+fn teleported_far<P: Physics, W: BlockSource>(w: &W, version: &str) {
+    for walk in [true, false] {
+        for (from_tick, delay) in [(0, 1), (0, 20), (20, 1), (20, 20)] {
+            let name = format!("{version} teleported at {from_tick}, loaded after {delay}");
+            let mut ticks = 0;
+            let r = run::<P, W>(w, &name, 0.5, walk, |late, io, _| {
+                if ticks == from_tick {
+                    io.teleport_now([50.5, 90.0, 0.5]);
+                }
+                if ticks == from_tick + delay {
+                    late.edge.set(100);
+                }
+                ticks += 1;
+            });
+            assert_eq!(r.status, FollowStatus::Arrived, "{name}: {r:?}");
+            assert_eq!(r.stats.replans, 0, "{name}: {r:?}");
+        }
+    }
+    // Terrain that never comes is not waited for without end.
+    let mut ticks = 0;
+    let r = run::<P, W>(w, version, 0.5, true, |_, io, _| {
+        if ticks == 20 {
+            io.teleport_now([50.5, 90.0, 0.5]);
+        }
+        ticks += 1;
+    });
+    let unknown = FollowStatus::Failed(FollowError::Plan(PlanError::StartUnknown));
+    assert_eq!(r.status, unknown, "{version}: {r:?}");
+    assert!((100..150).contains(&ticks), "{version}: {ticks} ticks");
+}
+
+#[test]
+fn a_teleport_out_of_the_loaded_terrain_waits_for_it() {
+    each(plain, |_| (), |w| teleported_far::<P264, _>(w, "26.4"));
+}
