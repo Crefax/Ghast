@@ -374,6 +374,10 @@ impl Proto for P18 {
         raw(&shrinking_border!(v1_8))
     }
 
+    fn no_use_flags() -> Option<RawPacket> {
+        None
+    }
+
     fn respawn() -> RawPacket {
         raw(&ghast_protocol::v1_8::play::clientbound::Respawn {
             dimension: 0,
@@ -888,6 +892,11 @@ impl Proto for P112 {
         raw(&shrinking_border!(v1_12_2))
     }
 
+    fn no_use_flags() -> Option<RawPacket> {
+        let id = ghast_protocol::v1_12_2::play::clientbound::id::ENTITY_METADATA;
+        Some(super::living_flags_off(id, 6))
+    }
+
     fn respawn() -> RawPacket {
         raw(&ghast_protocol::v1_12_2::play::clientbound::Respawn {
             dimension: 0,
@@ -1231,6 +1240,11 @@ impl Proto for P116 {
 
     fn border() -> RawPacket {
         raw(&shrinking_border!(v1_16_5))
+    }
+
+    fn no_use_flags() -> Option<RawPacket> {
+        let id = ghast_protocol::v1_16_5::play::clientbound::id::ENTITY_METADATA;
+        Some(super::living_flags_off(id, 7))
     }
 
     fn respawn() -> RawPacket {

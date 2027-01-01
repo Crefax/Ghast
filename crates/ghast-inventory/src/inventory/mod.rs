@@ -560,6 +560,8 @@ pub struct Window {
     title: ByteString,
     action: i16,
     properties: Vec<(i16, i16)>,
+    /// Its contents arrived.
+    received: bool,
     /// 26.1 `minecraft:menu` registry id (-1 for other versions).
     menu: i32,
     /// 26.x: the title's component (`title` is its text).
@@ -577,6 +579,12 @@ impl Window {
     #[must_use]
     pub fn kind(&self) -> WindowKind {
         self.kind
+    }
+    /// Whether the server has sent what is in the window since it opened it (until then its
+    /// slots read empty). [`Events::window_synced`] is the moment of each such packet.
+    #[must_use]
+    pub fn contents_received(&self) -> bool {
+        self.received
     }
     /// The title: the JSON chat component exactly as sent on 1.8 – 1.16.5, the plain text of the
     /// component on 26.x ([`Window::title_component`] has all of it on every version).

@@ -80,6 +80,9 @@ pub struct Setup {
     pub lag: Duration,
     /// Wall time between a chest's window and its contents.
     pub contents_late: Duration,
+    /// The living flags that end a meal come after the finish: with the next item use, which
+    /// they meet on the client. The player stays hungry.
+    pub late_use_flags: bool,
 }
 
 /// The fate of a cast bobber, after the given milliseconds of wall time.
@@ -122,6 +125,7 @@ impl Setup {
             seat_teleports: false,
             lag: Duration::ZERO,
             contents_late: Duration::ZERO,
+            late_use_flags: false,
         }
     }
 
@@ -293,6 +297,8 @@ pub trait Proto {
     fn adventure() -> RawPacket;
     /// `update_time` with game time `age` (the day clock at noon, standing still).
     fn time(age: i64) -> RawPacket;
+    /// The player's living flags, all off: no item in use (`None`: 1.8 has none).
+    fn no_use_flags() -> Option<RawPacket>;
     /// A world border around (8, -8) that shrinks from 60 to 40 within 1000 s.
     fn border() -> RawPacket;
     /// A respawn into the same world (the client waits for chunks and a position again).
@@ -421,6 +427,7 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
     let mut food = 20;
     // the end of an eating player's use (vanilla: 32 ticks, ended by the server)
     let mut eaten: Option<tokio::time::Instant> = None;
+    let mut flags_due = false;
     let mut beat = tokio::time::interval(Duration::from_millis(250));
     let mut catches = setup.catches.iter().copied();
     // the route mob's next step: when, and its index
@@ -462,7 +469,8 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             }
             _ = tokio::time::sleep_until(eat_end), if eaten.is_some() => {
                 eaten = None;
-                food = 20;
+                flags_due = setup.late_use_flags;
+                food = if flags_due { 10 } else { 20 };
                 c.queue(&P::status(PLAYER, 9));
                 c.queue(&P::health(20.0, food));
                 c.flush().await;
@@ -665,6 +673,11 @@ async fn serve<P: Proto>(l: TcpListener, setup: Setup) -> Log {
             }
             In::UseItem { seq } => {
                 log.uses += 1;
+                if std::mem::take(&mut flags_due)
+                    && let Some(p) = P::no_use_flags()
+                {
+                    c.queue(&p);
+                }
                 tokio::time::sleep(setup.lag).await;
                 if setup.refuse {
                     for (&[x, y, z], name) in &blocks {
@@ -994,6 +1007,16 @@ pub fn meta_flag(packet: i32, id: i32, index: u8, ty: i32) -> RawPacket {
     b.put_varint(ty);
     b.put_u8(1);
     b.put_u8(0xff);
+    RawPacket::new(packet, b.freeze())
+}
+
+/// The player's living flags (a byte at `index`), all off.
+pub fn living_flags_off(packet: i32, index: u8) -> RawPacket {
+    use bytes::BufMut;
+    use ghast_protocol::McWrite;
+    let mut b = bytes::BytesMut::new();
+    b.put_varint(PLAYER);
+    b.put_slice(&[index, 0, 0, 0xff]);
     RawPacket::new(packet, b.freeze())
 }
 

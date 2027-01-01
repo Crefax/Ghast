@@ -1776,6 +1776,64 @@ async fn container_contents_come_late<P: Proto>() {
     ok(&ext);
 }
 
+/// Containers and clicks from a tokio task the executor does not poll: each of its reads runs a
+/// tick after the tick it waited for, so it sees no event of that tick, and still waits for
+/// nothing that already came.
+async fn window_helpers_read_a_tick_late<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        let b = bot.clone();
+        let helpers = tokio::spawn(async move {
+            let start = b.tick();
+            b.open_container(BlockPos::new(10, 64, 8)).await?;
+            let opened = b.tick() - start;
+            let got = b.withdraw("bread", None).await?;
+            let took = b.tick() - start;
+            b.close_window().await?;
+            Ok::<_, Error>((opened, got, took))
+        });
+        let r = bot
+            .timeout(300, async {
+                while !helpers.is_finished() {
+                    bot.next_tick().await;
+                }
+            })
+            .await;
+        assert!(r.is_ok(), "the helpers did not end");
+        let (opened, got, took) = helpers.await.unwrap()?;
+        assert_eq!(got, 10);
+        assert!(opened <= 30 && took <= 60, "{opened}, {took} ticks");
+        Ok(())
+    });
+    let mut setup = Setup::flat().block([10, 64, 8], "chest");
+    setup.chest = Some(([10, 64, 8], vec![(0, "bread", 10)]));
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
+/// Two meals in a row. The server's finish (entity status 9) comes before the living flags that
+/// say the same a server tick later: those meet the second use, which the held button then
+/// starts again.
+async fn consume_twice<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.equip("bread").await?;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/hungry");
+        bot.timeout(40, bot.wait_until(|ctx| ctx.health().food < 20))
+            .await??;
+        bot.consume().await?;
+        bot.consume().await?;
+        let (using, buttons) = bot.with(|ctx| (ctx.using_item(), ctx.buttons())).await?;
+        assert!(!using);
+        assert_eq!(buttons, ghast_client::Buttons::default());
+        Ok(())
+    });
+    let mut setup = Setup::flat().item(36, "bread", 5);
+    setup.late_use_flags = true;
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
 /// A slot that takes nothing (dirt on the head), or fewer than asked (one pumpkin):
 /// `SlotTaken`, and the rest is back where it was.
 async fn move_items_into_a_slot_that_refuses<P: Proto>() {
@@ -2333,6 +2391,14 @@ macro_rules! version {
             #[tokio::test]
             async fn border() {
                 super::border::<P>().await;
+            }
+            #[tokio::test]
+            async fn window_helpers_read_a_tick_late() {
+                super::window_helpers_read_a_tick_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn consume_twice() {
+                super::consume_twice::<P>().await;
             }
             #[tokio::test]
             async fn container_contents_come_late() {

@@ -405,6 +405,11 @@ macro_rules! modern {
                 .unwrap()
             }
 
+            fn no_use_flags() -> Option<RawPacket> {
+                let id = ghast_protocol::$proto::play::clientbound::id::ENTITY_METADATA;
+                Some(super::living_flags_off(id, 8))
+            }
+
             fn border() -> RawPacket {
                 RawPacket::from_packet(
                     &ghast_protocol::$proto::play::clientbound::InitializeWorldBorder {

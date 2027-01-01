@@ -922,8 +922,11 @@ impl Bot {
     /// it is out, its confirm is waited for whatever happens to the hold.
     pub(crate) async fn click_in(&self, h: &Hold, click: Click) -> Result<(), Error> {
         let start = self.tick();
-        let ticket = loop {
-            match h.with(move |ctx| ctx.click(click)).await? {
+        let (ticket, sent) = loop {
+            match h
+                .with(move |ctx| ctx.click(click).map(|t| (t, ctx.tick())))
+                .await?
+            {
                 Ok(t) => break t,
                 Err(ClickRefused::Inventory(
                     e @ (ClickError::NoScreen
@@ -945,20 +948,12 @@ impl Bot {
             // the 26.x creative screen: its packets are applied as sent, no result follows
             return Ok(());
         }
-        // The confirm arrives in a later tick's events (the inventory times out after 40).
+        // The confirm arrives in a later tick's events (the inventory times out after 40), which
+        // the executor keeps: this read may be a tick late.
         loop {
             self.next_tick().await;
-            let r = self
-                .with(move |ctx| {
-                    ctx.events()
-                        .inventory
-                        .clicks
-                        .iter()
-                        .find(|r| ticket.matches(r))
-                        .map(|r| r.outcome)
-                })
-                .await?;
-            match r {
+            self.with(|_| ()).await?;
+            match self.click_outcome(ticket, sent) {
                 Some(ClickOutcome::Accepted) => return Ok(()),
                 Some(ClickOutcome::Rejected) => return Err(Error::ClickRejected),
                 Some(_) => return Err(Error::ClickTimedOut),
@@ -1138,7 +1133,7 @@ impl Bot {
                             kind: w.kind(),
                             slots: inv.container_len(),
                         };
-                        (c, ctx.events().inventory.window_synced)
+                        (c, w.contents_received())
                     })
                 })
                 .await?;
@@ -1154,8 +1149,8 @@ impl Bot {
                     let id = c.id;
                     synced = self
                         .with(move |ctx| {
-                            let open = ctx.open_window() == Some(id);
-                            !open || ctx.events().inventory.window_synced
+                            let w = ctx.inventory().window();
+                            w.is_none_or(|w| w.id() != id || w.contents_received())
                         })
                         .await?;
                 }

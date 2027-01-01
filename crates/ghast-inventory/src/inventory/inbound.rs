@@ -47,6 +47,7 @@ impl Inventory {
             title,
             action: 0,
             properties: Vec::new(),
+            received: false,
             menu: -1,
             #[cfg(modern)]
             styled: None,
@@ -241,6 +242,9 @@ impl Inventory {
             self.events.player_synced = true;
         } else {
             self.events.window_synced = true;
+            if let ScreenState::Window(w) = &mut self.screen {
+                w.received = true;
+            }
         }
         if self.resync.is_some_and(|(w, _)| w == window_id) {
             self.resync = None;

@@ -168,6 +168,8 @@ pub(crate) struct Shared {
     leftovers: Vec<(OwnerId, Leftover)>,
     /// Blocks a helper waits for the server's word on ([`Bot::watch_blocks`]).
     block_watches: Vec<WatchedBlocks>,
+    /// The last window clicks that ended, and in which tick ([`Bot::click`] may read late).
+    clicks: VecDeque<(u64, ghast_client::inventory::ClickResult)>,
     /// The path finder's walks under way ([`Bot::walk`]).
     pub(crate) walks: Arc<crate::walk::Walks>,
     /// Owners already warned about raw writes to controls another owner held.
@@ -378,6 +380,7 @@ impl Shared {
             watches: crate::notify::Watches::default(),
             leftovers: Vec::new(),
             block_watches: Vec::new(),
+            clicks: VecDeque::new(),
             walks: Arc::default(),
             #[cfg(debug_assertions)]
             raw_warned: Vec::new(),
@@ -1329,6 +1332,20 @@ impl Bot {
         self.lock().respawns
     }
 
+    /// How the click of `ticket`, sent in client tick `sent`, ended (`None`: not yet). Window ids
+    /// and action numbers come again, so only results after that tick count.
+    pub(crate) fn click_outcome(
+        &self,
+        ticket: ghast_client::ClickTicket,
+        sent: u64,
+    ) -> Option<ghast_client::inventory::ClickOutcome> {
+        let s = self.lock();
+        let mut ended = s.clicks.iter().filter(|(t, _)| *t > sent);
+        ended
+            .find(|(_, r)| ticket.matches(r))
+            .map(|(_, r)| r.outcome)
+    }
+
     /// The point where helpers that must not survive a teleport or a death started.
     pub(crate) fn mark(&self) -> Mark {
         self.lock().mark()
@@ -1990,6 +2007,7 @@ impl Ext {
             s.deferred.clear();
             s.standing.clear();
             s.leftovers.clear();
+            s.clicks.clear();
             // subscriptions made between two sessions belong to none
             s.typed.clear();
             #[cfg(feature = "plugins")]
@@ -2271,6 +2289,12 @@ impl Behavior for Ext {
             }
             if !s.block_watches.is_empty() {
                 s.note_block_updates(ev);
+            }
+            for r in &ev.inventory.clicks {
+                if s.clicks.len() == 16 {
+                    s.clicks.pop_front();
+                }
+                s.clicks.push_back((ctx.tick(), *r));
             }
             // lease waiters fail on a death / teleport; holders asked too long lose
             if (ev.died || !ev.teleports.is_empty()) && !s.lease_wakers.is_empty() {

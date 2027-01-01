@@ -125,6 +125,10 @@ const CHANGE_TICKS: u32 = 20;
 /// change (5 s: a lagging server).
 const ANSWER_TICKS: u32 = 100;
 
+/// Ticks after the press within which a use that ends may have met the living flags of the use
+/// before it ([`Bot::consume`]): a tick or two, and one for a task that reads a tick late.
+const EARLY_CUT: u64 = 4;
+
 /// What a dig sees of its block in a tick.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum DigLook {
@@ -566,8 +570,8 @@ impl Bot {
     }
 
     async fn consume_in(&self, h: &Hold, mark: Mark) -> Result<(), Error> {
-        let before = h
-            .with(|ctx| -> Result<u64, Error> {
+        let (before, pressed, hand) = h
+            .with(|ctx| -> Result<(u64, u64, _), Error> {
                 let held = ctx.inventory().held().ok_or(Error::NothingHeld)?;
                 let Some(facts) = ctx.item_facts(held).filter(|f| f.usable) else {
                     return Err(Error::CannotUse);
@@ -587,24 +591,29 @@ impl Bot {
                 {
                     return Err(Error::WouldActivate(t.pos));
                 }
+                let hand = (ctx.held_slot(), held.id());
                 ctx.set_buttons(Buttons {
                     left: false,
                     right: true,
                 });
-                Ok(ctx.uses_finished())
+                Ok((ctx.uses_finished(), ctx.tick(), hand))
             })
             .await??;
         let release = Release::buttons(h);
         let mut started = false;
+        // reads without a use after which it counts as refused
+        let mut patience = 5;
         for n in 0..100u32 {
             self.next_tick().await;
             self.check(mark)?;
-            let (using, step, finished) = h
-                .with(|ctx| {
+            let (using, step, finished, cut_early) = h
+                .with(move |ctx| {
+                    let held = ctx.inventory().held().map(|s| (ctx.held_slot(), s.id()));
                     (
                         ctx.using_item(),
                         use_steps(ctx.events().item_use()),
                         ctx.uses_finished(),
+                        ctx.tick().saturating_sub(pressed) <= EARLY_CUT && held == Some(hand),
                     )
                 })
                 .await?;
@@ -618,11 +627,19 @@ impl Bot {
             if using {
                 continue;
             }
+            if started && cut_early {
+                // The server's word that the use before this one ended (its living flags come a
+                // tick after the finish) met the new use. Only the client's use ends by it: the
+                // button stays down and starts it again after vanilla's 4 ticks.
+                started = false;
+                patience = n + 6;
+                continue;
+            }
             if started {
                 drop(release);
                 return Err(Error::UseInterrupted);
             }
-            if n >= 5 {
+            if n >= patience {
                 return Err(Error::CannotUse);
             }
         }
