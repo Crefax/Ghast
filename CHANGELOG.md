@@ -8,6 +8,8 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+## 0.9.8 — 2027-01-01
+
 ### Added
 - `ghast-viewer`: the page shows the world border: the moving wall as the vanilla client draws it (its colour tells whether the
   border stands, grows or shrinks), the outline on the map, and the red edge of the screen close to it in first person. The free
