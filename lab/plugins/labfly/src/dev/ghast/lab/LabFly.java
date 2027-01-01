@@ -37,6 +37,9 @@ public final class LabFly extends JavaPlugin implements Listener, PluginMessageL
     public void onEnable() {
         saveDefaultConfig();
         getServer().getPluginManager().registerEvents(this, this);
+        LabMenu menu = new LabMenu(this);
+        getServer().getPluginManager().registerEvents(menu, this);
+        getCommand("labmenu").setExecutor(menu);
         getServer().getMessenger().registerIncomingPluginChannel(this, CHANNEL_IN, this);
         getServer().getMessenger().registerOutgoingPluginChannel(this, CHANNEL_OUT);
     }

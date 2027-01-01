@@ -8,6 +8,9 @@ commands:
     description: Toggle allowFlight (/fly [player] [on|off])
     usage: /fly [player] [on|off]
     permission: labfly.fly
+  labmenu:
+    description: Opens a chest menu that cancels every click, or a plain chest; end is a trip through its portal
+    usage: /labmenu <menu|chest|resend|quiet|end>
 permissions:
   labfly.fly:
     default: op

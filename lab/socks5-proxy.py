@@ -2,10 +2,11 @@
 """Minimal SOCKS5 proxy (RFC 1928 CONNECT + RFC 1929 username/password) for lab runs, on
 127.0.0.1 only. Logs every greeting, auth result, CONNECT target (ipv4 / domain) and the byte
 counts to stdout, so a run shows that the bot really went through it.
-usage: socks5-proxy.py <port> <user> <pass>"""
+usage: socks5-proxy.py <port> <user> <pass> [delay ms, each way]"""
 import asyncio, struct, sys
 
 PORT, USER, PASS = int(sys.argv[1]), sys.argv[2].encode(), sys.argv[3].encode()
+DELAY = float(sys.argv[4]) / 1000 if len(sys.argv) > 4 else 0.0
 
 
 def log(*a):
@@ -13,14 +14,31 @@ def log(*a):
 
 
 async def pipe(r, w, counter, key):
+    """Copies r to w; every chunk leaves DELAY seconds after it came, in order."""
+    loop = asyncio.get_running_loop()
+    q = asyncio.Queue()
+
+    async def send():
+        while (item := await q.get()) is not None:
+            due, b = item
+            if (wait := due - loop.time()) > 0:
+                await asyncio.sleep(wait)
+            w.write(b)
+            await w.drain()
+
+    sender = asyncio.create_task(send())
     try:
         while True:
             b = await r.read(65536)
             if not b:
                 break
             counter[key] += len(b)
-            w.write(b)
-            await w.drain()
+            q.put_nowait((loop.time() + DELAY, b))
+    except Exception:
+        pass
+    q.put_nowait(None)
+    try:
+        await sender
     except Exception:
         pass
     finally:
