@@ -137,10 +137,11 @@ async function main(): Promise<void> {
     clouds.draw(f);
     if (!small) particles.draw(f);
     timed('translucent', () => scene.drawTranslucent(f));
-    if (small) { wall.draw(f); hand.draw(f); return; }
+    const walled = look.options.on('worldborder');
+    if (small) { if (walled) wall.draw(f); hand.draw(f); return; }
     bolts.draw(f);
     if (look.options.on('weather')) weather.draw(f);
-    wall.draw(f);
+    if (walled) wall.draw(f);
     extras.draw(f);
     names.draw(f);
     hand.draw(f);

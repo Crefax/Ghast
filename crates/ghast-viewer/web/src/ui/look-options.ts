@@ -27,6 +27,7 @@ export const LOOKS = [
   { id: 'cloudrange', label: 'Cloud distance', group: 'Light and sky', note: 'In chunks; from 26 on.', choices: [[16, '16'], [32, '32'], [64, '64'], [128, '128']], initial: 128, small: 32 },
   { id: 'skyfog', label: 'Far blocks fade into the sky', group: 'Light and sky', note: 'From 26.4 on; off: into the colour of the fog.', initial: 1, small: 0 },
   { id: 'weather', label: 'Rain and snow', group: 'Light and sky', initial: 1 },
+  { id: 'worldborder', label: 'World border', group: 'Light and sky', note: 'The wall; the map shows the border in any case.', initial: 1 },
   { id: 'flashes', label: 'Lightning flashes', group: 'Light and sky', initial: 1 },
   { id: 'fov', label: 'Field of view', group: 'Camera', choices: [[50, '50'], [60, '60'], [70, '70 (Normal)'], [80, '80'], [90, '90'], [100, '100'], [110, '110 (Quake Pro)']], initial: 70 },
   { id: 'fovfx', label: 'Speed changes the field of view', group: 'Camera', note: 'Sprinting, flying, potions, a drawn bow, water.', initial: 1 },

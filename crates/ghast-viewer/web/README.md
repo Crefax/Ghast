@@ -42,8 +42,9 @@ npm test
 
 The **world border** is a wall as in the game, clear when the camera is near it and gone where the view ends; blue while
 it stands, red while it shrinks, green while it grows. In the 3rd person and the free camera it is seen from 512 blocks, so
-that an island's border can be looked at from outside. The map has its outline, and in the 1st person the edges of the
-picture get red near it (with the dark corners, `vignette`).
+that an island's border can be looked at from outside; from 40 blocks on only as a faint tint with lines at
+its corners. `worldborder` in the settings switches the wall off. The map has its outline in any case, and in the 1st
+person the edges of the picture get red near it (with the dark corners, `vignette`).
 
 `i` shows frame rate, latency, bandwidth and mesher statistics; it is remembered per browser.
 

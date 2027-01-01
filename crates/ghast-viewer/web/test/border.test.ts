@@ -64,6 +64,21 @@ describe('the wall', () => {
     for (const [z, y] of [[-20, 64], [-19.25, 64.5], [-3.5, 71.25]]) for (const v of pattern(z, y)) expect(Math.min(v, 1 - v)).toBeCloseTo(0, 4);
   });
 
+  it('knows how far its own ends are, also where the view cuts it off', () => {
+    const out = new Float32Array(WALLS), n = wallCorners(out, s, { x: 60, y: 64, z: 25 }, 20, 'modern'), ends = [];
+    for (let i = 0; i < n; i += CORNER) ends.push([out[i + 5], out[i + 6]].map(v => Math.abs(v).toFixed(2)).join());
+    // the south side, x 40 to 80 (from the corner at 50.5 on), and the west side, z 5 to 45 (to the corner at 30)
+    expect(ends.slice(0, 2)).toEqual(['0.00,99.98', '29.49,70.49']);
+    expect(ends.slice(6, 8)).toEqual(['74.99,24.99', '99.98,0.00']);
+  });
+
+  it('is calm only for a camera that is not in the bot\'s head', () => {
+    const calm: number[] = [], gl = new Proxy(nothing(), { get: (t, k) => (k === 'getUniformLocation' ? (_p: unknown, name: string) => name : k === 'uniform1i' ? (at: string, v: number) => { if (at === 'u_calm') calm.push(v); } : t[k]) });
+    const wall = new BorderWall(gl, () => island, () => 80);
+    for (const mode of ['fp', 'tp', 'free']) wall.draw({ tick: 0, partial: 0, mode, self: {}, serverNow: 0, cam: { x: 60, y: 64, z: -20 }, env: { look: { profile: profileOf('1.8.9') } } } as unknown as Frame);
+    expect(calm).toEqual([0, 1, 1]);
+  });
+
   it('reached from 0 to 256 up to 1.16.5', () => {
     expect(walls({ x: 60, y: 64, z: -20 }, 20, s, 'classic')[0].y).toEqual([-64, 192]);
   });

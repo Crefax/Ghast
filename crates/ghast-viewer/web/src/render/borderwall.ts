@@ -2,6 +2,8 @@
 /**
  * The world border as a wall in the world: seen from inside and outside, only from near, the clearer the nearer, with the
  * version's own pattern running over it. Its light is added to what is behind it, and like the game's it has no fog.
+ * Where the game has no picture of it, from farther off and not out of the bot's eyes, the pattern gives way to a faint
+ * even tint with lines at the corners, so that one can look at what is inside.
  */
 import { borderAt, borderColor, inside, sides, type Sides } from '../border.js';
 import type { VersionProfile } from '../profile.js';
@@ -21,8 +23,11 @@ const PATTERN = 2, RUNS = 3000;
 /** Up to 1.16.5 what is fainter than this is not drawn at all. */
 const FAINT = 0.1;
 
-/** Floats of a corner: place (relative to the camera) and texture. */
-export const CORNER = 5;
+/** From here on the pattern fades, and there it is gone, blocks from the camera: not in the bot's own view. */
+const CALM = [16, 40] as const;
+
+/** Floats of a corner: place (relative to the camera), texture, and how far the two ends of its side are. */
+export const CORNER = 7;
 /** Six corners for each of four walls. */
 export const WALLS = 4 * 6 * CORNER;
 
@@ -54,6 +59,7 @@ export function wallCorners(out: Float32Array, s: Sides, cam: { x: number; y: nu
       const along = (end ? b : a) - there, across = at - here;
       out[n++] = alongX ? along : across; out[n++] = up ? top : bottom; out[n++] = alongX ? across : along;
       out[n++] = end ? u1 : u0; out[n++] = up ? v0 : v1;
+      out[n++] = (end ? b : a) - from - inset; out[n++] = to - inset - (end ? b : a);
     }
   }
   return n;
@@ -70,23 +76,39 @@ const VS = `#version 300 es
 precision highp float;
 layout(location=0) in vec3 a_pos;
 layout(location=1) in vec2 a_uv;
+layout(location=2) in vec2 a_ends;
 uniform mat4 u_viewProj;
 uniform float u_run;
 out vec2 v_uv;
+out vec2 v_ends;
+out vec3 v_pos;
 void main() {
   gl_Position = u_viewProj * vec4(a_pos, 1.0);
   v_uv = a_uv + u_run;
+  v_ends = a_ends;
+  v_pos = a_pos;
 }`;
 const FS = `#version 300 es
 precision highp float;
 uniform sampler2D u_texture;
 uniform vec4 u_color;
 uniform float u_faint;
+uniform bool u_calm;
 in vec2 v_uv;
+in vec2 v_ends;
+in vec3 v_pos;
 out vec4 o_color;
 void main() {
   o_color = texture(u_texture, v_uv) * u_color;
-  if (o_color.a <= u_faint) discard;
+  if (o_color.a <= u_faint) o_color.a = 0.0;
+  // (two pixels wide, wherever the corner is)
+  float end = min(v_ends.x, v_ends.y), line = 1.0 - smoothstep(1.0, 2.0, end / max(fwidth(end), 1e-6));
+  if (u_calm) {
+    float calm = smoothstep(${CALM[0].toFixed(1)}, ${CALM[1].toFixed(1)}, length(v_pos));
+    // (as long as it is seen at all it is seen well)
+    o_color = mix(o_color, vec4(u_color.rgb, max(0.07, line * 0.7) * min(1.0, u_color.a * 5.0)), calm);
+  }
+  if (o_color.a <= 0.0) discard;
 }`;
 
 export class BorderWall implements Renderer {
@@ -101,13 +123,13 @@ export class BorderWall implements Renderer {
   /** `border`: what the server says of it, null without one; `view`: how far the picture reaches, blocks. */
   constructor(private readonly gl: WebGL2RenderingContext, private readonly border: () => BorderInfo | null, private readonly view: () => number) {
     this.program = compile(gl, VS, FS);
-    this.u = uniforms(gl, this.program, ['u_viewProj', 'u_run', 'u_texture', 'u_color', 'u_faint']);
+    this.u = uniforms(gl, this.program, ['u_viewProj', 'u_run', 'u_texture', 'u_color', 'u_faint', 'u_calm']);
     this.vao = gl.createVertexArray()!;
     this.buffer = gl.createBuffer()!;
     gl.bindVertexArray(this.vao);
     gl.bindBuffer(gl.ARRAY_BUFFER, this.buffer);
     gl.bufferData(gl.ARRAY_BUFFER, this.corners.byteLength, gl.STREAM_DRAW);
-    [3, 2].forEach((size, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, CORNER * 4, i * 12); });
+    [3, 2, 2].forEach((size, i) => { gl.enableVertexAttribArray(i); gl.vertexAttribPointer(i, size, gl.FLOAT, false, CORNER * 4, [0, 12, 20][i]); });
     gl.bindVertexArray(null);
     this.use({});
   }
@@ -142,6 +164,7 @@ export class BorderWall implements Renderer {
     gl.uniform1f(u.u_run, (f.serverNow % RUNS) / RUNS);
     gl.uniform4f(u.u_color, (color >> 16) / 255, ((color >> 8) & 255) / 255, (color & 255) / 255, alpha);
     gl.uniform1f(u.u_faint, family === 'modern' ? 0 : FAINT);
+    gl.uniform1i(u.u_calm, f.mode === 'fp' ? 0 : 1);
     gl.uniform1i(u.u_texture, 0);
     gl.activeTexture(gl.TEXTURE0);
     gl.bindTexture(gl.TEXTURE_2D, this.texture);
