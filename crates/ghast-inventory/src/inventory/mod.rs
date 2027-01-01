@@ -154,9 +154,47 @@ pub const DEFAULT_CLICK_SETTLE_TICKS: u32 = 4;
 /// Ticks a click may wait for its confirm before it is given up ([`ClickOutcome::TimedOut`]).
 pub const DEFAULT_CLICK_TIMEOUT_TICKS: u32 = 40;
 
-/// Legacy: the least ticks a click still waits for its confirm after the server resent the
-/// cursor (longer when the last confirm took longer).
-const REFUSED_CLICK_TICKS: u32 = 4;
+/// Legacy: how long the server's answers to the last clicks took, in ticks. It says how long a
+/// click without a confirm may still get one.
+#[derive(Debug, Clone, Copy, Default)]
+struct RoundTrips {
+    last: [u32; 8],
+    n: usize,
+}
+
+impl RoundTrips {
+    /// The wait while no round trip is known: 800 ms and a little jitter.
+    const UNKNOWN: u32 = 20;
+
+    fn push(&mut self, ticks: u32) {
+        self.last[self.n % self.last.len()] = ticks;
+        self.n += 1;
+    }
+
+    /// The age from which a click gets no confirm any more: the longest of the last round
+    /// trips, and jitter.
+    fn limit(&self) -> u32 {
+        if self.n == 0 {
+            return Self::UNKNOWN;
+        }
+        let longest = self.last.iter().fold(0, |a, &b| a.max(b));
+        longest.saturating_add(5 + longest / 3)
+    }
+}
+
+/// Legacy: cursor packets read while a click waited for its confirm (see
+/// [`PendingClick::resent`]), by the click's age.
+#[derive(Debug, Clone, Copy)]
+struct Resent {
+    first: u32,
+    last: u32,
+    /// They came at one moment.
+    single: bool,
+}
+
+/// Legacy: ticks after a cursor packet nobody asked for (a plugin that resends the inventory) in
+/// which one during a click is not taken for the click's answer when measuring the round trip.
+const RESENDS_TICKS: u32 = 100;
 
 /// A click intent: the vanilla GUI gestures a bot needs. Slot numbers are the open screen's
 /// (window 0 when only the player inventory is open); [`OUTSIDE`] (-999) is a click outside the
@@ -600,8 +638,8 @@ struct PendingClick {
     /// 26.x: the click takes a result only the server computes until there is none left.
     repeats: bool,
     /// Legacy: the server resent the cursor meanwhile, as it does for a click a plugin
-    /// cancelled; ticks left for a confirm before the click counts as rejected.
-    refused: Option<u32>,
+    /// cancelled: without a confirm in time the click counts as rejected.
+    resent: Option<Resent>,
 }
 
 /// The bit of a slot location in [`PendingClick::watch`] (`None`: not representable).
@@ -679,8 +717,13 @@ pub struct Inventory {
     resync: Option<(i32, u32)>,
     /// Legacy: the next cursor packet belongs to a window's opening or to a rejected click.
     cursor_owed: bool,
-    /// Legacy: ticks the last confirm took.
-    confirm_age: u32,
+    /// Legacy: how long the last answers took.
+    trips: RoundTrips,
+    /// Legacy: the last click given up without a confirm (window, action, age): a late one
+    /// still tells the round trip.
+    given_up: Option<(i32, i16, u32)>,
+    /// Legacy: ticks left of [`RESENDS_TICKS`].
+    resends: u32,
     flags: TickFlags,
     timeout: u32,
     settle: u32,
@@ -772,7 +815,9 @@ impl Inventory {
             pending: None,
             resync: None,
             cursor_owed: false,
-            confirm_age: 0,
+            trips: RoundTrips::default(),
+            given_up: None,
+            resends: 0,
             flags: TickFlags::default(),
             timeout: DEFAULT_CLICK_TIMEOUT_TICKS,
             settle: DEFAULT_CLICK_SETTLE_TICKS,
@@ -884,7 +929,8 @@ impl Inventory {
         *self = Inventory {
             timeout: self.timeout,
             settle: self.settle,
-            confirm_age: self.confirm_age,
+            trips: self.trips,
+            resends: self.resends,
             book: std::mem::take(&mut self.book),
             hotbar_writes: self.hotbar_writes,
             tags16: self.tags16.take(),
@@ -914,17 +960,27 @@ impl Inventory {
         if self.drop_throttle > 0 {
             self.drop_throttle -= 1;
         }
+        self.resends = self.resends.saturating_sub(1);
+        if let Some((_, _, age)) = &mut self.given_up {
+            *age = age.saturating_add(1);
+        }
         if let Some(p) = &mut self.pending {
             p.age += 1;
-            if let Some(left) = &mut p.refused {
-                *left = left.saturating_sub(1);
-            }
-            let (age, refused) = (p.age, p.refused == Some(0));
-            if self.version.is_modern() && age >= self.settle {
+            let p = *p;
+            if self.version.is_modern() && p.age >= self.settle {
                 self.resolve_pending(ClickOutcome::Accepted);
-            } else if refused {
+            } else if let Some(r) = p
+                .resent
+                .filter(|r| p.age >= self.trips.limit().max(r.first + 3))
+            {
+                // the only cursor packet was the answer, as far as one can tell
+                if r.single && self.resends == 0 {
+                    self.trips.push(r.first);
+                }
+                self.given_up = Some((p.window_id, p.action, p.age));
                 self.resolve_pending(ClickOutcome::Rejected);
-            } else if age >= self.timeout {
+            } else if p.age >= self.timeout {
+                self.given_up = Some((p.window_id, p.action, p.age));
                 self.resolve_pending(ClickOutcome::TimedOut);
             }
         }

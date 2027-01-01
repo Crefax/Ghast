@@ -1369,20 +1369,104 @@ fn cancelled_click_ends_without_a_confirm() {
     for v in ALL {
         for whole in [true, false] {
             let (mut inv, items) = menu(v);
-            send(&mut inv, TAKE_0);
-            inv.tick();
-            if whole {
-                inv.on_window_items(1, items);
-                inv.on_set_slot(-1, -1, None);
-            } else {
-                inv.on_set_slot(-1, -1, None);
-                inv.on_set_slot(1, 0, Some(s(STONE, 1)));
+            // the first click does not know the round trip yet
+            for most in [20, 6, 6] {
+                send(&mut inv, TAKE_0);
+                inv.tick();
+                if whole {
+                    inv.on_window_items(1, items.clone());
+                    inv.on_set_slot(-1, -1, None);
+                } else {
+                    inv.on_set_slot(-1, -1, None);
+                    inv.on_set_slot(1, 0, Some(s(STONE, 1)));
+                }
+                let (ticks, outcome) = wait_outcome(&mut inv);
+                assert_eq!(outcome, ClickOutcome::Rejected, "{v:?}");
+                assert!(ticks <= most, "{v:?}: {ticks} ticks");
+                assert_eq!((cursor(&inv), count(&inv, 0)), (None, Some((STONE, 1))));
+                assert_eq!(inv.can_click(), Ok(()), "{v:?}");
             }
-            let (ticks, outcome) = wait_outcome(&mut inv);
-            assert_eq!(outcome, ClickOutcome::Rejected, "{v:?}");
-            assert!(ticks <= 5, "{v:?}: {ticks} ticks");
-            assert_eq!((cursor(&inv), count(&inv, 0)), (None, Some((STONE, 1))));
-            assert_eq!(inv.can_click(), Ok(()), "{v:?}");
+        }
+    }
+}
+
+/// One click answered `round_trip` ticks later (`confirm`, or as cancelled), while a plugin
+/// sends the whole inventory again every two ticks: the ticks it took and its outcome.
+fn click_amid_resends(
+    inv: &mut Inventory,
+    items: &[Option<Stack>],
+    round_trip: u32,
+    confirm: bool,
+) -> (u32, ClickOutcome) {
+    let resend = |inv: &mut Inventory| {
+        inv.on_window_items(1, items.to_vec());
+        inv.on_set_slot(-1, -1, None);
+    };
+    resend(inv);
+    inv.drain_events();
+    let action = send(inv, TAKE_0);
+    let mut end = None;
+    for age in 0..60 {
+        if age == round_trip && confirm {
+            inv.on_transaction(1, action, true);
+        }
+        if age % 2 == 0 || age == round_trip {
+            resend(inv);
+        }
+        if let Some(r) = inv.drain_events().clicks.first() {
+            end.get_or_insert((age, r.outcome));
+        }
+        // a click given up too early still gets its confirm
+        if age >= round_trip && end.is_some() {
+            break;
+        }
+        inv.tick();
+    }
+    end.expect("the click never ended")
+}
+
+/// Up to 800 ms of round trip with jitter, resends from the first click on: every good click is
+/// accepted. Longer ones are learned from the late confirm.
+#[test]
+fn good_clicks_amid_resends_on_slow_links() {
+    for v in ALL {
+        let links: [&[u32]; 5] = [
+            &[12, 12, 12],
+            &[16, 12, 16, 11, 15],
+            &[10, 13, 9, 14, 10, 15, 11],
+            &[1, 4, 1, 1, 5, 2],
+            &[6, 9, 6, 10, 7],
+        ];
+        for link in links {
+            let (mut inv, items) = menu(v);
+            for (i, &round_trip) in link.iter().enumerate() {
+                let (ticks, outcome) = click_amid_resends(&mut inv, &items, round_trip, true);
+                assert_eq!(outcome, ClickOutcome::Accepted, "{v:?} {link:?} {i}");
+                assert_eq!(ticks, round_trip);
+            }
+        }
+        let (mut inv, items) = menu(v);
+        click_amid_resends(&mut inv, &items, 26, true);
+        let (_, outcome) = click_amid_resends(&mut inv, &items, 26, true);
+        assert_eq!(outcome, ClickOutcome::Accepted, "{v:?}");
+    }
+}
+
+/// Cancelled clicks amid the same resends: no answer stands out, yet each ends in time, and the
+/// resends do not pass for a round trip.
+#[test]
+fn cancelled_clicks_amid_resends() {
+    for v in ALL {
+        for round_trip in [1, 12] {
+            let (mut inv, items) = menu(v);
+            for i in 0..10 {
+                let (ticks, outcome) = click_amid_resends(&mut inv, &items, round_trip, false);
+                assert_eq!(outcome, ClickOutcome::Rejected, "{v:?}");
+                assert!(ticks < 25, "{v:?} {round_trip} {i}: {ticks} ticks");
+            }
+            // and a good one after them
+            let (_, outcome) = click_amid_resends(&mut inv, &items, 12, true);
+            assert_eq!(outcome, ClickOutcome::Accepted, "{v:?}");
         }
     }
 }
@@ -1408,30 +1492,6 @@ fn old_corrections_do_not_reject_a_good_click() {
     }
 }
 
-/// The same on a slow link: the wait follows the time the last confirm took.
-#[test]
-fn old_corrections_on_a_slow_link() {
-    for v in ALL {
-        let (mut inv, items) = menu(v);
-        // the first click shows the round trip, the second meets the old packets
-        for old_packets in [false, true] {
-            let action = send(&mut inv, TAKE_0);
-            if old_packets {
-                inv.on_window_items(1, items.clone());
-                inv.on_set_slot(-1, -1, None);
-            }
-            for _ in 0..12 {
-                inv.tick();
-            }
-            inv.on_transaction(1, action, true);
-            assert_eq!(wait_outcome(&mut inv).1, ClickOutcome::Accepted, "{v:?}");
-            // the menu puts its stone back
-            inv.on_window_items(1, items.clone());
-            inv.on_set_slot(-1, -1, None);
-        }
-    }
-}
-
 /// A rejected click's window arrives, the next click goes out, and only then the cursor of that
 /// same correction is read: it says nothing about the new click.
 #[test]
@@ -1445,7 +1505,7 @@ fn the_cursor_of_an_earlier_rejection_is_not_an_answer() {
         // that correction's cursor packet is still on the way: the stack stays on the cursor
         let second = send(&mut inv, TAKE_0);
         inv.on_set_slot(-1, -1, None);
-        for _ in 0..10 {
+        for _ in 0..30 {
             inv.tick();
         }
         assert!(inv.pending(), "{v:?}");

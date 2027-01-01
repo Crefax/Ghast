@@ -26,6 +26,8 @@ impl Inventory {
         if self.open_id() != id {
             self.cursor_owed = true;
         }
+        // action numbers start over
+        self.given_up = None;
         if self.screen != ScreenState::None {
             self.close_screen();
         }
@@ -86,11 +88,21 @@ impl Inventory {
     /// confirm follows: one that was read before the click has it a round trip behind, the
     /// resend before a crafting click's confirm has it right behind.
     fn cursor_with_click_in_flight(&mut self) {
-        let owed = std::mem::take(&mut self.cursor_owed);
-        let grace = REFUSED_CLICK_TICKS.max(self.confirm_age.saturating_add(2));
-        if !owed && let Some(p) = &mut self.pending {
-            p.refused.get_or_insert(grace);
+        if std::mem::take(&mut self.cursor_owed) {
+            return;
         }
+        let Some(p) = &mut self.pending else {
+            self.resends = RESENDS_TICKS;
+            return;
+        };
+        let age = p.age;
+        let r = p.resent.get_or_insert(Resent {
+            first: age,
+            last: age,
+            single: true,
+        });
+        r.single &= age <= r.last + 1;
+        r.last = age;
     }
 
     /// Ends the click in flight (if any) with `outcome`.
@@ -645,7 +657,7 @@ impl Inventory {
             && p.window_id == w
             && p.action == action
         {
-            self.confirm_age = p.age;
+            self.trips.push(p.age);
             // a rejection is followed by the window's contents and the cursor; the contents of a
             // window that is no longer open are dropped, so nothing waits for them
             self.cursor_owed = !accepted;
@@ -657,6 +669,12 @@ impl Inventory {
             } else {
                 ClickOutcome::Rejected
             });
+        } else if let Some((gw, ga, age)) = self.given_up
+            && (gw, ga) == (w, action)
+        {
+            self.given_up = None;
+            self.trips.push(age);
+            self.cursor_owed |= !accepted;
         }
         (known && !accepted).then_some(Outgoing::Confirm { window_id, action })
     }

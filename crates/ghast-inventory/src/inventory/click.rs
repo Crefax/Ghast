@@ -96,7 +96,7 @@ impl Inventory {
             watch: 0,
             predicted: false,
             repeats: false,
-            refused: None,
+            resent: None,
         });
         self.flags.clicked = true;
         Ok(Outgoing::Click(ClickPacket {
@@ -271,7 +271,7 @@ impl Inventory {
             // shift-click, or the drop key with ctrl
             repeats: (mode == 1 || mode == 4 && button == 1)
                 && usize::try_from(slot).is_ok_and(|i| kind.server_result(i)),
-            refused: None,
+            resent: None,
         });
         self.flags.clicked = true;
         Outgoing::ContainerClick(ContainerClick {
