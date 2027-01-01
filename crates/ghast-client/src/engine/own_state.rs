@@ -184,9 +184,8 @@ pub(super) fn game_state(c: &mut Core, sim: &mut (impl Sim + ?Sized), reason: u8
             c.game_mode = GameMode::from_wire(value as u8);
             sim.spectator(c.game_mode == GameMode::Spectator);
             game_mode_abilities(c, sim);
-            // 26.x ServerPlayer.setGameMode(SPECTATOR) calls stopUsingItem and the living
-            // flags clear the client's use: stopping at once stands in for that. 1.8.9 –
-            // 1.16.5 stop nothing (the use runs until release or finish).
+            // (No version: 26.x ServerPlayer.setGameMode(SPECTATOR) calls stopUsingItem, and the
+            // living flags it sends end the use; before 26.x it runs until release or finish.)
             if c.game_mode == GameMode::Spectator && c.opts.caps.spectator_switch_stops_use {
                 c.hands.stop_using();
             }

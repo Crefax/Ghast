@@ -898,13 +898,15 @@ mod tests {
 
     /// The two spectator facts as the jars have them (checked 2026-11-16: 1.12.2 / 1.16.5
     /// `interactBlock` SUCCESS for spectators, 26.1 `performUseItemOn` CONSUME; only 26.1's
-    /// `ServerPlayer.setGameMode` calls `stopUsingItem`; 26.2's bytecode of both equals 26.1's).
+    /// `ServerPlayer.setGameMode` calls `stopUsingItem`; 26.2's bytecode of both equals 26.1's; its
+    /// living flags end the use on the client, not the switch).
     #[test]
     fn spectator_rows() {
         for &v in GameVersion::ALL {
             let modern = v.caps().configuration_state;
             assert_eq!(v.caps().spectator_block_click_swings, !modern, "{v}");
-            assert_eq!(v.caps().spectator_switch_stops_use, modern, "{v}");
+            assert!(!v.caps().spectator_switch_stops_use, "{v}");
+            assert!(!modern || v.caps().living_flags_drive_use, "{v}");
         }
     }
 

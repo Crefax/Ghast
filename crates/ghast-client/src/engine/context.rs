@@ -456,7 +456,7 @@ impl TickContext<'_> {
                 self.echo_server_slot();
             }
             if self.core.slot.held != slot {
-                // 1.8 – 1.16.5: the use ends in the player tick after the key handling
+                // Every version: the use ends in the player tick after the key handling
                 // (`use_mark`).
                 if self.core.opts.caps.use_stop == crate::version::UseStop::AtSelect {
                     self.core.hands.stop_using();

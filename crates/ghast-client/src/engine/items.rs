@@ -906,9 +906,10 @@ pub(super) fn use_food_level_of(
     food
 }
 
-/// 1.8 `PlayerEntity.tick`, 1.12 `updateActiveHand`, 1.16.5 `tickActiveItemStack`: the item
-/// use goes on while the used hand holds the stack it started with (the same slot, no server
-/// write of it since) or, on 1.16.5, the same item; else it ends without a packet.
+/// 1.8 `PlayerEntity.tick`, 1.12 `updateActiveHand`, 1.16.5 `tickActiveItemStack`, 26.x
+/// `updatingUsingItem`: the item use goes on while the used hand holds the stack it started with
+/// (the same slot, no server write of it since) or, from 1.16.5 on, the same item; else it ends
+/// without a packet.
 #[inline(never)]
 pub(super) fn held_use_check(c: &mut Core) {
     let off_hand = c.hands.use_item().is_some_and(|(off, _)| off);

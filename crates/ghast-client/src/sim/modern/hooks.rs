@@ -974,6 +974,12 @@ impl Sim for ModernSim {
         std::mem::take(&mut self.absorption_dirty).then_some(self.absorption)
     }
 
+    fn take_living_flags(&mut self) -> Option<u8> {
+        // Tested before taking: no store on the plain tick.
+        self.living_flags?;
+        self.living_flags.take()
+    }
+
     fn wake_up(&mut self) {
         self.wake_up_now();
     }

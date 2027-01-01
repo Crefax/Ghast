@@ -87,6 +87,8 @@ pub(crate) struct ModernSim {
     /// This tick's release: the item's `releaseUsing` on the client answered `true`
     /// ([`Sim::release_succeeded`]).
     release_ok: bool,
+    /// Our living flags when a packet set them (taken per tick, [`Sim::take_living_flags`]).
+    living_flags: Option<u8>,
     /// With entity tracking: the boxes the player collides with this tick and the entities
     /// that push it after its tick (buffers kept between ticks).
     around: Around,
@@ -1001,6 +1003,7 @@ impl ModernSim {
             ext_active: false,
             riptide: [0.0; 2],
             release_ok: false,
+            living_flags: None,
             around: Around::default(),
             teams: None,
             profile_name: "".into(),

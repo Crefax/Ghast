@@ -5,7 +5,7 @@
 
 use super::tests::{Script, engine, join, names};
 use super::*;
-use crate::common::EntityAction;
+use crate::common::{DigStatus, EntityAction};
 use bytes::BufMut;
 use ghast_protocol::RawPacket;
 use ghast_protocol::codec::McWrite;
@@ -199,27 +199,39 @@ fn spawn(v: GameVersion, id: i32, kind: Kind, pos: Vec3) -> RawPacket {
 
 /// Our entity data with only the flags byte (index 0).
 fn own_flags(v: GameVersion, flags: u8) -> RawPacket {
+    if v.instance() == GameVersion::V1_8_9 {
+        // type 0 (byte) << 5 | index 0, the byte, the end marker.
+        return RawPacket::new(
+            ghast_protocol::v1_8::play::clientbound::id::ENTITY_METADATA,
+            bytes::Bytes::copy_from_slice(&[7, 0, flags, 0x7f]),
+        );
+    }
+    own_byte(v, 0, flags)
+}
+
+/// Our entity data with only the living flags (1.9+; bit 1 using an item, bit 2 the off hand).
+fn own_living_flags(v: GameVersion, flags: u8) -> RawPacket {
+    let index = match v.instance() {
+        GameVersion::V1_12_2 => 6,
+        GameVersion::V1_16_5 => 7,
+        _ => 8,
+    };
+    own_byte(v, index, flags)
+}
+
+/// Our 1.9+ entity data with one byte.
+fn own_byte(v: GameVersion, index: u8, value: u8) -> RawPacket {
     let mut b = bytes::BytesMut::new();
     b.put_varint(7);
     let id = match v.instance() {
-        GameVersion::V1_8_9 => {
-            // type 0 (byte) << 5 | index 0, the byte, the end marker.
-            b.put_u8(0);
-            b.put_u8(flags);
-            b.put_u8(0x7f);
-            return RawPacket::new(
-                ghast_protocol::v1_8::play::clientbound::id::ENTITY_METADATA,
-                b.freeze(),
-            );
-        }
         GameVersion::V1_12_2 => ghast_protocol::v1_12_2::play::clientbound::id::ENTITY_METADATA,
         GameVersion::V1_16_5 => ghast_protocol::v1_16_5::play::clientbound::id::ENTITY_METADATA,
         v => modern_cb_id!(v, ENTITY_METADATA),
     };
-    // index 0, type 0 (byte), the byte, the end marker.
+    // the index, type 0 (byte), the byte, the end marker.
+    b.put_u8(index);
     b.put_u8(0);
-    b.put_u8(0);
-    b.put_u8(flags);
+    b.put_u8(value);
     b.put_u8(0xff);
     RawPacket::new(id, b.freeze())
 }
@@ -1804,5 +1816,164 @@ fn the_pick_area_changes_no_pick() {
         println!("{v}: {sent} sent, {keys} keys, {item} item, {shorter} shorter");
         assert!(sent > 200 && keys > 200 && shorter > 1000, "{v}");
         assert!(!modern || item > 50, "{v}");
+    }
+}
+
+/// 1.12.2, 1.16.5 and the modern versions, each with the ids of two foods.
+fn versions_with_living_flags() -> Vec<(GameVersion, i32, i32)> {
+    let id16 = |n| i32::from(ghast_data::v1_16_5::Item::from_name(n).unwrap().id());
+    let mut all = vec![
+        (GameVersion::V1_12_2, 322, 260),
+        (
+            GameVersion::V1_16_5,
+            id16("golden_apple"),
+            id16("chorus_fruit"),
+        ),
+    ];
+    for v in modern_versions() {
+        let id = |n| modern_item(v, n);
+        all.push((v, id("golden_apple"), id("chorus_fruit")));
+    }
+    all
+}
+
+/// `slot` of the hotbar holds `count` of `item`, from the server.
+fn hotbar(e: &mut Engine<Box<dyn Sim>>, slot: i16, item: i32, count: i32) {
+    let stack = Some(ghast_inventory::Stack::new(item, count, 0));
+    if e.core.opts.caps.window_confirm {
+        e.core.inv.on_set_slot(0, 36 + slot, stack);
+    } else {
+        e.core.inv.on_set_slot_modern(0, 0, 36 + slot, stack);
+    }
+}
+
+/// [`tick`], with the packets themselves.
+fn sent(
+    e: &mut Engine<Box<dyn Sim>>,
+    t0: Instant,
+    f: impl FnMut(&mut TickContext<'_>),
+) -> Vec<Outbound> {
+    e.outbound().clear();
+    e.note_inbound(t0);
+    e.tick(&mut Script(f), t0);
+    std::mem::take(e.outbound())
+}
+
+const USE: Buttons = Buttons {
+    left: false,
+    right: true,
+};
+
+/// `ClientPlayerEntity.onTrackedDataSet` / `LocalPlayer.onSyncedDataUpdated`: our living flags from
+/// the server end a use (an axe on the shield, a plugin): no release packet follows, and that same
+/// tick walks at full speed. They begin one too, which the raised button then releases.
+#[test]
+fn the_servers_living_flags_end_and_begin_a_use() {
+    use crate::common::UseEvent;
+    let t0 = Instant::now();
+    for (v, apple, _) in versions_with_living_flags() {
+        let walk = |ctx: &mut TickContext<'_>, buttons| {
+            ctx.set_controls(Controls {
+                forward: true,
+                ..Controls::NONE
+            });
+            ctx.set_buttons(buttons);
+        };
+        // `flags`: the server ends the use; else the released button does
+        let end = |flags: bool| {
+            let mut e = setup(v);
+            hotbar(&mut e, 0, apple, 8);
+            for _ in 0..5 {
+                tick(&mut e, t0, |ctx| walk(ctx, USE));
+            }
+            e.sim.world_packet(&own_living_flags(v, 1)).unwrap();
+            tick(&mut e, t0, |ctx| walk(ctx, USE));
+            assert!(e.core.hands.using_item(), "{v}");
+            if flags {
+                e.sim.world_packet(&own_living_flags(v, 0)).unwrap();
+            }
+            let (mut using, mut seen) = (None, Vec::new());
+            let out = sent(&mut e, t0, |ctx| {
+                using = Some(ctx.using_item());
+                seen = ctx.events().item_use().to_vec();
+                walk(ctx, Buttons::default());
+            });
+            assert_eq!(using, Some(!flags), "{v}");
+            assert!(!e.core.hands.using_item(), "{v}");
+            let releases = out.iter().filter(|o| {
+                matches!(o, Outbound::Dig { status, .. } if *status == DigStatus::ReleaseUseItem)
+            });
+            assert_eq!(releases.count(), usize::from(!flags), "{v}");
+            tick(&mut e, t0, |ctx| walk(ctx, Buttons::default()));
+            (e.core.pose.pos, seen)
+        };
+        let (by_server, seen) = end(true);
+        assert!(
+            matches!(seen[..], [UseEvent::Interrupted { .. }]),
+            "{v}: {seen:?}"
+        );
+        assert_eq!(by_server, end(false).0, "{v}: walks like after a release");
+
+        let mut e = setup(v);
+        hotbar(&mut e, 0, apple, 8);
+        e.sim.world_packet(&own_living_flags(v, 1)).unwrap();
+        let mut using = false;
+        let out = tick(&mut e, t0, |ctx| using = ctx.using_item());
+        assert!(using && !e.core.hands.using_item(), "{v}: {out:?}");
+    }
+}
+
+/// 1.16.5 `tickActiveItemStack`, 26.x `updatingUsingItem`: after the key handling, a use ends when
+/// the hand holds another item (so the held button uses that one a tick later), and goes on over
+/// another stack of the same item.
+#[test]
+fn a_slot_change_during_a_use_ends_it_only_for_another_item() {
+    let t0 = Instant::now();
+    let uses = |out: &[Outbound]| {
+        out.iter()
+            .filter(|o| matches!(o, Outbound::UseItem { .. }))
+            .count()
+    };
+    for (v, apple, fruit) in versions_with_living_flags() {
+        if v == GameVersion::V1_12_2 {
+            continue; // the stack object counts there
+        }
+        for by_server in [false, true] {
+            let mut e = setup(v);
+            hotbar(&mut e, 0, apple, 8);
+            hotbar(&mut e, 1, apple, 3);
+            hotbar(&mut e, 2, fruit, 3);
+            for _ in 0..6 {
+                tick(&mut e, t0, |ctx| ctx.set_buttons(USE));
+            }
+            assert!(e.core.hands.using_item(), "{v}");
+            let select = |e: &mut Engine<Box<dyn Sim>>, slot: u8| {
+                if by_server {
+                    e.handle(Inbound::HeldSlot(slot as i8));
+                    e.core.inv.select(slot); // (the inventory reads the packet itself)
+                }
+                let out = sent(e, t0, |ctx| {
+                    if !by_server {
+                        ctx.select_slot(slot);
+                    }
+                });
+                (uses(&out), e.core.hands.using_item())
+            };
+            assert_eq!(
+                select(&mut e, 1),
+                (0, true),
+                "{v} {by_server}: the same item"
+            );
+            assert_eq!(
+                select(&mut e, 2),
+                (0, false),
+                "{v} {by_server}: another item"
+            );
+            assert_eq!(
+                select(&mut e, 2),
+                (1, true),
+                "{v} {by_server}: a tick later"
+            );
+        }
     }
 }

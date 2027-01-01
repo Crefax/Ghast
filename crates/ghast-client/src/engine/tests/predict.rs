@@ -1149,23 +1149,11 @@ fn legacy_logs_take_the_face_axis_and_variant() {
     }
 }
 
-/// Switching to spectator stops an item use only on 26.x (the server's `stopUsingItem`);
-/// 1.8.9 – 1.16.5 keep it until release or finish.
+/// Switching to spectator stops no item use by itself: 1.8.9 – 1.16.5 keep it until release or
+/// finish, 26.x until the living flags of the server's `stopUsingItem`.
 #[test]
-fn spectator_switch_stops_a_use_only_on_26_x() {
-    let mut versions = vec![
-        (GameVersion::V1_8_9, false),
-        (GameVersion::V1_12_2, false),
-        (GameVersion::V1_16_5, false),
-        (GameVersion::V26_1, true),
-    ];
-    #[cfg(feature = "v26_2")]
-    versions.push((GameVersion::V26_2, true));
-    #[cfg(feature = "v26_3")]
-    versions.push((GameVersion::V26_3, true));
-    #[cfg(feature = "v26_4")]
-    versions.push((GameVersion::V26_4, true));
-    for (v, stops) in versions {
+fn spectator_switch_stops_no_use_by_itself() {
+    for v in super::tests_answers::all_versions() {
         let mut e = engine(v);
         join(&mut e);
         e.core.hands.test_start_using(1);
@@ -1175,7 +1163,7 @@ fn spectator_switch_stops_a_use_only_on_26_x() {
             value: 3.0,
         });
         assert_eq!(e.core.game_mode, GameMode::Spectator, "{v:?}");
-        assert_eq!(e.core.hands.using_item(), !stops, "{v:?}");
+        assert!(e.core.hands.using_item(), "{v:?}");
     }
 }
 

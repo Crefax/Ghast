@@ -68,6 +68,7 @@ impl ModernSim {
                         }
                         (V::Byte(b), DATA_LIVING_FLAGS) if id == self.own.id => {
                             self.ext.apply_living_flags(*b as u8);
+                            self.living_flags = Some(*b as u8);
                             self.ext_active |= self.ext.spin_attack;
                         }
                         (V::HumanoidArm(a), DATA_PLAYER_MAIN_HAND) if id == self.own.id => {

@@ -33,15 +33,15 @@ pub enum PhysicsRules {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum UseStop {
-    /// At once when the bot selects another slot (or the server does).
+    /// At once when the bot selects another slot (or the server does); no version does.
     AtSelect,
     /// In the player tick after the key handling, when the hand's stack object was replaced:
     /// another hotbar slot, or any server write of that slot (`set_slot`, `window_items`), even
     /// of an equal stack (1.8 `PlayerEntity.tick`, 1.12 `updateActiveHand`: identity).
     HeldReplaced,
     /// In the player tick after the key handling, when the hand holds another item (1.16.5
-    /// `tickActiveItemStack`: `ItemStack.areItemsEqual`); a slot change to the same item or a
-    /// resync keeps the use.
+    /// `tickActiveItemStack`: `ItemStack.areItemsEqual`, 26.x `updatingUsingItem`:
+    /// `ItemStack.isSameItem`); a slot change to the same item or a resync keeps the use.
     HeldItemChanged,
 }
 
@@ -190,9 +190,10 @@ pub struct Capabilities {
     /// arm: 1.8 – 1.16 `interactBlock` returns true / SUCCESS for spectators; 26.1 / 26.2
     /// `MultiPlayerGameMode.performUseItemOn` returns CONSUME, which swings nothing.
     pub spectator_block_click_swings: bool,
-    /// Switching to spectator ends an item use at once: 26.1 / 26.2
-    /// `ServerPlayer.setGameMode(SPECTATOR)` calls `stopUsingItem` and the client's use ends
-    /// with the living flags; 1.8 – 1.16.5 stop nothing (the use runs until release or finish).
+    /// Switching to spectator ends an item use at once. No version does: 26.x
+    /// `ServerPlayer.setGameMode(SPECTATOR)` calls `stopUsingItem`, and the client's use ends with
+    /// the living flags that follow ([`Capabilities::living_flags_drive_use`]); 1.8 – 1.16.5 stop
+    /// nothing (the use runs until release or finish).
     pub spectator_switch_stops_use: bool,
     /// The client's attack reads the held item's knockback enchantment level
     /// (`EnchantmentHelper.getKnockback`, 1.8 – 1.16.5): with knockback the attacker slows down
@@ -240,8 +241,9 @@ pub struct Capabilities {
     /// What an invulnerable (creative) player may eat (`canConsume`).
     pub invulnerable_eating: InvulnerableEating,
     /// Our living flags from the server drive the client's item use (1.9+
-    /// `ClientPlayerEntity.onTrackedDataSet(LIVING_FLAGS)`): bit 1 set while not using starts a
-    /// use of the stack in the hand of bit 2, bit 1 clear while using ends it (no packet).
+    /// `ClientPlayerEntity.onTrackedDataSet(LIVING_FLAGS)`, 26.x
+    /// `LocalPlayer.onSyncedDataUpdated`): bit 1 set while not using starts a use of the stack
+    /// in the hand of bit 2, bit 1 clear while using ends it (no packet).
     pub living_flags_drive_use: bool,
     /// When a held item change resets the 1.9+ attack cooldown.
     pub cooldown_reset: CooldownReset,
@@ -457,20 +459,17 @@ pub(crate) const V26_1: Capabilities = Capabilities {
     chat_acknowledgements: true,
     client_entity_push: true,
     spectator_block_click_swings: false,
-    spectator_switch_stops_use: true,
     attack_knockback_enchantment: false,
     respawn_keeps_attribute_bases: true,
     respawn_resets_health: true,
     creative_instant_dig: true,
     // Player.canEat: abilities.invulnerable || canAlwaysEat || needsFood (26.1 – 26.3).
     invulnerable_eating: InvulnerableEating::Always,
-    living_flags_drive_use: false,
     // Player.tick after the key handling: another item (`ItemStack.isSameItem`) resets the
     // attack strength ticker (oracle `attacks.jsonl.gz`).
     cooldown_reset: CooldownReset::Item,
     item_cooldowns: ItemCooldownRules::Groups,
     pick_head_yaw: false,
-    use_stop: UseStop::AtSelect,
     // 26.x picks with `pick_item_from_block` / `_entity` (not modelled)
     legacy_pick_block: false,
     sign_editor: crate::sign::SignRules::Sided,
