@@ -70,7 +70,8 @@ slippery):
 - **World border.** From `BlockSource::world_border` (ghast-client's world view gives it, at
   its current size): blocks not wholly inside it are unknown to the planner, so a goal beyond
   it gets a path to the border and then `NoPath`, and the simulations collide with it like
-  the client.
+  the client. A player beyond it is planned back in (vanilla's border stops only who is
+  inside), and a border that comes over the way ahead is planned round like a changed block.
 - **Build height.** From the dimension (`BlockSource::build_height`; the `Follower` takes it
   from the live player): negative Y works, below the bottom is unknown (never entered), above
   the top is air.

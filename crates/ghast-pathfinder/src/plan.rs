@@ -669,8 +669,9 @@ impl Pathfinder {
     /// whose feet block holds a thin shape beside the box (a closed fence gate it stands next
     /// to inside the gate's cell) starts from the neighbour its box reaches into, and the path
     /// then leads through the gate like any other. The same for a block only partly inside
-    /// the world border (the planner treats it as outside); a swimmer pressed against a
-    /// ceiling with no room for a standing body starts from the water block below.
+    /// the world border (the planner treats it as outside), unless the box reaches into none
+    /// that is wholly inside: then the player starts from beyond the border. A swimmer pressed
+    /// against a ceiling with no room for a standing body starts from the water block below.
     #[must_use]
     pub fn start_block_in<S: BlockSource + ?Sized>(
         version: Version,
@@ -679,10 +680,28 @@ impl Pathfinder {
     ) -> [i32; 3] {
         let base = Self::start_block(pos);
         let mut g = Grid::new(world, version);
+        if let Some(c) = Self::start_in(&mut g, base, pos) {
+            return c;
+        }
+        let mut g = Grid::new(world, version);
+        if g.start_from(base)
+            && let Some(c) = Self::start_in(&mut g, base, pos)
+        {
+            return c;
+        }
+        base
+    }
+
+    /// [`Pathfinder::start_block_in`] as `g` has the world; `None`: no block to start from.
+    fn start_in<S: BlockSource + ?Sized>(
+        g: &mut Grid<'_, S>,
+        base: [i32; 3],
+        pos: [f64; 3],
+    ) -> Option<[i32; 3]> {
         // Blocked, or unknown: a block only partly inside a world border (an edge at x.5) is
         // outside for the planner, while the player stands in it against the border.
-        if start_spot(&mut g, base).is_ok() {
-            return base;
+        if start_spot(g, base).is_ok() {
+            return Some(base);
         }
         let half = 0.3;
         let overlap = |c: i32, p: f64| {
@@ -702,17 +721,16 @@ impl Pathfinder {
         if let Some(c) = cells
             .iter()
             .map(|&(c, _)| c)
-            .find(|&c| start_spot(&mut g, c).is_ok())
+            .find(|&c| start_spot(g, c).is_ok())
         {
-            return c;
+            return Some(c);
         }
         // Swimming (26.x, 0.6 high) pressed against a ceiling: the feet block has no room for
         // a standing body; the water block below it has.
         std::iter::once(base)
             .chain(cells.iter().map(|&(c, _)| c))
             .map(|c| [c[0], c[1] - 1, c[2]])
-            .find(|&c| g.class(c[0], c[1], c[2]).has(flag::WATER) && start_spot(&mut g, c).is_ok())
-            .unwrap_or(base)
+            .find(|&c| g.class(c[0], c[1], c[2]).has(flag::WATER) && start_spot(g, c).is_ok())
     }
 
     /// Plans a path from the feet block `from` to `goal`.
@@ -796,6 +814,7 @@ impl Pathfinder {
             result: None,
             exhausted: false,
             outside: false,
+            beyond: false,
             rules: self.cfg.constraints.resolve(version),
             place_budget: None,
             air: self.cfg.air.then_some((MAX_AIR, MAX_AIR)),
@@ -1214,6 +1233,9 @@ pub struct Search {
     /// The goal lies in unloaded terrain (known once the search started): the search ends
     /// at the first node it expands at the edge of the loaded terrain.
     outside: bool,
+    /// The start is not wholly inside the world border ([`Grid::start_from`], known once the
+    /// search started).
+    beyond: bool,
     /// [`Config::constraints`] resolved for the version (`None`: none).
     rules: Option<Box<Resolved>>,
     /// The goal test needs the world ([`Goal::Reach`]'s ray).
@@ -1516,7 +1538,9 @@ impl Search {
             Some(c) => Grid::with_cache(world, self.version, c),
             None => Grid::new(world, self.version),
         };
+        g.beyond = self.beyond;
         if self.state.is_none() {
+            self.beyond = g.start_from(self.from);
             let (start, escape) = match escape_start(&mut g, self.from) {
                 Ok(s) => s,
                 Err(e) => {
@@ -1696,6 +1720,9 @@ impl Search {
                     || st.edges.iter().all(|e| within_moves(&self.cfg, pos, e.to)),
                 "a move beyond `within_moves` from {pos:?}"
             );
+            if g.beyond {
+                st.edges.retain(|e| g.admits(pos, e));
+            }
             if matches!(kind, MoveKind::Walk | MoveKind::Ascend) {
                 // A jump-up is priced by the move before it ([`ASCEND_TICKS`]).
                 let p = &st.recs[parent as usize];
@@ -2035,6 +2062,7 @@ pub(crate) fn move_holds<S: BlockSource + ?Sized>(
     b: &Step,
 ) -> bool {
     let mut g = Grid::new(world, version);
+    g.start_from(a.pos);
     // Any step of a way out of a hazard may stand in one (the search made its moves with the
     // hazard cells near the start passable); elsewhere this is `start_spot`.
     let Ok((from, _)) = escape_start(&mut g, a.pos) else {
@@ -2052,7 +2080,7 @@ pub(crate) fn move_holds<S: BlockSource + ?Sized>(
     );
     out.iter().any(|e| {
         let same = e.to == b.pos && e.kind == b.kind;
-        same && e.dig[0].is_none() && e.place.is_none()
+        same && e.dig[0].is_none() && e.place.is_none() && g.admits(a.pos, e)
     })
 }
 

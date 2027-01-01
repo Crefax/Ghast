@@ -8,6 +8,7 @@ use super::io::{Io, world_of};
 use crate::class::table;
 use crate::control::{Controller, TurnedTap};
 use crate::physics::Observation;
+use crate::world::BorderCells;
 
 /// A move of a path: the feet blocks it leads from and to.
 pub(super) type Move = ([i32; 3], [i32; 3]);
@@ -142,6 +143,9 @@ pub(super) struct Leg {
     /// (see [`Leg::drops_checked`]): infinite at first, `-inf` on a path that leads down no more
     /// than a block at a time.
     pub(super) fall_limit: f64,
+    /// The world border when the steps were last looked at for it, and its blocks (see
+    /// [`Leg::border_checked`]).
+    pub(super) border: Option<(ghast_physics::WorldBorder, BorderCells)>,
     /// Not (the start of) a finished plan of the goal: a part of the way a running search
     /// expects, or a leg cut short to plan on from its end. Its end is not the goal; the player
     /// waits there for the plan.

@@ -12,7 +12,7 @@ use crate::class::{Table, table};
 use crate::control::Controller;
 use crate::moves::MoveKind;
 use crate::plan::move_holds;
-use crate::world::BlockSource;
+use crate::world::{BlockSource, BorderCells};
 
 /// Steps ahead of the player whose blocks the follower watches for changes.
 const WATCH_STEPS: usize = 12;
@@ -146,6 +146,20 @@ impl Leg {
             self.look_again(|a, b| a.feet_y - b.feet_y > limit + 1e-6);
         }
     }
+
+    /// The world border is at `now`: when it lies in other blocks than before (or the path is
+    /// new), the steps that are not wholly inside it are checked again.
+    fn border_checked(&mut self, now: ghast_physics::WorldBorder) {
+        if self.border.is_some_and(|(b, _)| b == now) {
+            return;
+        }
+        let cells = BorderCells::of(&now);
+        let moved = self.border.is_none_or(|(_, c)| c != cells);
+        self.border = Some((now, cells));
+        if moved {
+            self.look_again(|_, s| !cells.contains(s.pos[0], s.pos[2]));
+        }
+    }
 }
 
 impl Follower {
@@ -191,7 +205,8 @@ impl Follower {
     /// changed after the search read it is in the snapshot already). Moves the follower
     /// changes blocks for itself (digs, places, doors) are left to the controller.
     /// A deep drop counts as changed when the player no longer takes it unhurt
-    /// ([`Leg::drops_checked`]).
+    /// ([`Leg::drops_checked`]), a step when the world border has come over it
+    /// ([`Leg::border_checked`]).
     /// Returns the step the first move no longer made starts from (the player may walk on up
     /// to it), `None` while the way ahead holds.
     fn path_broken<I: Io + ?Sized>(&mut self, ctx: &I) -> Option<usize> {
@@ -203,6 +218,9 @@ impl Follower {
         }
         if leg.fall_limit > f64::NEG_INFINITY {
             leg.drops_checked(self.pf.config().fall_limit(ctx.safe_drop()));
+        }
+        if let Some(b) = ctx.world().world_border() {
+            leg.border_checked(b);
         }
         let ctrl = &leg.ctrl;
         let steps = &ctrl.path().steps;

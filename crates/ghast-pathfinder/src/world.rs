@@ -34,9 +34,11 @@ pub trait BlockSource {
 
     /// The world border when the source knows it (`None`, the default: none). The planner
     /// treats blocks not wholly inside it as unknown (never entered: a goal beyond it gets a
-    /// partial path or `NoPath`), and the simulations collide with it like the client.
-    /// ghast-client's `WorldView` gives the border's current size (a moving border is taken
-    /// as it stands).
+    /// partial path or `NoPath`), and the simulations collide with it like the client. A start
+    /// beyond it (it shrank past the player) or in a block it runs through is planned back in:
+    /// vanilla's border stops only who is inside. ghast-client's `WorldView` gives the border's
+    /// current size (a moving border is taken as it stands; the `Follower` plans again when it
+    /// comes over the way ahead).
     fn world_border(&self) -> Option<ghast_physics::WorldBorder> {
         None
     }
@@ -118,15 +120,64 @@ impl BlockSource for MemorySource {
     }
 }
 
-/// The blocks wholly inside a world border: `[x_lo, x_hi) × [z_lo, z_hi)`.
-fn border_cells(b: &ghast_physics::WorldBorder) -> [i32; 4] {
-    let cell = |v: f64| v.clamp(-3.0e7, 3.0e7) as i32;
-    [
-        cell(b.west().ceil()),
-        cell(b.east().floor()),
-        cell(b.north().ceil()),
-        cell(b.south().floor()),
-    ]
+/// The blocks of a world border, as `[x_lo, x_hi) × [z_lo, z_hi)` each.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct BorderCells {
+    /// The blocks wholly inside.
+    inside: [i32; 4],
+    /// The blocks at least partly inside.
+    touched: [i32; 4],
+}
+
+impl BorderCells {
+    pub(crate) fn of(b: &ghast_physics::WorldBorder) -> BorderCells {
+        let cell = |v: f64| v.clamp(-3.0e7, 3.0e7) as i32;
+        let (w, e, n, s) = (b.west(), b.east(), b.north(), b.south());
+        BorderCells {
+            inside: [
+                cell(w.ceil()),
+                cell(e.floor()),
+                cell(n.ceil()),
+                cell(s.floor()),
+            ],
+            touched: [
+                cell(w.floor()),
+                cell(e.ceil()),
+                cell(n.floor()),
+                cell(s.ceil()),
+            ],
+        }
+    }
+
+    /// Whether the column (`x`, `z`) lies wholly inside.
+    #[inline]
+    pub(crate) fn contains(&self, x: i32, z: i32) -> bool {
+        let [x0, x1, z0, z1] = self.inside;
+        x0 <= x && x < x1 && z0 <= z && z < z1
+    }
+
+    /// How far out the column of block `p` lies on each axis: 0 inside, 1 in the block the border
+    /// runs through, 2 beyond it.
+    fn out(&self, p: [i32; 3]) -> (u8, u8) {
+        let axis = |v: i32, i: usize| {
+            if self.inside[i] <= v && v < self.inside[i + 1] {
+                0
+            } else if self.touched[i] <= v && v < self.touched[i + 1] {
+                1
+            } else {
+                2
+            }
+        };
+        (axis(p[0], 0), axis(p[2], 2))
+    }
+
+    /// Whether the border lets a player in block `p` into block `q`. It stops only those inside
+    /// it: a player beyond it walks freely, and in; one in the block the border runs through, on
+    /// either side of it, only further in.
+    fn lets(&self, p: [i32; 3], q: [i32; 3]) -> bool {
+        let ((ax, az), (bx, bz)) = (self.out(p), self.out(q));
+        (bx, bz) == (0, 0) || ax.max(az) == 2 || bx + bz < ax + az
+    }
 }
 
 /// A modern dimension's `[lo, hi)` (a source without one: the vanilla overworld).
@@ -522,8 +573,13 @@ pub(crate) struct Grid<'w, S: ?Sized> {
     /// Build height `[lo, hi)`: unknown below, air above.
     y_lo: i32,
     y_hi: i32,
-    /// The blocks inside the world border ([`border_cells`]); the others are unknown.
-    border: Option<[i32; 4]>,
+    /// The blocks inside the world border; the others are unknown, unless
+    /// [`Grid::beyond`] is set.
+    border: Option<BorderCells>,
+    /// The player is beyond the border, or in a block it runs through ([`Grid::start_from`]): the
+    /// blocks out there are known, and [`Grid::admits`] tells which moves the border allows. The
+    /// same for all slices of a search.
+    pub(crate) beyond: bool,
 }
 
 impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
@@ -540,8 +596,33 @@ impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
             sections,
             y_lo,
             y_hi,
-            border: src.world_border().map(|b| border_cells(&b)),
+            border: src.world_border().map(|b| BorderCells::of(&b)),
+            beyond: false,
         }
+    }
+
+    /// For moves that start in block `p`: when that is not wholly inside the world border, the
+    /// blocks beyond it are known too. Call before any block is looked up. Whether it is so.
+    pub(crate) fn start_from(&mut self, p: [i32; 3]) -> bool {
+        self.beyond = self.border.is_some_and(|b| !b.contains(p[0], p[2]));
+        self.beyond
+    }
+
+    /// Whether the world border allows the move `e` from block `p` ([`Grid::beyond`]; without that
+    /// the blocks out there are unknown, and no move leads to them): no way out again, and no
+    /// digging, placing or clicking out there.
+    pub(crate) fn admits(&self, p: [i32; 3], e: &crate::plan::Edge) -> bool {
+        let Some(b) = self.border.filter(|_| self.beyond) else {
+            return true;
+        };
+        let inside = |q: [i32; 3]| b.contains(q[0], q[2]);
+        let click = match e.kind {
+            crate::MoveKind::Door { block } => Some(block),
+            _ => None,
+        };
+        b.lets(p, e.to)
+            && e.dig.iter().flatten().chain(&click).all(|&q| inside(q))
+            && e.place.is_none_or(|q| inside(q.pos) && inside(q.against))
     }
 
     /// The block source.
@@ -598,7 +679,7 @@ impl<'w, S: BlockSource + ?Sized> Grid<'w, S> {
             return v;
         }
         let raw = match self.border {
-            Some([x0, x1, z0, z1]) if x < x0 || x >= x1 || z < z0 || z >= z1 => None,
+            Some(b) if !self.beyond && !b.contains(x, z) => None,
             _ => self.src.raw_block(x, y, z),
         };
         let v = match raw {

@@ -314,13 +314,25 @@ impl Physics for P18 {
             s.input = input;
             s.horizontal_collision = hit;
         }
-        legacy_live!(s, live.v18.as_deref(), o.sprinting, depth_strider);
+        legacy_live!(
+            s,
+            live.v18.as_deref(),
+            o.sprinting,
+            depth_strider,
+            outside_world_border
+        );
         s
     }
 
     fn new_state_live(pos: [f64; 3], yaw: f32, pitch: f32, live: &Live) -> Self::State {
         let mut s = Self::new_state(pos, yaw, pitch);
-        legacy_live!(s, live.v18.as_deref(), false, depth_strider);
+        legacy_live!(
+            s,
+            live.v18.as_deref(),
+            false,
+            depth_strider,
+            outside_world_border
+        );
         s
     }
 
@@ -422,13 +434,25 @@ impl Physics for P12 {
             s.input = input;
             s.horizontal_collision = hit;
         }
-        legacy_live!(s, live.v12.as_deref(), o.sprinting, depth_strider);
+        legacy_live!(
+            s,
+            live.v12.as_deref(),
+            o.sprinting,
+            depth_strider,
+            outside_world_border
+        );
         s
     }
 
     fn new_state_live(pos: [f64; 3], yaw: f32, pitch: f32, live: &Live) -> Self::State {
         let mut s = Self::new_state(pos, yaw, pitch);
-        legacy_live!(s, live.v12.as_deref(), false, depth_strider);
+        legacy_live!(
+            s,
+            live.v12.as_deref(),
+            false,
+            depth_strider,
+            outside_world_border
+        );
         s
     }
 

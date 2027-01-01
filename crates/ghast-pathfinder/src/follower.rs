@@ -455,6 +455,7 @@ impl Follower {
             } else {
                 f64::NEG_INFINITY
             },
+            border: None,
             watch: snapshot(&c, &world_of(ctx)),
             ctrl: c,
             recheck: self.plan_ticks > 1,
@@ -1031,6 +1032,15 @@ mod blocks_26_3_tests;
     feature = "v26_4"
 ))]
 mod air_tests;
+
+#[cfg(all(
+    test,
+    feature = "v1_8",
+    feature = "v1_12_2",
+    feature = "v1_16_5",
+    feature = "v26_4"
+))]
+mod border_tests;
 
 #[cfg(all(
     test,
