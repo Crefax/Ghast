@@ -1104,6 +1104,21 @@ fn framed_map_id() {
     assert_eq!(t.get(12).unwrap().framed_map(), None);
 }
 
+/// A respawn makes a new player with the default attributes.
+#[test]
+fn a_respawn_resets_the_maximum_health() {
+    let mut t = tracker(Config::default().with_max_health(true));
+    for dim in [0, -1] {
+        let w = W::new().varint(SELF).i32(1).str("generic.maxHealth");
+        let w = w.f64(30.0).varint(1).uuid(1).f64(10.0).i8(0);
+        t.apply(&w.raw(id::UPDATE_ATTRIBUTES)).unwrap();
+        assert_eq!(t.me().unwrap().max_health(), Some(40.0));
+        let w = W::new().i32(dim).u8(0).u8(0).str("default");
+        t.apply(&w.raw(id::RESPAWN)).unwrap();
+        assert_eq!(t.me().unwrap().max_health(), Some(20.0), "{dim}");
+    }
+}
+
 /// The bot dies and respawns: `is_alive` follows, with and without metadata tracking, also when
 /// a health above 0 arrives without a respawn (a revive).
 #[test]

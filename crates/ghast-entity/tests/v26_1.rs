@@ -284,6 +284,41 @@ fn size_metadata_and_scale() {
     assert_eq!(v26_1::scale(t.get(13).unwrap()), 2.0);
 }
 
+/// `handleRespawn`: all attributes with `KEEP_ATTRIBUTE_MODIFIERS` (1), else their base values
+/// (`assignBaseValues`).
+#[test]
+fn a_respawn_resets_the_maximum_health() {
+    use ghast_protocol::v26_1::play::clientbound::EntityUpdateAttributesPropertiesKey as Key;
+    let mut t = tracker(Config::default().with_max_health(true));
+    let attribute = |base: f64| {
+        let w = W::new().varint(SELF).varint(1);
+        let w = w.varint(Key::GENERIC_MAX_HEALTH.0).f64(base);
+        let w = w.varint(1).str("a:a").f64(10.0).varint(0);
+        w.raw(id::ENTITY_UPDATE_ATTRIBUTES)
+    };
+    let respawn = |world: &str, keep: u8| {
+        let w = W::new().varint(0).str(world).i64(0).i8(0).u8(0xFF);
+        let w = w.bool(false).bool(false).bool(false).varint(0);
+        w.varint(32).u8(keep).raw(id::RESPAWN)
+    };
+    for world in ["minecraft:overworld", "minecraft:the_nether"] {
+        for (base, keep, health) in [
+            (20.0, 1, 30.0),
+            (20.0, 3, 30.0),
+            (20.0, 2, 20.0),
+            (20.0, 0, 20.0),
+            (26.0, 1, 36.0),
+            (26.0, 0, 26.0),
+        ] {
+            t.apply(&attribute(base)).unwrap();
+            assert_eq!(t.me().unwrap().max_health(), Some(base as f32 + 10.0));
+            t.apply(&respawn(world, keep)).unwrap();
+            let me = t.me().unwrap();
+            assert_eq!(me.max_health(), Some(health), "{world} {base} {keep}");
+        }
+    }
+}
+
 #[test]
 fn chunks_respawn_and_pickups() {
     let mut t = tracker(Config::default());

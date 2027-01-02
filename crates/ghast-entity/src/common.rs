@@ -256,7 +256,7 @@ pub(crate) fn legacy_attributes(s: &mut Entities, r: &mut Reader<'_>) -> R<bool>
             value.modify(r.read_f64()?, i32::from(r.read_i8()?));
         }
         if want {
-            found = Some(value.get());
+            found = Some(value);
         }
     }
     Ok(found.is_some_and(|v| set_max_health(s, eid, v)))
@@ -266,6 +266,8 @@ pub(crate) fn legacy_attributes(s: &mut Entities, r: &mut Reader<'_>) -> R<bool>
 /// (`AttributeInstance.calculateValue`: additions, multiplied-base, multiplied-total).
 #[derive(Clone, Copy)]
 pub(crate) struct Attribute {
+    /// The base value alone.
+    start: f64,
     base: f64,
     of_base: f64,
     total: f64,
@@ -274,6 +276,7 @@ pub(crate) struct Attribute {
 impl Attribute {
     pub(crate) fn new(base: f64) -> Self {
         Attribute {
+            start: base,
             base,
             of_base: 1.0,
             total: 1.0,
@@ -293,17 +296,18 @@ impl Attribute {
     }
 }
 
-/// Keeps a living entity's maximum health when it is not the usual 20.
-pub(crate) fn set_max_health(s: &mut Entities, eid: i32, v: f64) -> bool {
-    let v = if v.is_finite() {
-        v.clamp(0.0, 1024.0) as f32
-    } else {
+/// Keeps a living entity's maximum health, with its base value, when one is not the usual 20.
+pub(crate) fn set_max_health(s: &mut Entities, eid: i32, a: Attribute) -> bool {
+    let v = a.get();
+    if !v.is_finite() {
         return false;
-    };
+    }
+    let [v, base] = [v, a.start].map(|v| v.clamp(0.0, 1024.0) as f32);
     match s.map.get_mut(&eid) {
         Some(e) if e.living => {
-            if v != 20.0 || e.links.as_ref().is_some_and(|l| l.max_health.is_some()) {
-                e.links_mut().max_health = Some(v);
+            let kept = e.links.as_ref().is_some_and(|l| l.max_health.is_some());
+            if v != 20.0 || base != 20.0 || kept {
+                e.links_mut().max_health = Some([v, base]);
             }
             true
         }

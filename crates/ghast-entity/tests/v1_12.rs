@@ -566,6 +566,20 @@ fn respawn_rules() {
     assert_eq!(t.self_id(), Some(SELF));
 }
 
+/// A respawn makes a new player with the default attributes.
+#[test]
+fn a_respawn_resets_the_maximum_health() {
+    let mut t = tracker(Config::default().with_max_health(true));
+    for dim in [0, -1] {
+        let w = W::new().varint(SELF).i32(1).str("generic.maxHealth");
+        let w = w.f64(30.0).varint(1).uuid(1).f64(10.0).i8(0);
+        t.apply(&w.raw(id::ENTITY_UPDATE_ATTRIBUTES)).unwrap();
+        assert_eq!(t.me().unwrap().max_health(), Some(40.0));
+        t.apply(&respawn(dim)).unwrap();
+        assert_eq!(t.me().unwrap().max_health(), Some(20.0), "{dim}");
+    }
+}
+
 #[test]
 fn sizes_and_variants() {
     let mut t = tracker(Config::default());

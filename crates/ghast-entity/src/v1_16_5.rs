@@ -856,9 +856,13 @@ impl Tracker {
             }
             id::RESPAWN => {
                 let p = Respawn::decode(r)?;
-                // A new player entity: effects reset, metadata is copied over by vanilla.
+                // A new player entity: effects reset, metadata is copied over by vanilla, the
+                // attributes when the packet says so.
                 if let Some(me) = s.self_id.and_then(|i| s.map.get_mut(&i)) {
                     me.clear_effects();
+                    if !p.copy_metadata {
+                        me.respawn_max_health(false);
+                    }
                     me.revive(meta::HEALTH);
                     me.equipment = None;
                 }

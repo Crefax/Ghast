@@ -461,6 +461,10 @@ fn equipment_list_and_effects() {
 }
 
 fn respawn(name: &str) -> ghast_protocol::RawPacket {
+    respawn_keeping(name, true)
+}
+
+fn respawn_keeping(name: &str, attributes: bool) -> ghast_protocol::RawPacket {
     W::new()
         .bytes(&[10, 0, 0, 0])
         .str(name)
@@ -469,8 +473,26 @@ fn respawn(name: &str) -> ghast_protocol::RawPacket {
         .u8(0xFF)
         .bool(false)
         .bool(false)
-        .bool(true)
+        .bool(attributes)
         .raw(id::RESPAWN)
+}
+
+/// A respawn makes a new player with the default attributes, unless the packet keeps the old
+/// one's.
+#[test]
+fn a_respawn_resets_the_maximum_health() {
+    let mut t = tracker(Config::default().with_max_health(true));
+    for world in ["minecraft:overworld", "minecraft:the_nether"] {
+        let w = W::new().varint(SELF).i32(1);
+        let w = w.str("minecraft:generic.max_health").f64(30.0);
+        let w = w.varint(1).uuid(1).f64(10.0).i8(0);
+        t.apply(&w.raw(id::ENTITY_UPDATE_ATTRIBUTES)).unwrap();
+        for (keep, health) in [(true, 40.0), (false, 20.0), (true, 20.0)] {
+            t.apply(&respawn_keeping(world, keep)).unwrap();
+            let me = t.me().unwrap();
+            assert_eq!(me.max_health(), Some(health), "{world} {keep}");
+        }
+    }
 }
 
 #[test]

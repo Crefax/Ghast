@@ -1452,9 +1452,12 @@ impl Tracker {
             id::RESPAWN => {
                 let p = Respawn::decode(r)?;
                 // A new client player: effects and equipment reset; metadata is copied only with
-                // the keep-entity-data flag (2).
+                // the keep-entity-data flag (2), the attributes' modifiers with flag 1.
                 if let Some(me) = s.self_id.and_then(|i| s.map.get_mut(&i)) {
                     me.clear_effects();
+                    if p.copy_metadata & 1 == 0 {
+                        me.respawn_max_health(true);
+                    }
                     me.equipment = None;
                     if let Some(l) = &mut me.links {
                         l.gear.clear();

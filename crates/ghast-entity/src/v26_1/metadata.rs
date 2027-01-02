@@ -482,7 +482,7 @@ fn max_health(s: &mut Entities, eid: i32, n: usize, r: &mut Reader<'_>) -> R<()>
             value.modify(r.read_f64()?, r.read_varint()?);
         }
         if attr == MAX_HEALTH {
-            crate::common::set_max_health(s, eid, value.get());
+            crate::common::set_max_health(s, eid, value);
         }
     }
     Ok(())

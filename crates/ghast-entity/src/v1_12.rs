@@ -558,10 +558,11 @@ impl Tracker {
             }
             id::RESPAWN => {
                 let dim = r.read_i32()?;
-                // A new player entity: effects and equipment start empty, the metadata is
-                // copied over from the old one (as in 1.16).
+                // A new player entity: effects, attributes and equipment start empty, the metadata
+                // is copied over from the old one (as in 1.16).
                 if let Some(me) = s.self_id.and_then(|i| s.map.get_mut(&i)) {
                     me.clear_effects();
+                    me.respawn_max_health(false);
                     me.revive(meta::HEALTH);
                     me.equipment = None;
                 }

@@ -464,9 +464,10 @@ impl Tracker {
             }
             id::RESPAWN => {
                 let dim = r.read_i32()?;
-                // A new player entity: effects and metadata start empty.
+                // A new player entity: effects, attributes and metadata start empty.
                 if let Some(me) = s.self_id.and_then(|i| s.map.get_mut(&i)) {
                     me.clear_effects();
+                    me.respawn_max_health(false);
                     me.revive(meta::HEALTH);
                     me.meta.clear();
                     me.equipment = None;

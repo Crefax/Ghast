@@ -341,8 +341,9 @@ pub(crate) struct Links {
     /// 1.16.5 leash knot moved by a position packet: the block it spawned on, whose box the
     /// client keeps (only the knot's constructor builds one).
     pub(crate) knot_block: Option<[i32; 3]>,
-    /// The maximum health the server sent ([`crate::Config::max_health`]; not kept while it is 20).
-    pub(crate) max_health: Option<f32>,
+    /// The maximum health the server sent and its base value without the modifiers
+    /// ([`crate::Config::max_health`]; not kept while both are 20).
+    pub(crate) max_health: Option<[f32; 2]>,
     /// 26.x with [`crate::Config::item_data`]: the components of the worn items that have some, by
     /// slot.
     #[cfg(any(
@@ -654,6 +655,17 @@ impl Entity {
     pub(crate) fn clear_effects(&mut self) {
         if let Some(l) = &mut self.links {
             l.effects = Vec::new();
+        }
+        self.tidy_links();
+    }
+
+    /// A respawn that does not keep our player's attributes: the maximum health is the default
+    /// again, or the base value the server sent (`keep_base`, 26.x `assignBaseValues`).
+    pub(crate) fn respawn_max_health(&mut self, keep_base: bool) {
+        if let Some(l) = &mut self.links {
+            l.max_health = (l.max_health)
+                .filter(|&[_, base]| keep_base && base != 20.0)
+                .map(|[_, base]| [base, base]);
         }
         self.tidy_links();
     }
@@ -1442,7 +1454,7 @@ impl Entity {
         self.living.then(|| {
             (self.links.as_ref())
                 .and_then(|l| l.max_health)
-                .unwrap_or(20.0)
+                .map_or(20.0, |[v, _]| v)
         })
     }
 
