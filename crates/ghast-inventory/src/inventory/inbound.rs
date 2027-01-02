@@ -114,6 +114,7 @@ impl Inventory {
 
     /// Ends the click in flight (if any) with `outcome`.
     pub(super) fn resolve_pending(&mut self, outcome: ClickOutcome) {
+        self.settling = None;
         if let Some(p) = self.pending.take() {
             self.events.clicks.push(ClickResult {
                 window_id: p.window_id,
@@ -384,7 +385,35 @@ impl Inventory {
             p.predicted
                 && self.version.is_modern()
                 && window_id.is_none_or(|w| w == p.window_id || w == 0)
+                // a doubtful click is judged as a whole ([`Inventory::weigh_modern`])
+                && self.settling.as_ref().is_none_or(|s| s.doubt.is_none())
         })
+    }
+
+    /// 26.x: compares the slots and the cursor as they are now with what the settling click
+    /// predicted ([`Settling`]): a contradiction begins or keeps a doubt, none ends it. After
+    /// whole contents (`contents`), and after every packet while the click is doubtful.
+    fn weigh_modern(&mut self, contents: bool) {
+        let (Some(p), Some(s)) = (self.pending, self.settling.as_deref()) else {
+            return;
+        };
+        // (the click's window is gone: what the server said last of it counts)
+        if (!contents && s.doubt.is_none()) || p.window_id != self.open_id() {
+            return;
+        }
+        let wrong = self.m.cursor != s.cursor
+            || s.slots.iter().any(|(l, was)| {
+                let now = self.m.at(*l);
+                if p.repeats {
+                    contradicts_batch(*l, was, now)
+                } else {
+                    contradicts(was, now)
+                }
+            });
+        let doubt = wrong.then(|| s.doubt.unwrap_or(p.age));
+        if let Some(s) = self.settling.as_deref_mut() {
+            s.doubt = doubt;
+        }
     }
 
     /// 26.x: rejects the settling click `p` when the server's stack `now` at `l` contradicts
@@ -429,7 +458,10 @@ impl Inventory {
             return;
         }
         // the watched slots before the packet (a handful: what the settling click changed)
-        let watched = self.watching_modern(Some(window_id)).map(|p| {
+        // in some menus whole contents are weighed with what follows them instead
+        let weighed = self.settling.is_some();
+        let watched = self.watching_modern(Some(window_id)).filter(|_| !weighed);
+        let watched = watched.map(|p| {
             let mut was = Vec::new();
             let mut bits = p.watch;
             while bits != 0 {
@@ -461,13 +493,15 @@ impl Inventory {
                 self.inbound_modern(old, 0..n);
             }
         }
-        if current {
-            self.on_set_cursor(carried.map(Stack::detached));
-            return;
-        }
-        #[cfg(modern)]
-        {
+        if current && weighed {
             let carried = self.normalize(carried.map(Stack::detached));
+            self.put_cursor(carried);
+        } else if current {
+            self.on_set_cursor(carried.map(Stack::detached));
+        } else {
+            #[cfg(modern)]
+            let carried = self.normalize(carried.map(Stack::detached));
+            #[cfg(modern)]
             if carried != self.cursor_player {
                 // a click of window 0 still settles: its cursor was another
                 if self.watching_modern(None).is_some_and(|p| p.window_id == 0) {
@@ -475,6 +509,9 @@ impl Inventory {
                 }
                 self.cursor_player = carried;
             }
+        }
+        if weighed {
+            self.weigh_modern(true);
         }
     }
 
@@ -537,6 +574,7 @@ impl Inventory {
         {
             self.inbound_modern(old, k..k + 1);
         }
+        self.weigh_modern(false);
         // the creative screen broadcasts window 0 after every server slot
         #[cfg(modern)]
         if window_id == 0 && self.creative_screen {
@@ -560,6 +598,11 @@ impl Inventory {
                 return;
             }
         }
+        self.put_cursor(item);
+        self.weigh_modern(false);
+    }
+
+    fn put_cursor(&mut self, item: Option<Stack>) {
         if self.m.cursor != item {
             self.m.cursor = item;
             self.events.cursor_changed = true;
@@ -581,6 +624,7 @@ impl Inventory {
             self.m.player[k] = item;
             self.events.player_changed = true;
         }
+        self.weigh_modern(false);
     }
 
     /// The crafting recipes the server declared (1.16.5; 1.8 clients know theirs).

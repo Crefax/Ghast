@@ -273,6 +273,17 @@ impl Inventory {
                 && usize::try_from(slot).is_ok_and(|i| kind.server_result(i)),
             resent: None,
         });
+        self.settling = (predicted && kind.resends_contents()).then(|| {
+            let bits = (0..u128::BITS).filter(|b| watch >> b & 1 == 1);
+            Box::new(Settling {
+                slots: bits
+                    .map(watch_loc)
+                    .map(|l| (l, self.m.at(l).clone()))
+                    .collect(),
+                cursor: self.m.cursor.clone(),
+                doubt: None,
+            })
+        });
         self.flags.clicked = true;
         Outgoing::ContainerClick(ContainerClick {
             action,

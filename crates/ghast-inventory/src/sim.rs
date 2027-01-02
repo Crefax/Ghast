@@ -144,8 +144,8 @@ pub(crate) struct Model {
     pub furnace: u8,
     /// 1.16.5 workstation menu (smithing table, stonecutter, ...): its client-side state.
     pub station: Option<Box<crate::station::Station>>,
-    /// Packets the open screen sends by itself during a click or a server packet (the 1.16.5
-    /// anvil's `rename_item`), before the click's own packet.
+    /// Packets the open screen sends by itself during a click or a server packet (the anvil's
+    /// `rename_item`), before the click's own packet.
     pub screen_out: Vec<crate::Outgoing>,
     /// The player's experience level (1.16.5 anvil: taking the result costs levels).
     pub xp_level: i32,

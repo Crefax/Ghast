@@ -332,7 +332,10 @@ the version to 26.1.
   hopper slots, and fewer of a predicted stack (consumed). Nor is a shift-clicked crafting,
   stonecutter or cartography result of which the server took more batches than the one the
   client can predict. A full `container_set_content`
-  (sent after a stale state id; the click is applied anyway) is judged slot by slot.
+  (sent after a stale state id; the click is applied anyway) is judged slot by slot; in the
+  anvil, grindstone, loom and stonecutter, whose contents Paper also sends from the middle of a
+  click, it makes the click doubtful only, and the click is rejected two ticks later unless what
+  follows agrees with the prediction.
   Unpredicted clicks are never rejected.
 - Prediction: vanilla 26.1's own click handling (`src/sim26/`: `AbstractContainerMenu.doClick`
   with every click mode, each menu's slot rules and quick move, the client-side result updates)
@@ -341,7 +344,10 @@ the version to 26.1.
   computed too: the anvil (`createResult`: repair, combining, enchantment compatibility, cost,
   renaming), the grindstone (merging, removing all but curses), the loom (selectable patterns,
   the result of the selected one) and villager trades (the selected or first matching offer,
-  its payment). A 26.1 click is never refused: one ghast cannot predict (missing data) is sent
+  its payment). The anvil screen's name field follows the item in the first slot, as in vanilla:
+  when it changes, by a click or by the server, the screen's own `rename_item` is in
+  `take_screen_packets()` (send it before the click's packet), so a named item keeps its name and
+  a typed one (`anvil_rename`) ends with its item. A 26.1 click is never refused: one ghast cannot predict (missing data) is sent
   unpredicted ([`ContainerClick::predicted`]) and the server's corrections bring the result. The packet lists the changed slots in the real
   client's `Int2ObjectOpenHashMap` order; `ContainerClick::swings` is how many arm swings the
   client sends first (every dropped stack swings).

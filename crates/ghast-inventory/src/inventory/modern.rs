@@ -151,6 +151,13 @@ impl Inventory {
     /// when the name changed (`Ok(None)`: nothing to send). An empty name removes a custom
     /// name. Like the real screen, it does nothing while the input slot is empty.
     ///
+    /// The field follows the item: when the first input slot gets another stack, the screen
+    /// itself sends the stack's custom name, or an empty one ([`Inventory::take_screen_packets`]),
+    /// so a name is typed after the item is in. A custom name that is a translation of the
+    /// game's own (`{"translate": ...}` without a `fallback`) is sent as its key, as there is no
+    /// language table here: type the English text for such an item, or the result is named after
+    /// the key.
+    ///
     /// # Errors
     /// [`ClickError::NoScreen`] when no anvil is open.
     #[cfg(modern)]
@@ -161,24 +168,20 @@ impl Inventory {
         if self.m.container.first().is_none_or(Option::is_none) {
             return Ok(None);
         }
-        let filtered: String = name
-            .chars()
-            .filter(|&c| c != '\u{a7}' && c >= ' ' && c != '\u{7f}')
-            .collect();
-        if filtered.chars().count() > 50 || self.s26[1].anvil_name.as_deref() == Some(&filtered) {
-            return Ok(None);
-        }
         self.d26.ensure(self.mv(), self.reg26.enchantments());
-        let n = filtered.clone();
+        let mut typed = None;
         let r = self.screen_action_modern(|sim| {
-            sim.s.anvil_name = Some(n);
+            if !sim.anvil_set_name(name) {
+                return Ok(());
+            }
+            typed.clone_from(&sim.s.anvil_name);
             sim.anvil_create()
         });
         if r.is_err() {
             // the result could not be computed: keep the name, the server sends the result
-            self.s26[1].anvil_name = Some(filtered.clone());
+            self.s26[1].anvil_name.clone_from(&typed);
         }
-        Ok(Some(Outgoing::RenameItem(filtered)))
+        Ok(typed.map(Outgoing::RenameItem))
     }
 
     /// 26.1 `EnchantmentHelper.getTridentSpinAttackStrength(stack)`: 0 run through the

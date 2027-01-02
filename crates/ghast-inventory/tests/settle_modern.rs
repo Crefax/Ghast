@@ -274,6 +274,99 @@ fn the_server_corrects_the_kept_cursor() {
     }
 }
 
+/// Whole contents of window 1 as Paper sends them: the off hand's slot follows.
+fn contents(inv: &mut Inventory, state: i32, slots: &[(usize, &Stack)]) {
+    let mut items = vec![None; 39];
+    for (i, s) in slots {
+        items[*i] = Some((*s).clone());
+    }
+    inv.on_window_items_modern(1, state, items, None);
+    inv.on_set_slot_modern(0, state, 45, None);
+}
+
+/// Paper sends the anvil's and the grindstone's whole contents in answer to the `rename_item`
+/// before the click and from the middle of the click (the order of a 26.1 and a 26.3 server): the
+/// click was done, whatever the first contents show, also when they are read in two ticks.
+#[test]
+fn paper_contents_from_the_middle_of_a_click() {
+    for v in versions() {
+        let sword = &item(v, "diamond_sword", 1);
+        let shift = |slot| Click::QuickMove { slot, right: false };
+        for split in [false, true] {
+            // into the anvil: the slots before the click, then four times those after it
+            let mut inv = window(v, "anvil", &[], 39);
+            contents(&mut inv, 1, &[(30, sword), (31, sword)]);
+            inv.drain_events();
+            click(&mut inv, shift(30));
+            inv.tick();
+            contents(&mut inv, 2, &[(30, sword), (31, sword)]);
+            if split {
+                inv.tick();
+            }
+            for state in 3..7 {
+                contents(&mut inv, state, &[(0, sword), (31, sword)]);
+            }
+            assert_eq!(outcome(&mut inv), ClickOutcome::Accepted, "{v:?} {split}");
+
+            // the grindstone's result: one input is still there in the first contents
+            let mut inv = window(v, "grindstone", &[], 39);
+            contents(&mut inv, 1, &[(0, sword), (1, sword), (2, sword)]);
+            inv.drain_events();
+            click(&mut inv, shift(2));
+            let to = (3..39).find(|&i| inv.slot(i).is_some()).expect("moved");
+            let made = &inv.slot(to).unwrap().clone();
+            inv.tick();
+            contents(&mut inv, 2, &[(1, sword), (to, made)]);
+            if split {
+                inv.tick();
+            }
+            contents(&mut inv, 3, &[(to, made)]);
+            assert_eq!(outcome(&mut inv), ClickOutcome::Accepted, "{v:?} {split}");
+        }
+    }
+}
+
+/// A cancelled `InventoryClickEvent` is answered with the contents as they were: rejected, in the
+/// menus above two ticks later; at once in every other, and by a single slot's correction.
+#[test]
+fn cancelled_clicks_are_rejected() {
+    for v in versions() {
+        let sword = &item(v, "diamond_sword", 1);
+        let now = |inv: &mut Inventory| inv.drain_events().clicks.first().map(|c| c.outcome);
+        for (menu, ticks) in [("anvil", 2), ("grindstone", 2), ("generic_3x3", 0)] {
+            let len = if ticks == 0 { 45 } else { 39 };
+            let from = len - 9;
+            let mut inv = window(v, menu, &[], len);
+            let old = |inv: &mut Inventory, state| {
+                let mut items = vec![None; len];
+                items[from] = Some(sword.clone());
+                inv.on_window_items_modern(1, state, items, None);
+            };
+            old(&mut inv, 1);
+            inv.drain_events();
+            let shift = Click::QuickMove {
+                slot: from as i16,
+                right: false,
+            };
+            click(&mut inv, shift);
+            inv.tick();
+            old(&mut inv, 2);
+            inv.on_set_slot_modern(0, 2, 45, None);
+            for _ in 0..ticks {
+                assert_eq!(now(&mut inv), None, "{v:?} {menu}");
+                inv.tick();
+            }
+            assert_eq!(now(&mut inv), Some(ClickOutcome::Rejected), "{v:?} {menu}");
+            assert_eq!(inv.slot(from), Some(sword), "{v:?} {menu}");
+
+            inv.tick();
+            click(&mut inv, shift);
+            inv.on_set_slot_modern(1, 3, from as i16, Some(sword.clone()));
+            assert_eq!(now(&mut inv), Some(ClickOutcome::Rejected), "{v:?} {menu}");
+        }
+    }
+}
+
 /// The server opens window `id` of menu `name`.
 fn open(inv: &mut Inventory, id: i32, name: &str) {
     let menu = (0..256)

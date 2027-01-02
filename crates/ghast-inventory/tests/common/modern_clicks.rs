@@ -110,6 +110,8 @@ struct Stats {
     effective: usize,
     carried_changed: usize,
     swung: usize,
+    /// `rename_item`s the anvil screen sent by itself during clicks
+    renames: usize,
     diffs: usize,
     /// per menu name: [predicted, unpredicted]
     per_menu: BTreeMap<String, [usize; 2]>,
@@ -208,6 +210,24 @@ fn replay(path: Option<&str>) -> Stats {
     st
 }
 
+/// `rename_item` as the vectors write it.
+fn rename_packet(name: &str) -> Vec<u8> {
+    let mut b = BytesMut::new();
+    ghast_protocol::McWrite::put_varint(&mut b, name.len() as i32);
+    b.extend_from_slice(name.as_bytes());
+    [&[5], &b[..]].concat()
+}
+
+/// What the open screen sent by itself (the anvil's `rename_item`).
+fn screen_packets(inv: &mut Inventory) -> Vec<Vec<u8>> {
+    let sent = inv.take_screen_packets().into_iter();
+    sent.map(|o| match o {
+        Outgoing::RenameItem(n) => rename_packet(&n),
+        other => panic!("{other:?}"),
+    })
+    .collect()
+}
+
 /// The anvil / loom / trade state a resync needs: the menu's data slots after the click.
 fn load_data(inv: &mut Inventory, window: i32, stage: &Value) {
     if let Some(d) = stage["slots_data"].as_array() {
@@ -288,6 +308,8 @@ fn case(c: &Value, reg: &HashRegistries, recipes: &Bytes, sync: &[(bool, Bytes)]
         }
         inv.tick();
         inv.tick();
+        // what the contents before this step made the screen send (the vectors begin after them)
+        inv.take_screen_packets();
         if mode >= 100 {
             // a screen action: trade picked, loom pattern button, anvil name
             let out = match mode {
@@ -300,7 +322,7 @@ fn case(c: &Value, reg: &HashRegistries, recipes: &Bytes, sync: &[(bool, Bytes)]
                     None => None,
                 },
             };
-            let mut ours: Vec<u8> = Vec::new();
+            let mut ours: Vec<u8> = screen_packets(&mut inv).concat();
             match &out {
                 Some(Outgoing::SelectTrade(i)) => {
                     ours.push(3);
@@ -315,13 +337,7 @@ fn case(c: &Value, reg: &HashRegistries, recipes: &Bytes, sync: &[(bool, Bytes)]
                     ghast_protocol::McWrite::put_varint(&mut b, *button);
                     ours.extend_from_slice(&b);
                 }
-                Some(Outgoing::RenameItem(n)) => {
-                    ours.push(5);
-                    let mut b = BytesMut::new();
-                    ghast_protocol::McWrite::put_varint(&mut b, n.len() as i32);
-                    b.extend_from_slice(n.as_bytes());
-                    ours.extend_from_slice(&b);
-                }
+                Some(Outgoing::RenameItem(n)) => ours.extend(rename_packet(n)),
                 None => {}
                 other => panic!("{other:?}"),
             }
@@ -374,6 +390,16 @@ fn case(c: &Value, reg: &HashRegistries, recipes: &Bytes, sync: &[(bool, Bytes)]
             .iter()
             .map(|p| hex(p.as_str().unwrap()))
             .collect();
+        let renames = screen_packets(&mut inv);
+        let sent = packets.iter().filter(|p| p[0] == 5);
+        let sent: Vec<Vec<u8>> = sent.map(|p| p.to_vec()).collect();
+        // the screen hears of the slot during the click, before its packet
+        assert!(
+            packets.iter().rposition(|p| p[0] == 5) < packets.iter().position(|p| p[0] == 0),
+            "{}: a rename after the click",
+            c["case"]
+        );
+        st.renames += renames.len();
         let swings = packets.iter().filter(|p| p[0] == 2).count();
         let java = packets
             .iter()
@@ -413,6 +439,9 @@ fn case(c: &Value, reg: &HashRegistries, recipes: &Bytes, sync: &[(bool, Bytes)]
                 hexs(&java[1..])
             ));
         }
+        if renames != sent {
+            problems.push(format!("renames ghast {renames:?} client {sent:?}"));
+        }
         if usize::from(cc.swings) != swings {
             problems.push(format!("swings ghast {} client {swings}", cc.swings));
         }
@@ -446,8 +475,8 @@ fn report(st: &Stats) {
         st.clicks, st.predicted, st.unpredicted, st.skipped, st.bytes_exact, st.diffs
     );
     println!(
-        "  predicted clicks that changed slots {}, the carried stack {}, swung the arm {}",
-        st.effective, st.carried_changed, st.swung
+        "  predicted clicks that changed slots {}, the carried stack {}, swung the arm {}; anvil renames sent during clicks {}",
+        st.effective, st.carried_changed, st.swung, st.renames
     );
     for (m, [p, u]) in &st.per_menu {
         println!("  {m:<18} predicted {p:>6}  unpredicted {u:>6}");
@@ -465,6 +494,7 @@ fn golden_clicks_match_the_real_client() {
     let st = replay(None);
     report(&st);
     assert!(st.clicks > 10_000, "too few vectors");
+    assert!(st.renames > 0, "the anvil screen sent no name");
     assert_eq!(st.diffs, 0, "ghast differs from the real client");
 }
 

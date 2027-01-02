@@ -37,8 +37,48 @@ impl Sim26<'_> {
                 self.c_set_raw(3, None);
                 Ok(())
             }
-            _ => self.anvil_create(),
+            _ => {
+                // `slotsChanged` tells the screen first (`broadcastChanges`)
+                self.anvil_listener();
+                self.anvil_create()
+            }
         }
+    }
+
+    /// `AnvilScreen.slotChanged` and `onNameChanged`: when the first slot holds another stack than
+    /// the screen last saw, the name field gets its name, and the menu and the server hear of it:
+    /// the custom name, or "" for an item without one (the field shows the item's own name then).
+    fn anvil_listener(&mut self) {
+        let item = self.c(0).cloned();
+        let seen = match (&item, &self.s.anvil_seen) {
+            (Some(a), Some(b)) => a.count == b.count && same(a, b),
+            (a, b) => a.is_none() && b.is_none(),
+        };
+        if seen {
+            return;
+        }
+        self.s.anvil_seen.clone_from(&item);
+        if let Some(item) = item {
+            let name = hover_name(self.mv, &item).unwrap_or_default();
+            if self.anvil_set_name(&name) {
+                self.m.screen_out.push(crate::Outgoing::RenameItem(name));
+            }
+        }
+    }
+
+    /// `AnvilMenu.setItemName` up to its `createResult`: `false` when `name`, filtered, is the one
+    /// it has already or longer than 50 characters (the menu keeps the name it has, and the screen
+    /// sends nothing).
+    pub(crate) fn anvil_set_name(&mut self, name: &str) -> bool {
+        let name: String = name
+            .chars()
+            .filter(|&c| c != '\u{a7}' && c >= ' ' && c != '\u{7f}')
+            .collect();
+        if name.encode_utf16().count() > 50 || self.s.anvil_name.as_ref() == Some(&name) {
+            return false;
+        }
+        self.s.anvil_name = Some(name);
+        true
     }
 
     /// `AnvilMenu.createResult`.

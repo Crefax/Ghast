@@ -161,6 +161,15 @@ impl Kind {
         ) && self.menu_slot(i)
     }
 
+    /// Whether Paper (CraftBukkit) sends the menu's whole contents from inside its own code (26.1 –
+    /// 26.3: `createResult`, `clickMenuButton`), in the middle of a click too.
+    pub(crate) fn resends_contents(self) -> bool {
+        matches!(
+            self,
+            Kind::Anvil | Kind::Grindstone | Kind::Loom | Kind::Stonecutter
+        )
+    }
+
     /// Screen slots.
     pub(crate) fn len(self) -> usize {
         match self {
@@ -456,8 +465,11 @@ pub(crate) struct Screen26 {
     pub anvil_cost: i32,
     /// Crafter: locked slots (data slots 0..9 = 1).
     pub crafter_locked: u16,
-    /// Anvil: `itemName` (set by [`crate::Inventory::anvil_rename_modern`]).
+    /// Anvil: `itemName` (set by the screen from the first slot, and by
+    /// [`crate::Inventory::anvil_rename_modern`]).
     pub anvil_name: Option<String>,
+    /// Anvil: the first slot as the screen last saw it (the menu's `lastSlots`).
+    pub anvil_seen: Option<Stack>,
     /// Anvil: `repairItemCountCost` and `onlyRenaming` of the last `createResult`.
     pub anvil_repair_count: i32,
     pub anvil_only_renaming: bool,

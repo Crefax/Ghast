@@ -540,11 +540,22 @@ fn patch_with(
     mv.patch_from_parts(&parts, &removed)
 }
 
-/// The plain text of the `custom_name` (`getHoverName().getString()` when the stack is named).
+/// The plain text of the `custom_name` (`getHoverName().getString()` when the stack is named). A
+/// translation reads as vanilla shows one of a key it does not know (its fallback, else the key):
+/// there is no language table here.
 pub(super) fn hover_name(mv: Mv, s: &Stack) -> Option<String> {
+    struct NoLanguage;
+    impl ghast_protocol::chat::Translate for NoLanguage {
+        fn translate(&self, _: &str) -> Option<&str> {
+            None
+        }
+    }
     let b = v::patched(mv, s, c::CUSTOM_NAME)??;
     let n = ghast_protocol::nbt::AnonNbt::read(&mut Reader::new(&b)).ok()?;
-    Some(ghast_protocol::chat::nbt_to_plain_text(&n))
+    Some(ghast_protocol::chat::nbt_to_plain_text_with(
+        &n,
+        &NoLanguage,
+    ))
 }
 
 /// A holder set component value: 0 + tag name, or n + 1 registry ids.

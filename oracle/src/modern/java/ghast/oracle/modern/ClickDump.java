@@ -87,7 +87,8 @@ import java.util.stream.Stream;
  *
  * <p>Faked: {@code Minecraft.screen} is an allocated {@code InventoryScreen} / {@code ContainerScreen}
  * (never initialised or rendered): the click code only asks whether a container screen is open (a
- * creative-mode drop sends {@code set_creative_mode_slot} only without one).
+ * creative-mode drop sends {@code set_creative_mode_slot} only without one). The anvil screen's slot
+ * listener is rebuilt ({@link #anvilScreen}): it sends {@code rename_item} during clicks.
  */
 final class ClickDump {
     static final int CASES = 3000;
@@ -581,6 +582,9 @@ final class ClickDump {
             h = menuId == MOUNT ? mount(r, run, containerId) : menus().get(menuId).create(containerId, player.getInventory());
             player.containerMenu = h;
             Compat.setScreen(Harness.client, Reflect.allocate(ContainerScreen.class));
+            if (h instanceof net.minecraft.world.inventory.AnvilMenu anvil) {
+                anvilScreen(anvil);
+            }
             List<ItemStack> items = new ArrayList<>();
             for (int k = 0; k < h.slots.size(); k++) {
                 var slot = h.getSlot(k);
@@ -848,21 +852,44 @@ final class ClickDump {
                     Harness.client.gameMode.handleInventoryButtonClick(containerId, g[0]);
                 }
             }
-            default -> {
-                var anvil = (net.minecraft.world.inventory.AnvilMenu) h;
-                var slot = anvil.getSlot(0);
-                if (slot.hasItem()) {
-                    String n = name;
-                    if (!slot.getItem().has(DataComponents.CUSTOM_NAME) && n.equals(slot.getItem().getHoverName().getString())) {
-                        n = "";
-                    }
-                    sentName = n;
-                    if (anvil.setItemName(n)) {
-                        Harness.connection.send(new net.minecraft.network.protocol.game.ServerboundRenameItemPacket(n));
-                    }
+            default -> sentName = nameChanged((net.minecraft.world.inventory.AnvilMenu) h, name);
+        }
+    }
+
+    /** {@code AnvilScreen.onNameChanged}; the name as the screen passes it on, null without an item. */
+    private static String nameChanged(net.minecraft.world.inventory.AnvilMenu anvil, String name) {
+        var slot = anvil.getSlot(0);
+        if (!slot.hasItem()) {
+            return null;
+        }
+        String n = name;
+        if (!slot.getItem().has(DataComponents.CUSTOM_NAME) && n.equals(slot.getItem().getHoverName().getString())) {
+            n = "";
+        }
+        if (anvil.setItemName(n)) {
+            Harness.connection.send(new net.minecraft.network.protocol.game.ServerboundRenameItemPacket(n));
+        }
+        return n;
+    }
+
+    /**
+     * What {@code AnvilScreen} adds to the menu when it opens ({@code ItemCombinerScreen.init}):
+     * the menu tells it of a changed first slot ({@code slotChanged}), the name field gets the
+     * item's name, and the field's responder ({@code EditBox.setValue} passes the whole text on,
+     * also one too long for the field) is {@code onNameChanged}. The field itself needs a font.
+     */
+    private static void anvilScreen(net.minecraft.world.inventory.AnvilMenu anvil) {
+        anvil.addSlotListener(new net.minecraft.world.inventory.ContainerListener() {
+            @Override
+            public void slotChanged(AbstractContainerMenu menu, int slot, ItemStack s) {
+                if (slot == 0) {
+                    nameChanged(anvil, s.isEmpty() ? "" : s.getHoverName().getString());
                 }
             }
-        }
+
+            @Override
+            public void dataChanged(AbstractContainerMenu menu, int id, int value) {}
+        });
     }
 
     /** Random villager offers sent as the server sends them (merchant_offers); returns the packet hex. */

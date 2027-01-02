@@ -650,6 +650,24 @@ struct PendingClick {
     resent: Option<Resent>,
 }
 
+/// 26.x: what a settling click predicted, kept in the menus whose contents Paper (CraftBukkit)
+/// sends whole from the middle of a click or in answer to another packet (`sendAllDataToRemote`
+/// in the anvil's and the grindstone's `createResult`, which a `rename_item` runs too, and in the
+/// loom's and the stonecutter's buttons). Such contents may show the menu as it was before the
+/// click, or half done: they make the click doubtful, and what the server sends after them tells.
+#[derive(Debug, Clone)]
+struct Settling {
+    /// The watched slots ([`PendingClick::watch`]) after the click.
+    slots: Vec<(Loc, Option<Stack>)>,
+    cursor: Option<Stack>,
+    /// The click's age when the slots began to contradict the prediction.
+    doubt: Option<u32>,
+}
+
+/// Ticks a doubt ([`Settling::doubt`]) lasts before the click counts as rejected: the server
+/// writes everything about a click in one of its ticks, the client may read it in two.
+const DOUBT_TICKS: u32 = 2;
+
 /// The bit of a slot location in [`PendingClick::watch`] (`None`: not representable).
 #[inline]
 fn watch_bit(l: Loc) -> Option<u32> {
@@ -722,6 +740,8 @@ pub struct Inventory {
     screen: ScreenState,
     player_action: i16,
     pending: Option<PendingClick>,
+    /// 26.x: more on `pending`, in some menus.
+    settling: Option<Box<Settling>>,
     resync: Option<(i32, u32)>,
     /// Legacy: the next cursor packet belongs to a window's opening or to a rejected click.
     cursor_owed: bool,
@@ -825,6 +845,7 @@ impl Inventory {
             screen: ScreenState::None,
             player_action: 0,
             pending: None,
+            settling: None,
             resync: None,
             cursor_owed: false,
             trips: RoundTrips::default(),
@@ -981,7 +1002,11 @@ impl Inventory {
         if let Some(p) = &mut self.pending {
             p.age += 1;
             let p = *p;
-            if self.version.is_modern() && p.age >= self.settle {
+            if let Some(since) = self.settling.as_ref().and_then(|s| s.doubt) {
+                if p.age >= since + DOUBT_TICKS {
+                    self.resolve_pending(ClickOutcome::Rejected);
+                }
+            } else if self.version.is_modern() && p.age >= self.settle {
                 self.resolve_pending(ClickOutcome::Accepted);
             } else if let Some(r) = p
                 .resent

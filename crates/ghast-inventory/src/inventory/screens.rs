@@ -96,7 +96,7 @@ impl Inventory {
     }
 
     /// The packets the open screen sent by itself since the last call, to write before
-    /// anything else this tick (the 1.16.5 anvil screen's `rename_item` when its first input
+    /// anything else this tick (the anvil screen's `rename_item` when its first input
     /// changed, also through a server packet). A click's own packet comes after these.
     pub fn take_screen_packets(&mut self) -> Vec<Outgoing> {
         std::mem::take(&mut self.m.screen_out)
