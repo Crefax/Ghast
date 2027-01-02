@@ -738,6 +738,97 @@ impl Page {
     }
 }
 
+/// The columns a page holds after these messages, and the `UNLOAD`s among them.
+fn held(all: &[(u8, Vec<u8>)]) -> (Vec<i32>, Vec<i32>) {
+    let (mut held, mut gone) = (std::collections::BTreeSet::new(), Vec::new());
+    for (ty, body) in all {
+        let cx = || i32::from_le_bytes(body[..4].try_into().unwrap());
+        match *ty {
+            s::RESET => held.clear(),
+            p2::s::COLUMN => {
+                held.insert(cx());
+            }
+            s::UNLOAD => {
+                assert!(held.remove(&cx()), "{} was not there", cx());
+                gone.push(cx());
+            }
+            _ => {}
+        }
+    }
+    gone.sort_unstable();
+    (held.into_iter().collect(), gone)
+}
+
+/// A column the server sent again stays with the page until its new encoding comes, and goes when it
+/// falls out of view before that. So in a page, a recording and a segment of the dash cam.
+#[test]
+fn a_column_sent_again_is_not_forgotten() {
+    let dir = std::env::temp_dir().join(format!("ghast-held-{}", std::process::id()));
+    let viewer = crate::Viewer::new(crate::ViewerConfig::new("Bot").view_distance(2));
+    let hub = viewer.hub();
+    let jobs = hub.hold_jobs();
+    let mut bot = old_bot();
+    let page = Page::default();
+    hub.add_revision(2, Box::new(page.clone()), "fp", 1 << 20, true);
+    let mut file = crate::record::FeedRecorder::start_revision(&viewer, &dir, 2);
+    let mut segment = crate::record::FeedRecorder::in_memory(&viewer, &dir);
+    let mut all = Vec::new();
+    let mut run = |bot: &Bot<_>, encode: bool| {
+        // (a tick asks for the columns, the next one may be the first that has them)
+        for _ in 0..if encode { 4 } else { 1 } {
+            hub.tick(bot);
+            if encode {
+                for (feed, j) in jobs.try_iter() {
+                    hub.finish(feed, j.encode());
+                }
+            }
+        }
+        all.extend(page.take());
+        held(&all)
+    };
+    let none: Vec<i32> = Vec::new();
+    assert_eq!(run(&bot, true), (vec![0, 1, 2], none.clone()));
+    // all of them again: it has the old ones meanwhile
+    bot.lost = true;
+    assert_eq!(run(&bot, false), (vec![0, 1, 2], none.clone()));
+    bot.lost = false;
+    assert_eq!(run(&bot, true), (vec![0, 1, 2], none));
+    // and again, and two columns on before they are encoded
+    bot.lost = true;
+    run(&bot, false);
+    bot.lost = false;
+    bot.pos.x += 32.0;
+    assert_eq!(run(&bot, false), (vec![2], vec![0, 1]));
+    assert_eq!(run(&bot, true), (vec![2], vec![0, 1]));
+    // once more, and the server takes it away before
+    bot.lost = true;
+    run(&bot, false);
+    bot.lost = false;
+    let gone = cb::MapChunk {
+        x: 2,
+        z: 0,
+        ground_up: true,
+        bit_map: 0,
+        chunk_data: Bytes::new(),
+    };
+    bot.land.apply_map_chunk(&gone).unwrap();
+    assert_eq!(run(&bot, true), (vec![], vec![0, 1, 2]));
+    bot.pos.x -= 32.0;
+    let end = (vec![0, 1], vec![0, 1, 2]);
+    assert_eq!(run(&bot, true), end);
+
+    segment.spill(None);
+    for rec in [&mut file, &mut segment] {
+        let name = rec.stop().name;
+        let frames = crate::record::read_recording(&dir.join(format!("{name}.rec"))).unwrap();
+        let all: Vec<_> = (frames.iter())
+            .flat_map(|(_, f)| messages(f).map(|m| m.map(|m| (m.ty, m.body.to_vec())).unwrap()))
+            .collect();
+        assert_eq!(held(&all), end, "{name}");
+    }
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 /// Pages of both revisions side by side, each with its own; the mark once all columns are there;
 /// and a recording of revision 2 with a page that plays it.
 #[tokio::test]

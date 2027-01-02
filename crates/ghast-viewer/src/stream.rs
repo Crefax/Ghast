@@ -56,7 +56,11 @@ struct Job {
 pub struct PageStream {
     out: Box<dyn Out>,
     mode: String,
+    /// What the page has, as it is now.
     loaded: HashSet<(i32, i32)>,
+    /// What the page has, also of columns that changed since and will be sent again: until then it
+    /// shows the old one.
+    held: HashSet<(i32, i32)>,
     encoding: HashSet<(i32, i32)>,
     pending: VecDeque<Job>,
     queue: VecDeque<(i32, i32)>,
@@ -89,6 +93,7 @@ impl PageStream {
             out,
             mode: mode.to_string(),
             loaded: HashSet::new(),
+            held: HashSet::new(),
             encoding: HashSet::new(),
             pending: VecDeque::new(),
             queue: VecDeque::new(),
@@ -290,6 +295,7 @@ impl PageStream {
         w.empty(s::RESET);
         self.send(Bytes::from(w.into_vec()));
         self.loaded.clear();
+        self.held.clear();
         self.queue.clear();
         self.center = None;
         self.done = false;
@@ -327,7 +333,8 @@ impl PageStream {
                 j.stale = true;
             }
         }
-        if !self.loaded.remove(&(cx, cz)) {
+        self.loaded.remove(&(cx, cz));
+        if !self.held.remove(&(cx, cz)) {
             return;
         }
         let mut w = Writer::with_capacity(16);
@@ -386,13 +393,14 @@ impl PageStream {
         self.center = Some((bx, bz));
         let mut w = Writer::with_capacity(64);
         let out: Vec<(i32, i32)> = self
-            .loaded
+            .held
             .iter()
             .copied()
             .filter(|&(x, z)| !self.in_range(feed, x, z))
             .collect();
         for (x, z) in out {
             self.loaded.remove(&(x, z));
+            self.held.remove(&(x, z));
             let at = w.begin(s::UNLOAD);
             w.i32(x).i32(z);
             w.end(at);
@@ -504,6 +512,7 @@ impl PageStream {
                 self.sent += f.len() as u64;
                 self.send(f);
                 self.loaded.insert(k);
+                self.held.insert(k);
             }
         }
         any

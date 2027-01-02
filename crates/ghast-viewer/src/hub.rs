@@ -383,8 +383,16 @@ impl Hub {
         }
     }
 
+    /// The columns to encode go there from now on, for a test that says when they are done.
+    #[cfg(test)]
+    pub(crate) fn hold_jobs(&self) -> mpsc::Receiver<(usize, ColumnJob)> {
+        let (tx, rx) = mpsc::channel();
+        *self.worker.lock().unwrap() = Some(tx);
+        rx
+    }
+
     /// An encoding finished.
-    fn finish(&self, feed: usize, done: Encoded) {
+    pub(crate) fn finish(&self, feed: usize, done: Encoded) {
         self.guarded(|g| {
             let HubState { feeds, streams, .. } = g;
             if feeds[feed].finish(done) {
