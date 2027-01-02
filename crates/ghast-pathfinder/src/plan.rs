@@ -1301,7 +1301,8 @@ fn hidden<S: BlockSource + ?Sized>(goal: &Goal, g: &mut Grid<'_, S>) -> bool {
         ]
         .iter()
         .all(|d| {
-            let (x, y, z) = (pos[0] + d[0], pos[1] + d[1], pos[2] + d[2]);
+            // (wrapping: a goal at the limits lies in no world)
+            let [x, y, z] = [0, 1, 2].map(|i| pos[i].wrapping_add(d[i]));
             let c = g.class(x, y, z);
             !g.unknown(x, y, z)
                 && c.has(flag::SUPPORT)

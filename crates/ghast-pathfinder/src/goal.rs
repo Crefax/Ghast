@@ -152,18 +152,19 @@ impl PartialEq for Goal {
 /// The feet blocks of [`Goal::GetToBlock`]: beside the block (feet level and one below, the
 /// head beside it) and on top.
 pub(crate) fn beside(b: [i32; 3]) -> [[i32; 3]; 9] {
-    let [x, y, z] = b;
     [
-        [x + 1, y, z],
-        [x - 1, y, z],
-        [x, y, z + 1],
-        [x, y, z - 1],
-        [x + 1, y - 1, z],
-        [x - 1, y - 1, z],
-        [x, y - 1, z + 1],
-        [x, y - 1, z - 1],
-        [x, y + 1, z],
+        [1, 0, 0],
+        [-1, 0, 0],
+        [0, 0, 1],
+        [0, 0, -1],
+        [1, -1, 0],
+        [-1, -1, 0],
+        [0, -1, 1],
+        [0, -1, -1],
+        [0, 1, 0],
     ]
+    // (wrapping: a block at the limits lies in no world)
+    .map(|d| [0, 1, 2].map(|i| b[i].wrapping_add(d[i])))
 }
 
 /// Slack of [`Goal::Reach`]'s feet-block radius over its range: the eyes are 1.12 to 2.12
@@ -290,8 +291,8 @@ impl Goal {
         match self {
             Goal::Block(b) => dist2(*b, p).sqrt(),
             Goal::Near { pos, radius } => (dist2(*pos, p).sqrt() - radius).max(0.0),
-            Goal::Xz { x, z } => f64::from(x - p[0]).hypot(f64::from(z - p[2])),
-            Goal::Y(y) => f64::from(y - p[1]).abs(),
+            Goal::Xz { x, z } => diff(*x, p[0]).hypot(diff(*z, p[2])),
+            Goal::Y(y) => diff(*y, p[1]).abs(),
             Goal::AnyOf(gs) => gs
                 .iter()
                 .map(|g| g.distance(p))
@@ -312,8 +313,8 @@ impl Goal {
         match self {
             Goal::Block(b) => h.between(p, *b),
             Goal::Near { pos, radius } => near_estimate(*pos, *radius, p, h),
-            Goal::Xz { x, z } => h.horizontal(f64::from(x - p[0]).abs(), f64::from(z - p[2]).abs()),
-            Goal::Y(y) => h.vertical(y - p[1]),
+            Goal::Xz { x, z } => h.horizontal(diff(*x, p[0]).abs(), diff(*z, p[2]).abs()),
+            Goal::Y(y) => h.vertical(diff(*y, p[1])),
             Goal::AnyOf(gs) => gs
                 .iter()
                 .map(|g| g.estimate(p, h))
@@ -337,17 +338,17 @@ impl Goal {
     /// Blocks left to the goal, horizontal (octile) plus vertical: not a cost bound, only a
     /// measure of progress (a move gets closer when it lowers it).
     pub(crate) fn blocks_left(&self, p: [i32; 3]) -> f64 {
-        let octile = |dx: i32, dz: i32| {
-            let (a, b) = (f64::from(dx.abs()), f64::from(dz.abs()));
+        let octile = |dx: f64, dz: f64| {
+            let (a, b) = (dx.abs(), dz.abs());
             let (a, b) = if a > b { (a, b) } else { (b, a) };
             a - b + b * std::f64::consts::SQRT_2
         };
-        let to = |b: [i32; 3]| octile(b[0] - p[0], b[2] - p[2]) + f64::from((b[1] - p[1]).abs());
+        let to = |b: [i32; 3]| octile(diff(b[0], p[0]), diff(b[2], p[2])) + diff(b[1], p[1]).abs();
         match self {
             Goal::Block(b) => to(*b),
             Goal::Near { pos, radius } => (to(*pos) - radius).max(0.0),
-            Goal::Xz { x, z } => octile(x - p[0], z - p[2]),
-            Goal::Y(y) => f64::from((y - p[1]).abs()),
+            Goal::Xz { x, z } => octile(diff(*x, p[0]), diff(*z, p[2])),
+            Goal::Y(y) => diff(*y, p[1]).abs(),
             Goal::AnyOf(gs) => gs
                 .iter()
                 .map(|g| g.blocks_left(p))
@@ -479,6 +480,44 @@ mod tests {
         assert!(r.is_reached([0, 67, 0]) && !r.is_reached([0, 69, 0]));
     }
 
+    /// Goals at the limits of `i32`, from either side: far away, not reached, and no overflow.
+    #[test]
+    fn goals_at_the_limits() {
+        let far = [i32::MIN, i32::MAX];
+        for (a, b) in [(far[0], far[1]), (far[1], far[0]), (far[0], far[0])] {
+            let pos = [a, b, a];
+            for goal in [
+                Goal::Block(pos),
+                Goal::Near { pos, radius: 2.0 },
+                Goal::Xz { x: a, z: b },
+                Goal::Y(a),
+                Goal::GetToBlock(pos),
+                Goal::reach(pos),
+            ] {
+                for p in [[0, 64, 0], [-7, -64, 9]] {
+                    assert!(!goal.is_reached(p), "{goal:?}");
+                    let all = [goal.distance(p), goal.estimate(p, &H), goal.blocks_left(p)];
+                    assert!(all.iter().all(|d| *d > 2e9 && d.is_finite()), "{goal:?}");
+                }
+            }
+            let away = Goal::Away {
+                from: vec![pos],
+                distance: 8.0,
+            };
+            assert!(away.is_reached([0, 64, 0]) && away.estimate([0, 64, 0], &H) == 0.0);
+        }
+        // the estimate orders the nodes: the same bits as with whole numbers, no negative zero
+        for d in -300..=300 {
+            let (whole, rate) = if d > 0 {
+                (f64::from(d), H.per_up)
+            } else {
+                (f64::from(-d), H.per_down)
+            };
+            let v = Goal::Y(64 + d).estimate([0, 64, 0], &H);
+            assert_eq!(v.to_bits(), (whole * rate).to_bits(), "{d}");
+        }
+    }
+
     #[test]
     fn empty_goals() {
         assert!(Goal::AnyOf(vec![]).is_empty());
@@ -488,8 +527,13 @@ mod tests {
     }
 }
 
+/// `a - b`, exact: as `i32` it overflows for a goal near the limits.
+fn diff(a: i32, b: i32) -> f64 {
+    f64::from(a) - f64::from(b)
+}
+
 fn dist2(a: [i32; 3], b: [i32; 3]) -> f64 {
-    let d = |i: usize| f64::from(a[i] - b[i]);
+    let d = |i: usize| diff(a[i], b[i]);
     d(0) * d(0) + d(1) * d(1) + d(2) * d(2)
 }
 
@@ -511,11 +555,12 @@ impl Heuristic {
         (a - b + b * std::f64::consts::SQRT_2) * self.per_block
     }
 
-    pub(crate) fn vertical(&self, dy: i32) -> f64 {
-        if dy > 0 {
-            f64::from(dy) * self.per_up
+    pub(crate) fn vertical(&self, dy: f64) -> f64 {
+        if dy > 0.0 {
+            dy * self.per_up
         } else {
-            f64::from(-dy) * self.per_down
+            // (`abs`: no negative zero, which sorts before zero)
+            dy.abs() * self.per_down
         }
     }
 
@@ -536,8 +581,8 @@ impl Heuristic {
     }
 
     pub(crate) fn between(&self, a: [i32; 3], b: [i32; 3]) -> f64 {
-        let h = self.horizontal(f64::from(b[0] - a[0]).abs(), f64::from(b[2] - a[2]).abs());
-        let v = self.vertical(b[1] - a[1]);
+        let h = self.horizontal(diff(b[0], a[0]).abs(), diff(b[2], a[2]).abs());
+        let v = self.vertical(diff(b[1], a[1]));
         h.max(v)
     }
 }
@@ -573,6 +618,30 @@ mod world_tests {
             f64::from(s.pos[2]) + 0.5,
         ];
         goal.reached_at(s.pos, feet, crate::sight::EYE_HEIGHT, v, w)
+    }
+
+    /// A plan to a goal at the limits of `i32` ends like one to any other out of reach.
+    #[test]
+    fn goals_at_the_limits() {
+        both(floor, |v, w| {
+            for a in [i32::MIN, i32::MAX] {
+                let pos = [a, a, a];
+                for goal in [
+                    Goal::Block(pos),
+                    Goal::Block([3, a, 0]),
+                    Goal::Near { pos, radius: 2.0 },
+                    Goal::Xz { x: a, z: a },
+                    Goal::Y(a),
+                    Goal::GetToBlock(pos),
+                    Goal::reach(pos),
+                ] {
+                    let r = plan(v, w, &goal);
+                    let out =
+                        matches!(&r, Err(PlanError::NoPath)) || r.as_ref().is_ok_and(|p| p.partial);
+                    assert!(out, "{v:?} {goal:?}: {r:?}");
+                }
+            }
+        });
     }
 
     #[test]

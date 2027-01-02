@@ -262,6 +262,11 @@ pub(super) fn settled<S: BlockSource + ?Sized>(
     let Some((centre, _)) = goals.first().and_then(Goal::place) else {
         return false;
     };
+    // (Far outside any world the cells round it have no `i32` coordinates.)
+    let far = |(p, _): ([i32; 3], f64)| p.iter().any(|c| c.unsigned_abs() > 1 << 30);
+    if goals.iter().filter_map(|g| g.place()).any(far) {
+        return false;
+    }
     let best = (b.h, goal.blocks_left(b.pos));
     let cells = (st.expanded * looks.cells).min(MOST_CELLS);
     let mut look = Look {
