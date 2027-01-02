@@ -436,13 +436,13 @@ pub(crate) fn fx(id: i32, body: &bytes::Bytes) -> Option<(i32, u8)> {
             matches!(r.read_u8().ok()?, 0 | 3).then_some((e, event::SWING))
         }
         super::cb::HURT_ANIMATION => Some((r.read_varint().ok()?, event::HURT)),
-        // `int` entity id, status 3 = death (2 = hurt before `hurt_animation`)
+        // `int` entity id, status (3 = death; some are hurts before `hurt_animation`)
         super::cb::ENTITY_STATUS => {
             let b = r.take(5).ok()?;
             let e = i32::from_be_bytes([b[0], b[1], b[2], b[3]]);
             match b[4] {
                 3 => Some((e, event::DEATH)),
-                2 if super::HURT_BY_STATUS => Some((e, event::HURT)),
+                n if super::HURTS.contains(&n) => Some((e, event::HURT)),
                 _ => None,
             }
         }

@@ -13,7 +13,7 @@ use ghast_entity::v1_16_5 as ent;
 use ghast_protocol::codec::decode_exact;
 
 /// The clientbound ids the mapping reads (1.16.5 has no `hurt_animation`: hurts are entity
-/// status 2).
+/// statuses, [`HURTS`]).
 mod cb {
     pub(super) use ghast_protocol::v1_16_5::play::clientbound::id::{
         ANIMATION, ENTITY_STATUS, MAP_CHUNK, TILE_ENTITY_DATA,
@@ -25,8 +25,8 @@ mod cb {
 /// No `swing_animation` in 1.16.5.
 const SWING_ANIMATION: Option<i32> = None;
 
-/// Hurts come as entity status 2.
-const HURT_BY_STATUS: bool = true;
+/// The entity statuses that are hurts: any, by thorns, under water, by fire, by a berry bush.
+pub(crate) const HURTS: &[u8] = &[2, 33, 36, 37, 44];
 
 /// The inventory version of this mapping.
 const INV: ghast_inventory::Version = ghast_inventory::Version::V1_16_5;
@@ -187,10 +187,12 @@ mod tests {
         assert_eq!(f(cb::ANIMATION, &[9, 0]), Some((9, event::SWING)));
         assert_eq!(f(cb::ANIMATION, &[9, 3]), Some((9, event::SWING)));
         assert_eq!(f(cb::ANIMATION, &[9, 2]), None);
-        assert_eq!(
-            f(cb::ENTITY_STATUS, &[0, 0, 0, 7, 2]),
-            Some((7, event::HURT))
-        );
+        for n in [2, 33, 36, 37, 44] {
+            assert_eq!(
+                f(cb::ENTITY_STATUS, &[0, 0, 0, 7, n]),
+                Some((7, event::HURT))
+            );
+        }
         assert_eq!(
             f(cb::ENTITY_STATUS, &[0, 0, 1, 0, 3]),
             Some((256, event::DEATH))

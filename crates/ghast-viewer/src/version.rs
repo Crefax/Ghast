@@ -266,7 +266,7 @@ legacy!(
     ],
     |p, body| match p {
         id::ANIMATION => moments::animation(body),
-        id::ENTITY_STATUS => moments::status(body, true),
+        id::ENTITY_STATUS => moments::status(body, &[2]),
         id::BED => moments::bed(body),
         id::COLLECT => moments::collect(body),
         id::WORLD_EVENT => moments::world_event(body, true),
@@ -298,7 +298,7 @@ legacy!(
     ],
     |p, body| match p {
         id::ANIMATION => moments::animation(body),
-        id::ENTITY_STATUS => moments::status(body, true),
+        id::ENTITY_STATUS => moments::status(body, crate::v1_12::HURTS),
         id::BED => moments::bed(body),
         id::COLLECT => moments::collect(body),
         id::WORLD_EVENT => moments::world_event(body, true),
@@ -310,7 +310,7 @@ legacy!(
 );
 modern!(V1_16, v1_16_5, V1_16_5, true, NONE, [], |p, body| match p {
     id::ANIMATION => moments::animation(body),
-    id::ENTITY_STATUS => moments::status(body, true),
+    id::ENTITY_STATUS => moments::status(body, crate::v1_16_5::HURTS),
     id::COLLECT => moments::collect(body),
     id::WORLD_EVENT => moments::world_event(body, false),
     id::EXPLOSION => moments::old_explosion(body),
@@ -326,7 +326,7 @@ macro_rules! moments_26 {
             ghast_protocol::$v::play::clientbound::id::DAMAGE_EVENT => moments::hurt(body),
             $(ghast_protocol::$v::play::clientbound::id::$swing => moments::swing(body),)?
             ghast_protocol::$v::play::clientbound::id::ENTITY_STATUS => {
-                moments::status(body, false)
+                moments::status(body, &[])
             }
             ghast_protocol::$v::play::clientbound::id::COLLECT => moments::collect(body),
             ghast_protocol::$v::play::clientbound::id::WORLD_EVENT => {

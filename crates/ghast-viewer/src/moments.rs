@@ -208,12 +208,13 @@ pub(crate) fn animation(body: &Bytes) -> Option<Moment> {
     })
 }
 
-/// `entity_event`: death, to 1.16.5 a hurt, and the game's own numbers.
-pub(crate) fn status(body: &Bytes, hurts: bool) -> Option<Moment> {
+/// `entity_event`: death, to 1.16.5 a hurt, and the game's own numbers. `hurts`: the numbers the
+/// version's client takes for a hurt (2, later also one each for thorns, water, fire ...).
+pub(crate) fn status(body: &Bytes, hurts: &[u8]) -> Option<Moment> {
     let mut r = Reader::new(body);
     let id = r.read_i32().ok()?;
     let code = match r.read_u8().ok()? {
-        2 if hurts => event::HURT,
+        n if hurts.contains(&n) => event::HURT,
         3 => event::DEATH,
         n @ 0..128 => event::GAME + n,
         _ => return None,
@@ -635,16 +636,23 @@ mod tests {
                 assert!(found(v, &[0xac, 2, n], &want) >= 1, "{game:?} {n}");
             }
             // dies, does something of its own, is hurt
-            let hurt = matches!(game, G::V1_8_9 | G::V1_12_2 | G::V1_16_5);
-            for (n, code) in [
-                (3, event::DEATH),
-                (10, event::GAME + 10),
-                (2, if hurt { event::HURT } else { event::GAME + 2 }),
-            ] {
+            // (33 by thorns, 36 under water, 37 by fire, 44 by a berry bush)
+            let hurts: &[u8] = match game {
+                G::V1_8_9 => &[2],
+                G::V1_12_2 => &[2, 33, 36, 37],
+                G::V1_16_5 => &[2, 33, 36, 37, 44],
+                _ => &[],
+            };
+            for n in [2, 3, 10, 33, 35, 36, 37, 44] {
+                let code = match n {
+                    3 => event::DEATH,
+                    n if hurts.contains(&n) => event::HURT,
+                    n => event::GAME + n,
+                };
                 let want = Moment::Entity(300, code);
                 assert_eq!(found(v, &[0, 0, 1, 44, n], &want), 1, "{game:?} {n}");
             }
-            if !hurt {
+            if hurts.is_empty() {
                 // `damage_event`: the source's type, who did it, with what, where
                 let want = Moment::Entity(300, event::HURT);
                 assert_eq!(found(v, &[0xac, 2, 9, 0, 0, 0], &want), 1, "{game:?}");

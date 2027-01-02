@@ -177,6 +177,9 @@ pub fn item_drawn(id: i32, damage: i16) -> ((u16, u16), bool) {
     }
 }
 
+/// The entity statuses that are hurts: any, by thorns, under water, by fire.
+pub(crate) const HURTS: &[u8] = &[2, 33, 36, 37];
+
 /// The page event of an `animation` / `entity_status` packet: `(entity id, protocol::event
 /// kind)`.
 pub(crate) fn fx(id: i32, body: &bytes::Bytes) -> Option<(i32, u8)> {
@@ -188,12 +191,12 @@ pub(crate) fn fx(id: i32, body: &bytes::Bytes) -> Option<(i32, u8)> {
             let e = r.read_varint().ok()?;
             matches!(r.read_u8().ok()?, 0 | 3).then_some((e, event::SWING))
         }
-        // `int` entity id, status 2 = hurt, 3 = death
+        // `int` entity id, status (3 = death)
         cb::ENTITY_STATUS => {
             let b = r.take(5).ok()?;
             let e = i32::from_be_bytes([b[0], b[1], b[2], b[3]]);
             match b[4] {
-                2 => Some((e, event::HURT)),
+                n if HURTS.contains(&n) => Some((e, event::HURT)),
                 3 => Some((e, event::DEATH)),
                 _ => None,
             }
@@ -444,10 +447,13 @@ mod tests {
         let f = |id: i32, body: &[u8]| fx(id, &bytes::Bytes::copy_from_slice(body));
         assert_eq!(f(cb::ANIMATION, &[9, 0]), Some((9, event::SWING)));
         assert_eq!(f(cb::ANIMATION, &[9, 1]), None);
-        assert_eq!(
-            f(cb::ENTITY_STATUS, &[0, 0, 0, 7, 2]),
-            Some((7, event::HURT))
-        );
+        for n in [2, 33, 36, 37] {
+            assert_eq!(
+                f(cb::ENTITY_STATUS, &[0, 0, 0, 7, n]),
+                Some((7, event::HURT))
+            );
+        }
+        assert_eq!(f(cb::ENTITY_STATUS, &[0, 0, 0, 7, 35]), None);
         assert_eq!(
             f(cb::ENTITY_STATUS, &[0, 0, 1, 0, 3]),
             Some((256, event::DEATH))

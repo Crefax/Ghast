@@ -149,8 +149,8 @@ macro_rules! hooks_26 {
             ghast_protocol::BlockPos::read(&mut r, ghast_protocol::types::PositionLayout::Xzy).ok()
         }
 
-        /// Hurts come as `hurt_animation`, not as entity status 2.
-        const HURT_BY_STATUS: bool = false;
+        /// Hurts come as `hurt_animation`, not as entity statuses.
+        const HURTS: &[u8] = &[];
 
         use crate::run_tests as modern_tests;
     };
