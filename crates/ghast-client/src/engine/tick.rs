@@ -346,7 +346,7 @@ fn server_silence(c: &mut Core, now: Instant) -> Option<Duration> {
 /// ([`Sim::take_news`]), skipped while the sim has no news ([`Sim::has_news`]).
 #[inline(always)]
 fn screens_tick<S: Sim>(c: &mut Core, sim: &mut S) {
-    debug_assert_eq!(c.rare, c.screens.sign_or_sleep() || c.dead);
+    debug_assert_eq!(c.rare, c.screens.takes_buttons() || c.dead);
     if sim.has_news() {
         let slept = sim.take_news(&mut c.pose);
         if c.rare || slept.is_some() {

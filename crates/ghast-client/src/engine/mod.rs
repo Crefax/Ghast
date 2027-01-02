@@ -260,8 +260,8 @@ pub(crate) struct Core {
     entity_push_sim: bool,
     /// The screens the inventory does not know: the sign editor, sleep, a dialog.
     screens: Screens,
-    /// A sign editor is open, the player sleeps or is dead ([`Screens::sign_or_sleep`] or
-    /// `dead`; [`Core::update_rare`]): the one flag the tick tests for all three, so a living
+    /// A sign editor or a dialog is open, the player sleeps or is dead ([`Screens::takes_buttons`]
+    /// or `dead`; [`Core::update_rare`]): the one flag the tick tests for all of them, so a living
     /// bot that does none of them pays one branch where it would test each.
     rare: bool,
     /// Rare per-tick work armed where it is asked for ([`armed`] bits; a bit may stay set after
@@ -458,7 +458,7 @@ impl Core {
     /// Recomputes [`Core::rare`] after `screens.sign`, `screens.sleeping` or `dead` changed.
     #[inline]
     pub(super) fn update_rare(&mut self) {
-        self.rare = self.screens.sign_or_sleep() || self.dead;
+        self.rare = self.screens.takes_buttons() || self.dead;
     }
 
     /// A new client player entity (join, respawn): `lastReported*` zero, looking along yaw -180

@@ -14,9 +14,9 @@ use super::*;
 pub(super) fn keys<S: Sim>(c: &mut Core, sim: &mut S) {
     // The screen as the inventory models it (vanilla: a window the client has no screen for
     // opens none; a window the client closed is gone at once).
-    // `taken`: the screen or the death screen takes the buttons. A sign editor, sleep or death
-    // ([`Core::rare`]) takes one cold branch; otherwise only a window counts and the eyes are the
-    // awake ones.
+    // `taken`: the screen or the death screen takes the buttons. A sign editor, a dialog, sleep or
+    // death ([`Core::rare`]) takes one cold branch; otherwise only a window counts and the eyes are
+    // the awake ones.
     let (gui, taken, eye) = if c.rare {
         rare_keys(c, sim)
     } else {
@@ -128,6 +128,9 @@ pub(super) fn keys<S: Sim>(c: &mut Core, sim: &mut S) {
         c.hands.screen_tick(&mut io);
     } else {
         c.hands.tick(left, right, clicks, &mut io);
+        if taken {
+            c.hands.after_screen = true;
+        }
     }
     clicked(c, sim, first, right, &entity);
 }
@@ -136,7 +139,7 @@ pub(super) fn keys<S: Sim>(c: &mut Core, sim: &mut S) {
 #[cold]
 #[inline(never)]
 fn own_inventory_only(c: &Core) -> bool {
-    c.inv.inventory_open() && !c.dead && !c.screens.sign_or_sleep()
+    c.inv.inventory_open() && !c.dead && !c.screens.takes_buttons()
 }
 
 /// Queued presses ([`TickContext::press`]), taken for this tick's key handling: vanilla

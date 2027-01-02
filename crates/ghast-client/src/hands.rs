@@ -1148,9 +1148,11 @@ pub struct Hands {
     released: Option<(bool, u16, u32)>,
     left_was: bool,
     right_was: bool,
-    /// A screen without key handling is or was open since the last one, over a dig that is still
-    /// on: `setScreen` released the button, so the next key handling finds it up.
-    dig_behind_screen: bool,
+    /// A screen took the buttons of the last key handling: `setScreen` released them and every
+    /// tick of a screen sets the miss delay to 10000 (`attackCooldown`), which only a key handling
+    /// with the left button up ends. So the first one after the screen hears no left button and
+    /// no left click; a dig still on ends there.
+    pub(crate) after_screen: bool,
     /// This tick's attacks (entity id, the attack-strength ticks before the attack reset
     /// them); the engine applies their effect on the player before the movement step.
     pub(crate) attacks: Vec<(i32, u32)>,
@@ -1334,9 +1336,10 @@ impl Hands {
     /// For a queued left press (`TickContext::press_slows`): the clicks this tick's key handling
     /// runs before one more press (the button's press edge, if `left` is newly down, and
     /// `queued`), the attack strength ticks the first of them reads, and whether the presses
-    /// are taken at all (no use in progress, no miss delay left after its count).
+    /// are taken at all (no use in progress, no miss delay left after its count, no screen in the
+    /// last tick).
     pub(crate) fn press_preview_ticks(&self, left: bool, queued: u8) -> Option<(u32, u32)> {
-        if self.using || self.left_click_counter > 1 {
+        if self.using || self.left_click_counter > 1 || self.after_screen {
             return None;
         }
         let ticks = if self.cooldown_reset_pending {
@@ -1423,9 +1426,9 @@ impl Hands {
     /// it. A use in progress drops them.
     pub(crate) fn tick(&mut self, left: bool, right: bool, clicks: u8, io: &mut HandsIo<'_>) {
         self.count_delays();
-        // The first key handling after the screen: the button counts as up, which stops the dig.
-        let (left, clicks) = if self.dig_behind_screen {
-            self.dig_behind_screen = false;
+        // The first key handling after a screen: the button counts as up, which stops a dig.
+        let (left, clicks) = if self.after_screen {
+            self.after_screen = false;
             (false, 0)
         } else {
             (left, clicks)
@@ -1484,7 +1487,7 @@ impl Hands {
         if io.caps.screen_stops_dig {
             self.reset_block_removing(io);
         }
-        self.dig_behind_screen = self.hitting;
+        self.after_screen = true;
         self.check_used_hand(io);
     }
 

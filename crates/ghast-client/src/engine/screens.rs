@@ -5,7 +5,7 @@
 use super::*;
 use crate::dialog::{Dialog, DialogEvent};
 
-/// The open screens. After a change of `sign` or `sleeping`: [`Core::update_rare`].
+/// The open screens. After a change of `sign`, `sleeping` or `dialog`: [`Core::update_rare`].
 #[derive(Debug, Default)]
 pub(super) struct Screens {
     /// The sign editor open now (`open_sign_entity`).
@@ -30,10 +30,10 @@ pub(super) struct Screens {
 }
 
 impl Screens {
-    /// The sign editor or the sleep screen is open: it takes the buttons.
+    /// The sign editor, the sleep screen or a dialog is open: it takes the buttons.
     #[inline]
-    pub(super) fn sign_or_sleep(&self) -> bool {
-        self.sign.is_some() || self.sleeping.is_some()
+    pub(super) fn takes_buttons(&self) -> bool {
+        self.sign.is_some() || self.sleeping.is_some() || self.dialog.is_some()
     }
 
     /// The sign editor or a dialog is open.
@@ -237,13 +237,13 @@ pub(super) fn woke_up(c: &mut Core) {
     }
 }
 
-/// The key handling's screen state with a sign editor open, asleep or dead ([`Core::rare`]):
-/// whether a screen is open (the sign editor and the sleep screen count), whether the buttons
+/// The key handling's screen state with a sign editor or a dialog open, asleep or dead
+/// ([`Core::rare`]): whether a screen is open (these screens count), whether the buttons
 /// are taken (a screen or the death screen) and the eye height of the pick.
 #[cold]
 #[inline(never)]
 pub(super) fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64) {
-    let gui = c.inv.gui_open() || c.screens.sign_or_sleep();
+    let gui = c.inv.gui_open() || c.screens.takes_buttons();
     (
         gui,
         gui || c.dead,
@@ -260,14 +260,14 @@ pub(super) fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64
 pub(super) fn movement_controls(c: &mut Core) -> Controls {
     if c.rare {
         rare_controls(c)
-    } else if c.opts.gui_releases_keys && (c.inv.gui_open() || c.screens.dialog.is_some()) {
+    } else if c.opts.gui_releases_keys && c.inv.gui_open() {
         screen_controls(c)
     } else {
         c.controls
     }
 }
 
-/// [`movement_controls`] with a sign editor open, asleep or dead ([`Core::rare`]).
+/// [`movement_controls`] with a sign editor or a dialog open, asleep or dead ([`Core::rare`]).
 #[cold]
 #[inline(never)]
 fn rare_controls(c: &mut Core) -> Controls {

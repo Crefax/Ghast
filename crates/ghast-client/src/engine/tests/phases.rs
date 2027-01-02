@@ -3,7 +3,7 @@
 //! under a screen, a fatigued dig, a behaviour that panics in `after_tick` or finishes.
 
 use super::tests::{engine, opts};
-use super::tests_answers::{all_versions, run, settled};
+use super::tests_answers::{all_versions, modern_versions, run, settled};
 use super::*;
 use crate::common::{DigStatus, Teleport};
 use crate::version::DataSet;
@@ -504,18 +504,112 @@ fn a_dig_goes_on_behind_the_servers_screen() {
             assert_eq!(e.core.hands.mining().is_some(), !at_once, "{v:?}");
         }
         let out = digs(&mut e, true, false, |ctx| ctx.close_window().unwrap());
-        if at_once {
-            assert_eq!(out, [DigStatus::Start], "{v:?}");
-        } else {
-            assert_eq!(out, [DigStatus::Abort], "{v:?}");
-            assert_eq!(
-                digs(&mut e, true, false, |_| {}),
-                [DigStatus::Start],
-                "{v:?}"
-            );
-        }
+        assert_eq!(out, abort(!at_once), "{v:?}");
+        let out = digs(&mut e, true, false, |_| {});
+        assert_eq!(out, [DigStatus::Start], "{v:?}");
         let mut e = digging();
         let out = digs(&mut e, true, false, |ctx| ctx.open_inventory().unwrap());
         assert_eq!(out, [DigStatus::Abort], "{v:?}: the own inventory");
+    }
+}
+
+/// Every tick of a screen sets the miss delay (`attackCooldown = 10000`), which the first key
+/// handling with the left button up ends: a left click in the first tick after the screen does
+/// nothing, one in the second counts. The right button waits for nothing.
+#[test]
+fn the_first_left_click_after_a_screen_is_lost() {
+    use crate::hands::Button;
+    let swings = |out: &[Outbound]| count_swings(out) + punches(out);
+    fn punches(out: &[Outbound]) -> u64 {
+        out.iter().filter(|o| **o == Outbound::Punch).count() as u64
+    }
+    for v in all_versions() {
+        for own in [false, true] {
+            let mut e = settled(engine(v));
+            let click = |e: &mut _| swings(&run(e, |ctx| assert!(ctx.press(Button::Left))));
+            assert_eq!(click(&mut e), 1, "{v:?}: a plain click");
+            run(&mut e, |_| {});
+            if own {
+                run(&mut e, |ctx| ctx.open_inventory().unwrap());
+            } else {
+                chest(&mut e);
+            }
+            run(&mut e, |_| {});
+            assert_eq!(click(&mut e), 0, "{v:?}: under the screen");
+            let out = run(&mut e, |ctx| {
+                ctx.close_window().unwrap();
+                ctx.press(Button::Left);
+            });
+            assert_eq!(swings(&out), 0, "{v:?} own {own}: the first tick");
+            assert_eq!(click(&mut e), 1, "{v:?} own {own}: the second");
+        }
+        // the right button: an item use in the first tick
+        let mut e = eating(v);
+        digs(&mut e, false, false, |_| {});
+        chest(&mut e);
+        digs(&mut e, false, false, |_| {});
+        let right = Buttons {
+            left: false,
+            right: true,
+        };
+        let out = run(&mut e, |ctx| {
+            ctx.close_window().unwrap();
+            ctx.set_buttons(right);
+        });
+        let uses = |o: &Outbound| matches!(o, Outbound::Place { .. } | Outbound::UseItem { .. });
+        assert!(out.iter().any(uses), "{v:?}: {out:?}");
+    }
+}
+
+/// An open dialog (26.x) is a screen: both buttons and the presses are up, a use goes on behind
+/// it, and after it the buttons reach the world again.
+#[test]
+fn a_dialog_takes_the_buttons() {
+    use crate::hands::Button;
+    for v in modern_versions() {
+        let dialog = || Arc::new(crate::dialog::decode_reference(0, None));
+        let mut e = eating(v);
+        e.handle(Inbound::ShowDialog(dialog()));
+        for _ in 0..5 {
+            assert_eq!(digs(&mut e, true, false, |_| {}), [], "{v:?}");
+            assert!(e.core.hands.using_item(), "{v:?}");
+        }
+        e.handle(Inbound::ClearDialog);
+        let out = digs(&mut e, false, false, |_| {});
+        assert_eq!(out, [DigStatus::ReleaseUseItem], "{v:?}");
+
+        let mut e = settled(engine(v));
+        for _ in 0..20 {
+            digs(&mut e, false, false, |ctx| ctx.set_aim(90.0, 89.5));
+        }
+        e.handle(Inbound::ShowDialog(dialog()));
+        for _ in 0..3 {
+            let out = run(&mut e, |ctx| {
+                ctx.set_buttons(Buttons {
+                    left: true,
+                    right: true,
+                });
+                ctx.press(Button::Left);
+            });
+            let acts = |o: &Outbound| {
+                matches!(
+                    o,
+                    Outbound::Dig { .. }
+                        | Outbound::Swing
+                        | Outbound::Place { .. }
+                        | Outbound::UseItem { .. }
+                )
+            };
+            assert!(!out.iter().any(acts), "{v:?}: {out:?}");
+        }
+        // answered by the behaviour (Escape): the next tick but one digs
+        let out = digs(&mut e, true, false, |ctx| {
+            ctx.answer_dialog(&crate::dialog::DialogAnswer::close())
+                .unwrap();
+            assert!(ctx.dialog().is_none());
+        });
+        assert_eq!(out, [], "{v:?}");
+        let out = digs(&mut e, true, false, |_| {});
+        assert_eq!(out, [DigStatus::Start], "{v:?}");
     }
 }

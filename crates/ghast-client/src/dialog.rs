@@ -70,10 +70,12 @@
 //! - **Typed text** drops `§` and control characters (single-line boxes also drop newlines) and
 //!   stops at `max_length` UTF-16 units.
 //!
-//! Not modelled: the dialog's effect on the rest of the client (a screen is open, so a vanilla
-//! player's movement keys and mouse buttons are up meanwhile; the behaviour decides what the bot
-//! does while a dialog is open), the multi-line box's line limit, the server links, and dialog
-//! tags in a `dialog_list` (`#namespace:tag`).
+//! A dialog is an open screen: the movement keys are released (unless switched off,
+//! [`crate::Client::gui_releases_keys`]) and the mouse buttons are up until it is closed. This
+//! needs `Interests::DIALOGS`; without it the client does not see the dialog.
+//!
+//! Not modelled: the multi-line box's line limit, the server links, and dialog tags in a
+//! `dialog_list` (`#namespace:tag`).
 
 use std::sync::Arc;
 

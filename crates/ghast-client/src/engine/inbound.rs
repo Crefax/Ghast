@@ -343,8 +343,12 @@ impl<S: Sim> Engine<S> {
             Inbound::ShowDialog(d) => {
                 log::debug!("[{}] t{} dialog \"{}\"", c.opts.name, c.tick, d.title);
                 c.screens.show_dialog(d);
+                c.update_rare();
             }
-            Inbound::ClearDialog => c.screens.clear_dialog(),
+            Inbound::ClearDialog => {
+                c.screens.clear_dialog();
+                c.update_rare();
+            }
             Inbound::Disconnect(_) | Inbound::SetCompression(_) => {}
         }
     }

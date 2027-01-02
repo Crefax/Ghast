@@ -166,13 +166,14 @@ impl TickContext<'_> {
     /// calls, the button's press edge and the presses queued before it (which attack the same
     /// pick, each resetting the 1.9+ attack strength), with one more tick of attack strength
     /// counted (none after a held-item change that resets it). `false` when the key handling
-    /// drops the press (a use in progress, the miss delay, an open screen or death).
+    /// drops the press (a use in progress, the miss delay, an open screen, the first tick after
+    /// one, or death).
     #[must_use]
     pub fn press_slows(&self, entity: i32) -> bool {
         use super::items::{attack_hurts, attack_knockback, sprint_bonus, weapon_takes_click};
         use crate::sim::attack_knockback_applies as applies;
         let c = &*self.core;
-        let taken = c.inv.gui_open() || c.dead || c.screens.sign_or_sleep();
+        let taken = c.inv.gui_open() || c.dead || c.screens.takes_buttons();
         let Some((before, mut ticks)) = c.hands.press_preview_ticks(c.buttons.left, c.clicks)
         else {
             return false;

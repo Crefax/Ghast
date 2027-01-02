@@ -7,10 +7,11 @@ use super::*;
 impl TickContext<'_> {
     /// Mouse buttons from now on (kept until changed; released by a join or a respawn, up while
     /// a screen is open). A use or a dig in progress when the server opens a screen (a window, the
-    /// sign editor, the sleep screen) goes on behind it, as in vanilla, and is released or aborted
-    /// in the first tick after it (26.4 aborts the dig as the screen opens); a right button still
-    /// held then keeps the use, a held left button starts its dig anew. The player's own inventory
-    /// ends both when it opens. Left held mines what the crosshair is on, right held uses / places
+    /// sign editor, the sleep screen, a dialog) goes on behind it, as in vanilla, and is released or
+    /// aborted in the first tick after it (26.4 aborts the dig as the screen opens); a right button
+    /// still held then keeps the use, a held left button starts its dig anew a tick later: the
+    /// left button does nothing in the first tick after any screen (vanilla's miss delay). The
+    /// player's own inventory ends both when it opens. Left held mines what the crosshair is on, right held uses / places
     /// (vanilla's key processing, after the behaviour and before the movement packet).
     /// A left press on air (or on nothing in reach) starts vanilla's 10-tick miss delay
     /// outside creative: no attack or dig until it ran out, and releasing the button ends it.
@@ -48,7 +49,8 @@ impl TickContext<'_> {
     /// creative, which holds back the rest of this tick's clicks and ends when the button is
     /// up at the end of the key handling ([`Buttons`] left released). The movement packet that
     /// follows carries the look of the pick, so no turn is held. A held left button's press
-    /// edge is one more click; a use in progress, an open screen or death drops the presses.
+    /// edge is one more click; a use in progress, an open screen, the first tick after one, or
+    /// death drops the presses.
     ///
     /// Several clicks in a tick land on one entity (the pick's), so they never attack two
     /// entities in one tick; [`TickContext::attack`] calls on different entities in one tick
@@ -169,8 +171,8 @@ impl TickContext<'_> {
     /// block; a block hit on a block broken earlier in this tick or on air counts as none).
     /// It says what a press acts on, not whether the key handling presses at all this tick
     /// (the miss delay, a block being broken, a use in progress, a 4-tick right-click delay,
-    /// an open screen or death hold it back). Actions later in this tick that change the
-    /// world, the held slot or the entities can change the result.
+    /// an open screen, the first tick after one (left only) or death hold it back). Actions later
+    /// in this tick that change the world, the held slot or the entities can change the result.
     ///
     /// [`TickContext::target_entity`] is the server's view of the same pick (from the sent
     /// pose, without the held item): it equals this pick when the last movement packet

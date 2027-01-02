@@ -406,7 +406,8 @@ impl TickContext<'_> {
     }
 
     /// The dialog the server has open now (26.1+, only with [`Interests::DIALOGS`]; see
-    /// [`crate::dialog`]).
+    /// [`crate::dialog`]). While it is open the movement keys are released and the mouse buttons
+    /// are up.
     #[must_use]
     pub fn dialog(&self) -> Option<&crate::dialog::Dialog> {
         self.core.screens.dialog.as_deref()
@@ -479,6 +480,7 @@ impl TickContext<'_> {
                 .push(crate::dialog::DialogEvent::Shown(n.clone()));
         }
         self.core.screens.dialog = open.clone();
+        self.core.update_rare();
         Ok(DialogOutcome {
             sent,
             open,
