@@ -9,6 +9,7 @@ use crate::Version;
 use crate::class::{flag, table};
 use crate::control::Controller;
 use crate::plan::Place;
+use crate::world::BlockSource;
 
 /// Digs of one block that broke it, or places sent into one cell, per goal before a further
 /// one is given up as refused (the server keeps putting the block back or keeps the cell
@@ -122,6 +123,12 @@ impl Follower {
             self.hands.dig_at = None;
             return ControlFlow::Continue(());
         };
+        // Another block than the plan saw, put there since (or while it was dug): one the plan
+        // would not dig stays, and the way is planned again round it.
+        if self.must_not_break(ctx, d, version) {
+            log::debug!("pathfinder: a block at {d:?} that must not be broken, replanning");
+            return ControlFlow::Break(self.replan(ctx, true));
+        }
         // Broken twice already (counted by `watch_digs`) and wanted again: the server
         // keeps putting it back.
         if self.tried_enough(d) {
@@ -164,6 +171,20 @@ impl Follower {
         }
         self.hands.digging = true;
         ControlFlow::Continue(())
+    }
+
+    /// Whether the planner never digs the block at `d` as it is now: not diggable, harder than
+    /// [`crate::DigCost::max_hardness`], or forbidden by the [`crate::Constraints`].
+    fn must_not_break<I: Io + ?Sized>(&self, ctx: &I, d: [i32; 3], version: Version) -> bool {
+        let cfg = self.pf.config();
+        let (Some(dig), Some(raw)) = (&cfg.dig, world_of(ctx).raw_block(d[0], d[1], d[2])) else {
+            return false;
+        };
+        let t = table(version);
+        let c = t.classes[t.index(raw) as usize];
+        !c.has(flag::DIGGABLE)
+            || f64::from(c.hardness) > dig.max_hardness
+            || cfg.constraints.forbids_break(version, raw, d)
     }
 
     /// Phase: the place the path asks for, or else the block it asks to click, if any.

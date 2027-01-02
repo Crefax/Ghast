@@ -157,6 +157,15 @@ impl Constraints {
             && self.stay_inside.is_none()
     }
 
+    /// Whether the block `raw` at `p` must not be broken.
+    #[cfg_attr(not(feature = "client"), allow(dead_code))]
+    pub(crate) fn forbids_break(&self, version: Version, raw: u32, p: [i32; 3]) -> bool {
+        self.no_break_areas.iter().any(|a| a.contains(p))
+            || self.no_break.iter().any(|n| {
+                raw_states(version, n.strip_prefix("minecraft:").unwrap_or(n)).get(raw as usize)
+            })
+    }
+
     /// The constraints for one version's search (`None` when there are none).
     pub(crate) fn resolve(&self, version: Version) -> Option<Box<Resolved>> {
         if self.is_empty() {
