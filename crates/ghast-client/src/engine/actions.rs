@@ -168,7 +168,9 @@ impl TickContext<'_> {
     /// ([`TickContext::planned_look`]: call [`TickContext::set_aim`] first; on 1.8 with the
     /// yaw before the turn, the head yaw vanilla's pick reads), the held item
     /// and each entity at its drawn position, then the button's rules (an entity wins over a
-    /// block; a block hit on a block broken earlier in this tick or on air counts as none).
+    /// block; a block hit on a block broken earlier in this tick or on air counts as none; so does,
+    /// for the left button, one on a block the game mode and the held item do not let the player
+    /// break, and for both one beyond the world border; hands that paddle a boat press nothing).
     /// It says what a press acts on, not whether the key handling presses at all this tick
     /// (the miss delay, a block being broken, a use in progress, a 4-tick right-click delay,
     /// an open screen, the first tick after one (left only) or death hold it back). Actions later
@@ -220,8 +222,41 @@ impl TickContext<'_> {
         if c.opts.caps.item_model == crate::version::ItemModel::Components {
             t = super::items::attack_range_crosshair(c, self.world, &q, t);
         }
+        // rowing hands click nothing (1.9+)
+        if self.world.hands_busy() {
+            return PressOutcome::Nothing;
+        }
+        let may_dig = |pos, check| may_dig(self.world, &c.inv, c.game_mode, pos, check);
+        let left = button == hands::Button::Left;
         match list.split(t, eyes) {
-            (_, Some(e)) => return PressOutcome::Entity(e),
+            (_, Some(e)) => {
+                // 26.x startUseItem: an entity beyond the world border ends the key
+                let p = e.entity_pos;
+                let at = [p.x, p.y, p.z].map(|v| v.floor() as i32);
+                let at = ghast_protocol::BlockPos::new(at[0], at[1], at[2]);
+                if !left
+                    && caps.item_model == crate::version::ItemModel::Components
+                    && !may_dig(at, hands::DigCheck::Border)
+                {
+                    return PressOutcome::Nothing;
+                }
+                return PressOutcome::Entity(e);
+            }
+            // `attackBlock` does nothing for a block the player may not break, or beyond the border
+            (Some(hit), None)
+                if left
+                    && !(may_dig(hit.pos, hands::DigCheck::Break)
+                        && may_dig(hit.pos, hands::DigCheck::Border)) => {}
+            // `interactBlock` fails beyond the border: up to 1.12.2 the held item is used then, from
+            // 1.16.5 on the key ends
+            (Some(hit), None) if !may_dig(hit.pos, hands::DigCheck::Border) => {
+                let (pose, mode, abilities) = (&c.pose, c.game_mode, &c.abilities);
+                let rules = click_rules(self.world, &c.inv, pose, mode, abilities, eyes, 0);
+                let (pos, face) = (hit.pos, hit.face);
+                if hands::RightRules::place(&rules, pos, face, [0.5; 3], 0.5, false).ends {
+                    return PressOutcome::Nothing;
+                }
+            }
             (Some(hit), None)
                 if !c.broken_now.contains(&hit.pos)
                     && self

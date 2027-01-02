@@ -543,6 +543,71 @@ fn right_click_beyond_the_border() {
     }
 }
 
+/// `TickContext::press_preview` says what the buttons then do where the game mode or the border
+/// stops them: a left press digs exactly when it names the block, a right press clicks the block,
+/// uses the item or does nothing as it says.
+#[test]
+fn previews_where_a_press_does_nothing() {
+    use crate::hands::{Button, PressOutcome as P};
+    for &v in VERSIONS {
+        for (m, far, holds) in [
+            (0.0, false, false),
+            (0.0, true, false),
+            (0.0, true, true),
+            (1.0, true, true),
+            (2.0, false, true),
+            (2.0, true, true),
+            (3.0, false, false),
+            (3.0, true, false),
+        ] {
+            let what = format!("{v:?} mode {m} far {far} holds {holds}");
+            let ready = || {
+                let (mut e, t) = looking_down(v);
+                mode(&mut e, m);
+                if far {
+                    far_border(&mut e, v);
+                }
+                hold(&mut e, holds.then(|| Stack::new(1, 16, 0)));
+                tick(&mut e, t, false);
+                (e, t)
+            };
+            let (mut e, t) = ready();
+            let mut says = None;
+            let (_, digs) = tick_with(&mut e, t, |ctx| {
+                ctx.set_aim(0.0, 90.0);
+                says = Some(ctx.press_preview(Button::Left));
+                ctx.press(Button::Left);
+            });
+            let says = says.unwrap();
+            assert_eq!(matches!(says, P::Block(_)), !digs.is_empty(), "{what}");
+            let digs = !far && m < 2.0;
+            assert_eq!(says == P::Nothing, !digs, "{what}: {says:?}");
+
+            let (mut e, t) = ready();
+            let mut says = None;
+            e.outbound().clear();
+            e.note_inbound(t);
+            let mut b = Script(|ctx: &mut TickContext<'_>| {
+                right(ctx);
+                says = Some(ctx.press_preview(Button::Right));
+            });
+            e.tick(&mut b, t);
+            let out = e.outbound();
+            let block = |o: &Outbound| matches!(o, Outbound::Place { .. });
+            let item = |o: &Outbound| matches!(o, Outbound::UseItem { .. });
+            let did = match says.unwrap() {
+                // (1.8.9 in adventure mode: the stone cannot go there, so the item use alone is sent)
+                P::Block(_) => out.iter().any(|o| block(o) || (m == 2.0 && item(o))),
+                P::Item => out.iter().any(item) && !out.iter().any(block),
+                P::Nothing => !out.iter().any(|o| block(o) || item(o)),
+                P::Entity(_) => false,
+            };
+            assert!(did, "{what}: {says:?} {:?}", names(out));
+            assert_eq!(matches!(says, Some(P::Block(_))), !far, "{what}");
+        }
+    }
+}
+
 /// `TickContext::place` on a block beyond the border is refused.
 #[test]
 fn place_action_beyond_the_border() {
@@ -761,6 +826,9 @@ fn actions_while_paddling() {
             let mut e = rowing(0.0);
             let mut done = None;
             let (n, _) = tick_with(&mut e, t, |ctx| {
+                let nothing = ctx.press_preview(crate::hands::Button::Left)
+                    == crate::hands::PressOutcome::Nothing;
+                assert_eq!(nothing, paddling, "{what}");
                 assert_eq!(ctx.target_entity().map(|e| e.id), Some(50), "{what}");
                 done = Some(ctx.attack(50));
             });

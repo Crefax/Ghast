@@ -493,8 +493,10 @@ impl Behavior for Keys {
         let on = ctx.press_preview(crate::hands::Button::Right);
         let past = |k: i32| !(-29_999_984..29_999_984).contains(&k);
         self.2 = self.1
-            && matches!(on, crate::hands::PressOutcome::Block(h)
-                if (past(h.pos.x) || past(h.pos.z)) && !ctx.can_dig(h.pos, None));
+            && on == crate::hands::PressOutcome::Nothing
+            && ctx
+                .target()
+                .is_some_and(|h| (past(h.pos.x) || past(h.pos.z)) && !ctx.can_dig(h.pos, None));
     }
 }
 
