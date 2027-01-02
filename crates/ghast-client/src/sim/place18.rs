@@ -110,11 +110,12 @@ pub(crate) fn sent(
 ) -> bool {
     // `CakeBlock.onUse` takes every click it gets; `eatCake` bites on the client too when the
     // player can eat (`canEat(false)`: hungry and not invulnerable): 2 food at once and the
-    // next bite (the last one removes the cake), before the server's updates
+    // next bite (the last one removes the cake), before the server's updates. Sneaking with a
+    // stack does not ask the cake.
     let cake = world
         .block_state(p.pos.x, p.pos.y, p.pos.z)
         .map(BlockState::raw)
-        .filter(|raw| raw >> 4 == 92);
+        .filter(|raw| raw >> 4 == 92 && !(p.sneaking && p.held.is_some()));
     let o = outcome(
         world,
         player,

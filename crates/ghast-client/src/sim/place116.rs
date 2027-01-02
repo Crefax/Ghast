@@ -145,9 +145,11 @@ pub(crate) fn sent(
     p: &PlaceSent<'_>,
     food: &mut i32,
 ) -> Option<bool> {
-    let cake = world
-        .block_state(p.pos.x, p.pos.y, p.pos.z)
-        .is_some_and(|s| s.block().name() == "cake");
+    // (sneaking with an item does not ask the cake)
+    let cake = !(p.sneaking && p.any_item)
+        && world
+            .block_state(p.pos.x, p.pos.y, p.pos.z)
+            .is_some_and(|s| s.block().name() == "cake");
     let o = outcome(
         world,
         player,

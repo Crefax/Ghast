@@ -2175,3 +2175,67 @@ fn a_door_opens_before_the_server_answers() {
         assert_eq!(halves(&e), [Some(closed), Some(up_closed)], "{v:?}");
     }
 }
+
+/// A block placed against a cake by a sneaking, hungry player: the cake is not asked, so there is
+/// no bite and no food on the client. Without the sneaking, or with empty hands, there is.
+#[test]
+fn placing_against_a_cake_takes_no_bite() {
+    let cake = BlockPos::new(3, 64, 3);
+    let spot = BlockPos::new(3, 64, 2);
+    let id_16 = |n: &str| {
+        ghast_data::v1_16_5::Block::from_name(n)
+            .unwrap()
+            .default_state()
+    };
+    for (v, whole, stone, item) in [
+        (GameVersion::V1_8_9, 92 << 4, 1 << 4, 1),
+        (GameVersion::V1_12_2, 92 << 4, 1 << 4, 1),
+        (
+            GameVersion::V1_16_5,
+            u32::from(id_16("cake").id()),
+            u32::from(id_16("stone").id()),
+            1,
+        ),
+    ] {
+        for (sneaking, holds, bites) in [
+            (true, true, false),
+            (false, true, true),
+            (true, false, true),
+            (false, false, true),
+        ] {
+            let what = format!("{v:?} sneaking {sneaking} holds {holds}");
+            let mut e = engine(v);
+            join(&mut e);
+            legacy_set(&mut e, v, BlockPos::new(3, 63, 3), stone);
+            legacy_set(&mut e, v, cake, whole);
+            legacy_set(&mut e, v, spot, 0);
+            e.sim.food(10);
+            let held = holds.then(|| ghast_inventory::Stack::new(item, 16, 0));
+            let used = e.sim.place_sent(&crate::sim::predict::PlaceSent {
+                pos: cake,
+                face: crate::common::Face::North,
+                held: held.as_ref(),
+                sneaking,
+                any_item: holds,
+                game_mode: GameMode::Survival,
+                sequence: 1,
+                player: FEET,
+                cursor: [0.5, 0.25, 0.0625],
+                yaw: 0.0,
+                food: 10,
+            });
+            // (1.16.5 leaves a block beside a cake, which may react to it, to the server)
+            let places = !bites && v != GameVersion::V1_16_5;
+            assert_eq!(used, places, "{what}");
+            assert_eq!(
+                e.sim.food_level(),
+                Some(if bites { 12 } else { 10 }),
+                "{what}"
+            );
+            let now = if bites { whole + 1 } else { whole };
+            assert_eq!(block(&e, cake), Some(now), "{what}");
+            let placed = if places { stone } else { 0 };
+            assert_eq!(block(&e, spot), Some(placed), "{what}");
+        }
+    }
+}
