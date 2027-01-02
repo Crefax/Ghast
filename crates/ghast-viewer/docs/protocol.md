@@ -143,6 +143,7 @@ none.
 | field | |
 |---|---|
 | `x`, `z`, `size` | its centre and how wide it is: the sides are at `x ± size / 2` and `z ± size / 2` |
+| `max` | no side is farther from 0 than this: one that would be is there, each by itself, so that the area need not be a square (the server's `max-world-size`, from 0.9.9 on). Missing: 29999984 |
 | `to`, `at`, `left` | only of one that moves: it was `size` wide in client tick `at` (that of `POSE`) and goes on evenly to `to` within `left` ms, 50 a tick. The page moves it by itself; that it has arrived is not said |
 | `warnBlocks`, `warnTime` | the distance and the time it warns at, as the server sent them: the time in seconds, in 26.x in ticks |
 

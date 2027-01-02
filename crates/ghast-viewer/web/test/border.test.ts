@@ -26,6 +26,21 @@ describe('where it is', () => {
     expect(borderAt(island, 5, sides())).toMatchObject({ x0: 50.5, x1: 150.5, way: 0 });
   });
 
+  it('ends where the server lets no side be farther out, each side by itself', () => {
+    const at = (b: Partial<BorderInfo>, tick = 0) => { const s = borderAt({ ...island, ...b }, tick, sides()); return [s.x0, s.x1, s.z0, s.z1]; };
+    // as wide as a world without one: a square around 0, 0, wherever its centre is
+    expect(at({ size: 59_999_968, max: 1000 })).toEqual([-1000, 1000, -1000, 1000]);
+    // one side cut: no square
+    expect(at({ size: 200, max: 120 })).toEqual([0.5, 120, -120, 80]);
+    expect(at({ size: 200, max: 190 })).toEqual([0.5, 190, -120, 80]);
+    expect(at({ max: 1000 })).toEqual(at({}));
+    // where nothing is said it is the game's own limit
+    expect(at({ x: 29_999_900, size: 1000 }).slice(0, 2)).toEqual([29_999_400, 29_999_984]);
+    // one that grows stops there and is still said to grow
+    const grows = { ...closing, size: 100, to: 1000, max: 200 }, s = borderAt(grows, 1030, sides());
+    expect([s.x0, s.x1, s.way, s.speed]).toEqual([-174.5, 200, 1, 15]);
+  });
+
   it('has the colours of the game', () => {
     expect(([-1, 0, 1] as const).map(borderColor)).toEqual([16724016, 2138367, 4259712]);
   });
@@ -90,6 +105,14 @@ describe('the wall', () => {
     expect(walls({ x: 100.5, y: 64, z: -20 }, 128, borderAt({ ...island, size: 0 }, 0, sides()))).toEqual([]);
   });
 
+  it('is closed where the server\'s limit makes it a narrow strip', () => {
+    // x 119.99 to 120, z -120 to 80
+    const strip = borderAt({ ...island, x: 219.99, size: 200, max: 120 }, 0, sides()), all = walls({ x: 110, y: 64, z: 70 }, 128, strip);
+    expect(all).toHaveLength(3);
+    for (const w of all) for (const v of [w.x[0] + 110, w.x[1] + 110]) { expect(v).toBeGreaterThan(119.989); expect(v).toBeLessThan(120.001); }
+    expect(walls({ x: 110, y: 64, z: 70 }, 512, strip)).toHaveLength(4);
+  });
+
   it('stands as exactly at ten million as at 0', () => {
     const far = borderAt({ ...island, x: 10_000_100.5, z: -10_000_020 }, 0, sides());
     const here = walls({ x: 60.3, y: 64, z: -20.7 }, 20), there = walls({ x: 10_000_060.3, y: 64, z: -10_000_020.7 }, 20, far);
@@ -122,6 +145,14 @@ describe('the warning', () => {
     // a block a tick: 15 ticks are 15 blocks, 15 seconds are more than the 60 it still has to go
     expect([warning(closing, moving, 65.5, -20, true), warning(closing, moving, 58, -20, true)]).toEqual([0, 0.5]);
     expect(warning(closing, moving, 80.5, -20, false)).toBeCloseTo(0.5);
+  });
+
+  it('counts from the side that the server\'s limit cut, and the way from the whole width', () => {
+    const cut = { ...island, size: 59_999_968, max: 1000 };
+    expect(warning(cut, borderAt(cut, 0, sides()), 999, 0, true)).toBeCloseTo(0.8);
+    // from 10000 to 9940: 60 to go, as without the limit
+    const c = { ...closing, x: 0, z: 0, size: 10_000, to: 9940, max: 1000 };
+    expect(warning(c, borderAt(c, 1000, sides()), 970, 0, false)).toBeCloseTo(0.5);
   });
 
   it('makes the corners red', () => {

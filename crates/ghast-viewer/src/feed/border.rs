@@ -10,12 +10,14 @@ use crate::protocol2 as p2;
 /// A border whose sides are all farther out than this is none: nobody gets there, and every server
 /// without one of its own has one like it (60 million blocks wide).
 const NOWHERE: f64 = 29_000_000.0;
+/// The limit of a server that has set none: the page takes it where nothing is said.
+const USUAL_MAX: i32 = 29_999_984;
 
 fn matters(b: &Border) -> bool {
     let (x, z) = b.center();
     let all = [x, z, b.size(), b.target_size()];
-    all.iter().all(|v| v.is_finite())
-        && b.size().min(b.target_size()) / 2.0 - x.abs().max(z.abs()) < NOWHERE
+    let nearest = b.size().min(b.target_size()) / 2.0 - x.abs().max(z.abs());
+    all.iter().all(|v| v.is_finite()) && nearest.min(b.portal_boundary.into()) < NOWHERE
 }
 
 /// How long a border still moves, ms; 0 when it stands. (It does not say so itself: the shortest
@@ -51,6 +53,9 @@ fn border_json(b: &Border, tick: u64) -> Value {
         "warnBlocks": b.warning_blocks,
         "warnTime": b.warning_time,
     });
+    if b.portal_boundary != USUAL_MAX {
+        j["max"] = b.portal_boundary.into();
+    }
     let left = left(b);
     if left > 0 {
         j["to"] = b.target_size().into();

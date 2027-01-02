@@ -45,7 +45,7 @@ export function wallCorners(out: Float32Array, s: Sides, cam: { x: number; y: nu
   const modern = family === 'modern', bottom = modern ? -UP : -cam.y, height = modern ? 2 * UP : OLD_TOP, top = bottom + height;
   // (the pattern belongs to the world, not to the camera)
   const v0 = -(((cam.y + top) / PATTERN) % 1), v1 = v0 + height / PATTERN;
-  const inset = Math.min(IN, (s.x1 - s.x0) / 4);
+  const inset = Math.min(IN, (s.x1 - s.x0) / 4, (s.z1 - s.z0) / 4);
   let n = 0;
   for (let side = 0; side < 4; side++) {
     const alongX = side < 2, low = side % 2 === 0;

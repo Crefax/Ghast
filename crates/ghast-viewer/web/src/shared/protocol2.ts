@@ -314,10 +314,11 @@ function readBiomes(r: Reader, sections: number): Biomes {
 
 /**
  * BORDER replaces the last one, null: none worth a word. A square around `x`, `z`, `size` blocks wide. One that moves was
- * so wide in client tick `at` and goes on evenly from there to `to` within `left` ms.
+ * so wide in client tick `at` and goes on evenly from there to `to` within `left` ms. No side is farther from 0 than `max`
+ * (the server's `max-world-size`; missing: the game's own limit).
  */
 export interface BorderInfo {
-  x: number; z: number; size: number;
+  x: number; z: number; size: number; max?: number;
   to?: number; at?: number; left?: number;
   /** How near one may come before the picture gets red: blocks, and the time a moving one needs (26.x: ticks, before: seconds). */
   warnBlocks: number; warnTime: number;

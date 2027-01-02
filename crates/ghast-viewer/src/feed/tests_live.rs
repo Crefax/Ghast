@@ -1496,6 +1496,33 @@ fn border_packet(action: i32, a: f64, b: f64, ms: i64) -> cb::WorldBorder {
     }
 }
 
+/// A server with a smaller `max-world-size` ends there, however wide its border says it is.
+#[test]
+fn the_border_has_the_servers_limit() {
+    let told = |f: &TickFrames| -> Vec<Value> {
+        let all = of(f, p2::s::BORDER);
+        (all.iter().map(|b| serde_json::from_slice(b).unwrap())).collect()
+    };
+    let (mut w, mut bot) = (Watcher::new(), Player::new(GameVersion::V1_8_9));
+    let limited = |max: i32| cb::WorldBorder {
+        x: Some(0.0),
+        z: Some(0.0),
+        portal_boundary: Some(max),
+        ..border_packet(3, 59_999_968.0, 59_999_968.0, 0)
+    };
+    bot.world.apply_world_border(&limited(29_999_984));
+    assert_eq!(told(&w.tick(&mut bot)), [json!(null); 0]);
+    bot.world.apply_world_border(&limited(1000));
+    let at_1000 = json!({
+        "x": 0.0, "z": 0.0, "size": 59_999_968.0, "max": 1000, "warnBlocks": 5, "warnTime": 15
+    });
+    assert_eq!(told(&w.tick(&mut bot)), [at_1000]);
+    assert_eq!(told(&w.tick(&mut bot)), [json!(null); 0]);
+    // the usual limit again: nobody gets there
+    bot.world.apply_world_border(&limited(29_999_984));
+    assert_eq!(told(&w.tick(&mut bot)), [json!(null)]);
+}
+
 /// The border goes out when it changes, whole and once: not while it moves, nor when it comes to
 /// rest; the page moves it by the ticks.
 #[test]
