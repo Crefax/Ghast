@@ -178,7 +178,7 @@ impl Sim16 {
                 let id = r.read_varint()?;
                 n.map.remove(&id);
                 if t.get(id).is_some_and(ghast_entity::Entity::is_player) {
-                    n.idents.spawned(id);
+                    n.idents.spawned(id, |i| t.get(i).is_some());
                 }
                 return Ok(());
             }

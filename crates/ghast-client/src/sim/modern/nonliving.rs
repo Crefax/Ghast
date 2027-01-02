@@ -238,7 +238,7 @@ impl ModernSim {
                 if data.is_some_and(|t| t.name == "player")
                     && t.get(id).is_some_and(|e| e.is_player())
                 {
-                    n.idents.spawned(id);
+                    n.idents.spawned(id, |i| t.get(i).is_some());
                 }
                 let kind = data.and_then(|t| Kind::of(t.name));
                 // A spawn is a new entity: a fresh state (or none, for another type).

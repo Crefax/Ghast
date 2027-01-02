@@ -226,8 +226,9 @@ impl Sim for Sim18 {
             cb::id::MULTI_BLOCK_CHANGE => {
                 let p: cb::MultiBlockChange = raw.decode_as()?;
                 for r in &p.records {
-                    let x = p.chunk_x * 16 + i32::from(r.horizontal_pos >> 4);
-                    let z = p.chunk_z * 16 + i32::from(r.horizontal_pos & 15);
+                    // (any chunk the server names: one out of reach is not loaded)
+                    let x = p.chunk_x.wrapping_mul(16) + i32::from(r.horizontal_pos >> 4);
+                    let z = p.chunk_z.wrapping_mul(16) + i32::from(r.horizontal_pos & 15);
                     let new_head = r.block_id >> 4 == 34;
                     if new_head || self.heads_center.is_some() {
                         let old = self.world.block_state(x, i32::from(r.y), z);

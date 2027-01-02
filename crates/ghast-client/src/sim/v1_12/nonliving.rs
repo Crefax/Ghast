@@ -259,7 +259,9 @@ impl Sim12 {
                 n.seq += 1;
                 // the constructor's 0.6 x 1.8 until its first tick
                 n.flags.insert(id, (flags, n.seq, 1.8));
-                n.idents.spawned(id);
+                if n.idents.spawned(id, |i| t.get(i).is_some()) {
+                    n.flags.retain(|&i, _| t.get(i).is_some());
+                }
                 return Ok(());
             }
             cb::id::SPAWN_ENTITY | cb::id::SPAWN_ENTITY_EXPERIENCE_ORB => {

@@ -232,7 +232,9 @@ impl Sim18 {
                     .unwrap_or(0);
                 n.seq += 1;
                 n.flags.insert(id, (flags, n.seq));
-                n.idents.spawned(id);
+                if n.idents.spawned(id, |i| t.get(i).is_some()) {
+                    n.flags.retain(|&i, _| t.get(i).is_some());
+                }
                 return Ok(());
             }
             cb::id::ENTITY_VELOCITY => {

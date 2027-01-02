@@ -4,6 +4,50 @@
 use super::*;
 use crate::version::{ClientVersion, V1_8};
 
+/// The player numbers of the orbs do not grow with everybody who ever joined: the ids no entity has
+/// any more go, the tracked ones keep their number.
+#[test]
+fn player_identities_follow_the_tracked_players() {
+    let mut idents = shared::PlayerIdents::default();
+    let tracked = |id: i32| id < 10;
+    let mut trims = 0;
+    for id in 0..10 {
+        idents.spawned(id, tracked);
+    }
+    let first = idents.of(3);
+    for id in 10..10_000 {
+        trims += u32::from(idents.spawned(id, tracked));
+    }
+    assert!(trims > 100 && idents.len() <= 64, "{trims}");
+    assert_eq!(idents.of(3), first);
+    assert_eq!(idents.of(10), 10, "no number any more");
+    // spawned again: a new object
+    idents.spawned(3, tracked);
+    assert_ne!(idents.of(3), first);
+}
+
+/// A `multi_block_change` of a chunk at the end of the numbers is one of a column that is not
+/// loaded (debug builds overflowed).
+#[test]
+fn a_block_change_far_out_is_ignored() {
+    use ghast_protocol::v1_8::play::clientbound as cb;
+    for (chunk_x, chunk_z) in [(i32::MAX, 0), (0, i32::MIN), (i32::MIN, i32::MAX)] {
+        let p = cb::MultiBlockChange {
+            chunk_x,
+            chunk_z,
+            records: vec![cb::MultiBlockChangeRecords {
+                horizontal_pos: 5 << 4 | 6,
+                y: 62,
+                block_id: 34 << 4,
+            }],
+        };
+        let mut sim = Sim18::new();
+        let raw = RawPacket::from_packet(&p).unwrap();
+        sim.world_packet(&raw).unwrap();
+        assert_eq!(sim.raw_block(86, 62, 6), None);
+    }
+}
+
 /// The 1.8 physics' teleport matches the version's documented rules.
 #[test]
 fn teleport_rules_agree() {

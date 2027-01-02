@@ -234,6 +234,8 @@ pub(super) fn aabb(b: [f64; 6]) -> ghast_physics::math::Aabb {
 #[derive(Debug, Default)]
 pub(super) struct PlayerIdents {
     map: std::collections::HashMap<i32, i32>,
+    /// The size of `map` at which the ids of removed players are looked for.
+    trim_at: usize,
     next: i32,
     /// The last facts of each identity.
     known: std::collections::HashMap<i32, PlayerFacts>,
@@ -267,11 +269,25 @@ pub(super) struct PlayerFacts {
     ghast_modern
 ))]
 impl PlayerIdents {
-    /// Player entity `id` was spawned (again).
-    pub(super) fn spawned(&mut self, id: i32) {
+    /// Player entity `id` was spawned (again). The ids that are no entity any more by `tracked` go
+    /// when the map has doubled since the last time (`true`: they went now; an orb that follows
+    /// such a player holds its identity, not the id).
+    pub(super) fn spawned(&mut self, id: i32, tracked: impl Fn(i32) -> bool) -> bool {
+        let trim = self.map.len() >= self.trim_at.max(64);
+        if trim {
+            self.map.retain(|&k, _| tracked(k));
+            self.trim_at = self.map.len() * 2;
+        }
         // Bit 30 set: above every entity id a server hands out in practice.
         self.next = self.next.wrapping_add(1) | 0x4000_0000;
         self.map.insert(id, self.next);
+        trim
+    }
+
+    /// How many ids have a number of their own.
+    #[cfg(all(test, feature = "v1_8"))]
+    pub(super) fn len(&self) -> usize {
+        self.map.len()
     }
 
     /// The identity of player entity `id`.

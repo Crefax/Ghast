@@ -163,8 +163,11 @@ impl Sim18 {
     pub(super) fn columns_loaded(&mut self, cols: impl Iterator<Item = (i32, i32)>) {
         for (cx, cz) in cols {
             if let Some(c) = self.heads_center {
-                const R: i32 = 10;
-                let meets = |v: i32, at: i32| v * 16 <= at + R && v * 16 + 15 >= at - R;
+                const R: i64 = 10;
+                let meets = |v: i32, at: i32| {
+                    let (v, at) = (i64::from(v) * 16, i64::from(at));
+                    v <= at + R && v + 15 >= at - R
+                };
                 if meets(cx, c[0]) && meets(cz, c[2]) {
                     self.heads_center = None;
                 }
