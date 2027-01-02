@@ -116,6 +116,59 @@ impl ModernSim {
         (!obstructed).then_some((at, state))
     }
 
+    /// What the click opens or closes on the client (`useWithoutItem` of the doors, trapdoors and
+    /// fence gates a hand opens): the clicked block and a door's other half, which takes its
+    /// state through `DoorBlock.updateShape`. Other neighbours that follow a trapdoor (a fence
+    /// beside it) are left to the server.
+    pub(super) fn toggled(
+        &self,
+        p: &crate::sim::predict::PlaceSent<'_>,
+    ) -> [Option<(BlockPos, BlockState)>; 2] {
+        use super::data::Property as P;
+        const NONE: [Option<(BlockPos, BlockState)>; 2] = [None, None];
+        if p.sneaking && p.any_item || p.game_mode == crate::common::GameMode::Spectator {
+            return NONE;
+        }
+        let Some(s) = self.world.block_state(p.pos.x, p.pos.y, p.pos.z) else {
+            return NONE;
+        };
+        let name = s.block().name();
+        let gate = name.ends_with("_fence_gate");
+        let door = name.ends_with("_door") && name != "iron_door";
+        if !(gate || door || name.ends_with("_trapdoor") && name != "iron_trapdoor") {
+            return NONE;
+        }
+        let open = s.get(P::Open) == Some("true");
+        let mut to = s.with(P::Open, if open { "false" } else { "true" });
+        if gate && !open {
+            // a gate that would open towards the player turns round (Direction.fromYRot)
+            let (toward, back) = match (f64::from(p.yaw) / 90.0 + 0.5).floor() as i64 & 3 {
+                0 => ("south", "north"),
+                1 => ("west", "east"),
+                2 => ("north", "south"),
+                _ => ("east", "west"),
+            };
+            if s.get(P::Facing) == Some(back) {
+                to = to.and_then(|s| s.with(P::Facing, toward));
+            }
+        }
+        let Some(to) = to else { return NONE };
+        let half = door.then(|| {
+            let upper = s.get(P::Half) == Some("upper");
+            let at = if upper {
+                crate::common::Face::Down
+            } else {
+                crate::common::Face::Up
+            }
+            .offset(p.pos);
+            let other = self.world.block_state(at.x, at.y, at.z)?;
+            let pair =
+                other.block().name().ends_with("_door") && other.get(P::Half) != s.get(P::Half);
+            Some((at, to.with(P::Half, other.get(P::Half)?)?)).filter(|_| pair)
+        });
+        [Some((p.pos, to)), half.flatten()]
+    }
+
     /// The plain placement of a click ([`plain_placement_rule`]) and whether an entity is in
     /// its way (`BlockItem.canPlace` → `Level.isUnobstructed`).
     fn plain_target(

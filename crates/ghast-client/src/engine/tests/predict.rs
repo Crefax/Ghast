@@ -1449,6 +1449,7 @@ mod place_golden {
         let mut n = 0;
         let mut predicted = 0;
         let mut vanilla_placed = 0;
+        let mut toggles = 0;
         let mut missed: std::collections::BTreeMap<String, u32> = Default::default();
         let mut sequence = 0;
         let mut bad = Vec::new();
@@ -1520,7 +1521,26 @@ mod place_golden {
                 vanilla_placed += 1;
             }
             let we_predicted = ours != u32::from(ts);
-            if we_predicted {
+            // a door, trapdoor or gate: the clicked block (and a door's other half)
+            let now = block(&e, clicked).unwrap();
+            let toggled = now != u32::from(cs);
+            let vanilla_clicked = changed.iter().find(|x| x.0 == clicked).map(|x| x.1);
+            let asked = !(c["sneaking"].as_bool().unwrap() && held.is_some());
+            let name = block_name(v, u32::from(cs));
+            let opens = ["_door", "_trapdoor", "_fence_gate"]
+                .iter()
+                .any(|n| name.ends_with(n));
+            if toggled || (opens && asked && vanilla_clicked.is_some()) {
+                toggles += 1;
+                // (a random wall beside a gate that says it stands in none: both change)
+                if name.ends_with("_fence_gate") && changed.len() > 1 {
+                    continue;
+                }
+                if vanilla_clicked != Some(now) || c["result"] != "Success" {
+                    bad.push(format!("case {k}: toggled to {now}: {c}"));
+                    continue;
+                }
+            } else if we_predicted {
                 predicted += 1;
                 // the client uses the item as vanilla does (the engine consumes it)
                 let count = c["count"].as_i64().unwrap();
@@ -1564,7 +1584,9 @@ mod place_golden {
                     .or_default() += 1;
             }
             // The answer: comparable when the client changed what vanilla changed.
-            let same = changed.is_empty() && !we_predicted || we_predicted && changed.len() == 1;
+            let same = changed.is_empty() && !we_predicted
+                || (we_predicted || toggled) && changed.len() == 1
+                || toggled && changed.iter().all(|&(p, s)| block(&e, p) == Some(s));
             if !same {
                 continue;
             }
@@ -1600,7 +1622,7 @@ mod place_golden {
             ));
             assert_eq!(now, after, "case {k} player after the answer: {c}");
         }
-        assert!(n > 0);
+        assert!(n > 0 && toggles > 10, "{label}: {n} {toggles}");
         for b in bad.iter().take(12) {
             eprintln!("{b}");
         }
@@ -2014,5 +2036,142 @@ fn a_dig_under_water_is_no_instant_break() {
             let left = if water { 3 << 4 } else { 0 };
             assert_eq!(block(&e, pos), Some(left), "{v:?} water {water}");
         }
+    }
+}
+
+/// A right click on a wooden door opens both halves at once on every version, as the client's own
+/// `onUse` does; the other leaf of a double door stays. The server's answer settles it: its block
+/// updates keep the door open, its old blocks close it again, and on 26.x so does an
+/// ack alone; without any answer the door stays as the client has it. Iron doors wait for the server.
+#[test]
+fn a_door_opens_before_the_server_answers() {
+    let lower = BlockPos::new(8, 64, 10);
+    let upper = BlockPos::new(8, 65, 10);
+    let leaf = [BlockPos::new(9, 64, 10), BlockPos::new(9, 65, 10)];
+    let mut versions = vec![
+        GameVersion::V1_8_9,
+        GameVersion::V1_12_2,
+        GameVersion::V1_16_5,
+    ];
+    versions.extend(modern_versions());
+    for v in versions {
+        let modern_rules = modern_versions().contains(&v);
+        // (lower closed, lower open, upper closed, upper open) of the wooden and the iron door
+        let states = |wood: bool| -> [u32; 4] {
+            let s = |half: &str, open: bool| {
+                let name = if wood { "oak_door" } else { "iron_door" };
+                let text = format!("{name}[facing=north,half={half},open={open}]");
+                match v {
+                    GameVersion::V1_16_5 => {
+                        use ghast_data::v1_16_5::{Block, Property};
+                        let open = if open { "true" } else { "false" };
+                        let door = Block::from_name(name).unwrap().default_state();
+                        [("facing", "north"), ("half", half), ("open", open)]
+                            .iter()
+                            .fold(door, |s, (k, x)| {
+                                s.with(Property::from_name(k).unwrap(), x).unwrap()
+                            })
+                            .id()
+                            .into()
+                    }
+                    _ => u32::from(state(v, &text)),
+                }
+            };
+            match v {
+                // facing 3, open 4; the upper half does not say
+                GameVersion::V1_8_9 | GameVersion::V1_12_2 => {
+                    let id = if wood { 64 } else { 71 };
+                    [3, 7, 8, 8].map(|m| id << 4 | m)
+                }
+                _ => [
+                    s("lower", false),
+                    s("lower", true),
+                    s("upper", false),
+                    s("upper", true),
+                ],
+            }
+        };
+        let set = |e: &mut Engine<Box<dyn Sim>>, p: BlockPos, s: u32| {
+            if modern_rules {
+                e.sim.world_packet(&block_update(v, p, s as u16)).unwrap();
+            } else {
+                legacy_set(e, v, p, s);
+            }
+        };
+        // one press of the right button towards the upper half: whether it hit
+        let press = |e: &mut Engine<Box<dyn Sim>>, yaw: f32| {
+            let t = Instant::now();
+            for k in 0..30 {
+                e.outbound().clear();
+                e.note_inbound(t);
+                let mut b = Script(|ctx: &mut TickContext<'_>| {
+                    ctx.set_aim(yaw, 0.0);
+                    ctx.set_buttons(Buttons {
+                        left: false,
+                        right: k == 29,
+                    });
+                });
+                e.tick(&mut b, t);
+            }
+            let out = std::mem::take(e.outbound());
+            out.iter()
+                .any(|o| matches!(o, Outbound::Place { pos, .. } if *pos == upper))
+        };
+        let click = |e: &mut Engine<Box<dyn Sim>>| assert!(press(e, 0.0), "{v:?}");
+        let ready = |wood: bool| {
+            let [low, _, up, _] = states(wood);
+            let mut e = engine(v);
+            join(&mut e);
+            if v == GameVersion::V1_16_5 {
+                for z in 7..=10 {
+                    legacy_set(&mut e, v, BlockPos::new(8, 63, z), 1);
+                }
+            }
+            for (p, s) in [(lower, low), (upper, up), (leaf[0], low), (leaf[1], up)] {
+                set(&mut e, p, s);
+            }
+            e
+        };
+        let [closed, open, up_closed, up_open] = states(true);
+        let halves = |e: &Engine<Box<dyn Sim>>| [block(e, lower), block(e, upper)];
+        let shut = [Some(closed), Some(up_closed)];
+        let wide = [Some(open), Some(up_open)];
+
+        // no answer: open at once, and it stays so; the other leaf does not move
+        let mut e = ready(true);
+        click(&mut e);
+        assert_eq!(halves(&e), wide, "{v:?}");
+        assert_eq!(block(&e, leaf[0]), Some(closed), "{v:?}");
+        assert_eq!(block(&e, leaf[1]), Some(up_closed), "{v:?}");
+        // a second click closes it (the open door stands along one side of its block)
+        assert!(press(&mut e, 14.0) || press(&mut e, -14.0), "{v:?}");
+        assert_eq!(halves(&e), shut, "{v:?}");
+
+        // accepted: the server's blocks (and its ack) change nothing
+        let mut e = ready(true);
+        click(&mut e);
+        set(&mut e, lower, open);
+        set(&mut e, upper, up_open);
+        if modern_rules {
+            e.sim.world_packet(&ack(v, i32::MAX >> 1)).unwrap();
+        }
+        assert_eq!(halves(&e), wide, "{v:?}");
+
+        // refused: the old blocks are back, on 26.x with the ack alone
+        let mut e = ready(true);
+        click(&mut e);
+        if modern_rules {
+            e.sim.world_packet(&ack(v, i32::MAX >> 1)).unwrap();
+        } else {
+            set(&mut e, lower, closed);
+            set(&mut e, upper, up_closed);
+        }
+        assert_eq!(halves(&e), shut, "{v:?}");
+
+        // iron: nothing moves
+        let [closed, _, up_closed, _] = states(false);
+        let mut e = ready(false);
+        click(&mut e);
+        assert_eq!(halves(&e), [Some(closed), Some(up_closed)], "{v:?}");
     }
 }

@@ -216,7 +216,8 @@ fn on_use(s: BlockState, c: &Click, extra: Extra, at: &dyn Fn([i32; 3]) -> u16) 
             .and_then(|v| v.parse::<u16>().ok())
     };
     // a state change of the clicked block alone, known when no neighbour reacts to it
-    let quiet = (0..6).all(|d| BlockState::from_id(at(offset(c.pos, d))).is_some_and(inert));
+    let quiet = (0..6)
+        .all(|d| BlockState::from_id(at(offset(c.pos, d))).is_some_and(|s| keeps_still(s, d)));
     let set = |to: BlockState| {
         if quiet {
             Some(vec![(c.pos, to.id())])
@@ -459,7 +460,7 @@ fn with_open(s: BlockState, open: bool) -> Option<BlockState> {
 }
 
 /// The blocks a wooden door's toggle sets on the client (`DoorBlock.onUse`, then the other
-/// half's `getStateForNeighborUpdate`), when every other neighbour of both halves is [`inert`].
+/// half's `getStateForNeighborUpdate`), when every other neighbour of both halves [`keeps_still`].
 fn door_toggle(
     s: BlockState,
     pos: [i32; 3],
@@ -476,7 +477,7 @@ fn door_toggle(
     let quiet_around = |p: [i32; 3], skip: Option<[i32; 3]>| {
         (0..6).all(|d| {
             let q = offset(p, d);
-            Some(q) == skip || state(q).is_some_and(inert)
+            Some(q) == skip || state(q).is_some_and(|s| keeps_still(s, d))
         })
     };
     if !pair {
@@ -996,6 +997,31 @@ pub fn inert(s: BlockState) -> bool {
     s.is_air()
         || matches!(n, "water" | "lava")
         || (b.states().len() == 1 && s.full_cube() && !n.ends_with("_concrete_powder"))
+}
+
+/// Whether a block `s` on side `d` of a changed door, trapdoor, gate or other partial block keeps
+/// its state on the client: [`inert`], or its `getStateForNeighborUpdate` does not read that side
+/// (doors read their other half alone; logs, slabs, leaves, farmland, ovens nothing; grass only
+/// snow above it).
+fn keeps_still(s: BlockState, d: u8) -> bool {
+    let n = name(s);
+    inert(s)
+        || (d >= 2 && n.ends_with("_door"))
+        || ["_log", "_wood", "_stem", "_hyphae", "_slab", "_leaves"]
+            .iter()
+            .any(|e| n.ends_with(e))
+        || matches!(
+            n,
+            "farmland"
+                | "grass_path"
+                | "hay_block"
+                | "furnace"
+                | "blast_furnace"
+                | "smoker"
+                | "barrel"
+        )
+        || (matches!(n, "grass_block" | "podzol" | "mycelium")
+            && super::Property::from_name("snowy").and_then(|p| s.get(p)) == Some("false"))
 }
 
 /// The client side of `LilyPadItem.use` after its ray (`BlockItem.useOnBlock` with the hit moved

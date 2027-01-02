@@ -1474,20 +1474,28 @@ impl Sim for ModernSim {
     }
 
     fn place_sent(&mut self, p: &crate::sim::predict::PlaceSent<'_>) -> bool {
-        let Some((at, state)) = self.plain_placement(p) else {
-            return false;
+        // BlockItem.place, or a door, trapdoor or gate the click opens
+        let (placed, toggled) = (self.plain_placement(p), self.toggled(p));
+        // ClientLevel.setBlock while predicting keeps the server's state.
+        let mut set = |at: BlockPos, state: BlockState| {
+            let Some(old) = self.world.block_state(at.x, at.y, at.z) else {
+                return false;
+            };
+            if !self.world.set_block_state(at.x, at.y, at.z, state) {
+                return false;
+            }
+            log::debug!("predicted {state} at {at:?} (sequence {})", p.sequence);
+            self.predictions
+                .retain(at, old, p.sequence, [p.player.x, p.player.y, p.player.z]);
+            true
         };
-        // BlockItem.place: ClientLevel.setBlock while predicting keeps the server's state.
-        let Some(old) = self.world.block_state(at.x, at.y, at.z) else {
-            return false;
-        };
-        if !self.world.set_block_state(at.x, at.y, at.z, state) {
-            return false;
+        if let Some((at, state)) = placed {
+            return set(at, state);
         }
-        log::debug!("predicted {state} at {at:?} (sequence {})", p.sequence);
-        self.predictions
-            .retain(at, old, p.sequence, [p.player.x, p.player.y, p.player.z]);
-        true
+        for (at, state) in toggled.into_iter().flatten() {
+            set(at, state);
+        }
+        false
     }
 
     #[cfg(test)]

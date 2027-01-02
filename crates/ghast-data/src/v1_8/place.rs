@@ -582,8 +582,22 @@ pub fn right_click(c: &Click, at: &dyn Fn([i32; 3]) -> u16) -> Outcome {
     if may_activate {
         match activated(clicked, w.meta(c.pos), c.held, c.mode) {
             Some(true) => {
+                let toggled = crate::place::toggled(
+                    c.pos,
+                    w.raw(c.pos),
+                    || w.raw(offset(c.pos, 0)),
+                    horizontal_index(c.horizontal()),
+                );
+                // (half a door declines: the stack's own use follows, not modelled)
+                if toggled == Some(None) {
+                    return out;
+                }
                 out.block_packet = Some(true);
                 out.used = Some(true);
+                if let Some(Some(set)) = toggled {
+                    out.placed = Some(vec![set]);
+                    out.count_after = c.held.map(|h| h.count);
+                }
                 return out;
             }
             Some(false) => {}

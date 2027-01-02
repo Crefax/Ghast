@@ -132,6 +132,10 @@ final class BlockUseDump {
                 }
             }
         }
+        for (String name : new String[] {"oak_door", "copper_door", "iron_door", "oak_trapdoor", "copper_trapdoor", "iron_trapdoor",
+                "oak_fence_gate"}) {
+            toggleLines(sink, BuiltInRegistries.BLOCK.getValue(Identifier.withDefaultNamespace(name)));
+        }
         reset(Blocks.AIR.defaultBlockState(), Situation.MAIN, ItemStack.EMPTY, InteractionHand.MAIN_HAND);
     }
 
@@ -241,6 +245,42 @@ final class BlockUseDump {
         }
         sink.accept(new Json().beginObject().field("type", "food").field("item", BuiltInRegistries.ITEM.getKey(it).getPath())
                 .field("face", face.get3DDataValue()).field("situation", st.name().toLowerCase(java.util.Locale.ROOT)).field("results", r.toString()).endObject().toString());
+    }
+
+    /**
+     * An empty hand on every state of a door, trapdoor or gate (a door with its other half), from each side: the
+     * clicked block, the one above and the one below before and after, as the client predicts them.
+     */
+    private static void toggleLines(Consumer<String> sink, Block b) {
+        var half = net.minecraft.world.level.block.state.properties.BlockStateProperties.DOUBLE_BLOCK_HALF;
+        BlockPos[] at = {CLICKED, CLICKED.above(), CLICKED.below()};
+        for (BlockState s : b.getStateDefinition().getPossibleStates()) {
+            for (float yaw : new float[] {0.0F, 90.0F, 180.0F, 270.0F, -45.0F, 44.9F}) {
+                reset(s, Situation.MAIN, ItemStack.EMPTY, InteractionHand.MAIN_HAND);
+                if (s.hasProperty(half)) {
+                    boolean lower = s.getValue(half) == net.minecraft.world.level.block.state.properties.DoubleBlockHalf.LOWER;
+                    BlockPos o = lower ? CLICKED.above() : CLICKED.below();
+                    CollisionDump.place(run, o.getX(), o.getY(), o.getZ(), s.cycle(half));
+                }
+                run.player.setYRot(yaw);
+                Json j = new Json().beginObject().field("type", "toggle").fieldF64("yaw", yaw);
+                j.key("before").beginArray();
+                for (BlockPos p : at) {
+                    j.value(States.id(run.level.getBlockState(p)));
+                }
+                j.endArray();
+                Harness.client.gameMode.useItemOn(run.player, InteractionHand.MAIN_HAND,
+                        new BlockHitResult(Vec3.atCenterOf(CLICKED), Direction.NORTH, CLICKED, false));
+                j.key("after").beginArray();
+                for (BlockPos p : at) {
+                    j.value(States.id(run.level.getBlockState(p)));
+                }
+                j.endArray();
+                run.level.handleBlockChangedAck(Integer.MAX_VALUE >> 1);
+                sink.accept(j.endObject().toString());
+            }
+        }
+        run.player.setYRot(0.0F);
     }
 
     private static Item item(String name) {

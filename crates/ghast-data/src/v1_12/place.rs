@@ -513,8 +513,23 @@ pub fn right_click_with(
     if !c.sneaking || (c.held.is_none() && off_hand_empty) {
         match activated(clicked, w.meta(c.pos), c.held, c.mode, extra) {
             Some(true) => {
+                let toggled = crate::place::toggled(
+                    c.pos,
+                    w.raw(c.pos),
+                    || w.raw(offset(c.pos, 0)),
+                    horizontal_index(horizontal(c)),
+                );
+                // (half a door declines: the stack's own use follows, not modelled)
+                if toggled == Some(None) {
+                    return out;
+                }
                 out.block_packet = Some(true);
                 out.used = Some(true);
+                if let Some(Some(set)) = toggled {
+                    out.placed = Some(vec![set]);
+                    out.count_after = c.held.map(|h| h.count);
+                    return out;
+                }
                 // what the client itself changes: a cake bite (the last one removes it); a
                 // cauldron changes nothing on the client
                 let placed = match clicked {

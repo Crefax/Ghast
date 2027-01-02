@@ -101,6 +101,40 @@ pub struct Click {
     pub yaw: f32,
 }
 
+/// What opening or closing the block `raw` at `pos` by hand sets on the 1.8.9 / 1.12.2 client
+/// (`onUse` of the wooden doors, trapdoors and fence gates, no neighbour updates): `None` for any
+/// other block, `Some(None)` for the upper half of a door without its lower one (it declines).
+/// `below`: the block under it; `toward`: the player's horizontal facing as a horizontal index
+/// (0 south, 1 west, 2 north, 3 east).
+#[cfg(any(feature = "v1_8", feature = "v1_12"))]
+pub(crate) fn toggled(
+    pos: [i32; 3],
+    raw: u16,
+    below: impl FnOnce() -> u16,
+    toward: u16,
+) -> Option<Option<([i32; 3], u16)>> {
+    const OPEN: u16 = 4;
+    Some(match raw >> 4 {
+        // the lower half keeps the open bit of both
+        64 | 193..=197 if raw & 8 != 0 => {
+            let lower = below();
+            (lower >> 4 == raw >> 4).then_some(([pos[0], pos[1] - 1, pos[2]], lower ^ OPEN))
+        }
+        64 | 193..=197 | 96 => Some((pos, raw ^ OPEN)),
+        107 | 183..=187 if raw & OPEN != 0 => Some((pos, raw ^ OPEN)),
+        // a gate that would open towards the player turns round
+        107 | 183..=187 => {
+            let facing = if raw & 3 == toward ^ 2 {
+                toward
+            } else {
+                raw & 3
+            };
+            Some((pos, raw & !3 | facing | OPEN))
+        }
+        _ => return None,
+    })
+}
+
 #[cfg(any(feature = "v1_8", feature = "v1_12"))]
 /// What the client does.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]

@@ -100,7 +100,7 @@ fn replay(v: GameVersion, label: &str) {
         food: 20,
     };
     let (mut n, mut bad) = (0, Vec::new());
-    let mut kinds = [0; 4];
+    let (mut kinds, mut sequence) = ([0; 5], 0);
     let mut replaceable = String::new();
     for line in lines {
         let l: Value = serde_json::from_str(&line.unwrap()).unwrap();
@@ -211,6 +211,53 @@ fn replay(v: GameVersion, label: &str) {
                 }
                 set(&mut e, up, 0);
                 set(&mut e, down, 0);
+            }
+            "toggle" => {
+                kinds[4] += 1;
+                let at = [AT, up, down];
+                for (p, s) in at.iter().zip(l["before"].as_array().unwrap()) {
+                    set(&mut e, *p, s.as_u64().unwrap() as u16);
+                }
+                sequence += 1;
+                let bits = u64::from_str_radix(l["yaw"][1].as_str().unwrap(), 16).unwrap();
+                let used = e.sim.place_sent(&crate::sim::predict::PlaceSent {
+                    pos: AT,
+                    face: crate::common::Face::North,
+                    held: None,
+                    sneaking: false,
+                    any_item: false,
+                    game_mode: GameMode::Survival,
+                    sequence,
+                    player: FEET,
+                    cursor: [0.5; 3],
+                    yaw: f64::from_bits(bits) as f32,
+                    food: 20,
+                });
+                assert!(!used, "a door uses no item");
+                let after: Vec<Option<u32>> = at.iter().map(|&p| block(&e, p)).collect();
+                let vanilla: Vec<_> = l["after"].as_array().unwrap().iter().collect();
+                n += 1;
+                if !vanilla
+                    .iter()
+                    .map(|s| s.as_u64())
+                    .eq(after.iter().map(|s| s.map(u64::from)))
+                {
+                    bad.push(format!("{l}: ours {after:?}"));
+                }
+                // the ack alone is a refusal: the server's states are back
+                e.sim.world_packet(&ack(v, sequence)).unwrap();
+                let back: Vec<Option<u32>> = at.iter().map(|&p| block(&e, p)).collect();
+                let before: Vec<_> = l["before"].as_array().unwrap().iter().collect();
+                assert!(
+                    before
+                        .iter()
+                        .map(|s| s.as_u64())
+                        .eq(back.iter().map(|s| s.map(u64::from))),
+                    "{l}: back {back:?}"
+                );
+                for p in at {
+                    set(&mut e, p, 0);
+                }
             }
             other => panic!("{other}"),
         }

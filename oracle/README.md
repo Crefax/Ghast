@@ -2794,7 +2794,10 @@ for, `C` consumed without a swing, `E` consumed and the item's use started, `P` 
 - `replaceable`: `1` per block whose default state a clicked stone takes the place of;
 - `food`: without the cooldown, the block items that can be eaten and the two that go on water, one
   letter per block (its default state clicked on `face`), `hungry`, not hungry (`main`) and `planted`
-  (hungry, farmland below the clicked block, stone above it).
+  (hungry, farmland below the clicked block, stone above it);
+- `toggle`: an empty hand on every state of an oak, copper and iron door (with its other half) and
+  trapdoor and of a fence gate, the player at six yaws: the states of the clicked block, the one above
+  and the one below `before` and `after` the click, as the client predicts them.
 
 Not in it: block entities with data (a waxed sign, click commands), the server's campfire recipes,
 stacks with components of their own (a water bottle on a cauldron), a wire with neighbours. Replayed by
