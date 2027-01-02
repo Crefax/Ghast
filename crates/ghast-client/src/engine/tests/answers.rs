@@ -86,6 +86,51 @@ fn pings_and_cookie_requests_are_answered() {
     }
 }
 
+/// `onEntityAnimation` / `handleAnimate` up to 26.2: the server's swing of our own arm goes back as
+/// our swing packet; other entities' swings and the other animations do not. 26.3 has no swing
+/// animation (its 0 is the wake-up).
+#[test]
+fn the_servers_swing_of_our_arm_is_sent_back() {
+    use crate::version::ClientVersion;
+    let packet = |id: u8, action: u8| {
+        ghast_protocol::RawPacket::new(0, bytes::Bytes::copy_from_slice(&[id, action]))
+    };
+    for v in all_versions() {
+        let mut e = settled(engine(v));
+        let sends = v.caps().sends_swing;
+        let wake = if sends { 2 } else { 0 };
+        let mut sent = |id: u8, action: u8| {
+            let p = crate::version::animation(&packet(id, action), wake).unwrap();
+            p.map_or(vec![], |p| answer(&mut e, p))
+        };
+        let one = |on: bool, o: Outbound| if on { vec![o] } else { vec![] };
+        assert_eq!(sent(7, 0), one(sends, Outbound::Swing), "{v:?}");
+        let off = sends && v.caps().combat_1_9;
+        assert_eq!(sent(7, 3), one(off, Outbound::SwingOffHand), "{v:?}");
+        for (id, action) in [(8, 0), (8, 3), (7, 1), (7, 2), (7, 4), (7, 5)] {
+            assert_eq!(sent(id, action), [], "{v:?}: {id} {action}");
+        }
+        // before the join there is no player to swing
+        let mut e = engine(v);
+        let p = Inbound::ArmSwing {
+            entity_id: 0,
+            off_hand: false,
+        };
+        assert_eq!(answer(&mut e, p), [], "{v:?}");
+    }
+    let passes = [
+        crate::version::V1_8::play_filter(Interests::NONE)
+            .contains(ghast_protocol::v1_8::play::clientbound::id::ANIMATION),
+        crate::version::V1_12_2::play_filter(Interests::NONE)
+            .contains(ghast_protocol::v1_12_2::play::clientbound::id::ANIMATION),
+        crate::version::V1_16_5::play_filter(Interests::NONE)
+            .contains(ghast_protocol::v1_16_5::play::clientbound::id::ANIMATION),
+        crate::version::V26_1::play_filter(Interests::NONE)
+            .contains(ghast_protocol::v26_1::play::clientbound::id::ANIMATION),
+    ];
+    assert_eq!(passes, [true; 4]);
+}
+
 /// `ChunkBatchSizeCalculator`: 7 ms worth of chunks a tick. The time per chunk of the batch
 /// (between its start and its end) is averaged with the 2 ms it starts from.
 #[test]

@@ -977,6 +977,11 @@ impl ClientVersion for Marker {
         if let Some(id) = super::delta::ADD_ENTITY_MOTION {
             f.insert(id);
         }
+        // 26.1 / 26.2: the server's swing of our own arm, which the client sends back (26.3 has
+        // no swing animation).
+        if super::SWING_PACKET_ID.is_some() {
+            f.insert(cb::id::ANIMATION);
+        }
         for &id in super::world::PACKET_IDS {
             f.insert(id);
         }
@@ -1029,13 +1034,8 @@ impl ClientVersion for Marker {
                 Inbound::KeepAlive(raw.decode_as::<cb::KeepAlive>()?.keep_alive_id)
             }
             cb::id::PING => Inbound::Ping(raw.decode_as::<cb::Ping>()?.id),
-            // (passes the filter only while we sleep, and for an entity tracker)
-            cb::id::ANIMATION => {
-                match crate::version::wake_up_animation(raw, super::WAKE_UP_ANIMATION)? {
-                    Some(id) => Inbound::WakeUp(id),
-                    None => return Ok(None),
-                }
-            }
+            // (26.3+: passes the filter only while we sleep, and for an entity tracker)
+            cb::id::ANIMATION => return crate::version::animation(raw, super::WAKE_UP_ANIMATION),
             cb::id::LOGIN => {
                 let p: cb::Login = raw.decode_as()?;
                 let w = &p.world_state;

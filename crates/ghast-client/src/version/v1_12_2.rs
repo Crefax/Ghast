@@ -175,8 +175,8 @@ impl ClientVersion for V1_12_2 {
         f.insert(cb::id::TAB_COMPLETE);
         // The sign editor opens after our own sign placement (rare).
         f.insert(cb::id::OPEN_SIGN_ENTITY);
-        // Sleeping: the bed packet (rare) and the wake-up animation (arm swings are skipped
-        // after reading the entity id and the animation byte).
+        // Sleeping: the bed packet (rare) and the wake-up animation; a swing of our own arm is
+        // sent back (of every animation only the entity id and the animation byte are read).
         f.insert(cb::id::BED);
         f.insert(cb::id::ANIMATION);
         if interests.contains(Interests::HUD) {
@@ -425,10 +425,7 @@ impl ClientVersion for V1_12_2 {
                     bed: p.location,
                 }
             }
-            cb::id::ANIMATION => match super::wake_up_animation(raw, 2)? {
-                Some(id) => Inbound::WakeUp(id),
-                None => return Ok(None),
-            },
+            cb::id::ANIMATION => return super::animation(raw, 2),
             cb::id::OPEN_SIGN_ENTITY => Inbound::OpenSign(crate::sign::SignEditor::new(
                 raw.decode_as::<cb::OpenSignEntity>()?.location,
                 true,

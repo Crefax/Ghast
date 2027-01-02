@@ -608,13 +608,20 @@ mod sealed {
     impl Sealed for super::V26_4 {}
 }
 
-/// `animation`: the entity id when the animation is the wake-up (`action`: 2, since 26.3 0; the
-/// client's `onEntityAnimation` → `awaken` / `wakeUp`), `None` for the rest (arm swings, hurts,
-/// crits) without reading further.
-pub(crate) fn wake_up_animation(raw: &RawPacket, action: u8) -> Result<Option<i32>, DecodeError> {
+/// `animation`, what the client's `onEntityAnimation` / `handleAnimate` does that matters to us: the
+/// wake-up (`awaken` / `wakeUp`; action `wake`: 2, since 26.3 0) and, up to 26.2 (where `wake` is 2),
+/// the arm swings (0, from 1.9 on 3 for the off hand); `None` for the rest (hurts, crits).
+pub(crate) fn animation(raw: &RawPacket, wake: u8) -> Result<Option<Inbound>, DecodeError> {
     let mut r = ghast_protocol::Reader::new(&raw.body);
-    let id = r.read_varint()?;
-    Ok((r.read_u8()? == action).then_some(id))
+    let entity_id = r.read_varint()?;
+    Ok(match r.read_u8()? {
+        a if a == wake => Some(Inbound::WakeUp(entity_id)),
+        a @ (0 | 3) if wake == 2 => Some(Inbound::ArmSwing {
+            entity_id,
+            off_hand: a == 3,
+        }),
+        _ => None,
+    })
 }
 
 /// Truncates `s` to at most `max` UTF-16 units (Java's `String.length()`), at a character

@@ -193,7 +193,20 @@ impl<S: Sim> Engine<S> {
                 sim.wake_up();
                 woke_up(c);
             }
-            Inbound::UseBed { .. } | Inbound::WakeUp(_) => {}
+            // onEntityAnimation swings the arm of the entity; our own player's `swingHand` tells
+            // the server, as for any other swing (the server sends ours when only its side of an
+            // interaction swings; it does not answer the packet with another animation).
+            Inbound::ArmSwing {
+                entity_id,
+                off_hand,
+            } if entity_id == c.entity_id && c.joined => {
+                if !off_hand {
+                    c.out.push(Outbound::Swing);
+                } else if c.opts.caps.combat_1_9 {
+                    c.out.push(Outbound::SwingOffHand);
+                }
+            }
+            Inbound::UseBed { .. } | Inbound::WakeUp(_) | Inbound::ArmSwing { .. } => {}
             Inbound::Time(t) => c.time.update(&t, sim.day_clock()),
             Inbound::Health(h) => health_update(c, sim, h),
             Inbound::Death(d) => {

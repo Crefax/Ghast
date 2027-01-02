@@ -1307,9 +1307,17 @@ pub enum Inbound {
         /// The bed (its head block).
         bed: ghast_protocol::BlockPos,
     },
-    /// An entity woke up (`animation` 2, 26.3+ 0; other animations are not decoded). 1.16.5+
-    /// receive it only while our player sleeps or with entity tracking.
+    /// An entity woke up (`animation` 2, 26.3+ 0). 26.3+ receive it only while our player sleeps or
+    /// with entity tracking.
     WakeUp(i32),
+    /// An entity swings an arm (`animation` 0 / 3, up to 26.2; the other animations are not
+    /// decoded).
+    ArmSwing {
+        /// The entity.
+        entity_id: i32,
+        /// The off hand's arm (1.9+).
+        off_hand: bool,
+    },
 }
 
 /// One attribute of a 1.9 – 1.16 entity properties packet: base and modifiers
