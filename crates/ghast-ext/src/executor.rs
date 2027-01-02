@@ -243,9 +243,20 @@ impl Leftover {
 /// The blocks of a [`BlockWatch`] and whether the server sent each of them.
 struct WatchedBlocks {
     id: u64,
-    blocks: Vec<(BlockPos, bool)>,
+    blocks: Vec<WatchedBlock>,
     /// The server sent the whole player inventory.
     synced: bool,
+}
+
+/// One block of a [`WatchedBlocks`].
+struct WatchedBlock {
+    pos: BlockPos,
+    /// Its state when the watch began.
+    before: Option<u32>,
+    /// The server sent it.
+    seen: bool,
+    /// The server sent it as another state (it may have changed back since).
+    changed: bool,
 }
 
 /// Notes the block updates the server sends for a few positions ([`Bot::watch_blocks`]),
@@ -267,7 +278,14 @@ impl BlockWatch {
     pub(crate) fn seen(&self) -> Vec<bool> {
         let s = self.bot.lock();
         let w = s.block_watches.iter().find(|w| w.id == self.id);
-        w.map_or_else(Vec::new, |w| w.blocks.iter().map(|b| b.1).collect())
+        w.map_or_else(Vec::new, |w| w.blocks.iter().map(|b| b.seen).collect())
+    }
+
+    /// Whether the server sent one of the blocks as another state than it had.
+    pub(crate) fn changed(&self) -> bool {
+        let s = self.bot.lock();
+        let w = s.block_watches.iter().find(|w| w.id == self.id);
+        w.is_some_and(|w| w.blocks.iter().any(|b| b.changed))
     }
 
     /// Whether the server sent the whole player inventory since.
@@ -412,10 +430,15 @@ impl Shared {
     fn note_block_updates(&mut self, ev: &ghast_client::TickEvents) {
         for w in &mut self.block_watches {
             w.synced |= ev.inventory.player_synced;
-            for (at, seen) in &mut w.blocks {
+            for b in &mut w.blocks {
                 // dropped: too many arrived, this one may be among them
-                *seen |=
-                    ev.block_updates_dropped > 0 || ev.block_updates.iter().any(|(p, _)| p == at);
+                let dropped = ev.block_updates_dropped > 0;
+                b.seen |= dropped;
+                b.changed |= dropped;
+                for (_, raw) in ev.block_updates.iter().filter(|(p, _)| *p == b.pos) {
+                    b.seen = true;
+                    b.changed |= Some(*raw) != b.before;
+                }
             }
         }
     }
@@ -425,7 +448,9 @@ impl Shared {
     pub(crate) fn clear_watch(&mut self, id: u64) {
         if let Some(w) = self.block_watches.iter_mut().find(|w| w.id == id) {
             w.synced = false;
-            w.blocks.iter_mut().for_each(|b| b.1 = false);
+            for b in &mut w.blocks {
+                (b.seen, b.changed) = (false, false);
+            }
         }
     }
 
@@ -730,7 +755,10 @@ pub(crate) fn lock<T>(m: &Mutex<T>) -> MutexGuard<'_, T> {
 ///
 /// Handles work best in tasks the [`Ext`] executor polls ([`Ext::new`], [`Bot::spawn`]):
 /// those resume within the same tick. A handle moved into a task of another executor (e.g.
-/// a tokio task reading stdin) works too, one tick later. That executor's wakers may be
+/// a tokio task reading stdin) works too, one tick later: a loop of its own that waits for the
+/// next tick and then calls [`Bot::with`] acts in every second tick. The path finder's walks and
+/// [`Bot::ride_jump`], which must not miss a tick, run in this executor whoever calls them (a
+/// panic in them, e.g. of a custom goal, is then [`Error::Panicked`]). That executor's wakers may be
 /// called while the bot's state is locked: a waker must only schedule its task (as tokio's
 /// and the usual executors' do), never poll it or call the bot itself.
 #[derive(Clone)]
@@ -1328,15 +1356,26 @@ impl Bot {
         }));
     }
 
-    /// Watches for the server's block updates at `blocks` (it collects the session's block
-    /// updates meanwhile).
-    pub(crate) fn watch_blocks(&self, blocks: impl IntoIterator<Item = BlockPos>) -> BlockWatch {
+    /// Watches for the server's block updates at `blocks`, given with their states now (it
+    /// collects the session's block updates meanwhile).
+    pub(crate) fn watch_blocks(
+        &self,
+        blocks: impl IntoIterator<Item = (BlockPos, Option<u32>)>,
+    ) -> BlockWatch {
         let mut s = self.lock();
         let id = s.next_task;
         s.next_task += 1;
         s.block_watches.push(WatchedBlocks {
             id,
-            blocks: blocks.into_iter().map(|p| (p, false)).collect(),
+            blocks: blocks
+                .into_iter()
+                .map(|(pos, before)| WatchedBlock {
+                    pos,
+                    before,
+                    seen: false,
+                    changed: false,
+                })
+                .collect(),
             synced: false,
         });
         BlockWatch {
@@ -1588,6 +1627,57 @@ impl<F: Future> Future for Timeout<F> {
             Poll::Ready(()) if closed => Poll::Ready(Err(Error::Disconnected)),
             Poll::Ready(()) => Poll::Ready(Err(Error::Timeout)),
             Poll::Pending => Poll::Pending,
+        }
+    }
+}
+
+thread_local! {
+    /// The bot whose [`Ext`] polls its tasks on this thread now (the address of its state).
+    static POLLING: std::cell::Cell<*const Mutex<Shared>> =
+        const { std::cell::Cell::new(std::ptr::null()) };
+}
+
+/// Stops a task when its caller is dropped.
+struct StopOnDrop<T>(JoinHandle<T>);
+
+impl<T> Drop for StopOnDrop<T> {
+    fn drop(&mut self) {
+        if !self.0.is_finished() {
+            self.0.abort();
+        }
+    }
+}
+
+impl Bot {
+    /// Runs `work`, which has to act in every tick (a walk checked tick by tick, a key held for
+    /// so many ticks). A task of the bot's own executor runs it itself. Any other task (a tokio
+    /// task) goes on only after the tick it waited for, so it would act in every second tick at
+    /// best: the executor runs `work` as a task of this owner, and the caller waits for its end.
+    /// Dropping the caller drops `work` at the next tick, which cancels it as usual.
+    pub(crate) async fn every_tick<T, F>(&self, work: impl FnOnce(Bot) -> F) -> Result<T, Error>
+    where
+        T: Send + 'static,
+        F: Future<Output = Result<T, Error>> + Send + 'static,
+    {
+        let work = work(self.clone());
+        if POLLING.get() == Arc::as_ptr(&self.shared) {
+            return work.await;
+        }
+        let session = self.lock().session;
+        let mut task = StopOnDrop(self.spawn(work));
+        match (&mut task.0).await {
+            Ok(r) => r,
+            // the session's end drops its tasks
+            Err(Error::Cancelled) => {
+                let s = self.lock();
+                let ended = s.closed.is_some() || s.session != session;
+                Err(if ended {
+                    Error::Disconnected
+                } else {
+                    Error::Cancelled
+                })
+            }
+            Err(e) => Err(e),
         }
     }
 }
@@ -2182,7 +2272,10 @@ impl Ext {
                 };
                 let t = &mut self.tasks[i];
                 let mut cx = Context::from_waker(&t.waker);
-                match catch_unwind(AssertUnwindSafe(|| t.fut.as_mut().poll(&mut cx))) {
+                let outer = POLLING.replace(Arc::as_ptr(&self.bot.shared));
+                let polled = catch_unwind(AssertUnwindSafe(|| t.fut.as_mut().poll(&mut cx)));
+                POLLING.set(outer);
+                match polled {
                     Ok(Poll::Pending) => {}
                     Ok(Poll::Ready(())) => {
                         self.tasks.swap_remove(i);

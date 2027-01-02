@@ -126,6 +126,8 @@ rules for plugin authors and a worked example.
   `pathfinder`, on by default: ghast-pathfinder's planner and follower, re-exported as
   `ghast_ext::pathfinder`); `walk` (what `goto` or `follow_path` is walking now, from any task: the
   path, how far the bot is on it, the goal, whether it plans or waits; `Walk`), `walk_reader`.
+  The planned walks work from any task, also one of another executor (`tokio::spawn`): the bot's
+  own executor runs them in every tick, and dropping the caller's future stops them.
 
 ## Tests
 

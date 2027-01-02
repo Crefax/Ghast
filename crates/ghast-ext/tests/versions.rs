@@ -1614,6 +1614,114 @@ async fn follow_path_around_a_wall<P: Proto>() {
     ok(&ext);
 }
 
+/// Waits for a task the executor does not poll.
+async fn joined<T>(bot: &ghast_ext::Bot, task: tokio::task::JoinHandle<T>) -> T {
+    let done = bot.timeout(600, async {
+        while !task.is_finished() {
+            bot.next_tick().await;
+        }
+    });
+    assert!(done.await.is_ok(), "the task did not end");
+    task.await.unwrap()
+}
+
+/// Walks from a plain tokio task go as those of the bot's own tasks: over a gap of four blocks
+/// without a failed move, on past a teleport that only its tick tells of (interrupts off), and a
+/// walk whose caller is cancelled stops.
+#[cfg(feature = "pathfinder")]
+async fn walks_of_a_plain_task<P: Proto>() {
+    use ghast_ext::pathfinder::{Config, FollowConfig, FollowStatus, Follower, Goal, Pathfinder};
+    let follower = || Follower::new(Pathfinder::new(Config::default()), FollowConfig::default());
+    let mut ext = Ext::new(move |bot| async move {
+        bot.wait_ticks(5).await;
+        for to in [24, 4] {
+            let b = bot.clone();
+            let goal = Goal::Block([to, 64, 8]);
+            let walk = tokio::spawn(async move { b.goto_follower(follower(), goal).await });
+            let f = joined(&bot, walk).await?;
+            let y = bot.pose().pos.y;
+            assert_eq!(f.status(), FollowStatus::Arrived, "{:?} y {y}", f.stats());
+            let s = f.stats();
+            assert_eq!((s.replans, s.setbacks, s.hazards), (0, 0, 0), "{s:?}");
+        }
+        let b = bot.clone();
+        let goal = Goal::Block([4, 64, 28]);
+        let walk = tokio::spawn(async move { b.goto_follower(follower(), goal).await });
+        bot.timeout(200, bot.wait_until(|ctx| ctx.pose().pos.z > 16.0))
+            .await??;
+        bot.chat("/tp");
+        let f = joined(&bot, walk).await?;
+        assert_eq!(f.status(), FollowStatus::Arrived, "{:?}", f.stats());
+        assert_eq!(f.stats().setbacks, 1, "{:?}", f.stats());
+
+        let b = bot.clone();
+        let walk = tokio::spawn(async move { b.goto(Goal::Block([4, 64, 0])).await });
+        bot.timeout(200, bot.wait_until(|ctx| ctx.pose().pos.z < 24.0))
+            .await??;
+        walk.abort();
+        bot.wait_ticks(4).await;
+        let keys = bot.with(|ctx| ctx.controls()).await?;
+        assert_eq!(keys, ghast_client::Controls::default());
+        assert!(bot.walk().is_none());
+        // and its controls are free
+        bot.timeout(20, bot.look(0.0, 0.0)).await??;
+        Ok(())
+    })
+    .interrupt_on_teleport(false);
+    let mut setup = Setup::flat();
+    setup.spawn = [4.5, 64.0, 8.5];
+    for x in 13..17 {
+        for z in -16..32 {
+            setup.blocks.remove(&[x, 63, z]);
+        }
+    }
+    fake::run::<P>(setup, &mut ext, 90).await;
+    ok(&ext);
+}
+
+/// The session's end ends a plain task's walk with `Disconnected`.
+#[cfg(feature = "pathfinder")]
+async fn session_end_ends_a_plain_tasks_walk<P: Proto>() {
+    use ghast_ext::pathfinder::Goal;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    let mut tx = Some(tx);
+    let mut ext = Ext::new(move |bot| {
+        let tx = tx.take();
+        async move {
+            bot.wait_ticks(5).await;
+            let b = bot.clone();
+            let walk = tokio::spawn(async move { b.goto(Goal::Block([28, 64, 28])).await });
+            bot.timeout(200, bot.wait_until(|ctx| ctx.pose().pos.z > 10.0))
+                .await??;
+            tx.unwrap().send(walk).unwrap();
+            Ok(())
+        }
+    });
+    fake::run::<P>(Setup::flat(), &mut ext, 30).await;
+    ok(&ext);
+    let walk = rx.await.unwrap();
+    assert_eq!(walk.await.unwrap(), Err(Error::Disconnected));
+}
+
+/// The jump bar fills by the tick: half of it from a plain tokio task is half of it.
+async fn ride_jump_of_a_plain_task<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(5).await;
+        bot.mount(77).await?;
+        let b = bot.clone();
+        let jump = tokio::spawn(async move { b.ride_jump(0.5).await });
+        assert_eq!(joined(&bot, jump).await, Ok(0.5));
+        bot.wait_ticks(3).await;
+        Ok(())
+    })
+    .interests(Interests::ENTITIES);
+    let kind = if modern::<P>() { "camel" } else { "horse" };
+    let setup = Setup::flat().mob(77, kind, [8.5, 64.0, 10.0], 10);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.jumps, [50]);
+}
+
 /// A meal on the way: begun on the run to a jump over four blocks or in its flight, it waits for
 /// the landing (the jump would end in the gap); on plain ground it starts at once.
 #[cfg(feature = "pathfinder")]
@@ -2814,6 +2922,29 @@ macro_rules! version {
             #[tokio::test]
             async fn fill_bucket_refused_late() {
                 super::fill_bucket_refused_late::<P>().await;
+            }
+            #[cfg(feature = "pathfinder")]
+            #[tokio::test]
+            async fn walks_of_a_plain_task() {
+                super::walks_of_a_plain_task::<P>().await;
+            }
+            #[cfg(feature = "pathfinder")]
+            #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+            async fn walks_of_a_plain_task_on_another_thread() {
+                super::walks_of_a_plain_task::<P>().await;
+            }
+            #[cfg(feature = "pathfinder")]
+            #[tokio::test]
+            async fn session_end_ends_a_plain_tasks_walk() {
+                super::session_end_ends_a_plain_tasks_walk::<P>().await;
+            }
+            #[tokio::test]
+            async fn ride_jump_of_a_plain_task() {
+                super::ride_jump_of_a_plain_task::<P>().await;
+            }
+            #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+            async fn ride_jump_of_a_plain_task_on_another_thread() {
+                super::ride_jump_of_a_plain_task::<P>().await;
             }
             #[cfg(feature = "pathfinder")]
             #[tokio::test]

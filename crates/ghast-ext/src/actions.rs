@@ -436,7 +436,7 @@ impl Bot {
         // block, changed or not.
         let blocks = [(target, before), (against, before_against)];
         let acks = self.version().caps().block_sequence;
-        let watch = (!acks).then(|| self.watch_blocks([target, against]));
+        let watch = (!acks).then(|| self.watch_blocks(blocks));
         self.click_face(h, against, face, hit, mark, watch.as_ref())
             .await?;
         // The block appears in the target, or in `against` when the placement merged into it.
@@ -829,45 +829,26 @@ impl Bot {
             _ => Ok(()),
         })
         .await??;
-        // The client fills the bucket and drains the block itself. The server's word on it: 26.x
-        // acknowledges the click; older servers send the block they drained (the first source on
-        // the way: one of the blocks the look passes) or the whole inventory.
-        let acks = self.version().caps().block_sequence;
-        let (watch, blocks) = if acks {
-            (None, Vec::new())
-        } else {
-            let blocks = self.with(move |ctx| blocks_toward(ctx, center)).await?;
-            (Some(self.watch_blocks(blocks.iter().map(|b| b.0))), blocks)
-        };
-        let blocks = std::sync::Arc::new(blocks);
-        self.right_click_in(h, watch.as_ref()).await?;
+        // The client fills the bucket itself (up to 1.16.5 it drains the block too). The server's
+        // word on it, on every version: the block it drained (the first source on the way: one of
+        // the blocks the look passes; a source between others is there again soon) or the whole
+        // inventory. What 26.x acknowledges is the click, filled or not.
+        let blocks = self.with(move |ctx| blocks_toward(ctx, center)).await?;
+        let watch = self.watch_blocks(blocks);
+        self.right_click_in(h, Some(&watch)).await?;
         // Only reads from here: the click is out, nothing starts over now.
         for n in 0..ANSWER_TICKS {
             self.check(mark)?;
-            let blocks = blocks.clone();
-            let (filled, pending, drained) = self
+            let filled = self
                 .with(move |ctx| {
                     let held = ctx.inventory().held().map(|s| (s.id(), s.count()));
-                    let w = ctx.world();
-                    let drained: Vec<bool> = blocks
-                        .iter()
-                        .map(|&(p, before)| w.raw_block(p.x, p.y, p.z) != before)
-                        .collect();
-                    (
-                        held != Some(before),
-                        acks && ctx.predictions_pending(),
-                        drained,
-                    )
+                    held != Some(before)
                 })
                 .await?;
-            let answered = match &watch {
-                Some(w) => w.synced() || w.seen().iter().zip(drained).any(|(&s, d)| s && d),
-                None => !pending,
-            };
-            if filled && answered {
+            if filled && (watch.changed() || watch.synced()) {
                 return Ok(());
             }
-            if !filled && !pending && n + 1 >= CHANGE_TICKS {
+            if !filled && n + 1 >= CHANGE_TICKS {
                 break;
             }
             self.next_tick().await;

@@ -237,12 +237,19 @@ impl Bot {
     /// println!("{:?}", f.stats());
     /// # Ok(()) }
     /// ```
-    pub async fn goto_follower(
+    pub async fn goto_follower(&self, follower: Follower, goal: Goal) -> Result<Follower, Error> {
+        let mark = self.mark();
+        // every tick is checked by the follower, whatever task called
+        self.every_tick(move |bot| async move { bot.goto_in(follower, goal, mark).await })
+            .await
+    }
+
+    async fn goto_in(
         &self,
         mut follower: Follower,
         goal: Goal,
+        mark: Mark,
     ) -> Result<Follower, Error> {
-        let mark = self.mark();
         let h = self.hold(walk_controls(&follower)).await?;
         let mut release = release_walk(&h);
         let mut track = Track::new(self, goal.clone(), None);
@@ -311,6 +318,19 @@ impl Bot {
         range: f64,
     ) -> Result<(), Error> {
         let mark = self.mark();
+        self.every_tick(
+            move |bot| async move { bot.follow_path_in(follower, id, range, mark).await },
+        )
+        .await
+    }
+
+    async fn follow_path_in(
+        &self,
+        follower: Follower,
+        id: i32,
+        range: f64,
+        mark: Mark,
+    ) -> Result<(), Error> {
         let h = self.hold(walk_controls(&follower)).await?;
         let _release = release_walk(&h);
         let mut chase = Chase {

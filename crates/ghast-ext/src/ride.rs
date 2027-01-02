@@ -374,9 +374,12 @@ impl Bot {
     /// ```
     pub async fn ride_jump(&self, strength: f32) -> Result<f32, Error> {
         let mark = self.mark();
-        let h = self.hold(Control::MOVE).await?;
-        // The charge is one sequence (no safe moment); a forced loss charges again.
-        retry!(h, self.ride_jump_in(&h, strength, mark).await)
+        self.every_tick(move |bot| async move {
+            let h = bot.hold(Control::MOVE).await?;
+            // The charge is one sequence (no safe moment); a forced loss charges again.
+            retry!(h, bot.ride_jump_in(&h, strength, mark).await)
+        })
+        .await
     }
 
     async fn ride_jump_in(&self, h: &Hold, strength: f32, mark: Mark) -> Result<f32, Error> {
