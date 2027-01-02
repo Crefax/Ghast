@@ -814,8 +814,18 @@ own digs and places come after the turn and pick with its look, so they never ho
   height), sweet berry bushes, flower pots, redstone ore, beehives, lecterns, respawn anchors
   (glowstone; an empty one), composters, pumpkins with shears, TNT being lit, and the result of
   placing doors, beds, rails, trapdoors, fence gates, torches, signs, banners, skulls, levers,
-  buttons, tripwire hooks, ladders, repeaters, comparators, pressure plates and redstone;
-  1.16.5 wooden doors (both halves), trapdoors and fence gates toggle at once. Left to the
+  buttons, tripwire hooks, ladders, repeaters, comparators, pressure plates and redstone.
+- Doors a hand opens (both halves), trapdoors and fence gates toggle at once on every version, as
+  the vanilla client does it: 1.16.5 only where no neighbour (a fence, a pane, a wall) could react
+  to it; 26.x until the server's ack, older versions until its block updates.
+- 26.x right clicks ask the clicked block first (its `useItemOn`, then `useWithoutItem` of the
+  main hand), oracle-proven for every block, state and item (`tests/golden/26.x/block_use.jsonl.gz`;
+  what the client cannot see is listed in `sim/modern/block_use.rs`: a waxed sign without block
+  entities kept, the server's campfire recipes). Carrots, potatoes and berries are eaten where they
+  cannot be planted. Lily pads, frogspawn, empty buckets and glass bottles use their own ray to the
+  water; the block waits for the server's update. Other items with a use of their own on blocks (hoes,
+  shovels, axes, flint and steel, bone meal) are not decided there.
+- Older versions: left to the
   server (the packets are the engine's best guess, the blocks wait for the server's update):
   1.8.9 stairs, fences, walls, panes, bars, ladders, anvils and chests near the player (1.8's
   shared block bounds), mushrooms (light), TNT lit by flint and steel or a fire charge, flower
