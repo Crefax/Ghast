@@ -9,6 +9,7 @@ import { POSE } from '../src/shared/protocol.js';
 import type { WorldInfo } from '../src/shared/protocol2.js';
 import { LookOptions } from '../src/ui/look-options.js';
 import { LAVA, WATER } from '../src/world/box.js';
+import { Grounds } from '../src/world/link.js';
 
 const NETHER: WorldInfo = { dimension: 'minecraft:the_nether', type: 'minecraft:the_nether', minY: 0, height: 256, hasSkyLight: false, hasCeiling: true, ambientLight: 0.1, seaLevel: 32, biomes: [{ name: 'minecraft:crimson_forest' }] };
 const OVER: WorldInfo = { dimension: 'minecraft:overworld', type: 'minecraft:overworld', minY: -64, height: 384, hasSkyLight: true, hasCeiling: false, ambientLight: 0, seaLevel: 63, biomes: [{ name: 'minecraft:plains' }] };
@@ -57,6 +58,38 @@ describe('Look', () => {
     // the registry's only biome, looked up in the version's files
     expect(env.air.color.map(v => Math.round(v * 255))[0]).toBeGreaterThan(env.air.color.map(v => Math.round(v * 255))[1] * 8);
     expect(env.brightness).toBeCloseTo(0.1);
+  });
+
+  it('has the air of the biome also when the ground comes after the first picture, or changes around a bot that stands', () => {
+    for (const game of ['1.16.5', '26.4.1']) {
+      const ground = new Grounds(), info: WorldInfo = { ...NETHER, biomes: [{ name: 'minecraft:warped_forest' }, { name: 'minecraft:crimson_forest' }] };
+      const look = new Look(session({ profile: profileOf(game) }), options(), () => info, () => dry, ground), f = frame();
+      look.biomes(['#1a051a', '#330303'].map((fog_color, i) => ({ name: ['warped_forest', 'crimson_forest'][i], temperature: 2, downfall: 0, precipitation: false, water: 0, visual: { fog_color } })));
+      const red = (): number => { look.compute(f, 0); const [r, , b] = look.environment.env.air.color; return r / b; };
+      const biomes = (id: number): void => { for (let cx = -2; cx <= 2; cx++) for (let cz = -2; cz <= 2; cz++) ground.set(`${cx},${cz}`, { top: new Int16Array(256), biomes: new Uint16Array(256).fill(id) }); };
+      expect(red()).toBeCloseTo(1);
+      // (the same tick: a recording that stands still has no other)
+      biomes(1);
+      expect(red()).toBeGreaterThan(10);
+      biomes(0);
+      expect(red()).toBeCloseTo(1);
+    }
+  });
+
+  it('looks at the ground again only when that changed or the camera moved', () => {
+    const ground = new Grounds(), f = frame();
+    let asked = 0;
+    const counted = { get: (k: string) => { asked++; return ground.get(k); }, get version() { return ground.version; } };
+    const look = new Look(session(), options(), () => OVER, () => dry, counted), cost = (): number => { const before = asked; f.tick++; look.compute(f, 0); return asked - before; };
+    f.tick = 50;
+    cost();
+    expect([cost(), cost()]).toEqual([0, 0]);
+    ground.set('0,0', { top: new Int16Array(256), biomes: new Uint16Array(256) });
+    expect([cost() > 0, cost()]).toEqual([true, 0]);
+    f.cam.x += 1;
+    expect([cost() > 0, cost()]).toEqual([true, 0]);
+    ground.delete('0,0');
+    expect([cost() > 0, cost()]).toEqual([true, 0]);
   });
 
   it('takes the field of view, the reach and the overlays from bot and options', () => {

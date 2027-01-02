@@ -28,6 +28,13 @@ export type WorldMessage =
 /** A block entity as the worker lists it: with the server's state of its block. */
 export type PlacedTile = Tile & { state: number };
 export interface Heights { top: Int16Array; biomes: Uint16Array }
+/** The ground by column "cx,cz"; `version` goes up with every change of it. */
+export class Grounds extends Map<string, Heights> {
+  version = 0;
+  override set(key: string, ground: Heights): this { this.version++; return super.set(key, ground); }
+  override delete(key: string): boolean { this.version++; return super.delete(key); }
+  override clear(): void { this.version++; super.clear(); }
+}
 type Meshes = Extract<FromWorker, { type: 'meshes' }>;
 export interface Answer { light: Uint8Array; states: Uint32Array }
 
@@ -58,7 +65,7 @@ export class WorldLink {
   /** By column "cx,cz"; `tilesVersion` goes up with every change of them. */
   readonly tiles = new Map<string, PlacedTile[]>();
   tilesVersion = 0;
-  readonly heights = new Map<string, Heights>();
+  readonly heights = new Grounds();
   /**
    * The blocks the entity renderer draws, by section "cx,sy,cz" (`sy` from the bottom of the world): cell `x | z << 4 | y << 8`
    * and the server's state, in turn.

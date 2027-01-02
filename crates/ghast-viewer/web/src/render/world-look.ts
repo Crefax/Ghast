@@ -151,8 +151,8 @@ function lookOf(b: Biome | undefined, data?: Record<string, unknown>): BiomeLook
 
 // ---- the biomes around a place ---------------------------------------------------------------------------
 
-/** Biome ids by world position; -1 where nothing is known. `flat`: they are the same at every height. */
-export interface BiomeSource { biome(x: number, y: number, z: number): number; flat?: boolean }
+/** Biome ids by world position; -1 where nothing is known. `flat`: they are the same at every height. `version`: another one when they changed. */
+export interface BiomeSource { biome(x: number, y: number, z: number): number; flat?: boolean; readonly version?: number }
 
 const KERNEL = [0, 1, 4, 6, 4, 1, 0];
 
@@ -207,11 +207,11 @@ export class BiomeBlend implements Around {
 }
 
 /** What the page has of a column's ground (the worker's `heights`): the first free y over it, and its biomes there. */
-export interface Columns { get(key: string): { top: ArrayLike<number>; biomes: ArrayLike<number> } | undefined }
+export interface Columns { get(key: string): { top: ArrayLike<number>; biomes: ArrayLike<number> } | undefined; readonly version?: number }
 
 /** The page's biomes by column: those at the top of the ground, for every height. */
-export function columnBiomes(columns: { get(key: string): { biomes: ArrayLike<number> } | undefined }): BiomeSource {
-  return { flat: true, biome: (x, _y, z) => columns.get(`${x >> 4},${z >> 4}`)?.biomes[(x & 15) + 16 * (z & 15)] ?? -1 };
+export function columnBiomes(columns: { get(key: string): { biomes: ArrayLike<number> } | undefined; readonly version?: number }): BiomeSource {
+  return { flat: true, get version() { return columns.version; }, biome: (x, _y, z) => columns.get(`${x >> 4},${z >> 4}`)?.biomes[(x & 15) + 16 * (z & 15)] ?? -1 };
 }
 
 /**

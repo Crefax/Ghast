@@ -226,6 +226,8 @@ export class Environment {
   private readonly blend = new BiomeBlend();
   private readonly flash = new EndFlash();
   private look: WorldLook | null = null;
+  /** Of the biomes that {@link blend} was made of. */
+  private biomes: number | undefined;
   private tick = NaN;
   private time = 0;
   private readonly rain = new Eased();
@@ -247,8 +249,10 @@ export class Environment {
 
   /** The environment of a picture. The result is the same object every time. */
   compute(i: AirInput): Env {
-    const e = this.env, { look, partial } = i, fresh = i.tick !== this.tick || look !== this.look;
-    if (look !== this.look) { this.look = look; this.tick = NaN; this.blend.forget(); }
+    const e = this.env, { look, partial } = i, { version } = i.biomes, other = look !== this.look || version !== this.biomes, fresh = i.tick !== this.tick || other;
+    // (the first pictures are drawn before the worker has told of any ground)
+    if (other) { this.biomes = version; this.blend.forget(); }
+    if (look !== this.look) { this.look = look; this.tick = NaN; }
     e.medium = i.medium;
     e.look = look;
     e.time = i.gameTime;
