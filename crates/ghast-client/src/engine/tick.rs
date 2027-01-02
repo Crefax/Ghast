@@ -104,11 +104,10 @@ impl<S: Sim> Engine<S> {
         let first = c.out.len();
         if c.rare && player_removed(c) {
             removed_tick(c, &mut self.sim);
+        } else if c.rare && c.camera.is_some() {
+            camera_tick(c, &mut self.sim, first);
         } else {
             movement(c, &mut self.sim);
-        }
-        if c.rare {
-            camera_moves(c, first);
         }
         c.hands.count_use_tick();
         remember_sent(c, first);
@@ -491,17 +490,19 @@ fn player_removed(c: &Core) -> bool {
     c.dead && c.death_ticks > last
 }
 
-/// `ClientPlayerEntity.sendMovementPackets` while the player looks through another entity
-/// (`isCamera()`): the sprint and sneak changes (26.x: the input) go out, no movement packet. The
-/// server keeps the spectator at the entity and teleports it when that ends.
+/// [`movement`] while the player looks through another entity (`isCamera()`): the sneak key does
+/// not move a flying player, the sprint and sneak changes (26.x: the input) go out, no movement
+/// packet, and what the last one said stays as it was. The server keeps the spectator at the entity
+/// and teleports it when that ends.
 #[cold]
 #[inline(never)]
-fn camera_moves(c: &mut Core, first: usize) {
-    if c.camera.is_some() {
-        let own = c.out.split_off(first);
-        let other = |o: &Outbound| !matches!(o, Outbound::Move(_));
-        c.out.extend(own.into_iter().filter(other));
-    }
+fn camera_tick<S: Sim>(c: &mut Core, sim: &mut S, first: usize) {
+    let before = sim.look_away(c.controls.sneak);
+    movement(c, sim);
+    sim.look_back(before);
+    let own = c.out.split_off(first);
+    let other = |o: &Outbound| !matches!(o, Outbound::Move(_));
+    c.out.extend(own.into_iter().filter(other));
 }
 
 /// What goes on of [`movement`] without the player.

@@ -510,6 +510,33 @@ impl Sim for Sim12 {
         self.player.spectator = on;
     }
 
+    fn look_away(&mut self, sinks: bool) -> crate::sim::LookedAway {
+        let p = &mut self.player;
+        let before = crate::sim::LookedAway {
+            fly_speed: p.abilities.fly_speed,
+            pos: p.sent.pos,
+            yaw: p.sent.yaw,
+            pitch: p.sent.pitch,
+            on_ground: p.sent.on_ground,
+            horizontal_collision: false,
+            ticks_since_pos: p.sent.ticks_since_pos,
+        };
+        if sinks && p.abilities.flying {
+            p.abilities.fly_speed = 0.0;
+        }
+        before
+    }
+
+    fn look_back(&mut self, before: crate::sim::LookedAway) {
+        let p = &mut self.player;
+        p.abilities.fly_speed = before.fly_speed;
+        p.sent.pos = before.pos;
+        p.sent.yaw = before.yaw;
+        p.sent.pitch = before.pitch;
+        p.sent.on_ground = before.on_ground;
+        p.sent.ticks_since_pos = before.ticks_since_pos;
+    }
+
     fn v1_12_player(&self) -> Option<&ghast_physics::v1_12::PlayerState> {
         Some(&self.player)
     }

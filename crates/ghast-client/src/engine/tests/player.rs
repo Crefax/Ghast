@@ -512,6 +512,10 @@ fn a_spectator_looking_through_an_entity_sends_no_movement() {
         assert_eq!((now.x, now.z), (at.x, at.z), "{v:?}: the keys do nothing");
         let out = tick(&mut e, |ctx| ctx.set_controls(keys(true)));
         assert_eq!((moves(&out), sneaks(&out)), (0, 1), "{v:?}: {out:?}");
+        for _ in 0..5 {
+            tick(&mut e, |ctx| ctx.set_controls(keys(true)));
+        }
+        assert_eq!(e.core.pose.pos, now, "{v:?}: sneaking does not sink either");
         // the server gives the eyes back: a teleport, then the camera packet
         place(&mut e);
         let answers = std::mem::take(e.outbound());
@@ -521,6 +525,25 @@ fn a_spectator_looking_through_an_entity_sends_no_movement() {
             assert_eq!(ctx.camera_entity(), None);
             ctx.set_controls(keys(false));
         });
+        assert_eq!(moves(&out), 1, "{v:?}: {out:?}");
+        // sneaking sinks a flying player again, and where it drifts to while it looks through the
+        // entity is told at once after that (nobody was told before)
+        let y = e.core.pose.pos.y;
+        let out = tick(&mut e, |ctx| {
+            ctx.set_controls(Controls {
+                sneak: true,
+                ..Controls::default()
+            });
+        });
+        assert!(e.core.pose.pos.y < y && moves(&out) == 1, "{v:?}: {out:?}");
+        let y = e.core.pose.pos.y;
+        camera(&mut e, 42);
+        for _ in 0..60 {
+            assert_eq!(moves(&tick(&mut e, |_| {})), 0, "{v:?}");
+        }
+        assert!(e.core.pose.pos.y < y, "{v:?}: drifts");
+        camera(&mut e, 7);
+        let out = tick(&mut e, |ctx| ctx.set_controls(Controls::default()));
         assert_eq!(moves(&out), 1, "{v:?}: {out:?}");
         camera(&mut e, 42);
         respawn(&mut e, "0");

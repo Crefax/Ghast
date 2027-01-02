@@ -222,6 +222,12 @@ impl Sim for Box<dyn Sim> {
     fn spectator(&mut self, on: bool) {
         (**self).spectator(on);
     }
+    fn look_away(&mut self, sinks: bool) -> crate::sim::LookedAway {
+        (**self).look_away(sinks)
+    }
+    fn look_back(&mut self, before: crate::sim::LookedAway) {
+        (**self).look_back(before);
+    }
     fn held_item(&self, id: u16, count: u8, efficiency: u8) -> HeldItem {
         (**self).held_item(id, count, efficiency)
     }

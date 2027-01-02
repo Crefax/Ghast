@@ -406,6 +406,19 @@ pub(crate) struct PreTick {
     pub(crate) creative: bool,
 }
 
+/// What a tick without the player's own eyes leaves alone ([`Sim::look_away`]): what the last
+/// movement packet said, and the flying speed.
+#[derive(Debug, Clone, Copy)]
+pub(crate) struct LookedAway {
+    pub(crate) fly_speed: f32,
+    pub(crate) pos: [f64; 3],
+    pub(crate) yaw: f32,
+    pub(crate) pitch: f32,
+    pub(crate) on_ground: bool,
+    pub(crate) horizontal_collision: bool,
+    pub(crate) ticks_since_pos: i32,
+}
+
 /// World + movement of one version.
 pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// Applies a world packet (chunks, block changes, join / respawn / view changes).
@@ -600,6 +613,12 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     }
     /// Spectator game mode (no collision).
     fn spectator(&mut self, on: bool);
+    /// A tick in which the player looks through another entity begins: what
+    /// [`Sim::look_back`] needs after it. `sinks`: the sneak key is held, which does not move a
+    /// flying player then (the key itself is told to the server).
+    fn look_away(&mut self, sinks: bool) -> LookedAway;
+    /// Ends the tick begun with [`Sim::look_away`]: no movement packet went out in it.
+    fn look_back(&mut self, before: LookedAway);
     /// 26.1: the client player's movement state (see [`crate::TickContext::modern_player`]).
     #[cfg(ghast_modern)]
     fn modern_player(&self) -> Option<&ghast_physics::modern::PlayerState> {
