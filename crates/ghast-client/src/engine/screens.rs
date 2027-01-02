@@ -138,7 +138,7 @@ fn push_sign(c: &mut Core, e: crate::sign::SignEvent) {
 
 /// Once per tick while a sign editor is open, the player sleeps or is dead ([`Core::rare`]),
 /// or when the sim saw our sleeping position change: the sign screen's tick, then the sleep
-/// timer (`sleepTimer++`, at most 100) and the sim's news.
+/// timer (`sleepTimer++`, at most 100) and the sim's news; and the ticks of a death.
 #[cold]
 #[inline(never)]
 pub(super) fn rare_screens_tick(
@@ -146,6 +146,9 @@ pub(super) fn rare_screens_tick(
     sim: &(impl Sim + ?Sized),
     change: Option<Option<ghast_protocol::BlockPos>>,
 ) {
+    if c.dead {
+        c.death_ticks = c.death_ticks.saturating_add(1);
+    }
     if c.screens.sign.is_some() {
         sign_screen_tick(c, sim);
     }

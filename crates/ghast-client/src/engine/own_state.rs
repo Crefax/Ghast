@@ -17,6 +17,7 @@ pub(super) fn health_update(c: &mut Core, sim: &mut (impl Sim + ?Sized), h: Heal
     c.pending.health_changed = true;
     if h.health <= 0.0 && !was_dead {
         c.dead = true;
+        c.death_ticks = 0;
         c.rare = true;
         c.pending.died = true;
         log::info!("[{}] t{} died", c.opts.name, c.tick);

@@ -177,6 +177,8 @@ pub(crate) struct Core {
     /// The world's clocks and the server's tick rate.
     time: LevelTime,
     dead: bool,
+    /// The player's ticks since it died (`deathTime`); counted while `dead`.
+    death_ticks: u8,
     abilities: Abilities,
     game_mode: GameMode,
     /// The selected hotbar slot, here and on the server.
@@ -395,6 +397,7 @@ impl Core {
             health: Health::default(),
             time: LevelTime::new(),
             dead: false,
+            death_ticks: 0,
             abilities: Abilities::default(),
             game_mode: GameMode::default(),
             slot: HotbarSlot::default(),

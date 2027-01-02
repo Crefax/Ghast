@@ -408,6 +408,63 @@ fn health_above_zero_revives() {
     }
 }
 
+/// The 20th tick of a death removes the player from the client's world: no movement packets after
+/// it (26.3+: none in it), `tick_end` goes on. A respawn and a plugin that heals the dead player
+/// bring the ticks back; the next death counts anew.
+#[test]
+fn a_dead_player_stops_ticking() {
+    let health = |h: f32| {
+        Inbound::Health(Health {
+            health: h,
+            food: 20,
+            saturation: 5.0,
+            absorption: 0.0,
+        })
+    };
+    for v in all_versions() {
+        let mut e = joined(v);
+        let last = if v.caps().sends_changes_after_entities {
+            19
+        } else {
+            20
+        };
+        // the last of 60 dead ticks that sent a movement packet
+        let dead = |e: &mut Engine<Box<dyn Sim>>| {
+            e.handle(health(0.0));
+            let mut sent = 0;
+            for t in 1..=60 {
+                // (falling: a packet in every tick)
+                e.sim.velocity(Vec3::new(0.3, 0.0, 0.0), false);
+                let out = tick(e, |ctx| assert!(ctx.is_dead()));
+                if out.iter().any(|o| matches!(o, Outbound::Move(_))) {
+                    sent = t;
+                }
+                let ends = out.iter().filter(|o| **o == Outbound::TickEnd).count();
+                assert_eq!(ends, usize::from(v.caps().sends_tick_end), "{v:?}");
+            }
+            sent
+        };
+        assert_eq!(dead(&mut e), last, "{v:?}");
+        // healed without a respawn
+        e.handle(health(20.0));
+        e.sim.velocity(Vec3::new(0.3, 0.0, 0.0), false);
+        let out = tick(&mut e, |_| {});
+        assert!(
+            out.iter().any(|o| matches!(o, Outbound::Move(_))),
+            "{v:?}: {out:?}"
+        );
+        assert_eq!(dead(&mut e), last, "{v:?}: a second death");
+        respawn(&mut e, "0");
+        place(&mut e);
+        e.sim.velocity(Vec3::new(0.3, 0.0, 0.0), false);
+        let out = tick(&mut e, |_| {});
+        assert!(
+            out.iter().any(|o| matches!(o, Outbound::Move(_))),
+            "{v:?}: respawned {out:?}"
+        );
+    }
+}
+
 /// 26.x `LocalPlayer.onGameModeChanged`: a player who turns spectator stops falling; the other mode
 /// changes, a repeated one and the older versions leave the motion.
 #[test]

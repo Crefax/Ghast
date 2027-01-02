@@ -277,6 +277,10 @@ pub struct Capabilities {
     /// position-rotation packet after it), and the teleport aborts a dig in progress
     /// (`MultiPlayerGameMode.stopDestroyBlock`).
     pub teleport_confirm_pose: bool,
+    /// 26.3 `Minecraft.tick`: the player's packets (`LocalPlayer.sendChanges`) go out after the
+    /// level's entities ticked and only while the player is in the level, so the tick a dead
+    /// player is removed in (the 20th) sends none any more.
+    pub sends_changes_after_entities: bool,
     /// 26.3 `MultiPlayerGameMode.continueDestroyBlock`: while the same block is dug, a hit on
     /// another face sends `CHANGE_DESTROY_DIRECTION` (player action 1) with the new face; the
     /// later player-action ids are shifted by one.
@@ -390,6 +394,7 @@ pub(crate) const V1_8_9: Capabilities = Capabilities {
     legacy_pick_block: true,
     sends_swing: true,
     teleport_confirm_pose: false,
+    sends_changes_after_entities: false,
     dig_change_direction: false,
     creative_attack_dig_delay: false,
     sends_punch: false,
@@ -507,6 +512,7 @@ pub(crate) const V26_3: Capabilities = Capabilities {
     data: DataSet::V26_3,
     sends_swing: false,
     teleport_confirm_pose: true,
+    sends_changes_after_entities: true,
     dig_change_direction: true,
     creative_attack_dig_delay: true,
     sends_punch: true,

@@ -102,7 +102,11 @@ impl<S: Sim> Engine<S> {
             armed_flying(c, &mut self.sim);
         }
         let first = c.out.len();
-        movement(c, &mut self.sim);
+        if c.rare && player_removed(c) {
+            removed_tick(c, &mut self.sim);
+        } else {
+            movement(c, &mut self.sim);
+        }
         c.hands.count_use_tick();
         remember_sent(c, first);
         c.swings += count_swings(&c.out);
@@ -468,6 +472,29 @@ fn block_predictions<S: Sim>(c: &mut Core, sim: &mut S) {
         c.hands.dug = false;
         c.hands.placing.clear();
     }
+}
+
+/// The 20th tick of a death removes the player from the client's world (`LivingEntity`'s
+/// `deathTime`, `LocalPlayer.tickDeath`): no ticks and no packets of it until the respawn. (Vanilla
+/// stays that way when a plugin heals the player without one; here it then ticks again.)
+#[cold]
+#[inline(never)]
+fn player_removed(c: &Core) -> bool {
+    let last = if c.opts.caps.sends_changes_after_entities {
+        19
+    } else {
+        20
+    };
+    c.dead && c.death_ticks > last
+}
+
+/// What goes on of [`movement`] without the player.
+#[cold]
+#[inline(never)]
+fn removed_tick<S: Sim>(c: &mut Core, sim: &mut S) {
+    sim.tick_entities(&mut c.pose);
+    sim.tick_border_outside();
+    c.stamp_entities(sim);
 }
 
 /// The player's movement (`PlayerEntity.tick`, `tickMovement`) and what follows it in the client's
