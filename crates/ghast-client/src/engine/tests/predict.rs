@@ -987,7 +987,7 @@ fn right_clicks_on_the_newer_blocks() {
                 if taken {
                     assert!(!any(|o| matches!(o, Outbound::UseItem { .. })), "{what}");
                     let count = e.core.inv.held().map_or(0, |s| s.count());
-                    assert_eq!(i32::from(count), if holds { 16 } else { 0 }, "{what}");
+                    assert_eq!(count, if holds { 16 } else { 0 }, "{what}");
                 }
                 let swung = any(|o| matches!(o, Outbound::Swing));
                 // (26.3+: a swing of the hand is no packet; an inactive vault has stone placed on it)
