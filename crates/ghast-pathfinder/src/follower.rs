@@ -635,9 +635,13 @@ impl Follower {
         self.status
     }
 
+    /// Lets go of the keys, and of the left button: not of one somebody else holds while the
+    /// path leaves the hands alone ([`crate::Config::doors`]).
     fn release<I: Io + ?Sized>(&mut self, ctx: &mut I) {
         ctx.set_keys(Keys::NONE);
-        if self.hands.digging || ctx.left_button() {
+        let cfg = self.pf.config();
+        let hands = cfg.doors || cfg.dig.is_some() || cfg.place.is_some();
+        if self.hands.digging || (hands && ctx.left_button()) {
             ctx.set_left_button(false);
         }
         self.hands.digging = false;
@@ -1086,6 +1090,9 @@ mod ends_tests;
     feature = "v26_4"
 ))]
 mod escape_tests;
+
+#[cfg(all(test, feature = "v1_8", feature = "v26_4"))]
+mod hands_tests;
 
 #[cfg(all(
     test,
