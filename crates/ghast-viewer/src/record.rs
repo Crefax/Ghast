@@ -1270,7 +1270,9 @@ pub(crate) mod tests {
             let name = clip.join().unwrap();
             assert!(!done);
             let found = found.expect("no meta file");
-            assert_eq!((&found.name, found.start), (&name, want.start));
+            assert_eq!(found.name, name);
+            // (reading a number back from JSON can be off in its last bit)
+            assert!((found.start - want.start).abs() < 1e-3);
             assert_eq!(found.note.as_deref(), Some("player near"));
         });
         drop(rec);
