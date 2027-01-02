@@ -252,7 +252,9 @@ impl Teams {
         };
         let key: Box<str> = (&*name).into();
         match mode {
-            // ADD: `Scoreboard.addTeam` (an existing team is kept, its values are replaced).
+            // ADD: `Scoreboard.addTeam`. Up to 1.16.5 it throws for an existing team, and nothing of
+            // the packet is applied; on 26.x that one is kept, its values are replaced.
+            0 if form(layout) != Form::Nbt && self.teams.contains_key(&key) => return None,
             0 => {
                 self.teams
                     .entry(key.clone())
@@ -352,7 +354,7 @@ fn color(v: i32) -> Option<u8> {
 }
 
 /// How a layout has its texts.
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, PartialEq, Eq)]
 enum Form {
     /// Strings with `§` codes.
     Legacy,
@@ -534,8 +536,12 @@ mod tests {
             assert!(t.apply(&legacy("blue", 1, layout, &[])));
             assert!(t.team_of("Bob").is_none());
             assert_eq!(t.len(), 1);
+            // A team that is there already is not created again: nothing changes.
+            let before = t.revision;
+            assert!(!t.apply(&legacy("red", 0, layout, &["Dave"])));
+            assert!(t.team_of("Dave").is_none() && t.revision == before);
             // Truncated: nothing changes.
-            let p = legacy("red", 0, layout, &["Dave"]);
+            let p = legacy("green", 0, layout, &["Dave"]);
             let cut = TeamsPacket::new(p.body.slice(..p.body.len() - 2), layout);
             assert!(!t.apply(&cut));
             assert!(t.team_of("Dave").is_none());

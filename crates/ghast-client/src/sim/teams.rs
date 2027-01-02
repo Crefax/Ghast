@@ -100,10 +100,13 @@ impl Teams {
         let mut r = Reader::new(body);
         let name = r.read_string().ok()?;
         let mode = r.read_i8().ok()?;
-        // Action ADD (0): Scoreboard.addPlayerTeam (an existing team is kept); else the team
-        // must exist (vanilla logs and ignores the packet).
+        // Action ADD (0): Scoreboard.addPlayerTeam (26.x: an existing team is kept; 1.12.2 and
+        // 1.16.5 throw, nothing is applied); else the team must exist (vanilla logs and ignores
+        // the packet).
         let slot = if mode == 0 {
+            let legacy = matches!(layout, TeamLayout::Legacy1_12 | TeamLayout::Legacy1_16);
             match self.by_name.get(&*name) {
+                Some(_) if legacy => return None,
                 Some(&s) => s,
                 None => {
                     let s = match self.rules.iter().position(Option::is_none) {
@@ -468,6 +471,10 @@ mod legacy_tests {
             TeamLayout::Legacy1_12
         ));
         assert!(!t.may_push("zed", "bot"));
+        // Scoreboard.addTeam throws for a team that is there: nothing of the packet is applied.
+        assert!(!t.apply(&packet("a", 0, "always", &["new"]), TeamLayout::Legacy1_12));
+        assert!(!t.may_push("zed", "bot"));
+        assert_eq!(t.of("new").1, ALWAYS);
         // An unknown rule name keeps the rule (ClientPlayNetworkHandler.onTeam).
         assert!(t.apply(&packet("a", 2, "sometimes", &[]), TeamLayout::Legacy1_12));
         assert_eq!(t.of("bot").1, NEVER);
