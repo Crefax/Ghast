@@ -126,8 +126,10 @@ pub enum ShapeDependency {
     /// The shape depends on a block entity (1.16 shulker box lid, moving piston). `boxes` is the
     /// shape minecraft-data reports.
     BlockEntity,
-    /// The shape is shifted by a per-position pseudo-random XZ offset (1.16 bamboo). `boxes` is the
-    /// un-offset shape.
+    /// The shape is shifted by a per-position pseudo-random XZ offset of -0.25 to 0.25 (1.16
+    /// bamboo). `boxes` is the shape minecraft-data reports, which is shifted already, by -0.25 on
+    /// both axes (0.15625 to 0.34375; vanilla's own shape is 0.40625 to 0.59375): add 0.25 before
+    /// a position's offset.
     PositionOffset,
 }
 
