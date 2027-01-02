@@ -70,11 +70,12 @@ final class BlockUseDump {
         }
     }
 
-    private static void dump(Consumer<String> sink) throws Exception {
+    /** A client in a small level whose level events (particles, sounds) do nothing. */
+    static Harness.Run start() {
         Harness.init();
         Scenario sc = new Scenario("block_use").spawn(0.5, 64, 0.5, 0, 0);
         sc.fill(-4, 63, -4, 4, 63, 4, States.id("minecraft:stone"), 0);
-        run = new Harness.Run(sc);
+        Harness.Run run = new Harness.Run(sc);
         // Level events (particles, sounds) need the renderer: no-op them.
         Reflect.set(ClientLevel.class, run.level, "levelEventHandler",
                 new net.minecraft.client.renderer.LevelEventHandler(Harness.client, run.level) {
@@ -84,6 +85,12 @@ final class BlockUseDump {
                     @Override
                     public void globalLevelEvent(int type, BlockPos pos, int data) {}
                 });
+        BlockUseDump.run = run;
+        return run;
+    }
+
+    private static void dump(Consumer<String> sink) throws Exception {
+        start();
         for (Item it : BuiltInRegistries.ITEM) {
             if (it != Items.AIR) {
                 run.player.getCooldowns().addCooldown(new ItemStack(it), 1 << 28);
@@ -312,14 +319,20 @@ final class BlockUseDump {
         run.player.setPos(0.5, 64, 0.5);
         run.player.setShiftKeyDown(false);
         CollisionDump.sneak(run, false);
+        var inv = hands(hand, stack);
+        if (st == Situation.FUEL_IN_OFF_HAND) {
+            inv.setItem(40, new ItemStack(Items.GLOWSTONE));
+        }
+    }
+
+    /** The stack alone in that hand. */
+    static net.minecraft.world.entity.player.Inventory hands(InteractionHand hand, ItemStack stack) {
         var inv = run.player.getInventory();
         inv.clearContent();
         int slot = inv.getSelectedSlot();
         Reflect.setInt(MultiPlayerGameMode.class, Harness.client.gameMode, "carriedIndex", slot);
         inv.setItem(hand == InteractionHand.MAIN_HAND ? slot : 40, stack);
-        if (st == Situation.FUEL_IN_OFF_HAND) {
-            inv.setItem(40, new ItemStack(Items.GLOWSTONE));
-        }
+        return inv;
     }
 
     /**
@@ -354,6 +367,10 @@ final class BlockUseDump {
         } finally {
             run.level.handleBlockChangedAck(Integer.MAX_VALUE >> 1);
         }
+        return letter(run, r);
+    }
+
+    static char letter(Harness.Run run, InteractionResult r) {
         if (r instanceof InteractionResult.Success ok) {
             return switch (ok.swingSource().ordinal()) {
                 case 0 -> run.player.isUsingItem() ? 'E' : 'C';

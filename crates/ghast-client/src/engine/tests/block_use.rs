@@ -344,7 +344,7 @@ fn press(
 }
 
 /// [`press`] among `blocks`, looking south with `pitch`.
-fn press_at(
+pub(super) fn press_at(
     v: GameVersion,
     blocks: &[(BlockPos, &str)],
     pitch: f32,
@@ -386,7 +386,7 @@ fn press_at(
 }
 
 /// (`use_item_on` packets, `use_item` packets, swings)
-fn counts(out: &[Outbound]) -> [usize; 3] {
+pub(super) fn counts(out: &[Outbound]) -> [usize; 3] {
     let n = |f: fn(&Outbound) -> bool| out.iter().filter(|o| f(o)).count();
     [
         n(|o| matches!(o, Outbound::Place { .. } | Outbound::PlaceInside { .. })),

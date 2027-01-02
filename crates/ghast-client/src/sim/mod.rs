@@ -409,6 +409,7 @@ pub(crate) struct PreTick {
 /// What a tick without the player's own eyes leaves alone ([`Sim::look_away`]): what the last
 /// movement packet said, and the flying speed.
 #[derive(Debug, Clone, Copy)]
+#[allow(dead_code)] // 1.8.9 tells no `on_ground` alone, only 26.x the horizontal collision
 pub(crate) struct LookedAway {
     pub(crate) fly_speed: f32,
     pub(crate) pos: [f64; 3],

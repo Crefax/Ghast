@@ -1502,8 +1502,9 @@ impl Sim for ModernSim {
     }
 
     fn place_sent(&mut self, p: &crate::sim::predict::PlaceSent<'_>) -> bool {
-        // BlockItem.place, or a door, trapdoor or gate the click opens
+        // BlockItem.place, a door, trapdoor or gate the click opens, or what the item does to the block
         let (placed, toggled) = (self.plain_placement(p), self.toggled(p));
+        let (worked, uses_one) = self.worked(p);
         // ClientLevel.setBlock while predicting keeps the server's state.
         let mut set = |at: BlockPos, state: BlockState| {
             let Some(old) = self.world.block_state(at.x, at.y, at.z) else {
@@ -1520,10 +1521,10 @@ impl Sim for ModernSim {
         if let Some((at, state)) = placed {
             return set(at, state);
         }
-        for (at, state) in toggled.into_iter().flatten() {
+        for (at, state) in toggled.into_iter().chain(worked).flatten() {
             set(at, state);
         }
-        false
+        uses_one
     }
 
     #[cfg(test)]

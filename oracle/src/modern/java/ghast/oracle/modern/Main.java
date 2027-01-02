@@ -110,6 +110,7 @@ public final class Main {
                 Io.write(a.path("--out", golden.resolve("place.jsonl.gz")), sink -> place(seed, count, sink));
             }
             case "block-use" -> Io.write(a.path("--out", golden.resolve("block_use.jsonl.gz")), BlockUseDump::lines);
+            case "item-use" -> Io.write(a.path("--out", golden.resolve("item_use.jsonl.gz")), ItemUseDump::lines);
             case "rays" -> {
                 long seed = a.lng("--seed", 1);
                 int worlds = (int) a.lng("--worlds", SelectionDump.RAY_WORLDS);
@@ -317,6 +318,7 @@ public final class Main {
         Io.write(dir.resolve("fishing_pull.jsonl.gz"), FishingPull::lines);
         // (a run of its own behind everything else: it leaves nothing to another dump)
         Io.write(dir.resolve("block_use.jsonl.gz"), BlockUseDump::lines);
+        Io.write(dir.resolve("item_use.jsonl.gz"), ItemUseDump::lines);
         Io.bestCompression = false;
     }
 

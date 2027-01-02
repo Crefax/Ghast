@@ -26,6 +26,17 @@ pub(crate) const SLEEP_ON_BED_ONLY: bool = true;
 pub(crate) const SHELF_SWINGS: bool = false;
 /// `CampfireBlock.useItemOn` takes shovels (`#douses_campfires`).
 pub(crate) const SHOVELS_DOUSE: bool = true;
+/// An axe changes the block on the client too, not the server alone (26.1 – 26.3).
+pub(crate) const AXES_SET: bool = true;
+/// So do hoes and shovels (26.3 alone).
+pub(crate) const HOES_SET: bool = true;
+/// A shield in the off hand keeps hoes and shovels from the block as it does axes (26.3+).
+pub(crate) const SHIELD_STOPS_EVERY_TOOL: bool = true;
+/// Bone meal that makes a plant grow is `SUCCESS` on the client (26.1: `PASS`, a use in the air follows).
+pub(crate) const GROWING_SWINGS: bool = true;
+/// 26.4: no fire outside the build height, bone meal on a small dripleaf needs its other half, the
+/// top of a honey block holds.
+pub(crate) const USES_26_4: bool = false;
 /// The `add_entity_motion` packet id (26.4+; none here).
 pub(crate) const ADD_ENTITY_MOTION: Option<i32> = None;
 

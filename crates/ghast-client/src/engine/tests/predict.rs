@@ -10,6 +10,8 @@ use ghast_protocol::{BlockPos, RawPacket};
 
 #[path = "block_use.rs"]
 mod block_use;
+#[path = "item_on.rs"]
+mod item_on;
 
 /// Where the player of `join` stands.
 const FEET: Vec3 = Vec3::new(8.5, 64.0, 8.5);
@@ -1450,6 +1452,7 @@ mod place_golden {
         let mut predicted = 0;
         let mut vanilla_placed = 0;
         let mut toggles = 0;
+        let mut last = [BlockPos::new(SHIFT, 64, SHIFT); 2];
         let mut missed: std::collections::BTreeMap<String, u32> = Default::default();
         let mut sequence = 0;
         let mut bad = Vec::new();
@@ -1470,7 +1473,11 @@ mod place_golden {
             sequence += 1;
             e.sim.world_packet(&ack(v, i32::MAX >> 1)).unwrap();
             let _ = e.sim.take_snap();
-            for p in [clicked, target] {
+            // (fire asks the blocks around it: nothing of the case before stays)
+            for p in std::mem::replace(&mut last, [clicked, target])
+                .into_iter()
+                .chain([clicked, target])
+            {
                 let d = (p.x - SHIFT).abs().max((p.z - SHIFT).abs());
                 let floor = if p.y == 63 && d <= 4 {
                     state(v, "stone")
@@ -1496,7 +1503,7 @@ mod place_golden {
                 "adventure" => GameMode::Adventure,
                 _ => GameMode::Spectator,
             };
-            e.sim.place_sent(&crate::sim::predict::PlaceSent {
+            let used = e.sim.place_sent(&crate::sim::predict::PlaceSent {
                 pos: clicked,
                 face,
                 held: held.as_ref(),
@@ -1545,7 +1552,7 @@ mod place_golden {
                 // the client uses the item as vanilla does (the engine consumes it)
                 let count = c["count"].as_i64().unwrap();
                 let ours_after =
-                    count - i64::from(crate::sim::predict::placing_uses_item(game_mode));
+                    count - i64::from(used && crate::sim::predict::placing_uses_item(game_mode));
                 assert_eq!(
                     ours_after,
                     c["count_after"].as_i64().unwrap(),

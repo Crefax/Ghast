@@ -823,8 +823,14 @@ own digs and places come after the turn and pick with its look, so they never ho
   what the client cannot see is listed in `sim/modern/block_use.rs`: a waxed sign without block
   entities kept, the server's campfire recipes). Carrots, potatoes and berries are eaten where they
   cannot be planted. Lily pads, frogspawn, empty buckets and glass bottles use their own ray to the
-  water; the block waits for the server's update. Other items with a use of their own on blocks (hoes,
-  shovels, axes, flint and steel, bone meal) are not decided there.
+  water; the block waits for the server's update.
+- 26.x items on blocks: hoes, shovels, axes, honeycomb, flint and steel, fire charges, bone meal,
+  shears, the brush, eyes of ender, minecarts, spawn eggs and the like end the click as the vanilla
+  client does, or pass it on to the use in the air, oracle-proven on every block
+  (`tests/golden/26.x/item_use.jsonl.gz`; `sim/modern/item_on.rs`). The block changes at once where
+  that version's client changes it (fire, lit candles and campfires, wax, cut vines; axes up to 26.3,
+  hoes and shovels on 26.3) and goes back if the server does not agree. Not decided: armor stands,
+  paintings, item frames, cushions, bone meal on glow lichen.
 - Older versions: left to the
   server (the packets are the engine's best guess, the blocks wait for the server's update):
   1.8.9 stairs, fences, walls, panes, bars, ladders, anvils and chests near the player (1.8's

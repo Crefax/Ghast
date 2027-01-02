@@ -48,15 +48,15 @@ pub(super) struct Click<'a> {
     pub hungry: bool,
 }
 
-fn item_of(s: Option<&ghast_inventory::Stack>) -> Option<Item> {
+pub(super) fn item_of(s: Option<&ghast_inventory::Stack>) -> Option<Item> {
     Item::from_id(u16::try_from(s?.id()).ok()?)
 }
 
-fn on(s: BlockState, p: Property) -> bool {
+pub(super) fn on(s: BlockState, p: Property) -> bool {
     s.get(p) == Some("true")
 }
 
-fn number(s: BlockState, p: Property) -> u8 {
+pub(super) fn number(s: BlockState, p: Property) -> u8 {
     s.get(p).and_then(|v| v.parse().ok()).unwrap_or(0)
 }
 
@@ -417,20 +417,7 @@ pub(super) fn food_placement(
     let below = || at(Face::Down.offset(spot)).block().name();
     let holds = match block.name() {
         "carrots" | "potatoes" => below() == "farmland",
-        "sweet_berry_bush" => matches!(
-            below(),
-            "farmland"
-                | "dirt"
-                | "grass_block"
-                | "podzol"
-                | "coarse_dirt"
-                | "mycelium"
-                | "rooted_dirt"
-                | "moss_block"
-                | "pale_moss_block"
-                | "mud"
-                | "muddy_mangrove_roots"
-        ),
+        "sweet_berry_bush" => super::item_on::feeds_plants(below()),
         "cave_vines" => {
             let above = at(Face::Up.offset(spot));
             above

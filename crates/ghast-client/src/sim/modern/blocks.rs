@@ -1,6 +1,7 @@
 //! Modern versions: the client's own block predictions — level facts, verified block updates,
 //! the server's acknowledgements and the plain placements known exactly.
 
+use super::block_use::Click;
 use super::*;
 
 impl ModernSim {
@@ -234,7 +235,8 @@ impl ModernSim {
 
     /// [`crate::sim::Sim::place_rules`] of 26.x: a click beyond the world border (`useItemOn`
     /// answers `FAIL` before its packet); the clicked block's own use ([`super::block_use`]);
-    /// of the items' uses on it the block items `useOn` does not place (lily pads and frogspawn,
+    /// of the items' uses on it those of the items that are no blocks ([`super::item_on`]), the block
+    /// items `useOn` does not place (lily pads and frogspawn,
     /// any in adventure mode), the food ones that cannot go there, and a plain block item placement
     /// that an entity's box (the player's own included) is in the way of: `BlockItem.place`
     /// answers `FAIL` (the packet is sent, no swing, no item use in the air).
@@ -257,7 +259,7 @@ impl ModernSim {
                 .block_state(p.x, p.y, p.z)
                 .unwrap_or(BlockState::AIR)
         };
-        let click = super::block_use::Click {
+        let click = Click {
             state: at(q.pos),
             pos: q.pos,
             face: q.face,
@@ -300,8 +302,22 @@ impl ModernSim {
                 .and_then(|s| s.components())
                 .is_some_and(|c| c.get(ty).is_some())
         };
-        if !click.may_build && item.is_some_and(|i| i.block().is_some()) && !can_place_on() {
+        if !click.may_build && item.is_some() && !can_place_on() {
             return passes;
+        }
+        // The items that are no blocks (in adventure mode what `can_place_on` names is not read).
+        if click.may_build
+            && item.is_some_and(|i| i.block().is_none())
+            && let Some(on) = self.item_on(&click, q.sneaking)
+        {
+            use super::item_on::Answer;
+            return crate::sim::predict::PlaceRules {
+                used: Some(matches!(on.answer, Answer::Swing | Answer::Uses)),
+                no_swing: on.answer == Answer::Uses,
+                starts_use: on.answer == Answer::Uses,
+                ends: on.answer == Answer::Fail,
+                ..passes
+            };
         }
         // PlaceOnWaterBlockItem.useOn passes: `use` places it.
         if item.is_some_and(|i| matches!(i.name(), "lily_pad" | "frogspawn")) {
@@ -309,12 +325,8 @@ impl ModernSim {
         }
         // BlockItem.useOn: a food block item that cannot go there is eaten (CONSUME, the use
         // started) or, not hungry, fails (the click ends).
-        let in_height = |p: BlockPos| {
-            let l = &self.player.level;
-            p.y >= l.min_y && p.y < l.min_y + l.height
-        };
         if click.may_build
-            && super::block_use::food_placement(&click, &at, in_height) == Some(false)
+            && super::block_use::food_placement(&click, &at, |p| self.in_height(p)) == Some(false)
         {
             return crate::sim::predict::PlaceRules {
                 used: Some(click.hungry),
@@ -347,6 +359,81 @@ impl ModernSim {
                 ..crate::sim::predict::PlaceRules::default()
             },
         }
+    }
+
+    fn in_height(&self, p: BlockPos) -> bool {
+        let l = &self.player.level;
+        p.y >= l.min_y && p.y < l.min_y + l.height
+    }
+
+    /// The held item's own use on the block ([`super::item_on::item_on`]).
+    fn item_on(&self, click: &Click<'_>, sneaking: bool) -> Option<super::item_on::ItemOn> {
+        let portals = self.world.dimension().is_some_and(|d| {
+            matches!(
+                d.name.as_str(),
+                "minecraft:overworld" | "minecraft:the_nether"
+            )
+        });
+        super::item_on::item_on(
+            click,
+            &super::item_on::Around {
+                at: &|p| {
+                    self.world
+                        .block_state(p.x, p.y, p.z)
+                        .unwrap_or(BlockState::AIR)
+                },
+                in_height: &|p| self.in_height(p),
+                entity_in: &|p| self.entity_in_cell(p),
+                sneaking,
+                gliding: self.ext.fall_flying,
+                portals,
+            },
+        )
+    }
+
+    /// The blocks the held item changes on the client when it is used on the clicked one (that
+    /// block and a door's or a large chest's other half), and whether that uses one of it up.
+    pub(super) fn worked(
+        &self,
+        p: &crate::sim::predict::PlaceSent<'_>,
+    ) -> ([Option<(BlockPos, BlockState)>; 2], bool) {
+        use super::block_use::{BlockUse, block_use, item_of};
+        use crate::common::GameMode;
+        const NONE: ([Option<(BlockPos, BlockState)>; 2], bool) = ([None, None], false);
+        if item_of(p.held).is_none_or(|i| i.block().is_some())
+            || !matches!(p.game_mode, GameMode::Survival | GameMode::Creative)
+        {
+            return NONE;
+        }
+        let at = |q: BlockPos| {
+            self.world
+                .block_state(q.x, q.y, q.z)
+                .unwrap_or(BlockState::AIR)
+        };
+        let click = Click {
+            state: at(p.pos),
+            pos: p.pos,
+            face: p.face,
+            hit: p.cursor.map(f64::from),
+            held: p.held,
+            off_hand: false,
+            off_stack: None,
+            may_build: true,
+            creative: p.game_mode == GameMode::Creative,
+            hungry: (0..20).contains(&p.food),
+        };
+        let asked = !(p.sneaking && p.any_item);
+        if asked && block_use(&click, &at, &|| self.waxed_sign(p.pos)) != BlockUse::Pass {
+            return NONE;
+        }
+        let Some(on) = self.item_on(&click, p.sneaking) else {
+            return NONE;
+        };
+        let other = on
+            .set
+            .filter(|s| s.0 == p.pos)
+            .and_then(|(pos, to)| super::item_on::follower(pos, to, &at));
+        ([on.set, other], on.uses_one)
     }
 
     /// `SignBlockEntity.isWaxed` (`false` without the block entity's data).

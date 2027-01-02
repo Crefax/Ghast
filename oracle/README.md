@@ -2803,6 +2803,30 @@ Not in it: block entities with data (a waxed sign, click commands), the server's
 stacks with components of their own (a water bottle on a cauldron), a wire with neighbours. Replayed by
 `crates/ghast-client/src/engine/tests/block_use.rs`.
 
+## `item_use.jsonl.gz` (26.x): what the held item does to the block
+
+`ItemUseDump` (`item-use`, part of `golden`). The same call as above without the cooldown, so the
+item's own `useOn` runs after the block passed, on a block in the air. Letters as above (`C` stands
+for the brush's use too), the changes are the client's own, read before the server's answer:
+
+- `facts`: one digit per state id: `sturdy_up` (`isFaceSturdy(UP)`), `light_down`
+  (`propagatesSkylightDown`); one per block id: `burns` (`FireBlock.canBurn`, not waterlogged);
+- `states`: up to six states of every block, the columns of the `blocks` lines;
+- `blocks`: an iron hoe, shovel and axe, honeycomb, flint and steel, a fire charge, bone meal, shears,
+  a brush, an eye of ender: one letter per state and `changes` (`[column, dx, dy, dz, state]`).
+  `situation`: the face clicked (`up`, `down`, `east`), or `up` with stone above (`covered`), in the
+  off hand (`off`), with a shield there (`shield`, `shield_sneaking`), in `adventure` mode;
+- `items`: one letter per item id from 1 for a `state`, and that of a water bottle with the block
+  after it;
+- `scene`: 5000 random surroundings by a seed each: plants and their ground, growing columns, things
+  that burn, portal frames (whole or not), copper doors, chests and soils, water. `blocks` and
+  `changes` are `[cell, state, ...]` of the 9 x 9 x 9 cells around the clicked block (x fastest, then
+  z, then y), `used` the items the client took from the stack of 16.
+
+Not in it: entities in the way, glow lichen's spreading is there but not ported. Replayed by
+`crates/ghast-client/src/engine/tests/item_on.rs`, which leaves out the changes of blocks that only
+follow their neighbours (a sampled stair or fence that takes the shape it has alone).
+
 ## `place.jsonl.gz` (1.8.9): right clicks on blocks through the real use key
 
 `PlaceDump` (`oracle/run.sh place [--seed N] [--count N]`, in `golden` with 4000 cases; a

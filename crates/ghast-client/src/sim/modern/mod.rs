@@ -18,7 +18,8 @@ use crate::sim::*;
 // The topic files below are children of this module, so they are mounted once per modern
 // version with it; their `super::<row item>` paths reach the row through these imports.
 use super::{
-    ADD_ENTITY_MOTION, GAME, SHELF_SWINGS, SHOVELS_DOUSE, SLEEP_ON_BED_ONLY, TEAM_LAYOUT, data,
+    ADD_ENTITY_MOTION, AXES_SET, GAME, GROWING_SWINGS, HOES_SET, SHELF_SWINGS,
+    SHIELD_STOPS_EVERY_TOOL, SHOVELS_DOUSE, SLEEP_ON_BED_ONLY, TEAM_LAYOUT, USES_26_4, data,
     effects, entity, exact_dig, inv, inv_trident_strength, pick, pistons, proto,
 };
 
@@ -30,6 +31,7 @@ mod elytra;
 mod entities;
 mod fishing;
 mod hooks;
+mod item_on;
 mod nonliving;
 mod piston;
 mod records;
