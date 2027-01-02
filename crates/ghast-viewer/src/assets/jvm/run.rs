@@ -24,7 +24,8 @@ use std::rc::Rc;
 use super::class::{ClassFile, Code, Const, ENUM, Member, STATIC, signature};
 use super::natives;
 
-/// The depth of calls it goes down to. Needs a stack of [`STACK`] bytes.
+/// The depth of calls it goes down to; a function object that runs a method counts twice. Needs a stack of
+/// [`STACK`] bytes. The clients from 1.8.9 to 26.4.1 get to 15 at most.
 const MAX_DEPTH: usize = 200;
 /// Stack for the thread this runs on.
 pub const STACK: usize = 64 << 20;

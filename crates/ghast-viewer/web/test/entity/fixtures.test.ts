@@ -33,8 +33,8 @@ describe('chests up to 1.12.2, where only their neighbours say what is a double 
   function scene() {
     const entityBlocks = new Map<string, Uint32Array>(), site = { info: { minY: 0, height: 256 } as WorldInfo, entityBlocks, tiles: new Map(), tilesVersion: 0, ask: () => Promise.resolve(null) };
     const facts = { legacy: true, info: () => ({ entity: 'chest' }), name: (s: number) => ({ 54: 'chest', 146: 'trapped_chest' })[s >> 4] ?? 'ender_chest', facing: (s: number) => s & 7 };
-    const drawn: string[] = [], made = { n: 0 }, batch = { matrices: new Float32Array(1 << 12), room: () => 0, at: () => 0, plain: () => {}, putBlocks: (type: string) => { drawn.push(type); } };
-    const specials = { chest: (c: { at(m: unknown): number; putBlocks(...a: unknown[]): void }, m: unknown, _material: string, type: string) => { made.n++; c.putBlocks(type, c.at(m), 0, 0); } };
+    const drawn: string[] = [], made = { n: 0, open: 0 }, batch = { matrices: new Float32Array(1 << 12), room: () => 0, at: () => 0, plain: () => {}, putBlocks: (type: string) => { drawn.push(type); } };
+    const specials = { chest: (c: { at(m: unknown): number; putBlocks(...a: unknown[]): void }, m: unknown, _material: string, type: string, open: number) => { made.n++; made.open = open; c.putBlocks(type, c.at(m), 0, 0); } };
     const f = new Fixtures(batch as never, facts as never, specials as never, () => null, none, none, none, site, 8, none, () => []);
     /** A section with these chests: x, z in the world and the state. */
     const put = (cx: number, ...chests: Array<[x: number, z: number, state?: number]>): void => { entityBlocks.set(`${cx},0,0`, Uint32Array.from(chests.flatMap(([x, z, s = CHEST]) => [x & 15 | z << 4 | 5 << 8, s]))); };
@@ -84,11 +84,15 @@ describe('chests up to 1.12.2, where only their neighbours say what is a double 
   });
 
   it('open together', () => {
-    const { f, put, look } = scene();
-    put(0, [5, 5], [6, 5]);
-    look();
-    f.tick(new Map([['6,5,5', { x: 6, y: 5, z: 5, viewers: 1 }]]));
-    f.tick(new Map([['6,5,5', { x: 6, y: 5, z: 5, viewers: 1 }]]));
-    expect(look()).toBe('double');
+    // (the server opens one half, whichever was clicked; the half at 5 draws both)
+    for (const x of [5, 6]) {
+      const { f, put, look, made } = scene(), lids = new Map([[`${x},5,5`, { x, y: 5, z: 5, viewers: 1 }]]);
+      put(0, [5, 5], [6, 5]);
+      expect([look(), made.open]).toEqual(['double', 0]);
+      f.tick(lids);
+      f.tick(lids);
+      expect(look()).toBe('double');
+      expect(made.open).toBeGreaterThan(0);
+    }
   });
 });
