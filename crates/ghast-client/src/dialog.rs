@@ -113,7 +113,8 @@ pub struct Dialog {
     /// dialog inline.
     pub registry_name: Option<String>,
     /// The dialog's data as received (`None`: a registry entry without data, e.g. from a pack
-    /// the client knows; then only [`Dialog::registry_name`] is known).
+    /// the client knows; then only [`Dialog::registry_name`] is known; or a dialog inside another
+    /// one of more than a megabyte).
     pub nbt: Option<AnonNbt>,
     /// The registry the named dialogs it opens resolve in.
     registry: Option<Arc<DialogRegistry>>,
@@ -961,7 +962,7 @@ pub(crate) fn payload_nbt(payload: Option<&Tag>) -> Option<AnonNbt> {
 pub(crate) fn decode(nbt: &AnonNbt, registry: Option<&Arc<DialogRegistry>>) -> Dialog {
     let tag = nbt.parse().ok().flatten();
     let mut d = match &tag {
-        Some(Tag::Compound(c)) => from_compound(c, registry),
+        Some(Tag::Compound(c)) => from_compound(c, &Source::new(registry)),
         _ => unresolved(None, registry),
     };
     d.nbt = Some(nbt.clone());
@@ -981,7 +982,7 @@ fn from_registry(r: &Arc<DialogRegistry>, i: usize) -> Dialog {
     let (name, data) = &r.0[i];
     let mut d = match data {
         Some(Tag::Compound(c)) => {
-            let mut d = from_compound(c, Some(r));
+            let mut d = from_compound(c, &Source::new(Some(r)));
             d.nbt = data.as_ref().and_then(|t| AnonNbt::from_tag(t).ok());
             d
         }
@@ -1073,29 +1074,83 @@ fn nbt_of(t: Option<&Tag>) -> Option<AnonNbt> {
     t.and_then(|t| AnonNbt::from_tag(t).ok())
 }
 
-fn from_compound(c: &Compound, registry: Option<&Arc<DialogRegistry>>) -> Dialog {
+/// What a dialog is decoded with.
+struct Source<'a> {
+    registry: Option<&'a Arc<DialogRegistry>>,
+    /// The bytes copied so far for the dialogs inside ([`Source::COPIES`] at most).
+    copied: std::cell::Cell<usize>,
+}
+
+impl<'a> Source<'a> {
+    /// A dialog inside another keeps its own data, and the action of Escape is that of a button
+    /// again: both repeat all that is nested in them, so a small packet of dialogs nested a hundred
+    /// deep would fill the memory. Past this many bytes neither is kept.
+    const COPIES: usize = 1 << 20;
+
+    fn new(registry: Option<&'a Arc<DialogRegistry>>) -> Self {
+        Source {
+            registry,
+            copied: std::cell::Cell::new(0),
+        }
+    }
+
+    /// Counts `bytes` more; `false` from the first ones on that are too many.
+    fn take(&self, bytes: usize) -> bool {
+        let n = self.copied.get().saturating_add(bytes);
+        let fits = n <= Self::COPIES;
+        self.copied.set(if fits { n } else { usize::MAX });
+        fits
+    }
+
+    /// The data of a dialog inside another.
+    fn copy(&self, t: Option<&Tag>) -> Option<AnonNbt> {
+        // (the decoded fields beside it)
+        if !self.take(512) {
+            return None;
+        }
+        nbt_of(t).filter(|n| self.take(n.as_bytes().len()))
+    }
+
+    /// A button's action once more, whose decoding began with `before` bytes copied. Only one that
+    /// holds a dialog repeats what is nested in it; any other is always kept.
+    fn again(&self, a: Option<&DialogAction>, before: usize) -> Option<DialogAction> {
+        let a = a?;
+        let nests = matches!(a, DialogAction::ShowDialog(DialogTarget::Inline(_)));
+        if !nests || self.take(self.copied.get() - before) {
+            Some(a.clone())
+        } else {
+            Some(DialogAction::Other("show_dialog".into()))
+        }
+    }
+}
+
+fn from_compound(c: &Compound, from: &Source<'_>) -> Dialog {
     let ty = string(c, "type").unwrap_or_default();
     let button = |t: Option<&Tag>| match t {
-        Some(Tag::Compound(b)) => Some(button_of(b, registry)),
+        Some(Tag::Compound(b)) => Some(button_of(b, from)),
         _ => None,
     };
+    let before = from.copied.get();
     let exit = button(c.get("exit_action"));
+    let on_exit = from.again(exit.as_ref().and_then(|b| b.action.as_ref()), before);
     let columns = int(c, "columns", 2);
     let (kind, buttons, on_cancel) = match short(&ty) {
         "notice" => {
+            let before = from.copied.get();
             let b = button(c.get("action")).unwrap_or_else(|| DialogButton {
                 label: "gui.ok".into(),
                 tooltip: None,
                 width: 150,
                 action: None,
             });
-            let cancel = b.action.clone();
+            let cancel = from.again(b.action.as_ref(), before);
             (DialogKind::Notice, vec![b], cancel)
         }
         "confirmation" => {
             let yes = button(c.get("yes"));
+            let before = from.copied.get();
             let no = button(c.get("no"));
-            let cancel = no.as_ref().and_then(|b| b.action.clone());
+            let cancel = from.again(no.as_ref().and_then(|b| b.action.as_ref()), before);
             (
                 DialogKind::Confirmation,
                 yes.into_iter().chain(no).collect(),
@@ -1111,12 +1166,11 @@ fn from_compound(c: &Compound, registry: Option<&Arc<DialogRegistry>>) -> Dialog
                     .collect(),
                 _ => Vec::new(),
             };
-            let cancel = exit.as_ref().and_then(|b| b.action.clone());
-            (DialogKind::MultiAction { columns }, actions, cancel)
+            (DialogKind::MultiAction { columns }, actions, on_exit)
         }
         "dialog_list" => {
             let width = int(c, "button_width", 150);
-            let buttons = list_targets(c.get("dialogs"), registry)
+            let buttons = list_targets(c.get("dialogs"), from)
                 .into_iter()
                 .map(|t| {
                     let label = match &t {
@@ -1125,7 +1179,8 @@ fn from_compound(c: &Compound, registry: Option<&Arc<DialogRegistry>>) -> Dialog
                         }
                         // Only the entry's titles (a full decode could loop through lists
                         // that list each other).
-                        DialogTarget::Named(n) => registry
+                        DialogTarget::Named(n) => from
+                            .registry
                             .and_then(|r| r.0.iter().find(|(k, _)| k == n))
                             .and_then(|(_, t)| t.as_ref()?.as_compound())
                             .map_or_else(
@@ -1141,13 +1196,9 @@ fn from_compound(c: &Compound, registry: Option<&Arc<DialogRegistry>>) -> Dialog
                     }
                 })
                 .collect();
-            let cancel = exit.as_ref().and_then(|b| b.action.clone());
-            (DialogKind::DialogList { columns }, buttons, cancel)
+            (DialogKind::DialogList { columns }, buttons, on_exit)
         }
-        "server_links" => {
-            let cancel = exit.as_ref().and_then(|b| b.action.clone());
-            (DialogKind::ServerLinks { columns }, Vec::new(), cancel)
-        }
+        "server_links" => (DialogKind::ServerLinks { columns }, Vec::new(), on_exit),
         other => (DialogKind::Other(other.to_owned()), Vec::new(), None),
     };
     let after_action = match string(c, "after_action").as_deref() {
@@ -1186,16 +1237,16 @@ fn from_compound(c: &Compound, registry: Option<&Arc<DialogRegistry>>) -> Dialog
         on_cancel,
         registry_name: None,
         nbt: None,
-        registry: registry.cloned(),
+        registry: from.registry.cloned(),
     }
 }
 
 /// A `dialog_list`'s `dialogs` (a holder set: an id, an inline dialog, or a list of them; tags
 /// are skipped).
-fn list_targets(t: Option<&Tag>, registry: Option<&Arc<DialogRegistry>>) -> Vec<DialogTarget> {
+fn list_targets(t: Option<&Tag>, from: &Source<'_>) -> Vec<DialogTarget> {
     let one = |t: &Tag| match t {
         Tag::String(s) if !s.starts_with('#') => Some(DialogTarget::Named(qualified(s))),
-        Tag::Compound(c) => Some(DialogTarget::Inline(Box::new(from_compound(c, registry)))),
+        Tag::Compound(c) => Some(DialogTarget::Inline(Box::new(from_compound(c, from)))),
         _ => None,
     };
     match t {
@@ -1214,19 +1265,19 @@ fn qualified(id: &str) -> String {
     }
 }
 
-fn button_of(b: &Compound, registry: Option<&Arc<DialogRegistry>>) -> DialogButton {
+fn button_of(b: &Compound, from: &Source<'_>) -> DialogButton {
     DialogButton {
         label: text(b.get("label")),
         tooltip: b.get("tooltip").map(|t| text(Some(t))),
         width: int(b, "width", 150),
         action: match b.get("action") {
-            Some(Tag::Compound(a)) => Some(action_of(a, registry)),
+            Some(Tag::Compound(a)) => Some(action_of(a, from)),
             _ => None,
         },
     }
 }
 
-fn action_of(a: &Compound, registry: Option<&Arc<DialogRegistry>>) -> DialogAction {
+fn action_of(a: &Compound, from: &Source<'_>) -> DialogAction {
     let ty = string(a, "type").unwrap_or_default();
     let s = |k| string(a, k).unwrap_or_default();
     match short(&ty) {
@@ -1243,8 +1294,8 @@ fn action_of(a: &Compound, registry: Option<&Arc<DialogRegistry>>) -> DialogActi
         "show_dialog" => match a.get("dialog") {
             Some(Tag::String(n)) => DialogAction::ShowDialog(DialogTarget::Named(qualified(n))),
             Some(Tag::Compound(c)) => {
-                let mut d = from_compound(c, registry);
-                d.nbt = nbt_of(a.get("dialog"));
+                let mut d = from_compound(c, from);
+                d.nbt = from.copy(a.get("dialog"));
                 DialogAction::ShowDialog(DialogTarget::Inline(Box::new(d)))
             }
             _ => DialogAction::Other(ty.clone()),
@@ -1354,6 +1405,119 @@ mod tests {
 
     fn nbt(s: &str) -> AnonNbt {
         AnonNbt::from_bytes(bytes::Bytes::from(hex(s))).unwrap()
+    }
+
+    /// A dialog nested in dialogs costs what its packet does, not that again for every level (its
+    /// data) or twice that (Escape's action is the button's); a few levels are kept whole.
+    #[test]
+    fn nested_dialogs_stay_near_their_size() {
+        fn nested(depth: usize, extra: usize) -> AnonNbt {
+            let mut d = Compound(vec![("type".into(), Tag::String("notice".into()))]);
+            d.0.push(("title".into(), Tag::String("x".repeat(extra.min(60_000)))));
+            d.0.push(("pad".into(), Tag::ByteArray(vec![0; extra].into())));
+            for _ in 0..depth {
+                let action = Compound(vec![
+                    ("type".into(), Tag::String("show_dialog".into())),
+                    ("dialog".into(), Tag::Compound(d)),
+                ]);
+                let button = Compound(vec![("action".into(), Tag::Compound(action))]);
+                d = Compound(vec![
+                    ("type".into(), Tag::String("notice".into())),
+                    ("action".into(), Tag::Compound(button)),
+                ]);
+            }
+            AnonNbt::from_tag(&Tag::Compound(d)).unwrap()
+        }
+        fn inner(a: Option<&DialogAction>) -> Option<&Dialog> {
+            match a {
+                Some(DialogAction::ShowDialog(DialogTarget::Inline(d))) => Some(d),
+                _ => None,
+            }
+        }
+        /// (dialogs, bytes of their data and titles)
+        fn size(d: &Dialog) -> (usize, usize) {
+            let own = d.title.len() + d.nbt.as_ref().map_or(0, |n| n.as_bytes().len());
+            let button = d.buttons.iter().map(|b| b.action.as_ref());
+            button
+                .chain([d.on_cancel.as_ref()])
+                .filter_map(|a| inner(a).map(size))
+                .fold((1, own), |n, m| (n.0 + m.0, n.1 + m.1))
+        }
+        for (depth, extra) in [(100, 1 << 20), (100, 1000), (100, 0), (150, 3000)] {
+            let n = nested(depth, extra);
+            let d = decode(&n, None);
+            let (dialogs, bytes) = size(&d);
+            let most = 3 * n.as_bytes().len() + 2 * Source::COPIES;
+            assert!(
+                bytes <= most && dialogs < 10_000,
+                "{depth} {extra}: {dialogs} dialogs, {bytes} bytes"
+            );
+            // the way down through the buttons stays whole
+            let (mut at, mut levels) = (&d, 0);
+            while let Some(next) = inner(at.buttons.first().and_then(|b| b.action.as_ref())) {
+                (at, levels) = (next, levels + 1);
+            }
+            assert_eq!((levels, at.title.len()), (depth, extra.min(60_000)));
+        }
+        let d = decode(&nested(5, 100), None);
+        let mut at = &d;
+        for _ in 0..5 {
+            assert_eq!(at.on_cancel, at.buttons[0].action);
+            at = inner(at.on_cancel.as_ref()).unwrap();
+            assert!(at.nbt.is_some());
+        }
+    }
+
+    /// Past the limit Escape still runs a plain action, in a notice and in a confirmation.
+    #[test]
+    fn a_plain_action_is_kept_past_the_limit() {
+        let text = |s: &str| Tag::String(s.into());
+        let compound = |e: Vec<(&str, Tag)>| {
+            Tag::Compound(Compound(
+                e.into_iter().map(|(k, v)| (k.into(), v)).collect(),
+            ))
+        };
+        let run = || {
+            compound(vec![(
+                "action",
+                compound(vec![
+                    ("type", text("run_command")),
+                    ("command", text("/spawn")),
+                ]),
+            )])
+        };
+        let show = |d: Tag| {
+            compound(vec![(
+                "action",
+                compound(vec![("type", text("show_dialog")), ("dialog", d)]),
+            )])
+        };
+        let big = compound(vec![
+            ("type", text("notice")),
+            ("pad", Tag::ByteArray(vec![0; 2 * Source::COPIES].into())),
+        ]);
+        let notice = compound(vec![("type", text("notice")), ("action", run())]);
+        let confirmation = compound(vec![
+            ("type", text("confirmation")),
+            ("yes", show(big)),
+            ("no", run()),
+        ]);
+        let outer = compound(vec![
+            ("type", text("confirmation")),
+            ("yes", show(confirmation)),
+            ("no", show(notice)),
+        ]);
+        let d = decode(&AnonNbt::from_tag(&outer).unwrap(), None);
+        for b in &d.buttons {
+            let Some(DialogAction::ShowDialog(DialogTarget::Inline(inner))) = &b.action else {
+                panic!("{b:?}");
+            };
+            assert!(inner.nbt.is_none(), "past the limit");
+            assert_eq!(
+                inner.on_cancel,
+                Some(DialogAction::RunCommand("/spawn".into()))
+            );
+        }
     }
 
     /// The `custom_click_action` body as the client sends it: the generated packet type of the
