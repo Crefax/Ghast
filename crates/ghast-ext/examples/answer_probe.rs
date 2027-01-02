@@ -1,6 +1,7 @@
 //! Checks on a lab server what the helpers do with the server's answer: `place` and
 //! `fill_bucket` (accepted, and refused by the spawn protection), `dig` on redstone ore, the
-//! hotbar slot after a respawn and the enchanting table's button. Run by
+//! hotbar slot after a respawn, the enchanting table's button, and a way through a door that opens
+//! and through one the server keeps shut. Run by
 //! `lab/server-answers.sh`, which starts the server with a spawn protection; the account must
 //! be an op (it sends its own setup commands and gives up its op rights at the end).
 //!
@@ -14,6 +15,7 @@ use std::time::Duration;
 
 use ghast_client::connect::{Connector, ProxyPolicy, Route, TargetAddr};
 use ghast_client::{Account, BlockPos, Client, Face, GameVersion, Interests};
+use ghast_ext::pathfinder::Goal;
 use ghast_ext::{Bot, Error, Ext, WhenDone};
 
 /// The name of the block at `p`.
@@ -168,12 +170,62 @@ async fn run(bot: Bot, name: String, failed: Arc<AtomicU32>) -> Result<(), Error
     bot.equip("cobblestone").await?;
 
     // refused by the server (spawn protection), which the client cannot know
-    cmd(format!("/tp {name} 3.5 4 3.5")).await;
+    // a room in the protected area whose only way out is a door
+    for (x1, z1, x2, z2) in [
+        (7, 7, 11, 7),
+        (7, 11, 11, 11),
+        (7, 7, 7, 11),
+        (11, 7, 11, 11),
+    ] {
+        cmd(format!("/fill {x1} 4 {z1} {x2} 7 {z2} minecraft:stone")).await;
+    }
+    for (y, half) in [(4, "lower"), (5, "upper")] {
+        let (door, state) = if old {
+            let meta = if half == "lower" { 1 } else { 8 };
+            ("wooden_door", format!(" {meta} replace"))
+        } else {
+            ("oak_door", format!("[facing=south,half={half}]"))
+        };
+        cmd(format!("/setblock 9 {y} 11 minecraft:{door}{state}")).await;
+    }
+    let inside = format!("/tp {name} 9.5 4 9.5");
+    let outside = Goal::Block([9, 4, 14]);
+    cmd(inside.clone()).await;
+    let t = bot.tick();
+    let r = bot.goto(outside.clone()).await;
+    let took = bot.tick() - t;
+    check(
+        "a door on the way",
+        r.is_ok() && took < 100,
+        format!("{r:?} after {took} ticks"),
+    );
+    cmd(inside).await;
+    cmd("/setblock 9 4 11 minecraft:air".to_owned()).await;
+    for (y, half) in [(4, "lower"), (5, "upper")] {
+        let (door, state) = if old {
+            let meta = if half == "lower" { 1 } else { 8 };
+            ("wooden_door", format!(" {meta} replace"))
+        } else {
+            ("oak_door", format!("[facing=south,half={half}]"))
+        };
+        cmd(format!("/setblock 9 {y} 11 minecraft:{door}{state}")).await;
+    }
+
     cmd(format!("/deop {name}")).await;
     let t = bot.tick();
-    let r = bot.place(BlockPos::new(5, 3, 3), Face::Up).await;
+    let r = bot.goto(outside.clone()).await;
     let took = bot.tick() - t;
-    let now = block(&bot, BlockPos::new(5, 4, 3)).await?;
+    let z = bot.pose().pos.z;
+    check(
+        "a door that stays shut",
+        r.is_err() && took < 400 && z < 11.5,
+        format!("{r:?} after {took} ticks, at z {z:.2}"),
+    );
+    // the same for a block put down in the room
+    let t = bot.tick();
+    let r = bot.place(BlockPos::new(8, 3, 8), Face::Up).await;
+    let took = bot.tick() - t;
+    let now = block(&bot, BlockPos::new(8, 4, 8)).await?;
     check(
         "place refused",
         matches!(r, Err(Error::NotPlaced(_))) && now == "air",
@@ -219,7 +271,7 @@ fn main() {
             Account::offline(name).expect("name"),
         )
         .connector(Connector::new().with_policy(ProxyPolicy::custom(|_| Route::Direct)));
-        let limit = tokio::time::sleep(Duration::from_secs(150));
+        let limit = tokio::time::sleep(Duration::from_secs(210));
         let r = client.run_until(&mut ext, limit).await;
         println!("session: {r:?}; result {:?}", ext.result());
     });

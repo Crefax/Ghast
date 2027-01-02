@@ -64,5 +64,9 @@ required-features = ["v1_8"]
 name = "lab_course"
 required-features = ["pathfinder"]
 
+[[example]]
+name = "answer_probe"
+required-features = ["pathfinder"]
+
 [package.metadata.docs.rs]
 all-features = true
