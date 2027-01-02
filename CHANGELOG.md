@@ -8,6 +8,55 @@ the API has been stable for a while and the 1.0 criteria in CONTRIBUTING.md are 
 
 ## Unreleased
 
+### Added
+- `ghast-client`: `TickContext::camera_entity` (a spectator looking through an entity), `SignCloseReason::Portal`.
+
+### Fixed
+Right clicks and predictions
+- `ghast-client`, 26.x: a right click asks the clicked block first, as vanilla does: a click on a sign ends there (before, a second packet
+  went out, and the bot could eat or raise its shield). The same for shelves, cauldrons, decorated pots, crafters, vaults, copper chests and
+  the rest; checked against the vanilla client for every block.
+- `ghast-client`, 26.x: hoes, shovels, axes, shears, flint and steel, bone meal and the like end their click on a block as in vanilla, and the
+  block changes at once.
+- `ghast-client`, 26.x: carrots, potatoes and berries are eaten where they cannot be planted; lily pads, frogspawn, buckets and glass bottles
+  reach the water.
+- `ghast-client`: doors, trapdoors and gates open in the client before the server answers, on every version (before, only on 1.16.5).
+- `ghast-client`: `TickContext::dig` under water reads the water: no more blocks that are gone for the bot alone. No bite of a cake while
+  placing a block against it.
+Inventory
+- `ghast-inventory`, 26.x: an item keeps its name in the anvil, and a typed name does not pass to the next item: the client sends the name of
+  the item put in, as the anvil screen does. Before, named gear lost its name without an error.
+- `ghast-inventory`, Paper 26.x: clicks in the anvil and the grindstone that the server did are no longer reported as rejected.
+- `ghast-inventory`, 26.x: `experience_level()` works; the cursor stack of the inventory screen is kept under a container.
+- `ghast-ext`: `deposit` and `withdraw` go on past a stack or an item that finds no room, and click no more than needed.
+- `ghast-ext`: `dig`, `place`, `consume` and `fill_bucket` miss no answer of the server when a task of another executor calls them, and
+  `fill_bucket` on 26.x does not report a refused bucket as filled.
+Walking
+- `ghast-ext`: `goto`, `follow_path`, `ride_jump` and `dash` work from any task, `tokio::spawn` included (they fell into gaps), and stop when
+  the caller is dropped. `consume` waits out a gap jump.
+- `ghast-pathfinder`: a door the server keeps shut (a protected region) is given up after two clicks; ice that would turn into water is not
+  dug; blocks that the rules forbid are not broken when they appear in a planned dig; a walk lets go only of buttons it pressed; a reach goal
+  set in mid-walk is judged from where its plan starts; goals near the `i32` limits do not overflow.
+Session and state
+- `ghast-client`: screens close and take the mouse as in vanilla (a portal, a respawn, a dialog, a container over a dialog), and the first left
+  click after a screen is held back. Dead players and spectating cameras send no movement; a spectator stops falling on 26.x; a far teleport
+  of the steered vehicle is answered at once; the server's swing of our own arm is sent back up to 26.2.
+- `ghast-client`: `SessionEnd::Kicked` keeps the whole component on 26.x; a followed transfer never leaves the proxy; one unanswered tab
+  completion no longer shifts all later answers; a second creation of a team changes nothing up to 1.16.5; the server's `max-world-size` also
+  ends the border the viewer draws.
+- `ghast-physics`: vexes and the 26.x ender dragon do not push the player; thrown and dropped entities take the build height of their dimension.
+- `ghast-client`: packets of a hostile server with absurd speeds, powers, angles, dialogs or configurations cannot hold the thread or the memory.
+- `ghast-entity`: our maximum health resets at a respawn; many animals in range do not take the facts of the mount.
+Viewer
+- `ghast-viewer`: a page opened on a standing bot has the sky and fog of its biome; double chests up to 1.12.2 follow the chest beside them; a
+  chunk sent again just before it leaves the view does not stay on the page and in recordings; a chunk sent again with other biomes gets their
+  colours; hurts by fire, water, thorns and berry bushes flash red on 1.12.2 and 1.16.5; effects without an end do not count down; a crafted
+  client jar cannot overflow the stack.
+
+### Changed
+- `ghast-pathfinder`: ice over a block or liquid is never dug (not with silk touch or in the nether either): a bot that could only get out
+  through ice finds no path.
+
 ## 0.9.8 — 2027-01-01
 
 ### Added
