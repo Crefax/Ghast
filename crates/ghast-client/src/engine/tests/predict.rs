@@ -1964,3 +1964,55 @@ fn inside_block_is_the_pick_flag_not_the_hit_distance() {
         }
     }
 }
+
+/// [`TickContext::dig`] under water digs at the left button's speed: an Efficiency V diamond
+/// shovel breaks dirt at once on land (the client sets air), not with the eyes in water (0.45 a
+/// tick: only the start goes out, the block stays).
+#[test]
+fn a_dig_under_water_is_no_instant_break() {
+    // {ench: [{id: 32s, lvl: 5s}]}
+    let mut b = vec![10, 0, 0, 9, 0, 4];
+    b.extend_from_slice(b"ench");
+    b.extend_from_slice(&[10, 0, 0, 0, 1, 2, 0, 2]);
+    b.extend_from_slice(b"id");
+    b.extend_from_slice(&[0, 32, 2, 0, 3]);
+    b.extend_from_slice(b"lvl");
+    b.extend_from_slice(&[0, 5, 0, 0]);
+    let nbt = ghast_protocol::nbt::RawNbt::from_bytes(bytes::Bytes::from(b)).unwrap();
+    let shovel = ghast_inventory::Stack::new(277, 1, 0).with_nbt(Some(nbt));
+    for v in [GameVersion::V1_8_9, GameVersion::V1_12_2] {
+        for water in [false, true] {
+            let mut e = engine(v);
+            join(&mut e);
+            let pos = BlockPos::new(8, 63, 8);
+            legacy_set(&mut e, v, pos, 3 << 4);
+            if water {
+                for y in [64, 65] {
+                    legacy_set(&mut e, v, BlockPos::new(8, y, 8), 9 << 4);
+                }
+            }
+            e.inventory_mut().on_set_slot(0, 36, Some(shovel.clone()));
+            let t = Instant::now();
+            let (mut speed, mut dug) = (None, false);
+            for _ in 0..40 {
+                e.note_inbound(t);
+                let mut b = Script(|ctx: &mut TickContext<'_>| {
+                    ctx.set_aim(0.0, 90.0);
+                    if ctx.pose().on_ground && ctx.dig(pos, crate::common::Face::Up) {
+                        let held = ctx.inventory().held().cloned();
+                        speed = ctx.dig_speed(pos, held.as_ref());
+                        dug = true;
+                    }
+                });
+                e.tick(&mut b, t);
+                if dug {
+                    break;
+                }
+            }
+            assert!(dug, "{v:?}");
+            assert_eq!(speed.unwrap() < 1.0, water, "{v:?} {speed:?}");
+            let left = if water { 3 << 4 } else { 0 };
+            assert_eq!(block(&e, pos), Some(left), "{v:?} water {water}");
+        }
+    }
+}

@@ -611,6 +611,16 @@ impl TickContext<'_> {
         if b.air {
             return Some(0.0);
         }
+        let held = stack.and_then(|s| self.item_facts(s));
+        Some(hands::relative_hardness(
+            &b,
+            held.as_ref(),
+            self.dig_factors_now(),
+        ))
+    }
+
+    /// The factors of a dig now, as the left button reads them: the eyes in water among them.
+    fn dig_factors_now(&self) -> DigFactors {
         let c = &*self.core;
         let eyes = self.eyes(&c.pose);
         let in_water = self
@@ -621,9 +631,7 @@ impl TickContext<'_> {
                 eyes.z.floor() as i32,
             )
             .is_some_and(|b| b.water);
-        let held = stack.and_then(|s| self.item_facts(s));
-        let factors = dig_factors(c, in_water);
-        Some(hands::relative_hardness(&b, held.as_ref(), factors))
+        dig_factors(c, in_water)
     }
 
     /// [`TickContext::dig_speed`] of a block state rather than a position, for digs planned
@@ -721,9 +729,8 @@ impl TickContext<'_> {
         {
             return false;
         }
-        let c = &*self.core;
-        let held_stack = c.inv.held().cloned();
-        let factors = dig_factors(c, false);
+        let held_stack = self.core.inv.held().cloned();
+        let factors = self.dig_factors_now();
         if !self.with_hands(held_stack, factors, |hands, io| {
             hands.click_block(pos, face, io)
         }) {
