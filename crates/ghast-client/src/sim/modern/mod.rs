@@ -830,8 +830,8 @@ fn level_time(clock: (i64, i32), age: i32) -> i64 {
     clock.0.wrapping_add(i64::from(age.wrapping_sub(clock.1)))
 }
 
-/// Mounts remembered at most (nearest first is not known: the oldest are dropped).
-const MAX_MOUNTS: usize = 128;
+/// From this many remembered mounts on, a new one first drops those the tracker does not know.
+const MOUNTS_CHECKED: usize = 128;
 
 impl Mount {
     /// `canUseSlot(SADDLE)`, `canUseSlot(BODY)` (alive: the entity is still in the level).

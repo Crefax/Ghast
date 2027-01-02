@@ -240,8 +240,9 @@ fn apply_mount_attrs(m: &mut ghast_physics::v1_12::Mount, a: &MountAttrs12) {
 
 /// 1.12 item id of the carrot on a stick.
 const CARROT_ON_A_STICK_12: i32 = 398;
-/// Capacity of [`Sim12::mount_attrs`] (the oldest entry goes first).
-const MOUNT_ATTRS_CAP: usize = 64;
+/// From this many entries of [`Sim12::mount_attrs`] on, a new one first drops those the tracker
+/// does not know.
+const MOUNT_ATTRS_CHECKED: usize = 64;
 
 /// What the 1.12.2 glide reads beyond the physics state, decoded once an elytra was seen in the
 /// chest slot: our shared flags (the server starts and ends the glide) and the rockets attached
@@ -477,6 +478,53 @@ mod tests {
     use bytes::BufMut;
     use ghast_protocol::codec::McWrite;
     use ghast_protocol::v1_12_2::play::clientbound as cb;
+
+    fn horse(s: &mut Sim12, id: i32, jump: f64) {
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(id);
+        b.put_u128(id as u128);
+        b.put_varint(100);
+        for c in [0.5, 64.0, 0.5] {
+            b.put_f64(c);
+        }
+        b.put_bytes(0, 9);
+        b.put_u8(0xff);
+        s.world_packet(&RawPacket::new(cb::id::SPAWN_ENTITY_LIVING, b.freeze()))
+            .unwrap();
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(id);
+        b.put_i32(1);
+        b.put_string("horse.jumpStrength").unwrap();
+        b.put_f64(jump);
+        b.put_varint(0);
+        let attributes = RawPacket::new(cb::id::ENTITY_UPDATE_ATTRIBUTES, b.freeze());
+        s.world_packet(&attributes).unwrap();
+    }
+
+    /// A pen of horses around the first one does not take its attributes; removed ones go.
+    #[test]
+    fn many_mounts_do_not_push_out_the_first() {
+        let mut s = Sim12::new();
+        s.set_entities(Some(ghast_entity::Config::default()));
+        for id in 0..300 {
+            horse(&mut s, 50 + id, 0.5 + f64::from(id) / 1000.0);
+        }
+        assert_eq!(s.mount_attrs.len(), 300);
+        assert_eq!(
+            (s.mount_attrs[0].id, s.mount_attrs[0].jump),
+            (50, Some(0.5))
+        );
+        for id in 1..300 {
+            let mut b = bytes::BytesMut::new();
+            b.put_varint(1);
+            b.put_varint(50 + id);
+            s.world_packet(&RawPacket::new(cb::id::ENTITY_DESTROY, b.freeze()))
+                .unwrap();
+        }
+        horse(&mut s, 400, 0.7);
+        let ids: Vec<i32> = s.mount_attrs.iter().map(|a| a.id).collect();
+        assert_eq!(ids, [50, 400]);
+    }
 
     /// `onPlayerRespawn` into the same dimension keeps the client's entities: a horse the server
     /// does not send again still has the attributes it sent. Another dimension has none of them.

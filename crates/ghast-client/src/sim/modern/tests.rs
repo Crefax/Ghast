@@ -829,6 +829,39 @@ fn a_far_teleport_of_the_steered_vehicle_is_answered() {
     }
 }
 
+/// A pen of pigs around a horse does not take what the server said about it; removed ones go.
+/// With and without entity tracking.
+#[test]
+fn many_mounts_do_not_push_out_the_first() {
+    use super::super::proto::play::clientbound as cb;
+    use ghast_protocol::codec::McWrite;
+    for tracking in [false, true] {
+        let mut s = ModernSim::test_overworld();
+        s.own.id = 7;
+        if tracking {
+            s.set_entities(Some(ghast_entity::Config::default()));
+        }
+        let at = [0.5, 70.0, 0.5];
+        s.world_packet(&spawn_raw(50, 50, "horse", at)).unwrap();
+        s.own.mounts[0].saddled = true;
+        for id in 51..350 {
+            s.world_packet(&spawn_raw(id, id as u128, "pig", at))
+                .unwrap();
+        }
+        assert_eq!(s.own.mounts.len(), 300, "{tracking}");
+        let first = &s.own.mounts[0];
+        assert_eq!((first.id, first.saddled), (50, true), "{tracking}");
+        let mut b = bytes::BytesMut::new();
+        b.put_varint(299);
+        for id in 51..350 {
+            b.put_varint(id);
+        }
+        s.world_packet(&RawPacket::new(cb::id::ENTITY_DESTROY, b.freeze()))
+            .unwrap();
+        assert_eq!(s.own.mounts.len(), 1, "{tracking}");
+    }
+}
+
 /// Boarding a horse-family mount turns the player to the mount's view
 /// (`AbstractHorse.addPassenger`: its `yHeadRotO` / `xRotO`, here the spawn's 135 / 0): the
 /// engine takes that look once before its next turn, and the step rides along it; a boat

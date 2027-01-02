@@ -288,12 +288,10 @@ impl Sim12 {
         let k = match self.mount_attrs.iter().position(|a| a.id == id) {
             Some(k) => k,
             None => {
-                if self.mount_attrs.len() >= MOUNT_ATTRS_CAP {
-                    // Forget the mounts the tracker no longer knows, else the oldest.
+                if self.mount_attrs.len() >= MOUNT_ATTRS_CHECKED {
+                    // Forget the mounts the tracker no longer knows (and no other: it may be the
+                    // one the player rides or is about to).
                     self.mount_attrs.retain(|a| t.get(a.id).is_some());
-                    if self.mount_attrs.len() >= MOUNT_ATTRS_CAP {
-                        self.mount_attrs.remove(0);
-                    }
                 }
                 self.mount_attrs.push(MountAttrs12 {
                     id,

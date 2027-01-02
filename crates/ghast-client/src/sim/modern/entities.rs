@@ -219,8 +219,11 @@ impl ModernSim {
                 }
                 if ids.is_mount(ty) {
                     self.own.mounts.retain(|m| m.id != id);
-                    if self.own.mounts.len() >= MAX_MOUNTS {
-                        self.own.mounts.remove(0);
+                    if self.own.mounts.len() >= MOUNTS_CHECKED {
+                        // (a removal drops its mount: this finds what slipped through)
+                        let t = self.entities.as_ref().or(self.vehicles.as_deref());
+                        let known = |id| t.is_none_or(|t| t.get(id).is_some());
+                        self.own.mounts.retain(|m| known(m.id));
                     }
                     self.own.mounts.push(Mount {
                         id,
