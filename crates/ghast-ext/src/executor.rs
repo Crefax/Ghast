@@ -170,6 +170,8 @@ pub(crate) struct Shared {
     block_watches: Vec<WatchedBlocks>,
     /// The last window clicks that ended, and in which tick ([`Bot::click`] may read late).
     clicks: VecDeque<(u64, ghast_client::inventory::ClickResult)>,
+    /// The last client tick with an item use step ([`Bot::consume`] may read late).
+    pub(crate) use_step: u64,
     /// The path finder's walks under way ([`Bot::walk`]).
     pub(crate) walks: Arc<crate::walk::Walks>,
     /// Owners already warned about raw writes to controls another owner held.
@@ -242,34 +244,36 @@ impl Leftover {
 struct WatchedBlocks {
     id: u64,
     blocks: Vec<(BlockPos, bool)>,
+    /// The server sent the whole player inventory.
+    synced: bool,
 }
 
 /// Notes the block updates the server sends for a few positions ([`Bot::watch_blocks`]),
-/// changed or not: they tell the server's answer from the client's own prediction on the
-/// versions that do not acknowledge a placement. Ends when dropped.
+/// changed or not, and whether it sent the player inventory: they tell the server's answer from
+/// the client's own prediction on the versions that do not acknowledge a placement. The executor
+/// notes them, so a task that reads late misses none. Ends when dropped.
 pub(crate) struct BlockWatch {
     bot: Bot,
     id: u64,
 }
 
 impl BlockWatch {
-    /// Forgets the updates so far.
-    pub(crate) fn clear(&self) {
-        self.blocks(|b| b.iter_mut().for_each(|b| b.1 = false));
+    /// Its id, for [`Shared::clear_watch`].
+    pub(crate) fn id(&self) -> u64 {
+        self.id
     }
 
     /// Whether the server sent each block since (the order of the positions).
     pub(crate) fn seen(&self) -> Vec<bool> {
-        let mut seen = Vec::new();
-        self.blocks(|b| seen.extend(b.iter().map(|b| b.1)));
-        seen
+        let s = self.bot.lock();
+        let w = s.block_watches.iter().find(|w| w.id == self.id);
+        w.map_or_else(Vec::new, |w| w.blocks.iter().map(|b| b.1).collect())
     }
 
-    fn blocks(&self, f: impl FnOnce(&mut Vec<(BlockPos, bool)>)) {
-        let mut s = self.bot.lock();
-        if let Some(w) = s.block_watches.iter_mut().find(|w| w.id == self.id) {
-            f(&mut w.blocks);
-        }
+    /// Whether the server sent the whole player inventory since.
+    pub(crate) fn synced(&self) -> bool {
+        let s = self.bot.lock();
+        s.block_watches.iter().any(|w| w.id == self.id && w.synced)
     }
 }
 
@@ -381,6 +385,7 @@ impl Shared {
             leftovers: Vec::new(),
             block_watches: Vec::new(),
             clicks: VecDeque::new(),
+            use_step: 0,
             walks: Arc::default(),
             #[cfg(debug_assertions)]
             raw_warned: Vec::new(),
@@ -403,11 +408,24 @@ impl Shared {
         self.leftovers.len() < n
     }
 
-    /// Marks the watched blocks the server sent since the last tick.
+    /// Marks the watched blocks the server sent since the last tick, and the inventory.
     fn note_block_updates(&mut self, ev: &ghast_client::TickEvents) {
-        for (at, seen) in self.block_watches.iter_mut().flat_map(|w| &mut w.blocks) {
-            // dropped: too many arrived, this one may be among them
-            *seen |= ev.block_updates_dropped > 0 || ev.block_updates.iter().any(|(p, _)| p == at);
+        for w in &mut self.block_watches {
+            w.synced |= ev.inventory.player_synced;
+            for (at, seen) in &mut w.blocks {
+                // dropped: too many arrived, this one may be among them
+                *seen |=
+                    ev.block_updates_dropped > 0 || ev.block_updates.iter().any(|(p, _)| p == at);
+            }
+        }
+    }
+
+    /// Forgets what [`BlockWatch`] `id` noted so far. Called in the tick of the click, by the
+    /// closure that sends it: a task may go on ticks later, when the answer is noted already.
+    pub(crate) fn clear_watch(&mut self, id: u64) {
+        if let Some(w) = self.block_watches.iter_mut().find(|w| w.id == id) {
+            w.synced = false;
+            w.blocks.iter_mut().for_each(|b| b.1 = false);
         }
     }
 
@@ -1319,6 +1337,7 @@ impl Bot {
         s.block_watches.push(WatchedBlocks {
             id,
             blocks: blocks.into_iter().map(|p| (p, false)).collect(),
+            synced: false,
         });
         BlockWatch {
             bot: self.clone(),
@@ -2008,6 +2027,7 @@ impl Ext {
             s.standing.clear();
             s.leftovers.clear();
             s.clicks.clear();
+            s.use_step = 0;
             // subscriptions made between two sessions belong to none
             s.typed.clear();
             #[cfg(feature = "plugins")]
@@ -2295,6 +2315,9 @@ impl Behavior for Ext {
                     s.clicks.pop_front();
                 }
                 s.clicks.push_back((ctx.tick(), *r));
+            }
+            if !ev.item_use().is_empty() {
+                s.use_step = ctx.tick();
             }
             // lease waiters fail on a death / teleport; holders asked too long lose
             if (ev.died || !ev.teleports.is_empty()) && !s.lease_wakers.is_empty() {

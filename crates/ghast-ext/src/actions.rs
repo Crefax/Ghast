@@ -1,11 +1,10 @@
 //! Hands: dig, place, activate blocks, use items.
 
-use ghast_client::common::UseEvent;
 use ghast_client::hands::{BlockHit, Button, PressOutcome};
 use ghast_client::{BlockPos, Buttons, Face, GameMode, TickContext};
 
 use crate::control::{Control, Hold, Keys, Release, retry};
-use crate::executor::Mark;
+use crate::executor::{BlockWatch, Mark};
 use crate::{Bot, Error};
 
 /// Options of [`Bot::dig_with`].
@@ -140,11 +139,11 @@ enum DigLook {
     Digging { raw: u32, on: bool },
 }
 
-/// Whether the block at `pos` is broken: air or a liquid (a waterlogged block, ice) is there,
-/// or something else than the block had been (`seen`: its states) after the client broke it
-/// (`broken`: [`TickContext::broken`] at the start), or something that cannot be dug (a server
-/// that broke it early and put bedrock there). Any other change is still a block to dig: ore
-/// that lit up, grass that turned to dirt.
+/// Whether the block at `pos` is broken: the client broke it (`broken`: [`TickContext::broken`]
+/// before the button went down; the server may have put the same block back since), air or a
+/// liquid (a waterlogged block, ice) is there, or something else than the block had been (`seen`:
+/// its states) that cannot be dug (a server that broke it early and put bedrock there). Any other
+/// change is still a block to dig: ore that lit up, grass that turned to dirt.
 fn dig_look(ctx: &TickContext<'_>, pos: BlockPos, seen: &[u32], broken: u64) -> DigLook {
     let w = ctx.world();
     let (Some(raw), Some(q)) = (
@@ -155,8 +154,8 @@ fn dig_look(ctx: &TickContext<'_>, pos: BlockPos, seen: &[u32], broken: u64) -> 
     };
     let block = crate::Block::new(ctx.version(), raw);
     let empty = q.air || block.is_liquid() || block.name() == "bubble_column";
-    let replaced = !seen.contains(&raw) && (ctx.broken() > broken || q.hardness < 0.0);
-    if empty || replaced {
+    let replaced = !seen.contains(&raw) && q.hardness < 0.0;
+    if ctx.broken() > broken || empty || replaced {
         return DigLook::Broken;
     }
     DigLook::Digging {
@@ -184,25 +183,6 @@ fn blocks_toward(ctx: &TickContext<'_>, to: ghast_client::Vec3) -> Vec<(BlockPos
         }
     }
     out
-}
-
-/// The last item use step of a tick, as [`Bot::consume`] reads it.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum UseEnd {
-    Started,
-    /// The server finished the use (entity status 9).
-    Finished,
-    /// Released, or ended without a release or a finish.
-    Cut,
-}
-
-/// The last of the tick's item use steps (`None`: no step this tick).
-fn use_steps(steps: &[UseEvent]) -> Option<UseEnd> {
-    steps.last().map(|s| match s {
-        UseEvent::Started { .. } => UseEnd::Started,
-        UseEvent::Finished { .. } => UseEnd::Finished,
-        _ => UseEnd::Cut,
-    })
 }
 
 impl Bot {
@@ -269,8 +249,8 @@ impl Bot {
             self.equip_for_block_in(h, pos, screen).await?;
         }
         // Check and pick the tool.
-        let (original, ticks, before) = h
-            .with(move |ctx| -> Result<(u32, u64, u64), Error> {
+        let (original, ticks) = h
+            .with(move |ctx| -> Result<(u32, u64), Error> {
                 let raw = ctx
                     .world()
                     .raw_block(pos.x, pos.y, pos.z)
@@ -296,13 +276,13 @@ impl Bot {
                     return Err(Error::DigNotAllowed(pos));
                 }
                 if creative {
-                    return Ok((raw, 1, ctx.broken()));
+                    return Ok((raw, 1));
                 }
                 ctx.select_slot(slot);
                 if speed <= 0.0 {
                     return Err(Error::Unbreakable(pos));
                 }
-                Ok((raw, dig_ticks(speed), ctx.broken()))
+                Ok((raw, dig_ticks(speed)))
             })
             .await??;
         let limit = opts
@@ -317,18 +297,23 @@ impl Bot {
         // The states it had before it broke: a block changes under the dig too (redstone ore
         // lights up when hit, crops grow).
         let mut seen = vec![original];
+        // Blocks broken before this dig's first tick: a button that was down already may have
+        // broken another one while the look turned.
+        let mut before = None;
         loop {
             let known = seen.clone();
-            let look = h
+            let (look, broken) = h
                 .with(move |ctx| {
-                    let look = dig_look(ctx, pos, &known, before);
+                    let broken = before.unwrap_or_else(|| ctx.broken());
+                    let look = dig_look(ctx, pos, &known, broken);
                     ctx.set_buttons(Buttons {
                         left: matches!(look, DigLook::Digging { on: true, .. }),
                         right: false,
                     });
-                    look
+                    (look, broken)
                 })
                 .await?;
+            before = Some(broken);
             match look {
                 DigLook::Unloaded => return Err(Error::NotLoaded(pos)),
                 DigLook::Broken => break,
@@ -449,10 +434,8 @@ impl Bot {
         let blocks = [(target, before), (against, before_against)];
         let acks = self.version().caps().block_sequence;
         let watch = (!acks).then(|| self.watch_blocks([target, against]));
-        self.click_face(h, against, face, hit, mark).await?;
-        if let Some(w) = &watch {
-            w.clear();
-        }
+        self.click_face(h, against, face, hit, mark, watch.as_ref())
+            .await?;
         // The block appears in the target, or in `against` when the placement merged into it.
         // Only reads: the click is out, nothing starts over now.
         for n in 0..ANSWER_TICKS {
@@ -507,10 +490,11 @@ impl Bot {
         mark: Mark,
     ) -> Result<(), Error> {
         let hit = self.look_at_block_in(h, pos, None, mark).await?;
-        self.click_face(h, pos, hit.face, hit, mark).await
+        self.click_face(h, pos, hit.face, hit, mark, None).await
     }
 
     /// Sends `place` once the sent crosshair is on (`pos`, `face`), retrying a few ticks.
+    /// `watch` starts with the click.
     async fn click_face(
         &self,
         h: &Hold,
@@ -518,8 +502,11 @@ impl Bot {
         face: Face,
         hit: BlockHit,
         mark: Mark,
+        watch: Option<&BlockWatch>,
     ) -> Result<(), Error> {
+        let watch = watch.map(BlockWatch::id);
         for _ in 0..10 {
+            let bot = self.clone();
             let sent = h
                 .with(move |ctx| {
                     // The hit point of the crosshair as the server will compute it.
@@ -527,7 +514,11 @@ impl Bot {
                         .target()
                         .filter(|t| t.pos == pos && t.face == face)
                         .map_or(hit.hit, |t| t.hit);
-                    ctx.place(pos, face, h)
+                    let sent = ctx.place(pos, face, h);
+                    if sent && let Some(id) = watch {
+                        bot.lock().clear_watch(id);
+                    }
+                    sent
                 })
                 .await?;
             if sent {
@@ -601,19 +592,23 @@ impl Bot {
             .await??;
         let release = Release::buttons(h);
         let mut started = false;
+        // the client tick after which a use step belongs to this use
+        let mut since = pressed;
         // reads without a use after which it counts as refused
         let mut patience = 5;
         for n in 0..100u32 {
             self.next_tick().await;
             self.check(mark)?;
-            let (using, step, finished, cut_early) = h
+            let bot = self.clone();
+            let (using, step, finished, now, same) = h
                 .with(move |ctx| {
                     let held = ctx.inventory().held().map(|s| (ctx.held_slot(), s.id()));
                     (
                         ctx.using_item(),
-                        use_steps(ctx.events().item_use()),
+                        bot.lock().use_step,
                         ctx.uses_finished(),
-                        ctx.tick().saturating_sub(pressed) <= EARLY_CUT && held == Some(hand),
+                        ctx.tick(),
+                        held == Some(hand),
                     )
                 })
                 .await?;
@@ -623,15 +618,19 @@ impl Bot {
                 drop(release);
                 return Ok(());
             }
-            started |= using || step.is_some();
+            // (the last step is noted by the executor: this read may be ticks late)
+            started |= using || step > since;
             if using {
                 continue;
             }
-            if started && cut_early {
+            // the step tells when the use ended, however late this read is
+            let early = step.min(now).saturating_sub(pressed) <= EARLY_CUT;
+            if started && early && same {
                 // The server's word that the use before this one ended (its living flags come a
                 // tick after the finish) met the new use. Only the client's use ends by it: the
                 // button stays down and starts it again after vanilla's 4 ticks.
                 started = false;
+                since = now;
                 patience = n + 6;
                 continue;
             }
@@ -707,11 +706,16 @@ impl Bot {
     /// ```
     pub async fn right_click(&self) -> Result<PressOutcome, Error> {
         let h = self.hold(Control::HANDS).await?;
-        retry!(h, self.right_click_in(&h).await)
+        retry!(h, self.right_click_in(&h, None).await)
     }
 
-    /// [`Bot::right_click`] inside a hold on HANDS.
-    async fn right_click_in(&self, h: &Hold) -> Result<PressOutcome, Error> {
+    /// [`Bot::right_click`] inside a hold on HANDS. `watch` starts with the click.
+    async fn right_click_in(
+        &self,
+        h: &Hold,
+        watch: Option<&BlockWatch>,
+    ) -> Result<PressOutcome, Error> {
+        let watch = watch.map(BlockWatch::id);
         let outcome = loop {
             let bot = self.clone();
             let press = move |ctx: &mut TickContext<'_>| {
@@ -727,7 +731,12 @@ impl Bot {
                     ));
                 }
                 let o = ctx.press_preview(Button::Right);
-                Ok(bot.lock().click_right(ctx).then_some(o))
+                let mut s = bot.lock();
+                let clicked = s.click_right(ctx);
+                if clicked && let Some(id) = watch {
+                    s.clear_watch(id);
+                }
+                Ok(clicked.then_some(o))
             };
             if let Some(o) = h.with(press).await?? {
                 break o;
@@ -813,13 +822,12 @@ impl Bot {
             (Some(self.watch_blocks(blocks.iter().map(|b| b.0))), blocks)
         };
         let blocks = std::sync::Arc::new(blocks);
-        self.right_click_in(h).await?;
-        let mut synced = false;
+        self.right_click_in(h, watch.as_ref()).await?;
         // Only reads from here: the click is out, nothing starts over now.
         for n in 0..ANSWER_TICKS {
             self.check(mark)?;
             let blocks = blocks.clone();
-            let (filled, pending, sync, drained) = self
+            let (filled, pending, drained) = self
                 .with(move |ctx| {
                     let held = ctx.inventory().held().map(|s| (s.id(), s.count()));
                     let w = ctx.world();
@@ -830,14 +838,12 @@ impl Bot {
                     (
                         held != Some(before),
                         acks && ctx.predictions_pending(),
-                        ctx.events().inventory.player_synced,
                         drained,
                     )
                 })
                 .await?;
-            synced |= sync;
             let answered = match &watch {
-                Some(w) => synced || w.seen().iter().zip(drained).any(|(&s, d)| s && d),
+                Some(w) => w.synced() || w.seen().iter().zip(drained).any(|(&s, d)| s && d),
                 None => !pending,
             };
             if filled && answered {

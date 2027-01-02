@@ -2175,6 +2175,142 @@ async fn fill_bucket_refused_late<P: Proto>() {
     fill_bucket_answered_late::<P>(true).await;
 }
 
+/// Polls `fut` like an executor that is `gap` ticks behind: every time it waits, its next step
+/// comes that much later, whatever woke it. It sees none of the ticks between.
+async fn behind<F: Future>(bot: &ghast_ext::Bot, gap: u64, fut: F) -> F::Output {
+    use std::task::Poll;
+    let mut fut = std::pin::pin!(fut);
+    let mut wait = bot.wait_ticks(0);
+    std::future::poll_fn(|cx| {
+        while std::pin::Pin::new(&mut wait).poll(cx).is_ready() {
+            if let Poll::Ready(v) = fut.as_mut().poll(cx) {
+                return Poll::Ready(v);
+            }
+            wait = bot.wait_ticks(gap);
+        }
+        Poll::Pending
+    })
+    .await
+}
+
+/// The server's answer to a placement comes in the tick after the click (no lag here), which a
+/// task that runs late does not see.
+async fn place_read_late<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.wait_ticks(3).await;
+        bot.equip("cobblestone").await?;
+        for (gap, x) in [(1, 9), (2, 10), (3, 7)] {
+            let against = BlockPos::new(x, 63, 10);
+            let r = behind(&bot, gap, bot.place(against, Face::Up)).await;
+            assert_eq!(r, Ok(()), "{gap} ticks behind");
+        }
+        Ok(())
+    });
+    let setup = Setup::flat().item(38, "cobblestone", 64);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.places.len(), 3, "{:?}", log.places);
+}
+
+/// The server answers a filled bucket with the inventory alone, in a tick the task does not see.
+async fn fill_bucket_read_late<P: Proto>(gap: u64) {
+    let mut ext = Ext::new(move |bot| async move {
+        bot.wait_ticks(3).await;
+        let water = BlockPos::new(8, 63, 10);
+        let r = behind(&bot, gap, bot.fill_bucket(water)).await;
+        assert_eq!(r, Ok(()), "{gap} ticks behind");
+        Ok(())
+    });
+    let setup = Setup::flat()
+        .block([8, 63, 10], "water")
+        .item(36, "bucket", 1);
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    assert_eq!(log.uses, 1, "{:?}", log.packets);
+}
+
+async fn fill_bucket_read_a_tick_late<P: Proto>() {
+    fill_bucket_read_late::<P>(1).await;
+}
+
+async fn fill_bucket_read_three_ticks_late<P: Proto>() {
+    fill_bucket_read_late::<P>(3).await;
+}
+
+/// A use that starts and is cut between two reads of a late task did start.
+async fn consume_interrupted_read_late<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        bot.equip("bread").await?;
+        bot.look(0.0, -90.0).await?;
+        bot.chat("/hungry");
+        bot.timeout(40, bot.wait_until(|ctx| ctx.health().food < 20))
+            .await??;
+        let other = bot.clone();
+        let switch = bot.spawn(async move {
+            other.wait_until(|ctx| ctx.using_item()).await?;
+            other.with(|ctx| ctx.select_slot(1)).await
+        });
+        assert_eq!(
+            behind(&bot, 4, bot.consume()).await,
+            Err(Error::UseInterrupted)
+        );
+        switch.await?
+    });
+    let setup = Setup::flat().item(36, "bread", 5);
+    fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+}
+
+/// A mine that puts the same block back at once: the block was broken, and is dug once. A left
+/// button held on another block before is no break of this one.
+async fn dig_a_block_that_comes_back<P: Proto>() {
+    let mut ext = Ext::new(|bot| async move {
+        for (gap, z) in [(0, 10), (3, 6)] {
+            let pos = BlockPos::new(8, 64, z);
+            let dig = bot.timeout(200, bot.dig(pos));
+            let r = if gap == 0 {
+                dig.await
+            } else {
+                behind(&bot, gap, dig).await
+            };
+            assert_eq!(r, Ok(Ok(())), "{gap} ticks behind");
+            bot.wait_ticks(5).await;
+            assert_eq!(bot.block_at(pos).await?.unwrap().name(), "dirt");
+        }
+        // the button is down on a block that breaks while the dig of the next one turns to it
+        let other = BlockPos::new(10, 64, 8);
+        bot.look_at_block(other, None).await?;
+        bot.with(|ctx| {
+            ctx.set_buttons(ghast_client::Buttons {
+                left: true,
+                right: false,
+            });
+        })
+        .await?;
+        bot.timeout(
+            200,
+            bot.wait_until(|ctx| ctx.mining().is_some_and(|m| m.1 > 0.9)),
+        )
+        .await??;
+        let last = BlockPos::new(8, 64, 11);
+        bot.dig(last).await?;
+        assert!(bot.block_at(last).await?.unwrap().is_air());
+        Ok(())
+    });
+    let mut setup = Setup::flat()
+        .block([8, 64, 10], "dirt")
+        .block([8, 64, 6], "dirt")
+        .block([10, 64, 8], "dirt")
+        .block([8, 64, 11], "dirt");
+    setup.dig_leaves = vec![([8, 64, 10], "dirt"), ([8, 64, 6], "dirt")];
+    let (_, log) = fake::run::<P>(setup, &mut ext, 30).await;
+    ok(&ext);
+    for z in [10, 6] {
+        let n = log.digs.iter().filter(|d| d.0 == 2 && d.1.z == z).count();
+        assert_eq!(n, 1, "{:?}", log.digs);
+    }
+}
+
 /// `right_click` in a row: every call returns once its own click is out, so what follows does
 /// not change what the clicks do.
 async fn right_clicks_in_a_row<P: Proto>() {
@@ -2468,6 +2604,26 @@ macro_rules! version {
             #[tokio::test]
             async fn fill_bucket_refused_late() {
                 super::fill_bucket_refused_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn place_read_late() {
+                super::place_read_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn fill_bucket_read_a_tick_late() {
+                super::fill_bucket_read_a_tick_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn fill_bucket_read_three_ticks_late() {
+                super::fill_bucket_read_three_ticks_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn consume_interrupted_read_late() {
+                super::consume_interrupted_read_late::<P>().await;
+            }
+            #[tokio::test]
+            async fn dig_a_block_that_comes_back() {
+                super::dig_a_block_that_comes_back::<P>().await;
             }
             #[tokio::test]
             async fn right_clicks_in_a_row() {
