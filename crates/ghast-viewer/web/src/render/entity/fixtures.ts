@@ -46,7 +46,7 @@ export interface Site {
 /** The chests and boxes somebody has open. */
 export type Lids = ReadonlyMap<string, { x: number; y: number; z: number; viewers: number }>;
 
-interface Block { x: number; y: number; z: number; state: number; kind: EntityDrawn; tile: TileData | undefined; print: Print | null; block: number; sky: number; /** What it does over time, by kind. */ life: Life | null }
+interface Block { x: number; y: number; z: number; state: number; kind: EntityDrawn; tile: TileData | undefined; print: Print | null; block: number; sky: number; /** What it does over time, by kind. */ life: Life | null; /** Of a chest up to 1.12.2: its other half, as it was at this number of `changes`. */ pair?: string | null; seen?: number }
 interface Section { source: Uint32Array; version: number; blocks: Block[]; litAt: number; x: number; y: number; z: number }
 interface Life { tick(b: Block): void }
 
@@ -100,6 +100,8 @@ const dim = (rgb: number): number => floor((rgb >> 16) * 0.4) << 16 | floor((rgb
 
 export class Fixtures {
   private readonly sections = new Map<string, Section>();
+  /** Goes up when blocks in them came or went. */
+  private changes = 0;
   private readonly lids = new Map<string, Lag>();
   private tilesSeen = -1;
   private tiles = new Map<string, TileData>();
@@ -144,10 +146,11 @@ export class Fixtures {
       for (const list of site.tiles.values()) for (const t of list) this.tiles.set(key(t.x, t.y, t.z), t.data);
     }
     const minY = site.info?.minY ?? 0;
-    for (const k of sections.keys()) if (!site.entityBlocks.has(k)) sections.delete(k);
+    for (const k of sections.keys()) if (!site.entityBlocks.has(k)) { sections.delete(k); this.changes++; }
     for (const [k, source] of site.entityBlocks) {
       let s = sections.get(k);
       if (s && s.source === source && s.version === this.tilesSeen) continue;
+      if (s?.source !== source) this.changes++;
       const [cx, sy, cz] = k.split(',').map(Number), old = new Map(s?.blocks.map((b) => [key(b.x, b.y, b.z), b]));
       s = { source, version: this.tilesSeen, blocks: [], litAt: s?.source === source ? s.litAt : -1000, x: cx * 16, y: minY + sy * 16, z: cz * 16 };
       for (let i = 0; i < source.length; i += 2) {
@@ -220,6 +223,11 @@ export class Fixtures {
     this.drawn++;
     batch.block = b.block; batch.sky = b.sky; batch.far = far;
     if (LIVE.has(b.kind) || this.moves(b)) { this.live(b, batch, translate(identity(this.m), x, y, z), pt, eye); batch.plain(); } else {
+      if (b.kind === 'chest' && this.facts.legacy && b.seen !== this.changes) {
+        b.seen = this.changes;
+        const pair = this.other(b);
+        if (pair !== b.pair) { b.pair = pair; b.print = null; }
+      }
       if (!b.print?.good) { b.print = new Print(); this.still(b, b.print, identity(this.m)); }
       b.print.replay(batch, x, y, z, b.block, b.sky);
     }
