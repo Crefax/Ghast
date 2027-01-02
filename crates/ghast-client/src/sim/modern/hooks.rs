@@ -249,6 +249,8 @@ impl Sim for ModernSim {
             cb::id::RESPAWN => {
                 self.riding = None;
                 self.parked = None;
+                let p = raw.decode_as::<cb::Respawn>()?;
+                self.portal_cooldown = p.world_state.portal_cooldown;
             }
             cb::id::LOGIN => {
                 self.riding = None;
@@ -256,7 +258,9 @@ impl Sim for ModernSim {
                 if self.vehicles.take().is_some() {
                     self.filter_dirty = true;
                 }
-                self.own.id = raw.decode_as::<cb::Login>()?.entity_id;
+                let p = raw.decode_as::<cb::Login>()?;
+                self.own.id = p.entity_id;
+                self.portal_cooldown = p.world_state.portal_cooldown;
                 // (the teams stay: the scoreboard is the play listener's, `drop_level`)
                 self.own.rockets.clear();
                 self.own.mounts.clear();
@@ -1115,6 +1119,15 @@ impl Sim for ModernSim {
             .collect()
     }
 
+    fn in_nether_portal(&self) -> bool {
+        self.portal_cooldown <= 0 && self.touches_portal()
+    }
+
+    #[cfg(test)]
+    fn test_portal_cooldown(&mut self, ticks: i32) {
+        self.portal_cooldown = ticks;
+    }
+
     fn take_reply(&mut self) -> Option<Outbound> {
         self.reply.take()
     }
@@ -1521,6 +1534,9 @@ impl Sim for ModernSim {
             using_item,
         };
         self.packets.clear();
+        if self.portal_cooldown > 0 {
+            self.count_portal_cooldown();
+        }
         self.player.use_effects = if using_item {
             self.use_effects()
         } else {

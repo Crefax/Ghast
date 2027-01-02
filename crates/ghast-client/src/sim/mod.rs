@@ -937,6 +937,19 @@ pub(crate) trait Sim: WorldView + std::fmt::Debug {
     /// moving world border goes on, which [`Sim::step`] advances otherwise (vanilla reads the
     /// wall clock). 26.x: nothing, [`Sim::tick_entities`] advances it in every tick.
     fn tick_border_outside(&mut self) {}
+    /// The player's last tick ended in a nether portal and counted there (1.12.2
+    /// `changingDimension`, 1.16.5 `inNetherPortal`, 26.x
+    /// `PortalProcessor.isInsidePortalThisTick`: no rider, not within the cooldown after a trip).
+    /// 1.8.9: never told (its client closes the screen without a packet, which ghast does not).
+    fn in_nether_portal(&self) -> bool {
+        false
+    }
+    /// Test hook: 26.x, the portal cooldown of the join or respawn packet.
+    #[cfg(test)]
+    #[allow(dead_code, reason = "the engine tests need every version feature")]
+    fn test_portal_cooldown(&mut self, ticks: i32) {
+        let _ = ticks;
+    }
     /// The whole crosshair target (vanilla `GameRenderer.updateTargetedEntity`): the block
     /// pick unless one of `q.entities` is hit nearer. Versions without an entity pick yet
     /// pick blocks only.
@@ -1180,6 +1193,19 @@ pub(super) fn force_position(
     *packets = out;
     *sent_pos = cur;
     *ticks_since_pos = 0;
+}
+
+/// Whether `at` holds for a block the box `bb`, smaller by `eps` on every side, touches
+/// (`Entity.checkBlockCollision`).
+#[cfg(any(feature = "v1_12_2", feature = "v1_16_5", ghast_modern))]
+pub(super) fn touches_block(
+    bb: &ghast_physics::math::Aabb,
+    eps: f64,
+    at: impl Fn(i32, i32, i32) -> bool,
+) -> bool {
+    let cells = |lo: f64, hi: f64| (lo + eps).floor() as i32..=(hi - eps).floor() as i32;
+    cells(bb.min_x, bb.max_x)
+        .any(|x| cells(bb.min_y, bb.max_y).any(|y| cells(bb.min_z, bb.max_z).any(|z| at(x, y, z))))
 }
 
 /// 1.16 blocks whose `onUse` succeeds for a plain right click (GUIs, doors,

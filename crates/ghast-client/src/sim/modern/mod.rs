@@ -147,6 +147,9 @@ pub(crate) struct ModernSim {
     look_snap: Option<(f32, f32)>,
     /// `sleep` or `look_snap` may be set: the engine's `take_news` tests only this.
     news: bool,
+    /// `Entity.portalCooldown`: the ticks until a nether portal counts again, from the join or
+    /// respawn packet of a trip.
+    portal_cooldown: i32,
     /// Blocks pistons move (the client runs the piston itself on a block-event packet).
     pistons: super::pistons::Pistons,
     /// World changes of the pistons, applied right away (kept to reuse the allocation).
@@ -923,6 +926,28 @@ impl ModernSim {
         slept
     }
 
+    /// `Entity.canUsePortal` in a nether portal block: neither riding nor asleep.
+    pub(super) fn touches_portal(&self) -> bool {
+        self.riding.is_none()
+            && self.bed.is_none()
+            && touches_block(&self.player.bb, 1.0e-5, |x, y, z| {
+                let b = self.world.block_state(x, y, z);
+                b.is_some_and(|b| b.block().name() == "nether_portal")
+            })
+    }
+
+    /// The start of a player tick within the portal cooldown: the end of the last one
+    /// (`setAsInsidePortal`: in a portal it starts over, `Player.getDimensionChangingDelay` 10),
+    /// then `processPortalCooldown`.
+    #[cold]
+    #[inline(never)]
+    pub(super) fn count_portal_cooldown(&mut self) {
+        if self.touches_portal() {
+            self.portal_cooldown = 10;
+        }
+        self.portal_cooldown -= 1;
+    }
+
     /// Our sleeping position. While there is one the packet filter lets the entity animations in
     /// (the server's wake-up is one; the rest, everybody's swings, stays out of an awake client).
     pub(super) fn set_bed(&mut self, bed: Option<ghast_protocol::BlockPos>) {
@@ -1031,6 +1056,7 @@ impl ModernSim {
             respawned_asleep: false,
             look_snap: None,
             news: false,
+            portal_cooldown: 0,
             pistons: super::pistons::Pistons::new(),
             piston_edits: super::pistons::Edits::new(),
             piston_uncertain_at: None,

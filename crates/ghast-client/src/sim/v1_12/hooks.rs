@@ -863,6 +863,14 @@ impl Sim for Sim12 {
         self.world.advance_time(50);
     }
 
+    fn in_nether_portal(&self) -> bool {
+        self.ride.is_none()
+            && touches_block(&self.player.bb, 0.001, |x, y, z| {
+                let b = self.world.block_state(x, y, z);
+                b.is_some_and(|b| b.block().id() == 90)
+            })
+    }
+
     fn entities_mut(&mut self) -> Option<&mut ghast_entity::Entities> {
         self.entities.as_mut().map(|t| t.store_mut())
     }

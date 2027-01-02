@@ -413,6 +413,12 @@ impl Sim for Box<dyn Sim> {
     fn tick_border_outside(&mut self) {
         (**self).tick_border_outside();
     }
+    fn in_nether_portal(&self) -> bool {
+        (**self).in_nether_portal()
+    }
+    fn test_portal_cooldown(&mut self, ticks: i32) {
+        (**self).test_portal_cooldown(ticks);
+    }
     fn attributes(&mut self, attributes: &[crate::common::AttributeUpdate]) {
         (**self).attributes(attributes);
     }

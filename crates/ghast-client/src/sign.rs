@@ -81,6 +81,8 @@ pub enum SignCloseReason {
     BlockGone,
     /// 26.x: the player is too far from the sign.
     TooFar,
+    /// 26.x: the player stands in a nether portal.
+    Portal,
 }
 
 /// What happened to the sign editor since the behaviour's previous tick

@@ -105,26 +105,33 @@ fn feed(e: &mut Engine<Box<dyn Sim>>, raw: &RawPacket) {
 
 /// A sign (or stone) block at `pos` through the version's `block_change`.
 fn put_block(e: &mut Engine<Box<dyn Sim>>, pos: BlockPos, sign: bool) {
+    if sign {
+        put_named(e, pos, "oak_sign", 63 << 4);
+    } else {
+        put_named(e, pos, "stone", 1 << 4);
+    }
+}
+
+/// The block `name` (1.8.9 / 1.12.2: the state `legacy`) at `pos`.
+fn put_named(e: &mut Engine<Box<dyn Sim>>, pos: BlockPos, name: &str, legacy: i32) {
     let v = e.core.opts.caps.version;
     let raw = match v {
         GameVersion::V1_8_9 => raw(&ghast_protocol::v1_8::play::clientbound::BlockChange {
             location: pos,
-            r#type: if sign { 63 << 4 } else { 1 << 4 },
+            r#type: legacy,
         }),
         GameVersion::V1_12_2 => raw(&ghast_protocol::v1_12_2::play::clientbound::BlockChange {
             location: pos,
-            r#type: if sign { 63 << 4 } else { 1 << 4 },
+            r#type: legacy,
         }),
         GameVersion::V1_16_5 => {
-            let b = ghast_data::v1_16_5::Block::from_name(if sign { "oak_sign" } else { "stone" })
-                .unwrap();
+            let b = ghast_data::v1_16_5::Block::from_name(name).unwrap();
             raw(&ghast_protocol::v1_16_5::play::clientbound::BlockChange {
                 location: pos,
                 r#type: i32::from(b.default_state().id()),
             })
         }
         _ => {
-            let name = if sign { "oak_sign" } else { "stone" };
             let id = match v {
                 GameVersion::V26_1 => ghast_data::v26_1::Block::from_name(name)
                     .unwrap()
@@ -1149,6 +1156,98 @@ fn others_and_missing_beds() {
             // 1.16.5's setPositionInBed and 26.1 / 26.2's setPosToBed do not look at the
             // block (oracle `sleep_no_bed`)
             assert_eq!((p.x, p.z), (9.5, 9.5), "{v:?}");
+        }
+    }
+}
+
+/// The player in a nether portal: a container and the own inventory close with their packet before
+/// the movement (1.8.9's client closes without one: ghast leaves them open), the sign editor and a
+/// dialog that does not pause on 26.x only. Outside the portal, and on 26.x for as long as the
+/// player stays in the portal it came through, the screens stay.
+#[test]
+fn a_portal_closes_the_screens() {
+    use ghast_inventory::{Outgoing, WindowKind};
+    const NONE: [u8; 0] = [];
+    let closes = |out: &[Outbound]| -> Vec<u8> {
+        let id = |o: &Outbound| match o {
+            Outbound::Inventory(Outgoing::CloseWindow(id)) => Some(*id),
+            _ => None,
+        };
+        out.iter().filter_map(id).collect()
+    };
+    let tick = |e: &mut Engine<Box<dyn Sim>>, f: &mut dyn FnMut(&mut TickContext<'_>)| {
+        e.note_inbound(Instant::now());
+        e.tick(&mut Script(f), Instant::now());
+        std::mem::take(e.outbound())
+    };
+    for v in versions() {
+        for cooldown in [0, 10] {
+            if cooldown != 0 && !modern(v) {
+                continue;
+            }
+            let mut e = sign_engine(v);
+            e.sim.test_portal_cooldown(cooldown);
+            let p = e.core.pose.pos;
+            let at = BlockPos::new(p.x.floor() as i32, p.y.floor() as i32, p.z.floor() as i32);
+            let chest = |e: &mut Engine<Box<dyn Sim>>| {
+                let kind = WindowKind::Chest { rows: 3 };
+                e.core.inv.on_open_window(5, Some(kind), "Menu".into());
+                e.handle(Inbound::OpenWindow(5));
+            };
+            let what = format!("{v:?} cooldown {cooldown}");
+            chest(&mut e);
+            assert_eq!(
+                closes(&tick(&mut e, &mut |_| {})),
+                NONE,
+                "{what}: no portal"
+            );
+            put_named(&mut e, at, "nether_portal", 90 << 4 | 1);
+            let on = v != GameVersion::V1_8_9 && cooldown == 0;
+            let one = |id: u8| if on { vec![id] } else { vec![] };
+            for _ in 0..20 {
+                if !on {
+                    assert_eq!(closes(&tick(&mut e, &mut |_| {})), NONE, "{what}");
+                }
+            }
+            let out = tick(&mut e, &mut |_| {});
+            assert_eq!(closes(&out), one(5), "{what}: {out:?}");
+            assert_eq!(e.core.inv.gui_open(), !on, "{what}");
+            let mut closed = false;
+            tick(&mut e, &mut |ctx| closed = ctx.events().inventory.closed);
+            assert_eq!(closed, on, "{what}: the behaviour is told");
+            e.core.inv.on_close_window();
+            let out = tick(&mut e, &mut |ctx| ctx.open_inventory().unwrap());
+            assert_eq!(closes(&out), one(0), "{what}");
+            e.core.inv.on_close_window();
+            if cooldown != 0 {
+                // out of it for ten ticks: it counts again
+                put_named(&mut e, at, "air", 0);
+                for _ in 0..10 {
+                    tick(&mut e, &mut |_| {});
+                }
+                put_named(&mut e, at, "nether_portal", 90 << 4 | 1);
+                chest(&mut e);
+                assert_eq!(closes(&tick(&mut e, &mut |_| {})), [5], "{what}: again");
+                continue;
+            }
+            put_block(&mut e, SIGN, true);
+            feed(&mut e, &open_packet(v, SIGN, true));
+            let out = tick(&mut e, &mut |_| {});
+            let signs = out
+                .iter()
+                .filter(|o| matches!(o, Outbound::UpdateSign { .. }))
+                .count();
+            assert_eq!(signs, usize::from(modern(v)), "{what}");
+            assert_eq!(e.core.screens.sign.is_none(), modern(v), "{what}");
+            if modern(v) {
+                for pause in [true, false] {
+                    let mut d = crate::dialog::decode_reference(0, None);
+                    d.pause = pause;
+                    e.handle(Inbound::ShowDialog(Arc::new(d)));
+                    tick(&mut e, &mut |_| {});
+                    assert_eq!(e.core.screens.dialog.is_some(), pause, "{what}");
+                }
+            }
         }
     }
 }

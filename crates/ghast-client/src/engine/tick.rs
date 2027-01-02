@@ -474,6 +474,9 @@ fn block_predictions<S: Sim>(c: &mut Core, sim: &mut S) {
 /// tick: the other entities, then the movement packets the version holds back until after them.
 #[inline(always)]
 fn movement<S: Sim>(c: &mut Core, sim: &mut S) {
+    if c.rare || c.inv.gui_open() {
+        portal_closes_screens(c, &*sim);
+    }
     // The keys the movement reads: none while dead (`isMovementBlocked`, the death screen
     // releases them) or while a screen is open (`setScreen` releases them).
     let controls = movement_controls(c);

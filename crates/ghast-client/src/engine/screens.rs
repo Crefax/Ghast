@@ -251,6 +251,34 @@ pub(super) fn rare_keys(c: &Core, sim: &(impl Sim + ?Sized)) -> (bool, bool, f64
     )
 }
 
+/// The player's tick in a nether portal with a screen open (1.12.2 / 1.16.5 `updateNausea`, 26.x
+/// `LocalPlayer.handlePortalTransitionEffect`): every screen that does not pause a singleplayer
+/// game closes, a container and the player's inventory with their packet, on 26.x the sign editor
+/// with its lines and a dialog that says so. (The sleep and the death screen come back at once.)
+#[cold]
+#[inline(never)]
+pub(super) fn portal_closes_screens(c: &mut Core, sim: &(impl Sim + ?Sized)) {
+    if c.dead || !sim.in_nether_portal() {
+        return;
+    }
+    if c.inv.gui_open() {
+        log::debug!("[{}] t{} a portal closed the screen", c.opts.name, c.tick);
+        let id = c.inv.window().map_or(0, |w| w.id() as u8);
+        // (as if the server had closed it: the behaviour sees `closed`)
+        c.inv.on_close_window();
+        c.open_window = 0;
+        let o = ghast_inventory::Outgoing::CloseWindow(id);
+        c.out.push(Outbound::Inventory(o));
+    }
+    if c.opts.caps.sign_editor == crate::sign::SignRules::Sided {
+        close_sign_screen(c, Some(crate::sign::SignCloseReason::Portal));
+    }
+    if c.screens.dialog.as_ref().is_some_and(|d| !d.pause) {
+        c.screens.clear_dialog();
+        c.update_rare();
+    }
+}
+
 /// The movement keys of this tick's step: [`Controls::NONE`] while dead (`isMovementBlocked`
 /// at health 0; the death screen released the keys) and, unless switched off
 /// ([`crate::Client::gui_releases_keys`]), while a screen is open (a window, the player
