@@ -793,6 +793,8 @@ impl TabCompleteResponse {
 struct Waiting {
     request: u32,
     wire: i32,
+    /// The engine tick of the request.
+    tick: u64,
     /// 1.8 – 1.12.2: the replaced range (the last word).
     start: i32,
     length: i32,
@@ -800,6 +802,9 @@ struct Waiting {
 
 /// Most requests kept waiting for an answer (older ones are forgotten).
 const MAX_WAITING: usize = 32;
+/// Ticks after which a request counts as not answered on 1.8 – 1.12.2, whose answers name none (a
+/// server may say nothing when it has no suggestion).
+const ANSWER_TICKS: u64 = 100;
 
 /// The client side of tab completion: request numbers, the wire's transaction ids (vanilla's
 /// `ClientSuggestionProvider.pendingSuggestionsId`) and the requests waiting for answers.
@@ -824,7 +829,7 @@ impl Default for TabCompleter {
 impl TabCompleter {
     /// A new request for `text`: its number and the wire transaction id (vanilla
     /// `++pendingSuggestionsId`).
-    pub(crate) fn request(&mut self, text: &str) -> (u32, i32) {
+    pub(crate) fn request(&mut self, text: &str, tick: u64) -> (u32, i32) {
         let request = self.next_request;
         self.next_request = self.next_request.wrapping_add(1);
         self.pending_wire = self.pending_wire.wrapping_add(1);
@@ -833,32 +838,41 @@ impl TabCompleter {
         let units = |s: &str| s.encode_utf16().count() as i32;
         let start = text.rfind(' ').map_or(0, |i| units(&text[..=i]));
         let length = units(text) - start;
+        // The ids start again once the pending request is answered: an older one with this id was
+        // never answered, and the next answer is not its own.
+        let id = self.pending_wire;
+        self.waiting.retain(|w| w.wire != id);
         if self.waiting.len() == MAX_WAITING {
             self.waiting.pop_front();
         }
         self.waiting.push_back(Waiting {
             request,
             wire: self.pending_wire,
+            tick,
             start,
             length,
         });
         (request, self.pending_wire)
     }
 
-    /// Matches an answer to its request: 1.13+ by transaction id (the oldest waiting request
-    /// with it), 1.8 – 1.12.2 the oldest waiting one.
-    pub(crate) fn answer(&mut self, r: TabCompleteResponse) -> TabCompletion {
-        let at = match r.transaction_id {
+    /// Matches an answer to its request: 1.13+ by transaction id, 1.8 – 1.12.2 the oldest waiting
+    /// one that is not [`ANSWER_TICKS`] old.
+    pub(crate) fn answer(&mut self, r: TabCompleteResponse, tick: u64) -> TabCompletion {
+        let w = match r.transaction_id {
             Some(id) => {
                 // completeCustomSuggestions: the pending request is done.
                 if id == self.pending_wire {
                     self.pending_wire = -1;
                 }
-                self.waiting.iter().position(|w| w.wire == id)
+                let at = self.waiting.iter().position(|w| w.wire == id);
+                at.and_then(|i| self.waiting.remove(i))
             }
-            None => (!self.waiting.is_empty()).then_some(0),
+            None => {
+                self.waiting
+                    .retain(|w| tick.saturating_sub(w.tick) <= ANSWER_TICKS);
+                self.waiting.pop_front()
+            }
         };
-        let w = at.and_then(|i| self.waiting.remove(i));
         let (start, length) = match (r.range, w) {
             (Some(range), _) => range,
             (None, Some(w)) => (w.start, w.length),
@@ -1052,26 +1066,45 @@ mod tests {
     #[test]
     fn tab_completer() {
         let mut c = TabCompleter::default();
-        assert_eq!(c.request("/ti"), (0, 0));
-        let a = c.answer(TabCompleteResponse::new(Some(0), Some((1, 2)), vec![]));
+        assert_eq!(c.request("/ti", 0), (0, 0));
+        let a = c.answer(TabCompleteResponse::new(Some(0), Some((1, 2)), vec![]), 0);
         assert_eq!((a.request, a.start, a.length), (Some(0), 1, 2));
         // answered: the next request uses id 0 again; two in flight use 0 and 1
-        assert_eq!(c.request("/a"), (1, 0));
-        assert_eq!(c.request("/b"), (2, 1));
-        let b = c.answer(TabCompleteResponse::new(Some(1), Some((1, 1)), vec![]));
+        assert_eq!(c.request("/a", 0), (1, 0));
+        assert_eq!(c.request("/b", 0), (2, 1));
+        let b = c.answer(TabCompleteResponse::new(Some(1), Some((1, 1)), vec![]), 0);
         assert_eq!(b.request, Some(2));
-        let a = c.answer(TabCompleteResponse::new(Some(0), Some((1, 1)), vec![]));
+        let a = c.answer(TabCompleteResponse::new(Some(0), Some((1, 1)), vec![]), 0);
         assert_eq!(a.request, Some(1));
-        assert_eq!(c.request("/x"), (3, 0));
+        assert_eq!(c.request("/x", 0), (3, 0));
+        // a request the server says nothing to (/nosuch) does not shift the answers after it
+        let mut c = TabCompleter::default();
+        assert_eq!(c.request("/nosuch x", 0), (0, 0));
+        assert_eq!(c.request("/b", 1), (1, 1));
+        let b = c.answer(TabCompleteResponse::new(Some(1), None, vec![]), 2);
+        assert_eq!(b.request, Some(1));
+        for k in 2..10 {
+            assert_eq!(c.request("/c", 3), (k, 0));
+            let r = c.answer(TabCompleteResponse::new(Some(0), None, vec![]), 4);
+            assert_eq!(r.request, Some(k));
+        }
+        let mut c = TabCompleter::default();
+        c.request("/nosuch x", 10);
+        c.request("/b", 10 + ANSWER_TICKS);
+        let b = c.answer(
+            TabCompleteResponse::new(None, None, vec![]),
+            12 + ANSWER_TICKS,
+        );
+        assert_eq!(b.request, Some(1));
         // legacy: in order, last word
         let mut c = TabCompleter::default();
-        c.request("/tp Al");
-        c.request("hi ");
-        let a = c.answer(TabCompleteResponse::new(None, None, vec![]));
+        c.request("/tp Al", 0);
+        c.request("hi ", 0);
+        let a = c.answer(TabCompleteResponse::new(None, None, vec![]), 0);
         assert_eq!((a.request, a.start, a.length), (Some(0), 4, 2));
-        let b = c.answer(TabCompleteResponse::new(None, None, vec![]));
+        let b = c.answer(TabCompleteResponse::new(None, None, vec![]), 0);
         assert_eq!((b.request, b.start, b.length), (Some(1), 3, 0));
-        let u = c.answer(TabCompleteResponse::new(None, None, vec![]));
+        let u = c.answer(TabCompleteResponse::new(None, None, vec![]), 0);
         assert_eq!(u.request, None);
     }
 }

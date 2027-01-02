@@ -430,7 +430,7 @@ impl TickContext<'_> {
         block: Option<ghast_protocol::BlockPos>,
     ) -> u32 {
         let text = text.into();
-        let (request, id) = self.core.tabs.request(&text);
+        let (request, id) = self.core.tabs.request(&text, self.core.tick);
         self.core.out.push(Outbound::TabComplete {
             id,
             text,

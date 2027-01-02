@@ -93,7 +93,7 @@ fn hud_packet(c: &mut Core, p: Inbound) {
             }
         }
         Inbound::TabComplete(r) => {
-            let t = c.tabs.answer(r);
+            let t = c.tabs.answer(r, c.tick);
             let m = c.pending.more();
             if m.tabs.len() < MAX_PENDING_TABS {
                 m.tabs.push(t);
