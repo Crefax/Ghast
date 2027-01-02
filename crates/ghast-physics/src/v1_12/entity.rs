@@ -65,13 +65,13 @@ impl Pusher {
 
 /// The push rule of a 1.12 entity type (registry path, `"player"` for other players), or `None`
 /// when its client tick never pushes the player: living entities push except bats, parrots,
-/// armor stands and the ender dragon; boats push; everything else (minecarts, items,
+/// armor stands, the ender dragon and vexes (no clip while they tick); boats push; everything else (minecarts, items,
 /// projectiles, …) does not. `living` is `instanceof LivingEntity` of the type.
 #[must_use]
 pub fn push_kind(name: &str, living: bool) -> Option<PushKind> {
     match name {
         "boat" => Some(PushKind::Boat),
-        "bat" | "parrot" | "armor_stand" | "ender_dragon" => None,
+        "bat" | "parrot" | "armor_stand" | "ender_dragon" | "vex" => None,
         "player" => Some(PushKind::Living),
         _ if living => Some(PushKind::Living),
         _ => None,
@@ -315,7 +315,7 @@ mod tests {
         assert_eq!(push_kind("zombie", true), Some(PushKind::Living));
         assert_eq!(push_kind("player", false), Some(PushKind::Living));
         assert_eq!(push_kind("boat", false), Some(PushKind::Boat));
-        for n in ["bat", "parrot", "armor_stand", "ender_dragon"] {
+        for n in ["bat", "parrot", "armor_stand", "ender_dragon", "vex"] {
             assert_eq!(push_kind(n, true), None, "{n}");
         }
         assert_eq!(push_kind("minecart", false), None);

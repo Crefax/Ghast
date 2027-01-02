@@ -120,9 +120,9 @@ impl Pusher {
 }
 
 /// The push rule of a 26.1 entity type (registry name without namespace) for the local player,
-/// or `None` when its client tick never pushes the player: living entities except bats, parrots
-/// and armor stands push; boats and rafts push; everything else (minecarts, items, projectiles,
-/// …) does not. `living` is `instanceof LivingEntity` of the type
+/// or `None` when its client tick never pushes the player: living entities except bats, parrots,
+/// armor stands, the ender dragon and vexes (the last two have no physics while they tick) push;
+/// boats and rafts push; everything else (minecarts, items, projectiles, …) does not. `living` is `instanceof LivingEntity` of the type
 /// (`ghast_data::v26_1::entity_type(id).is_living()`).
 #[must_use]
 pub fn push_kind_26_1(name: &str, living: bool) -> Option<PushKind> {
@@ -130,7 +130,7 @@ pub fn push_kind_26_1(name: &str, living: bool) -> Option<PushKind> {
         return Some(PushKind::Boat);
     }
     match name {
-        "bat" | "parrot" | "armor_stand" => None,
+        "bat" | "parrot" | "armor_stand" | "ender_dragon" | "vex" => None,
         _ if living => Some(PushKind::Living),
         _ => None,
     }

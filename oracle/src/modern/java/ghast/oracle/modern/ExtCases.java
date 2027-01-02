@@ -726,6 +726,8 @@ final class ExtCases {
         large.attributeBases.put("minecraft:scale", 16.0);
         l.add(large.spawn(15.5, 64, 0.5, 0, 0).run(30, 0).run(15, LEFT));
         teams(l);
+        l.add(with(flat("no_push_vex_ender_dragon"), sp(100, "vex", 0.3, 64, 0.6), sp(101, "ender_dragon", 0.9, 64, 0.4))
+                .desc("vexes (no physics while they tick) and the ender dragon do not push players").spawn(0.5, 64, 0.5, 0, 0).run(30, 0));
         return l;
     }
 

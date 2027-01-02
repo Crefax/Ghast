@@ -914,6 +914,12 @@ impl Near12 {
             if c.class == Class12::Player && t.tab_game_mode(&e.uuid()) == Some(3) {
                 continue;
             }
+            // So does a vex while it ticks (it still blocks a boat and a placed block).
+            if c.class == Class12::Living
+                && ghast_entity::v1_12::info(e.entity_type()).is_some_and(|i| i.name == "vex")
+            {
+                continue;
+            }
             // EntityPredicate.method_13025: the pusher's and the player's team rules.
             if self.teams.any_rule() {
                 let mut buf = [0u8; 36];

@@ -168,6 +168,8 @@ final class EntityCases {
         l.add(with(flat("boat_push_aligned_zero"), sp(100, "boat", 0.0, 64, 1.2))
                 .desc("player at x = -0.0, a boat at x = +0.0")
                 .spawn(-0.0, 64, 0.0, 0, 0).velocity(0.0, -0.0, 0.0).run(30, 0));
+        l.add(with(flat("no_push_vex_ender_dragon"), sp(100, "vex", 0.3, 64, 0.6), sp(101, "ender_dragon", 0.9, 64, 0.4))
+                .desc("vexes (no clip while they tick) and the ender dragon do not push players").spawn(0.5, 64, 0.5, 0, 0).run(30, 0));
         return l;
     }
 
