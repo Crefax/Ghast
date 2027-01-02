@@ -62,9 +62,9 @@ export function effectList(v: View): ShownEffect[] {
   }).sort((a, b) => Number(b.ambient) - Number(a.ambient) || (a.left === b.left ? 0 : b.left - a.left));
 }
 
-/** `1:05`, `1:02:03`; `**:**` where an old version does not count. */
+/** `1:05`, `1:02:03`; `**:**` or the sign for it where there is no end. */
 export function timeLeft(ticks: number, v: Pick<View, 'version'>): string {
-  if (ticks === Infinity || (v.version < 19 && ticks > 32767)) return v.version < 19 ? '**:**' : '\u221e';
+  if (ticks === Infinity) return v.version < 19 ? '**:**' : '\u221e';
   const s = Math.floor(ticks / 20), two = (n: number) => String(n).padStart(2, '0'), h = Math.floor(s / 3600);
   if (v.version < 19) return `${Math.floor(s / 60)}:${two(s % 60)}`;
   return h ? `${two(h)}:${two(Math.floor(s / 60) % 60)}:${two(s % 60)}` : `${two(Math.floor(s / 60))}:${two(s % 60)}`;

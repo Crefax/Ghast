@@ -604,7 +604,10 @@ impl Panels {
             if e.amplifier != 0 {
                 row["amp"] = e.amplifier.into();
             }
-            if !e.is_infinite() {
+            // (up to 1.16.5 a packet can say no more than 32767 ticks, and the client takes just
+            // that for an effect that does not end)
+            let old = matches!(version, Inv::V1_8 | Inv::V1_12 | Inv::V1_16_5);
+            if !e.is_infinite() && !(old && e.duration == 32767) {
                 let until = e.received_tick.saturating_add_signed(i64::from(e.duration));
                 row["until"] = until.into();
             }

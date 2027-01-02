@@ -256,7 +256,8 @@ async fn fill(c: &mut Conn) {
         food_saturation: 2.0,
     })
     .await;
-    for (effect_id, duration) in [(1, 600), (16, 900)] {
+    // (32767: one that does not end)
+    for (effect_id, duration) in [(1, 600), (16, 900), (8, 32767), (12, 32766)] {
         c.send(&cb::EntityEffect {
             entity_id: ME,
             effect_id,
@@ -504,9 +505,16 @@ async fn panels_of_a_session() {
     let slots = json!({"4": diamonds, "5": granite, "54": sword});
     assert_eq!(window["slots"], slots);
     let effects = page.patched[&s::EFFECTS]["effects"].as_object().unwrap();
-    assert_eq!(effects.keys().collect::<Vec<_>>(), ["minecraft:speed"]);
-    assert_eq!(effects["minecraft:speed"]["amp"], 1);
-    assert!(effects["minecraft:speed"]["until"].as_u64().unwrap() >= 600);
+    let (speed, jump, fire) = (
+        &effects["minecraft:speed"],
+        &effects["minecraft:jump_boost"],
+        &effects["minecraft:fire_resistance"],
+    );
+    assert_eq!(effects.len(), 3);
+    assert_eq!(speed["amp"], 1);
+    assert!(speed["until"].as_u64().unwrap() >= 600);
+    assert!(fire["until"].as_u64().unwrap() >= 32766);
+    assert_eq!(jump, &json!({"amp": 1}), "it does not end");
 
     let tab = &page.patched[&s::TABLIST];
     let eve = "07070707-0707-0707-0707-070707070707";

@@ -392,7 +392,7 @@ describe('boss bars and effects', () => {
   it('the time that is left, as the version writes it', () => {
     const at = (version: number) => ({ version }) as View;
     expect([timeLeft(1300, at(26)), timeLeft(73_300, at(26)), timeLeft(Infinity, at(26))]).toEqual(['01:05', '01:01:05', '\u221e']);
-    expect([timeLeft(1300, at(8)), timeLeft(40_000, at(8))]).toEqual(['1:05', '**:**']);
+    expect([timeLeft(1300, at(8)), timeLeft(32_766, at(8)), timeLeft(Infinity, at(8))]).toEqual(['1:05', '27:18', '**:**']);
     // at the smallest scale they are written whole: never wider than an icon and its gap
     const short = [0, 199, 1300, 11_999, 12_000, 118_799, 118_800, 1_000_000].map(t => shortTime(t, at(26)));
     expect(short).toEqual(['0:00', '0:09', '1:05', '9:59', '10m', '98m', '1h', '13h']);
