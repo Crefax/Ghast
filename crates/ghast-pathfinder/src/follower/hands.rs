@@ -30,6 +30,9 @@ pub(super) struct Hands {
     pub(super) digging: bool,
     /// The block the left button was last held on (a dig under way: no slot change).
     pub(super) dig_at: Option<[i32; 3]>,
+    /// The block (and its raw state) of the dig asked for that may be broken: the rules are asked
+    /// again only for another ([`Follower::must_not_break`]).
+    pub(super) may_break: Option<([i32; 3], u32)>,
     /// Ticks before a fresh press of the left button may start the next dig: a player
     /// holding the button waits out vanilla's hit delay after a block broke, a fresh press
     /// would not ([`HIT_DELAY`]).
@@ -52,6 +55,7 @@ impl Hands {
     pub(super) fn let_go(&mut self) {
         self.digging = false;
         self.dig_at = None;
+        self.may_break = None;
         self.place_wait = 0;
     }
 }
@@ -121,6 +125,7 @@ impl Follower {
             // keeps `dig_at`): else `can_pause` waits for its end. A block it broke since the last
             // tick is counted already (`watch_digs` runs first).
             self.hands.dig_at = None;
+            self.hands.may_break = None;
             return ControlFlow::Continue(());
         };
         // Another block than the plan saw, put there since (or while it was dug): one the plan
@@ -175,16 +180,21 @@ impl Follower {
 
     /// Whether the planner never digs the block at `d` as it is now: not diggable, harder than
     /// [`crate::DigCost::max_hardness`], or forbidden by the [`crate::Constraints`].
-    fn must_not_break<I: Io + ?Sized>(&self, ctx: &I, d: [i32; 3], version: Version) -> bool {
+    fn must_not_break<I: Io + ?Sized>(&mut self, ctx: &I, d: [i32; 3], version: Version) -> bool {
         let cfg = self.pf.config();
         let (Some(dig), Some(raw)) = (&cfg.dig, world_of(ctx).raw_block(d[0], d[1], d[2])) else {
             return false;
         };
+        if self.hands.may_break == Some((d, raw)) {
+            return false;
+        }
         let t = table(version);
         let c = t.classes[t.index(raw) as usize];
-        !c.has(flag::DIGGABLE)
+        let forbidden = !c.has(flag::DIGGABLE)
             || f64::from(c.hardness) > dig.max_hardness
-            || cfg.constraints.forbids_break(version, raw, d)
+            || cfg.constraints.forbids_break(version, raw, d);
+        self.hands.may_break = (!forbidden).then_some((d, raw));
+        forbidden
     }
 
     /// Phase: the place the path asks for, or else the block it asks to click, if any.

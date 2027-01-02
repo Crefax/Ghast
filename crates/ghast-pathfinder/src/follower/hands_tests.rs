@@ -181,6 +181,30 @@ fn a_forbidden_block_in_the_way_of_a_dig_stays() {
     );
 }
 
+/// The rules are asked once per block dug, not in every tick of its dig.
+#[test]
+fn the_dig_rules_are_asked_once_per_block() {
+    use crate::constraints::ASKED;
+    fn check<P: Physics, W: BlockSource>(w: &W, v: Version, _: Ids) {
+        let rules = Constraints::default().no_break_block("chest");
+        let pf = Pathfinder::new(digging(1.0).with_constraints(rules));
+        let mut f = Follower::new(pf, FollowConfig::default());
+        f.goto(Goal::Block([12, 64, 0]));
+        let mut io = SimIo::<P, W>::new(w, [0.5, 64.0, 0.5]);
+        ASKED.set(0);
+        assert_eq!(run(&mut f, &mut io), FollowStatus::Arrived, "{v:?}");
+        assert_eq!((io.digs, ASKED.get()), (4, 4), "{v:?}");
+    }
+    both(
+        |ids, fill| {
+            fill([6, 64, -32], [6, 72, 47], ids.dirt);
+            fill([8, 64, -32], [8, 72, 47], ids.dirt);
+        },
+        check::<P18, _>,
+        check::<P264, _>,
+    );
+}
+
 /// A left button the follower did not press: a walk without doors, digging and placing never
 /// uses the hands and leaves it held, standing for a plan, on a replan and on arrival. A path
 /// that may use the hands lets go of it, as before.

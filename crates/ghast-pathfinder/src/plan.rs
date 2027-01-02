@@ -75,7 +75,8 @@ pub struct Config {
     /// with digs). The follower digs with the hotbar's best tool for each block and prices the
     /// digs by it (`FollowConfig::with_tools`). Never dug are blocks beside or under water and
     /// lava, and ice that would leave water behind: over a block or a liquid, also with a silk
-    /// touch tool (the follower digs it in creative mode).
+    /// touch tool and in the nether, where it would leave none (the follower digs it in creative
+    /// mode).
     pub dig: Option<DigCost>,
     /// Place blocks, at this cost in ticks per block (default off): fill a one-deep hole,
     /// bridge over a gap (sneaking to the edge, placing against the side of the floor block),

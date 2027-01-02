@@ -160,6 +160,8 @@ impl Constraints {
     /// Whether the block `raw` at `p` must not be broken.
     #[cfg_attr(not(feature = "client"), allow(dead_code))]
     pub(crate) fn forbids_break(&self, version: Version, raw: u32, p: [i32; 3]) -> bool {
+        #[cfg(test)]
+        ASKED.set(ASKED.get() + 1);
         self.no_break_areas.iter().any(|a| a.contains(p))
             || self.no_break.iter().any(|n| {
                 raw_states(version, n.strip_prefix("minecraft:").unwrap_or(n)).get(raw as usize)
@@ -181,6 +183,13 @@ impl Constraints {
             stay_inside: self.stay_inside,
         }))
     }
+}
+
+#[cfg(test)]
+thread_local! {
+    /// How often this test's thread asked [`Constraints::forbids_break`] (each name is a lookup
+    /// behind a lock).
+    pub(crate) static ASKED: std::cell::Cell<u32> = const { std::cell::Cell::new(0) };
 }
 
 /// A bitmap.
