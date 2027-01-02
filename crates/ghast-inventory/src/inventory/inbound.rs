@@ -31,6 +31,12 @@ impl Inventory {
         if self.screen != ScreenState::None {
             self.close_screen();
         }
+        // 26.x: the new menu carries nothing; window 0 keeps its stack until this one is closed
+        #[cfg(modern)]
+        if self.version.is_modern() {
+            self.cursor_player = self.m.cursor.take();
+            self.events.cursor_changed |= self.cursor_player.is_some();
+        }
         let n = kind.container_len(self.version);
         self.m.container = vec![None; n];
         self.m.merchant = (kind == WindowKind::Merchant
@@ -409,7 +415,8 @@ impl Inventory {
 
     /// 26.1 `container_set_content` (vanilla `initializeContents`): window 0 or the open
     /// container's slots, its carried stack and its state id. Window 0's carried stack only
-    /// shows while no container is open (the client keeps one per menu).
+    /// shows while no container is open (the client keeps one per menu): it is there once the
+    /// container closes.
     pub fn on_window_items_modern(
         &mut self,
         window_id: i32,
@@ -456,6 +463,18 @@ impl Inventory {
         }
         if current {
             self.on_set_cursor(carried.map(Stack::detached));
+            return;
+        }
+        #[cfg(modern)]
+        {
+            let carried = self.normalize(carried.map(Stack::detached));
+            if carried != self.cursor_player {
+                // a click of window 0 still settles: its cursor was another
+                if self.watching_modern(None).is_some_and(|p| p.window_id == 0) {
+                    self.reject_pending_modern();
+                }
+                self.cursor_player = carried;
+            }
         }
     }
 

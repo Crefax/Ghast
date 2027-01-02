@@ -198,13 +198,94 @@ fn full_resend_is_judged_by_its_slots() {
     }
 }
 
+/// Each menu carries its own stack: one on the cursor of the inventory screen is not in the
+/// windows the server opens over it, and is there again once the last of them closed, by the
+/// server or by the player.
+#[test]
+fn windows_keep_the_cursor_of_the_inventory_screen() {
+    for v in versions() {
+        for (by_server, escape) in [(true, false), (false, false), (false, true)] {
+            let stone = item(v, "stone", 5);
+            let mut inv = player(v, &[(9, stone.clone())]);
+            let pick = Click::Pickup {
+                slot: 9,
+                right: false,
+            };
+            click(&mut inv, pick);
+            assert_eq!(outcome(&mut inv), ClickOutcome::Accepted, "{v:?}");
+            if escape {
+                // the client's own menu keeps it too, until the server says otherwise
+                inv.tick();
+                inv.close().unwrap();
+            }
+            for id in [1, 2] {
+                open(&mut inv, id, "generic_9x3");
+                assert_eq!(inv.cursor(), None, "{v:?}");
+                inv.on_window_items_modern(id, 1, vec![None; 63], None);
+                // a stack of the window's own goes with it
+                inv.on_set_cursor(Some(item(v, "dirt", 1)));
+                assert_eq!(inv.cursor(), Some(&item(v, "dirt", 1)), "{v:?}");
+            }
+            inv.tick();
+            inv.drain_events();
+            if by_server {
+                inv.on_close_window();
+            } else {
+                inv.close().unwrap();
+            }
+            assert_eq!(inv.cursor(), Some(&stone), "{v:?}");
+            assert!(inv.drain_events().cursor_changed, "{v:?}");
+            // the next click of the inventory screen is predicted with it
+            inv.on_window_items_modern(0, 2, vec![None; 46], Some(stone.clone()));
+            inv.tick();
+            inv.open_inventory().unwrap();
+            inv.tick();
+            click(&mut inv, pick);
+            assert_eq!(inv.cursor(), None, "{v:?}");
+            assert_eq!(inv.slot(9), Some(&stone), "{v:?}");
+        }
+    }
+}
+
+/// The server's word on window 0's carried stack counts while a container is open, and a click
+/// that settles is not rejected by the container's empty cursor.
+#[test]
+fn the_server_corrects_the_kept_cursor() {
+    for v in versions() {
+        let mut inv = player(v, &[(9, item(v, "stone", 5))]);
+        let pick = Click::Pickup {
+            slot: 9,
+            right: false,
+        };
+        click(&mut inv, pick);
+        open(&mut inv, 1, "generic_9x3");
+        inv.on_window_items_modern(1, 1, vec![None; 63], None);
+        assert_eq!(outcome(&mut inv), ClickOutcome::Accepted, "{v:?}");
+        inv.on_window_items_modern(0, 3, vec![None; 46], Some(item(v, "stone", 2)));
+        assert_eq!(inv.cursor(), None, "{v:?}");
+        inv.on_close_window();
+        assert_eq!(inv.cursor(), Some(&item(v, "stone", 2)), "{v:?}");
+        // nothing left behind: nothing comes back
+        inv.on_set_cursor(None);
+        open(&mut inv, 2, "generic_9x3");
+        inv.on_set_cursor(Some(item(v, "dirt", 1)));
+        inv.on_close_window();
+        assert_eq!(inv.cursor(), None, "{v:?}");
+    }
+}
+
+/// The server opens window `id` of menu `name`.
+fn open(inv: &mut Inventory, id: i32, name: &str) {
+    let menu = (0..256)
+        .find(|&m| modern::menu_name(inv.version(), m) == Some(name))
+        .expect(name);
+    inv.on_open_screen_modern(id, menu, ByteString::from_static("{}"));
+}
+
 /// Window 1 of menu `name` with these stacks in its first slots.
 fn window(v: Version, name: &str, slots: &[Option<Stack>], len: usize) -> Inventory {
-    let menu = (0..256)
-        .find(|&m| modern::menu_name(v, m) == Some(name))
-        .expect(name);
     let mut inv = Inventory::new(v).unwrap();
-    inv.on_open_screen_modern(1, menu, ByteString::from_static("{}"));
+    open(&mut inv, 1, name);
     let mut items = slots.to_vec();
     items.resize(len, None);
     inv.on_window_items_modern(1, 1, items, None);

@@ -384,10 +384,17 @@ impl Inventory {
         }
         // 26.1: only the server empties the cursor (`removed` checks for a ServerPlayer); the
         // client's player inventory menu keeps its own, so closing window 0 keeps the cursor,
-        // and closing a container returns to window 0's (empty) one.
+        // and closing a container returns to window 0's one.
         let keep_cursor = self.version.is_modern() && self.screen == ScreenState::Inventory;
-        if !keep_cursor && self.m.cursor.take().is_some() {
-            self.events.cursor_changed = true;
+        if !keep_cursor {
+            #[cfg(modern)]
+            let back = self.cursor_player.take();
+            #[cfg(not(modern))]
+            let back = None;
+            if self.m.cursor != back {
+                self.m.cursor = back;
+                self.events.cursor_changed = true;
+            }
         }
         let creative = self
             .creative16

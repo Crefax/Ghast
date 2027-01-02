@@ -745,6 +745,10 @@ pub struct Inventory {
     /// 26.1 state ids: window 0 (`inventoryMenu`) and the open container.
     state_player: i32,
     state_window: i32,
+    /// 26.x: the carried stack of window 0 while a container is open (each menu has its own; the
+    /// model's cursor is the open menu's).
+    #[cfg(modern)]
+    cursor_player: Option<Stack>,
     /// 26.1 registry names for click hashes and the binding curse.
     #[cfg(modern)]
     reg26: crate::item26::HashRegistries,
@@ -835,6 +839,8 @@ impl Inventory {
             tags16: None,
             state_player: 0,
             state_window: 0,
+            #[cfg(modern)]
+            cursor_player: None,
             #[cfg(modern)]
             reg26: crate::item26::HashRegistries::default(),
             #[cfg(modern)]
