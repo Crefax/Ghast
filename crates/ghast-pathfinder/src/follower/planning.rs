@@ -320,9 +320,9 @@ impl Follower {
                 .search(version, start, goal, self.trip.banned.clone()),
             &self.kit,
         );
-        if join.is_none() {
-            // A plan from where the player stands: its goal test at the start is the
-            // arrival's (from the real feet).
+        if join.is_none() && self.leg.is_none() {
+            // A plan from where the player stands (not from the end of a leg it still walks):
+            // its goal test at the start is the arrival's (from the real feet).
             search = search.with_start_feet(ctx.observation().pos);
         }
         self.plan = Plan {
