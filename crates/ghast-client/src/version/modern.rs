@@ -1531,6 +1531,13 @@ impl ClientVersion for Marker {
             // The mount screen needs the entity (ClientVersion::open_mount_screen).
             && raw.id != cb::id::OPEN_HORSE_WINDOW
         {
+            // handleRespawn: a container still open is closed with its packet before the new
+            // player exists (`hasContainerOpen`: not the player's own inventory).
+            if raw.id == cb::id::RESPAWN {
+                let open = inv.window().map(|w| w.id());
+                super::inv_apply_raw(inv, raw)?;
+                return Ok(open.map(|id| ghast_inventory::Outgoing::CloseWindow(id as u8)));
+            }
             super::inv_apply_raw(inv, raw)?;
             // CreativeInventoryListener.slotChanged → handleCreativeModeItemAdd: the open creative
             // screen answers each window 0 slot the server sets, while the packet is handled.
@@ -2205,6 +2212,55 @@ mod tests {
             "{:?}",
             w.kind()
         );
+    }
+
+    /// A respawn packet into the overworld (nothing kept).
+    fn respawn_raw() -> RawPacket {
+        use bytes::BufMut;
+        use ghast_protocol::codec::McWrite;
+        let p = Marker::GAME.protocol();
+        let mut b = BytesMut::new();
+        b.put_varint(0);
+        b.put_string("minecraft:overworld").unwrap();
+        // 26.4 dropped the hashed seed and the debug flag, 26.3 made the game modes VarInts.
+        if p < 778 {
+            b.put_i64(0);
+        }
+        if p < 777 {
+            b.put_slice(&[0, 0xff]);
+        } else {
+            b.put_varint(0);
+            b.put_varint(-1);
+        }
+        if p < 778 {
+            b.put_u8(0);
+        }
+        b.put_slice(&[0, 0, 0, 63, 0]);
+        RawPacket::new(cb::id::RESPAWN, b.freeze())
+    }
+
+    /// `handleRespawn` closes the container that is open with its packet; the player's own
+    /// inventory and no screen at all send nothing.
+    #[test]
+    fn a_respawn_closes_the_open_container() {
+        use ghast_inventory::{Inventory, Outgoing, WindowKind};
+        let respawn = |inv: &mut Inventory| {
+            let out = Marker::inventory_packet(inv, &respawn_raw()).unwrap();
+            assert!(!inv.gui_open());
+            out
+        };
+        let mut inv = Inventory::new(super::super::INVENTORY).unwrap();
+        assert!(respawn(&mut inv).is_none());
+        inv.open_inventory().unwrap();
+        assert!(respawn(&mut inv).is_none());
+        super::super::inv_on_open_screen(
+            &mut inv,
+            9,
+            menu_of(WindowKind::Anvil),
+            ByteString::from_static("Anvil"),
+        );
+        assert!(matches!(respawn(&mut inv), Some(Outgoing::CloseWindow(9))));
+        assert!(respawn(&mut inv).is_none());
     }
 
     /// The play filter passes every packet the inventory reads.
