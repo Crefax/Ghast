@@ -104,6 +104,7 @@ pub(super) fn open_sign(c: &mut Core, sim: &(impl Sim + ?Sized), e: crate::sign:
         e.pos,
         e.front
     );
+    c.screens.clear_dialog();
     c.screens.sign = Some(OpenSign {
         editor: e,
         // 1.16.5: the made-up block entity reads the block there on the first tick
@@ -111,6 +112,17 @@ pub(super) fn open_sign(c: &mut Core, sim: &(impl Sim + ?Sized), e: crate::sign:
     });
     c.rare = true;
     push_sign(c, SignEvent::Opened(e));
+}
+
+/// The server opened or closed a window (`handleOpenScreen`, `handleContainerClose`): there is one
+/// screen, so a sign editor (its lines go out) or a dialog open until now is gone.
+#[inline]
+pub(super) fn server_changed_screen(c: &mut Core) {
+    if c.screens.sign_or_dialog() {
+        close_sign_screen(c, Some(crate::sign::SignCloseReason::Replaced));
+        c.screens.clear_dialog();
+        c.update_rare();
+    }
 }
 
 /// The sign screen goes away (`removed()`): its lines go out (the behaviour's, or four empty

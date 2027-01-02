@@ -647,6 +647,14 @@ impl<S: Sim> Engine<S> {
         }
     }
 
+    /// [`Interests::DIALOGS`]: off drops the open dialog, whose `clear_dialog` is not read any more.
+    pub(crate) fn track_dialogs(&mut self, on: bool) {
+        if !on && self.core.screens.dialog.is_some() {
+            self.core.screens.clear_dialog();
+            self.core.update_rare();
+        }
+    }
+
     /// Keeps the scoreboard's objectives and scores from now on ([`Interests::SCOREBOARD`];
     /// off frees them).
     pub(crate) fn track_scoreboard(&mut self, on: bool) {
@@ -729,10 +737,11 @@ impl<S: Sim> Engine<S> {
         self.sim.hands_at_packet(&self.core.inv);
     }
 
-    /// 1.8 – 1.16.5: the inventory has just opened the mount screen of entity `entity_id`; its
-    /// slot rules are read off the tracked entity when the sim can (a behaviour's
-    /// `TickContext::set_mount_rules` later still wins).
+    /// The inventory has just opened the mount screen of entity `entity_id`, which replaces another
+    /// open screen. 1.8 – 1.16.5: its slot rules are read off the tracked entity when the sim can (a
+    /// behaviour's `TickContext::set_mount_rules` later still wins).
     pub(crate) fn mount_screen_opened(&mut self, entity_id: i32) {
+        server_changed_screen(&mut self.core);
         if let Some(r) = self.sim.mount_rules(entity_id) {
             self.core.inv.set_mount_rules(Some(r));
         }

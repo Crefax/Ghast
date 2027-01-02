@@ -241,8 +241,14 @@ impl<S: Sim> Engine<S> {
             Inbound::GameState { reason, value } => game_state(c, sim, reason, value),
             // Window confirms are answered by the inventory (exactly once).
             Inbound::Transaction { .. } => {}
-            Inbound::OpenWindow(id) => c.open_window = id,
-            Inbound::CloseWindow(_) => c.open_window = 0,
+            Inbound::OpenWindow(id) => {
+                c.open_window = id;
+                server_changed_screen(c);
+            }
+            Inbound::CloseWindow(_) => {
+                c.open_window = 0;
+                server_changed_screen(c);
+            }
             Inbound::Velocity { entity_id, motion } => {
                 if entity_id == c.entity_id && sane_motion([motion.x, motion.y, motion.z]) {
                     sim.velocity(motion, false);

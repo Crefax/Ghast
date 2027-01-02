@@ -319,7 +319,9 @@ impl DialogRegistry {
 pub enum DialogEvent {
     /// The server showed this dialog (it replaces any open one).
     Shown(Arc<Dialog>),
-    /// The server closed the open dialog (`clear_dialog`).
+    /// The open dialog is gone without an answer: the server closed it (`clear_dialog`,
+    /// `close_window`) or opened another screen over it (a window, a sign editor), or the player
+    /// stands in a nether portal.
     Cleared,
 }
 

@@ -75,7 +75,7 @@ impl SignEditor {
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 #[non_exhaustive]
 pub enum SignCloseReason {
-    /// The server opened another sign editor.
+    /// The server opened another sign editor or a window, or closed the open window.
     Replaced,
     /// The sign is gone (26.x) or was not there when the editor opened (1.16.5).
     BlockGone,

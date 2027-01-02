@@ -1722,6 +1722,8 @@ where
         self.engine
             .track_scoreboard(interests.contains(Interests::SCOREBOARD));
         self.engine.track_maps(interests.contains(Interests::MAPS));
+        self.engine
+            .track_dialogs(interests.contains(Interests::DIALOGS));
         self.engine.track_hud(
             interests.contains(Interests::HUD),
             interests.contains(Interests::CHAT),
@@ -1904,7 +1906,8 @@ where
             // A merchant window opened or closed: the rest of this read is decoded with its
             // offers passing or dropped again.
             self.refilter_if_dirty();
-            // 1.8 – 1.16.5 mount screens: their slot rules from the tracked entity.
+            // Mount screens: another open screen is gone; 1.8 – 1.16.5: their slot rules from the
+            // tracked entity.
             if let Some(eid) = mount_eid {
                 self.engine.mount_screen_opened(eid);
             }

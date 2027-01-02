@@ -1288,3 +1288,75 @@ fn every_book_press_sends_its_use() {
         );
     }
 }
+
+/// There is one screen: a window or a sign editor the server opens replaces an open dialog, a
+/// window an open sign editor (its lines go out), and the server's `close_window` closes both. The
+/// buttons reach the world again once the window is closed.
+#[test]
+fn a_screen_of_the_server_replaces_the_open_one() {
+    use crate::dialog::DialogEvent;
+    let window = |e: &mut Engine<Box<dyn Sim>>| {
+        let kind = ghast_inventory::WindowKind::Chest { rows: 3 };
+        e.core.inv.on_open_window(5, Some(kind), "Menu".into());
+        e.handle(Inbound::OpenWindow(5));
+    };
+    let close = |e: &mut Engine<Box<dyn Sim>>| {
+        e.core.inv.on_close_window();
+        e.handle(Inbound::CloseWindow(5));
+    };
+    let signs = |e: &mut Engine<Box<dyn Sim>>| {
+        let out = std::mem::take(e.outbound());
+        out.iter()
+            .filter(|o| matches!(o, Outbound::UpdateSign { .. }))
+            .count()
+    };
+    for v in versions() {
+        for how in 0..3 {
+            let what = format!("{v:?} way {how}");
+            let act = |e: &mut Engine<Box<dyn Sim>>| match how {
+                0 => window(e),
+                1 => close(e),
+                _ => e.mount_screen_opened(77),
+            };
+            let mut e = sign_engine(v);
+            put_block(&mut e, SIGN, true);
+            feed(&mut e, &open_packet(v, SIGN, true));
+            assert!(e.core.screens.takes_buttons(), "{what}");
+            e.outbound().clear();
+            act(&mut e);
+            assert_eq!(signs(&mut e), 1, "{what}: the lines of the editor");
+            assert!(!e.core.screens.takes_buttons() && !e.core.rare, "{what}");
+            if !modern(v) {
+                continue;
+            }
+            let dialog = Arc::new(crate::dialog::decode_reference(0, None));
+            e.handle(Inbound::ShowDialog(dialog.clone()));
+            act(&mut e);
+            assert!(!e.core.screens.takes_buttons() && !e.core.rare, "{what}");
+            assert_eq!(
+                e.core.screens.dialogs_pending,
+                [DialogEvent::Shown(dialog), DialogEvent::Cleared],
+                "{what}"
+            );
+            close(&mut e);
+            assert_eq!(signs(&mut e), 0, "{what}: nothing of the dialog is sent");
+        }
+        if modern(v) {
+            let mut e = sign_engine(v);
+            put_block(&mut e, SIGN, true);
+            e.handle(Inbound::ShowDialog(Arc::new(
+                crate::dialog::decode_reference(0, None),
+            )));
+            feed(&mut e, &open_packet(v, SIGN, true));
+            assert!(e.core.screens.dialog.is_none(), "{v:?}");
+            assert!(e.core.screens.sign.is_some() && e.core.rare, "{v:?}");
+            // a sign the client does not have leaves the dialog
+            let mut e = sign_engine(v);
+            e.handle(Inbound::ShowDialog(Arc::new(
+                crate::dialog::decode_reference(0, None),
+            )));
+            feed(&mut e, &open_packet(v, SIGN, true));
+            assert!(e.core.screens.dialog.is_some(), "{v:?}: ignored");
+        }
+    }
+}

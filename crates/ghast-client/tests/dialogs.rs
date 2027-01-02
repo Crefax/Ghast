@@ -173,12 +173,18 @@ struct Answerer {
     config: Case,
     play: Vec<(Case, bool)>,
     next: usize,
+    /// The dialogs are switched off with one open.
+    off: bool,
     log: Arc<Mutex<Log>>,
 }
 
 impl Behavior for Answerer {
     fn interests(&self) -> Interests {
-        Interests::DIALOGS
+        if self.off {
+            Interests::NONE
+        } else {
+            Interests::DIALOGS
+        }
     }
 
     fn configuration_dialog(&mut self, dialog: &Dialog) -> Option<DialogAnswer> {
@@ -187,6 +193,9 @@ impl Behavior for Answerer {
     }
 
     fn tick(&mut self, ctx: &mut TickContext<'_>) {
+        if self.off && ctx.dialog().is_none() {
+            ctx.chat("dropped");
+        }
         let events = ctx.dialog_events().to_vec();
         for ev in events {
             match ev {
@@ -202,6 +211,8 @@ impl Behavior for Answerer {
                             .push((case.name.clone(), out));
                         ctx.chat(format!("done {}", self.next));
                         self.next += 1;
+                    } else if self.log.lock().unwrap().cleared {
+                        self.off = true;
                     }
                 }
                 DialogEvent::Cleared => {
@@ -254,6 +265,7 @@ macro_rules! dialog_session {
                 config: config.clone(),
                 play: play_cases.clone(),
                 next: 0,
+                off: false,
                 log: log.clone(),
             };
             let client = Client::new(addr, $game, Account::offline("DialogBot").unwrap())
@@ -380,6 +392,18 @@ macro_rules! dialog_session {
             loop {
                 let p = c.recv().await;
                 if p.id == play::serverbound::id::CHAT_MESSAGE && chat_text(&p.body) == "cleared" {
+                    break;
+                }
+            }
+            // A dialog open when the behaviour stops reading them does not stay open.
+            c.send(&RawPacket::new(
+                play::clientbound::id::SHOW_DIALOG,
+                play_dialog(&case("template_login").dialog),
+            ))
+            .await;
+            loop {
+                let p = c.recv().await;
+                if p.id == play::serverbound::id::CHAT_MESSAGE && chat_text(&p.body) == "dropped" {
                     break;
                 }
             }
