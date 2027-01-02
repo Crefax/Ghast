@@ -89,7 +89,10 @@ pub(super) fn respawn(
 ) {
     // The loading screen (26.x: at every respawn; before it: in a new world) replaces
     // a sign editor, which sends its lines then, and a dialog.
-    if dimension != c.dimension || c.opts.caps.configuration_state {
+    let loading = dimension != c.dimension || c.opts.caps.configuration_state;
+    // (the death screen closes too)
+    let after_screen = loading || c.dead;
+    if loading {
         close_sign_screen(c, Some(crate::sign::SignCloseReason::Replaced));
         c.screens.dialog = None;
     }
@@ -124,6 +127,8 @@ pub(super) fn respawn(
     }
     let old = c.pose;
     c.reset_player("respawn");
+    // The first left click after a screen is held back.
+    c.hands.after_screen = after_screen;
     // 26.x with KEEP_ENTITY_DATA (a portal): the old look and motion, which the
     // server's teleport is then relative to.
     if keep & 2 != 0 {

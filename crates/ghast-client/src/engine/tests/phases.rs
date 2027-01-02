@@ -613,3 +613,75 @@ fn a_dialog_takes_the_buttons() {
         assert_eq!(out, [DigStatus::Start], "{v:?}");
     }
 }
+
+/// The screen before a respawn holds the first left click back too: the death screen, the loading
+/// screen of a new dimension (26.x: of every respawn). A respawn without one (1.8.9 – 1.16.5, the
+/// same dimension, alive) does not.
+#[test]
+fn the_first_left_click_after_a_respawn_is_lost() {
+    use crate::hands::Button;
+    for v in all_versions() {
+        for (dead, elsewhere) in [(true, false), (false, true), (false, false)] {
+            let mut e = settled(engine(v));
+            run(&mut e, |_| {});
+            if dead {
+                e.handle(Inbound::Health(Health {
+                    health: 0.0,
+                    ..Health::default()
+                }));
+            }
+            let dimension = if elsewhere {
+                "elsewhere".into()
+            } else {
+                e.core.dimension.clone()
+            };
+            e.handle(Inbound::Respawn {
+                dimension,
+                game_mode: GameMode::Survival,
+                keep: 0,
+            });
+            // the terrain screen of 1.8.9 ticks here
+            run(&mut e, |_| {});
+            e.handle(Inbound::Teleport(crate::common::Teleport {
+                x: 8.5,
+                y: 64.0,
+                z: 8.5,
+                teleport_id: Some(2),
+                ..Default::default()
+            }));
+            // (26.x: the level's chunks follow)
+            e.handle(Inbound::GameState {
+                reason: 13,
+                value: 0.0,
+            });
+            // the behaviour runs once the player stands in the world
+            let (mut lost, mut ticks) = (None, 0);
+            while lost.is_none() {
+                let mut asked = false;
+                let out = run(&mut e, |ctx| {
+                    asked = true;
+                    assert!(ctx.press(Button::Left));
+                });
+                if asked {
+                    lost = Some(
+                        !out.iter()
+                            .any(|o| matches!(o, Outbound::Swing | Outbound::Punch)),
+                    );
+                }
+                ticks += 1;
+                assert!(ticks < 200, "{v:?}: no tick after the respawn");
+            }
+            let screen = dead || elsewhere || v.caps().configuration_state;
+            assert_eq!(
+                lost,
+                Some(screen),
+                "{v:?} dead {dead} elsewhere {elsewhere}"
+            );
+            let out = run(&mut e, |ctx| assert!(ctx.press(Button::Left)));
+            let swung = out
+                .iter()
+                .any(|o| matches!(o, Outbound::Swing | Outbound::Punch));
+            assert!(swung, "{v:?}: the second click");
+        }
+    }
+}
